@@ -212,7 +212,7 @@ export function Select(props: SelectProps) {
         popupEndingClass={popupExit}
         backdropClass={backdrop}
         listClass="gap-1"
-        itemClass="rounded-sm px-2 py-1.5 text-(length:--type-sm) text-popover-foreground pointer-coarse:min-h-12 pointer-coarse:text-(length:--type-base) focus:bg-accent focus:text-accent-foreground selected:font-semibold active:opacity-80 disabled:opacity-50"
+        itemClass="rounded-sm px-2 py-1.5 text-(length:--type-sm) text-popover-foreground pointer-coarse:min-h-10 pointer-coarse:text-(length:--type-sm) focus:bg-accent focus:text-accent-foreground selected:font-semibold active:opacity-80 disabled:opacity-50"
         groupClass="px-2 pb-1 pt-2 text-(length:--type-xs) text-muted-foreground"
         searchClass={`${fieldSurface} ${focusRing} ${controlSize[own.size ?? "md"]} mb-1 placeholder:text-muted-foreground`}
       />

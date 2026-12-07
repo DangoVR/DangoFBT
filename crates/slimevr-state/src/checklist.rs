@@ -362,12 +362,17 @@ mod tests {
         let mut settings = SettingsProfile::default();
         let checklist = TrackingChecklist::default();
         let empty = checklist.evaluate(&trackers, &settings, ChecklistContext::default());
+        assert_eq!(empty.pending_bits(), MountingMethod.bit());
+        assert!(empty.status(StayAlignedConfigured).optional);
+        assert!(empty.status(StayAlignedConfigured).muted);
+        assert!(empty.status(MountingMethod).enabled);
+        TrackingChecklist::unmute_persistently(&mut settings, StayAlignedConfigured);
         assert_eq!(
-            empty.pending_bits(),
+            checklist
+                .evaluate(&trackers, &settings, ChecklistContext::default())
+                .pending_bits(),
             MountingMethod.bit() | StayAlignedConfigured.bit()
         );
-        assert!(empty.status(StayAlignedConfigured).optional);
-        assert!(empty.status(MountingMethod).enabled);
         settings.set_mounting_method(crate::MountingMethod::Pose);
         settings.set_vrchat_osc_enabled(true);
 
@@ -520,6 +525,8 @@ mod tests {
         let trackers = TrackerRegistry::default();
         let mut settings = SettingsProfile::default();
         let mut checklist = TrackingChecklist::default();
+        assert!(settings.checklist_step_muted(StayAlignedConfigured.name()));
+        TrackingChecklist::unmute_persistently(&mut settings, StayAlignedConfigured);
         checklist.mute_for_session(StayAlignedConfigured);
         checklist.mute_for_session(MountingMethod);
         TrackingChecklist::mute_persistently(&mut settings, NetworkProfilePublic);

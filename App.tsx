@@ -49,7 +49,7 @@ import { createLiveFirmwareBackend, FirmwareToolPage, FirmwareUpdatePage } from 
 import { applySlimeTheme } from "./src/themes/presets";
 import { Badge, Button, Card, CardDescription, CardHeader, CardTitle, Icon } from "./src/ui";
 import { dispatchGamepadAction, isGamepadAction } from "./src/lib/gamepadNav";
-import { getPlatformCapabilities } from "./src/lib/platformCapabilities";
+import { defaultHomeLayout, getPlatformCapabilities } from "./src/lib/platformCapabilities";
 import { APP_NAME, APP_VERSION } from "./src/brand";
 import "./src/themes/fonts";
 
@@ -1313,7 +1313,7 @@ export function App(props: AppProps) {
             store={store}
             router={router}
             motionActive={() => windowVisible()}
-            defaultLayout={() => settings?.values?.()?.homeLayout ?? (capabilities.isMobile ? "cards" : "table")}
+            defaultLayout={() => settings?.values?.()?.homeLayout ?? defaultHomeLayout(capabilities)}
             onLayoutChange={settings?.set
               ? (layout) => { void settings.set!("homeLayout", layout, store.profileEpoch()); }
               : undefined}

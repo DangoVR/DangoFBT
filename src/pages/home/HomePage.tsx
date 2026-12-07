@@ -350,7 +350,7 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
       : counting()?.kind === kind
         ? "border-2 border-ring"
         : "border border-border/70";
-    return `min-h-14 min-w-0 flex-1 rounded-lg ${tone}`;
+    return `${compactLayout() ? "min-h-11" : "min-h-14"} min-w-0 flex-1 rounded-lg ${tone}`;
   };
 
   const buttonDisabled = (kind: HomeReset) => {
@@ -369,11 +369,11 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
   const compactLayout = () => props.router.breakpoints().compactShell;
 
   return (
-    <View testID="home-reset-strip" class="gap-2">
-      <View class={compactLayout() ? "flex-col gap-2.5" : "flex-row items-end gap-2"}>
+    <View testID="home-reset-strip" class="gap-1.5 sm:gap-2">
+      <View class={compactLayout() ? "flex-col gap-1.5" : "flex-row items-end gap-2"}>
         <View class="min-w-0 gap-1" style={compactLayout() ? undefined : { flexGrow: 2, flexBasis: 0 }}>
-          <View class="min-h-7 justify-center">
-            <Text role="header" class="text-(length:--type-sm) font-semibold text-foreground">{drift()}</Text>
+          <View class={`${compactLayout() ? "min-h-5" : "min-h-7"} justify-center`}>
+            <Text role="header" class="text-(length:--type-xs) sm:text-(length:--type-sm) font-semibold text-foreground">{drift()}</Text>
           </View>
           <View class="flex-row gap-2">
             <Each of={resetActions} key={(action) => action.id}>
@@ -403,8 +403,8 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
           </View>
         </View>
         <View class="min-w-0 gap-1" style={compactLayout() ? undefined : { flexGrow: showFeetButton() ? 1.5 : 1, flexBasis: 0 }}>
-          <View class="min-h-7 flex-row items-center gap-1">
-            <Text role="header" class="min-w-0 flex-1 text-(length:--type-sm) font-semibold text-foreground">{props.store.t("navbar-mounting")}</Text>
+          <View class={`${compactLayout() ? "min-h-6" : "min-h-7"} flex-row items-center gap-1`}>
+            <Text role="header" class="min-w-0 flex-1 text-(length:--type-xs) sm:text-(length:--type-sm) font-semibold text-foreground">{props.store.t("navbar-mounting")}</Text>
             <IconButton
               testID="mounting-method-gear"
               size="sm" class="shrink-0" icon="settings" accessibilityLabel={props.store.t("toolbar-mounting_calibration-pick_method")}
@@ -628,10 +628,11 @@ export function HomePage(props: HomePageProps) {
   const filteredEmpty = () => assignedOnly() && props.store.trackerKeys().length > 0;
 
   const settingsOpen = signal(false);
+  const compactShell = () => props.router.breakpoints().compactShell;
 
   return (
     <View testID="home-page" class="min-h-0 flex-1">
-      <View class="shrink-0 gap-2 px-4 pt-4 pb-2">
+      <View class={compactShell() ? "shrink-0 gap-2 px-3 pt-2.5 pb-1.5" : "shrink-0 gap-2 px-4 pt-4 pb-2"}>
         <ResetStrip
           store={props.store}
           router={props.router}
@@ -641,14 +642,16 @@ export function HomePage(props: HomePageProps) {
           audio={props.audio}
           resetDelaysMs={props.resetDelaysMs}
         />
-        <View class="flex-row flex-wrap items-center gap-2">
-          <Text role="header" class="text-(length:--type-sm) font-medium text-muted-foreground">{props.store.t("toolbar-assigned_trackers", { count: assigned() })}</Text>
-          <View class="h-px min-w-4 flex-1 bg-border" />
-          <View class="flex-row items-center gap-1">
+        <View class="flex-row flex-wrap items-center justify-between gap-2">
+          <Text role="header" style={{ numberOfLines: 1 }} class="min-w-0 shrink truncate text-(length:--type-xs) sm:text-(length:--type-sm) font-medium text-muted-foreground">
+            {props.store.t("toolbar-assigned_trackers", { count: assigned() })}
+          </Text>
+          <View class="hidden h-px min-w-4 flex-1 bg-border sm:flex" />
+          <View class="shrink-0 flex-row items-center gap-1">
             <Select
               testID="home-sort-select"
               size="sm"
-              class="w-36"
+              class={compactShell() ? "w-28" : "w-36"}
               items={sortItems()}
               value={activeSort()?.key ?? "default"}
               accessibilityLabel={props.store.t("home-sort-label")}
@@ -676,28 +679,28 @@ export function HomePage(props: HomePageProps) {
                 />
               )}
             </If>
+            <IconButton
+              testID="home-layout-toggle"
+              size="sm" icon={props.homeSettingsSlot ? "layout-grid" : (layout() === "table" ? "layout-grid" : "table")}
+              hasPopup={Boolean(props.homeSettingsSlot)}
+              expanded={props.homeSettingsSlot ? settingsOpen() : undefined}
+              accessibilityLabel={props.homeSettingsSlot ? props.store.t("home-settings") : nextLayoutLabel()}
+              tooltip={<Tooltip label={props.homeSettingsSlot ? props.store.t("home-settings") : nextLayoutLabel()} />}
+              onPress={() => {
+                if (props.homeSettingsSlot) {
+                  settingsOpen.set(true);
+                  return;
+                }
+                if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(120, "easeOut", "opacity"));
+                const next: TrackerLayout = layout() === "table" ? "cards" : "table";
+                layoutOverride.set(next);
+                props.onLayoutChange?.(next);
+              }}
+            />
           </View>
-          <IconButton
-            testID="home-layout-toggle"
-            size="sm" icon={props.homeSettingsSlot ? "layout-grid" : (layout() === "table" ? "layout-grid" : "table")}
-            hasPopup={Boolean(props.homeSettingsSlot)}
-            expanded={props.homeSettingsSlot ? settingsOpen() : undefined}
-            accessibilityLabel={props.homeSettingsSlot ? props.store.t("home-settings") : nextLayoutLabel()}
-            tooltip={<Tooltip label={props.homeSettingsSlot ? props.store.t("home-settings") : nextLayoutLabel()} />}
-            onPress={() => {
-              if (props.homeSettingsSlot) {
-                settingsOpen.set(true);
-                return;
-              }
-              if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(120, "easeOut", "opacity"));
-              const next: TrackerLayout = layout() === "table" ? "cards" : "table";
-              layoutOverride.set(next);
-              props.onLayoutChange?.(next);
-            }}
-          />
         </View>
       </View>
-      <Scroll class="min-h-0 flex-1" contentClass="gap-3 px-4 pb-4">
+      <Scroll class="min-h-0 flex-1" contentClass={compactShell() ? "gap-2.5 px-3 pb-3" : "gap-3 px-4 pb-4"}>
         <If when={groups().length > 0}>
           <TrackerTable
             store={props.store} router={props.router} groups={groups()} layout={layout()}

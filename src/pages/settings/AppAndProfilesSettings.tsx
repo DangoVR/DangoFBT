@@ -1,7 +1,7 @@
 import { batch, cleanup, computed, effect, platform, signal, Text, untracked, View, type ViewRef } from "nsh";
 import { CUSTOM_SOUND_SLOTS, type CustomSoundSlot } from "../../desktop/audio";
 import { DATE_FORMATS, formatCalendarParts, type DateFormatPreference } from "../../lib/dateFormat";
-import { getPlatformCapabilities } from "../../lib/platformCapabilities";
+import { defaultHomeLayout, getPlatformCapabilities } from "../../lib/platformCapabilities";
 import { LocaleSelect } from "../../components/LocaleSelect";
 import { CHECKLIST_STEPS } from "../../store";
 import { SLIMEVR_FONTS, type SlimeFontId } from "../../themes/fonts";
@@ -897,10 +897,10 @@ export function BehaviorSettings(
           description={t("settings-interface-behavior-fast_mode-description")}
           resetControl={(
             <SettingResetButton
-              modified={props.store.fastMode()}
+              modified={!props.store.fastMode()}
               disabled={form.pending()}
               label={form.resetLabel()}
-              onReset={() => form.set("fastMode", false, () => props.store.setFastMode(false))}
+              onReset={() => form.set("fastMode", true, () => props.store.setFastMode(true))}
             />
           )}
         >
@@ -1000,7 +1000,8 @@ const TABLE_COLUMN_BY_ID = Object.fromEntries(TABLE_COLUMN_SETTINGS.map((col) =>
 export function HomeSettings(props: SettingsFormProps) {
   const form = createSettingsForm(props);
   const t = props.store.t;
-  const layout = () => form.value("homeLayout") ?? "table";
+  const defaultLayout = defaultHomeLayout();
+  const layout = () => form.value("homeLayout") ?? defaultLayout;
   const skeletonModeItems = computed(() => [
     { value: "mesh", title: t("settings-interface-behavior-skeleton_mesh-mesh") },
     { value: "lines", title: t("settings-interface-behavior-skeleton_mesh-lines") },
@@ -1064,8 +1065,8 @@ export function HomeSettings(props: SettingsFormProps) {
           description={t("settings-home-list-layout-desc")}
           resetControl={(
             <SettingResetButton
-              modified={layout() !== "table"} disabled={form.disabled("homeLayout")}
-              label={form.resetLabel()} onReset={() => form.set("homeLayout", "table")}
+              modified={layout() !== defaultLayout} disabled={form.disabled("homeLayout")}
+              label={form.resetLabel()} onReset={() => form.set("homeLayout", defaultLayout)}
             />
           )}
           below={(
@@ -1239,6 +1240,16 @@ const checklistItems = Object.entries(CHECKLIST_STEPS).filter(([, id]) => id !==
 export function ChecklistSettings(props: SettingsFormProps) {
   const action = createAction();
   const t = props.store.t;
+  const caps = getPlatformCapabilities();
+  const visibleChecklistItems = checklistItems.filter(([, id]) => {
+    if (!caps.steamvr && (id === CHECKLIST_STEPS.STEAMVR_HANDS_ENABLED || id === CHECKLIST_STEPS.VRCHAT_SETTINGS)) {
+      return false;
+    }
+    if (caps.isAndroid && id === CHECKLIST_STEPS.NETWORK_PROFILE_PUBLIC) {
+      return false;
+    }
+    return true;
+  });
   const muted = computed(() => new Set(props.settings?.mutedChecklist?.()));
   return (
     <View class="gap-5 pb-6">
@@ -1246,9 +1257,10 @@ export function ChecklistSettings(props: SettingsFormProps) {
         title={t("settings-tracking_checklist-active_steps")}
         description={t("settings-tracking_checklist-active_steps-desc")}
       >
-        <Each of={checklistItems} key={(entry) => entry[1]}>
+        <Each of={visibleChecklistItems} key={(entry) => entry[1]}>
           {(entry) => {
             const label = () => t(`tracking_checklist-${entry()[0]}`);
+            const defaultMuted = () => entry()[1] === CHECKLIST_STEPS.STAY_ALIGNED_CONFIGURED;
             const isMuted = () => muted().has(entry()[1]);
             const isDisabled = () => !props.settings?.setChecklistMuted || !props.settings.mutedChecklist || action.pending();
             return (
@@ -1256,12 +1268,12 @@ export function ChecklistSettings(props: SettingsFormProps) {
                 label={label()}
                 resetControl={(
                   <SettingResetButton
-                    modified={isMuted()}
+                    modified={isMuted() !== defaultMuted()}
                     disabled={isDisabled()}
                     label={t("settings-reset_default")}
                     onReset={() => {
                       const command = props.settings?.setChecklistMuted;
-                      if (command) void action.run(() => command(entry()[1], false));
+                      if (command) void action.run(() => command(entry()[1], defaultMuted()));
                     }}
                   />
                 )}

@@ -92,7 +92,7 @@ export function createEngineStore(bridge: SlimeNativeBridge): EngineStore {
   const linuxUdevRulesMissing = signal(false);
   const themeId = signal<UiState["themeId"]>("slime");
   const locale = signal("en");
-  const fastMode = signal(false);
+  const fastMode = signal(true);
   let disposed = false;
 
   function applyDelta(delta: OverviewDelta) {

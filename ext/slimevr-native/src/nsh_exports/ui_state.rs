@@ -127,7 +127,8 @@ pub(super) fn normalized_preference(key: &str, value: JsonValue) -> JsonValue {
                 None => JsonValue::String(default_locale()),
             }
         }
-        "fastMode" | SETUP_WIZARD_HANDLED => JsonValue::Bool(value.as_bool().unwrap_or(false)),
+        "fastMode" => JsonValue::Bool(value.as_bool().unwrap_or(true)),
+        SETUP_WIZARD_HANDLED => JsonValue::Bool(value.as_bool().unwrap_or(false)),
         _ => value,
     }
 }

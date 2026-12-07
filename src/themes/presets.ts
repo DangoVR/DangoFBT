@@ -186,26 +186,11 @@ export const BASE_TYPE_SCALE = {
   "type-2xl": 24,
 } as const;
 
-export const CJK_TYPE_SCALE = {
-  "type-xs": 14,
-  "type-sm": 16,
-  "type-base": 18,
-  "type-lg": 20,
-  "type-xl": 22,
-  "type-2xl": 26,
-} as const;
-
-export function isCjkLocale(locale?: string): boolean {
-  const normalized = locale?.trim().toLowerCase() ?? "";
-  return normalized.startsWith("zh") || normalized.startsWith("ja") || normalized.startsWith("ko");
-}
-
-export function scaledTypeTokens(uiScalePercent?: number, locale?: string): Record<string, string> {
+export function scaledTypeTokens(uiScalePercent?: number, _locale?: string): Record<string, string> {
   const clamped = Number.isFinite(uiScalePercent) ? Math.min(150, Math.max(80, uiScalePercent!)) : 100;
   const factor = clamped / 100;
-  const baseScale = isCjkLocale(locale) ? CJK_TYPE_SCALE : BASE_TYPE_SCALE;
   const out: Record<string, string> = {};
-  for (const [token, basePx] of Object.entries(baseScale)) {
+  for (const [token, basePx] of Object.entries(BASE_TYPE_SCALE)) {
     const px = Math.round(basePx * factor);
     out[token] = `${px}px`;
   }

@@ -13,7 +13,7 @@ use super::json::{parse_bone, parse_object, read_version, string_array};
 const SETTINGS_DEFAULTS: &str = r#"{
     "version": 2,
     "mutedVRCWarnings": [],
-    "mutedChecklistSteps": [],
+    "mutedChecklistSteps": ["STAY_ALIGNED_CONFIGURED"],
     "trackersConfig": {"trackerPort":6969,"globalMagEnabled":false,"timeoutDelay":15.0},
     "hidConfig": {"trackersOverHid":false},
     "boneRoutingConfig": {"automatic":true,"fallbackTracking":true,"manualRoutes":null},

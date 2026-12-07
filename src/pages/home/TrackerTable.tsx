@@ -312,25 +312,45 @@ export function reorderHomeTableColumns(
   return normalized;
 }
 
-function resolveColumnStyle(id: HomeTableColumnId, widths: HomeTableColumnWidths | undefined): ViewStyle {
+function resolveColumnStyle(
+  id: HomeTableColumnId,
+  widths: HomeTableColumnWidths | undefined,
+  compact?: boolean,
+): ViewStyle {
   const custom = widths?.[id];
+  const baseWidth = compact && id === "name"
+    ? 148
+    : compact && id === "battery"
+      ? 116
+      : COL_BY_ID[id].widthPx;
   if (id === "name" && custom == null) {
-    return { minWidth: COL_BY_ID.name.widthPx, flexGrow: 1, flexShrink: 1 };
+    return { minWidth: baseWidth, flexGrow: 1, flexShrink: 1 };
   }
-  return { width: custom ?? COL_BY_ID[id].widthPx, flexShrink: 0 };
+  return { width: custom ?? baseWidth, flexShrink: 0 };
 }
 
-function resolveHeaderOuterStyle(id: HomeTableColumnId, widths: HomeTableColumnWidths | undefined): ViewStyle {
+function resolveHeaderOuterStyle(
+  id: HomeTableColumnId,
+  widths: HomeTableColumnWidths | undefined,
+  compact?: boolean,
+): ViewStyle {
   const custom = widths?.[id];
+  const baseWidth = compact && id === "name"
+    ? 148
+    : compact && id === "battery"
+      ? 116
+      : COL_BY_ID[id].widthPx;
   if (id === "name" && custom == null) {
-    return { minWidth: COL_BY_ID.name.widthPx + 8, flexGrow: 1, flexShrink: 1 };
+    return { minWidth: baseWidth + 8, flexGrow: 1, flexShrink: 1 };
   }
-  return { width: (custom ?? COL_BY_ID[id].widthPx) + 8, flexShrink: 0 };
+  return { width: (custom ?? baseWidth) + 8, flexShrink: 0 };
 }
 
-const tableInset = "gap-2 px-3";
+const tableInset = "gap-2 px-2.5 sm:px-3";
 const groupInset = "ml-3.5 border-l pl-2";
+const compactGroupInset = "ml-2 border-l pl-2";
 const groupInsetWidth = 23; // 14pt margin + 1pt guide + 8pt padding.
+const compactGroupInsetWidth = 17; // 8pt margin + 1pt guide + 8pt padding.
 const missing = "—";
 
 function resolveColumns(overrides?: Partial<HomeTableColumns>): HomeTableColumns {
@@ -446,6 +466,7 @@ function LinkMetric(props: {
 type TableRowProps = TrackerCardProps & {
   orderedColumns: readonly HomeTableDataColumnId[];
   columnWidths?: HomeTableColumnWidths;
+  compact?: boolean;
   highContrast?: boolean;
   preciseRotation?: boolean;
   rawSlimeRotation?: boolean;
@@ -455,7 +476,7 @@ function TrackerTableRow(props: TableRowProps) {
   const details = computed(() => props.trackerDetails?.(props.trackerKey));
   const rowSignal = () => props.store.tracker(props.trackerKey);
   const warning = () => props.warning?.();
-  const colStyle = (id: HomeTableColumnId): ViewStyle => resolveColumnStyle(id, props.columnWidths);
+  const colStyle = (id: HomeTableColumnId): ViewStyle => resolveColumnStyle(id, props.columnWidths, props.compact);
   const packetLoss = computed(() => {
     const row = rowSignal();
     return formatPacketLossSummary(row?.packetLossPct ?? details()?.packetLoss, row?.packetsLost, row?.packetsReceived);
@@ -665,6 +686,7 @@ type GroupProps = Pick<
 > & {
   group: TrackerGroup;
   table: boolean;
+  compact: boolean;
   orderedColumns: readonly HomeTableDataColumnId[];
   showPairingId: boolean;
   columnWidths?: HomeTableColumnWidths;
@@ -814,6 +836,7 @@ function TrackerRows(
     | "router"
     | "trackerDetails"
     | "table"
+    | "compact"
     | "orderedColumns"
     | "showPairingId"
     | "columnWidths"
@@ -847,7 +870,7 @@ function TrackerRows(
             )}>
               <TrackerTableRow
                 store={props.store} router={props.router} trackerKey={key()} trackerDetails={props.trackerDetails}
-                orderedColumns={props.orderedColumns} columnWidths={props.columnWidths} velocity={velocity} warning={warning}
+                orderedColumns={props.orderedColumns} columnWidths={props.columnWidths} compact={props.compact} velocity={velocity} warning={warning}
                 highContrast={props.highContrast}
                 preciseRotation={props.preciseRotation}
                 rawSlimeRotation={props.rawSlimeRotation}
@@ -887,19 +910,22 @@ function TrackerGroupSection(props: GroupProps) {
           <Icon name={props.group.icon} tone={props.group.connected === false ? "muted-foreground" : "primary"} />
         </View>
         <If when={props.group.dongleId} else={(
-          <Text role="header" class="min-w-0 shrink truncate text-(length:--type-sm) font-semibold text-foreground">{props.group.label}</Text>
+          <Text role="header" style={{ numberOfLines: 1 }} class={`min-w-0 truncate text-(length:--type-sm) font-semibold text-foreground ${props.compact ? "flex-1" : "shrink"}`}>{props.group.label}</Text>
         )}>
           {(id) => (
             <Button
-              variant="ghost" size="sm" role="link" class="min-w-0 shrink px-1.5"
+              variant="ghost" size="sm" role="link"
+              class={`min-w-0 justify-start overflow-hidden px-1 ${props.compact ? "flex-1" : "shrink"}`}
               accessibilityLabel={props.group.label}
               onPress={() => props.router.navigate(dongleRoute(id()))}
             >
-              <Text role="header" class="truncate text-(length:--type-sm) font-semibold text-foreground">{props.group.label}</Text>
+              <Text role="header" style={{ numberOfLines: 1 }} class="min-w-0 flex-1 truncate text-(length:--type-sm) font-semibold text-foreground">{props.group.label}</Text>
             </Button>
           )}
         </If>
-        <View class="min-w-3 flex-1 border-t border-dashed border-border" />
+        <If when={!props.compact}>
+          <View class="min-w-3 flex-1 border-t border-dashed border-border" />
+        </If>
         <View class="shrink-0 flex-row items-center gap-0.5 rounded-full bg-secondary/70 px-1 py-0.5">
           <If when={props.group.icon === "usb" || props.group.icon === "wifi"}>
             <IconButton
@@ -925,11 +951,11 @@ function TrackerGroupSection(props: GroupProps) {
         </View>
       </View>
       <If when={!props.collapsed && props.group.trackerKeys.length > 0}>
-        <View class={`${groupInset} gap-1.5 border-dashed border-border py-1`}>
+        <View class={`${props.compact ? compactGroupInset : groupInset} gap-1.5 border-dashed border-border py-1`}>
           <If when={sections().assigned.length > 0}>
             <TrackerRows
               store={props.store} router={props.router} trackerDetails={props.trackerDetails}
-              table={props.table} orderedColumns={props.orderedColumns} showPairingId={props.showPairingId} columnWidths={props.columnWidths}
+              table={props.table} compact={props.compact} orderedColumns={props.orderedColumns} showPairingId={props.showPairingId} columnWidths={props.columnWidths}
               showBatteryVoltage={props.showBatteryVoltage} showNumericSignal={props.showNumericSignal}
               highContrast={props.highContrast} preciseRotation={props.preciseRotation} rawSlimeRotation={props.rawSlimeRotation}
               velocityFor={props.velocityFor} warningFor={props.warningFor}
@@ -940,7 +966,7 @@ function TrackerGroupSection(props: GroupProps) {
             <If when={sections().assigned.length > 0}>
               <View
                 class="flex-row items-center gap-2 bg-background py-1"
-                style={props.table ? { position: "sticky", left: 0, width: props.viewportWidth == null ? undefined : Math.max(0, props.viewportWidth - groupInsetWidth) } : undefined}
+                style={props.table ? { position: "sticky", left: 0, width: props.viewportWidth == null ? undefined : Math.max(0, props.viewportWidth - (props.compact ? compactGroupInsetWidth : groupInsetWidth)) } : undefined}
               >
                 <View class="h-px flex-1 bg-border" />
                 <Text class="text-(length:--type-xs) text-muted-foreground">{props.store.t("toolbar-unassigned_trackers", { count: sections().unassigned.length })}</Text>
@@ -949,7 +975,7 @@ function TrackerGroupSection(props: GroupProps) {
             </If>
             <TrackerRows
               store={props.store} router={props.router} trackerDetails={props.trackerDetails}
-              table={props.table} orderedColumns={props.orderedColumns} showPairingId={props.showPairingId} columnWidths={props.columnWidths}
+              table={props.table} compact={props.compact} orderedColumns={props.orderedColumns} showPairingId={props.showPairingId} columnWidths={props.columnWidths}
               showBatteryVoltage={props.showBatteryVoltage} showNumericSignal={props.showNumericSignal}
               highContrast={props.highContrast} preciseRotation={props.preciseRotation} rawSlimeRotation={props.rawSlimeRotation}
               velocityFor={props.velocityFor} warningFor={props.warningFor}
@@ -1207,8 +1233,14 @@ export function TrackerTable(props: TrackerTableProps) {
     ...activeDataColumns().map((id) => COL_BY_ID[id]),
   ]);
 
+  const compact = () => props.router.breakpoints().compactShell;
+
   function columnWidth(id: HomeTableColumnId): number {
-    return effectiveWidths()[id] ?? COL_BY_ID[id].widthPx;
+    const custom = effectiveWidths()[id];
+    if (custom != null) return custom;
+    if (compact() && id === "name") return 148;
+    if (compact() && id === "battery") return 116;
+    return COL_BY_ID[id].widthPx;
   }
 
   const minWidth = computed(() =>
@@ -1309,7 +1341,7 @@ export function TrackerTable(props: TrackerTableProps) {
         {(group) => (
           <TrackerGroupSection
             group={group()} store={props.store} router={props.router} trackerDetails={props.trackerDetails}
-            table={props.layout === "table"} orderedColumns={activeDataColumns()} showPairingId={visibleColumns().pairingId} columnWidths={effectiveWidths()} sort={activeSort()}
+            table={props.layout === "table"} compact={compact()} orderedColumns={activeDataColumns()} showPairingId={visibleColumns().pairingId} columnWidths={effectiveWidths()} sort={activeSort()}
             showBatteryVoltage={props.showBatteryVoltage} showNumericSignal={props.showNumericSignal}
             highContrast={props.highContrast} preciseRotation={props.preciseRotation} rawSlimeRotation={props.rawSlimeRotation}
             velocityFor={props.velocityFor} warningFor={props.warningFor}
@@ -1326,11 +1358,11 @@ export function TrackerTable(props: TrackerTableProps) {
     <If when={props.layout === "table"} else={<View class="gap-2"><Groups /></View>}>
       <Scroll horizontal class="min-w-0" contentClass="min-w-full" onLayout={({ bounds }) => width.set(bounds.size.width)}>
         <View class="flex-1 gap-2" style={{ minWidth: minWidth() }}>
-          <View class={`${groupInset} flex-row items-center border border-transparent px-3 py-1`}>
+          <View class={`${compact() ? compactGroupInset : groupInset} flex-row items-center border border-transparent px-2.5 sm:px-3 py-1`}>
             <Each of={activeColumns()} key={(column) => column.id}>
               {(column) => (
                 <View
-                  style={resolveHeaderOuterStyle(column().id, effectiveWidths())}
+                  style={resolveHeaderOuterStyle(column().id, effectiveWidths(), compact())}
                   class="flex-row items-center"
                 >
                   <ColumnHeaderCell

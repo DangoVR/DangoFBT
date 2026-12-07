@@ -341,7 +341,7 @@ fn serializes_tracker_statuses_and_initial_ui_state() {
             "linuxUdevRulesMissing": state.linux_udev_rules_missing,
             "themeId": "slime",
             "locale": state.locale,
-            "fastMode": false,
+            "fastMode": true,
         })
     );
 }
@@ -499,11 +499,11 @@ fn active_engine_settings_profiles_and_devices_round_trip() {
     }
     assert_eq!(
         session.set_checklist_muted(7, true).unwrap()["mutedChecklist"],
-        json!([7])
+        json!([7, 10])
     );
     assert_eq!(
         session.set_checklist_muted(7, false).unwrap()["mutedChecklist"],
-        json!([])
+        json!([10])
     );
     session.set_checklist_muted(15, true).unwrap();
     assert!(session.set_checklist_muted(0, true).is_err());
@@ -633,7 +633,7 @@ fn active_engine_settings_profiles_and_devices_round_trip() {
     assert!(restored.allow_wifi_discovery(None, 5).is_err());
     assert_eq!(
         restored.get_engine_settings()["mutedChecklist"],
-        json!([15])
+        json!([10, 15])
     );
     assert_eq!(
         restored.get_engine_settings()["values"]["smoothingStrength"],
@@ -1047,7 +1047,7 @@ fn preferences_normalize_invalid_values_and_leave_ui_unchanged_on_write_failure(
     assert_eq!(
         previous,
         json!({
-            "themeId": "slime", "locale": default_locale(), "fastMode": false,
+            "themeId": "slime", "locale": default_locale(), "fastMode": true,
             "homeLayout": "table", "setupWizardHandled": false,
         })
     );
@@ -1055,15 +1055,12 @@ fn preferences_normalize_invalid_values_and_leave_ui_unchanged_on_write_failure(
     session.config = ConfigStore::new(directory.0.join("ui_preferences.json"));
     assert!(
         session
-            .set_preference("fastMode".into(), json!(true))
+            .set_preference("fastMode".into(), json!(false))
             .is_err()
     );
     assert_eq!(session.get_preferences(), previous);
-    assert!(!session.ui.borrow().fast_mode);
-    assert_eq!(
-        session.overview.borrow().bridge.rate(),
-        OverviewRate::Normal
-    );
+    assert!(session.ui.borrow().fast_mode);
+    assert_eq!(session.overview.borrow().bridge.rate(), OverviewRate::Fast);
 
     // Failed GUI reset must not clear in-memory preferences before disk write succeeds,
     // so a subsequent unrelated preference save preserves other keys.

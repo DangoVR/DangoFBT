@@ -1,6 +1,7 @@
 import { cleanup, computed, effect, Picker, signal, untracked } from "nsh";
 import { CUSTOM_SOUND_SLOTS, type CustomSoundSlot } from "../../desktop/audio";
 import { isDateFormatPreference, type DateFormatPreference } from "../../lib/dateFormat";
+import { defaultHomeLayout } from "../../lib/platformCapabilities";
 import type { Bone, ChecklistStepId, EngineStore, ProfileEpoch, TrackerKey, Translate } from "../../store";
 import { SLIMEVR_FONTS, type SlimeFontId } from "../../themes/fonts";
 import {
@@ -208,7 +209,7 @@ function readCustomSounds(json: unknown): Readonly<Partial<Record<CustomSoundSlo
 
 function readPreferences(json: unknown): UiPreferences {
   const stored = json !== null && typeof json === "object" ? json as Record<string, unknown> : {};
-  const merged = { ...defaults };
+  const merged = { ...defaults, homeLayout: defaultHomeLayout() };
   for (const key of Object.keys(defaults) as (keyof UiPreferences)[]) {
     const value = stored[key];
     if (key === "dateFormat") {

@@ -1,5 +1,6 @@
 import { expect, open, test } from "nsh/test";
 import {
+  defaultHomeLayout,
   getPlatformCapabilities,
   isDestinationRouteSupported,
   isSettingsRouteSupported,
@@ -32,6 +33,7 @@ test("getPlatformCapabilities gates desktop-only features on Android", () => {
   expect(isSettingsRouteSupported("/settings/about", android)).toBe(true);
   expect(isDestinationRouteSupported("/vr-mode", android)).toBe(true);
   expect(isDestinationRouteSupported("/checklist", android)).toBe(true);
+  expect(defaultHomeLayout(android)).toBe("cards");
 
   const windows = getPlatformCapabilities("windows", true);
   expect(windows.isAndroid).toBe(false);
@@ -43,6 +45,7 @@ test("getPlatformCapabilities gates desktop-only features on Android", () => {
   expect(windows.desktopSerialAndFlash).toBe(true);
   expect(isSettingsRouteSupported("/settings/driver", windows)).toBe(true);
   expect(isSettingsRouteSupported("/settings/keybinds", windows)).toBe(true);
+  expect(defaultHomeLayout(windows)).toBe("table");
   expect(isSettingsRouteSupported("/settings/serial", windows)).toBe(true);
 });
 

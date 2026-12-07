@@ -43,6 +43,13 @@ export function getPlatformCapabilities(
   };
 }
 
+/** Returns the default Home tracker list layout for the given platform. */
+export function defaultHomeLayout(
+  caps: PlatformCapabilities = getPlatformCapabilities(),
+): "cards" | "table" {
+  return caps.isMobile ? "cards" : "table";
+}
+
 /** Returns whether a settings route is supported on the given platform. */
 export function isSettingsRouteSupported(
   route: SettingsRoute,

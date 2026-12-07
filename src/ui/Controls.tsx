@@ -162,8 +162,8 @@ function SliderOnAxis(props: SliderProps & { axis: NonNullable<SliderProps["axis
     <BaseSlider
       {...rest}
       axis={own.axis}
-      class={`${vertical ? "items-center gap-2 min-w-7 pointer-coarse:min-w-12" : "flex-row items-center gap-2 min-h-7 pointer-coarse:min-h-12"} disabled:opacity-50 ${own.class ?? ""}`}
-      trackClass={vertical ? "flex-1 w-7 items-center py-2 pointer-coarse:w-12" : "flex-1 h-7 justify-center px-2 pointer-coarse:h-12"}
+      class={`${vertical ? "items-center gap-2 min-w-7 pointer-coarse:min-w-10" : "flex-row items-center gap-2 min-h-7 pointer-coarse:min-h-10"} disabled:opacity-50 ${own.class ?? ""}`}
+      trackClass={vertical ? "flex-1 w-7 items-center py-2 pointer-coarse:w-10" : "flex-1 h-7 justify-center px-2 pointer-coarse:h-10"}
       indicatorClass={vertical ? "h-full w-1.5 rounded-full bg-input" : "w-full h-1.5 rounded-full bg-input"}
       rangeClass="rounded-full bg-primary"
       thumbClass={`size-4 rounded-full border border-ring bg-primary-foreground hover:bg-ring active:opacity-75 data-dragging:scale-110 data-dragging:bg-ring ${focusRing} ${controlMotion}`}
@@ -195,7 +195,7 @@ const stepWidths = { sm: "w-7", md: "w-8", lg: "w-10" } satisfies Record<Control
 /** Numeric entry with native parsing, keyboard interaction and stepper actions. */
 export function NumberInput(props: NumberInputProps) {
   const [own, rest] = split(props, ["class", "size"]);
-  const stepClass = computed(() => `${stepButton} ${stepWidths[own.size ?? "md"]} pointer-coarse:min-w-12`);
+  const stepClass = computed(() => `${stepButton} ${stepWidths[own.size ?? "md"]} pointer-coarse:min-w-10`);
   return (
     <BaseNumberInput
       {...rest}
