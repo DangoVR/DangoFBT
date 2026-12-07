@@ -106,11 +106,22 @@ pub(crate) struct ActiveFeed {
 }
 
 #[derive(Debug, Clone)]
-struct PendingReset {
+pub(crate) struct PendingReset {
+    version: WireVersion,
     tx_id: Option<u32>,
     kind: ResetType,
     body_parts: Vec<u8>,
     due_at: Instant,
+}
+
+impl PendingReset {
+    pub(crate) fn due_at(&self) -> Instant {
+        self.due_at
+    }
+
+    pub(crate) fn execute(self, engine: &EngineHandle) {
+        let _ = execute_reset_command(engine, self.version, self.kind, &self.body_parts);
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,6 +148,7 @@ pub(crate) struct Session {
     version: WireVersion,
     active_feeds: Vec<ActiveFeed>,
     pending_reset: Option<PendingReset>,
+    reset_activity: bool,
     subscribe_routing: bool,
     last_routing: Option<OwnedBoneRouting>,
     telemetry_active: bool,
@@ -179,6 +191,14 @@ impl Session {
         };
         let version = requests.version.unwrap_or(version);
         self.dispatch_requests(requests, engine, version, driver_connected, now)
+    }
+
+    pub(crate) fn take_pending_reset(&mut self) -> Option<PendingReset> {
+        self.pending_reset.take()
+    }
+
+    pub(crate) fn take_reset_activity(&mut self) -> bool {
+        std::mem::take(&mut self.reset_activity)
     }
 
     pub(crate) fn next_feed_wait(&self, now: Instant) -> Option<Duration> {
@@ -1408,9 +1428,11 @@ impl Session {
                     body_parts,
                     delay,
                 } => {
+                    self.reset_activity = true;
                     if let Some(delay_secs) = delay.filter(|d| d.is_finite() && *d > 0.0) {
                         let wait = Duration::from_secs_f32(delay_secs).min(MAX_RESET_DELAY);
                         if let Some(prev) = self.pending_reset.replace(PendingReset {
+                            version,
                             tx_id: request.tx_id,
                             kind,
                             body_parts: body_parts.to_vec(),
@@ -1439,6 +1461,7 @@ impl Session {
                     }
                 }
                 Request::CancelReset => {
+                    self.reset_activity = true;
                     if let Some(prev) = self.pending_reset.take() {
                         canceled_resets.push((
                             request.tx_id.or(prev.tx_id),

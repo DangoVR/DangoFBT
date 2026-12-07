@@ -74,8 +74,12 @@ pub(crate) struct HttpConnection<'a> {
 }
 
 impl HttpConnection<'_> {
+    pub(crate) fn is_stopping(&self) -> bool {
+        self.control.is_stopping() || self.stopping.load(Ordering::Relaxed)
+    }
+
     fn check_stopping(&self) -> io::Result<()> {
-        if self.control.is_stopping() || self.stopping.load(Ordering::Relaxed) {
+        if self.is_stopping() {
             return Err(io::Error::new(
                 io::ErrorKind::ConnectionAborted,
                 "server stopping",

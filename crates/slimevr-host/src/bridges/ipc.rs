@@ -13,6 +13,22 @@ pub(crate) use desktop_ipc::DesktopIpc;
 
 const IPC_POLL: Duration = Duration::from_millis(4);
 const IPC_IDLE_POLL: Duration = Duration::from_millis(50);
+const MAX_QUEUED_OUTPUT: usize = slimevr_protocol::ipc::DESKTOP_IPC_MAX_FRAME_BYTES * 2;
+const MAX_READS_PER_EXCHANGE: usize = 16;
+const WRITE_FAILED_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct PollInterest {
+    pub(crate) read: bool,
+    pub(crate) write: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExchangeAction {
+    Keep,
+    CloseGraceful,
+    CloseError,
+}
 
 /// Resolves the socket path used by SolarXR desktop clients.
 pub fn desktop_ipc_socket_path(config_dir: &std::path::Path) -> std::path::PathBuf {
@@ -75,13 +91,14 @@ pub(crate) fn run_desktop_ipc<S: Read + Write>(
     driver_ingress: IngressPort,
     driver_registry: Arc<crate::solarxr_rpc::DriverRegistry>,
     mut accept: impl FnMut() -> io::Result<S>,
-    mut wait: impl FnMut(&[&S], &[bool], Option<Duration>) -> io::Result<()>,
+    mut wait: impl FnMut(&[&S], &[PollInterest], Option<Duration>) -> io::Result<()>,
 ) -> io::Result<()> {
     use slimevr_protocol::ipc::{self, FrameDecoder};
 
     let mut clients: Vec<DesktopIpcClient<S>> = Vec::new();
     let mut active_names: Vec<String> = Vec::new();
-    let mut want_write: Vec<bool> = Vec::new();
+    let mut interests: Vec<PollInterest> = Vec::new();
+    let mut detached_reset: Option<crate::solarxr_rpc::PendingReset> = None;
     let mut scratch = [0; 8192];
     let mut last_keep_output: Option<bool> = None;
     while !control.is_stopping() {
@@ -116,6 +133,8 @@ pub(crate) fn run_desktop_ipc<S: Read + Write>(
                         driver,
                         output,
                         written: 0,
+                        read_eof: false,
+                        write_failed_at: None,
                     });
                 }
                 Err(error) if transient(&error) => break,
@@ -124,7 +143,7 @@ pub(crate) fn run_desktop_ipc<S: Read + Write>(
         }
         let mut idx = 0;
         while idx < clients.len() {
-            let keep = if clients.len() <= 1 {
+            let action = if clients.len() <= 1 {
                 clients[idx].exchange(&mut scratch, engine, &[])
             } else {
                 active_names.clear();
@@ -137,10 +156,18 @@ pub(crate) fn run_desktop_ipc<S: Read + Write>(
                 );
                 clients[idx].exchange(&mut scratch, engine, &active_names)
             };
-            if keep {
+            if clients[idx].session.take_reset_activity() {
+                detached_reset = None;
+            }
+            if action == ExchangeAction::Keep {
                 idx += 1;
             } else {
-                let removed = clients.remove(idx);
+                let mut removed = clients.remove(idx);
+                if action == ExchangeAction::CloseGraceful
+                    && let Some(pending) = removed.session.take_pending_reset()
+                {
+                    detached_reset = Some(pending);
+                }
                 if let Some(driver_name) = removed.driver.driver_name() {
                     control.logs().info(
                         "desktop-ipc",
@@ -160,6 +187,13 @@ pub(crate) fn run_desktop_ipc<S: Read + Write>(
             break;
         }
         let now = Instant::now();
+        if detached_reset
+            .as_ref()
+            .is_some_and(|pending| now >= pending.due_at())
+            && let Some(pending) = detached_reset.take()
+        {
+            pending.execute(engine);
+        }
         let has_driver = clients
             .iter()
             .any(|client| client.driver.driver_name().is_some());
@@ -168,15 +202,31 @@ pub(crate) fn run_desktop_ipc<S: Read + Write>(
             .any(|client| client.session.has_routing_subscription());
         let next_session_wait = clients
             .iter()
-            .filter_map(|client| client.session.next_feed_wait(now))
+            .filter_map(|client| {
+                let feed_wait = client
+                    .write_failed_at
+                    .is_none()
+                    .then(|| client.session.next_feed_wait(now))
+                    .flatten();
+                let drain_wait = client.write_failed_at.map(|failed_at| {
+                    WRITE_FAILED_DRAIN_TIMEOUT
+                        .saturating_sub(now.saturating_duration_since(failed_at))
+                });
+                match (feed_wait, drain_wait) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (Some(a), None) | (None, Some(a)) => Some(a),
+                    (None, None) => None,
+                }
+            })
+            .chain(
+                detached_reset
+                    .as_ref()
+                    .map(|pending| pending.due_at().saturating_duration_since(now)),
+            )
             .min();
-        want_write.clear();
-        want_write.extend(
-            clients
-                .iter()
-                .map(|client| client.written < client.output.len()),
-        );
-        let has_pending_write = want_write.iter().any(|&pending| pending);
+        interests.clear();
+        interests.extend(clients.iter().map(DesktopIpcClient::poll_interest));
+        let has_pending_write = interests.iter().any(|interest| interest.write);
         let base_timeout = if has_driver || has_pending_write {
             IPC_POLL
         } else if has_routing_sub {
@@ -188,7 +238,7 @@ pub(crate) fn run_desktop_ipc<S: Read + Write>(
             wait.min(base_timeout).max(Duration::from_millis(1))
         });
         let streams: Vec<&S> = clients.iter().map(|client| &client.stream).collect();
-        wait(&streams, &want_write, Some(timeout))?;
+        wait(&streams, &interests, Some(timeout))?;
     }
     Ok(())
 }
@@ -200,6 +250,28 @@ struct DesktopIpcClient<S> {
     driver: crate::solarxr_rpc::DriverPeer,
     output: Vec<u8>,
     written: usize,
+    read_eof: bool,
+    write_failed_at: Option<Instant>,
+}
+
+impl<S> DesktopIpcClient<S> {
+    fn pending_output(&self) -> usize {
+        self.output.len().saturating_sub(self.written)
+    }
+
+    fn mark_write_failed(&mut self, now: Instant) {
+        self.write_failed_at.get_or_insert(now);
+        self.output.clear();
+        self.written = 0;
+    }
+
+    fn poll_interest(&self) -> PollInterest {
+        PollInterest {
+            read: !self.read_eof
+                && (self.write_failed_at.is_some() || self.pending_output() < MAX_QUEUED_OUTPUT),
+            write: self.write_failed_at.is_none() && self.written < self.output.len(),
+        }
+    }
 }
 
 impl<S: Read + Write> DesktopIpcClient<S> {
@@ -208,74 +280,117 @@ impl<S: Read + Write> DesktopIpcClient<S> {
         scratch: &mut [u8],
         engine: &EngineHandle,
         other_drivers: &[String],
-    ) -> bool {
+    ) -> ExchangeAction {
         use slimevr_protocol::ipc;
 
+        let now = Instant::now();
         if self.written == self.output.len() {
             self.output.clear();
             self.written = 0;
-            match self.stream.read(scratch) {
-                Ok(0) => return false,
-                Ok(count) => {
-                    let mut output_error = false;
-                    if self
-                        .decoder
-                        .push(&scratch[..count], |payload| {
-                            let driver_reply =
-                                self.driver.handle_incoming(payload, engine, |name| {
-                                    other_drivers.iter().any(|other| other == name)
-                                });
-                            if !driver_reply.is_empty()
-                                && ipc::encode(&driver_reply, &mut self.output).is_err()
-                            {
-                                output_error = true;
-                            }
-                            let driver_connected = self.driver.driver_name().is_some()
-                                || engine.calibration_status().driver_connected;
-                            let response = self.session.handle_bundle_with_driver(
-                                payload,
-                                engine,
-                                driver_connected,
-                            );
-                            if !response.is_empty()
-                                && ipc::encode(&response, &mut self.output).is_err()
-                            {
-                                output_error = true;
-                            }
-                        })
-                        .is_err()
-                        || output_error
-                    {
-                        return false;
+        } else if self.written > 0 && self.written.saturating_mul(2) >= self.output.len() {
+            self.output.drain(..self.written);
+            self.written = 0;
+        }
+
+        // Read and dispatch incoming frames before writing outbound data so a short-lived client
+        // that writes a request and closes immediately is never dropped on a write error before
+        // its request is read.
+        if !self.read_eof {
+            let mut reads = 0;
+            while reads < MAX_READS_PER_EXCHANGE
+                && (self.write_failed_at.is_some() || self.pending_output() < MAX_QUEUED_OUTPUT)
+            {
+                reads += 1;
+                match self.stream.read(scratch) {
+                    Ok(0) => {
+                        self.read_eof = true;
+                        break;
+                    }
+                    Ok(count) => {
+                        let mut output_error = false;
+                        let write_open = self.write_failed_at.is_none();
+                        if self
+                            .decoder
+                            .push(&scratch[..count], |payload| {
+                                let driver_reply =
+                                    self.driver.handle_incoming(payload, engine, |name| {
+                                        other_drivers.iter().any(|other| other == name)
+                                    });
+                                if write_open
+                                    && !driver_reply.is_empty()
+                                    && ipc::encode(&driver_reply, &mut self.output).is_err()
+                                {
+                                    output_error = true;
+                                }
+                                let driver_connected = self.driver.driver_name().is_some()
+                                    || engine.calibration_status().driver_connected;
+                                let response = self.session.handle_bundle_with_driver(
+                                    payload,
+                                    engine,
+                                    driver_connected,
+                                );
+                                if write_open
+                                    && !response.is_empty()
+                                    && ipc::encode(&response, &mut self.output).is_err()
+                                {
+                                    output_error = true;
+                                }
+                            })
+                            .is_err()
+                            || output_error
+                        {
+                            return ExchangeAction::CloseError;
+                        }
+                    }
+                    Err(error) if transient(&error) => break,
+                    Err(_) => {
+                        self.read_eof = true;
+                        self.mark_write_failed(now);
+                        break;
                     }
                 }
-                Err(error) if transient(&error) => {}
-                Err(_) => return false,
             }
+        }
+
+        if !self.read_eof && self.write_failed_at.is_none() && self.written == self.output.len() {
             let outgoing = self.driver.poll_outgoing(engine);
             if !outgoing.is_empty() && ipc::encode(&outgoing, &mut self.output).is_err() {
-                return false;
+                return ExchangeAction::CloseError;
             }
             let driver_connected =
                 self.driver.driver_name().is_some() || engine.calibration_status().driver_connected;
             let due = self
                 .session
-                .poll_due_with_driver(engine, driver_connected, Instant::now());
+                .poll_due_with_driver(engine, driver_connected, now);
             if !due.is_empty() && ipc::encode(&due, &mut self.output).is_err() {
-                return false;
+                return ExchangeAction::CloseError;
             }
         }
-        if self.written == self.output.len() {
-            return true;
-        }
-        match self.stream.write(&self.output[self.written..]) {
-            Ok(0) => false,
-            Ok(count) => {
-                self.written += count;
-                true
+
+        if self.write_failed_at.is_none() && self.written < self.output.len() {
+            match self.stream.write(&self.output[self.written..]) {
+                Ok(0) => self.mark_write_failed(now),
+                Ok(count) => {
+                    self.written += count;
+                    if self.written == self.output.len() {
+                        self.output.clear();
+                        self.written = 0;
+                    }
+                }
+                Err(error) if transient(&error) => {}
+                Err(_) => self.mark_write_failed(now),
             }
-            Err(error) => transient(&error),
         }
+
+        if self.read_eof && (self.write_failed_at.is_some() || self.written == self.output.len()) {
+            return ExchangeAction::CloseGraceful;
+        }
+        if let Some(failed_at) = self.write_failed_at
+            && now.saturating_duration_since(failed_at) >= WRITE_FAILED_DRAIN_TIMEOUT
+        {
+            return ExchangeAction::CloseGraceful;
+        }
+        ExchangeAction::Keep
     }
 }
 
@@ -290,7 +405,7 @@ mod desktop_ipc {
     use std::path::{Path, PathBuf};
     use std::time::Duration;
 
-    use super::{desktop_ipc_socket_path, run_desktop_ipc};
+    use super::{PollInterest, desktop_ipc_socket_path, run_desktop_ipc};
     use crate::runtime::Control;
     use crate::{EngineHandle, IngressPort};
 
@@ -319,7 +434,7 @@ mod desktop_ipc {
     fn wait_ready(
         listener: &UnixListener,
         clients: &[&UnixStream],
-        want_write: &[bool],
+        interests: &[PollInterest],
         timeout: Option<Duration>,
     ) -> io::Result<()> {
         let mut fds = Vec::with_capacity(1 + clients.len());
@@ -328,10 +443,17 @@ mod desktop_ipc {
             events: POLLIN,
             revents: 0,
         });
-        for (client, &write) in clients.iter().zip(want_write) {
+        for (client, interest) in clients.iter().zip(interests) {
+            let mut events = 0;
+            if interest.read {
+                events |= POLLIN;
+            }
+            if interest.write {
+                events |= POLLOUT;
+            }
             fds.push(PollFd {
                 fd: client.as_raw_fd(),
-                events: if write { POLLIN | POLLOUT } else { POLLIN },
+                events,
                 revents: 0,
             });
         }
@@ -413,10 +535,229 @@ mod desktop_ipc {
                     stream.set_nonblocking(true)?;
                     Ok(stream)
                 },
-                |clients, want_write, timeout| {
-                    wait_ready(&self.listener, clients, want_write, timeout)
+                |clients, interests, timeout| {
+                    wait_ready(&self.listener, clients, interests, timeout)
                 },
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slimevr_protocol::ipc;
+    use slimevr_protocol::solarxr::{self, ResetType};
+    use slimevr_state::ResetFeedbackKind;
+    use std::collections::VecDeque;
+    use std::time::SystemTime;
+
+    struct ScriptedStream {
+        reads: VecDeque<io::Result<Vec<u8>>>,
+        writes: VecDeque<io::Result<usize>>,
+        written_bytes: Vec<u8>,
+    }
+
+    impl Read for ScriptedStream {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            match self.reads.pop_front() {
+                Some(Ok(chunk)) => {
+                    let len = chunk.len().min(buf.len());
+                    buf[..len].copy_from_slice(&chunk[..len]);
+                    if len < chunk.len() {
+                        self.reads.push_front(Ok(chunk[len..].to_vec()));
+                    }
+                    Ok(len)
+                }
+                Some(Err(err)) => Err(err),
+                None => Ok(0),
+            }
+        }
+    }
+
+    impl Write for ScriptedStream {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            match self.writes.pop_front() {
+                Some(Ok(count)) => {
+                    let count = count.min(buf.len());
+                    self.written_bytes.extend_from_slice(&buf[..count]);
+                    Ok(count)
+                }
+                Some(Err(err)) => Err(err),
+                None => {
+                    self.written_bytes.extend_from_slice(buf);
+                    Ok(buf.len())
+                }
+            }
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn test_server(tag: &str) -> (std::path::PathBuf, crate::RunningServer) {
+        let nanos = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "slimevr_ipc_unit_{tag}_{}_{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let options = crate::HostOptions {
+            config_dir: dir.clone(),
+            udp_tracker_port: 0,
+            solarxr_ws_port: None,
+            enable_desktop_ipc: false,
+            enable_hid: false,
+            auto_allow_unknown_udp: true,
+            enable_oscquery: false,
+            bindings_provider_auto_start: false,
+            bind_loopback_only: true,
+        };
+        let server = crate::RunningServer::start(options).unwrap();
+        (dir, server)
+    }
+
+    #[test]
+    fn write_failure_keeps_draining_pending_incoming_reset_until_eof() {
+        let (dir, server) = test_server("drain_after_epipe");
+        let engine = server.handle();
+        let before = engine.latest_overview().last_reset.map_or(0, |r| r.seq);
+
+        let mut reset_frame = Vec::new();
+        ipc::encode(
+            &solarxr::encode_reset_request(Some(1), ResetType::Full, &[], None),
+            &mut reset_frame,
+        )
+        .unwrap();
+
+        let mut driver = crate::solarxr_rpc::DriverPeer::with_registry(
+            server.mint_ingress(slimevr_domain::TransportOrigin::Driver),
+            Arc::new(crate::solarxr_rpc::DriverRegistry::default()),
+        );
+        let mut initial_output = Vec::new();
+        ipc::encode(&driver.sync_enabled(true), &mut initial_output).unwrap();
+        assert!(!initial_output.is_empty());
+
+        // Turn 1: read returns WouldBlock while write(HandshakeAvailable) hits BrokenPipe.
+        // Turn 2: buffered ResetRequest arrives, followed by EOF.
+        let mut client = DesktopIpcClient {
+            stream: ScriptedStream {
+                reads: VecDeque::from([
+                    Err(io::Error::from(io::ErrorKind::WouldBlock)),
+                    Ok(reset_frame),
+                    Ok(Vec::new()),
+                ]),
+                writes: VecDeque::from([Err(io::Error::from(io::ErrorKind::BrokenPipe))]),
+                written_bytes: Vec::new(),
+            },
+            decoder: ipc::FrameDecoder::new(),
+            session: crate::solarxr_rpc::Session::default(),
+            driver,
+            output: initial_output,
+            written: 0,
+            read_eof: false,
+            write_failed_at: None,
+        };
+        let mut scratch = [0u8; 8192];
+
+        assert_eq!(
+            client.exchange(&mut scratch, &engine, &[]),
+            ExchangeAction::Keep
+        );
+        assert!(client.write_failed_at.is_some());
+        assert!(client.output.is_empty());
+        assert!(client.poll_interest().read);
+        assert!(!client.poll_interest().write);
+
+        assert_eq!(
+            client.exchange(&mut scratch, &engine, &[]),
+            ExchangeAction::CloseGraceful
+        );
+        let after = engine.latest_overview().last_reset.expect("reset executed");
+        assert!(after.seq > before);
+        assert_eq!(after.kind, ResetFeedbackKind::Full);
+
+        server.shutdown().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn half_close_flushes_reply_before_closing_and_half_open_write_failure_expires() {
+        let (dir, server) = test_server("half_close");
+        let engine = server.handle();
+
+        // 1. Client sends a Heartbeat then half-closes its write side (EOF).
+        // Server must flush the pending Heartbeat response across a transient WouldBlock.
+        let mut req_frame = Vec::new();
+        ipc::encode(
+            &solarxr::encode_bone_routing_request(Some(7)),
+            &mut req_frame,
+        )
+        .unwrap();
+        let mut client = DesktopIpcClient {
+            stream: ScriptedStream {
+                reads: VecDeque::from([Ok(req_frame), Ok(Vec::new())]),
+                writes: VecDeque::from([Err(io::Error::from(io::ErrorKind::WouldBlock))]),
+                written_bytes: Vec::new(),
+            },
+            decoder: ipc::FrameDecoder::new(),
+            session: crate::solarxr_rpc::Session::default(),
+            driver: crate::solarxr_rpc::DriverPeer::with_registry(
+                server.mint_ingress(slimevr_domain::TransportOrigin::Driver),
+                Arc::new(crate::solarxr_rpc::DriverRegistry::default()),
+            ),
+            output: Vec::new(),
+            written: 0,
+            read_eof: false,
+            write_failed_at: None,
+        };
+        let mut scratch = [0u8; 8192];
+
+        assert_eq!(
+            client.exchange(&mut scratch, &engine, &[]),
+            ExchangeAction::Keep
+        );
+        assert!(client.read_eof);
+        assert!(!client.poll_interest().read);
+        assert!(client.poll_interest().write);
+
+        assert_eq!(
+            client.exchange(&mut scratch, &engine, &[]),
+            ExchangeAction::CloseGraceful
+        );
+        assert!(
+            !client.stream.written_bytes.is_empty(),
+            "half-closed client must receive its reply before disconnect"
+        );
+
+        // 2. Peer whose write side broke but read side never sends EOF must expire cleanly.
+        let mut zombie = DesktopIpcClient {
+            stream: ScriptedStream {
+                reads: VecDeque::from([Err(io::Error::from(io::ErrorKind::WouldBlock))]),
+                writes: VecDeque::new(),
+                written_bytes: Vec::new(),
+            },
+            decoder: ipc::FrameDecoder::new(),
+            session: crate::solarxr_rpc::Session::default(),
+            driver: crate::solarxr_rpc::DriverPeer::with_registry(
+                server.mint_ingress(slimevr_domain::TransportOrigin::Driver),
+                Arc::new(crate::solarxr_rpc::DriverRegistry::default()),
+            ),
+            output: Vec::new(),
+            written: 0,
+            read_eof: false,
+            write_failed_at: Some(Instant::now() - WRITE_FAILED_DRAIN_TIMEOUT),
+        };
+        assert_eq!(
+            zombie.exchange(&mut scratch, &engine, &[]),
+            ExchangeAction::CloseGraceful
+        );
+
+        server.shutdown().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

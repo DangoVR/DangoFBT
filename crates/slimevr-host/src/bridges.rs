@@ -17,7 +17,7 @@ pub(super) use ipc::DesktopIpc;
     unused_imports,
     reason = "used by crate::windows_ipc on Windows; preserve original bridges pub(super) surface"
 )]
-pub(super) use ipc::run_desktop_ipc;
+pub(super) use ipc::{PollInterest, run_desktop_ipc};
 pub(super) use osc::VrchatOscSharedState;
 pub(super) use pose::{PoseBridge, pose_origin, pose_thread_name};
 pub(super) use recording::{RecordingSink, recording_queue};

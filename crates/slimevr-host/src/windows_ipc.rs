@@ -10,7 +10,7 @@ use std::ptr;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use crate::bridges::{desktop_ipc_socket_path, run_desktop_ipc};
+use crate::bridges::{PollInterest, desktop_ipc_socket_path, run_desktop_ipc};
 use crate::runtime::Control;
 use crate::{EngineHandle, IngressPort};
 
@@ -381,9 +381,7 @@ impl DesktopIpc {
             driver_ingress,
             driver_registry,
             || self.listener.accept(),
-            |clients, want_write, timeout| {
-                poll_sockets(&self.listener, clients, want_write, timeout)
-            },
+            |clients, interests, timeout| poll_sockets(&self.listener, clients, interests, timeout),
         )
     }
 }
@@ -391,7 +389,7 @@ impl DesktopIpc {
 fn poll_sockets(
     listener: &Socket,
     clients: &[&WinUnixStream],
-    want_write: &[bool],
+    interests: &[PollInterest],
     timeout: Option<Duration>,
 ) -> io::Result<()> {
     let mut fds = Vec::with_capacity(1 + clients.len());
@@ -400,10 +398,17 @@ fn poll_sockets(
         events: POLLIN,
         revents: 0,
     });
-    for (client, &write) in clients.iter().zip(want_write) {
+    for (client, interest) in clients.iter().zip(interests) {
+        let mut events = 0;
+        if interest.read {
+            events |= POLLIN;
+        }
+        if interest.write {
+            events |= POLLOUT;
+        }
         fds.push(WsaPollFd {
             fd: client.socket.raw,
-            events: if write { POLLIN | POLLOUT } else { POLLIN },
+            events,
             revents: 0,
         });
     }

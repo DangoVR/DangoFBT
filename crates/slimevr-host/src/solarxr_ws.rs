@@ -20,6 +20,7 @@ const PROTOCOL_ERROR: u16 = 1002;
 const UNSUPPORTED_DATA: u16 = 1003;
 const INVALID_PAYLOAD: u16 = 1007;
 const TOO_LARGE: u16 = 1009;
+const WRITE_FAILED_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 pub(super) fn run(
@@ -267,6 +268,45 @@ fn read_header(connection: &mut HttpConnection<'_>) -> Result<Header, FrameError
     })
 }
 
+fn try_write_frame(
+    connection: &mut HttpConnection<'_>,
+    opcode: u8,
+    payload: &[u8],
+    write_failed_at: &mut Option<Instant>,
+) -> Result<(), FrameError> {
+    if write_failed_at.is_some() {
+        return Ok(());
+    }
+    match write_frame(connection, opcode, payload) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::ConnectionAborted => {
+            Err(FrameError::Io(error))
+        }
+        Err(_) => {
+            *write_failed_at = Some(Instant::now());
+            Ok(())
+        }
+    }
+}
+
+fn finish_detached_reset(
+    connection: &HttpConnection<'_>,
+    engine: &EngineHandle,
+    pending: Option<crate::solarxr_rpc::PendingReset>,
+) {
+    let Some(pending) = pending else {
+        return;
+    };
+    while !connection.is_stopping() {
+        let remaining = pending.due_at().saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            pending.execute(engine);
+            return;
+        }
+        std::thread::sleep(remaining.min(Duration::from_millis(20)));
+    }
+}
+
 fn exchange(
     connection: &mut HttpConnection<'_>,
     engine: &EngineHandle,
@@ -279,97 +319,179 @@ fn exchange(
     let mut filled = 0;
     let mut control = [0; 125];
     let mut fragmented = false;
-    loop {
+    let mut write_failed_at: Option<Instant> = None;
+    let outcome = loop {
         let now = Instant::now();
-        let driver_active = driver.driver_name().is_some();
-        let poll_timeout = if driver_active {
-            Some(Duration::from_millis(4))
-        } else if let Some(wait) = session.next_feed_wait(now) {
-            Some(
-                wait.min(Duration::from_millis(20))
-                    .max(Duration::from_millis(1)),
-            )
-        } else if session.has_routing_subscription() {
-            Some(Duration::from_millis(25))
+        if let Some(failed_at) = write_failed_at {
+            let remaining =
+                WRITE_FAILED_DRAIN_TIMEOUT.saturating_sub(now.saturating_duration_since(failed_at));
+            if remaining.is_zero() {
+                break Ok(());
+            }
+            match connection.has_incoming(remaining) {
+                Ok(true) => {}
+                Ok(false) => break Ok(()),
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset
+                    ) =>
+                {
+                    break Ok(());
+                }
+                Err(error) => break Err(FrameError::Io(error)),
+            }
         } else {
-            None
-        };
-        if let Some(poll_timeout) = poll_timeout
-            && !connection.has_incoming(poll_timeout)?
-        {
-            if driver_active {
-                let outgoing = driver.poll_outgoing(engine);
-                if outgoing.len() > MAX_PAYLOAD {
-                    return Err(FrameError::Close(TOO_LARGE));
+            let driver_active = driver.driver_name().is_some();
+            let poll_timeout = if driver_active {
+                Some(Duration::from_millis(4))
+            } else if let Some(wait) = session.next_feed_wait(now) {
+                Some(
+                    wait.min(Duration::from_millis(20))
+                        .max(Duration::from_millis(1)),
+                )
+            } else if session.has_routing_subscription() {
+                Some(Duration::from_millis(25))
+            } else {
+                None
+            };
+            if let Some(poll_timeout) = poll_timeout {
+                let has_incoming = match connection.has_incoming(poll_timeout) {
+                    Ok(ready) => ready,
+                    Err(error) => break Err(FrameError::Io(error)),
+                };
+                if !has_incoming {
+                    if driver_active {
+                        let outgoing = driver.poll_outgoing(engine);
+                        if outgoing.len() > MAX_PAYLOAD {
+                            break Err(FrameError::Close(TOO_LARGE));
+                        }
+                        if !outgoing.is_empty()
+                            && let Err(error) =
+                                try_write_frame(connection, BINARY, &outgoing, &mut write_failed_at)
+                        {
+                            break Err(error);
+                        }
+                    }
+                    if write_failed_at.is_none() {
+                        let driver_connected = driver.driver_name().is_some()
+                            || engine.calibration_status().driver_connected;
+                        let update =
+                            session.poll_due_with_driver(engine, driver_connected, Instant::now());
+                        if update.len() > MAX_PAYLOAD {
+                            break Err(FrameError::Close(TOO_LARGE));
+                        }
+                        if !update.is_empty()
+                            && let Err(error) =
+                                try_write_frame(connection, BINARY, &update, &mut write_failed_at)
+                        {
+                            break Err(error);
+                        }
+                    }
+                    continue;
                 }
-                if !outgoing.is_empty() {
-                    write_frame(connection, BINARY, &outgoing)?;
-                }
             }
-            let driver_connected =
-                driver.driver_name().is_some() || engine.calibration_status().driver_connected;
-            let update = session.poll_due_with_driver(engine, driver_connected, Instant::now());
-            if update.len() > MAX_PAYLOAD {
-                return Err(FrameError::Close(TOO_LARGE));
-            }
-            if !update.is_empty() {
-                write_frame(connection, BINARY, &update)?;
-            }
-            continue;
         }
-        let Header { fin, opcode, len } = read_header(connection)?;
+        let Header { fin, opcode, len } = match read_header(connection) {
+            Ok(header) => header,
+            Err(FrameError::Io(error))
+                if write_failed_at.is_some()
+                    && matches!(
+                        error.kind(),
+                        io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset
+                    ) =>
+            {
+                break Ok(());
+            }
+            Err(error) => break Err(error),
+        };
         match opcode {
             BINARY if !fragmented => {}
             CONTINUATION if fragmented => {}
-            0x1 if !fragmented => return Err(FrameError::Close(UNSUPPORTED_DATA)),
+            0x1 if !fragmented => break Err(FrameError::Close(UNSUPPORTED_DATA)),
             CLOSE | PING | PONG => {
                 let payload = &mut control[..len];
-                read_payload(connection, payload)?;
+                if let Err(error) = read_payload(connection, payload) {
+                    break Err(FrameError::Io(error));
+                }
                 match opcode {
                     CLOSE => {
-                        validate_close(payload)?;
-                        write_frame(connection, CLOSE, payload)?;
-                        return Ok(());
+                        if let Err(error) = validate_close(payload) {
+                            break Err(error);
+                        }
+                        let _ = try_write_frame(connection, CLOSE, payload, &mut write_failed_at);
+                        break Ok(());
                     }
-                    PING => write_frame(connection, PONG, payload)?,
+                    PING => {
+                        if let Err(error) =
+                            try_write_frame(connection, PONG, payload, &mut write_failed_at)
+                        {
+                            break Err(error);
+                        }
+                    }
                     _ => {}
                 }
                 continue;
             }
-            _ => return Err(FrameError::Close(PROTOCOL_ERROR)),
+            _ => break Err(FrameError::Close(PROTOCOL_ERROR)),
         }
         let end = filled + len;
         if end > MAX_PAYLOAD {
-            return Err(FrameError::Close(TOO_LARGE));
+            break Err(FrameError::Close(TOO_LARGE));
         }
         if binary.len() < end {
             binary.resize(end, 0);
         }
-        read_payload(connection, &mut binary[filled..end])?;
+        if let Err(error) = read_payload(connection, &mut binary[filled..end]) {
+            break Err(FrameError::Io(error));
+        }
         fragmented = !fin;
         if fin {
             let driver_reply = driver.handle_incoming(&binary[..end], engine, |_| false);
-            if driver_reply.len() > MAX_PAYLOAD {
-                return Err(FrameError::Close(TOO_LARGE));
-            }
-            if !driver_reply.is_empty() {
-                write_frame(connection, BINARY, &driver_reply)?;
+            if write_failed_at.is_none() {
+                if driver_reply.len() > MAX_PAYLOAD {
+                    break Err(FrameError::Close(TOO_LARGE));
+                }
+                if !driver_reply.is_empty()
+                    && let Err(error) =
+                        try_write_frame(connection, BINARY, &driver_reply, &mut write_failed_at)
+                {
+                    break Err(error);
+                }
             }
             let driver_connected =
                 driver.driver_name().is_some() || engine.calibration_status().driver_connected;
             let response =
                 session.handle_bundle_with_driver(&binary[..end], engine, driver_connected);
-            if response.len() > MAX_PAYLOAD {
-                return Err(FrameError::Close(TOO_LARGE));
-            }
-            if !response.is_empty() {
-                write_frame(connection, BINARY, &response)?;
+            if write_failed_at.is_none() {
+                if response.len() > MAX_PAYLOAD {
+                    break Err(FrameError::Close(TOO_LARGE));
+                }
+                if !response.is_empty()
+                    && let Err(error) =
+                        try_write_frame(connection, BINARY, &response, &mut write_failed_at)
+                {
+                    break Err(error);
+                }
             }
             filled = 0;
         } else {
             filled = end;
         }
+    };
+    let should_finish_reset = matches!(&outcome, Ok(()))
+        || matches!(
+            &outcome,
+            Err(FrameError::Io(error))
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset
+                )
+        );
+    if should_finish_reset {
+        finish_detached_reset(connection, engine, session.take_pending_reset());
     }
+    outcome
 }
 
 fn read_payload(connection: &mut HttpConnection<'_>, bytes: &mut [u8]) -> io::Result<()> {

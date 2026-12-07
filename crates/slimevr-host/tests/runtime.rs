@@ -1824,3 +1824,214 @@ fn driver_receives_bone_routing_on_handshake_tracker_assignment_and_rpc_request(
     drop(driver);
     server.shutdown().unwrap();
 }
+
+#[test]
+fn desktop_ipc_processes_fire_and_forget_and_half_closed_solarxr_requests() {
+    #[cfg(unix)]
+    use std::net::Shutdown;
+    #[cfg(unix)]
+    use std::os::unix::net::UnixStream;
+
+    use slimevr_protocol::ipc;
+
+    const IPC_FIRE_FORGET_CHILD: &str = "SLIMEVR_HOST_IPC_FIRE_FORGET_CHILD";
+    if std::env::var_os(IPC_FIRE_FORGET_CHILD).is_none() {
+        let dir = TempDir::new();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "desktop_ipc_processes_fire_and_forget_and_half_closed_solarxr_requests",
+                "--nocapture",
+            ])
+            .env(IPC_FIRE_FORGET_CHILD, "1")
+            .env(
+                if cfg!(windows) {
+                    "TEMP"
+                } else {
+                    "XDG_RUNTIME_DIR"
+                },
+                dir.path(),
+            )
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "desktop IPC fire-and-forget test subprocess failed:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        return;
+    }
+
+    let dir = TempDir::new();
+    let server = RunningServer::start(HostOptions {
+        enable_desktop_ipc: true,
+        ..dir.options()
+    })
+    .unwrap();
+    seed_solarxr_tracker(&server);
+    let engine = server.handle();
+    let path = server.ipc_path().unwrap().to_owned();
+    assert!(
+        engine.persistent_snapshot().settings().driver_enabled(),
+        "default config must enable driver so HandshakeAvailable is queued on accept"
+    );
+
+    // 1. Fire-and-forget ResetRequest without reading HandshakeAvailable (SlimeVR-Server#1974).
+    let mut reset_frame = Vec::new();
+    ipc::encode(
+        &solarxr::encode_reset_request(Some(1), solarxr::ResetType::Full, &[], None),
+        &mut reset_frame,
+    )
+    .unwrap();
+    for round in 0..8 {
+        let before = engine.latest_overview().last_reset.map_or(0, |r| r.seq);
+        #[cfg(unix)]
+        {
+            let mut client = UnixStream::connect(&path).unwrap();
+            client.write_all(&reset_frame).unwrap();
+            drop(client);
+        }
+        #[cfg(windows)]
+        {
+            let mut client = slimevr_host::connect_desktop_ipc(&path).unwrap();
+            client.write_all(&reset_frame).unwrap();
+            drop(client);
+        }
+        eventually(&format!("fire-and-forget IPC reset round {round}"), || {
+            engine
+                .latest_overview()
+                .last_reset
+                .filter(|r| r.seq > before)
+        });
+    }
+
+    // 2. Fire-and-forget delayed ResetRequest still executes after immediate disconnect.
+    let before_delayed = engine.latest_overview().last_reset.map_or(0, |r| r.seq);
+    let mut delayed_frame = Vec::new();
+    ipc::encode(
+        &solarxr::encode_reset_request(Some(2), solarxr::ResetType::Yaw, &[], Some(0.06)),
+        &mut delayed_frame,
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        let mut client = UnixStream::connect(&path).unwrap();
+        client.write_all(&delayed_frame).unwrap();
+        drop(client);
+    }
+    #[cfg(windows)]
+    {
+        let mut client = slimevr_host::connect_desktop_ipc(&path).unwrap();
+        client.write_all(&delayed_frame).unwrap();
+        drop(client);
+    }
+    let delayed = eventually("fire-and-forget delayed IPC reset", || {
+        engine
+            .latest_overview()
+            .last_reset
+            .filter(|r| r.seq > before_delayed)
+    });
+    assert_eq!(delayed.kind, slimevr_state::ResetFeedbackKind::Yaw);
+
+    // 3. Half-closed client (shutdown Write) still receives its Heartbeat reply.
+    #[cfg(unix)]
+    {
+        let mut client = UnixStream::connect(&path).unwrap();
+        client.set_read_timeout(Some(TIMEOUT)).unwrap();
+        client.set_write_timeout(Some(TIMEOUT)).unwrap();
+        let mut len = [0u8; 4];
+        client.read_exact(&mut len).unwrap();
+        let mut announce = vec![0u8; u32::from_le_bytes(len) as usize - 4];
+        client.read_exact(&mut announce).unwrap();
+
+        let mut hb = Vec::new();
+        ipc::encode(&wire_fixture(HEARTBEAT_LEGACY), &mut hb).unwrap();
+        client.write_all(&hb).unwrap();
+        client.shutdown(Shutdown::Write).unwrap();
+
+        client.read_exact(&mut len).unwrap();
+        let mut reply = vec![0u8; u32::from_le_bytes(len) as usize - 4];
+        client.read_exact(&mut reply).unwrap();
+        assert_heartbeat(&reply, WireVersion::Legacy);
+    }
+
+    server.shutdown().unwrap();
+}
+
+#[test]
+fn solarxr_websocket_drains_buffered_frames_after_immediate_close() {
+    const UPGRADE: &[u8] = b"GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n\
+        Connection: keep-alive, Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+        Sec-WebSocket-Version: 13\r\n\r\n";
+    const MASK: [u8; 4] = [0x37, 0xfa, 0x21, 0x3d];
+
+    fn append_masked(out: &mut Vec<u8>, opcode: u8, payload: &[u8]) {
+        let len = payload.len();
+        out.push(opcode);
+        match len {
+            0..=125 => out.push(0x80 | len as u8),
+            126..=65_535 => {
+                out.push(0xfe);
+                out.extend_from_slice(&(len as u16).to_be_bytes());
+            }
+            _ => {
+                out.push(0xff);
+                out.extend_from_slice(&(len as u64).to_be_bytes());
+            }
+        }
+        out.extend_from_slice(&MASK);
+        out.extend(
+            payload
+                .iter()
+                .enumerate()
+                .map(|(i, byte)| byte ^ MASK[i % 4]),
+        );
+    }
+
+    let dir = TempDir::new();
+    let server = RunningServer::start(HostOptions {
+        solarxr_ws_port: Some(0),
+        ..dir.options()
+    })
+    .unwrap();
+    let engine = server.handle();
+    let addr = server.solarxr_ws_addr().unwrap();
+
+    for round in 0..5 {
+        let before = engine.latest_overview().last_reset.map_or(0, |r| r.seq);
+        let mut stream = connect_tcp(addr);
+        stream.write_all(UPGRADE).unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut header = String::new();
+        loop {
+            let start = header.len();
+            assert_ne!(reader.read_line(&mut header).unwrap(), 0);
+            if &header[start..] == "\r\n" {
+                break;
+            }
+        }
+        assert!(header.starts_with("HTTP/1.1 101 Switching Protocols\r\n"));
+
+        // Send a Heartbeat (triggers an outbound reply write that may fail once the peer closes)
+        // followed immediately by a ResetRequest, then drop the TCP stream without reading.
+        let mut batch = Vec::new();
+        append_masked(&mut batch, 0x82, &wire_fixture(HEARTBEAT_REWRITE));
+        append_masked(
+            &mut batch,
+            0x82,
+            &solarxr::encode_reset_request(Some(round + 1), solarxr::ResetType::Full, &[], None),
+        );
+        reader.get_mut().write_all(&batch).unwrap();
+        drop(reader);
+
+        eventually(&format!("fire-and-forget WS reset round {round}"), || {
+            engine
+                .latest_overview()
+                .last_reset
+                .filter(|r| r.seq > before)
+        });
+    }
+
+    server.shutdown().unwrap();
+}
