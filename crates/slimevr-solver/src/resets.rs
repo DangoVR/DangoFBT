@@ -177,12 +177,20 @@ pub struct ResetsManager {
     pub options: ResetOptions,
     pub step_mounting: StepMounting,
     last_full: Option<MonoTime>,
+    restored_full: bool,
     pending: Option<(ResetKind, MonoTime, Duration)>,
     lifecycle: ResetLifecycle,
     step_pending: bool,
 }
 
 impl ResetsManager {
+    /// Marks that persisted full-reset attitude alignment was restored for at least one tracker,
+    /// enabling immediate Yaw resets across app restarts while still requiring a fresh Full reset
+    /// before mounting calibration.
+    pub fn mark_restored_full_reset(&mut self) {
+        self.restored_full = true;
+    }
+
     /// Full reset enables yaw indefinitely and mounting for 120 seconds.
     pub fn availability(
         &self,
@@ -197,6 +205,9 @@ impl ResetsManager {
         }
         if trackers.is_empty() {
             return NoTrackers;
+        }
+        if matches!(kind, ResetKind::Yaw) && self.restored_full {
+            return Available;
         }
         let Some(last_full) = self.last_full else {
             return NeedsFullReset;

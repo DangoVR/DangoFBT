@@ -206,13 +206,26 @@ impl World {
                     .mounting_reset_orientation
                     .filter(|_| save_mounting)
                     .and_then(|xyzw| Rotation::try_from_xyzw(xyzw).ok());
+                let saved_full_attitude = config
+                    .full_reset_attitude
+                    .filter(|_| save_mounting)
+                    .and_then(|xyzw| Rotation::try_from_xyzw(xyzw).ok());
+                let saved_heading_correction = config
+                    .heading_correction
+                    .filter(|_| save_mounting)
+                    .and_then(|xyzw| Rotation::try_from_xyzw(xyzw).ok());
                 let assigned = self.trackers.get(key).and_then(|row| row.assigned_bone);
                 if let Some(input) = self.inputs.get_mut(&key) {
                     input.sync_reliable_reference(assigned);
                     input.manual_mounting = mounting;
                     let alignment = saved_alignment.unwrap_or_else(|| mounting.into_space());
                     input.calibration.heading_alignment = alignment;
-                    if input.position.is_some() {
+                    if let Some(attitude) = saved_full_attitude {
+                        input.calibration.attitude_alignment = attitude;
+                        if let Some(heading) = saved_heading_correction {
+                            input.calibration.heading_correction = heading;
+                        }
+                    } else if input.position.is_some() {
                         input.calibration.heading_correction = alignment;
                     }
                     input.yaw_smoothing = None;
@@ -234,6 +247,10 @@ impl World {
                     } else {
                         slimevr_solver::JointSensorAxes::default()
                     };
+                }
+                if saved_full_attitude.is_some() {
+                    let _ = self.trackers.complete_full_reset(key);
+                    self.calibration.resets.mark_restored_full_reset();
                 }
                 self.invalidate_stay_aligned_drift(key);
                 let mut updated_pos = None;

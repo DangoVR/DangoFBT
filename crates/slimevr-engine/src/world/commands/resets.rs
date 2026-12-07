@@ -205,9 +205,14 @@ impl World {
                 .expect("clear mounting target remained registered");
             if let TrackerIdentity::Persistent(id) = &identity
                 && let Some(config) = self.profiles.devices.trackers.get_mut(&id.to_string())
-                && (config.mounting_reset_orientation.is_some() || !config.joint_axes.is_empty())
+                && (config.mounting_reset_orientation.is_some()
+                    || config.full_reset_attitude.is_some()
+                    || config.heading_correction.is_some()
+                    || !config.joint_axes.is_empty())
             {
                 config.mounting_reset_orientation = None;
+                config.full_reset_attitude = None;
+                config.heading_correction = None;
                 config.joint_axes = JointAxesConfig::default();
                 saved = true;
             }
@@ -333,15 +338,17 @@ impl World {
                     .expect("reset target remained registered");
             }
             let clear_mounting = matches!(kind, Some(ResetKind::ClearMounting));
-            let save_mounting = self.profiles.settings.save_mounting_reset()
+            let save_enabled = self.profiles.settings.save_mounting_reset();
+            let save_mounting = save_enabled
                 && reset.mounting_applied
                 && matches!(kind, None | Some(ResetKind::MountingPose { .. }));
-            if (clear_mounting || save_mounting)
+            let save_full = save_enabled && matches!(kind, Some(ResetKind::Full));
+            let save_yaw = save_enabled && matches!(kind, Some(ResetKind::Yaw));
+            if (clear_mounting || save_mounting || save_full || save_yaw)
                 && let Some(row) = self.trackers.get(key)
                 && let TrackerIdentity::Persistent(id) = &row.identity
             {
-                let orientation = save_mounting.then(|| reset.calibration.heading_alignment.xyzw());
-                let config = if save_mounting {
+                let config = if save_mounting || save_full || save_yaw {
                     Some(
                         self.profiles
                             .devices
@@ -353,13 +360,44 @@ impl World {
                     self.profiles.devices.trackers.get_mut(&id.to_string())
                 };
                 if let Some(config) = config {
-                    if config.mounting_reset_orientation != orientation {
-                        config.mounting_reset_orientation = orientation;
-                        saved = true;
+                    if clear_mounting || save_mounting {
+                        let orientation =
+                            save_mounting.then(|| reset.calibration.heading_alignment.xyzw());
+                        if config.mounting_reset_orientation != orientation {
+                            config.mounting_reset_orientation = orientation;
+                            saved = true;
+                        }
+                        if !config.joint_axes.is_empty() {
+                            config.joint_axes = JointAxesConfig::default();
+                            saved = true;
+                        }
                     }
-                    if !config.joint_axes.is_empty() {
-                        config.joint_axes = JointAxesConfig::default();
-                        saved = true;
+                    if clear_mounting {
+                        if config.full_reset_attitude.is_some() {
+                            config.full_reset_attitude = None;
+                            saved = true;
+                        }
+                        if config.heading_correction.is_some() {
+                            config.heading_correction = None;
+                            saved = true;
+                        }
+                    } else if save_full {
+                        let attitude = Some(reset.calibration.attitude_alignment.xyzw());
+                        let heading = Some(reset.calibration.heading_correction.xyzw());
+                        if config.full_reset_attitude != attitude {
+                            config.full_reset_attitude = attitude;
+                            saved = true;
+                        }
+                        if config.heading_correction != heading {
+                            config.heading_correction = heading;
+                            saved = true;
+                        }
+                    } else if save_yaw {
+                        let heading = Some(reset.calibration.heading_correction.xyzw());
+                        if config.heading_correction != heading {
+                            config.heading_correction = heading;
+                            saved = true;
+                        }
                     }
                 }
             }

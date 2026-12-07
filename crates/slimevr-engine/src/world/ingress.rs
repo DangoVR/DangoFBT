@@ -508,9 +508,18 @@ impl World {
         let mounting = config
             .and_then(|config| Mounting::try_from_xyzw(config.mounting_orientation).ok())
             .unwrap_or(Mounting::IDENTITY);
+        let save_mounting = self.profiles.settings.save_mounting_reset();
         let saved_alignment = config
             .and_then(|config| config.mounting_reset_orientation)
-            .filter(|_| self.profiles.settings.save_mounting_reset())
+            .filter(|_| save_mounting)
+            .and_then(|xyzw| Rotation::try_from_xyzw(xyzw).ok());
+        let saved_full_attitude = config
+            .and_then(|config| config.full_reset_attitude)
+            .filter(|_| save_mounting)
+            .and_then(|xyzw| Rotation::try_from_xyzw(xyzw).ok());
+        let saved_heading_correction = config
+            .and_then(|config| config.heading_correction)
+            .filter(|_| save_mounting)
             .and_then(|xyzw| Rotation::try_from_xyzw(xyzw).ok());
         let saved_body_part = config.and_then(|config| config.body_part);
         let method = if saved_alignment.is_some() {
@@ -535,7 +544,7 @@ impl World {
         self.apply_registered_metadata_and_placement(
             key, identity, meta, origin, bone, method, revision,
         );
-        let tracker = self.build_registered_tracker_input(
+        let mut tracker = self.build_registered_tracker_input(
             channel,
             origin,
             at,
@@ -545,6 +554,14 @@ impl World {
             saved_alignment,
             bone,
         );
+        if let Some(attitude) = saved_full_attitude {
+            tracker.calibration.attitude_alignment = attitude;
+            if let Some(heading) = saved_heading_correction {
+                tracker.calibration.heading_correction = heading;
+            }
+            let _ = self.trackers.complete_full_reset(key);
+            self.calibration.resets.mark_restored_full_reset();
+        }
         self.finalize_tracker_registration(at, channel, key, origin, meta, tracker, solver);
     }
 

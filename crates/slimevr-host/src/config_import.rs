@@ -938,6 +938,8 @@ knownDevices:
                 custom_name: None,
                 mounting_orientation: [0.0, 0.0, 0.0, 1.0],
                 mounting_reset_orientation: Some([0.0, 1.0, 0.0, 0.0]),
+                full_reset_attitude: None,
+                heading_correction: None,
                 joint_axes: Default::default(),
                 mag_enabled: None,
                 bone_offsets: BTreeMap::from([(Bone::UpperChest, [0.05, 0.0, 0.0])]),

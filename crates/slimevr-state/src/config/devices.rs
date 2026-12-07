@@ -33,6 +33,8 @@ pub struct TrackerConfig {
     pub custom_name: Option<String>,
     pub mounting_orientation: [f32; 4],
     pub mounting_reset_orientation: Option<[f32; 4]>,
+    pub full_reset_attitude: Option<[f32; 4]>,
+    pub heading_correction: Option<[f32; 4]>,
     pub joint_axes: JointAxesConfig,
     pub mag_enabled: Option<bool>,
     pub bone_offsets: BTreeMap<Bone, [f32; 3]>,
@@ -45,6 +47,8 @@ impl Default for TrackerConfig {
             custom_name: None,
             mounting_orientation: [0.0, 0.0, 0.0, 1.0],
             mounting_reset_orientation: None,
+            full_reset_attitude: None,
+            heading_correction: None,
             joint_axes: JointAxesConfig::default(),
             mag_enabled: None,
             bone_offsets: BTreeMap::new(),
@@ -116,6 +120,8 @@ impl DevicesConfig {
         if tracker.body_part != bone {
             tracker.body_part = bone;
             tracker.mounting_reset_orientation = None;
+            tracker.full_reset_attitude = None;
+            tracker.heading_correction = None;
             tracker.joint_axes = JointAxesConfig::default();
         }
     }
@@ -128,6 +134,8 @@ impl DevicesConfig {
         let tracker = self.trackers.entry(id.to_string()).or_default();
         tracker.mounting_orientation = mounting.xyzw();
         tracker.mounting_reset_orientation = None;
+        tracker.full_reset_attitude = None;
+        tracker.heading_correction = None;
         tracker.joint_axes = JointAxesConfig::default();
     }
 
@@ -226,6 +234,12 @@ fn merge_tracker(
     if imp_tracker.mounting_reset_orientation.is_some() {
         existing.mounting_reset_orientation = imp_tracker.mounting_reset_orientation;
     }
+    if imp_tracker.full_reset_attitude.is_some() {
+        existing.full_reset_attitude = imp_tracker.full_reset_attitude;
+    }
+    if imp_tracker.heading_correction.is_some() {
+        existing.heading_correction = imp_tracker.heading_correction;
+    }
     if imp_tracker.joint_axes.proximal.is_some() {
         existing.joint_axes.proximal = imp_tracker.joint_axes.proximal;
     }
@@ -267,6 +281,14 @@ fn parse_tracker_entry(value: &Value) -> Result<TrackerConfig, ConfigError> {
         None | Some(Value::Null) => None,
         Some(value) => Some(coordinates(value, ["x", "y", "z", "w"])?),
     };
+    let full_reset_attitude = match fields.get("fullResetAttitude") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(coordinates(value, ["x", "y", "z", "w"])?),
+    };
+    let heading_correction = match fields.get("headingCorrection") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(coordinates(value, ["x", "y", "z", "w"])?),
+    };
     let joint_axes = match fields.get("jointAxes") {
         None | Some(Value::Null) => JointAxesConfig::default(),
         Some(value) => {
@@ -304,6 +326,8 @@ fn parse_tracker_entry(value: &Value) -> Result<TrackerConfig, ConfigError> {
         body_part,
         mounting_orientation,
         mounting_reset_orientation,
+        full_reset_attitude,
+        heading_correction,
         joint_axes,
         bone_offsets,
         custom_name: get_opt(fields, "customName", Value::as_str)?.map(str::to_owned),
@@ -382,6 +406,18 @@ fn encode_tracker(tracker: &TrackerConfig) -> Result<Value, ConfigError> {
         ),
         ("boneOffsets", Value::Object(bone_offsets)),
     ]);
+    if let Some(attitude) = tracker.full_reset_attitude {
+        encoded.insert(
+            "fullResetAttitude".to_owned(),
+            vector(["x", "y", "z", "w"], attitude)?,
+        );
+    }
+    if let Some(heading) = tracker.heading_correction {
+        encoded.insert(
+            "headingCorrection".to_owned(),
+            vector(["x", "y", "z", "w"], heading)?,
+        );
+    }
     if !tracker.joint_axes.is_empty() {
         let mut axes = Object::new();
         if let Some(proximal) = tracker.joint_axes.proximal {

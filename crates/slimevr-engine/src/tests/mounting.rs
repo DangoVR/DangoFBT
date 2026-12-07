@@ -588,23 +588,66 @@ fn save_mounting_reset_persists_per_tracker_id_across_restart() {
         .tracker(&hip_id)
         .and_then(|cfg| cfg.mounting_reset_orientation)
         .expect("mounting_reset_orientation should be persisted when saveMountingReset is enabled");
+    let saved_att = saved_snapshot
+        .devices()
+        .tracker(&hip_id)
+        .and_then(|cfg| cfg.full_reset_attitude)
+        .expect("full_reset_attitude should be persisted when saveMountingReset is enabled");
+    let saved_heading = saved_snapshot
+        .devices()
+        .tracker(&hip_id)
+        .and_then(|cfg| cfg.heading_correction)
+        .expect("heading_correction should be persisted when saveMountingReset is enabled");
 
-    // Restart with the saved snapshot: same tracker ID restores mounting_reset_orientation.
+    // Verify JSON round-trip preserves fullResetAttitude and headingCorrection.
+    let round_tripped_devices =
+        slimevr_state::DevicesConfig::from_json(&saved_snapshot.devices().to_json().unwrap())
+            .unwrap();
+    let rt_cfg = round_tripped_devices.tracker(&hip_id).unwrap();
+    assert_eq!(rt_cfg.full_reset_attitude, Some(saved_att));
+    assert_eq!(rt_cfg.heading_correction, Some(saved_heading));
+    let restart_snapshot = slimevr_state::PersistentSnapshot::from_profiles(
+        slimevr_domain::Revision(10),
+        saved_snapshot.global().clone(),
+        saved_snapshot.settings().clone(),
+        saved_snapshot.user().clone(),
+        round_tripped_devices,
+    );
+
+    // Restart with the saved snapshot: same tracker ID restores mounting + full/yaw alignment.
     let mut restarted = TrackingCore::with_snapshot(
         SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]),
-        &saved_snapshot,
+        &restart_snapshot,
     );
     let mut out2 = Collect::default();
     let mut ring2 = AdmissionRing::new(32, 4);
     let ch_same = channel(3, 0);
     let ch_other = channel(3, 1);
+    let ch_head2 = channel(4, 0);
     let other_id = HardwareTrackerId::HidRadio {
         wireless_addr: [0x66, 0x55, 0x44, 0x33, 0x22, 0x11],
     };
+    admit(&mut ring2, 0, open(ch_head2, TransportOrigin::Driver));
     admit(&mut ring2, 0, open(ch_same, TransportOrigin::HidLegacy));
+    admit(
+        &mut ring2,
+        0,
+        registered(
+            ch_head2,
+            HardwareTrackerId::Driver {
+                hardware_id: "hmd".into(),
+            },
+            Some(Bone::Head),
+        ),
+    );
     admit(&mut ring2, 0, registered(ch_same, hip_id.clone(), None));
     admit(&mut ring2, 0, registered(ch_other, other_id.clone(), None));
-    // Feed the same tilted sample to both trackers; only `hip_id` has the restored mounting alignment.
+    // Feed the same tilted sample to both trackers; only `hip_id` has the restored calibration.
+    admit(
+        &mut ring2,
+        10,
+        raw_sample(ch_head2, 10, [0.0, 0.0, 0.0, 1.0], Some([0.0, 1.7, 0.0])),
+    );
     admit(
         &mut ring2,
         10,
@@ -633,6 +676,36 @@ fn save_mounting_reset_persists_per_tracker_id_across_restart() {
     assert_ne!(saved_rot, [0.0, 0.0, 0.0, 1.0]);
     assert_ne!(
         same_row.rotation_deg, other_row.rotation_deg,
-        "restored mounting_reset_orientation should distinguish same tracker ID from a new tracker ID"
+        "restored calibration should distinguish same tracker ID from a new tracker ID"
+    );
+
+    // Yaw reset succeeds immediately after restart without requiring a Full reset.
+    admit(&mut ring2, 20, command(10, Command::Reset(ResetKind::Yaw)));
+    // Mounting calibration still requires a fresh Full reset.
+    admit(
+        &mut ring2,
+        20,
+        command(11, Command::Reset(ResetKind::MountingPose { parts: None })),
+    );
+    restarted.advance(ring2.seal(ms(20)), &mut out2);
+
+    let yaw_reply = out2.effects.iter().find_map(|effect| match effect {
+        EngineEffect::CommandReply { ticket_id, result } if ticket_id.get() == 10 => Some(result),
+        _ => None,
+    });
+    assert!(
+        matches!(yaw_reply, Some(Ok(_))),
+        "Yaw reset should succeed immediately after restart when full_reset_attitude was restored: {yaw_reply:?}"
+    );
+    let mount_reply = out2.effects.iter().find_map(|effect| match effect {
+        EngineEffect::CommandReply { ticket_id, result } if ticket_id.get() == 11 => Some(result),
+        _ => None,
+    });
+    assert!(
+        matches!(
+            mount_reply,
+            Some(Err(CommandError::Precondition("full reset required")))
+        ),
+        "MountingPose should still require a fresh Full reset after restart: {mount_reply:?}"
     );
 }
