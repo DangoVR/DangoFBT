@@ -589,6 +589,8 @@ struct TrackerSlot {
     last_sequence: u8,
     loss_window: PacketLossWindow,
     buttons: u8,
+    seen_data: bool,
+    registered: bool,
 }
 
 impl TrackerSlot {
@@ -694,6 +696,8 @@ impl SlimeHidDecoder {
             last_sequence: 0,
             loss_window: PacketLossWindow::EMPTY,
             buttons: 0,
+            seen_data: false,
+            registered: false,
         };
         Self {
             session,
@@ -879,23 +883,45 @@ impl SlimeHidDecoder {
                 emit(event);
             }
         }
+        let is_data_packet = !matches!(
+            data,
+            TrackerData::LegacyRegister { .. } | TrackerData::TrackerList { .. }
+        );
+        if is_data_packet {
+            slot.seen_data = true;
+            if !slot.registered
+                && !matches!(
+                    data,
+                    TrackerData::LegacyInfo { .. }
+                        | TrackerData::DeviceInfo { .. }
+                        | TrackerData::CustomBoardId(_)
+                        | TrackerData::SensorInfo { sensor: 0, .. }
+                )
+                && let Some(event) = slot.registration(channel, self.version)
+            {
+                slot.registered = true;
+                emit(event);
+            }
+        }
         let mut registration_changed = false;
         let mut status_update: Option<TrackerStatus> = None;
         match data {
             TrackerData::LegacyRegister { address } => {
-                registration_changed = slot.attach(HardwareId::Legacy(address));
+                registration_changed = slot.attach(HardwareId::Legacy(address)) && slot.seen_data;
             }
             TrackerData::LegacyInfo {
                 tracker,
                 sensor,
                 telemetry,
             } => {
-                registration_changed = slot.info != Some(tracker) || slot.sensor != sensor;
+                registration_changed =
+                    !slot.registered || slot.info != Some(tracker) || slot.sensor != sensor;
                 slot.info = Some(tracker);
                 slot.sensor = sensor;
                 if registration_changed
                     && let Some(event) = slot.registration(channel, self.version)
                 {
+                    slot.registered = true;
                     emit(event);
                 }
                 emit(telemetry_event(channel, captured_at, telemetry));
@@ -963,23 +989,25 @@ impl SlimeHidDecoder {
             TrackerData::DeviceInfo {
                 tracker, protocol, ..
             } => {
-                registration_changed = v3_identity_changed
+                registration_changed = !slot.registered
+                    || v3_identity_changed
                     || slot.info != Some(tracker)
                     || slot.protocol != Some(protocol);
                 slot.protocol = Some(protocol);
                 slot.info = Some(tracker);
             }
             TrackerData::CustomBoardId(name) => {
-                registration_changed = slot.custom_board.as_deref() != Some(name.as_ref());
-                if registration_changed {
+                let changed = slot.custom_board.as_deref() != Some(name.as_ref());
+                if changed {
                     slot.custom_board = Some(name.into_owned().into_boxed_str());
                 }
+                registration_changed = !slot.registered || changed;
             }
             TrackerData::TrackerList { hardware_id, .. } => {
-                registration_changed = slot.attach(HardwareId::V3(hardware_id))
+                registration_changed = slot.attach(HardwareId::V3(hardware_id)) && slot.seen_data;
             }
             TrackerData::SensorInfo { sensor: 0, info } => {
-                registration_changed = slot.sensor != info;
+                registration_changed = !slot.registered || slot.sensor != info;
                 slot.sensor = info;
                 status_update = svr_status_to_tracker_status(info.state);
             }
@@ -1020,6 +1048,7 @@ impl SlimeHidDecoder {
             TrackerData::Motion(_) | TrackerData::SensorInfo { .. } => (),
         }
         if registration_changed && let Some(event) = slot.registration(channel, self.version) {
+            slot.registered = true;
             emit(event);
         }
         if let Some(status) = status_update {
@@ -1387,60 +1416,89 @@ mod tests {
     }
 
     #[test]
-    fn legacy_register_without_info_registers_tracker_and_status_reports_error() {
+    fn legacy_register_alone_does_not_register_until_data_packet_arrives() {
         let mut codec = decoder();
         let at = CaptureTime(MonoTime::from_elapsed(Duration::from_secs(1)));
-        let mut report = [254_u8; HID_REPORT_SIZE];
-        // Subpacket 0: LegacyRegister (type 255, slot 2, reversed 6-byte address)
-        report[0] = 255;
-        report[1] = 2;
-        report[2..8].copy_from_slice(&[0x67, 0x43, 0x3E, 0x60, 0x61, 0x3B]);
-        // Subpacket 1: LegacyStatus (type 3, slot 2, status=3 Error, received=10, lost=1, rssi=-52)
-        report[16] = 3;
-        report[17] = 2;
-        report[18] = 3;
-        report[20] = 10;
-        report[21] = 1;
-        report[31] = 52;
 
+        // Only LegacyRegister (receiver flash pairing list for an offline tracker) -> no TrackerRegistered.
+        let mut reg_only = [254_u8; HID_REPORT_SIZE];
+        reg_only[0] = 255;
+        reg_only[1] = 2;
+        reg_only[2..8].copy_from_slice(&[0x67, 0x43, 0x3E, 0x60, 0x61, 0x3B]);
         let mut events = Vec::new();
         codec
-            .decode_report(&report, at, |event| events.push(event))
+            .decode_report(&reg_only, at, |event| events.push(event))
+            .unwrap();
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, IngressEvent::TrackerRegistered { .. })),
+            "LegacyRegister alone must not surface offline paired trackers"
+        );
+
+        // Once a valid data packet arrives (e.g. LegacyStatus with RSSI + Error, no info/rotation),
+        // TrackerRegistered is emitted before Telemetry/PacketLoss/TrackerStatusUpdated.
+        let mut status_report = [254_u8; HID_REPORT_SIZE];
+        status_report[0] = 3;
+        status_report[1] = 2;
+        status_report[2] = 3; // SVR_STATUS_ERROR
+        status_report[4] = 10;
+        status_report[5] = 1;
+        status_report[15] = 52;
+        events.clear();
+        codec
+            .decode_report(&status_report, at, |event| events.push(event))
             .unwrap();
 
-        assert!(events.iter().any(|event| matches!(
-            event,
-            IngressEvent::TrackerRegistered {
-                channel: LiveChannel {
-                    channel: ChannelIndex(2),
-                    ..
-                },
-                meta,
-                ..
-            } if meta.imu_type == 0
-        )));
-        assert!(events.iter().any(|event| matches!(
-            event,
-            IngressEvent::Telemetry {
-                channel: LiveChannel {
-                    channel: ChannelIndex(2),
-                    ..
-                },
-                rssi_dbm: Some(-52),
-                ..
-            }
-        )));
-        assert!(events.iter().any(|event| matches!(
-            event,
-            IngressEvent::TrackerStatusUpdated {
-                channel: LiveChannel {
-                    channel: ChannelIndex(2),
-                    ..
-                },
-                status: TrackerStatus::Error,
-                completed_rest_calibration: None,
-            }
-        )));
+        let reg_pos = events
+            .iter()
+            .position(|event| {
+                matches!(
+                    event,
+                    IngressEvent::TrackerRegistered {
+                        channel: LiveChannel {
+                            channel: ChannelIndex(2),
+                            ..
+                        },
+                        meta,
+                        ..
+                    } if meta.imu_type == 0
+                )
+            })
+            .expect("registered on first valid data packet");
+        let rssi_pos = events
+            .iter()
+            .position(|event| {
+                matches!(
+                    event,
+                    IngressEvent::Telemetry {
+                        channel: LiveChannel {
+                            channel: ChannelIndex(2),
+                            ..
+                        },
+                        rssi_dbm: Some(-52),
+                        ..
+                    }
+                )
+            })
+            .expect("rssi telemetry");
+        let err_pos = events
+            .iter()
+            .position(|event| {
+                matches!(
+                    event,
+                    IngressEvent::TrackerStatusUpdated {
+                        channel: LiveChannel {
+                            channel: ChannelIndex(2),
+                            ..
+                        },
+                        status: TrackerStatus::Error,
+                        completed_rest_calibration: None,
+                    }
+                )
+            })
+            .expect("error status");
+        assert!(reg_pos < rssi_pos && rssi_pos < err_pos);
     }
 
     #[test]
