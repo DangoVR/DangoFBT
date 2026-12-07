@@ -858,7 +858,7 @@ export function VrchatOscSettings(props: IntegrationProps) {
             )}
           >
             <Select
-              class="w-48"
+              class="w-full sm:w-48"
               accessibilityLabel={t("settings-osc-vrchat-status-network-mode")}
               items={networkModes()}
               value={manualNetwork() ? "manual" : "auto"}

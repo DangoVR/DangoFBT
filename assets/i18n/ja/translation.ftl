@@ -2405,3 +2405,6 @@ settings-section-prev = 前の設定セクション
 settings-section-next = 次の設定セクション
 settings-pull_next-hint = 上に引っ張って「{ $section }」へ切り替え
 settings-pull_next-release = 離して「{ $section }」へ切り替え
+settings-pull_prev-hint = 下に引っ張って「{ $section }」へ切り替え
+settings-scroll_prev-hint = 上にスクロールを続けて「{ $section }」へ切り替え
+settings-scroll_next-hint = 下にスクロールを続けて「{ $section }」へ切り替え

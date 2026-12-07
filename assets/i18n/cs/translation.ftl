@@ -2542,3 +2542,6 @@ settings-section-prev = Předchozí sekce nastavení
 settings-section-next = Další sekce nastavení
 settings-pull_next-hint = Tažením nahoru přejdete na { $section }
 settings-pull_next-release = Uvolněním přejdete na { $section }
+settings-pull_prev-hint = Potáhnutím dolů přejdete na { $section }
+settings-scroll_prev-hint = Pokračujte v posouvání nahoru pro přechod na { $section }
+settings-scroll_next-hint = Pokračujte v posouvání dolů pro přechod na { $section }

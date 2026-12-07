@@ -2489,3 +2489,6 @@ settings-section-prev = Section de paramètres précédente
 settings-section-next = Section de paramètres suivante
 settings-pull_next-hint = Tirez vers le haut pour passer à { $section }
 settings-pull_next-release = Relâchez pour passer à { $section }
+settings-pull_prev-hint = Tirez vers le bas pour passer à { $section }
+settings-scroll_prev-hint = Continuez de défiler vers le haut pour passer à { $section }
+settings-scroll_next-hint = Continuez de défiler vers le bas pour passer à { $section }

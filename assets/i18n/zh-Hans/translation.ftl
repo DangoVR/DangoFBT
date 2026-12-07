@@ -2415,3 +2415,6 @@ settings-section-prev = 上一栏设置
 settings-section-next = 下一栏设置
 settings-pull_next-hint = 继续上拉切换到 { $section }
 settings-pull_next-release = 松开切换到 { $section }
+settings-pull_prev-hint = 继续下拉切换到 { $section }
+settings-scroll_prev-hint = 继续向上滚动切换到 { $section }
+settings-scroll_next-hint = 继续向下滚动切换到 { $section }

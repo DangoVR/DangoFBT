@@ -2513,3 +2513,6 @@ settings-section-prev = Poprzednia sekcja ustawień
 settings-section-next = Następna sekcja ustawień
 settings-pull_next-hint = Pociągnij w górę, aby przejść do: { $section }
 settings-pull_next-release = Puść, aby przejść do: { $section }
+settings-pull_prev-hint = Pociągnij w dół, aby przełączyć na { $section }
+settings-scroll_prev-hint = Przewijaj dalej w górę, aby przełączyć na { $section }
+settings-scroll_next-hint = Przewijaj dalej w dół, aby przełączyć na { $section }

@@ -2534,3 +2534,6 @@ settings-section-prev = Ankstesnė nustatymų skiltis
 settings-section-next = Kita nustatymų skiltis
 settings-pull_next-hint = Patraukite aukštyn, kad pereitumėte į { $section }
 settings-pull_next-release = Atleiskite, kad pereitumėte į { $section }
+settings-pull_prev-hint = Patraukite žemyn, kad perjungtumėte į { $section }
+settings-scroll_prev-hint = Toliau slinkite aukštyn, kad perjungtumėte į { $section }
+settings-scroll_next-hint = Toliau slinkite žemyn, kad perjungtumėte į { $section }

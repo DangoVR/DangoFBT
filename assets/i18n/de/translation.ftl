@@ -2469,3 +2469,6 @@ settings-section-prev = Vorheriger Einstellungsbereich
 settings-section-next = Nächster Einstellungsbereich
 settings-pull_next-hint = Nach oben ziehen für { $section }
 settings-pull_next-release = Loslassen zum Wechseln zu { $section }
+settings-pull_prev-hint = Nach unten ziehen, um zu { $section } zu wechseln
+settings-scroll_prev-hint = Weiter nach oben scrollen, um zu { $section } zu wechseln
+settings-scroll_next-hint = Weiter nach unten scrollen, um zu { $section } zu wechseln

@@ -2575,3 +2575,6 @@ settings-section-prev = قسم الإعدادات السابق
 settings-section-next = قسم الإعدادات التالي
 settings-pull_next-hint = اسحب لأعلى للانتقال إلى { $section }
 settings-pull_next-release = أفلت للانتقال إلى { $section }
+settings-pull_prev-hint = اسحب لأسفل للانتقال إلى { $section }
+settings-scroll_prev-hint = واصل التمرير لأعلى للانتقال إلى { $section }
+settings-scroll_next-hint = واصل التمرير لأسفل للانتقال إلى { $section }

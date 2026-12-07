@@ -130,7 +130,7 @@ function ProfileRowItem(props: SettingsFormProps & {
   return (
     <View
       testID={`profile-row-${props.kind}-${props.name}`}
-      class={`gap-2 px-4 py-2.5 ${props.divider ? "border-t border-border/60" : ""}`}
+      class={`gap-2 px-3 py-2.5 sm:px-4 ${props.divider ? "border-t border-border/60" : ""}`}
     >
       <If when={mode() === "idle"}>
         <View class="flex-row items-center justify-between gap-2">
@@ -194,7 +194,7 @@ function ProfileRowItem(props: SettingsFormProps & {
       </If>
 
       <If when={mode() === "rename" || mode() === "duplicate"}>
-        <View class="gap-2 py-1 pl-9">
+        <View class="gap-2 py-1 sm:pl-9">
           <View class="flex-row flex-wrap items-center gap-2">
             <Input
               class="min-w-44 flex-1"
@@ -230,7 +230,7 @@ function ProfileRowItem(props: SettingsFormProps & {
       </If>
 
       <If when={mode() === "delete"}>
-        <View class="gap-2 py-1 pl-9">
+        <View class="gap-2 py-1 sm:pl-9">
           <View class="flex-row flex-wrap items-center justify-between gap-2">
             <Text class="min-w-0 flex-1 text-(length:--type-sm) text-foreground">{t("settings-profiles-delete_confirm", { name: props.name })}</Text>
             <View class="flex-row items-center gap-2">
@@ -513,7 +513,7 @@ export function AppearanceSettings(props: SettingsFormProps) {
             />
           )}
         >
-          <Select class="w-48" items={fontOptions()} value={localFont() ?? form.value("font") ?? "poppins"}
+          <Select class="w-full sm:w-48" items={fontOptions()} value={localFont() ?? form.value("font") ?? "poppins"}
             accessibilityLabel={t("settings-interface-appearance-font")} disabled={form.pending()}
             onChange={({ value }) => {
               const selected = fontOptions().find((entry) => value === entry.value);
@@ -1179,7 +1179,7 @@ export function HomeSettings(props: SettingsFormProps) {
           )}
         >
           <Select
-            class="w-48"
+            class="w-full sm:w-48"
             accessibilityLabel={t("settings-interface-behavior-skeleton_mesh")}
             items={skeletonModeItems()}
             value={form.value("skeletonMesh") === false ? "lines" : "mesh"}
@@ -1265,6 +1265,7 @@ export function ChecklistSettings(props: SettingsFormProps) {
             const isDisabled = () => !props.settings?.setChecklistMuted || !props.settings.mutedChecklist || action.pending();
             return (
               <SettingsField
+                inlineControl
                 label={label()}
                 resetControl={(
                   <SettingResetButton

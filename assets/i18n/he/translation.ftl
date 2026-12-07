@@ -2483,3 +2483,6 @@ settings-section-prev = מקטע ההגדרות הקודם
 settings-section-next = מקטע ההגדרות הבא
 settings-pull_next-hint = משוך למעלה כדי לעבור אל { $section }
 settings-pull_next-release = שחרר כדי לעבור אל { $section }
+settings-pull_prev-hint = משכו למטה כדי לעבור אל { $section }
+settings-scroll_prev-hint = המשיכו לגלול למעלה כדי לעבור אל { $section }
+settings-scroll_next-hint = המשיכו לגלול למטה כדי לעבור אל { $section }

@@ -2413,3 +2413,6 @@ settings-section-prev = หมวดการตั้งค่าก่อน�
 settings-section-next = หมวดการตั้งค่าถัดไป
 settings-pull_next-hint = ดึงขึ้นเพื่อสลับไปยัง { $section }
 settings-pull_next-release = ปล่อยเพื่อสลับไปยัง { $section }
+settings-pull_prev-hint = ดึงลงเพื่อสลับไปยัง { $section }
+settings-scroll_prev-hint = เลื่อนขึ้นต่อเพื่อสลับไปยัง { $section }
+settings-scroll_next-hint = เลื่อนลงต่อเพื่อสลับไปยัง { $section }

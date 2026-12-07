@@ -3,6 +3,7 @@ import { Button, Card, Icon, IconButton, Select, Switch, Tooltip, type IconName 
 import {
   createSettingsForm,
   SettingNumber,
+  SettingResetButton,
   SettingSelect,
   SettingSwitch,
   SettingsAdvancedBox,
@@ -86,23 +87,20 @@ export function TrackingSettings(props: SettingsFormProps) {
             label={t("settings-general-fk_settings-enforce_joint_constraints")}
             description={t("settings-general-fk_settings-enforce_joint_constraints-enforce_constraints-description")}
           />
-          <View class={`gap-3 border-t border-border px-4 py-3.5 ${!(form.value("enforceConstraints") ?? true) ? "opacity-50" : ""}`}>
-            <View class="flex-row items-start gap-2">
-              <IconButton
-                size="sm"
-                icon="rotate-ccw"
-                disabled={!(form.value("enforceConstraints") ?? true) || (form.value("constraintMode") ?? "anatomical") === "anatomical" || form.disabled("constraintMode")}
-                class={(form.value("enforceConstraints") ?? true) && (form.value("constraintMode") ?? "anatomical") !== "anatomical" ? "opacity-90" : "opacity-25"}
-                accessibilityLabel={form.resetLabel()}
-                tooltip={<Tooltip label={form.resetLabel()} />}
-                onPress={() => form.set("constraintMode", "anatomical")}
-              />
-              <View class="min-w-0 flex-1 gap-0.5">
-                <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("settings-general-fk_settings-constraint_mode")}</Text>
-                <Text class="text-(length:--type-xs) text-muted-foreground">{t("settings-general-fk_settings-constraint_mode-description")}</Text>
+          <View class={`gap-2.5 border-t border-border px-3 py-3 sm:gap-3 sm:px-4 sm:py-3.5 ${!(form.value("enforceConstraints") ?? true) ? "opacity-65" : ""}`}>
+            <View class="min-w-0 gap-1">
+              <View class="flex-row items-center justify-between gap-2 sm:justify-start">
+                <Text class="min-w-0 flex-1 sm:flex-initial text-(length:--type-sm) font-semibold text-foreground">{t("settings-general-fk_settings-constraint_mode")}</Text>
+                <SettingResetButton
+                  modified={(form.value("enforceConstraints") ?? true) && (form.value("constraintMode") ?? "anatomical") !== "anatomical"}
+                  disabled={!(form.value("enforceConstraints") ?? true) || form.disabled("constraintMode")}
+                  label={form.resetLabel()}
+                  onReset={() => form.set("constraintMode", "anatomical")}
+                />
               </View>
+              <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">{t("settings-general-fk_settings-constraint_mode-description")}</Text>
             </View>
-            <View class="flex-row flex-wrap gap-3 pl-9">
+            <View class="flex-col gap-2 sm:flex-row sm:gap-3">
               <RadioCard
                 title={t("settings-general-fk_settings-constraint_mode-anatomical")}
                 description={t("settings-general-fk_settings-constraint_mode-anatomical-description")}
@@ -244,7 +242,7 @@ function RadioCard(props: {
       disabled={props.disabled}
       selected={props.selected}
       onPress={props.onSelect}
-      class={`h-auto flex-1 flex-col items-start justify-start gap-1.5 rounded-xl border p-3.5 text-left ${
+      class={`h-auto w-full flex-col items-start justify-start gap-1.5 rounded-xl border p-3 text-left sm:flex-1 sm:p-3.5 ${
         props.selected
           ? "border-primary bg-primary/15"
           : "border-border bg-secondary/40 hover:bg-secondary/70"
@@ -379,16 +377,7 @@ function TrackerActionRow(props: {
 
   return (
     <View class={`flex-row flex-wrap items-center gap-2 py-3 ${props.divider ? "border-t border-border" : ""}`}>
-      <View class="min-w-44 flex-1 flex-row items-center gap-2 sm:min-w-60">
-        <IconButton
-          size="sm"
-          icon="reset"
-          disabled={!modified() || props.form.disabled(s.enabledKey)}
-          class={modified() ? "opacity-90" : "opacity-25"}
-          accessibilityLabel={props.form.resetLabel()}
-          tooltip={<Tooltip label={props.form.resetLabel()} />}
-          onPress={resetRow}
-        />
+      <View class="w-full min-w-0 flex-row items-center gap-2 sm:w-auto sm:min-w-60 sm:flex-1">
         <Switch
           size="sm"
           accessibilityLabel={props.t(`settings-general-gesture_control-${s.id}-name`)}
@@ -400,8 +389,14 @@ function TrackerActionRow(props: {
         <Text class="min-w-0 flex-1 truncate text-(length:--type-sm) font-semibold text-foreground">
           {props.t(`settings-general-gesture_control-${s.id}-name`)}
         </Text>
+        <SettingResetButton
+          modified={modified()}
+          disabled={props.form.disabled(s.enabledKey)}
+          label={props.form.resetLabel()}
+          onReset={resetRow}
+        />
       </View>
-      <View class={`w-44 shrink-0 ${!enabled() ? "opacity-50" : ""}`}>
+      <View class={`min-w-36 flex-1 sm:w-44 sm:flex-none sm:shrink-0 ${!enabled() ? "opacity-50" : ""}`}>
         <Select
           size="sm"
           accessibilityLabel={props.t("settings-general-gesture_control-column-tracker")}
@@ -411,7 +406,7 @@ function TrackerActionRow(props: {
           onChange={({ value }) => { if (value) props.form.set(s.bodyPartKey, value); }}
         />
       </View>
-      <View class={`w-28 shrink-0 ${!enabled() ? "opacity-50" : ""}`}>
+      <View class={`min-w-28 flex-1 sm:w-28 sm:flex-none sm:shrink-0 ${!enabled() ? "opacity-50" : ""}`}>
         <Select
           size="sm"
           accessibilityLabel={props.t("settings-general-gesture_control-column-method")}
@@ -425,7 +420,7 @@ function TrackerActionRow(props: {
           }}
         />
       </View>
-      <View class="w-32 shrink-0">
+      <View class="min-w-32 flex-1 sm:w-32 sm:flex-none sm:shrink-0">
         <StepperControl
           value={taps()}
           min={2}
@@ -436,7 +431,7 @@ function TrackerActionRow(props: {
           onChange={(next) => props.form.set(s.tapsKey, Math.round(next))}
         />
       </View>
-      <View class="w-28 shrink-0">
+      <View class="min-w-28 flex-1 sm:w-28 sm:flex-none sm:shrink-0">
         <StepperControl
           value={delay()}
           min={0}
@@ -471,24 +466,21 @@ export function ResetsSettings(props: SettingsFormProps) {
 
   return (
     <View class="gap-5 pb-6">
-      <Card class="gap-4">
-        <View class="gap-3">
-          <View class="flex-row items-start gap-2">
-            <IconButton
-              size="sm"
-              icon="rotate-ccw"
-              disabled={mountingMethod() === "unknown" || form.disabled("mountingMethod")}
-              class={mountingMethod() !== "unknown" ? "opacity-90" : "opacity-25"}
-              accessibilityLabel={form.resetLabel()}
-              tooltip={<Tooltip label={form.resetLabel()} />}
-              onPress={() => form.set("mountingMethod", "unknown")}
-            />
-            <View class="min-w-0 flex-1 gap-0.5">
-              <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("settings-general-mounting_method")}</Text>
-              <Text class="text-(length:--type-xs) text-muted-foreground">{t("settings-general-mounting_method-description")}</Text>
+      <Card class="gap-3.5 p-3 sm:gap-4 sm:p-4">
+        <View class="gap-2.5 sm:gap-3">
+          <View class="min-w-0 gap-1">
+            <View class="flex-row items-center justify-between gap-2 sm:justify-start">
+              <Text class="min-w-0 flex-1 sm:flex-initial text-(length:--type-sm) font-semibold text-foreground">{t("settings-general-mounting_method")}</Text>
+              <SettingResetButton
+                modified={mountingMethod() !== "unknown"}
+                disabled={form.disabled("mountingMethod")}
+                label={form.resetLabel()}
+                onReset={() => form.set("mountingMethod", "unknown")}
+              />
             </View>
+            <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">{t("settings-general-mounting_method-description")}</Text>
           </View>
-          <View class="flex-row flex-wrap gap-3 pl-9">
+          <View class="flex-col gap-2 sm:flex-row sm:gap-3">
             <RadioCard
               title={t("mounting_method-step")}
               description={t("mounting_method-step-description")}
@@ -513,23 +505,20 @@ export function ResetsSettings(props: SettingsFormProps) {
           </View>
         </View>
 
-        <View class={`gap-3 border-t border-border pt-4 pl-4 ${!stepMounting() ? "opacity-50" : ""}`}>
-          <View class="flex-row items-start gap-2">
-            <IconButton
-              size="sm"
-              icon="rotate-ccw"
-              disabled={!stepMounting() || stepAlgorithm() === "enhanced" || form.disabled("stepMountingAlgorithm")}
-              class={stepMounting() && stepAlgorithm() !== "enhanced" ? "opacity-90" : "opacity-25"}
-              accessibilityLabel={form.resetLabel()}
-              tooltip={<Tooltip label={form.resetLabel()} />}
-              onPress={() => form.set("stepMountingAlgorithm", "enhanced")}
-            />
-            <View class="min-w-0 flex-1 gap-0.5">
-              <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("settings-general-step_mounting_algorithm")}</Text>
-              <Text class="text-(length:--type-xs) text-muted-foreground">{t("settings-general-step_mounting_algorithm-description")}</Text>
+        <View class={`gap-2.5 border-t border-border pt-3.5 sm:gap-3 sm:pt-4 sm:pl-4 ${!stepMounting() ? "opacity-65" : ""}`}>
+          <View class="min-w-0 gap-1">
+            <View class="flex-row items-center justify-between gap-2 sm:justify-start">
+              <Text class="min-w-0 flex-1 sm:flex-initial text-(length:--type-sm) font-semibold text-foreground">{t("settings-general-step_mounting_algorithm")}</Text>
+              <SettingResetButton
+                modified={stepMounting() && stepAlgorithm() !== "enhanced"}
+                disabled={!stepMounting() || form.disabled("stepMountingAlgorithm")}
+                label={form.resetLabel()}
+                onReset={() => form.set("stepMountingAlgorithm", "enhanced")}
+              />
             </View>
+            <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">{t("settings-general-step_mounting_algorithm-description")}</Text>
           </View>
-          <View class="flex-row flex-wrap gap-3 pl-9">
+          <View class="flex-col gap-2 sm:flex-row sm:gap-3">
             <RadioCard
               title={t("settings-general-step_mounting_algorithm-enhanced")}
               description={t("settings-general-step_mounting_algorithm-enhanced-description")}
@@ -547,24 +536,21 @@ export function ResetsSettings(props: SettingsFormProps) {
           </View>
         </View>
 
-        <View class={`gap-4 border-t border-border pt-4 pl-4 ${!poseMounting() ? "opacity-50" : ""}`}>
-          <View class="gap-3">
-            <View class="flex-row items-start gap-2">
-              <IconButton
-                size="sm"
-                icon="rotate-ccw"
-                disabled={!poseMounting() || armsMode() === "back" || form.disabled("armsMountingResetMode")}
-                class={poseMounting() && armsMode() !== "back" ? "opacity-90" : "opacity-25"}
-                accessibilityLabel={form.resetLabel()}
-                tooltip={<Tooltip label={form.resetLabel()} />}
-                onPress={() => form.set("armsMountingResetMode", "back")}
-              />
-              <View class="min-w-0 flex-1 gap-0.5">
-                <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("settings-general-fk_settings-arms_mounting_reset_mode")}</Text>
-                <Text class="text-(length:--type-xs) text-muted-foreground">{t("settings-general-fk_settings-arms_mounting_reset_mode-description")}</Text>
+        <View class={`gap-3.5 border-t border-border pt-3.5 sm:gap-4 sm:pt-4 sm:pl-4 ${!poseMounting() ? "opacity-65" : ""}`}>
+          <View class="gap-2.5 sm:gap-3">
+            <View class="min-w-0 gap-1">
+              <View class="flex-row items-center justify-between gap-2 sm:justify-start">
+                <Text class="min-w-0 flex-1 sm:flex-initial text-(length:--type-sm) font-semibold text-foreground">{t("settings-general-fk_settings-arms_mounting_reset_mode")}</Text>
+                <SettingResetButton
+                  modified={poseMounting() && armsMode() !== "back"}
+                  disabled={!poseMounting() || form.disabled("armsMountingResetMode")}
+                  label={form.resetLabel()}
+                  onReset={() => form.set("armsMountingResetMode", "back")}
+                />
               </View>
+              <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">{t("settings-general-fk_settings-arms_mounting_reset_mode-description")}</Text>
             </View>
-            <View class="flex-row flex-wrap gap-3 pl-9">
+            <View class="flex-col gap-2 sm:flex-row sm:gap-3">
               <RadioCard
                 title={t("settings-general-fk_settings-arms_mounting_reset_mode-back")}
                 description={t("settings-general-fk_settings-arms_mounting_reset_mode-back-description")}
@@ -645,24 +631,21 @@ export function ResetsSettings(props: SettingsFormProps) {
         </Each>
       </Card>
 
-      <Card class="gap-2">
-        <View class="flex-row flex-wrap items-center justify-between gap-3">
-          <View class="min-w-0 flex-1 flex-row items-start gap-2">
-            <IconButton
-              size="sm"
-              icon="reset"
-              disabled={threshold() === 1 || form.disabled("tapTrackerThreshold")}
-              class={threshold() !== 1 ? "opacity-90" : "opacity-25"}
-              accessibilityLabel={form.resetLabel()}
-              tooltip={<Tooltip label={form.resetLabel()} />}
-              onPress={() => form.set("tapTrackerThreshold", 1)}
-            />
-            <View class="min-w-0 flex-1 gap-0.5">
-              <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("settings-general-gesture_control-tapsTrackersOverThreshold")}</Text>
-              <Text class="text-(length:--type-xs) text-muted-foreground">{t("settings-general-gesture_control-numberTrackersOverThreshold-description")}</Text>
+      <Card class="gap-2 p-3 sm:p-4">
+        <View class="flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+          <View class="min-w-0 flex-1 gap-1">
+            <View class="flex-row items-center justify-between gap-2 sm:justify-start">
+              <Text class="min-w-0 flex-1 sm:flex-initial text-(length:--type-sm) font-semibold text-foreground">{t("settings-general-gesture_control-tapsTrackersOverThreshold")}</Text>
+              <SettingResetButton
+                modified={threshold() !== 1}
+                disabled={form.disabled("tapTrackerThreshold")}
+                label={form.resetLabel()}
+                onReset={() => form.set("tapTrackerThreshold", 1)}
+              />
             </View>
+            <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">{t("settings-general-gesture_control-numberTrackersOverThreshold-description")}</Text>
           </View>
-          <View class="w-40 shrink-0">
+          <View class="w-full sm:w-40 sm:shrink-0">
             <StepperControl
               value={threshold()}
               min={1}

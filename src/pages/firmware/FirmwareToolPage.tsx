@@ -7,6 +7,8 @@ import { firmwareTargetKey, type FirmwareArtifact, type FirmwareBuildProgress, t
 export interface FirmwareToolPageProps {
   backend?: FirmwareToolBackend;
   t?: Translate;
+  /** When hosted inside `SettingsRouter`, let the parent scroll view own scrolling. */
+  embedded?: boolean;
 }
 
 const steps = [
@@ -171,8 +173,8 @@ export function FirmwareToolPage(props: FirmwareToolPageProps) {
     });
   }
 
-  return (
-    <Scroll testID="firmware-tool-page" class="min-h-0 flex-1" contentClass="gap-4 pb-4">
+  const body = (
+    <View testID={props.embedded ? "firmware-tool-page" : undefined} class="gap-4 pb-4">
       <Text class="text-(length:--type-sm) text-muted-foreground">{tr("firmware-tool-intro", "Build firmware for your tracker’s board and IMU, then flash it over a supported connection.")}</Text>
       <If when={props.backend} else={<Text class="text-(length:--type-sm) text-muted-foreground">{tr("firmware-tool-unavailable", "Firmware building and flashing are unavailable on this host.")}</Text>}>
         <View class="flex-row flex-wrap items-center gap-2">
@@ -285,6 +287,14 @@ export function FirmwareToolPage(props: FirmwareToolPageProps) {
         </If>
         <If when={failure()}><Text class="text-(length:--type-sm) text-destructive">{failure()}</Text></If>
       </If>
+    </View>
+  );
+
+  if (props.embedded) return body;
+
+  return (
+    <Scroll testID="firmware-tool-page" class="min-h-0 flex-1" contentClass="gap-4 pb-4">
+      {body}
     </Scroll>
   );
 }

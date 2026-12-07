@@ -652,7 +652,7 @@ export function HomePage(props: HomePageProps) {
             <Select
               testID="home-sort-select"
               size="sm"
-              class={compactShell() ? "w-28" : "w-36"}
+              class={compactShell() ? "w-40" : "w-44"}
               items={sortItems()}
               value={activeSort()?.key ?? "default"}
               accessibilityLabel={props.store.t("home-sort-label")}

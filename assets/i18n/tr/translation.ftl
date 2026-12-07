@@ -2484,3 +2484,6 @@ settings-section-prev = Önceki ayar bölümü
 settings-section-next = Sonraki ayar bölümü
 settings-pull_next-hint = { $section } bölümüne geçmek için yukarı çekin
 settings-pull_next-release = { $section } bölümüne geçmek için bırakın
+settings-pull_prev-hint = { $section } bölümüne geçmek için aşağı çekin
+settings-scroll_prev-hint = { $section } bölümüne geçmek için yukarı kaydırmaya devam edin
+settings-scroll_next-hint = { $section } bölümüne geçmek için aşağı kaydırmaya devam edin

@@ -8,6 +8,8 @@ export interface StayAlignedPageProps {
   store: EngineStore;
   stayAlignedState?: () => StayAlignedUiState | null;
   onUpdateStayAligned?: (update: StayAlignedUpdate) => Promise<void>;
+  /** When hosted inside `SettingsRouter`, let the parent scroll view own scrolling. */
+  embedded?: boolean;
 }
 
 type PillTone = "success" | "warning" | "neutral";
@@ -181,46 +183,41 @@ export function StayAlignedPage(props: StayAlignedPageProps) {
     if (feedback() === "failed") detailsOpen.set(true);
   }
 
-  return (
-    <View class="min-h-0 flex-1">
-      <Scroll class="min-h-0 flex-1" testID="stay-aligned-page">
-        <View class="gap-5 pb-6">
-          <RichLocalizedText spans={props.store.tRich("settings-stay_aligned-description")} class="max-w-3xl text-(length:--type-sm) text-muted-foreground" />
+  const content = (
+    <View testID={props.embedded ? "stay-aligned-page" : undefined} class="gap-4 pb-6 sm:gap-5">
+      <RichLocalizedText spans={props.store.tRich("settings-stay_aligned-description")} class="max-w-3xl pt-0.5 text-(length:--type-xs) leading-relaxed text-muted-foreground" />
 
-          <Card class="gap-2">
-            <View class="flex-row items-center justify-between gap-3">
-              <View class="min-w-0 flex-1 flex-row items-start gap-2">
-                <View class="size-7 shrink-0 items-center justify-center">
-                  <IconButton
-                    size="sm"
-                    icon="rotate-ccw"
-                    disabled={!settingsEditable() || saving() || !(state()?.enabled ?? false)}
-                    class={state()?.enabled ? "opacity-90" : "opacity-25"}
-                    accessibilityLabel={props.store.t("settings-reset_default")}
-                    tooltip={<Tooltip label={props.store.t("settings-reset_default")} />}
-                    onPress={() => update({ kind: "enabled", enabled: false })}
-                  />
-                </View>
-                <View class="min-w-0 flex-1 gap-0.5">
-                  <Text class="text-(length:--type-sm) font-semibold text-foreground">{props.store.t("settings-stay_aligned-enabled-label")}</Text>
-                  <Text class="text-(length:--type-xs) text-muted-foreground">{props.store.t("settings-stay_aligned-enabled-label-description")}</Text>
-                </View>
-              </View>
-              <Switch
-                testID="stay-aligned-enabled"
-                accessibilityLabel={props.store.t("settings-stay_aligned-enabled-label")}
-                checked={state()?.enabled ?? false}
-                disabled={!settingsEditable() || saving()}
-                onChange={(event) => update({ kind: "enabled", enabled: event.checked })}
-              />
-            </View>
-            <If when={state() === null}>
-              <Text class="pl-9 text-(length:--type-xs) text-muted-foreground">
-                {props.store.t(props.stayAlignedState ? "settings-stay_aligned-loading" : "settings-stay_aligned-settings_unavailable")}
-              </Text>
-            </If>
-            <If when={error()}>{(message: () => string) => <Text class="pl-9 text-(length:--type-xs) text-destructive">{message()}</Text>}</If>
-          </Card>
+      <Card class="gap-2 p-3 sm:p-4">
+        <View class="flex-row items-center justify-between gap-2.5 sm:gap-3">
+          <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
+            <Text class="min-w-0 flex-1 sm:flex-initial text-(length:--type-sm) font-semibold text-foreground">{props.store.t("settings-stay_aligned-enabled-label")}</Text>
+            <IconButton
+              size="sm"
+              icon="rotate-ccw"
+              hitSlop={6}
+              disabled={!settingsEditable() || saving() || !(state()?.enabled ?? false)}
+              class={`size-7 pointer-coarse:size-7 shrink-0 ${state()?.enabled ? "opacity-90" : "opacity-25"}`}
+              accessibilityLabel={props.store.t("settings-reset_default")}
+              tooltip={<Tooltip label={props.store.t("settings-reset_default")} />}
+              onPress={() => update({ kind: "enabled", enabled: false })}
+            />
+          </View>
+          <Switch
+            testID="stay-aligned-enabled"
+            accessibilityLabel={props.store.t("settings-stay_aligned-enabled-label")}
+            checked={state()?.enabled ?? false}
+            disabled={!settingsEditable() || saving()}
+            onChange={(event) => update({ kind: "enabled", enabled: event.checked })}
+          />
+        </View>
+        <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">{props.store.t("settings-stay_aligned-enabled-label-description")}</Text>
+        <If when={state() === null}>
+          <Text class="text-(length:--type-xs) text-muted-foreground">
+            {props.store.t(props.stayAlignedState ? "settings-stay_aligned-loading" : "settings-stay_aligned-settings_unavailable")}
+          </Text>
+        </If>
+        <If when={error()}>{(message: () => string) => <Text class="text-(length:--type-xs) text-destructive">{message()}</Text>}</If>
+      </Card>
 
           <View class="gap-2">
             <View class="flex-row items-center gap-3">
@@ -336,19 +333,29 @@ export function StayAlignedPage(props: StayAlignedPageProps) {
                   </Text>
                 )}
               </If>
-              <Collapsible
-                open={detailsOpen()}
-                onOpenChange={(event) => {
-                  if (event.open) details.set(formatReport());
-                  detailsOpen.set(event.open);
-                }}
-                label={props.store.t("settings-stay_aligned-debug-report")}
-              >
-                <Text class="select-text font-mono text-(length:--type-xs) text-card-foreground">{details()}</Text>
-              </Collapsible>
+              <View class="border-t border-border pt-2">
+                <Collapsible
+                  open={detailsOpen()}
+                  onOpenChange={(event) => {
+                    if (event.open) details.set(formatReport());
+                    detailsOpen.set(event.open);
+                  }}
+                  label={props.store.t("settings-stay_aligned-debug-report")}
+                >
+                  <Text class="select-text font-mono text-(length:--type-xs) text-card-foreground">{details()}</Text>
+                </Collapsible>
+              </View>
             </Card>
           </View>
         </View>
+  );
+
+  if (props.embedded) return content;
+
+  return (
+    <View class="min-h-0 flex-1">
+      <Scroll class="min-h-0 flex-1" testID="stay-aligned-page">
+        {content}
       </Scroll>
     </View>
   );

@@ -14,7 +14,7 @@ import {
   serialModuleColor,
   type SerialLogLevel,
 } from "../../lib/serialLogParser";
-import { createAction, SettingsError, type SettingsFormProps } from "./SettingsControls";
+import { createAction, SettingsError, type ScrollableSettingsFormProps } from "./SettingsControls";
 import type { SerialCommand, SerialLine, SerialState } from "./settingsBackend";
 
 const serialLabels: Record<SerialCommand, string> = {
@@ -123,7 +123,7 @@ function InlineSerialLogRow(props: {
 }
 
 /** USB Serial Console settings page with structured log parsing, level/module filters, command menu, and Wi-Fi provisioning. */
-export function SerialSettings(props: SettingsFormProps) {
+export function SerialSettings(props: ScrollableSettingsFormProps) {
   const action = createAction();
   const wifiAction = createAction();
   const t = props.store.t;
@@ -149,6 +149,18 @@ export function SerialSettings(props: SettingsFormProps) {
   const wifiPassword = signal("");
   let scrollRef: ScrollRef | undefined;
   let logTextRef: ViewRef | undefined;
+  let scrollY = 0;
+  let scrollViewportHeight = 0;
+  let scrollContentHeight = 0;
+
+  function reportSerialEdges() {
+    if (visibleRows().length === 0 || scrollViewportHeight <= 0 || scrollContentHeight <= 0) {
+      props.onScrollEdge?.({ atTop: true, atBottom: true });
+      return;
+    }
+    const maxY = Math.max(0, scrollContentHeight - scrollViewportHeight);
+    props.onScrollEdge?.({ atTop: scrollY <= 4, atBottom: maxY <= 2 || scrollY >= maxY - 6 });
+  }
   let copyFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
   let saveFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -284,6 +296,11 @@ export function SerialSettings(props: SettingsFormProps) {
 
   effect(() => {
     const count = visibleRows().length;
+    if (count === 0) {
+      props.onScrollEdge?.({ atTop: true, atBottom: true });
+    } else {
+      reportSerialEdges();
+    }
     if (autoScroll() && pausedSnapshot() === null && count > 0) {
       scrollRef?.scrollToEnd({ animated: false });
     }
@@ -576,24 +593,41 @@ export function SerialSettings(props: SettingsFormProps) {
             ref={(el) => { scrollRef = el; }}
             class="min-h-0 flex-1"
             contentClass="px-2.5 py-2"
+            onLayout={({ bounds }) => {
+              scrollViewportHeight = bounds.size.height;
+              reportSerialEdges();
+            }}
+            onScroll={(e) => {
+              scrollY = e.offset.y;
+              scrollViewportHeight = e.size.height;
+              scrollContentHeight = e.contentSize.height;
+              reportSerialEdges();
+            }}
             onKeyDown={(event) => {
               if ((event.modifiers.control || event.modifiers.platform) && event.key.toLowerCase() === "a") {
                 logTextRef?.selectAll();
               }
             }}
           >
-            <Text ref={(el) => { logTextRef = el; }} style={{ userSelect: "text" }} class="font-mono text-(length:--type-xs) leading-4 text-foreground">
-              <Each of={visibleRows()} key={(line) => line.id}>
-                {(line, index) => (
-                  <InlineSerialLogRow
-                    row={line()}
-                    moduleWidth={moduleColWidth()}
-                    palette={palette()}
-                    isLast={index() === visibleRows().length - 1}
-                  />
-                )}
-              </Each>
-            </Text>
+            <View
+              onLayout={({ bounds }) => {
+                scrollContentHeight = bounds.size.height;
+                reportSerialEdges();
+              }}
+            >
+              <Text ref={(el) => { logTextRef = el; }} style={{ userSelect: "text" }} class="font-mono text-(length:--type-xs) leading-4 text-foreground">
+                <Each of={visibleRows()} key={(line) => line.id}>
+                  {(line, index) => (
+                    <InlineSerialLogRow
+                      row={line()}
+                      moduleWidth={moduleColWidth()}
+                      palette={palette()}
+                      isLast={index() === visibleRows().length - 1}
+                    />
+                  )}
+                </Each>
+              </Text>
+            </View>
           </Scroll>
         </If>
 

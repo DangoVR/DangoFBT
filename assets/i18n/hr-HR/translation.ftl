@@ -2510,3 +2510,6 @@ settings-section-prev = Prethodni odjeljak postavki
 settings-section-next = Sljedeći odjeljak postavki
 settings-pull_next-hint = Povucite prema gore za prelazak na { $section }
 settings-pull_next-release = Otpustite za prelazak na { $section }
+settings-pull_prev-hint = Povucite prema dolje za prelazak na { $section }
+settings-scroll_prev-hint = Nastavite pomicati prema gore za prelazak na { $section }
+settings-scroll_next-hint = Nastavite pomicati prema dolje za prelazak na { $section }

@@ -179,6 +179,7 @@ export function OfficialConfigImportCard(props: OfficialConfigImportCardProps) {
       </SettingsField>
 
       <SettingsField
+        inlineControl
         label={t("official-import-mode-new_profile")}
         description={t("official-import-mode-new_profile_desc")}
       >
@@ -194,7 +195,7 @@ export function OfficialConfigImportCard(props: OfficialConfigImportCardProps) {
         <SettingsField label={t("official-import-profile_name")}>
           <Input
             size="sm"
-            class="w-48"
+            class="w-full sm:w-48"
             value={profileName()}
             placeholder={t("official-import-profile_name_placeholder")}
             accessibilityLabel={t("official-import-profile_name")}

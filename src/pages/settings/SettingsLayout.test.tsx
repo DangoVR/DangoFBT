@@ -58,6 +58,18 @@ test("compact Settings navigation uses dropdown below 800px and sidebar at 800px
   await compact.press("id:nav-/settings");
   await compact.waitFor("id:settings-section-select");
   expect(compact.accessibility("id:settings-sidebar-search")).toBeNull();
+  // Compact settings hides the duplicate heading because the top selector displays the section.
+  expect(compact.accessibility("id:settings-section-heading")).toBeNull();
+  // Overscroll hints stay hidden until actively pulling or scrolling past an edge.
+  expect(compact.accessibility("id:settings-pull-prev-indicator")).toBeNull();
+  expect(compact.accessibility("id:settings-pull-next-indicator")).toBeNull();
+  expect(compact.accessibility("id:settings-overscroll-container")).not.toBeNull();
+
+  // Navigating to Stay Aligned and Logs keeps both sections wrapped in the overscroll container.
+  await compact.press("id:settings-section-next");
+  await compact.press("id:settings-section-next");
+  await compact.waitFor("id:settings-overscroll-container");
+  expect(compact.accessibility("id:settings-pull-next-indicator")).toBeNull();
 
   const medium = await open("../../test/fixtures/configuredApp.tsx", {
     width: 840,
@@ -68,4 +80,7 @@ test("compact Settings navigation uses dropdown below 800px and sidebar at 800px
   await medium.press("id:nav-/settings");
   await medium.waitFor("id:settings-sidebar-search");
   expect(medium.accessibility("id:settings-section-select")).toBeNull();
+  expect(medium.accessibility("id:settings-section-heading")).not.toBeNull();
+  expect(medium.accessibility("id:settings-pull-prev-indicator")).toBeNull();
+  expect(medium.accessibility("id:settings-pull-next-indicator")).toBeNull();
 });

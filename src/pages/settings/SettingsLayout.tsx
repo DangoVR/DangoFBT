@@ -125,7 +125,7 @@ export function SettingsLayout(props: SettingsLayoutProps) {
   return (
     <View testID="settings-layout" class={wide() ? "min-h-0 flex-1 flex-row" : "min-h-0 flex-1"}>
       <If when={wide()} else={(
-        <View class="shrink-0 flex-row items-center gap-1.5 border-b border-border px-3 py-2">
+        <View class="shrink-0 flex-row items-center gap-1.5 border-b border-border px-2.5 py-1.5">
           <IconButton
             testID="settings-section-prev"
             size="sm"
@@ -225,19 +225,21 @@ export function SettingsLayout(props: SettingsLayoutProps) {
           </Scroll>
         </View>
       </If>
-      <View class={wide() ? "min-h-0 min-w-0 flex-1 gap-3 p-4" : "min-h-0 min-w-0 flex-1 gap-2 px-3 pt-2.5 pb-1"}>
-        <View class="flex-row items-center gap-2.5 sm:gap-3">
-          <If when={currentMeta()}>
-            {(meta) => (
-              <View class={wide() ? "size-9 shrink-0 items-center justify-center rounded-full bg-primary" : "size-7 shrink-0 items-center justify-center rounded-full bg-primary"}>
-                <Icon name={meta().icon} size={wide() ? 18 : 15} tone="primary-foreground" />
-              </View>
-            )}
-          </If>
-          <Text class={wide() ? "text-(length:--type-xl) font-semibold text-foreground" : "text-(length:--type-lg) font-semibold text-foreground"} role="header">
-            {sectionItems().find((entry) => entry.value === props.route)?.title}
-          </Text>
-        </View>
+      <View class={wide() ? "min-h-0 min-w-0 flex-1 gap-3 p-4" : "min-h-0 min-w-0 flex-1 gap-2 px-2.5 pt-2 pb-1"}>
+        <If when={wide()}>
+          <View class="flex-row items-center gap-3">
+            <If when={currentMeta()}>
+              {(meta) => (
+                <View class="size-9 shrink-0 items-center justify-center rounded-full bg-primary">
+                  <Icon name={meta().icon} size={18} tone="primary-foreground" />
+                </View>
+              )}
+            </If>
+            <Text testID="settings-section-heading" class="text-(length:--type-xl) font-semibold text-foreground" role="header">
+              {sectionItems().find((entry) => entry.value === props.route)?.title}
+            </Text>
+          </View>
+        </If>
         {props.children}
       </View>
     </View>

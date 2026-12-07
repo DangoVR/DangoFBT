@@ -2480,3 +2480,6 @@ settings-section-prev = Föregående inställningsavsnitt
 settings-section-next = Nästa inställningsavsnitt
 settings-pull_next-hint = Dra uppåt för att byta till { $section }
 settings-pull_next-release = Släpp för att byta till { $section }
+settings-pull_prev-hint = Dra nedåt för att byta till { $section }
+settings-scroll_prev-hint = Fortsätt rulla uppåt för att byta till { $section }
+settings-scroll_next-hint = Fortsätt rulla nedåt för att byta till { $section }

@@ -6,7 +6,7 @@ import { Badge, Button, Card, CardDescription, CardTitle, Dialog, Input, RichLoc
 import { trackerBoneLabel, trackerName } from "../../lib/trackerDisplay";
 import { OfficialConfigImportCard } from "./OfficialConfigImportCard";
 import { OPEN_SOURCE_LICENSES, PROJECT_LICENSE_SPDX } from "./licenses";
-import { createAction, createSettingsForm, SettingSwitch, SettingsError, SettingsField, SettingsGroup, type SettingsFormProps } from "./SettingsControls";
+import { createAction, createSettingsForm, SettingSwitch, SettingsError, SettingsField, SettingsGroup, type ScrollableSettingsFormProps, type SettingsFormProps } from "./SettingsControls";
 import {
   LOG_LEVELS,
   type ConnectionEventReason,
@@ -230,7 +230,7 @@ export function AboutSettings(props: { store: SettingsFormProps["store"]; settin
   );
 }
 
-export function LogsSettings(props: SettingsFormProps) {
+export function LogsSettings(props: ScrollableSettingsFormProps) {
   const action = createAction();
   const t = props.store.t;
   const activeTab = signal<"live" | "files">("live");
@@ -324,8 +324,12 @@ export function LogsSettings(props: SettingsFormProps) {
 
   function handleScroll(e: ScrollEvent) {
     const order = sortOrder();
+    const maxY = Math.max(0, e.contentSize.height - e.size.height);
+    const atTop = e.offset.y <= 4;
+    const atBottom = maxY <= 2 || e.offset.y >= maxY - 6;
+    props.onScrollEdge?.({ atTop, atBottom });
     const atLatest = order === "asc"
-      ? Math.max(0, Math.max(0, e.contentSize.height - e.size.height) - e.offset.y) <= FOLLOW_EDGE_THRESHOLD
+      ? Math.max(0, maxY - e.offset.y) <= FOLLOW_EDGE_THRESHOLD
       : e.offset.y <= FOLLOW_EDGE_THRESHOLD;
     if (atLatest) {
       followLatest.set(true);
@@ -333,6 +337,44 @@ export function LogsSettings(props: SettingsFormProps) {
       followLatest.set(false);
     }
   }
+
+  let filesScrollY = 0;
+  let filesViewportHeight = 0;
+  let filesContentHeight = 0;
+
+  function reportFilesEdges() {
+    if (filesViewportHeight <= 0 || filesContentHeight <= 0) {
+      props.onScrollEdge?.({ atTop: true, atBottom: true });
+      return;
+    }
+    const maxY = Math.max(0, filesContentHeight - filesViewportHeight);
+    props.onScrollEdge?.({ atTop: filesScrollY <= 4, atBottom: maxY <= 2 || filesScrollY >= maxY - 6 });
+  }
+
+  effect(() => {
+    const tab = activeTab();
+    const opened = viewingFile();
+    const listCount = entries().length;
+    const order = sortOrder();
+    if (tab === "files" && opened === null) {
+      if (files().length === 0) {
+        props.onScrollEdge?.({ atTop: true, atBottom: true });
+      } else {
+        reportFilesEdges();
+      }
+      return;
+    }
+    if (listCount === 0) {
+      props.onScrollEdge?.({ atTop: true, atBottom: true });
+      return;
+    }
+    const fitsLikely = listCount <= 6;
+    if (order === "asc" && tab === "live") {
+      props.onScrollEdge?.({ atTop: fitsLikely, atBottom: true });
+    } else {
+      props.onScrollEdge?.({ atTop: true, atBottom: fitsLikely });
+    }
+  });
 
   effect(() => {
     const state: LogsViewState = activeTab() === "files"
@@ -483,7 +525,7 @@ export function LogsSettings(props: SettingsFormProps) {
           </If>
           <Select
             size="sm"
-            class="w-40"
+            class="min-w-[46%] flex-1 sm:flex-none sm:w-40"
             items={sources()}
             value={sourceFilter()}
             accessibilityLabel={t("settings-logs-sources")}
@@ -495,7 +537,7 @@ export function LogsSettings(props: SettingsFormProps) {
           <If when={availableModules().length > 0}>
             <Select
               size="sm"
-              class="w-36"
+              class="min-w-[46%] flex-1 sm:flex-none sm:w-36"
               items={moduleItems()}
               value={activeModule()}
               accessibilityLabel={t("settings-logs-module")}
@@ -504,7 +546,7 @@ export function LogsSettings(props: SettingsFormProps) {
           </If>
           <Select
             size="sm"
-            class="w-36"
+            class="min-w-[46%] flex-1 sm:flex-none sm:w-36"
             items={levels()}
             value={minimum() ?? "all"}
             accessibilityLabel={t("settings-logs-level")}
@@ -512,7 +554,7 @@ export function LogsSettings(props: SettingsFormProps) {
           />
           <Input
             size="sm"
-            class="min-w-44 flex-1"
+            class="min-w-[46%] flex-1 sm:min-w-44"
             value={searchQuery()}
             placeholder={t("settings-logs-search")}
             accessibilityLabel={t("settings-logs-search")}
@@ -621,47 +663,68 @@ export function LogsSettings(props: SettingsFormProps) {
         <If when={files().length > 0} else={(
           <Text class="text-(length:--type-sm) text-muted-foreground">{t("settings-logs-files-empty")}</Text>
         )}>
-          <View class="gap-2">
-            <Each of={files()} key={(file) => file.id}>
-              {(file) => (
-                <Card class="flex-row flex-wrap items-center justify-between gap-2 py-2.5">
-                  <View class="min-w-0 flex-1 gap-0.5">
-                    <Text class="truncate font-mono text-(length:--type-sm) font-medium text-foreground">{file().name}</Text>
-                    <Text class="text-(length:--type-xs) text-muted-foreground">
-                      {t(`settings-logs-source-${file().source}`)} · {formatFileSize(file().sizeBytes)}
-                    </Text>
-                  </View>
-                  <View class="flex-row items-center gap-2">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      label={t("settings-logs-files-view")}
-                      disabled={!props.settings?.readLogFile || action.pending()}
-                      onPress={() => openLogFile(file())}
-                    />
-                    <If when={props.settings?.exportLogs !== undefined}>
+          <Scroll
+            class="min-h-0 flex-1"
+            contentClass="gap-2 pb-2"
+            onLayout={({ bounds }) => {
+              filesViewportHeight = bounds.size.height;
+              reportFilesEdges();
+            }}
+            onScroll={(e) => {
+              filesScrollY = e.offset.y;
+              filesViewportHeight = e.size.height;
+              filesContentHeight = e.contentSize.height;
+              reportFilesEdges();
+            }}
+          >
+            <View
+              class="gap-2"
+              onLayout={({ bounds }) => {
+                filesContentHeight = bounds.size.height;
+                reportFilesEdges();
+              }}
+            >
+              <Each of={files()} key={(file) => file.id}>
+                {(file) => (
+                  <Card class="flex-row flex-wrap items-center justify-between gap-2 py-2.5">
+                    <View class="min-w-0 flex-1 gap-0.5">
+                      <Text class="truncate font-mono text-(length:--type-sm) font-medium text-foreground">{file().name}</Text>
+                      <Text class="text-(length:--type-xs) text-muted-foreground">
+                        {t(`settings-logs-source-${file().source}`)} · {formatFileSize(file().sizeBytes)}
+                      </Text>
+                    </View>
+                    <View class="flex-row items-center gap-2">
                       <Button
                         size="sm"
-                        variant="ghost"
-                        label={t("settings-logs-export-title")}
-                        disabled={action.pending()}
-                        onPress={() => {
-                          const command = props.settings?.exportLogs;
-                          const targetId = file().id;
-                          if (command) {
-                            void action.run(async () => {
-                              const saved = await command(null, { fileId: targetId });
-                              if (typeof saved === "string" && saved.trim()) exportedPath.set(saved);
-                            });
-                          }
-                        }}
+                        variant="secondary"
+                        label={t("settings-logs-files-view")}
+                        disabled={!props.settings?.readLogFile || action.pending()}
+                        onPress={() => openLogFile(file())}
                       />
-                    </If>
-                  </View>
-                </Card>
-              )}
-            </Each>
-          </View>
+                      <If when={props.settings?.exportLogs !== undefined}>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          label={t("settings-logs-export-title")}
+                          disabled={action.pending()}
+                          onPress={() => {
+                            const command = props.settings?.exportLogs;
+                            const targetId = file().id;
+                            if (command) {
+                              void action.run(async () => {
+                                const saved = await command(null, { fileId: targetId });
+                                if (typeof saved === "string" && saved.trim()) exportedPath.set(saved);
+                              });
+                            }
+                          }}
+                        />
+                      </If>
+                    </View>
+                  </Card>
+                )}
+              </Each>
+            </View>
+          </Scroll>
         </If>
       </If>
 

@@ -4,9 +4,18 @@ import { activeSettingHighlight } from "../../store/router";
 import { Button, Card, IconButton, Input, NumberInput, Select, Switch, Tooltip } from "../../ui";
 import type { SettingKey, SettingValues, SettingsBackend } from "./settingsBackend";
 
+export interface ScrollEdgeState {
+  readonly atTop: boolean;
+  readonly atBottom: boolean;
+}
+
 export interface SettingsFormProps {
   store: EngineStore;
   settings?: SettingsBackend;
+}
+
+export interface ScrollableSettingsFormProps extends SettingsFormProps {
+  onScrollEdge?: (edge: ScrollEdgeState) => void;
 }
 
 interface SettingsAction {
@@ -116,7 +125,7 @@ export function SettingsGroup(props: {
 /** Matches upstream `SettingsAdvanced` bordered section container. */
 export function SettingsAdvancedBox(props: { title: string; children?: JSX.Element }) {
   return (
-    <View class="mt-2 min-w-0 gap-4 rounded-xl border border-border px-4 pb-4 pt-3">
+    <View class="mt-2 min-w-0 gap-3.5 rounded-xl border border-border px-2.5 pb-3 pt-2.5 sm:gap-4 sm:px-4 sm:pb-4 sm:pt-3">
       <Text class="text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">{props.title}</Text>
       {props.children}
     </View>
@@ -182,29 +191,49 @@ export function SettingsField(props: {
   details?: JSX.Element;
   below?: JSX.Element;
   resetControl?: JSX.Element;
+  /** Keep compact controls (such as a `Switch`) on the header row even on narrow screens. */
+  inlineControl?: boolean;
   disabled?: boolean;
   children?: JSX.Element;
 }) {
   const highlighted = () => activeSettingHighlight()?.label === props.label;
   return (
-    <View class={`min-w-0 gap-2 border-t border-border/60 px-3 py-2.5 sm:gap-2.5 sm:px-4 sm:py-3.5 first:border-t-0 ${highlighted() ? "bg-primary/15 ring-1 ring-inset ring-primary" : ""} ${props.disabled ? "opacity-50" : ""}`}>
-      <View class="flex-row flex-wrap items-center justify-between gap-2.5 sm:gap-4">
-        <View class="min-w-40 flex-1 flex-row items-start gap-2 sm:min-w-44 sm:gap-2.5">
-          {props.resetControl}
-          <View class="min-w-0 flex-1 gap-0.5">
-            <Text class="text-(length:--type-sm) font-semibold text-foreground">{props.label}</Text>
+    <View class={`min-w-0 gap-1.5 border-t border-border/60 px-3 py-2.5 sm:gap-2 sm:px-4 sm:py-3 first:border-t-0 ${highlighted() ? "bg-primary/15 ring-1 ring-inset ring-primary" : ""} ${props.disabled ? "opacity-50" : ""}`}>
+      <If when={props.inlineControl} else={(
+        <View class="flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+          <View class="min-w-0 flex-1 gap-1">
+            <View class="flex-row items-center justify-between gap-2 sm:justify-start">
+              <Text class="min-w-0 flex-1 sm:flex-initial text-(length:--type-sm) font-semibold text-foreground">{props.label}</Text>
+              {props.resetControl}
+            </View>
             <If when={props.description}>
               {(desc) => <Text ref={props.descriptionRef} class="text-(length:--type-xs) leading-relaxed text-muted-foreground">{desc()}</Text>}
             </If>
             {props.details}
           </View>
+          <If when={props.children !== undefined}>
+            <View class="w-full min-w-0 justify-center gap-1 sm:w-auto sm:max-w-full sm:shrink-0 sm:items-end">{props.children}</View>
+          </If>
         </View>
-        <If when={props.children !== undefined}>
-          <View class="min-w-0 max-w-full shrink-0 items-end justify-center gap-1">{props.children}</View>
-        </If>
-      </View>
+      )}>
+        <View class="min-w-0 gap-1">
+          <View class="flex-row items-center justify-between gap-2.5 sm:gap-4">
+            <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
+              <Text class="min-w-0 flex-1 sm:flex-initial text-(length:--type-sm) font-semibold text-foreground">{props.label}</Text>
+              {props.resetControl}
+            </View>
+            <If when={props.children !== undefined}>
+              <View class="shrink-0 items-end justify-center gap-1">{props.children}</View>
+            </If>
+          </View>
+          <If when={props.description}>
+            {(desc) => <Text ref={props.descriptionRef} class="text-(length:--type-xs) leading-relaxed text-muted-foreground">{desc()}</Text>}
+          </If>
+          {props.details}
+        </View>
+      </If>
       <If when={props.below !== undefined}>
-        <View class={props.resetControl ? "min-w-0 pl-8 sm:pl-9" : "min-w-0"}>{props.below}</View>
+        <View class="min-w-0">{props.below}</View>
       </If>
     </View>
   );
@@ -233,6 +262,7 @@ export function SettingSwitch(props: {
 
   return (
     <SettingsField
+      inlineControl
       label={props.label}
       description={props.description}
       descriptionRef={(el) => descriptionRef.set(el ?? null)}
@@ -321,7 +351,7 @@ export function SettingNumber(props: {
       ) : undefined}
     >
       <If when={props.format === "percent" || props.format === "pt" || props.format === "degrees" || props.format === "signedDegrees"} else={(
-        <NumberInput class="w-40" accessibilityLabel={props.label} accessibilityDescribedBy={descriptionRef()}
+        <NumberInput class="w-full sm:w-40" accessibilityLabel={props.label} accessibilityDescribedBy={descriptionRef()}
           value={draft() === undefined ? current() ?? null : draft() ?? null}
           min={props.min} max={props.max} step={step()} placeholder={props.placeholder}
           disabled={isDisabled()}
@@ -330,16 +360,16 @@ export function SettingNumber(props: {
           onSubmit={({ value }) => commit(value)}
           onBlur={() => { editing = false; commit(draft()); }} />
       )}>
-        <View class="w-36 sm:w-44 flex-row items-center justify-between rounded-lg bg-secondary/80 px-1 py-0.5">
+        <View class="w-full sm:w-44 flex-row items-center justify-between rounded-lg bg-secondary/80 px-1.5 py-1 sm:px-1 sm:py-0.5">
           <Button
-            size="sm" variant="ghost" icon="minus" hitSlop={4} class="size-7 min-h-0 min-w-0 p-0 pointer-coarse:size-8"
+            size="sm" variant="ghost" icon="minus" hitSlop={4} class="size-8 min-h-0 min-w-0 p-0 sm:size-7"
             accessibilityLabel={`${props.label} -`}
             disabled={isDisabled() || (current() ?? props.min) <= props.min + 1e-6}
             onPress={() => nudge(-step())}
           />
-          <Text class="flex-1 text-center text-(length:--type-xs) sm:text-(length:--type-sm) font-medium tabular-nums text-foreground">{formattedDisplay()}</Text>
+          <Text class="flex-1 text-center text-(length:--type-sm) font-medium tabular-nums text-foreground">{formattedDisplay()}</Text>
           <Button
-            size="sm" variant="ghost" icon="plus" hitSlop={4} class="size-7 min-h-0 min-w-0 p-0 pointer-coarse:size-8"
+            size="sm" variant="ghost" icon="plus" hitSlop={4} class="size-8 min-h-0 min-w-0 p-0 sm:size-7"
             accessibilityLabel={`${props.label} +`}
             disabled={isDisabled() || (current() ?? props.max) >= props.max - 1e-6}
             onPress={() => nudge(step())}

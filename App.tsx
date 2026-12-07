@@ -1249,12 +1249,13 @@ export function App(props: AppProps) {
           onPreviewSoundSlot={(slot) => audio.previewSlot(slot)}
           stayAlignedSlot={() => (
             <StayAlignedPage
+              embedded
               store={store}
               stayAlignedState={stayAligned?.state}
               onUpdateStayAligned={stayAligned?.onUpdateStayAligned}
             />
           )}
-          firmwareToolSlot={() => <FirmwareToolPage backend={firmware?.toolBackend} t={store.t} />}
+          firmwareToolSlot={() => <FirmwareToolPage embedded backend={firmware?.toolBackend} t={store.t} />}
         />
       );
     }

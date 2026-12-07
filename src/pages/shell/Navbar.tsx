@@ -72,7 +72,7 @@ export function Navbar(props: NavbarProps) {
         </View>
       </View>
     )}>
-      <View testID="compact-navbar" class="flex-row items-center border-t border-border bg-background px-1 pb-[env(safe-area-inset-bottom)]">
+      <View testID="compact-navbar" class="flex-row items-center border-t border-border bg-background px-1 pt-1 pb-[env(safe-area-inset-bottom)]">
         <Each of={compactLinks} key={(item) => item.route}>
           {(item) => (
             <Button

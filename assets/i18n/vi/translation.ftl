@@ -2432,3 +2432,6 @@ settings-section-prev = Mục cài đặt trước
 settings-section-next = Mục cài đặt tiếp theo
 settings-pull_next-hint = Kéo lên để chuyển sang { $section }
 settings-pull_next-release = Thả ra để chuyển sang { $section }
+settings-pull_prev-hint = Kéo xuống để chuyển sang { $section }
+settings-scroll_prev-hint = Tiếp tục cuộn lên để chuyển sang { $section }
+settings-scroll_next-hint = Tiếp tục cuộn xuống để chuyển sang { $section }

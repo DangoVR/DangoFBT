@@ -2484,3 +2484,6 @@ settings-section-prev = Edellinen asetusosio
 settings-section-next = Seuraava asetusosio
 settings-pull_next-hint = Vedä ylös siirtyäksesi osioon { $section }
 settings-pull_next-release = Vapauta siirtyäksesi osioon { $section }
+settings-pull_prev-hint = Vedä alas vaihtaaksesi osioon { $section }
+settings-scroll_prev-hint = Jatka vierittämistä ylös vaihtaaksesi osioon { $section }
+settings-scroll_next-hint = Jatka vierittämistä alas vaihtaaksesi osioon { $section }

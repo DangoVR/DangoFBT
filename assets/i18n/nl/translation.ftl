@@ -2476,3 +2476,6 @@ settings-section-prev = Vorige instellingensectie
 settings-section-next = Volgende instellingensectie
 settings-pull_next-hint = Trek omhoog om naar { $section } te gaan
 settings-pull_next-release = Laat los om naar { $section } te gaan
+settings-pull_prev-hint = Trek omlaag om over te schakelen naar { $section }
+settings-scroll_prev-hint = Blijf omhoog scrollen om over te schakelen naar { $section }
+settings-scroll_next-hint = Blijf omlaag scrollen om over te schakelen naar { $section }

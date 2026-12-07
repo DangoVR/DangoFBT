@@ -2486,3 +2486,6 @@ settings-section-prev = Pwevious settings section
 settings-section-next = Next settings section
 settings-pull_next-hint = Puww up to switch to { $section }
 settings-pull_next-release = Wewease to switch to { $section }
+settings-pull_prev-hint = Puww down to switch to { $section } owo
+settings-scroll_prev-hint = Keep scwowwing up to switch to { $section } owo
+settings-scroll_next-hint = Keep scwowwing down to switch to { $section } owo

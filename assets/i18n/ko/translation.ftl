@@ -2420,3 +2420,6 @@ settings-section-prev = 이전 설정 섹션
 settings-section-next = 다음 설정 섹션
 settings-pull_next-hint = 위로 당겨서 { $section }(으)로 이동
 settings-pull_next-release = 놓아서 { $section }(으)로 이동
+settings-pull_prev-hint = 아래로 당겨 { $section }(으)로 전환
+settings-scroll_prev-hint = 위로 계속 스크롤하여 { $section }(으)로 전환
+settings-scroll_next-hint = 아래로 계속 스크롤하여 { $section }(으)로 전환

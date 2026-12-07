@@ -6,6 +6,10 @@
   "icon": "assets/icon.png",
   "singleInstance": true,
   "appearance": "dark",
+  "statusBar": {
+    "foreground": "auto",
+    "hidden": true
+  },
   "theme": "theme.json",
   "window": {
     "restoreBounds": true

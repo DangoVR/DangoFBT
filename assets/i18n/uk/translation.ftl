@@ -2544,3 +2544,6 @@ settings-section-prev = Попередній розділ налаштувань
 settings-section-next = Наступний розділ налаштувань
 settings-pull_next-hint = Потягніть угору, щоб перейти до «{ $section }»
 settings-pull_next-release = Відпустіть, щоб перейти до «{ $section }»
+settings-pull_prev-hint = Потягніть униз, щоб перейти до «{ $section }»
+settings-scroll_prev-hint = Продовжуйте прокручувати вгору, щоб перейти до «{ $section }»
+settings-scroll_next-hint = Продовжуйте прокручувати вниз, щоб перейти до «{ $section }»

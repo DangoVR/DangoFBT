@@ -2499,3 +2499,6 @@ settings-section-prev = Eelmine seadete jaotis
 settings-section-next = Järgmine seadete jaotis
 settings-pull_next-hint = Tõmba üles, et lülituda jaotisele { $section }
 settings-pull_next-release = Vabasta, et lülituda jaotisele { $section }
+settings-pull_prev-hint = Tõmba alla, et lülituda jaotisele { $section }
+settings-scroll_prev-hint = Keri edasi üles, et lülituda jaotisele { $section }
+settings-scroll_next-hint = Keri edasi alla, et lülituda jaotisele { $section }

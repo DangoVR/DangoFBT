@@ -2499,3 +2499,6 @@ settings-section-prev = Προηγούμενη ενότητα ρυθμίσεων
 settings-section-next = Επόμενη ενότητα ρυθμίσεων
 settings-pull_next-hint = Σύρετε προς τα πάνω για μετάβαση σε { $section }
 settings-pull_next-release = Αφήστε για μετάβαση σε { $section }
+settings-pull_prev-hint = Σύρετε προς τα κάτω για μετάβαση σε { $section }
+settings-scroll_prev-hint = Συνεχίστε την κύλιση προς τα πάνω για μετάβαση σε { $section }
+settings-scroll_next-hint = Συνεχίστε την κύλιση προς τα κάτω για μετάβαση σε { $section }

@@ -2484,3 +2484,6 @@ settings-section-prev = Forrige innstillingsseksjon
 settings-section-next = Neste innstillingsseksjon
 settings-pull_next-hint = Dra opp for å bytte til { $section }
 settings-pull_next-release = Slipp for å bytte til { $section }
+settings-pull_prev-hint = Dra ned for å bytte til { $section }
+settings-scroll_prev-hint = Fortsett å rulle opp for å bytte til { $section }
+settings-scroll_next-hint = Fortsett å rulle ned for å bytte til { $section }
