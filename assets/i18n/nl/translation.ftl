@@ -2472,3 +2472,7 @@ linux_udev-banner-description = SlimeNRF-ontvangers en USB-trackers openen mogel
 linux_udev-banner-show_steps = Installatieopdracht
 linux_udev-banner-hide_steps = Opdracht verbergen
 linux_udev-banner-dismiss = Negeren
+settings-section-prev = Vorige instellingensectie
+settings-section-next = Volgende instellingensectie
+settings-pull_next-hint = Trek omhoog om naar { $section } te gaan
+settings-pull_next-release = Laat los om naar { $section } te gaan

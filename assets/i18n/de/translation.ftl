@@ -2465,3 +2465,7 @@ linux_udev-banner-description = Ohne udev-Berechtigungen in /etc/udev/rules.d k�
 linux_udev-banner-show_steps = Installationsbefehl
 linux_udev-banner-hide_steps = Befehl ausblenden
 linux_udev-banner-dismiss = Ausblenden
+settings-section-prev = Vorheriger Einstellungsbereich
+settings-section-next = Nächster Einstellungsbereich
+settings-pull_next-hint = Nach oben ziehen für { $section }
+settings-pull_next-release = Loslassen zum Wechseln zu { $section }

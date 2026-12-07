@@ -2506,3 +2506,7 @@ linux_udev-banner-description = SlimeNRF prijemnici i USB trackeri možda se ne�
 linux_udev-banner-show_steps = Naredba za instalaciju
 linux_udev-banner-hide_steps = Sakrij naredbu
 linux_udev-banner-dismiss = Odbaci
+settings-section-prev = Prethodni odjeljak postavki
+settings-section-next = Sljedeći odjeljak postavki
+settings-pull_next-hint = Povucite prema gore za prelazak na { $section }
+settings-pull_next-release = Otpustite za prelazak na { $section }

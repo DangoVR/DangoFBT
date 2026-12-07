@@ -1,8 +1,8 @@
 import { computed, Scroll, Text, View, type JSX } from "nsh";
 import { QuickSearchDialog, SETTINGS_SEARCH_DESTINATIONS, type SettingsDestinationRoute } from "../../components/QuickSearchDialog";
-import { getPlatformCapabilities, isSettingsRouteSupported } from "../../lib/platformCapabilities";
+import { getPlatformCapabilities, isSettingsRouteSupported, type PlatformCapabilities } from "../../lib/platformCapabilities";
 import type { AppRouter, SettingsRoute, Translate } from "../../store";
-import { Button, Icon, Select, SidebarLink, type IconName } from "../../ui";
+import { Button, Icon, IconButton, Select, SidebarLink, type IconName } from "../../ui";
 
 export interface SettingsLayoutProps {
   router: AppRouter;
@@ -67,6 +67,24 @@ const SIDEBAR_GROUPS: readonly SettingsNavGroup[] = [
 
 const ABOUT_ITEM = { route: "/settings/about" as SettingsRoute, titleKey: "settings-sidebar-about", icon: "info" as IconName };
 
+export interface SettingsNavItem {
+  readonly route: SettingsRoute;
+  readonly titleKey: string;
+  readonly icon: IconName;
+}
+
+/** Returns the ordered settings sections supported on the active platform. */
+export function getOrderedSettingsSections(
+  capabilities: PlatformCapabilities = getPlatformCapabilities(),
+): readonly SettingsNavItem[] {
+  return [
+    ...SIDEBAR_GROUPS.flatMap((group) =>
+      group.items.filter((item) => isSettingsRouteSupported(item.route, capabilities)),
+    ),
+    ABOUT_ITEM,
+  ];
+}
+
 const ROUTE_META = new Map([
   ...SIDEBAR_GROUPS.flatMap((group) => group.items.map((item) => [item.route, item] as const)),
   [ABOUT_ITEM.route, ABOUT_ITEM] as const,
@@ -91,18 +109,57 @@ export function SettingsLayout(props: SettingsLayoutProps) {
     { value: ABOUT_ITEM.route as SettingsDestinationRoute, title: props.t(ABOUT_ITEM.titleKey) },
   ]);
   const currentMeta = computed(() => ROUTE_META.get(props.route));
+  const orderedSections = getOrderedSettingsSections(capabilities);
+  const currentIndex = computed(() => orderedSections.findIndex((item) => item.route === props.route));
+  const prevSection = computed(() => {
+    const idx = currentIndex();
+    return idx > 0 ? orderedSections[idx - 1] : null;
+  });
+  const nextSection = computed(() => {
+    const idx = currentIndex();
+    return idx >= 0 && idx + 1 < orderedSections.length ? orderedSections[idx + 1] : null;
+  });
   const navigate = (route: SettingsDestinationRoute, options?: { highlight?: string }) =>
     props.router.navigate(route, options);
 
   return (
     <View testID="settings-layout" class={wide() ? "min-h-0 flex-1 flex-row" : "min-h-0 flex-1"}>
       <If when={wide()} else={(
-        <View class="shrink-0 border-b border-border p-3">
-          <Select testID="settings-section-select" accessibilityLabel={props.t("settings-section-select")} items={sectionItems()} value={props.route}
+        <View class="shrink-0 flex-row items-center gap-1.5 border-b border-border px-3 py-2">
+          <IconButton
+            testID="settings-section-prev"
+            size="sm"
+            icon="chevron-left"
+            disabled={!prevSection()}
+            accessibilityLabel={props.t("settings-section-prev")}
+            onPress={() => {
+              const target = prevSection();
+              if (target) navigate(target.route);
+            }}
+          />
+          <Select
+            testID="settings-section-select"
+            size="sm"
+            class="min-w-0 flex-1"
+            accessibilityLabel={props.t("settings-section-select")}
+            items={sectionItems()}
+            value={props.route}
             onChange={({ value }) => {
               const next = sectionItems().find((entry) => entry.value === value);
               if (next) navigate(next.value);
-            }} />
+            }}
+          />
+          <IconButton
+            testID="settings-section-next"
+            size="sm"
+            icon="chevron-right"
+            disabled={!nextSection()}
+            accessibilityLabel={props.t("settings-section-next")}
+            onPress={() => {
+              const target = nextSection();
+              if (target) navigate(target.route);
+            }}
+          />
         </View>
       )}>
         <View class="w-56 min-h-0 shrink-0 border-r border-border bg-background">
@@ -168,16 +225,16 @@ export function SettingsLayout(props: SettingsLayoutProps) {
           </Scroll>
         </View>
       </If>
-      <View class="min-h-0 min-w-0 flex-1 gap-3 p-3 sm:p-4">
-        <View class="flex-row items-center gap-3">
+      <View class={wide() ? "min-h-0 min-w-0 flex-1 gap-3 p-4" : "min-h-0 min-w-0 flex-1 gap-2 px-3 pt-2.5 pb-1"}>
+        <View class="flex-row items-center gap-2.5 sm:gap-3">
           <If when={currentMeta()}>
             {(meta) => (
-              <View class="size-9 shrink-0 items-center justify-center rounded-full bg-primary">
-                <Icon name={meta().icon} size={18} tone="primary-foreground" />
+              <View class={wide() ? "size-9 shrink-0 items-center justify-center rounded-full bg-primary" : "size-7 shrink-0 items-center justify-center rounded-full bg-primary"}>
+                <Icon name={meta().icon} size={wide() ? 18 : 15} tone="primary-foreground" />
               </View>
             )}
           </If>
-          <Text class="text-(length:--type-xl) font-semibold text-foreground" role="header">
+          <Text class={wide() ? "text-(length:--type-xl) font-semibold text-foreground" : "text-(length:--type-lg) font-semibold text-foreground"} role="header">
             {sectionItems().find((entry) => entry.value === props.route)?.title}
           </Text>
         </View>

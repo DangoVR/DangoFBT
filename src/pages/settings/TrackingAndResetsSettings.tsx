@@ -379,7 +379,7 @@ function TrackerActionRow(props: {
 
   return (
     <View class={`flex-row flex-wrap items-center gap-2 py-3 ${props.divider ? "border-t border-border" : ""}`}>
-      <View class="min-w-60 flex-1 flex-row items-center gap-2">
+      <View class="min-w-44 flex-1 flex-row items-center gap-2 sm:min-w-60">
         <IconButton
           size="sm"
           icon="reset"
@@ -614,7 +614,7 @@ export function ResetsSettings(props: SettingsFormProps) {
       <SettingsSectionDivider title={t("settings-general-gesture_control-subtitle")} />
       <Text class="text-(length:--type-xs) text-muted-foreground">{t("settings-general-gesture_control-description")}</Text>
       <Card class="gap-0 py-1">
-        <View class="flex-row flex-wrap items-center gap-2 border-b border-border py-2.5">
+        <View class="hidden flex-row flex-wrap items-center gap-2 border-b border-border py-2.5 sm:flex">
           <Text class="min-w-60 flex-1 pl-9 text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
             {t("settings-general-gesture_control-column-action")}
           </Text>

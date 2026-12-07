@@ -663,12 +663,12 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
       onMouseLeave={wide() ? () => dragPoint.set(null) : undefined}
     >
       <If when={!wide()}>
-        <View class="shrink-0 gap-2 border-b border-border p-4">
+        <View class="shrink-0 gap-1.5 border-b border-border px-3 py-2.5">
           <View class="flex-row flex-wrap items-center justify-between gap-2">
-            <Text role="header" class="text-(length:--type-xl) font-bold text-foreground">{t("onboarding-assign_trackers-title")}</Text>
-            <Switch checked={showAll()} onChange={(event) => showAll.set(event.checked)} label={t("onboarding-assign_trackers-show_all-short")} />
+            <Text role="header" class="text-(length:--type-lg) font-bold text-foreground">{t("onboarding-assign_trackers-title")}</Text>
+            <Switch size="sm" checked={showAll()} onChange={(event) => showAll.set(event.checked)} label={t("onboarding-assign_trackers-show_all-short")} />
           </View>
-          <Text class="text-(length:--type-sm) text-muted-foreground">{t("onboarding-assign_trackers-description")}</Text>
+          <Text class="text-(length:--type-xs) text-muted-foreground">{t("onboarding-assign_trackers-description")}</Text>
           <If when={total() > 0}>
             <Progress value={sections().assigned.length / total() * 100}>
               <Text class="text-(length:--type-xs) text-muted-foreground">
@@ -683,7 +683,7 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
         <If when={wide()}>{renderLeftPanel()}</If>
         <View class="flex-1 min-h-0 min-w-0" ref={figureViewport}>
           <If when={wide()} else={(
-            <Scroll class="flex-1 min-h-0" contentClass="p-4">
+            <Scroll class="flex-1 min-h-0" contentClass="p-3">
               {renderFigureSelector()}
             </Scroll>
           )}>
@@ -693,9 +693,9 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
           </If>
         </View>
         <If when={!wide()}>
-          <View class="shrink-0 flex-row gap-2 border-t border-border p-3">
-            <Button variant="secondary" icon="tracker" label={t("onboarding-assign_trackers-assigned", { assigned: sections().assigned.length, trackers: total() })} onPress={() => sheetOpen.set(true)} disabled={busy()} />
-            <If when={pending()}><Button variant="ghost" label={t("onboarding-assign_trackers-tap_modal-cancel")} onPress={clear} disabled={busy()} /></If>
+          <View class="shrink-0 flex-row items-center gap-2 border-t border-border px-3 py-2">
+            <Button size="sm" variant="secondary" icon="tracker" label={t("onboarding-assign_trackers-assigned", { assigned: sections().assigned.length, trackers: total() })} onPress={() => sheetOpen.set(true)} disabled={busy()} />
+            <If when={pending()}><Button size="sm" variant="ghost" label={t("onboarding-assign_trackers-tap_modal-cancel")} onPress={clear} disabled={busy()} /></If>
           </View>
           <Sheet
             accessibilityLabel={t("onboarding-assign_trackers-title")}

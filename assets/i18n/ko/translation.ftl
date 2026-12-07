@@ -2416,3 +2416,7 @@ linux_udev-banner-description = /etc/udev/rules.d에 권한 규칙이 없으면 
 linux_udev-banner-show_steps = 설치 명령 보기
 linux_udev-banner-hide_steps = 명령 숨기기
 linux_udev-banner-dismiss = 무시
+settings-section-prev = 이전 설정 섹션
+settings-section-next = 다음 설정 섹션
+settings-pull_next-hint = 위로 당겨서 { $section }(으)로 이동
+settings-pull_next-release = 놓아서 { $section }(으)로 이동

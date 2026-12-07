@@ -2482,3 +2482,7 @@ linux_udev-banner-description = SwimeNRF weceivews and USB twackews might faiw t
 linux_udev-banner-show_steps = Instaww command
 linux_udev-banner-hide_steps = Hide command
 linux_udev-banner-dismiss = Dismiss
+settings-section-prev = Pwevious settings section
+settings-section-next = Next settings section
+settings-pull_next-hint = Puww up to switch to { $section }
+settings-pull_next-release = Wewease to switch to { $section }

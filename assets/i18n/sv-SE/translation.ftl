@@ -2476,3 +2476,7 @@ linux_udev-banner-description = SlimeNRF-mottagare och USB-trackers kanske inte 
 linux_udev-banner-show_steps = Installationskommando
 linux_udev-banner-hide_steps = Dölj kommando
 linux_udev-banner-dismiss = Stäng
+settings-section-prev = Föregående inställningsavsnitt
+settings-section-next = Nästa inställningsavsnitt
+settings-pull_next-hint = Dra uppåt för att byta till { $section }
+settings-pull_next-release = Släpp för att byta till { $section }

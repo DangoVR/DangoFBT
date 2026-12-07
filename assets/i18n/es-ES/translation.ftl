@@ -2488,3 +2488,7 @@ linux_udev-banner-description = Los receptores SlimeNRF y los trackers USB puede
 linux_udev-banner-show_steps = Comando de instalación
 linux_udev-banner-hide_steps = Ocultar comando
 linux_udev-banner-dismiss = Descartar
+settings-section-prev = Sección de ajustes anterior
+settings-section-next = Siguiente sección de ajustes
+settings-pull_next-hint = Desliza hacia arriba para cambiar a { $section }
+settings-pull_next-release = Suelta para cambiar a { $section }

@@ -2482,3 +2482,7 @@ linux_udev-banner-description = Es posible que los receptores SlimeNRF y los tra
 linux_udev-banner-show_steps = Comando de instalación
 linux_udev-banner-hide_steps = Ocultar comando
 linux_udev-banner-dismiss = Descartar
+settings-section-prev = Sección de ajustes anterior
+settings-section-next = Siguiente sección de ajustes
+settings-pull_next-hint = Desliza hacia arriba para ir a { $section }
+settings-pull_next-release = Suelta para ir a { $section }

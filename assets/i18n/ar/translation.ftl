@@ -2571,3 +2571,7 @@ linux_udev-banner-description = قد يفشل فتح مستقبلات SlimeNRF �
 linux_udev-banner-show_steps = أمر التثبيت
 linux_udev-banner-hide_steps = إخفاء الأمر
 linux_udev-banner-dismiss = تجاهل
+settings-section-prev = قسم الإعدادات السابق
+settings-section-next = قسم الإعدادات التالي
+settings-pull_next-hint = اسحب لأعلى للانتقال إلى { $section }
+settings-pull_next-release = أفلت للانتقال إلى { $section }

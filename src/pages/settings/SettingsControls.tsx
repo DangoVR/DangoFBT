@@ -165,7 +165,8 @@ export function SettingResetButton(props: {
     <IconButton
       size="sm"
       icon="rotate-ccw"
-      class={props.modified ? "shrink-0 opacity-90" : "shrink-0 opacity-25"}
+      hitSlop={6}
+      class={`size-7 pointer-coarse:size-7 shrink-0 ${props.modified ? "opacity-90" : "opacity-25"}`}
       accessibilityLabel={props.label}
       tooltip={<Tooltip label={props.label} />}
       disabled={props.disabled || !props.modified}
@@ -186,9 +187,9 @@ export function SettingsField(props: {
 }) {
   const highlighted = () => activeSettingHighlight()?.label === props.label;
   return (
-    <View class={`min-w-0 gap-2.5 border-t border-border/60 px-4 py-3.5 first:border-t-0 ${highlighted() ? "bg-primary/15 ring-1 ring-inset ring-primary" : ""} ${props.disabled ? "opacity-50" : ""}`}>
-      <View class="flex-row flex-wrap items-center justify-between gap-4">
-        <View class="min-w-44 flex-1 flex-row items-start gap-2.5">
+    <View class={`min-w-0 gap-2 border-t border-border/60 px-3 py-2.5 sm:gap-2.5 sm:px-4 sm:py-3.5 first:border-t-0 ${highlighted() ? "bg-primary/15 ring-1 ring-inset ring-primary" : ""} ${props.disabled ? "opacity-50" : ""}`}>
+      <View class="flex-row flex-wrap items-center justify-between gap-2.5 sm:gap-4">
+        <View class="min-w-40 flex-1 flex-row items-start gap-2 sm:min-w-44 sm:gap-2.5">
           {props.resetControl}
           <View class="min-w-0 flex-1 gap-0.5">
             <Text class="text-(length:--type-sm) font-semibold text-foreground">{props.label}</Text>
@@ -199,11 +200,11 @@ export function SettingsField(props: {
           </View>
         </View>
         <If when={props.children !== undefined}>
-          <View class="shrink-0 items-end justify-center gap-1">{props.children}</View>
+          <View class="min-w-0 max-w-full shrink-0 items-end justify-center gap-1">{props.children}</View>
         </If>
       </View>
       <If when={props.below !== undefined}>
-        <View class={props.resetControl ? "min-w-0 pl-9" : "min-w-0"}>{props.below}</View>
+        <View class={props.resetControl ? "min-w-0 pl-8 sm:pl-9" : "min-w-0"}>{props.below}</View>
       </If>
     </View>
   );
@@ -329,16 +330,16 @@ export function SettingNumber(props: {
           onSubmit={({ value }) => commit(value)}
           onBlur={() => { editing = false; commit(draft()); }} />
       )}>
-        <View class="w-44 flex-row items-center justify-between rounded-lg bg-secondary/80 px-1 py-1">
+        <View class="w-36 sm:w-44 flex-row items-center justify-between rounded-lg bg-secondary/80 px-1 py-0.5">
           <Button
-            size="sm" variant="ghost" icon="minus" class="w-9"
+            size="sm" variant="ghost" icon="minus" hitSlop={4} class="size-7 min-h-0 min-w-0 p-0 pointer-coarse:size-8"
             accessibilityLabel={`${props.label} -`}
             disabled={isDisabled() || (current() ?? props.min) <= props.min + 1e-6}
             onPress={() => nudge(-step())}
           />
-          <Text class="flex-1 text-center text-(length:--type-sm) font-medium tabular-nums text-foreground">{formattedDisplay()}</Text>
+          <Text class="flex-1 text-center text-(length:--type-xs) sm:text-(length:--type-sm) font-medium tabular-nums text-foreground">{formattedDisplay()}</Text>
           <Button
-            size="sm" variant="ghost" icon="plus" class="w-9"
+            size="sm" variant="ghost" icon="plus" hitSlop={4} class="size-7 min-h-0 min-w-0 p-0 pointer-coarse:size-8"
             accessibilityLabel={`${props.label} +`}
             disabled={isDisabled() || (current() ?? props.max) >= props.max - 1e-6}
             onPress={() => nudge(step())}
@@ -376,7 +377,7 @@ export function SettingSelect<K extends SettingKey<string>>(props: {
         />
       ) : undefined}
     >
-      <Select class={props.selectClass ?? "w-48"} accessibilityLabel={props.label} accessibilityDescribedBy={descriptionRef()} value={props.form.value(props.name) ?? null} items={[...props.items]}
+      <Select class={props.selectClass ?? "w-full max-w-full sm:w-48"} accessibilityLabel={props.label} accessibilityDescribedBy={descriptionRef()} value={props.form.value(props.name) ?? null} items={[...props.items]}
         placeholder={props.form.unavailableLabel()} disabled={isDisabled()}
         onChange={({ value }) => {
           const selected = props.items.find((item) => item.value === value);
@@ -417,7 +418,7 @@ export function SettingAddress(props: {
         />
       ) : undefined}
     >
-      <Input class="w-48" accessibilityLabel={props.label} accessibilityDescribedBy={descriptionRef()} value={draft() ?? current() ?? ""}
+      <Input class="w-full max-w-full sm:w-48" accessibilityLabel={props.label} accessibilityDescribedBy={descriptionRef()} value={draft() ?? current() ?? ""}
         placeholder={props.placeholder}
         autoCapitalize="none" autoCorrect={false} returnKeyType="done"
         disabled={isDisabled()} onChange={({ value }) => draft.set(value)}

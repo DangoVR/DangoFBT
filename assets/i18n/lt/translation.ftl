@@ -2530,3 +2530,7 @@ linux_udev-banner-description = SlimeNRF imtuvai ir USB sekikliai gali neatsidar
 linux_udev-banner-show_steps = Diegimo komanda
 linux_udev-banner-hide_steps = Slėpti komandą
 linux_udev-banner-dismiss = Atmesti
+settings-section-prev = Ankstesnė nustatymų skiltis
+settings-section-next = Kita nustatymų skiltis
+settings-pull_next-hint = Patraukite aukštyn, kad pereitumėte į { $section }
+settings-pull_next-release = Atleiskite, kad pereitumėte į { $section }

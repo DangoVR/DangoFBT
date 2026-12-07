@@ -2509,3 +2509,7 @@ linux_udev-banner-description = Odbiorniki SlimeNRF i trackery USB mogą nie dzi
 linux_udev-banner-show_steps = Polecenie instalacji
 linux_udev-banner-hide_steps = Ukryj polecenie
 linux_udev-banner-dismiss = Odrzuć
+settings-section-prev = Poprzednia sekcja ustawień
+settings-section-next = Następna sekcja ustawień
+settings-pull_next-hint = Pociągnij w górę, aby przejść do: { $section }
+settings-pull_next-release = Puść, aby przejść do: { $section }

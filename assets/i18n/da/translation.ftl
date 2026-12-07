@@ -2480,3 +2480,7 @@ linux_udev-banner-description = SlimeNRF-modtagere og USB-trackere kan mislykkes
 linux_udev-banner-show_steps = Installationskommando
 linux_udev-banner-hide_steps = Skjul kommando
 linux_udev-banner-dismiss = Afvis
+settings-section-prev = Forrige indstillingssektion
+settings-section-next = Næste indstillingssektion
+settings-pull_next-hint = Træk op for at skifte til { $section }
+settings-pull_next-release = Slip for at skifte til { $section }

@@ -2495,3 +2495,7 @@ linux_udev-banner-description = SlimeNRF-vastuvõtjad ja USB-jälgijad ei pruugi
 linux_udev-banner-show_steps = Paigalduskäsk
 linux_udev-banner-hide_steps = Peida käsk
 linux_udev-banner-dismiss = Sulge
+settings-section-prev = Eelmine seadete jaotis
+settings-section-next = Järgmine seadete jaotis
+settings-pull_next-hint = Tõmba üles, et lülituda jaotisele { $section }
+settings-pull_next-release = Vabasta, et lülituda jaotisele { $section }

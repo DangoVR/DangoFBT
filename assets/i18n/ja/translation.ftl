@@ -2401,3 +2401,7 @@ linux_udev-banner-description = /etc/udev/rules.d に権限ルールがない場
 linux_udev-banner-show_steps = インストールコマンド
 linux_udev-banner-hide_steps = コマンドを隠す
 linux_udev-banner-dismiss = 閉じる
+settings-section-prev = 前の設定セクション
+settings-section-next = 次の設定セクション
+settings-pull_next-hint = 上に引っ張って「{ $section }」へ切り替え
+settings-pull_next-release = 離して「{ $section }」へ切り替え

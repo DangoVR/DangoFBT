@@ -2538,3 +2538,7 @@ linux_udev-banner-description = Přijímače SlimeNRF a USB trackery se nemusí 
 linux_udev-banner-show_steps = Příkaz pro instalaci
 linux_udev-banner-hide_steps = Skrýt příkaz
 linux_udev-banner-dismiss = Zavřít
+settings-section-prev = Předchozí sekce nastavení
+settings-section-next = Další sekce nastavení
+settings-pull_next-hint = Tažením nahoru přejdete na { $section }
+settings-pull_next-release = Uvolněním přejdete na { $section }

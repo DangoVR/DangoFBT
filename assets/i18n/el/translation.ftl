@@ -2495,3 +2495,7 @@ linux_udev-banner-description = Οι δέκτες SlimeNRF και οι ανιχ�
 linux_udev-banner-show_steps = Εντολή εγκατάστασης
 linux_udev-banner-hide_steps = Απόκρυψη εντολής
 linux_udev-banner-dismiss = Παράβλεψη
+settings-section-prev = Προηγούμενη ενότητα ρυθμίσεων
+settings-section-next = Επόμενη ενότητα ρυθμίσεων
+settings-pull_next-hint = Σύρετε προς τα πάνω για μετάβαση σε { $section }
+settings-pull_next-release = Αφήστε για μετάβαση σε { $section }

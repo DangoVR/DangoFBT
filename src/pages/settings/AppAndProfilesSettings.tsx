@@ -539,7 +539,7 @@ export function AppearanceSettings(props: SettingsFormProps) {
         >
           <Input
             testID="appearance-fallback-font-input"
-            class="w-60"
+            class="w-full max-w-full sm:w-60"
             value={localFallbackFont() ?? form.value("fallbackFont") ?? ""}
             placeholder={t("settings-interface-appearance-fallback_font-placeholder")}
             accessibilityLabel={t("settings-interface-appearance-fallback_font")}
@@ -559,14 +559,14 @@ export function AppearanceSettings(props: SettingsFormProps) {
       </SettingsGroup>
       <SettingsGroup title={t("settings-interface-appearance-language_group")}>
         <SettingsField label={t("settings-general-interface-lang")} description={t("settings-general-interface-lang-description")}>
-          <LocaleSelect store={props.store} disabled={form.pending()}
+          <LocaleSelect class="w-full max-w-full sm:w-48" store={props.store} disabled={form.pending()}
             onSelect={(locale) => form.set("locale", locale, () => props.store.setLocale(locale))} />
         </SettingsField>
         <SettingSelect
           form={form}
           name="dateFormat"
           defaultValue="auto"
-          selectClass="w-60"
+          selectClass="w-full max-w-full sm:w-60"
           label={t("settings-interface-appearance-date_format")}
           description={t("settings-interface-appearance-date_format-description")}
           items={DATE_FORMATS.map((fmt) => ({

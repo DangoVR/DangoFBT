@@ -466,59 +466,60 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
       <If when={error()}>{(message) => <Text class="text-(length:--type-sm) text-destructive">{message()}</Text>}</If>
 
       <Dialog
-        class="max-w-4xl"
+        class="w-[92%] max-w-4xl"
         animation="fade"
         open={methodModalOpen()}
         onOpenChange={({ open }) => methodModalOpen.set(open)}
         accessibilityLabel={props.store.t("onboarding-choose_mounting")}
       >
-        <View class="gap-4 p-2">
+        <View class="gap-3 p-1 sm:gap-4 sm:p-2">
           <View class="gap-1">
-            <Text role="header" class="text-(length:--type-xl) font-bold text-foreground">
+            <Text role="header" class="text-(length:--type-lg) sm:text-(length:--type-xl) font-bold text-foreground">
               {props.store.t("onboarding-choose_mounting")}
             </Text>
-            <Text class="text-(length:--type-sm) text-muted-foreground">
+            <Text class="text-(length:--type-xs) sm:text-(length:--type-sm) text-muted-foreground">
               {props.store.t("onboarding-choose_mounting-description")}
             </Text>
           </View>
-          <Scroll class={compactLayout() ? "max-h-96" : undefined} contentClass={compactLayout() ? "gap-3" : undefined}>
-          <View class={compactLayout() ? "flex-col gap-3" : "flex-row gap-4"}>
-            <Each of={MOUNTING_CARDS} key={(card) => card.id}>
-              {(card) => {
-                const selected = () => activeMethod() === card().id || (activeMethod() === "unknown" && !!card().recommended);
-                return (
-                  <View
-                    class={`min-w-0 flex-1 justify-between gap-4 rounded-xl border-2 bg-card p-4 ${selected() ? "border-ring" : "border-border"}`}
-                  >
-                    <View class="gap-2.5">
-                      <If when={card().recommended}>
-                        <Badge class="self-start" status="info" label={props.store.t("mounting_method-recommended")} />
-                      </If>
-                      <Icon name={card().icon} size={28} tone="foreground" />
-                      <Text role="header" class="text-(length:--type-lg) font-bold text-foreground">
-                        {props.store.t(`mounting_method-${card().id}`)}
-                      </Text>
-                      <Text class="text-(length:--type-sm) text-muted-foreground">
-                        {props.store.t(`mounting_method-${card().id}-description`)}
-                      </Text>
-                      <If when={card().id === "step"}>
-                        <Text class="text-(length:--type-xs) text-muted-foreground">
-                          {props.store.t("mounting_method-step-needs_positional_head")}
+          <Scroll class={compactLayout() ? "max-h-96" : undefined} contentClass={compactLayout() ? "gap-3 pb-1" : undefined}>
+            <View class={compactLayout() ? "flex-col gap-3" : "flex-row gap-4"}>
+              <Each of={MOUNTING_CARDS} key={(card) => card.id}>
+                {(card) => {
+                  const selected = () => activeMethod() === card().id || (activeMethod() === "unknown" && !!card().recommended);
+                  return (
+                    <View
+                      class={`${compactLayout() ? "w-full shrink-0 gap-3 p-3.5" : "min-w-0 flex-1 justify-between gap-4 p-4"} rounded-xl border-2 bg-card ${selected() ? "border-ring" : "border-border"}`}
+                    >
+                      <View class="gap-2">
+                        <If when={card().recommended}>
+                          <Badge class="self-start" status="info" label={props.store.t("mounting_method-recommended")} />
+                        </If>
+                        <Icon name={card().icon} size={compactLayout() ? 22 : 28} tone="foreground" />
+                        <Text role="header" class="text-(length:--type-base) sm:text-(length:--type-lg) font-bold text-foreground">
+                          {props.store.t(`mounting_method-${card().id}`)}
                         </Text>
-                      </If>
+                        <Text class="text-(length:--type-xs) sm:text-(length:--type-sm) text-muted-foreground">
+                          {props.store.t(`mounting_method-${card().id}-description`)}
+                        </Text>
+                        <If when={card().id === "step"}>
+                          <Text class="text-(length:--type-xs) text-muted-foreground">
+                            {props.store.t("mounting_method-step-needs_positional_head")}
+                          </Text>
+                        </If>
+                      </View>
+                      <Button
+                        testID={`mounting-modal-select-${card().id}`}
+                        size="sm"
+                        variant="secondary"
+                        class="self-start px-4"
+                        label={props.store.t("mounting_method-select")}
+                        onPress={() => { void chooseMethod(card().id); }}
+                      />
                     </View>
-                    <Button
-                      testID={`mounting-modal-select-${card().id}`}
-                      variant="secondary"
-                      class="self-start px-5"
-                      label={props.store.t("mounting_method-select")}
-                      onPress={() => { void chooseMethod(card().id); }}
-                    />
-                  </View>
-                );
-              }}
-            </Each>
-          </View>
+                  );
+                }}
+              </Each>
+            </View>
           </Scroll>
         </View>
       </Dialog>

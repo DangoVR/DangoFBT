@@ -12,20 +12,21 @@ const localeNames: Readonly<Record<string, string>> = {
 };
 
 /** Display every available language by its own name, regardless of the active locale. */
-export function LocaleSelect(props: Pick<SelectProps, "testID" | "disabled" | "onOpenChange"> & {
+export function LocaleSelect(props: Pick<SelectProps, "testID" | "disabled" | "onOpenChange" | "class"> & {
   store: EngineStore;
   onSelect: (locale: string) => void;
 }) {
   const items = computed(() => props.store.availableLocales().map((value) => ({ value, title: localeNames[value] ?? value })));
   return (
     <Select
-      class="w-48 max-w-full"
+      class={props.class ?? "w-48 max-w-full"}
       testID={props.testID}
       accessibilityLabel={props.store.t("settings-general-interface-lang")}
       placeholder={props.store.t("settings-general-interface-lang-placeholder")}
       items={items()}
       value={props.store.locale()}
       searchable
+      searchPlaceholder={props.store.t("titlebar-search")}
       searchTestID={props.testID ? `${props.testID}-search` : undefined}
       disabled={props.disabled}
       onOpenChange={props.onOpenChange}

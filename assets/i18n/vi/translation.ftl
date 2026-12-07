@@ -2428,3 +2428,7 @@ linux_udev-banner-description = Bộ thu SlimeNRF và tracker USB có thể khô
 linux_udev-banner-show_steps = Lệnh cài đặt
 linux_udev-banner-hide_steps = Ẩn lệnh
 linux_udev-banner-dismiss = Bỏ qua
+settings-section-prev = Mục cài đặt trước
+settings-section-next = Mục cài đặt tiếp theo
+settings-pull_next-hint = Kéo lên để chuyển sang { $section }
+settings-pull_next-release = Thả ra để chuyển sang { $section }

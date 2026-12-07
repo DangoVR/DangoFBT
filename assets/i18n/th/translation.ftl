@@ -2409,3 +2409,7 @@ linux_udev-banner-description = ตัวรับสัญญาณ SlimeNRF �
 linux_udev-banner-show_steps = คำสั่งติดตั้ง
 linux_udev-banner-hide_steps = ซ่อนคำสั่ง
 linux_udev-banner-dismiss = ปิด
+settings-section-prev = หมวดการตั้งค่าก่อนหน้า
+settings-section-next = หมวดการตั้งค่าถัดไป
+settings-pull_next-hint = ดึงขึ้นเพื่อสลับไปยัง { $section }
+settings-pull_next-release = ปล่อยเพื่อสลับไปยัง { $section }

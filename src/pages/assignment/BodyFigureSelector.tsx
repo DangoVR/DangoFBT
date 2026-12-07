@@ -52,8 +52,8 @@ interface BodySlotLayout {
   readonly rawDotY: number;
 }
 
-const COMPACT_BODY_W = 216;
-const COMPACT_BODY_H = 520;
+const COMPACT_BODY_W = 160;
+const COMPACT_BODY_H = 385;
 
 function bodySlots(
   mirror: boolean,
@@ -263,13 +263,14 @@ function BodyDiagram(props: BodyFigureSelectorProps & { viewport: ViewportSize }
           />
           <Each of={slots()} key={(slot) => slot.bone}>
             {(slot) => (
-              <Button
-                variant="ghost"
-                size="sm"
-                class="absolute h-5 w-5 min-h-0 min-w-0 items-center justify-center p-0"
-                style={{ left: slot().rawDotX * compactScaleX - 10, top: slot().rawDotY * compactScaleY - 10 }}
+              <View
+                role="button"
+                focusable
+                hitSlop={10}
+                class="absolute items-center justify-center"
+                style={{ width: 20, height: 20, left: slot().rawDotX * compactScaleX - 10, top: slot().rawDotY * compactScaleY - 10 }}
                 accessibilityLabel={boneLabel(props.t, slot().bone)}
-                onPress={() => props.onSelect({ bone: slot().bone })}
+                onPress={() => { if (!props.disabled) props.onSelect({ bone: slot().bone }); }}
               >
                 <View class="size-3 rounded-full border-2 border-foreground" style={{
                   backgroundColor: token(slotColorToken(
@@ -279,7 +280,7 @@ function BodyDiagram(props: BodyFigureSelectorProps & { viewport: ViewportSize }
                     props.requiredRoles?.has(slot().bone) === true,
                   )),
                 }} />
-              </Button>
+              </View>
             )}
           </Each>
         </View>
@@ -501,7 +502,12 @@ function FingersDiagram(props: BodyFigureSelectorProps & { side: Side; viewport:
   const sideTone = () => (props.side === "Left" ? "assign-left" : "assign-right");
   const handSize = computed(() => {
     if (!props.wide || props.viewport.width <= 0 || props.viewport.height <= 0) {
-      return { width: figures.fingers.width, height: figures.fingers.height, scale: 1 };
+      const compactScale = 0.8;
+      return {
+        width: Math.round(figures.fingers.width * compactScale),
+        height: Math.round(figures.fingers.height * compactScale),
+        scale: compactScale,
+      };
     }
     const maxW = Math.max(160, Math.min(340, props.viewport.width - 432));
     const maxH = Math.max(260, Math.min(560, props.viewport.height - 24));
@@ -530,11 +536,11 @@ function FingersDiagram(props: BodyFigureSelectorProps & { side: Side; viewport:
   });
 
   return (
-    <View class={props.wide ? "flex-row items-center justify-center gap-6" : "gap-4"}>
-      <View class="w-48 gap-3">
-        <DigitGroupCard title={props.t("onboarding-assign_trackers-finger-middle")} bones={joints("Middle")} align="right" t={props.t} tName={props.tName} slotTrackerKey={props.slotTrackerKey} velocityFor={props.velocityFor} partWarnings={props.partWarnings} requiredRoles={props.requiredRoles} selected={props.selected} disabled={props.disabled} onSelect={(bone) => props.onSelect({ bone })} registerDropTarget={props.registerDropTarget} />
-        <DigitGroupCard title={props.t("onboarding-assign_trackers-finger-index")} bones={joints("Index")} align="right" t={props.t} tName={props.tName} slotTrackerKey={props.slotTrackerKey} velocityFor={props.velocityFor} partWarnings={props.partWarnings} requiredRoles={props.requiredRoles} selected={props.selected} disabled={props.disabled} onSelect={(bone) => props.onSelect({ bone })} registerDropTarget={props.registerDropTarget} />
-        <DigitGroupCard title={props.t("onboarding-assign_trackers-finger-thumb")} bones={thumbJoints()} align="right" t={props.t} tName={props.tName} slotTrackerKey={props.slotTrackerKey} velocityFor={props.velocityFor} partWarnings={props.partWarnings} requiredRoles={props.requiredRoles} selected={props.selected} disabled={props.disabled} onSelect={(bone) => props.onSelect({ bone })} registerDropTarget={props.registerDropTarget} />
+    <View class={props.wide ? "flex-row items-center justify-center gap-6" : "gap-3"}>
+      <View class={props.wide ? "w-48 gap-3" : "w-full gap-2.5"}>
+        <DigitGroupCard title={props.t("onboarding-assign_trackers-finger-middle")} bones={joints("Middle")} align={props.wide ? "right" : "left"} t={props.t} tName={props.tName} slotTrackerKey={props.slotTrackerKey} velocityFor={props.velocityFor} partWarnings={props.partWarnings} requiredRoles={props.requiredRoles} selected={props.selected} disabled={props.disabled} onSelect={(bone) => props.onSelect({ bone })} registerDropTarget={props.registerDropTarget} />
+        <DigitGroupCard title={props.t("onboarding-assign_trackers-finger-index")} bones={joints("Index")} align={props.wide ? "right" : "left"} t={props.t} tName={props.tName} slotTrackerKey={props.slotTrackerKey} velocityFor={props.velocityFor} partWarnings={props.partWarnings} requiredRoles={props.requiredRoles} selected={props.selected} disabled={props.disabled} onSelect={(bone) => props.onSelect({ bone })} registerDropTarget={props.registerDropTarget} />
+        <DigitGroupCard title={props.t("onboarding-assign_trackers-finger-thumb")} bones={thumbJoints()} align={props.wide ? "right" : "left"} t={props.t} tName={props.tName} slotTrackerKey={props.slotTrackerKey} velocityFor={props.velocityFor} partWarnings={props.partWarnings} requiredRoles={props.requiredRoles} selected={props.selected} disabled={props.disabled} onSelect={(bone) => props.onSelect({ bone })} registerDropTarget={props.registerDropTarget} />
       </View>
       <View class="shrink-0 self-center" style={{ width: handSize().width, height: handSize().height }}>
         <Image
@@ -548,13 +554,14 @@ function FingersDiagram(props: BodyFigureSelectorProps & { side: Side; viewport:
             const x = () => (flip() ? figures.fingers.width - pt().x : pt().x) * handSize().scale;
             const y = () => pt().y * handSize().scale;
             return (
-              <Button
-                variant="ghost"
-                size="sm"
-                class="absolute h-6 w-6 min-h-0 min-w-0 items-center justify-center p-0"
-                style={{ left: x() - 12, top: y() - 12 }}
+              <View
+                role="button"
+                focusable
+                hitSlop={8}
+                class="absolute items-center justify-center"
+                style={{ width: 24, height: 24, left: x() - 12, top: y() - 12 }}
                 accessibilityLabel={boneLabel(props.t, pt().bone)}
-                onPress={() => props.onSelect({ bone: pt().bone })}
+                onPress={() => { if (!props.disabled) props.onSelect({ bone: pt().bone }); }}
               >
                 <View
                   class="size-5 items-center justify-center rounded-full border-2 bg-foreground"
@@ -564,12 +571,12 @@ function FingersDiagram(props: BodyFigureSelectorProps & { side: Side; viewport:
                     <Text class="text-(length:--type-xs) font-bold text-background">{pt().num}</Text>
                   </If>
                 </View>
-              </Button>
+              </View>
             );
           }}
         </Each>
       </View>
-      <View class="w-48 gap-3">
+      <View class={props.wide ? "w-48 gap-3" : "w-full gap-2.5"}>
         <DigitGroupCard title={props.t("onboarding-assign_trackers-finger-ring")} bones={joints("Ring")} align="left" t={props.t} tName={props.tName} slotTrackerKey={props.slotTrackerKey} velocityFor={props.velocityFor} partWarnings={props.partWarnings} requiredRoles={props.requiredRoles} selected={props.selected} disabled={props.disabled} onSelect={(bone) => props.onSelect({ bone })} registerDropTarget={props.registerDropTarget} />
         <DigitGroupCard title={props.t("onboarding-assign_trackers-finger-little")} bones={joints("Little")} align="left" t={props.t} tName={props.tName} slotTrackerKey={props.slotTrackerKey} velocityFor={props.velocityFor} partWarnings={props.partWarnings} requiredRoles={props.requiredRoles} selected={props.selected} disabled={props.disabled} onSelect={(bone) => props.onSelect({ bone })} registerDropTarget={props.registerDropTarget} />
         <SlotCard
@@ -599,7 +606,7 @@ function ToesDiagram(props: BodyFigureSelectorProps & { side: Side; viewport: Vi
   const sideTone = () => (props.side === "Left" ? "assign-left" : "assign-right");
   const footSize = computed(() => {
     if (!props.wide || props.viewport.width <= 0 || props.viewport.height <= 0) {
-      const footScale = 1.25;
+      const footScale = 1.0;
       return {
         width: Math.round(figures.toes.width * footScale),
         height: Math.round(figures.toes.height * footScale),
@@ -625,8 +632,8 @@ function ToesDiagram(props: BodyFigureSelectorProps & { side: Side; viewport: Vi
   return (
     <View class="items-center gap-4">
       <View class="flex-row flex-wrap items-center justify-center gap-6">
-        <View class="w-40 self-end">
-          <SlotCard bone={`${props.side}BigToe` as Bone} t={props.t} trackerName={props.tName?.(`${props.side}BigToe` as Bone)} trackerKey={props.slotTrackerKey?.(`${props.side}BigToe` as Bone)} velocityFor={props.velocityFor} warning={props.partWarnings?.[`${props.side}BigToe` as Bone]} required={props.requiredRoles?.has(`${props.side}BigToe` as Bone)} isTargeting={props.isTargeting} selected={props.selected === `${props.side}BigToe`} disabled={props.disabled} wide={props.wide} align="right" onSelect={() => props.onSelect({ bone: `${props.side}BigToe` as Bone })} onDragAssignedStart={props.onDragAssignedStart} onDragAssignedEnd={props.onDragAssignedEnd} registerDropTarget={props.registerDropTarget} />
+        <View class={props.wide ? "w-40 self-end" : "w-full"}>
+          <SlotCard bone={`${props.side}BigToe` as Bone} t={props.t} trackerName={props.tName?.(`${props.side}BigToe` as Bone)} trackerKey={props.slotTrackerKey?.(`${props.side}BigToe` as Bone)} velocityFor={props.velocityFor} warning={props.partWarnings?.[`${props.side}BigToe` as Bone]} required={props.requiredRoles?.has(`${props.side}BigToe` as Bone)} isTargeting={props.isTargeting} selected={props.selected === `${props.side}BigToe`} disabled={props.disabled} wide={props.wide} align={props.wide ? "right" : "left"} onSelect={() => props.onSelect({ bone: `${props.side}BigToe` as Bone })} onDragAssignedStart={props.onDragAssignedStart} onDragAssignedEnd={props.onDragAssignedEnd} registerDropTarget={props.registerDropTarget} />
         </View>
         <View class="shrink-0" style={{ width: footSize().width, height: footSize().height }}>
           <Image
@@ -640,13 +647,14 @@ function ToesDiagram(props: BodyFigureSelectorProps & { side: Side; viewport: Vi
               const x = () => (flip() ? figures.toes.width - pt().x : pt().x) * footSize().scale;
               const y = () => pt().y * footSize().scale;
               return (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  class="absolute h-6 w-6 min-h-0 min-w-0 items-center justify-center p-0"
-                  style={{ left: x() - 12, top: y() - 12 }}
+                <View
+                  role="button"
+                  focusable
+                  hitSlop={8}
+                  class="absolute items-center justify-center"
+                  style={{ width: 24, height: 24, left: x() - 12, top: y() - 12 }}
                   accessibilityLabel={boneLabel(props.t, pt().bone)}
-                  onPress={() => props.onSelect({ bone: pt().bone })}
+                  onPress={() => { if (!props.disabled) props.onSelect({ bone: pt().bone }); }}
                 >
                   <View
                     class="size-5 items-center justify-center rounded-full border-2 bg-foreground"
@@ -656,12 +664,12 @@ function ToesDiagram(props: BodyFigureSelectorProps & { side: Side; viewport: Vi
                       <Text class="text-(length:--type-xs) font-bold text-background">{pt().num}</Text>
                     </If>
                   </View>
-                </Button>
+                </View>
               );
             }}
           </Each>
         </View>
-        <View class="w-40 justify-between gap-24 self-stretch py-6">
+        <View class={props.wide ? "w-40 justify-between gap-24 self-stretch py-6" : "w-full gap-2"}>
           <SlotCard bone={`${props.side}Foot` as Bone} t={props.t} trackerName={props.tName?.(`${props.side}Foot` as Bone)} trackerKey={props.slotTrackerKey?.(`${props.side}Foot` as Bone)} velocityFor={props.velocityFor} warning={props.partWarnings?.[`${props.side}Foot` as Bone]} required={props.requiredRoles?.has(`${props.side}Foot` as Bone)} isTargeting={props.isTargeting} selected={props.selected === `${props.side}Foot`} disabled={props.disabled} wide={props.wide} onSelect={() => props.onSelect({ bone: `${props.side}Foot` as Bone })} onDragAssignedStart={props.onDragAssignedStart} onDragAssignedEnd={props.onDragAssignedEnd} registerDropTarget={props.registerDropTarget} />
           <SlotCard bone={`${props.side}LittleToe` as Bone} t={props.t} trackerName={props.tName?.(`${props.side}LittleToe` as Bone)} trackerKey={props.slotTrackerKey?.(`${props.side}LittleToe` as Bone)} velocityFor={props.velocityFor} warning={props.partWarnings?.[`${props.side}LittleToe` as Bone]} required={props.requiredRoles?.has(`${props.side}LittleToe` as Bone)} isTargeting={props.isTargeting} selected={props.selected === `${props.side}LittleToe`} disabled={props.disabled} wide={props.wide} onSelect={() => props.onSelect({ bone: `${props.side}LittleToe` as Bone })} onDragAssignedStart={props.onDragAssignedStart} onDragAssignedEnd={props.onDragAssignedEnd} registerDropTarget={props.registerDropTarget} />
         </View>

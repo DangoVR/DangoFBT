@@ -2479,3 +2479,7 @@ linux_udev-banner-description = ייתכן שמקלטי SlimeNRF ומעקבי US
 linux_udev-banner-show_steps = פקודת התקנה
 linux_udev-banner-hide_steps = הסתר פקודה
 linux_udev-banner-dismiss = התעלם
+settings-section-prev = מקטע ההגדרות הקודם
+settings-section-next = מקטע ההגדרות הבא
+settings-pull_next-hint = משוך למעלה כדי לעבור אל { $section }
+settings-pull_next-release = שחרר כדי לעבור אל { $section }

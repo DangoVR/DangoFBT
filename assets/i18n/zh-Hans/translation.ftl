@@ -2411,3 +2411,7 @@ linux_udev-banner-description = 缺少 /etc/udev/rules.d 权限规则时，Slime
 linux_udev-banner-show_steps = 查看安装命令
 linux_udev-banner-hide_steps = 收起命令
 linux_udev-banner-dismiss = 忽略
+settings-section-prev = 上一栏设置
+settings-section-next = 下一栏设置
+settings-pull_next-hint = 继续上拉切换到 { $section }
+settings-pull_next-release = 松开切换到 { $section }

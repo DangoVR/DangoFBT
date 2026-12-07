@@ -2480,3 +2480,7 @@ linux_udev-banner-description = /etc/udev/rules.d içinde udev izinleri olmadan 
 linux_udev-banner-show_steps = Kurulum komutu
 linux_udev-banner-hide_steps = Komutu gizle
 linux_udev-banner-dismiss = Kapat
+settings-section-prev = Önceki ayar bölümü
+settings-section-next = Sonraki ayar bölümü
+settings-pull_next-hint = { $section } bölümüne geçmek için yukarı çekin
+settings-pull_next-release = { $section } bölümüne geçmek için bırakın

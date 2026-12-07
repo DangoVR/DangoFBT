@@ -2480,3 +2480,7 @@ linux_udev-banner-description = SlimeNRF-vastaanottimet ja USB-seuraimet eivät 
 linux_udev-banner-show_steps = Asennuskomento
 linux_udev-banner-hide_steps = Piilota komento
 linux_udev-banner-dismiss = Hylkää
+settings-section-prev = Edellinen asetusosio
+settings-section-next = Seuraava asetusosio
+settings-pull_next-hint = Vedä ylös siirtyäksesi osioon { $section }
+settings-pull_next-release = Vapauta siirtyäksesi osioon { $section }
