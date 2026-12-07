@@ -155,7 +155,15 @@ pub(super) fn default_locale() -> String {
         {
             windows_locale().or_else(|| read_env("LANG"))
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "android")]
+        {
+            crate::android_platform::system_locale_tag().or_else(|| {
+                ["LC_ALL", "LC_MESSAGES", "LANG"]
+                    .into_iter()
+                    .find_map(read_env)
+            })
+        }
+        #[cfg(all(not(windows), not(target_os = "android")))]
         {
             ["LC_ALL", "LC_MESSAGES", "LANG"]
                 .into_iter()

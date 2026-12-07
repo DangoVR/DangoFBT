@@ -89,6 +89,79 @@ pub(crate) fn files_dir() -> Option<PathBuf> {
     .flatten()
 }
 
+/// Returns the Android system/app UI BCP-47 locale tag (e.g. `zh-Hans-CN`, `zh-CN`, `en-US`).
+pub(crate) fn system_locale_tag() -> Option<String> {
+    nsh_platform_android::with_env(|env| {
+        if let Ok(context) = app_context(env) {
+            if let Ok(res) = env
+                .call_method(
+                    &context,
+                    "getResources",
+                    "()Landroid/content/res/Resources;",
+                    &[],
+                )
+                .and_then(|v| v.l())
+                && !res.is_null()
+                && let Ok(cfg) = env
+                    .call_method(
+                        &res,
+                        "getConfiguration",
+                        "()Landroid/content/res/Configuration;",
+                        &[],
+                    )
+                    .and_then(|v| v.l())
+                && !cfg.is_null()
+                && let Ok(list) = env
+                    .call_method(&cfg, "getLocales", "()Landroid/os/LocaleList;", &[])
+                    .and_then(|v| v.l())
+                && !list.is_null()
+                && let Ok(first) = env
+                    .call_method(&list, "get", "(I)Ljava/util/Locale;", &[JValue::Int(0)])
+                    .and_then(|v| v.l())
+                && !first.is_null()
+                && let Ok(tag_obj) = env
+                    .call_method(&first, "toLanguageTag", "()Ljava/lang/String;", &[])
+                    .and_then(|v| v.l())
+                && !tag_obj.is_null()
+            {
+                let tag = String::from(env.get_string(&JString::from(tag_obj))?);
+                if !tag.trim().is_empty() {
+                    return Ok(Some(tag));
+                }
+            }
+            if env.exception_check().unwrap_or(false) {
+                let _ = env.exception_clear();
+            }
+        }
+        let default_locale = env
+            .call_static_method(
+                "java/util/Locale",
+                "getDefault",
+                "()Ljava/util/Locale;",
+                &[],
+            )?
+            .l()?;
+        if default_locale.is_null() {
+            return Ok(None);
+        }
+        let tag_obj = env
+            .call_method(
+                &default_locale,
+                "toLanguageTag",
+                "()Ljava/lang/String;",
+                &[],
+            )?
+            .l()?;
+        if tag_obj.is_null() {
+            return Ok(None);
+        }
+        let tag = String::from(env.get_string(&JString::from(tag_obj))?);
+        Ok((!tag.trim().is_empty()).then_some(tag))
+    })
+    .ok()
+    .flatten()
+}
+
 /// Starts the same-process Android `TrackingForegroundService` (CPU wake lock + Wi-Fi multicast lock).
 pub(crate) fn start_foreground_service() {
     let result = nsh_platform_android::with_env(|env| {
