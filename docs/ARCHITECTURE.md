@@ -43,7 +43,7 @@ slimevr-rust/
 ```
 
 **Strict Acyclic Invariants**:
-- `slimevr-domain`, `slimevr-solver`, `slimevr-state`, `slimevr-engine`, and `slimevr-protocol` are **100% Sans-I/O** (no Tokio, no sockets, no filesystem paths, no `unsafe` in handwritten Rust).
+- `slimevr-domain`, `slimevr-solver`, `slimevr-engine`, and `slimevr-protocol` are **100% Sans-I/O** (no Tokio, no sockets, no filesystem I/O, no `unsafe` in handwritten Rust; enforced by `scripts/check_boundaries.py`). `slimevr-state` owns local JSON/YAML profile persistence (`std::fs`) while remaining free of network/async dependencies.
 - Wire types (generated SolarXR FlatBuffers, OSC packets, raw HID bytes, serde JSON DTOs) are private to `slimevr-protocol` and `slimevr-state`; they NEVER appear in `slimevr-domain` or `EngineHandle`.
 - Capability separation: `EngineHandle` (given to UI and RPC readers) can read snapshots and submit user `Command`s; only `RunningServer::mint_ingress` grants `IngressPort` to hardware drivers and bidirectional pose bridges (SteamVR driver, VRChat OSC input, VMC input).
 
