@@ -9,7 +9,7 @@ runs `nsh.exe package . --target android`.
 #>
 [CmdletBinding()]
 param(
-    [string]$Abi = "arm64-v8a",
+    [string]$Abi = "arm64-v8a,x86_64",
     [string]$OutDir = ".nsh\out",
     [string]$NshExe = "nsh.exe",
     [string]$AndroidId = "io.slimevrrust.app",
