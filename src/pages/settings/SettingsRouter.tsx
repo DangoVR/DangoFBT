@@ -1,5 +1,6 @@
 import { cleanup, computed, PanResponder, platform, Scroll, signal, Text, View, type JSX, type ScrollEvent, type WheelEvent } from "nsh";
 import type { CustomSoundSlot } from "../../desktop/audio";
+import type { AndroidNotificationPermission } from "../../lib/androidNotifications";
 import { getPlatformCapabilities, isSettingsRouteSupported } from "../../lib/platformCapabilities";
 import { SETTINGS_SECTIONS, type AppRouter, type EngineStore, type SettingsRoute } from "../../store";
 import { Icon } from "../../ui";
@@ -19,6 +20,9 @@ export interface SettingsRouterProps {
   settings?: SettingsBackend;
   onPreviewResetSound?: () => void;
   onPreviewSoundSlot?: (slot: CustomSoundSlot) => void;
+  androidNotificationPermission?: () => AndroidNotificationPermission;
+  onRequestAndroidNotificationPermission?: () => Promise<void>;
+  onOpenAndroidNotificationSettings?: () => Promise<void>;
   buildInfo?: AppBuildInfo;
   stayAlignedSlot?: () => JSX.Element;
   firmwareToolSlot?: () => JSX.Element;
@@ -40,6 +44,9 @@ function page(section: Section, props: SettingsRouterProps, onScrollEdge?: (edge
         settings={props.settings}
         onPreviewResetSound={props.onPreviewResetSound}
         onPreviewSoundSlot={props.onPreviewSoundSlot}
+        androidNotificationPermission={props.androidNotificationPermission}
+        onRequestAndroidNotificationPermission={props.onRequestAndroidNotificationPermission}
+        onOpenAndroidNotificationSettings={props.onOpenAndroidNotificationSettings}
       />
     );
     case "home": return <HomeSettings store={props.store} settings={props.settings} />;
@@ -385,6 +392,9 @@ export function SettingsRouter(props: SettingsRouterProps) {
           <SettingsContent store={props.store} router={props.router} settings={props.settings}
             onPreviewResetSound={props.onPreviewResetSound}
             onPreviewSoundSlot={props.onPreviewSoundSlot}
+            androidNotificationPermission={props.androidNotificationPermission}
+            onRequestAndroidNotificationPermission={props.onRequestAndroidNotificationPermission}
+            onOpenAndroidNotificationSettings={props.onOpenAndroidNotificationSettings}
             buildInfo={props.buildInfo}
             stayAlignedSlot={props.stayAlignedSlot} firmwareToolSlot={props.firmwareToolSlot} section={selected()} />
         )}

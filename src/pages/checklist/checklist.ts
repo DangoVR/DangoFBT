@@ -1,6 +1,7 @@
 import { signal } from "nsh";
 import { DOCS_LINKS } from "../../brand";
-import { getPlatformCapabilities } from "../../lib/platformCapabilities";
+import type { AndroidNotificationPermission } from "../../lib/androidNotifications";
+import { getPlatformCapabilities, type PlatformCapabilities } from "../../lib/platformCapabilities";
 import {
   CHECKLIST_STEPS,
   trackerKeyId,
@@ -27,7 +28,16 @@ export interface ChecklistProps {
   onEnableSteamVrDriver?: () => Promise<void>;
   /** Disables Driver output routing on LeftHand & RightHand (matches upstream SteamVRHandsEnabled). */
   onDisableSteamVrHands?: () => Promise<void>;
+  /** Current Android notification permission state (used for background tracking visibility check). */
+  androidNotificationPermission?: () => AndroidNotificationPermission;
+  /** Requests Android notification permission or opens App Settings when denied. */
+  onRequestAndroidNotificationPermission?: () => Promise<void>;
+  /** Optional platform capabilities override for deterministic unit tests. */
+  capabilities?: PlatformCapabilities;
 }
+
+export const ANDROID_NOTIFICATION_CHECKLIST_ID = "android-notification-permission" as const;
+export type ChecklistEntryId = ChecklistStepId | typeof ANDROID_NOTIFICATION_CHECKLIST_ID;
 
 export type ChecklistFix = { label: string } & (
   | { kind: "route"; route: RouteId }
@@ -35,6 +45,7 @@ export type ChecklistFix = { label: string } & (
   | { kind: "system"; url: string }
   | { kind: "enable-steamvr-driver" }
   | { kind: "disable-steamvr-hands" }
+  | { kind: "request-android-notifications" }
 );
 
 type StepVisibility = "always" | "when-invalid";
@@ -141,7 +152,8 @@ const orderedSteps = [
 ] satisfies readonly [StepName, StepSpec][];
 
 export interface ChecklistStepDefinition {
-  id: ChecklistStepId;
+  id: ChecklistEntryId;
+  persistentId?: ChecklistStepId;
   bit: number;
   visibility: StepVisibility;
   title: string;
@@ -153,9 +165,12 @@ export interface ChecklistStepDefinition {
   fix?: ChecklistFix;
 }
 
+const ANDROID_NOTIFICATION_PERMISSION_BIT = 1 << 20;
+
 export const checklistSteps: readonly ChecklistStepDefinition[] = orderedSteps.map(
   ([name, spec]: [StepName, StepSpec]) => ({
     id: CHECKLIST_STEPS[name],
+    persistentId: CHECKLIST_STEPS[name],
     bit: spec.bit,
     visibility: spec.visibility,
     title: `tracking_checklist-${name}`,
@@ -244,7 +259,38 @@ export function readChecklist(props: ChecklistProps) {
   let warning: ChecklistStepView | undefined;
   let remaining = 0;
 
-  const capabilities = getPlatformCapabilities();
+  const capabilities = props.capabilities ?? getPlatformCapabilities();
+
+  if (capabilities.isAndroid && props.androidNotificationPermission) {
+    const perm = props.androidNotificationPermission();
+    if (perm === "default" || perm === "denied") {
+      const step: ChecklistStepDefinition = {
+        id: ANDROID_NOTIFICATION_CHECKLIST_ID,
+        bit: ANDROID_NOTIFICATION_PERMISSION_BIT,
+        visibility: "when-invalid",
+        title: "android-notification-permission-title",
+        description: "android-notification-permission-desc",
+        optional: true,
+        ignorable: true,
+        fix: {
+          kind: "request-android-notifications",
+          label: perm === "denied"
+            ? "android-notification-permission-open_settings"
+            : "android-notification-permission-request",
+        },
+      };
+      const mute: ChecklistMute | null = (session & step.bit) !== 0 ? "session" : null;
+      const row: ChecklistStepView = { step, status: "warning", mute };
+      if (mute) {
+        muted.push(row);
+      } else {
+        active.push(row);
+        remaining += 1;
+        warning ??= row;
+      }
+    }
+  }
+
   for (const baseStep of checklistSteps) {
     if (!capabilities.steamvr && (
       baseStep.id === CHECKLIST_STEPS.STEAMVR_DISCONNECTED
@@ -255,7 +301,7 @@ export function readChecklist(props: ChecklistProps) {
     )) {
       continue;
     }
-    const mute = !baseStep.ignorable ? null : persistent?.has(baseStep.id) ? "persistent" : session & baseStep.bit ? "session" : null;
+    const mute = !baseStep.ignorable ? null : (baseStep.persistentId !== undefined && persistent?.has(baseStep.persistentId)) ? "persistent" : session & baseStep.bit ? "session" : null;
     const pending = (bits & baseStep.bit) !== 0;
     const enabled = details
       ? (details.enabledBits & baseStep.bit) !== 0
@@ -281,12 +327,12 @@ export function readChecklist(props: ChecklistProps) {
   }
 
   const highlightedTrackers = new Map<TrackerKeyId, TrackerChecklistWarning>();
-  if (required && details) {
-    const keys = details.affectedTrackers[String(required.step.id)];
+  if (required && details && required.step.persistentId !== undefined) {
+    const keys = details.affectedTrackers[String(required.step.persistentId)];
     if (keys) {
       for (const k of keys) {
         highlightedTrackers.set(trackerKeyId(k), {
-          stepId: required.step.id,
+          stepId: required.step.persistentId,
           labelKey: required.step.title,
         });
       }

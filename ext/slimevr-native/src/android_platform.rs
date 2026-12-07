@@ -6,13 +6,13 @@
 use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Once};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use nsh_platform_android::jni::{
-    JNIEnv,
+    JNIEnv, NativeMethod,
     objects::{GlobalRef, JByteArray, JClass, JObject, JObjectArray, JString, JValue},
 };
 use slimevr_host::hid_receiver::{
@@ -162,13 +162,44 @@ pub(crate) fn system_locale_tag() -> Option<String> {
     .flatten()
 }
 
+extern "system" fn service_native_request_shutdown(_env: JNIEnv<'_>, _class: JClass<'_>) {
+    let _ = crate::runtime_singleton::shutdown_runtime();
+}
+
+fn ensure_service_native_methods(
+    env: &mut JNIEnv<'_>,
+    class: &JClass<'_>,
+) -> nsh_platform_android::jni::errors::Result<()> {
+    static REGISTERED: Once = Once::new();
+    let mut err_slot = None;
+    REGISTERED.call_once(|| {
+        let methods = [NativeMethod {
+            name: "nativeRequestShutdown".into(),
+            sig: "()V".into(),
+            fn_ptr: service_native_request_shutdown as *mut std::ffi::c_void,
+        }];
+        if let Err(err) = env.register_native_methods(class, &methods) {
+            err_slot = Some(err);
+        } else if let Err(err) =
+            env.call_static_method(class, "markNativeHookRegistered", "()V", &[])
+        {
+            err_slot = Some(err);
+        }
+    });
+    match err_slot {
+        Some(err) => Err(err),
+        None => Ok(()),
+    }
+}
+
 /// Starts the same-process Android `TrackingForegroundService` (CPU wake lock + Wi-Fi multicast lock).
 pub(crate) fn start_foreground_service() {
     let result = nsh_platform_android::with_env(|env| {
         let context = app_context(env)?;
         let class = load_app_class(env, &context, SERVICE_CLASS)?;
+        let _ = ensure_service_native_methods(env, &class);
         env.call_static_method(
-            class,
+            &class,
             "start",
             "(Landroid/content/Context;)Z",
             &[JValue::Object(&context)],
@@ -177,6 +208,41 @@ pub(crate) fn start_foreground_service() {
     });
     if let Err(err) = result {
         log::warn!("android: failed to start TrackingForegroundService: {err}");
+    }
+}
+
+/// Updates the ongoing Android foreground-service notification text, Exit button label, and
+/// live connected tracker count (used to auto-exit on task removal when 0 trackers are connected).
+pub(crate) fn update_foreground_notification(
+    connected_count: u32,
+    title: &str,
+    body: &str,
+    exit_label: &str,
+) {
+    let result = nsh_platform_android::with_env(|env| {
+        let context = app_context(env)?;
+        let class = load_app_class(env, &context, SERVICE_CLASS)?;
+        let _ = ensure_service_native_methods(env, &class);
+        let j_title = env.new_string(title)?;
+        let j_body = env.new_string(body)?;
+        let j_exit = env.new_string(exit_label)?;
+        let count = i32::try_from(connected_count).unwrap_or(i32::MAX);
+        env.call_static_method(
+            &class,
+            "updateStatus",
+            "(Landroid/content/Context;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+            &[
+                JValue::Object(&context),
+                JValue::Int(count),
+                JValue::Object(&j_title),
+                JValue::Object(&j_body),
+                JValue::Object(&j_exit),
+            ],
+        )?;
+        Ok(())
+    });
+    if let Err(err) = result {
+        log::warn!("android: failed to update TrackingForegroundService notification: {err}");
     }
 }
 

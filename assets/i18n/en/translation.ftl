@@ -2559,3 +2559,17 @@ settings-pull_next-release = Release to switch to { $section }
 settings-pull_prev-hint = Pull down to switch to { $section }
 settings-scroll_prev-hint = Keep scrolling up to switch to { $section }
 settings-scroll_next-hint = Keep scrolling down to switch to { $section }
+android-notification-connected =
+    { $count ->
+        [one] 1 tracker connected
+       *[other] { $count } trackers connected
+    }
+android-notification-idle = No trackers connected · running in background
+android-notification-exit = Exit
+android-notification-permission-title = Background notification permission
+android-notification-permission-desc = Allow notifications so Android shows the connected tracker count and an Exit button while { -app-name } runs in the background.
+android-notification-permission-status-granted = Allowed
+android-notification-permission-status-default = Not allowed
+android-notification-permission-status-denied = Blocked
+android-notification-permission-request = Allow notifications
+android-notification-permission-open_settings = Open app settings

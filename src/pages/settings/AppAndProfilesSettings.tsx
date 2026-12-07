@@ -1,7 +1,8 @@
 import { batch, cleanup, computed, effect, platform, signal, Text, untracked, View, type ViewRef } from "nsh";
 import { CUSTOM_SOUND_SLOTS, type CustomSoundSlot } from "../../desktop/audio";
+import type { AndroidNotificationPermission } from "../../lib/androidNotifications";
 import { DATE_FORMATS, formatCalendarParts, type DateFormatPreference } from "../../lib/dateFormat";
-import { defaultHomeLayout, getPlatformCapabilities } from "../../lib/platformCapabilities";
+import { defaultHomeLayout, getPlatformCapabilities, type PlatformCapabilities } from "../../lib/platformCapabilities";
 import { LocaleSelect } from "../../components/LocaleSelect";
 import { CHECKLIST_STEPS } from "../../store";
 import { SLIMEVR_FONTS, type SlimeFontId } from "../../themes/fonts";
@@ -17,6 +18,7 @@ import {
   SettingsError,
   SettingsField,
   SettingsGroup,
+  SettingsStatusPill,
   type SettingsFormProps,
 } from "./SettingsControls";
 import { OfficialConfigImportCard } from "./OfficialConfigImportCard";
@@ -606,11 +608,16 @@ export function BehaviorSettings(
   props: SettingsFormProps & {
     onPreviewResetSound?: () => void;
     onPreviewSoundSlot?: (slot: CustomSoundSlot) => void;
+    androidNotificationPermission?: () => AndroidNotificationPermission;
+    onRequestAndroidNotificationPermission?: () => Promise<void>;
+    onOpenAndroidNotificationSettings?: () => Promise<void>;
+    capabilities?: PlatformCapabilities;
   },
 ) {
   const form = createSettingsForm(props);
   const t = props.store.t;
-  const capabilities = getPlatformCapabilities();
+  const capabilities = props.capabilities ?? getPlatformCapabilities();
+  const notifBusy = signal(false);
   const bvhDraft = signal<string | null>(null);
   const errorDetailsOpen = signal(false);
   const errorReportingConfigured = () => props.settings?.errorReportingConfigured?.() === true;
@@ -659,6 +666,60 @@ export function BehaviorSettings(
   return (
     <View class="gap-5 pb-6">
       <SettingsGroup title={t("settings-interface-notifications")}>
+        <If when={capabilities.isAndroid && props.androidNotificationPermission !== undefined}>
+          {(() => {
+            const permission = () => props.androidNotificationPermission?.() ?? "unknown";
+            const statusTone = () =>
+              permission() === "granted" ? "success" as const
+                : permission() === "denied" ? "destructive" as const
+                  : "warning" as const;
+            const statusLabel = () =>
+              permission() === "granted"
+                ? t("android-notification-permission-status-granted")
+                : permission() === "denied"
+                  ? t("android-notification-permission-status-denied")
+                  : t("android-notification-permission-status-default");
+            const actionLabel = () =>
+              permission() === "default"
+                ? t("android-notification-permission-request")
+                : t("android-notification-permission-open_settings");
+            const runAction = async () => {
+              if (notifBusy()) return;
+              notifBusy.set(true);
+              try {
+                if (permission() === "default" && props.onRequestAndroidNotificationPermission) {
+                  await props.onRequestAndroidNotificationPermission();
+                } else if (props.onOpenAndroidNotificationSettings) {
+                  await props.onOpenAndroidNotificationSettings();
+                } else if (props.onRequestAndroidNotificationPermission) {
+                  await props.onRequestAndroidNotificationPermission();
+                }
+              } finally {
+                notifBusy.set(false);
+              }
+            };
+            return (
+              <SettingsField
+                label={t("android-notification-permission-title")}
+                description={t("android-notification-permission-desc")}
+                details={(
+                  <View class="flex-row items-center pt-1">
+                    <SettingsStatusPill label={statusLabel()} tone={statusTone()} />
+                  </View>
+                )}
+              >
+                <Button
+                  testID="android-notification-permission-action"
+                  size="sm"
+                  variant={permission() === "granted" ? "secondary" : "primary"}
+                  busy={notifBusy()}
+                  label={actionLabel()}
+                  onPress={() => { void runAction(); }}
+                />
+              </SettingsField>
+            );
+          })()}
+        </If>
         <SettingSwitch
           form={form}
           name="resetSounds"

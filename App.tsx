@@ -49,6 +49,13 @@ import { createLiveFirmwareBackend, FirmwareToolPage, FirmwareUpdatePage } from 
 import { applySlimeTheme } from "./src/themes/presets";
 import { Badge, Button, Card, CardDescription, CardHeader, CardTitle, Icon } from "./src/ui";
 import { dispatchGamepadAction, isGamepadAction } from "./src/lib/gamepadNav";
+import {
+  checkAndroidNotificationPermission,
+  formatAndroidTrackingNotification,
+  openAndroidNotificationSettings,
+  requestAndroidNotificationPermission,
+  type AndroidNotificationPermission,
+} from "./src/lib/androidNotifications";
 import { defaultHomeLayout, getPlatformCapabilities } from "./src/lib/platformCapabilities";
 import { APP_NAME, APP_VERSION } from "./src/brand";
 import "./src/themes/fonts";
@@ -277,6 +284,78 @@ export function App(props: AppProps) {
       return false;
     }));
   }
+  const androidNotificationPermission = signal<AndroidNotificationPermission>(
+    capabilities.isAndroid && !props.bridge ? "unknown" : "unavailable",
+  );
+  let promptedAndroidNotification = false;
+
+  const connectedTrackerCount = computed(() => {
+    let count = 0;
+    for (const key of store.trackerKeys()) {
+      const tracker = store.tracker(key);
+      if (tracker && tracker.status.kind !== "Disconnected") count += 1;
+    }
+    return count;
+  });
+
+  const syncAndroidNotification = () => {
+    if (!capabilities.isAndroid || !nativeHandle) return;
+    const count = connectedTrackerCount();
+    const { body, exitLabel } = formatAndroidTrackingNotification(store.t, count);
+    nativeHandle.session.updateAndroidNotification(count, APP_NAME, body, exitLabel);
+  };
+
+  const refreshAndroidNotificationPermission = async (): Promise<AndroidNotificationPermission> => {
+    if (!capabilities.isAndroid || props.bridge) return "unavailable";
+    const status = await checkAndroidNotificationPermission(capabilities);
+    androidNotificationPermission.set(status);
+    if (status === "granted") {
+      syncAndroidNotification();
+    }
+    return status;
+  };
+
+  const handleRequestAndroidNotificationPermission = async () => {
+    if (!capabilities.isAndroid || props.bridge) return;
+    const status = await requestAndroidNotificationPermission(capabilities);
+    androidNotificationPermission.set(status);
+    if (status === "granted") {
+      syncAndroidNotification();
+    }
+  };
+
+  const handleOpenAndroidNotificationSettings = async () => {
+    if (!capabilities.isAndroid || props.bridge) return;
+    await openAndroidNotificationSettings(capabilities);
+    await refreshAndroidNotificationPermission();
+  };
+
+  if (capabilities.isAndroid && !props.bridge) {
+    effect(() => {
+      // Re-check permission on launch and whenever returning from Android App Settings.
+      const lc = lifecycle();
+      if (lc === "active" || androidNotificationPermission() === "unknown") {
+        void refreshAndroidNotificationPermission();
+      }
+    });
+    effect(() => {
+      // Request runtime POST_NOTIFICATIONS once after onboarding completes (or on first launch to Home).
+      const route = currentRoute();
+      const perm = androidNotificationPermission();
+      if (!promptedAndroidNotification && perm === "default" && !route.startsWith("/onboarding")) {
+        promptedAndroidNotification = true;
+        void handleRequestAndroidNotificationPermission();
+      }
+    });
+    effect(() => {
+      // Keep the Android foreground-service notification synced with live tracker count & locale.
+      void store.locale();
+      void connectedTrackerCount();
+      void androidNotificationPermission();
+      syncAndroidNotification();
+    });
+  }
+
   const markOnboardingHandled = () => {
     if (nativeHandle && !setupWizardHandled()) nativeHandle.session.setPreference("setupWizardHandled", true);
   };
@@ -736,6 +815,7 @@ export function App(props: AppProps) {
     router,
     persistentMutedSteps: persistentMutedChecklist,
     details: checklistDetails,
+    androidNotificationPermission: capabilities.isAndroid && !props.bridge ? androidNotificationPermission : undefined,
   }));
   const homeTrackerWarningFor = (key: TrackerKeyId) => liveChecklistReport().highlightedTrackers.get(key);
 
@@ -1247,6 +1327,9 @@ export function App(props: AppProps) {
           buildInfo={parseBuildInfo(SlimeEngineSession.buildInfo())}
           onPreviewResetSound={() => audio.playResetEnd("full")}
           onPreviewSoundSlot={(slot) => audio.previewSlot(slot)}
+          androidNotificationPermission={capabilities.isAndroid && !props.bridge ? androidNotificationPermission : undefined}
+          onRequestAndroidNotificationPermission={capabilities.isAndroid && !props.bridge ? handleRequestAndroidNotificationPermission : undefined}
+          onOpenAndroidNotificationSettings={capabilities.isAndroid && !props.bridge ? handleOpenAndroidNotificationSettings : undefined}
           stayAlignedSlot={() => (
             <StayAlignedPage
               embedded
@@ -1397,6 +1480,8 @@ export function App(props: AppProps) {
             details={checklistDetails}
             onEnableSteamVrDriver={enableSteamVrDriver}
             onDisableSteamVrHands={disableSteamVrHands}
+            androidNotificationPermission={capabilities.isAndroid && !props.bridge ? androidNotificationPermission : undefined}
+            onRequestAndroidNotificationPermission={capabilities.isAndroid && !props.bridge ? handleRequestAndroidNotificationPermission : undefined}
           />
         );
       case "/firmware-update":
@@ -1487,6 +1572,8 @@ export function App(props: AppProps) {
             details={checklistDetails}
             onEnableSteamVrDriver={enableSteamVrDriver}
             onDisableSteamVrHands={disableSteamVrHands}
+            androidNotificationPermission={capabilities.isAndroid && !props.bridge ? androidNotificationPermission : undefined}
+            onRequestAndroidNotificationPermission={capabilities.isAndroid && !props.bridge ? handleRequestAndroidNotificationPermission : undefined}
           />
         )}
       >

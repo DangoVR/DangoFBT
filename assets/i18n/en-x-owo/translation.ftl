@@ -2489,3 +2489,17 @@ settings-pull_next-release = Wewease to switch to { $section }
 settings-pull_prev-hint = Puww down to switch to { $section } owo
 settings-scroll_prev-hint = Keep scwowwing up to switch to { $section } owo
 settings-scroll_next-hint = Keep scwowwing down to switch to { $section } owo
+android-notification-connected =
+    { $count ->
+        [one] 1 twackew connected
+       *[other] { $count } twackews connected
+    }
+android-notification-idle = No twackews connected · wunning in backgwound
+android-notification-exit = Exit
+android-notification-permission-title = Backgwound notification pewmission
+android-notification-permission-desc = Awwow notifications so Andwoid shows connected twackews and an Exit button whiwe { -app-name } wuns in the backgwound.
+android-notification-permission-status-granted = Awwowed
+android-notification-permission-status-default = Not awwowed
+android-notification-permission-status-denied = Bwocked
+android-notification-permission-request = Awwow notifications
+android-notification-permission-open_settings = Open app settings

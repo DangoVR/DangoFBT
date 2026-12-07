@@ -177,6 +177,27 @@ impl SlimeEngineSession {
         self.set_locale_impl(locale);
     }
 
+    /// Updates the ongoing Android foreground-service notification content and connected tracker count.
+    #[allow(
+        unused_variables,
+        reason = "foreground notification updates are Android-only"
+    )]
+    pub fn update_android_notification(
+        &self,
+        connected_count: u32,
+        title: String,
+        body: String,
+        exit_label: String,
+    ) {
+        #[cfg(target_os = "android")]
+        crate::android_platform::update_foreground_notification(
+            connected_count,
+            &title,
+            &body,
+            &exit_label,
+        );
+    }
+
     /// Returns the saved UI preferences with launch and display defaults applied.
     pub fn get_preferences(&self) -> JsonValue {
         self.get_preferences_impl()

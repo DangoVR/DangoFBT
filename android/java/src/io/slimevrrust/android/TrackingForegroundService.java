@@ -12,23 +12,47 @@ import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
+import android.os.Process;
 import android.util.Log;
+
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Same-process foreground service keeping the Rust tracking server active in
  * background while holding CPU partial wake and Wi-Fi multicast locks.
+ *
+ * Shows an ongoing notification with the live connected tracker count and an
+ * Exit action that shuts down the Rust runtime and terminates the process.
  */
 public final class TrackingForegroundService extends Service {
     private static final String TAG = "SlimeVRService";
     private static final String CHANNEL_ID = "slimevr_tracking";
     private static final int NOTIFICATION_ID = 0x534C5652;
+    private static final int REQUEST_OPEN_APP = 0;
+    private static final int REQUEST_EXIT_APP = 1;
+
     private static final String ACTION_START = "io.slimevrrust.android.ACTION_START_TRACKING";
+    private static final String ACTION_UPDATE = "io.slimevrrust.android.ACTION_UPDATE_TRACKING";
     private static final String ACTION_STOP = "io.slimevrrust.android.ACTION_STOP_TRACKING";
+    private static final String ACTION_EXIT = "io.slimevrrust.android.ACTION_EXIT_APP";
 
     private static volatile boolean running = false;
+    private static volatile boolean nativeExitHookRegistered = false;
+    private static volatile int connectedTrackerCount = 0;
+    private static volatile String notificationTitle = "SlimeVR-Rust";
+    private static volatile String notificationBody = "Tracking service active";
+    private static volatile String exitActionLabel = "Exit";
+    private static final AtomicBoolean exiting = new AtomicBoolean(false);
 
     private PowerManager.WakeLock wakeLock;
     private WifiManager.MulticastLock multicastLock;
+
+    /** Registered from Rust via JNI RegisterNatives to cleanly flush & stop the server. */
+    private static native void nativeRequestShutdown();
+
+    public static void markNativeHookRegistered() {
+        nativeExitHookRegistered = true;
+    }
 
     public static boolean isRunning() {
         return running;
@@ -38,6 +62,7 @@ public final class TrackingForegroundService extends Service {
         if (context == null) {
             return false;
         }
+        exiting.set(false);
         Context app = context.getApplicationContext();
         Intent intent = new Intent(app, TrackingForegroundService.class);
         intent.setAction(ACTION_START);
@@ -51,6 +76,48 @@ public final class TrackingForegroundService extends Service {
         } catch (Throwable error) {
             Log.w(TAG, "Failed to start tracking foreground service", error);
             return false;
+        }
+    }
+
+    public static void updateStatus(
+        Context context,
+        int connectedCount,
+        String title,
+        String body,
+        String exitLabel
+    ) {
+        connectedTrackerCount = Math.max(0, connectedCount);
+        if (title != null && !title.trim().isEmpty()) {
+            notificationTitle = title;
+        }
+        if (body != null && !body.trim().isEmpty()) {
+            notificationBody = body;
+        }
+        if (exitLabel != null && !exitLabel.trim().isEmpty()) {
+            exitActionLabel = exitLabel;
+        }
+        if (context == null || exiting.get()) {
+            return;
+        }
+        Context app = context.getApplicationContext();
+        if (!running) {
+            start(app);
+            return;
+        }
+        try {
+            Intent intent = new Intent(app, TrackingForegroundService.class);
+            intent.setAction(ACTION_UPDATE);
+            app.startService(intent);
+        } catch (Throwable error) {
+            // Fall back to direct notification refresh if background startService is restricted.
+            try {
+                NotificationManager manager = (NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (manager != null) {
+                    manager.notify(NOTIFICATION_ID, buildNotificationFor(app));
+                }
+            } catch (Throwable ignored) {
+                Log.w(TAG, "Failed to refresh tracking notification", error);
+            }
         }
     }
 
@@ -69,32 +136,39 @@ public final class TrackingForegroundService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
-        ensureNotificationChannel();
+        ensureNotificationChannel(this);
         acquireLocks();
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+        String action = intent != null ? intent.getAction() : ACTION_START;
+        if (ACTION_EXIT.equals(action)) {
+            performCleanExit();
+            return START_NOT_STICKY;
+        }
+        if (ACTION_STOP.equals(action)) {
+            stopForegroundCompat();
             stopSelf();
             return START_NOT_STICKY;
         }
-        try {
-            Notification notification = buildNotification();
-            if (Build.VERSION.SDK_INT >= 34) {
-                startForeground(
-                    NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-                );
-            } else {
-                startForeground(NOTIFICATION_ID, notification);
-            }
-            running = true;
-        } catch (Throwable error) {
-            Log.w(TAG, "Failed to promote tracking service to foreground", error);
+        if (ACTION_UPDATE.equals(action) && running) {
+            refreshNotification();
+            return START_NOT_STICKY;
         }
-        return START_STICKY;
+        promoteToForeground();
+        return START_NOT_STICKY;
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        super.onTaskRemoved(rootIntent);
+        // When no trackers are connected, swiping the app away cleanly shuts down the server
+        // and releases wake/multicast locks so the phone does not drain battery in the background.
+        if (connectedTrackerCount <= 0) {
+            Log.i(TAG, "App task removed with 0 connected trackers; exiting cleanly.");
+            performCleanExit();
+        }
     }
 
     @Override
@@ -109,11 +183,86 @@ public final class TrackingForegroundService extends Service {
         return null;
     }
 
-    private void ensureNotificationChannel() {
+    private void promoteToForeground() {
+        try {
+            Notification notification = buildNotificationFor(this);
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                );
+            } else {
+                startForeground(NOTIFICATION_ID, notification);
+            }
+            running = true;
+        } catch (Throwable error) {
+            Log.w(TAG, "Failed to promote tracking service to foreground", error);
+        }
+    }
+
+    private void refreshNotification() {
+        try {
+            NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (manager != null) {
+                ensureNotificationChannel(this);
+                manager.notify(NOTIFICATION_ID, buildNotificationFor(this));
+            }
+        } catch (Throwable error) {
+            Log.w(TAG, "Failed to update tracking notification", error);
+        }
+    }
+
+    private void stopForegroundCompat() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE);
+            } else {
+                stopForeground(true);
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (manager != null) {
+                manager.cancel(NOTIFICATION_ID);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void performCleanExit() {
+        if (!exiting.compareAndSet(false, true)) {
+            return;
+        }
+        running = false;
+        stopForegroundCompat();
+        releaseLocks();
+        stopSelf();
+
+        Thread shutdownThread = new Thread(() -> {
+            if (nativeExitHookRegistered) {
+                try {
+                    nativeRequestShutdown();
+                } catch (Throwable error) {
+                    Log.w(TAG, "Native runtime shutdown failed during exit", error);
+                }
+            }
+            try {
+                Process.killProcess(Process.myPid());
+            } finally {
+                System.exit(0);
+            }
+        }, "slimevr-android-exit");
+        shutdownThread.setDaemon(true);
+        shutdownThread.start();
+    }
+
+    private static void ensureNotificationChannel(Context context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             return;
         }
-        NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (manager == null || manager.getNotificationChannel(CHANNEL_ID) != null) {
             return;
         }
@@ -122,34 +271,55 @@ public final class TrackingForegroundService extends Service {
             "SlimeVR Tracking",
             NotificationManager.IMPORTANCE_LOW
         );
-        channel.setDescription("Keeps SlimeVR tracker networking and solver running in the background.");
+        channel.setDescription("Shows connected SlimeVR trackers and keeps background tracking running.");
         channel.setShowBadge(false);
         manager.createNotificationChannel(channel);
     }
 
-    private Notification buildNotification() {
+    private static Notification buildNotificationFor(Context context) {
+        ensureNotificationChannel(context);
         Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-            ? new Notification.Builder(this, CHANNEL_ID)
-            : new Notification.Builder(this);
-        int smallIcon = getApplicationInfo().icon;
+            ? new Notification.Builder(context, CHANNEL_ID)
+            : new Notification.Builder(context);
+        int smallIcon = context.getApplicationInfo().icon;
         if (smallIcon == 0) {
             smallIcon = android.R.drawable.stat_sys_data_bluetooth;
         }
         builder
             .setSmallIcon(smallIcon)
-            .setContentTitle("SlimeVR-Rust")
-            .setContentText("Tracking service active")
-            .setOngoing(true);
-        Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
+            .setContentTitle(notificationTitle)
+            .setContentText(notificationBody)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(Notification.CATEGORY_SERVICE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            builder.setVisibility(Notification.VISIBILITY_PUBLIC);
+        }
+        if (Build.VERSION.SDK_INT >= 31) {
+            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
+        }
+
+        int pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            pendingFlags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+
+        Intent launch = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
         if (launch != null) {
             launch.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            int pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                pendingFlags |= PendingIntent.FLAG_IMMUTABLE;
-            }
-            PendingIntent pending = PendingIntent.getActivity(this, 0, launch, pendingFlags);
-            builder.setContentIntent(pending);
+            PendingIntent openPending = PendingIntent.getActivity(context, REQUEST_OPEN_APP, launch, pendingFlags);
+            builder.setContentIntent(openPending);
         }
+
+        Intent exitIntent = new Intent(context, TrackingForegroundService.class);
+        exitIntent.setAction(ACTION_EXIT);
+        PendingIntent exitPending = PendingIntent.getService(context, REQUEST_EXIT_APP, exitIntent, pendingFlags);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            builder.addAction(new Notification.Action.Builder(null, exitActionLabel, exitPending).build());
+        } else {
+            builder.addAction(0, exitActionLabel, exitPending);
+        }
+
         return builder.build();
     }
 

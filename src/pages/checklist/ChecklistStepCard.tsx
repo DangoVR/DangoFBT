@@ -18,6 +18,7 @@ export function ChecklistFixButton(props: {
   step: ChecklistStepDefinition;
   onEnableSteamVrDriver?: () => Promise<void>;
   onDisableSteamVrHands?: () => Promise<void>;
+  onRequestAndroidNotificationPermission?: () => Promise<void>;
   primary?: boolean;
 }) {
   const busy = signal(false);
@@ -42,6 +43,11 @@ export function ChecklistFixButton(props: {
         } else {
           props.router.navigate("/settings/routing");
         }
+      } else if (action.kind === "request-android-notifications") {
+        if (!props.onRequestAndroidNotificationPermission) {
+          throw new Error(props.store.t("tracking_checklist-error-run_action"));
+        }
+        await props.onRequestAndroidNotificationPermission();
       } else if (!(await openUrl(action.url)).opened) {
         error.set(props.store.t("tracking_checklist-error-open_network"));
       }
@@ -62,7 +68,7 @@ export function ChecklistFixButton(props: {
             size="sm"
             variant={props.primary ? "primary" : "secondary"}
             label={props.store.t(fixAction().label)}
-            icon={fixAction().kind === "reset" ? "reset" : fixAction().kind === "system" ? "external-link" : (fixAction().kind === "enable-steamvr-driver" || fixAction().kind === "disable-steamvr-hands") ? "wrench" : "arrow-right"}
+            icon={fixAction().kind === "reset" ? "reset" : fixAction().kind === "system" ? "external-link" : (fixAction().kind === "enable-steamvr-driver" || fixAction().kind === "disable-steamvr-hands" || fixAction().kind === "request-android-notifications") ? "wrench" : "arrow-right"}
             busy={busy()}
             onPress={fix}
           />
@@ -89,14 +95,15 @@ export function ChecklistStepCard(props: ChecklistStepCardProps) {
 
   async function changePersistentMute(muted: boolean) {
     const update = props.onSetPersistentMute;
-    if (!update || saving()) return;
+    const persistentId = props.row.step.persistentId;
+    if (!update || persistentId === undefined || saving()) return;
     const step = props.row.step;
     const store = props.store;
     const wasSessionMuted = props.row.mute === "session";
     error.set(null);
     saving.set(true);
     try {
-      await update(step.id, muted);
+      await update(persistentId, muted);
       if (muted && wasSessionMuted) setSessionMute(store, step, false);
     } catch (cause) {
       error.set(cause instanceof Error ? cause.message : props.store.t("tracking_checklist-error-save_mute"));
@@ -134,6 +141,7 @@ export function ChecklistStepCard(props: ChecklistStepCardProps) {
               step={props.row.step}
               onEnableSteamVrDriver={props.onEnableSteamVrDriver}
               onDisableSteamVrHands={props.onDisableSteamVrHands}
+              onRequestAndroidNotificationPermission={props.onRequestAndroidNotificationPermission}
               primary={props.row.status === "required"}
             />
           </If>
@@ -148,7 +156,7 @@ export function ChecklistStepCard(props: ChecklistStepCardProps) {
               onPress={() => changeSessionMute(props.row.mute !== "session")}
             />
           </If>
-          <If when={props.row.step.ignorable && props.persistentMutedSteps !== undefined && props.onSetPersistentMute !== undefined}>
+          <If when={props.row.step.ignorable && props.row.step.persistentId !== undefined && props.persistentMutedSteps !== undefined && props.onSetPersistentMute !== undefined}>
             <Button
               testID={`checklist-persistent-mute-${props.row.step.id}`}
               size="sm"

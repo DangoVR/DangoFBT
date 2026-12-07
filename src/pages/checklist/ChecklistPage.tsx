@@ -43,6 +43,7 @@ export function ChecklistPage(props: ChecklistProps) {
               details={props.details}
               onEnableSteamVrDriver={props.onEnableSteamVrDriver}
               onDisableSteamVrHands={props.onDisableSteamVrHands}
+              onRequestAndroidNotificationPermission={props.onRequestAndroidNotificationPermission}
             />}
           </Each>
         </View>
@@ -58,6 +59,7 @@ export function ChecklistPage(props: ChecklistProps) {
                 details={props.details}
                 onEnableSteamVrDriver={props.onEnableSteamVrDriver}
                 onDisableSteamVrHands={props.onDisableSteamVrHands}
+                onRequestAndroidNotificationPermission={props.onRequestAndroidNotificationPermission}
               />}
             </Each>
           </If>
