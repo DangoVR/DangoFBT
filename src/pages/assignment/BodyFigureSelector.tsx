@@ -1,7 +1,7 @@
 import { Canvas, cleanup, computed, createAnimatedValue, Image, Scroll, signal, Text, token, View, type ViewRef } from "nsh";
 import type { Bone, TrackerKeyId, Translate } from "../../store";
 import { Button, Icon, Tabs, Tooltip } from "../../ui";
-import { trackerGlowStyle } from "../home/trackerVelocity";
+import { trackerGlowStyle } from "../../lib/trackerVelocity";
 import { boneLabel, boneSide, figures, type FigureTab, type Side } from "./bodyFigures";
 
 export interface BodyFigureSelectorProps {

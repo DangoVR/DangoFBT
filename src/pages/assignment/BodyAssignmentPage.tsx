@@ -2,8 +2,8 @@ import { batch, cleanup, computed, createAnimatedValue, effect, Scroll, signal, 
 import { TrackerStatusBadge } from "../../components";
 import { trackerKeyId, type AppRouter, type Bone, type EngineStore, type ProfileEpoch, type TrackerKey, type TrackerKeyId, type TrackerSummary, type Translate } from "../../store";
 import { AlertDialog, Button, Dialog, Icon, Progress, Sheet, Switch } from "../../ui";
-import { trackerName, type TrackerDetails, type TrackerDetailsLookup } from "../home/TrackerCard";
-import { createTrackerVelocityTracker, trackerGlowStyle } from "../home/trackerVelocity";
+import { trackerName, type TrackerDetails, type TrackerDetailsLookup } from "../../lib/trackerDisplay";
+import { createTrackerVelocityTracker, trackerGlowStyle } from "../../lib/trackerVelocity";
 import { BodyFigureSelector } from "./BodyFigureSelector";
 import { boneLabel } from "./bodyFigures";
 import { computeAssignmentWarnings, getOfferedBodyParts } from "./bodyPartPrerequisites";

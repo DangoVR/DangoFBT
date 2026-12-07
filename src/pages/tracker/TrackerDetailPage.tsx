@@ -3,7 +3,7 @@ import { TrackerStatusBadge } from "../../components";
 import { formatCalendarDate, type DateFormatPreference } from "../../lib/dateFormat";
 import { trackerKeyId, type AppRouter, type Bone, type EngineStore, type ProfileEpoch, type Stop, type TrackerKey, type Translate } from "../../store";
 import { AlertDialog, Badge, Button, Card, CardDescription, CardTitle, Icon, Input, NumberInput, Select, Switch } from "../../ui";
-import { formatStayAlignedDegrees, formatTrackerVector, warmupBadgeInfo } from "../home/TrackerCard";
+import { formatStayAlignedDegrees, formatTrackerVector, warmupBadgeInfo } from "../../lib/trackerDisplay";
 import { boneLabel, detailAction, DetailMetric, hardwareIdentifier, measurement, observeDetail, percentage, trackerDisplayName, type DetailWindow, type DiagnosticSlot, type DiagnosticSlotProps } from "./detailState";
 
 export interface TrackerOffset {

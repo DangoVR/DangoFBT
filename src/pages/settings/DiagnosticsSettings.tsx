@@ -3,7 +3,7 @@ import { formatLocalTimestamp, type DateFormatPreference } from "../../lib/dateF
 import { APP_NAME, APP_VERSION } from "../../brand";
 import { trackerKeyId, type TrackerSummary } from "../../store";
 import { Badge, Button, Card, CardDescription, CardTitle, Dialog, Input, RichLocalizedText, Select, Tabs, type Status } from "../../ui";
-import { trackerBoneLabel, trackerName } from "../home/TrackerCard";
+import { trackerBoneLabel, trackerName } from "../../lib/trackerDisplay";
 import { OfficialConfigImportCard } from "./OfficialConfigImportCard";
 import { createAction, createSettingsForm, SettingSwitch, SettingsError, SettingsField, SettingsGroup, type SettingsFormProps } from "./SettingsControls";
 import {

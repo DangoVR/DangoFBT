@@ -10,8 +10,8 @@ import {
 import { isWindowForeground, isWindowSurfaceVisible } from "../desktop";
 import { roundBoneOffset } from "./tracker/TrackerDetailPage";
 import { readChecklist, setSessionMute } from "./checklist/checklist";
-import { formatTrackerVector } from "./home/TrackerCard";
-import { createTrackerVelocityTracker, trackerGlowStyle } from "./home/trackerVelocity";
+import { formatTrackerVector } from "../lib/trackerDisplay";
+import { createTrackerVelocityTracker, trackerGlowStyle } from "../lib/trackerVelocity";
 import { createNativeSettingsBackend } from "./settings/liveSettingsBackend";
 
 function createTestStore() {

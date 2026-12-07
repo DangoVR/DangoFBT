@@ -3,8 +3,8 @@ import { createEngineStore, createRouter, type Bone, type OverviewDelta, type Sl
 import { buildSearchDestinationsIndex, SETTINGS_SEARCH_DESTINATIONS } from "../components/QuickSearchDialog";
 import { formatCalendarDate, formatLocalTimestamp } from "../lib/dateFormat";
 import { computeAssignmentWarnings, getOfferedBodyParts } from "./assignment/bodyPartPrerequisites";
-import { formatBatteryRuntime, formatPacketLossSummary, isTrackerCharging, trackerBatteryPercent, trackerName } from "./home/TrackerCard";
-import { computeMotionDelta, createTrackerVelocityTracker, quatFromEulerDeg, trackerGlowStyle } from "./home/trackerVelocity";
+import { formatBatteryRuntime, formatPacketLossSummary, isTrackerCharging, trackerBatteryPercent, trackerName } from "../lib/trackerDisplay";
+import { computeMotionDelta, createTrackerVelocityTracker, quatFromEulerDeg, trackerGlowStyle } from "../lib/trackerVelocity";
 import { createNativeSettingsBackend } from "./settings/liveSettingsBackend";
 import { createLiveDongleDetailSource, createLiveTrackerDetailSource } from "./tracker/liveDetailSources";
 import { gapDurationColor } from "../themes/presets";

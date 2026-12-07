@@ -1,5 +1,5 @@
 import { cleanup, effect, reduceMotion, signal, token, type Signal, type ViewStyle } from "nsh";
-import type { EngineStore, TrackerKeyId } from "../../store";
+import type { EngineStore, TrackerKeyId } from "../store";
 
 export type QuatXyzw = readonly [number, number, number, number];
 export type Vec3 = readonly [number, number, number];

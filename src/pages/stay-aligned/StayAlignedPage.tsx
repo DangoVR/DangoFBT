@@ -1,7 +1,7 @@
 import { Clipboard, computed, Scroll, signal, Text, View } from "nsh";
 import { trackerKeyId, type EngineStore, type TrackerSummary } from "../../store";
 import { Button, Card, Collapsible, IconButton, RichLocalizedText, Switch, Tooltip } from "../../ui";
-import { formatStayAlignedDegrees, trackerName } from "../home/TrackerCard";
+import { formatStayAlignedDegrees, trackerName } from "../../lib/trackerDisplay";
 import type { StayAlignedTrackerEntry, StayAlignedUiState, StayAlignedUpdate } from "./poses";
 
 export interface StayAlignedPageProps {

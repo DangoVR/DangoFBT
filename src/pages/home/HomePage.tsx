@@ -4,7 +4,7 @@ import type { AppRouter, Bone, EngineStore, TrackerKeyId, TrackerSummary } from 
 import { Badge, Button, Card, CardTitle, Dialog, Icon, IconButton, Select, Tooltip, type IconName } from "../../ui";
 import type { TrackerDetailsLookup } from "./TrackerCard";
 import { TrackerTable, type HomeTableColumns, type HomeTableColumnWidths, type HomeTableDataColumnId, type SortKey, type SortState, type TrackerGroup, type TrackerLayout } from "./TrackerTable";
-import { createTrackerVelocityTracker } from "./trackerVelocity";
+import { createTrackerVelocityTracker } from "../../lib/trackerVelocity";
 
 const transports = ["hid", "wifi", "driver", "vrc", "vmc"] as const;
 type Transport = typeof transports[number];

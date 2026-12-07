@@ -22,7 +22,7 @@ import {
   type TrackerCardProps,
   type TrackerDetailsLookup,
 } from "./TrackerCard";
-import { trackerGlowStyle } from "./trackerVelocity";
+import { trackerGlowStyle } from "../../lib/trackerVelocity";
 
 export type TrackerLayout = "cards" | "table";
 
