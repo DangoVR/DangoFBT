@@ -15,7 +15,6 @@ use super::{Mounting, OK, Orientation};
 pub(super) const UDP_TIMEOUT: Duration = Duration::from_secs(5);
 const HID_TIMEOUT: Duration = Duration::from_secs(2);
 pub(super) const WOM_WINDOW: Duration = Duration::from_secs(3);
-const FIRMWARE_REST_STALE_AFTER: Duration = Duration::from_secs(15);
 
 #[derive(Debug)]
 pub(super) struct Session {
@@ -55,7 +54,7 @@ pub(super) struct TrackerInput {
     pub(super) heading_mounting_mismatch_deg: Option<f32>,
     pub(super) heading_locked: bool,
     pub(super) heading_gap_pending: bool,
-    pub(super) firmware_rest: Option<(MonoTime, bool)>,
+    pub(super) firmware_rest: Option<bool>,
     pub(super) fusion_backend: Option<FusionBackend>,
     pub(super) joint_axes: JointSensorAxes,
     pub(super) yaw_rate: f32,
@@ -194,13 +193,8 @@ impl TrackerInput {
         TrackerStatus::Active(ActiveStatus::TimedOut)
     }
 
-    pub(super) fn firmware_moving_at(&self, at: MonoTime) -> bool {
-        self.firmware_rest.is_some_and(|(ts, resting)| {
-            !resting
-                && at
-                    .checked_since(ts)
-                    .is_none_or(|age| age <= FIRMWARE_REST_STALE_AFTER)
-        })
+    pub(super) const fn firmware_moving(&self) -> bool {
+        matches!(self.firmware_rest, Some(false))
     }
 
     pub(super) fn clear_heading_histories(&mut self) {
@@ -212,6 +206,7 @@ impl TrackerInput {
         self.heading_mounting_mismatch_deg = None;
         self.heading_locked = false;
         self.heading_gap_pending = false;
+        self.firmware_rest = None;
     }
 
     pub(super) fn yaw_correction(&self, enabled: bool) -> f32 {

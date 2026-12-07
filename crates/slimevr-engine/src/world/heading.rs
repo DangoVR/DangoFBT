@@ -59,10 +59,11 @@ impl World {
             if is_output_transport(input.origin) && !input.calibration.reliable_reference {
                 continue;
             }
-            let Some((raw, raw_fresh)) = sampled_raw_for_heading(input, target) else {
+            let Some(sample) = sampled_raw_for_heading(input, target) else {
                 continue;
             };
-            let rotation_fresh = raw_fresh && !input.heading_gap_pending;
+            let rotation_fresh = sample.rotation_fresh && !input.heading_gap_pending;
+            let kinematics_fresh = sample.kinematics_fresh && !input.heading_gap_pending;
             let accel_mps2 = input.accel_history.sample_vector(target).or_else(|| {
                 input
                     .accel_history
@@ -94,14 +95,16 @@ impl World {
             self.heading_scratch.push(HeadingTrackerSnapshot {
                 bone,
                 status,
-                raw,
+                raw: sample.raw,
                 calibration: input.calibration,
                 accel_mps2,
                 position,
                 prior_rate_rad_s,
                 enabled: tracker_enabled,
                 rotation_fresh,
-                firmware_moving: input.firmware_moving_at(at),
+                kinematics_fresh,
+                observed_at: Some(sample.observed_at),
+                firmware_moving: input.firmware_moving(),
                 joint_axes: input.joint_axes,
             });
             slot_keys[bone.index()] = Some((row.key, tracker_enabled, status));
@@ -364,9 +367,31 @@ pub(in crate::world) fn joint_axes_changed(a: JointSensorAxes, b: JointSensorAxe
     axis_opt_changed(a.proximal, b.proximal) || axis_opt_changed(a.distal, b.distal)
 }
 
-fn sampled_raw_for_heading(input: &TrackerInput, target: PoseTime) -> Option<(RawRotation, bool)> {
+struct HeadingRawSample {
+    raw: RawRotation,
+    observed_at: MonoTime,
+    rotation_fresh: bool,
+    kinematics_fresh: bool,
+}
+
+fn sampled_raw_for_heading(input: &TrackerInput, target: PoseTime) -> Option<HeadingRawSample> {
+    // True short-span bracket (<= 120 ms) or exact hit: safe for both Factor A and 50 Hz Factor B.
+    if let Some(att) = input.raw_rot_history.sample_attitude(target) {
+        return Some(HeadingRawSample {
+            raw: RawRotation::from_wire_xyzw(att.xyzw()),
+            observed_at: target.0,
+            rotation_fresh: true,
+            kinematics_fresh: true,
+        });
+    }
+    // Long stationary bracket (<= 1500 ms, <= 2 deg): smooth attitude for Rest/Guards, never 50 Hz B.
     if let Some(raw) = input.raw_rot_history.sample_raw(target, false) {
-        return Some((raw, true));
+        return Some(HeadingRawSample {
+            raw,
+            observed_at: target.0,
+            rotation_fresh: true,
+            kinematics_fresh: false,
+        });
     }
     let (last_t, last_r) = input.raw_rot_history.latest().or(input.raw)?;
     let fresh = if target.0 >= last_t.0 {
@@ -380,5 +405,10 @@ fn sampled_raw_for_heading(input: &TrackerInput, target: PoseTime) -> Option<(Ra
             .checked_since(target.0)
             .is_some_and(|lead| lead <= ROTATION_FRESH_LEAD_MAX)
     };
-    Some((last_r, fresh))
+    Some(HeadingRawSample {
+        raw: last_r,
+        observed_at: last_t.0,
+        rotation_fresh: fresh,
+        kinematics_fresh: false,
+    })
 }

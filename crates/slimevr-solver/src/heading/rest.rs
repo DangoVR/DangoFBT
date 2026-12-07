@@ -42,6 +42,7 @@ pub(super) enum RestMotion {
 pub(super) struct RestDetector {
     anchor: Option<(MonoTime, RawRotation)>,
     prev_step_base: Option<Orientation>,
+    last_obs_at: Option<MonoTime>,
     motion: RestMotion,
     resting_axis: usize,
     last_raw_heading_rad: f32,
@@ -59,6 +60,7 @@ impl Default for RestDetector {
         Self {
             anchor: None,
             prev_step_base: None,
+            last_obs_at: None,
             motion: RestMotion::Moving,
             resting_axis: 0,
             last_raw_heading_rad: 0.0,
@@ -85,6 +87,7 @@ impl RestDetector {
         self.rate_window_anchor = None;
         self.anchor = None;
         self.prev_step_base = None;
+        self.last_obs_at = None;
         self.last_resting_frame = None;
         self.move_started_at = None;
     }
@@ -119,12 +122,39 @@ impl RestDetector {
             self.last_absorb_at = None;
             self.rate_window_anchor = None;
             self.prev_step_base = None;
+            self.last_obs_at = None;
+            return 0.0;
+        }
+        // Explicit hardware NotRest must unlock immediately even if no new rotation arrived on
+        // this tick, without manufacturing a keyframe from a stale or repeated held pose.
+        if status == ActiveStatus::Ok
+            && firmware_moving
+            && (!rotation_fresh || self.last_obs_at.is_some_and(|prev| at <= prev))
+        {
+            self.motion = RestMotion::Moving;
+            self.last_absorb_at = None;
+            self.rest_tilt_ref = None;
+            self.rate_window_anchor = None;
+            self.anchor = None;
+            self.prev_step_base = None;
+            self.last_resting_frame = None;
             return 0.0;
         }
         if status == ActiveStatus::TimedOut || !rotation_fresh {
             self.on_continuity_gap();
             return 0.0;
         }
+        // Repeated held sample from a low-TPS tracker (same PoseTime): preserve current state
+        // without advancing dwell, absorption, or derivative anchors.
+        if self.last_obs_at.is_some_and(|prev| at <= prev) {
+            return 0.0;
+        }
+        let obs_dt_s = self
+            .last_obs_at
+            .and_then(|prev| at.checked_since(prev))
+            .map_or(step_dt_s, |d| d.as_secs_f32())
+            .max(1e-3);
+        self.last_obs_at = Some(at);
 
         let base_world = calibration.calibrated(raw, 0.0);
         let calibrated = calibration.calibrated(raw, current_delta_rad);
@@ -135,12 +165,12 @@ impl RestDetector {
         // Common-mode chair-spin guard: if multiple fresh devices rotate cohesively in yaw
         // angular velocity, treat matching yaw motion as genuine body/chair rotation rather than drift.
         if let Some(cm_rate) = common_mode_yaw_rate_rad_s
-            && step_dt_s > 0.0
+            && obs_dt_s > 0.0
             && cm_rate.abs() >= COMMON_MODE_MIN_RATE_RAD_S
             && let Some(prev_base) = prev_base
             && let Some(self_dyaw) = planar_yaw_delta(prev_base, base_world)
         {
-            let self_rate = self_dyaw / step_dt_s;
+            let self_rate = self_dyaw / obs_dt_s;
             let rate_tol =
                 (cm_rate.abs() * COMMON_MODE_REL_RATE_TOL).max(COMMON_MODE_MIN_RATE_TOL_RAD_S);
             if (self_rate - cm_rate).abs() <= rate_tol {

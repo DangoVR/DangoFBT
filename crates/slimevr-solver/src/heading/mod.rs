@@ -59,6 +59,11 @@ pub struct HeadingTrackerSnapshot {
     /// True only when `raw` reflects a fresh rotation observation at this step rather than a
     /// stale/held fallback from an earlier sample.
     pub rotation_fresh: bool,
+    /// True only when `raw` is supported by an exact sample or a short-span bracket (`<= 120 ms`)
+    /// suitable for 50 Hz finite-difference angular velocity in Factor B.
+    pub kinematics_fresh: bool,
+    /// Effective timestamp of the underlying rotation sample (`None` defaults to the step timestamp).
+    pub observed_at: Option<MonoTime>,
     /// True when on-tracker hardware rest telemetry explicitly reports active motion.
     pub firmware_moving: bool,
     pub joint_axes: JointSensorAxes,
@@ -228,6 +233,7 @@ impl HeadingEstimator {
 
         let mut present_mask = [false; BONE_COUNT];
         let mut obs_fresh = [false; BONE_COUNT];
+        let mut kinematics_fresh = [false; BONE_COUNT];
         let mut base_rots: [Option<Orientation>; BONE_COUNT] = [None; BONE_COUNT];
         let mut snap_by_bone: [Option<&HeadingTrackerSnapshot>; BONE_COUNT] = [None; BONE_COUNT];
         let mut cm_samples = [(Bone::Head, Orientation::IDENTITY, Orientation::IDENTITY); 24];
@@ -240,7 +246,9 @@ impl HeadingEstimator {
             let base = snap.calibration.calibrated(snap.raw, 0.0);
             base_rots[idx] = Some(base);
             let fresh = snap.status == ActiveStatus::Ok && snap.rotation_fresh;
+            let k_fresh = fresh && snap.kinematics_fresh;
             obs_fresh[idx] = fresh;
+            kinematics_fresh[idx] = k_fresh;
 
             let is_free = global_enabled
                 && snap.enabled
@@ -248,7 +256,7 @@ impl HeadingEstimator {
                 && snap.prior_rate_rad_s > 0.0;
             if is_free {
                 let _ = self.allocate_slot_for(snap.bone);
-                if fresh {
+                if k_fresh {
                     if let Some(prev_base) = self.prev_base_world[idx]
                         && cm_len < cm_samples.len()
                     {
@@ -258,7 +266,9 @@ impl HeadingEstimator {
                     self.prev_base_world[idx] = Some(base);
                 } else {
                     self.prev_base_world[idx] = None;
-                    self.prev_raw_yaw[idx] = None;
+                    if !fresh {
+                        self.prev_raw_yaw[idx] = None;
+                    }
                 }
             } else {
                 if let Some(slot) = self.bone_slot[idx].take() {
@@ -266,7 +276,7 @@ impl HeadingEstimator {
                 }
                 self.rest[idx].reset();
                 self.prev_raw_yaw[idx] = None;
-                if snap.bone == Bone::Head && fresh {
+                if snap.bone == Bone::Head && k_fresh {
                     if let Some(prev_base) = self.prev_base_world[idx]
                         && cm_len < cm_samples.len()
                     {
@@ -293,7 +303,7 @@ impl HeadingEstimator {
         }
 
         if !global_enabled {
-            self.step_joints(dt_s, &snap_by_bone, &base_rots, &obs_fresh, false);
+            self.step_joints(dt_s, &snap_by_bone, &base_rots, &kinematics_fresh, false);
             self.populate_joint_outputs(&mut out);
             return out;
         }
@@ -312,8 +322,9 @@ impl HeadingEstimator {
                 continue;
             };
             let cur_delta = self.filter.delta_rad(slot);
+            let obs_at = snap.observed_at.unwrap_or(at);
             let d_rest = self.rest[idx].update(
-                at,
+                obs_at,
                 snap.raw,
                 snap.calibration,
                 snap.accel_mps2,
@@ -367,7 +378,7 @@ impl HeadingEstimator {
         }
 
         // 2. Factor B: 2-DoF Laidig kinematic constraints (knee, elbow, ankle).
-        self.step_joints(dt_s, &snap_by_bone, &base_rots, &obs_fresh, true);
+        self.step_joints(dt_s, &snap_by_bone, &base_rots, &kinematics_fresh, true);
 
         // 3. Factor E: Stationary-endpoint closed-chain anchoring against 6DoF HMD.
         let head_snap = snap_by_bone[Bone::Head.index()]
@@ -437,36 +448,47 @@ impl HeadingEstimator {
         dt_s: f64,
         snap_by_bone: &[Option<&HeadingTrackerSnapshot>; BONE_COUNT],
         base_rots: &[Option<Orientation>; BONE_COUNT],
-        obs_fresh: &[bool; BONE_COUNT],
+        kinematics_fresh: &[bool; BONE_COUNT],
         global_enabled: bool,
     ) {
+        const ANKLE_LYING_MIN_SHIN_UP_Y: f32 = 0.50;
         for kind in JointKind::ALL {
             let (parent, child) = kind.bones();
             let p_idx = parent.index();
             let c_idx = child.index();
-            let input = match (
-                snap_by_bone[p_idx].filter(|_| obs_fresh[p_idx]),
-                snap_by_bone[c_idx].filter(|_| obs_fresh[c_idx]),
-                base_rots[p_idx],
-                base_rots[c_idx],
-            ) {
-                (Some(p_snap), Some(c_snap), Some(q1_base), Some(q2_base)) => {
-                    Some(JointStepInput {
-                        q1_base,
-                        q2_base,
-                        raw1: p_snap.raw,
-                        raw2: c_snap.raw,
-                        cal1: p_snap.calibration,
-                        cal2: c_snap.calibration,
-                        persisted_j1: p_snap.joint_axes.distal,
-                        persisted_j2: c_snap.joint_axes.proximal,
-                        parent_slot: self.bone_slot[p_idx],
-                        child_slot: self.bone_slot[c_idx],
-                        dt_s,
-                        global_enabled,
-                    })
+            // When lying flat (shin horizontal), unloaded plantarflexed ankles couple oblique
+            // subtalar roll with horizontal world yaw; suppress ankle Phase 2 until shin is upright.
+            let ankle_lying = global_enabled
+                && matches!(kind, JointKind::LeftAnkle | JointKind::RightAnkle)
+                && base_rots[p_idx]
+                    .is_some_and(|qp| qp.to_mat3()[1][1].abs() < ANKLE_LYING_MIN_SHIN_UP_Y);
+            let input = if ankle_lying {
+                None
+            } else {
+                match (
+                    snap_by_bone[p_idx].filter(|_| kinematics_fresh[p_idx]),
+                    snap_by_bone[c_idx].filter(|_| kinematics_fresh[c_idx]),
+                    base_rots[p_idx],
+                    base_rots[c_idx],
+                ) {
+                    (Some(p_snap), Some(c_snap), Some(q1_base), Some(q2_base)) => {
+                        Some(JointStepInput {
+                            q1_base,
+                            q2_base,
+                            raw1: p_snap.raw,
+                            raw2: c_snap.raw,
+                            cal1: p_snap.calibration,
+                            cal2: c_snap.calibration,
+                            persisted_j1: p_snap.joint_axes.distal,
+                            persisted_j2: c_snap.joint_axes.proximal,
+                            parent_slot: self.bone_slot[p_idx],
+                            child_slot: self.bone_slot[c_idx],
+                            dt_s,
+                            global_enabled,
+                        })
+                    }
+                    _ => None,
                 }
-                _ => None,
             };
             self.joints.step_joint(kind, input, &mut self.filter);
         }
@@ -556,6 +578,8 @@ mod tests {
             prior_rate_rad_s: prior_rate_deg_s.to_radians(),
             enabled: true,
             rotation_fresh: true,
+            kinematics_fresh: true,
+            observed_at: None,
             firmware_moving: false,
             joint_axes: JointSensorAxes::default(),
         }

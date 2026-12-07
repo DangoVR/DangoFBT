@@ -458,12 +458,10 @@ impl World {
                 next_fw.tracker_rest = Some((state, detail));
                 should_log = prev_fw.tracker_rest != next_fw.tracker_rest;
                 if let Some(input) = self.inputs.get_mut(&key) {
-                    if event.source == TrackerEventSource::Tracker
-                        && detail == TrackerRestDetail::Observed
+                    if detail == TrackerRestDetail::Observed
                         && matches!(state, TrackerRestState::Rest | TrackerRestState::NotRest)
                     {
-                        input.firmware_rest =
-                            Some((captured_at.0, state == TrackerRestState::Rest));
+                        input.firmware_rest = Some(state == TrackerRestState::Rest);
                     } else {
                         input.firmware_rest = None;
                     }

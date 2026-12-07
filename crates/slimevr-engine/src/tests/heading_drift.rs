@@ -2057,3 +2057,279 @@ fn legacy_hid_tracker_events_drive_wom_sleep_boot_reset_firmware_rest_and_calibr
         TrackerStatus::Active(ActiveStatus::TimedOut)
     );
 }
+
+#[test]
+fn firmware_not_rest_persists_beyond_15s_from_both_tracker_and_receiver_snapshots() {
+    use slimevr_domain::{
+        TrackerEventSource, TrackerFirmwareEvent, TrackerFirmwareEventKind, TrackerRestDetail,
+        TrackerRestState,
+    };
+
+    for source in [TrackerEventSource::Tracker, TrackerEventSource::Receiver] {
+        let bones = [Bone::UpperChest];
+        let (mut core, mut ring, _head_ch, imus) = setup_rig(true, false, &bones);
+        let mut sink = LastPoseSink::default();
+        let chest_ch = imus[0].1;
+
+        // Emit NotRest once (as SlimeNRF receiver forwards only transitions/snapshots).
+        admit(
+            &mut ring,
+            40,
+            WorldInput::Ingress(IngressEvent::TrackerEvent {
+                channel: chest_ch,
+                captured_at: CaptureTime(ms(40)),
+                event: TrackerFirmwareEvent {
+                    source,
+                    boot_nonce: 0xabcd_0001,
+                    event_seq: 1,
+                    kind: TrackerFirmwareEventKind::TrackerRest {
+                        state: TrackerRestState::NotRest,
+                        detail: TrackerRestDetail::Observed,
+                    },
+                },
+            }),
+        );
+
+        // Stream stationary samples for 60 seconds with no further TRACKER_REST USB events:
+        // Factor A must stay unlocked the entire 60 seconds.
+        for step in 1..=600 {
+            let t_ms = step * 100;
+            admit(
+                &mut ring,
+                t_ms,
+                sample_rot(chest_ch, t_ms, Rotation::IDENTITY, Some(Vector::ZERO)),
+            );
+            core.advance(ring.seal(ms(t_ms)), &mut sink);
+        }
+        let chest = core
+            .project_overview()
+            .trackers
+            .iter()
+            .find(|t| t.assigned_bone == Some(Bone::UpperChest))
+            .unwrap()
+            .clone();
+        assert!(
+            !chest.stay_aligned_locked,
+            "source={source:?}: NotRest state must persist beyond 15s without repeating USB events"
+        );
+
+        // Transitioning to Observed Rest lifts the veto and allows Factor A to lock within 2s.
+        admit(
+            &mut ring,
+            60_100,
+            WorldInput::Ingress(IngressEvent::TrackerEvent {
+                channel: chest_ch,
+                captured_at: CaptureTime(ms(60_100)),
+                event: TrackerFirmwareEvent {
+                    source,
+                    boot_nonce: 0xabcd_0001,
+                    event_seq: 2,
+                    kind: TrackerFirmwareEventKind::TrackerRest {
+                        state: TrackerRestState::Rest,
+                        detail: TrackerRestDetail::Observed,
+                    },
+                },
+            }),
+        );
+        for step in 601..=625 {
+            let t_ms = step * 100;
+            admit(
+                &mut ring,
+                t_ms,
+                sample_rot(chest_ch, t_ms, Rotation::IDENTITY, Some(Vector::ZERO)),
+            );
+            core.advance(ring.seal(ms(t_ms)), &mut sink);
+        }
+        let chest_rest = core
+            .project_overview()
+            .trackers
+            .iter()
+            .find(|t| t.assigned_bone == Some(Bone::UpperChest))
+            .unwrap()
+            .clone();
+        assert!(
+            chest_rest.stay_aligned_locked,
+            "source={source:?}: Observed Rest must allow Factor A to lock"
+        );
+    }
+}
+
+#[test]
+fn low_tps_staggered_supine_legs_and_feet_do_not_splay_outward() {
+    let bones = [
+        Bone::Hip,
+        Bone::LeftUpperLeg,
+        Bone::RightUpperLeg,
+        Bone::LeftLowerLeg,
+        Bone::RightLowerLeg,
+        Bone::LeftFoot,
+        Bone::RightFoot,
+    ];
+    let (mut core, mut ring, _head_ch, imus) = setup_rig(true, false, &bones);
+    let mut sink = LastPoseSink::default();
+    let ch_of = |bone: Bone| imus.iter().find(|&&(b, _, _)| b == bone).unwrap().1;
+
+    // 1. Arm both ankles with clean standing 50 Hz excitation so Phase 2 is active.
+    for tick in 2..=220 {
+        let t_ms = tick * 20;
+        let t = t_ms as f32 * 0.001;
+        let q_shin = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(
+            0.35 * (std::f32::consts::TAU * 0.45 * t).sin(),
+            0.0,
+            0.0,
+        );
+        let pf = 0.50 * (std::f32::consts::TAU * 0.65 * t).sin();
+        let inv = 0.40 * (std::f32::consts::TAU * 0.50 * t + 0.4).sin();
+        let q_foot = q_shin
+            * Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(pf, 0.0, 0.0)
+            * Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(0.0, 0.0, inv);
+        for b in [Bone::Hip, Bone::LeftUpperLeg, Bone::RightUpperLeg] {
+            admit(
+                &mut ring,
+                t_ms,
+                sample_rot(ch_of(b), t_ms, Rotation::IDENTITY, Some(Vector::ZERO)),
+            );
+        }
+        for b in [Bone::LeftLowerLeg, Bone::RightLowerLeg] {
+            admit(
+                &mut ring,
+                t_ms,
+                sample_rot(ch_of(b), t_ms, q_shin, Some(Vector::ZERO)),
+            );
+        }
+        for b in [Bone::LeftFoot, Bone::RightFoot] {
+            admit(
+                &mut ring,
+                t_ms,
+                sample_rot(ch_of(b), t_ms, q_foot, Some(Vector::ZERO)),
+            );
+        }
+        core.advance(ring.seal(ms(t_ms)), &mut sink);
+    }
+
+    // 2. Full Reset clears transient drift while preserving calibrated ankle axes.
+    admit(
+        &mut ring,
+        4_420,
+        WorldInput::Command {
+            ticket_id: std::num::NonZeroU64::new(99).unwrap(),
+            command: Command::Reset(ResetKind::Full),
+        },
+    );
+    core.advance(ring.seal(ms(4_420)), &mut sink);
+
+    // 3. Lie supine (pitch ~85 deg on torso/legs, ~65 deg on feet) with staggered low-TPS rates
+    //    (1 Hz shins, 2 Hz hip, 4 Hz thighs, 5 Hz left foot, 11 Hz right foot) and mirror-symmetric
+    //    oblique subtalar foot motion (> 2 deg steps across long brackets) with ZERO true yaw drift.
+    let supine_leg =
+        Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(85.0_f32.to_radians(), 0.0, 0.0);
+    let supine_foot_base =
+        Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(65.0_f32.to_radians(), 0.0, 0.0);
+    let sub_axis_l = Vector::<WorldSpace>::new(
+        -(42.0_f32.to_radians().cos() * 20.0_f32.to_radians().sin()),
+        -42.0_f32.to_radians().sin(),
+        42.0_f32.to_radians().cos() * 20.0_f32.to_radians().cos(),
+    );
+    let sub_axis_r = Vector::<WorldSpace>::new(
+        42.0_f32.to_radians().cos() * 20.0_f32.to_radians().sin(),
+        -42.0_f32.to_radians().sin(),
+        42.0_f32.to_radians().cos() * 20.0_f32.to_radians().cos(),
+    );
+
+    for tick in 222..=1_720 {
+        let t_ms = tick * 20;
+        let t = (t_ms - 4_440) as f32 * 0.001;
+        if tick % 25 == 0 {
+            admit(
+                &mut ring,
+                t_ms,
+                sample_rot(ch_of(Bone::Hip), t_ms, supine_leg, Some(Vector::ZERO)),
+            );
+        }
+        if tick % 12 == 0 {
+            admit(
+                &mut ring,
+                t_ms,
+                sample_rot(
+                    ch_of(Bone::LeftUpperLeg),
+                    t_ms,
+                    supine_leg,
+                    Some(Vector::ZERO),
+                ),
+            );
+            admit(
+                &mut ring,
+                t_ms,
+                sample_rot(
+                    ch_of(Bone::RightUpperLeg),
+                    t_ms,
+                    supine_leg,
+                    Some(Vector::ZERO),
+                ),
+            );
+        }
+        if tick % 50 == 0 {
+            admit(
+                &mut ring,
+                t_ms,
+                sample_rot(
+                    ch_of(Bone::LeftLowerLeg),
+                    t_ms,
+                    supine_leg,
+                    Some(Vector::ZERO),
+                ),
+            );
+            admit(
+                &mut ring,
+                t_ms,
+                sample_rot(
+                    ch_of(Bone::RightLowerLeg),
+                    t_ms,
+                    supine_leg,
+                    Some(Vector::ZERO),
+                ),
+            );
+        }
+        let sub_angle = 0.25 * (std::f32::consts::TAU * 0.35 * t).sin();
+        if tick % 10 == 0 {
+            // 5 Hz LeftFoot
+            let q_lf = supine_foot_base
+                * Rotation::<WorldSpace, WorldSpace>::from_axis_angle(sub_axis_l, sub_angle);
+            admit(
+                &mut ring,
+                t_ms,
+                sample_rot(ch_of(Bone::LeftFoot), t_ms, q_lf, Some(Vector::ZERO)),
+            );
+        }
+        if tick % 5 == 0 {
+            // 10 Hz RightFoot
+            let q_rf = supine_foot_base
+                * Rotation::<WorldSpace, WorldSpace>::from_axis_angle(sub_axis_r, sub_angle);
+            admit(
+                &mut ring,
+                t_ms,
+                sample_rot(ch_of(Bone::RightFoot), t_ms, q_rf, Some(Vector::ZERO)),
+            );
+        }
+        core.advance(ring.seal(ms(t_ms)), &mut sink);
+    }
+
+    let ov = core.project_overview();
+    for bone in [
+        Bone::LeftLowerLeg,
+        Bone::RightLowerLeg,
+        Bone::LeftFoot,
+        Bone::RightFoot,
+    ] {
+        let yaw_deg = ov
+            .trackers
+            .iter()
+            .find(|t| t.assigned_bone == Some(bone))
+            .and_then(|t| t.stay_aligned_yaw_deg)
+            .unwrap_or(0.0);
+        assert!(
+            yaw_deg.abs() < 1.5,
+            "{bone:?} must not accumulate spurious outward yaw splay under low-TPS supine motion, got {yaw_deg:.2} deg"
+        );
+    }
+}

@@ -344,6 +344,8 @@ mod tests {
                 prior_rate_rad_s: 0.2_f32.to_radians(),
                 enabled: true,
                 rotation_fresh: true,
+                kinematics_fresh: true,
+                observed_at: None,
                 firmware_moving: false,
                 joint_axes: Default::default(),
             };
@@ -412,6 +414,8 @@ mod tests {
                 prior_rate_rad_s: 0.2_f32.to_radians(),
                 enabled: true,
                 rotation_fresh: true,
+                kinematics_fresh: true,
+                observed_at: None,
                 firmware_moving: false,
                 joint_axes: Default::default(),
             };
