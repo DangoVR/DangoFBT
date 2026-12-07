@@ -87,7 +87,8 @@ export function WifiProvisioningStep(props: { store: EngineStore; router: AppRou
   const scanStatus = signal<WifiScanStatus>("idle");
   const scannedNetworks = signal<readonly WifiScanNetwork[]>([]);
   const espPorts = signal<readonly WifiPortInfo[]>(props.provisionWifi?.listEspPorts?.() ?? []);
-  const selectedPort = signal<string | undefined>(espPorts()[0]?.id);
+  // `undefined` means Auto: try all discovered ESP ports in order, falling back across occupied/non-tracker ports.
+  const selectedPort = signal<string | undefined>(undefined);
   const portProgress = signal<readonly WifiPortProgress[]>([]);
 
   const t = (key: string) => props.store.t(key);
@@ -111,12 +112,25 @@ export function WifiProvisioningStep(props: { store: EngineStore; router: AppRou
 
   const refreshPorts = () => {
     const ports = props.provisionWifi?.listEspPorts?.() ?? [];
-    espPorts.set(ports);
+    const prev = espPorts();
+    if (
+      prev.length !== ports.length
+      || prev.some((item, idx) => item.id !== ports[idx]?.id || item.label !== ports[idx]?.label)
+    ) {
+      espPorts.set(ports);
+    }
     const current = selectedPort();
-    if (!current || !ports.some((p) => p.id === current)) {
-      selectedPort.set(ports[0]?.id);
+    if (current && !ports.some((p) => p.id === current)) {
+      selectedPort.set(undefined);
     }
   };
+
+  if (props.provisionWifi?.listEspPorts) {
+    const portPoll = setInterval(() => {
+      if (!busy()) refreshPorts();
+    }, 1500);
+    cleanup(() => clearInterval(portPoll));
+  }
 
   const editCredentials = (field: "ssid" | "password", value: string) => {
     if (pending()) return;
@@ -232,11 +246,17 @@ export function WifiProvisioningStep(props: { store: EngineStore; router: AppRou
               <View class="gap-2">
                 <Text class="text-foreground font-medium">{t("onboarding-connect_tracker-usb")}</Text>
                 <View class="flex-row flex-wrap gap-2">
+                  <Button
+                    variant={selectedPort() === undefined ? "primary" : "secondary"}
+                    label={t("settings-serial-auto")}
+                    disabled={busy()}
+                    onPress={() => selectedPort.set(undefined)}
+                  />
                   <Each of={espPorts()}>
                     {(port) => (
                       <Button
                         variant={selectedPort() === port().id ? "primary" : "secondary"}
-                        label={port().id}
+                        label={port().label}
                         disabled={busy()}
                         onPress={() => selectedPort.set(port().id)}
                       />

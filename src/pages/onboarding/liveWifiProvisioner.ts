@@ -77,9 +77,27 @@ function waitForPoll(delayMs: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+export interface WifiProvisionerOptions {
+  readonly probeTimeoutMs?: number;
+  readonly multiPortProbeTimeoutMs?: number;
+  readonly probeRetryMs?: number;
+  readonly ackTimeoutMs?: number;
+  readonly scanAckTimeoutMs?: number;
+  readonly scanResultTimeoutMs?: number;
+  readonly connectTimeoutMs?: number;
+  readonly pollIntervalMs?: number;
+}
+
 const WIFI_CREDS_ACK = /new\s+wi-?fi\s+credentials\s+set/i;
 const WIFI_FAILED = /\b(?:wifi_failed|can't\s+connect\s+from\s+any\s+credentials)\b/i;
 const WIFI_ONLINE = /\b(?:wifi_connected|wi-?fi\s+connected|connected(?:\s+successfully)?\s+to\s+(?:wi-?fi|ssid|network)|got\s+(?:an?\s+)?ip|(?:looking|searching)\s+for\s+(?:the\s+)?server)\b/i;
+const ECHOED_PROBE_CMD = /^>\s*(?:GET\s+INFO|GET\s+WIFISCAN)\b/i;
+const SLIMEVR_LOG_HINT = /\b(?:slimevr|wifihandler|firmware|board|imu|cmd\s+get\s+info)\b|\[(?:info|warn|err|wscan)\]/i;
+
+function isDeviceOutputLine(line: SerialLineSnapshot): boolean {
+  const trimmed = line.text.trim();
+  return trimmed.length > 0 && !ECHOED_PROBE_CMD.test(trimmed);
+}
 
 function listEspPortsFrom(adapter: ProvisioningAdapter): readonly WifiPortInfo[] {
   const snapshot = adapter.serialPoll() as SerialSnapshot;
@@ -92,8 +110,20 @@ function linesSince(lines: readonly SerialLineSnapshot[], watermark: number): re
   return watermark > 0 && watermark <= lines.length ? lines.slice(watermark) : lines;
 }
 
-/** Provisions an ESP console with MAC-matched fresh reconnection, credential ack, and [WSCAN] network discovery. */
-export function createLiveWifiProvisioner(adapter: ProvisioningAdapter): WifiProvisioner {
+/** Provisions an ESP console with multi-port fallback, MAC-matched fresh reconnection, credential ack, and [WSCAN] network discovery. */
+export function createLiveWifiProvisioner(
+  adapter: ProvisioningAdapter,
+  options?: WifiProvisionerOptions,
+): WifiProvisioner {
+  const probeTimeoutMs = options?.probeTimeoutMs ?? 5_000;
+  const multiPortProbeTimeoutMs = options?.multiPortProbeTimeoutMs ?? 2_500;
+  const probeRetryMs = options?.probeRetryMs ?? 1_200;
+  const ackTimeoutMs = options?.ackTimeoutMs ?? 5_000;
+  const scanAckTimeoutMs = options?.scanAckTimeoutMs ?? 3_000;
+  const scanResultTimeoutMs = options?.scanResultTimeoutMs ?? 15_000;
+  const connectTimeoutMs = options?.connectTimeoutMs ?? 25_000;
+  const pollIntervalMs = options?.pollIntervalMs ?? 150;
+
   const provision: WifiProvisioner = async (credentials, session) => {
     const { signal, report, portId, reportPort } = session;
     // Release synchronously on navigation, before a Settings console can acquire the same native session.
@@ -136,25 +166,61 @@ export function createLiveWifiProvisioner(adapter: ProvisioningAdapter): WifiPro
     try {
       enter("serial_init");
       const espPorts = (adapter.serialPoll() as SerialSnapshot).ports.filter((port) => port.commands.includes("wifi-scan"));
-      const esp = portId ? espPorts.find((port) => port.id === portId) : espPorts[0];
-      if (!esp) throw { code: "no_serial_device_found" };
-      activePortId = esp.id;
-      activePortLabel = esp.label ?? esp.id;
-      emitPort("pending", "serial_init");
+      const candidates = portId
+        ? espPorts.filter((port) => port.id === portId)
+        : espPorts;
+      if (candidates.length === 0) throw { code: "no_serial_device_found" };
+
+      if (candidates.length === 1) {
+        activePortId = candidates[0]!.id;
+        activePortLabel = candidates[0]!.label ?? candidates[0]!.id;
+        emitPort("pending", "serial_init");
+      }
 
       enter("obtaining_mac_address");
-      adapter.serialStart(esp.id, 115200);
-      signal.throwIfAborted();
 
+      let selectedPort: SerialPortSnapshot | null = null;
       let targetMac: string | null = null;
-      if (adapter.serialSendCommand) {
+      let fallbackSlimePort: SerialPortSnapshot | null = null;
+      let sawSilentPort = false;
+      let lastOpenError: unknown;
+
+      for (let i = 0; i < candidates.length; i++) {
+        const candidate = candidates[i]!;
+        const hasMoreCandidates = i + 1 < candidates.length;
+        try {
+          adapter.serialStart(candidate.id, 115200);
+        } catch (openErr) {
+          lastOpenError = openErr;
+          if (hasMoreCandidates) adapter.serialStop();
+          continue;
+        }
+        signal.throwIfAborted();
+
+        if (!adapter.serialSendCommand) {
+          selectedPort = candidate;
+          break;
+        }
+
         adapter.serialClear?.();
-        adapter.serialSendCommand(esp.id, "get-info");
-        const macDeadline = performance.now() + 5_000;
+        adapter.serialSendCommand(candidate.id, "get-info");
+        const probeStart = performance.now();
+        const timeoutMs = candidates.length > 1 && hasMoreCandidates
+          ? multiPortProbeTimeoutMs
+          : probeTimeoutMs;
+        const macDeadline = probeStart + timeoutMs;
+        const retryAt = probeStart + probeRetryMs;
+        let retried = false;
+        let hasDeviceOutput = false;
+        let hasSlimeHint = false;
+
         while (performance.now() < macDeadline) {
           signal.throwIfAborted();
           const snap = adapter.serialPoll() as SerialSnapshot;
           for (const line of snap.lines) {
+            if (!isDeviceOutputLine(line)) continue;
+            hasDeviceOutput = true;
+            if (SLIMEVR_LOG_HINT.test(line.text)) hasSlimeHint = true;
             const mac = extractMac(line.text);
             if (mac) {
               targetMac = mac;
@@ -162,12 +228,53 @@ export function createLiveWifiProvisioner(adapter: ProvisioningAdapter): WifiPro
             }
           }
           if (targetMac) break;
-          await waitForPoll(Math.min(150, macDeadline - performance.now()), signal);
+          const now = performance.now();
+          if (!retried && !hasDeviceOutput && now >= retryAt && now < macDeadline) {
+            retried = true;
+            adapter.serialSendCommand(candidate.id, "get-info");
+          }
+          await waitForPoll(Math.min(pollIntervalMs, macDeadline - performance.now()), signal);
         }
+
         if (targetMac) {
-          obtainedMac = targetMac;
-          emitPort("pending", "obtaining_mac_address");
+          selectedPort = candidate;
+          break;
         }
+        if (candidates.length === 1) {
+          if (!hasDeviceOutput) throw { code: "no_serial_log" };
+          selectedPort = candidate;
+          break;
+        }
+        if (!hasDeviceOutput) {
+          sawSilentPort = true;
+        } else if (hasSlimeHint && !fallbackSlimePort) {
+          fallbackSlimePort = candidate;
+        }
+        if (hasMoreCandidates || fallbackSlimePort) {
+          adapter.serialStop();
+        }
+      }
+
+      if (!selectedPort && fallbackSlimePort) {
+        adapter.serialStart(fallbackSlimePort.id, 115200);
+        signal.throwIfAborted();
+        selectedPort = fallbackSlimePort;
+      }
+
+      if (!selectedPort) {
+        activePortId = candidates[0]!.id;
+        activePortLabel = candidates[0]!.label ?? candidates[0]!.id;
+        if (sawSilentPort) throw { code: "no_serial_log" };
+        if (lastOpenError !== undefined) throw lastOpenError;
+        throw { code: "no_serial_log" };
+      }
+
+      const esp = selectedPort;
+      activePortId = esp.id;
+      activePortLabel = esp.label ?? esp.id;
+      if (targetMac) {
+        obtainedMac = targetMac;
+        emitPort("pending", "obtaining_mac_address");
       }
 
       const baselineActive = activeUdpDevices(adapter.store);
@@ -184,7 +291,7 @@ export function createLiveWifiProvisioner(adapter: ProvisioningAdapter): WifiPro
       // When command-level serial interaction is available, wait for credential acknowledgement before connecting.
       let credsAcked = !adapter.serialSendCommand;
       if (!credsAcked) {
-        const ackDeadline = performance.now() + 5_000;
+        const ackDeadline = performance.now() + ackTimeoutMs;
         while (performance.now() < ackDeadline) {
           signal.throwIfAborted();
           const fresh = linesSince((adapter.serialPoll() as SerialSnapshot).lines, preWifiLines);
@@ -195,13 +302,13 @@ export function createLiveWifiProvisioner(adapter: ProvisioningAdapter): WifiPro
           if (fresh.some((line) => WIFI_FAILED.test(line.text))) {
             throw { code: "connection_error" };
           }
-          await waitForPoll(Math.min(150, ackDeadline - performance.now()), signal);
+          await waitForPoll(Math.min(pollIntervalMs, ackDeadline - performance.now()), signal);
         }
         if (!credsAcked) throw { code: "connection_error" };
       }
 
       enter("connecting");
-      const deadline = performance.now() + 25_000;
+      const deadline = performance.now() + connectTimeoutMs;
       let searching = false;
       for (;;) {
         signal.throwIfAborted();
@@ -278,52 +385,101 @@ export function createLiveWifiProvisioner(adapter: ProvisioningAdapter): WifiPro
 
     try {
       const espPorts = listEspPortsFrom(adapter);
-      const esp = portId ? espPorts.find((port) => port.id === portId) : espPorts[0];
-      if (!esp) {
+      const candidates = portId
+        ? espPorts.filter((port) => port.id === portId)
+        : espPorts;
+      if (candidates.length === 0) {
         notify("no_serial_device_found");
         return { status: "no_serial_device_found", networks: [] };
       }
       if (!adapter.serialSendCommand) {
         notify("unsupported");
-        return { status: "unsupported", networks: [], port: esp.id };
+        return { status: "unsupported", networks: [], port: candidates[0]!.id };
       }
 
       notify("scanning");
-      adapter.serialStart(esp.id, 115200);
-      signal.throwIfAborted();
-      adapter.serialClear?.();
-      adapter.serialSendCommand(esp.id, "wifi-scan");
 
-      const ackDeadline = performance.now() + 3_000;
-      const resultDeadline = performance.now() + 15_000;
-      let sawWscan = false;
+      let fallbackResult: WifiScanResult | null = null;
+      const rank = (status: WifiScanStatus) => {
+        switch (status) {
+          case "unsupported": return 3;
+          case "failed": return 2;
+          case "no_serial_log": return 1;
+          default: return 0;
+        }
+      };
+      const recordFallback = (candidateResult: WifiScanResult) => {
+        if (!fallbackResult || rank(candidateResult.status) > rank(fallbackResult.status)) {
+          fallbackResult = candidateResult;
+        }
+      };
 
-      for (;;) {
+      for (let i = 0; i < candidates.length; i++) {
+        const esp = candidates[i]!;
+        const hasMoreCandidates = i + 1 < candidates.length;
+        try {
+          adapter.serialStart(esp.id, 115200);
+        } catch {
+          recordFallback({ status: "failed", networks: [], port: esp.id });
+          if (hasMoreCandidates) adapter.serialStop();
+          continue;
+        }
         signal.throwIfAborted();
-        const now = performance.now();
-        const snap = adapter.serialPoll() as SerialSnapshot;
-        if (snap.lines.some((line) => line.text.includes("[WSCAN]"))) {
-          sawWscan = true;
+        adapter.serialClear?.();
+        adapter.serialSendCommand(esp.id, "wifi-scan");
+
+        const scanStart = performance.now();
+        const ackDeadline = scanStart + scanAckTimeoutMs;
+        const retryAt = scanStart + probeRetryMs;
+        const resultDeadline = scanStart + scanResultTimeoutMs;
+        let sawWscan = false;
+        let retried = false;
+
+        for (;;) {
+          signal.throwIfAborted();
+          const now = performance.now();
+          const snap = adapter.serialPoll() as SerialSnapshot;
+          let hasDeviceOutput = false;
+          for (const line of snap.lines) {
+            if (isDeviceOutputLine(line)) hasDeviceOutput = true;
+            if (line.text.includes("[WSCAN]")) sawWscan = true;
+          }
+          if (snap.wifiScan?.status === "results") {
+            notify("results");
+            return { status: "results", networks: snap.wifiScan.networks, port: esp.id };
+          }
+          if (snap.wifiScan?.status === "failed") {
+            recordFallback({ status: "failed", networks: [], port: esp.id });
+            break;
+          }
+          if (!sawWscan && now >= ackDeadline) {
+            const status: WifiScanStatus = hasDeviceOutput ? "unsupported" : "no_serial_log";
+            recordFallback({ status, networks: [], port: esp.id });
+            break;
+          }
+          if (now >= resultDeadline) {
+            recordFallback({ status: "failed", networks: [], port: esp.id });
+            break;
+          }
+          if (!sawWscan && !retried && !hasDeviceOutput && now >= retryAt && now < ackDeadline) {
+            retried = true;
+            adapter.serialSendCommand(esp.id, "wifi-scan");
+          }
+          await waitForPoll(Math.min(pollIntervalMs, resultDeadline - now), signal);
         }
-        if (snap.wifiScan?.status === "results") {
-          notify("results");
-          return { status: "results", networks: snap.wifiScan.networks, port: esp.id };
+
+        if (hasMoreCandidates) {
+          adapter.serialStop();
         }
-        if (snap.wifiScan?.status === "failed") {
-          notify("failed");
-          return { status: "failed", networks: [], port: esp.id };
-        }
-        if (!sawWscan && now >= ackDeadline) {
-          const status: WifiScanStatus = snap.lines.length === 0 ? "no_serial_log" : "unsupported";
-          notify(status);
-          return { status, networks: [], port: esp.id };
-        }
-        if (now >= resultDeadline) {
-          notify("failed");
-          return { status: "failed", networks: [], port: esp.id };
-        }
-        await waitForPoll(Math.min(200, resultDeadline - now), signal);
       }
+
+      const finalResult: WifiScanResult = fallbackResult ?? {
+        status: "failed",
+        networks: [],
+        port: candidates[0]!.id,
+      };
+      notify(finalResult.status);
+      return finalResult;
     } finally {
       signal.removeEventListener("abort", release);
       release();

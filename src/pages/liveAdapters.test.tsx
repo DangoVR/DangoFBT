@@ -179,3 +179,144 @@ test("scanNetworks streams structured [WSCAN] results from serialPoll", async ()
   expect(result).toEqual({ status: "results", networks, port: esp.id });
   expect(calls).toEqual(["open esp 115200", "clear", "cmd esp wifi-scan", "stop"]);
 }, 2000);
+
+const fastProvisionOptions = {
+  probeTimeoutMs: 60,
+  multiPortProbeTimeoutMs: 40,
+  probeRetryMs: 20,
+  ackTimeoutMs: 60,
+  scanAckTimeoutMs: 40,
+  scanResultTimeoutMs: 120,
+  connectTimeoutMs: 500,
+  pollIntervalMs: 5,
+} as const;
+
+test("auto provisioning falls back past occupied and silent CH340 ports without leaking credentials", async () => {
+  const occupied = { id: "COM3", label: "COM3 — CH340 (occupied)", commands: ["get-info", "wifi-scan"] };
+  const silent = { id: "COM4", label: "COM4 — CH340 (non-tracker)", commands: ["get-info", "wifi-scan"] };
+  const tracker = { id: "COM5", label: "COM5 — CH340 (tracker)", commands: ["get-info", "wifi-scan"] };
+  const targetMac = "AA:BB:CC:DD:EE:05";
+  const rows = new Map<TrackerKeyId, TrackerSummary>();
+  const calls: string[] = [];
+  let openedPort: string | null = null;
+  let lines: { text: string }[] = [];
+
+  const provisioner = createLiveWifiProvisioner({
+    store: { trackersByKey: () => rows },
+    serialPoll: () => ({ ports: [occupied, silent, tracker], lines: [...lines] }),
+    serialStart: (port: string, baud: number) => {
+      calls.push(`open ${port} ${baud}`);
+      if (port === occupied.id) throw new Error("cannot open COM3: access denied");
+      openedPort = port;
+      lines = [];
+    },
+    serialClear: () => { lines = []; },
+    serialSendCommand: (port: string, command: string) => {
+      calls.push(`cmd ${port} ${command}`);
+      // Mirror Rust SerialConsoleManager echoing sent commands into the console ring.
+      lines.push({ text: `> ${command === "get-info" ? "GET INFO" : "GET WIFISCAN"}` });
+      if (port === tracker.id && command === "get-info") {
+        lines.push({ text: `[INFO] MAC: ${targetMac}` });
+      }
+    },
+    serialSetWifi: (port: string, ssid: string, password: string) => {
+      expect([ssid, password]).toEqual([credentials.ssid, credentials.password]);
+      calls.push(`wifi ${port}`);
+      lines.push({ text: "New WiFi credentials set" });
+      lines.push({ text: "Looking for the server" });
+      const row = udpRow(0, targetMac, { kind: "Active", status: "Ok" });
+      rows.set(trackerKeyId(row.key), row);
+    },
+    allowWifiDiscovery: (mac: string | null, seconds: number) => { calls.push(`allow ${mac} ${seconds}`); },
+    serialStop: () => {
+      openedPort = null;
+      calls.push("stop");
+    },
+  }, fastProvisionOptions);
+
+  const portUpdates: string[] = [];
+  await provisioner(credentials, {
+    signal: new AbortController().signal,
+    report: () => {},
+    reportPort: (p) => portUpdates.push(`${p.port}:${p.mac ?? ""}:${p.status}`),
+  });
+
+  expect(openedPort).toBeNull();
+  expect(calls).toContain("open COM3 115200");
+  expect(calls).toContain("open COM4 115200");
+  expect(calls).toContain("open COM5 115200");
+  expect(calls.filter((c) => c.startsWith("wifi "))).toEqual(["wifi COM5"]);
+  expect(portUpdates.some((u) => u === `COM5:${targetMac}:done`)).toBe(true);
+}, 2000);
+
+test("silent CH340 port echoing only > GET INFO fails with no_serial_log and never sends credentials", async () => {
+  const silent = { id: "COM4", commands: ["get-info", "wifi-scan"] };
+  const calls: string[] = [];
+  let lines: { text: string }[] = [];
+
+  const provisioner = createLiveWifiProvisioner({
+    store: { trackersByKey: () => new Map() },
+    serialPoll: () => ({ ports: [silent], lines: [...lines] }),
+    serialStart: (port: string) => { calls.push(`open ${port}`); lines = []; },
+    serialClear: () => { lines = []; },
+    serialSendCommand: (port: string, command: string) => {
+      calls.push(`cmd ${port} ${command}`);
+      lines.push({ text: "> GET INFO" });
+    },
+    serialSetWifi: (port: string) => { calls.push(`wifi ${port}`); },
+    allowWifiDiscovery: () => {},
+    serialStop: () => { calls.push("stop"); },
+  }, fastProvisionOptions);
+
+  await expect(provisioner(credentials, {
+    signal: new AbortController().signal,
+    report: () => {},
+  })).rejects.toMatchObject({ code: "no_serial_log" });
+  expect(calls.filter((c) => c.startsWith("wifi "))).toEqual([]);
+}, 2000);
+
+test("scanNetworks falls back past occupied/silent CH340 ports and distinguishes echoed commands from device logs", async () => {
+  const occupied = { id: "COM3", commands: ["get-info", "wifi-scan"] };
+  const silent = { id: "COM4", commands: ["get-info", "wifi-scan"] };
+  const tracker = { id: "COM5", commands: ["get-info", "wifi-scan"] };
+  const networks = [{ ssid: "SlimeNet-2.4G", rssi: -52, authMode: "WPA2_PSK" }];
+
+  // 1. Auto scan skips occupied COM3 and silent COM4 (which only has echoed `> GET WIFISCAN`) and succeeds on COM5.
+  let currentPort: string | null = null;
+  let lines: { text: string }[] = [];
+  const multiProvisioner = createLiveWifiProvisioner({
+    store: { trackersByKey: () => new Map() },
+    serialPoll: () => ({
+      ports: [occupied, silent, tracker],
+      lines: [...lines],
+      wifiScan: currentPort === tracker.id
+        ? { status: "results" as const, networks }
+        : { status: "scanning" as const, networks: [] },
+    }),
+    serialStart: (port: string) => {
+      if (port === occupied.id) throw new Error("busy");
+      currentPort = port;
+      lines = [];
+    },
+    serialClear: () => { lines = []; },
+    serialSendCommand: (port: string, command: string) => {
+      lines.push({ text: "> GET WIFISCAN" });
+      if (port === tracker.id && command === "wifi-scan") {
+        lines.push({ text: "[WSCAN] Found 1 networks:" });
+      }
+    },
+    serialSetWifi: () => {},
+    allowWifiDiscovery: () => {},
+    serialStop: () => { currentPort = null; },
+  }, fastProvisionOptions);
+
+  const autoResult = await multiProvisioner.scanNetworks!({ signal: new AbortController().signal });
+  expect(autoResult).toEqual({ status: "results", networks, port: "COM5" });
+
+  // 2. Pinning silent COM4 explicitly reports no_serial_log (not unsupported) despite echoed `> GET WIFISCAN`.
+  const pinnedResult = await multiProvisioner.scanNetworks!({
+    signal: new AbortController().signal,
+    portId: "COM4",
+  });
+  expect(pinnedResult).toEqual({ status: "no_serial_log", networks: [], port: "COM4" });
+}, 2000);

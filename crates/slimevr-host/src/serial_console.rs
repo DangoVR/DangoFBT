@@ -1304,30 +1304,39 @@ impl SerialConsoleManager {
     fn reconcile(&mut self, ports: &[SerialPortInfo], baud: u32) -> Result<(), String> {
         self.failed
             .retain(|failed| ports.iter().any(|p| p.same_device(failed)));
-        let eligible = |port: &SerialPortInfo| match self.selection.as_deref() {
+        let is_eligible = |selection: Option<&str>, port: &SerialPortInfo| match selection {
             Some(id) => id == port.id,
             None => port.kind != SerialDeviceKind::Other,
         };
         if let Some(current) = &self.opened
-            && eligible(&current.info)
+            && is_eligible(self.selection.as_deref(), &current.info)
             && ports.iter().any(|p| p.same_device(&current.info))
         {
             return Ok(());
         }
-        let next = ports
-            .iter()
-            .find(|p| eligible(p) && !self.failed.iter().any(|f| p.same_device(f)));
         self.close_port();
-        if let Some(next) = next {
-            match OpenPort::open(next, baud, &self.lines) {
-                Ok(open) => self.opened = Some(open),
+        let mut last_error = None;
+        for candidate in ports {
+            if !is_eligible(self.selection.as_deref(), candidate)
+                || self.failed.iter().any(|f| candidate.same_device(f))
+            {
+                continue;
+            }
+            match OpenPort::open(candidate, baud, &self.lines) {
+                Ok(open) => {
+                    self.opened = Some(open);
+                    return Ok(());
+                }
                 Err(err) => {
-                    self.failed.push(next.clone());
-                    let message = format!("cannot open {}: {err}", next.id);
+                    self.failed.push(candidate.clone());
+                    let message = format!("cannot open {}: {err}", candidate.id);
                     self.record(message.clone());
-                    return Err(message);
+                    last_error = Some(message);
                 }
             }
+        }
+        if let Some(message) = last_error {
+            return Err(message);
         }
         Ok(())
     }
@@ -1713,6 +1722,26 @@ mod tests {
         assert!(manager.reconcile(&ports, 1200).is_err());
         assert!(manager.send_command("B", "dfu").is_err());
         assert!(manager.set_wifi("A", "network", "password").is_err());
+    }
+
+    #[test]
+    fn auto_reconcile_tries_all_eligible_candidates_in_one_pass() {
+        let mut manager = SerialConsoleManager::default();
+        let ports = [
+            describe_port("A".into(), None),
+            describe_port("B".into(), Some((0x1209, 0x7690, None))),
+            describe_port("C".into(), Some((0x1209, 0x7692, None))),
+        ];
+        // Both recognized ports fail 1200-baud validation before OS I/O; auto mode must advance
+        // past the first failure and attempt every remaining eligible port in a single pass.
+        assert!(manager.reconcile(&ports, 1200).is_err());
+        assert_eq!(manager.failed.len(), 2);
+        assert_eq!(manager.failed[0].id, "B");
+        assert_eq!(manager.failed[1].id, "C");
+        assert_eq!(manager.snapshot(Vec::new()).lines.len(), 2);
+        // Subsequent polls suppress both failed ports until unplugged.
+        manager.reconcile(&ports, 1200).unwrap();
+        assert_eq!(manager.snapshot(Vec::new()).lines.len(), 2);
     }
 
     #[test]
