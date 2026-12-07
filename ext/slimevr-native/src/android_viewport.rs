@@ -131,9 +131,9 @@ fn register_viewport_natives(
                 fn_ptr: viewport_native_on_pan as *mut std::ffi::c_void,
             },
             NativeMethod {
-                name: "nativeOnZoom".into(),
+                name: "nativeOnPinch".into(),
                 sig: "(JF)V".into(),
-                fn_ptr: viewport_native_on_zoom as *mut std::ffi::c_void,
+                fn_ptr: viewport_native_on_pinch as *mut std::ffi::c_void,
             },
             NativeMethod {
                 name: "nativeOnResetCamera".into(),
@@ -336,17 +336,17 @@ extern "system" fn viewport_native_on_pan(
     entry.state.dirty = true;
 }
 
-extern "system" fn viewport_native_on_zoom(
+extern "system" fn viewport_native_on_pinch(
     _env: JNIEnv<'_>,
     _class: JClass<'_>,
     handle: jlong,
-    delta_dp: jfloat,
+    span_ratio: jfloat,
 ) {
     let Some(entry_arc) = lookup_instance(handle) else {
         return;
     };
     let mut entry = entry_arc.lock().unwrap_or_else(|e| e.into_inner());
-    entry.state.camera.on_zoom(delta_dp);
+    entry.state.camera.on_pinch(span_ratio);
     entry.state.dirty = true;
 }
 
