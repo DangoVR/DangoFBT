@@ -79,7 +79,7 @@ export function TrackerIdentityCell(props: {
     ? trackerBoneLabel(props.t, props.tracker.assignedBone) : trackerName(props.tracker, props.details)));
   const status = computed(() => trackerPrimaryStatusInfo(props.tracker));
   const devSummary = computed(() =>
-    props.developerMode ? formatDeveloperFirmwareSummary(props.tracker.firmwareState, props.t) : null
+    props.developerMode ? formatDeveloperFirmwareSummary(props.tracker.firmwareState, props.t, props.tracker.status) : null
   );
 
   return (
@@ -105,18 +105,13 @@ export function TrackerIdentityCell(props: {
         <Text style={{ numberOfLines: 1 }} class="truncate text-(length:--type-sm) font-semibold text-foreground">{name()}</Text>
         <View class="flex-row items-center gap-1.5">
           <View class={`size-1.5 shrink-0 rounded-full ${status().dot}`} />
-          <Text style={{ numberOfLines: 1 }} class="min-w-0 shrink truncate text-(length:--type-xs) text-muted-foreground">{props.t(status().labelKey)}</Text>
+          <Text style={{ numberOfLines: 1 }} class="min-w-0 shrink truncate text-(length:--type-xs) text-muted-foreground">
+            {devSummary() ? `${props.t(status().labelKey)} · ${devSummary()}` : props.t(status().labelKey)}
+          </Text>
           <If when={props.tracker.fallbackActive}>
             <Badge status="warning" label={props.t("tracker-status-fallback")} class="min-h-5 shrink-0 px-1.5 py-0" />
           </If>
         </View>
-        <If when={devSummary()}>
-          {(summary) => (
-            <Text style={{ numberOfLines: 1 }} class="truncate font-mono text-(length:--type-xs) text-muted-foreground">
-              {summary()}
-            </Text>
-          )}
-        </If>
       </View>
     </View>
   );

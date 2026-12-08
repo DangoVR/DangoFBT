@@ -219,7 +219,7 @@ const ALL_COLUMNS: readonly ColumnSpec[] = [
   { id: "temperature", label: "tracker-table-column-temperature", sortKey: "temperature", widthPx: 80, minWidthPx: 56, maxWidthPx: 200 },
   { id: "linearAcceleration", label: "tracker-table-column-linear-acceleration", widthPx: 160, minWidthPx: 96, maxWidthPx: 420 },
   { id: "position", label: "tracker-table-column-position", widthPx: 160, minWidthPx: 96, maxWidthPx: 420 },
-  { id: "continuousCalibration", label: "tracker-table-column-continuous_calibration", widthPx: 112, minWidthPx: 72, maxWidthPx: 240 },
+  { id: "continuousCalibration", label: "tracker-table-column-continuous_calibration", widthPx: 96, minWidthPx: 64, maxWidthPx: 240 },
   { id: "url", label: "tracker-table-column-url", widthPx: 160, minWidthPx: 88, maxWidthPx: 420 },
   { id: "pairingId", label: "tracker-table-column-pairing_id", sortKey: "pairingId", widthPx: 72, minWidthPx: 56, maxWidthPx: 160 },
 ] as const;

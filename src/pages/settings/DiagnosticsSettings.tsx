@@ -1080,7 +1080,7 @@ export function ConnectionDiagnosticsSettings(props: SettingsFormProps) {
                 const itemHealth = () => healthByKey().get(keyId());
                 const badge = () => trackerStatusBadge(row());
                 const devFirmwareLine = () =>
-                  developerMode() ? formatDeveloperFirmwareSummary(row().firmwareState, t) : null;
+                  developerMode() ? formatDeveloperFirmwareSummary(row().firmwareState, t, row().status) : null;
                 const displayName = () => row().assignedBone
                   ? trackerBoneLabel(t, row().assignedBone)
                   : trackerName(row());

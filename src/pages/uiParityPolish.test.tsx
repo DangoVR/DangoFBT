@@ -10,6 +10,7 @@ import { createEngineStore, type OverviewDelta, type SlimeNativeBridge, type Tra
 import { resolveTrackerLabel } from "./assignment/BodyAssignmentPage";
 import { createLiveProportionsAdapter } from "./calibration/liveProportions";
 import { formatHeadingDegrees, trackerGlyphIcon, trackerName } from "./home/TrackerCard";
+import { formatDeveloperFirmwareSummary } from "../lib/trackerDisplay";
 import { trackerDisplayName } from "./tracker/detailState";
 import { createLiveTrackerDetailSource } from "./tracker/liveDetailSources";
 import { createNativeSettingsBackend } from "./settings/liveSettingsBackend";
@@ -103,6 +104,59 @@ test("formatHeadingDegrees matches upstream locale degree units and clamps negat
   expect(formatHeadingDegrees(0, "zh-Hans")).toBe("0.0°");
   expect(formatHeadingDegrees(-3.46, "zh-Hant")).toBe("-3.5°");
   expect(formatHeadingDegrees(1.2, "ja")).toBe("1.2°");
+});
+
+test("formatDeveloperFirmwareSummary hides unknown/sleeping noise and redundant WOM text", () => {
+  const dict: Record<string, string> = {
+    "tracker-firmware-rest-rest": "Resting",
+    "tracker-firmware-rest-not_rest": "Moving",
+    "tracker-firmware-rest-unknown": "Unknown",
+    "tracker-firmware-fusion_rest-rest_detected": "Rest",
+    "tracker-firmware-fusion_rest-not_rest_detected": "Moving",
+    "tracker-firmware-fusion_rest-unknown": "Unknown",
+    "tracker-firmware-power-will_wom": "Entering WOM",
+    "tracker-firmware-power-will_wom_forced": "Entering WOM (Forced)",
+  };
+  const t = (key: string) => dict[key] ?? key;
+
+  // Sleeping tracker hides unknown rest/fusion and already-entered WOM notice.
+  expect(
+    formatDeveloperFirmwareSummary(
+      {
+        trackerRest: { state: "unknown", detail: "observed" },
+        fusionRest: { state: "unknown", backend: "vqf" },
+        powerPhase: "will_wom_forced",
+      },
+      t,
+      { kind: "Active", status: "Sleeping" },
+    ),
+  ).toBeNull();
+
+  // Active resting tracker omits duplicate tracker-rest and unknown fusion, keeps VQF Rest.
+  expect(
+    formatDeveloperFirmwareSummary(
+      {
+        trackerRest: { state: "rest", detail: "observed" },
+        fusionRest: { state: "rest_detected", backend: "vqf" },
+        powerPhase: "will_wom",
+      },
+      t,
+      { kind: "Active", status: "Ok" },
+    ),
+  ).toBe("VQF Rest");
+
+  // Active tracker pending forced WOM keeps forced WOM indicator until it actually sleeps.
+  expect(
+    formatDeveloperFirmwareSummary(
+      {
+        trackerRest: { state: "not_rest", detail: "observed" },
+        fusionRest: { state: "not_rest_detected", backend: "vqf" },
+        powerPhase: "will_wom_forced",
+      },
+      t,
+      { kind: "Active", status: "Ok" },
+    ),
+  ).toBe("Moving · VQF Moving · Entering WOM (Forced)");
 });
 
 test("liveSettingsBackend supports duplicating and renaming settings and user profiles", async () => {

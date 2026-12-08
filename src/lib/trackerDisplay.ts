@@ -2,6 +2,7 @@ import type {
   Bone,
   TrackerFirmwareState,
   TrackerKeyId,
+  TrackerStatus,
   TrackerSummary,
   TrackerWarmupState,
   Translate,
@@ -288,22 +289,38 @@ export function formatFirmwareCalibration(
 export function formatDeveloperFirmwareSummary(
   fw: TrackerFirmwareState | null | undefined,
   t: Translate,
+  status?: TrackerStatus,
 ): string | null {
   if (!fw) return null;
+  const isSleeping = status?.kind === "Active" && status.status === "Sleeping";
+  const isOffline = status?.kind === "Disconnected" || (status?.kind === "Active" && status.status === "TimedOut");
   const parts: string[] = [];
   if (
-    fw.trackerRest
+    !isSleeping
+    && !isOffline
+    && fw.trackerRest
+    && fw.trackerRest.state !== "unknown"
     && !(fw.trackerRest.state === "rest" && fw.trackerRest.detail === "observed")
   ) {
     parts.push(formatFirmwareTrackerRest(fw.trackerRest, t));
   }
-  if (fw.fusionRest) {
+  if (
+    !isSleeping
+    && !isOffline
+    && fw.fusionRest
+    && fw.fusionRest.state !== "unknown"
+    && fw.fusionRest.state !== "unavailable"
+  ) {
     parts.push(formatFirmwareFusionRest(fw.fusionRest, t, true));
   }
-  if (fw.calibration) {
+  if (fw.calibration && (!isSleeping || fw.calibration.active)) {
     parts.push(formatFirmwareCalibration(fw.calibration, t));
   }
-  if (fw.powerPhase && fw.powerPhase !== "will_wom") {
+  if (
+    fw.powerPhase
+    && fw.powerPhase !== "will_wom"
+    && !(isSleeping && fw.powerPhase === "will_wom_forced")
+  ) {
     parts.push(t(`tracker-firmware-power-${fw.powerPhase}`));
   }
   return parts.length > 0 ? parts.join(" · ") : null;
