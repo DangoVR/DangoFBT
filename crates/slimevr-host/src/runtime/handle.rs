@@ -76,6 +76,63 @@ impl EngineHandle {
         f(pose.as_deref().filter(|frame| frame.sequence != 0))
     }
 
+    /// Borrows the latest solved pose and its atomic fallback metadata from the same pool slot.
+    pub fn with_latest_pose_and_fallback<R>(
+        &self,
+        f: impl FnOnce(
+            Option<(
+                &slimevr_domain::PoseFrame,
+                &slimevr_domain::FallbackFrameMeta,
+            )>,
+        ) -> R,
+    ) -> R {
+        let pin = self.inner.pose.pin_latest();
+        match pin.as_ref() {
+            Some(pin) if pin.pose().sequence != 0 => f(Some((pin.pose(), pin.fallback()))),
+            _ => f(None),
+        }
+    }
+
+    /// Converts an engine `MonoTime` into the host's shared OS monotonic nanosecond clock domain.
+    #[must_use]
+    pub fn mono_to_os_ns(&self, mono: MonoTime) -> u64 {
+        let offset_ns = mono.as_duration().as_nanos().min(u128::from(u64::MAX)) as u64;
+        self.inner.control.epoch_os_ns.saturating_add(offset_ns)
+    }
+
+    /// Returns the latest low-frequency controller tracking fallback runtime status snapshot.
+    #[must_use]
+    pub fn driver_fallback_status(&self) -> super::types::DriverFallbackStatusSnapshot {
+        self.inner
+            .driver_fallback_status
+            .lock()
+            .expect("driver fallback status lock poisoned")
+            .clone()
+    }
+
+    pub(crate) fn update_driver_fallback_status(
+        &self,
+        snapshot: super::types::DriverFallbackStatusSnapshot,
+    ) {
+        let mut guard = self
+            .inner
+            .driver_fallback_status
+            .lock()
+            .expect("driver fallback status lock poisoned");
+        *guard = snapshot;
+    }
+
+    pub(crate) fn clear_driver_fallback_status(&self, peer_id: u64) {
+        let mut guard = self
+            .inner
+            .driver_fallback_status
+            .lock()
+            .expect("driver fallback status lock poisoned");
+        if guard.peer_id == Some(peer_id) {
+            *guard = super::types::DriverFallbackStatusSnapshot::default();
+        }
+    }
+
     /// Returns the most recently published overview snapshot.
     #[must_use]
     pub fn latest_overview(&self) -> OverviewSnapshot {

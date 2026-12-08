@@ -226,6 +226,14 @@ impl EngineSink for SolverSink {
         self.pose.publish(frame);
     }
 
+    fn on_pose_solved_with_fallback(
+        &mut self,
+        frame: &PoseFrame,
+        fallback: &slimevr_domain::FallbackFrameMeta,
+    ) {
+        self.pose.publish_with_fallback(frame, fallback);
+    }
+
     fn on_bvh_start(
         &mut self,
         path: &Path,

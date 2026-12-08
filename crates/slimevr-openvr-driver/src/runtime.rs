@@ -1,8 +1,8 @@
 //! Background worker lifecycle (IPC RX/reconnect + 2 ms feeder loop) and nonblocking `RunFrame`.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -11,16 +11,23 @@ use slimevr_domain::Bone;
 
 use crate::chaperone::{default_chaperone_path_from, default_openvrpaths_path, search_universes};
 use crate::core::{CoreActions, DriverCore, DriverHost, DriverPose};
+use crate::fallback::{NativePoseSample, os_monotonic_ns};
 use crate::ipc::{IpcReader, IpcWriter, candidate_socket_paths};
 use crate::log::{DriverLogger, LOG_INFO, LOG_WARN};
+use crate::math::{FullDriverPose, UniverseTranslation};
 
 const RECONNECT_BACKOFF: Duration = Duration::from_millis(100);
 const FEEDER_INTERVAL: Duration = Duration::from_millis(2);
+const MAX_MAILBOX_SAMPLES: usize = 64;
 
 struct SharedState {
     host: Arc<dyn DriverHost>,
     logger: DriverLogger,
     core: Mutex<DriverCore>,
+    /// Leaf lock exclusively for C++ hook -> `RunFrame` native pose handoff.
+    /// Never acquired while holding `core`, and never calls back into OpenVR.
+    fallback_mailbox: Mutex<Vec<NativePoseSample>>,
+    native_seq: AtomicU64,
     stop: AtomicBool,
     wake_lock: Mutex<u64>,
     wake_cv: Condvar,
@@ -121,6 +128,8 @@ impl DriverRuntime {
             host,
             logger: DriverLogger::open_default(),
             core: Mutex::new(DriverCore::new()),
+            fallback_mailbox: Mutex::new(Vec::with_capacity(16)),
+            native_seq: AtomicU64::new(0),
             stop: AtomicBool::new(false),
             wake_lock: Mutex::new(0),
             wake_cv: Condvar::new(),
@@ -151,12 +160,53 @@ impl DriverRuntime {
         }
     }
 
+    /// Enqueues a pre-hook native controller pose sample from the C++ hook callback.
+    ///
+    /// Acquires only the leaf `fallback_mailbox` mutex (never `core`, never OpenVR APIs).
+    pub fn push_native_controller_pose(&self, device_index: u32, pose: FullDriverPose, rx_ns: u64) {
+        let seq = self.shared.native_seq.fetch_add(1, Ordering::Relaxed) + 1;
+        let sample = NativePoseSample {
+            device_index,
+            seq,
+            rx_ns,
+            pose,
+        };
+        if let Ok(mut box_vec) = self.shared.fallback_mailbox.lock() {
+            if box_vec.len() >= MAX_MAILBOX_SAMPLES {
+                // Keep disconnects/invalid poses; drop oldest normal sample for this device if full.
+                if let Some(pos) = box_vec
+                    .iter()
+                    .position(|s| s.device_index == device_index && s.pose.device_is_connected)
+                {
+                    box_vec.remove(pos);
+                } else {
+                    box_vec.remove(0);
+                }
+            }
+            box_vec.push(sample);
+        }
+    }
+
     /// Nonblocking main-thread `IServerTrackedDeviceProvider::RunFrame` hook.
     ///
-    /// Performs zero socket I/O. Signals SteamVR readiness and drains any pending
-    /// `TrackedDeviceAdded` registrations onto the calling (`vrserver`) thread.
+    /// Performs zero socket I/O. Signals SteamVR readiness, drains pending `TrackedDeviceAdded`
+    /// registrations, steps the controller fallback state machine, and submits controller poses
+    /// outside all locks.
     pub fn run_frame(&self, hmd_ready: bool) {
-        let (handshake_bundle, pending_adds) = {
+        let drained_native = self
+            .shared
+            .fallback_mailbox
+            .lock()
+            .map(|mut q| std::mem::take(&mut *q))
+            .unwrap_or_default();
+
+        let candidates = if hmd_ready {
+            self.shared.host.get_controller_candidates()
+        } else {
+            Vec::new()
+        };
+
+        let (handshake_bundle, pending_adds, arm_hook, managed_indices) = {
             let Ok(mut core) = self.shared.core.lock() else {
                 return;
             };
@@ -165,16 +215,51 @@ impl DriverRuntime {
             } else {
                 None
             };
+            if hmd_ready {
+                core.update_controller_candidates(&candidates);
+            }
             let adds = core.take_pending_adds();
-            (handshake, adds)
+            let arm = core.wants_fallback_hook();
+            let managed = core.fallback().managed_device_indices();
+            (handshake, adds, arm, managed)
+        };
+
+        let hook_status = self
+            .shared
+            .host
+            .sync_fallback_hook(arm_hook, managed_indices);
+
+        let now_ns = os_monotonic_ns();
+        let (submissions, fb_actions, post_arm_hook, post_managed) = {
+            let Ok(mut core) = self.shared.core.lock() else {
+                return;
+            };
+            let (subs, acts) = core.step_fallback(now_ns, hook_status, &drained_native);
+            let next_arm = core.wants_fallback_hook();
+            let next_managed = core.fallback().managed_device_indices();
+            (subs, acts, next_arm, next_managed)
         };
 
         if let Some(bundle) = handshake_bundle {
             self.shared.enqueue_outbound(bundle);
         }
+        self.shared.dispatch_actions(fb_actions, None);
 
         for (bone, serial, role) in pending_adds {
             self.shared.host.add_virtual_tracker(bone, serial, role);
+        }
+
+        for sub in submissions {
+            self.shared
+                .host
+                .submit_controller_pose(sub.device_index, &sub.pose);
+        }
+
+        if post_arm_hook != arm_hook || post_managed != managed_indices {
+            let _ = self
+                .shared
+                .host
+                .sync_fallback_hook(post_arm_hook, post_managed);
         }
     }
 
@@ -357,24 +442,47 @@ fn run_feeder_loop(shared: Arc<SharedState>) {
                 .is_ok_and(|c| c.current_universe_id() != Some(uid));
             if needs_lookup {
                 let (driver_json, driver_path) = shared.host.get_chaperone_sources();
-                if let Some(uni) = search_universes(
+                let found = search_universes(
                     uid,
                     driver_json.as_deref(),
                     driver_path.as_deref(),
                     shared.default_chap_path.as_deref(),
-                ) && let Ok(mut core) = shared.core.lock()
-                {
-                    core.set_current_universe(uid, uni);
+                );
+                if let Ok(mut core) = shared.core.lock() {
+                    if let Some(uni) = found {
+                        core.set_current_universe(uid, uni);
+                    } else if uid == 0 {
+                        core.set_current_universe(0, UniverseTranslation::default());
+                    } else {
+                        core.clear_current_universe();
+                    }
                 }
             }
         }
 
         let now = Instant::now();
+        // Query OpenVR metadata OUTSIDE the `core` mutex so host calls never nest under locks.
+        let need_meta_indices = shared
+            .core
+            .lock()
+            .map(|c| c.feeder_indices_needing_meta(&poses, now))
+            .unwrap_or_default();
+        let mut fetched_metas = HashMap::with_capacity(need_meta_indices.len());
+        for idx in need_meta_indices {
+            if let Some(meta) = shared.host.get_device_meta(idx) {
+                fetched_metas.insert(idx, meta);
+            }
+        }
+
+        let now_ns = os_monotonic_ns();
         let bundle = {
             let Ok(mut core) = shared.core.lock() else {
                 break;
             };
-            core.process_feeder_poses(&poses, now, |idx| shared.host.get_device_meta(idx))
+            core.fallback_mut().observe_feeder_raw_poses(&poses);
+            core.process_feeder_poses_at(&poses, now, now_ns, |idx| {
+                fetched_metas.get(&idx).cloned()
+            })
         };
 
         if !bundle.is_empty()

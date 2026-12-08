@@ -6,12 +6,17 @@ use std::time::{Duration, Instant};
 
 use slimevr_domain::Bone;
 use slimevr_protocol::solarxr::{
-    self, AddTrackerStatus, BoneMask, DecodedDriverMessage, DriverIncoming, DriverRequest,
-    HandshakeStatus, RoutingOutput,
+    self, AddTrackerStatus, BoneMask, DRIVER_EXT_FALLBACK_V1, DecodedDriverMessage,
+    DriverExtensions, DriverIncoming, DriverRequest, FallbackHookStatus, HandshakeStatus,
+    RoutingOutput,
 };
 
+use crate::fallback::{
+    ControllerCandidate, ControllerPoseSubmission, FallbackEngine, HandBoneSample, NativePoseSample,
+};
 use crate::math::{
-    UniverseTranslation, matrix34_to_position, matrix34_to_rotation_xyzw, sanitize_f64,
+    FullDriverPose, RigidPose, UniverseTranslation, matrix34_to_position,
+    matrix34_to_rotation_xyzw, quat_normalize, sanitize_f64,
 };
 use crate::roles::{
     DEVICE_CLASS_GENERIC_TRACKER, DEVICE_CLASS_INVALID, feeder_body_part,
@@ -111,6 +116,23 @@ pub trait DriverHost: Send + Sync {
     fn get_device_meta(&self, device_index: u32) -> Option<FeederDeviceMeta>;
     fn get_chaperone_sources(&self) -> (Option<String>, Option<PathBuf>);
     fn log(&self, level: u8, message: &str);
+
+    /// Submits a controller pose via the original pre-hook `TrackedDevicePoseUpdated` pointer.
+    fn submit_controller_pose(&self, _device_index: u32, _pose: &FullDriverPose) {}
+
+    /// Arms or disarms the native controller pose hook for `managed_indices` and returns hook status.
+    fn sync_fallback_hook(
+        &self,
+        _arm_hook: bool,
+        _managed_indices: [Option<u32>; 2],
+    ) -> FallbackHookStatus {
+        FallbackHookStatus::Disabled
+    }
+
+    /// Enumerates active connected physical controllers (left/right) on `RunFrame`.
+    fn get_controller_candidates(&self) -> Vec<ControllerCandidate> {
+        Vec::new()
+    }
 }
 
 /// Side effects produced by `DriverCore` to be executed outside the `DriverCore` lock.
@@ -125,6 +147,7 @@ pub struct CoreActions {
 struct VirtualTrackerState {
     activated: bool,
     status: TrackerStatus,
+    fresh_pose_staged: bool,
     staged_pose: DriverPose,
     pending_battery: Option<(f32, bool)>,
 }
@@ -139,6 +162,7 @@ struct FeederDeviceSlot {
     status: TrackerStatus,
     last_battery_pct: Option<f32>,
     battery_sent_at: Option<Instant>,
+    last_native_feeder_seq: u64,
 }
 
 impl Default for FeederDeviceSlot {
@@ -152,11 +176,12 @@ impl Default for FeederDeviceSlot {
             status: TrackerStatus::Disconnected,
             last_battery_pct: None,
             battery_sent_at: None,
+            last_native_feeder_seq: 0,
         }
     }
 }
 
-/// Core driver state machine owning routing, virtual tracker staging, and feeder state.
+/// Core driver state machine owning routing, virtual tracker staging, fallback, and feeder state.
 #[derive(Debug)]
 pub struct DriverCore {
     steamvr_ready: bool,
@@ -168,6 +193,7 @@ pub struct DriverCore {
     queued_bone_battery: HashMap<Bone, (u8, bool)>,
     feeder_devices: [FeederDeviceSlot; MAX_TRACKED_DEVICES],
     current_universe: Option<(u64, UniverseTranslation)>,
+    fallback: FallbackEngine,
 }
 
 impl Default for DriverCore {
@@ -189,7 +215,22 @@ impl DriverCore {
             queued_bone_battery: HashMap::new(),
             feeder_devices: std::array::from_fn(|_| FeederDeviceSlot::default()),
             current_universe: None,
+            fallback: FallbackEngine::new(),
         }
+    }
+
+    #[must_use]
+    pub const fn fallback(&self) -> &FallbackEngine {
+        &self.fallback
+    }
+
+    pub fn fallback_mut(&mut self) -> &mut FallbackEngine {
+        &mut self.fallback
+    }
+
+    #[must_use]
+    pub const fn wants_fallback_hook(&self) -> bool {
+        self.steamvr_ready && self.handshake_accepted && self.fallback.is_fallback_enabled()
     }
 
     #[must_use]
@@ -209,6 +250,71 @@ impl DriverCore {
 
     pub fn set_current_universe(&mut self, id: u64, translation: UniverseTranslation) {
         self.current_universe = Some((id, translation));
+        self.fallback.update_universe(Some(translation));
+    }
+
+    /// Clears the cached universe transform (for example when HMD reports an unknown non-zero
+    /// universe ID) and invalidates controller fallback calibration.
+    pub fn clear_current_universe(&mut self) {
+        self.current_universe = None;
+        self.fallback.update_universe(None);
+    }
+
+    /// Updates physical controller candidates discovered on `RunFrame`.
+    pub fn update_controller_candidates(&mut self, candidates: &[ControllerCandidate]) {
+        self.fallback.update_candidates(candidates);
+    }
+
+    /// Steps the controller fallback state machine on `RunFrame` and returns pose submissions
+    /// plus side effects (virtual-hand suppression updates and `FallbackStatusUpdate(241)`).
+    pub fn step_fallback(
+        &mut self,
+        now_ns: u64,
+        hook_status: FallbackHookStatus,
+        drained_native: &[NativePoseSample],
+    ) -> (Vec<ControllerPoseSubmission>, CoreActions) {
+        self.fallback.set_hook_status(hook_status);
+        let submissions = self.fallback.step(now_ns, drained_native);
+        let mut actions = CoreActions::default();
+        self.sync_virtual_hand_suppression(&mut actions);
+        if self.handshake_accepted
+            && let Some(status) = self.fallback.poll_status_report(now_ns)
+        {
+            actions
+                .outbound_bundles
+                .push(solarxr::encode_driver_requests(&[DriverIncoming {
+                    tx_id: None,
+                    message: DriverRequest::FallbackStatusUpdate(status),
+                }]));
+        }
+        (submissions, actions)
+    }
+
+    /// Returns physical device indices that currently need a one-time `get_device_meta` lookup.
+    #[must_use]
+    pub fn feeder_indices_needing_meta(
+        &self,
+        samples: &[FeederPoseSample],
+        now: Instant,
+    ) -> Vec<u32> {
+        if !self.handshake_accepted {
+            return Vec::new();
+        }
+        let mut needed = Vec::new();
+        for sample in samples {
+            let idx = sample.device_index as usize;
+            let Some(slot) = self.feeder_devices.get(idx) else {
+                continue;
+            };
+            if slot.blacklisted || slot.sent_add_message || !sample.device_is_connected {
+                continue;
+            }
+            if slot.needs_retry_backoff || slot.retry_add_after.is_some_and(|due| now < due) {
+                continue;
+            }
+            needed.push(sample.device_index);
+        }
+        needed
     }
 
     /// Marks SteamVR initialized; if `HandshakeAvailable` already arrived, returns a
@@ -270,6 +376,8 @@ impl DriverCore {
         self.handshake_accepted = false;
         self.pending_handshake_available = false;
         self.body_part_mask = 0;
+        self.fallback.set_negotiated(false);
+        self.fallback.on_disconnected();
         for slot in &mut self.feeder_devices {
             *slot = FeederDeviceSlot::default();
         }
@@ -312,13 +420,24 @@ impl DriverCore {
                             self.body_part_mask |= 1u64 << bit;
                         }
                     }
+                    let suppressed = self.is_virtual_hand_suppressed_bone(bone);
                     if let Some(state) = self.virtual_trackers.get_mut(&bone) {
-                        let target = if enabled {
+                        let target = if enabled && !suppressed {
                             TrackerStatus::Ok
                         } else {
                             TrackerStatus::Disconnected
                         };
-                        if apply_tracker_status(state, target) && state.activated {
+                        if !enabled || suppressed {
+                            state.fresh_pose_staged = false;
+                            if apply_tracker_status(state, TrackerStatus::Disconnected)
+                                && state.activated
+                            {
+                                actions.pose_updates.push((bone, state.staged_pose));
+                            }
+                        } else if state.fresh_pose_staged
+                            && apply_tracker_status(state, target)
+                            && state.activated
+                        {
                             actions.pose_updates.push((bone, state.staged_pose));
                         }
                     }
@@ -347,14 +466,22 @@ impl DriverCore {
                             self.pending_handshake_available = true;
                         }
                     }
-                    DecodedDriverMessage::HandshakeResponse(status) => {
+                    DecodedDriverMessage::HandshakeResponse { status, extensions } => {
                         if status == HandshakeStatus::Accepted {
                             self.handshake_accepted = true;
+                            let ext_ok = (extensions
+                                .negotiate(DriverExtensions::slimevr_rust(DRIVER_EXT_FALLBACK_V1))
+                                .flags
+                                & DRIVER_EXT_FALLBACK_V1)
+                                != 0;
+                            self.fallback.set_negotiated(ext_ok);
                             actions
                                 .outbound_bundles
                                 .push(solarxr::encode_bone_routing_request(None));
                         } else {
                             self.handshake_accepted = false;
+                            self.fallback.set_negotiated(false);
+                            self.fallback.on_disconnected();
                             for slot in &mut self.feeder_devices {
                                 *slot = FeederDeviceSlot::default();
                             }
@@ -366,6 +493,10 @@ impl DriverCore {
                                 }
                             }
                         }
+                    }
+                    DecodedDriverMessage::FallbackEligibilityUpdate(update) => {
+                        self.fallback.on_eligibility_update(update);
+                        self.sync_virtual_hand_suppression(&mut actions);
                     }
                     DecodedDriverMessage::AddTrackerResponse { status, tracker_id } => {
                         if let Some(reply_to) = msg.reply_to
@@ -382,11 +513,72 @@ impl DriverCore {
                             }
                         }
                     }
-                    DecodedDriverMessage::SkeletonUpdate(bones) => {
+                    DecodedDriverMessage::SkeletonUpdate { bones, sync } => {
                         let universe = self.current_universe.map(|(_, u)| u);
                         for bone_pose in bones {
+                            // Feed solved hand bones to fallback BEFORE checking virtual tracker routing.
+                            if let (Some(sync), Some(side)) =
+                                (sync, hand_side_for_bone(bone_pose.bone))
+                                && let (Some(tail), Some(rot)) =
+                                    (bone_pose.tail, bone_pose.orientation.or(bone_pose.rotation))
+                                && let Some(q) = quat_normalize([
+                                    sanitize_f64(f64::from(rot[3])),
+                                    sanitize_f64(f64::from(rot[0])),
+                                    sanitize_f64(f64::from(rot[1])),
+                                    sanitize_f64(f64::from(rot[2])),
+                                ])
+                            {
+                                let vel = bone_pose.linear_velocity.map(|v| {
+                                    [
+                                        sanitize_f64(f64::from(v[0])),
+                                        sanitize_f64(f64::from(v[1])),
+                                        sanitize_f64(f64::from(v[2])),
+                                    ]
+                                });
+                                let ang_vel = bone_pose.angular_velocity.map(|w| {
+                                    [
+                                        sanitize_f64(f64::from(w[0])),
+                                        sanitize_f64(f64::from(w[1])),
+                                        sanitize_f64(f64::from(w[2])),
+                                    ]
+                                });
+                                self.fallback.on_hand_bone(
+                                    side,
+                                    HandBoneSample {
+                                        pose: RigidPose {
+                                            pos: [
+                                                sanitize_f64(f64::from(tail[0])),
+                                                sanitize_f64(f64::from(tail[1])),
+                                                sanitize_f64(f64::from(tail[2])),
+                                            ],
+                                            rot: q,
+                                        },
+                                        vel,
+                                        ang_vel,
+                                        pose_sequence: sync.pose_sequence,
+                                        calibration_generation: sync.calibration_generation,
+                                        solved_at_ns: sync.solved_at_ns,
+                                        fallback_revision: sync.fallback_revision,
+                                    },
+                                );
+                            }
+
                             if bone_pose.bone == Bone::Head || !self.is_bone_enabled(bone_pose.bone)
                             {
+                                continue;
+                            }
+                            if self.is_virtual_hand_suppressed_bone(bone_pose.bone) {
+                                if let Some(state) = self.virtual_trackers.get_mut(&bone_pose.bone)
+                                {
+                                    state.fresh_pose_staged = false;
+                                    if apply_tracker_status(state, TrackerStatus::Disconnected)
+                                        && state.activated
+                                    {
+                                        actions
+                                            .pose_updates
+                                            .push((bone_pose.bone, state.staged_pose));
+                                    }
+                                }
                                 continue;
                             }
                             let Some(serial) = serial_for_bone(bone_pose.bone) else {
@@ -408,6 +600,7 @@ impl DriverCore {
                                         let mut initial = VirtualTrackerState {
                                             activated: false,
                                             status: TrackerStatus::Disconnected,
+                                            fresh_pose_staged: false,
                                             staged_pose: DriverPose::default(),
                                             pending_battery: queued,
                                         };
@@ -454,6 +647,8 @@ impl DriverCore {
                                 pose.world_from_driver_pos = wfd_pos;
                                 pose.world_from_driver_rot_wxyz = wfd_rot;
                             }
+                            state.fresh_pose_staged = true;
+                            let _ = apply_tracker_status(state, TrackerStatus::Ok);
 
                             if state.activated {
                                 actions
@@ -492,6 +687,17 @@ impl DriverCore {
         &mut self,
         samples: &[FeederPoseSample],
         now: Instant,
+        get_meta: impl FnMut(u32) -> Option<FeederDeviceMeta>,
+    ) -> Vec<u8> {
+        self.process_feeder_poses_at(samples, now, crate::fallback::os_monotonic_ns(), get_meta)
+    }
+
+    /// Deterministic timestamp variant of [`Self::process_feeder_poses`].
+    pub fn process_feeder_poses_at(
+        &mut self,
+        samples: &[FeederPoseSample],
+        now: Instant,
+        now_ns: u64,
         mut get_meta: impl FnMut(u32) -> Option<FeederDeviceMeta>,
     ) -> Vec<u8> {
         if !self.handshake_accepted {
@@ -577,7 +783,43 @@ impl DriverCore {
                 continue;
             }
 
-            if sample.device_is_connected
+            if let Some(ov) = self
+                .fallback
+                .feeder_native_override(sample.device_index, now_ns)
+            {
+                if !ov.device_is_connected {
+                    if slot.status != TrackerStatus::Disconnected {
+                        slot.status = TrackerStatus::Disconnected;
+                        status_updates.push((tracker_id, TrackerStatus::Disconnected as u8));
+                    }
+                } else if ov.pose_is_valid && ov.tracking_result == TRACKING_RESULT_RUNNING_OK {
+                    if slot.status != TrackerStatus::Ok {
+                        slot.status = TrackerStatus::Ok;
+                        status_updates.push((tracker_id, TrackerStatus::Ok as u8));
+                    }
+                    if ov.seq > slot.last_native_feeder_seq {
+                        slot.last_native_feeder_seq = ov.seq;
+                        let mut pos = ov.pos_raw;
+                        let mut rot = ov.rot_raw_xyzw;
+                        let mut lin_vel = ov.vel_raw;
+                        let mut ang_vel = ov.ang_vel_raw;
+                        if let Some(uni) = universe {
+                            uni.apply_to_feeder(&mut pos, &mut rot);
+                            uni.apply_velocity_to_feeder(&mut lin_vel, &mut ang_vel);
+                        }
+                        pose_updates.push(FeederPoseOut {
+                            tracker_id,
+                            rotation: rot,
+                            position: pos,
+                            angular_velocity: ang_vel,
+                            linear_velocity: lin_vel,
+                        });
+                    }
+                } else if slot.status != TrackerStatus::Occluded {
+                    slot.status = TrackerStatus::Occluded;
+                    status_updates.push((tracker_id, TrackerStatus::Occluded as u8));
+                }
+            } else if sample.device_is_connected
                 && (sample.pose_is_valid
                     || sample.tracking_result == TRACKING_RESULT_FALLBACK_ROTATION_ONLY)
             {
@@ -593,15 +835,18 @@ impl DriverCore {
 
                 let mut pos = matrix34_to_position(&sample.matrix_3x4);
                 let mut rot = matrix34_to_rotation_xyzw(&sample.matrix_3x4);
+                let mut lin_vel = sample.velocity;
+                let mut ang_vel = sample.angular_velocity;
                 if let Some(uni) = universe {
                     uni.apply_to_feeder(&mut pos, &mut rot);
+                    uni.apply_velocity_to_feeder(&mut lin_vel, &mut ang_vel);
                 }
                 pose_updates.push(FeederPoseOut {
                     tracker_id,
                     rotation: rot,
                     position: pos,
-                    angular_velocity: sample.angular_velocity,
-                    linear_velocity: sample.velocity,
+                    angular_velocity: ang_vel,
+                    linear_velocity: lin_vel,
                 });
             } else if sample.device_is_connected {
                 let status = if sample.tracking_result == TRACKING_RESULT_CALIBRATING_OUT_OF_RANGE {
@@ -695,6 +940,31 @@ impl DriverCore {
         let bit = u64::from(bone.solarxr_body_part_id());
         bit < 64 && (self.body_part_mask & (1u64 << bit)) != 0
     }
+
+    fn is_virtual_hand_suppressed_bone(&self, bone: Bone) -> bool {
+        hand_side_for_bone(bone).is_some_and(|side| self.fallback.is_virtual_hand_suppressed(side))
+    }
+
+    fn sync_virtual_hand_suppression(&mut self, actions: &mut CoreActions) {
+        for (side, bone) in [(0usize, Bone::LeftHand), (1usize, Bone::RightHand)] {
+            if self.fallback.is_virtual_hand_suppressed(side)
+                && let Some(state) = self.virtual_trackers.get_mut(&bone)
+            {
+                state.fresh_pose_staged = false;
+                if apply_tracker_status(state, TrackerStatus::Disconnected) && state.activated {
+                    actions.pose_updates.push((bone, state.staged_pose));
+                }
+            }
+        }
+    }
+}
+
+const fn hand_side_for_bone(bone: Bone) -> Option<usize> {
+    match bone {
+        Bone::LeftHand => Some(0),
+        Bone::RightHand => Some(1),
+        _ => None,
+    }
 }
 
 fn build_handshake_request() -> Vec<u8> {
@@ -712,6 +982,7 @@ fn build_handshake_request() -> Vec<u8> {
                 linear_velocity: true,
                 angular_velocity: true,
             }),
+            extensions: DriverExtensions::slimevr_rust(DRIVER_EXT_FALLBACK_V1),
         },
     }])
 }
@@ -769,6 +1040,7 @@ mod tests {
             VirtualTrackerState {
                 activated: true,
                 status: TrackerStatus::Ok,
+                fresh_pose_staged: true,
                 staged_pose: pose,
                 pending_battery: None,
             },

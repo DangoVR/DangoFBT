@@ -158,6 +158,7 @@ impl World {
         if continuous_calibration != self.profiles.continuous_calibration_enabled {
             self.profiles.continuous_calibration_enabled = continuous_calibration;
             self.refresh_continuous_calibration(solver);
+            self.fallback.invalidate_both();
         }
         self.recompute_fallback(solver);
     }
@@ -213,6 +214,13 @@ impl World {
             || key.starts_with("vrc")
             || key.starts_with("vmc");
         self.apply_settings(at, solver);
+        if (key == "driverControllerTrackingFallback"
+            && !self.profiles.settings.driver_controller_tracking_fallback())
+            || matches!(key, "useTrackerPositions" | "mocapMode" | "spineCurvature")
+            || key.starts_with("continuousCalibration")
+        {
+            self.fallback.invalidate_both();
+        }
         if matches!(
             key,
             "spineCurvature"
@@ -364,6 +372,7 @@ impl World {
         self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
         self.heading.reset_drift_all(true);
         self.reset_continuous_calibration_cached_outputs(solver);
+        self.fallback.invalidate_both();
         solver.set_proportions(self.profiles.user.skeleton_proportions());
         solver.reset_filters();
         Ok(Change::Persistent)
@@ -425,6 +434,7 @@ impl World {
         self.heading.reset_drift_all(true);
         self.apply_settings(at, solver);
         self.reset_continuous_calibration_cached_outputs(solver);
+        self.fallback.invalidate_both();
         solver.set_proportions(self.profiles.user.skeleton_proportions());
         solver.reset_filters();
         Ok(Change::Persistent)
@@ -447,6 +457,7 @@ impl World {
         let changed = before_height != self.profiles.user.user_height
             || before_proportions != self.profiles.user.proportions;
         if changed {
+            self.fallback.invalidate_both();
             solver.set_proportions(self.profiles.user.skeleton_proportions());
             self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
         }
@@ -471,6 +482,21 @@ impl World {
             )
             .map_err(|_| CommandError::Precondition("unknown proportion or invalid length"))?;
         if changed {
+            let affects_upper = reset_to_defaults
+                || updates.iter().any(|(key, _)| {
+                    !matches!(
+                        key.as_ref(),
+                        "UPPER_LEG"
+                            | "LOWER_LEG"
+                            | "FOOT_LENGTH"
+                            | "FOOT_SHIFT"
+                            | "SKELETON_OFFSET"
+                            | "HIPS_WIDTH"
+                    )
+                });
+            if affects_upper {
+                self.fallback.invalidate_both();
+            }
             solver.set_proportions(self.profiles.user.skeleton_proportions());
             self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
         }

@@ -14,11 +14,12 @@ pub use bone::{BONE_COUNT, Bone, BoneRegion, BoneSide, BoneState, SkeletonPropor
 pub use clock::{CaptureTime, JobId, MonoTime, PoseTime, ProfileEpoch, Revision, Stamp};
 pub use event::{
     ActiveStatus, AutoBoneCommand, Command, CommandError, CommandReceipt, DongleHardwareMeta,
-    FusionBackend, FusionRestState, IngressEvent, PoseFrame, ROUTE_DRIVER, ROUTE_VMC, ROUTE_VRCHAT,
-    RawSample, ResetKind, RoutingOutput, TrackerCalibrationEvent, TrackerCalibrationKind,
-    TrackerCalibrationOutcome, TrackerEventSource, TrackerFirmwareEvent, TrackerFirmwareEventKind,
-    TrackerHardwareMeta, TrackerPowerPhase, TrackerRestDetail, TrackerRestState, TrackerStatus,
-    TransportOrigin,
+    DriverSettingsPatch, FallbackCalibrationWindow, FallbackFrameMeta, FallbackHandAvailability,
+    FallbackHandMeta, FusionBackend, FusionRestState, IngressEvent, MAX_FALLBACK_DEP_CHANNELS,
+    PoseFrame, ROUTE_DRIVER, ROUTE_VMC, ROUTE_VRCHAT, RawSample, ResetKind, RoutingOutput,
+    TrackerCalibrationEvent, TrackerCalibrationKind, TrackerCalibrationOutcome, TrackerEventSource,
+    TrackerFirmwareEvent, TrackerFirmwareEventKind, TrackerHardwareMeta, TrackerPowerPhase,
+    TrackerRestDetail, TrackerRestState, TrackerStatus, TransportOrigin,
 };
 pub use identity::{
     ChannelIndex, DongleId, EphemeralOrigin, HardwareTrackerId, LiveChannel,

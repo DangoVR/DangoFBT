@@ -2,6 +2,7 @@
 
 mod autobone;
 mod commands;
+mod fallback;
 mod handoff;
 mod heading;
 mod ingress;
@@ -197,6 +198,7 @@ pub(crate) struct World {
     checklist: TrackingChecklist,
     host_checklist: crate::HostChecklistFacts,
     calibration: CalibrationState,
+    fallback: fallback::FallbackWorldState,
     handoff: handoff::SessionHandoffState,
     autobone: AutoBoneRuntime,
     last_engine_at: MonoTime,
@@ -238,6 +240,7 @@ impl World {
             checklist: TrackingChecklist::default(),
             host_checklist: crate::HostChecklistFacts::default(),
             calibration: CalibrationState::from_snapshot(snapshot),
+            fallback: fallback::FallbackWorldState::default(),
             handoff: handoff::SessionHandoffState::default(),
             autobone: AutoBoneRuntime::default(),
             last_engine_at: MonoTime::ZERO,
@@ -338,6 +341,11 @@ impl World {
             .map_or(1, |event| event.seq.saturating_add(1));
         self.calibration.last_reset = Some(ResetFeedbackEvent { seq, kind });
         self.changed();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn settings_profile(&self) -> &SettingsProfile {
+        &self.profiles.settings
     }
 
     fn telemetry_changed(&mut self) -> Revision {

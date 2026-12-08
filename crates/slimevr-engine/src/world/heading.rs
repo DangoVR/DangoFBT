@@ -322,6 +322,7 @@ impl World {
             self.last_heading_slot_at = None;
         }
         self.apply_continuous_calibration_projection(solver);
+        self.fallback.invalidate_both();
         solver.reset_filters_preserving_root();
         self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, true, sink);
         Ok(Change::Transient)

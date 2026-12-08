@@ -4,7 +4,7 @@ use std::ops::Deref;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock, RwLockReadGuard, TryLockError};
 
-use slimevr_domain::PoseFrame;
+use slimevr_domain::{FallbackFrameMeta, PoseFrame};
 
 const SLOTS: usize = 3;
 const INDEX_MASK: usize = 0b11;
@@ -20,7 +20,7 @@ const fn slot_pins(state: usize, index: usize) -> usize {
 
 #[derive(Debug)]
 struct Shared {
-    frames: [RwLock<PoseFrame>; SLOTS],
+    frames: [RwLock<(PoseFrame, FallbackFrameMeta)>; SLOTS],
     state: AtomicUsize,
 }
 
@@ -37,7 +37,9 @@ impl PosePool {
         Self {
             shared: Arc::new(Shared {
                 state: AtomicUsize::new(0),
-                frames: std::array::from_fn(|_| RwLock::new(initial)),
+                frames: std::array::from_fn(|_| {
+                    RwLock::new((initial, FallbackFrameMeta::default()))
+                }),
             }),
         }
     }
@@ -53,6 +55,11 @@ impl PosePool {
     /// Publishes without allocation or waiting. The atomic reservation prevents
     /// a reader from pinning a candidate slot while the writer selects it.
     pub fn publish(&mut self, frame: &PoseFrame) {
+        self.publish_with_fallback(frame, &FallbackFrameMeta::default());
+    }
+
+    /// Publishes a solved pose and its atomic fallback metadata into the same slot.
+    pub fn publish_with_fallback(&mut self, frame: &PoseFrame, fallback: &FallbackFrameMeta) {
         let state = self.shared.state.fetch_or(WRITING, Ordering::AcqRel);
         let latest = state & INDEX_MASK;
         let index = (1..=SLOTS)
@@ -63,7 +70,7 @@ impl PosePool {
             let mut slot = self.shared.frames[index]
                 .try_write()
                 .expect("a reserved writer slot has no read guards");
-            *slot = *frame;
+            *slot = (*frame, *fallback);
         }
         // Pin drops can change the counts but not the published index or the writer bit.
         self.shared
@@ -90,9 +97,7 @@ impl PoseReader {
         let mut pinned = false;
         for _ in 0..PIN_ATTEMPTS {
             let state = self.shared.state.load(Ordering::Acquire);
-            let pins = (0..SLOTS)
-                .map(|idx| slot_pins(state, idx))
-                .sum::<usize>();
+            let pins = (0..SLOTS).map(|idx| slot_pins(state, idx)).sum::<usize>();
             if pins >= SLOTS - 1 {
                 return None;
             }
@@ -140,18 +145,36 @@ impl PoseReader {
 /// Read-only pose borrow. Dropping it releases both the slot and the reservation.
 #[derive(Debug)]
 pub struct PosePin<'a> {
-    slot: Option<RwLockReadGuard<'a, PoseFrame>>,
+    slot: Option<RwLockReadGuard<'a, (PoseFrame, FallbackFrameMeta)>>,
     shared: &'a Shared,
     index: usize,
+}
+
+impl PosePin<'_> {
+    #[must_use]
+    pub fn pose(&self) -> &PoseFrame {
+        &self
+            .slot
+            .as_deref()
+            .expect("pose pin owns its read guard until drop")
+            .0
+    }
+
+    #[must_use]
+    pub fn fallback(&self) -> &FallbackFrameMeta {
+        &self
+            .slot
+            .as_deref()
+            .expect("pose pin owns its read guard until drop")
+            .1
+    }
 }
 
 impl Deref for PosePin<'_> {
     type Target = PoseFrame;
 
     fn deref(&self) -> &Self::Target {
-        self.slot
-            .as_deref()
-            .expect("pose pin owns its read guard until drop")
+        self.pose()
     }
 }
 

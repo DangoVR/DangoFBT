@@ -20,7 +20,11 @@ pub use devices::{DevicesConfig, DongleConfig, JointAxesConfig, TrackerConfig};
 pub use error::ConfigError;
 pub use global::{ErrorReportingConfig, GlobalConfig};
 pub use profile_controls::{AutoBoneProportionPatch, KeybindConfig};
-pub use settings::SettingsProfile;
+pub use settings::{
+    FALLBACK_DEADZONE_MAX_M, FALLBACK_DEADZONE_MIN_M, FALLBACK_INTERP_MIN_GAP_M,
+    FALLBACK_INTERP_RANGE_MAX_M, FALLBACK_INTERP_RANGE_MIN_M, SettingsProfile,
+    validate_driver_fallback_range,
+};
 pub use store::ConfigStore;
 pub use ui_fields::{OscBridgeMode, OscBridgeSettings, UiSettingValue};
 pub use user::UserProfile;

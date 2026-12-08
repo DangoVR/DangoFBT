@@ -48,6 +48,32 @@ typedef struct CFeederDeviceMeta {
     const char* controller_type;
 } CFeederDeviceMeta;
 
+typedef struct CFullDriverPose {
+    double pose_time_offset;
+    double world_from_driver_rot_wxyz[4];
+    double world_from_driver_pos[3];
+    double driver_from_head_rot_wxyz[4];
+    double driver_from_head_pos[3];
+    double pos[3];
+    double vel[3];
+    double acc[3];
+    double rot_wxyz[4];
+    double ang_vel[3];
+    double ang_acc[3];
+    int32_t tracking_result;
+    uint8_t pose_is_valid;
+    uint8_t will_drift_in_yaw;
+    uint8_t should_apply_head_model;
+    uint8_t device_is_connected;
+} CFullDriverPose;
+
+typedef struct CControllerCandidate {
+    uint8_t side;
+    uint8_t connected;
+    uint32_t device_index;
+    const char* serial;
+} CControllerCandidate;
+
 typedef struct CHostCallbacks {
     void* ctx;
     void (*log_fn)(void* ctx, uint8_t level, const char* msg);
@@ -73,6 +99,16 @@ typedef struct CHostCallbacks {
         void* ctx,
         void (*cb)(void* user_data, const char* driver_json, const char* driver_path),
         void* user_data);
+    void (*submit_controller_pose)(void* ctx, uint32_t device_index, const CFullDriverPose* pose);
+    uint8_t (*sync_fallback_hook)(
+        void* ctx,
+        uint8_t arm_hook,
+        int32_t left_device_index,
+        int32_t right_device_index);
+    void (*get_controller_candidates)(
+        void* ctx,
+        void (*cb)(void* user_data, const CControllerCandidate* candidates, uint32_t count),
+        void* user_data);
 } CHostCallbacks;
 
 SlimeVrDriverRuntime* slimevr_driver_init(const CHostCallbacks* callbacks);
@@ -81,6 +117,10 @@ void slimevr_driver_run_frame(SlimeVrDriverRuntime* runtime, uint8_t hmd_ready);
 void slimevr_driver_on_device_activated(SlimeVrDriverRuntime* runtime, uint8_t body_part);
 void slimevr_driver_on_device_deactivated(SlimeVrDriverRuntime* runtime, uint8_t body_part);
 void slimevr_driver_get_pose(SlimeVrDriverRuntime* runtime, uint8_t body_part, CDriverPose* out_pose);
+void slimevr_driver_hook_native_pose(
+    SlimeVrDriverRuntime* runtime,
+    uint32_t device_index,
+    const CFullDriverPose* pose);
 
 void* adapter_hmd_driver_factory(const char* interface_name, int* return_code);
 

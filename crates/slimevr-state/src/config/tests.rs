@@ -82,6 +82,8 @@ fn desktop_settings_round_trip_preserves_unedited_fields() {
         };
         if key == "mountingMethod" {
             value = "step".into();
+        } else if key == "driverControllerTrackingFallbackInterpolationRange" {
+            value = codec::parse_json("0.65").unwrap();
         }
         let json = codec::encode_json(&value);
         assert!(profile.set_ui_value_json(key, &json).unwrap(), "{key}");
@@ -106,11 +108,46 @@ fn desktop_settings_round_trip_preserves_unedited_fields() {
         ("smoothingStrength", "-1"),
         ("mountingMethod", r#""back""#),
         ("tapTrackerThreshold", "1.5"),
+        ("driverControllerTrackingFallbackPoseDeadzone", "0.62"),
+        ("driverControllerTrackingFallbackInterpolationRange", "0.45"),
         ("extra", "null"),
     ] {
         assert!(profile.set_ui_value_json(key, bad).is_err());
     }
     assert_eq!(profile.to_json(), previous);
+
+    // Atomic patch can move both deadzone and range together past the old range.
+    let changed = profile
+        .apply_driver_settings_patch(slimevr_domain::DriverSettingsPatch {
+            controller_tracking_fallback: Some(true),
+            controller_tracking_fallback_pose_deadzone: Some(0.80),
+            controller_tracking_fallback_interpolation_range: Some(1.20),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(changed);
+    assert!((profile.driver_controller_tracking_fallback_pose_deadzone() - 0.80).abs() < 1e-6);
+    assert!(
+        (profile.driver_controller_tracking_fallback_interpolation_range() - 1.20).abs() < 1e-6
+    );
+
+    // Invalid cross-field patch is rejected atomically without mutating enabled/send_velocity.
+    let err = profile.apply_driver_settings_patch(slimevr_domain::DriverSettingsPatch {
+        enabled: Some(false),
+        controller_tracking_fallback_pose_deadzone: Some(1.0),
+        controller_tracking_fallback_interpolation_range: Some(1.02),
+        ..Default::default()
+    });
+    assert!(err.is_err());
+    assert!((profile.driver_controller_tracking_fallback_pose_deadzone() - 0.80).abs() < 1e-6);
+
+    // Out-of-range persisted config is deterministically normalized on load.
+    let loaded = SettingsProfile::from_json(
+        r#"{"version":2,"driverConfig":{"enabled":true,"sendVelocity":false,"controllerTrackingFallback":true,"controllerTrackingFallbackPoseDeadzone":1.5,"controllerTrackingFallbackInterpolation":true,"controllerTrackingFallbackInterpolationRange":0.4}}"#,
+    )
+    .unwrap();
+    assert!((loaded.driver_controller_tracking_fallback_pose_deadzone() - 1.5).abs() < 1e-6);
+    assert!((loaded.driver_controller_tracking_fallback_interpolation_range() - 1.55).abs() < 1e-6);
 }
 
 #[test]

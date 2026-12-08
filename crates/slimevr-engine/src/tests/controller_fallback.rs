@@ -1,0 +1,464 @@
+use slimevr_domain::Point;
+
+use super::*;
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Test helper sets up UDP registration and assignment in one step"
+)]
+fn register_and_assign_udp_imu(
+    core: &mut TrackingCore,
+    out: &mut Collect,
+    ring: &mut AdmissionRing,
+    at: u64,
+    ticket: u64,
+    ch: LiveChannel,
+    mac: &str,
+    bone: Bone,
+) {
+    admit(ring, at, open(ch, TransportOrigin::Udp));
+    admit(
+        ring,
+        at,
+        registered(
+            ch,
+            HardwareTrackerId::Udp {
+                device_mac_or_host: mac.into(),
+                sensor_index: 0,
+            },
+            Some(bone),
+        ),
+    );
+    core.advance(ring.seal(ms(at)), out);
+    let overview = core.project_overview();
+    let key = overview
+        .trackers
+        .iter()
+        .find(|t| format!("{:?}", t.identity).contains(mac))
+        .expect("registered UDP tracker")
+        .key;
+    admit(
+        ring,
+        at + 1,
+        command(
+            ticket,
+            Command::AssignTracker {
+                tracker: key,
+                epoch: overview.profile_epoch,
+                bone: Some(bone),
+            },
+        ),
+    );
+    core.advance(ring.seal(ms(at + 1)), out);
+}
+
+fn register_head_6dof(ring: &mut AdmissionRing, at: u64, ch: LiveChannel) {
+    admit(ring, at, open(ch, TransportOrigin::Driver));
+    admit(
+        ring,
+        at,
+        registered(
+            ch,
+            HardwareTrackerId::Driver {
+                hardware_id: "LHR-HMD-TEST".into(),
+            },
+            Some(Bone::Head),
+        ),
+    );
+}
+
+#[test]
+fn strict_three_imu_arm_and_head_6dof_eligibility_and_dependency_tracking() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(64, 4);
+
+    let head = channel(1, 0);
+    let l_upper = channel(2, 0);
+    let l_lower = channel(3, 0);
+    let l_hand = channel(4, 0);
+
+    register_head_6dof(&mut ring, 0, head);
+    register_and_assign_udp_imu(
+        &mut core,
+        &mut out,
+        &mut ring,
+        2,
+        1,
+        l_upper,
+        "AA:00:00:00:00:01",
+        Bone::LeftUpperArm,
+    );
+    register_and_assign_udp_imu(
+        &mut core,
+        &mut out,
+        &mut ring,
+        6,
+        2,
+        l_lower,
+        "AA:00:00:00:00:02",
+        Bone::LeftLowerArm,
+    );
+    // Deliberately omit LeftHand first.
+    admit(
+        &mut ring,
+        10,
+        sample_pose(
+            head,
+            10,
+            Some(Rotation::IDENTITY),
+            Some(Point::new(0.0, 1.7, 0.0)),
+        ),
+    );
+    admit(&mut ring, 10, sample(l_upper, 10, 0.0));
+    admit(&mut ring, 10, sample(l_lower, 10, 0.0));
+    core.advance(ring.seal(ms(10)), &mut out);
+
+    let meta_missing_hand = out.fallback_metas.last().unwrap();
+    assert_eq!(
+        meta_missing_hand.left.availability,
+        FallbackHandAvailability::MissingHandImu
+    );
+
+    // Register & assign LeftHand IMU -> NeedsImuCalibration until Full reset.
+    register_and_assign_udp_imu(
+        &mut core,
+        &mut out,
+        &mut ring,
+        14,
+        3,
+        l_hand,
+        "AA:00:00:00:00:03",
+        Bone::LeftHand,
+    );
+    admit(
+        &mut ring,
+        18,
+        sample_pose(
+            head,
+            18,
+            Some(Rotation::IDENTITY),
+            Some(Point::new(0.0, 1.7, 0.0)),
+        ),
+    );
+    admit(&mut ring, 18, sample(l_upper, 18, 0.0));
+    admit(&mut ring, 18, sample(l_lower, 18, 0.0));
+    admit(&mut ring, 18, sample(l_hand, 18, 0.0));
+    core.advance(ring.seal(ms(18)), &mut out);
+
+    assert_eq!(
+        out.fallback_metas.last().unwrap().left.availability,
+        FallbackHandAvailability::NeedsImuCalibration
+    );
+
+    // Run Full reset -> arm becomes Ready with calibration window open.
+    admit(&mut ring, 22, command(4, Command::Reset(ResetKind::Full)));
+    admit(
+        &mut ring,
+        22,
+        sample_pose(
+            head,
+            22,
+            Some(Rotation::IDENTITY),
+            Some(Point::new(0.0, 1.7, 0.0)),
+        ),
+    );
+    admit(&mut ring, 22, sample(l_upper, 22, 0.0));
+    admit(&mut ring, 22, sample(l_lower, 22, 0.0));
+    admit(&mut ring, 22, sample(l_hand, 22, 0.0));
+    core.advance(ring.seal(ms(22)), &mut out);
+
+    let meta_ready = out.fallback_metas.last().unwrap();
+    assert_eq!(
+        meta_ready.left.availability,
+        FallbackHandAvailability::Ready
+    );
+    assert!(meta_ready.left.calibration_window.is_some());
+    assert!(meta_ready.fallback_hands[0].is_some());
+    assert_eq!(
+        meta_ready.right.availability,
+        FallbackHandAvailability::MissingHandImu
+    );
+    assert_eq!(
+        meta_ready
+            .left
+            .dependency_driver_channels
+            .iter()
+            .filter(|c| c.is_some())
+            .count(),
+        1 // Head 6DoF driver channel is the only driver dependency.
+    );
+
+    // If Head loses positional 6DoF for >250ms (orientation-only sample), fallback becomes NoPositionalHead.
+    admit(
+        &mut ring,
+        300,
+        sample_pose(head, 300, Some(Rotation::IDENTITY), None),
+    );
+    admit(&mut ring, 300, sample(l_upper, 300, 0.0));
+    admit(&mut ring, 300, sample(l_lower, 300, 0.0));
+    admit(&mut ring, 300, sample(l_hand, 300, 0.0));
+    core.advance(ring.seal(ms(300)), &mut out);
+
+    let meta_no_head_pos = out.fallback_metas.last().unwrap();
+    assert_eq!(
+        meta_no_head_pos.left.availability,
+        FallbackHandAvailability::NoPositionalHead
+    );
+}
+
+#[test]
+fn driver_controller_on_hand_appears_in_dependency_driver_channels() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(64, 4);
+
+    let head = channel(1, 0);
+    let r_upper = channel(2, 0);
+    let r_lower = channel(3, 0);
+    let r_hand_ctrl = channel(4, 0);
+
+    register_head_6dof(&mut ring, 0, head);
+    register_and_assign_udp_imu(
+        &mut core,
+        &mut out,
+        &mut ring,
+        2,
+        1,
+        r_upper,
+        "BB:00:00:00:00:01",
+        Bone::RightUpperArm,
+    );
+    register_and_assign_udp_imu(
+        &mut core,
+        &mut out,
+        &mut ring,
+        6,
+        2,
+        r_lower,
+        "BB:00:00:00:00:02",
+        Bone::RightLowerArm,
+    );
+    admit(&mut ring, 10, open(r_hand_ctrl, TransportOrigin::Driver));
+    admit(
+        &mut ring,
+        10,
+        registered(
+            r_hand_ctrl,
+            HardwareTrackerId::Driver {
+                hardware_id: "LHR-CTRL-R".into(),
+            },
+            Some(Bone::RightHand),
+        ),
+    );
+    admit(
+        &mut ring,
+        12,
+        sample_pose(
+            head,
+            12,
+            Some(Rotation::IDENTITY),
+            Some(Point::new(0.0, 1.7, 0.0)),
+        ),
+    );
+    admit(&mut ring, 12, sample(r_upper, 12, 0.0));
+    admit(&mut ring, 12, sample(r_lower, 12, 0.0));
+    admit(
+        &mut ring,
+        12,
+        sample_pose(
+            r_hand_ctrl,
+            12,
+            Some(Rotation::IDENTITY),
+            Some(Point::new(0.3, 1.1, -0.3)),
+        ),
+    );
+    core.advance(ring.seal(ms(12)), &mut out);
+
+    let meta = out.fallback_metas.last().unwrap();
+    assert!(
+        meta.right
+            .dependency_driver_channels
+            .contains(&Some(r_hand_ctrl)),
+        "right hand dependency list should include driver controller channel for circular check: {:?}",
+        meta.right.dependency_driver_channels
+    );
+    assert_eq!(
+        meta.right.availability,
+        FallbackHandAvailability::DependsOnController
+    );
+}
+
+#[test]
+fn reset_and_proportion_invalidation_and_atomic_driver_settings_patch() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(64, 4);
+
+    let head = channel(1, 0);
+    let l_upper = channel(2, 0);
+    let l_lower = channel(3, 0);
+    let l_hand = channel(4, 0);
+    register_head_6dof(&mut ring, 0, head);
+    register_and_assign_udp_imu(
+        &mut core,
+        &mut out,
+        &mut ring,
+        2,
+        1,
+        l_upper,
+        "CC:00:00:00:00:01",
+        Bone::LeftUpperArm,
+    );
+    register_and_assign_udp_imu(
+        &mut core,
+        &mut out,
+        &mut ring,
+        6,
+        2,
+        l_lower,
+        "CC:00:00:00:00:02",
+        Bone::LeftLowerArm,
+    );
+    register_and_assign_udp_imu(
+        &mut core,
+        &mut out,
+        &mut ring,
+        10,
+        3,
+        l_hand,
+        "CC:00:00:00:00:03",
+        Bone::LeftHand,
+    );
+
+    let push_all = |ring: &mut AdmissionRing, at: u64| {
+        admit(
+            ring,
+            at,
+            sample_pose(
+                head,
+                at,
+                Some(Rotation::IDENTITY),
+                Some(Point::new(0.0, 1.7, 0.0)),
+            ),
+        );
+        admit(ring, at, sample(l_upper, at, 0.0));
+        admit(ring, at, sample(l_lower, at, 0.0));
+        admit(ring, at, sample(l_hand, at, 0.0));
+    };
+
+    push_all(&mut ring, 14);
+    core.advance(ring.seal(ms(14)), &mut out);
+
+    // Invalid cross-field UpdateDriverSettings (deadzone >= range) fails atomically.
+    let epoch = core.project_overview().profile_epoch;
+    admit(
+        &mut ring,
+        20,
+        command(
+            4,
+            Command::UpdateDriverSettings {
+                epoch: Some(epoch),
+                patch: DriverSettingsPatch {
+                    controller_tracking_fallback: Some(true),
+                    controller_tracking_fallback_pose_deadzone: Some(0.5),
+                    controller_tracking_fallback_interpolation_range: Some(0.5),
+                    ..DriverSettingsPatch::default()
+                },
+            },
+        ),
+    );
+    push_all(&mut ring, 20);
+    core.advance(ring.seal(ms(20)), &mut out);
+    assert!(
+        !core
+            .settings_profile()
+            .driver_controller_tracking_fallback()
+    );
+
+    // Valid atomic patch enables fallback.
+    admit(
+        &mut ring,
+        30,
+        command(
+            5,
+            Command::UpdateDriverSettings {
+                epoch: Some(epoch),
+                patch: DriverSettingsPatch {
+                    controller_tracking_fallback: Some(true),
+                    controller_tracking_fallback_pose_deadzone: Some(0.25),
+                    controller_tracking_fallback_interpolation: Some(true),
+                    controller_tracking_fallback_interpolation_range: Some(0.60),
+                    ..DriverSettingsPatch::default()
+                },
+            },
+        ),
+    );
+    push_all(&mut ring, 30);
+    core.advance(ring.seal(ms(30)), &mut out);
+    let settings = core.settings_profile();
+    assert!(settings.driver_controller_tracking_fallback());
+    assert!((settings.driver_controller_tracking_fallback_pose_deadzone() - 0.25).abs() < 1e-6);
+    assert!(
+        (settings.driver_controller_tracking_fallback_interpolation_range() - 0.60).abs() < 1e-6
+    );
+    let m1 = *out.fallback_metas.last().unwrap();
+
+    // Full reset opens a calibration window and increments full_reset_generation.
+    admit(&mut ring, 40, command(6, Command::Reset(ResetKind::Full)));
+    push_all(&mut ring, 40);
+    core.advance(ring.seal(ms(40)), &mut out);
+    let m_full = *out.fallback_metas.last().unwrap();
+    assert!(m_full.full_reset_generation > m1.full_reset_generation);
+    assert_eq!(m_full.left.availability, FallbackHandAvailability::Ready);
+    assert!(m_full.left.calibration_window.is_some());
+
+    // Yaw reset does NOT bump left.source_epoch.
+    admit(&mut ring, 50, command(7, Command::Reset(ResetKind::Yaw)));
+    push_all(&mut ring, 50);
+    core.advance(ring.seal(ms(50)), &mut out);
+    let m_yaw = *out.fallback_metas.last().unwrap();
+    assert_eq!(m_yaw.left.source_epoch, m_full.left.source_epoch);
+
+    // Lower-leg proportion edit does NOT invalidate arm fallback source_epoch.
+    admit(
+        &mut ring,
+        60,
+        command(
+            8,
+            Command::SetBoneProportions {
+                updates: Box::new([("UPPER_LEG".into(), 0.44)]),
+                reset_to_defaults: false,
+                epoch,
+            },
+        ),
+    );
+    push_all(&mut ring, 60);
+    core.advance(ring.seal(ms(60)), &mut out);
+    let m_leg = *out.fallback_metas.last().unwrap();
+    assert_eq!(m_leg.left.source_epoch, m_yaw.left.source_epoch);
+
+    // Upper-arm proportion edit DOES invalidate source_epoch.
+    admit(
+        &mut ring,
+        70,
+        command(
+            9,
+            Command::SetBoneProportions {
+                updates: Box::new([("UPPER_ARM".into(), 0.35)]),
+                reset_to_defaults: false,
+                epoch,
+            },
+        ),
+    );
+    push_all(&mut ring, 70);
+    core.advance(ring.seal(ms(70)), &mut out);
+    let m_arm = *out.fallback_metas.last().unwrap();
+    assert!(m_arm.left.source_epoch > m_leg.left.source_epoch);
+
+    // Pause sets tracking_paused = true.
+    admit(&mut ring, 80, command(10, Command::SetPauseTracking(true)));
+    push_all(&mut ring, 80);
+    core.advance(ring.seal(ms(80)), &mut out);
+    assert!(out.fallback_metas.last().unwrap().tracking_paused);
+}

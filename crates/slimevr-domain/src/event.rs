@@ -421,6 +421,10 @@ pub enum Command {
         enabled: bool,
         epoch: ProfileEpoch,
     },
+    UpdateDriverSettings {
+        epoch: Option<ProfileEpoch>,
+        patch: DriverSettingsPatch,
+    },
     SetKeybind {
         id: Box<str>,
         binding: Box<str>,
@@ -485,6 +489,70 @@ pub enum Command {
     },
     StopBvhRecording,
     AutoBone(AutoBoneCommand),
+}
+
+/// Explicit-presence patch for driver settings (atomic across coupled fallback ranges).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct DriverSettingsPatch {
+    pub enabled: Option<bool>,
+    pub send_velocity: Option<bool>,
+    pub controller_tracking_fallback: Option<bool>,
+    pub controller_tracking_fallback_pose_deadzone: Option<f32>,
+    pub controller_tracking_fallback_interpolation: Option<bool>,
+    pub controller_tracking_fallback_interpolation_range: Option<f32>,
+}
+
+/// Authoritative per-hand engine eligibility state for controller tracking fallback.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum FallbackHandAvailability {
+    #[default]
+    Unknown = 0,
+    Ready = 1,
+    MissingHandImu = 2,
+    MissingArmImu = 3,
+    NeedsImuCalibration = 4,
+    SourceUnavailable = 5,
+    NoPositionalHead = 6,
+    DependsOnController = 7,
+    Paused = 8,
+    ResetInProgress = 9,
+}
+
+/// Bounded calibration window opened by a committed `Full` reset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FallbackCalibrationWindow {
+    pub full_generation: u64,
+    pub opened_at: MonoTime,
+    pub expires_at: MonoTime,
+}
+
+/// Maximum number of distinct `Driver` channels tracked inline per hand dependency chain.
+pub const MAX_FALLBACK_DEP_CHANNELS: usize = 4;
+
+/// Per-hand engine fallback metadata captured atomically with a solved `PoseFrame`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FallbackHandMeta {
+    pub source_epoch: u64,
+    pub availability: FallbackHandAvailability,
+    /// Bitset of bones (`1 << bone.index()`) that contributed to this hand's solved pose.
+    pub dependency_bones: u64,
+    /// Active `TransportOrigin::Driver` channels that contributed to any bone in `dependency_bones`.
+    pub dependency_driver_channels: [Option<LiveChannel>; MAX_FALLBACK_DEP_CHANNELS],
+    /// True if more than `MAX_FALLBACK_DEP_CHANNELS` driver channels contributed (fail closed).
+    pub dependency_driver_overflow: bool,
+    pub calibration_window: Option<FallbackCalibrationWindow>,
+}
+
+/// Engine-side fallback state captured atomically alongside `PoseFrame`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct FallbackFrameMeta {
+    pub full_reset_generation: u64,
+    pub tracking_paused: bool,
+    pub left: FallbackHandMeta,
+    pub right: FallbackHandMeta,
+    /// Un-leaded fallback hand bone states `[LeftHand, RightHand]`.
+    pub fallback_hands: [Option<BoneState>; 2],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

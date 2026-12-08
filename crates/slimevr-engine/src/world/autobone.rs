@@ -412,6 +412,7 @@ impl World {
                     .apply_autobone_proportions(patch, ready.updated_eye_height)
                     .map_err(|_| CommandError::Precondition("invalid AutoBone proportions"))?;
                 if changed {
+                    self.fallback.invalidate_both();
                     solver.set_proportions(self.profiles.user.skeleton_proportions());
                     Ok(Change::Persistent)
                 } else {

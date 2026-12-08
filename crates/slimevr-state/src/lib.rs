@@ -18,9 +18,11 @@ pub use checklist::{
 };
 pub use config::{
     AutoBoneProportionPatch, ConfigError, ConfigStore, DevicesConfig, DongleConfig,
-    ErrorReportingConfig, GlobalConfig, JointAxesConfig, KeybindConfig, MountingMethod,
-    OscBridgeMode, OscBridgeSettings, SettingsProfile, TrackerActionConfig, TrackerActionEntry,
-    TrackerActionMethod, TrackerConfig, UiSettingValue, UserProfile,
+    ErrorReportingConfig, FALLBACK_DEADZONE_MAX_M, FALLBACK_DEADZONE_MIN_M,
+    FALLBACK_INTERP_MIN_GAP_M, FALLBACK_INTERP_RANGE_MAX_M, FALLBACK_INTERP_RANGE_MIN_M,
+    GlobalConfig, JointAxesConfig, KeybindConfig, MountingMethod, OscBridgeMode, OscBridgeSettings,
+    SettingsProfile, TrackerActionConfig, TrackerActionEntry, TrackerActionMethod, TrackerConfig,
+    UiSettingValue, UserProfile, validate_driver_fallback_range,
 };
 pub use legacy_import::{
     OfficialConfigBundle, OfficialConfigKind, OfficialImportError, OfficialImportSummary,

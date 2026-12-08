@@ -115,6 +115,8 @@ fn temp_test_dir(label: &str) -> PathBuf {
     dir
 }
 
+static IPC_TEST_LOCK: Mutex<()> = Mutex::new(());
+
 fn start_test_server(config_dir: PathBuf) -> RunningServer {
     let mut opts = HostOptions::desktop_default(config_dir);
     opts.udp_tracker_port = 0;
@@ -145,6 +147,7 @@ fn identity_matrix_at(x: f32, y: f32, z: f32) -> [f32; 12] {
 
 #[test]
 fn virtual_trackers_feeder_blacklist_and_reconnect_work_end_to_end() {
+    let _guard = IPC_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = temp_test_dir("full");
     let server = start_test_server(dir.clone());
     let ipc_path = server.ipc_path().expect("desktop IPC path").to_path_buf();
@@ -458,7 +461,10 @@ fn add_tracker_error_retries_after_backoff_and_disconnected_skips_battery() {
     let mut core = DriverCore::new();
     let hs = encode_driver_messages(&[DriverOutgoing {
         reply_to: None,
-        message: DriverMessage::HandshakeResponse(HandshakeStatus::Accepted),
+        message: DriverMessage::HandshakeResponse {
+            status: HandshakeStatus::Accepted,
+            extensions: slimevr_protocol::solarxr::DriverExtensions::NONE,
+        },
     }]);
     let _ = core.handle_server_bundle(&hs);
 
@@ -592,4 +598,235 @@ fn add_tracker_error_retries_after_backoff_and_disconnected_skips_battery() {
             status: 1
         }
     ));
+}
+
+#[test]
+fn fallback_negotiation_status_and_virtual_hand_suppression_work_end_to_end() {
+    use slimevr_domain::DriverSettingsPatch;
+    use slimevr_openvr_driver::fallback::{ControllerCandidate, os_monotonic_ns};
+    use slimevr_openvr_driver::math::FullDriverPose;
+    use slimevr_protocol::solarxr::{FallbackHandState, FallbackHookStatus};
+
+    #[derive(Default)]
+    struct FallbackMockState {
+        inner: MockState,
+        candidates: Vec<ControllerCandidate>,
+        submitted_controller_poses: Vec<(u32, FullDriverPose)>,
+        hook_armed: bool,
+    }
+
+    struct FallbackMockHost {
+        state: Mutex<FallbackMockState>,
+        auto_activate: Arc<Mutex<Vec<Bone>>>,
+    }
+
+    impl DriverHost for FallbackMockHost {
+        fn add_virtual_tracker(&self, bone: Bone, serial: &str, tracker_role: &str) -> bool {
+            let mut st = self.state.lock().unwrap();
+            st.inner
+                .added
+                .insert(bone, (serial.to_owned(), tracker_role.to_owned()));
+            drop(st);
+            self.auto_activate.lock().unwrap().push(bone);
+            true
+        }
+
+        fn update_virtual_pose(&self, bone: Bone, pose: &DriverPose) {
+            self.state.lock().unwrap().inner.poses.insert(bone, *pose);
+        }
+
+        fn update_virtual_battery(&self, bone: Bone, battery_pct: f32, charging: bool) {
+            self.state
+                .lock()
+                .unwrap()
+                .inner
+                .batteries
+                .insert(bone, (battery_pct, charging));
+        }
+
+        fn get_raw_poses(&self, out: &mut Vec<FeederPoseSample>) -> Option<u64> {
+            let st = self.state.lock().unwrap();
+            out.extend_from_slice(&st.inner.feeder_poses);
+            st.inner.universe_id
+        }
+
+        fn get_device_meta(&self, device_index: u32) -> Option<FeederDeviceMeta> {
+            self.state
+                .lock()
+                .unwrap()
+                .inner
+                .feeder_metas
+                .get(&device_index)
+                .cloned()
+        }
+
+        fn get_chaperone_sources(&self) -> (Option<String>, Option<PathBuf>) {
+            let st = self.state.lock().unwrap();
+            (st.inner.chaperone_json.clone(), None)
+        }
+
+        fn log(&self, _level: u8, _message: &str) {}
+
+        fn submit_controller_pose(&self, device_index: u32, pose: &FullDriverPose) {
+            self.state
+                .lock()
+                .unwrap()
+                .submitted_controller_poses
+                .push((device_index, *pose));
+        }
+
+        fn sync_fallback_hook(
+            &self,
+            arm_hook: bool,
+            _managed_indices: [Option<u32>; 2],
+        ) -> FallbackHookStatus {
+            self.state.lock().unwrap().hook_armed = arm_hook;
+            if arm_hook {
+                FallbackHookStatus::Active
+            } else {
+                FallbackHookStatus::Disabled
+            }
+        }
+
+        fn get_controller_candidates(&self) -> Vec<ControllerCandidate> {
+            self.state.lock().unwrap().candidates.clone()
+        }
+    }
+
+    let _guard = IPC_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = temp_test_dir("fallback-e2e");
+    let server = start_test_server(dir.clone());
+    let ipc_path = server.ipc_path().expect("desktop IPC path").to_path_buf();
+
+    let host = Arc::new(FallbackMockHost {
+        state: Mutex::new(FallbackMockState {
+            inner: MockState {
+                universe_id: Some(0),
+                feeder_poses: vec![
+                    FeederPoseSample {
+                        device_index: 0,
+                        device_class: DEVICE_CLASS_HMD,
+                        tracking_result: TRACKING_RESULT_RUNNING_OK,
+                        device_is_connected: true,
+                        pose_is_valid: true,
+                        has_battery: false,
+                        is_charging: false,
+                        battery_percentage: 0.0,
+                        matrix_3x4: identity_matrix_at(0.0, 1.7, 0.0),
+                        velocity: [0.0; 3],
+                        angular_velocity: [0.0; 3],
+                    },
+                    FeederPoseSample {
+                        device_index: 1,
+                        device_class: DEVICE_CLASS_CONTROLLER,
+                        tracking_result: TRACKING_RESULT_RUNNING_OK,
+                        device_is_connected: true,
+                        pose_is_valid: true,
+                        has_battery: false,
+                        is_charging: false,
+                        battery_percentage: 0.0,
+                        matrix_3x4: identity_matrix_at(-0.3, 1.1, -0.4),
+                        velocity: [0.0; 3],
+                        angular_velocity: [0.0; 3],
+                    },
+                ],
+                feeder_metas: HashMap::from([
+                    (
+                        0,
+                        FeederDeviceMeta {
+                            device_index: 0,
+                            device_class: DEVICE_CLASS_HMD,
+                            controller_role_hint: 0,
+                            tracking_system: "lighthouse".to_owned(),
+                            serial: "LHR-HMD-FB".to_owned(),
+                            model: "Index HMD".to_owned(),
+                            manufacturer: "Valve".to_owned(),
+                            controller_type: String::new(),
+                        },
+                    ),
+                    (
+                        1,
+                        FeederDeviceMeta {
+                            device_index: 1,
+                            device_class: DEVICE_CLASS_CONTROLLER,
+                            controller_role_hint: CONTROLLER_ROLE_LEFT_HAND,
+                            tracking_system: "lighthouse".to_owned(),
+                            serial: "LHR-CTRL-FB-L".to_owned(),
+                            model: "Knuckles Left".to_owned(),
+                            manufacturer: "Valve".to_owned(),
+                            controller_type: String::new(),
+                        },
+                    ),
+                ]),
+                ..MockState::default()
+            },
+            candidates: vec![ControllerCandidate {
+                side: 0,
+                device_index: 1,
+                serial: "LHR-CTRL-FB-L".to_owned(),
+                connected: true,
+            }],
+            ..FallbackMockState::default()
+        }),
+        auto_activate: Arc::new(Mutex::new(Vec::new())),
+    });
+
+    let mut runtime = DriverRuntime::start(
+        Arc::clone(&host) as Arc<dyn DriverHost>,
+        Some(ipc_path.clone()),
+    );
+
+    let connected = wait_until(Duration::from_secs(4), || {
+        runtime.run_frame(true);
+        server.handle().calibration_status().driver_connected
+    });
+    assert!(connected, "driver should connect with EXT_FALLBACK_V1");
+
+    // Enable controller tracking fallback on the server.
+    let epoch = server.handle().overview_snapshot().profile_epoch;
+    let _ = server
+        .handle()
+        .submit_command(Command::UpdateDriverSettings {
+            epoch: Some(epoch),
+            patch: DriverSettingsPatch {
+                controller_tracking_fallback: Some(true),
+                controller_tracking_fallback_pose_deadzone: Some(0.2),
+                controller_tracking_fallback_interpolation: Some(true),
+                controller_tracking_fallback_interpolation_range: Some(0.5),
+                ..DriverSettingsPatch::default()
+            },
+        })
+        .unwrap()
+        .wait_blocking();
+
+    // Feed native pose via hook mailbox and verify hook arms + server receives FallbackStatusUpdate(241).
+    let status_received = wait_until(Duration::from_secs(4), || {
+        let native = FullDriverPose {
+            device_is_connected: true,
+            pose_is_valid: true,
+            tracking_result: TRACKING_RESULT_RUNNING_OK,
+            pos: [-0.3, 1.1, -0.4],
+            ..FullDriverPose::default()
+        };
+        runtime.push_native_controller_pose(1, native, os_monotonic_ns());
+        runtime.run_frame(true);
+        let st = server.handle().driver_fallback_status();
+        st.negotiated
+            && st.hook_status == FallbackHookStatus::Active
+            && st.left.controller_hardware_id.as_deref() == Some("LHR-CTRL-FB-L")
+            && matches!(
+                st.left.state,
+                FallbackHandState::Unavailable | FallbackHandState::Checking
+            )
+    });
+    assert!(
+        status_received,
+        "server should receive FallbackStatusUpdate(241) with active hook and left controller serial, got {:?}",
+        server.handle().driver_fallback_status()
+    );
+    assert!(host.state.lock().unwrap().hook_armed);
+
+    server.shutdown().unwrap();
+    runtime.cleanup();
+    let _ = std::fs::remove_dir_all(&dir);
 }

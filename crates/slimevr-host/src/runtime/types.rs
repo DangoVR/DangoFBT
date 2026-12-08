@@ -166,6 +166,27 @@ pub struct VmcStatusSnapshot {
     pub vrm_error: Option<String>,
 }
 
+/// Per-hand controller tracking fallback status projected to desktop UI.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DriverFallbackHandStatus {
+    pub availability: slimevr_domain::FallbackHandAvailability,
+    pub state: slimevr_protocol::solarxr::FallbackHandState,
+    pub reason: slimevr_protocol::solarxr::FallbackHandReason,
+    pub controller_hardware_id: Option<String>,
+    pub virtual_hand_suppressed: bool,
+    pub divergence_m: Option<f32>,
+}
+
+/// Low-frequency controller tracking fallback runtime status keyed by active driver peer.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DriverFallbackStatusSnapshot {
+    pub peer_id: Option<u64>,
+    pub hook_status: slimevr_protocol::solarxr::FallbackHookStatus,
+    pub negotiated: bool,
+    pub left: DriverFallbackHandStatus,
+    pub right: DriverFallbackHandStatus,
+}
+
 /// Startup configuration. Listener port zero requests an OS-assigned port.
 #[derive(Debug, Clone)]
 pub struct HostOptions {

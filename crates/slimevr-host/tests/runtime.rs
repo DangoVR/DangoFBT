@@ -871,6 +871,7 @@ fn desktop_ipc_dispatches_solarxr_and_closes_oversized_streams() {
         message: solarxr::DriverRequest::HandshakeRequest {
             driver_name: "SteamVR",
             bone_mask: Some(mask),
+            extensions: solarxr::DriverExtensions::NONE,
         },
     }]);
     driver
@@ -882,9 +883,10 @@ fn desktop_ipc_dispatches_solarxr_and_closes_oversized_streams() {
         handshake_resp,
         [solarxr::DecodedDriverOutgoing {
             reply_to: Some(11),
-            message: solarxr::DecodedDriverMessage::HandshakeResponse(
-                solarxr::HandshakeStatus::Accepted
-            ),
+            message: solarxr::DecodedDriverMessage::HandshakeResponse {
+                status: solarxr::HandshakeStatus::Accepted,
+                extensions: solarxr::DriverExtensions::NONE,
+            },
         }]
     );
     eventually("driver connected", || {
@@ -955,7 +957,7 @@ fn desktop_ipc_dispatches_solarxr_and_closes_oversized_streams() {
         if msgs.iter().any(|m| {
             matches!(
                 &m.message,
-                solarxr::DecodedDriverMessage::SkeletonUpdate(bones)
+                solarxr::DecodedDriverMessage::SkeletonUpdate { bones, .. }
                     if bones.iter().any(|b| b.bone == Bone::Head)
             )
         }) {
@@ -1435,6 +1437,7 @@ fn driver_ipc_filters_inactive_phantom_handl_suppresses_burst_accel_spikes_and_o
         message: solarxr::DriverRequest::HandshakeRequest {
             driver_name: "SteamVR",
             bone_mask: None,
+            extensions: solarxr::DriverExtensions::NONE,
         },
     }]);
     driver
@@ -1677,6 +1680,7 @@ fn driver_receives_bone_routing_on_handshake_tracker_assignment_and_rpc_request(
                 linear_velocity: false,
                 angular_velocity: false,
             }),
+            extensions: solarxr::DriverExtensions::NONE,
         },
     }]);
     let mut handshake_frame = Vec::new();
@@ -1692,9 +1696,10 @@ fn driver_receives_bone_routing_on_handshake_tracker_assignment_and_rpc_request(
         for msg in solarxr::decode_driver_messages(&bundle).unwrap() {
             if matches!(
                 msg.message,
-                solarxr::DecodedDriverMessage::HandshakeResponse(
-                    solarxr::HandshakeStatus::Accepted
-                )
+                solarxr::DecodedDriverMessage::HandshakeResponse {
+                    status: solarxr::HandshakeStatus::Accepted,
+                    ..
+                }
             ) {
                 saw_handshake = true;
             }

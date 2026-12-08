@@ -14,6 +14,7 @@ pub mod gamepad;
 pub mod hid_hardware;
 pub mod hid_receiver;
 pub mod network_profile;
+mod os_clock;
 mod oscquery_http;
 mod runtime;
 #[cfg(feature = "serial")]
@@ -47,7 +48,8 @@ pub use firmware_manager::{
 };
 pub use gamepad::{GamepadAction, GamepadPoller, GamepadStateMachine, RawGamepadSnapshot};
 pub use runtime::{
-    CommandTicket, DiscoveredOscQueryTarget, EngineHandle, HostOptions, IngressError, IngressPort,
+    CommandTicket, DiscoveredOscQueryTarget, DriverFallbackHandStatus,
+    DriverFallbackStatusSnapshot, EngineHandle, HostOptions, IngressError, IngressPort,
     OverviewSubscription, PendingWifiDevice, RunningServer, StartupError, StartupStage,
     TelemetrySample, TelemetryTopic, TopologySubscription, TopologyUpdate, TrackerRadioSample,
     VmcStatusSnapshot, VrchatOscStatusSnapshot, VrchatOscTrackingDataState, WIFI_DISCOVERY_WINDOW,

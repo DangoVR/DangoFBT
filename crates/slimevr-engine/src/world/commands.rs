@@ -138,6 +138,9 @@ impl World {
                 enabled,
                 epoch,
             } => self.cmd_set_bone_routing(bones, *output, *enabled, *epoch),
+            Command::UpdateDriverSettings { epoch, patch } => {
+                self.cmd_update_driver_settings(*epoch, *patch)
+            }
             Command::SetKeybind {
                 id,
                 binding,

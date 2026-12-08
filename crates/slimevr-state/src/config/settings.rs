@@ -8,6 +8,36 @@ use super::actions::{
 use super::error::ConfigError;
 use super::json::{parse_bone, parse_object, read_version, string_array};
 
+pub const FALLBACK_DEADZONE_MIN_M: f32 = 0.05;
+pub const FALLBACK_DEADZONE_MAX_M: f32 = 2.0;
+pub const FALLBACK_INTERP_RANGE_MIN_M: f32 = 0.10;
+pub const FALLBACK_INTERP_RANGE_MAX_M: f32 = 4.0;
+pub const FALLBACK_INTERP_MIN_GAP_M: f32 = 0.05;
+
+/// Validates coupled controller-tracking-fallback distance parameters.
+pub fn validate_driver_fallback_range(deadzone_m: f32, range_m: f32) -> Result<(), ConfigError> {
+    if !deadzone_m.is_finite()
+        || !(FALLBACK_DEADZONE_MIN_M..=FALLBACK_DEADZONE_MAX_M).contains(&deadzone_m)
+    {
+        return Err(ConfigError::schema(
+            "controllerTrackingFallbackPoseDeadzone must be within [0.05, 2.0] meters",
+        ));
+    }
+    if !range_m.is_finite()
+        || !(FALLBACK_INTERP_RANGE_MIN_M..=FALLBACK_INTERP_RANGE_MAX_M).contains(&range_m)
+    {
+        return Err(ConfigError::schema(
+            "controllerTrackingFallbackInterpolationRange must be within [0.10, 4.0] meters",
+        ));
+    }
+    if range_m + 1e-6 < deadzone_m + FALLBACK_INTERP_MIN_GAP_M {
+        return Err(ConfigError::schema(
+            "controllerTrackingFallbackInterpolationRange must exceed poseDeadzone by at least 0.05 meters",
+        ));
+    }
+    Ok(())
+}
+
 // Keep the on-disk settings fields together. The private tree retains fields that do not
 // yet need runtime access as well as new fields written by newer servers.
 const SETTINGS_DEFAULTS: &str = r#"{
@@ -17,7 +47,7 @@ const SETTINGS_DEFAULTS: &str = r#"{
     "trackersConfig": {"trackerPort":6969,"globalMagEnabled":false,"timeoutDelay":15.0},
     "hidConfig": {"trackersOverHid":false},
     "boneRoutingConfig": {"automatic":true,"fallbackTracking":true,"manualRoutes":null},
-    "driverConfig": {"enabled":true,"sendVelocity":false,"keepOutputOnExit":false},
+    "driverConfig": {"enabled":true,"sendVelocity":false,"keepOutputOnExit":false,"controllerTrackingFallback":false,"controllerTrackingFallbackPoseDeadzone":0.2,"controllerTrackingFallbackInterpolation":true,"controllerTrackingFallbackInterpolationRange":0.5},
     "trackerActionConfig": {
         "yawResetAction":{"enabled":true,"delay":0.2,"bodyPart":"UPPER_CHEST","method":"BOTH","taps":2},
         "fullResetAction":{"enabled":true,"delay":1.4,"bodyPart":"LEFT_UPPER_LEG","method":"BOTH","taps":3},
@@ -76,6 +106,7 @@ impl SettingsProfile {
         fields.insert("version".to_owned(), version.into());
         migrate_legacy_settings_fields(&mut fields);
         merge_defaults(&mut fields, &DEFAULT_SETTINGS)?;
+        normalize_loaded_driver_fallback(&mut fields);
         let settings = Self { fields };
         validate_settings(&settings)?;
         Ok(settings)
@@ -447,6 +478,38 @@ fn migrate_legacy_settings_fields(fields: &mut Object) {
     }
 }
 
+fn normalize_loaded_driver_fallback(fields: &mut Object) {
+    let Some(Value::Object(driver)) = fields.get_mut("driverConfig") else {
+        return;
+    };
+    let raw_dz = driver
+        .get("controllerTrackingFallbackPoseDeadzone")
+        .and_then(Value::as_f32)
+        .filter(|v| v.is_finite())
+        .unwrap_or(0.2);
+    let dz = raw_dz.clamp(FALLBACK_DEADZONE_MIN_M, FALLBACK_DEADZONE_MAX_M);
+    let raw_range = driver
+        .get("controllerTrackingFallbackInterpolationRange")
+        .and_then(Value::as_f32)
+        .filter(|v| v.is_finite())
+        .unwrap_or(0.5);
+    let min_range = (dz + FALLBACK_INTERP_MIN_GAP_M).max(FALLBACK_INTERP_RANGE_MIN_M);
+    let range = raw_range.clamp(min_range, FALLBACK_INTERP_RANGE_MAX_M);
+    if (dz - raw_dz).abs() > 1e-6
+        && let Ok(val) = super::float(dz)
+    {
+        driver.insert("controllerTrackingFallbackPoseDeadzone".to_owned(), val);
+    }
+    if (range - raw_range).abs() > 1e-6
+        && let Ok(val) = super::float(range)
+    {
+        driver.insert(
+            "controllerTrackingFallbackInterpolationRange".to_owned(),
+            val,
+        );
+    }
+}
+
 fn validate_settings(settings: &SettingsProfile) -> Result<(), ConfigError> {
     if settings
         .field("resetsConfig", "mountingMethod")
@@ -463,6 +526,20 @@ fn validate_settings(settings: &SettingsProfile) -> Result<(), ConfigError> {
     if !matches!(vrc_model, Value::Null | Value::String(_)) {
         return Err(ConfigError::schema("invalid vrmJson"));
     }
+    let dz = settings
+        .field("driverConfig", "controllerTrackingFallbackPoseDeadzone")
+        .as_f32()
+        .ok_or_else(|| ConfigError::schema("invalid controllerTrackingFallbackPoseDeadzone"))?;
+    let range = settings
+        .field(
+            "driverConfig",
+            "controllerTrackingFallbackInterpolationRange",
+        )
+        .as_f32()
+        .ok_or_else(|| {
+            ConfigError::schema("invalid controllerTrackingFallbackInterpolationRange")
+        })?;
+    validate_driver_fallback_range(dz, range)?;
     validate_manual_routes(settings.field("boneRoutingConfig", "manualRoutes"))?;
     validate_keybinds(&settings.fields["keybinds"])
 }

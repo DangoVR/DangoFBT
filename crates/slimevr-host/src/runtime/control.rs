@@ -70,6 +70,7 @@ pub(super) struct EngineShared {
     pub(super) steamvr_exit_generation: AtomicU64,
     pub(super) autobone_tx: Mutex<Option<Sender<AutoBoneWorkerMsg>>>,
     pub(super) autobone_active: Mutex<Option<(JobId, Arc<AtomicBool>)>>,
+    pub(super) driver_fallback_status: Mutex<super::types::DriverFallbackStatusSnapshot>,
 }
 
 #[derive(Debug, Clone)]
@@ -82,6 +83,7 @@ pub(super) struct UdpPeerState {
 #[derive(Debug)]
 pub(crate) struct Control {
     pub(super) epoch: Instant,
+    pub(super) epoch_os_ns: u64,
     pub(super) stopping: AtomicBool,
     pub(super) bind_loopback_only: bool,
     pub(super) udp_port_pinned: bool,

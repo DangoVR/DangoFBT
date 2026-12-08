@@ -204,6 +204,7 @@ impl TrackingCore {
             .unwrap_or(self.interval);
         self.sequence += 1;
         let bones = *self.solver.step(PoseTime(at), dt);
+        let fallback_meta = self.world.snapshot_fallback_meta(at, &self.solver);
         self.world.step_heading_slot(at, &mut self.solver, sink);
         self.world
             .sample_autobone_slot(at, &self.solver.options, sink);
@@ -215,7 +216,7 @@ impl TrackingCore {
             bones,
             head_position: Some(bones[Bone::Head.index()].head),
         };
-        sink.on_pose_solved(&frame);
+        sink.on_pose_solved_with_fallback(&frame, &fallback_meta);
         if self.world.bvh_active() {
             sink.on_bvh_frame(&frame);
         }
@@ -338,6 +339,11 @@ impl TrackingCore {
     #[cfg(test)]
     pub(crate) const fn floor_level(&self) -> slimevr_domain::Metres {
         self.solver.floor_level()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn settings_profile(&self) -> &SettingsProfile {
+        self.world.settings_profile()
     }
 }
 

@@ -116,9 +116,10 @@ pub(crate) fn run_desktop_ipc<S: Read + Write>(
                     control
                         .logs()
                         .info("desktop-ipc", "Desktop IPC client connected");
-                    let mut driver = crate::solarxr_rpc::DriverPeer::with_registry(
+                    let mut driver = crate::solarxr_rpc::DriverPeer::with_registry_and_extensions(
                         driver_ingress.clone(),
                         Arc::clone(&driver_registry),
+                        true,
                     );
                     let mut output = Vec::new();
                     let enabled = engine.persistent_snapshot().settings().driver_enabled();

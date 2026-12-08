@@ -4,11 +4,26 @@
 
 #include <array>
 #include <atomic>
+#include <cctype>
+#include <cstdint>
 #include <cstring>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
+#include <vector>
+
+#if defined(_WIN64)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#elif defined(__linux__) && defined(__x86_64__)
+#include <cstdio>
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -19,6 +34,280 @@ constexpr const char* kModelNumber = "SlimeVR-Rust Virtual Tracker";
 constexpr const char* kRenderModel = "{slimevr_rust}/rendermodels/virtual_tracker";
 constexpr const char* kInputProfile = "{slimevr_rust}/input/slimevr_rust_tracker_profile.json";
 constexpr const char* kViveInputProfile = "{htc}/input/vive_tracker_profile.json";
+
+constexpr uint8_t kHookDisabled = 0;
+constexpr uint8_t kHookRuntimeUnsupported = 3;
+constexpr uint8_t kHookInstallFailed = 4;
+constexpr uint8_t kHookActive = 5;
+
+// TrackedDevicePoseUpdated is slot 1 in IVRServerDriverHost_006 (slot 0 = TrackedDeviceAdded).
+constexpr size_t kPoseUpdatedVtableSlot = 1;
+
+using PoseUpdatedFn = void (*)(
+    vr::IVRServerDriverHost* self,
+    uint32_t unWhichDevice,
+    const vr::DriverPose_t& newPose,
+    uint32_t unPoseStructSize);
+
+std::atomic<PoseUpdatedFn> g_orig_pose_updated{nullptr};
+std::atomic<bool> g_hook_installed{false};
+std::atomic<bool> g_hook_accepting{false};
+std::atomic<int32_t> g_hook_inflight{0};
+std::atomic<uint64_t> g_managed_mask{0};
+std::atomic<uint64_t> g_own_virtual_mask{0};
+std::atomic<SlimeVrDriverRuntime*> g_runtime_ptr{nullptr};
+std::mutex g_hook_install_mutex;
+
+vr::DriverPose_t to_openvr_full_pose(const CFullDriverPose& src) {
+    vr::DriverPose_t dst{};
+    dst.poseTimeOffset = src.pose_time_offset;
+    dst.qWorldFromDriverRotation.w = src.world_from_driver_rot_wxyz[0];
+    dst.qWorldFromDriverRotation.x = src.world_from_driver_rot_wxyz[1];
+    dst.qWorldFromDriverRotation.y = src.world_from_driver_rot_wxyz[2];
+    dst.qWorldFromDriverRotation.z = src.world_from_driver_rot_wxyz[3];
+    dst.vecWorldFromDriverTranslation[0] = src.world_from_driver_pos[0];
+    dst.vecWorldFromDriverTranslation[1] = src.world_from_driver_pos[1];
+    dst.vecWorldFromDriverTranslation[2] = src.world_from_driver_pos[2];
+    dst.qDriverFromHeadRotation.w = src.driver_from_head_rot_wxyz[0];
+    dst.qDriverFromHeadRotation.x = src.driver_from_head_rot_wxyz[1];
+    dst.qDriverFromHeadRotation.y = src.driver_from_head_rot_wxyz[2];
+    dst.qDriverFromHeadRotation.z = src.driver_from_head_rot_wxyz[3];
+    dst.vecDriverFromHeadTranslation[0] = src.driver_from_head_pos[0];
+    dst.vecDriverFromHeadTranslation[1] = src.driver_from_head_pos[1];
+    dst.vecDriverFromHeadTranslation[2] = src.driver_from_head_pos[2];
+    dst.vecPosition[0] = src.pos[0];
+    dst.vecPosition[1] = src.pos[1];
+    dst.vecPosition[2] = src.pos[2];
+    dst.vecVelocity[0] = src.vel[0];
+    dst.vecVelocity[1] = src.vel[1];
+    dst.vecVelocity[2] = src.vel[2];
+    dst.vecAcceleration[0] = src.acc[0];
+    dst.vecAcceleration[1] = src.acc[1];
+    dst.vecAcceleration[2] = src.acc[2];
+    dst.qRotation.w = src.rot_wxyz[0];
+    dst.qRotation.x = src.rot_wxyz[1];
+    dst.qRotation.y = src.rot_wxyz[2];
+    dst.qRotation.z = src.rot_wxyz[3];
+    dst.vecAngularVelocity[0] = src.ang_vel[0];
+    dst.vecAngularVelocity[1] = src.ang_vel[1];
+    dst.vecAngularVelocity[2] = src.ang_vel[2];
+    dst.vecAngularAcceleration[0] = src.ang_acc[0];
+    dst.vecAngularAcceleration[1] = src.ang_acc[1];
+    dst.vecAngularAcceleration[2] = src.ang_acc[2];
+    dst.result = static_cast<vr::ETrackingResult>(src.tracking_result);
+    dst.poseIsValid = src.pose_is_valid != 0;
+    dst.willDriftInYaw = src.will_drift_in_yaw != 0;
+    dst.shouldApplyHeadModel = src.should_apply_head_model != 0;
+    dst.deviceIsConnected = src.device_is_connected != 0;
+    return dst;
+}
+
+CFullDriverPose from_openvr_pose(const vr::DriverPose_t& src) {
+    CFullDriverPose dst{};
+    dst.pose_time_offset = src.poseTimeOffset;
+    dst.world_from_driver_rot_wxyz[0] = src.qWorldFromDriverRotation.w;
+    dst.world_from_driver_rot_wxyz[1] = src.qWorldFromDriverRotation.x;
+    dst.world_from_driver_rot_wxyz[2] = src.qWorldFromDriverRotation.y;
+    dst.world_from_driver_rot_wxyz[3] = src.qWorldFromDriverRotation.z;
+    dst.world_from_driver_pos[0] = src.vecWorldFromDriverTranslation[0];
+    dst.world_from_driver_pos[1] = src.vecWorldFromDriverTranslation[1];
+    dst.world_from_driver_pos[2] = src.vecWorldFromDriverTranslation[2];
+    dst.driver_from_head_rot_wxyz[0] = src.qDriverFromHeadRotation.w;
+    dst.driver_from_head_rot_wxyz[1] = src.qDriverFromHeadRotation.x;
+    dst.driver_from_head_rot_wxyz[2] = src.qDriverFromHeadRotation.y;
+    dst.driver_from_head_rot_wxyz[3] = src.qDriverFromHeadRotation.z;
+    dst.driver_from_head_pos[0] = src.vecDriverFromHeadTranslation[0];
+    dst.driver_from_head_pos[1] = src.vecDriverFromHeadTranslation[1];
+    dst.driver_from_head_pos[2] = src.vecDriverFromHeadTranslation[2];
+    dst.pos[0] = src.vecPosition[0];
+    dst.pos[1] = src.vecPosition[1];
+    dst.pos[2] = src.vecPosition[2];
+    dst.vel[0] = src.vecVelocity[0];
+    dst.vel[1] = src.vecVelocity[1];
+    dst.vel[2] = src.vecVelocity[2];
+    dst.acc[0] = src.vecAcceleration[0];
+    dst.acc[1] = src.vecAcceleration[1];
+    dst.acc[2] = src.vecAcceleration[2];
+    dst.rot_wxyz[0] = src.qRotation.w;
+    dst.rot_wxyz[1] = src.qRotation.x;
+    dst.rot_wxyz[2] = src.qRotation.y;
+    dst.rot_wxyz[3] = src.qRotation.z;
+    dst.ang_vel[0] = src.vecAngularVelocity[0];
+    dst.ang_vel[1] = src.vecAngularVelocity[1];
+    dst.ang_vel[2] = src.vecAngularVelocity[2];
+    dst.ang_acc[0] = src.vecAngularAcceleration[0];
+    dst.ang_acc[1] = src.vecAngularAcceleration[1];
+    dst.ang_acc[2] = src.vecAngularAcceleration[2];
+    dst.tracking_result = static_cast<int32_t>(src.result);
+    dst.pose_is_valid = src.poseIsValid ? 1 : 0;
+    dst.will_drift_in_yaw = src.willDriftInYaw ? 1 : 0;
+    dst.should_apply_head_model = src.shouldApplyHeadModel ? 1 : 0;
+    dst.device_is_connected = src.deviceIsConnected ? 1 : 0;
+    return dst;
+}
+
+#if defined(_WIN64) || (defined(__linux__) && defined(__x86_64__))
+
+void hooked_pose_updated(
+    vr::IVRServerDriverHost* self,
+    uint32_t unWhichDevice,
+    const vr::DriverPose_t& newPose,
+    uint32_t unPoseStructSize) {
+    const PoseUpdatedFn orig = g_orig_pose_updated.load(std::memory_order_acquire);
+
+    // Zero-lock fast path for unmanaged devices, own virtual trackers, or disarmed hook.
+    if (unWhichDevice >= 64 || unPoseStructSize < sizeof(vr::DriverPose_t) ||
+        !g_hook_accepting.load(std::memory_order_acquire)) {
+        if (orig != nullptr) {
+            orig(self, unWhichDevice, newPose, unPoseStructSize);
+        }
+        return;
+    }
+    const uint64_t bit = 1ULL << unWhichDevice;
+    if ((g_managed_mask.load(std::memory_order_acquire) & bit) == 0 ||
+        (g_own_virtual_mask.load(std::memory_order_acquire) & bit) != 0) {
+        if (orig != nullptr) {
+            orig(self, unWhichDevice, newPose, unPoseStructSize);
+        }
+        return;
+    }
+
+    g_hook_inflight.fetch_add(1, std::memory_order_acq_rel);
+    if (!g_hook_accepting.load(std::memory_order_acquire)) {
+        g_hook_inflight.fetch_sub(1, std::memory_order_acq_rel);
+        if (orig != nullptr) {
+            orig(self, unWhichDevice, newPose, unPoseStructSize);
+        }
+        return;
+    }
+    SlimeVrDriverRuntime* rt = g_runtime_ptr.load(std::memory_order_acquire);
+    if (rt == nullptr) {
+        g_hook_inflight.fetch_sub(1, std::memory_order_acq_rel);
+        if (orig != nullptr) {
+            orig(self, unWhichDevice, newPose, unPoseStructSize);
+        }
+        return;
+    }
+
+    // Copy pre-hook native pose into bounded Rust mailbox; RunFrame is the single submitter.
+    const CFullDriverPose c_pose = from_openvr_pose(newPose);
+    slimevr_driver_hook_native_pose(rt, unWhichDevice, &c_pose);
+    g_hook_inflight.fetch_sub(1, std::memory_order_acq_rel);
+}
+
+#if defined(__linux__) && defined(__x86_64__)
+bool query_linux_page_prot(uintptr_t addr, int* out_prot) {
+    FILE* fp = std::fopen("/proc/self/maps", "r");
+    if (fp == nullptr) {
+        return false;
+    }
+    char line[512];
+    bool found = false;
+    while (std::fgets(line, sizeof(line), fp) != nullptr) {
+        unsigned long long start = 0;
+        unsigned long long end = 0;
+        char perms[8] = {};
+        if (std::sscanf(line, "%llx-%llx %4s", &start, &end, perms) == 3) {
+            if (addr >= static_cast<uintptr_t>(start) && addr < static_cast<uintptr_t>(end)) {
+                int prot = 0;
+                if (perms[0] == 'r') prot |= PROT_READ;
+                if (perms[1] == 'w') prot |= PROT_WRITE;
+                if (perms[2] == 'x') prot |= PROT_EXEC;
+                *out_prot = prot;
+                found = true;
+                break;
+            }
+        }
+    }
+    std::fclose(fp);
+    return found;
+}
+#endif
+
+bool ensure_pose_hook_installed(vr::IVRServerDriverHost* host) {
+    if (g_hook_installed.load(std::memory_order_acquire)) {
+        return true;
+    }
+    if (host == nullptr) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(g_hook_install_mutex);
+    if (g_hook_installed.load(std::memory_order_acquire)) {
+        return true;
+    }
+
+    void** vtable = *reinterpret_cast<void***>(host);
+    if (vtable == nullptr) {
+        return false;
+    }
+    void** slot = &vtable[kPoseUpdatedVtableSlot];
+    void* current_fn = *slot;
+    if (current_fn == nullptr) {
+        return false;
+    }
+    if (current_fn == reinterpret_cast<void*>(&hooked_pose_updated)) {
+        g_hook_installed.store(true, std::memory_order_release);
+        return true;
+    }
+
+#if defined(_WIN64)
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (VirtualQuery(slot, &mbi, sizeof(mbi)) == 0 || mbi.State != MEM_COMMIT) {
+        return false;
+    }
+    DWORD old_protect = 0;
+    if (!VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &old_protect)) {
+        return false;
+    }
+    g_orig_pose_updated.store(reinterpret_cast<PoseUpdatedFn>(current_fn), std::memory_order_release);
+    void* prev = InterlockedExchangePointer(slot, reinterpret_cast<void*>(&hooked_pose_updated));
+    if (prev != current_fn && prev != nullptr) {
+        g_orig_pose_updated.store(reinterpret_cast<PoseUpdatedFn>(prev), std::memory_order_release);
+    }
+    DWORD unused_protect = 0;
+    VirtualProtect(slot, sizeof(void*), old_protect, &unused_protect);
+    g_hook_installed.store(true, std::memory_order_release);
+    return true;
+#elif defined(__linux__) && defined(__x86_64__)
+    const long page_size_l = sysconf(_SC_PAGESIZE);
+    if (page_size_l <= 0) {
+        return false;
+    }
+    const uintptr_t page_size = static_cast<uintptr_t>(page_size_l);
+    const uintptr_t slot_addr = reinterpret_cast<uintptr_t>(slot);
+    const uintptr_t page_start = slot_addr & ~(page_size - 1);
+    int orig_prot = PROT_READ;
+    if (!query_linux_page_prot(slot_addr, &orig_prot)) {
+        return false;
+    }
+    if (mprotect(reinterpret_cast<void*>(page_start), page_size, PROT_READ | PROT_WRITE) != 0) {
+        return false;
+    }
+    g_orig_pose_updated.store(reinterpret_cast<PoseUpdatedFn>(current_fn), std::memory_order_release);
+    void* prev = __atomic_exchange_n(
+        slot,
+        reinterpret_cast<void*>(&hooked_pose_updated),
+        __ATOMIC_ACQ_REL);
+    if (prev != current_fn && prev != nullptr) {
+        g_orig_pose_updated.store(reinterpret_cast<PoseUpdatedFn>(prev), std::memory_order_release);
+    }
+    (void)mprotect(reinterpret_cast<void*>(page_start), page_size, orig_prot);
+    g_hook_installed.store(true, std::memory_order_release);
+    return true;
+#endif
+}
+
+#endif  // defined(_WIN64) || (defined(__linux__) && defined(__x86_64__))
+
+bool is_blacklisted_controller_system(const std::string& system) {
+    std::string lower;
+    lower.reserve(system.size());
+    for (unsigned char c : system) {
+        lower.push_back(static_cast<char>(std::tolower(c)));
+    }
+    return lower == "slimevr" || lower == "slimevr_rust" || lower == "slimevr-rust" ||
+           lower == "slimevr_feeder";
+}
 
 vr::DriverPose_t to_openvr_pose(const CDriverPose& src) {
     vr::DriverPose_t dst{};
@@ -63,6 +352,9 @@ public:
 
     vr::EVRInitError Activate(uint32_t unObjectId) override {
         object_id_.store(unObjectId, std::memory_order_release);
+        if (unObjectId < 64) {
+            g_own_virtual_mask.fetch_or(1ULL << unObjectId, std::memory_order_acq_rel);
+        }
 
         auto* props = vr::VRProperties();
         if (props != nullptr) {
@@ -91,7 +383,12 @@ public:
     }
 
     void Deactivate() override {
-        object_id_.store(vr::k_unTrackedDeviceIndexInvalid, std::memory_order_release);
+        const auto prev = object_id_.exchange(
+            vr::k_unTrackedDeviceIndexInvalid,
+            std::memory_order_acq_rel);
+        if (prev < 64) {
+            g_own_virtual_mask.fetch_and(~(1ULL << prev), std::memory_order_acq_rel);
+        }
         slimevr_driver_on_device_deactivated(runtime_, body_part_);
     }
 
@@ -137,16 +434,31 @@ public:
         callbacks.get_raw_poses = &OpenVrProvider::cb_get_raw_poses;
         callbacks.get_device_meta = &OpenVrProvider::cb_get_device_meta;
         callbacks.get_chaperone_sources = &OpenVrProvider::cb_get_chaperone_sources;
+        callbacks.submit_controller_pose = &OpenVrProvider::cb_submit_controller_pose;
+        callbacks.sync_fallback_hook = &OpenVrProvider::cb_sync_fallback_hook;
+        callbacks.get_controller_candidates = &OpenVrProvider::cb_get_controller_candidates;
 
         runtime_ = slimevr_driver_init(&callbacks);
         if (runtime_ == nullptr) {
             VR_CLEANUP_SERVER_DRIVER_CONTEXT();
             return vr::VRInitError_Driver_Failed;
         }
+        g_runtime_ptr.store(runtime_, std::memory_order_release);
+        candidate_scan_dirty_ = true;
+        candidate_scan_countdown_ = 0;
         return vr::VRInitError_None;
     }
 
     void Cleanup() override {
+        // Logical deactivation contract: switch hook thunk to pure lock-free passthrough,
+        // wait for any in-flight mailbox push to finish, and keep thunk resident until exit.
+        g_hook_accepting.store(false, std::memory_order_release);
+        g_managed_mask.store(0, std::memory_order_release);
+        while (g_hook_inflight.load(std::memory_order_acquire) > 0) {
+            std::this_thread::yield();
+        }
+        g_runtime_ptr.store(nullptr, std::memory_order_release);
+
         if (runtime_ != nullptr) {
             slimevr_driver_cleanup(runtime_);
             runtime_ = nullptr;
@@ -155,6 +467,8 @@ public:
             std::lock_guard<std::mutex> lock(devices_mutex_);
             devices_.clear();
         }
+        g_own_virtual_mask.store(0, std::memory_order_release);
+        cached_candidates_.clear();
         hmd_ready_ = false;
         VR_CLEANUP_SERVER_DRIVER_CONTEXT();
     }
@@ -169,6 +483,12 @@ public:
         if (host != nullptr) {
             vr::VREvent_t event{};
             while (host->PollNextEvent(&event, sizeof(event))) {
+                if (event.eventType == vr::VREvent_TrackedDeviceActivated ||
+                    event.eventType == vr::VREvent_TrackedDeviceDeactivated ||
+                    event.eventType == vr::VREvent_TrackedDeviceUpdated ||
+                    event.eventType == vr::VREvent_TrackedDeviceRoleChanged) {
+                    candidate_scan_dirty_ = true;
+                }
                 if (!hmd_ready_ && props != nullptr) {
                     const auto hmd_container =
                         props->TrackedDeviceToPropertyContainer(vr::k_unTrackedDeviceIndex_Hmd);
@@ -176,6 +496,7 @@ public:
                         props->GetInt32Property(hmd_container, vr::Prop_DeviceClass_Int32);
                     if (hmd_class != vr::TrackedDeviceClass_Invalid) {
                         hmd_ready_ = true;
+                        candidate_scan_dirty_ = true;
                     }
                 }
             }
@@ -276,8 +597,181 @@ private:
         }
         if (auto* host = vr::VRServerDriverHost(); host != nullptr) {
             const vr::DriverPose_t vr_pose = to_openvr_pose(*pose);
-            host->TrackedDevicePoseUpdated(object_id, vr_pose, sizeof(vr::DriverPose_t));
+            const PoseUpdatedFn orig = g_orig_pose_updated.load(std::memory_order_acquire);
+            if (orig != nullptr) {
+                orig(host, object_id, vr_pose, sizeof(vr::DriverPose_t));
+            } else {
+                host->TrackedDevicePoseUpdated(object_id, vr_pose, sizeof(vr::DriverPose_t));
+            }
         }
+    }
+
+    static void cb_submit_controller_pose(
+        void* /*ctx*/,
+        uint32_t device_index,
+        const CFullDriverPose* pose) {
+        if (pose == nullptr || device_index >= vr::k_unMaxTrackedDeviceCount) {
+            return;
+        }
+        auto* host = vr::VRServerDriverHost();
+        if (host == nullptr) {
+            return;
+        }
+        const vr::DriverPose_t vr_pose = to_openvr_full_pose(*pose);
+        const PoseUpdatedFn orig = g_orig_pose_updated.load(std::memory_order_acquire);
+        if (orig != nullptr) {
+            orig(host, device_index, vr_pose, sizeof(vr::DriverPose_t));
+        } else {
+            host->TrackedDevicePoseUpdated(device_index, vr_pose, sizeof(vr::DriverPose_t));
+        }
+    }
+
+    static uint8_t cb_sync_fallback_hook(
+        void* /*ctx*/,
+        uint8_t arm_hook,
+        int32_t left_device_index,
+        int32_t right_device_index) {
+        if (arm_hook == 0) {
+            g_hook_accepting.store(false, std::memory_order_release);
+            g_managed_mask.store(0, std::memory_order_release);
+            return kHookDisabled;
+        }
+#if defined(_WIN64) || (defined(__linux__) && defined(__x86_64__))
+        auto* host = vr::VRServerDriverHost();
+        if (!ensure_pose_hook_installed(host)) {
+            g_hook_accepting.store(false, std::memory_order_release);
+            g_managed_mask.store(0, std::memory_order_release);
+            return kHookInstallFailed;
+        }
+        uint64_t mask = 0;
+        if (left_device_index >= 0 && left_device_index < 64) {
+            mask |= (1ULL << static_cast<uint32_t>(left_device_index));
+        }
+        if (right_device_index >= 0 && right_device_index < 64) {
+            mask |= (1ULL << static_cast<uint32_t>(right_device_index));
+        }
+        // Never manage our own virtual tracker indices.
+        mask &= ~g_own_virtual_mask.load(std::memory_order_acquire);
+        g_managed_mask.store(mask, std::memory_order_release);
+        g_hook_accepting.store(true, std::memory_order_release);
+        return kHookActive;
+#else
+        (void)left_device_index;
+        (void)right_device_index;
+        g_hook_accepting.store(false, std::memory_order_release);
+        g_managed_mask.store(0, std::memory_order_release);
+        return kHookRuntimeUnsupported;
+#endif
+    }
+
+    struct CachedCandidate {
+        uint8_t side;
+        uint8_t connected;
+        uint32_t device_index;
+        std::string serial;
+    };
+
+    void refresh_controller_candidates() {
+        auto* host = vr::VRServerDriverHost();
+        auto* props = vr::VRProperties();
+        if (host == nullptr || props == nullptr) {
+            cached_candidates_.clear();
+            return;
+        }
+
+        std::array<vr::TrackedDevicePose_t, vr::k_unMaxTrackedDeviceCount> poses{};
+        host->GetRawTrackedDevicePoses(0.0f, poses.data(), static_cast<uint32_t>(poses.size()));
+        const uint64_t own_mask = g_own_virtual_mask.load(std::memory_order_acquire);
+
+        CachedCandidate best[2]{};
+        bool has_best[2] = {false, false};
+
+        for (uint32_t index = 0; index < vr::k_unMaxTrackedDeviceCount; ++index) {
+            if ((own_mask & (1ULL << index)) != 0) {
+                continue;
+            }
+            const auto container = props->TrackedDeviceToPropertyContainer(index);
+            if (container == vr::k_ulInvalidPropertyContainer) {
+                continue;
+            }
+            vr::ETrackedPropertyError err = vr::TrackedProp_Success;
+            const int32_t dev_class =
+                props->GetInt32Property(container, vr::Prop_DeviceClass_Int32, &err);
+            if (err != vr::TrackedProp_Success ||
+                dev_class != vr::TrackedDeviceClass_Controller) {
+                continue;
+            }
+            const std::string tracking_system =
+                props->GetStringProperty(container, vr::Prop_TrackingSystemName_String, &err);
+            if (err == vr::TrackedProp_Success &&
+                is_blacklisted_controller_system(tracking_system)) {
+                continue;
+            }
+            const int32_t role_hint =
+                props->GetInt32Property(container, vr::Prop_ControllerRoleHint_Int32, &err);
+            if (err != vr::TrackedProp_Success) {
+                continue;
+            }
+            uint8_t side = 2;
+            if (role_hint == vr::TrackedControllerRole_LeftHand) {
+                side = 0;
+            } else if (role_hint == vr::TrackedControllerRole_RightHand) {
+                side = 1;
+            } else {
+                continue;
+            }
+            const std::string serial =
+                props->GetStringProperty(container, vr::Prop_SerialNumber_String, &err);
+            if (err != vr::TrackedProp_Success || serial.empty()) {
+                continue;
+            }
+            const uint8_t connected = poses[index].bDeviceIsConnected ? 1 : 0;
+            // Prefer connected controller over disconnected duplicate for the same hand role.
+            if (!has_best[side] || (connected != 0 && best[side].connected == 0)) {
+                best[side] = CachedCandidate{side, connected, index, serial};
+                has_best[side] = true;
+            }
+        }
+
+        cached_candidates_.clear();
+        for (int side = 0; side < 2; ++side) {
+            if (has_best[side]) {
+                cached_candidates_.push_back(std::move(best[side]));
+            }
+        }
+    }
+
+    static void cb_get_controller_candidates(
+        void* ctx,
+        void (*cb)(void* user_data, const CControllerCandidate* candidates, uint32_t count),
+        void* user_data) {
+        auto* self = static_cast<OpenVrProvider*>(ctx);
+        if (self == nullptr || cb == nullptr) {
+            return;
+        }
+        if (self->candidate_scan_dirty_ || self->candidate_scan_countdown_ == 0) {
+            self->refresh_controller_candidates();
+            self->candidate_scan_dirty_ = false;
+            self->candidate_scan_countdown_ = 30;
+        } else {
+            --self->candidate_scan_countdown_;
+        }
+        if (self->cached_candidates_.empty()) {
+            return;
+        }
+        CControllerCandidate out[2]{};
+        uint32_t count = 0;
+        for (const auto& c : self->cached_candidates_) {
+            if (count >= 2) {
+                break;
+            }
+            out[count].side = c.side;
+            out[count].connected = c.connected;
+            out[count].device_index = c.device_index;
+            out[count].serial = c.serial.c_str();
+            ++count;
+        }
+        cb(user_data, out, count);
     }
 
     static void cb_update_virtual_battery(
@@ -468,6 +962,9 @@ private:
 
     SlimeVrDriverRuntime* runtime_ = nullptr;
     bool hmd_ready_ = false;
+    bool candidate_scan_dirty_ = true;
+    uint32_t candidate_scan_countdown_ = 0;
+    std::vector<CachedCandidate> cached_candidates_;
     std::mutex devices_mutex_;
     std::unordered_map<uint8_t, std::unique_ptr<VirtualTrackerDevice>> devices_;
 };

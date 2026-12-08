@@ -979,6 +979,41 @@ impl VelocityHistory {
     }
 }
 
+#[derive(Debug, Default)]
+pub(super) struct HandVelocityHistory([Option<VelocitySample>; 2]);
+
+impl HandVelocityHistory {
+    pub(super) fn update(&mut self, hands: &mut [BoneState; 2], dt: f32) {
+        let scale = if dt > 0.0 { dt.recip() } else { 0.0 };
+        let smoothing = (dt / 0.020).min(1.0);
+        for (previous, bone) in self.0.iter_mut().zip(hands) {
+            let mut current = VelocitySample {
+                position: bone.tail,
+                orientation: bone.rotation,
+                linear: Vector::ZERO,
+                angular: Vector::ZERO,
+            };
+            if let Some(previous) = *previous {
+                let linear = (current.position - previous.position).scale(scale);
+                let delta = current.orientation * previous.orientation.inverse();
+                let [x, y, z, w] = delta.xyzw();
+                let axis = Vector::<WorldSpace>::new(x, y, z);
+                let len = axis.length();
+                let angular = if len <= f32::EPSILON {
+                    axis.scale(2.0 * w.signum() * scale)
+                } else {
+                    axis.scale(2.0 * len.atan2(w.abs()) * w.signum() * scale / len)
+                };
+                current.linear = previous.linear.lerp(linear, smoothing);
+                current.angular = previous.angular.lerp(angular, smoothing);
+            }
+            bone.linear_velocity = current.linear;
+            bone.angular_velocity = current.angular;
+            *previous = Some(current);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -5,8 +5,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use slimevr_domain::Bone;
+use slimevr_protocol::solarxr::FallbackHookStatus;
 
 use crate::core::{DriverHost, DriverPose, FeederDeviceMeta, FeederPoseSample};
+use crate::fallback::{ControllerCandidate, os_monotonic_ns};
+use crate::math::FullDriverPose;
 use crate::runtime::DriverRuntime;
 
 /// Plain C pose struct mirroring `CDriverPose` in `cpp/driver_ffi.h`.
@@ -95,6 +98,85 @@ pub struct CFeederDeviceMeta {
     pub controller_type: *const c_char,
 }
 
+/// Full OpenVR `DriverPose_t` mirror matching `CFullDriverPose` in `cpp/driver_ffi.h`.
+#[derive(Debug, Clone, Copy)]
+#[repr(C)]
+pub struct CFullDriverPose {
+    pub pose_time_offset: f64,
+    pub world_from_driver_rot_wxyz: [f64; 4],
+    pub world_from_driver_pos: [f64; 3],
+    pub driver_from_head_rot_wxyz: [f64; 4],
+    pub driver_from_head_pos: [f64; 3],
+    pub pos: [f64; 3],
+    pub vel: [f64; 3],
+    pub acc: [f64; 3],
+    pub rot_wxyz: [f64; 4],
+    pub ang_vel: [f64; 3],
+    pub ang_acc: [f64; 3],
+    pub tracking_result: i32,
+    pub pose_is_valid: u8,
+    pub will_drift_in_yaw: u8,
+    pub should_apply_head_model: u8,
+    pub device_is_connected: u8,
+}
+
+impl From<&FullDriverPose> for CFullDriverPose {
+    fn from(pose: &FullDriverPose) -> Self {
+        Self {
+            pose_time_offset: pose.pose_time_offset,
+            world_from_driver_rot_wxyz: pose.world_from_driver_rot_wxyz,
+            world_from_driver_pos: pose.world_from_driver_pos,
+            driver_from_head_rot_wxyz: pose.driver_from_head_rot_wxyz,
+            driver_from_head_pos: pose.driver_from_head_pos,
+            pos: pose.pos,
+            vel: pose.vel,
+            acc: pose.acc,
+            rot_wxyz: pose.rot_wxyz,
+            ang_vel: pose.ang_vel,
+            ang_acc: pose.ang_acc,
+            tracking_result: pose.tracking_result,
+            pose_is_valid: u8::from(pose.pose_is_valid),
+            will_drift_in_yaw: u8::from(pose.will_drift_in_yaw),
+            should_apply_head_model: u8::from(pose.should_apply_head_model),
+            device_is_connected: u8::from(pose.device_is_connected),
+        }
+    }
+}
+
+impl From<CFullDriverPose> for FullDriverPose {
+    fn from(pose: CFullDriverPose) -> Self {
+        Self {
+            pose_time_offset: pose.pose_time_offset,
+            world_from_driver_rot_wxyz: pose.world_from_driver_rot_wxyz,
+            world_from_driver_pos: pose.world_from_driver_pos,
+            driver_from_head_rot_wxyz: pose.driver_from_head_rot_wxyz,
+            driver_from_head_pos: pose.driver_from_head_pos,
+            pos: pose.pos,
+            vel: pose.vel,
+            acc: pose.acc,
+            rot_wxyz: pose.rot_wxyz,
+            ang_vel: pose.ang_vel,
+            ang_acc: pose.ang_acc,
+            tracking_result: pose.tracking_result,
+            pose_is_valid: pose.pose_is_valid != 0,
+            will_drift_in_yaw: pose.will_drift_in_yaw != 0,
+            should_apply_head_model: pose.should_apply_head_model != 0,
+            device_is_connected: pose.device_is_connected != 0,
+        }
+    }
+}
+
+/// Borrowed controller candidate passed synchronously from C++ to Rust.
+#[derive(Debug, Clone, Copy)]
+#[repr(C)]
+pub struct CControllerCandidate {
+    /// `0` = Left, `1` = Right.
+    pub side: u8,
+    pub connected: u8,
+    pub device_index: u32,
+    pub serial: *const c_char,
+}
+
 /// Callback table provided by `cpp/openvr_adapter.cpp`.
 #[derive(Debug, Clone, Copy)]
 #[repr(C)]
@@ -130,6 +212,23 @@ pub struct CHostCallbacks {
             user_data: *mut c_void,
             driver_json: *const c_char,
             driver_path: *const c_char,
+        ),
+        user_data: *mut c_void,
+    ),
+    pub submit_controller_pose:
+        extern "C" fn(ctx: *mut c_void, device_index: u32, pose: *const CFullDriverPose),
+    pub sync_fallback_hook: extern "C" fn(
+        ctx: *mut c_void,
+        arm_hook: u8,
+        left_device_index: i32,
+        right_device_index: i32,
+    ) -> u8,
+    pub get_controller_candidates: extern "C" fn(
+        ctx: *mut c_void,
+        cb: extern "C" fn(
+            user_data: *mut c_void,
+            candidates: *const CControllerCandidate,
+            count: u32,
         ),
         user_data: *mut c_void,
     ),
@@ -285,6 +384,59 @@ impl DriverHost for FfiHost {
             (self.cb.log_fn)(self.cb.ctx, level, c_msg.as_ptr());
         }
     }
+
+    fn submit_controller_pose(&self, device_index: u32, pose: &FullDriverPose) {
+        let c_pose = CFullDriverPose::from(pose);
+        (self.cb.submit_controller_pose)(self.cb.ctx, device_index, &c_pose);
+    }
+
+    fn sync_fallback_hook(
+        &self,
+        arm_hook: bool,
+        managed_indices: [Option<u32>; 2],
+    ) -> FallbackHookStatus {
+        let left = managed_indices[0].map_or(-1i32, |v| v as i32);
+        let right = managed_indices[1].map_or(-1i32, |v| v as i32);
+        let raw = (self.cb.sync_fallback_hook)(self.cb.ctx, u8::from(arm_hook), left, right);
+        FallbackHookStatus::from_wire(raw)
+    }
+
+    fn get_controller_candidates(&self) -> Vec<ControllerCandidate> {
+        extern "C" fn receive_candidates(
+            user_data: *mut c_void,
+            candidates: *const CControllerCandidate,
+            count: u32,
+        ) {
+            if user_data.is_null() || candidates.is_null() || count == 0 {
+                return;
+            }
+            // SAFETY: `user_data` points to `Vec<ControllerCandidate>` on the caller stack.
+            let out = unsafe { &mut *user_data.cast::<Vec<ControllerCandidate>>() };
+            let n = (count as usize).min(2);
+            // SAFETY: Caller guarantees `candidates` points to `count` valid elements for this call.
+            let slice = unsafe { std::slice::from_raw_parts(candidates, n) };
+            for c in slice {
+                // SAFETY: `c.serial` is a valid NUL-terminated C string or null.
+                let serial = unsafe { cstr_to_string(c.serial) };
+                if !serial.is_empty() && c.side < 2 {
+                    out.push(ControllerCandidate {
+                        side: usize::from(c.side),
+                        device_index: c.device_index,
+                        serial,
+                        connected: c.connected != 0,
+                    });
+                }
+            }
+        }
+
+        let mut out = Vec::with_capacity(2);
+        (self.cb.get_controller_candidates)(
+            self.cb.ctx,
+            receive_candidates,
+            (&raw mut out).cast::<c_void>(),
+        );
+        out
+    }
 }
 
 /// Initializes the Rust driver runtime from C++ `OpenVrProvider::Init`.
@@ -366,6 +518,27 @@ pub unsafe extern "C" fn slimevr_driver_on_device_deactivated(
         // SAFETY: `runtime` is valid for the duration of the driver session.
         unsafe { &*runtime }.on_device_deactivated(bone);
     }
+}
+
+/// Captures a pre-hook native controller pose from the C++ vtable hook into the Rust mailbox.
+///
+/// # Safety
+/// `runtime` must be null or a valid pointer from [`slimevr_driver_init`]; `pose` must be valid
+/// and non-null for the duration of this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn slimevr_driver_hook_native_pose(
+    runtime: *mut DriverRuntime,
+    device_index: u32,
+    pose: *const CFullDriverPose,
+) {
+    if runtime.is_null() || pose.is_null() {
+        return;
+    }
+    let rx_ns = os_monotonic_ns();
+    // SAFETY: Caller guarantees `pose` is valid and non-null.
+    let full = FullDriverPose::from(unsafe { *pose });
+    // SAFETY: Caller guarantees `runtime` is live (guarded by C++ inflight counter).
+    unsafe { &*runtime }.push_native_controller_pose(device_index, full, rx_ns);
 }
 
 /// Copies the latest staged pose for `body_part` into `out_pose`.

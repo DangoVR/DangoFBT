@@ -63,6 +63,7 @@ impl World {
         self.paused = paused;
         solver.set_paused(paused);
         if paused {
+            self.fallback.clear_pending_windows();
             self.invalidate_autobone(AutoBoneFailure::InterruptedByPause, true, sink);
         } else {
             solver.reset_filters();
@@ -221,6 +222,7 @@ impl World {
             self.sync_bone(bone, solver);
         }
         solver.reset_filters();
+        self.fallback.invalidate_both();
         self.handoff_clear_all();
         if saved {
             Change::Persistent
@@ -266,6 +268,8 @@ impl World {
     ) -> bool {
         let mut saved = false;
         let mut any_mounting_applied = false;
+        let mut modified_mounting_bones = 0u64;
+        let mut full_reset_bones = 0u64;
         let applying = self.continuous_calibration_applying();
         for index in 0..self.calibration.reset_keys.len() {
             let key = self.calibration.reset_keys[index];
@@ -303,6 +307,14 @@ impl World {
                 (mounting_invalidated, drift_only)
             };
             any_mounting_applied |= reset.mounting_applied;
+            if mounting_invalidated && let Some(bone) = reset.bone {
+                modified_mounting_bones |= 1u64 << bone.index();
+            }
+            if matches!(kind, Some(ResetKind::Full))
+                && let Some(bone) = reset.bone
+            {
+                full_reset_bones |= 1u64 << bone.index();
+            }
             if let Some((rate, stability)) = drift_update
                 && let Some(telemetry) = self.trackers.telemetry_mut(key)
             {
@@ -415,6 +427,22 @@ impl World {
                 }
             }
             self.sync_bone(reset.bone, solver);
+        }
+        if matches!(kind, Some(ResetKind::Full)) {
+            let left_mask = (1u64 << Bone::LeftUpperArm.index())
+                | (1u64 << Bone::LeftLowerArm.index())
+                | (1u64 << Bone::LeftHand.index());
+            let right_mask = (1u64 << Bone::RightUpperArm.index())
+                | (1u64 << Bone::RightLowerArm.index())
+                | (1u64 << Bone::RightHand.index());
+            let participated = [
+                (full_reset_bones & left_mask) == left_mask,
+                (full_reset_bones & right_mask) == right_mask,
+            ];
+            self.fallback
+                .on_full_reset_committed(at, participated, self.paused);
+        } else if modified_mounting_bones != 0 {
+            self.invalidate_fallback_from_mounting(modified_mounting_bones);
         }
         if any_mounting_applied {
             let mut cals: [Option<TrackerCalibration>; BONE_COUNT] = [None; BONE_COUNT];

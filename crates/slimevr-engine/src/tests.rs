@@ -1,5 +1,6 @@
 mod autobone;
 mod continuous_calibration;
+mod controller_fallback;
 mod fallback_and_health;
 mod heading_drift;
 mod ingress;
@@ -13,8 +14,9 @@ pub(crate) use std::time::Duration;
 
 pub(crate) use slimevr_domain::{
     ActiveStatus, AutoBoneCommand, BONE_COUNT, Bone, BoneState, CaptureTime, ChannelIndex, Command,
-    CommandError, CommandReceipt, DongleId, HardwareTrackerId, IngressEvent, LiveChannel, MonoTime,
-    PoseFrame, PoseTime, ProfileEpoch, RawRotation, RawSample, ResetKind, Rotation, SessionId,
+    CommandError, CommandReceipt, DongleId, DriverSettingsPatch, FallbackFrameMeta,
+    FallbackHandAvailability, HardwareTrackerId, IngressEvent, LiveChannel, MonoTime, PoseFrame,
+    PoseTime, ProfileEpoch, RawRotation, RawSample, ResetKind, Rotation, SessionId,
     TrackerHardwareMeta, TrackerIdentity, TrackerStatus, TransportOrigin, Vector, WorldSpace,
 };
 pub(crate) use slimevr_solver::SkeletonSolver;
@@ -29,6 +31,7 @@ pub(crate) use crate::{
 #[derive(Default)]
 pub(crate) struct Collect {
     poses: Vec<PoseFrame>,
+    fallback_metas: Vec<FallbackFrameMeta>,
     bvh: Vec<u64>,
     effects: Vec<EngineEffect>,
     imu_samples: Vec<TrackerImuSample>,
@@ -37,6 +40,10 @@ pub(crate) struct Collect {
 impl EngineSink for Collect {
     fn on_pose_solved(&mut self, frame: &PoseFrame) {
         self.poses.push(*frame);
+    }
+    fn on_pose_solved_with_fallback(&mut self, frame: &PoseFrame, fallback: &FallbackFrameMeta) {
+        self.poses.push(*frame);
+        self.fallback_metas.push(*fallback);
     }
     fn on_bvh_frame(&mut self, frame: &PoseFrame) {
         self.bvh.push(frame.sequence);

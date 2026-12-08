@@ -35,8 +35,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use slimevr_domain::{
-    CaptureTime, Command, CommandError, CommandReceipt, IngressEvent, JobId, MonoTime, PoseFrame,
-    ProfileEpoch, Revision, Stamp, TrackerKey,
+    CaptureTime, Command, CommandError, CommandReceipt, FallbackFrameMeta, IngressEvent, JobId,
+    MonoTime, PoseFrame, ProfileEpoch, Revision, Stamp, TrackerKey,
 };
 use slimevr_state::{
     BridgeTopology, ChecklistStep, DevicesConfig, GlobalConfig, PersistentSnapshot,
@@ -413,6 +413,11 @@ pub struct TrackerImuSample {
 pub trait EngineSink {
     /// Publishes a latest-value pose independently of any ordered recorder.
     fn on_pose_solved(&mut self, frame: &PoseFrame);
+
+    /// Publishes a latest-value pose atomically paired with engine fallback metadata.
+    fn on_pose_solved_with_fallback(&mut self, frame: &PoseFrame, _fallback: &FallbackFrameMeta) {
+        self.on_pose_solved(frame);
+    }
 
     /// Receives one tracker IMU diagnostic sample at its source capture timestamp.
     fn on_tracker_imu(&mut self, _sample: TrackerImuSample) {}

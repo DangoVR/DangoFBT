@@ -8,6 +8,7 @@
 
 pub mod chaperone;
 pub mod core;
+pub mod fallback;
 pub mod ffi;
 pub mod ipc;
 pub mod log;
@@ -37,5 +38,8 @@ pub const MAX_TRACKED_DEVICES: usize = 64;
 pub use crate::core::{
     DriverCore, DriverHost, DriverPose, FeederDeviceMeta, FeederPoseSample, TrackerStatus,
 };
-pub use crate::math::UniverseTranslation;
+pub use crate::fallback::{
+    ControllerCandidate, ControllerPoseSubmission, FallbackEngine, NativePoseSample,
+};
+pub use crate::math::{FullDriverPose, UniverseTranslation};
 pub use crate::runtime::DriverRuntime;

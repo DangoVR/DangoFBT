@@ -12,7 +12,7 @@ use slimevr_domain::{
 
 pub(crate) use self::input::knee_alignment_delta_deg;
 use self::input::{Input, InputSample};
-use self::kinematics::{Geometry, VelocityHistory};
+use self::kinematics::{Geometry, HandVelocityHistory, VelocityHistory};
 use self::leg_tweaks::{Localizer, SkatingCorrection, SkatingFrame};
 
 type Orientation = Rotation<BoneSpace, WorldSpace>;
@@ -170,6 +170,10 @@ pub struct SkeletonSolver {
     seed_rotations: [Orientation; BONE_COUNT],
     fk_velocity: VelocityHistory,
     ik_velocity: VelocityHistory,
+    fallback_hand_velocity: HandVelocityHistory,
+    last_hand_dependencies: [u64; 2],
+    last_had_explicit_head_position: bool,
+    last_fallback_hands: [Option<BoneState>; 2],
     localizer: Localizer,
     skating: SkatingCorrection,
     last_poles: [Option<Vector<WorldSpace>>; 4],
@@ -213,6 +217,10 @@ impl SkeletonSolver {
             seed_rotations,
             fk_velocity: VelocityHistory::default(),
             ik_velocity: VelocityHistory::default(),
+            fallback_hand_velocity: HandVelocityHistory::default(),
+            last_hand_dependencies: [0; 2],
+            last_had_explicit_head_position: false,
+            last_fallback_hands: [None; 2],
             localizer: Localizer::default(),
             skating: SkatingCorrection::default(),
             last_poles: [None; 4],
@@ -330,6 +338,7 @@ impl SkeletonSolver {
         }
         self.fk_velocity = VelocityHistory::default();
         self.ik_velocity = VelocityHistory::default();
+        self.fallback_hand_velocity = HandVelocityHistory::default();
         self.localizer = Localizer::default();
         self.skating = SkatingCorrection::default();
         self.last_poles = [None; 4];
@@ -386,6 +395,9 @@ impl SkeletonSolver {
                 .rotation_active
                 .then_some(samples[Bone::RightHand.index()].rotation),
         ];
+        self.last_hand_dependencies =
+            compute_hand_dependencies(&samples, self.options.use_tracker_positions);
+        self.last_had_explicit_head_position = samples[Bone::Head.index()].position.is_some();
         input::impute(&mut samples, &self.options);
         if !self.leg_tweaks_suppressed {
             leg_tweaks::apply_bilateral_knee_adduction(&self.geometry, &mut samples);
@@ -565,7 +577,34 @@ impl SkeletonSolver {
             self.options.upper_legs_twist,
         );
         self.ik_velocity.update(&mut self.published, dt);
+        self.update_fallback_hands(root, dt);
         &self.published
+    }
+
+    fn update_fallback_hands(&mut self, root: Position, dt: f32) {
+        if self.options.prediction_strength <= 0.0 || self.frozen_body.is_some() {
+            let mut hands = [
+                self.published[Bone::LeftHand.index()],
+                self.published[Bone::RightHand.index()],
+            ];
+            self.fallback_hand_velocity.update(&mut hands, dt);
+            self.last_fallback_hands = [
+                Some(self.published[Bone::LeftHand.index()]),
+                Some(self.published[Bone::RightHand.index()]),
+            ];
+            return;
+        }
+        let mut unpredicted =
+            std::array::from_fn(|i| self.inputs[i].unpredicted_sample(self.seed_rotations[i]));
+        input::impute(&mut unpredicted, &self.options);
+        let mut scratch = self.published;
+        kinematics::build_all(&mut scratch, &self.geometry, &unpredicted, root);
+        let mut hands = [
+            scratch[Bone::LeftHand.index()],
+            scratch[Bone::RightHand.index()],
+        ];
+        self.fallback_hand_velocity.update(&mut hands, dt);
+        self.last_fallback_hands = [Some(hands[0]), Some(hands[1])];
     }
 
     #[inline]
@@ -573,6 +612,91 @@ impl SkeletonSolver {
     pub const fn latest(&self) -> &[BoneState; BONE_COUNT] {
         &self.published
     }
+
+    /// Bone bitsets (`1 << bone.index()`) that contributed to `[LeftHand, RightHand]` on the last step.
+    #[inline]
+    #[must_use]
+    pub const fn last_hand_dependencies(&self) -> [u64; 2] {
+        self.last_hand_dependencies
+    }
+
+    /// True if the last solved frame had an explicit positional Head root observation.
+    #[inline]
+    #[must_use]
+    pub const fn last_had_explicit_head_position(&self) -> bool {
+        self.last_had_explicit_head_position
+    }
+
+    /// Un-leaded `[LeftHand, RightHand]` bone states (zero input prediction lead) from the last step.
+    #[inline]
+    #[must_use]
+    pub const fn last_fallback_hands(&self) -> [Option<BoneState>; 2] {
+        self.last_fallback_hands
+    }
+}
+
+fn compute_hand_dependencies(
+    samples: &[InputSample; BONE_COUNT],
+    use_tracker_positions: bool,
+) -> [u64; 2] {
+    use Bone::*;
+    let active_bit = |bone: Bone| -> u64 {
+        if samples[bone.index()].rotation_active {
+            1u64 << bone.index()
+        } else {
+            0
+        }
+    };
+
+    // Spine / torso bones that can influence `UpperChest` via `impute_spine`.
+    let mut chest_deps = 0u64;
+    for bone in [
+        Head,
+        Neck,
+        UpperChest,
+        LowerChest,
+        UpperWaist,
+        LowerWaist,
+        Hip,
+        LeftUpperLeg,
+        RightUpperLeg,
+    ] {
+        chest_deps |= active_bit(bone);
+    }
+    let neck_deps = (1u64 << Head.index())
+        | if samples[Neck.index()].rotation_active {
+            1u64 << Neck.index()
+        } else {
+            chest_deps
+        };
+
+    let arms = [
+        [LeftShoulder, LeftUpperArm, LeftLowerArm, LeftHand],
+        [RightShoulder, RightUpperArm, RightLowerArm, RightHand],
+    ];
+    std::array::from_fn(|side| {
+        let [shoulder, upper, lower, hand] = arms[side];
+        let mut deps = (1u64 << Head.index()) | neck_deps | chest_deps;
+        let s = active_bit(shoulder);
+        let u = active_bit(upper);
+        let l = active_bit(lower);
+        let h = active_bit(hand);
+
+        // Mirror `impute_arms` direct/secondary fallback dependencies.
+        deps |= if s != 0 { s } else { u | chest_deps };
+        deps |= if u != 0 { u } else { l | h | s | chest_deps };
+        deps |= if l != 0 { l } else { h | u | s | chest_deps };
+        deps |= if h != 0 { h } else { l | u | s | chest_deps };
+
+        if use_tracker_positions {
+            for bone in [Head, Neck, UpperChest, shoulder, upper, lower, hand] {
+                if samples[bone.index()].position.is_some() {
+                    deps |= 1u64 << bone.index();
+                }
+            }
+        }
+        deps
+    })
 }
 
 fn remap(value: f32, min: f32, max: f32, from: f32, to: f32) -> f32 {

@@ -186,6 +186,7 @@ fn build_control(
 ) -> Arc<Control> {
     Arc::new(Control {
         epoch: Instant::now(),
+        epoch_os_ns: crate::os_clock::os_monotonic_ns(),
         stopping: AtomicBool::new(false),
         bind_loopback_only: endpoints.bind_loopback_only,
         udp_port_pinned: endpoints.udp_port_pinned,
@@ -350,6 +351,9 @@ impl RunningServer {
                 steamvr_exit_generation: AtomicU64::new(0),
                 autobone_tx: Mutex::new(autobone_tx),
                 autobone_active: Mutex::new(None),
+                driver_fallback_status: Mutex::new(
+                    super::types::DriverFallbackStatusSnapshot::default(),
+                ),
             }),
         };
 

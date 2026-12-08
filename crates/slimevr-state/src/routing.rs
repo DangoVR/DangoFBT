@@ -166,6 +166,98 @@ impl SettingsProfile {
         self.flag("driverConfig", "keepOutputOnExit")
     }
 
+    pub fn driver_controller_tracking_fallback(&self) -> bool {
+        self.flag("driverConfig", "controllerTrackingFallback")
+    }
+
+    pub fn driver_controller_tracking_fallback_pose_deadzone(&self) -> f32 {
+        self.field("driverConfig", "controllerTrackingFallbackPoseDeadzone")
+            .as_f32()
+            .expect("validated controllerTrackingFallbackPoseDeadzone")
+    }
+
+    pub fn driver_controller_tracking_fallback_interpolation(&self) -> bool {
+        self.flag("driverConfig", "controllerTrackingFallbackInterpolation")
+    }
+
+    pub fn driver_controller_tracking_fallback_interpolation_range(&self) -> f32 {
+        self.field(
+            "driverConfig",
+            "controllerTrackingFallbackInterpolationRange",
+        )
+        .as_f32()
+        .expect("validated controllerTrackingFallbackInterpolationRange")
+    }
+
+    /// Atomically validates and applies an explicit-presence driver settings patch.
+    pub fn apply_driver_settings_patch(
+        &mut self,
+        patch: slimevr_domain::DriverSettingsPatch,
+    ) -> Result<bool, crate::ConfigError> {
+        let next_dz = patch
+            .controller_tracking_fallback_pose_deadzone
+            .unwrap_or_else(|| self.driver_controller_tracking_fallback_pose_deadzone());
+        let next_range = patch
+            .controller_tracking_fallback_interpolation_range
+            .unwrap_or_else(|| self.driver_controller_tracking_fallback_interpolation_range());
+        crate::config::validate_driver_fallback_range(next_dz, next_range)?;
+
+        let mut changed = false;
+        if let Some(enabled) = patch.enabled
+            && enabled != self.driver_enabled()
+        {
+            self.set_field("driverConfig", "enabled", enabled.into());
+            changed = true;
+        }
+        if let Some(send_velocity) = patch.send_velocity
+            && send_velocity != self.driver_send_velocity()
+        {
+            self.set_field("driverConfig", "sendVelocity", send_velocity.into());
+            changed = true;
+        }
+        if let Some(fallback) = patch.controller_tracking_fallback
+            && fallback != self.driver_controller_tracking_fallback()
+        {
+            self.set_field(
+                "driverConfig",
+                "controllerTrackingFallback",
+                fallback.into(),
+            );
+            changed = true;
+        }
+        if let Some(dz) = patch.controller_tracking_fallback_pose_deadzone
+            && (dz - self.driver_controller_tracking_fallback_pose_deadzone()).abs() > 1e-6
+        {
+            self.set_field(
+                "driverConfig",
+                "controllerTrackingFallbackPoseDeadzone",
+                crate::config::float(dz)?,
+            );
+            changed = true;
+        }
+        if let Some(interp) = patch.controller_tracking_fallback_interpolation
+            && interp != self.driver_controller_tracking_fallback_interpolation()
+        {
+            self.set_field(
+                "driverConfig",
+                "controllerTrackingFallbackInterpolation",
+                interp.into(),
+            );
+            changed = true;
+        }
+        if let Some(range) = patch.controller_tracking_fallback_interpolation_range
+            && (range - self.driver_controller_tracking_fallback_interpolation_range()).abs() > 1e-6
+        {
+            self.set_field(
+                "driverConfig",
+                "controllerTrackingFallbackInterpolationRange",
+                crate::config::float(range)?,
+            );
+            changed = true;
+        }
+        Ok(changed)
+    }
+
     pub fn vmc_enabled(&self) -> bool {
         self.flag("vmcConfig", "enabled")
     }

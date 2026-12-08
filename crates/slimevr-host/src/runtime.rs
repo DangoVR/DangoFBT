@@ -24,6 +24,7 @@ pub use subscriptions::{
 )]
 pub(super) use types::HostResult;
 pub use types::{
-    DiscoveredOscQueryTarget, HostOptions, PendingWifiDevice, StartupError, StartupStage,
-    VmcStatusSnapshot, VrchatOscStatusSnapshot, VrchatOscTrackingDataState, WIFI_DISCOVERY_WINDOW,
+    DiscoveredOscQueryTarget, DriverFallbackHandStatus, DriverFallbackStatusSnapshot, HostOptions,
+    PendingWifiDevice, StartupError, StartupStage, VmcStatusSnapshot, VrchatOscStatusSnapshot,
+    VrchatOscTrackingDataState, WIFI_DISCOVERY_WINDOW,
 };

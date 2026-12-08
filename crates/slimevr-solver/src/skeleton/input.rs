@@ -149,6 +149,19 @@ impl Input {
         self.source.rotation_active.then_some(self.source.rotation)
     }
 
+    /// Returns the latest un-leaded sample (zero input prediction lead) for fallback kinematics.
+    pub(super) fn unpredicted_sample(&self, seed: Orientation) -> InputSample {
+        let mut out = self.source;
+        if out.rotation_active {
+            if let Some(filter) = &self.filter {
+                out.rotation = filter.rot_target;
+            }
+        } else {
+            out.rotation = seed;
+        }
+        out
+    }
+
     pub(super) fn reset_filter(&mut self) {
         self.filter = None;
     }

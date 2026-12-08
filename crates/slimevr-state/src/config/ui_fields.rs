@@ -321,6 +321,32 @@ pub(super) const UI_FIELDS: &[(&str, &str, UiField)] = {
             "driverConfig.keepOutputOnExit",
             Flag,
         ),
+        (
+            "driverControllerTrackingFallback",
+            "driverConfig.controllerTrackingFallback",
+            Flag,
+        ),
+        (
+            "driverControllerTrackingFallbackPoseDeadzone",
+            "driverConfig.controllerTrackingFallbackPoseDeadzone",
+            Decimal(
+                super::settings::FALLBACK_DEADZONE_MIN_M as f64,
+                super::settings::FALLBACK_DEADZONE_MAX_M as f64,
+            ),
+        ),
+        (
+            "driverControllerTrackingFallbackInterpolation",
+            "driverConfig.controllerTrackingFallbackInterpolation",
+            Flag,
+        ),
+        (
+            "driverControllerTrackingFallbackInterpolationRange",
+            "driverConfig.controllerTrackingFallbackInterpolationRange",
+            Decimal(
+                super::settings::FALLBACK_INTERP_RANGE_MIN_M as f64,
+                super::settings::FALLBACK_INTERP_RANGE_MAX_M as f64,
+            ),
+        ),
         ("vrcEnabled", "vrcOscConfig.enabled", Flag),
         ("vrcOscQuery", "vrcOscConfig.useManualNetwork", InvertedFlag),
         ("vrcHost", "vrcOscConfig.address", Address),
@@ -353,6 +379,19 @@ impl SettingsProfile {
     pub fn set_ui_value_json(&mut self, key: &str, json: &str) -> Result<bool, ConfigError> {
         let (path, rule) = find_ui_field(key)?;
         let value = parse_ui_value(rule, json)?;
+        if key == "driverControllerTrackingFallbackPoseDeadzone" {
+            let dz = decimal_value(&value)
+                .ok_or_else(|| ConfigError::schema("invalid poseDeadzone"))?
+                as f32;
+            let range = self.driver_controller_tracking_fallback_interpolation_range();
+            super::settings::validate_driver_fallback_range(dz, range)?;
+        } else if key == "driverControllerTrackingFallbackInterpolationRange" {
+            let dz = self.driver_controller_tracking_fallback_pose_deadzone();
+            let range = decimal_value(&value)
+                .ok_or_else(|| ConfigError::schema("invalid interpolationRange"))?
+                as f32;
+            super::settings::validate_driver_fallback_range(dz, range)?;
+        }
         let slot = ui_slot_mut(&mut self.fields, path);
         let changed = if matches!(rule, UiField::Decimal(..)) {
             decimal_value(slot) != decimal_value(&value)
