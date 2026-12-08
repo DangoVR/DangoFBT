@@ -2,19 +2,29 @@ export const TOUCH_TRIGGER_PX = 150;
 export const TOUCH_CAPTURE_PX = 16;
 export const TOUCH_DEADZONE_PX = 14;
 
-export const WHEEL_TRIGGER_PX = 520;
-export const WHEEL_EVENT_CAP_PX = 55;
+export const WHEEL_TRIGGER_PX = 340;
+export const WHEEL_EVENT_CAP_PX = 60;
 export const WHEEL_DEADZONE_PX = 40;
 export const WHEEL_BURST_WINDOW_MS = 50;
-export const WHEEL_BURST_CAP_PX = 85;
-export const WHEEL_IDLE_RESET_MS = 320;
-export const MOUNT_WHEEL_COOLDOWN_MS = 650;
-export const EDGE_REACH_WHEEL_COOLDOWN_MS = 450;
+export const WHEEL_BURST_CAP_PX = 95;
+export const WHEEL_IDLE_RESET_MS = 380;
+export const WHEEL_ENGAGED_HOLD_PX = 125;
+export const WHEEL_ENGAGED_IDLE_RESET_MS = 780;
+export const WHEEL_SWITCH_REARM_GAP_MS = 280;
+export const MOUNT_WHEEL_COOLDOWN_MS = 550;
+export const EDGE_REACH_WHEEL_COOLDOWN_MS = 380;
 export const WHEEL_LINE_PX = 28;
 
 export const PULL_MAX_OFFSET_PX = 40;
 
 export type OverscrollDirection = "prev" | "next";
+
+/** Returns the idle reset timeout for the current accumulated wheel pull.
+ *  Small stray nudges snap back quickly, while an engaged half-wheel pull holds long enough
+ *  to bridge the natural finger-reposition pause before the second wheel swipe. */
+export function wheelIdleResetDelayMs(rawPx: number): number {
+  return rawPx >= WHEEL_ENGAGED_HOLD_PX ? WHEEL_ENGAGED_IDLE_RESET_MS : WHEEL_IDLE_RESET_MS;
+}
 
 export function pullProgressRatio(rawPx: number, triggerPx: number, deadzonePx = 0): number {
   const effective = rawPx - deadzonePx;
@@ -99,7 +109,7 @@ export function stepWheelOverscroll(
       ? input.nowMs - state.lastWheelEventAt
       : input.nowMs - state.mountedAt;
     state.lastWheelEventAt = input.nowMs;
-    if (gap < WHEEL_IDLE_RESET_MS || input.nowMs - state.mountedAt < MOUNT_WHEEL_COOLDOWN_MS) {
+    if (gap < WHEEL_SWITCH_REARM_GAP_MS || input.nowMs - state.mountedAt < MOUNT_WHEEL_COOLDOWN_MS) {
       return { action: "noop", scheduleIdleReset: false };
     }
     state.awaitingIdleAfterSwitch = false;

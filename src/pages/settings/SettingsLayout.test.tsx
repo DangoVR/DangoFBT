@@ -12,9 +12,13 @@ import {
   WHEEL_BURST_CAP_PX,
   WHEEL_BURST_WINDOW_MS,
   WHEEL_DEADZONE_PX,
+  WHEEL_ENGAGED_HOLD_PX,
+  WHEEL_ENGAGED_IDLE_RESET_MS,
   WHEEL_EVENT_CAP_PX,
   WHEEL_IDLE_RESET_MS,
+  WHEEL_SWITCH_REARM_GAP_MS,
   WHEEL_TRIGGER_PX,
+  wheelIdleResetDelayMs,
 } from "./settingsOverscroll";
 
 function selectedLinks(node: AccessibilityNode): string[] {
@@ -128,7 +132,8 @@ test("settings wheel overscroll absorbs deadzone, resists 3 notches, and trigger
   }
   expect(pullProgressRatio(state.raw, WHEEL_TRIGGER_PX, WHEEL_DEADZONE_PX)).toBe(0);
 
-  // Three standard 3-line wheel notches must NOT trigger a section switch.
+  // Three standard 3-line wheel notches (~1 half-wheel swipe) must NOT trigger a section switch,
+  // and engages the longer finger-reposition hold delay so a second swipe can complete it.
   const fresh = createWheelOverscrollState(mountedAt);
   for (let i = 0; i < 3; i++) {
     const res = stepWheelOverscroll(fresh, {
@@ -141,15 +146,20 @@ test("settings wheel overscroll absorbs deadzone, resists 3 notches, and trigger
   }
   expect(fresh.raw).toBe(3 * WHEEL_EVENT_CAP_PX);
   expect(fresh.raw).toBeLessThan(WHEEL_TRIGGER_PX);
+  expect(fresh.raw).toBeGreaterThanOrEqual(WHEEL_ENGAGED_HOLD_PX);
+  expect(wheelIdleResetDelayMs(WHEEL_EVENT_CAP_PX)).toBe(WHEEL_IDLE_RESET_MS);
+  expect(wheelIdleResetDelayMs(fresh.raw)).toBe(WHEEL_ENGAGED_IDLE_RESET_MS);
 
-  // Sustained deliberate wheel notches reach the threshold and navigate.
+  // A second 3-notch half-wheel swipe after a natural 500ms finger-reposition pause finishes the switch.
+  const secondSwipeStart = t0 + 3 * (WHEEL_BURST_WINDOW_MS + 20) + 500;
+  expect(500).toBeLessThan(wheelIdleResetDelayMs(fresh.raw));
   let navigated = false;
-  for (let i = 3; i < 12; i++) {
+  for (let i = 0; i < 3; i++) {
     const res = stepWheelOverscroll(fresh, {
       ...base,
       deltaMode: "lines",
       deltaY: 3,
-      nowMs: t0 + i * (WHEEL_BURST_WINDOW_MS + 20),
+      nowMs: secondSwipeStart + i * (WHEEL_BURST_WINDOW_MS + 20),
     });
     if (res.action === "navigate") {
       expect(res.dir).toBe("next");
@@ -231,23 +241,23 @@ test("settings wheel overscroll isolates gestures after a switch until an idle g
   }
   expect(switchedState.awaitingIdleAfterSwitch).toBe(true);
 
-  // Once the user pauses for >= WHEEL_IDLE_RESET_MS, a fresh gesture accumulates normally.
-  const freshStart = t + WHEEL_IDLE_RESET_MS;
+  // Once the user pauses for >= WHEEL_SWITCH_REARM_GAP_MS, a fresh gesture accumulates normally.
+  const freshStart = t + WHEEL_SWITCH_REARM_GAP_MS;
   const firstFresh = stepWheelOverscroll(switchedState, { ...base, deltaY: 50, nowMs: freshStart });
   expect(switchedState.awaitingIdleAfterSwitch).toBe(false);
   expect(firstFresh.action).toBe("update");
   expect(switchedState.raw).toBe(50);
 
-  // A 300ms+ multi-bucket burst is bounded by WHEEL_BURST_CAP_PX per 50ms window and requires >= 6 windows.
+  // A 150ms multi-bucket burst is bounded by WHEEL_BURST_CAP_PX per 50ms window and requires >= 4 windows.
   const burstState = createWheelOverscrollState(0);
   const startMs = MOUNT_WHEEL_COOLDOWN_MS + 100;
-  for (let windowIdx = 0; windowIdx < 5; windowIdx++) {
+  for (let windowIdx = 0; windowIdx < 3; windowIdx++) {
     const winT = startMs + windowIdx * (WHEEL_BURST_WINDOW_MS + 10);
     for (let j = 0; j < 6; j++) {
       const res = stepWheelOverscroll(burstState, { ...base, deltaY: 50, nowMs: winT + j * 5 });
       expect(res.action).not.toBe("navigate");
     }
   }
-  expect(burstState.raw).toBe(5 * WHEEL_BURST_CAP_PX);
+  expect(burstState.raw).toBe(3 * WHEEL_BURST_CAP_PX);
   expect(burstState.raw).toBeLessThan(WHEEL_TRIGGER_PX);
 });

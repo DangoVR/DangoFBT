@@ -19,8 +19,8 @@ import {
   TOUCH_DEADZONE_PX,
   TOUCH_TRIGGER_PX,
   WHEEL_DEADZONE_PX,
-  WHEEL_IDLE_RESET_MS,
   WHEEL_TRIGGER_PX,
+  wheelIdleResetDelayMs,
   type OverscrollDirection,
 } from "./settingsOverscroll";
 import { ResetsSettings, TrackersSettings, TrackingSettings } from "./TrackingAndResetsSettings";
@@ -141,12 +141,12 @@ function SettingsContent(
     }
   }
 
-  function scheduleWheelIdleReset() {
+  function scheduleWheelIdleReset(rawPx: number) {
     clearWheelTimer();
     wheelResetTimer = setTimeout(() => {
       wheelResetTimer = null;
       resetPull();
-    }, WHEEL_IDLE_RESET_MS);
+    }, wheelIdleResetDelayMs(rawPx));
   }
 
   function resetPull() {
@@ -207,7 +207,7 @@ function SettingsContent(
     }
     switch (result.action) {
       case "noop":
-        if (result.scheduleIdleReset) scheduleWheelIdleReset();
+        if (result.scheduleIdleReset) scheduleWheelIdleReset(wheelState.raw);
         return;
       case "reset":
         resetPull();
@@ -226,7 +226,7 @@ function SettingsContent(
         pullDir.set(result.dir);
         pullRaw.set(result.raw);
         pullOffset.set(result.offset);
-        if (result.scheduleIdleReset) scheduleWheelIdleReset();
+        if (result.scheduleIdleReset) scheduleWheelIdleReset(result.raw);
         return;
     }
   }
