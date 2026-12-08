@@ -44,6 +44,8 @@ Both desktop IPC (`AF_UNIX` `SlimeVRRpc`, little-endian `u32` total-length frami
 | `TrackingChecklistRequest` | Rewrite, Legacy | Replies `TrackingChecklistResponse` with active checklist steps and validity. |
 | `StatusSystemRequest` | Legacy | Replies `StatusSystemResponse`. |
 | `BoneRoutingSettingsRequest` | Rewrite | Replies `BoneRoutingSettingsResponse` and subscribes the session to live routing broadcasts whenever routing or output states change. |
+| `DriverSettingsRequest` (`114`) | Rewrite | Replies `DriverSettingsResponse` (`115`) and subscribes the session to live driver settings broadcasts. For un-negotiated driver peers, `controller_tracking_fallback` is projected as `false` for safety. |
+| `ChangeDriverSettingsRequest` (`116`) | Rewrite | Atomically updates `driverConfig` settings with physical slot-presence decoding (legacy 2-field clients preserve fallback config; toggle-only clients preserve ranges; full snapshots validate `0.05..=2.0 m` deadzone, `0.10..=4.0 m` range, and `>= 0.05 m` gap) and broadcasts updated `DriverSettingsResponse` (`115`). |
 | `StartTelemetryRequest` / `StopTelemetryRequest` | Rewrite | Toggles session telemetry and emits `TelemetryUpdateResponse` with live tracker counts. |
 | `AutoBoneProcessRequest` (`RECORD` / `PROCESS`) | Rewrite | Starts AutoBone recording or advances recording to optimization, subscribing the session to live `AutoBoneProcessStatusResponse` progress and final `AutoBoneEpochResponse` proportion estimates (`SAVE`/`NONE` complete immediately with `success = false`). |
 | `AutoBoneStopRecordingRequest` | Rewrite | Finishes an active AutoBone recording early and starts optimization. |
@@ -75,3 +77,11 @@ A shared `DriverRegistry` spans all `AF_UNIX` and WebSocket driver sessions in a
 - Duplicate active `driver_name` handshakes are rejected with `HandshakeStatus::RejectedDuplicate`.
 - Each registered `hardware_identifier` is owned exclusively by the claiming driver session; another driver session attempting to claim the same `hardware_identifier` receives `AddTrackerStatus::Error`.
 - Closing or dropping a driver session releases its driver name and all owned hardware IDs.
+
+### Negotiated `EXT_FALLBACK_V1` Extension (Desktop IPC)
+
+Over desktop `AF_UNIX` `SlimeVRRpc`, the bundled `slimevr_rust` OpenVR driver and `slimevr-host` negotiate `EXT_FALLBACK_V1` (`namespace = 0x534C5253`, `flag = 1 << 0`) via trailing slots on `HandshakeRequest` (`2`) and `HandshakeResponse` (`3`):
+
+- `SkeletonUpdate` (`9`) carries trailing 8-byte-aligned `SkeletonSyncMeta` (`pose_sequence`, `calibration_generation`, `solved_at_ns`, `fallback_revision`) and substitutes un-leaded solved poses for eligible hand bones.
+- `FallbackEligibilityUpdate` (`DriverMessage` `240`, Server → Driver) carries authoritative per-hand eligibility, `source_epoch`, circular-dependency filtering, bounded `Full`-reset calibration tickets, and effective fallback settings.
+- `FallbackStatusUpdate` (`DriverMessage` `241`, Driver → Server) reports hook lifecycle status, per-hand runtime state/reason, bound controller serial, virtual-hand suppression state, and divergence at 2 Hz or on state transition.
