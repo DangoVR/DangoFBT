@@ -160,8 +160,10 @@ impl World {
         if matches!(kind, ResetKind::Full) {
             self.heading.on_full_reset();
             self.calibration.last_full_reset = Some(at);
-            if let Some(head_rot) = head_reset_orientation {
-                solver.reset_floor_level_if_standing(Some(head_rot));
+            if let Some(head_rot) = head_reset_orientation
+                && solver.reset_floor_level_if_standing(Some(head_rot))
+            {
+                self.handoff_record_floor_level(solver.floor_level().0);
             }
         }
         match kind {
@@ -196,7 +198,7 @@ impl World {
                 input.calibration.heading_alignment = input.manual_mounting.into_space();
                 input.yaw_smoothing = None;
             }
-            self.invalidate_stay_aligned_mounting(key, true);
+            self.invalidate_continuous_calibration_mounting(key, true);
             if let Some(input) = self.inputs.get_mut(&key) {
                 input.position = input.effective_position(bone);
             }
@@ -219,6 +221,7 @@ impl World {
             self.sync_bone(bone, solver);
         }
         solver.reset_filters();
+        self.handoff_clear_all();
         if saved {
             Change::Persistent
         } else {
@@ -263,7 +266,7 @@ impl World {
     ) -> bool {
         let mut saved = false;
         let mut any_mounting_applied = false;
-        let stay_aligned = self.profiles.stay_aligned_enabled;
+        let applying = self.continuous_calibration_applying();
         for index in 0..self.calibration.reset_keys.len() {
             let key = self.calibration.reset_keys[index];
             let reset = self.calibration.reset_scratch[index];
@@ -309,11 +312,11 @@ impl World {
                 *telemetry.row_revision = rev;
             }
             if mounting_invalidated {
-                self.invalidate_stay_aligned_mounting(key, !reset.mounting_applied);
+                self.invalidate_continuous_calibration_mounting(key, !reset.mounting_applied);
             } else if drift_only {
-                self.invalidate_stay_aligned_drift(key);
+                self.invalidate_continuous_calibration_drift(key);
             } else if let Some(input) = self.inputs.get_mut(&key) {
-                input.recalibrate(stay_aligned);
+                input.recalibrate(applying);
             }
             let assigned = self.trackers.get(key).and_then(|row| row.assigned_bone);
             if let Some(input) = self.inputs.get_mut(&key) {
@@ -338,6 +341,16 @@ impl World {
                     .expect("reset target remained registered");
             }
             let clear_mounting = matches!(kind, Some(ResetKind::ClearMounting));
+            let final_heading = reset
+                .yaw_smoothing
+                .map_or(reset.calibration.heading_correction, |s| s.to);
+            if clear_mounting {
+                self.handoff_clear_tracker(key);
+            } else if matches!(kind, Some(ResetKind::Full | ResetKind::Yaw))
+                || reset.mounting_applied
+            {
+                self.handoff_record_tracker(key, Some(final_heading));
+            }
             let save_enabled = self.profiles.settings.save_mounting_reset();
             let save_mounting = save_enabled
                 && reset.mounting_applied
@@ -383,7 +396,7 @@ impl World {
                         }
                     } else if save_full {
                         let attitude = Some(reset.calibration.attitude_alignment.xyzw());
-                        let heading = Some(reset.calibration.heading_correction.xyzw());
+                        let heading = Some(final_heading.xyzw());
                         if config.full_reset_attitude != attitude {
                             config.full_reset_attitude = attitude;
                             saved = true;
@@ -393,7 +406,7 @@ impl World {
                             saved = true;
                         }
                     } else if save_yaw {
-                        let heading = Some(reset.calibration.heading_correction.xyzw());
+                        let heading = Some(final_heading.xyzw());
                         if config.heading_correction != heading {
                             config.heading_correction = heading;
                             saved = true;
@@ -456,6 +469,7 @@ impl World {
                         saved = true;
                     }
                 }
+                self.handoff_record_tracker(key, None);
             }
         }
         saved
@@ -475,7 +489,7 @@ impl World {
                 .iter()
                 .filter_map(|(&key, input)| input.yaw_smoothing.is_some().then_some(key)),
         );
-        let stay_aligned = self.profiles.stay_aligned_enabled;
+        let applying = self.continuous_calibration_applying();
         let mut completed_any = false;
         for index in 0..self.calibration.reset_keys.len() {
             let key = self.calibration.reset_keys[index];
@@ -504,7 +518,7 @@ impl World {
                 input.yaw_smoothing = None;
                 completed_any = true;
             }
-            input.recalibrate(stay_aligned);
+            input.recalibrate(applying);
             input.position = input.effective_position(assigned);
             let display_orientation = if assigned.is_some() {
                 input.calibrated

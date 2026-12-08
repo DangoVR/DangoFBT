@@ -1516,13 +1516,13 @@ mod tests {
     }
 
     #[test]
-    fn raw_history_replay_calibrates_joint_axes_when_stay_aligned_disabled() {
+    fn raw_history_replay_calibrates_joint_axes_when_continuous_calibration_disabled() {
         let mut mgr = Joint2DofManager::default();
         let mut filter = HeadingFilter::default();
         let mount_offset = 16.0_f32.to_radians();
         let cal_solved = TrackerCalibration::default();
 
-        // Record 5 s of flexion while Stay Aligned is OFF (global_enabled = false).
+        // Record 5 s of flexion while Continuous Calibration is OFF (global_enabled = false).
         for tick in 0..250 {
             let t = tick as f32 * 0.02;
             let q_thigh_true =

@@ -9,6 +9,20 @@ import { AboutSettings, AdvancedSettings, ConnectionDiagnosticsSettings, LogsSet
 import { MaintenanceSettings } from "./MaintenanceSettings";
 import { DriverSettings, RoutingSettings, VmcSettings, VrchatOscSettings, VrcWarningsSettings } from "./IntegrationsSettings";
 import { getOrderedSettingsSections, SettingsLayout } from "./SettingsLayout";
+import {
+  createWheelOverscrollState,
+  dampedPullOffset,
+  pullProgressRatio,
+  resetWheelOverscrollState,
+  stepWheelOverscroll,
+  TOUCH_CAPTURE_PX,
+  TOUCH_DEADZONE_PX,
+  TOUCH_TRIGGER_PX,
+  WHEEL_DEADZONE_PX,
+  WHEEL_IDLE_RESET_MS,
+  WHEEL_TRIGGER_PX,
+  type OverscrollDirection,
+} from "./settingsOverscroll";
 import { ResetsSettings, TrackersSettings, TrackingSettings } from "./TrackingAndResetsSettings";
 import { SerialSettings } from "./UtilitiesSettings";
 import type { ScrollEdgeState } from "./SettingsControls";
@@ -24,7 +38,7 @@ export interface SettingsRouterProps {
   onRequestAndroidNotificationPermission?: () => Promise<void>;
   onOpenAndroidNotificationSettings?: () => Promise<void>;
   buildInfo?: AppBuildInfo;
-  stayAlignedSlot?: () => JSX.Element;
+  continuousCalibrationSlot?: () => JSX.Element;
   firmwareToolSlot?: () => JSX.Element;
 }
 
@@ -63,27 +77,19 @@ function page(section: Section, props: SettingsRouterProps, onScrollEdge?: (edge
     case "logs": return <LogsSettings store={props.store} settings={props.settings} onScrollEdge={onScrollEdge} />;
     case "diagnostics": return <ConnectionDiagnosticsSettings store={props.store} settings={props.settings} />;
     case "about": return <AboutSettings store={props.store} settings={props.settings} buildInfo={props.buildInfo} />;
-    case "stay-aligned": return props.stayAlignedSlot?.() ?? <Text class="text-muted-foreground">{props.store.t("settings-host-feature_unavailable", { feature: props.store.t("settings-sidebar-stay_aligned") })}</Text>;
+    case "continuous-calibration": return props.continuousCalibrationSlot?.() ?? <Text class="text-muted-foreground">{props.store.t("settings-host-feature_unavailable", { feature: props.store.t("settings-sidebar-continuous_calibration") })}</Text>;
     case "firmware-tool": return props.firmwareToolSlot?.() ?? <Text class="text-muted-foreground">{props.store.t("settings-host-feature_unavailable", { feature: props.store.t("settings-sidebar-firmware-tool") })}</Text>;
   }
 }
 
-const TOUCH_TRIGGER_PX = 92;
-const WHEEL_TRIGGER_PX = 200;
-const PULL_MAX_OFFSET_PX = 56;
-const WHEEL_IDLE_RESET_MS = 380;
-const MOUNT_WHEEL_COOLDOWN_MS = 320;
-const EDGE_REACH_WHEEL_COOLDOWN_MS = 220;
-const WHEEL_LINE_PX = 28;
-const WHEEL_EVENT_CAP_PX = 75;
-
-function dampedPullOffset(rawPx: number, triggerPx: number): number {
-  if (rawPx <= 0) return 0;
-  const normalized = rawPx / triggerPx;
-  return Math.min(PULL_MAX_OFFSET_PX, (PULL_MAX_OFFSET_PX * normalized) / (0.65 + normalized));
-}
-
-function SettingsContent(props: SettingsRouterProps & { section: Section }) {
+function SettingsContent(
+  props: SettingsRouterProps & {
+    section: Section;
+    awaitingIdleAfterSwitch: boolean;
+    onWheelSectionSwitch: () => void;
+    onWheelIdleCleared: () => void;
+  },
+) {
   const route = (): SettingsRoute => `/settings/${props.section}`;
   const capabilities = getPlatformCapabilities();
   const supported = () => isSettingsRouteSupported(route(), capabilities);
@@ -100,26 +106,26 @@ function SettingsContent(props: SettingsRouterProps & { section: Section }) {
     return idx >= 0 && idx + 1 < orderedSections.length ? orderedSections[idx + 1]! : null;
   });
 
-  const mountedAt = Date.now();
+  const wheelState = createWheelOverscrollState(Date.now(), props.awaitingIdleAfterSwitch);
   let atTop = true;
   let atBottom = true;
-  let topReachedAt = 0;
-  let bottomReachedAt = 0;
   let scrollY = 0;
   let viewportHeight = 0;
   let contentHeight = 0;
   let touchStartAtTop = false;
   let touchStartAtBottom = false;
-  let activeDragDir: "prev" | "next" | null = null;
+  let activeDragDir: OverscrollDirection | null = null;
   let wheelResetTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const pullDir = signal<"prev" | "next" | null>(null);
+  const pullDir = signal<OverscrollDirection | null>(null);
   const pullMode = signal<"touch" | "wheel">("touch");
   const pullRaw = signal(0);
   const pullOffset = signal(0);
   const activeTriggerPx = () => (pullMode() === "wheel" ? WHEEL_TRIGGER_PX : TOUCH_TRIGGER_PX);
-  const pullProgress = computed(() => Math.min(1, pullRaw() / activeTriggerPx()));
+  const activeDeadzonePx = () => (pullMode() === "wheel" ? WHEEL_DEADZONE_PX : TOUCH_DEADZONE_PX);
+  const pullProgress = computed(() => pullProgressRatio(pullRaw(), activeTriggerPx(), activeDeadzonePx()));
   const pullReady = computed(() => pullRaw() >= activeTriggerPx());
+  const pullVisible = computed(() => pullRaw() > activeDeadzonePx());
   const pullTranslateY = computed(() => {
     const dir = pullDir();
     const offset = pullOffset();
@@ -135,8 +141,17 @@ function SettingsContent(props: SettingsRouterProps & { section: Section }) {
     }
   }
 
+  function scheduleWheelIdleReset() {
+    clearWheelTimer();
+    wheelResetTimer = setTimeout(() => {
+      wheelResetTimer = null;
+      resetPull();
+    }, WHEEL_IDLE_RESET_MS);
+  }
+
   function resetPull() {
     clearWheelTimer();
+    resetWheelOverscrollState(wheelState);
     activeDragDir = null;
     pullDir.set(null);
     pullRaw.set(0);
@@ -149,8 +164,8 @@ function SettingsContent(props: SettingsRouterProps & { section: Section }) {
 
   function setEdgeState(nextAtTop: boolean, nextAtBottom: boolean) {
     const now = Date.now();
-    if (nextAtTop && !atTop) topReachedAt = now;
-    if (nextAtBottom && !atBottom) bottomReachedAt = now;
+    if (nextAtTop && !atTop) wheelState.topReachedAt = now;
+    if (nextAtBottom && !atBottom) wheelState.bottomReachedAt = now;
     atTop = nextAtTop;
     atBottom = nextAtBottom;
     if ((pullDir() === "prev" && !atTop) || (pullDir() === "next" && !atBottom)) {
@@ -176,59 +191,44 @@ function SettingsContent(props: SettingsRouterProps & { section: Section }) {
   }
 
   function handleWheel(e: WheelEvent) {
-    const rawDy = e.deltaMode === "lines" ? e.delta.y * WHEEL_LINE_PX : e.delta.y;
-    if (Math.abs(rawDy) < 0.5) return;
-    if (Math.abs(e.delta.x) > Math.abs(e.delta.y) * 1.4) return;
-    const now = Date.now();
-    if (now - mountedAt < MOUNT_WHEEL_COOLDOWN_MS) return;
-
-    const dir: "prev" | "next" = rawDy < 0 ? "prev" : "next";
-    const currentDir = pullDir();
-    const step = Math.min(WHEEL_EVENT_CAP_PX, Math.abs(rawDy));
-
-    // Scrolling opposite to an active overscroll pull smoothly unwinds it.
-    if (currentDir !== null && currentDir !== dir) {
-      const remaining = Math.max(0, pullRaw() - step * 1.5);
-      if (remaining <= 1) {
+    const wasAwaitingIdle = wheelState.awaitingIdleAfterSwitch;
+    const result = stepWheelOverscroll(wheelState, {
+      deltaX: e.delta.x,
+      deltaY: e.delta.y,
+      deltaMode: e.deltaMode,
+      nowMs: Date.now(),
+      atTop,
+      atBottom,
+      hasPrev: prevSection() !== null,
+      hasNext: nextSection() !== null,
+    });
+    if (wasAwaitingIdle && !wheelState.awaitingIdleAfterSwitch) {
+      props.onWheelIdleCleared();
+    }
+    switch (result.action) {
+      case "noop":
+        if (result.scheduleIdleReset) scheduleWheelIdleReset();
+        return;
+      case "reset":
         resetPull();
-      } else {
-        pullRaw.set(remaining);
-        pullOffset.set(dampedPullOffset(remaining, WHEEL_TRIGGER_PX));
-        clearWheelTimer();
-        wheelResetTimer = setTimeout(() => {
-          wheelResetTimer = null;
-          resetPull();
-        }, WHEEL_IDLE_RESET_MS);
+        return;
+      case "navigate": {
+        const target = result.dir === "prev" ? prevSection() : nextSection();
+        resetPull();
+        if (target) {
+          props.onWheelSectionSwitch();
+          props.router.navigate(target.route);
+        }
+        return;
       }
-      return;
+      case "update":
+        pullMode.set("wheel");
+        pullDir.set(result.dir);
+        pullRaw.set(result.raw);
+        pullOffset.set(result.offset);
+        if (result.scheduleIdleReset) scheduleWheelIdleReset();
+        return;
     }
-
-    if (dir === "prev") {
-      if (!atTop || prevSection() === null) return;
-      if (now - topReachedAt < EDGE_REACH_WHEEL_COOLDOWN_MS) return;
-    } else {
-      if (!atBottom || nextSection() === null) return;
-      if (now - bottomReachedAt < EDGE_REACH_WHEEL_COOLDOWN_MS) return;
-    }
-
-    const nextRaw = pullRaw() + step;
-    pullMode.set("wheel");
-    pullDir.set(dir);
-    pullRaw.set(nextRaw);
-    pullOffset.set(dampedPullOffset(nextRaw, WHEEL_TRIGGER_PX));
-
-    if (nextRaw >= WHEEL_TRIGGER_PX) {
-      const target = dir === "prev" ? prevSection() : nextSection();
-      resetPull();
-      if (target) props.router.navigate(target.route);
-      return;
-    }
-
-    clearWheelTimer();
-    wheelResetTimer = setTimeout(() => {
-      wheelResetTimer = null;
-      resetPull();
-    }, WHEEL_IDLE_RESET_MS);
   }
 
   const panResponder = PanResponder.create({
@@ -239,12 +239,12 @@ function SettingsContent(props: SettingsRouterProps & { section: Section }) {
     },
     onStartShouldSetPanResponder: () => false,
     onMoveShouldSetPanResponderCapture: (_e, g) => {
-      if (Math.abs(g.dy) < 10 || Math.abs(g.dy) <= Math.abs(g.dx) * 1.35) return false;
-      if (g.dy > 10 && touchStartAtTop && atTop && prevSection() !== null) {
+      if (Math.abs(g.dy) < TOUCH_CAPTURE_PX || Math.abs(g.dy) <= Math.abs(g.dx) * 1.35) return false;
+      if (g.dy > TOUCH_CAPTURE_PX && touchStartAtTop && atTop && prevSection() !== null) {
         activeDragDir = "prev";
         return true;
       }
-      if (g.dy < -10 && touchStartAtBottom && atBottom && nextSection() !== null) {
+      if (g.dy < -TOUCH_CAPTURE_PX && touchStartAtBottom && atBottom && nextSection() !== null) {
         activeDragDir = "next";
         return true;
       }
@@ -253,17 +253,17 @@ function SettingsContent(props: SettingsRouterProps & { section: Section }) {
     onPanResponderTerminationRequest: () => false,
     onPanResponderMove: (_e, g) => {
       if (activeDragDir === null) return;
-      const raw = activeDragDir === "prev" ? Math.max(0, g.dy - 8) : Math.max(0, -g.dy - 8);
+      const raw = activeDragDir === "prev" ? Math.max(0, g.dy) : Math.max(0, -g.dy);
       pullMode.set("touch");
-      if (raw <= 0) {
+      if (raw <= TOUCH_DEADZONE_PX) {
         pullDir.set(null);
-        pullRaw.set(0);
+        pullRaw.set(raw);
         pullOffset.set(0);
         return;
       }
       pullDir.set(activeDragDir);
       pullRaw.set(raw);
-      pullOffset.set(dampedPullOffset(raw, TOUCH_TRIGGER_PX));
+      pullOffset.set(dampedPullOffset(raw, TOUCH_TRIGGER_PX, TOUCH_DEADZONE_PX));
     },
     onPanResponderRelease: () => {
       const dir = activeDragDir;
@@ -313,7 +313,7 @@ function SettingsContent(props: SettingsRouterProps & { section: Section }) {
               {label()}
             </Text>
           </View>
-          <View class="h-1 w-full flex-row overflow-hidden rounded-full bg-secondary">
+          <View class="h-1.5 w-full flex-row overflow-hidden rounded-full bg-secondary">
             <View
               class={`h-full rounded-full ${ready() ? "bg-primary" : "bg-primary/65"}`}
               style={{ flexGrow: pullProgress(), flexShrink: 0, flexBasis: 0 }}
@@ -371,10 +371,10 @@ function SettingsContent(props: SettingsRouterProps & { section: Section }) {
           {page(props.section, props, handleOwnScrollEdge)}
         </If>
       </View>
-      <If when={pullDir() === "prev" && pullRaw() > 0 ? prevSection() : null}>
+      <If when={pullDir() === "prev" && pullVisible() ? prevSection() : null}>
         {(prev) => renderPullIndicator("prev", prev())}
       </If>
-      <If when={pullDir() === "next" && pullRaw() > 0 ? nextSection() : null}>
+      <If when={pullDir() === "next" && pullVisible() ? nextSection() : null}>
         {(next) => renderPullIndicator("next", next())}
       </If>
     </View>
@@ -385,19 +385,29 @@ function SettingsContent(props: SettingsRouterProps & { section: Section }) {
 export function SettingsRouter(props: SettingsRouterProps) {
   const section = () => routes.get(props.router.route()) ?? "tracking";
   const route = (): SettingsRoute => `/settings/${section()}`;
+  let pendingWheelIdleAfterSwitch = false;
   return (
     <SettingsLayout router={props.router} route={route()} t={props.store.t}>
       <Each of={[section()]} key={(item) => item}>
-        {(selected) => (
-          <SettingsContent store={props.store} router={props.router} settings={props.settings}
-            onPreviewResetSound={props.onPreviewResetSound}
-            onPreviewSoundSlot={props.onPreviewSoundSlot}
-            androidNotificationPermission={props.androidNotificationPermission}
-            onRequestAndroidNotificationPermission={props.onRequestAndroidNotificationPermission}
-            onOpenAndroidNotificationSettings={props.onOpenAndroidNotificationSettings}
-            buildInfo={props.buildInfo}
-            stayAlignedSlot={props.stayAlignedSlot} firmwareToolSlot={props.firmwareToolSlot} section={selected()} />
-        )}
+        {(selected) => {
+          const awaitingIdle = pendingWheelIdleAfterSwitch;
+          pendingWheelIdleAfterSwitch = false;
+          return (
+            <SettingsContent store={props.store} router={props.router} settings={props.settings}
+              onPreviewResetSound={props.onPreviewResetSound}
+              onPreviewSoundSlot={props.onPreviewSoundSlot}
+              androidNotificationPermission={props.androidNotificationPermission}
+              onRequestAndroidNotificationPermission={props.onRequestAndroidNotificationPermission}
+              onOpenAndroidNotificationSettings={props.onOpenAndroidNotificationSettings}
+              buildInfo={props.buildInfo}
+              continuousCalibrationSlot={props.continuousCalibrationSlot} firmwareToolSlot={props.firmwareToolSlot}
+              section={selected()}
+              awaitingIdleAfterSwitch={awaitingIdle}
+              onWheelSectionSwitch={() => { pendingWheelIdleAfterSwitch = true; }}
+              onWheelIdleCleared={() => { pendingWheelIdleAfterSwitch = false; }}
+            />
+          );
+        }}
       </Each>
     </SettingsLayout>
   );

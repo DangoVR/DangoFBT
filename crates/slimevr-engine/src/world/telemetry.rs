@@ -137,6 +137,18 @@ struct ConnectionEventRecord {
     reason: ConnectionEventReason,
 }
 
+/// Un-deadbanded radio signal and cumulative packet-loss counters for one radio tracker.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TrackerRadioSnapshot {
+    pub key: TrackerKey,
+    pub connected: bool,
+    pub rssi_dbm: Option<i8>,
+    /// Rolling 5-second packet loss as a percentage (`0.0..=100.0`).
+    pub loss_pct: Option<f32>,
+    pub total_packets_received: u64,
+    pub total_packets_lost: u64,
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 struct TrackerConnectionState {
     last_rotation_at: Option<MonoTime>,
@@ -144,6 +156,11 @@ struct TrackerConnectionState {
     was_down: bool,
     drop_count: u32,
     eligible: bool,
+    radio_connected: bool,
+    raw_rssi_dbm: Option<i8>,
+    loss_pct: Option<f32>,
+    total_packets_received: u64,
+    total_packets_lost: u64,
 }
 
 #[derive(Debug)]
@@ -177,6 +194,11 @@ impl ConnectionHealthTracker {
         entry.eligible = eligible;
         entry.last_rotation_at = None;
         entry.is_frozen = false;
+        entry.radio_connected = false;
+        entry.raw_rssi_dbm = None;
+        entry.loss_pct = None;
+        entry.total_packets_received = 0;
+        entry.total_packets_lost = 0;
         self.revision = self.revision.wrapping_add(1);
     }
 
@@ -227,6 +249,13 @@ impl ConnectionHealthTracker {
         if !state.eligible {
             return;
         }
+        state.radio_connected = matches!(
+            status,
+            TrackerStatus::Active(ActiveStatus::Ok)
+                | TrackerStatus::Busy
+                | TrackerStatus::Error
+                | TrackerStatus::Occluded
+        );
         let down_reason = match status {
             TrackerStatus::Disconnected => Some(ConnectionEventReason::Disconnected),
             TrackerStatus::Active(ActiveStatus::TimedOut) => Some(ConnectionEventReason::TimedOut),
@@ -336,6 +365,58 @@ impl ConnectionHealthTracker {
             tracker_health,
             events: events.into_boxed_slice(),
         }
+    }
+
+    pub(super) fn record_rssi(&mut self, key: TrackerKey, rssi_dbm: i8) {
+        if let Some(state) = self.trackers.get_mut(&key)
+            && state.eligible
+        {
+            state.raw_rssi_dbm = Some(rssi_dbm);
+        }
+    }
+
+    pub(super) fn record_packet_loss(
+        &mut self,
+        key: TrackerKey,
+        loss_fraction: Option<f32>,
+        total_received: u32,
+        total_lost: u32,
+    ) {
+        if let Some(state) = self.trackers.get_mut(&key)
+            && state.eligible
+        {
+            state.loss_pct = loss_fraction
+                .filter(|v| v.is_finite())
+                .map(|f| (f * 100.0).clamp(0.0, 100.0));
+            state.total_packets_received = u64::from(total_received);
+            state.total_packets_lost = u64::from(total_lost);
+        }
+    }
+
+    pub(super) fn radio_snapshots(&self) -> Vec<TrackerRadioSnapshot> {
+        self.trackers
+            .iter()
+            .filter(|(_, state)| state.eligible)
+            .map(|(&key, state)| TrackerRadioSnapshot {
+                key,
+                connected: state.radio_connected,
+                rssi_dbm: state
+                    .radio_connected
+                    .then_some(state.raw_rssi_dbm)
+                    .flatten(),
+                loss_pct: state.radio_connected.then_some(state.loss_pct).flatten(),
+                total_packets_received: state.total_packets_received,
+                total_packets_lost: state.total_packets_lost,
+            })
+            .collect()
+    }
+}
+
+impl super::World {
+    /// Returns un-deadbanded radio telemetry snapshots for all eligible radio trackers.
+    #[must_use]
+    pub(crate) fn tracker_radio_snapshots(&self) -> Vec<TrackerRadioSnapshot> {
+        self.telemetry.connection_health.radio_snapshots()
     }
 }
 

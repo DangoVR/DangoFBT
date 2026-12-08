@@ -9,7 +9,7 @@ import { createResetFeedbackObserver, type ResetSoundType } from "../desktop";
 import { createEngineStore, type OverviewDelta, type SlimeNativeBridge, type TrackerSummary } from "../store";
 import { resolveTrackerLabel } from "./assignment/BodyAssignmentPage";
 import { createLiveProportionsAdapter } from "./calibration/liveProportions";
-import { formatStayAlignedDegrees, trackerGlyphIcon, trackerName } from "./home/TrackerCard";
+import { formatHeadingDegrees, trackerGlyphIcon, trackerName } from "./home/TrackerCard";
 import { trackerDisplayName } from "./tracker/detailState";
 import { createLiveTrackerDetailSource } from "./tracker/liveDetailSources";
 import { createNativeSettingsBackend } from "./settings/liveSettingsBackend";
@@ -96,13 +96,13 @@ test("trackerGlyphIcon selects headset for HMD, controller for VR hands, and tra
   expect(trackerGlyphIcon(unassignedCtrl)).toBe("controller");
 });
 
-test("formatStayAlignedDegrees matches upstream locale degree units and clamps negative zero", () => {
-  expect(formatStayAlignedDegrees(0, "en")).toBe("0.0 deg");
-  expect(formatStayAlignedDegrees(-0.02, "en")).toBe("0.0 deg");
-  expect(formatStayAlignedDegrees(12.34, "en")).toBe("12.3 deg");
-  expect(formatStayAlignedDegrees(0, "zh-Hans")).toBe("0.0°");
-  expect(formatStayAlignedDegrees(-3.46, "zh-Hant")).toBe("-3.5°");
-  expect(formatStayAlignedDegrees(1.2, "ja")).toBe("1.2°");
+test("formatHeadingDegrees matches upstream locale degree units and clamps negative zero", () => {
+  expect(formatHeadingDegrees(0, "en")).toBe("0.0 deg");
+  expect(formatHeadingDegrees(-0.02, "en")).toBe("0.0 deg");
+  expect(formatHeadingDegrees(12.34, "en")).toBe("12.3 deg");
+  expect(formatHeadingDegrees(0, "zh-Hans")).toBe("0.0°");
+  expect(formatHeadingDegrees(-3.46, "zh-Hant")).toBe("-3.5°");
+  expect(formatHeadingDegrees(1.2, "ja")).toBe("1.2°");
 });
 
 test("liveSettingsBackend supports duplicating and renaming settings and user profiles", async () => {

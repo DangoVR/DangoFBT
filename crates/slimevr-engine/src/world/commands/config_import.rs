@@ -143,8 +143,10 @@ impl World {
         self.calibration.height.cancel();
         self.calibration.height_in_progress = false;
         self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
+        self.handoff_clear_all();
         self.heading.reset_all();
         self.apply_settings(at, solver);
+        self.reset_continuous_calibration_cached_outputs(solver);
         solver.set_proportions(self.profiles.user.skeleton_proportions());
         solver.reset_filters();
 
@@ -252,7 +254,7 @@ impl World {
                     let _ = self.trackers.complete_full_reset(key);
                     self.calibration.resets.mark_restored_full_reset();
                 }
-                self.invalidate_stay_aligned_drift(key);
+                self.invalidate_continuous_calibration_drift(key);
                 let mut updated_pos = None;
                 let mut has_raw_pos = false;
                 if let Some(input) = self.inputs.get_mut(&key) {

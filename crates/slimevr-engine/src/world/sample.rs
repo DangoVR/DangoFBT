@@ -27,9 +27,9 @@ struct ObservedSample {
     resolved_position: Option<(PoseTime, Point<WorldSpace>)>,
     prev_raw_xyzw: Option<[f32; 4]>,
     latest_raw_attitude: Option<Rotation<SensorSpace, TrackingSpace>>,
-    stay_aligned_locked: bool,
-    stay_aligned_yaw_deg: Option<f32>,
-    stay_aligned_sigma_deg: Option<f32>,
+    continuous_calibration_locked: bool,
+    continuous_calibration_yaw_deg: Option<f32>,
+    continuous_calibration_sigma_deg: Option<f32>,
     mounting_mismatch_deg: Option<f32>,
     origin: TransportOrigin,
     linear_accel: Option<Vector<WorldSpace>>,
@@ -77,7 +77,7 @@ impl World {
                 if !keep_resting {
                     input.heading_locked = false;
                 }
-                let locked = keep_resting;
+                let locked = keep_resting && !self.continuous_calibration_bypassed;
                 let disconnected = input.transport_status == TrackerStatus::Disconnected;
                 if matches!(
                     input.transport_status,
@@ -103,11 +103,11 @@ impl World {
                     .expect("watchdog tracker exists");
                 *telemetry.row_revision = revision;
                 *telemetry.tps = 0;
-                *telemetry.stay_aligned_locked = locked;
+                *telemetry.continuous_calibration_locked = locked;
                 if disconnected {
                     *telemetry.ping_ms = None;
-                    *telemetry.stay_aligned_yaw_deg = None;
-                    *telemetry.stay_aligned_sigma_deg = None;
+                    *telemetry.continuous_calibration_yaw_deg = None;
+                    *telemetry.continuous_calibration_sigma_deg = None;
                     *telemetry.mounting_mismatch_deg = None;
                     *telemetry.warmup_state = TrackerWarmupState::Unknown;
                 }
@@ -161,9 +161,9 @@ impl World {
         }
         if !now_present && let Some(telemetry) = self.trackers.telemetry_mut(key) {
             *telemetry.tps = 0;
-            *telemetry.stay_aligned_locked = false;
-            *telemetry.stay_aligned_yaw_deg = None;
-            *telemetry.stay_aligned_sigma_deg = None;
+            *telemetry.continuous_calibration_locked = false;
+            *telemetry.continuous_calibration_yaw_deg = None;
+            *telemetry.continuous_calibration_sigma_deg = None;
             *telemetry.mounting_mismatch_deg = None;
             *telemetry.warmup_state = TrackerWarmupState::Unknown;
             *telemetry.firmware_state = slimevr_state::TrackerFirmwareState::default();
@@ -243,10 +243,10 @@ impl World {
             occ_input.clear_last_sent();
             occ_input.position = occ_input.effective_position(None);
         }
-        let stay_aligned = self.profiles.stay_aligned_enabled;
+        let applying = self.continuous_calibration_applying();
         if let Some(cand_input) = self.inputs.get_mut(&cand_key) {
             cand_input.sync_reliable_reference(Some(Bone::Head));
-            cand_input.recalibrate(stay_aligned);
+            cand_input.recalibrate(applying);
             cand_input.clear_last_sent();
             cand_input.position = cand_input.effective_position(Some(Bone::Head));
         }
@@ -558,7 +558,8 @@ impl World {
         waking: bool,
         sample: &RawSample,
     ) -> ObservedSample {
-        let stay_aligned_enabled = self.profiles.stay_aligned_enabled;
+        let continuous_calibration_enabled = self.profiles.continuous_calibration_enabled;
+        let applying = self.continuous_calibration_applying();
         let tracker = self
             .inputs
             .get_mut(&key)
@@ -615,7 +616,7 @@ impl World {
                 .push(sample.pose_time, raw, prune_cutoff);
             tracker.raw = Some((sample.pose_time, raw));
             tracker.last_rotation_at = Some(sample.captured_at);
-            let yaw = tracker.yaw_correction(stay_aligned_enabled);
+            let yaw = tracker.yaw_correction(applying);
             tracker.calibrated = Some(tracker.calibration.calibrated(raw, yaw));
         }
         let position_updated = sample.position.is_some()
@@ -628,14 +629,16 @@ impl World {
         }
         let tps = tracker.tps.sample(sample.captured_at.0);
         let status = tracker.status();
-        let stay_aligned_locked = tracker.stay_aligned_locked();
-        let stay_aligned_yaw_deg = tracker.stay_aligned_yaw_deg(stay_aligned_enabled);
-        let stay_aligned_sigma_deg = tracker.stay_aligned_sigma_deg(stay_aligned_enabled);
+        let continuous_calibration_locked = tracker.continuous_calibration_locked(applying);
+        let continuous_calibration_yaw_deg =
+            tracker.continuous_calibration_yaw_deg(continuous_calibration_enabled);
+        let continuous_calibration_sigma_deg =
+            tracker.continuous_calibration_sigma_deg(continuous_calibration_enabled);
         let mounting_mismatch_deg =
-            tracker.stay_aligned_mounting_mismatch_deg(stay_aligned_enabled);
+            tracker.continuous_calibration_mounting_mismatch_deg(continuous_calibration_enabled);
         let linear_accel = sample
             .accel_mps2
-            .map(|value| tracker.world_acceleration(value, stay_aligned_enabled));
+            .map(|value| tracker.world_acceleration(value, applying));
         let step_accel = sample
             .accel_mps2
             .map(|value| tracker.world_acceleration(value, false));
@@ -647,9 +650,9 @@ impl World {
             resolved_position: tracker.position,
             prev_raw_xyzw: tracker.last_raw_rotation_xyzw,
             latest_raw_attitude: tracker.raw.map(|(_, raw)| raw.attitude()),
-            stay_aligned_locked,
-            stay_aligned_yaw_deg,
-            stay_aligned_sigma_deg,
+            continuous_calibration_locked,
+            continuous_calibration_yaw_deg,
+            continuous_calibration_sigma_deg,
             mounting_mismatch_deg,
             origin: tracker.origin,
             linear_accel,
@@ -873,8 +876,16 @@ impl World {
         // Apply sub-visual display deadbands before advancing overview/row revisions so
         // stationary IMU noise does not churn UI snapshots hundreds of times per second.
         if obs.tps.is_some_and(|rate| rate != row.tps)
-            || opt_f32_changed(row.stay_aligned_yaw_deg, obs.stay_aligned_yaw_deg, 0.1)
-            || opt_f32_changed(row.stay_aligned_sigma_deg, obs.stay_aligned_sigma_deg, 0.1)
+            || opt_f32_changed(
+                row.continuous_calibration_yaw_deg,
+                obs.continuous_calibration_yaw_deg,
+                0.1,
+            )
+            || opt_f32_changed(
+                row.continuous_calibration_sigma_deg,
+                obs.continuous_calibration_sigma_deg,
+                0.1,
+            )
             || opt_f32_changed(row.mounting_mismatch_deg, obs.mounting_mismatch_deg, 0.5)
             || opt_array_changed(row.rotation_deg, rotation_deg, 0.05)
             || opt_array_changed(row.raw_rotation_deg, raw_rotation_deg, 0.05)
@@ -882,7 +893,7 @@ impl World {
             || opt_array_changed(row.accel_mps2, accel_mps2, 0.05)
             || opt_array_changed(row.position_m, position_m, 5e-4)
             || opt_array_changed(row.mag_ut, mag_ut, 0.15)
-            || obs.stay_aligned_locked != row.stay_aligned_locked
+            || obs.continuous_calibration_locked != row.continuous_calibration_locked
         {
             let revision = self.telemetry_changed();
             let row = self
@@ -896,9 +907,9 @@ impl World {
             *row.accel_mps2 = accel_mps2;
             *row.position_m = position_m;
             *row.mag_ut = mag_ut;
-            *row.stay_aligned_locked = obs.stay_aligned_locked;
-            *row.stay_aligned_yaw_deg = obs.stay_aligned_yaw_deg;
-            *row.stay_aligned_sigma_deg = obs.stay_aligned_sigma_deg;
+            *row.continuous_calibration_locked = obs.continuous_calibration_locked;
+            *row.continuous_calibration_yaw_deg = obs.continuous_calibration_yaw_deg;
+            *row.continuous_calibration_sigma_deg = obs.continuous_calibration_sigma_deg;
             *row.mounting_mismatch_deg = obs.mounting_mismatch_deg;
             if let Some(rate) = obs.tps {
                 *row.tps = rate;
@@ -1079,6 +1090,7 @@ impl World {
             selected_settings_profile: &self.profiles.global.selected_settings_profile,
             selected_user_profile: &self.profiles.global.selected_user_profile,
             tracking_paused: self.paused,
+            continuous_calibration_bypassed: self.continuous_calibration_bypassed,
             checklist_bits: checklist.pending_bits,
             last_reset: self.calibration.last_reset,
         }

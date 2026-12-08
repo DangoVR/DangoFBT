@@ -50,7 +50,7 @@ type RigTuple = (
     Vec<(Bone, LiveChannel, HardwareTrackerId)>,
 );
 
-fn setup_rig(stay_aligned: bool, with_hmd: bool, imu_bones: &[Bone]) -> RigTuple {
+fn setup_rig(continuous_calibration: bool, with_hmd: bool, imu_bones: &[Bone]) -> RigTuple {
     let mut solver = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
     solver.options.smoothing_strength = 0.0;
     solver.options.prediction_strength = 0.0;
@@ -58,9 +58,9 @@ fn setup_rig(stay_aligned: bool, with_hmd: bool, imu_bones: &[Bone]) -> RigTuple
     let mut ring = AdmissionRing::new(128, 8);
     let mut sink = LastPoseSink::default();
 
-    if stay_aligned {
+    if continuous_calibration {
         let mut settings = SettingsProfile::default();
-        settings.set_stay_aligned_enabled(true);
+        settings.set_continuous_calibration_enabled(true);
         core.register_settings_profile("heading-on".into(), settings);
         admit(
             &mut ring,
@@ -375,7 +375,7 @@ fn bench_03_knee_and_elbow_2dof_drift_recovery_p95_under_three_deg() {
                 ov.trackers
                     .iter()
                     .find(|t| t.assigned_bone == Some(b))
-                    .and_then(|t| t.stay_aligned_yaw_deg)
+                    .and_then(|t| t.continuous_calibration_yaw_deg)
                     .unwrap_or(0.0)
             };
             let rel_knee = yaw_of(Bone::LeftLowerLeg) - yaw_of(Bone::LeftUpperLeg);
@@ -452,13 +452,13 @@ fn bench_04_clean_screw_home_self_induced_error_p95_under_1_5_deg() {
                     .trackers
                     .iter()
                     .find(|t| t.assigned_bone == Some(b))
-                    .and_then(|t| t.stay_aligned_yaw_deg)
+                    .and_then(|t| t.continuous_calibration_yaw_deg)
                     .unwrap_or(0.0);
                 let yb = off_ov
                     .trackers
                     .iter()
                     .find(|t| t.assigned_bone == Some(b))
-                    .and_then(|t| t.stay_aligned_yaw_deg)
+                    .and_then(|t| t.continuous_calibration_yaw_deg)
                     .unwrap_or(0.0);
                 induced.push((ya - yb).abs());
             }
@@ -559,7 +559,7 @@ fn bench_05_standing_squat_closed_chain_p95_under_four_deg() {
                 .trackers
                 .iter()
                 .find(|t| t.assigned_bone == Some(Bone::LeftUpperLeg))
-                .and_then(|t| t.stay_aligned_yaw_deg)
+                .and_then(|t| t.continuous_calibration_yaw_deg)
                 .unwrap_or(0.0);
             tail_errs.push((yaw + 10.0).abs());
         }
@@ -653,7 +653,7 @@ fn bench_07_replay_runner_bit_exact_determinism() {
         solver.options.smoothing_strength = 0.0;
         solver.options.prediction_strength = 0.0;
         let mut settings = SettingsProfile::default();
-        settings.set_stay_aligned_enabled(true);
+        settings.set_continuous_calibration_enabled(true);
         let mut core = TrackingCore::new(solver);
         core.register_settings_profile("sa".into(), settings);
         core
@@ -921,7 +921,7 @@ fn bench_09_factor_b_ankle_2dof_recovers_foot_drift_without_inversion_bias() {
                 ov.trackers
                     .iter()
                     .find(|tr| tr.assigned_bone == Some(b))
-                    .and_then(|tr| tr.stay_aligned_yaw_deg)
+                    .and_then(|tr| tr.continuous_calibration_yaw_deg)
                     .unwrap_or(0.0)
             };
             let rel_ankle = yaw_of(Bone::LeftFoot) - yaw_of(Bone::LeftLowerLeg);
@@ -985,7 +985,7 @@ fn bench_09_factor_b_ankle_2dof_recovers_foot_drift_without_inversion_bias() {
                 ov.trackers
                     .iter()
                     .find(|tr| tr.assigned_bone == Some(b))
-                    .and_then(|tr| tr.stay_aligned_yaw_deg)
+                    .and_then(|tr| tr.continuous_calibration_yaw_deg)
                     .unwrap_or(0.0)
             };
             clean_errs.push((yaw_of(Bone::LeftFoot) - yaw_of(Bone::LeftLowerLeg)).abs());
@@ -1183,7 +1183,7 @@ fn bench_11_misaligned_thigh_strap_zero_false_pull_and_recovers_drift() {
                 .trackers
                 .iter()
                 .find(|tr| tr.assigned_bone == Some(b))
-                .and_then(|tr| tr.stay_aligned_yaw_deg)
+                .and_then(|tr| tr.continuous_calibration_yaw_deg)
                 .unwrap_or(0.0);
             max_false_pull_deg = max_false_pull_deg.max(yaw.abs());
         }
@@ -1241,7 +1241,7 @@ fn bench_11_misaligned_thigh_strap_zero_false_pull_and_recovers_drift() {
                 ov.trackers
                     .iter()
                     .find(|tr| tr.assigned_bone == Some(b))
-                    .and_then(|tr| tr.stay_aligned_yaw_deg)
+                    .and_then(|tr| tr.continuous_calibration_yaw_deg)
                     .unwrap_or(0.0)
             };
             let rel = yaw_of(Bone::LeftLowerLeg) - yaw_of(Bone::LeftUpperLeg);
@@ -1273,20 +1273,20 @@ impl EngineSink for CaptureSaveSink {
 #[test]
 fn bench_12_mounting_calibration_persists_joint_axes_across_toggles_resets_and_restart() {
     let bones = [Bone::LeftUpperLeg, Bone::LeftLowerLeg];
-    // Start with Stay Aligned OFF, HMD reference present, and saveMountingReset enabled.
+    // Start with Continuous Calibration OFF, HMD reference present, and saveMountingReset enabled.
     let (mut core, mut ring, hmd_ch, imus) = setup_rig(false, true, &bones);
     let hmd_ch = hmd_ch.expect("hmd channel");
     let mut settings_on = SettingsProfile::default();
     settings_on
         .set_ui_value_json("saveMountingReset", "true")
         .unwrap();
-    settings_on.set_stay_aligned_enabled(true);
+    settings_on.set_continuous_calibration_enabled(true);
     core.register_settings_profile("sa-on".into(), settings_on);
     let mut settings_off = SettingsProfile::default();
     settings_off
         .set_ui_value_json("saveMountingReset", "true")
         .unwrap();
-    settings_off.set_stay_aligned_enabled(false);
+    settings_off.set_continuous_calibration_enabled(false);
     core.register_settings_profile("sa-off".into(), settings_off);
 
     let mut sink = CaptureSaveSink::default();
@@ -1310,7 +1310,7 @@ fn bench_12_mounting_calibration_persists_joint_axes_across_toggles_resets_and_r
         .unwrap();
     let mount_offset = 18.0_f32.to_radians();
 
-    // 1. Flex knees for 5 s while Stay Aligned is OFF, then run MountingPose so raw_ring replays
+    // 1. Flex knees for 5 s while Continuous Calibration is OFF, then run MountingPose so raw_ring replays
     //    and persists calibrated sensor-frame joint_axes immediately.
     for tick in 2..=250 {
         let t_ms = tick * 20;
@@ -1379,14 +1379,14 @@ fn bench_12_mounting_calibration_persists_joint_axes_across_toggles_resets_and_r
         .expect("shin persisted config");
     assert!(
         thigh_cfg.joint_axes.distal.is_some(),
-        "LeftUpperLeg distal joint axis should be saved during MountingPose even with Stay Aligned OFF"
+        "LeftUpperLeg distal joint axis should be saved during MountingPose even with Continuous Calibration OFF"
     );
     assert!(
         shin_cfg.joint_axes.proximal.is_some(),
-        "LeftLowerLeg proximal joint axis should be saved during MountingPose even with Stay Aligned OFF"
+        "LeftLowerLeg proximal joint axis should be saved during MountingPose even with Continuous Calibration OFF"
     );
 
-    // 2. Toggle Stay Aligned ON -> OFF -> ON, plus Yaw Reset and Full Reset:
+    // 2. Toggle Continuous Calibration ON -> OFF -> ON, plus Yaw Reset and Full Reset:
     //    joint_axes must remain intact in persisted config.
     for (seq, (t_ms, cmd)) in [
         (5_040, Command::SwitchSettingsProfile("sa-on".into())),
@@ -1421,10 +1421,10 @@ fn bench_12_mounting_calibration_persists_joint_axes_across_toggles_resets_and_r
         shin_cfg.joint_axes.proximal
     );
 
-    // 3. Simulate app restart from saved snapshot (with Stay Aligned ON), perform Full Reset,
+    // 3. Simulate app restart from saved snapshot (with Continuous Calibration ON), perform Full Reset,
     //    and verify persisted joint_axes pass verification and recover 0.3 deg/s drift.
     let mut restart_settings = saved_after_mount.settings().clone();
-    restart_settings.set_stay_aligned_enabled(true);
+    restart_settings.set_continuous_calibration_enabled(true);
     let restart_snap = PersistentSnapshot::from_profiles(
         Revision(10),
         saved_after_mount.global().clone(),
@@ -1528,7 +1528,7 @@ fn bench_12_mounting_calibration_persists_joint_axes_across_toggles_resets_and_r
                 ov.trackers
                     .iter()
                     .find(|tr| tr.assigned_bone == Some(b))
-                    .and_then(|tr| tr.stay_aligned_yaw_deg)
+                    .and_then(|tr| tr.continuous_calibration_yaw_deg)
                     .unwrap_or(0.0)
             };
             let rel = yaw_of(Bone::LeftLowerLeg) - yaw_of(Bone::LeftUpperLeg);
@@ -1593,7 +1593,7 @@ fn bench_13_wom_sleep_telemetry_wake_and_stale_samples_never_falsely_lock_or_abs
             .find(|t| t.assigned_bone == Some(b))
             .unwrap();
         assert!(
-            !row.stay_aligned_locked,
+            !row.continuous_calibration_locked,
             "{b:?} must not lock from a single stale cached quaternion"
         );
     }
@@ -1620,7 +1620,7 @@ fn bench_13_wom_sleep_telemetry_wake_and_stale_samples_never_falsely_lock_or_abs
         .find(|t| t.assigned_bone == Some(Bone::LeftUpperLeg))
         .unwrap()
         .clone();
-    assert!(thigh_before_sleep.stay_aligned_locked);
+    assert!(thigh_before_sleep.continuous_calibration_locked);
 
     // 3. Arm HID WOM on LeftUpperLeg and let the 2 s watchdog transition it into Sleeping.
     admit(
@@ -1652,7 +1652,7 @@ fn bench_13_wom_sleep_telemetry_wake_and_stale_samples_never_falsely_lock_or_abs
         thigh_sleeping.status,
         TrackerStatus::Active(ActiveStatus::Sleeping)
     );
-    assert!(thigh_sleeping.stay_aligned_locked);
+    assert!(thigh_sleeping.continuous_calibration_locked);
 
     // 4. Send a Telemetry-only packet (restores link Ok WITHOUT a rotation), wait 500 ms,
     //    then send the first post-sleep rotation shifted by +0.8 deg. Because heading_gap_pending
@@ -1684,10 +1684,12 @@ fn bench_13_wom_sleep_telemetry_wake_and_stale_samples_never_falsely_lock_or_abs
         .iter()
         .find(|t| t.assigned_bone == Some(Bone::LeftUpperLeg))
         .unwrap()
-        .stay_aligned_sigma_deg
+        .continuous_calibration_sigma_deg
         .unwrap();
     assert!(
-        (sigma_before_wake_rot - thigh_before_sleep.stay_aligned_sigma_deg.unwrap()).abs() < 0.2,
+        (sigma_before_wake_rot - thigh_before_sleep.continuous_calibration_sigma_deg.unwrap())
+            .abs()
+            < 0.2,
         "telemetry wake without new rotation must not inflate sigma"
     );
 
@@ -1710,7 +1712,7 @@ fn bench_13_wom_sleep_telemetry_wake_and_stale_samples_never_falsely_lock_or_abs
         .iter()
         .find(|t| t.assigned_bone == Some(Bone::LeftUpperLeg))
         .unwrap()
-        .stay_aligned_yaw_deg
+        .continuous_calibration_yaw_deg
         .unwrap();
     assert!(
         after_wake_yaw.abs() < 0.05,
@@ -1776,8 +1778,8 @@ fn legacy_hid_tracker_events_drive_wom_sleep_boot_reset_firmware_rest_and_calibr
         .find(|t| t.assigned_bone == Some(Bone::LeftUpperLeg))
         .unwrap()
         .clone();
-    assert!(thigh_locked.stay_aligned_locked);
-    let absorbed_before_rest_evt = thigh_locked.stay_aligned_yaw_deg.unwrap();
+    assert!(thigh_locked.continuous_calibration_locked);
+    let absorbed_before_rest_evt = thigh_locked.continuous_calibration_yaw_deg.unwrap();
     assert!(
         absorbed_before_rest_evt.abs() > 0.5,
         "expected absorbed yaw drift before firmware rest check, got {absorbed_before_rest_evt:.3} deg"
@@ -1821,7 +1823,7 @@ fn legacy_hid_tracker_events_drive_wom_sleep_boot_reset_firmware_rest_and_calibr
         .unwrap()
         .clone();
     assert!(
-        !thigh_moving.stay_aligned_locked,
+        !thigh_moving.continuous_calibration_locked,
         "TRACKER_REST(NotRest, Observed) must exit Factor A resting lock"
     );
 
@@ -1889,7 +1891,7 @@ fn legacy_hid_tracker_events_drive_wom_sleep_boot_reset_firmware_rest_and_calibr
         thigh_sleeping.status,
         TrackerStatus::Active(ActiveStatus::Sleeping)
     );
-    let delta_before_wake = thigh_sleeping.stay_aligned_yaw_deg.unwrap();
+    let delta_before_wake = thigh_sleeping.continuous_calibration_yaw_deg.unwrap();
 
     // 4. POWER_WAKE preserves heading delta across sleep gap.
     admit(
@@ -1930,11 +1932,11 @@ fn legacy_hid_tracker_events_drive_wom_sleep_boot_reset_firmware_rest_and_calibr
         TrackerStatus::Active(ActiveStatus::Ok)
     );
     assert!(
-        (thigh_after_wake.stay_aligned_yaw_deg.unwrap() - delta_before_wake).abs() < 0.1,
+        (thigh_after_wake.continuous_calibration_yaw_deg.unwrap() - delta_before_wake).abs() < 0.1,
         "POWER_WAKE must preserve accumulated heading delta"
     );
 
-    // 5. POWER_BOOT invalidates stay-aligned drift back to 0 deg.
+    // 5. POWER_BOOT invalidates continuous-calibration drift back to 0 deg.
     admit(
         &mut ring,
         11_040,
@@ -1954,9 +1956,13 @@ fn legacy_hid_tracker_events_drive_wom_sleep_boot_reset_firmware_rest_and_calibr
         .unwrap()
         .clone();
     assert!(
-        thigh_after_boot.stay_aligned_yaw_deg.unwrap().abs() < 1e-3,
-        "POWER_BOOT must invalidate stay-aligned drift, got {:?}",
-        thigh_after_boot.stay_aligned_yaw_deg
+        thigh_after_boot
+            .continuous_calibration_yaw_deg
+            .unwrap()
+            .abs()
+            < 1e-3,
+        "POWER_BOOT must invalidate continuous-calibration drift, got {:?}",
+        thigh_after_boot.continuous_calibration_yaw_deg
     );
 
     // 6. Calibration IMU_ZRO Begin -> End(Success) updates completed_rest_calibration.
@@ -2109,7 +2115,7 @@ fn firmware_not_rest_persists_beyond_15s_from_both_tracker_and_receiver_snapshot
             .unwrap()
             .clone();
         assert!(
-            !chest.stay_aligned_locked,
+            !chest.continuous_calibration_locked,
             "source={source:?}: NotRest state must persist beyond 15s without repeating USB events"
         );
 
@@ -2148,7 +2154,7 @@ fn firmware_not_rest_persists_beyond_15s_from_both_tracker_and_receiver_snapshot
             .unwrap()
             .clone();
         assert!(
-            chest_rest.stay_aligned_locked,
+            chest_rest.continuous_calibration_locked,
             "source={source:?}: Observed Rest must allow Factor A to lock"
         );
     }
@@ -2325,7 +2331,7 @@ fn low_tps_staggered_supine_legs_and_feet_do_not_splay_outward() {
             .trackers
             .iter()
             .find(|t| t.assigned_bone == Some(bone))
-            .and_then(|t| t.stay_aligned_yaw_deg)
+            .and_then(|t| t.continuous_calibration_yaw_deg)
             .unwrap_or(0.0);
         assert!(
             yaw_deg.abs() < 1.5,

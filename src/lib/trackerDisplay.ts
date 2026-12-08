@@ -125,8 +125,8 @@ export function trackerGlyphIcon(tracker: TrackerSummary): IconName {
   return "tracker";
 }
 
-/** Formats Stay Aligned yaw correction matching upstream `Intl.NumberFormat` (`0.0 deg` in en, `0.0°` in CJK). */
-export function formatStayAlignedDegrees(yawDeg: number, locale = "en"): string {
+/** Formats Continuous Calibration yaw correction matching upstream `Intl.NumberFormat` (`0.0 deg` in en, `0.0°` in CJK). */
+export function formatHeadingDegrees(yawDeg: number, locale = "en"): string {
   const normalized = Math.abs(yawDeg) < 0.05 ? 0 : yawDeg;
   const compactSymbol = locale.startsWith("zh") || locale === "ja" || locale === "ko";
   return compactSymbol ? `${normalized.toFixed(1)}°` : `${normalized.toFixed(1)} deg`;
@@ -236,7 +236,7 @@ export function trackerPrimaryStatusInfo(tracker: TrackerSummary): TrackerStatus
       }
       if (
         tracker.firmwareState?.trackerRest?.state === "rest"
-        || (tracker.stayAlignedLocked && tracker.firmwareState?.trackerRest?.state !== "not_rest")
+        || (tracker.continuousCalibrationLocked && tracker.firmwareState?.trackerRest?.state !== "not_rest")
       ) {
         return { labelKey: "tracker-status-ok-resting", dot: "bg-success" };
       }
@@ -263,11 +263,13 @@ export function formatFirmwareTrackerRest(
 export function formatFirmwareFusionRest(
   fusion: NonNullable<TrackerFirmwareState["fusionRest"]>,
   t: Translate,
+  compact = false,
 ): string {
   const stateLabel = t(`tracker-firmware-fusion_rest-${fusion.state}`);
-  if (fusion.backend === "vqf") return `VQF: ${stateLabel}`;
-  if (fusion.backend === "eqf") return `EQF: ${stateLabel}`;
-  return stateLabel;
+  const sep = compact ? " " : ": ";
+  if (fusion.backend === "vqf") return `VQF${sep}${stateLabel}`;
+  if (fusion.backend === "eqf") return `EQF${sep}${stateLabel}`;
+  return `${t("tracker-firmware-fusion_backend-unknown")}${sep}${stateLabel}`;
 }
 
 export function formatFirmwareCalibration(
@@ -289,16 +291,19 @@ export function formatDeveloperFirmwareSummary(
 ): string | null {
   if (!fw) return null;
   const parts: string[] = [];
-  if (fw.trackerRest) {
-    parts.push(`${t("tracker-firmware-tracker_rest")}: ${formatFirmwareTrackerRest(fw.trackerRest, t)}`);
+  if (
+    fw.trackerRest
+    && !(fw.trackerRest.state === "rest" && fw.trackerRest.detail === "observed")
+  ) {
+    parts.push(formatFirmwareTrackerRest(fw.trackerRest, t));
   }
   if (fw.fusionRest) {
-    parts.push(formatFirmwareFusionRest(fw.fusionRest, t));
+    parts.push(formatFirmwareFusionRest(fw.fusionRest, t, true));
   }
   if (fw.calibration) {
     parts.push(formatFirmwareCalibration(fw.calibration, t));
   }
-  if (fw.powerPhase) {
+  if (fw.powerPhase && fw.powerPhase !== "will_wom") {
     parts.push(t(`tracker-firmware-power-${fw.powerPhase}`));
   }
   return parts.length > 0 ? parts.join(" · ") : null;

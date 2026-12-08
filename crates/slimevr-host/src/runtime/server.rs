@@ -12,7 +12,9 @@ use std::time::Instant;
 use slimevr_domain::{
     BONE_COUNT, BoneState, Command, MonoTime, PoseFrame, PoseTime, TransportOrigin,
 };
-use slimevr_engine::{AdmissionRing, BridgeTopologyLog, PosePool, TrackingCore, WorldInput};
+use slimevr_engine::{
+    AdmissionRing, BridgeTopologyLog, PosePool, SessionHandoff, TrackingCore, WorldInput,
+};
 use slimevr_protocol::DEFAULT_UDP_TRACKER_PORT;
 use slimevr_solver::SkeletonSolver;
 use slimevr_state::{ConfigStore, OscBridgeMode, PersistentSnapshot};
@@ -25,7 +27,9 @@ use super::control::{
 };
 use super::handle::EngineHandle;
 use super::saver::{SaveReceiver, save_queue};
-use super::solver_worker::{SolverSink, run_autobone_worker, run_solver};
+use super::solver_worker::{
+    SESSION_HANDOFF_FILE, SolverSink, run_autobone_worker, run_solver, unix_now_ms,
+};
 use super::subscriptions::IngressPort;
 use super::types::{HostOptions, HostResult, StartupError, StartupStage};
 use crate::bridges::{self, BvhRecordingStatus};
@@ -255,9 +259,49 @@ impl RunningServer {
         let (store, snapshot, mut core) = load_tracking_core(&options.config_dir)?;
         let endpoints = bind_network_endpoints(&options, &snapshot)?;
 
+        let logs = Arc::new(ServerLogBuffer::with_log_dir(&options.config_dir));
+        let handoff_path = options.config_dir.join(SESSION_HANDOFF_FILE);
+        match std::fs::read_to_string(&handoff_path) {
+            Ok(raw) => match std::fs::remove_file(&handoff_path) {
+                Ok(()) => {
+                    if snapshot.settings().driver_keep_output_on_exit() {
+                        match SessionHandoff::from_json(&raw) {
+                            Ok(handoff) if handoff.is_fresh(unix_now_ms()) => {
+                                core.install_pending_handoff(handoff, MonoTime::ZERO);
+                            }
+                            Ok(_) => {}
+                            Err(err) => {
+                                logs.warn(
+                                    "host",
+                                    format!("Ignoring invalid {}: {err}", handoff_path.display()),
+                                );
+                            }
+                        }
+                    }
+                }
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                Err(err) => {
+                    logs.warn(
+                        "host",
+                        format!(
+                            "Failed to remove {}: {err}; skipping session handoff restore",
+                            handoff_path.display()
+                        ),
+                    );
+                }
+            },
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => {
+                logs.warn(
+                    "host",
+                    format!("Failed to read {}: {err}", handoff_path.display()),
+                );
+                let _ = std::fs::remove_file(&handoff_path);
+            }
+        }
+
         let (overview, initial_checklist) = core.project_overview_and_checklist();
         let profile_catalog = core.profile_catalog();
-        let logs = Arc::new(ServerLogBuffer::with_log_dir(&options.config_dir));
         log_startup_banner(&logs, &options.config_dir, &snapshot, &endpoints);
 
         let pose = PosePool::new(PoseFrame {

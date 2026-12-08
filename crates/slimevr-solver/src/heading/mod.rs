@@ -213,6 +213,21 @@ impl HeadingEstimator {
         self.accel_procrustes.reset_bone(bone);
     }
 
+    /// Drops stale derivative, closed-chain, and Procrustes windows across all bones after
+    /// resuming from a temporary bypass while preserving learned heading deltas, covariances,
+    /// rest classification, and calibrated sensor-frame joint axes.
+    pub fn on_resume_from_bypass(&mut self) {
+        for detector in &mut self.rest {
+            detector.on_continuity_gap();
+        }
+        self.prev_raw_yaw = [None; BONE_COUNT];
+        self.prev_base_world = [None; BONE_COUNT];
+        self.joints.reset_runtime_all(true);
+        self.closed_chain.reset_all();
+        self.accel_procrustes.reset_all();
+        self.last_step_at = None;
+    }
+
     /// Steps the synchronized heading estimator at timestamp `at` and returns outputs
     /// indexed by `Bone::index()`.
     pub fn step(

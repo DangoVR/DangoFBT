@@ -734,7 +734,7 @@ const fn mirror_quat_z([x, y, z, w]: [f32; 4]) -> [f32; 4] {
 }
 
 /// Preserves raw wire quaternion observation BEFORE twin-polarity alignment so
-/// Stay Aligned's distinct-raw-emission clock matches `server-rewrite` semantics.
+/// Continuous Calibration's distinct-raw-emission clock matches `server-rewrite` semantics.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RawRotation {
     attitude: Rotation<SensorSpace, TrackingSpace>,

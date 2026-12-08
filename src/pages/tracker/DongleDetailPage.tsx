@@ -35,7 +35,7 @@ export interface DongleDetailSnapshot {
 /** Native receiver capabilities that are not part of the overview stream. */
 export interface DongleDetailSource<T> {
   onDetails?: (id: string, publish: (snapshot: DongleDetailSnapshot) => void) => Stop;
-  onTelemetry?: (id: string, windowSec: DetailWindow, publish: (frame: T) => void) => Stop;
+  onTelemetry?: (id: string, windowSec: DetailWindow | (() => DetailWindow), publish: (frame: T) => void) => Stop;
   /** Null restores the default receiver name. */
   rename?: (id: string, name: string | null) => Promise<void>;
 }
@@ -68,7 +68,7 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
   });
   const windowSec = signal<DetailWindow>(30);
   const telemetry = observeDetail((publish: (frame: T) => void) => {
-    if (present()) return props.source?.onTelemetry?.(props.id, windowSec(), publish);
+    if (present()) return props.source?.onTelemetry?.(props.id, () => windowSec(), publish);
   });
   const action = detailAction();
   const draft = signal<string | null>(null);

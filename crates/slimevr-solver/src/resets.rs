@@ -11,7 +11,7 @@ use crate::{StepMounting, StepMountingAlgorithm, StepMountingStatus};
 type Basis = Rotation<WorldSpace, WorldSpace>;
 type Orientation = Rotation<BoneSpace, WorldSpace>;
 
-/// Session calibration shared by reset processing and Stay Aligned candidate scoring.
+/// Session calibration shared by reset processing and Continuous Calibration candidate scoring.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TrackerCalibration {
     pub heading_correction: Basis,

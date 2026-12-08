@@ -193,6 +193,13 @@ impl World {
             self.changed();
         }
         self.sync_status(key, solver);
+        if self
+            .trackers
+            .calibration(key)
+            .is_some_and(|cal| cal.needs_full_reset)
+        {
+            self.handoff_clear_tracker(key);
+        }
     }
 
     fn on_wake_on_motion(
@@ -211,6 +218,13 @@ impl World {
             .wom_deadline = deadline;
         self.touch(key, captured_at);
         self.sync_status(key, solver);
+        if self
+            .trackers
+            .calibration(key)
+            .is_some_and(|cal| cal.needs_full_reset)
+        {
+            self.handoff_clear_tracker(key);
+        }
     }
 
     fn on_occlusion_changed(
@@ -227,6 +241,13 @@ impl World {
             .expect("bound occlusion tracker")
             .occluded = occluded;
         self.sync_status(key, solver);
+        if self
+            .trackers
+            .calibration(key)
+            .is_some_and(|cal| cal.needs_full_reset)
+        {
+            self.handoff_clear_tracker(key);
+        }
     }
 
     #[allow(
@@ -246,6 +267,9 @@ impl World {
         let Some(key) = self.channel_key(channel) else {
             return;
         };
+        if let Some(rssi) = rssi_dbm {
+            self.telemetry.connection_health.record_rssi(key, rssi);
+        }
         self.touch(key, captured_at);
         self.sync_status(key, solver);
         if let Some(temp) = temp_c
@@ -297,6 +321,12 @@ impl World {
             return;
         };
         let stats = tracker.packet_loss.record(captured_at.0, received, lost);
+        self.telemetry.connection_health.record_packet_loss(
+            key,
+            stats.fraction,
+            stats.total_received,
+            stats.total_lost,
+        );
         let row = self
             .trackers
             .get(key)
@@ -412,6 +442,12 @@ impl World {
         };
         let mut next_fw = prev_fw;
         let mut should_log = false;
+        let mut reboot_invalidated = false;
+        if event.source == TrackerEventSource::Tracker
+            && self.handoff_observe_boot_nonce(key, event.boot_nonce)
+        {
+            reboot_invalidated = true;
+        }
         match event.kind {
             TrackerFirmwareEventKind::Power(phase)
                 if event.source == TrackerEventSource::Tracker =>
@@ -448,7 +484,8 @@ impl World {
                         }
                         next_fw.tracker_rest = None;
                         next_fw.fusion_rest = None;
-                        self.invalidate_stay_aligned_drift(key);
+                        reboot_invalidated = true;
+                        self.invalidate_continuous_calibration_drift(key);
                         self.touch(key, captured_at);
                         self.sync_status(key, solver);
                     }
@@ -468,8 +505,16 @@ impl World {
                 }
             }
             TrackerFirmwareEventKind::FusionRest { state, backend } => {
-                next_fw.fusion_rest = Some((state, backend));
-                should_log = prev_fw.fusion_rest != next_fw.fusion_rest;
+                let resolved_backend = if backend != FusionBackend::Unknown {
+                    backend
+                } else {
+                    prev_fw
+                        .fusion_rest
+                        .map(|(_, prev_backend)| prev_backend)
+                        .or_else(|| self.inputs.get(&key).and_then(|input| input.fusion_backend))
+                        .unwrap_or(FusionBackend::Unknown)
+                };
+                next_fw.fusion_rest = Some((state, resolved_backend));
                 if backend != FusionBackend::Unknown
                     && let Some(input) = self.inputs.get_mut(&key)
                 {
@@ -541,6 +586,19 @@ impl World {
                 should_log = event.source == TrackerEventSource::Tracker;
             }
             TrackerFirmwareEventKind::Power(_) => (),
+        }
+        if reboot_invalidated {
+            self.handoff_mark_reboot_invalidated(key);
+            if let Some(input) = self.inputs.get_mut(&key) {
+                input.calibration.attitude_alignment = Rotation::IDENTITY;
+                input.calibration.heading_correction = Rotation::IDENTITY;
+                input.yaw_smoothing = None;
+            }
+            self.invalidate_continuous_calibration_drift(key);
+            if self.trackers.mark_needs_full_reset(key) {
+                self.changed();
+            }
+            self.sync_bone(assigned_bone, solver);
         }
         if next_fw != prev_fw {
             let revision = self.telemetry_changed();
@@ -621,10 +679,13 @@ impl World {
             }
         }
         if remove {
+            self.handoff_clear_tracker(key);
+            self.handoff_drop_key_runtime(key);
             self.manually_unassigned_head.remove(&key);
             self.telemetry.connection_health.remove(key);
             self.telemetry.drift_estimators.remove(&key);
         } else {
+            self.handoff_drop_key_runtime(key);
             self.telemetry.connection_health.on_status(
                 self.last_engine_at,
                 key,
@@ -650,10 +711,10 @@ impl World {
             *row.packet_loss_pct = None;
             *row.packets_received = None;
             *row.packets_lost = None;
-            *row.stay_aligned_yaw_deg = None;
-            *row.stay_aligned_sigma_deg = None;
+            *row.continuous_calibration_yaw_deg = None;
+            *row.continuous_calibration_sigma_deg = None;
             *row.mounting_mismatch_deg = None;
-            *row.stay_aligned_locked = false;
+            *row.continuous_calibration_locked = false;
             *row.warmup_state = TrackerWarmupState::Unknown;
         }
         self.topology_dirty = true;
@@ -690,24 +751,19 @@ impl World {
             .and_then(|config| Mounting::try_from_xyzw(config.mounting_orientation).ok())
             .unwrap_or(Mounting::IDENTITY);
         let save_mounting = self.profiles.settings.save_mounting_reset();
-        let saved_alignment = config
+        let cfg_alignment = config
             .and_then(|config| config.mounting_reset_orientation)
             .filter(|_| save_mounting)
             .and_then(|xyzw| Rotation::try_from_xyzw(xyzw).ok());
-        let saved_full_attitude = config
+        let cfg_full_attitude = config
             .and_then(|config| config.full_reset_attitude)
             .filter(|_| save_mounting)
             .and_then(|xyzw| Rotation::try_from_xyzw(xyzw).ok());
-        let saved_heading_correction = config
+        let cfg_heading_correction = config
             .and_then(|config| config.heading_correction)
             .filter(|_| save_mounting)
             .and_then(|xyzw| Rotation::try_from_xyzw(xyzw).ok());
         let saved_body_part = config.and_then(|config| config.body_part);
-        let method = if saved_alignment.is_some() {
-            slimevr_state::MountingMethod::Pose
-        } else {
-            slimevr_state::MountingMethod::Manual
-        };
         let revision = self.changed();
         let key = self.trackers.register(identity.clone(), revision);
         let bone = saved_body_part.or_else(|| match origin {
@@ -717,6 +773,40 @@ impl World {
                 })
             }
             _ => None,
+        });
+        let restored_handoff = if let TrackerIdentity::Persistent(id) = identity {
+            self.handoff_take_pending(id, bone, at, solver)
+        } else {
+            None
+        };
+        let reboot_invalidated = matches!(
+            identity,
+            TrackerIdentity::Persistent(id) if self.handoff_is_reboot_invalidated(id)
+        );
+        let use_saved_full = save_mounting && !reboot_invalidated;
+        let saved_alignment = restored_handoff
+            .as_ref()
+            .and_then(|entry| entry.heading_alignment)
+            .and_then(|xyzw| Rotation::try_from_xyzw(xyzw).ok())
+            .or(cfg_alignment);
+        let (saved_full_attitude, saved_heading_correction) = if let Some(entry) = &restored_handoff
+        {
+            (
+                Rotation::try_from_xyzw(entry.attitude_alignment).ok(),
+                Rotation::try_from_xyzw(entry.heading_correction).ok(),
+            )
+        } else if use_saved_full {
+            (cfg_full_attitude, cfg_heading_correction)
+        } else {
+            (None, None)
+        };
+        let restored_mounting_method = restored_handoff
+            .as_ref()
+            .and_then(|entry| entry.mounting_method);
+        let method = restored_mounting_method.unwrap_or(if saved_alignment.is_some() {
+            slimevr_state::MountingMethod::Pose
+        } else {
+            slimevr_state::MountingMethod::Manual
         });
         if let Some(previous) = self.inputs.get(&key).map(|input| input.channel) {
             self.detach(key, false, solver);
@@ -735,15 +825,42 @@ impl World {
             saved_alignment,
             bone,
         );
+        if let Some(entry) = &restored_handoff
+            && !entry.joint_axes.is_empty()
+        {
+            tracker.joint_axes = slimevr_solver::JointSensorAxes {
+                proximal: entry.joint_axes.proximal,
+                distal: entry.joint_axes.distal,
+            };
+        }
         if let Some(attitude) = saved_full_attitude {
             tracker.calibration.attitude_alignment = attitude;
             if let Some(heading) = saved_heading_correction {
                 tracker.calibration.heading_correction = heading;
             }
-            let _ = self.trackers.complete_full_reset(key);
-            self.calibration.resets.mark_restored_full_reset();
         }
         self.finalize_tracker_registration(at, channel, key, origin, meta, tracker, solver);
+        // Complete restored full reset *after* `finalize_tracker_registration` so `sync_status`
+        // (`Disconnected -> Active(Ok)`) does not clobber `needs_full_reset` back to `true`.
+        if saved_full_attitude.is_some() {
+            let _ = self.trackers.complete_full_reset(key);
+            if let Some(restored_method) = restored_mounting_method {
+                let _ = self.trackers.complete_mounting_reset(key, restored_method);
+            }
+            self.calibration.resets.mark_restored_full_reset();
+            if let (TrackerIdentity::Persistent(id), Some(entry)) = (identity, restored_handoff) {
+                self.handoff_mark_restored(key, id, entry);
+            }
+            self.changed();
+        } else if self
+            .trackers
+            .calibration(key)
+            .is_some_and(|cal| cal.needs_full_reset)
+        {
+            // A genuine mid-session reconnect that requires a new Full Reset must never
+            // keep an older pre-disconnect handoff entry exportable on exit.
+            self.handoff_clear_tracker(key);
+        }
     }
 
     fn refresh_existing_channel_tracker(
@@ -783,7 +900,8 @@ impl World {
                 self.changed();
             }
             let new_rate = effective_yaw_rate(meta);
-            let stay_aligned = self.profiles.stay_aligned_enabled;
+            let enabled = self.profiles.continuous_calibration_enabled;
+            let applying = self.continuous_calibration_applying();
             if let Some(input) = self.inputs.get_mut(&old_key)
                 && input.yaw_rate != new_rate
             {
@@ -798,24 +916,25 @@ impl World {
                 } else if let Some(bone) = assigned_bone {
                     self.heading.on_continuity_gap(bone);
                 }
-                input.recalibrate(stay_aligned);
-                let locked = input.stay_aligned_locked();
-                let yaw_deg = input.stay_aligned_yaw_deg(stay_aligned);
-                let sigma_deg = input.stay_aligned_sigma_deg(stay_aligned);
-                let mounting_mismatch_deg = input.stay_aligned_mounting_mismatch_deg(stay_aligned);
+                input.recalibrate(applying);
+                let locked = input.continuous_calibration_locked(applying);
+                let yaw_deg = input.continuous_calibration_yaw_deg(enabled);
+                let sigma_deg = input.continuous_calibration_sigma_deg(enabled);
+                let mounting_mismatch_deg =
+                    input.continuous_calibration_mounting_mismatch_deg(enabled);
                 let row = self
                     .trackers
                     .telemetry_mut(old_key)
                     .expect("registered tracker");
-                if *row.stay_aligned_locked != locked
-                    || *row.stay_aligned_yaw_deg != yaw_deg
-                    || *row.stay_aligned_sigma_deg != sigma_deg
+                if *row.continuous_calibration_locked != locked
+                    || *row.continuous_calibration_yaw_deg != yaw_deg
+                    || *row.continuous_calibration_sigma_deg != sigma_deg
                     || *row.mounting_mismatch_deg != mounting_mismatch_deg
                 {
                     let revision = self.revisions.advance_urgent();
-                    *row.stay_aligned_locked = locked;
-                    *row.stay_aligned_yaw_deg = yaw_deg;
-                    *row.stay_aligned_sigma_deg = sigma_deg;
+                    *row.continuous_calibration_locked = locked;
+                    *row.continuous_calibration_yaw_deg = yaw_deg;
+                    *row.continuous_calibration_sigma_deg = sigma_deg;
                     *row.mounting_mismatch_deg = mounting_mismatch_deg;
                     *row.row_revision = revision;
                 }
@@ -943,10 +1062,10 @@ impl World {
             .telemetry_mut(key)
             .expect("registered tracker");
         row.dongle_id.clone_from(&session.dongle);
-        *row.stay_aligned_yaw_deg = Some(0.0);
-        *row.stay_aligned_sigma_deg = None;
+        *row.continuous_calibration_yaw_deg = Some(0.0);
+        *row.continuous_calibration_sigma_deg = None;
         *row.mounting_mismatch_deg = None;
-        *row.stay_aligned_locked = false;
+        *row.continuous_calibration_locked = false;
         self.sync_status(key, solver);
         self.refresh_warmup_for(key, at);
         self.topology_dirty = true;

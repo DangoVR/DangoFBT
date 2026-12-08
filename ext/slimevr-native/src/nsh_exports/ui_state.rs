@@ -456,7 +456,7 @@ pub(super) const CHECKLIST_NAMES: [&str; 15] = [
     ChecklistStep::NetworkProfilePublic.name(),
     ChecklistStep::MountingCalibration.name(),
     ChecklistStep::FeetMountingCalibration.name(),
-    ChecklistStep::StayAlignedConfigured.name(),
+    ChecklistStep::ContinuousCalibrationConfigured.name(),
     ChecklistStep::SteamVrHandsEnabled.name(),
     "STANDABLE_INSTALLED",
     ChecklistStep::VrChatOscTrackingDisabled.name(),

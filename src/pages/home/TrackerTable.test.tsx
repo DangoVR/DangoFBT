@@ -109,7 +109,7 @@ test("column order helpers normalize, parse, serialize, and reorder columns", ()
     "temperature",
     "linearAcceleration",
     "position",
-    "stayAligned",
+    "continuousCalibration",
     "url",
     "pairingId",
   ]);

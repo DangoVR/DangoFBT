@@ -22,7 +22,7 @@ export interface OfficialImportSummary {
   readonly userProfileNames: readonly string[];
   readonly vrcOscEnabled: boolean;
   readonly vmcEnabled: boolean;
-  readonly stayAlignedEnabled: boolean;
+  readonly continuousCalibrationEnabled: boolean;
 }
 
 export interface DiscoveredOfficialConfig {
@@ -93,7 +93,7 @@ function parseOfficialSummary(raw: unknown): OfficialImportSummary {
     userProfileNames: parseStringList(obj.userProfileNames),
     vrcOscEnabled: obj.vrcOscEnabled === true,
     vmcEnabled: obj.vmcEnabled === true,
-    stayAlignedEnabled: obj.stayAlignedEnabled === true,
+    continuousCalibrationEnabled: obj.continuousCalibrationEnabled === true || obj.stayAlignedEnabled === true,
   };
 }
 

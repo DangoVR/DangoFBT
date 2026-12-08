@@ -26,7 +26,7 @@ import { MainLayout } from "./src/pages/shell";
 import { HomePage, parseHomeTableColumnOrder, parseHomeTableColumnWidths, parseHomeTableSort, serializeHomeTableColumnOrder, serializeHomeTableColumnWidths, serializeHomeTableSort, type PendingWifiDevice, type TrackerDetailsLookup, type WifiDeviceDecision } from "./src/pages/home";
 import { VrModePage } from "./src/pages/vr-mode";
 import { ChecklistPage, ChecklistSidebarWidget, readChecklist } from "./src/pages/checklist";
-import { createLiveStayAlignedAdapter, StayAlignedPage } from "./src/pages/stay-aligned";
+import { createLiveContinuousCalibrationAdapter, ContinuousCalibrationPage } from "./src/pages/continuous-calibration";
 import { createLiveWifiProvisioner, OnboardingRouter, type OnboardingHandoff, type OnboardingOutcome } from "./src/pages/onboarding";
 import { BodyAssignmentPage } from "./src/pages/assignment";
 import {
@@ -594,12 +594,13 @@ export function App(props: AppProps) {
     mainWindow.on("closePress", () => desktop.handleWindowCloseRequest());
   }
 
-  const stayAligned = nativeHandle
-    ? createLiveStayAlignedAdapter({
+  const continuousCalibration = nativeHandle
+    ? createLiveContinuousCalibrationAdapter({
         store,
-        active: () => windowVisible() && currentRoute() === "/settings/stay-aligned",
-        getStayAlignedState: () => nativeHandle.session.getStayAlignedState(),
-        setStayAlignedEnabled: (enabled) => nativeHandle.session.setStayAlignedEnabled(enabled),
+        active: () => windowVisible() && currentRoute() === "/settings/continuous-calibration",
+        getContinuousCalibrationState: () => nativeHandle.session.getContinuousCalibrationState(),
+        setContinuousCalibrationEnabled: (enabled) => nativeHandle.session.setContinuousCalibrationEnabled(enabled),
+        setContinuousCalibrationBypass: (bypassed) => nativeHandle.session.setContinuousCalibrationBypass(bypassed),
       })
     : undefined;
 
@@ -651,6 +652,10 @@ export function App(props: AppProps) {
         readTrackerImu: (key: TrackerKey, cursor: number, minIntervalMs: number) =>
           nativeHandle.session.readTrackerImu(key.slot, key.generation, cursor, minIntervalMs) as ReturnType<
             NonNullable<import("./src/pages/tracker").LiveDetailAdapter["readTrackerImu"]>
+          >,
+        readTrackerRadio: (key: TrackerKey, cursor: number) =>
+          nativeHandle.session.readTrackerRadio(key.slot, key.generation, cursor) as ReturnType<
+            NonNullable<import("./src/pages/tracker").LiveDetailAdapter["readTrackerRadio"]>
           >,
         renameDongle: (dongleId: string, name: string | null) => nativeHandle.session.renameDongle(dongleId, name),
         renameTracker: (persistentId: string, name: string | null) =>
@@ -772,7 +777,7 @@ export function App(props: AppProps) {
       temperature: vals.colTemperature,
       linearAcceleration: vals.colLinearAcceleration,
       position: vals.colPosition,
-      stayAligned: vals.colStayAligned,
+      continuousCalibration: vals.colContinuousCalibration,
       url: vals.colUrl,
       pairingId: vals.colPairingId,
     };
@@ -1330,12 +1335,12 @@ export function App(props: AppProps) {
           androidNotificationPermission={capabilities.isAndroid && !props.bridge ? androidNotificationPermission : undefined}
           onRequestAndroidNotificationPermission={capabilities.isAndroid && !props.bridge ? handleRequestAndroidNotificationPermission : undefined}
           onOpenAndroidNotificationSettings={capabilities.isAndroid && !props.bridge ? handleOpenAndroidNotificationSettings : undefined}
-          stayAlignedSlot={() => (
-            <StayAlignedPage
+          continuousCalibrationSlot={() => (
+            <ContinuousCalibrationPage
               embedded
               store={store}
-              stayAlignedState={stayAligned?.state}
-              onUpdateStayAligned={stayAligned?.onUpdateStayAligned}
+              continuousCalibrationState={continuousCalibration?.state}
+              onUpdateContinuousCalibration={continuousCalibration?.onUpdateContinuousCalibration}
             />
           )}
           firmwareToolSlot={() => <FirmwareToolPage embedded backend={firmware?.toolBackend} t={store.t} />}
@@ -1354,6 +1359,10 @@ export function App(props: AppProps) {
           charts={TrackerDiagnosticScopes}
           dateFormat={() => settings?.values?.()?.dateFormat}
           developerMode={() => settings?.values?.()?.developerMode === true}
+          radioWindowSec={() => settings?.values?.()?.radioChartWindowSec}
+          onRadioWindowChange={(sec) => {
+            void settings?.set?.("radioChartWindowSec", sec, store.profileEpoch());
+          }}
           imuViewportSlot={() => (
             <If when={windowVisible()}>
               <Viewport3D

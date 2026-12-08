@@ -206,10 +206,10 @@ pub struct TrackerTelemetryMut<'a> {
     pub packets_lost: &'a mut Option<u32>,
     pub total_packets_received: &'a mut Option<u32>,
     pub total_packets_lost: &'a mut Option<u32>,
-    pub stay_aligned_yaw_deg: &'a mut Option<f32>,
-    pub stay_aligned_sigma_deg: &'a mut Option<f32>,
+    pub continuous_calibration_yaw_deg: &'a mut Option<f32>,
+    pub continuous_calibration_sigma_deg: &'a mut Option<f32>,
     pub mounting_mismatch_deg: &'a mut Option<f32>,
-    pub stay_aligned_locked: &'a mut bool,
+    pub continuous_calibration_locked: &'a mut bool,
     pub drift_rate_deg_per_min: &'a mut Option<f32>,
     pub drift_stability_deg_per_min: &'a mut Option<f32>,
     pub fallback_active: &'a mut bool,
@@ -287,10 +287,10 @@ impl TrackerRegistry {
                 packets_lost: None,
                 total_packets_received: None,
                 total_packets_lost: None,
-                stay_aligned_yaw_deg: None,
-                stay_aligned_sigma_deg: None,
+                continuous_calibration_yaw_deg: None,
+                continuous_calibration_sigma_deg: None,
                 mounting_mismatch_deg: None,
-                stay_aligned_locked: false,
+                continuous_calibration_locked: false,
                 drift_rate_deg_per_min: None,
                 drift_stability_deg_per_min: None,
                 fallback_active: false,
@@ -395,10 +395,10 @@ impl TrackerRegistry {
             packets_lost: &mut tracker.packets_lost,
             total_packets_received: &mut tracker.total_packets_received,
             total_packets_lost: &mut tracker.total_packets_lost,
-            stay_aligned_yaw_deg: &mut tracker.stay_aligned_yaw_deg,
-            stay_aligned_sigma_deg: &mut tracker.stay_aligned_sigma_deg,
+            continuous_calibration_yaw_deg: &mut tracker.continuous_calibration_yaw_deg,
+            continuous_calibration_sigma_deg: &mut tracker.continuous_calibration_sigma_deg,
             mounting_mismatch_deg: &mut tracker.mounting_mismatch_deg,
-            stay_aligned_locked: &mut tracker.stay_aligned_locked,
+            continuous_calibration_locked: &mut tracker.continuous_calibration_locked,
             drift_rate_deg_per_min: &mut tracker.drift_rate_deg_per_min,
             drift_stability_deg_per_min: &mut tracker.drift_stability_deg_per_min,
             fallback_active: &mut tracker.fallback_active,
@@ -536,6 +536,16 @@ impl TrackerRegistry {
         Ok(())
     }
 
+    /// Marks a registered tracker as requiring a full reset; returns `true` if the flag changed.
+    pub fn mark_needs_full_reset(&mut self, key: TrackerKey) -> bool {
+        let Some(entry) = self.arena.get_mut(key) else {
+            return false;
+        };
+        let changed = !entry.calibration.needs_full_reset;
+        entry.calibration.needs_full_reset = true;
+        changed
+    }
+
     pub fn complete_mounting_reset(
         &mut self,
         key: TrackerKey,
@@ -651,6 +661,7 @@ pub struct OverviewBuilder<'a> {
     pub selected_settings_profile: &'a str,
     pub selected_user_profile: &'a str,
     pub tracking_paused: bool,
+    pub continuous_calibration_bypassed: bool,
     pub checklist_bits: u32,
     pub last_reset: Option<ResetFeedbackEvent>,
 }
@@ -665,6 +676,7 @@ impl OverviewBuilder<'_> {
             active_settings_profile: self.selected_settings_profile.into(),
             active_user_profile: self.selected_user_profile.into(),
             tracking_paused: self.tracking_paused,
+            continuous_calibration_bypassed: self.continuous_calibration_bypassed,
             trackers: trackers.iter().cloned().collect(),
             dongles: dongles.iter().cloned().collect(),
             checklist_bits: self.checklist_bits,
@@ -797,6 +809,7 @@ mod tests {
             selected_settings_profile: "Studio",
             selected_user_profile: "default",
             tracking_paused: true,
+            continuous_calibration_bypassed: false,
             checklist_bits: 4,
             last_reset: None,
         }

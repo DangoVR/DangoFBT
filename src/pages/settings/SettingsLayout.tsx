@@ -24,7 +24,7 @@ const SIDEBAR_GROUPS: readonly SettingsNavGroup[] = [
     items: [
       { route: "/settings/tracking", titleKey: "settings-sidebar-tracking", icon: "activity" },
       { route: "/settings/resets", titleKey: "settings-sidebar-resets", icon: "reset" },
-      { route: "/settings/stay-aligned", titleKey: "settings-sidebar-stay_aligned", icon: "lock" },
+      { route: "/settings/continuous-calibration", titleKey: "settings-sidebar-continuous_calibration", icon: "lock" },
       { route: "/settings/trackers", titleKey: "settings-sidebar-trackers", icon: "wrench" },
       { route: "/settings/keybinds", titleKey: "settings-sidebar-keybinds", icon: "keyboard" },
       { route: "/settings/profiles", titleKey: "settings-sidebar-profiles", icon: "user" },

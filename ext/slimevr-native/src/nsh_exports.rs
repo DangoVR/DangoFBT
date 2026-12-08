@@ -430,9 +430,9 @@ impl SlimeEngineSession {
         self.export_logs_filtered_impl(min_level, source_filter, file_id)
     }
 
-    /// Returns Stay Aligned enabled state and per-tracker heading estimator telemetry.
-    pub fn get_stay_aligned_state(&self) -> JsonValue {
-        self.get_stay_aligned_state_impl()
+    /// Returns Continuous Calibration enabled/bypassed state and per-tracker heading telemetry.
+    pub fn get_continuous_calibration_state(&self) -> JsonValue {
+        self.get_continuous_calibration_state_impl()
     }
 
     /// Enables or disables tap/button setup mode for Assign Trackers.
@@ -445,9 +445,20 @@ impl SlimeEngineSession {
         self.poll_tap_setup_impl()
     }
 
-    /// Toggles Stay Aligned globally and returns the updated Stay Aligned state.
-    pub fn set_stay_aligned_enabled(&mut self, enabled: bool) -> Result<JsonValue, String> {
-        self.set_stay_aligned_enabled_impl(enabled)
+    /// Toggles Continuous Calibration globally and returns the updated state.
+    pub fn set_continuous_calibration_enabled(
+        &mut self,
+        enabled: bool,
+    ) -> Result<JsonValue, String> {
+        self.set_continuous_calibration_enabled_impl(enabled)
+    }
+
+    /// Temporarily bypasses Continuous Calibration adjustments without clearing learned state.
+    pub fn set_continuous_calibration_bypass(
+        &mut self,
+        bypassed: bool,
+    ) -> Result<JsonValue, String> {
+        self.set_continuous_calibration_bypass_impl(bypassed)
     }
 
     /// Returns user eye/standing height, bone proportion measurements, and calibration job status.
@@ -791,6 +802,11 @@ impl SlimeEngineSession {
         min_interval_ms: f64,
     ) -> JsonValue {
         self.read_tracker_imu_impl(slot, generation, cursor, min_interval_ms)
+    }
+
+    /// Reads 2 Hz radio RSSI/packet-loss history samples for one tracker since `cursor`.
+    pub fn read_tracker_radio(&self, slot: u32, generation: u64, cursor: f64) -> JsonValue {
+        self.read_tracker_radio_impl(slot, generation, cursor)
     }
 
     /// Returns persistent preferences and the latest hardware reports, including unsaved devices.

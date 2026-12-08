@@ -113,7 +113,10 @@ fn official_summary_json(summary: &OfficialImportSummary) -> JsonValue {
         ),
         ("vrcOscEnabled", summary.vrc_osc_enabled.into()),
         ("vmcEnabled", summary.vmc_enabled.into()),
-        ("stayAlignedEnabled", summary.stay_aligned_enabled.into()),
+        (
+            "continuousCalibrationEnabled",
+            summary.continuous_calibration_enabled.into(),
+        ),
     ])
 }
 

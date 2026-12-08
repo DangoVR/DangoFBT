@@ -10,7 +10,7 @@ use crate::{
     SensorSpace, SessionId, TrackerIdentity, TrackerKey, Vector, WorldSpace,
 };
 
-/// Statuses counted as active inputs by the skeleton solver and Stay Aligned.
+/// Statuses counted as active inputs by the skeleton solver and Continuous Calibration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ActiveStatus {
     Ok,
@@ -468,6 +468,7 @@ pub enum Command {
     Reset(ResetKind),
     CancelStepMounting,
     SetPauseTracking(bool),
+    SetContinuousCalibrationBypass(bool),
     SetTapSetupMode(bool),
     RecenterMocap,
     SwitchSettingsProfile(Box<str>),

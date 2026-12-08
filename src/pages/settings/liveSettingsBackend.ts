@@ -145,13 +145,14 @@ const defaults = {
   colTemperature: true,
   colLinearAcceleration: true,
   colPosition: false,
-  colStayAligned: true,
+  colContinuousCalibration: true,
   colUrl: false,
   colPairingId: false,
   homeTableColumnWidths: "",
   homeTableColumnOrder: "",
   homeTableSort: "",
   logSortOrder: "asc" as LogSortOrder,
+  radioChartWindowSec: 60,
   showBatteryVoltage: true,
   showNumericSignal: true,
   developerMode: false,
@@ -159,6 +160,15 @@ const defaults = {
   preciseRotation: false,
   rawSlimeRotation: false,
 } satisfies Partial<SettingValues>;
+
+const RADIO_WINDOW_MIN_SEC = 5;
+const RADIO_WINDOW_MAX_SEC = 300;
+const RADIO_WINDOW_STEP_SEC = 5;
+
+function clampRadioChartWindowSec(value: number): number {
+  const snapped = Math.round(value / RADIO_WINDOW_STEP_SEC) * RADIO_WINDOW_STEP_SEC;
+  return Math.max(RADIO_WINDOW_MIN_SEC, Math.min(RADIO_WINDOW_MAX_SEC, snapped));
+}
 
 type UiPreferences = Pick<SettingValues, keyof typeof defaults>;
 
@@ -211,7 +221,10 @@ function readPreferences(json: unknown): UiPreferences {
   const stored = json !== null && typeof json === "object" ? json as Record<string, unknown> : {};
   const merged = { ...defaults, homeLayout: defaultHomeLayout() };
   for (const key of Object.keys(defaults) as (keyof UiPreferences)[]) {
-    const value = stored[key];
+    const value =
+      key === "colContinuousCalibration" && stored[key] === undefined
+        ? stored.colStayAligned
+        : stored[key];
     if (key === "dateFormat") {
       if (isDateFormatPreference(value)) merged.dateFormat = value;
     } else if (key === "font") {
@@ -226,6 +239,10 @@ function readPreferences(json: unknown): UiPreferences {
       if (value === "ask" || value === "minimize" || value === "quit") merged.closeBehavior = value;
     } else if (key === "fallbackFont" || key === "bvhDirectory" || key === "homeTableColumnWidths" || key === "homeTableColumnOrder" || key === "homeTableSort") {
       if (typeof value === "string") merged[key] = value;
+    } else if (key === "radioChartWindowSec") {
+      if (typeof value === "number" && Number.isFinite(value)) {
+        merged.radioChartWindowSec = clampRadioChartWindowSec(value);
+      }
     } else if (key === "uiScalePercent" || key === "resetVolumePercent") {
       if (typeof value === "number") merged[key] = value;
     } else if (typeof value === "boolean") {
@@ -712,7 +729,10 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
         if (key === "bindingsProviderAutoStart" && adapter.setBindingsProviderAutoStart) {
           await adapter.setBindingsProviderAutoStart(Boolean(value));
         }
-        preferences.set(readPreferences(adapter.setPreference(key, value)));
+        const persisted = key === "radioChartWindowSec" && typeof value === "number" && Number.isFinite(value)
+          ? clampRadioChartWindowSec(value)
+          : value;
+        preferences.set(readPreferences(adapter.setPreference(key, persisted)));
         return;
       }
       if (epoch !== adapter.store.profileEpoch()) throw new Error("The active profile changed.");

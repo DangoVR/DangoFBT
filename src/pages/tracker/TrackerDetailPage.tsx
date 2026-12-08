@@ -1,4 +1,4 @@
-import { computed, Scroll, signal, Text, View, type JSX } from "nsh";
+import { computed, effect, Scroll, signal, Text, View, type JSX } from "nsh";
 import { TrackerStatusBadge } from "../../components";
 import { formatCalendarDate, type DateFormatPreference } from "../../lib/dateFormat";
 import { trackerKeyId, type AppRouter, type Bone, type EngineStore, type ProfileEpoch, type Stop, type TrackerKey, type Translate } from "../../store";
@@ -7,11 +7,11 @@ import {
   formatFirmwareCalibration,
   formatFirmwareFusionRest,
   formatFirmwareTrackerRest,
-  formatStayAlignedDegrees,
+  formatHeadingDegrees,
   formatTrackerVector,
   warmupBadgeInfo,
 } from "../../lib/trackerDisplay";
-import { boneLabel, detailAction, DetailMetric, hardwareIdentifier, measurement, observeDetail, percentage, trackerDisplayName, type DetailWindow, type DiagnosticSlot, type DiagnosticSlotProps } from "./detailState";
+import { boneLabel, detailAction, DetailMetric, hardwareIdentifier, measurement, observeDetail, percentage, trackerDisplayName, type DetailWindow, type DiagnosticSlotProps } from "./detailState";
 
 export interface TrackerOffset {
   readonly x: number;
@@ -60,7 +60,7 @@ export interface TrackerDetailSnapshot {
 /** Native tracker capabilities that are not part of the overview stream. */
 export interface TrackerDetailSource<T> {
   onDetails?: (key: TrackerKey, publish: (snapshot: TrackerDetailSnapshot) => void) => Stop;
-  onTelemetry?: (key: TrackerKey, windowSec: DetailWindow, publish: (frame: T) => void) => Stop;
+  onTelemetry?: (key: TrackerKey, windowSec: DetailWindow | (() => DetailWindow), publish: (frame: T) => void) => Stop;
   /** Null restores the default tracker name. */
   rename?: (key: TrackerKey, name: string | null) => Promise<void>;
   setMagnetometer?: (key: TrackerKey, enabled: boolean) => Promise<void>;
@@ -69,16 +69,32 @@ export interface TrackerDetailSource<T> {
   forgetWifiDevice?: (deviceMacOrHost: string) => Promise<void>;
 }
 
+export interface TrackerDiagnosticSlotProps<T> extends DiagnosticSlotProps<T> {
+  radioWindowSec?: number;
+  onRadioWindowChange?: (seconds: number) => void;
+  onRadioWindowCommit?: (seconds: number) => void;
+}
+
+export type TrackerDiagnosticSlot<T> = (props: TrackerDiagnosticSlotProps<T>) => JSX.Element;
+
 export interface TrackerDetailPageProps<T> {
   trackerKey: TrackerKey;
   store: EngineStore;
   router: AppRouter;
   source?: TrackerDetailSource<T>;
-  charts: DiagnosticSlot<T>;
+  charts: TrackerDiagnosticSlot<T>;
   imuViewportSlot?: JSX.Element | (() => JSX.Element);
   onManualMounting?: (key: TrackerKey) => void;
   dateFormat?: () => DateFormatPreference | undefined;
   developerMode?: () => boolean | undefined;
+  radioWindowSec?: () => number | undefined;
+  onRadioWindowChange?: (seconds: number) => void;
+}
+
+function clampRadioWindowSec(value: number | undefined): number {
+  if (value == null || !Number.isFinite(value)) return 60;
+  const snapped = Math.round(value / 5) * 5;
+  return Math.max(5, Math.min(300, snapped));
 }
 
 const SIDES = ["Left", "Right"] as const;
@@ -127,6 +143,9 @@ export function TrackerDetailPage<T>(props: TrackerDetailPageProps<T>) {
           source={props.source} charts={props.charts} imuViewportSlot={props.imuViewportSlot}
           onManualMounting={props.onManualMounting}
           dateFormat={props.dateFormat}
+          developerMode={props.developerMode}
+          radioWindowSec={props.radioWindowSec}
+          onRadioWindowChange={props.onRadioWindowChange}
         />
       )}
     </Each>
@@ -140,9 +159,22 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
     if (present()) return props.source?.onDetails?.(props.trackerKey, publish);
   });
   const windowSec = signal<DetailWindow>(10);
+  const initialRadioWindow = clampRadioWindowSec(props.radioWindowSec?.());
+  const radioWindowSec = signal<number>(initialRadioWindow);
+  let lastPersistedRadioWindow = initialRadioWindow;
+  effect(() => {
+    const saved = props.radioWindowSec?.();
+    if (saved != null && Number.isFinite(saved)) {
+      const clamped = clampRadioWindowSec(saved);
+      if (clamped !== lastPersistedRadioWindow) {
+        lastPersistedRadioWindow = clamped;
+        radioWindowSec.set(clamped);
+      }
+    }
+  });
   const showModelPreview = signal(true);
   const telemetry = observeDetail((publish: (frame: T) => void) => {
-    if (present()) return props.source?.onTelemetry?.(props.trackerKey, windowSec(), publish);
+    if (present()) return props.source?.onTelemetry?.(props.trackerKey, () => windowSec(), publish);
   });
   const draft = signal<OffsetDraft | null>(null);
   const action = detailAction();
@@ -293,7 +325,7 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
       if (isMounted()) back();
     });
   };
-  const Scopes = (scopeProps: DiagnosticSlotProps<T>) => props.charts(scopeProps);
+  const Scopes = (scopeProps: TrackerDiagnosticSlotProps<T>) => props.charts(scopeProps);
 
   return (
     <Scroll class="min-h-0 flex-1" testID="tracker-detail">
@@ -382,14 +414,19 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                         value={formatTrackerVector(entry().accelMps2, 1) ?? "--"}
                       />
                       <DetailMetric
-                        label={t("tracker-table-column-stay_aligned")}
-                        icon={entry().stayAlignedLocked ? (
-                          <Icon name="lock" size={13} tone="lock" accessibilityLabel={t("tracker-stay_aligned-locked")} />
+                        label={t("tracker-table-column-continuous_calibration")}
+                        icon={props.store.continuousCalibrationBypassed?.() ? (
+                          <View
+                            class="size-2 shrink-0 rounded-full bg-warning"
+                            accessibilityLabel={t("tracker-continuous_calibration-bypassed")}
+                          />
+                        ) : entry().continuousCalibrationLocked ? (
+                          <Icon name="lock" size={13} tone="lock" accessibilityLabel={t("tracker-continuous_calibration-locked")} />
                         ) : undefined}
-                        value={entry().stayAlignedYawDeg != null || entry().stayAlignedLocked || entry().status.kind === "Active"
-                          ? entry().stayAlignedSigmaDeg != null
-                            ? `${formatStayAlignedDegrees(entry().stayAlignedYawDeg ?? 0, props.store.locale())} (±${formatStayAlignedDegrees(entry().stayAlignedSigmaDeg ?? 0, props.store.locale())})`
-                            : formatStayAlignedDegrees(entry().stayAlignedYawDeg ?? 0, props.store.locale())
+                        value={entry().continuousCalibrationYawDeg != null || entry().continuousCalibrationLocked || entry().status.kind === "Active"
+                          ? entry().continuousCalibrationSigmaDeg != null
+                            ? `${formatHeadingDegrees(entry().continuousCalibrationYawDeg ?? 0, props.store.locale())} (±${formatHeadingDegrees(entry().continuousCalibrationSigmaDeg ?? 0, props.store.locale())})`
+                            : formatHeadingDegrees(entry().continuousCalibrationYawDeg ?? 0, props.store.locale())
                           : "--"}
                       />
                       <DetailMetric
@@ -399,7 +436,7 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                       <DetailMetric
                         label={t("tracker-detail-mounting_axis_offset")}
                         value={entry().mountingMismatchDeg != null
-                          ? formatStayAlignedDegrees(entry().mountingMismatchDeg ?? 0, props.store.locale())
+                          ? formatHeadingDegrees(entry().mountingMismatchDeg ?? 0, props.store.locale())
                           : "--"}
                       />
                     </View>
@@ -418,7 +455,7 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                       </If>
                     </If>
                   </Card>
-                  <If when={props.developerMode?.() && entry().firmwareState}>
+                  <If when={props.developerMode?.() ? entry().firmwareState : undefined}>
                     {(fw) => (
                       <Card testID="tracker-detail-firmware" class="gap-2">
                         <CardTitle class="text-(length:--type-sm) font-semibold">
@@ -571,6 +608,14 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                   <If when={telemetry.failed()}><Text class="text-destructive">{t("tracker-detail-telemetry_error")}</Text></If>
                   <Scopes
                     frame={telemetry.value()} windowSec={windowSec()} onWindowChange={windowSec.set}
+                    radioWindowSec={radioWindowSec()}
+                    onRadioWindowChange={(next) => radioWindowSec.set(clampRadioWindowSec(next))}
+                    onRadioWindowCommit={(next) => {
+                      const clamped = clampRadioWindowSec(next);
+                      lastPersistedRadioWindow = clamped;
+                      radioWindowSec.set(clamped);
+                      props.onRadioWindowChange?.(clamped);
+                    }}
                     available={props.source?.onTelemetry !== undefined && !telemetry.failed()} t={t}
                   />
                 </View>

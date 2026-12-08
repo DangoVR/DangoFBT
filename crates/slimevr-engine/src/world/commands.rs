@@ -178,6 +178,9 @@ impl World {
             } => self.rename_profile(ticket_id, *user, old_name, new_name, sink),
             Command::Reset(kind) => self.cmd_reset(at, kind, solver, sink),
             Command::SetPauseTracking(paused) => self.cmd_set_pause_tracking(*paused, solver, sink),
+            Command::SetContinuousCalibrationBypass(bypassed) => {
+                self.cmd_set_continuous_calibration_bypass(*bypassed, solver, sink)
+            }
             Command::SetTapSetupMode(enabled) => {
                 self.calibration.tap_detector.set_setup_mode(*enabled);
                 Ok(Change::Transient)

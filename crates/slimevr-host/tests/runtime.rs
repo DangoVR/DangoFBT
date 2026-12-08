@@ -1609,14 +1609,14 @@ fn driver_ipc_filters_inactive_phantom_handl_suppresses_burst_accel_spikes_and_o
         Some([0.0, 0.0, 0.0]),
         "IPC burst jitter must not explode dv/dt acceleration"
     );
-    assert_eq!(head.stay_aligned_yaw_deg, Some(0.0));
+    assert_eq!(head.continuous_calibration_yaw_deg, Some(0.0));
 
     let left = snap
         .trackers
         .iter()
         .find(|t| t.assigned_bone == Some(Bone::LeftHand))
         .unwrap();
-    assert_eq!(left.stay_aligned_yaw_deg, Some(0.0));
+    assert_eq!(left.continuous_calibration_yaw_deg, Some(0.0));
 
     drop(driver);
     server.shutdown().unwrap();
@@ -2034,4 +2034,245 @@ fn solarxr_websocket_drains_buffered_frames_after_immediate_close() {
     }
 
     server.shutdown().unwrap();
+}
+
+#[test]
+fn keep_output_on_exit_handoff_consumed_once_and_restores_staggered_hid_trackers() {
+    let dir = TempDir::new();
+    let hip_id = HardwareTrackerId::HidRadio {
+        wireless_addr: [0x71, 0x72, 0x73, 0x74, 0x75, 0x76],
+    };
+    let chest_id = HardwareTrackerId::HidRadio {
+        wireless_addr: [0x81, 0x82, 0x83, 0x84, 0x85, 0x86],
+    };
+    let handoff_path = dir.path().join("session_handoff.json");
+
+    // First session: enable keepOutputOnExit, calibrate two HID trackers, shut down cleanly.
+    {
+        let server = RunningServer::start(dir.options()).unwrap();
+        let engine = server.handle();
+        assert!(matches!(
+            engine
+                .submit_command(Command::SetEngineSetting {
+                    key: "driverKeepOutputOnExit".into(),
+                    json: "true".into(),
+                })
+                .unwrap()
+                .wait_blocking(),
+            Ok(CommandReceipt::Applied { .. })
+        ));
+        assert!(matches!(
+            engine
+                .submit_command(Command::SetEngineSetting {
+                    key: "mountingMethod".into(),
+                    json: "\"pose\"".into(),
+                })
+                .unwrap()
+                .wait_blocking(),
+            Ok(CommandReceipt::Applied { .. })
+        ));
+
+        let drv = server.mint_ingress(TransportOrigin::Driver);
+        let hid = server.mint_ingress(TransportOrigin::HidLegacy);
+        let ch_head = LiveChannel {
+            session: drv.open_session().unwrap(),
+            channel: ChannelIndex(0),
+        };
+        let hid_session = hid.open_session().unwrap();
+        let ch_hip = LiveChannel {
+            session: hid_session,
+            channel: ChannelIndex(0),
+        };
+        let ch_chest = LiveChannel {
+            session: hid_session,
+            channel: ChannelIndex(1),
+        };
+        drv.push_lifecycle(IngressEvent::TrackerRegistered {
+            channel: ch_head,
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::Driver {
+                hardware_id: "hmd-test".into(),
+            }),
+            meta: TrackerHardwareMeta {
+                intended_role: Some(Bone::Head),
+                reliable_reference: true,
+                ..TrackerHardwareMeta::default()
+            },
+        })
+        .unwrap();
+        for (ch, id) in [(ch_hip, &hip_id), (ch_chest, &chest_id)] {
+            hid.push_lifecycle(IngressEvent::TrackerRegistered {
+                channel: ch,
+                identity: TrackerIdentity::Persistent(id.clone()),
+                meta: TrackerHardwareMeta {
+                    imu_type: 3,
+                    ..TrackerHardwareMeta::default()
+                },
+            })
+            .unwrap();
+        }
+        let (hip_key, chest_key) = eventually("both HID trackers registered", || {
+            let ov = engine.latest_overview();
+            let hip = ov
+                .trackers
+                .iter()
+                .find(|r| r.identity == TrackerIdentity::Persistent(hip_id.clone()))?
+                .key;
+            let chest = ov
+                .trackers
+                .iter()
+                .find(|r| r.identity == TrackerIdentity::Persistent(chest_id.clone()))?
+                .key;
+            Some((hip, chest))
+        });
+        let epoch = engine.latest_overview().profile_epoch;
+        for (key, bone) in [(hip_key, Bone::Hip), (chest_key, Bone::UpperChest)] {
+            assert!(matches!(
+                engine
+                    .submit_command(Command::AssignTracker {
+                        tracker: key,
+                        epoch,
+                        bone: Some(bone),
+                    })
+                    .unwrap()
+                    .wait_blocking(),
+                Ok(CommandReceipt::Applied { .. })
+            ));
+        }
+
+        let now = drv.now();
+        drv.try_push_sample(
+            ch_head,
+            RawSample {
+                captured_at: now,
+                pose_time: PoseTime(now.0),
+                rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0])),
+                position: Some(Point::new(0.0, 1.7, 0.0)),
+                accel_mps2: None,
+                mag_ut: None,
+            },
+        )
+        .unwrap();
+        let q_stand = [0.0, 0.382_683_43, 0.0, 0.923_879_5];
+        for ch in [ch_hip, ch_chest] {
+            hid.try_push_sample(
+                ch,
+                RawSample {
+                    captured_at: now,
+                    pose_time: PoseTime(now.0),
+                    rotation: Some(RawRotation::from_wire_xyzw(q_stand)),
+                    position: None,
+                    accel_mps2: None,
+                    mag_ut: None,
+                },
+            )
+            .unwrap();
+        }
+        assert!(matches!(
+            engine
+                .submit_command(Command::Reset(ResetKind::Full))
+                .unwrap()
+                .wait_blocking(),
+            Ok(CommandReceipt::Applied { .. })
+        ));
+        let q_ski = [0.271_440_45, 0.368_336_05, -0.112_434_33, 0.889_238_8];
+        for ch in [ch_hip, ch_chest] {
+            let t = hid.now();
+            hid.try_push_sample(
+                ch,
+                RawSample {
+                    captured_at: t,
+                    pose_time: PoseTime(t.0),
+                    rotation: Some(RawRotation::from_wire_xyzw(q_ski)),
+                    position: None,
+                    accel_mps2: None,
+                    mag_ut: None,
+                },
+            )
+            .unwrap();
+        }
+        assert!(matches!(
+            engine
+                .submit_command(Command::Reset(ResetKind::MountingPose { parts: None }))
+                .unwrap()
+                .wait_blocking(),
+            Ok(CommandReceipt::Applied { .. })
+        ));
+        server.shutdown().unwrap();
+    }
+
+    assert!(
+        handoff_path.exists(),
+        "clean shutdown with keepOutputOnExit=true must write session_handoff.json"
+    );
+
+    // Second session: startup consumes & deletes session_handoff.json; two HID trackers reconnect
+    // in staggered batches and both clear FullReset warning.
+    {
+        let server = RunningServer::start(dir.options()).unwrap();
+        assert!(
+            !handoff_path.exists(),
+            "session_handoff.json must be deleted on startup for single-use semantics"
+        );
+        let engine = server.handle();
+        let hid = server.mint_ingress(TransportOrigin::HidLegacy);
+        let hid_session = hid.open_session().unwrap();
+        let ch_hip = LiveChannel {
+            session: hid_session,
+            channel: ChannelIndex(0),
+        };
+        let ch_chest = LiveChannel {
+            session: hid_session,
+            channel: ChannelIndex(1),
+        };
+
+        // Batch 1: hip reconnects first.
+        hid.push_lifecycle(IngressEvent::TrackerRegistered {
+            channel: ch_hip,
+            identity: TrackerIdentity::Persistent(hip_id.clone()),
+            meta: TrackerHardwareMeta {
+                imu_type: 3,
+                ..TrackerHardwareMeta::default()
+            },
+        })
+        .unwrap();
+        eventually(
+            "first staggered HID tracker restored without FullReset warning",
+            || {
+                let ov = engine.latest_overview();
+                let has_hip = ov
+                    .trackers
+                    .iter()
+                    .any(|r| r.identity == TrackerIdentity::Persistent(hip_id.clone()));
+                let cl = engine.checklist_snapshot();
+                (has_hip && cl.pending_bits & slimevr_state::ChecklistStep::FullReset.bit() == 0)
+                    .then_some(())
+            },
+        );
+
+        // Batch 2: chest reconnects later.
+        thread::sleep(Duration::from_millis(25));
+        hid.push_lifecycle(IngressEvent::TrackerRegistered {
+            channel: ch_chest,
+            identity: TrackerIdentity::Persistent(chest_id.clone()),
+            meta: TrackerHardwareMeta {
+                imu_type: 3,
+                ..TrackerHardwareMeta::default()
+            },
+        })
+        .unwrap();
+        eventually(
+            "second staggered HID tracker restored without FullReset warning",
+            || {
+                let ov = engine.latest_overview();
+                let has_both = ov
+                    .trackers
+                    .iter()
+                    .any(|r| r.identity == TrackerIdentity::Persistent(chest_id.clone()));
+                let cl = engine.checklist_snapshot();
+                (has_both && cl.pending_bits & slimevr_state::ChecklistStep::FullReset.bit() == 0)
+                    .then_some(())
+            },
+        );
+        server.shutdown().unwrap();
+    }
 }

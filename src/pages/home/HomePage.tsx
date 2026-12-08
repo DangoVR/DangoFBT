@@ -645,6 +645,23 @@ export function HomePage(props: HomePageProps) {
           audio={props.audio}
           resetDelaysMs={props.resetDelaysMs}
         />
+        <If when={props.store.continuousCalibrationBypassed?.()}>
+          <Button
+            testID="home-continuous-calibration-bypassed-banner"
+            variant="ghost"
+            size="sm"
+            class="w-full justify-between rounded-lg border border-warning/40 bg-warning/10 px-3 py-1.5 hover:bg-warning/15"
+            onPress={() => props.router.navigate("/settings/continuous-calibration")}
+          >
+            <View class="min-w-0 flex-1 flex-row items-center gap-2">
+              <Icon name="alert-triangle" size={14} tone="warning" />
+              <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 truncate text-(length:--type-xs) font-medium text-foreground">
+                {props.store.t("home-continuous_calibration_bypassed_banner")}
+              </Text>
+            </View>
+            <Icon name="chevron-right" size={14} tone="muted-foreground" />
+          </Button>
+        </If>
         <View class="flex-row flex-wrap items-center justify-between gap-2">
           <Text role="header" style={{ numberOfLines: 1 }} class="min-w-0 shrink truncate text-(length:--type-xs) sm:text-(length:--type-sm) font-medium text-muted-foreground">
             {props.store.t("toolbar-assigned_trackers", { count: assigned() })}

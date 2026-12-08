@@ -8,7 +8,7 @@ import {
   batteryTone,
   formatBatteryRuntime,
   formatPacketLossSummary,
-  formatStayAlignedDegrees,
+  formatHeadingDegrees,
   formatTrackerVector,
   isTrackerCharging,
   signalIcon,
@@ -35,7 +35,7 @@ export interface HomeTableColumns {
   readonly temperature: boolean;
   readonly linearAcceleration: boolean;
   readonly position: boolean;
-  readonly stayAligned: boolean;
+  readonly continuousCalibration: boolean;
   readonly url: boolean;
   readonly pairingId: boolean;
 }
@@ -49,7 +49,7 @@ export const DEFAULT_HOME_COLUMNS: HomeTableColumns = {
   temperature: true,
   linearAcceleration: true,
   position: false,
-  stayAligned: true,
+  continuousCalibration: true,
   url: false,
   pairingId: false,
 };
@@ -76,7 +76,7 @@ export const DEFAULT_HOME_COLUMN_ORDER: readonly HomeTableDataColumnId[] = [
   "temperature",
   "linearAcceleration",
   "position",
-  "stayAligned",
+  "continuousCalibration",
   "url",
   "pairingId",
 ];
@@ -219,7 +219,7 @@ const ALL_COLUMNS: readonly ColumnSpec[] = [
   { id: "temperature", label: "tracker-table-column-temperature", sortKey: "temperature", widthPx: 80, minWidthPx: 56, maxWidthPx: 200 },
   { id: "linearAcceleration", label: "tracker-table-column-linear-acceleration", widthPx: 160, minWidthPx: 96, maxWidthPx: 420 },
   { id: "position", label: "tracker-table-column-position", widthPx: 160, minWidthPx: 96, maxWidthPx: 420 },
-  { id: "stayAligned", label: "tracker-table-column-stay_aligned", widthPx: 96, minWidthPx: 64, maxWidthPx: 240 },
+  { id: "continuousCalibration", label: "tracker-table-column-continuous_calibration", widthPx: 112, minWidthPx: 72, maxWidthPx: 240 },
   { id: "url", label: "tracker-table-column-url", widthPx: 160, minWidthPx: 88, maxWidthPx: 420 },
   { id: "pairingId", label: "tracker-table-column-pairing_id", sortKey: "pairingId", widthPx: 72, minWidthPx: 56, maxWidthPx: 160 },
 ] as const;
@@ -237,8 +237,10 @@ export function parseHomeTableColumnWidths(raw: string | null | undefined): Home
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
     const result: Partial<Record<HomeTableColumnId, number>> = {};
-    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+    for (const [rawKey, value] of Object.entries(parsed as Record<string, unknown>)) {
+      const key = rawKey === "stayAligned" ? "continuousCalibration" : rawKey;
       if (!Object.hasOwn(COL_BY_ID, key) || typeof value !== "number" || !Number.isFinite(value)) continue;
+      if (rawKey === "stayAligned" && Object.hasOwn(parsed, "continuousCalibration")) continue;
       const id = key as HomeTableColumnId;
       const clamped = clampColumnWidth(id, value);
       if (clamped !== COL_BY_ID[id].widthPx) result[id] = clamped;
@@ -268,7 +270,8 @@ export function normalizeHomeTableColumnOrder(
   const seen = new Set<HomeTableDataColumnId>();
   const out: HomeTableDataColumnId[] = [];
   if (order) {
-    for (const id of order) {
+    for (const rawId of order) {
+      const id = rawId === "stayAligned" ? "continuousCalibration" : rawId;
       if (DATA_COL_SET.has(id) && !seen.has(id as HomeTableDataColumnId)) {
         const typed = id as HomeTableDataColumnId;
         seen.add(typed);
@@ -365,7 +368,7 @@ function resolveColumns(overrides?: Partial<HomeTableColumns>): HomeTableColumns
     temperature: overrides.temperature ?? DEFAULT_HOME_COLUMNS.temperature,
     linearAcceleration: overrides.linearAcceleration ?? DEFAULT_HOME_COLUMNS.linearAcceleration,
     position: overrides.position ?? DEFAULT_HOME_COLUMNS.position,
-    stayAligned: overrides.stayAligned ?? DEFAULT_HOME_COLUMNS.stayAligned,
+    continuousCalibration: overrides.continuousCalibration ?? DEFAULT_HOME_COLUMNS.continuousCalibration,
     url: overrides.url ?? DEFAULT_HOME_COLUMNS.url,
     pairingId: overrides.pairingId ?? DEFAULT_HOME_COLUMNS.pairingId,
   };
@@ -493,9 +496,9 @@ function TrackerTableRow(props: TableRowProps) {
         const hasSignal = () =>
           row().rssiDbm != null || row().pingMs != null || packetLoss() !== null;
         const hasTemp = () => row().tempC != null && row().tempC !== 0;
-        const stayAlignedDegrees = () => {
-          if (row().stayAlignedYawDeg != null) return row().stayAlignedYawDeg!;
-          if (row().stayAlignedLocked) return 0;
+        const continuousCalibrationDegrees = () => {
+          if (row().continuousCalibrationYawDeg != null) return row().continuousCalibrationYawDeg!;
+          if (row().continuousCalibrationLocked) return 0;
           if (row().status.kind === "Active") return 0;
           return null;
         };
@@ -604,20 +607,29 @@ function TrackerTableRow(props: TableRowProps) {
                   {formatTrackerVector(row().positionM, 2) ?? ""}
                 </Text>
               );
-            case "stayAligned":
+            case "continuousCalibration":
               return (
-                <If when={stayAlignedDegrees() !== null} else={<View style={colStyle("stayAligned")} />}>
-                  <View style={colStyle("stayAligned")} class="flex-row items-center justify-center gap-1.5">
-                    <If when={row().stayAlignedLocked}>
+                <If when={continuousCalibrationDegrees() !== null} else={<View style={colStyle("continuousCalibration")} />}>
+                  <View style={colStyle("continuousCalibration")} class="flex-row items-center justify-center gap-1.5">
+                    <If when={props.store.continuousCalibrationBypassed?.() && row().continuousCalibrationYawDeg != null}>
+                      <View
+                        class="size-2 shrink-0 rounded-full bg-warning"
+                        accessibilityLabel={props.store.t("tracker-continuous_calibration-bypassed")}
+                      />
+                    </If>
+                    <If when={!props.store.continuousCalibrationBypassed?.() && row().continuousCalibrationLocked}>
                       <Icon
                         name="lock"
                         size={14}
                         tone="lock"
-                        accessibilityLabel={props.store.t("tracker-stay_aligned-locked")}
+                        accessibilityLabel={props.store.t("tracker-continuous_calibration-locked")}
                       />
                     </If>
-                    <Text style={{ numberOfLines: 1 }} class="truncate text-(length:--type-xs) tabular-nums text-foreground">
-                      {formatStayAlignedDegrees(stayAlignedDegrees() ?? 0, props.store.locale())}
+                    <Text
+                      style={{ numberOfLines: 1 }}
+                      class={`truncate text-(length:--type-xs) tabular-nums ${props.store.continuousCalibrationBypassed?.() && row().continuousCalibrationYawDeg != null ? "text-muted-foreground" : "text-foreground"}`}
+                    >
+                      {formatHeadingDegrees(continuousCalibrationDegrees() ?? 0, props.store.locale())}
                     </Text>
                   </View>
                 </If>

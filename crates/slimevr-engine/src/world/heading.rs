@@ -1,13 +1,15 @@
 use std::time::Duration;
 
 use slimevr_domain::{
-    ActiveStatus, BONE_COUNT, Bone, MonoTime, PoseTime, RawRotation, TrackerIdentity, TrackerKey,
+    ActiveStatus, BONE_COUNT, Bone, CommandError, MonoTime, PoseTime, RawRotation, Rotation,
+    TrackerIdentity, TrackerKey,
 };
-use slimevr_solver::{HeadingTrackerSnapshot, JointSensorAxes, SkeletonSolver};
+use slimevr_solver::{AutoBoneFailure, HeadingTrackerSnapshot, JointSensorAxes, SkeletonSolver};
 use slimevr_state::JointAxesConfig;
 
+use super::commands::Change;
 use super::timed_history::ALIGN_LAG;
-use super::tracker_input::{TrackerInput, opt_f32_changed};
+use super::tracker_input::{TrackerInput, opt_f32_changed, orientation_to_deg};
 use super::{World, is_output_transport};
 use crate::EngineSink;
 
@@ -26,6 +28,10 @@ impl World {
         solver: &mut SkeletonSolver,
         sink: &mut impl EngineSink,
     ) {
+        let global_enabled = self.profiles.continuous_calibration_enabled;
+        if global_enabled && self.continuous_calibration_bypassed {
+            return;
+        }
         if self.last_heading_slot_at.is_some_and(|prev| {
             at.checked_since(prev)
                 .is_some_and(|dt| dt < HEADING_SLOT_INTERVAL)
@@ -34,7 +40,6 @@ impl World {
         }
         self.last_heading_slot_at = Some(at);
 
-        let global_enabled = self.profiles.stay_aligned_enabled;
         let target = PoseTime(MonoTime::from_elapsed(
             at.as_duration().saturating_sub(ALIGN_LAG),
         ));
@@ -210,15 +215,15 @@ impl World {
                 })
             });
             if let Some(row) = self.trackers.get(key)
-                && (row.stay_aligned_locked != locked
-                    || opt_f32_changed(row.stay_aligned_yaw_deg, next_yaw_deg, 0.1)
-                    || opt_f32_changed(row.stay_aligned_sigma_deg, sigma_deg, 0.1)
+                && (row.continuous_calibration_locked != locked
+                    || opt_f32_changed(row.continuous_calibration_yaw_deg, next_yaw_deg, 0.1)
+                    || opt_f32_changed(row.continuous_calibration_sigma_deg, sigma_deg, 0.1)
                     || opt_f32_changed(row.mounting_mismatch_deg, mounting_mismatch_deg, 0.5))
                 && let Some(telemetry) = self.trackers.telemetry_mut(key)
             {
-                *telemetry.stay_aligned_locked = locked;
-                *telemetry.stay_aligned_yaw_deg = next_yaw_deg;
-                *telemetry.stay_aligned_sigma_deg = sigma_deg;
+                *telemetry.continuous_calibration_locked = locked;
+                *telemetry.continuous_calibration_yaw_deg = next_yaw_deg;
+                *telemetry.continuous_calibration_sigma_deg = sigma_deg;
                 *telemetry.mounting_mismatch_deg = mounting_mismatch_deg;
                 *telemetry.row_revision = next_rev;
                 any_telemetry_changed = true;
@@ -236,17 +241,17 @@ impl World {
 
     /// Invalidates transient heading drift for `key` (Yaw/Full reset) while preserving calibrated
     /// sensor-frame joint axes.
-    pub(in crate::world) fn invalidate_stay_aligned_drift(&mut self, key: TrackerKey) {
+    pub(in crate::world) fn invalidate_continuous_calibration_drift(&mut self, key: TrackerKey) {
         let bone = self.trackers.get(key).and_then(|row| row.assigned_bone);
         if let Some(bone) = bone {
             self.heading.invalidate_bone_drift(bone);
         }
-        self.clear_stay_aligned_cached_output(key, false);
+        self.clear_continuous_calibration_cached_output(key, false);
     }
 
     /// Invalidates all heading state AND calibrated joint axes for `key` (Mounting Reset,
     /// Clear Mounting, Manual Mounting, or bone reassignment).
-    pub(in crate::world) fn invalidate_stay_aligned_mounting(
+    pub(in crate::world) fn invalidate_continuous_calibration_mounting(
         &mut self,
         key: TrackerKey,
         clear_raw_ring: bool,
@@ -255,11 +260,16 @@ impl World {
         if let Some(bone) = bone {
             self.heading.invalidate_bone_mounting(bone, clear_raw_ring);
         }
-        self.clear_stay_aligned_cached_output(key, true);
+        self.clear_continuous_calibration_cached_output(key, true);
     }
 
-    fn clear_stay_aligned_cached_output(&mut self, key: TrackerKey, clear_joint_axes: bool) {
-        let global_enabled = self.profiles.stay_aligned_enabled;
+    fn clear_continuous_calibration_cached_output(
+        &mut self,
+        key: TrackerKey,
+        clear_joint_axes: bool,
+    ) {
+        let enabled = self.profiles.continuous_calibration_enabled;
+        let applying = self.continuous_calibration_applying();
         let Some(input) = self.inputs.get_mut(&key) else {
             return;
         };
@@ -270,60 +280,163 @@ impl World {
         input.heading_yaw_rad = 0.0;
         input.heading_sigma_deg = None;
         input.heading_locked = false;
-        input.recalibrate(global_enabled);
-        let next_yaw_deg = input.stay_aligned_yaw_deg(global_enabled);
-        let next_mismatch = input.stay_aligned_mounting_mismatch_deg(global_enabled);
+        input.recalibrate(applying);
+        let next_yaw_deg = input.continuous_calibration_yaw_deg(enabled);
+        let next_mismatch = input.continuous_calibration_mounting_mismatch_deg(enabled);
         if let Some(row) = self.trackers.get(key)
-            && (row.stay_aligned_yaw_deg != next_yaw_deg
-                || row.stay_aligned_sigma_deg.is_some()
+            && (row.continuous_calibration_yaw_deg != next_yaw_deg
+                || row.continuous_calibration_sigma_deg.is_some()
                 || row.mounting_mismatch_deg != next_mismatch
-                || row.stay_aligned_locked)
+                || row.continuous_calibration_locked)
         {
             let revision = self.changed();
             if let Some(row) = self.trackers.telemetry_mut(key) {
                 *row.row_revision = revision;
-                *row.stay_aligned_yaw_deg = next_yaw_deg;
-                *row.stay_aligned_sigma_deg = None;
+                *row.continuous_calibration_yaw_deg = next_yaw_deg;
+                *row.continuous_calibration_sigma_deg = None;
                 *row.mounting_mismatch_deg = next_mismatch;
-                *row.stay_aligned_locked = false;
+                *row.continuous_calibration_locked = false;
             }
         }
     }
 
-    pub(super) fn refresh_stay_aligned(&mut self, solver: &mut SkeletonSolver) {
-        let mut bumped = false;
-        let stay_aligned = self.profiles.stay_aligned_enabled;
-        if !stay_aligned {
-            self.heading.reset_drift_all(false);
+    pub(super) fn cmd_set_continuous_calibration_bypass(
+        &mut self,
+        bypassed: bool,
+        solver: &mut SkeletonSolver,
+        sink: &mut impl EngineSink,
+    ) -> Result<Change, CommandError> {
+        if !self.profiles.continuous_calibration_enabled {
+            if self.continuous_calibration_bypassed {
+                self.continuous_calibration_bypassed = false;
+                return Ok(Change::Transient);
+            }
+            return Ok(Change::None);
         }
+        if self.continuous_calibration_bypassed == bypassed {
+            return Ok(Change::None);
+        }
+        self.continuous_calibration_bypassed = bypassed;
+        if !bypassed {
+            self.heading.on_resume_from_bypass();
+            self.last_heading_slot_at = None;
+        }
+        self.apply_continuous_calibration_projection(solver);
+        solver.reset_filters_preserving_root();
+        self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, true, sink);
+        Ok(Change::Transient)
+    }
+
+    pub(super) fn exit_continuous_calibration_bypass(&mut self, solver: &mut SkeletonSolver) {
+        if !self.continuous_calibration_bypassed {
+            return;
+        }
+        self.continuous_calibration_bypassed = false;
+        if self.profiles.continuous_calibration_enabled {
+            self.heading.on_resume_from_bypass();
+            self.last_heading_slot_at = None;
+            self.apply_continuous_calibration_projection(solver);
+            solver.reset_filters_preserving_root();
+        }
+    }
+
+    pub(super) fn reset_continuous_calibration_cached_outputs(
+        &mut self,
+        solver: &mut SkeletonSolver,
+    ) {
+        self.continuous_calibration_bypassed = false;
+        self.last_heading_slot_at = None;
+        for input in self.inputs.values_mut() {
+            input.heading_yaw_rad = 0.0;
+            input.heading_sigma_deg = None;
+            input.heading_mounting_mismatch_deg = None;
+            input.heading_locked = false;
+        }
+        self.apply_continuous_calibration_projection(solver);
+    }
+
+    pub(super) fn refresh_continuous_calibration(&mut self, solver: &mut SkeletonSolver) {
+        let enabled = self.profiles.continuous_calibration_enabled;
+        if !enabled {
+            self.heading.reset_drift_all(false);
+            self.reset_continuous_calibration_cached_outputs(solver);
+            return;
+        }
+        if !self.continuous_calibration_bypassed {
+            for &key in self.inputs.keys() {
+                if let Some(bone) = self.trackers.get(key).and_then(|row| row.assigned_bone) {
+                    self.heading.on_continuity_gap(bone);
+                }
+            }
+        }
+        self.apply_continuous_calibration_projection(solver);
+    }
+
+    fn apply_continuous_calibration_projection(&mut self, solver: &mut SkeletonSolver) {
+        let mut bumped = false;
+        let enabled = self.profiles.continuous_calibration_enabled;
+        let applying = self.continuous_calibration_applying();
         let next_rev = slimevr_domain::Revision(self.revisions.overview_revision.0 + 1);
         for (&key, input) in &mut self.inputs {
-            if !stay_aligned {
-                input.heading_yaw_rad = 0.0;
-                input.heading_sigma_deg = None;
-                input.heading_mounting_mismatch_deg = None;
-                input.heading_locked = false;
-            } else if let Some(bone) = self.trackers.get(key).and_then(|row| row.assigned_bone) {
-                self.heading.on_continuity_gap(bone);
+            let assigned = self.trackers.get(key).and_then(|row| row.assigned_bone);
+            let is_active_non_fallback = self
+                .trackers
+                .get(key)
+                .is_some_and(|row| row.status.active().is_some() && !row.fallback_active);
+            input.recalibrate(applying);
+            input.position = input.effective_position(assigned);
+            if let Some(bone) = assigned
+                && is_active_non_fallback
+                && let Some((_, raw_accel)) = input.accel_history.latest()
+            {
+                let acceleration = input.world_acceleration(raw_accel, applying);
+                if input.last_sent_acceleration != Some(acceleration) {
+                    solver.set_acceleration(bone, acceleration);
+                    input.last_sent_acceleration = Some(acceleration);
+                }
             }
-            input.recalibrate(stay_aligned);
-            let locked = input.stay_aligned_locked();
-            let yaw_deg = input.stay_aligned_yaw_deg(stay_aligned);
-            let sigma_deg = input.stay_aligned_sigma_deg(stay_aligned);
-            let mounting_mismatch_deg = input.stay_aligned_mounting_mismatch_deg(stay_aligned);
+            let display_orientation = if assigned.is_some() {
+                input.calibrated
+            } else {
+                input.raw.map(|(_, raw)| raw.attitude().into_space())
+            };
+            let rotation_xyzw = display_orientation
+                .map(Rotation::xyzw)
+                .filter(|q| q.iter().all(|v| v.is_finite()));
+            let rotation_deg = display_orientation.and_then(orientation_to_deg);
+            let position_m = input
+                .position
+                .map(|(_, point)| point.0)
+                .filter(|axes| axes.iter().all(|axis| axis.is_finite()));
+            let locked = input.continuous_calibration_locked(applying);
+            let yaw_deg = input.continuous_calibration_yaw_deg(enabled);
+            let sigma_deg = input.continuous_calibration_sigma_deg(enabled);
+            let mounting_mismatch_deg = input.continuous_calibration_mounting_mismatch_deg(enabled);
             let row = self
                 .trackers
                 .telemetry_mut(key)
-                .expect("registered Stay Aligned tracker");
-            if *row.stay_aligned_locked != locked
-                || *row.stay_aligned_yaw_deg != yaw_deg
-                || *row.stay_aligned_sigma_deg != sigma_deg
+                .expect("registered Continuous Calibration tracker");
+            if *row.continuous_calibration_locked != locked
+                || *row.continuous_calibration_yaw_deg != yaw_deg
+                || *row.continuous_calibration_sigma_deg != sigma_deg
                 || *row.mounting_mismatch_deg != mounting_mismatch_deg
+                || (rotation_deg.is_some() && *row.rotation_deg != rotation_deg)
+                || (rotation_xyzw.is_some() && *row.rotation_xyzw != rotation_xyzw)
+                || (position_m.is_some() && *row.position_m != position_m)
             {
-                *row.stay_aligned_locked = locked;
-                *row.stay_aligned_yaw_deg = yaw_deg;
-                *row.stay_aligned_sigma_deg = sigma_deg;
+                *row.continuous_calibration_locked = locked;
+                *row.continuous_calibration_yaw_deg = yaw_deg;
+                *row.continuous_calibration_sigma_deg = sigma_deg;
                 *row.mounting_mismatch_deg = mounting_mismatch_deg;
+                if rotation_deg.is_some() {
+                    *row.rotation_deg = rotation_deg;
+                }
+                if rotation_xyzw.is_some() {
+                    *row.rotation_xyzw = rotation_xyzw;
+                }
+                if position_m.is_some() {
+                    *row.position_m = position_m;
+                }
                 *row.row_revision = next_rev;
                 bumped = true;
             }
@@ -411,4 +524,141 @@ fn sampled_raw_for_heading(input: &TrackerInput, target: PoseTime) -> Option<Hea
         rotation_fresh: fresh,
         kinematics_fresh: false,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slimevr_domain::{
+        BoneState, CaptureTime, ChannelIndex, Command, HardwareTrackerId, IngressEvent,
+        LiveChannel, PoseFrame, RawSample, Revision, SessionId, TrackerHardwareMeta,
+        TransportOrigin, Vector,
+    };
+    use slimevr_state::{PersistentSnapshot, SettingsProfile};
+
+    #[derive(Default)]
+    struct NoopSink;
+    impl EngineSink for NoopSink {
+        fn on_pose_solved(&mut self, _frame: &PoseFrame) {}
+        fn on_effect(&mut self, _effect: crate::EngineEffect) {}
+    }
+
+    #[test]
+    fn bypass_toggle_with_zero_new_packets_updates_solver_world_acceleration_and_keeps_raw_row_accel()
+     {
+        let mut settings = SettingsProfile::default();
+        settings.set_continuous_calibration_enabled(true);
+        let mut snapshot = PersistentSnapshot::new(Revision(0));
+        snapshot = PersistentSnapshot::from_profiles(
+            Revision(0),
+            snapshot.global().clone(),
+            settings,
+            snapshot.user().clone(),
+            snapshot.devices().clone(),
+        );
+        let mut solver = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+        let mut world = World::new(&snapshot);
+        let mut sink = NoopSink;
+
+        let channel = LiveChannel {
+            session: SessionId(std::num::NonZeroU64::MIN),
+            channel: ChannelIndex(0),
+        };
+        let id = HardwareTrackerId::HidRadioV3 {
+            hardware_id: [0x61; 8],
+        };
+        let at = MonoTime::from_elapsed(Duration::from_millis(100));
+        world.ingress(
+            at,
+            &IngressEvent::SessionOpened {
+                session: channel.session,
+                origin: TransportOrigin::HidV3,
+            },
+            &mut solver,
+            &mut sink,
+        );
+        world.ingress(
+            at,
+            &IngressEvent::TrackerRegistered {
+                channel,
+                identity: TrackerIdentity::Persistent(id),
+                meta: TrackerHardwareMeta {
+                    imu_type: 3,
+                    intended_role: Some(Bone::Hip),
+                    ..TrackerHardwareMeta::default()
+                },
+            },
+            &mut solver,
+            &mut sink,
+        );
+        let key = world.trackers.iter().next().unwrap().key;
+        let epoch = world.profile_epoch();
+        world.command(
+            at,
+            std::num::NonZeroU64::MIN,
+            &Command::AssignTracker {
+                tracker: key,
+                epoch,
+                bone: Some(Bone::Hip),
+            },
+            &mut solver,
+            &mut sink,
+        );
+
+        world.ingress(
+            at,
+            &IngressEvent::Sample {
+                channel,
+                sample: RawSample {
+                    captured_at: CaptureTime(at),
+                    pose_time: PoseTime(at),
+                    rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0])),
+                    position: None,
+                    accel_mps2: Some(Vector::new(1.0, 0.0, 0.0)),
+                    mag_ut: None,
+                },
+            },
+            &mut solver,
+            &mut sink,
+        );
+
+        // Simulate a learned 90 deg yaw correction and project with Continuous Calibration active.
+        let yaw_rad = std::f32::consts::FRAC_PI_2;
+        world.inputs.get_mut(&key).unwrap().heading_yaw_rad = yaw_rad;
+        world.apply_continuous_calibration_projection(&mut solver);
+        let active_accel = world.inputs[&key].last_sent_acceleration.unwrap();
+        assert!(
+            active_accel.0[0].abs() < 1e-4 && (active_accel.0[2] + 1.0).abs() < 1e-4,
+            "expected active solver world accel ~(0, 0, -1), got {active_accel:?}"
+        );
+        assert_eq!(
+            world.trackers.get(key).unwrap().accel_mps2,
+            Some([1.0, 0.0, 0.0])
+        );
+
+        // Toggle bypass ON with ZERO new packets: solver world accel rotates to unadjusted (1, 0, 0),
+        // while UI row.accel_mps2 remains raw sensor accel (1, 0, 0).
+        world
+            .cmd_set_continuous_calibration_bypass(true, &mut solver, &mut sink)
+            .unwrap();
+        let bypassed_accel = world.inputs[&key].last_sent_acceleration.unwrap();
+        assert!(
+            (bypassed_accel.0[0] - 1.0).abs() < 1e-4 && bypassed_accel.0[2].abs() < 1e-4,
+            "expected unadjusted solver world accel ~(1, 0, 0) while bypassed, got {bypassed_accel:?}"
+        );
+        assert_eq!(
+            world.trackers.get(key).unwrap().accel_mps2,
+            Some([1.0, 0.0, 0.0])
+        );
+
+        // Toggle bypass OFF with ZERO new packets: solver world accel rotates back to (0, 0, -1).
+        world
+            .cmd_set_continuous_calibration_bypass(false, &mut solver, &mut sink)
+            .unwrap();
+        let resumed_accel = world.inputs[&key].last_sent_acceleration.unwrap();
+        assert!(
+            resumed_accel.0[0].abs() < 1e-4 && (resumed_accel.0[2] + 1.0).abs() < 1e-4,
+            "expected calibrated solver world accel ~(0, 0, -1) after resume, got {resumed_accel:?}"
+        );
+    }
 }

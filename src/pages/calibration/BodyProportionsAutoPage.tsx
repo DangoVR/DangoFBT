@@ -169,7 +169,7 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
     <View testID="body-proportions-auto" class="gap-4">
       <If when={unavailable()}>
         <Card>
-          <Badge class="self-start" label={t("settings-stay_aligned-unavailable")} status="info" />
+          <Badge class="self-start" label={t("common-unavailable")} status="info" />
           <Text class="text-foreground">{t("calibration-autobone-unavailable_desc")}</Text>
           <Text class="text-muted-foreground">{t("calibration-autobone-alternative")}</Text>
           <View class="flex-row flex-wrap gap-2">

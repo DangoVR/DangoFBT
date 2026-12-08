@@ -49,8 +49,8 @@ pub use gamepad::{GamepadAction, GamepadPoller, GamepadStateMachine, RawGamepadS
 pub use runtime::{
     CommandTicket, DiscoveredOscQueryTarget, EngineHandle, HostOptions, IngressError, IngressPort,
     OverviewSubscription, PendingWifiDevice, RunningServer, StartupError, StartupStage,
-    TelemetrySample, TelemetryTopic, TopologySubscription, TopologyUpdate, VmcStatusSnapshot,
-    VrchatOscStatusSnapshot, VrchatOscTrackingDataState, WIFI_DISCOVERY_WINDOW,
+    TelemetrySample, TelemetryTopic, TopologySubscription, TopologyUpdate, TrackerRadioSample,
+    VmcStatusSnapshot, VrchatOscStatusSnapshot, VrchatOscTrackingDataState, WIFI_DISCOVERY_WINDOW,
 };
 pub use server_logs::{
     LogEntry, LogFileInfo, LogLevel, MergedLogEntry, ServerLogBuffer, export_log_bundle,

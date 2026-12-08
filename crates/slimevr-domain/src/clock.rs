@@ -30,7 +30,7 @@ impl MonoTime {
 }
 
 /// Host receive timestamp captured BEFORE channel queuing or batch admission.
-/// Stay Aligned 2.0s silence detection and UDP/HID watchdogs observe [`CaptureTime`].
+/// Continuous Calibration 2.0s silence detection and UDP/HID watchdogs observe [`CaptureTime`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CaptureTime(pub MonoTime);
 

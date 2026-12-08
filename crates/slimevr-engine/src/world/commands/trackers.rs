@@ -306,22 +306,30 @@ impl World {
                 }
                 input.yaw_smoothing = None;
             }
-            self.invalidate_stay_aligned_mounting(key, true);
+            self.invalidate_continuous_calibration_mounting(key, true);
             if let Some(input) = self.inputs.get_mut(&key) {
                 input.sync_reliable_reference(role);
                 input.clear_last_sent();
                 input.position = input.effective_position(role);
             }
-            let row = self
+            let persistent_id = match &self
                 .trackers
                 .get(key)
-                .expect("assigned or displaced tracker remains registered");
-            if let TrackerIdentity::Persistent(id) = &row.identity {
-                self.profiles.devices.set_assignment(id, role);
+                .expect("assigned or displaced tracker remains registered")
+                .identity
+            {
+                TrackerIdentity::Persistent(id) => Some(id.clone()),
+                TrackerIdentity::Ephemeral { .. } => None,
+            };
+            if let Some(id) = persistent_id {
+                self.handoff_invalidate_hardware_id(&id);
+                self.profiles.devices.set_assignment(&id, role);
                 if let Some(mounting) = default_mounting {
-                    self.profiles.devices.set_mounting(id, mounting);
+                    self.profiles.devices.set_mounting(&id, mounting);
                 }
                 durable = true;
+            } else {
+                self.handoff_clear_tracker(key);
             }
         }
         self.recompute_fallback(solver);
@@ -410,7 +418,7 @@ impl World {
                 input.calibration.heading_correction = alignment;
             }
             input.yaw_smoothing = None;
-            self.invalidate_stay_aligned_mounting(tracker, true);
+            self.invalidate_continuous_calibration_mounting(tracker, true);
             if let Some(input) = self.inputs.get_mut(&tracker) {
                 input.position = input.effective_position(bone);
             }
@@ -418,9 +426,11 @@ impl World {
             return Err(CommandError::NotFound);
         }
         let change = if let TrackerIdentity::Persistent(id) = &identity {
+            self.handoff_invalidate_hardware_id(id);
             self.profiles.devices.set_mounting(id, mounting);
             Change::Persistent
         } else {
+            self.handoff_clear_tracker(tracker);
             Change::Transient
         };
         self.trackers
@@ -435,6 +445,7 @@ impl World {
         hardware_id: &HardwareTrackerId,
         solver: &mut SkeletonSolver,
     ) -> Result<Change, CommandError> {
+        self.handoff_invalidate_hardware_id(hardware_id);
         let durable = self.profiles.devices.forget_tracker(hardware_id);
         if let Some(key) = self.trackers.by_hardware_id(hardware_id) {
             let session = self.inputs.get(&key).map(|input| input.channel.session);
@@ -457,6 +468,7 @@ impl World {
         device: &str,
         solver: &mut SkeletonSolver,
     ) -> Result<Change, CommandError> {
+        self.handoff_invalidate_udp_device(device);
         let before = self.profiles.devices.trackers.len();
         self.profiles.devices.trackers.retain(|id, _| {
             !id.strip_prefix("udp:")
@@ -484,6 +496,7 @@ impl World {
             return Err(CommandError::NotFound);
         }
         for key in keys {
+            self.handoff_clear_tracker(key);
             self.detach(key, true, solver);
         }
         Ok(if durable {

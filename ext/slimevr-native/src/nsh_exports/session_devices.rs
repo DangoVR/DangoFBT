@@ -386,6 +386,61 @@ impl SlimeEngineSession {
         })
     }
 
+    pub(super) fn read_tracker_radio_impl(
+        &self,
+        slot: u32,
+        generation: u64,
+        cursor: f64,
+    ) -> JsonValue {
+        let Some(generation) = NonZeroU64::new(generation) else {
+            return json!({
+                "nextCursor": cursor.max(0.0),
+                "nowMs": 0.0,
+                "dropped": 0,
+                "samples": [],
+            });
+        };
+        let overview = self.overview.borrow();
+        let Some(engine) = overview.bridge.engine() else {
+            return json!({
+                "nextCursor": cursor.max(0.0),
+                "nowMs": 0.0,
+                "dropped": 0,
+                "samples": [],
+            });
+        };
+        let key = TrackerKey { slot, generation };
+        let mut next_cursor = if cursor.is_finite() && cursor >= 0.0 {
+            cursor as u64
+        } else {
+            0
+        };
+        let mut raw_batch = Vec::new();
+        let dropped = engine.read_tracker_radio(key, &mut next_cursor, &mut raw_batch);
+        let samples: Vec<JsonValue> = raw_batch
+            .into_iter()
+            .map(|sample| {
+                let loss_fraction = sample
+                    .loss_pct
+                    .filter(|v| v.is_finite())
+                    .map(|pct| (pct / 100.0).clamp(0.0, 1.0));
+                json!({
+                    "timestampMs": sample.timestamp_ms,
+                    "rssiDbm": sample.rssi_dbm,
+                    "lossPct": loss_fraction,
+                    "totalPacketsReceived": sample.total_packets_received,
+                    "totalPacketsLost": sample.total_packets_lost,
+                })
+            })
+            .collect();
+        json!({
+            "nextCursor": next_cursor,
+            "nowMs": engine.now_ms(),
+            "dropped": dropped,
+            "samples": samples,
+        })
+    }
+
     pub(super) fn get_device_metadata_impl(&self) -> JsonValue {
         let snapshot = match self.config_snapshot() {
             Ok(snapshot) => snapshot,

@@ -44,7 +44,7 @@ test("checklist visibility, SteamVR driver remedies, public adapters, and Home t
 
   // Bit 1 = STEAMVR_HANDS_ENABLED, Bit 3 = TRACKERS_REST_CALIBRATION, Bit 4 = FULL_RESET, Bit 12 = STEAMVR_DISCONNECTED, Bit 0 = NETWORK_PROFILE_PUBLIC
   const pendingBits = (1 << 0) | (1 << 1) | (1 << 3) | (1 << 4) | (1 << 12);
-  const enabledBits = pendingBits | (1 << 6) | (1 << 9); // + MOUNTING_CALIBRATION (valid), STAY_ALIGNED_CONFIGURED (valid)
+  const enabledBits = pendingBits | (1 << 6) | (1 << 9); // + MOUNTING_CALIBRATION (valid), CONTINUOUS_CALIBRATION_CONFIGURED (valid)
   pushOverview({
     initial: true,
     revisions: { accepted: 1, applied: 1, durable: 1 },
@@ -71,9 +71,9 @@ test("checklist visibility, SteamVR driver remedies, public adapters, and Home t
   };
 
   const report1 = readChecklist({ store, router, details: () => details });
-  // Disabled or clear WHEN_INVALID steps (STANDABLE_INSTALLED, TRACKER_ERROR, UNASSIGNED_HMD, STAY_ALIGNED_CONFIGURED) are hidden.
+  // Disabled or clear WHEN_INVALID steps (STANDABLE_INSTALLED, TRACKER_ERROR, UNASSIGNED_HMD, CONTINUOUS_CALIBRATION_CONFIGURED) are hidden.
   expect(report1.active.some((r) => r.step.id === CHECKLIST_STEPS.STANDABLE_INSTALLED)).toBe(false);
-  expect(report1.active.some((r) => r.step.id === CHECKLIST_STEPS.STAY_ALIGNED_CONFIGURED)).toBe(false);
+  expect(report1.active.some((r) => r.step.id === CHECKLIST_STEPS.CONTINUOUS_CALIBRATION_CONFIGURED)).toBe(false);
   // Valid ALWAYS step (MOUNTING_CALIBRATION) stays visible as clear.
   expect(report1.active.find((r) => r.step.id === CHECKLIST_STEPS.MOUNTING_CALIBRATION)?.status).toBe("clear");
 
@@ -294,7 +294,7 @@ test("window surface visibility and motion glow tracker suspend cleanly when unf
       status: { kind: "Active", status: "Ok" },
       tps: 100,
       rotationDeg: [0, 0, 0],
-      stayAlignedLocked: false,
+      continuousCalibrationLocked: false,
     }],
     removedTrackers: [],
   });
@@ -310,7 +310,7 @@ test("window surface visibility and motion glow tracker suspend cleanly when unf
       status: { kind: "Active", status: "Ok" },
       tps: 100,
       rotationDeg: [45, 90, 0],
-      stayAlignedLocked: false,
+      continuousCalibrationLocked: false,
     }],
     removedTrackers: [],
   });
@@ -327,7 +327,7 @@ test("window surface visibility and motion glow tracker suspend cleanly when unf
       status: { kind: "Active", status: "Ok" },
       tps: 100,
       rotationDeg: [0, 180, 0],
-      stayAlignedLocked: false,
+      continuousCalibrationLocked: false,
     }],
     removedTrackers: [],
   });
@@ -343,7 +343,7 @@ test("window surface visibility and motion glow tracker suspend cleanly when unf
       status: { kind: "Active", status: "Ok" },
       tps: 100,
       rotationDeg: [0, 180, 0],
-      stayAlignedLocked: false,
+      continuousCalibrationLocked: false,
     }],
     removedTrackers: [],
   });

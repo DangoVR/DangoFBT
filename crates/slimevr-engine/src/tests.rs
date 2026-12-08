@@ -1,4 +1,5 @@
 mod autobone;
+mod continuous_calibration;
 mod fallback_and_health;
 mod heading_drift;
 mod ingress;
@@ -6,7 +7,6 @@ mod mounting;
 mod profile_controls;
 mod profiles_and_config;
 mod resets;
-mod stay_aligned;
 mod watchdog_and_replay;
 pub(crate) use std::num::NonZeroU64;
 pub(crate) use std::time::Duration;

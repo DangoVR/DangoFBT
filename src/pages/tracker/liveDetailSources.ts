@@ -20,12 +20,34 @@ export interface TrackerImuBatch {
   readonly samples: readonly TrackerImuSample[];
 }
 
+export interface TrackerRadioSample {
+  readonly timestampMs: number;
+  readonly rssiDbm: number | null;
+  readonly lossPct: number | null;
+  readonly totalPacketsReceived: number;
+  readonly totalPacketsLost: number;
+}
+
+export interface TrackerRadioBatch {
+  readonly nextCursor: number;
+  readonly dropped: number;
+  readonly nowMs?: number;
+  readonly samples: readonly TrackerRadioSample[];
+}
+
+interface RadioPacketCounterPoint {
+  readonly timeMs: number;
+  readonly totalReceived: number | null;
+  readonly totalLost: number | null;
+}
+
 /** The overview supplies live readings; the native session owns saved device preferences. */
 export interface LiveDetailAdapter {
   store: EngineStore;
   active?(): boolean;
   getDeviceMetadata(): unknown;
   readTrackerImu?(key: TrackerKey, cursor: number, minIntervalMs: number): TrackerImuBatch;
+  readTrackerRadio?(key: TrackerKey, cursor: number): TrackerRadioBatch;
   renameDongle(dongleId: string, name: string | null): void | Promise<void>;
   renameTracker?(persistentId: string, name: string | null): void | Promise<void>;
   setTrackerMagnetometer(persistentId: string, enabled: boolean): void | Promise<void>;
@@ -36,7 +58,9 @@ export interface LiveDetailAdapter {
 
 const TRACKER_DISPLAY_MS = 16;
 const TRACKER_IMU_DECIMATE_MS = 16;
-const TRACKER_RADIO_SAMPLE_MS = 100;
+const TRACKER_RADIO_SAMPLE_MS = 250;
+const TRACKER_RADIO_HISTORY_MS = 310_000;
+const TRACKER_RADIO_TRACE_STEP_MS = 100;
 const DONGLE_SAMPLE_MS = 100;
 const DONGLE_HISTORY_MS = 300_000;
 const RSSI_MINMAX_WINDOW_MS = 1000;
@@ -98,6 +122,25 @@ function vectorTrace(spanMs: number, intervalMs: number) {
   };
 }
 
+function packetCounterTrace(spanMs: number, intervalMs: number) {
+  const limit = Math.ceil(spanMs / intervalMs) + 2;
+  const samples: RadioPacketCounterPoint[] = [];
+  return (
+    timeMs: number,
+    totalReceived: number | null,
+    totalLost: number | null,
+  ): readonly RadioPacketCounterPoint[] => {
+    samples.push({ timeMs, totalReceived, totalLost });
+    const cutoff = timeMs - spanMs;
+    let drop = Math.max(0, samples.length - limit);
+    while (drop < samples.length && samples[drop].timeMs < cutoff) drop++;
+    if (drop >= TRACE_COMPACT_THRESHOLD || samples.length > limit + TRACE_COMPACT_THRESHOLD) {
+      samples.splice(0, drop);
+    }
+    return samples;
+  };
+}
+
 function live(row: TrackerSummary): boolean {
   return row.status.kind === "Active" && row.status.status === "Ok" || row.status.kind === "Occluded";
 }
@@ -154,19 +197,24 @@ export function createLiveTrackerDetailSource(adapter: LiveDetailAdapter): Track
   return {
     onDetails: feed.onDetails,
     onTelemetry(key, windowSec, publish) {
-      const span = Math.max(windowSec, 60) * 1000;
-      const rssi = trace(span, TRACKER_RADIO_SAMPLE_MS);
-      const loss = trace(span, TRACKER_RADIO_SAMPLE_MS);
-      const rawRotation = vectorTrace(span, TRACKER_IMU_DECIMATE_MS);
-      const adjustedRotation = vectorTrace(span, TRACKER_IMU_DECIMATE_MS);
-      const rawAcceleration = vectorTrace(span, TRACKER_IMU_DECIMATE_MS);
-      const linearAcceleration = vectorTrace(span, TRACKER_IMU_DECIMATE_MS);
+      const initialWindowSec = typeof windowSec === "function" ? untracked(windowSec) : windowSec;
+      const imuSpan = Math.max(initialWindowSec, 60) * 1000;
+      const rssi = trace(TRACKER_RADIO_HISTORY_MS, TRACKER_RADIO_TRACE_STEP_MS);
+      const loss = trace(TRACKER_RADIO_HISTORY_MS, TRACKER_RADIO_TRACE_STEP_MS);
+      const packetCounters = packetCounterTrace(TRACKER_RADIO_HISTORY_MS, TRACKER_RADIO_TRACE_STEP_MS);
+      const rawRotation = vectorTrace(imuSpan, TRACKER_IMU_DECIMATE_MS);
+      const adjustedRotation = vectorTrace(imuSpan, TRACKER_IMU_DECIMATE_MS);
+      const rawAcceleration = vectorTrace(imuSpan, TRACKER_IMU_DECIMATE_MS);
+      const linearAcceleration = vectorTrace(imuSpan, TRACKER_IMU_DECIMATE_MS);
       let imuCursor = 0;
-      let lastRadioMs = -Infinity;
+      let radioCursor = 0;
+      let lastRadioPollWallMs = -Infinity;
+      let lastRadioEngineNowMs = 0;
       let lastRssiVal: number | null | undefined;
       let lastLossVal: number | null | undefined;
       let lastRssi: readonly ChartSample[] | undefined;
       let lastLoss: readonly ChartSample[] | undefined;
+      let lastPacketCounters: readonly RadioPacketCounterPoint[] | undefined = adapter.readTrackerRadio ? [] : undefined;
       let lastRawRot: ReturnType<typeof rawRotation> | undefined;
       let lastAdjRot: ReturnType<typeof adjustedRotation> | undefined;
       let lastRawAcc: ReturnType<typeof rawAcceleration> | undefined;
@@ -174,11 +222,16 @@ export function createLiveTrackerDetailSource(adapter: LiveDetailAdapter): Track
       return poll(() => {
         const row = adapter.store.tracker(key);
         const sample = row && live(row) ? row : undefined;
-        let endMs = performance.now();
+        const wallMs = performance.now();
+        let endMs = wallMs;
+        let hasEngineClock = false;
         if (adapter.readTrackerImu) {
           const batch = adapter.readTrackerImu(key, imuCursor, TRACKER_IMU_DECIMATE_MS);
           imuCursor = batch.cursor;
-          if (batch.nowMs > 0) endMs = batch.nowMs;
+          if (batch.nowMs > 0) {
+            endMs = batch.nowMs;
+            hasEngineClock = true;
+          }
           for (const item of batch.samples) {
             if (item.rawRotationDeg != null) lastRawRot = rawRotation(item.tMs, item.rawRotationDeg);
             if (item.adjustedRotationDeg != null) lastAdjRot = adjustedRotation(item.tMs, item.adjustedRotationDeg);
@@ -192,29 +245,69 @@ export function createLiveTrackerDetailSource(adapter: LiveDetailAdapter): Track
             lastLinAcc = linearAcceleration(endMs, null);
           }
         }
-        const curRssi = sample?.rssiDbm;
-        const curLoss = percent(sample?.packetLossPct);
-        if (
-          lastRssi === undefined
-          || endMs - lastRadioMs >= TRACKER_RADIO_SAMPLE_MS
-          || curRssi !== lastRssiVal
-          || curLoss !== lastLossVal
-        ) {
-          lastRadioMs = endMs;
-          lastRssiVal = curRssi;
-          lastLossVal = curLoss;
-          lastRssi = rssi(endMs, curRssi);
-          lastLoss = loss(endMs, curLoss);
+        if (adapter.readTrackerRadio) {
+          if (lastRadioPollWallMs === -Infinity || wallMs - lastRadioPollWallMs >= TRACKER_RADIO_SAMPLE_MS) {
+            const batch = adapter.readTrackerRadio(key, radioCursor);
+            radioCursor = batch.nextCursor;
+            lastRadioPollWallMs = wallMs;
+            if (batch.nowMs != null && batch.nowMs > 0) {
+              lastRadioEngineNowMs = batch.nowMs;
+            } else if (batch.samples.length > 0) {
+              lastRadioEngineNowMs = batch.samples[batch.samples.length - 1]!.timestampMs;
+            }
+            for (const item of batch.samples) {
+              const isGap = item.rssiDbm === null && item.lossPct === null;
+              lastRssi = rssi(item.timestampMs, item.rssiDbm);
+              lastLoss = loss(item.timestampMs, percent(item.lossPct));
+              lastPacketCounters = packetCounters(
+                item.timestampMs,
+                isGap ? null : item.totalPacketsReceived,
+                isGap ? null : item.totalPacketsLost,
+              );
+            }
+          }
+          if (!hasEngineClock && lastRadioEngineNowMs > 0) {
+            endMs = lastRadioEngineNowMs + Math.max(0, wallMs - lastRadioPollWallMs);
+            hasEngineClock = true;
+          }
+        } else {
+          const curRssi = sample?.rssiDbm;
+          const curLoss = percent(sample?.packetLossPct);
+          if (
+            lastRssi === undefined
+            || wallMs - lastRadioPollWallMs >= TRACKER_RADIO_SAMPLE_MS
+            || curRssi !== lastRssiVal
+            || curLoss !== lastLossVal
+          ) {
+            lastRadioPollWallMs = wallMs;
+            lastRssiVal = curRssi;
+            lastLossVal = curLoss;
+            lastRssi = rssi(endMs, curRssi);
+            lastLoss = loss(endMs, curLoss);
+            if (!sample) {
+              if (lastPacketCounters !== undefined) {
+                lastPacketCounters = packetCounters(endMs, null, null);
+              }
+            } else if (row?.totalPacketsReceived != null && row?.totalPacketsLost != null) {
+              lastPacketCounters = packetCounters(
+                endMs,
+                row.totalPacketsReceived,
+                row.totalPacketsLost,
+              );
+            }
+          }
         }
-        publish({
+        const frame: TrackerTelemetry & { readonly radioPacketCounters?: readonly RadioPacketCounterPoint[] } = {
           endMs,
           rssiDbm: lastRssi,
           lossPct: lastLoss,
+          ...(lastPacketCounters !== undefined ? { radioPacketCounters: lastPacketCounters } : {}),
           rawRotationDeg: lastRawRot,
           adjustedRotationDeg: lastAdjRot,
           rawAccelerationMps2: lastRawAcc,
           linearAccelerationMps2: lastLinAcc,
-        });
+        };
+        publish(frame);
       }, TRACKER_DISPLAY_MS, adapter.active);
     },
     rename: adapter.renameTracker && (async (key, name) => {
@@ -351,7 +444,8 @@ export function createLiveDongleDetailSource(adapter: LiveDetailAdapter): Dongle
   return {
     onDetails: feed.onDetails,
     onTelemetry(id, windowSec, publish) {
-      const span = Math.max(windowSec * 1000, DONGLE_HISTORY_MS);
+      const readWindowSec = () => (typeof windowSec === "function" ? untracked(windowSec) : windowSec);
+      const span = Math.max(readWindowSec() * 1000, DONGLE_HISTORY_MS);
       const rssi = trace(span, DONGLE_SAMPLE_MS);
       const loss = trace(span, DONGLE_SAMPLE_MS);
       const perTracker = new Map<string, PerTrackerRadioHistory>();
@@ -360,7 +454,6 @@ export function createLiveDongleDetailSource(adapter: LiveDetailAdapter): Dongle
       let lastMetaMs = performance.now();
       return poll(() => {
         const endMs = performance.now();
-        const visibleStartMs = endMs - windowSec * 1000;
         const { rows, rssiDbm, packetLoss } = receiverLinks(adapter.store, id);
         let needsMetaRefresh = endMs - lastMetaMs >= METADATA_REFRESH_MS;
         if (!needsMetaRefresh) {
@@ -451,10 +544,10 @@ export function createLiveDongleDetailSource(adapter: LiveDetailAdapter): Dongle
             id: key,
             label,
             colorIndex: entry.colorIndex,
-            rssiAvg: sampleVisibleSeries(entry.rssiAvg(endMs, curRssi), visibleStartMs, endMs),
-            rssiMin: sampleVisibleSeries(entry.rssiMin(endMs, curRssi === null ? null : minRssi), visibleStartMs, endMs),
-            rssiMax: sampleVisibleSeries(entry.rssiMax(endMs, curRssi === null ? null : maxRssi), visibleStartMs, endMs),
-            lossPct: sampleVisibleSeries(entry.lossPct(endMs, curLoss), visibleStartMs, endMs),
+            rssiAvg: entry.rssiAvg(endMs, curRssi),
+            rssiMin: entry.rssiMin(endMs, curRssi === null ? null : minRssi),
+            rssiMax: entry.rssiMax(endMs, curRssi === null ? null : maxRssi),
+            lossPct: entry.lossPct(endMs, curLoss),
             latestRssi: curRssi,
             latestLoss: curLoss,
           });
@@ -465,8 +558,8 @@ export function createLiveDongleDetailSource(adapter: LiveDetailAdapter): Dongle
         }
         publish({
           endMs,
-          rssiDbm: sampleVisibleSeries(rssi(endMs, rssiDbm), visibleStartMs, endMs),
-          lossPct: sampleVisibleSeries(loss(endMs, percent(packetLoss)), visibleStartMs, endMs),
+          rssiDbm: rssi(endMs, rssiDbm),
+          lossPct: loss(endMs, percent(packetLoss)),
           gapLanes,
           trackers,
         });

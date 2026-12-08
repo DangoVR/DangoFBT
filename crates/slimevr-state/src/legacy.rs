@@ -58,7 +58,7 @@ fn settings(root: &Object) -> SettingsProfile {
         (&["vmc", "anchorHip"], &["vmcConfig", "anchorAtHips"]),
         (
             &["stayAlignedConfig", "enabled"],
-            &["stayAlignedConfig", "enabled"],
+            &["continuousCalibrationConfig", "enabled"],
         ),
         (
             &["skeleton", "toggles", "floorClip"],

@@ -214,7 +214,7 @@ fn reset_settings_restores_default_profiles_and_values() {
     let mut out = Collect::default();
     let mut ring = AdmissionRing::new(16, 4);
     let mut custom = SettingsProfile::default();
-    custom.set_stay_aligned_enabled(true);
+    custom.set_continuous_calibration_enabled(true);
     core.register_settings_profile("custom".into(), custom);
     admit(
         &mut ring,
@@ -248,7 +248,7 @@ fn reset_settings_restores_default_profiles_and_values() {
         })
         .unwrap();
     assert!(!latest_save.settings().global_mag_enabled());
-    assert!(!latest_save.settings().stay_aligned_enabled());
+    assert!(!latest_save.settings().continuous_calibration_enabled());
 }
 
 #[test]

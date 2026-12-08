@@ -15,7 +15,7 @@ pub enum ChecklistStep {
     MountingCalibration,
     FeetMountingCalibration,
     UnassignedHmd,
-    StayAlignedConfigured,
+    ContinuousCalibrationConfigured,
     VrChatOscTrackingDisabled,
     VrChatSettings,
 }
@@ -31,7 +31,7 @@ impl ChecklistStep {
         Self::MountingCalibration,
         Self::FeetMountingCalibration,
         Self::UnassignedHmd,
-        Self::StayAlignedConfigured,
+        Self::ContinuousCalibrationConfigured,
         Self::VrChatOscTrackingDisabled,
         Self::VrChatSettings,
     ];
@@ -48,7 +48,7 @@ impl ChecklistStep {
             Self::MountingCalibration => "MOUNTING_CALIBRATION",
             Self::FeetMountingCalibration => "FEET_MOUNTING_CALIBRATION",
             Self::UnassignedHmd => "UNASSIGNED_HMD",
-            Self::StayAlignedConfigured => "STAY_ALIGNED_CONFIGURED",
+            Self::ContinuousCalibrationConfigured => "CONTINUOUS_CALIBRATION_CONFIGURED",
             Self::VrChatOscTrackingDisabled => "VRCHAT_OSC_TRACKING_DISABLED",
             Self::VrChatSettings => "VRCHAT_SETTINGS",
         }
@@ -187,7 +187,7 @@ impl TrackingChecklist {
             step,
             enabled: false,
             valid: true,
-            optional: step == StayAlignedConfigured,
+            optional: step == ContinuousCalibrationConfigured,
             ignorable: step.ignorable(),
             muted: step.ignorable()
                 && (self.session_muted & step.bit() != 0
@@ -310,7 +310,11 @@ impl TrackingChecklist {
             (MountingCalibration, has_mounting_imu, !mounting_pending),
             (FeetMountingCalibration, feet_enabled, !feet_pending),
             (UnassignedHmd, first_hmd.is_some(), assigned_hmd),
-            (StayAlignedConfigured, true, settings.stay_aligned_enabled()),
+            (
+                ContinuousCalibrationConfigured,
+                true,
+                settings.continuous_calibration_enabled(),
+            ),
             (
                 VrChatOscTrackingDisabled,
                 settings.vrchat_osc_enabled(),
@@ -363,15 +367,15 @@ mod tests {
         let checklist = TrackingChecklist::default();
         let empty = checklist.evaluate(&trackers, &settings, ChecklistContext::default());
         assert_eq!(empty.pending_bits(), MountingMethod.bit());
-        assert!(empty.status(StayAlignedConfigured).optional);
-        assert!(empty.status(StayAlignedConfigured).muted);
+        assert!(empty.status(ContinuousCalibrationConfigured).optional);
+        assert!(empty.status(ContinuousCalibrationConfigured).muted);
         assert!(empty.status(MountingMethod).enabled);
-        TrackingChecklist::unmute_persistently(&mut settings, StayAlignedConfigured);
+        TrackingChecklist::unmute_persistently(&mut settings, ContinuousCalibrationConfigured);
         assert_eq!(
             checklist
                 .evaluate(&trackers, &settings, ChecklistContext::default())
                 .pending_bits(),
-            MountingMethod.bit() | StayAlignedConfigured.bit()
+            MountingMethod.bit() | ContinuousCalibrationConfigured.bit()
         );
         settings.set_mounting_method(crate::MountingMethod::Pose);
         settings.set_vrchat_osc_enabled(true);
@@ -427,7 +431,7 @@ mod tests {
                 "MOUNTING_CALIBRATION",
                 "FEET_MOUNTING_CALIBRATION",
                 "UNASSIGNED_HMD",
-                "STAY_ALIGNED_CONFIGURED",
+                "CONTINUOUS_CALIBRATION_CONFIGURED",
                 "VRCHAT_OSC_TRACKING_DISABLED",
                 "VRCHAT_SETTINGS",
             ]
@@ -525,13 +529,13 @@ mod tests {
         let trackers = TrackerRegistry::default();
         let mut settings = SettingsProfile::default();
         let mut checklist = TrackingChecklist::default();
-        assert!(settings.checklist_step_muted(StayAlignedConfigured.name()));
-        TrackingChecklist::unmute_persistently(&mut settings, StayAlignedConfigured);
-        checklist.mute_for_session(StayAlignedConfigured);
+        assert!(settings.checklist_step_muted(ContinuousCalibrationConfigured.name()));
+        TrackingChecklist::unmute_persistently(&mut settings, ContinuousCalibrationConfigured);
+        checklist.mute_for_session(ContinuousCalibrationConfigured);
         checklist.mute_for_session(MountingMethod);
         TrackingChecklist::mute_persistently(&mut settings, NetworkProfilePublic);
         TrackingChecklist::mute_persistently(&mut settings, FullReset);
-        assert!(!settings.checklist_step_muted(StayAlignedConfigured.name()));
+        assert!(!settings.checklist_step_muted(ContinuousCalibrationConfigured.name()));
         let adapters = [Some("public")];
         let context = ChecklistContext {
             public_networks: Some(&adapters),
@@ -544,7 +548,7 @@ mod tests {
         let report = checklist.evaluate(&trackers, &settings, context);
         assert_eq!(
             report.pending_bits(),
-            MountingMethod.bit() | StayAlignedConfigured.bit()
+            MountingMethod.bit() | ContinuousCalibrationConfigured.bit()
         );
         TrackingChecklist::unmute_persistently(&mut settings, NetworkProfilePublic);
         assert!(

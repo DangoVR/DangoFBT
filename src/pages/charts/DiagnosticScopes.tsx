@@ -1,11 +1,19 @@
-import { computed, signal, Text, View } from "nsh";
+import { computed, effect, signal, Text, untracked, View } from "nsh";
 import type { Translate } from "../../store";
 import type { DongleTelemetry, GapLane, RadioTelemetry, TrackerTelemetry, VectorTelemetry } from "../../store/telemetry";
 import { TELEMETRY_AXIS_COLORS, TELEMETRY_SERIES_COLORS } from "../../themes/presets";
-import { Button, Card, CardTitle, Icon, IconButton, Switch } from "../../ui";
+import { Button, Card, CardTitle, Icon, IconButton, Slider, Switch } from "../../ui";
 import { GapEventsChart } from "./GapEventsChart";
-import { sampleAt } from "./samples";
-import { ChartWindowPicker, TimeSeriesChart, type ChartBand, type ChartSeries, type ChartWindow } from "./TimeSeriesChart";
+import { sampleAt, windowAverage, windowPacketLossAverage, type RadioPacketCounterSample } from "./samples";
+import {
+  ChartWindowPicker,
+  formatDurationCompact,
+  TimeSeriesChart,
+  type ChartAverageItem,
+  type ChartBand,
+  type ChartSeries,
+  type ChartWindow,
+} from "./TimeSeriesChart";
 
 export type { DongleTelemetry, RadioTelemetry, TrackerTelemetry, VectorTelemetry } from "../../store/telemetry";
 
@@ -15,6 +23,32 @@ interface ScopeProps<T> {
   onWindowChange: (seconds: ChartWindow) => void;
   available: boolean;
   t: Translate;
+}
+
+export interface TrackerScopeProps extends ScopeProps<TrackerTelemetry> {
+  radioWindowSec?: number;
+  onRadioWindowChange?: (seconds: number) => void;
+  onRadioWindowCommit?: (seconds: number) => void;
+}
+
+const RADIO_WINDOW_MIN_SEC = 5;
+const RADIO_WINDOW_MAX_SEC = 300;
+const RADIO_WINDOW_STEP_SEC = 5;
+const RADIO_REFRESH_THROTTLE_MS = 250;
+
+function clampRadioWindowSec(value: number): number {
+  const snapped = Math.round(value / RADIO_WINDOW_STEP_SEC) * RADIO_WINDOW_STEP_SEC;
+  return Math.max(RADIO_WINDOW_MIN_SEC, Math.min(RADIO_WINDOW_MAX_SEC, snapped));
+}
+
+interface TelemetryWithPacketCounters {
+  readonly radioPacketCounters?: readonly RadioPacketCounterSample[];
+}
+
+function getRadioPacketCounters(frame: TrackerTelemetry | null): readonly RadioPacketCounterSample[] | undefined {
+  if (!frame || !("radioPacketCounters" in frame)) return undefined;
+  const counters = (frame as TrackerTelemetry & TelemetryWithPacketCounters).radioPacketCounters;
+  return Array.isArray(counters) ? counters : undefined;
 }
 
 const AXES = ["x", "y", "z"] as const;
@@ -54,10 +88,12 @@ function cloneVector(data: VectorTelemetry | undefined): VectorTelemetry | undef
 /** Captures an immutable snapshot of live telemetry arrays when pausing the scope. */
 export function cloneTrackerTelemetry(frame: TrackerTelemetry | null): TrackerTelemetry | null {
   if (!frame) return null;
-  return {
+  const counters = getRadioPacketCounters(frame);
+  const cloned: TrackerTelemetry & TelemetryWithPacketCounters = {
     ...frame,
     rssiDbm: frame.rssiDbm?.slice(),
     lossPct: frame.lossPct?.slice(),
+    ...(counters ? { radioPacketCounters: counters.slice() } : {}),
     rotationDeg: cloneVector(frame.rotationDeg),
     rawRotationDeg: cloneVector(frame.rawRotationDeg),
     adjustedRotationDeg: cloneVector(frame.adjustedRotationDeg),
@@ -65,6 +101,7 @@ export function cloneTrackerTelemetry(frame: TrackerTelemetry | null): TrackerTe
     rawAccelerationMps2: cloneVector(frame.rawAccelerationMps2),
     linearAccelerationMps2: cloneVector(frame.linearAccelerationMps2),
   };
+  return cloned;
 }
 
 function cloneDongleTelemetry(frame: DongleTelemetry | null): DongleTelemetry | null {
@@ -130,19 +167,89 @@ export function createSharedCursor() {
   };
 }
 
+interface RadioSnapshot extends RadioTelemetry {
+  readonly endMs: number | null;
+  readonly packetCounters?: readonly RadioPacketCounterSample[];
+}
+
+function captureRadioSnapshot(frame: TrackerTelemetry | null): RadioSnapshot | null {
+  if (!frame) return null;
+  return {
+    endMs: frame.endMs,
+    rssiDbm: frame.rssiDbm,
+    lossPct: frame.lossPct,
+    packetCounters: getRadioPacketCounters(frame),
+  };
+}
+
+function cloneRadioSnapshot(snapshot: RadioSnapshot | null): RadioSnapshot | null {
+  if (!snapshot) return null;
+  return {
+    endMs: snapshot.endMs,
+    rssiDbm: snapshot.rssiDbm?.slice(),
+    lossPct: snapshot.lossPct?.slice(),
+    packetCounters: snapshot.packetCounters?.slice(),
+  };
+}
+
 /** Stacked real-time oscilloscope charts matching upstream TrackerImuGraphs. */
-export function TrackerDiagnosticScopes(props: ScopeProps<TrackerTelemetry>) {
+export function TrackerDiagnosticScopes(props: TrackerScopeProps) {
   const sharedCursor = createSharedCursor();
   const paused = signal(false);
   const frozen = signal<TrackerTelemetry | null>(null);
+  const frozenRadio = signal<RadioSnapshot | null>(null);
+  const liveRadio = signal<RadioSnapshot | null>(null);
+  const localRadioWindow = signal(60);
   const activeFrame = () => (paused() ? frozen() : props.frame);
+  const effectiveRadioWindow = () => clampRadioWindowSec(props.radioWindowSec ?? localRadioWindow());
+
+  effect(() => {
+    const frame = props.frame;
+    if (paused()) return;
+    const prev = untracked(liveRadio);
+    if (!frame) {
+      if (prev !== null) liveRadio.set(null);
+      return;
+    }
+    const prevEnd = prev?.endMs ?? null;
+    const hadRadioData = Boolean(prev?.rssiDbm?.length || prev?.lossPct?.length);
+    const hasRadioData = Boolean(frame.rssiDbm?.length || frame.lossPct?.length);
+    if (
+      prev === null
+      || prevEnd === null
+      || frame.endMs < prevEnd
+      || frame.endMs - prevEnd >= RADIO_REFRESH_THROTTLE_MS
+      || (!hadRadioData && hasRadioData)
+    ) {
+      liveRadio.set(captureRadioSnapshot(frame));
+    }
+  });
+  const activeRadio = () => (paused() ? frozenRadio() : liveRadio());
+
+  const handleRadioWindowChange = (rawValue: number | readonly [number, number]) => {
+    const numeric = Array.isArray(rawValue) ? rawValue[0] : rawValue;
+    if (typeof numeric !== "number" || !Number.isFinite(numeric)) return;
+    const next = clampRadioWindowSec(numeric);
+    if (props.onRadioWindowChange) props.onRadioWindowChange(next);
+    else localRadioWindow.set(next);
+  };
+  const handleRadioWindowCommit = (rawValue: number | readonly [number, number]) => {
+    const numeric = Array.isArray(rawValue) ? rawValue[0] : rawValue;
+    if (typeof numeric !== "number" || !Number.isFinite(numeric)) return;
+    const next = clampRadioWindowSec(numeric);
+    if (props.onRadioWindowCommit) props.onRadioWindowCommit(next);
+    else if (props.onRadioWindowChange) props.onRadioWindowChange(next);
+    else localRadioWindow.set(next);
+  };
 
   const togglePause = () => {
     if (paused()) {
       paused.set(false);
       frozen.set(null);
+      frozenRadio.set(null);
     } else {
       frozen.set(cloneTrackerTelemetry(props.frame));
+      frozenRadio.set(cloneRadioSnapshot(liveRadio() ?? captureRadioSnapshot(props.frame)));
       paused.set(true);
     }
   };
@@ -161,7 +268,37 @@ export function TrackerDiagnosticScopes(props: ScopeProps<TrackerTelemetry>) {
   const adjustedRotation = computed(() =>
     adjustedRotationCache(activeFrame()?.adjustedRotationDeg ?? activeFrame()?.rotationDeg),
   );
-  const radio = computed(() => radioCache(activeFrame(), props.t("charts-series_loss")));
+  const radio = computed(() => radioCache(activeRadio(), props.t("charts-series_loss")));
+  const radioAverages = computed<readonly ChartAverageItem[]>(() => {
+    const snap = activeRadio();
+    const end = snap?.endMs ?? null;
+    if (end === null || !snap) return [];
+    const start = end - effectiveRadioWindow() * 1000;
+    const out: ChartAverageItem[] = [];
+    if (snap.rssiDbm) {
+      out.push({
+        id: "rssi",
+        label: "RSSI",
+        unit: "dBm",
+        color: "assign-left",
+        strokeColor: TELEMETRY_SERIES_COLORS[0],
+        value: windowAverage(snap.rssiDbm, start, end),
+        decimals: 1,
+      });
+    }
+    if (snap.lossPct) {
+      out.push({
+        id: "loss",
+        label: props.t("charts-series_loss"),
+        unit: "%",
+        color: "warning",
+        strokeColor: TELEMETRY_SERIES_COLORS[1],
+        value: windowPacketLossAverage(snap.lossPct, snap.packetCounters, start, end),
+        decimals: 2,
+      });
+    }
+    return out;
+  });
   const emptyLabel = () => !props.available ? props.t("charts-telemetry_unavailable")
     : activeFrame() === null ? props.t("charts-telemetry_waiting") : undefined;
 
@@ -246,11 +383,38 @@ export function TrackerDiagnosticScopes(props: ScopeProps<TrackerTelemetry>) {
             leftUnit="dBm"
             rightUnit="%"
             headerLegend
+            breakOnGap
+            subHeader={(
+              <View class="flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
+                <View class="flex-row items-center justify-between gap-2 sm:shrink-0">
+                  <Text class="text-(length:--type-xs) text-muted-foreground">
+                    {props.t("charts-radio_window")}
+                  </Text>
+                  <Text
+                    testID="tracker-radio-window-label"
+                    class="w-12 shrink-0 text-right text-(length:--type-xs) font-medium tabular-nums text-foreground"
+                  >
+                    {formatDurationCompact(effectiveRadioWindow())}
+                  </Text>
+                </View>
+                <Slider
+                  testID="tracker-radio-window-slider"
+                  class="min-w-0 w-full sm:flex-1"
+                  min={RADIO_WINDOW_MIN_SEC}
+                  max={RADIO_WINDOW_MAX_SEC}
+                  step={RADIO_WINDOW_STEP_SEC}
+                  value={effectiveRadioWindow()}
+                  accessibilityLabel={props.t("charts-radio_window")}
+                  onChange={(event) => handleRadioWindowChange(event.value)}
+                  onChangeEnd={(event) => handleRadioWindowCommit(event.value)}
+                />
+              </View>
+            )}
+            averages={radioAverages()}
+            averageLabel={`${props.t("charts-avg")} (${formatDurationCompact(effectiveRadioWindow())})`}
             heightClass="h-36"
-            endMs={activeFrame()?.endMs ?? null}
-            windowSec={props.windowSec}
-            cursor={sharedCursor.value()}
-            onCursorChange={sharedCursor.bind("radio")}
+            endMs={activeRadio()?.endMs ?? null}
+            windowSec={effectiveRadioWindow()}
             emptyLabel={emptyLabel()}
             t={props.t}
           />

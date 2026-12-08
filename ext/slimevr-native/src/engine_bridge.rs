@@ -72,6 +72,7 @@ pub struct OverviewDelta<'snapshot> {
     pub active_settings_profile: Option<&'snapshot str>,
     pub active_user_profile: Option<&'snapshot str>,
     pub tracking_paused: Option<bool>,
+    pub continuous_calibration_bypassed: Option<bool>,
     pub updated_trackers: Vec<&'snapshot TrackerSummary>,
     pub removed_trackers: Vec<TrackerKey>,
     /// The whole dongle list when its membership or status changes.
@@ -91,6 +92,7 @@ impl<'snapshot> OverviewDelta<'snapshot> {
                 active_settings_profile: Some(&snapshot.active_settings_profile),
                 active_user_profile: Some(&snapshot.active_user_profile),
                 tracking_paused: Some(snapshot.tracking_paused),
+                continuous_calibration_bypassed: Some(snapshot.continuous_calibration_bypassed),
                 updated_trackers: snapshot.trackers.iter().collect(),
                 removed_trackers: Vec::new(),
                 dongles: Some(&snapshot.dongles),
@@ -112,6 +114,9 @@ impl<'snapshot> OverviewDelta<'snapshot> {
                 .then_some(&snapshot.active_user_profile),
             tracking_paused: (snapshot.tracking_paused != previous.tracking_paused)
                 .then_some(snapshot.tracking_paused),
+            continuous_calibration_bypassed: (snapshot.continuous_calibration_bypassed
+                != previous.continuous_calibration_bypassed)
+                .then_some(snapshot.continuous_calibration_bypassed),
             updated_trackers,
             removed_trackers,
             dongles: (snapshot.dongles != previous.dongles).then_some(&snapshot.dongles),
@@ -132,6 +137,7 @@ impl<'snapshot> OverviewDelta<'snapshot> {
             && self.active_settings_profile.is_none()
             && self.active_user_profile.is_none()
             && self.tracking_paused.is_none()
+            && self.continuous_calibration_bypassed.is_none()
             && self.updated_trackers.is_empty()
             && self.removed_trackers.is_empty()
             && self.dongles.is_none()
@@ -610,6 +616,7 @@ mod tests {
             active_settings_profile: "default".into(),
             active_user_profile: "default".into(),
             tracking_paused: false,
+            continuous_calibration_bypassed: false,
             trackers: Box::default(),
             dongles: Box::default(),
             checklist_bits,
@@ -650,10 +657,10 @@ mod tests {
             packets_lost: None,
             total_packets_received: None,
             total_packets_lost: None,
-            stay_aligned_yaw_deg: None,
-            stay_aligned_sigma_deg: None,
+            continuous_calibration_yaw_deg: None,
+            continuous_calibration_sigma_deg: None,
             mounting_mismatch_deg: None,
-            stay_aligned_locked: false,
+            continuous_calibration_locked: false,
             warmup_state: slimevr_state::TrackerWarmupState::Unknown,
             firmware_state: slimevr_state::TrackerFirmwareState::default(),
             drift_rate_deg_per_min: None,

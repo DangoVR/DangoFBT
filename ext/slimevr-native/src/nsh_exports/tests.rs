@@ -93,10 +93,10 @@ fn overview_json_round_trip() {
         packets_lost: Some(1),
         total_packets_received: Some(600),
         total_packets_lost: Some(4),
-        stay_aligned_yaw_deg: Some(6.25),
-        stay_aligned_sigma_deg: Some(1.75),
+        continuous_calibration_yaw_deg: Some(6.25),
+        continuous_calibration_sigma_deg: Some(1.75),
         mounting_mismatch_deg: Some(11.5),
-        stay_aligned_locked: true,
+        continuous_calibration_locked: true,
         warmup_state: slimevr_state::TrackerWarmupState::Unknown,
         firmware_state: slimevr_state::TrackerFirmwareState::default(),
         drift_rate_deg_per_min: Some(-1.25),
@@ -120,6 +120,7 @@ fn overview_json_round_trip() {
         active_settings_profile: Some("tracking"),
         active_user_profile: Some("sam"),
         tracking_paused: Some(true),
+        continuous_calibration_bypassed: Some(false),
         updated_trackers: vec![&row],
         removed_trackers: vec![TrackerKey {
             slot: 8,
@@ -134,6 +135,29 @@ fn overview_json_round_trip() {
     };
     let json = overview_json(&delta);
     let round_trip: JsonValue = serde_json::from_str(&json.to_string()).unwrap();
+    let expected_tracker = json!({
+        "key": { "slot": 3, "generation": 1 },
+        "rowRevision": 6,
+        "identity": { "kind": "Persistent", "hardwareId": {
+            "kind": "HidRadioV3", "hardwareId": [0, 1, 2, 3, 4, 5, 6, 255],
+        } },
+        "dongleId": "rx-1",
+        "assignedBone": "LeftUpperLeg",
+        "status": { "kind": "Active", "status": "TimedOut" },
+        "tps": 61, "batteryPct": 0.75, "batteryVolts": 3.75, "batteryRuntimeUs": 91_560_000_000_i64, "tempC": null,
+        "rssiDbm": -44, "pingMs": 8, "continuousCalibrationYawDeg": 6.25, "continuousCalibrationSigmaDeg": 1.75, "mountingMismatchDeg": 11.5,
+        "rotationDeg": [1.0, -2.5, 3.25], "rawRotationDeg": [1.5, -2.0, 3.0],
+        "rotationXyzw": [0.0, 0.0, 0.0, 1.0],
+        "accelMps2": [0.25, 1.0, -4.0], "positionM": [0.5, 1.25, -0.75],
+        "magUt": [12.0, -4.5, 30.0],
+        "packetLossPct": 0.125, "packetsReceived": 60, "packetsLost": 1,
+        "totalPacketsReceived": 600, "totalPacketsLost": 4,
+        "continuousCalibrationLocked": true,
+        "warmupState": { "kind": "Unknown" },
+        "driftRateDegPerMin": -1.25,
+        "driftStabilityDegPerMin": 0.25,
+        "fallbackActive": true,
+    });
     assert_eq!(
         round_trip,
         json!({
@@ -143,29 +167,8 @@ fn overview_json_round_trip() {
             "activeSettingsProfile": "tracking",
             "activeUserProfile": "sam",
             "trackingPaused": true,
-            "updatedTrackers": [{
-                "key": { "slot": 3, "generation": 1 },
-                "rowRevision": 6,
-                "identity": { "kind": "Persistent", "hardwareId": {
-                    "kind": "HidRadioV3", "hardwareId": [0, 1, 2, 3, 4, 5, 6, 255],
-                } },
-                "dongleId": "rx-1",
-                "assignedBone": "LeftUpperLeg",
-                "status": { "kind": "Active", "status": "TimedOut" },
-                "tps": 61, "batteryPct": 0.75, "batteryVolts": 3.75, "batteryRuntimeUs": 91_560_000_000_i64, "tempC": null,
-                "rssiDbm": -44, "pingMs": 8, "stayAlignedYawDeg": 6.25, "stayAlignedSigmaDeg": 1.75, "mountingMismatchDeg": 11.5,
-                "rotationDeg": [1.0, -2.5, 3.25], "rawRotationDeg": [1.5, -2.0, 3.0],
-                "rotationXyzw": [0.0, 0.0, 0.0, 1.0],
-                "accelMps2": [0.25, 1.0, -4.0], "positionM": [0.5, 1.25, -0.75],
-                "magUt": [12.0, -4.5, 30.0],
-                "packetLossPct": 0.125, "packetsReceived": 60, "packetsLost": 1,
-                "totalPacketsReceived": 600, "totalPacketsLost": 4,
-                "stayAlignedLocked": true,
-                "warmupState": { "kind": "Unknown" },
-                "driftRateDegPerMin": -1.25,
-                "driftStabilityDegPerMin": 0.25,
-                "fallbackActive": true,
-            }],
+            "continuousCalibrationBypassed": false,
+            "updatedTrackers": [expected_tracker],
             "removedTrackers": [{ "slot": 8, "generation": 2 }],
             "dongles": [{ "id": "rx-1", "connected": true, "pairedCount": 4 }],
             "checklistBits": 32,
@@ -871,10 +874,16 @@ fn wave8_exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
         .unwrap();
     assert!(std::path::Path::new(&export_path).is_file());
 
-    // Stay Aligned toggle + connection health smoke check
-    let sa = session.set_stay_aligned_enabled(true).unwrap();
-    assert_eq!(sa["enabled"], json!(true));
-    assert!(sa["trackers"].is_array());
+    // Continuous Calibration toggle + bypass + connection health smoke check
+    let cc = session.set_continuous_calibration_enabled(true).unwrap();
+    assert_eq!(cc["enabled"], json!(true));
+    assert_eq!(cc["bypassed"], json!(false));
+    assert!(cc["trackers"].is_array());
+    let bypassed = session.set_continuous_calibration_bypass(true).unwrap();
+    assert_eq!(bypassed["enabled"], json!(true));
+    assert_eq!(bypassed["bypassed"], json!(true));
+    let resumed = session.set_continuous_calibration_bypass(false).unwrap();
+    assert_eq!(resumed["bypassed"], json!(false));
     let health = session.get_connection_health();
     assert!(health["trackerHealth"].is_array());
     assert!(health["events"].is_array());

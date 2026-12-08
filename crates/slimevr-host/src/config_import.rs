@@ -317,7 +317,7 @@ fn load_v22_directory(dir: &Path) -> Result<OfficialConfigBundle, String> {
             user_profile_names: Vec::new(),
             vrc_osc_enabled: false,
             vmc_enabled: false,
-            stay_aligned_enabled: false,
+            continuous_calibration_enabled: false,
         },
     };
     bundle.recompute_summary(None);
@@ -838,12 +838,12 @@ knownDevices:
 
         server.shutdown().unwrap();
 
-        // Reload from disk to verify offline tracker (`hid:AABBCCDDEEFF`) + Stay Aligned pose persisted!
+        // Reload from disk to verify offline tracker (`hid:AABBCCDDEEFF`) + Continuous Calibration persisted!
         let reloaded = store.load().unwrap();
         assert_eq!(reloaded.global().selected_settings_profile, "classic");
         assert_eq!(reloaded.global().selected_user_profile, "classic");
         assert!((reloaded.user().proportions["NECK"] - 0.12).abs() < 1e-4);
-        assert!(reloaded.settings().stay_aligned_enabled());
+        assert!(reloaded.settings().continuous_calibration_enabled());
         assert_eq!(
             reloaded.devices().trackers["hid:AABBCCDDEEFF"].body_part,
             Some(Bone::LeftFoot)
@@ -970,7 +970,7 @@ knownDevices:
             Some("{\"vrm\":\"existing\"}")
         );
         assert!(reloaded.settings().vrc_warning_muted("existingWarn"));
-        assert!(reloaded.settings().stay_aligned_enabled());
+        assert!(reloaded.settings().continuous_calibration_enabled());
         let t = &reloaded.devices().trackers["udp:AA:BB:CC:DD:EE:11:0"];
         assert_eq!(t.body_part, Some(Bone::UpperChest));
         assert_eq!(t.custom_name.as_deref(), Some("Live Chest"));

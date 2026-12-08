@@ -17,20 +17,22 @@ use super::formatters::{
 use super::wire::wire_object;
 
 impl SlimeEngineSession {
-    pub(super) fn get_stay_aligned_state_impl(&self) -> JsonValue {
+    pub(super) fn get_continuous_calibration_state_impl(&self) -> JsonValue {
         let Ok(snapshot) = self.config_snapshot() else {
             return JsonValue::Null;
         };
-        let enabled = snapshot.settings().stay_aligned_enabled();
+        let enabled = snapshot.settings().continuous_calibration_enabled();
         let devices = snapshot.devices();
+        let mut bypassed = false;
         let trackers = self
             .overview
             .borrow()
             .bridge
             .engine()
             .map(|engine| {
-                engine
-                    .overview_snapshot()
+                let overview = engine.overview_snapshot();
+                bypassed = overview.continuous_calibration_bypassed;
+                overview
                     .trackers
                     .iter()
                     .map(|row| {
@@ -73,15 +75,15 @@ impl SlimeEngineSession {
                                     .into(),
                             ),
                             ("status", status.into()),
-                            ("locked", row.stay_aligned_locked.into()),
+                            ("locked", row.continuous_calibration_locked.into()),
                             (
                                 "yawCorrectionDeg",
-                                row.stay_aligned_yaw_deg
+                                row.continuous_calibration_yaw_deg
                                     .map_or(JsonValue::Null, |v| json!(v)),
                             ),
                             (
                                 "sigmaDeg",
-                                row.stay_aligned_sigma_deg
+                                row.continuous_calibration_sigma_deg
                                     .map_or(JsonValue::Null, |v| json!(v)),
                             ),
                             (
@@ -110,6 +112,7 @@ impl SlimeEngineSession {
             .unwrap_or_default();
         wire_object([
             ("enabled", enabled.into()),
+            ("bypassed", (enabled && bypassed).into()),
             ("trackers", JsonValue::Array(trackers)),
         ])
     }
@@ -134,15 +137,23 @@ impl SlimeEngineSession {
         })
     }
 
-    pub(super) fn set_stay_aligned_enabled_impl(
+    pub(super) fn set_continuous_calibration_enabled_impl(
         &mut self,
         enabled: bool,
     ) -> Result<JsonValue, String> {
         self.run_command(Command::SetEngineSetting {
-            key: "stayAlignedEnabled".into(),
+            key: "continuousCalibrationEnabled".into(),
             json: enabled.to_string().into_boxed_str(),
         })?;
-        Ok(self.get_stay_aligned_state_impl())
+        Ok(self.get_continuous_calibration_state_impl())
+    }
+
+    pub(super) fn set_continuous_calibration_bypass_impl(
+        &mut self,
+        bypassed: bool,
+    ) -> Result<JsonValue, String> {
+        self.run_command(Command::SetContinuousCalibrationBypass(bypassed))?;
+        Ok(self.get_continuous_calibration_state_impl())
     }
 
     pub(super) fn get_user_proportions_impl(&self) -> JsonValue {

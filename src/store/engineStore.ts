@@ -27,6 +27,7 @@ export interface EngineStore {
   durableRevision: () => Revision | null;
   revisions: () => OverviewRevisions | null;
   trackingPaused: () => boolean;
+  continuousCalibrationBypassed?: () => boolean;
   bvhRecording: () => boolean;
   bvhError?: () => string | null;
   steamvrRunning?: () => boolean;
@@ -85,6 +86,7 @@ export function createEngineStore(bridge: SlimeNativeBridge): EngineStore {
   });
 
   const trackingPaused = signal(false);
+  const continuousCalibrationBypassed = signal(false);
   const bvhRecording = signal(false);
   const bvhError = signal<string | null>(null);
   const steamvrRunning = signal(false);
@@ -124,6 +126,9 @@ export function createEngineStore(bridge: SlimeNativeBridge): EngineStore {
       if (delta.initial || delta.profileEpoch != null) profileEpoch.set(delta.profileEpoch ?? null);
       if (delta.initial || delta.checklistBits != null) checklistBits.set(delta.checklistBits ?? 0);
       if (delta.initial || delta.trackingPaused != null) trackingPaused.set(delta.trackingPaused ?? false);
+      if (delta.initial || delta.continuousCalibrationBypassed != null) {
+        continuousCalibrationBypassed.set(delta.continuousCalibrationBypassed ?? false);
+      }
       if (delta.initial || delta.revisions != null) {
         acceptedRevision.set(delta.revisions?.accepted ?? null);
         appliedRevision.set(delta.revisions?.applied ?? null);
@@ -170,6 +175,7 @@ export function createEngineStore(bridge: SlimeNativeBridge): EngineStore {
     durableRevision: () => durableRevision(),
     revisions,
     trackingPaused: () => trackingPaused(),
+    continuousCalibrationBypassed: () => continuousCalibrationBypassed(),
     bvhRecording: () => bvhRecording(),
     bvhError: () => bvhError(),
     steamvrRunning: () => steamvrRunning(),

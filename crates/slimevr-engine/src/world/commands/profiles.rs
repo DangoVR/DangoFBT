@@ -145,15 +145,19 @@ impl World {
             },
             auto_lying_yaw_reset: settings.auto_lying_yaw_reset(),
         };
-        let stay_aligned = settings.stay_aligned_enabled();
+        let keep_output_on_exit = settings.driver_keep_output_on_exit();
+        let continuous_calibration = settings.continuous_calibration_enabled();
         let disconnect_after = configured_udp_disconnect(settings);
+        if !keep_output_on_exit {
+            self.handoff_clear_pending();
+        }
         if disconnect_after != self.profiles.udp_disconnect_after {
             self.profiles.udp_disconnect_after = disconnect_after;
             self.expire(at, solver);
         }
-        if stay_aligned != self.profiles.stay_aligned_enabled {
-            self.profiles.stay_aligned_enabled = stay_aligned;
-            self.refresh_stay_aligned(solver);
+        if continuous_calibration != self.profiles.continuous_calibration_enabled {
+            self.profiles.continuous_calibration_enabled = continuous_calibration;
+            self.refresh_continuous_calibration(solver);
         }
         self.recompute_fallback(solver);
     }
@@ -215,7 +219,9 @@ impl World {
                 | "imputeSpineFromUpperToLower"
                 | "enforceConstraints"
                 | "constraintMode"
-        ) || key.starts_with("stayAligned")
+        ) || key.starts_with("continuousCalibration")
+            || key.starts_with("stayAligned")
+            || key.starts_with("continuousCalibration")
         {
             self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
         }
@@ -323,6 +329,7 @@ impl World {
         self.profiles.epoch.0 += 1;
         self.topology_dirty = true;
         self.apply_settings(at, solver);
+        self.exit_continuous_calibration_bypass(solver);
         self.profiles.settings_profiles.insert(old, current);
         self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
         Ok(Change::Persistent)
@@ -356,6 +363,7 @@ impl World {
         self.calibration.height_in_progress = false;
         self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
         self.heading.reset_drift_all(true);
+        self.reset_continuous_calibration_cached_outputs(solver);
         solver.set_proportions(self.profiles.user.skeleton_proportions());
         solver.reset_filters();
         Ok(Change::Persistent)
@@ -416,6 +424,7 @@ impl World {
         self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
         self.heading.reset_drift_all(true);
         self.apply_settings(at, solver);
+        self.reset_continuous_calibration_cached_outputs(solver);
         solver.set_proportions(self.profiles.user.skeleton_proportions());
         solver.reset_filters();
         Ok(Change::Persistent)

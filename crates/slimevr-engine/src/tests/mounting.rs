@@ -679,6 +679,21 @@ fn save_mounting_reset_persists_per_tracker_id_across_restart() {
         "restored calibration should distinguish same tracker ID from a new tracker ID"
     );
 
+    // Regression test for RC1: restored full reset must clear FullReset checklist warning
+    // instead of being clobbered by finalize_tracker_registration -> sync_status.
+    let checklist = restarted.checklist_snapshot();
+    assert_eq!(
+        checklist.pending_bits & slimevr_state::ChecklistStep::FullReset.bit(),
+        0,
+        "FullReset checklist step should be clear after restoring saved calibration"
+    );
+    assert!(
+        !checklist.affected_trackers.iter().any(|(step, keys)| *step
+            == slimevr_state::ChecklistStep::FullReset
+            && keys.contains(&same_row.key)),
+        "restored tracker must not be flagged with FullReset warning"
+    );
+
     // Yaw reset succeeds immediately after restart without requiring a Full reset.
     admit(&mut ring2, 20, command(10, Command::Reset(ResetKind::Yaw)));
     // Mounting calibration still requires a fresh Full reset.
@@ -707,5 +722,793 @@ fn save_mounting_reset_persists_per_tracker_id_across_restart() {
             Some(Err(CommandError::Precondition("full reset required")))
         ),
         "MountingPose should still require a fresh Full reset after restart: {mount_reply:?}"
+    );
+}
+
+#[test]
+fn smoothed_yaw_reset_persists_target_heading_correction() {
+    let settings = SettingsProfile::from_json(
+        r#"{"resetsConfig":{"saveMountingReset":true,"yawResetSmoothTime":0.5}}"#,
+    )
+    .unwrap();
+    let initial = slimevr_state::PersistentSnapshot::from_profiles(
+        slimevr_domain::Revision(0),
+        Default::default(),
+        settings,
+        Default::default(),
+        Default::default(),
+    );
+    let mut core = TrackingCore::with_snapshot(
+        SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]),
+        &initial,
+    );
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(32, 4);
+    let ch_head = channel(1, 0);
+    let ch_hip = channel(2, 0);
+    let hip_id = HardwareTrackerId::HidRadio {
+        wireless_addr: [0x21, 0x22, 0x23, 0x24, 0x25, 0x26],
+    };
+
+    admit(&mut ring, 0, open(ch_head, TransportOrigin::Driver));
+    admit(&mut ring, 0, open(ch_hip, TransportOrigin::HidLegacy));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            ch_head,
+            HardwareTrackerId::Driver {
+                hardware_id: "hmd".into(),
+            },
+            Some(Bone::Head),
+        ),
+    );
+    admit(&mut ring, 0, registered(ch_hip, hip_id.clone(), None));
+    core.advance(ring.seal(ms(0)), &mut out);
+
+    let hip_key = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|row| row.identity == TrackerIdentity::Persistent(hip_id.clone()))
+        .unwrap()
+        .key;
+    let epoch = core.project_overview().profile_epoch;
+    admit(
+        &mut ring,
+        10,
+        command(
+            1,
+            Command::AssignTracker {
+                tracker: hip_key,
+                epoch,
+                bone: Some(Bone::Hip),
+            },
+        ),
+    );
+    let raw_sample = |ch, at_ms: u64, q: [f32; 4], pos: Option<[f32; 3]>| {
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: ch,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(at_ms)),
+                pose_time: PoseTime(ms(at_ms)),
+                rotation: Some(RawRotation::from_wire_xyzw(q)),
+                position: pos.map(|[x, y, z]| slimevr_domain::Point::new(x, y, z)),
+                accel_mps2: None,
+                mag_ut: None,
+            },
+        })
+    };
+    let hip_q =
+        Rotation::<WorldSpace, WorldSpace>::from_axis_angle(Vector::Y, std::f32::consts::FRAC_PI_4);
+    admit(
+        &mut ring,
+        20,
+        raw_sample(ch_head, 20, [0.0, 0.0, 0.0, 1.0], Some([0.0, 1.7, 0.0])),
+    );
+    admit(&mut ring, 20, raw_sample(ch_hip, 20, hip_q.xyzw(), None));
+    admit(&mut ring, 20, command(2, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(20)), &mut out);
+
+    let after_full = out
+        .effects
+        .iter()
+        .rev()
+        .find_map(|effect| match effect {
+            EngineEffect::ScheduleSave { snapshot, .. } => {
+                snapshot.devices().tracker(&hip_id)?.heading_correction
+            }
+            _ => None,
+        })
+        .expect("Full reset persists heading_correction");
+    out.effects.clear();
+
+    // Rotate head yaw by +90 deg and trigger smoothed Yaw reset.
+    let head_turned =
+        Rotation::<WorldSpace, WorldSpace>::from_axis_angle(Vector::Y, std::f32::consts::FRAC_PI_2);
+    admit(
+        &mut ring,
+        40,
+        raw_sample(ch_head, 40, head_turned.xyzw(), Some([0.0, 1.7, 0.0])),
+    );
+    admit(&mut ring, 40, raw_sample(ch_hip, 40, hip_q.xyzw(), None));
+    admit(&mut ring, 40, command(3, Command::Reset(ResetKind::Yaw)));
+    core.advance(ring.seal(ms(40)), &mut out);
+
+    let after_yaw = out
+        .effects
+        .iter()
+        .rev()
+        .find_map(|effect| match effect {
+            EngineEffect::ScheduleSave { snapshot, .. } => {
+                snapshot.devices().tracker(&hip_id)?.heading_correction
+            }
+            _ => None,
+        })
+        .expect("Smoothed Yaw reset must persist target heading_correction");
+    let q_before = Rotation::<WorldSpace, WorldSpace>::try_from_xyzw(after_full).unwrap();
+    let q_after = Rotation::<WorldSpace, WorldSpace>::try_from_xyzw(after_yaw).unwrap();
+    assert!(
+        q_before.angle_between(q_after) > 0.5,
+        "persisted heading_correction should reflect smoothed target yaw, not stale pre-reset yaw"
+    );
+}
+
+#[test]
+fn keep_output_on_exit_handoff_restores_hid_calibration_and_invalidates_on_reboot() {
+    use slimevr_domain::{
+        TrackerEventSource, TrackerFirmwareEvent, TrackerFirmwareEventKind, TrackerPowerPhase,
+        TrackerRestDetail, TrackerRestState,
+    };
+
+    // Normal user config: keepOutputOnExit = true, saveMountingReset = false.
+    let settings = SettingsProfile::from_json(
+        r#"{"driverConfig":{"keepOutputOnExit":true},"resetsConfig":{"saveMountingReset":false,"mountingMethod":"POSE"}}"#,
+    )
+    .unwrap();
+    let initial = slimevr_state::PersistentSnapshot::from_profiles(
+        slimevr_domain::Revision(0),
+        Default::default(),
+        settings,
+        Default::default(),
+        Default::default(),
+    );
+    let mut core = TrackingCore::with_snapshot(
+        SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]),
+        &initial,
+    );
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(64, 8);
+    let ch_head = channel(1, 0);
+    let ch_hip = channel(2, 0);
+    let hip_id = HardwareTrackerId::HidRadio {
+        wireless_addr: [0x10, 0x20, 0x30, 0x40, 0x50, 0x60],
+    };
+
+    admit(&mut ring, 0, open(ch_head, TransportOrigin::Driver));
+    admit(&mut ring, 0, open(ch_hip, TransportOrigin::HidLegacy));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            ch_head,
+            HardwareTrackerId::Driver {
+                hardware_id: "hmd".into(),
+            },
+            Some(Bone::Head),
+        ),
+    );
+    admit(&mut ring, 0, registered(ch_hip, hip_id.clone(), None));
+    core.advance(ring.seal(ms(0)), &mut out);
+
+    let hip_key = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|row| row.identity == TrackerIdentity::Persistent(hip_id.clone()))
+        .unwrap()
+        .key;
+    let epoch = core.project_overview().profile_epoch;
+    admit(
+        &mut ring,
+        10,
+        command(
+            1,
+            Command::AssignTracker {
+                tracker: hip_key,
+                epoch,
+                bone: Some(Bone::Hip),
+            },
+        ),
+    );
+    let raw_sample = |ch, at_ms: u64, q: [f32; 4], pos: Option<[f32; 3]>| {
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: ch,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(at_ms)),
+                pose_time: PoseTime(ms(at_ms)),
+                rotation: Some(RawRotation::from_wire_xyzw(q)),
+                position: pos.map(|[x, y, z]| slimevr_domain::Point::new(x, y, z)),
+                accel_mps2: None,
+                mag_ut: None,
+            },
+        })
+    };
+    let hip_standing =
+        Rotation::<WorldSpace, WorldSpace>::from_axis_angle(Vector::Y, std::f32::consts::FRAC_PI_4);
+    admit(
+        &mut ring,
+        20,
+        raw_sample(ch_head, 20, [0.0, 0.0, 0.0, 1.0], Some([0.0, 1.7, 0.0])),
+    );
+    admit(
+        &mut ring,
+        20,
+        raw_sample(ch_hip, 20, hip_standing.xyzw(), None),
+    );
+    admit(
+        &mut ring,
+        20,
+        WorldInput::Ingress(IngressEvent::TrackerEvent {
+            channel: ch_hip,
+            captured_at: CaptureTime(ms(20)),
+            event: TrackerFirmwareEvent {
+                source: TrackerEventSource::Tracker,
+                boot_nonce: 0x1122_3344,
+                event_seq: 1,
+                kind: TrackerFirmwareEventKind::TrackerRest {
+                    state: TrackerRestState::NotRest,
+                    detail: TrackerRestDetail::Observed,
+                },
+            },
+        }),
+    );
+    admit(&mut ring, 20, command(2, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(20)), &mut out);
+
+    let hip_ski =
+        hip_standing * Rotation::<WorldSpace, WorldSpace>::from_axis_angle(Vector::X, 0.55);
+    admit(&mut ring, 40, raw_sample(ch_hip, 40, hip_ski.xyzw(), None));
+    admit(
+        &mut ring,
+        40,
+        command(3, Command::Reset(ResetKind::MountingPose { parts: None })),
+    );
+    admit(&mut ring, 45, raw_sample(ch_hip, 45, hip_ski.xyzw(), None));
+    core.advance(ring.seal(ms(45)), &mut out);
+
+    let pre_restart_rot = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|row| row.identity == TrackerIdentity::Persistent(hip_id.clone()))
+        .unwrap()
+        .rotation_deg;
+    let saved_snapshot = out
+        .effects
+        .iter()
+        .rev()
+        .find_map(|effect| match effect {
+            EngineEffect::ScheduleSave { snapshot, .. } => Some(snapshot.clone()),
+            _ => None,
+        })
+        .expect("AssignTracker persisted devices.json");
+    assert_eq!(
+        saved_snapshot
+            .devices()
+            .tracker(&hip_id)
+            .unwrap()
+            .full_reset_attitude,
+        None,
+        "saveMountingReset=false must not write fullResetAttitude into devices.json"
+    );
+
+    // Simulate shutdown ordering where HidReceiver closes its session before solver exits.
+    admit(&mut ring, 50, close(ch_hip));
+    core.advance(ring.seal(ms(50)), &mut out);
+
+    let handoff = core
+        .export_session_handoff(1_700_000_000_000)
+        .expect("handoff must survive SessionClosed during shutdown when keepOutputOnExit=true");
+    assert!(handoff.is_fresh(1_700_000_100_000));
+    assert!(!handoff.is_fresh(1_700_000_300_001));
+    let handoff_rt = crate::SessionHandoff::from_json(&handoff.to_json()).unwrap();
+
+    // Restart within TTL with saveMountingReset=false and keepOutputOnExit=true.
+    let mut restarted = TrackingCore::with_snapshot(
+        SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]),
+        &saved_snapshot,
+    );
+    restarted.install_pending_handoff(handoff_rt, ms(0));
+    let mut out2 = Collect::default();
+    let mut ring2 = AdmissionRing::new(64, 8);
+    let ch_head2 = channel(3, 0);
+    let ch_hip2 = channel(4, 0);
+    admit(&mut ring2, 0, open(ch_head2, TransportOrigin::Driver));
+    admit(&mut ring2, 0, open(ch_hip2, TransportOrigin::HidLegacy));
+    admit(
+        &mut ring2,
+        0,
+        registered(
+            ch_head2,
+            HardwareTrackerId::Driver {
+                hardware_id: "hmd".into(),
+            },
+            Some(Bone::Head),
+        ),
+    );
+    admit(&mut ring2, 0, registered(ch_hip2, hip_id.clone(), None));
+    admit(
+        &mut ring2,
+        10,
+        raw_sample(ch_head2, 10, [0.0, 0.0, 0.0, 1.0], Some([0.0, 1.7, 0.0])),
+    );
+    admit(
+        &mut ring2,
+        10,
+        raw_sample(ch_hip2, 10, hip_ski.xyzw(), None),
+    );
+    restarted.advance(ring2.seal(ms(10)), &mut out2);
+
+    let same_row = restarted
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|row| row.identity == TrackerIdentity::Persistent(hip_id.clone()))
+        .unwrap()
+        .clone();
+    assert_eq!(same_row.assigned_bone, Some(Bone::Hip));
+    assert_eq!(same_row.rotation_deg, pre_restart_rot);
+
+    let checklist = restarted.checklist_snapshot();
+    assert_eq!(
+        checklist.pending_bits & slimevr_state::ChecklistStep::FullReset.bit(),
+        0,
+        "HID tracker restored from keepOutputOnExit handoff must not show FullReset warning"
+    );
+    assert!(
+        !checklist.affected_trackers.iter().any(|(step, keys)| *step
+            == slimevr_state::ChecklistStep::FullReset
+            && keys.contains(&same_row.key)),
+        "restored HID tracker must not be highlighted in FullReset affected_trackers"
+    );
+
+    // Immediate Yaw reset works after handoff restore.
+    admit(&mut ring2, 20, command(10, Command::Reset(ResetKind::Yaw)));
+    // Same boot_nonce keeps restored full reset valid.
+    admit(
+        &mut ring2,
+        20,
+        WorldInput::Ingress(IngressEvent::TrackerEvent {
+            channel: ch_hip2,
+            captured_at: CaptureTime(ms(20)),
+            event: TrackerFirmwareEvent {
+                source: TrackerEventSource::Tracker,
+                boot_nonce: 0x1122_3344,
+                event_seq: 2,
+                kind: TrackerFirmwareEventKind::TrackerRest {
+                    state: TrackerRestState::Rest,
+                    detail: TrackerRestDetail::Observed,
+                },
+            },
+        }),
+    );
+    restarted.advance(ring2.seal(ms(20)), &mut out2);
+    let yaw_reply = out2.effects.iter().find_map(|effect| match effect {
+        EngineEffect::CommandReply { ticket_id, result } if ticket_id.get() == 10 => Some(result),
+        _ => None,
+    });
+    assert!(matches!(yaw_reply, Some(Ok(_))));
+    assert_eq!(
+        restarted.checklist_snapshot().pending_bits & slimevr_state::ChecklistStep::FullReset.bit(),
+        0
+    );
+
+    // Different boot_nonce (tracker rebooted across restart) invalidates restored full reset!
+    admit(
+        &mut ring2,
+        30,
+        WorldInput::Ingress(IngressEvent::TrackerEvent {
+            channel: ch_hip2,
+            captured_at: CaptureTime(ms(30)),
+            event: TrackerFirmwareEvent {
+                source: TrackerEventSource::Tracker,
+                boot_nonce: 0x9988_7766,
+                event_seq: 1,
+                kind: TrackerFirmwareEventKind::TrackerRest {
+                    state: TrackerRestState::NotRest,
+                    detail: TrackerRestDetail::Observed,
+                },
+            },
+        }),
+    );
+    restarted.advance(ring2.seal(ms(30)), &mut out2);
+    let after_reboot = restarted.checklist_snapshot();
+    assert_ne!(
+        after_reboot.pending_bits & slimevr_state::ChecklistStep::FullReset.bit(),
+        0,
+        "boot_nonce mismatch must invalidate restored full reset"
+    );
+    assert!(
+        after_reboot
+            .affected_trackers
+            .iter()
+            .any(
+                |(step, keys)| *step == slimevr_state::ChecklistStep::FullReset
+                    && keys.contains(&same_row.key)
+            )
+    );
+
+    // Power Boot / WatchdogReset after a fresh Full Reset also re-flags FullReset and clears export.
+    admit(&mut ring2, 40, command(11, Command::Reset(ResetKind::Full)));
+    restarted.advance(ring2.seal(ms(40)), &mut out2);
+    assert!(
+        restarted
+            .export_session_handoff(1_700_000_001_000)
+            .is_some()
+    );
+
+    admit(
+        &mut ring2,
+        50,
+        WorldInput::Ingress(IngressEvent::TrackerEvent {
+            channel: ch_hip2,
+            captured_at: CaptureTime(ms(50)),
+            event: TrackerFirmwareEvent {
+                source: TrackerEventSource::Tracker,
+                boot_nonce: 0xAABB_CCDD,
+                event_seq: 1,
+                kind: TrackerFirmwareEventKind::Power(TrackerPowerPhase::WatchdogReset),
+            },
+        }),
+    );
+    restarted.advance(ring2.seal(ms(50)), &mut out2);
+    assert_ne!(
+        restarted.checklist_snapshot().pending_bits & slimevr_state::ChecklistStep::FullReset.bit(),
+        0
+    );
+    assert!(
+        restarted
+            .export_session_handoff(1_700_000_002_000)
+            .is_none()
+    );
+
+    // Mid-session Disconnected -> Ok reconnect still requires full reset.
+    admit(&mut ring2, 60, command(12, Command::Reset(ResetKind::Full)));
+    restarted.advance(ring2.seal(ms(60)), &mut out2);
+    assert_eq!(
+        restarted.checklist_snapshot().pending_bits & slimevr_state::ChecklistStep::FullReset.bit(),
+        0
+    );
+    admit(&mut ring2, 70, close(ch_hip2));
+    restarted.advance(ring2.seal(ms(70)), &mut out2);
+    let ch_hip3 = channel(5, 0);
+    admit(&mut ring2, 80, open(ch_hip3, TransportOrigin::HidLegacy));
+    admit(&mut ring2, 80, registered(ch_hip3, hip_id, None));
+    restarted.advance(ring2.seal(ms(80)), &mut out2);
+    assert_ne!(
+        restarted.checklist_snapshot().pending_bits & slimevr_state::ChecklistStep::FullReset.bit(),
+        0,
+        "mid-session Disconnected -> Ok reconnect must still require a full reset"
+    );
+}
+
+#[test]
+fn keep_output_on_exit_disabled_ignores_pending_handoff() {
+    let settings = SettingsProfile::from_json(
+        r#"{"driverConfig":{"keepOutputOnExit":false},"resetsConfig":{"saveMountingReset":false}}"#,
+    )
+    .unwrap();
+    let hip_id = HardwareTrackerId::HidRadio {
+        wireless_addr: [0x31, 0x32, 0x33, 0x34, 0x35, 0x36],
+    };
+    let mut devices = slimevr_state::DevicesConfig::default();
+    devices.set_assignment(&hip_id, Some(Bone::Hip));
+    let snapshot = slimevr_state::PersistentSnapshot::from_profiles(
+        slimevr_domain::Revision(1),
+        Default::default(),
+        settings,
+        Default::default(),
+        devices,
+    );
+    let mut trackers = std::collections::BTreeMap::new();
+    trackers.insert(
+        hip_id.to_string(),
+        crate::SessionHandoffTracker {
+            body_part: Bone::Hip,
+            attitude_alignment: [0.0, 0.0, 0.0, 1.0],
+            heading_correction: [0.0, 0.0, 0.0, 1.0],
+            heading_alignment: Some([0.0, 0.0, 0.0, 1.0]),
+            mounting_method: Some(slimevr_state::MountingMethod::Pose),
+            joint_axes: Default::default(),
+            last_boot_nonce: None,
+        },
+    );
+    let handoff = crate::SessionHandoff {
+        version: crate::SESSION_HANDOFF_VERSION,
+        saved_at_unix_ms: 1_700_000_000_000,
+        floor_level_m: None,
+        trackers,
+    };
+
+    let mut core = TrackingCore::with_snapshot(
+        SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]),
+        &snapshot,
+    );
+    core.install_pending_handoff(handoff, ms(0));
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    let ch = channel(1, 0);
+    admit(&mut ring, 0, open(ch, TransportOrigin::HidLegacy));
+    admit(&mut ring, 0, registered(ch, hip_id, None));
+    core.advance(ring.seal(ms(0)), &mut out);
+
+    assert_ne!(
+        core.checklist_snapshot().pending_bits & slimevr_state::ChecklistStep::FullReset.bit(),
+        0,
+        "when keepOutputOnExit is false, pending handoff must be ignored"
+    );
+}
+
+#[test]
+fn disconnect_reconnect_new_boot_nonce_never_resurrects_stale_handoff_or_saved_full() {
+    use slimevr_domain::{
+        TrackerEventSource, TrackerFirmwareEvent, TrackerFirmwareEventKind, TrackerRestDetail,
+        TrackerRestState,
+    };
+
+    let settings = SettingsProfile::from_json(
+        r#"{"driverConfig":{"keepOutputOnExit":true},"resetsConfig":{"saveMountingReset":true}}"#,
+    )
+    .unwrap();
+    let initial = slimevr_state::PersistentSnapshot::from_profiles(
+        slimevr_domain::Revision(0),
+        Default::default(),
+        settings,
+        Default::default(),
+        Default::default(),
+    );
+    let mut core = TrackingCore::with_snapshot(
+        SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]),
+        &initial,
+    );
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(64, 8);
+    let ch_head = channel(1, 0);
+    let ch_hip = channel(2, 0);
+    let hip_id = HardwareTrackerId::HidRadio {
+        wireless_addr: [0x41, 0x42, 0x43, 0x44, 0x45, 0x46],
+    };
+
+    admit(&mut ring, 0, open(ch_head, TransportOrigin::Driver));
+    admit(&mut ring, 0, open(ch_hip, TransportOrigin::HidLegacy));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            ch_head,
+            HardwareTrackerId::Driver {
+                hardware_id: "hmd".into(),
+            },
+            Some(Bone::Head),
+        ),
+    );
+    admit(&mut ring, 0, registered(ch_hip, hip_id.clone(), None));
+    core.advance(ring.seal(ms(0)), &mut out);
+
+    let hip_key = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|row| row.identity == TrackerIdentity::Persistent(hip_id.clone()))
+        .unwrap()
+        .key;
+    let epoch = core.project_overview().profile_epoch;
+    admit(
+        &mut ring,
+        10,
+        command(
+            1,
+            Command::AssignTracker {
+                tracker: hip_key,
+                epoch,
+                bone: Some(Bone::Hip),
+            },
+        ),
+    );
+    admit(&mut ring, 20, sample(ch_head, 20, 0.0));
+    admit(&mut ring, 20, sample(ch_hip, 20, 0.4));
+    admit(
+        &mut ring,
+        20,
+        WorldInput::Ingress(IngressEvent::TrackerEvent {
+            channel: ch_hip,
+            captured_at: CaptureTime(ms(20)),
+            event: TrackerFirmwareEvent {
+                source: TrackerEventSource::Tracker,
+                boot_nonce: 0x0102_0304,
+                event_seq: 1,
+                kind: TrackerFirmwareEventKind::TrackerRest {
+                    state: TrackerRestState::NotRest,
+                    detail: TrackerRestDetail::Observed,
+                },
+            },
+        }),
+    );
+    admit(&mut ring, 20, command(2, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(20)), &mut out);
+    assert!(core.export_session_handoff(1_700_000_000_000).is_some());
+
+    // Disconnect, reconnect with a NEW boot_nonce (tracker rebooted while disconnected).
+    admit(&mut ring, 30, close(ch_hip));
+    core.advance(ring.seal(ms(30)), &mut out);
+
+    let ch_hip2 = channel(3, 0);
+    admit(&mut ring, 40, open(ch_hip2, TransportOrigin::HidLegacy));
+    admit(&mut ring, 40, registered(ch_hip2, hip_id.clone(), None));
+    admit(
+        &mut ring,
+        40,
+        WorldInput::Ingress(IngressEvent::TrackerEvent {
+            channel: ch_hip2,
+            captured_at: CaptureTime(ms(40)),
+            event: TrackerFirmwareEvent {
+                source: TrackerEventSource::Tracker,
+                boot_nonce: 0x0506_0708,
+                event_seq: 1,
+                kind: TrackerFirmwareEventKind::TrackerRest {
+                    state: TrackerRestState::NotRest,
+                    detail: TrackerRestDetail::Observed,
+                },
+            },
+        }),
+    );
+    core.advance(ring.seal(ms(40)), &mut out);
+
+    // Must invalidate active_entries (NOT inherit 0x0506_0708!) and require FullReset.
+    assert!(
+        core.export_session_handoff(1_700_000_001_000).is_none(),
+        "rebooted tracker must not inherit new boot_nonce on stale calibration"
+    );
+    assert_ne!(
+        core.checklist_snapshot().pending_bits & slimevr_state::ChecklistStep::FullReset.bit(),
+        0
+    );
+
+    // Even if it disconnects and re-registers again in the same process, reboot_invalidated_ids
+    // must block falling back to stale devices.json full_reset_attitude.
+    admit(&mut ring, 50, close(ch_hip2));
+    core.advance(ring.seal(ms(50)), &mut out);
+    let ch_hip3 = channel(4, 0);
+    admit(&mut ring, 60, open(ch_hip3, TransportOrigin::HidLegacy));
+    admit(&mut ring, 60, registered(ch_hip3, hip_id, None));
+    core.advance(ring.seal(ms(60)), &mut out);
+    assert_ne!(
+        core.checklist_snapshot().pending_bits & slimevr_state::ChecklistStep::FullReset.bit(),
+        0,
+        "in-session re-registration after reboot must not fall back to stale devices.json full_reset_attitude"
+    );
+    assert!(core.export_session_handoff(1_700_000_002_000).is_none());
+}
+
+#[test]
+fn handoff_floor_level_applies_only_on_claim_and_offline_manual_mounting_invalidates_pending() {
+    let settings = SettingsProfile::from_json(
+        r#"{"driverConfig":{"keepOutputOnExit":true},"resetsConfig":{"saveMountingReset":false,"mountingMethod":"POSE"}}"#,
+    )
+    .unwrap();
+    let hip_id = HardwareTrackerId::HidRadio {
+        wireless_addr: [0x51, 0x52, 0x53, 0x54, 0x55, 0x56],
+    };
+    let chest_id = HardwareTrackerId::HidRadio {
+        wireless_addr: [0x61, 0x62, 0x63, 0x64, 0x65, 0x66],
+    };
+    let mut devices = slimevr_state::DevicesConfig::default();
+    devices.set_assignment(&hip_id, Some(Bone::Hip));
+    devices.set_assignment(&chest_id, Some(Bone::UpperChest));
+    let snapshot = slimevr_state::PersistentSnapshot::from_profiles(
+        slimevr_domain::Revision(1),
+        Default::default(),
+        settings,
+        Default::default(),
+        devices,
+    );
+
+    let mut trackers = std::collections::BTreeMap::new();
+    trackers.insert(
+        hip_id.to_string(),
+        crate::SessionHandoffTracker {
+            body_part: Bone::Hip,
+            attitude_alignment: [0.0, 0.0, 0.0, 1.0],
+            heading_correction: [0.0, 0.0, 0.0, 1.0],
+            heading_alignment: None,
+            mounting_method: Some(slimevr_state::MountingMethod::Manual),
+            joint_axes: Default::default(),
+            last_boot_nonce: None,
+        },
+    );
+    trackers.insert(
+        chest_id.to_string(),
+        crate::SessionHandoffTracker {
+            body_part: Bone::UpperChest,
+            attitude_alignment: [0.0, 0.0, 0.0, 1.0],
+            heading_correction: [0.0, 0.0, 0.0, 1.0],
+            heading_alignment: Some([0.0, 0.0, 0.0, 1.0]),
+            mounting_method: Some(slimevr_state::MountingMethod::Pose),
+            joint_axes: Default::default(),
+            last_boot_nonce: None,
+        },
+    );
+    let handoff = crate::SessionHandoff {
+        version: crate::SESSION_HANDOFF_VERSION,
+        saved_at_unix_ms: 1_700_000_000_000,
+        floor_level_m: Some(-0.25),
+        trackers,
+    };
+
+    let mut core = TrackingCore::with_snapshot(
+        SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]),
+        &snapshot,
+    );
+    core.install_pending_handoff(handoff, ms(0));
+    // Floor level must NOT be applied before any handoff tracker actually claims.
+    assert!(
+        core.floor_level().0.abs() < 1e-6,
+        "floor_level must stay at default 0.0 until a pending handoff tracker claims"
+    );
+
+    // Connect chest_id -> claims handoff -> floor_level_m (-0.25) is now applied!
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(32, 4);
+    let ch_chest = channel(1, 0);
+    admit(&mut ring, 0, open(ch_chest, TransportOrigin::HidLegacy));
+    admit(&mut ring, 0, registered(ch_chest, chest_id.clone(), None));
+    core.advance(ring.seal(ms(0)), &mut out);
+    assert!(
+        (core.floor_level().0 - (-0.25)).abs() < 1e-5,
+        "floor_level should apply once first handoff tracker claims"
+    );
+    // Disconnect chest_id and edit its mounting while offline -> must invalidate pending/active handoff!
+    let chest_key = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|row| row.identity == TrackerIdentity::Persistent(chest_id.clone()))
+        .unwrap()
+        .key;
+    admit(&mut ring, 10, close(ch_chest));
+    admit(
+        &mut ring,
+        20,
+        command(
+            1,
+            Command::ManualMounting {
+                tracker: chest_key,
+                mounting: Rotation::from_axis_angle(Vector::Y, std::f32::consts::FRAC_PI_2),
+            },
+        ),
+    );
+    core.advance(ring.seal(ms(20)), &mut out);
+    assert!(
+        core.export_session_handoff(1_700_000_001_000).is_none(),
+        "offline manual mounting edit must invalidate persisted handoff entry"
+    );
+
+    // Connect hip_id with saved Manual mounting_method -> must keep both FullReset and
+    // MountingCalibration clear even under global mountingMethod=POSE.
+    let ch_hip = channel(2, 0);
+    admit(&mut ring, 30, open(ch_hip, TransportOrigin::HidLegacy));
+    admit(&mut ring, 30, registered(ch_hip, hip_id, None));
+    core.advance(ring.seal(ms(30)), &mut out);
+    let checklist = core.checklist_snapshot();
+    assert_eq!(
+        checklist.pending_bits & slimevr_state::ChecklistStep::FullReset.bit(),
+        0,
+        "restored Manual-mounted tracker should keep FullReset clear"
+    );
+    assert_eq!(
+        checklist.pending_bits & slimevr_state::ChecklistStep::MountingCalibration.bit(),
+        0,
+        "restored Manual-mounted tracker should keep MountingCalibration clear"
     );
 }

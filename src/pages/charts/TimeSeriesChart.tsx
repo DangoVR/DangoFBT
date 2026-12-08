@@ -1,8 +1,8 @@
-import { Canvas, computed, effect, signal, Text, token, View } from "nsh";
+import { Canvas, computed, effect, signal, Text, token, View, type JSX } from "nsh";
 import type { Translate } from "../../store";
 import { TELEMETRY_CROSSHAIR_STROKE, TELEMETRY_GRID_STROKE } from "../../themes/presets";
 import { Card, CardTitle, Tabs } from "../../ui";
-import { minMaxBuckets, sampleAt, type ChartSample } from "./samples";
+import { latestSampleValue, minMaxBuckets, sampleAt, type ChartSample } from "./samples";
 
 export type ChartWindow = 10 | 30 | 60 | 120 | 300;
 type WindowValue = "10" | "30" | "60" | "120" | "300";
@@ -30,6 +30,16 @@ export interface ChartSeries {
   readonly lineWidth?: number;
 }
 
+export interface ChartAverageItem {
+  readonly id: string;
+  readonly label: string;
+  readonly unit: string;
+  readonly color: ChartColor;
+  readonly strokeColor?: string;
+  readonly value: number | null;
+  readonly decimals?: number;
+}
+
 export interface TimeSeriesChartProps {
   title: string;
   series: readonly ChartSeries[];
@@ -37,8 +47,17 @@ export interface TimeSeriesChartProps {
   /** Live edge in the same monotonic milliseconds as the samples. */
   endMs: number | null;
   /** When omitted, the chart owns its 30-second window and shows a picker. */
-  windowSec?: ChartWindow;
+  windowSec?: number;
   onWindowChange?: (window: ChartWindow) => void;
+  /** Optional custom controls rendered in the chart header (e.g. a custom window slider). */
+  headerControls?: JSX.Element;
+  /** Optional dedicated sub-header row rendered below the title/legend and above the plot. */
+  subHeader?: JSX.Element;
+  /** Optional window averages rendered as a compact second footer row under the live readout. */
+  averages?: readonly ChartAverageItem[];
+  averageLabel?: string;
+  /** When true, a trailing `null` gap marker shows `—` for live "Now" instead of scanning backward. */
+  breakOnGap?: boolean;
   /** Cursor as a fraction of the shared time window, from oldest (0) to newest (1). */
   cursor?: number | null;
   onCursorChange?: (fraction: number | null) => void;
@@ -120,10 +139,23 @@ function tick(value: number, unit?: string): string {
   return unit ? `${num}${unit}` : num;
 }
 
-function formatTimeTick(secondsAgo: number): string {
+export function formatDurationCompact(seconds: number): string {
+  const total = Math.max(0, Math.round(seconds));
+  if (total < 60) return `${total}s`;
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return secs === 0 ? `${mins}m` : `${mins}m ${secs}s`;
+}
+
+export function formatTimeTick(secondsAgo: number): string {
   if (secondsAgo <= 0) return "Now";
-  if (secondsAgo >= 60 && secondsAgo % 60 === 0) return `-${secondsAgo / 60}m`;
-  return `-${Math.round(secondsAgo)}s`;
+  const total = Math.round(secondsAgo);
+  if (total >= 60) {
+    const mins = Math.floor(total / 60);
+    const secs = total % 60;
+    return secs === 0 ? `-${mins}m` : `-${mins}m${secs}s`;
+  }
+  return `-${total}s`;
 }
 
 /** Native vector drawing uses logical points and is replayed at the display's resolution. */
@@ -202,14 +234,16 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
               </Each>
             </View>
           </If>
-          <If when={props.windowSec === undefined || props.onWindowChange !== undefined}>
-            <ChartWindowPicker windowSec={windowSec()} onChange={(next) => {
+          {props.headerControls}
+          <If when={!props.headerControls && !props.subHeader && (props.windowSec === undefined || props.onWindowChange !== undefined)}>
+            <ChartWindowPicker windowSec={(props.windowSec ?? localWindow()) as ChartWindow} onChange={(next) => {
               if (props.onWindowChange) props.onWindowChange(next);
               else localWindow.set(next);
             }} t={props.t} />
           </If>
         </View>
       </View>
+      {props.subHeader}
       <View class="flex-row gap-1.5">
         <View class={`${plotHeight()} w-14 items-end justify-between`}>
           <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">{tick(bounds()[1], props.leftUnit)}</Text>
@@ -234,7 +268,7 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
             }}
             onTouchEnd={(event) => setFromX(event.locationX)}
             onKeyDown={(event) => {
-              const step = 1 / windowSec();
+              const step = 1 / Math.max(1, windowSec());
               switch (event.key) {
                 case "ArrowLeft": setCursor((cursor() ?? 1) - step); break;
                 case "ArrowRight": setCursor((cursor() ?? 1) + step); break;
@@ -345,39 +379,69 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
       </View>
       <If when={!props.hideFooterLegend}>
         <If when={hasSamples()} else={<Text class="py-1.5 text-(length:--type-xs) text-muted-foreground">{props.emptyLabel ?? (props.t ? props.t("charts-no_samples") : "No samples in this window")}</Text>}>
-          <View class="flex-row items-center gap-3 rounded-md bg-muted/50 px-2.5 py-1.5">
-            <Text class="w-16 shrink-0 text-(length:--type-xs) tabular-nums text-muted-foreground">
-              {cursor() === null
-                ? (props.t ? props.t("charts-now") : "Now")
-                : (props.t
-                    ? props.t("charts-seconds_ago", { seconds: ((1 - cursor()!) * windowSec()).toFixed(1) })
-                    : `${((1 - cursor()!) * windowSec()).toFixed(1)} s ago`)}
-            </Text>
-            <View class="min-w-0 flex-1 flex-row items-center gap-3">
-              <Each of={props.series} key={(series) => series.id}>
-                {(series) => {
-                  const value = computed(() => {
-                    const entry = series();
-                    const activeCursor = cursor();
-                    if (activeCursor !== null) {
-                      const end = props.endMs;
-                      const found = end === null ? null : sampleAt(entry.samples, startMs(), end, cursorTime());
+          <View class="gap-1 rounded-md bg-muted/50 px-2.5 py-1.5">
+            <View class="flex-row items-center gap-3">
+              <Text class="w-20 shrink-0 text-(length:--type-xs) tabular-nums text-muted-foreground">
+                {cursor() === null
+                  ? (props.t ? props.t("charts-now") : "Now")
+                  : (props.t
+                      ? props.t("charts-seconds_ago", { seconds: ((1 - cursor()!) * windowSec()).toFixed(1) })
+                      : `${((1 - cursor()!) * windowSec()).toFixed(1)} s ago`)}
+              </Text>
+              <View class="min-w-0 flex-1 flex-row items-center gap-3">
+                <Each of={props.series} key={(series) => series.id}>
+                  {(series) => {
+                    const value = computed(() => {
+                      const entry = series();
+                      const activeCursor = cursor();
+                      if (activeCursor !== null) {
+                        const end = props.endMs;
+                        const found = end === null ? null : sampleAt(entry.samples, startMs(), end, cursorTime());
+                        return found === null ? "—" : `${found.toFixed(entry.decimals ?? 2)}${entry.unit ? ` ${entry.unit}` : ""}`;
+                      }
+                      const end = liveReadoutEndMs();
+                      const start = (end ?? 0) - windowSec() * 1000;
+                      const found = end === null
+                        ? null
+                        : (props.breakOnGap
+                            ? latestSampleValue(entry.samples, start, end)
+                            : sampleAt(entry.samples, start, end, null));
                       return found === null ? "—" : `${found.toFixed(entry.decimals ?? 2)}${entry.unit ? ` ${entry.unit}` : ""}`;
-                    }
-                    const end = liveReadoutEndMs();
-                    const start = (end ?? 0) - windowSec() * 1000;
-                    const found = end === null ? null : sampleAt(entry.samples, start, end, null);
-                    return found === null ? "—" : `${found.toFixed(entry.decimals ?? 2)}${entry.unit ? ` ${entry.unit}` : ""}`;
-                  });
-                  return (
-                    <View class="min-w-0 flex-1 flex-row items-center gap-1">
-                      <View class="size-2 shrink-0 rounded-full" style={{ backgroundColor: series().strokeColor ?? token(series().color) }} />
-                      <Text class="min-w-0 truncate text-(length:--type-xs) tabular-nums text-card-foreground">{series().label}: {value()}</Text>
-                    </View>
-                  );
-                }}
-              </Each>
+                    });
+                    return (
+                      <View class="min-w-0 flex-1 flex-row items-center gap-1">
+                        <View class="size-2 shrink-0 rounded-full" style={{ backgroundColor: series().strokeColor ?? token(series().color) }} />
+                        <Text class="min-w-0 truncate text-(length:--type-xs) tabular-nums text-card-foreground">{series().label}: {value()}</Text>
+                      </View>
+                    );
+                  }}
+                </Each>
+              </View>
             </View>
+            <If when={(props.averages?.length ?? 0) > 0}>
+              <View testID="chart-window-averages" class="flex-row items-center gap-3 border-t border-border/50 pt-1">
+                <Text class="w-20 shrink-0 truncate text-(length:--type-xs) tabular-nums text-muted-foreground">
+                  {props.averageLabel ?? (props.t ? props.t("charts-avg") : "Avg")}
+                </Text>
+                <View class="min-w-0 flex-1 flex-row items-center gap-3">
+                  <Each of={props.averages ?? []} key={(item) => item.id}>
+                    {(item) => {
+                      const formatted = computed(() => {
+                        const entry = item();
+                        if (entry.value === null || !Number.isFinite(entry.value)) return "—";
+                        return `${entry.value.toFixed(entry.decimals ?? 2)}${entry.unit ? ` ${entry.unit}` : ""}`;
+                      });
+                      return (
+                        <View class="min-w-0 flex-1 flex-row items-center gap-1">
+                          <View class="size-2 shrink-0 rounded-full opacity-75" style={{ backgroundColor: item().strokeColor ?? token(item().color) }} />
+                          <Text class="min-w-0 truncate text-(length:--type-xs) tabular-nums text-muted-foreground">{item().label}: {formatted()}</Text>
+                        </View>
+                      );
+                    }}
+                  </Each>
+                </View>
+              </View>
+            </If>
           </View>
         </If>
       </If>

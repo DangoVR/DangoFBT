@@ -1,21 +1,22 @@
 use std::collections::BTreeMap;
+use std::fs::{self, OpenOptions};
+use std::io::Write as _;
 use std::num::NonZeroU64;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, SyncSender};
-use std::time::Instant;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use slimevr_domain::{
-    ActiveStatus, CommandError, FusionBackend, FusionRestState, JobId, MonoTime, PoseFrame,
-    ProfileEpoch, SkeletonProportions, TrackerCalibrationEvent, TrackerCalibrationKind,
-    TrackerCalibrationOutcome, TrackerEventSource, TrackerFirmwareEvent, TrackerFirmwareEventKind,
-    TrackerIdentity, TrackerKey, TrackerPowerPhase, TrackerRestDetail, TrackerRestState,
-    TrackerStatus,
+    ActiveStatus, CommandError, JobId, MonoTime, PoseFrame, ProfileEpoch, SkeletonProportions,
+    TrackerCalibrationEvent, TrackerCalibrationKind, TrackerCalibrationOutcome, TrackerEventSource,
+    TrackerFirmwareEvent, TrackerFirmwareEventKind, TrackerIdentity, TrackerKey, TrackerPowerPhase,
+    TrackerRestDetail, TrackerRestState, TrackerStatus,
 };
 use slimevr_engine::{
     AsyncOutcome, EngineEffect, EngineSink, OverviewCadence, PosePool, SealedAdvance,
-    StampedWorldInput, TrackingCore, WorldInput,
+    SessionHandoff, StampedWorldInput, TrackingCore, WorldInput,
 };
 use slimevr_solver::{
     AutoBoneFailure, AutoBoneOptions, AutoBoneRecording, AutoBoneResult, run_autobone,
@@ -24,10 +25,64 @@ use slimevr_state::{OverviewSnapshot, PersistentSnapshot, ResetFeedbackKind, Tra
 
 use super::control::{ADMISSION_CAPACITY, AutoBoneWorkerMsg, Control, EngineShared};
 use super::saver::{SaveJob, SaveSender};
-use super::subscriptions::{TelemetrySample, TelemetryTopic};
+use super::subscriptions::{TelemetrySample, TelemetryTopic, TrackerRadioSample};
 use super::types::{HostResult, Reply};
 use crate::bridges;
 use crate::server_logs::ServerLogBuffer;
+
+pub(super) const SESSION_HANDOFF_FILE: &str = "session_handoff.json";
+const TRACKER_RADIO_INTERVAL: Duration = Duration::from_millis(500);
+static NEXT_HANDOFF_TEMP: AtomicU64 = AtomicU64::new(1);
+
+pub(super) fn unix_now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+fn write_session_handoff(config_dir: &Path, handoff: &SessionHandoff, logs: &ServerLogBuffer) {
+    if let Err(err) = fs::create_dir_all(config_dir) {
+        logs.warn(
+            "host",
+            format!(
+                "Failed to create config dir {} for session handoff: {err}",
+                config_dir.display()
+            ),
+        );
+        return;
+    }
+    let path = config_dir.join(SESSION_HANDOFF_FILE);
+    let bytes = handoff.to_json();
+    let serial = NEXT_HANDOFF_TEMP.fetch_add(1, Ordering::Relaxed);
+    let temp = config_dir.join(format!(
+        "{SESSION_HANDOFF_FILE}.tmp-{}-{serial}",
+        std::process::id()
+    ));
+    let written = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)
+        .and_then(|mut file| {
+            file.write_all(bytes.as_bytes())?;
+            file.sync_all()
+        });
+    if let Err(err) = written.and_then(|()| fs::rename(&temp, &path)) {
+        logs.warn("host", format!("Failed to write {}: {err}", path.display()));
+        let _ = fs::remove_file(&temp);
+    }
+}
+
+fn remove_session_handoff(config_dir: &Path, logs: &ServerLogBuffer) {
+    let path = config_dir.join(SESSION_HANDOFF_FILE);
+    if let Err(err) = fs::remove_file(&path)
+        && err.kind() != std::io::ErrorKind::NotFound
+    {
+        logs.warn(
+            "host",
+            format!("Failed to remove {}: {err}", path.display()),
+        );
+    }
+}
 
 pub(super) struct SolverSink {
     pub(super) inner: Arc<EngineShared>,
@@ -414,23 +469,7 @@ fn log_tracker_firmware_event(logs: &ServerLogBuffer, label: &str, event: Tracke
                 format!("Tracker {label} tracker_rest: {state_str} ({detail_str}){origin_tag}"),
             );
         }
-        TrackerFirmwareEventKind::FusionRest { state, backend } => {
-            let state_str = match state {
-                FusionRestState::NotRestDetected => "not_rest",
-                FusionRestState::RestDetected => "rest",
-                FusionRestState::Unknown => "unknown",
-                FusionRestState::Unavailable => "unavailable",
-            };
-            let backend_str = match backend {
-                FusionBackend::Unknown => "unknown",
-                FusionBackend::Vqf => "vqf",
-                FusionBackend::Eqf => "eqf",
-            };
-            logs.debug(
-                "tracker",
-                format!("Tracker {label} fusion_rest: {state_str} ({backend_str}){origin_tag}"),
-            );
-        }
+        TrackerFirmwareEventKind::FusionRest { .. } => {}
         TrackerFirmwareEventKind::Calibration {
             kind,
             auto_origin,
@@ -694,6 +733,79 @@ fn sync_solver_snapshots(
     }
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+struct RadioPushState {
+    connected: bool,
+    total_packets_received: u64,
+    total_packets_lost: u64,
+}
+
+fn push_tracker_radio_samples(
+    core: &TrackingCore,
+    inner: &EngineShared,
+    horizon: MonoTime,
+    radio_due: &mut MonoTime,
+    radio_states: &mut BTreeMap<TrackerKey, RadioPushState>,
+) -> bool {
+    let snapshots = core.tracker_radio_snapshots();
+    let ts_ms = u64::try_from(horizon.as_duration().as_millis()).unwrap_or(u64::MAX);
+    let periodic_due = horizon >= *radio_due;
+    let mut any_connected = false;
+
+    radio_states.retain(|&key, _prev| {
+        if snapshots.iter().any(|snap| snap.key == key) {
+            return true;
+        }
+        // Only reached after permanent tracker removal (`ConnectionHealthTracker::remove`),
+        // not temporary disconnect/sleep/timeout, so free its bounded telemetry ring.
+        inner.remove_tracker_radio(key);
+        false
+    });
+
+    for snap in snapshots {
+        let entry = radio_states.entry(snap.key).or_default();
+        if snap.connected {
+            any_connected = true;
+            if periodic_due || !entry.connected {
+                inner.push_tracker_radio(
+                    snap.key,
+                    TrackerRadioSample {
+                        timestamp_ms: ts_ms,
+                        rssi_dbm: snap.rssi_dbm,
+                        loss_pct: snap.loss_pct,
+                        total_packets_received: snap.total_packets_received,
+                        total_packets_lost: snap.total_packets_lost,
+                    },
+                );
+            }
+            entry.connected = true;
+            entry.total_packets_received = snap.total_packets_received;
+            entry.total_packets_lost = snap.total_packets_lost;
+        } else {
+            if entry.connected {
+                inner.push_tracker_radio(
+                    snap.key,
+                    TrackerRadioSample {
+                        timestamp_ms: ts_ms,
+                        rssi_dbm: None,
+                        loss_pct: None,
+                        total_packets_received: snap.total_packets_received,
+                        total_packets_lost: snap.total_packets_lost,
+                    },
+                );
+            }
+            entry.connected = false;
+            entry.total_packets_received = snap.total_packets_received;
+            entry.total_packets_lost = snap.total_packets_lost;
+        }
+    }
+
+    if periodic_due {
+        *radio_due = MonoTime::from_elapsed(horizon.as_duration() + TRACKER_RADIO_INTERVAL);
+    }
+    any_connected
+}
+
 pub(super) fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostResult<()> {
     let _exit = SolverExit(Arc::clone(&sink.inner));
     let inner = Arc::clone(&sink.inner);
@@ -701,10 +813,14 @@ pub(super) fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostRe
     let mut events = Vec::with_capacity(ADMISSION_CAPACITY);
     let mut wake_at = MonoTime::ZERO;
     let mut overview_due = MonoTime::ZERO;
+    let mut radio_due = MonoTime::ZERO;
+    let mut radio_states: BTreeMap<TrackerKey, RadioPushState> = BTreeMap::new();
     let mut overview_revision = core.overview_revision();
     let mut last_urgent_revision = core.urgent_overview_revision();
     let mut last_cal_rev = core.calibration_status_revision();
     let mut last_health_rev = core.connection_health_revision();
+    let mut last_handoff_rev = core.session_handoff_revision();
+    let mut last_keep_output = core.keep_output_on_exit_enabled();
     let (mut prev_trackers, mut last_reset_seq, mut last_settings_profile, mut last_user_profile) = {
         let initial = inner.overview.lock().expect("overview lock poisoned");
         let trackers = initial
@@ -731,8 +847,35 @@ pub(super) fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostRe
             &mut sink,
         );
         sync_solver_snapshots(&core, &inner, &mut last_cal_rev, &mut last_health_rev);
+        let keep_output = core.keep_output_on_exit_enabled();
+        let handoff_rev = core.session_handoff_revision();
+        if !keep_output {
+            if last_keep_output {
+                remove_session_handoff(&inner.config_dir, &inner.logs);
+            }
+            last_keep_output = false;
+        } else if handoff_rev != last_handoff_rev || !last_keep_output {
+            match core.export_session_handoff(unix_now_ms()) {
+                Some(handoff) => write_session_handoff(&inner.config_dir, &handoff, &inner.logs),
+                None => remove_session_handoff(&inner.config_dir, &inner.logs),
+            }
+            last_handoff_rev = handoff_rev;
+            last_keep_output = true;
+        }
         wake_at = core.next_deadline();
         let urgent = core.urgent_overview_revision();
+        if horizon >= radio_due || stopping || urgent != last_urgent_revision {
+            let any_connected = push_tracker_radio_samples(
+                &core,
+                &inner,
+                horizon,
+                &mut radio_due,
+                &mut radio_states,
+            );
+            if any_connected {
+                wake_at = wake_at.min(radio_due);
+            }
+        }
         if urgent != last_urgent_revision {
             *inner
                 .profile_catalog
@@ -773,6 +916,16 @@ pub(super) fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostRe
         if stopping {
             drop(sink.saves.take());
             if !saver_running {
+                if core.keep_output_on_exit_enabled() {
+                    match core.export_session_handoff(unix_now_ms()) {
+                        Some(handoff) => {
+                            write_session_handoff(&inner.config_dir, &handoff, &inner.logs);
+                        }
+                        None => remove_session_handoff(&inner.config_dir, &inner.logs),
+                    }
+                } else {
+                    remove_session_handoff(&inner.config_dir, &inner.logs);
+                }
                 return Ok(());
             }
         }

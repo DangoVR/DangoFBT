@@ -275,6 +275,12 @@ impl SkeletonSolver {
         Metres(self.floor)
     }
 
+    /// Reports whether the ground height has been explicitly calibrated by height or full reset.
+    #[must_use]
+    pub const fn floor_level_calibrated(&self) -> bool {
+        self.floor_calibrated
+    }
+
     /// Sets the absolute ground height for leg tweaks and the head position fallback.
     pub fn set_floor_level(&mut self, level: Metres) {
         self.floor = level.0;
@@ -327,6 +333,13 @@ impl SkeletonSolver {
         self.localizer = Localizer::default();
         self.skating = SkatingCorrection::default();
         self.last_poles = [None; 4];
+    }
+
+    /// Clears kinematic and resampling history while preserving mocap `localizer.root`.
+    pub fn reset_filters_preserving_root(&mut self) {
+        let root = self.localizer.root;
+        self.reset_filters();
+        self.localizer.root = root;
     }
 
     /// Freezes the processed body pose after the next solve while head and neck stay live.

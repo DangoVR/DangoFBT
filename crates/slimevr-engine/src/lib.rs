@@ -24,6 +24,10 @@ pub use slimevr_solver::{
     AutoBoneRecordingSubPhase, AutoBoneResult, BoneSupport,
 };
 pub use topology::{BridgeTopologyLog, TopologyCursor, TopologyRead};
+pub use world::{
+    SESSION_HANDOFF_CONNECT_WINDOW, SESSION_HANDOFF_TTL_MS, SESSION_HANDOFF_VERSION,
+    SessionHandoff, SessionHandoffTracker, TrackerRadioSnapshot,
+};
 
 use std::collections::BTreeMap;
 use std::num::NonZeroU64;

@@ -352,10 +352,10 @@ struct WireTrackerSummary<'a> {
     packets_lost: Option<u32>,
     total_packets_received: Option<u32>,
     total_packets_lost: Option<u32>,
-    stay_aligned_yaw_deg: Option<f32>,
-    stay_aligned_sigma_deg: Option<f32>,
+    continuous_calibration_yaw_deg: Option<f32>,
+    continuous_calibration_sigma_deg: Option<f32>,
     mounting_mismatch_deg: Option<f32>,
-    stay_aligned_locked: bool,
+    continuous_calibration_locked: bool,
     warmup_state: WireWarmupState,
     #[serde(skip_serializing_if = "Option::is_none")]
     firmware_state: Option<WireTrackerFirmwareState>,
@@ -513,10 +513,10 @@ impl<'a> From<&'a TrackerSummary> for WireTrackerSummary<'a> {
             packets_lost: row.packets_lost,
             total_packets_received: row.total_packets_received,
             total_packets_lost: row.total_packets_lost,
-            stay_aligned_yaw_deg: row.stay_aligned_yaw_deg,
-            stay_aligned_sigma_deg: row.stay_aligned_sigma_deg,
+            continuous_calibration_yaw_deg: row.continuous_calibration_yaw_deg,
+            continuous_calibration_sigma_deg: row.continuous_calibration_sigma_deg,
             mounting_mismatch_deg: row.mounting_mismatch_deg,
-            stay_aligned_locked: row.stay_aligned_locked,
+            continuous_calibration_locked: row.continuous_calibration_locked,
             warmup_state: row.warmup_state.into(),
             firmware_state: WireTrackerFirmwareState::from_state(row.firmware_state),
             drift_rate_deg_per_min: row.drift_rate_deg_per_min,
@@ -596,6 +596,8 @@ struct WireOverview<'delta, 'snapshot> {
     active_user_profile: Option<&'snapshot str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tracking_paused: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    continuous_calibration_bypassed: Option<bool>,
     #[serde(serialize_with = "serialize_tracker_rows")]
     updated_trackers: &'delta [&'snapshot TrackerSummary],
     #[serde(serialize_with = "serialize_tracker_keys")]
@@ -618,6 +620,7 @@ pub(super) fn overview_json(delta: &OverviewDelta<'_>) -> JsonValue {
         active_settings_profile: delta.active_settings_profile,
         active_user_profile: delta.active_user_profile,
         tracking_paused: delta.tracking_paused,
+        continuous_calibration_bypassed: delta.continuous_calibration_bypassed,
         updated_trackers: &delta.updated_trackers,
         removed_trackers: &delta.removed_trackers,
         dongles: delta.dongles.map(WireDongles),

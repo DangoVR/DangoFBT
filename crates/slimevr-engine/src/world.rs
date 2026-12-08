@@ -2,6 +2,7 @@
 
 mod autobone;
 mod commands;
+mod handoff;
 mod heading;
 mod ingress;
 mod sample;
@@ -28,6 +29,11 @@ use slimevr_state::{
     UserProfile,
 };
 
+pub use self::handoff::{
+    SESSION_HANDOFF_CONNECT_WINDOW, SESSION_HANDOFF_TTL_MS, SESSION_HANDOFF_VERSION,
+    SessionHandoff, SessionHandoffTracker,
+};
+pub use self::telemetry::TrackerRadioSnapshot;
 use self::telemetry::{ConnectionHealthTracker, DriftEstimator};
 use self::tracker_input::{Session, TrackerInput, UDP_TIMEOUT};
 use crate::topology::empty_topology;
@@ -78,7 +84,7 @@ struct ProfileState {
     epoch: ProfileEpoch,
     global: GlobalConfig,
     settings: SettingsProfile,
-    stay_aligned_enabled: bool,
+    continuous_calibration_enabled: bool,
     udp_disconnect_after: Duration,
     user: UserProfile,
     devices: DevicesConfig,
@@ -94,7 +100,7 @@ impl ProfileState {
             epoch: ProfileEpoch(0),
             global: snapshot.global().clone(),
             settings: settings.clone(),
-            stay_aligned_enabled: settings.stay_aligned_enabled(),
+            continuous_calibration_enabled: settings.continuous_calibration_enabled(),
             udp_disconnect_after: configured_udp_disconnect(settings),
             user: snapshot.user().clone(),
             devices: snapshot.devices().clone(),
@@ -184,12 +190,14 @@ pub(crate) struct World {
     heading: Box<HeadingEstimator>,
     heading_scratch: Vec<HeadingTrackerSnapshot>,
     last_heading_slot_at: Option<MonoTime>,
+    continuous_calibration_bypassed: bool,
     paused: bool,
     bvh_active: bool,
     next_watchdog: Option<MonoTime>,
     checklist: TrackingChecklist,
     host_checklist: crate::HostChecklistFacts,
     calibration: CalibrationState,
+    handoff: handoff::SessionHandoffState,
     autobone: AutoBoneRuntime,
     last_engine_at: MonoTime,
 }
@@ -223,12 +231,14 @@ impl World {
             heading: Box::new(HeadingEstimator::new()),
             heading_scratch: Vec::with_capacity(BONE_COUNT),
             last_heading_slot_at: None,
+            continuous_calibration_bypassed: false,
             paused: false,
             bvh_active: false,
             next_watchdog: None,
             checklist: TrackingChecklist::default(),
             host_checklist: crate::HostChecklistFacts::default(),
             calibration: CalibrationState::from_snapshot(snapshot),
+            handoff: handoff::SessionHandoffState::default(),
             autobone: AutoBoneRuntime::default(),
             last_engine_at: MonoTime::ZERO,
         }
@@ -236,6 +246,9 @@ impl World {
 
     pub(crate) const fn bvh_active(&self) -> bool {
         self.bvh_active
+    }
+    pub(super) const fn continuous_calibration_applying(&self) -> bool {
+        self.profiles.continuous_calibration_enabled && !self.continuous_calibration_bypassed
     }
     pub(crate) const fn has_active_inputs(&self) -> bool {
         self.telemetry.active_inputs != 0

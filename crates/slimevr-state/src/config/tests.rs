@@ -283,7 +283,7 @@ fn profile_catalogue_is_sorted_and_protects_active_documents() {
     store.switch_user_profile(&mut current, "alpha").unwrap();
     assert!(store.delete_user_profile("alpha").is_err());
     let mut changed = SettingsProfile::default();
-    changed.set_stay_aligned_enabled(true);
+    changed.set_continuous_calibration_enabled(true);
     store.save_settings_profile("alpha", &changed).unwrap();
     assert!(dir.join("settings/alpha.json.bak").exists());
     store.delete_settings_profile("alpha").unwrap();
@@ -310,7 +310,10 @@ fn all_four_versioned_documents_round_trip() {
     }"#,
     )
     .unwrap();
-    TrackingChecklist::mute_persistently(&mut settings, ChecklistStep::StayAlignedConfigured);
+    TrackingChecklist::mute_persistently(
+        &mut settings,
+        ChecklistStep::ContinuousCalibrationConfigured,
+    );
     let user = UserProfile::from_json(
         r#"{
         "version":1,"userHeight":1.93,"proportions":{"HIP":0.1},
@@ -643,7 +646,7 @@ fn legacy_v14_imports_rewrite_fields_once_and_does_not_change_yaml() {
     let store = dir.store();
     let imported = store.load().unwrap();
     let settings = imported.settings();
-    assert!(settings.stay_aligned_enabled());
+    assert!(settings.continuous_calibration_enabled());
     assert!(settings.reset_mounting_feet());
     assert!(settings.save_mounting_reset());
     assert!(!settings.vrchat_osc_enabled());
@@ -890,4 +893,52 @@ fn joint_axes_persist_merge_and_clear_on_mounting_or_assignment_change() {
     let mut cleared_assign = reloaded;
     cleared_assign.set_assignment(&hw, Some(Bone::RightLowerLeg));
     assert!(cleared_assign.tracker(&hw).unwrap().joint_axes.is_empty());
+}
+
+#[test]
+fn settings_migrates_legacy_stay_aligned_keys_and_aliases_ui_field() {
+    let migrated = SettingsProfile::from_json(
+        r#"{
+            "version": 2,
+            "mutedChecklistSteps": ["STAY_ALIGNED_CONFIGURED", "CONTINUOUS_CALIBRATION_CONFIGURED", "FULL_RESET"],
+            "stayAlignedConfig": {"enabled": true}
+        }"#,
+    )
+    .unwrap();
+    assert!(migrated.continuous_calibration_enabled());
+    assert_eq!(
+        migrated.muted_checklist_steps(),
+        ["CONTINUOUS_CALIBRATION_CONFIGURED", "FULL_RESET"]
+    );
+    let serialized = migrated.to_json();
+    assert!(serialized.contains("\"continuousCalibrationConfig\""));
+    assert!(!serialized.contains("\"stayAlignedConfig\""));
+    assert!(!serialized.contains("\"STAY_ALIGNED_CONFIGURED\""));
+
+    // Canonical key takes precedence when both keys are present.
+    let canonical_wins = SettingsProfile::from_json(
+        r#"{
+            "version": 2,
+            "stayAlignedConfig": {"enabled": true},
+            "continuousCalibrationConfig": {"enabled": false}
+        }"#,
+    )
+    .unwrap();
+    assert!(!canonical_wins.continuous_calibration_enabled());
+    assert!(!canonical_wins.to_json().contains("\"stayAlignedConfig\""));
+
+    // Legacy UI field key aliases to continuousCalibrationEnabled.
+    let mut profile = SettingsProfile::default();
+    assert!(
+        profile
+            .set_ui_value_json("stayAlignedEnabled", "true")
+            .unwrap()
+    );
+    assert!(profile.continuous_calibration_enabled());
+    assert!(
+        profile
+            .set_ui_value_json("continuousCalibrationEnabled", "false")
+            .unwrap()
+    );
+    assert!(!profile.continuous_calibration_enabled());
 }

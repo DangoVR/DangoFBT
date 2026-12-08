@@ -133,11 +133,11 @@ const orderedSteps = [
     visibility: "when-invalid",
     fix: { kind: "route", label: "onboarding-assign_trackers-title", route: "/onboarding/trackers-assign" },
   }],
-  ["STAY_ALIGNED_CONFIGURED", {
+  ["CONTINUOUS_CALIBRATION_CONFIGURED", {
     bit: 1 << 9,
     visibility: "when-invalid",
     optional: true,
-    fix: { kind: "route", label: "tracking_checklist-STAY_ALIGNED_CONFIGURED-open", route: "/settings/stay-aligned" },
+    fix: { kind: "route", label: "tracking_checklist-CONTINUOUS_CALIBRATION_CONFIGURED-open", route: "/settings/continuous-calibration" },
   }],
   ["VRCHAT_OSC_TRACKING_DISABLED", {
     bit: 1 << 10,

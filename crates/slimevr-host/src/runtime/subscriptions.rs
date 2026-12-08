@@ -18,6 +18,8 @@ use super::handle::EngineHandle;
 
 const TELEMETRY_CAPACITY: usize = 256;
 const IMU_TELEMETRY_CAPACITY: usize = 2048;
+/// 2 Hz samples for 320 seconds (> 5 minutes) per radio tracker.
+const TRACKER_RADIO_TELEMETRY_CAPACITY: usize = 640;
 
 /// An independently paced overview reader. Dropping it ends the subscription.
 #[derive(Debug)]
@@ -110,11 +112,26 @@ impl TopologySubscription {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum TelemetryTopic {
     TrackerImu(TrackerKey),
+    TrackerRadio(TrackerKey),
     DongleRadio(DongleId),
     ServerLogs,
     SerialConsole(Box<str>),
     /// Unapproved handshakes from devices seeking a Wi-Fi connection.
     WifiDiscovery,
+}
+
+/// One 2 Hz radio telemetry measurement or offline gap marker for a single tracker.
+///
+/// `loss_pct` is expressed as a percentage (`0.0..=100.0`), matching the chart UI.
+/// Offline/sleeping/timed-out transitions emit one gap marker with `rssi_dbm: None` and
+/// `loss_pct: None` while retaining monotonic cumulative packet counters.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TrackerRadioSample {
+    pub timestamp_ms: u64,
+    pub rssi_dbm: Option<i8>,
+    pub loss_pct: Option<f32>,
+    pub total_packets_received: u64,
+    pub total_packets_lost: u64,
 }
 
 /// One display-oriented measurement or console line.
@@ -134,6 +151,7 @@ pub enum TelemetrySample {
         rssi_dbm: i16,
         loss_pct: f32,
     },
+    TrackerRadio(TrackerRadioSample),
     Line {
         t_ms: f64,
         text: Box<str>,
@@ -181,6 +199,7 @@ impl EngineShared {
     pub(super) fn push_telemetry(&self, topic: TelemetryTopic, sample: TelemetrySample) {
         let capacity = match topic {
             TelemetryTopic::TrackerImu(_) => IMU_TELEMETRY_CAPACITY,
+            TelemetryTopic::TrackerRadio(_) => TRACKER_RADIO_TELEMETRY_CAPACITY,
             _ => TELEMETRY_CAPACITY,
         };
         let mut rings = self.telemetry.lock().expect("telemetry lock poisoned");
@@ -193,6 +212,52 @@ impl EngineShared {
         }
         ring.samples.push_back(sample);
         ring.next += 1;
+    }
+
+    pub(super) fn push_tracker_radio(&self, key: TrackerKey, sample: TrackerRadioSample) {
+        self.push_telemetry(
+            TelemetryTopic::TrackerRadio(key),
+            TelemetrySample::TrackerRadio(sample),
+        );
+    }
+
+    pub(super) fn remove_tracker_radio(&self, key: TrackerKey) {
+        self.telemetry
+            .lock()
+            .expect("telemetry lock poisoned")
+            .remove(&TelemetryTopic::TrackerRadio(key));
+    }
+}
+
+impl EngineHandle {
+    /// Reads retained 2 Hz radio telemetry samples for `key` starting at `cursor`, advancing
+    /// `cursor` and returning the number of overwritten samples skipped.
+    pub fn read_tracker_radio(
+        &self,
+        key: TrackerKey,
+        cursor: &mut u64,
+        out: &mut Vec<TrackerRadioSample>,
+    ) -> u32 {
+        let rings = self
+            .inner
+            .telemetry
+            .lock()
+            .expect("telemetry lock poisoned");
+        let Some(ring) = rings.get(&TelemetryTopic::TrackerRadio(key)) else {
+            return 0;
+        };
+        let oldest = ring.next - ring.samples.len() as u64;
+        let skipped = oldest.saturating_sub(*cursor);
+        if *cursor < ring.next {
+            let start = cursor.saturating_sub(oldest) as usize;
+            for item in ring.samples.range(start..) {
+                if let TelemetrySample::TrackerRadio(sample) = item {
+                    out.push(*sample);
+                }
+            }
+            *cursor = ring.next;
+        }
+        u32::try_from(skipped).unwrap_or(u32::MAX)
     }
 }
 

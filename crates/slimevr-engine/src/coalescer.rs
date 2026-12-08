@@ -35,6 +35,7 @@ pub struct OverviewHeader {
     pub active_settings_profile: Box<str>,
     pub active_user_profile: Box<str>,
     pub tracking_paused: bool,
+    pub continuous_calibration_bypassed: bool,
 }
 
 impl From<&OverviewSnapshot> for OverviewHeader {
@@ -47,6 +48,7 @@ impl From<&OverviewSnapshot> for OverviewHeader {
             active_settings_profile: snapshot.active_settings_profile.clone(),
             active_user_profile: snapshot.active_user_profile.clone(),
             tracking_paused: snapshot.tracking_paused,
+            continuous_calibration_bypassed: snapshot.continuous_calibration_bypassed,
         }
     }
 }
@@ -190,6 +192,7 @@ mod tests {
             active_settings_profile: "default".into(),
             active_user_profile: "default".into(),
             tracking_paused: false,
+            continuous_calibration_bypassed: false,
             trackers: Box::new([]),
             dongles: Box::new([]),
             checklist_bits: bits,
@@ -263,10 +266,10 @@ mod tests {
             packets_lost: None,
             total_packets_received: None,
             total_packets_lost: None,
-            stay_aligned_yaw_deg: None,
-            stay_aligned_sigma_deg: None,
+            continuous_calibration_yaw_deg: None,
+            continuous_calibration_sigma_deg: None,
             mounting_mismatch_deg: None,
-            stay_aligned_locked: false,
+            continuous_calibration_locked: false,
             drift_rate_deg_per_min: None,
             drift_stability_deg_per_min: None,
             fallback_active: false,

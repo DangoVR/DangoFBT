@@ -157,8 +157,8 @@ export interface TrackerSummary {
   readonly tempC?: number | null;
   readonly rssiDbm?: number | null;
   readonly pingMs?: number | null;
-  readonly stayAlignedYawDeg?: number | null;
-  readonly stayAlignedSigmaDeg?: number | null;
+  readonly continuousCalibrationYawDeg?: number | null;
+  readonly continuousCalibrationSigmaDeg?: number | null;
   readonly mountingMismatchDeg?: number | null;
   readonly dongleId?: string | null;
   readonly rotationDeg?: readonly [number, number, number] | null;
@@ -173,7 +173,7 @@ export interface TrackerSummary {
   readonly packetsLost?: number | null;
   readonly totalPacketsReceived?: number | null;
   readonly totalPacketsLost?: number | null;
-  readonly stayAlignedLocked?: boolean;
+  readonly continuousCalibrationLocked?: boolean;
   readonly warmupState?: TrackerWarmupState;
   readonly firmwareState?: TrackerFirmwareState | null;
   readonly driftRateDegPerMin?: number | null;
@@ -210,6 +210,7 @@ export interface OverviewDelta {
   readonly dongles?: readonly DongleSummary[] | null;
   readonly checklistBits?: number | null;
   readonly trackingPaused?: boolean | null;
+  readonly continuousCalibrationBypassed?: boolean | null;
   readonly lastReset?: ResetFeedbackEvent | null;
 }
 
@@ -237,7 +238,7 @@ export const CHECKLIST_STEPS = {
   NETWORK_PROFILE_PUBLIC: 7,
   MOUNTING_CALIBRATION: 8,
   FEET_MOUNTING_CALIBRATION: 9,
-  STAY_ALIGNED_CONFIGURED: 10,
+  CONTINUOUS_CALIBRATION_CONFIGURED: 10,
   STEAMVR_HANDS_ENABLED: 11,
   STANDABLE_INSTALLED: 12,
   VRCHAT_OSC_TRACKING_DISABLED: 13,
@@ -322,7 +323,7 @@ export interface SlimeNativeBridge {
 }
 
 export const SETTINGS_SECTIONS = [
-  "tracking", "trackers", "resets", "stay-aligned", "profiles", "appearance", "behavior", "home",
+  "tracking", "trackers", "resets", "continuous-calibration", "profiles", "appearance", "behavior", "home",
   "checklist", "keybinds", "routing", "driver", "osc/vrchat", "osc/vmc", "serial", "logs", "diagnostics", "firmware-tool",
   "vrc-warnings", "maintenance", "advanced", "about",
 ] as const;

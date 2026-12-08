@@ -68,6 +68,37 @@ impl TrackingCore {
         self.world.register_user_profile(id, profile);
     }
 
+    /// Installs a single-use restart calibration handoff loaded from disk.
+    pub fn install_pending_handoff(&mut self, handoff: crate::SessionHandoff, loaded_at: MonoTime) {
+        self.world
+            .install_pending_handoff(handoff, loaded_at, &mut self.solver);
+    }
+
+    /// Exports the current live calibration snapshot for restart handoff when applicable.
+    #[must_use]
+    pub fn export_session_handoff(&self, saved_at_unix_ms: u64) -> Option<crate::SessionHandoff> {
+        self.world
+            .export_session_handoff(saved_at_unix_ms, self.solver.floor_level().0)
+    }
+
+    /// Monotonic revision bumped whenever the restart handoff state changes.
+    #[must_use]
+    pub const fn session_handoff_revision(&self) -> u64 {
+        self.world.session_handoff_revision()
+    }
+
+    /// Returns whether `driverConfig.keepOutputOnExit` is currently enabled.
+    #[must_use]
+    pub fn keep_output_on_exit_enabled(&self) -> bool {
+        self.world.keep_output_on_exit_enabled()
+    }
+
+    /// Returns un-deadbanded radio telemetry snapshots for all tracked radio trackers.
+    #[must_use]
+    pub fn tracker_radio_snapshots(&self) -> Vec<crate::TrackerRadioSnapshot> {
+        self.world.tracker_radio_snapshots()
+    }
+
     /// Advances one sealed observation of live time. Inputs at a grid slot are applied before
     /// the pose; inputs equally timed are applied in order of their global admission sequence.
     /// Missed slots are reported, not run in a catch-up burst.

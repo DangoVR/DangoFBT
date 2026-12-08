@@ -1,27 +1,32 @@
 import { cleanup, computed, effect, signal } from "nsh";
 import type { EngineStore, ProfileEpoch } from "../../store";
-import type { StayAlignedTrackerEntry, StayAlignedUiState, StayAlignedUpdate } from "./poses";
+import type {
+  ContinuousCalibrationTrackerEntry,
+  ContinuousCalibrationUiState,
+  ContinuousCalibrationUpdate,
+} from "./types";
 
-export interface NativeStayAlignedAdapter {
+export interface NativeContinuousCalibrationAdapter {
   store: Pick<EngineStore, "profileEpoch">;
   /** Reactive predicate; when true, periodically refreshes native heading diagnostics. */
   active?: () => boolean;
-  getStayAlignedState(): unknown;
-  setStayAlignedEnabled(enabled: boolean): unknown;
+  getContinuousCalibrationState(): unknown;
+  setContinuousCalibrationEnabled(enabled: boolean): unknown;
+  setContinuousCalibrationBypass(bypassed: boolean): unknown;
 }
 
-export interface LiveStayAlignedHandle {
-  state: () => StayAlignedUiState | null;
-  onUpdateStayAligned: (update: StayAlignedUpdate) => Promise<void>;
+export interface LiveContinuousCalibrationHandle {
+  state: () => ContinuousCalibrationUiState | null;
+  onUpdateContinuousCalibration: (update: ContinuousCalibrationUpdate) => Promise<void>;
   refresh: () => void;
   dispose: () => void;
 }
 
-function parseTrackerEntry(raw: unknown): StayAlignedTrackerEntry | null {
+function parseTrackerEntry(raw: unknown): ContinuousCalibrationTrackerEntry | null {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
   if (typeof obj.name !== "string") return null;
-  let id: StayAlignedTrackerEntry["id"];
+  let id: ContinuousCalibrationTrackerEntry["id"];
   if (obj.id && typeof obj.id === "object") {
     const rawId = obj.id as Record<string, unknown>;
     if (typeof rawId.slot === "number" && typeof rawId.generation === "number") {
@@ -51,34 +56,41 @@ function parseTrackerEntry(raw: unknown): StayAlignedTrackerEntry | null {
   };
 }
 
-export function parseStayAlignedState(raw: unknown): StayAlignedUiState | null {
+export function parseContinuousCalibrationState(raw: unknown): ContinuousCalibrationUiState | null {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
   if (typeof obj.enabled !== "boolean") return null;
   const trackers = Array.isArray(obj.trackers)
-    ? obj.trackers.map(parseTrackerEntry).filter((item): item is StayAlignedTrackerEntry => item !== null)
+    ? obj.trackers
+        .map(parseTrackerEntry)
+        .filter((item): item is ContinuousCalibrationTrackerEntry => item !== null)
     : undefined;
   return {
     enabled: obj.enabled,
+    bypassed: obj.enabled && obj.bypassed === true,
     trackers,
   };
 }
 
-/** Reactive Stay Aligned state and toggle adapter backed by the native session. */
-export function createLiveStayAlignedAdapter(adapter: NativeStayAlignedAdapter): LiveStayAlignedHandle {
-  const snapshot = signal<{ epoch: ProfileEpoch | null; state: StayAlignedUiState | null } | null>(null);
+/** Reactive Continuous Calibration state, enable, and bypass adapter backed by the native session. */
+export function createLiveContinuousCalibrationAdapter(
+  adapter: NativeContinuousCalibrationAdapter,
+): LiveContinuousCalibrationHandle {
+  const snapshot = signal<{ epoch: ProfileEpoch | null; state: ContinuousCalibrationUiState | null } | null>(null);
   let disposed = false;
 
   const refresh = () => {
     if (disposed) return;
     const epoch = adapter.store.profileEpoch();
-    snapshot.set({ epoch, state: parseStayAlignedState(adapter.getStayAlignedState()) });
+    snapshot.set({ epoch, state: parseContinuousCalibrationState(adapter.getContinuousCalibrationState()) });
   };
 
   const state = computed(() => {
     const epoch = adapter.store.profileEpoch();
     const cached = snapshot();
-    return cached && cached.epoch === epoch ? cached.state : parseStayAlignedState(adapter.getStayAlignedState());
+    return cached && cached.epoch === epoch
+      ? cached.state
+      : parseContinuousCalibrationState(adapter.getContinuousCalibrationState());
   });
 
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -106,11 +118,14 @@ export function createLiveStayAlignedAdapter(adapter: NativeStayAlignedAdapter):
 
   return {
     state,
-    async onUpdateStayAligned(update) {
+    async onUpdateContinuousCalibration(update) {
       const epoch = adapter.store.profileEpoch();
-      const result = await adapter.setStayAlignedEnabled(update.enabled);
+      const result =
+        update.kind === "enabled"
+          ? await adapter.setContinuousCalibrationEnabled(update.enabled)
+          : await adapter.setContinuousCalibrationBypass(update.bypassed);
       if (!disposed) {
-        snapshot.set({ epoch, state: parseStayAlignedState(result) });
+        snapshot.set({ epoch, state: parseContinuousCalibrationState(result) });
       }
     },
     refresh,

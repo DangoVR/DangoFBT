@@ -91,7 +91,7 @@ pub struct OfficialImportSummary {
     pub user_profile_names: Vec<String>,
     pub vrc_osc_enabled: bool,
     pub vmc_enabled: bool,
-    pub stay_aligned_enabled: bool,
+    pub continuous_calibration_enabled: bool,
 }
 
 /// Parsed SlimeVR configuration ready to be merged into [`crate::ConfigStore`] and live engine state.
@@ -159,8 +159,8 @@ impl OfficialConfigBundle {
             user_profile_names: self.user_profiles.keys().cloned().collect(),
             vrc_osc_enabled: active_settings.is_some_and(SettingsProfile::vrchat_osc_enabled),
             vmc_enabled: active_settings.is_some_and(SettingsProfile::vmc_enabled),
-            stay_aligned_enabled: active_settings
-                .is_some_and(SettingsProfile::stay_aligned_enabled),
+            continuous_calibration_enabled: active_settings
+                .is_some_and(SettingsProfile::continuous_calibration_enabled),
         };
     }
 }
@@ -243,7 +243,7 @@ pub fn parse_official_json_file(
             user_profile_names: Vec::new(),
             vrc_osc_enabled: false,
             vmc_enabled: false,
-            stay_aligned_enabled: false,
+            continuous_calibration_enabled: false,
         },
     };
 
@@ -279,6 +279,8 @@ pub fn parse_official_json_file(
         || obj.contains_key("vrcOscConfig")
         || obj.contains_key("vmcConfig")
         || obj.contains_key("boneRoutingConfig")
+        || obj.contains_key("stayAlignedConfig")
+        || obj.contains_key("continuousCalibrationConfig")
     {
         bundle
             .settings_profiles
@@ -430,7 +432,7 @@ pub fn parse_classic_vrconfig_yaml(raw: &str) -> Result<OfficialConfigBundle, Of
             user_profile_names: Vec::new(),
             vrc_osc_enabled: false,
             vmc_enabled: false,
-            stay_aligned_enabled: false,
+            continuous_calibration_enabled: false,
         },
     };
     bundle.recompute_summary(Some(custom_bone_count));
@@ -528,7 +530,7 @@ fn migrate_settings(root: &Object) -> SettingsProfile {
         (&["vmc", "anchorHip"], &["vmcConfig", "anchorAtHips"]),
         (
             &["stayAlignedConfig", "enabled"],
-            &["stayAlignedConfig", "enabled"],
+            &["continuousCalibrationConfig", "enabled"],
         ),
         (
             &["velocityConfig", "sendDerivedVelocity"],
@@ -1351,7 +1353,7 @@ knownDevices:
         assert_eq!(bundle.summary.allowed_udp_count, 2);
         assert!(bundle.summary.vrc_osc_enabled);
         assert!(bundle.summary.vmc_enabled);
-        assert!(bundle.summary.stay_aligned_enabled);
+        assert!(bundle.summary.continuous_calibration_enabled);
 
         let user = &bundle.user_profiles["default"];
         assert!((user.user_height - 1.70).abs() < 1e-4);
@@ -1377,7 +1379,7 @@ knownDevices:
         let settings = &bundle.settings_profiles["default"];
         assert!(settings.vrchat_osc_enabled());
         assert!(settings.vmc_enabled());
-        assert!(settings.stay_aligned_enabled());
+        assert!(settings.continuous_calibration_enabled());
         assert!(settings.driver_send_velocity());
         assert_eq!(settings.mounting_method(), MountingMethod::Manual);
         assert!(!settings.skeleton_toggle("floorClip"));

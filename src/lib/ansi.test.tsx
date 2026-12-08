@@ -217,7 +217,7 @@ test("EngineStore and OfficialConfigImportCard discover and import SlimeVR confi
         userProfileNames: ["default"],
         vrcOscEnabled: true,
         vmcEnabled: false,
-        stayAlignedEnabled: true,
+        continuousCalibrationEnabled: true,
       },
     },
   ];

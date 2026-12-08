@@ -1,4 +1,21 @@
 import { expect, open, test, type AccessibilityNode } from "nsh/test";
+import {
+  createWheelOverscrollState,
+  dampedPullOffset,
+  EDGE_REACH_WHEEL_COOLDOWN_MS,
+  MOUNT_WHEEL_COOLDOWN_MS,
+  PULL_MAX_OFFSET_PX,
+  pullProgressRatio,
+  stepWheelOverscroll,
+  TOUCH_DEADZONE_PX,
+  TOUCH_TRIGGER_PX,
+  WHEEL_BURST_CAP_PX,
+  WHEEL_BURST_WINDOW_MS,
+  WHEEL_DEADZONE_PX,
+  WHEEL_EVENT_CAP_PX,
+  WHEEL_IDLE_RESET_MS,
+  WHEEL_TRIGGER_PX,
+} from "./settingsOverscroll";
 
 function selectedLinks(node: AccessibilityNode): string[] {
   if (node.role === "link") return node.selected ? [node.name] : [];
@@ -83,4 +100,154 @@ test("compact Settings navigation uses dropdown below 800px and sidebar at 800px
   expect(medium.accessibility("id:settings-section-heading")).not.toBeNull();
   expect(medium.accessibility("id:settings-pull-prev-indicator")).toBeNull();
   expect(medium.accessibility("id:settings-pull-next-indicator")).toBeNull();
+});
+
+test("settings wheel overscroll absorbs deadzone, resists 3 notches, and triggers on deliberate sustained pull", () => {
+  const mountedAt = 1_000;
+  const state = createWheelOverscrollState(mountedAt);
+  const base = {
+    deltaX: 0,
+    deltaMode: "pixels" as const,
+    atTop: true,
+    atBottom: true,
+    hasPrev: true,
+    hasNext: true,
+  };
+
+  // Mount cooldown blocks leftover inertia right after switching sections.
+  const tooEarly = stepWheelOverscroll(state, { ...base, deltaY: 120, nowMs: mountedAt + MOUNT_WHEEL_COOLDOWN_MS - 1 });
+  expect(tooEarly.action).toBe("noop");
+  expect(state.raw).toBe(0);
+
+  // Small overscroll within deadzone accumulates without visual shift or progress.
+  const t0 = mountedAt + MOUNT_WHEEL_COOLDOWN_MS + 10;
+  const deadzoneStep = stepWheelOverscroll(state, { ...base, deltaY: WHEEL_DEADZONE_PX, nowMs: t0 });
+  expect(deadzoneStep.action).toBe("update");
+  if (deadzoneStep.action === "update") {
+    expect(deadzoneStep.offset).toBe(0);
+  }
+  expect(pullProgressRatio(state.raw, WHEEL_TRIGGER_PX, WHEEL_DEADZONE_PX)).toBe(0);
+
+  // Three standard 3-line wheel notches must NOT trigger a section switch.
+  const fresh = createWheelOverscrollState(mountedAt);
+  for (let i = 0; i < 3; i++) {
+    const res = stepWheelOverscroll(fresh, {
+      ...base,
+      deltaMode: "lines",
+      deltaY: 3,
+      nowMs: t0 + i * (WHEEL_BURST_WINDOW_MS + 20),
+    });
+    expect(res.action).toBe("update");
+  }
+  expect(fresh.raw).toBe(3 * WHEEL_EVENT_CAP_PX);
+  expect(fresh.raw).toBeLessThan(WHEEL_TRIGGER_PX);
+
+  // Sustained deliberate wheel notches reach the threshold and navigate.
+  let navigated = false;
+  for (let i = 3; i < 12; i++) {
+    const res = stepWheelOverscroll(fresh, {
+      ...base,
+      deltaMode: "lines",
+      deltaY: 3,
+      nowMs: t0 + i * (WHEEL_BURST_WINDOW_MS + 20),
+    });
+    if (res.action === "navigate") {
+      expect(res.dir).toBe("next");
+      navigated = true;
+      break;
+    }
+  }
+  expect(navigated).toBe(true);
+});
+
+test("settings wheel overscroll enforces 50ms burst cap, edge cooldown, unwind, and stiffer touch damping", () => {
+  const mountedAt = 0;
+  const state = createWheelOverscrollState(mountedAt);
+  state.bottomReachedAt = 1_000;
+  const base = {
+    deltaX: 0,
+    deltaMode: "pixels" as const,
+    atTop: false,
+    atBottom: true,
+    hasPrev: true,
+    hasNext: true,
+  };
+
+  // Edge-reach cooldown absorbs momentum arriving at the bottom edge.
+  const duringEdgeCooldown = stepWheelOverscroll(state, {
+    ...base,
+    deltaY: 80,
+    nowMs: 1_000 + EDGE_REACH_WHEEL_COOLDOWN_MS - 10,
+  });
+  expect(duringEdgeCooldown.action).toBe("noop");
+  expect(state.raw).toBe(0);
+
+  // A 120Hz trackpad momentum burst inside one 50ms window is capped at WHEEL_BURST_CAP_PX.
+  const burstStart = 1_000 + EDGE_REACH_WHEEL_COOLDOWN_MS + 10;
+  for (let i = 0; i < 10; i++) {
+    const res = stepWheelOverscroll(state, {
+      ...base,
+      deltaY: 50,
+      nowMs: burstStart + i * 4,
+    });
+    expect(res.action).not.toBe("navigate");
+  }
+  expect(state.raw).toBe(WHEEL_BURST_CAP_PX);
+
+  // Opposite-direction scroll unwinds active pull back to zero.
+  const unwind1 = stepWheelOverscroll(state, { ...base, deltaY: -40, nowMs: burstStart + 60 });
+  expect(unwind1.action).toBe("update");
+  const unwind2 = stepWheelOverscroll(state, { ...base, deltaY: -40, nowMs: burstStart + 70 });
+  expect(unwind2.action).toBe("reset");
+  expect(state.raw).toBe(0);
+
+  // Touch deadzone and stiffer damping curve stay below PULL_MAX_OFFSET_PX.
+  expect(dampedPullOffset(TOUCH_DEADZONE_PX, TOUCH_TRIGGER_PX, TOUCH_DEADZONE_PX)).toBe(0);
+  const atTrigger = dampedPullOffset(TOUCH_TRIGGER_PX, TOUCH_TRIGGER_PX, TOUCH_DEADZONE_PX);
+  expect(atTrigger).toBeGreaterThan(0);
+  expect(atTrigger).toBeLessThan(PULL_MAX_OFFSET_PX);
+});
+
+test("settings wheel overscroll isolates gestures after a switch until an idle gap occurs", () => {
+  const mountedAt = 5_000;
+  const base = {
+    deltaX: 0,
+    deltaMode: "pixels" as const,
+    atTop: true,
+    atBottom: true,
+    hasPrev: true,
+    hasNext: true,
+  };
+
+  // Multi-bucket (>300ms) inertial flick on a newly mounted section after a switch stays suppressed
+  // even past MOUNT_WHEEL_COOLDOWN_MS as long as events arrive continuously (< WHEEL_IDLE_RESET_MS).
+  const switchedState = createWheelOverscrollState(mountedAt, true);
+  let t = mountedAt + 20;
+  while (t <= mountedAt + MOUNT_WHEEL_COOLDOWN_MS + 400) {
+    const res = stepWheelOverscroll(switchedState, { ...base, deltaY: 50, nowMs: t });
+    expect(res.action).toBe("noop");
+    expect(switchedState.raw).toBe(0);
+    t += 40;
+  }
+  expect(switchedState.awaitingIdleAfterSwitch).toBe(true);
+
+  // Once the user pauses for >= WHEEL_IDLE_RESET_MS, a fresh gesture accumulates normally.
+  const freshStart = t + WHEEL_IDLE_RESET_MS;
+  const firstFresh = stepWheelOverscroll(switchedState, { ...base, deltaY: 50, nowMs: freshStart });
+  expect(switchedState.awaitingIdleAfterSwitch).toBe(false);
+  expect(firstFresh.action).toBe("update");
+  expect(switchedState.raw).toBe(50);
+
+  // A 300ms+ multi-bucket burst is bounded by WHEEL_BURST_CAP_PX per 50ms window and requires >= 6 windows.
+  const burstState = createWheelOverscrollState(0);
+  const startMs = MOUNT_WHEEL_COOLDOWN_MS + 100;
+  for (let windowIdx = 0; windowIdx < 5; windowIdx++) {
+    const winT = startMs + windowIdx * (WHEEL_BURST_WINDOW_MS + 10);
+    for (let j = 0; j < 6; j++) {
+      const res = stepWheelOverscroll(burstState, { ...base, deltaY: 50, nowMs: winT + j * 5 });
+      expect(res.action).not.toBe("navigate");
+    }
+  }
+  expect(burstState.raw).toBe(5 * WHEEL_BURST_CAP_PX);
+  expect(burstState.raw).toBeLessThan(WHEEL_TRIGGER_PX);
 });

@@ -1049,7 +1049,7 @@ const TABLE_COLUMN_SETTINGS: readonly {
   { columnId: "temperature", key: "colTemperature", labelKey: "tracker-table-column-temperature", defaultValue: true },
   { columnId: "linearAcceleration", key: "colLinearAcceleration", labelKey: "tracker-table-column-linear-acceleration", defaultValue: true },
   { columnId: "position", key: "colPosition", labelKey: "tracker-table-column-position", defaultValue: false },
-  { columnId: "stayAligned", key: "colStayAligned", labelKey: "tracker-table-column-stay_aligned", defaultValue: true },
+  { columnId: "continuousCalibration", key: "colContinuousCalibration", labelKey: "tracker-table-column-continuous_calibration", defaultValue: true },
   { columnId: "url", key: "colUrl", labelKey: "tracker-table-column-url", defaultValue: false },
   { columnId: "pairingId", key: "colPairingId", labelKey: "tracker-table-column-pairing_id", defaultValue: false },
 ];
@@ -1321,7 +1321,7 @@ export function ChecklistSettings(props: SettingsFormProps) {
         <Each of={visibleChecklistItems} key={(entry) => entry[1]}>
           {(entry) => {
             const label = () => t(`tracking_checklist-${entry()[0]}`);
-            const defaultMuted = () => entry()[1] === CHECKLIST_STEPS.STAY_ALIGNED_CONFIGURED;
+            const defaultMuted = () => entry()[1] === CHECKLIST_STEPS.CONTINUOUS_CALIBRATION_CONFIGURED;
             const isMuted = () => muted().has(entry()[1]);
             const isDisabled = () => !props.settings?.setChecklistMuted || !props.settings.mutedChecklist || action.pending();
             return (

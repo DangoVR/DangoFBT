@@ -24,7 +24,7 @@ export interface SettingValues {
   kneeValgusStandingRightDeg: number;
   kneeValgusBentLeftDeg: number;
   kneeValgusBentRightDeg: number;
-  stayAlignedEnabled: boolean;
+  continuousCalibrationEnabled: boolean;
   magnetometer: boolean;
   disconnectDelaySeconds: number;
   trackersOverUsb: boolean;
@@ -85,13 +85,14 @@ export interface SettingValues {
   colTemperature: boolean;
   colLinearAcceleration: boolean;
   colPosition: boolean;
-  colStayAligned: boolean;
+  colContinuousCalibration: boolean;
   colUrl: boolean;
   colPairingId: boolean;
   homeTableColumnWidths: string;
   homeTableColumnOrder: string;
   homeTableSort: string;
   logSortOrder: LogSortOrder;
+  radioChartWindowSec: number;
   showBatteryVoltage: boolean;
   showNumericSignal: boolean;
   automaticRouting: boolean;

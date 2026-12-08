@@ -72,12 +72,13 @@ const messages = {
       "settings-general-fk_settings-reset_settings-auto_lying_yaw_reset",
     ],
   ],
-  "/settings/stay-aligned": [
-    "settings-sidebar-stay_aligned",
-    "settings-stay_aligned-enabled-label-description",
+  "/settings/continuous-calibration": [
+    "settings-sidebar-continuous_calibration",
+    "settings-continuous_calibration-enabled-label-description",
     [
-      "settings-stay_aligned-debug-label",
-      "settings-stay_aligned-debug-copy-label",
+      "settings-continuous_calibration-bypass-label",
+      "settings-continuous_calibration-debug-label",
+      "settings-continuous_calibration-debug-copy-label",
     ],
   ],
   "/settings/profiles": [
@@ -133,7 +134,7 @@ const messages = {
       "tracker-table-column-temperature",
       "tracker-table-column-linear-acceleration",
       "tracker-table-column-position",
-      "tracker-table-column-stay_aligned",
+      "tracker-table-column-continuous_calibration",
       "tracker-table-column-url",
       "tracker-table-column-pairing_id",
     ],

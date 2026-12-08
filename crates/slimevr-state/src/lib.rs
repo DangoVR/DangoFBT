@@ -175,13 +175,13 @@ pub struct TrackerSummary {
     pub total_packets_received: Option<u32>,
     /// Monotonic cumulative packets lost across the tracker's session.
     pub total_packets_lost: Option<u32>,
-    pub stay_aligned_yaw_deg: Option<f32>,
+    pub continuous_calibration_yaw_deg: Option<f32>,
     /// Posterior heading uncertainty (1-sigma, degrees) from the 6-axis heading estimator.
-    pub stay_aligned_sigma_deg: Option<f32>,
+    pub continuous_calibration_sigma_deg: Option<f32>,
     /// Diagnosed functional-axis mounting mismatch (degrees) from Laidig 5D joint identification.
     pub mounting_mismatch_deg: Option<f32>,
-    /// Whether Stay Aligned is enabled and this tracker is in its resting state.
-    pub stay_aligned_locked: bool,
+    /// Whether Continuous Calibration is actively applying and this tracker is in its resting state.
+    pub continuous_calibration_locked: bool,
     /// Observational yaw drift rate (deg/min) measured between resets, never driving correction.
     pub drift_rate_deg_per_min: Option<f32>,
     /// Population std-dev of recent observational drift samples (deg/min), once >= 2 samples exist.
@@ -270,6 +270,7 @@ pub struct OverviewSnapshot {
     pub active_settings_profile: Box<str>,
     pub active_user_profile: Box<str>,
     pub tracking_paused: bool,
+    pub continuous_calibration_bypassed: bool,
     pub trackers: Box<[TrackerSummary]>,
     pub dongles: Box<[DongleSummary]>,
     pub checklist_bits: u32,

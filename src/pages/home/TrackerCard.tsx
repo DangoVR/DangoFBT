@@ -16,7 +16,7 @@ import {
   formatDeveloperFirmwareSummary,
   formatPacketLoss,
   formatPacketLossSummary,
-  formatStayAlignedDegrees,
+  formatHeadingDegrees,
   formatTrackerVector,
   isTrackerCharging,
   signalIcon,
@@ -39,7 +39,7 @@ export {
   formatBatteryRuntime,
   formatPacketLoss,
   formatPacketLossSummary,
-  formatStayAlignedDegrees,
+  formatHeadingDegrees,
   formatTrackerVector,
   isTrackerCharging,
   signalIcon,
@@ -156,7 +156,7 @@ export function TrackerCard(props: TrackerCardProps) {
             <TrackerIdentityCell tracker={row()} details={details()} warning={warning()} developerMode={props.developerMode} t={props.store.t} />
             <Icon name="chevron-right" tone="muted-foreground" />
           </View>
-          <If when={row().batteryPct != null || row().batteryVolts != null || row().rssiDbm != null || row().pingMs != null || row().stayAlignedYawDeg != null || row().stayAlignedLocked || warmup() !== null || (props.showPairingId && details()?.pairingId != null)}>
+          <If when={row().batteryPct != null || row().batteryVolts != null || row().rssiDbm != null || row().pingMs != null || row().continuousCalibrationYawDeg != null || row().continuousCalibrationLocked || warmup() !== null || (props.showPairingId && details()?.pairingId != null)}>
             <View class="flex-row flex-wrap items-center gap-x-3 gap-y-1">
               <If when={props.showPairingId && details()?.pairingId != null}>
                 <Text style={{ numberOfLines: 1 }} class="text-(length:--type-xs) tabular-nums text-muted-foreground">
@@ -188,18 +188,24 @@ export function TrackerCard(props: TrackerCardProps) {
                   </If>
                 </View>
               </If>
-              <If when={row().stayAlignedYawDeg != null || row().stayAlignedLocked}>
+              <If when={row().continuousCalibrationYawDeg != null || row().continuousCalibrationLocked}>
                 <View class="flex-row items-center gap-1">
-                  <If when={row().stayAlignedLocked}>
+                  <If when={props.store.continuousCalibrationBypassed?.() && row().continuousCalibrationYawDeg != null}>
+                    <View
+                      class="size-1.5 shrink-0 rounded-full bg-warning"
+                      accessibilityLabel={props.store.t("tracker-continuous_calibration-bypassed")}
+                    />
+                  </If>
+                  <If when={!props.store.continuousCalibrationBypassed?.() && row().continuousCalibrationLocked}>
                     <Icon
                       name="lock"
                       size={13}
                       tone="lock"
-                      accessibilityLabel={props.store.t("tracker-stay_aligned-locked")}
+                      accessibilityLabel={props.store.t("tracker-continuous_calibration-locked")}
                     />
                   </If>
                   <Text style={{ numberOfLines: 1 }} class="text-(length:--type-xs) tabular-nums text-muted-foreground">
-                    {formatStayAlignedDegrees(row().stayAlignedYawDeg ?? 0, props.store.locale())}
+                    {formatHeadingDegrees(row().continuousCalibrationYawDeg ?? 0, props.store.locale())}
                   </Text>
                 </View>
               </If>

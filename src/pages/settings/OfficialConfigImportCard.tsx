@@ -61,7 +61,7 @@ function formatSummaryLine(
   const features: string[] = [];
   if (summary.vrcOscEnabled) features.push("VRChat OSC");
   if (summary.vmcEnabled) features.push("VMC");
-  if (summary.stayAlignedEnabled) features.push("Stay Aligned");
+  if (summary.continuousCalibrationEnabled) features.push("Continuous Calibration");
   if (features.length > 0) {
     parts.push(features.join(" · "));
   }

@@ -1,4 +1,4 @@
-export interface StayAlignedTrackerEntry {
+export interface ContinuousCalibrationTrackerEntry {
   readonly id?: { readonly slot: number; readonly generation: number };
   readonly name: string;
   readonly bone: string | null;
@@ -11,9 +11,12 @@ export interface StayAlignedTrackerEntry {
   readonly reliableReference: boolean;
 }
 
-export interface StayAlignedUiState {
+export interface ContinuousCalibrationUiState {
   readonly enabled: boolean;
-  readonly trackers?: readonly StayAlignedTrackerEntry[];
+  readonly bypassed: boolean;
+  readonly trackers?: readonly ContinuousCalibrationTrackerEntry[];
 }
 
-export type StayAlignedUpdate = { kind: "enabled"; enabled: boolean };
+export type ContinuousCalibrationUpdate =
+  | { kind: "enabled"; enabled: boolean }
+  | { kind: "bypass"; bypassed: boolean };

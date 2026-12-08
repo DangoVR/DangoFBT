@@ -284,7 +284,7 @@ fn import_config_applies_atomically_and_survives_save_and_profile_switch() {
     );
 
     let mut extra_s = SettingsProfile::default();
-    extra_s.set_stay_aligned_enabled(true);
+    extra_s.set_continuous_calibration_enabled(true);
     let mut extra_u = UserProfile::default();
     extra_u.set_user_height(1.65).unwrap();
 
@@ -501,7 +501,7 @@ fn import_config_failure_leaves_world_untouched() {
     global.selected_settings_profile = "broken-s".to_owned();
     global.selected_user_profile = "broken-u".to_owned();
     let mut active_settings = SettingsProfile::default();
-    active_settings.set_stay_aligned_enabled(true);
+    active_settings.set_continuous_calibration_enabled(true);
     let mut active_user = UserProfile::default();
     active_user.set_user_height(1.90).unwrap();
     let mut devices = DevicesConfig::default();
@@ -545,7 +545,7 @@ fn import_config_failure_leaves_world_untouched() {
         world.profiles.settings.vmc_vrm_json(),
         Some("{\"original\":true}")
     );
-    assert!(!world.profiles.settings.stay_aligned_enabled());
+    assert!(!world.profiles.settings.continuous_calibration_enabled());
     assert!((world.profiles.user.user_height - 1.72).abs() < 1e-6);
     assert!(world.profiles.devices.trackers.is_empty());
     assert!(world.profiles.settings_profiles.is_empty());

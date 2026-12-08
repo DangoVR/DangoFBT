@@ -13,7 +13,7 @@ use super::json::{parse_bone, parse_object, read_version, string_array};
 const SETTINGS_DEFAULTS: &str = r#"{
     "version": 2,
     "mutedVRCWarnings": [],
-    "mutedChecklistSteps": ["STAY_ALIGNED_CONFIGURED"],
+    "mutedChecklistSteps": ["CONTINUOUS_CALIBRATION_CONFIGURED"],
     "trackersConfig": {"trackerPort":6969,"globalMagEnabled":false,"timeoutDelay":15.0},
     "hidConfig": {"trackersOverHid":false},
     "boneRoutingConfig": {"automatic":true,"fallbackTracking":true,"manualRoutes":null},
@@ -40,7 +40,7 @@ const SETTINGS_DEFAULTS: &str = r#"{
     },
     "vrcOscConfig": {"enabled":false,"useManualNetwork":false,"portIn":9001,"portOut":9000,"address":"127.0.0.1"},
     "vmcConfig": {"enabled":false,"portIn":39540,"portOut":39539,"address":"127.0.0.1","mirrorTracking":false,"anchorAtHips":true,"vrmJson":null},
-    "stayAlignedConfig": {"enabled":false}
+    "continuousCalibrationConfig": {"enabled":false}
 }"#;
 
 static DEFAULT_SETTINGS: LazyLock<Object> = LazyLock::new(|| {
@@ -74,6 +74,7 @@ impl SettingsProfile {
         let mut fields = parse_object(raw)?;
         let version = read_version(&mut fields, Self::VERSION)?;
         fields.insert("version".to_owned(), version.into());
+        migrate_legacy_settings_fields(&mut fields);
         merge_defaults(&mut fields, &DEFAULT_SETTINGS)?;
         let settings = Self { fields };
         validate_settings(&settings)?;
@@ -113,8 +114,8 @@ impl SettingsProfile {
     pub fn auto_lying_yaw_reset(&self) -> bool {
         self.flag("resetsConfig", "autoLyingYawReset")
     }
-    pub fn stay_aligned_enabled(&self) -> bool {
-        self.flag("stayAlignedConfig", "enabled")
+    pub fn continuous_calibration_enabled(&self) -> bool {
+        self.flag("continuousCalibrationConfig", "enabled")
     }
     pub fn global_mag_enabled(&self) -> bool {
         self.flag("trackersConfig", "globalMagEnabled")
@@ -122,8 +123,8 @@ impl SettingsProfile {
     pub fn trackers_over_hid(&self) -> bool {
         self.flag("hidConfig", "trackersOverHid")
     }
-    pub fn set_stay_aligned_enabled(&mut self, enabled: bool) {
-        self.set_field("stayAlignedConfig", "enabled", enabled.into());
+    pub fn set_continuous_calibration_enabled(&mut self, enabled: bool) {
+        self.set_field("continuousCalibrationConfig", "enabled", enabled.into());
     }
     pub fn vrchat_osc_enabled(&self) -> bool {
         self.flag("vrcOscConfig", "enabled")
@@ -357,7 +358,7 @@ impl SettingsProfile {
     pub fn merge_from(&mut self, imported: &SettingsProfile) {
         for (key, value) in &imported.fields {
             match key.as_str() {
-                "version" => {}
+                "version" | "stayAlignedConfig" => {}
                 "mutedChecklistSteps" | "mutedVRCWarnings" => self.merge_muted_list(key, value),
                 "keybinds" => self.merge_keybinds(value),
                 "boneRoutingConfig" => merge_bone_routing(&mut self.fields, value),
@@ -373,7 +374,13 @@ impl SettingsProfile {
         };
         for item in items {
             if let Some(id) = item.as_str() {
-                self.set_muted_id(key, id, true);
+                let normalized = if key == "mutedChecklistSteps" && id == "STAY_ALIGNED_CONFIGURED"
+                {
+                    "CONTINUOUS_CALIBRATION_CONFIGURED"
+                } else {
+                    id
+                };
+                self.set_muted_id(key, normalized, true);
             }
         }
     }
@@ -399,6 +406,44 @@ impl SettingsProfile {
                 dst.push(item.clone());
             }
         }
+    }
+}
+
+fn migrate_legacy_settings_fields(fields: &mut Object) {
+    if let Some(legacy) = fields.remove("stayAlignedConfig")
+        && !fields.contains_key("continuousCalibrationConfig")
+    {
+        if let Value::Object(mut obj) = legacy {
+            let mut migrated = Object::new();
+            if let Some(enabled) = obj.remove("enabled") {
+                migrated.insert("enabled".to_owned(), enabled);
+            }
+            fields.insert(
+                "continuousCalibrationConfig".to_owned(),
+                Value::Object(migrated),
+            );
+        } else {
+            fields.insert("continuousCalibrationConfig".to_owned(), legacy);
+        }
+    }
+    if let Some(Value::Array(items)) = fields.get_mut("mutedChecklistSteps") {
+        let mut seen_canonical = false;
+        let mut normalized = Vec::with_capacity(items.len());
+        for item in items.drain(..) {
+            if item.as_str() == Some("STAY_ALIGNED_CONFIGURED")
+                || item.as_str() == Some("CONTINUOUS_CALIBRATION_CONFIGURED")
+            {
+                if !seen_canonical {
+                    seen_canonical = true;
+                    normalized.push(Value::String(
+                        "CONTINUOUS_CALIBRATION_CONFIGURED".to_owned(),
+                    ));
+                }
+            } else {
+                normalized.push(item);
+            }
+        }
+        *items = normalized;
     }
 }
 

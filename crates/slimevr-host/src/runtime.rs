@@ -16,7 +16,7 @@ pub use handle::EngineHandle;
 pub use server::RunningServer;
 pub use subscriptions::{
     IngressError, IngressPort, OverviewSubscription, TelemetrySample, TelemetryTopic,
-    TopologySubscription, TopologyUpdate,
+    TopologySubscription, TopologyUpdate, TrackerRadioSample,
 };
 #[allow(
     unused_imports,

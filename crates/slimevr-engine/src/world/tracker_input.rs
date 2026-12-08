@@ -209,26 +209,26 @@ impl TrackerInput {
         self.firmware_rest = None;
     }
 
-    pub(super) fn yaw_correction(&self, enabled: bool) -> f32 {
-        if enabled && !self.calibration.reliable_reference && self.yaw_rate != 0.0 {
+    pub(super) fn yaw_correction(&self, applying: bool) -> f32 {
+        if applying && !self.calibration.reliable_reference && self.yaw_rate != 0.0 {
             self.heading_yaw_rad
         } else {
             0.0
         }
     }
 
-    pub(super) fn stay_aligned_locked(&self) -> bool {
-        self.status().is_present() && self.heading_locked
+    pub(super) fn continuous_calibration_locked(&self, applying: bool) -> bool {
+        applying && self.status().is_present() && self.heading_locked
     }
 
-    pub(super) fn stay_aligned_yaw_deg(&self, enabled: bool) -> Option<f32> {
+    pub(super) fn continuous_calibration_yaw_deg(&self, enabled: bool) -> Option<f32> {
         self.status().is_present().then(|| {
             let deg = self.yaw_correction(enabled).to_degrees();
             if deg == 0.0 { 0.0 } else { deg }
         })
     }
 
-    pub(super) fn stay_aligned_sigma_deg(&self, enabled: bool) -> Option<f32> {
+    pub(super) fn continuous_calibration_sigma_deg(&self, enabled: bool) -> Option<f32> {
         (enabled
             && self.status().is_present()
             && !self.calibration.reliable_reference
@@ -237,7 +237,10 @@ impl TrackerInput {
             .flatten()
     }
 
-    pub(super) fn stay_aligned_mounting_mismatch_deg(&self, enabled: bool) -> Option<f32> {
+    pub(super) fn continuous_calibration_mounting_mismatch_deg(
+        &self,
+        enabled: bool,
+    ) -> Option<f32> {
         (enabled
             && self.status().is_present()
             && !self.calibration.reliable_reference
@@ -246,17 +249,17 @@ impl TrackerInput {
             .flatten()
     }
 
-    pub(super) fn recalibrate(&mut self, stay_aligned: bool) {
+    pub(super) fn recalibrate(&mut self, applying: bool) {
         self.calibrated = self.raw.map(|(_, raw)| {
             self.calibration
-                .calibrated(raw, self.yaw_correction(stay_aligned))
+                .calibrated(raw, self.yaw_correction(applying))
         });
     }
 
     pub(super) fn world_acceleration(
         &self,
         acceleration: Vector<SensorSpace>,
-        stay_aligned: bool,
+        applying: bool,
     ) -> Vector<WorldSpace> {
         if !matches!(
             self.origin,
@@ -268,7 +271,7 @@ impl TrackerInput {
             RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0]),
             |(_, raw)| raw,
         );
-        let yaw = self.yaw_correction(stay_aligned);
+        let yaw = self.yaw_correction(applying);
         self.calibration.world_acceleration(raw, yaw, acceleration)
     }
 }

@@ -1421,3 +1421,290 @@ fn hid_wom_sleep_and_telemetry_wake_never_flag_frozen() {
     assert!(!health_waking.tracker_health[0].is_frozen);
     assert_eq!(health_waking.tracker_health[0].drop_count, 0);
 }
+
+#[test]
+fn fusion_rest_updates_firmware_state_without_emitting_log_effect() {
+    use slimevr_domain::{
+        FusionBackend, FusionRestState, TrackerCalibrationEvent, TrackerCalibrationKind,
+        TrackerCalibrationOutcome, TrackerEventSource, TrackerFirmwareEvent,
+        TrackerFirmwareEventKind, TrackerPowerPhase,
+    };
+
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(64, 8);
+    let hid_ch = channel(2, 0);
+    admit(&mut ring, 0, open(hid_ch, TransportOrigin::HidLegacy));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            hid_ch,
+            HardwareTrackerId::HidRadio {
+                wireless_addr: [1, 2, 3, 4, 5, 6],
+            },
+            Some(Bone::Hip),
+        ),
+    );
+    core.advance(ring.seal(ms(0)), &mut out);
+    out.effects.clear();
+
+    let push_fw = |ring: &mut AdmissionRing, t_ms: u64, seq: u16, kind| {
+        admit(
+            ring,
+            t_ms,
+            WorldInput::Ingress(IngressEvent::TrackerEvent {
+                channel: hid_ch,
+                captured_at: CaptureTime(ms(t_ms)),
+                event: TrackerFirmwareEvent {
+                    source: TrackerEventSource::Tracker,
+                    boot_nonce: 0x1234_5678,
+                    event_seq: seq,
+                    kind,
+                },
+            }),
+        );
+    };
+
+    push_fw(
+        &mut ring,
+        10,
+        1,
+        TrackerFirmwareEventKind::FusionRest {
+            state: FusionRestState::NotRestDetected,
+            backend: FusionBackend::Vqf,
+        },
+    );
+    core.advance(ring.seal(ms(10)), &mut out);
+    assert_eq!(
+        core.project_overview().trackers[0]
+            .firmware_state
+            .fusion_rest,
+        Some((FusionRestState::NotRestDetected, FusionBackend::Vqf))
+    );
+
+    push_fw(
+        &mut ring,
+        20,
+        2,
+        TrackerFirmwareEventKind::FusionRest {
+            state: FusionRestState::RestDetected,
+            backend: FusionBackend::Vqf,
+        },
+    );
+    push_fw(
+        &mut ring,
+        30,
+        3,
+        TrackerFirmwareEventKind::FusionRest {
+            state: FusionRestState::NotRestDetected,
+            backend: FusionBackend::Eqf,
+        },
+    );
+    push_fw(
+        &mut ring,
+        35,
+        4,
+        TrackerFirmwareEventKind::FusionRest {
+            state: FusionRestState::RestDetected,
+            backend: FusionBackend::Unknown,
+        },
+    );
+    core.advance(ring.seal(ms(35)), &mut out);
+    assert_eq!(
+        core.project_overview().trackers[0]
+            .firmware_state
+            .fusion_rest,
+        Some((FusionRestState::RestDetected, FusionBackend::Eqf)),
+        "FusionBackend::Unknown must not overwrite a previously known Vqf/Eqf backend"
+    );
+    assert!(
+        !out.effects
+            .iter()
+            .any(|e| matches!(e, EngineEffect::TrackerFirmwareEvent { .. })),
+        "FusionRest transitions must not emit TrackerFirmwareEvent log effects"
+    );
+
+    // Non-FusionRest firmware events (Power, Calibration, ButtonClickGroup) must still emit.
+    push_fw(
+        &mut ring,
+        40,
+        4,
+        TrackerFirmwareEventKind::Power(TrackerPowerPhase::Wake),
+    );
+    push_fw(
+        &mut ring,
+        50,
+        5,
+        TrackerFirmwareEventKind::Calibration {
+            kind: TrackerCalibrationKind::ImuZro,
+            auto_origin: true,
+            event: TrackerCalibrationEvent::End,
+            outcome: TrackerCalibrationOutcome::Success,
+            operation_id: 7,
+            phase: 16,
+            detail: 0,
+        },
+    );
+    push_fw(
+        &mut ring,
+        60,
+        6,
+        TrackerFirmwareEventKind::ButtonClickGroup { count: 2 },
+    );
+    core.advance(ring.seal(ms(60)), &mut out);
+    let emitted = out
+        .effects
+        .iter()
+        .filter(|e| matches!(e, EngineEffect::TrackerFirmwareEvent { .. }))
+        .count();
+    assert_eq!(emitted, 3);
+}
+
+#[test]
+fn radio_snapshots_preserve_raw_rssi_and_packet_loss_counters() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(32, 4);
+    let hid_ch = channel(3, 0);
+    admit(&mut ring, 0, open(hid_ch, TransportOrigin::HidLegacy));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            hid_ch,
+            HardwareTrackerId::HidRadio {
+                wireless_addr: [0xA1, 0xB2, 0xC3, 0xD4, 0xE5, 0xF6],
+            },
+            Some(Bone::UpperChest),
+        ),
+    );
+    admit(
+        &mut ring,
+        10,
+        WorldInput::Ingress(IngressEvent::Telemetry {
+            channel: hid_ch,
+            captured_at: CaptureTime(ms(10)),
+            battery_pct: None,
+            volts: None,
+            temp_c: None,
+            rssi_dbm: Some(-46),
+        }),
+    );
+    // -47 dBm is within overview's 2 dBm deadband, but raw radio snapshots must reflect it.
+    admit(
+        &mut ring,
+        20,
+        WorldInput::Ingress(IngressEvent::Telemetry {
+            channel: hid_ch,
+            captured_at: CaptureTime(ms(20)),
+            battery_pct: None,
+            volts: None,
+            temp_c: None,
+            rssi_dbm: Some(-47),
+        }),
+    );
+    admit(
+        &mut ring,
+        20,
+        WorldInput::Ingress(IngressEvent::PacketLoss {
+            channel: hid_ch,
+            captured_at: CaptureTime(ms(20)),
+            received: 95,
+            lost: 5,
+        }),
+    );
+    core.advance(ring.seal(ms(20)), &mut out);
+
+    let snaps = core.tracker_radio_snapshots();
+    assert_eq!(snaps.len(), 1);
+    assert!(snaps[0].connected);
+    assert_eq!(snaps[0].rssi_dbm, Some(-47));
+    assert!((snaps[0].loss_pct.unwrap() - 5.0).abs() < 1e-3);
+    assert_eq!(snaps[0].total_packets_received, 95);
+    assert_eq!(snaps[0].total_packets_lost, 5);
+
+    admit(&mut ring, 30, close(hid_ch));
+    core.advance(ring.seal(ms(30)), &mut out);
+    let offline = core.tracker_radio_snapshots();
+    assert_eq!(offline.len(), 1);
+    assert!(!offline[0].connected);
+    assert_eq!(offline[0].rssi_dbm, None);
+    assert_eq!(offline[0].loss_pct, None);
+    assert_eq!(offline[0].total_packets_received, 95);
+    assert_eq!(offline[0].total_packets_lost, 5);
+}
+
+#[test]
+fn radio_snapshots_keep_error_and_busy_trackers_connected_with_raw_rssi() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(32, 4);
+    let hid_ch = channel(4, 0);
+    admit(&mut ring, 0, open(hid_ch, TransportOrigin::HidLegacy));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            hid_ch,
+            HardwareTrackerId::HidRadio {
+                wireless_addr: [0x11, 0x22, 0x33, 0x44, 0x55, 0x77],
+            },
+            Some(Bone::Hip),
+        ),
+    );
+    admit(
+        &mut ring,
+        10,
+        WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+            channel: hid_ch,
+            status: TrackerStatus::Error,
+            completed_rest_calibration: Some(false),
+        }),
+    );
+    admit(
+        &mut ring,
+        10,
+        WorldInput::Ingress(IngressEvent::Telemetry {
+            channel: hid_ch,
+            captured_at: CaptureTime(ms(10)),
+            battery_pct: None,
+            volts: None,
+            temp_c: None,
+            rssi_dbm: Some(-53),
+        }),
+    );
+    core.advance(ring.seal(ms(10)), &mut out);
+
+    let err_snaps = core.tracker_radio_snapshots();
+    assert_eq!(err_snaps.len(), 1);
+    assert!(
+        err_snaps[0].connected,
+        "Error radio trackers still emitting RSSI must remain connected in radio telemetry"
+    );
+    assert_eq!(err_snaps[0].rssi_dbm, Some(-53));
+
+    admit(
+        &mut ring,
+        20,
+        WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+            channel: hid_ch,
+            status: TrackerStatus::Busy,
+            completed_rest_calibration: None,
+        }),
+    );
+    core.advance(ring.seal(ms(20)), &mut out);
+    assert!(core.tracker_radio_snapshots()[0].connected);
+
+    admit(
+        &mut ring,
+        30,
+        WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+            channel: hid_ch,
+            status: TrackerStatus::Active(ActiveStatus::Sleeping),
+            completed_rest_calibration: None,
+        }),
+    );
+    core.advance(ring.seal(ms(30)), &mut out);
+    assert!(!core.tracker_radio_snapshots()[0].connected);
+}

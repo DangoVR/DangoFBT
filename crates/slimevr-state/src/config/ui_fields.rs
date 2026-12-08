@@ -332,7 +332,11 @@ pub(super) const UI_FIELDS: &[(&str, &str, UiField)] = {
         ("vmcPortOut", "vmcConfig.portOut", Integer(1, 65535)),
         ("vmcAnchorHip", "vmcConfig.anchorAtHips", Flag),
         ("vmcMirrorTracking", "vmcConfig.mirrorTracking", Flag),
-        ("stayAlignedEnabled", "stayAlignedConfig.enabled", Flag),
+        (
+            "continuousCalibrationEnabled",
+            "continuousCalibrationConfig.enabled",
+            Flag,
+        ),
     ]
 };
 
@@ -390,9 +394,14 @@ fn read_ui_field<'a>(fields: &'a Object, path: &str, rule: UiField) -> UiSetting
 }
 
 fn find_ui_field(key: &str) -> Result<(&'static str, UiField), ConfigError> {
+    let canonical = if key == "stayAlignedEnabled" {
+        "continuousCalibrationEnabled"
+    } else {
+        key
+    };
     UI_FIELDS
         .iter()
-        .find(|(name, _, _)| *name == key)
+        .find(|(name, _, _)| *name == canonical)
         .map(|&(_, path, rule)| (path, rule))
         .ok_or_else(|| ConfigError::schema("unknown engine setting"))
 }
