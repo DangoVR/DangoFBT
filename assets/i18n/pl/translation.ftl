@@ -544,6 +544,7 @@ settings-routing-hands-warning = <b>Uwaga:</b> Przekierowanie dłoni do SteamVR/
     Czy mimo to przekierować tam dłonie?
 settings-routing-hands-warning-cancel = Anuluj
 settings-routing-hands-warning-done = Przekieruj dłonie
+settings-routing-virtual_hand_suppressed-note = Wysyłanie danych wirtualnego trackera dłoni jest tymczasowo wstrzymane dla rąk obsługiwanych przez zastępcze śledzenie kontrolerów, aby uniknąć zduplikowanych póz dłoni w SteamVR.
 
 ## SteamVR / Monado output settings
 
@@ -570,6 +571,55 @@ settings-driver-velocity = Wysyłaj prędkość
 settings-driver-velocity-description = Wysyłaj do sterownika dane prędkości liniowej i kątowej. Umożliwia to predykcję pozycji trackerów w SteamVR/Monado oraz zapewnia zgodność z aplikacjami wymagającymi tych danych.
 settings-driver-keep_output_on_exit = Keep SteamVR tracker output on exit
 settings-driver-keep_output_on_exit-description = Hold the last virtual tracker poses in SteamVR instead of disconnecting them when the app exits or restarts for an update. Applies to the bundled { -app-name } OpenVR driver.
+settings-driver-controller_fallback-group = Zastępcze śledzenie kontrolerów
+settings-driver-controller_fallback-description = Steruj kontrolerami SteamVR za pomocą skalibrowanych trackerów IMU ramienia i dłoni, gdy optyczne śledzenie kontrolera zaniknie lub się rozjedzie. Wymaga wbudowanego sterownika OpenVR { -app-name }.
+settings-driver-controller_fallback-enable = Włącz zastępcze śledzenie kontrolerów
+settings-driver-controller_fallback-enable-description = Wymaga skalibrowanych trackerów IMU ramienia, przedramienia i dłoni dla każdej obsługiwanej ręki oraz gogli 6DoF. Wykonaj pełny reset, trzymając śledzone kontrolery, aby sparować sztywne przesunięcie.
+settings-driver-controller_fallback-deadzone = Martwa strefa pozy
+settings-driver-controller_fallback-deadzone-description = Próg odległości między pozycją z IMU a pozycją kontrolera, po którego przekroczeniu przejmowane jest śledzenie zastępcze.
+settings-driver-controller_fallback-interpolation = Płynne przełączenie
+settings-driver-controller_fallback-interpolation-description = Płynnie miesza pozycję i rotację kontrolera podczas wchodzenia w tryb zastępczy i wychodzenia z niego w zakresie interpolacji.
+settings-driver-controller_fallback-interpolation_range = Zakres interpolacji
+settings-driver-controller_fallback-interpolation_range-description = Maksymalna odległość, w obrębie której stosowane jest płynne mieszanie przy przełączeniu. Większe skoki są stosowane natychmiast.
+settings-driver-controller_fallback-left_hand = Lewy kontroler
+settings-driver-controller_fallback-right_hand = Prawy kontroler
+settings-driver-controller_fallback-virtual_hand_suppressed = Aktywne; wirtualny tracker dłoni wstrzymany, aby uniknąć zduplikowanych póz.
+settings-driver-controller_fallback-hook-peer_unsupported = Podłączony sterownik nie obsługuje rozszerzeń zastępczego śledzenia kontrolerów. Przełącz się na wbudowany sterownik OpenVR { -app-name }.
+settings-driver-controller_fallback-hook-runtime_unsupported = Przechwytywanie pozy kontrolera nie jest obsługiwane na architekturze tej platformy.
+settings-driver-controller_fallback-hook-install_failed = Nie udało się zainstalować haka pozy kontrolera SteamVR w tej sesji.
+settings-driver-controller_fallback-state-unavailable = Niedostępne
+settings-driver-controller_fallback-state-checking = Sprawdzanie
+settings-driver-controller_fallback-state-needs_full_reset = Wymaga pełnego resetu
+settings-driver-controller_fallback-state-pairing = Parowanie
+settings-driver-controller_fallback-state-armed = W gotowości
+settings-driver-controller_fallback-state-overriding = Tryb zastępczy aktywny
+settings-driver-controller_fallback-state-recovering = Przekazywanie z powrotem
+settings-driver-controller_fallback-state-suspended = Wstrzymane
+settings-driver-controller_fallback-state_desc-unavailable = Śledzenie zastępcze nie jest aktywne dla tej ręki.
+settings-driver-controller_fallback-state_desc-checking = Weryfikacja układu współrzędnych kontrolera względem SteamVR przed uzbrojeniem.
+settings-driver-controller_fallback-state_desc-needs_full_reset = Wykonaj pełny reset, trzymając śledzony kontroler, aby sparować przesunięcie.
+settings-driver-controller_fallback-state_desc-pairing = Przytrzymaj rękę nieruchomo przez chwilę, aby zablokować przesunięcie kontrolera względem dłoni.
+settings-driver-controller_fallback-state_desc-armed = Monitorowanie optycznego śledzenia kontrolera; gotowość do przejęcia w razie utraty sygnału.
+settings-driver-controller_fallback-state_desc-overriding = Sterowanie pozą kontrolera za pomocą trackerów IMU ramienia i dłoni.
+settings-driver-controller_fallback-state_desc-recovering = Płynny powrót do natywnego śledzenia kontrolera.
+settings-driver-controller_fallback-state_desc-suspended = Tymczasowo wstrzymane, gdy śledzenie jest zatrzymane lub dane IMU są nieaktualne.
+settings-driver-controller_fallback-availability-missing_hand_imu = Przypisz fizyczny tracker IMU do tej dłoni.
+settings-driver-controller_fallback-availability-missing_arm_imu = Przypisz fizyczne trackery IMU ramienia i przedramienia po tej stronie.
+settings-driver-controller_fallback-availability-needs_imu_calibration = Najpierw wykonaj pełny reset, aby skalibrować IMU ramienia i dłoni.
+settings-driver-controller_fallback-availability-source_unavailable = Co najmniej jeden tracker IMU ramienia lub dłoni jest offline albo niedostępny.
+settings-driver-controller_fallback-availability-no_positional_head = Oczekiwanie na bieżącą pozycję gogli 6DoF.
+settings-driver-controller_fallback-availability-depends_on_controller = Łańcuch ramienia zależy od kontrolera SteamVR; przypisz fizyczne IMU, aby uniknąć pętli sprzężenia zwrotnego.
+settings-driver-controller_fallback-availability-paused = Śledzenie jest obecnie wstrzymane.
+settings-driver-controller_fallback-availability-reset_in_progress = Trwa resetowanie.
+settings-driver-controller_fallback-reason-tracking_lost = Utracono natywne śledzenie kontrolera; sterowanie z IMU.
+settings-driver-controller_fallback-reason-stalled = Strumień póz natywnego kontrolera zatrzymał się; sterowanie z IMU.
+settings-driver-controller_fallback-reason-diverged = Poza kontrolera odchyliła się poza martwą strefę; sterowanie z IMU.
+settings-driver-controller_fallback-reason-awaiting_native_motion = Poruszaj lekko kontrolerem w polu widzenia, aby potwierdzić przywrócenie śledzenia optycznego.
+settings-driver-controller_fallback-reason-native_model_disagreement = Natywny kontroler porusza się płynnie, ale nie zgadza się z pozą IMU; skalibruj ponownie, wykonując pełny reset.
+settings-driver-controller_fallback-reason-transform_mismatch = Autotest układu współrzędnych kontrolera nie zgadzał się z surowymi pozami SteamVR; przejęcie wyłączono dla bezpieczeństwa.
+settings-driver-controller_fallback-reason-no_controller = Nie wykryto podłączonego kontrolera SteamVR dla tej ręki.
+settings-driver-controller_fallback-reason-space_unknown = Oczekiwanie na transformację przestrzeni gry na stojąco w SteamVR.
+settings-driver-controller_fallback-reason-source_stale = Strumień póz IMU ramienia/dłoni stał się nieaktualny; oddano sterowanie natywnemu śledzeniu.
 
 ## Tracker mechanics
 settings-general-mounting_method = Metoda kalibracji mocowania
@@ -2566,7 +2616,6 @@ tracker-firmware-cal-outcome-failed = Failed
 tracker-firmware-cal-outcome-cancelled = Cancelled
 tracker-firmware-cal-outcome-skipped = Skipped
 tracker-firmware-cal-outcome-unknown = Unknown
-
 charts-avg = Avg
 charts-radio_window = Radio history window
 common-unavailable = Unavailable
@@ -2576,6 +2625,5 @@ settings-continuous_calibration-status-badge-bypassed = Bypassed
 settings-continuous_calibration-status-text-bypassed = Adjustments are temporarily bypassed; recorded calibration values are held without changing.
 settings-continuous_calibration-tracker-bypassed = Bypassed
 tracker-continuous_calibration-bypassed = Continuous Calibration bypassed
-
 home-continuous_calibration_bypassed_banner = Continuous Calibration is bypassed — click to manage
 tracker-firmware-fusion_backend-unknown = Fusion

@@ -646,3 +646,84 @@ test("audio invalidateSlot disposes stale load, readCustomSound errors fall back
   expect(new Set(defaultPlays.slice(-2)).size).toBe(2);
   controller.dispose();
 });
+
+test("liveSettingsBackend exposes driverFallbackStatus and checks epoch on atomic fallback patch", async () => {
+  const store = mockStore();
+  let engineState = {
+    values: {
+      driverEnabled: true,
+      driverControllerTrackingFallback: false,
+      driverControllerTrackingFallbackPoseDeadzone: 0.2,
+      driverControllerTrackingFallbackInterpolation: true,
+      driverControllerTrackingFallbackInterpolationRange: 0.5,
+    },
+    profiles: { settings: ["default"], user: ["default"] },
+    mutedChecklist: [] as number[],
+    driverBindings: "connected" as const,
+    driverFallbackStatus: {
+      negotiated: true,
+      hookStatus: "active" as const,
+      left: {
+        availability: "ready" as const,
+        state: "armed" as const,
+        reason: "none" as const,
+        controllerHardwareId: "LHR-CTRL-L",
+        virtualHandSuppressed: true,
+        divergenceM: 0.02,
+      },
+      right: {
+        availability: "missing_hand_imu" as const,
+        state: "unavailable" as const,
+        reason: "none" as const,
+        controllerHardwareId: null,
+        virtualHandSuppressed: false,
+        divergenceM: null,
+      },
+    },
+  };
+  const patches: unknown[] = [];
+  const backend = createNativeSettingsBackend({
+    store,
+    getPreferences: () => ({}),
+    setPreference: () => ({}),
+    getEngineSettings: () => engineState,
+    setEngineSetting: () => engineState,
+    createProfile: () => engineState,
+    deleteProfile: () => engineState,
+    setChecklistMuted: () => engineState,
+    readRawConfig: () => "{}",
+    setDriverFallbackSettings: (patch, epoch) => {
+      patches.push({ patch, epoch });
+      engineState = {
+        ...engineState,
+        values: {
+          ...engineState.values,
+          driverControllerTrackingFallback: patch.enabled ?? engineState.values.driverControllerTrackingFallback,
+          driverControllerTrackingFallbackPoseDeadzone:
+            patch.poseDeadzone ?? engineState.values.driverControllerTrackingFallbackPoseDeadzone,
+          driverControllerTrackingFallbackInterpolation:
+            patch.interpolation ?? engineState.values.driverControllerTrackingFallbackInterpolation,
+          driverControllerTrackingFallbackInterpolationRange:
+            patch.interpolationRange ?? engineState.values.driverControllerTrackingFallbackInterpolationRange,
+        },
+      };
+      return engineState;
+    },
+  });
+
+  expect(backend.driverFallbackStatus?.()?.left.state).toBe("armed");
+  expect(backend.driverFallbackStatus?.()?.left.virtualHandSuppressed).toBe(true);
+  await backend.setDriverFallbackSettings?.({ enabled: true, poseDeadzone: 0.3, interpolationRange: 0.6 }, 3);
+  expect(patches.length).toBe(1);
+  expect(backend.values?.()?.driverControllerTrackingFallback).toBe(true);
+  expect(backend.values?.()?.driverControllerTrackingFallbackPoseDeadzone).toBe(0.3);
+  expect(backend.values?.()?.driverControllerTrackingFallbackInterpolationRange).toBe(0.6);
+
+  let staleRejected = false;
+  try {
+    await backend.setDriverFallbackSettings?.({ enabled: false }, 99);
+  } catch {
+    staleRejected = true;
+  }
+  expect(staleRejected).toBe(true);
+});

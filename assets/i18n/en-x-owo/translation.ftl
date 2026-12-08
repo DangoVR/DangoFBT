@@ -544,6 +544,7 @@ settings-routing-hands-warning = <b>Wawning:</b> Wouting youw hands to SteamVR/M
     Woute hands thewe anyway?
 settings-routing-hands-warning-cancel = cancew
 settings-routing-hands-warning-done = Woute hands
+settings-routing-virtual_hand_suppressed-note = Viwtuaw pawb twackew output is tempowawiwy paused on pawbs managed by Contwowwew Twacking Fawwback to avoid dupwicate pawb poses in SteamVR uwu.
 
 ## SteamVR / Monado output settings
 
@@ -570,6 +571,55 @@ settings-driver-velocity = Send vewocity
 settings-driver-velocity-description = Send wineaw and anguwaw vewocity data to the dwivew. Awwows SteamVR/Monado twackew pose pwediction and compatibiwity with appwications that expect this data.
 settings-driver-keep_output_on_exit = Keep SteamVR tracker output on exit
 settings-driver-keep_output_on_exit-description = Hold the last virtual tracker poses in SteamVR instead of disconnecting them when the app exits or restarts for an update. Applies to the bundled { -app-name } OpenVR driver.
+settings-driver-controller_fallback-group = Contwowwew twacking fawwback
+settings-driver-controller_fallback-description = Dwive SteamVR contwowwews fwom cawibwated awm and pawb IMU twackews when opticaw contwowwew twacking is wost ow divewges! Wequiwes the bundwed { -app-name } OpenVR dwivew.
+settings-driver-controller_fallback-enable = Enabwe contwowwew twacking fawwback
+settings-driver-controller_fallback-enable-description = Wequiwes cawibwated Uppew Awm, Wowwe Awm, and Pawb IMU twackews on each suppowted pawb pwus a 6DoF headset. Wun a Fuww weset~ whiwe howding youw twacked contwowwews to paiw the wigid offset!
+settings-driver-controller_fallback-deadzone = Pose deadzone
+settings-driver-controller_fallback-deadzone-description = Distance thweshowd between IMU and contwowwew position befowe fawwback takes ovew.
+settings-driver-controller_fallback-interpolation = Smoof handovew~
+settings-driver-controller_fallback-interpolation-description = Bwend contwowwew position and wotation smoofwy when entewing and weaving fawwback within the intewpowation wange.
+settings-driver-controller_fallback-interpolation_range = Intewpowation wange
+settings-driver-controller_fallback-interpolation_range-description = Maximum distance acwoss which handovew bwending is appwied. Jumps wawgew than this snap immediatewy!
+settings-driver-controller_fallback-left_hand = Weft contwowwew
+settings-driver-controller_fallback-right_hand = Wight contwowwew
+settings-driver-controller_fallback-virtual_hand_suppressed = Active; viwtuaw pawb twackew paused to avoid dupwicate poses~
+settings-driver-controller_fallback-hook-peer_unsupported = The connected dwivew does nyot suppowt Contwowwew Twacking Fawwback extensions! Switch to the bundwed { -app-name } OpenVR dwivew.
+settings-driver-controller_fallback-hook-runtime_unsupported = Contwowwew pose intewception is nyot suppowted on this pwatfowm awchitectuwe owo.
+settings-driver-controller_fallback-hook-install_failed = Couwd nyot instaww the SteamVR contwowwew pose hook in this session uwu.
+settings-driver-controller_fallback-state-unavailable = Unavaiwabwe
+settings-driver-controller_fallback-state-checking = Checking...
+settings-driver-controller_fallback-state-needs_full_reset = Needs fuww weset~
+settings-driver-controller_fallback-state-pairing = Paiwing~
+settings-driver-controller_fallback-state-armed = Awmed :3
+settings-driver-controller_fallback-state-overriding = Fawwback active!
+settings-driver-controller_fallback-state-recovering = Handing back~
+settings-driver-controller_fallback-state-suspended = Suspended
+settings-driver-controller_fallback-state_desc-unavailable = Fawwback is nyot active fow this pawb.
+settings-driver-controller_fallback-state_desc-checking = Vewifying contwowwew coowdinate fwame against SteamVR befowe awming~
+settings-driver-controller_fallback-state_desc-needs_full_reset = Wun a Fuww weset~ whiwe howding the twacked contwowwew to paiw the offset.
+settings-driver-controller_fallback-state_desc-pairing = Howd steady bwiefwy to wock the contwowwew-to-pawb offset~
+settings-driver-controller_fallback-state_desc-armed = Monitowing opticaw contwowwew twacking; weady to take ovew on woss :3
+settings-driver-controller_fallback-state_desc-overriding = Dwiving the contwowwew pose fwom youw awm and pawb IMU twackews!
+settings-driver-controller_fallback-state_desc-recovering = Bwending smoofwy back to nyative contwowwew twacking~
+settings-driver-controller_fallback-state_desc-suspended = Tempowawiwy paused whiwe twacking is paused ow IMU data is stawe.
+settings-driver-controller_fallback-availability-missing_hand_imu = Assign a physicaw IMU twackew to this pawb!
+settings-driver-controller_fallback-availability-missing_arm_imu = Assign physicaw Uppew Awm and Wowwe Awm IMU twackews on this side!
+settings-driver-controller_fallback-availability-needs_imu_calibration = Compwete a Fuww weset~ to cawibwate the awm and pawb IMUs fiwst.
+settings-driver-controller_fallback-availability-source_unavailable = One ow mowe awm/pawb IMU twackews awe offwine ow unavaiwabwe owo.
+settings-driver-controller_fallback-availability-no_positional_head = Waiting fow a wive 6DoF headset position...
+settings-driver-controller_fallback-availability-depends_on_controller = Awm chain depends on a SteamVR contwowwew; assign physicaw IMUs to avoid a feedback woop!
+settings-driver-controller_fallback-availability-paused = Twacking is cuwwentwy paused.
+settings-driver-controller_fallback-availability-reset_in_progress = Weset in pwogwess~
+settings-driver-controller_fallback-reason-tracking_lost = Native contwowwew twacking wost; dwiving fwom IMUs!
+settings-driver-controller_fallback-reason-stalled = Native contwowwew pose stweam stawwed; dwiving fwom IMUs!
+settings-driver-controller_fallback-reason-diverged = Contwowwew pose divewged beyond deadzone; dwiving fwom IMUs!
+settings-driver-controller_fallback-reason-awaiting_native_motion = Move the contwowwew swightwy in view to confiwm opticaw twacking wecovewed~
+settings-driver-controller_fallback-reason-native_model_disagreement = Native contwowwew is moving smoofwy but disagwees with IMU pose; wecawibwate with a Fuww weset~
+settings-driver-controller_fallback-reason-transform_mismatch = Contwowwew fwame sewf-check did nyot match SteamVR waw poses; ovewwide disabwed fow safety!
+settings-driver-controller_fallback-reason-no_controller = Nyo connected SteamVR contwowwew detected fow this pawb owo.
+settings-driver-controller_fallback-reason-space_unknown = Waiting fow SteamVR standing pwayspace twansfowm...
+settings-driver-controller_fallback-reason-source_stale = Awm/pawb IMU pose stweam became stawe; handed back to nyative twacking~
 
 ## Tracker mechanics
 settings-general-mounting_method = Mounting cawibwation method
@@ -2543,7 +2593,6 @@ tracker-firmware-cal-outcome-failed = Failed
 tracker-firmware-cal-outcome-cancelled = Cancelled
 tracker-firmware-cal-outcome-skipped = Skipped
 tracker-firmware-cal-outcome-unknown = Unknown
-
 charts-avg = Avg
 charts-radio_window = Radio history window
 common-unavailable = Unavailable
@@ -2553,6 +2602,5 @@ settings-continuous_calibration-status-badge-bypassed = Bypassed
 settings-continuous_calibration-status-text-bypassed = Adjustments are temporarily bypassed; recorded calibration values are held without changing.
 settings-continuous_calibration-tracker-bypassed = Bypassed
 tracker-continuous_calibration-bypassed = Continuous Calibration bypassed
-
 home-continuous_calibration_bypassed_banner = Continuous Calibration is bypassed — click to manage
 tracker-firmware-fusion_backend-unknown = Fusion

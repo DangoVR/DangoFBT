@@ -237,6 +237,15 @@ impl SlimeEngineSession {
         self.set_bone_routing_impl(bones, output, enabled, epoch)
     }
 
+    /// Atomically updates coupled controller tracking fallback settings at the caller's profile epoch.
+    pub fn set_driver_fallback_settings(
+        &mut self,
+        patch: JsonValue,
+        epoch: u64,
+    ) -> Result<JsonValue, String> {
+        self.set_driver_fallback_settings_impl(patch, epoch)
+    }
+
     /// Validates a `.vrm`/`.glb` (or JSON) avatar file, saves it to the model library,
     /// and selects it in the active settings profile.
     pub fn set_vmc_avatar_glb(

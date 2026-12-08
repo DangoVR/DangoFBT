@@ -543,6 +543,7 @@ settings-routing-hands-warning = <b>Upozorenje:</b> Usmjeravanje šaka na SteamV
     Svejedno usmjeriti šake tamo?
 settings-routing-hands-warning-cancel = Odustani
 settings-routing-hands-warning-done = Usmjeri šake
+settings-routing-virtual_hand_suppressed-note = Izlaz virtualnog trackera šake privremeno je pauziran na rukama kojima upravlja Zamjensko praćenje kontrolera kako bi se izbjegle dvostruke poze ruku u SteamVR-u.
 
 ## SteamVR / Monado output settings
 
@@ -569,6 +570,55 @@ settings-driver-velocity = Šalji brzinu
 settings-driver-velocity-description = Šalje podatke o linearnoj i kutnoj brzini upravljačkom programu. Omogućuje predviđanje položaja trackera u SteamVR-u/Monadu te kompatibilnost s aplikacijama koje očekuju te podatke.
 settings-driver-keep_output_on_exit = Keep SteamVR tracker output on exit
 settings-driver-keep_output_on_exit-description = Hold the last virtual tracker poses in SteamVR instead of disconnecting them when the app exits or restarts for an update. Applies to the bundled { -app-name } OpenVR driver.
+settings-driver-controller_fallback-group = Zamjensko praćenje kontrolera
+settings-driver-controller_fallback-description = Upravljajte SteamVR kontrolerima pomoću kalibriranih IMU trackera ruke i šake kada se optičko praćenje kontrolera izgubi ili odstupi. Zahtijeva ugrađeni { -app-name } OpenVR upravljački program.
+settings-driver-controller_fallback-enable = Omogući zamjensko praćenje kontrolera
+settings-driver-controller_fallback-enable-description = Zahtijeva kalibrirane IMU trackere nadlaktice, podlaktice i šake na svakoj podržanoj ruci te 6DoF headset. Pokrenite Potpuno resetiranje dok držite praćene kontrolere kako biste uparili kruti pomak.
+settings-driver-controller_fallback-deadzone = Mrtva zona poze
+settings-driver-controller_fallback-deadzone-description = Prag udaljenosti između IMU položaja i položaja kontrolera prije nego što zamjensko praćenje preuzme upravljanje.
+settings-driver-controller_fallback-interpolation = Glatki prijelaz
+settings-driver-controller_fallback-interpolation-description = Glatko stapajte položaj i rotaciju kontrolera pri ulasku u zamjensko praćenje i izlasku iz njega unutar raspona interpolacije.
+settings-driver-controller_fallback-interpolation_range = Raspon interpolacije
+settings-driver-controller_fallback-interpolation_range-description = Najveća udaljenost na kojoj se primjenjuje stapanje prijelaza. Skokovi veći od ove vrijednosti prebacuju se odmah.
+settings-driver-controller_fallback-left_hand = Lijevi kontroler
+settings-driver-controller_fallback-right_hand = Desni kontroler
+settings-driver-controller_fallback-virtual_hand_suppressed = Aktivno; virtualni tracker šake je pauziran radi izbjegavanja dvostrukih poza.
+settings-driver-controller_fallback-hook-peer_unsupported = Povezani upravljački program ne podržava proširenja za Zamjensko praćenje kontrolera. Prebacite se na ugrađeni { -app-name } OpenVR upravljački program.
+settings-driver-controller_fallback-hook-runtime_unsupported = Presretanje poze kontrolera nije podržano na ovoj arhitekturi platforme.
+settings-driver-controller_fallback-hook-install_failed = Nije moguće instalirati hook za pozu SteamVR kontrolera u ovoj sesiji.
+settings-driver-controller_fallback-state-unavailable = Nedostupno
+settings-driver-controller_fallback-state-checking = Provjera
+settings-driver-controller_fallback-state-needs_full_reset = Potrebno potpuno resetiranje
+settings-driver-controller_fallback-state-pairing = Uparivanje
+settings-driver-controller_fallback-state-armed = Spremno
+settings-driver-controller_fallback-state-overriding = Zamjensko praćenje aktivno
+settings-driver-controller_fallback-state-recovering = Vraćanje kontrole
+settings-driver-controller_fallback-state-suspended = Obustavljeno
+settings-driver-controller_fallback-state_desc-unavailable = Zamjensko praćenje nije aktivno za ovu ruku.
+settings-driver-controller_fallback-state_desc-checking = Provjera koordinatnog sustava kontrolera u odnosu na SteamVR prije pripreme.
+settings-driver-controller_fallback-state_desc-needs_full_reset = Pokrenite Potpuno resetiranje dok držite praćeni kontroler kako biste uparili pomak.
+settings-driver-controller_fallback-state_desc-pairing = Kratko mirujte kako biste zaključali pomak između kontrolera i šake.
+settings-driver-controller_fallback-state_desc-armed = Praćenje optičkog praćenja kontrolera; spremno za preuzimanje u slučaju gubitka.
+settings-driver-controller_fallback-state_desc-overriding = Upravljanje pozom kontrolera pomoću IMU trackera ruke i šake.
+settings-driver-controller_fallback-state_desc-recovering = Glatki povratak na izvorno praćenje kontrolera.
+settings-driver-controller_fallback-state_desc-suspended = Privremeno pauzirano dok je praćenje pauzirano ili su IMU podaci zastarjeli.
+settings-driver-controller_fallback-availability-missing_hand_imu = Dodijelite fizički IMU tracker ovoj šaci.
+settings-driver-controller_fallback-availability-missing_arm_imu = Dodijelite fizičke IMU trackere nadlaktice i podlaktice ovoj strani.
+settings-driver-controller_fallback-availability-needs_imu_calibration = Prvo dovršite Potpuno resetiranje kako biste kalibrirali IMU-ove ruke i šake.
+settings-driver-controller_fallback-availability-source_unavailable = Jedan ili više IMU trackera ruke/šake je izvan mreže ili nedostupan.
+settings-driver-controller_fallback-availability-no_positional_head = Čekanje na aktivni položaj 6DoF headseta.
+settings-driver-controller_fallback-availability-depends_on_controller = Lanac ruke ovisi o SteamVR kontroleru; dodijelite fizičke IMU-ove kako biste izbjegli povratnu petlju.
+settings-driver-controller_fallback-availability-paused = Praćenje je trenutačno pauzirano.
+settings-driver-controller_fallback-availability-reset_in_progress = Resetiranje je u tijeku.
+settings-driver-controller_fallback-reason-tracking_lost = Izvorno praćenje kontrolera je izgubljeno; upravljanje putem IMU-ova.
+settings-driver-controller_fallback-reason-stalled = Izvorni tok poze kontrolera je zastao; upravljanje putem IMU-ova.
+settings-driver-controller_fallback-reason-diverged = Poza kontrolera odstupila je izvan mrtve zone; upravljanje putem IMU-ova.
+settings-driver-controller_fallback-reason-awaiting_native_motion = Lagano pomaknite kontroler u vidnom polju kako biste potvrdili oporavak optičkog praćenja.
+settings-driver-controller_fallback-reason-native_model_disagreement = Izvorni kontroler se glatko kreće, ali se ne slaže s IMU pozom; ponovno kalibrirajte Potpunim resetiranjem.
+settings-driver-controller_fallback-reason-transform_mismatch = Samoprovjera okvira kontrolera nije se podudarala sa sirovim SteamVR pozama; nadjačavanje je onemogućeno radi sigurnosti.
+settings-driver-controller_fallback-reason-no_controller = Nije otkriven povezani SteamVR kontroler za ovu ruku.
+settings-driver-controller_fallback-reason-space_unknown = Čekanje na transformaciju SteamVR stojećeg prostora za igru.
+settings-driver-controller_fallback-reason-source_stale = Tok poze IMU-a ruke/šake je zastario; upravljanje je vraćeno izvornom praćenju.
 
 ## Tracker mechanics
 settings-general-mounting_method = Način kalibracije postavljanja
@@ -2563,7 +2613,6 @@ tracker-firmware-cal-outcome-failed = Failed
 tracker-firmware-cal-outcome-cancelled = Cancelled
 tracker-firmware-cal-outcome-skipped = Skipped
 tracker-firmware-cal-outcome-unknown = Unknown
-
 charts-avg = Avg
 charts-radio_window = Radio history window
 common-unavailable = Unavailable
@@ -2573,6 +2622,5 @@ settings-continuous_calibration-status-badge-bypassed = Bypassed
 settings-continuous_calibration-status-text-bypassed = Adjustments are temporarily bypassed; recorded calibration values are held without changing.
 settings-continuous_calibration-tracker-bypassed = Bypassed
 tracker-continuous_calibration-bypassed = Continuous Calibration bypassed
-
 home-continuous_calibration_bypassed_banner = Continuous Calibration is bypassed — click to manage
 tracker-firmware-fusion_backend-unknown = Fusion

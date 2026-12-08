@@ -541,6 +541,7 @@ settings-routing-hands-warning = <b>Uyarı:</b> Ellerinizi SteamVR/Monado'ya yö
     Eller yine de oraya yönlendirilsin mi?
 settings-routing-hands-warning-cancel = İptal
 settings-routing-hands-warning-done = Elleri yönlendir
+settings-routing-virtual_hand_suppressed-note = SteamVR'da yinelenen el pozlarını önlemek için Kontrolcü Takip Yedeği tarafından yönetilen ellerde sanal el takipçisi çıkışı geçici olarak duraklatılır.
 
 ## SteamVR / Monado output settings
 
@@ -567,6 +568,55 @@ settings-driver-velocity = Hız verisi gönder
 settings-driver-velocity-description = Sürücüye doğrusal ve açısal hız verisi gönderin. SteamVR/Monado takipçi poz tahminine ve bu veriyi bekleyen uygulamalarla uyumluluğa olanak tanır.
 settings-driver-keep_output_on_exit = Keep SteamVR tracker output on exit
 settings-driver-keep_output_on_exit-description = Hold the last virtual tracker poses in SteamVR instead of disconnecting them when the app exits or restarts for an update. Applies to the bundled { -app-name } OpenVR driver.
+settings-driver-controller_fallback-group = Kontrolcü takip yedeği
+settings-driver-controller_fallback-description = Optik kontrolcü takibi kaybolduğunda veya saptığında SteamVR kontrolcülerini kalibre edilmiş kol ve el IMU takipçileriyle sürün. Yerleşik { -app-name } OpenVR sürücüsünü gerektirir.
+settings-driver-controller_fallback-enable = Kontrolcü takip yedeğini etkinleştir
+settings-driver-controller_fallback-enable-description = Desteklenen her el için kalibre edilmiş Üst Kol, Alt Kol ve El IMU takipçileri ile bir 6DoF başlık gerektirir. Sabit sapmayı eşleştirmek için takip edilen kontrolcülerinizi tutarken Tam sıfırlama yapın.
+settings-driver-controller_fallback-deadzone = Poz ölü bölgesi
+settings-driver-controller_fallback-deadzone-description = Yedeğin devralmasından önce IMU ile kontrolcü konumu arasındaki mesafe eşiği.
+settings-driver-controller_fallback-interpolation = Yumuşak devir
+settings-driver-controller_fallback-interpolation-description = Ara değerleme aralığı içinde yedeğe girerken ve yedekten çıkarken kontrolcü konumunu ve dönüşünü yumuşakça harmanlayın.
+settings-driver-controller_fallback-interpolation_range = Ara değerleme aralığı
+settings-driver-controller_fallback-interpolation_range-description = Devir harmanlamasının uygulanacağı maksimum mesafe. Bundan büyük sıçramalar anında geçiş yapar.
+settings-driver-controller_fallback-left_hand = Sol kontrolcü
+settings-driver-controller_fallback-right_hand = Sağ kontrolcü
+settings-driver-controller_fallback-virtual_hand_suppressed = Etkin; yinelenen pozları önlemek için sanal el takipçisi duraklatıldı.
+settings-driver-controller_fallback-hook-peer_unsupported = Bağlı sürücü Kontrolcü Takip Yedeği uzantılarını desteklemiyor. Yerleşik { -app-name } OpenVR sürücüsüne geçin.
+settings-driver-controller_fallback-hook-runtime_unsupported = Kontrolcü pozu yakalama bu platform mimarisinde desteklenmiyor.
+settings-driver-controller_fallback-hook-install_failed = Bu oturumda SteamVR kontrolcü pozu kancası yüklenemedi.
+settings-driver-controller_fallback-state-unavailable = Kullanılamıyor
+settings-driver-controller_fallback-state-checking = Kontrol ediliyor
+settings-driver-controller_fallback-state-needs_full_reset = Tam sıfırlama gerekli
+settings-driver-controller_fallback-state-pairing = Eşleştiriliyor
+settings-driver-controller_fallback-state-armed = Hazır
+settings-driver-controller_fallback-state-overriding = Yedek etkin
+settings-driver-controller_fallback-state-recovering = Geri devrediliyor
+settings-driver-controller_fallback-state-suspended = Askıya alındı
+settings-driver-controller_fallback-state_desc-unavailable = Bu el için yedek etkin değil.
+settings-driver-controller_fallback-state_desc-checking = Hazır duruma geçmeden önce kontrolcü koordinat çerçevesi SteamVR ile doğrulanıyor.
+settings-driver-controller_fallback-state_desc-needs_full_reset = Sapmayı eşleştirmek için takip edilen kontrolcüyü tutarken Tam sıfırlama yapın.
+settings-driver-controller_fallback-state_desc-pairing = Kontrolcü ile el arasındaki sapmayı kilitlemek için kısa süre sabit tutun.
+settings-driver-controller_fallback-state_desc-armed = Optik kontrolcü takibi izleniyor; kayıp durumunda devralmaya hazır.
+settings-driver-controller_fallback-state_desc-overriding = Kontrolcü pozu kol ve el IMU takipçilerinizden sürülüyor.
+settings-driver-controller_fallback-state_desc-recovering = Yerel kontrolcü takibine yumuşakça geri dönülüyor.
+settings-driver-controller_fallback-state_desc-suspended = Takip duraklatıldığı veya IMU verisi eskidiği için geçici olarak duraklatıldı.
+settings-driver-controller_fallback-availability-missing_hand_imu = Bu ele fiziksel bir IMU takipçisi atayın.
+settings-driver-controller_fallback-availability-missing_arm_imu = Bu tarafa fiziksel Üst Kol ve Alt Kol IMU takipçileri atayın.
+settings-driver-controller_fallback-availability-needs_imu_calibration = Önce kol ve el IMU'larını kalibre etmek için Tam sıfırlama tamamlayın.
+settings-driver-controller_fallback-availability-source_unavailable = Bir veya daha fazla kol/el IMU takipçisi çevrimdışı veya kullanılamıyor.
+settings-driver-controller_fallback-availability-no_positional_head = Canlı bir 6DoF başlık konumu bekleniyor.
+settings-driver-controller_fallback-availability-depends_on_controller = Kol zinciri bir SteamVR kontrolcüsüne bağlı; geri besleme döngüsünü önlemek için fiziksel IMU'lar atayın.
+settings-driver-controller_fallback-availability-paused = Takip şu anda duraklatıldı.
+settings-driver-controller_fallback-availability-reset_in_progress = Sıfırlama devam ediyor.
+settings-driver-controller_fallback-reason-tracking_lost = Yerel kontrolcü takibi kayboldu; IMU'larla sürülüyor.
+settings-driver-controller_fallback-reason-stalled = Yerel kontrolcü poz akışı durdu; IMU'larla sürülüyor.
+settings-driver-controller_fallback-reason-diverged = Kontrolcü pozu ölü bölgenin dışına saptı; IMU'larla sürülüyor.
+settings-driver-controller_fallback-reason-awaiting_native_motion = Optik takibin düzeldiğini doğrulamak için kontrolcüyü görüş alanında hafifçe hareket ettirin.
+settings-driver-controller_fallback-reason-native_model_disagreement = Yerel kontrolcü akıcı hareket ediyor ancak IMU pozuyla uyuşmuyor; Tam sıfırlama ile yeniden kalibre edin.
+settings-driver-controller_fallback-reason-transform_mismatch = Kontrolcü çerçeve öz denetimi SteamVR ham pozlarıyla eşleşmedi; güvenlik için geçersiz kılma devre dışı bırakıldı.
+settings-driver-controller_fallback-reason-no_controller = Bu el için bağlı SteamVR kontrolcüsü algılanmadı.
+settings-driver-controller_fallback-reason-space_unknown = SteamVR ayakta oyun alanı dönüşümü bekleniyor.
+settings-driver-controller_fallback-reason-source_stale = Kol/el IMU poz akışı güncelliğini yitirdi; yerel takibe geri devredildi.
 
 ## Tracker mechanics
 settings-general-mounting_method = Montaj kalibrasyonu yöntemi
@@ -2537,7 +2587,6 @@ tracker-firmware-cal-outcome-failed = Failed
 tracker-firmware-cal-outcome-cancelled = Cancelled
 tracker-firmware-cal-outcome-skipped = Skipped
 tracker-firmware-cal-outcome-unknown = Unknown
-
 charts-avg = Avg
 charts-radio_window = Radio history window
 common-unavailable = Unavailable
@@ -2547,6 +2596,5 @@ settings-continuous_calibration-status-badge-bypassed = Bypassed
 settings-continuous_calibration-status-text-bypassed = Adjustments are temporarily bypassed; recorded calibration values are held without changing.
 settings-continuous_calibration-tracker-bypassed = Bypassed
 tracker-continuous_calibration-bypassed = Continuous Calibration bypassed
-
 home-continuous_calibration_bypassed_banner = Continuous Calibration is bypassed — click to manage
 tracker-firmware-fusion_backend-unknown = Fusion

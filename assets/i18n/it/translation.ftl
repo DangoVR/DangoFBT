@@ -540,6 +540,7 @@ settings-routing-hands-warning = <b>Avviso:</b> l'instradamento delle mani verso
     Instradare comunque le mani lì?
 settings-routing-hands-warning-cancel = Annulla
 settings-routing-hands-warning-done = Instrada mani
+settings-routing-virtual_hand_suppressed-note = L'output del tracker mano virtuale viene temporaneamente messo in pausa sulle mani gestite dal fallback del tracciamento controller per evitare pose della mano duplicate in SteamVR.
 
 ## SteamVR / Monado output settings
 
@@ -566,6 +567,55 @@ settings-driver-velocity = Invia velocità
 settings-driver-velocity-description = Invia i dati di velocità lineare e angolare al driver. Consente la predizione della posa dei tracker in SteamVR/Monado e la compatibilità con le applicazioni che richiedono questi dati.
 settings-driver-keep_output_on_exit = Keep SteamVR tracker output on exit
 settings-driver-keep_output_on_exit-description = Hold the last virtual tracker poses in SteamVR instead of disconnecting them when the app exits or restarts for an update. Applies to the bundled { -app-name } OpenVR driver.
+settings-driver-controller_fallback-group = Fallback del tracciamento dei controller
+settings-driver-controller_fallback-description = Guida i controller SteamVR tramite tracker IMU calibrati di braccio e mano quando il tracciamento ottico del controller viene perso o diverge. Richiede il driver OpenVR { -app-name } integrato.
+settings-driver-controller_fallback-enable = Abilita fallback del tracciamento dei controller
+settings-driver-controller_fallback-enable-description = Richiede tracker IMU calibrati per braccio superiore, avambraccio e mano su ciascuna mano supportata più un visore 6DoF. Esegui un ripristino completo tenendo in mano i controller tracciati per associare l'offset rigido.
+settings-driver-controller_fallback-deadzone = Zona morta della posa
+settings-driver-controller_fallback-deadzone-description = Soglia di distanza tra la posizione IMU e quella del controller prima che subentri il fallback.
+settings-driver-controller_fallback-interpolation = Passaggio fluido
+settings-driver-controller_fallback-interpolation-description = Fonde gradualmente posizione e rotazione del controller all'ingresso e all'uscita dal fallback entro l'intervallo di interpolazione.
+settings-driver-controller_fallback-interpolation_range = Intervallo di interpolazione
+settings-driver-controller_fallback-interpolation_range-description = Distanza massima entro cui viene applicata la transizione graduale. Salti superiori passano immediatamente.
+settings-driver-controller_fallback-left_hand = Controller sinistro
+settings-driver-controller_fallback-right_hand = Controller destro
+settings-driver-controller_fallback-virtual_hand_suppressed = Attivo; tracker mano virtuale in pausa per evitare pose duplicate.
+settings-driver-controller_fallback-hook-peer_unsupported = Il driver connesso non supporta le estensioni di fallback del tracciamento dei controller. Passa al driver OpenVR { -app-name } integrato.
+settings-driver-controller_fallback-hook-runtime_unsupported = L'intercettazione della posa del controller non è supportata su questa architettura di piattaforma.
+settings-driver-controller_fallback-hook-install_failed = Impossibile installare l'hook della posa del controller SteamVR in questa sessione.
+settings-driver-controller_fallback-state-unavailable = Non disponibile
+settings-driver-controller_fallback-state-checking = Verifica in corso
+settings-driver-controller_fallback-state-needs_full_reset = Ripristino completo richiesto
+settings-driver-controller_fallback-state-pairing = Associazione in corso
+settings-driver-controller_fallback-state-armed = Pronto
+settings-driver-controller_fallback-state-overriding = Fallback attivo
+settings-driver-controller_fallback-state-recovering = Ritorno al nativo
+settings-driver-controller_fallback-state-suspended = Sospeso
+settings-driver-controller_fallback-state_desc-unavailable = Il fallback non è attivo per questa mano.
+settings-driver-controller_fallback-state_desc-checking = Verifica del sistema di coordinate del controller rispetto a SteamVR prima dell'attivazione.
+settings-driver-controller_fallback-state_desc-needs_full_reset = Esegui un ripristino completo mentre tieni il controller tracciato per associare l'offset.
+settings-driver-controller_fallback-state_desc-pairing = Rimani fermo brevemente per bloccare l'offset tra controller e mano.
+settings-driver-controller_fallback-state_desc-armed = Monitoraggio del tracciamento ottico del controller in corso; pronto a subentrare in caso di perdita.
+settings-driver-controller_fallback-state_desc-overriding = Guida della posa del controller dai tracker IMU di braccio e mano.
+settings-driver-controller_fallback-state_desc-recovering = Transizione fluida di ritorno al tracciamento nativo del controller.
+settings-driver-controller_fallback-state_desc-suspended = Temporaneamente in pausa mentre il tracciamento è in pausa o i dati IMU sono obsoleti.
+settings-driver-controller_fallback-availability-missing_hand_imu = Assegna un tracker IMU fisico a questa mano.
+settings-driver-controller_fallback-availability-missing_arm_imu = Assegna tracker IMU fisici per braccio superiore e avambraccio su questo lato.
+settings-driver-controller_fallback-availability-needs_imu_calibration = Completa prima un ripristino completo per calibrare gli IMU di braccio e mano.
+settings-driver-controller_fallback-availability-source_unavailable = Uno o più tracker IMU di braccio/mano sono offline o non disponibili.
+settings-driver-controller_fallback-availability-no_positional_head = In attesa di una posizione attiva da un visore 6DoF.
+settings-driver-controller_fallback-availability-depends_on_controller = La catena del braccio dipende da un controller SteamVR; assegna IMU fisici per evitare un ciclo di retroazione.
+settings-driver-controller_fallback-availability-paused = Il tracciamento è attualmente in pausa.
+settings-driver-controller_fallback-availability-reset_in_progress = Ripristino in corso.
+settings-driver-controller_fallback-reason-tracking_lost = Tracciamento nativo del controller perso; guida tramite IMU.
+settings-driver-controller_fallback-reason-stalled = Flusso della posa nativo del controller bloccato; guida tramite IMU.
+settings-driver-controller_fallback-reason-diverged = La posa del controller ha superato la zona morta; guida tramite IMU.
+settings-driver-controller_fallback-reason-awaiting_native_motion = Muovi leggermente il controller nel campo visivo per confermare il ripristino del tracciamento ottico.
+settings-driver-controller_fallback-reason-native_model_disagreement = Il controller nativo si muove in modo fluido ma discorda dalla posa IMU; ricalibra con un ripristino completo.
+settings-driver-controller_fallback-reason-transform_mismatch = L'autoverifica del sistema di riferimento del controller non corrisponde alle pose grezze di SteamVR; sostituzione disattivata per sicurezza.
+settings-driver-controller_fallback-reason-no_controller = Nessun controller SteamVR connesso rilevato per questa mano.
+settings-driver-controller_fallback-reason-space_unknown = In attesa della trasformazione dello spazio di gioco in piedi di SteamVR.
+settings-driver-controller_fallback-reason-source_stale = Il flusso della posa IMU di braccio/mano è diventato obsoleto; restituito al tracciamento nativo.
 
 ## Tracker mechanics
 settings-general-mounting_method = Metodo di calibrazione del montaggio
@@ -2538,7 +2588,6 @@ tracker-firmware-cal-outcome-failed = Failed
 tracker-firmware-cal-outcome-cancelled = Cancelled
 tracker-firmware-cal-outcome-skipped = Skipped
 tracker-firmware-cal-outcome-unknown = Unknown
-
 charts-avg = Avg
 charts-radio_window = Radio history window
 common-unavailable = Unavailable
@@ -2548,6 +2597,5 @@ settings-continuous_calibration-status-badge-bypassed = Bypassed
 settings-continuous_calibration-status-text-bypassed = Adjustments are temporarily bypassed; recorded calibration values are held without changing.
 settings-continuous_calibration-tracker-bypassed = Bypassed
 tracker-continuous_calibration-bypassed = Continuous Calibration bypassed
-
 home-continuous_calibration_bypassed_banner = Continuous Calibration is bypassed — click to manage
 tracker-firmware-fusion_backend-unknown = Fusion

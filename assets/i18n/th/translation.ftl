@@ -537,6 +537,7 @@ settings-routing-hands-warning = <b>คำเตือน:</b> การกำ�
     ต้องการกำหนดเส้นทางมือไปที่นั่นต่อไปหรือไม่?
 settings-routing-hands-warning-cancel = ยกเลิก
 settings-routing-hands-warning-done = กำหนดเส้นทางมือ
+settings-routing-virtual_hand_suppressed-note = ระบบจะหยุดส่งข้อมูลแทร็กเกอร์มือเสมือนชั่วคราวสำหรับมือที่ถูกควบคุมโดยระบบสำรองการติดตามคอนโทรลเลอร์ เพื่อป้องกันท่าทางมือซ้ำซ้อนใน SteamVR
 
 ## SteamVR / Monado output settings
 
@@ -563,6 +564,55 @@ settings-driver-velocity = ส่งข้อมูลความเร็ว
 settings-driver-velocity-description = ส่งข้อมูลความเร็วเชิงเส้นและความเร็วเชิงมุมไปยังไดรเวอร์ ช่วยให้ SteamVR/Monado คาดการณ์ท่าทางของแทร็กเกอร์ได้และเข้ากันได้กับแอปพลิเคชันที่ต้องการข้อมูลนี้
 settings-driver-keep_output_on_exit = Keep SteamVR tracker output on exit
 settings-driver-keep_output_on_exit-description = Hold the last virtual tracker poses in SteamVR instead of disconnecting them when the app exits or restarts for an update. Applies to the bundled { -app-name } OpenVR driver.
+settings-driver-controller_fallback-group = ระบบสำรองการติดตามคอนโทรลเลอร์
+settings-driver-controller_fallback-description = ขับเคลื่อนคอนโทรลเลอร์ SteamVR จากแทร็กเกอร์ IMU ที่แขนและมือที่ปรับเทียบแล้ว เมื่อการติดตามคอนโทรลเลอร์แบบออปติคอลขาดหายหรือคลาดเคลื่อน ต้องใช้ไดรเวอร์ OpenVR ของ { -app-name } ที่ติดตั้งมาด้วย
+settings-driver-controller_fallback-enable = เปิดใช้งานระบบสำรองการติดตามคอนโทรลเลอร์
+settings-driver-controller_fallback-enable-description = ต้องมีแทร็กเกอร์ IMU ที่ปรับเทียบแล้วสำหรับแขนส่วนบน แขนส่วนล่าง และมือในแต่ละข้างที่รองรับ รวมถึงแว่น 6DoF ให้กดรีเซ็ตทั้งหมดขณะถือคอนโทรลเลอร์ที่ติดตามอยู่เพื่อจับคู่ค่าชดเชยคงที่
+settings-driver-controller_fallback-deadzone = เดดโซนของท่าทาง
+settings-driver-controller_fallback-deadzone-description = เกณฑ์ระยะห่างระหว่างตำแหน่งจาก IMU กับตำแหน่งคอนโทรลเลอร์ก่อนที่ระบบสำรองจะเข้าควบคุมแทน
+settings-driver-controller_fallback-interpolation = การส่งต่ออย่างราบรื่น
+settings-driver-controller_fallback-interpolation-description = เกลี่ยตำแหน่งและการหมุนของคอนโทรลเลอร์อย่างราบรื่นเมื่อเข้าสู่และออกจากระบบสำรองภายในระยะอินเทอร์โพเลชัน
+settings-driver-controller_fallback-interpolation_range = ระยะอินเทอร์โพเลชัน
+settings-driver-controller_fallback-interpolation_range-description = ระยะทางสูงสุดที่จะใช้การเกลี่ยเพื่อส่งต่อการควบคุม หากกระโดดเกินระยะนี้จะสลับทันที
+settings-driver-controller_fallback-left_hand = คอนโทรลเลอร์ซ้าย
+settings-driver-controller_fallback-right_hand = คอนโทรลเลอร์ขวา
+settings-driver-controller_fallback-virtual_hand_suppressed = กำลังทำงาน; หยุดแทร็กเกอร์มือเสมือนชั่วคราวเพื่อเลี่ยงท่าทางซ้ำซ้อน
+settings-driver-controller_fallback-hook-peer_unsupported = ไดรเวอร์ที่เชื่อมต่อไม่รองรับส่วนเสริมระบบสำรองการติดตามคอนโทรลเลอร์ กรุณาเปลี่ยนไปใช้ไดรเวอร์ OpenVR ของ { -app-name } ที่ติดตั้งมาด้วย
+settings-driver-controller_fallback-hook-runtime_unsupported = สถาปัตยกรรมแพลตฟอร์มนี้ไม่รองรับการดักจับท่าทางคอนโทรลเลอร์
+settings-driver-controller_fallback-hook-install_failed = ไม่สามารถติดตั้งฮุกท่าทางคอนโทรลเลอร์ SteamVR ในเซสชันนี้ได้
+settings-driver-controller_fallback-state-unavailable = ไม่พร้อมใช้งาน
+settings-driver-controller_fallback-state-checking = กำลังตรวจสอบ
+settings-driver-controller_fallback-state-needs_full_reset = ต้องรีเซ็ตทั้งหมด
+settings-driver-controller_fallback-state-pairing = กำลังจับคู่
+settings-driver-controller_fallback-state-armed = พร้อมทำงาน
+settings-driver-controller_fallback-state-overriding = ระบบสำรองทำงานอยู่
+settings-driver-controller_fallback-state-recovering = กำลังส่งคืนการควบคุม
+settings-driver-controller_fallback-state-suspended = ระงับชั่วคราว
+settings-driver-controller_fallback-state_desc-unavailable = ระบบสำรองไม่ได้ทำงานสำหรับมือข้างนี้
+settings-driver-controller_fallback-state_desc-checking = กำลังตรวจสอบกรอบพิกัดของคอนโทรลเลอร์เทียบกับ SteamVR ก่อนเตรียมพร้อมทำงาน
+settings-driver-controller_fallback-state_desc-needs_full_reset = กดรีเซ็ตทั้งหมดขณะถือคอนโทรลเลอร์ที่กำลังติดตามอยู่เพื่อจับคู่ค่าชดเชย
+settings-driver-controller_fallback-state_desc-pairing = ถือมือนิ่งไว้ครู่หนึ่งเพื่อล็อกค่าชดเชยระหว่างคอนโทรลเลอร์กับมือ
+settings-driver-controller_fallback-state_desc-armed = กำลังเฝ้าดูการติดตามคอนโทรลเลอร์แบบออปติคอล พร้อมเข้าควบคุมแทนเมื่อสัญญาณขาดหาย
+settings-driver-controller_fallback-state_desc-overriding = กำลังขับเคลื่อนท่าทางคอนโทรลเลอร์จากแทร็กเกอร์ IMU ที่แขนและมือของคุณ
+settings-driver-controller_fallback-state_desc-recovering = กำลังเกลี่ยกลับไปใช้การติดตามคอนโทรลเลอร์ปกติอย่างราบรื่น
+settings-driver-controller_fallback-state_desc-suspended = หยุดชั่วคราวเนื่องจากการติดตามถูกพักไว้หรือข้อมูล IMU ล้าสมัย
+settings-driver-controller_fallback-availability-missing_hand_imu = กรุณากำหนดแทร็กเกอร์ IMU จริงให้มือข้างนี้
+settings-driver-controller_fallback-availability-missing_arm_imu = กรุณากำหนดแทร็กเกอร์ IMU จริงสำหรับแขนส่วนบนและแขนส่วนล่างในข้างนี้
+settings-driver-controller_fallback-availability-needs_imu_calibration = กรุณารีเซ็ตทั้งหมดเพื่อปรับเทียบ IMU ของแขนและมือก่อน
+settings-driver-controller_fallback-availability-source_unavailable = แทร็กเกอร์ IMU ของแขนหรือมืออย่างน้อยหนึ่งตัวออฟไลน์หรือไม่พร้อมใช้งาน
+settings-driver-controller_fallback-availability-no_positional_head = กำลังรอข้อมูลตำแหน่งแบบสดของแว่น 6DoF
+settings-driver-controller_fallback-availability-depends_on_controller = สายโซ่แขนกำลังพึ่งพาคอนโทรลเลอร์ SteamVR อยู่ กรุณากำหนด IMU จริงเพื่อเลี่ยงลูปป้อนกลับ
+settings-driver-controller_fallback-availability-paused = การติดตามถูกหยุดชั่วคราวอยู่
+settings-driver-controller_fallback-availability-reset_in_progress = กำลังดำเนินการรีเซ็ต
+settings-driver-controller_fallback-reason-tracking_lost = การติดตามคอนโทรลเลอร์ปกติขาดหาย; กำลังขับเคลื่อนด้วย IMU
+settings-driver-controller_fallback-reason-stalled = สตรีมท่าทางคอนโทรลเลอร์ปกติหยุดชะงัก; กำลังขับเคลื่อนด้วย IMU
+settings-driver-controller_fallback-reason-diverged = ท่าทางคอนโทรลเลอร์คลาดเคลื่อนเกินระยะเดดโซน; กำลังขับเคลื่อนด้วย IMU
+settings-driver-controller_fallback-reason-awaiting_native_motion = ขยับคอนโทรลเลอร์เล็กน้อยในระยะสายตาเพื่อยืนยันว่าการติดตามแบบออปติคอลกลับมาแล้ว
+settings-driver-controller_fallback-reason-native_model_disagreement = คอนโทรลเลอร์ปกติเคลื่อนไหวราบรื่นแต่ไม่ตรงกับท่าทางของ IMU กรุณาปรับเทียบใหม่ด้วยการรีเซ็ตทั้งหมด
+settings-driver-controller_fallback-reason-transform_mismatch = การตรวจสอบกรอบพิกัดคอนโทรลเลอร์ไม่ตรงกับท่าทางดิบของ SteamVR จึงปิดการเขียนทับเพื่อความปลอดภัย
+settings-driver-controller_fallback-reason-no_controller = ไม่พบคอนโทรลเลอร์ SteamVR ที่เชื่อมต่ออยู่สำหรับมือข้างนี้
+settings-driver-controller_fallback-reason-space_unknown = กำลังรอข้อมูลการแปลงพื้นที่เล่นแบบยืนของ SteamVR
+settings-driver-controller_fallback-reason-source_stale = สตรีมท่าทาง IMU ของแขน/มือล้าสมัยแล้ว; ส่งคืนการควบคุมกลับไปยังการติดตามปกติ
 
 ## Tracker mechanics
 settings-general-mounting_method = วิธีการปรับเทียบการสวมใส่
@@ -2466,7 +2516,6 @@ tracker-firmware-cal-outcome-failed = Failed
 tracker-firmware-cal-outcome-cancelled = Cancelled
 tracker-firmware-cal-outcome-skipped = Skipped
 tracker-firmware-cal-outcome-unknown = Unknown
-
 charts-avg = Avg
 charts-radio_window = Radio history window
 common-unavailable = Unavailable
@@ -2476,6 +2525,5 @@ settings-continuous_calibration-status-badge-bypassed = Bypassed
 settings-continuous_calibration-status-text-bypassed = Adjustments are temporarily bypassed; recorded calibration values are held without changing.
 settings-continuous_calibration-tracker-bypassed = Bypassed
 tracker-continuous_calibration-bypassed = Continuous Calibration bypassed
-
 home-continuous_calibration_bypassed_banner = Continuous Calibration is bypassed — click to manage
 tracker-firmware-fusion_backend-unknown = Fusion

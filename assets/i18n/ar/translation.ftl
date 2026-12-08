@@ -545,6 +545,7 @@ settings-routing-hands-warning = <b>تحذير:</b> يؤدي توجيه يديك
     هل تريد توجيه اليدين إلى هناك على أي حال؟
 settings-routing-hands-warning-cancel = إلغاء
 settings-routing-hands-warning-done = توجيه اليدين
+settings-routing-virtual_hand_suppressed-note = يتم إيقاف مخرجات متتبع اليد الافتراضي مؤقتاً لليدين اللتين يديرهما التتبع الاحتياطي لوحدة التحكم لتجنب تكرار وضعيات اليد في SteamVR.
 
 ## SteamVR / Monado output settings
 
@@ -571,6 +572,55 @@ settings-driver-velocity = إرسال بيانات السرعة
 settings-driver-velocity-description = إرسال بيانات السرعة الخطية والزاوية إلى برنامج التشغيل. يتيح ذلك لـ SteamVR/Monado التنبؤ بوضعية أجهزة التتبع والتوافق مع التطبيقات التي تتطلب هذه البيانات.
 settings-driver-keep_output_on_exit = Keep SteamVR tracker output on exit
 settings-driver-keep_output_on_exit-description = Hold the last virtual tracker poses in SteamVR instead of disconnecting them when the app exits or restarts for an update. Applies to the bundled { -app-name } OpenVR driver.
+settings-driver-controller_fallback-group = التتبع الاحتياطي لوحدة التحكم
+settings-driver-controller_fallback-description = توجيه وحدات تحكم SteamVR باستخدام متتبعات IMU المعايرة للذراع واليد عند فقدان التتبع البصري لوحدة التحكم أو انحرافه. يتطلب برنامج تشغيل OpenVR المدمج من { -app-name }.
+settings-driver-controller_fallback-enable = تفعيل التتبع الاحتياطي لوحدة التحكم
+settings-driver-controller_fallback-enable-description = يتطلب متتبعات IMU معايرة للعضد والساعد واليد في كل يد مدعومة بالإضافة إلى نظارة 6DoF. نفّذ إعادة تعيين كاملة أثناء حمل وحدات التحكم المتتبعة لإقران الإزاحة الثابتة.
+settings-driver-controller_fallback-deadzone = المنطقة الميتة للوضعية
+settings-driver-controller_fallback-deadzone-description = حد المسافة بين موضع IMU وموضع وحدة التحكم قبل أن يتولى التتبع الاحتياطي التحكم.
+settings-driver-controller_fallback-interpolation = تسليم سلس
+settings-driver-controller_fallback-interpolation-description = دمج موضع وحدة التحكم ودورانها بسلاسة عند الدخول إلى التتبع الاحتياطي والخروج منه ضمن نطاق الاستيفاء.
+settings-driver-controller_fallback-interpolation_range = نطاق الاستيفاء
+settings-driver-controller_fallback-interpolation_range-description = أقصى مسافة يُطبق عبرها الدمج السلس للتسليم. القفزات الأكبر من هذا الحد تنتقل فوراً.
+settings-driver-controller_fallback-left_hand = وحدة التحكم اليسرى
+settings-driver-controller_fallback-right_hand = وحدة التحكم اليمنى
+settings-driver-controller_fallback-virtual_hand_suppressed = نشط؛ تم إيقاف متتبع اليد الافتراضي مؤقتاً لتجنب تكرار الوضعيات.
+settings-driver-controller_fallback-hook-peer_unsupported = برنامج التشغيل المتصل لا يدعم إضافات التتبع الاحتياطي لوحدة التحكم. بدّل إلى برنامج تشغيل OpenVR المدمج من { -app-name }.
+settings-driver-controller_fallback-hook-runtime_unsupported = اعتراض وضعية وحدة التحكم غير مدعوم على معمارية هذه المنصة.
+settings-driver-controller_fallback-hook-install_failed = تعذر تثبيت خطاف وضعية وحدة تحكم SteamVR في هذه الجلسة.
+settings-driver-controller_fallback-state-unavailable = غير متاح
+settings-driver-controller_fallback-state-checking = قيد التحقق
+settings-driver-controller_fallback-state-needs_full_reset = يتطلب إعادة تعيين كاملة
+settings-driver-controller_fallback-state-pairing = قيد الاقتران
+settings-driver-controller_fallback-state-armed = مستعد
+settings-driver-controller_fallback-state-overriding = الاحتياطي نشط
+settings-driver-controller_fallback-state-recovering = قيد إعادة التسليم
+settings-driver-controller_fallback-state-suspended = معلّق
+settings-driver-controller_fallback-state_desc-unavailable = التتبع الاحتياطي غير نشط لهذه اليد.
+settings-driver-controller_fallback-state_desc-checking = جارٍ التحقق من تطابق الإطار الإحداثي لوحدة التحكم مع SteamVR قبل الاستعداد.
+settings-driver-controller_fallback-state_desc-needs_full_reset = نفّذ إعادة تعيين كاملة أثناء حمل وحدة التحكم المتتبعة لإقران الإزاحة.
+settings-driver-controller_fallback-state_desc-pairing = ثبّت يدك لبرهة لقفل الإزاحة بين وحدة التحكم واليد.
+settings-driver-controller_fallback-state_desc-armed = جارٍ مراقبة التتبع البصري لوحدة التحكم؛ مستعد لتولي التحكم عند الفقدان.
+settings-driver-controller_fallback-state_desc-overriding = جارٍ توجيه وضعية وحدة التحكم من متتبعات IMU للذراع واليد.
+settings-driver-controller_fallback-state_desc-recovering = جارٍ الدمج السلس للعودة إلى التتبع الأصلي لوحدة التحكم.
+settings-driver-controller_fallback-state_desc-suspended = متوقف مؤقتاً بسبب إيقاف التتبع مؤقتاً أو تقادم بيانات IMU.
+settings-driver-controller_fallback-availability-missing_hand_imu = عيّن متتبع IMU فعلياً لهذه اليد.
+settings-driver-controller_fallback-availability-missing_arm_imu = عيّن متتبعات IMU فعلية للعضد والساعد في هذا الجانب.
+settings-driver-controller_fallback-availability-needs_imu_calibration = أكمل إعادة تعيين كاملة لمعايرة وحدات IMU للذراع واليد أولاً.
+settings-driver-controller_fallback-availability-source_unavailable = متتبع IMU واحد أو أكثر للذراع أو اليد غير متصل أو غير متاح.
+settings-driver-controller_fallback-availability-no_positional_head = بانتظار موضع مباشر من نظارة 6DoF.
+settings-driver-controller_fallback-availability-depends_on_controller = تعتمد سلسلة الذراع على وحدة تحكم SteamVR؛ عيّن متتبعات IMU فعلية لتجنب حلقة تغذية راجعة.
+settings-driver-controller_fallback-availability-paused = التتبع متوقف مؤقتاً حالياً.
+settings-driver-controller_fallback-availability-reset_in_progress = إعادة التعيين قيد التنفيذ.
+settings-driver-controller_fallback-reason-tracking_lost = فُقد التتبع الأصلي لوحدة التحكم؛ جارٍ التوجيه عبر IMU.
+settings-driver-controller_fallback-reason-stalled = توقف بث وضعية وحدة التحكم الأصلي؛ جارٍ التوجيه عبر IMU.
+settings-driver-controller_fallback-reason-diverged = انحرفت وضعية وحدة التحكم إلى خارج المنطقة الميتة؛ جارٍ التوجيه عبر IMU.
+settings-driver-controller_fallback-reason-awaiting_native_motion = حرّك وحدة التحكم قليلاً ضمن مجال الرؤية لتأكيد استعادة التتبع البصري.
+settings-driver-controller_fallback-reason-native_model_disagreement = تتحرك وحدة التحكم الأصلية بسلاسة لكنها لا تتوافق مع وضعية IMU؛ أعد المعايرة عبر إعادة تعيين كاملة.
+settings-driver-controller_fallback-reason-transform_mismatch = لم يتطابق الفحص الذاتي لإطار وحدة التحكم مع وضعيات SteamVR الخام؛ تم تعطيل التجاوز حفاظاً على السلامة.
+settings-driver-controller_fallback-reason-no_controller = لم يتم اكتشاف وحدة تحكم SteamVR متصلة لهذه اليد.
+settings-driver-controller_fallback-reason-space_unknown = بانتظار تحويل مساحة اللعب الوقوفية من SteamVR.
+settings-driver-controller_fallback-reason-source_stale = أصبح بث وضعية IMU للذراع/اليد قديماً؛ أُعيد التحكم إلى التتبع الأصلي.
 
 ## Tracker mechanics
 settings-general-mounting_method = طريقة معايرة التثبيت
@@ -2628,7 +2678,6 @@ tracker-firmware-cal-outcome-failed = Failed
 tracker-firmware-cal-outcome-cancelled = Cancelled
 tracker-firmware-cal-outcome-skipped = Skipped
 tracker-firmware-cal-outcome-unknown = Unknown
-
 charts-avg = Avg
 charts-radio_window = Radio history window
 common-unavailable = Unavailable
@@ -2638,6 +2687,5 @@ settings-continuous_calibration-status-badge-bypassed = Bypassed
 settings-continuous_calibration-status-text-bypassed = Adjustments are temporarily bypassed; recorded calibration values are held without changing.
 settings-continuous_calibration-tracker-bypassed = Bypassed
 tracker-continuous_calibration-bypassed = Continuous Calibration bypassed
-
 home-continuous_calibration_bypassed_banner = Continuous Calibration is bypassed — click to manage
 tracker-firmware-fusion_backend-unknown = Fusion

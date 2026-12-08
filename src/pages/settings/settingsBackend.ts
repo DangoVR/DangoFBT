@@ -100,6 +100,10 @@ export interface SettingValues {
   driverEnabled: boolean;
   driverSendVelocity: boolean;
   driverKeepOutputOnExit: boolean;
+  driverControllerTrackingFallback: boolean;
+  driverControllerTrackingFallbackPoseDeadzone: number;
+  driverControllerTrackingFallbackInterpolation: boolean;
+  driverControllerTrackingFallbackInterpolationRange: number;
   bindingsProviderAutoStart: boolean;
   vrcEnabled: boolean;
   vrcOscQuery: boolean;
@@ -249,6 +253,71 @@ export interface VmcStatus {
   readonly vrmError: string | null;
 }
 
+export type DriverFallbackHookStatus =
+  | "disabled"
+  | "waiting_for_peer"
+  | "peer_unsupported"
+  | "runtime_unsupported"
+  | "install_failed"
+  | "active";
+
+export type DriverFallbackAvailability =
+  | "unknown"
+  | "ready"
+  | "missing_hand_imu"
+  | "missing_arm_imu"
+  | "needs_imu_calibration"
+  | "source_unavailable"
+  | "no_positional_head"
+  | "depends_on_controller"
+  | "paused"
+  | "reset_in_progress";
+
+export type DriverFallbackHandState =
+  | "unavailable"
+  | "checking"
+  | "needs_full_reset"
+  | "pairing"
+  | "armed"
+  | "overriding"
+  | "recovering"
+  | "suspended";
+
+export type DriverFallbackHandReason =
+  | "none"
+  | "tracking_lost"
+  | "stalled"
+  | "diverged"
+  | "awaiting_native_motion"
+  | "native_model_disagreement"
+  | "transform_mismatch"
+  | "no_controller"
+  | "space_unknown"
+  | "source_stale";
+
+export interface DriverFallbackHandStatus {
+  readonly availability: DriverFallbackAvailability;
+  readonly state: DriverFallbackHandState;
+  readonly reason: DriverFallbackHandReason;
+  readonly controllerHardwareId: string | null;
+  readonly virtualHandSuppressed: boolean;
+  readonly divergenceM: number | null;
+}
+
+export interface DriverFallbackStatus {
+  readonly negotiated: boolean;
+  readonly hookStatus: DriverFallbackHookStatus;
+  readonly left: DriverFallbackHandStatus;
+  readonly right: DriverFallbackHandStatus;
+}
+
+export interface DriverFallbackPatch {
+  readonly enabled?: boolean;
+  readonly poseDeadzone?: number;
+  readonly interpolation?: boolean;
+  readonly interpolationRange?: number;
+}
+
 export interface Shortcut {
   id: string;
   label: string;
@@ -275,6 +344,8 @@ export interface SettingsBackend {
   routing?: () => RoutingMatrix | null;
   setRouting?: (bones: readonly Bone[], output: RoutingOutput, enabled: boolean, epoch: ProfileEpoch | null) => Promise<void>;
   driverBindings?: () => "connected" | "waiting" | "disabled" | "unavailable";
+  driverFallbackStatus?: () => DriverFallbackStatus | null;
+  setDriverFallbackSettings?: (patch: DriverFallbackPatch, epoch: ProfileEpoch | null) => Promise<void>;
   vrcOscStatus?: () => VrcOscStatus | null;
   selectVrcOscTarget?: (targetId: string) => Promise<void>;
   vmcStatus?: () => VmcStatus | null;

@@ -540,6 +540,7 @@ settings-routing-hands-warning = <b>Waarschuwing:</b> Als je je handen naar Stea
     Handen toch daarheen routeren?
 settings-routing-hands-warning-cancel = Annuleren
 settings-routing-hands-warning-done = Handen routeren
+settings-routing-virtual_hand_suppressed-note = Uitvoer van de virtuele handtracker is tijdelijk gepauzeerd voor handen die worden beheerd door controllertracking-terugval om dubbele handposes in SteamVR te voorkomen.
 
 ## SteamVR / Monado output settings
 
@@ -566,6 +567,55 @@ settings-driver-velocity = Snelheid verzenden
 settings-driver-velocity-description = Verzend lineaire en hoeksnelheidsgegevens naar het stuurprogramma. Maakt posevoorspelling voor trackers in SteamVR/Monado en compatibiliteit met toepassingen die deze gegevens verwachten mogelijk.
 settings-driver-keep_output_on_exit = Keep SteamVR tracker output on exit
 settings-driver-keep_output_on_exit-description = Hold the last virtual tracker poses in SteamVR instead of disconnecting them when the app exits or restarts for an update. Applies to the bundled { -app-name } OpenVR driver.
+settings-driver-controller_fallback-group = Controllertracking-terugval
+settings-driver-controller_fallback-description = Stuur SteamVR-controllers aan vanaf gekalibreerde arm- en hand-IMU-trackers wanneer optische controllertracking wegvalt of afwijkt. Vereist het meegeleverde { -app-name } OpenVR-stuurprogramma.
+settings-driver-controller_fallback-enable = Controllertracking-terugval inschakelen
+settings-driver-controller_fallback-enable-description = Vereist gekalibreerde bovenarm-, onderarm- en hand-IMU-trackers op elke ondersteunde hand plus een 6DoF-headset. Voer een Volledige reset uit terwijl je je getrackte controllers vasthoudt om de vaste offset te koppelen.
+settings-driver-controller_fallback-deadzone = Dode zone voor pose
+settings-driver-controller_fallback-deadzone-description = Afstandsdrempel tussen IMU- en controllerpositie voordat terugval de besturing overneemt.
+settings-driver-controller_fallback-interpolation = Vloeiende overdracht
+settings-driver-controller_fallback-interpolation-description = Meng controllerpositie en -rotatie vloeiend bij het ingaan en verlaten van terugval binnen het interpolatiebereik.
+settings-driver-controller_fallback-interpolation_range = Interpolatiebereik
+settings-driver-controller_fallback-interpolation_range-description = Maximale afstand waarover vloeiende overdrachtsmenging wordt toegepast. Grotere sprongen verspringen direct.
+settings-driver-controller_fallback-left_hand = Linkercontroller
+settings-driver-controller_fallback-right_hand = Rechtercontroller
+settings-driver-controller_fallback-virtual_hand_suppressed = Actief; virtuele handtracker gepauzeerd om dubbele poses te voorkomen.
+settings-driver-controller_fallback-hook-peer_unsupported = Het verbonden stuurprogramma ondersteunt geen extensies voor controllertracking-terugval. Schakel over naar het meegeleverde { -app-name } OpenVR-stuurprogramma.
+settings-driver-controller_fallback-hook-runtime_unsupported = Het onderscheppen van controllerposes wordt niet ondersteund op deze platformarchitectuur.
+settings-driver-controller_fallback-hook-install_failed = Kan de SteamVR-controllerpose-hook niet installeren in deze sessie.
+settings-driver-controller_fallback-state-unavailable = Niet beschikbaar
+settings-driver-controller_fallback-state-checking = Controleren
+settings-driver-controller_fallback-state-needs_full_reset = Volledige reset vereist
+settings-driver-controller_fallback-state-pairing = Koppelen
+settings-driver-controller_fallback-state-armed = Gereed
+settings-driver-controller_fallback-state-overriding = Terugval actief
+settings-driver-controller_fallback-state-recovering = Teruggeven
+settings-driver-controller_fallback-state-suspended = Onderbroken
+settings-driver-controller_fallback-state_desc-unavailable = Terugval is niet actief voor deze hand.
+settings-driver-controller_fallback-state_desc-checking = Coördinatenstelsel van de controller controleren ten opzichte van SteamVR voordat gereed wordt gezet.
+settings-driver-controller_fallback-state_desc-needs_full_reset = Voer een Volledige reset uit terwijl je de getrackte controller vasthoudt om de offset te koppelen.
+settings-driver-controller_fallback-state_desc-pairing = Houd kort stil om de offset tussen controller en hand vast te zetten.
+settings-driver-controller_fallback-state_desc-armed = Bewaakt optische controllertracking; klaar om over te nemen bij verlies.
+settings-driver-controller_fallback-state_desc-overriding = De controllerpose wordt aangestuurd vanuit je arm- en hand-IMU-trackers.
+settings-driver-controller_fallback-state_desc-recovering = Vloeiend terugschakelen naar native controllertracking.
+settings-driver-controller_fallback-state_desc-suspended = Tijdelijk onderbroken terwijl tracking is gepauzeerd of IMU-gegevens verouderd zijn.
+settings-driver-controller_fallback-availability-missing_hand_imu = Wijs een fysieke IMU-tracker toe aan deze hand.
+settings-driver-controller_fallback-availability-missing_arm_imu = Wijs fysieke bovenarm- en onderarm-IMU-trackers toe aan deze zijde.
+settings-driver-controller_fallback-availability-needs_imu_calibration = Voltooi eerst een Volledige reset om de arm- en hand-IMU's te kalibreren.
+settings-driver-controller_fallback-availability-source_unavailable = Een of meer arm-/hand-IMU-trackers zijn offline of niet beschikbaar.
+settings-driver-controller_fallback-availability-no_positional_head = Wachten op een actieve 6DoF-headsetpositie.
+settings-driver-controller_fallback-availability-depends_on_controller = Armketen is afhankelijk van een SteamVR-controller; wijs fysieke IMU's toe om een feedbacklus te voorkomen.
+settings-driver-controller_fallback-availability-paused = Tracking is momenteel gepauzeerd.
+settings-driver-controller_fallback-availability-reset_in_progress = Reset wordt uitgevoerd.
+settings-driver-controller_fallback-reason-tracking_lost = Native controllertracking verloren; aangestuurd via IMU's.
+settings-driver-controller_fallback-reason-stalled = Native posestroom van controller gestagneerd; aangestuurd via IMU's.
+settings-driver-controller_fallback-reason-diverged = Controllerpose is buiten de dode zone afgeweken; aangestuurd via IMU's.
+settings-driver-controller_fallback-reason-awaiting_native_motion = Beweeg de controller lichtjes in beeld om te bevestigen dat optische tracking is hersteld.
+settings-driver-controller_fallback-reason-native_model_disagreement = Native controller beweegt vloeiend maar komt niet overeen met de IMU-pose; kalibreer opnieuw met een Volledige reset.
+settings-driver-controller_fallback-reason-transform_mismatch = Zelfcontrole van het controllerframe kwam niet overeen met ruwe SteamVR-poses; overname om veiligheidsredenen uitgeschakeld.
+settings-driver-controller_fallback-reason-no_controller = Geen verbonden SteamVR-controller gedetecteerd voor deze hand.
+settings-driver-controller_fallback-reason-space_unknown = Wachten op SteamVR-transformatie voor staande speelruimte.
+settings-driver-controller_fallback-reason-source_stale = Posestroom van arm-/hand-IMU is verouderd; teruggegeven aan native tracking.
 
 ## Tracker mechanics
 settings-general-mounting_method = Montagekalibratiemethode
@@ -2529,7 +2579,6 @@ tracker-firmware-cal-outcome-failed = Failed
 tracker-firmware-cal-outcome-cancelled = Cancelled
 tracker-firmware-cal-outcome-skipped = Skipped
 tracker-firmware-cal-outcome-unknown = Unknown
-
 charts-avg = Avg
 charts-radio_window = Radio history window
 common-unavailable = Unavailable
@@ -2539,6 +2588,5 @@ settings-continuous_calibration-status-badge-bypassed = Bypassed
 settings-continuous_calibration-status-text-bypassed = Adjustments are temporarily bypassed; recorded calibration values are held without changing.
 settings-continuous_calibration-tracker-bypassed = Bypassed
 tracker-continuous_calibration-bypassed = Continuous Calibration bypassed
-
 home-continuous_calibration_bypassed_banner = Continuous Calibration is bypassed — click to manage
 tracker-firmware-fusion_backend-unknown = Fusion

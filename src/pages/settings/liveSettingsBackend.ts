@@ -9,6 +9,8 @@ import {
   type ConnectionEventItem,
   type ConnectionEventReason,
   type ConnectionHealthSnapshot,
+  type DriverFallbackPatch,
+  type DriverFallbackStatus,
   type LogEntry,
   type LogFileItem,
   type LogLevel,
@@ -75,6 +77,7 @@ export interface NativeSettingsAdapter {
   setKeybind?(id: string, keys: readonly string[], delayMs: number): unknown;
   onShortcutRecordingChange?(recording: boolean): void;
   setBoneRouting?(bones: readonly Bone[], output: RoutingOutput, enabled: boolean, epoch: number): unknown;
+  setDriverFallbackSettings?(patch: DriverFallbackPatch, epoch: number): unknown;
   setVmcAvatarGlb?(name: string, bytes: Uint8Array, epoch: number): unknown;
   addVmcAvatarGlb?(name: string, bytes: Uint8Array, epoch: number): unknown;
   selectVmcAvatar?(id: string, epoch: number): unknown;
@@ -179,6 +182,7 @@ interface EngineSettingsSnapshot {
   shortcuts?: readonly RawShortcut[];
   routing?: RoutingMatrix | null;
   driverBindings?: "connected" | "waiting" | "disabled" | "unavailable";
+  driverFallbackStatus?: DriverFallbackStatus | null;
   vrcOscStatus?: VrcOscStatus | null;
   vmcStatus?: VmcStatus | null;
   vmcAvatar?: string | null;
@@ -777,6 +781,13 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
       applySnapshot(await adapter.setBoneRouting!(bones, output, enabled, epoch), epoch);
     }),
     driverBindings: () => engine().driverBindings ?? "unavailable",
+    driverFallbackStatus: () => engine().driverFallbackStatus ?? null,
+    setDriverFallbackSettings: adapter.setDriverFallbackSettings && (async (patch, epoch) => {
+      if (epoch === null || epoch !== adapter.store.profileEpoch()) {
+        throw new Error("The active profile changed.");
+      }
+      applySnapshot(await adapter.setDriverFallbackSettings!(patch, epoch), epoch);
+    }),
     vrcOscStatus: () => engine().vrcOscStatus ?? null,
     selectVrcOscTarget: adapter.selectVrcOscTarget && (async (targetId) => {
       const epoch = adapter.store.profileEpoch();

@@ -542,6 +542,7 @@ settings-routing-hands-warning = <b>אזהרה:</b> ניתוב הידיים ל-S
     לנתב לשם את הידיים בכל זאת?
 settings-routing-hands-warning-cancel = ביטול
 settings-routing-hands-warning-done = נתב ידיים
+settings-routing-virtual_hand_suppressed-note = פלט עוקב היד הווירטואלי מושהה זמנית בידיים המנוהלות על ידי גיבוי מעקב הבקרים כדי למנוע תנוחות יד כפולות ב-SteamVR.
 
 ## SteamVR / Monado output settings
 
@@ -568,6 +569,55 @@ settings-driver-velocity = שלח מהירות
 settings-driver-velocity-description = שליחת נתוני מהירות קווית וזוויתית למנהל ההתקן. מאפשר חיזוי תנוחת גששים ב-SteamVR/Monado ותאימות עם יישומים המצפים לנתונים אלו.
 settings-driver-keep_output_on_exit = Keep SteamVR tracker output on exit
 settings-driver-keep_output_on_exit-description = Hold the last virtual tracker poses in SteamVR instead of disconnecting them when the app exits or restarts for an update. Applies to the bundled { -app-name } OpenVR driver.
+settings-driver-controller_fallback-group = גיבוי מעקב בקרים
+settings-driver-controller_fallback-description = הנעת בקרי SteamVR באמצעות חיישני IMU מכוילים של הזרוע והיד כאשר המעקב האופטי של הבקר אובד או סוטה. דורש את מנהל ההתקן המובנה של { -app-name } ל-OpenVR.
+settings-driver-controller_fallback-enable = הפעלת גיבוי מעקב בקרים
+settings-driver-controller_fallback-enable-description = דורש חיישני IMU מכוילים לזרוע עליונה, זרוע תחתונה ויד בכל יד נתמכת וכן משקפי 6DoF. בצע איפוס מלא בזמן שאתה אוחז בבקרים העוקבים כדי לצמד את ההיסט הקשיח.
+settings-driver-controller_fallback-deadzone = אזור מת לתנוחה
+settings-driver-controller_fallback-deadzone-description = סף המרחק בין מיקום ה-IMU למיקום הבקר לפני שהגיבוי נכנס לפעולה.
+settings-driver-controller_fallback-interpolation = מעבר חלק
+settings-driver-controller_fallback-interpolation-description = מיזוג חלק של מיקום הבקר וסיבובו בעת הכניסה והיציאה מהגיבוי בתוך טווח האינטרפולציה.
+settings-driver-controller_fallback-interpolation_range = טווח אינטרפולציה
+settings-driver-controller_fallback-interpolation_range-description = המרחק המרבי שעל פניו מוחל מיזוג המעבר. קפיצות גדולות יותר מערך זה עוברות מיידית.
+settings-driver-controller_fallback-left_hand = בקר שמאלי
+settings-driver-controller_fallback-right_hand = בקר ימני
+settings-driver-controller_fallback-virtual_hand_suppressed = פעיל; עוקב היד הווירטואלי מושהה כדי למנוע תנוחות כפולות.
+settings-driver-controller_fallback-hook-peer_unsupported = מנהל ההתקן המחובר אינו תומך בהרחבות גיבוי מעקב בקרים. עבור למנהל ההתקן המובנה של { -app-name } ל-OpenVR.
+settings-driver-controller_fallback-hook-runtime_unsupported = יירוט תנוחת בקר אינו נתמך בארכיטקטורת פלטפורמה זו.
+settings-driver-controller_fallback-hook-install_failed = לא ניתן להתקין את וו תנוחת הבקר של SteamVR בהפעלה זו.
+settings-driver-controller_fallback-state-unavailable = לא זמין
+settings-driver-controller_fallback-state-checking = בבדיקה
+settings-driver-controller_fallback-state-needs_full_reset = נדרש איפוס מלא
+settings-driver-controller_fallback-state-pairing = מתבצע צימוד
+settings-driver-controller_fallback-state-armed = דרוך
+settings-driver-controller_fallback-state-overriding = גיבוי פעיל
+settings-driver-controller_fallback-state-recovering = מחזיר שליטה
+settings-driver-controller_fallback-state-suspended = מושהה
+settings-driver-controller_fallback-state_desc-unavailable = הגיבוי אינו פעיל עבור יד זו.
+settings-driver-controller_fallback-state_desc-checking = מאמת את מערכת הצירים של הבקר מול SteamVR לפני דריכה.
+settings-driver-controller_fallback-state_desc-needs_full_reset = בצע איפוס מלא בזמן שאתה אוחז בבקר העוקב כדי לצמד את ההיסט.
+settings-driver-controller_fallback-state_desc-pairing = החזק יציב לרגע כדי לנעול את ההיסט בין הבקר ליד.
+settings-driver-controller_fallback-state_desc-armed = מנטר את המעקב האופטי של הבקר; מוכן להשתלט במקרה של אובדן אות.
+settings-driver-controller_fallback-state_desc-overriding = מניע את תנוחת הבקר מחיישני ה-IMU של הזרוע והיד שלך.
+settings-driver-controller_fallback-state_desc-recovering = ממזג בצורה חלקה חזרה למעקב הבקר המקורי.
+settings-driver-controller_fallback-state_desc-suspended = מושהה זמנית בזמן שהמעקב מושהה או שנתוני ה-IMU אינם עדכניים.
+settings-driver-controller_fallback-availability-missing_hand_imu = הקצה חיישן IMU פיזי ליד זו.
+settings-driver-controller_fallback-availability-missing_arm_imu = הקצה חיישני IMU פיזיים לזרוע עליונה ולזרוע תחתונה בצד זה.
+settings-driver-controller_fallback-availability-needs_imu_calibration = השלם איפוס מלא כדי לכייל תחילה את חיישני ה-IMU של הזרוע והיד.
+settings-driver-controller_fallback-availability-source_unavailable = חיישן IMU אחד או יותר של הזרוע או היד מנותק או לא זמין.
+settings-driver-controller_fallback-availability-no_positional_head = ממתין למיקום חי ממשקפי 6DoF.
+settings-driver-controller_fallback-availability-depends_on_controller = שרשרת הזרוע תלויה בבקר SteamVR; הקצה חיישני IMU פיזיים כדי למנוע לולאת משוב.
+settings-driver-controller_fallback-availability-paused = המעקב מושהה כעת.
+settings-driver-controller_fallback-availability-reset_in_progress = מתבצע איפוס.
+settings-driver-controller_fallback-reason-tracking_lost = המעקב המקורי של הבקר אבד; מונע באמצעות חיישני IMU.
+settings-driver-controller_fallback-reason-stalled = זרם תנוחת הבקר המקורי נתקע; מונע באמצעות חיישני IMU.
+settings-driver-controller_fallback-reason-diverged = תנוחת הבקר סטתה מעבר לאזור המת; מונע באמצעות חיישני IMU.
+settings-driver-controller_fallback-reason-awaiting_native_motion = הזז מעט את הבקר בטווח הראייה כדי לאשר שהמעקב האופטי חזר.
+settings-driver-controller_fallback-reason-native_model_disagreement = הבקר המקורי נע בצורה חלקה אך אינו תואם לתנוחת ה-IMU; כייל מחדש באמצעות איפוס מלא.
+settings-driver-controller_fallback-reason-transform_mismatch = הבדיקה העצמית של מסגרת הבקר לא תאמה לתנוחות הגולמיות של SteamVR; העקיפה הושבתה לבטיחות.
+settings-driver-controller_fallback-reason-no_controller = לא זוהה בקר SteamVR מחובר עבור יד זו.
+settings-driver-controller_fallback-reason-space_unknown = ממתין להתמרת מרחב המשחק בעמידה של SteamVR.
+settings-driver-controller_fallback-reason-source_stale = זרם תנוחת ה-IMU של הזרוע/יד התיישן; השליטה הוחזרה למעקב המקורי.
 
 ## Tracker mechanics
 settings-general-mounting_method = שיטת כיול הצמדה
@@ -2536,7 +2586,6 @@ tracker-firmware-cal-outcome-failed = Failed
 tracker-firmware-cal-outcome-cancelled = Cancelled
 tracker-firmware-cal-outcome-skipped = Skipped
 tracker-firmware-cal-outcome-unknown = Unknown
-
 charts-avg = Avg
 charts-radio_window = Radio history window
 common-unavailable = Unavailable
@@ -2546,6 +2595,5 @@ settings-continuous_calibration-status-badge-bypassed = Bypassed
 settings-continuous_calibration-status-text-bypassed = Adjustments are temporarily bypassed; recorded calibration values are held without changing.
 settings-continuous_calibration-tracker-bypassed = Bypassed
 tracker-continuous_calibration-bypassed = Continuous Calibration bypassed
-
 home-continuous_calibration_bypassed_banner = Continuous Calibration is bypassed — click to manage
 tracker-firmware-fusion_backend-unknown = Fusion

@@ -19,7 +19,17 @@ import {
   type SettingsFormProps,
   type StatusPillTone,
 } from "./SettingsControls";
-import type { RoutingCell, RoutingMatrix, RoutingOutput, VmcStatus, VrcOscStatus, VrcWarning } from "./settingsBackend";
+import type {
+  DriverFallbackHandStatus,
+  DriverFallbackPatch,
+  DriverFallbackStatus,
+  RoutingCell,
+  RoutingMatrix,
+  RoutingOutput,
+  VmcStatus,
+  VrcOscStatus,
+  VrcWarning,
+} from "./settingsBackend";
 
 type IntegrationProps = SettingsFormProps & { router: AppRouter };
 type BoneRow = { id: string; labelKey: string; bones: readonly Bone[] };
@@ -318,7 +328,21 @@ export function RoutingSettings(props: SettingsFormProps) {
       <SettingsGroup
         title={t("settings-routing-bones")}
         description={t("settings-routing-bones-description")}
-        details={<RoutingLegend automatic={automatic()} t={t} />}
+        details={(
+          <View class="gap-1.5">
+            <RoutingLegend automatic={automatic()} t={t} />
+            <If
+              when={Boolean(
+                props.settings?.driverFallbackStatus?.()?.left.virtualHandSuppressed
+                || props.settings?.driverFallbackStatus?.()?.right.virtualHandSuppressed,
+              )}
+            >
+              <Text class="text-(length:--type-xs) text-muted-foreground">
+                {t("settings-routing-virtual_hand_suppressed-note")}
+              </Text>
+            </If>
+          </View>
+        )}
       >
         <If when={props.settings?.routing?.()} else={(
           <Text class="px-4 py-3 text-(length:--type-sm) text-muted-foreground">
@@ -436,10 +460,233 @@ const DRIVER_PILL_TONES: Record<string, StatusPillTone> = {
   unavailable: "neutral",
 };
 
+const FALLBACK_STATE_TONES: Record<string, StatusPillTone> = {
+  armed: "success",
+  overriding: "special",
+  recovering: "special",
+  checking: "warning",
+  pairing: "warning",
+  needs_full_reset: "warning",
+  suspended: "warning",
+  unavailable: "neutral",
+};
+
+const FALLBACK_DEADZONE_MIN = 0.05;
+const FALLBACK_DEADZONE_MAX = 2.0;
+const FALLBACK_DEADZONE_DEFAULT = 0.2;
+const FALLBACK_RANGE_MIN = 0.1;
+const FALLBACK_RANGE_MAX = 4.0;
+const FALLBACK_RANGE_DEFAULT = 0.5;
+const FALLBACK_STEP_M = 0.05;
+
+function roundMeters(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+function formatMeters(value: number | undefined): string {
+  if (value === undefined || !Number.isFinite(value)) return "—";
+  return `${value.toFixed(2)} m`;
+}
+
+function resolveFallbackHandDetail(hand: DriverFallbackHandStatus, t: Translate): string {
+  if (hand.reason === "transform_mismatch" || hand.reason === "space_unknown" || hand.reason === "source_stale" || hand.reason === "awaiting_native_motion" || hand.reason === "native_model_disagreement" || hand.reason === "no_controller") {
+    return t(`settings-driver-controller_fallback-reason-${hand.reason}`);
+  }
+  if (hand.state === "overriding" && hand.reason !== "none") {
+    return t(`settings-driver-controller_fallback-reason-${hand.reason}`);
+  }
+  if (hand.availability !== "ready" && hand.availability !== "unknown") {
+    return t(`settings-driver-controller_fallback-availability-${hand.availability}`);
+  }
+  if (hand.virtualHandSuppressed) {
+    return t("settings-driver-controller_fallback-virtual_hand_suppressed");
+  }
+  return t(`settings-driver-controller_fallback-state_desc-${hand.state}`);
+}
+
+function FallbackStepperField(props: {
+  label: string;
+  description: string;
+  value: number | undefined;
+  defaultValue: number;
+  min: number;
+  max: number;
+  step: number;
+  disabled: boolean;
+  resetLabel: string;
+  onChange: (next: number) => void;
+  onReset: () => void;
+}) {
+  const modified = () => props.value !== undefined && Math.abs(props.value - props.defaultValue) > 1e-4;
+  const nudge = (delta: number) => {
+    if (props.disabled || props.value === undefined) return;
+    const next = Math.min(props.max, Math.max(props.min, roundMeters(props.value + delta)));
+    if (Math.abs(next - props.value) > 1e-6) props.onChange(next);
+  };
+  return (
+    <SettingsField
+      label={props.label}
+      description={props.description}
+      disabled={props.disabled}
+      resetControl={(
+        <SettingResetButton
+          modified={modified()}
+          disabled={props.disabled}
+          label={props.resetLabel}
+          onReset={props.onReset}
+        />
+      )}
+    >
+      <View class="w-full sm:w-44 flex-row items-center justify-between rounded-lg bg-secondary/80 px-1.5 py-1 sm:px-1 sm:py-0.5">
+        <Button
+          size="sm"
+          variant="ghost"
+          icon="minus"
+          hitSlop={4}
+          class="size-8 min-h-0 min-w-0 p-0 sm:size-7"
+          accessibilityLabel={`${props.label} -`}
+          disabled={props.disabled || (props.value ?? props.min) <= props.min + 1e-6}
+          onPress={() => nudge(-props.step)}
+        />
+        <Text class="flex-1 text-center text-(length:--type-sm) font-medium tabular-nums text-foreground">
+          {formatMeters(props.value)}
+        </Text>
+        <Button
+          size="sm"
+          variant="ghost"
+          icon="plus"
+          hitSlop={4}
+          class="size-8 min-h-0 min-w-0 p-0 sm:size-7"
+          accessibilityLabel={`${props.label} +`}
+          disabled={props.disabled || (props.value ?? props.max) >= props.max - 1e-6}
+          onPress={() => nudge(props.step)}
+        />
+      </View>
+    </SettingsField>
+  );
+}
+
+function ControllerFallbackStatusRows(props: {
+  status: DriverFallbackStatus;
+  driverConnected: boolean;
+  t: Translate;
+}) {
+  const hands = computed(() => [
+    { id: "left", labelKey: "settings-driver-controller_fallback-left_hand", data: props.status.left },
+    { id: "right", labelKey: "settings-driver-controller_fallback-right_hand", data: props.status.right },
+  ] as const);
+
+  const hookWarningKey = () => {
+    if (props.driverConnected && !props.status.negotiated) {
+      return "settings-driver-controller_fallback-hook-peer_unsupported";
+    }
+    switch (props.status.hookStatus) {
+      case "peer_unsupported":
+        return "settings-driver-controller_fallback-hook-peer_unsupported";
+      case "runtime_unsupported":
+        return "settings-driver-controller_fallback-hook-runtime_unsupported";
+      case "install_failed":
+        return "settings-driver-controller_fallback-hook-install_failed";
+      default:
+        return null;
+    }
+  };
+
+  return (
+    <View testID="driver-fallback-status" class="border-t border-border/60">
+      <If when={hookWarningKey()}>
+        {(key) => (
+          <View class="border-b border-border/60 px-4 py-2.5">
+            <Text class="text-(length:--type-xs) text-destructive">{props.t(key())}</Text>
+          </View>
+        )}
+      </If>
+      <Each of={hands()} key={(item) => item.id}>
+        {(item, idx) => {
+          const hand = () => item().data;
+          const tone = (): StatusPillTone => {
+            if (hand().reason === "transform_mismatch") return "destructive";
+            return FALLBACK_STATE_TONES[hand().state] ?? "neutral";
+          };
+          return (
+            <View class={`flex-row flex-wrap items-center justify-between gap-3 px-4 py-2.5 ${idx() > 0 ? "border-t border-border/40" : ""}`}>
+              <View class="min-w-44 flex-1 gap-0.5">
+                <View class="flex-row flex-wrap items-center gap-2">
+                  <Text class="text-(length:--type-sm) font-medium text-foreground">{props.t(item().labelKey)}</Text>
+                  <If when={hand().controllerHardwareId}>
+                    {(serial) => (
+                      <Text style={{ numberOfLines: 1 }} class="truncate text-(length:--type-xs) tabular-nums text-muted-foreground">
+                        {serial()}
+                      </Text>
+                    )}
+                  </If>
+                </View>
+                <Text class="text-(length:--type-xs) text-muted-foreground">
+                  {resolveFallbackHandDetail(hand(), props.t)}
+                </Text>
+              </View>
+              <SettingsStatusPill
+                label={props.t(`settings-driver-controller_fallback-state-${hand().state}`)}
+                tone={tone()}
+              />
+            </View>
+          );
+        }}
+      </Each>
+    </View>
+  );
+}
+
 export function DriverSettings(props: IntegrationProps) {
   const form = createSettingsForm(props);
   const binding = () => props.settings?.driverBindings?.() ?? "unavailable";
+  const fallbackStatus = () => props.settings?.driverFallbackStatus?.() ?? null;
+  const driverEnabled = () => form.value("driverEnabled") !== false;
+  const fallbackEnabled = () => form.value("driverControllerTrackingFallback") === true;
+  const fallbackInterpolation = () => form.value("driverControllerTrackingFallbackInterpolation") !== false;
+  const deadzone = () => form.value("driverControllerTrackingFallbackPoseDeadzone") ?? FALLBACK_DEADZONE_DEFAULT;
+  const range = () => form.value("driverControllerTrackingFallbackInterpolationRange") ?? FALLBACK_RANGE_DEFAULT;
   const t = props.store.t;
+
+  function applyFallbackPatch(patch: DriverFallbackPatch) {
+    const saveAtomic = props.settings?.setDriverFallbackSettings;
+    if (saveAtomic) {
+      const epoch = props.store.profileEpoch();
+      void form.run(() => saveAtomic(patch, epoch));
+      return;
+    }
+    if (patch.enabled !== undefined) form.set("driverControllerTrackingFallback", patch.enabled);
+    if (patch.poseDeadzone !== undefined) form.set("driverControllerTrackingFallbackPoseDeadzone", patch.poseDeadzone);
+    if (patch.interpolation !== undefined) form.set("driverControllerTrackingFallbackInterpolation", patch.interpolation);
+    if (patch.interpolationRange !== undefined) form.set("driverControllerTrackingFallbackInterpolationRange", patch.interpolationRange);
+  }
+
+  function updateDeadzone(next: number) {
+    const clamped = Math.min(FALLBACK_DEADZONE_MAX, Math.max(FALLBACK_DEADZONE_MIN, roundMeters(next)));
+    const curRange = range();
+    if (clamped + FALLBACK_STEP_M > curRange + 1e-6) {
+      const nextRange = Math.min(FALLBACK_RANGE_MAX, roundMeters(clamped + FALLBACK_STEP_M));
+      applyFallbackPatch({ poseDeadzone: clamped, interpolationRange: nextRange });
+    } else {
+      applyFallbackPatch({ poseDeadzone: clamped });
+    }
+  }
+
+  function updateRange(next: number) {
+    const clamped = Math.min(FALLBACK_RANGE_MAX, Math.max(FALLBACK_RANGE_MIN, roundMeters(next)));
+    const curDeadzone = deadzone();
+    if (clamped - FALLBACK_STEP_M < curDeadzone - 1e-6) {
+      const nextDeadzone = Math.max(FALLBACK_DEADZONE_MIN, roundMeters(clamped - FALLBACK_STEP_M));
+      applyFallbackPatch({ poseDeadzone: nextDeadzone, interpolationRange: clamped });
+    } else {
+      applyFallbackPatch({ interpolationRange: clamped });
+    }
+  }
+
+  const fallbackEditable = () =>
+    !form.pending()
+    && (Boolean(props.settings?.setDriverFallbackSettings) || form.editable("driverControllerTrackingFallback"));
+
   return (
     <View class="gap-5 pb-6">
       <Text class="max-w-3xl text-(length:--type-sm) leading-relaxed text-muted-foreground">{t("settings-driver-description")}</Text>
@@ -486,7 +733,7 @@ export function DriverSettings(props: IntegrationProps) {
             defaultValue={false}
             label={t("settings-driver-velocity")}
             description={t("settings-driver-velocity-description")}
-            disabled={!form.value("driverEnabled")}
+            disabled={!driverEnabled()}
           />
           <SettingSwitch
             form={form}
@@ -494,8 +741,93 @@ export function DriverSettings(props: IntegrationProps) {
             defaultValue={false}
             label={t("settings-driver-keep_output_on_exit")}
             description={t("settings-driver-keep_output_on_exit-description")}
-            disabled={!form.value("driverEnabled")}
+            disabled={!driverEnabled()}
           />
+        </SettingsGroup>
+
+        <SettingsGroup
+          title={t("settings-driver-controller_fallback-group")}
+          description={t("settings-driver-controller_fallback-description")}
+        >
+          <SettingsField
+            inlineControl
+            label={t("settings-driver-controller_fallback-enable")}
+            description={t("settings-driver-controller_fallback-enable-description")}
+            disabled={!driverEnabled() || !fallbackEditable()}
+            resetControl={(
+              <SettingResetButton
+                modified={fallbackEnabled()}
+                disabled={!driverEnabled() || !fallbackEditable()}
+                label={form.resetLabel()}
+                onReset={() => applyFallbackPatch({ enabled: false })}
+              />
+            )}
+          >
+            <Switch
+              accessibilityLabel={t("settings-driver-controller_fallback-enable")}
+              checked={fallbackEnabled()}
+              disabled={!driverEnabled() || !fallbackEditable()}
+              onChange={({ checked }) => applyFallbackPatch({ enabled: checked })}
+            />
+          </SettingsField>
+
+          <If when={fallbackStatus() && (fallbackEnabled() || binding() === "connected")}>
+            <ControllerFallbackStatusRows
+              status={fallbackStatus()!}
+              driverConnected={binding() === "connected"}
+              t={t}
+            />
+          </If>
+
+          <If when={fallbackEnabled()}>
+            <FallbackStepperField
+              label={t("settings-driver-controller_fallback-deadzone")}
+              description={t("settings-driver-controller_fallback-deadzone-description")}
+              value={deadzone()}
+              defaultValue={FALLBACK_DEADZONE_DEFAULT}
+              min={FALLBACK_DEADZONE_MIN}
+              max={FALLBACK_DEADZONE_MAX}
+              step={FALLBACK_STEP_M}
+              disabled={!driverEnabled() || !fallbackEditable()}
+              resetLabel={form.resetLabel()}
+              onChange={updateDeadzone}
+              onReset={() => updateDeadzone(FALLBACK_DEADZONE_DEFAULT)}
+            />
+            <SettingsField
+              inlineControl
+              label={t("settings-driver-controller_fallback-interpolation")}
+              description={t("settings-driver-controller_fallback-interpolation-description")}
+              disabled={!driverEnabled() || !fallbackEditable()}
+              resetControl={(
+                <SettingResetButton
+                  modified={!fallbackInterpolation()}
+                  disabled={!driverEnabled() || !fallbackEditable()}
+                  label={form.resetLabel()}
+                  onReset={() => applyFallbackPatch({ interpolation: true })}
+                />
+              )}
+            >
+              <Switch
+                accessibilityLabel={t("settings-driver-controller_fallback-interpolation")}
+                checked={fallbackInterpolation()}
+                disabled={!driverEnabled() || !fallbackEditable()}
+                onChange={({ checked }) => applyFallbackPatch({ interpolation: checked })}
+              />
+            </SettingsField>
+            <FallbackStepperField
+              label={t("settings-driver-controller_fallback-interpolation_range")}
+              description={t("settings-driver-controller_fallback-interpolation_range-description")}
+              value={range()}
+              defaultValue={FALLBACK_RANGE_DEFAULT}
+              min={FALLBACK_RANGE_MIN}
+              max={FALLBACK_RANGE_MAX}
+              step={FALLBACK_STEP_M}
+              disabled={!driverEnabled() || !fallbackInterpolation() || !fallbackEditable()}
+              resetLabel={form.resetLabel()}
+              onChange={updateRange}
+              onReset={() => updateRange(FALLBACK_RANGE_DEFAULT)}
+            />
+          </If>
         </SettingsGroup>
       </SettingsAdvancedBox>
 

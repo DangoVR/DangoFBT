@@ -7,13 +7,17 @@ use std::sync::Mutex;
 use nsh_core::JsonValue;
 use nsh_core::element::{Instance, blocking};
 use serde_json::{Map, json};
-use slimevr_domain::{Bone, Command, CommandReceipt, ProfileEpoch, Revision};
+use slimevr_domain::{
+    Bone, Command, CommandReceipt, DriverSettingsPatch, FallbackHandAvailability, ProfileEpoch,
+    Revision,
+};
 #[cfg(not(target_os = "android"))]
 use slimevr_host::serial_console::SerialConsoleManager;
 use slimevr_host::{
     DiscordPresenceClient, GamepadPoller, LogLevel, discover_official_configs,
     import_official_config_from_path, import_official_config_from_str,
 };
+use slimevr_protocol::solarxr::{FallbackHandReason, FallbackHandState, FallbackHookStatus};
 use slimevr_protocol::vmc::{VrmOffsets, glb_json};
 use slimevr_state::{ConfigStore, PersistentSnapshot, UiSettingValue};
 
@@ -481,6 +485,84 @@ impl SlimeEngineSession {
             .unwrap_or((JsonValue::Null, JsonValue::Null))
     }
 
+    fn engine_driver_fallback_status(&self) -> JsonValue {
+        let overview = self.overview.borrow();
+        let Some(engine) = overview.bridge.engine() else {
+            return JsonValue::Null;
+        };
+        let status = engine.driver_fallback_status();
+        let (left_avail, right_avail) = engine.with_latest_pose_and_fallback(|opt| {
+            opt.map_or(
+                (
+                    FallbackHandAvailability::Unknown,
+                    FallbackHandAvailability::Unknown,
+                ),
+                |(_, fb)| (fb.left.availability, fb.right.availability),
+            )
+        });
+
+        let hook_str = match status.hook_status {
+            FallbackHookStatus::Disabled => "disabled",
+            FallbackHookStatus::WaitingForPeer => "waiting_for_peer",
+            FallbackHookStatus::PeerUnsupported => "peer_unsupported",
+            FallbackHookStatus::RuntimeUnsupported => "runtime_unsupported",
+            FallbackHookStatus::InstallFailed => "install_failed",
+            FallbackHookStatus::Active => "active",
+        };
+        let avail_str = |a: FallbackHandAvailability| match a {
+            FallbackHandAvailability::Unknown => "unknown",
+            FallbackHandAvailability::Ready => "ready",
+            FallbackHandAvailability::MissingHandImu => "missing_hand_imu",
+            FallbackHandAvailability::MissingArmImu => "missing_arm_imu",
+            FallbackHandAvailability::NeedsImuCalibration => "needs_imu_calibration",
+            FallbackHandAvailability::SourceUnavailable => "source_unavailable",
+            FallbackHandAvailability::NoPositionalHead => "no_positional_head",
+            FallbackHandAvailability::DependsOnController => "depends_on_controller",
+            FallbackHandAvailability::Paused => "paused",
+            FallbackHandAvailability::ResetInProgress => "reset_in_progress",
+        };
+        let state_str = |s: FallbackHandState| match s {
+            FallbackHandState::Unavailable => "unavailable",
+            FallbackHandState::Checking => "checking",
+            FallbackHandState::NeedsFullReset => "needs_full_reset",
+            FallbackHandState::Pairing => "pairing",
+            FallbackHandState::Armed => "armed",
+            FallbackHandState::Overriding => "overriding",
+            FallbackHandState::Recovering => "recovering",
+            FallbackHandState::Suspended => "suspended",
+        };
+        let reason_str = |r: FallbackHandReason| match r {
+            FallbackHandReason::None => "none",
+            FallbackHandReason::TrackingLost => "tracking_lost",
+            FallbackHandReason::Stalled => "stalled",
+            FallbackHandReason::Diverged => "diverged",
+            FallbackHandReason::AwaitingNativeMotion => "awaiting_native_motion",
+            FallbackHandReason::NativeModelDisagreement => "native_model_disagreement",
+            FallbackHandReason::TransformMismatch => "transform_mismatch",
+            FallbackHandReason::NoController => "no_controller",
+            FallbackHandReason::SpaceUnknown => "space_unknown",
+            FallbackHandReason::SourceStale => "source_stale",
+        };
+        let format_hand =
+            |avail: FallbackHandAvailability, hand: &slimevr_host::DriverFallbackHandStatus| {
+                json!({
+                    "availability": avail_str(avail),
+                    "state": state_str(hand.state),
+                    "reason": reason_str(hand.reason),
+                    "controllerHardwareId": hand.controller_hardware_id,
+                    "virtualHandSuppressed": hand.virtual_hand_suppressed,
+                    "divergenceM": hand.divergence_m,
+                })
+            };
+
+        json!({
+            "negotiated": status.negotiated,
+            "hookStatus": hook_str,
+            "left": format_hand(left_avail, &status.left),
+            "right": format_hand(right_avail, &status.right),
+        })
+    }
+
     pub(super) fn get_engine_settings_impl(&self) -> JsonValue {
         let (mut settings, mut user) = self.engine_profile_lists();
         let sentry_configured = configured_sentry_dsn().is_some();
@@ -490,7 +572,8 @@ impl SlimeEngineSession {
                 return json!({
                     "values": {}, "profiles": { "settings": settings, "user": user },
                     "mutedChecklist": [], "shortcuts": [], "routing": null,
-                    "driverBindings": "unavailable", "vmcAvatar": null, "vmcAvatars": [],
+                    "driverBindings": "unavailable", "driverFallbackStatus": null,
+                    "vmcAvatar": null, "vmcAvatars": [],
                     "vrcOscStatus": null, "vmcStatus": null,
                     "errorReportingConfigured": sentry_configured, "error": error,
                 });
@@ -528,6 +611,7 @@ impl SlimeEngineSession {
         };
         let (vmc_avatar, vmc_avatars) = self.engine_vmc_avatars_summary(&snapshot);
         let (vrc_osc_status, vmc_status) = self.engine_osc_live_status();
+        let driver_fallback_status = self.engine_driver_fallback_status();
         wire_object([
             ("values", JsonValue::Object(values)),
             (
@@ -538,6 +622,7 @@ impl SlimeEngineSession {
             ("shortcuts", JsonValue::Array(shortcuts)),
             ("routing", JsonValue::Object(routing)),
             ("driverBindings", driver_bindings.into()),
+            ("driverFallbackStatus", driver_fallback_status),
             ("vmcAvatar", vmc_avatar.into()),
             ("vmcAvatars", JsonValue::Array(vmc_avatars)),
             ("vrcOscStatus", vrc_osc_status),
@@ -588,6 +673,45 @@ impl SlimeEngineSession {
             output,
             enabled,
             epoch: ProfileEpoch(epoch),
+        })?;
+        Ok(self.get_engine_settings_impl())
+    }
+
+    pub(super) fn set_driver_fallback_settings_impl(
+        &mut self,
+        patch_json: JsonValue,
+        epoch: u64,
+    ) -> Result<JsonValue, String> {
+        let Some(obj) = patch_json.as_object() else {
+            return Err("driver fallback patch must be an object".into());
+        };
+        let opt_bool = |key: &str| -> Result<Option<bool>, String> {
+            match obj.get(key) {
+                None | Some(JsonValue::Null) => Ok(None),
+                Some(JsonValue::Bool(v)) => Ok(Some(*v)),
+                Some(_) => Err(format!("invalid boolean for {key}")),
+            }
+        };
+        let opt_f32 = |key: &str| -> Result<Option<f32>, String> {
+            match obj.get(key) {
+                None | Some(JsonValue::Null) => Ok(None),
+                Some(v) => v
+                    .as_f64()
+                    .filter(|n| n.is_finite())
+                    .map(|n| Some(n as f32))
+                    .ok_or_else(|| format!("invalid number for {key}")),
+            }
+        };
+        let patch = DriverSettingsPatch {
+            controller_tracking_fallback: opt_bool("enabled")?,
+            controller_tracking_fallback_pose_deadzone: opt_f32("poseDeadzone")?,
+            controller_tracking_fallback_interpolation: opt_bool("interpolation")?,
+            controller_tracking_fallback_interpolation_range: opt_f32("interpolationRange")?,
+            ..DriverSettingsPatch::default()
+        };
+        self.run_command(Command::UpdateDriverSettings {
+            epoch: Some(ProfileEpoch(epoch)),
+            patch,
         })?;
         Ok(self.get_engine_settings_impl())
     }

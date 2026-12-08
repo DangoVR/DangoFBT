@@ -542,6 +542,7 @@ settings-routing-hands-warning = <b>Hoiatus:</b> Käte suunamine SteamVR-i/Monad
     Kas suunata käed ikkagi sinna?
 settings-routing-hands-warning-cancel = Tühista
 settings-routing-hands-warning-done = Suuna käed
+settings-routing-virtual_hand_suppressed-note = Virtuaalse käejälgija väljund peatatakse ajutiselt kätel, mida haldab Kontrolleri jälgimise varurežiim, et vältida SteamVR-is topelt käeasendeid.
 
 ## SteamVR / Monado output settings
 
@@ -568,6 +569,55 @@ settings-driver-velocity = Saada kiirus
 settings-driver-velocity-description = Saada draiverile lineaar- ja nurkkiiruse andmed. Võimaldab SteamVR-i/Monado jälgijate asendi ennustamist ning ühilduvust rakendustega, mis neid andmeid eeldavad.
 settings-driver-keep_output_on_exit = Keep SteamVR tracker output on exit
 settings-driver-keep_output_on_exit-description = Hold the last virtual tracker poses in SteamVR instead of disconnecting them when the app exits or restarts for an update. Applies to the bundled { -app-name } OpenVR driver.
+settings-driver-controller_fallback-group = Kontrolleri jälgimise varurežiim
+settings-driver-controller_fallback-description = Juhi SteamVR-kontrollereid kalibreeritud käsivarre ja käe IMU-jälgijate abil, kui kontrolleri optiline jälgimine kaob või kaldub kõrvale. Nõuab komplektis olevat { -app-name } OpenVR-draiverit.
+settings-driver-controller_fallback-enable = Luba kontrolleri jälgimise varurežiim
+settings-driver-controller_fallback-enable-description = Nõuab igal toetatud käel kalibreeritud õlavarre, küünarvarre ja käe IMU-jälgijaid ning 6DoF-peakomplekti. Jäiga nihke sidumiseks tee jälgitavaid kontrollereid käes hoides Täielik lähtestamine.
+settings-driver-controller_fallback-deadzone = Asendi surnud tsoon
+settings-driver-controller_fallback-deadzone-description = Kauguslävi IMU ja kontrolleri asukoha vahel enne, kui varurežiim juhtimise üle võtab.
+settings-driver-controller_fallback-interpolation = Sujuv üleandmine
+settings-driver-controller_fallback-interpolation-description = Sulanda kontrolleri asukohta ja pööret sujuvalt interpoleerimisvahemikus varurežiimi sisenemisel ja sealt väljumisel.
+settings-driver-controller_fallback-interpolation_range = Interpoleerimisvahemik
+settings-driver-controller_fallback-interpolation_range-description = Maksimaalne kaugus, mille ulatuses üleandmise sulandamist rakendatakse. Sellest suuremad hüpped lülituvad kohe ümber.
+settings-driver-controller_fallback-left_hand = Vasak kontroller
+settings-driver-controller_fallback-right_hand = Parem kontroller
+settings-driver-controller_fallback-virtual_hand_suppressed = Aktiivne; virtuaalne käejälgija on topeltasendite vältimiseks peatatud.
+settings-driver-controller_fallback-hook-peer_unsupported = Ühendatud draiver ei toeta Kontrolleri jälgimise varurežiimi laiendusi. Lülitu komplektis olevale { -app-name } OpenVR-draiverile.
+settings-driver-controller_fallback-hook-runtime_unsupported = Kontrolleri asendi püüdmine pole sellel platvormiarhitektuuril toetatud.
+settings-driver-controller_fallback-hook-install_failed = SteamVR-kontrolleri asendi haaki ei õnnestunud selles seansis paigaldada.
+settings-driver-controller_fallback-state-unavailable = Pole saadaval
+settings-driver-controller_fallback-state-checking = Kontrollimine
+settings-driver-controller_fallback-state-needs_full_reset = Vajab täielikku lähtestamist
+settings-driver-controller_fallback-state-pairing = Sidumine
+settings-driver-controller_fallback-state-armed = Valmis
+settings-driver-controller_fallback-state-overriding = Varurežiim aktiivne
+settings-driver-controller_fallback-state-recovering = Tagasiandmine
+settings-driver-controller_fallback-state-suspended = Peatatud
+settings-driver-controller_fallback-state_desc-unavailable = Varurežiim ei ole selle käe jaoks aktiivne.
+settings-driver-controller_fallback-state_desc-checking = Enne valmisolekut kontrollitakse kontrolleri koordinaatteljestikku SteamVR-i vastu.
+settings-driver-controller_fallback-state_desc-needs_full_reset = Nihke sidumiseks tee jälgitavat kontrollerit käes hoides Täielik lähtestamine.
+settings-driver-controller_fallback-state_desc-pairing = Hoia kätt hetkeks paigal, et lukustada kontrolleri ja käe vaheline nihe.
+settings-driver-controller_fallback-state_desc-armed = Kontrolleri optilise jälgimise jälgimine; valmis signaali kadumisel üle võtma.
+settings-driver-controller_fallback-state_desc-overriding = Kontrolleri asendit juhitakse käsivarre ja käe IMU-jälgijatelt.
+settings-driver-controller_fallback-state_desc-recovering = Sujuv tagasiminek kontrolleri tavapärasele jälgimisele.
+settings-driver-controller_fallback-state_desc-suspended = Ajutiselt peatatud, kuni jälgimine on peatatud või IMU-andmed on aegunud.
+settings-driver-controller_fallback-availability-missing_hand_imu = Määra sellele käele füüsiline IMU-jälgija.
+settings-driver-controller_fallback-availability-missing_arm_imu = Määra sellele küljele füüsilised õlavarre ja küünarvarre IMU-jälgijad.
+settings-driver-controller_fallback-availability-needs_imu_calibration = Käsivarre ja käe IMU-de kalibreerimiseks tee esmalt Täielik lähtestamine.
+settings-driver-controller_fallback-availability-source_unavailable = Üks või mitu käsivarre/käe IMU-jälgijat on võrguühenduseta või pole saadaval.
+settings-driver-controller_fallback-availability-no_positional_head = Oodatakse 6DoF-peakomplekti reaalajas asukohta.
+settings-driver-controller_fallback-availability-depends_on_controller = Käsivarre ahel sõltub SteamVR-kontrollerist; tagasisideahela vältimiseks määra füüsilised IMU-d.
+settings-driver-controller_fallback-availability-paused = Jälgimine on praegu peatatud.
+settings-driver-controller_fallback-availability-reset_in_progress = Lähtestamine on pooleli.
+settings-driver-controller_fallback-reason-tracking_lost = Kontrolleri tavapärane jälgimine kadus; juhitakse IMU-dega.
+settings-driver-controller_fallback-reason-stalled = Kontrolleri tavapärane asendivoog seiskus; juhitakse IMU-dega.
+settings-driver-controller_fallback-reason-diverged = Kontrolleri asend kaldus väljapoole surnud tsooni; juhitakse IMU-dega.
+settings-driver-controller_fallback-reason-awaiting_native_motion = Liiguta kontrollerit vaateväljas kergelt, et kinnitada optilise jälgimise taastumine.
+settings-driver-controller_fallback-reason-native_model_disagreement = Tavapärane kontroller liigub sujuvalt, kuid ei ühti IMU asendiga; kalibreeri uuesti Täieliku lähtestamisega.
+settings-driver-controller_fallback-reason-transform_mismatch = Kontrolleri teljestiku enesekontroll ei ühtinud SteamVR-i toorasenditega; ülekirjutamine keelati ohutuse tagamiseks.
+settings-driver-controller_fallback-reason-no_controller = Selle käe jaoks ei tuvastatud ühendatud SteamVR-kontrollerit.
+settings-driver-controller_fallback-reason-space_unknown = Oodatakse SteamVR-i seisva mänguala teisendust.
+settings-driver-controller_fallback-reason-source_stale = Käsivarre/käe IMU asendivoog aegus; anti tagasi tavapärasele jälgimisele.
 
 ## Tracker mechanics
 settings-general-mounting_method = Paigaldusasendi kalibreerimismeetod
@@ -2552,7 +2602,6 @@ tracker-firmware-cal-outcome-failed = Failed
 tracker-firmware-cal-outcome-cancelled = Cancelled
 tracker-firmware-cal-outcome-skipped = Skipped
 tracker-firmware-cal-outcome-unknown = Unknown
-
 charts-avg = Avg
 charts-radio_window = Radio history window
 common-unavailable = Unavailable
@@ -2562,6 +2611,5 @@ settings-continuous_calibration-status-badge-bypassed = Bypassed
 settings-continuous_calibration-status-text-bypassed = Adjustments are temporarily bypassed; recorded calibration values are held without changing.
 settings-continuous_calibration-tracker-bypassed = Bypassed
 tracker-continuous_calibration-bypassed = Continuous Calibration bypassed
-
 home-continuous_calibration_bypassed_banner = Continuous Calibration is bypassed — click to manage
 tracker-firmware-fusion_backend-unknown = Fusion

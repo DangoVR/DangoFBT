@@ -538,6 +538,7 @@ settings-routing-hands-warning = <b>Cảnh báo:</b> Định tuyến bàn tay đ
     Vẫn định tuyến bàn tay đến đó chứ?
 settings-routing-hands-warning-cancel = Hủy
 settings-routing-hands-warning-done = Định tuyến bàn tay
+settings-routing-virtual_hand_suppressed-note = Đầu ra tracker bàn tay ảo sẽ tạm dừng trên các tay đang được Dự phòng theo dõi tay cầm quản lý để tránh trùng lặp tư thế tay trong SteamVR.
 
 ## SteamVR / Monado output settings
 
@@ -564,6 +565,55 @@ settings-driver-velocity = Gửi vận tốc
 settings-driver-velocity-description = Gửi dữ liệu vận tốc tuyến tính và vận tốc góc đến trình điều khiển. Cho phép SteamVR/Monado dự đoán tư thế bộ theo dõi và tương thích với các ứng dụng yêu cầu dữ liệu này.
 settings-driver-keep_output_on_exit = Keep SteamVR tracker output on exit
 settings-driver-keep_output_on_exit-description = Hold the last virtual tracker poses in SteamVR instead of disconnecting them when the app exits or restarts for an update. Applies to the bundled { -app-name } OpenVR driver.
+settings-driver-controller_fallback-group = Dự phòng theo dõi tay cầm
+settings-driver-controller_fallback-description = Điều khiển tay cầm SteamVR bằng các tracker IMU cánh tay và bàn tay đã hiệu chuẩn khi mất hoặc lệch theo dõi quang học. Yêu cầu driver OpenVR tích hợp sẵn của { -app-name }.
+settings-driver-controller_fallback-enable = Bật dự phòng theo dõi tay cầm
+settings-driver-controller_fallback-enable-description = Yêu cầu tracker IMU Bắp tay, Cẳng tay và Bàn tay đã hiệu chuẩn cho mỗi tay được hỗ trợ cùng một kính 6DoF. Thực hiện Đặt lại toàn bộ khi đang cầm tay cầm được theo dõi để ghép độ lệch cố định.
+settings-driver-controller_fallback-deadzone = Vùng chết tư thế
+settings-driver-controller_fallback-deadzone-description = Ngưỡng khoảng cách giữa vị trí từ IMU và vị trí tay cầm trước khi chế độ dự phòng tiếp quản.
+settings-driver-controller_fallback-interpolation = Chuyển giao mượt mà
+settings-driver-controller_fallback-interpolation-description = Hòa trộn mượt vị trí và góc xoay tay cầm khi bắt đầu và kết thúc chế độ dự phòng trong phạm vi nội suy.
+settings-driver-controller_fallback-interpolation_range = Phạm vi nội suy
+settings-driver-controller_fallback-interpolation_range-description = Khoảng cách tối đa áp dụng hòa trộn chuyển giao. Bước nhảy lớn hơn ngưỡng này sẽ chuyển ngay lập tức.
+settings-driver-controller_fallback-left_hand = Tay cầm trái
+settings-driver-controller_fallback-right_hand = Tay cầm phải
+settings-driver-controller_fallback-virtual_hand_suppressed = Đang bật; đã tạm dừng tracker bàn tay ảo để tránh trùng lặp tư thế.
+settings-driver-controller_fallback-hook-peer_unsupported = Driver đang kết nối không hỗ trợ phần mở rộng Dự phòng theo dõi tay cầm. Hãy chuyển sang driver OpenVR tích hợp sẵn của { -app-name }.
+settings-driver-controller_fallback-hook-runtime_unsupported = Không hỗ trợ chặn và thay thế tư thế tay cầm trên kiến trúc nền tảng này.
+settings-driver-controller_fallback-hook-install_failed = Không thể cài đặt hook tư thế tay cầm SteamVR trong phiên này.
+settings-driver-controller_fallback-state-unavailable = Không khả dụng
+settings-driver-controller_fallback-state-checking = Đang kiểm tra
+settings-driver-controller_fallback-state-needs_full_reset = Cần đặt lại toàn bộ
+settings-driver-controller_fallback-state-pairing = Đang ghép nối
+settings-driver-controller_fallback-state-armed = Sẵn sàng
+settings-driver-controller_fallback-state-overriding = Dự phòng đang hoạt động
+settings-driver-controller_fallback-state-recovering = Đang bàn giao lại
+settings-driver-controller_fallback-state-suspended = Tạm ngưng
+settings-driver-controller_fallback-state_desc-unavailable = Chế độ dự phòng hiện không hoạt động cho tay này.
+settings-driver-controller_fallback-state_desc-checking = Đang xác minh hệ tọa độ tay cầm với SteamVR trước khi sẵn sàng.
+settings-driver-controller_fallback-state_desc-needs_full_reset = Thực hiện Đặt lại toàn bộ khi đang cầm tay cầm được theo dõi để ghép độ lệch.
+settings-driver-controller_fallback-state_desc-pairing = Giữ yên tay trong giây lát để khóa độ lệch giữa tay cầm và bàn tay.
+settings-driver-controller_fallback-state_desc-armed = Đang giám sát theo dõi quang học của tay cầm; sẵn sàng tiếp quản khi mất tín hiệu.
+settings-driver-controller_fallback-state_desc-overriding = Đang điều khiển tư thế tay cầm từ các tracker IMU cánh tay và bàn tay của bạn.
+settings-driver-controller_fallback-state_desc-recovering = Đang chuyển mượt trở lại theo dõi tay cầm gốc.
+settings-driver-controller_fallback-state_desc-suspended = Tạm thời dừng do quá trình theo dõi bị tạm dừng hoặc dữ liệu IMU đã cũ.
+settings-driver-controller_fallback-availability-missing_hand_imu = Hãy gán một tracker IMU vật lý cho bàn tay này.
+settings-driver-controller_fallback-availability-missing_arm_imu = Hãy gán tracker IMU vật lý cho Bắp tay và Cẳng tay ở bên này.
+settings-driver-controller_fallback-availability-needs_imu_calibration = Hãy hoàn tất Đặt lại toàn bộ để hiệu chuẩn các IMU cánh tay và bàn tay trước.
+settings-driver-controller_fallback-availability-source_unavailable = Một hoặc nhiều tracker IMU cánh tay/bàn tay đang ngoại tuyến hoặc không khả dụng.
+settings-driver-controller_fallback-availability-no_positional_head = Đang chờ dữ liệu vị trí trực tiếp của kính 6DoF.
+settings-driver-controller_fallback-availability-depends_on_controller = Chuỗi cánh tay đang phụ thuộc vào tay cầm SteamVR; hãy gán IMU vật lý để tránh vòng lặp phản hồi.
+settings-driver-controller_fallback-availability-paused = Quá trình theo dõi hiện đang tạm dừng.
+settings-driver-controller_fallback-availability-reset_in_progress = Đang tiến hành đặt lại.
+settings-driver-controller_fallback-reason-tracking_lost = Mất theo dõi tay cầm gốc; đang điều khiển bằng IMU.
+settings-driver-controller_fallback-reason-stalled = Luồng tư thế tay cầm gốc bị đứng; đang điều khiển bằng IMU.
+settings-driver-controller_fallback-reason-diverged = Tư thế tay cầm lệch quá vùng chết; đang điều khiển bằng IMU.
+settings-driver-controller_fallback-reason-awaiting_native_motion = Di chuyển nhẹ tay cầm trong vùng quan sát để xác nhận theo dõi quang học đã phục hồi.
+settings-driver-controller_fallback-reason-native_model_disagreement = Tay cầm gốc đang di chuyển mượt nhưng không khớp với tư thế IMU; hãy hiệu chuẩn lại bằng Đặt lại toàn bộ.
+settings-driver-controller_fallback-reason-transform_mismatch = Tự kiểm tra hệ tọa độ tay cầm không khớp với tư thế thô của SteamVR; đã tắt ghi đè để đảm bảo an toàn.
+settings-driver-controller_fallback-reason-no_controller = Không phát hiện tay cầm SteamVR nào được kết nối cho tay này.
+settings-driver-controller_fallback-reason-space_unknown = Đang chờ phép biến đổi không gian chơi đứng của SteamVR.
+settings-driver-controller_fallback-reason-source_stale = Luồng tư thế IMU cánh tay/bàn tay đã quá hạn; đã trả quyền điều khiển về theo dõi gốc.
 
 ## Tracker mechanics
 settings-general-mounting_method = Phương pháp hiệu chỉnh hướng đeo
@@ -2485,7 +2535,6 @@ tracker-firmware-cal-outcome-failed = Failed
 tracker-firmware-cal-outcome-cancelled = Cancelled
 tracker-firmware-cal-outcome-skipped = Skipped
 tracker-firmware-cal-outcome-unknown = Unknown
-
 charts-avg = Avg
 charts-radio_window = Radio history window
 common-unavailable = Unavailable
@@ -2495,6 +2544,5 @@ settings-continuous_calibration-status-badge-bypassed = Bypassed
 settings-continuous_calibration-status-text-bypassed = Adjustments are temporarily bypassed; recorded calibration values are held without changing.
 settings-continuous_calibration-tracker-bypassed = Bypassed
 tracker-continuous_calibration-bypassed = Continuous Calibration bypassed
-
 home-continuous_calibration_bypassed_banner = Continuous Calibration is bypassed — click to manage
 tracker-firmware-fusion_backend-unknown = Fusion

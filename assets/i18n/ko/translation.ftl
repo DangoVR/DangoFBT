@@ -538,6 +538,7 @@ settings-routing-hands-warning = <b>경고:</b> 손을 SteamVR/Monado로 라우�
     그래도 손을 이 출력으로 라우팅할까요?
 settings-routing-hands-warning-cancel = 취소
 settings-routing-hands-warning-done = 손 라우팅
+settings-routing-virtual_hand_suppressed-note = SteamVR에서 손 포즈가 중복되는 것을 방지하기 위해, 컨트롤러 트래킹 폴백이 관리하는 손의 가상 손 트래커 출력이 일시 중단됩니다.
 
 ## SteamVR / Monado output settings
 
@@ -564,6 +565,55 @@ settings-driver-velocity = 속도 데이터 전송
 settings-driver-velocity-description = 드라이버에 선속도 및 각속도 데이터를 전송합니다. SteamVR/Monado 트래커 포즈 예측과 이 데이터를 필요로 하는 애플리케이션과의 호환성을 지원합니다.
 settings-driver-keep_output_on_exit = Keep SteamVR tracker output on exit
 settings-driver-keep_output_on_exit-description = Hold the last virtual tracker poses in SteamVR instead of disconnecting them when the app exits or restarts for an update. Applies to the bundled { -app-name } OpenVR driver.
+settings-driver-controller_fallback-group = 컨트롤러 트래킹 폴백
+settings-driver-controller_fallback-description = 광학 컨트롤러 트래킹이 끊기거나 벗어날 때 보정된 팔과 손 IMU 트래커로 SteamVR 컨트롤러를 구동합니다. 기본 제공되는 { -app-name } OpenVR 드라이버가 필요합니다.
+settings-driver-controller_fallback-enable = 컨트롤러 트래킹 폴백 활성화
+settings-driver-controller_fallback-enable-description = 지원되는 각 손에 보정된 상완, 전완, 손 IMU 트래커와 6DoF 헤드셋이 필요합니다. 트래킹 중인 컨트롤러를 쥔 상태로 전체 리셋을 실행해 강체 오프셋을 페어링하세요.
+settings-driver-controller_fallback-deadzone = 포즈 데드존
+settings-driver-controller_fallback-deadzone-description = 폴백이 제어권을 넘겨받기 전까지 허용되는 IMU와 컨트롤러 위치 간의 거리 임계값입니다.
+settings-driver-controller_fallback-interpolation = 부드러운 전환
+settings-driver-controller_fallback-interpolation-description = 보간 범위 내에서 폴백으로 진입하거나 복귀할 때 컨트롤러의 위치와 회전을 부드럽게 블렌딩합니다.
+settings-driver-controller_fallback-interpolation_range = 보간 범위
+settings-driver-controller_fallback-interpolation_range-description = 전환 블렌딩이 적용되는 최대 거리입니다. 이보다 큰 급격한 변화는 즉시 전환됩니다.
+settings-driver-controller_fallback-left_hand = 왼쪽 컨트롤러
+settings-driver-controller_fallback-right_hand = 오른쪽 컨트롤러
+settings-driver-controller_fallback-virtual_hand_suppressed = 활성화됨; 포즈 중복을 막기 위해 가상 손 트래커가 일시 중지되었습니다.
+settings-driver-controller_fallback-hook-peer_unsupported = 연결된 드라이버가 컨트롤러 트래킹 폴백 확장을 지원하지 않습니다. 기본 제공되는 { -app-name } OpenVR 드라이버로 전환하세요.
+settings-driver-controller_fallback-hook-runtime_unsupported = 이 플랫폼 아키텍처에서는 컨트롤러 포즈 가로채기가 지원되지 않습니다.
+settings-driver-controller_fallback-hook-install_failed = 이 SteamVR 세션에 컨트롤러 포즈 후크를 설치할 수 없습니다.
+settings-driver-controller_fallback-state-unavailable = 사용 불가
+settings-driver-controller_fallback-state-checking = 확인 중
+settings-driver-controller_fallback-state-needs_full_reset = 전체 리셋 필요
+settings-driver-controller_fallback-state-pairing = 페어링 중
+settings-driver-controller_fallback-state-armed = 대기 중
+settings-driver-controller_fallback-state-overriding = 폴백 활성
+settings-driver-controller_fallback-state-recovering = 복귀 전환 중
+settings-driver-controller_fallback-state-suspended = 일시 중단됨
+settings-driver-controller_fallback-state_desc-unavailable = 이 손에는 폴백이 활성화되어 있지 않습니다.
+settings-driver-controller_fallback-state_desc-checking = 대기 상태로 전환하기 전에 SteamVR과 컨트롤러 좌표계를 검증하고 있습니다.
+settings-driver-controller_fallback-state_desc-needs_full_reset = 트래킹 중인 컨트롤러를 쥔 채로 전체 리셋을 실행해 오프셋을 페어링하세요.
+settings-driver-controller_fallback-state_desc-pairing = 컨트롤러와 손 사이의 오프셋을 고정할 수 있도록 잠시 움직이지 말고 유지하세요.
+settings-driver-controller_fallback-state_desc-armed = 광학 컨트롤러 트래킹을 모니터링 중이며, 끊기면 즉시 인계할 준비가 되었습니다.
+settings-driver-controller_fallback-state_desc-overriding = 팔과 손 IMU 트래커로 컨트롤러 포즈를 구동하고 있습니다.
+settings-driver-controller_fallback-state_desc-recovering = 네이티브 컨트롤러 트래킹으로 부드럽게 블렌딩하여 되돌리는 중입니다.
+settings-driver-controller_fallback-state_desc-suspended = 트래킹이 일시 중지되었거나 IMU 데이터가 오래되어 일시 중단되었습니다.
+settings-driver-controller_fallback-availability-missing_hand_imu = 이 손에 물리적 IMU 트래커를 할당하세요.
+settings-driver-controller_fallback-availability-missing_arm_imu = 이쪽에 물리적 상완 및 전완 IMU 트래커를 할당하세요.
+settings-driver-controller_fallback-availability-needs_imu_calibration = 먼저 전체 리셋을 완료해 팔과 손 IMU를 보정하세요.
+settings-driver-controller_fallback-availability-source_unavailable = 하나 이상의 팔/손 IMU 트래커가 오프라인이거나 사용할 수 없습니다.
+settings-driver-controller_fallback-availability-no_positional_head = 유효한 6DoF 헤드셋 위치 데이터를 기다리는 중입니다.
+settings-driver-controller_fallback-availability-depends_on_controller = 팔 체인이 SteamVR 컨트롤러에 의존하고 있습니다. 피드백 루프를 피하려면 물리적 IMU를 할당하세요.
+settings-driver-controller_fallback-availability-paused = 트래킹이 현재 일시 중지되어 있습니다.
+settings-driver-controller_fallback-availability-reset_in_progress = 리셋이 진행 중입니다.
+settings-driver-controller_fallback-reason-tracking_lost = 네이티브 컨트롤러 트래킹이 손실되어 IMU로 구동합니다.
+settings-driver-controller_fallback-reason-stalled = 네이티브 컨트롤러 포즈 스트림이 멈춰 IMU로 구동합니다.
+settings-driver-controller_fallback-reason-diverged = 컨트롤러 포즈가 데드존을 벗어나 IMU로 구동합니다.
+settings-driver-controller_fallback-reason-awaiting_native_motion = 광학 트래킹 복구를 확인하려면 시야 내에서 컨트롤러를 살짝 움직이세요.
+settings-driver-controller_fallback-reason-native_model_disagreement = 네이티브 컨트롤러가 부드럽게 움직이고 있으나 IMU 포즈와 일치하지 않습니다. 전체 리셋으로 다시 보정하세요.
+settings-driver-controller_fallback-reason-transform_mismatch = 컨트롤러 좌표계 자체 검사가 SteamVR 원본 포즈와 일치하지 않아 안전을 위해 오버라이드가 비활성화되었습니다.
+settings-driver-controller_fallback-reason-no_controller = 이 손에 연결된 SteamVR 컨트롤러가 감지되지 않았습니다.
+settings-driver-controller_fallback-reason-space_unknown = SteamVR 스탠딩 플레이 공간 변환을 기다리는 중입니다.
+settings-driver-controller_fallback-reason-source_stale = 팔/손 IMU 포즈 스트림이 오래되어 네이티브 트래킹으로 넘겼습니다.
 
 ## Tracker mechanics
 settings-general-mounting_method = 장착 방향 캘리브레이션 방식
@@ -2473,7 +2523,6 @@ tracker-firmware-cal-outcome-failed = 실패
 tracker-firmware-cal-outcome-cancelled = 취소됨
 tracker-firmware-cal-outcome-skipped = 건너뜀
 tracker-firmware-cal-outcome-unknown = 알 수 없음
-
 charts-avg = Avg
 charts-radio_window = Radio history window
 common-unavailable = Unavailable
@@ -2483,6 +2532,5 @@ settings-continuous_calibration-status-badge-bypassed = Bypassed
 settings-continuous_calibration-status-text-bypassed = Adjustments are temporarily bypassed; recorded calibration values are held without changing.
 settings-continuous_calibration-tracker-bypassed = Bypassed
 tracker-continuous_calibration-bypassed = Continuous Calibration bypassed
-
 home-continuous_calibration_bypassed_banner = Continuous Calibration is bypassed — click to manage
 tracker-firmware-fusion_backend-unknown = Fusion

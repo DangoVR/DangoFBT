@@ -539,6 +539,7 @@ settings-routing-hands-warning = <b>警告：</b>將手部路由至 SteamVR / Mo
     仍要將手部路由至該處嗎？
 settings-routing-hands-warning-cancel = 取消
 settings-routing-hands-warning-done = 路由手部追蹤器
+settings-routing-virtual_hand_suppressed-note = 控制器追蹤回退接管期間，對應手部的虛擬手部追蹤器輸出會暫時停用，以避免 SteamVR 中出現重複手部姿態。
 
 ## SteamVR / Monado output settings
 
@@ -565,6 +566,55 @@ settings-driver-velocity = 傳送速度
 settings-driver-velocity-description = 傳送直線速度與角速度到驅動程式，以允許 SteamVR/Monado 預測姿勢，與保持支援此資料類型的應用程式的相容性。
 settings-driver-keep_output_on_exit = 退出時保持 SteamVR 追蹤器輸出
 settings-driver-keep_output_on_exit-description = 退出或升級重啟應用時，在 SteamVR 中保持虛擬追蹤器連線與最後姿態，避免遊戲內追蹤器斷開重置。僅對內建的 { -app-name } OpenVR 驅動生效。
+settings-driver-controller_fallback-group = 控制器追蹤回退
+settings-driver-controller_fallback-description = 當控制器光學追蹤遺失或偏離時，使用已校準的上臂、前臂與手部 IMU 追蹤器驅動 SteamVR 控制器。需要內建的 { -app-name } OpenVR 驅動程式。
+settings-driver-controller_fallback-enable = 啟用控制器追蹤回退
+settings-driver-controller_fallback-enable-description = 每側支援的手部需配備已校準的上臂、前臂與手部 IMU 追蹤器，並搭配 6DoF 頭顯。握持已追蹤的控制器執行一次完全重設，即可配對剛體偏移。
+settings-driver-controller_fallback-deadzone = 姿態死區
+settings-driver-controller_fallback-deadzone-description = IMU 與控制器位置之間的距離閾值，超出後即由回退機制接管。
+settings-driver-controller_fallback-interpolation = 平滑交接
+settings-driver-controller_fallback-interpolation-description = 在插值範圍內進入或退出回退接管時，平滑混合控制器的位置與旋轉。
+settings-driver-controller_fallback-interpolation_range = 插值範圍
+settings-driver-controller_fallback-interpolation_range-description = 套用交接平滑混合的最大距離；超過此距離的跳變會立即切換。
+settings-driver-controller_fallback-left_hand = 左控制器
+settings-driver-controller_fallback-right_hand = 右控制器
+settings-driver-controller_fallback-virtual_hand_suppressed = 運作中；已暫停虛擬手部追蹤器以避免重複姿態。
+settings-driver-controller_fallback-hook-peer_unsupported = 目前連線的驅動程式不支援控制器追蹤回退擴充功能。請切換至內建的 { -app-name } OpenVR 驅動程式。
+settings-driver-controller_fallback-hook-runtime_unsupported = 此平台架構不支援控制器姿態攔截功能。
+settings-driver-controller_fallback-hook-install_failed = 無法在目前的 SteamVR 工作階段中安裝控制器姿態掛鉤。
+settings-driver-controller_fallback-state-unavailable = 無法使用
+settings-driver-controller_fallback-state-checking = 檢查中
+settings-driver-controller_fallback-state-needs_full_reset = 需要完全重設
+settings-driver-controller_fallback-state-pairing = 配對中
+settings-driver-controller_fallback-state-armed = 待命監控
+settings-driver-controller_fallback-state-overriding = 回退接管中
+settings-driver-controller_fallback-state-recovering = 恢復交接中
+settings-driver-controller_fallback-state-suspended = 已暫停
+settings-driver-controller_fallback-state_desc-unavailable = 此手部目前未啟用回退機制。
+settings-driver-controller_fallback-state_desc-checking = 正在於待命前驗證控制器座標系與 SteamVR 的一致性。
+settings-driver-controller_fallback-state_desc-needs_full_reset = 請握持已追蹤的控制器執行一次完全重設以配對偏移。
+settings-driver-controller_fallback-state_desc-pairing = 請短暫保持穩定以鎖定控制器與手部之間的偏移。
+settings-driver-controller_fallback-state_desc-armed = 正在監控控制器光學追蹤，遺失時將隨時接管。
+settings-driver-controller_fallback-state_desc-overriding = 正在使用您的手臂與手部 IMU 追蹤器驅動控制器姿態。
+settings-driver-controller_fallback-state_desc-recovering = 正在平滑混合並交回原生控制器追蹤。
+settings-driver-controller_fallback-state_desc-suspended = 因追蹤已暫停或 IMU 資料過期而暫時掛起。
+settings-driver-controller_fallback-availability-missing_hand_imu = 請為此手部分配一個實體 IMU 追蹤器。
+settings-driver-controller_fallback-availability-missing_arm_imu = 請為此側分配實體上臂與前臂 IMU 追蹤器。
+settings-driver-controller_fallback-availability-needs_imu_calibration = 請先執行一次完全重設，以校準手臂與手部 IMU。
+settings-driver-controller_fallback-availability-source_unavailable = 此側有一個或多個手臂／手部 IMU 追蹤器處於離線或不可用狀態。
+settings-driver-controller_fallback-availability-no_positional_head = 正在等待即時的 6DoF 頭顯位置資料。
+settings-driver-controller_fallback-availability-depends_on_controller = 手臂鏈依賴 SteamVR 控制器輸入；請分配實體 IMU 以避免回饋迴路。
+settings-driver-controller_fallback-availability-paused = 目前追蹤已暫停。
+settings-driver-controller_fallback-availability-reset_in_progress = 正在執行重設。
+settings-driver-controller_fallback-reason-tracking_lost = 原生控制器追蹤遺失；改由 IMU 驅動。
+settings-driver-controller_fallback-reason-stalled = 原生控制器姿態串流停滯；改由 IMU 驅動。
+settings-driver-controller_fallback-reason-diverged = 控制器姿態偏離超出死區；改由 IMU 驅動。
+settings-driver-controller_fallback-reason-awaiting_native_motion = 請在追蹤視野內輕微移動控制器，以確認光學追蹤已恢復。
+settings-driver-controller_fallback-reason-native_model_disagreement = 原生控制器移動平順，但與 IMU 姿態不一致；請執行完全重設重新校準。
+settings-driver-controller_fallback-reason-transform_mismatch = 控制器座標系自我檢查與 SteamVR 原始姿態不符；為安全起見已停用接管。
+settings-driver-controller_fallback-reason-no_controller = 未偵測到此手部已連線的 SteamVR 控制器。
+settings-driver-controller_fallback-reason-space_unknown = 正在等待 SteamVR 站立遊玩空間的座標變換。
+settings-driver-controller_fallback-reason-source_stale = 手臂／手部 IMU 姿態串流已過期；已交回原生追蹤。
 
 ## Tracker mechanics
 settings-general-mounting_method = 配戴校正方法
@@ -2475,7 +2525,6 @@ tracker-firmware-cal-outcome-failed = 失敗
 tracker-firmware-cal-outcome-cancelled = 已取消
 tracker-firmware-cal-outcome-skipped = 已略過
 tracker-firmware-cal-outcome-unknown = 未知
-
 charts-avg = 均值
 charts-radio_window = 無線歷史時間視窗
 common-unavailable = 無法使用
@@ -2485,6 +2534,5 @@ settings-continuous_calibration-status-badge-bypassed = 已略過
 settings-continuous_calibration-status-text-bypassed = 校正調整已暫時略過；已記錄的校正值將原樣保留且不會更新。
 settings-continuous_calibration-tracker-bypassed = 已略過
 tracker-continuous_calibration-bypassed = 持續校正已略過
-
 home-continuous_calibration_bypassed_banner = 持續校正已略過調整 — 點擊前往管理
 tracker-firmware-fusion_backend-unknown = 融合

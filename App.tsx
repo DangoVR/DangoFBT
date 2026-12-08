@@ -424,6 +424,8 @@ export function App(props: AppProps) {
         onShortcutRecordingChange: (recording) => shortcutRecording.set(recording),
         setBoneRouting: (bones, output, enabled, epoch) =>
           nativeHandle.session.setBoneRouting([...bones], output, enabled, epoch),
+        setDriverFallbackSettings: (patch, epoch) =>
+          nativeHandle.session.setDriverFallbackSettings(patch, epoch),
         setVmcAvatarGlb: (name, bytes, epoch) => nativeHandle.session.setVmcAvatarGlb(name, bytes, epoch),
         addVmcAvatarGlb: (name, bytes, epoch) => nativeHandle.session.addVmcAvatarGlb(name, bytes, epoch),
         selectVmcAvatar: (id, epoch) => nativeHandle.session.selectVmcAvatar(id, epoch),

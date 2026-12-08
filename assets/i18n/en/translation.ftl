@@ -573,6 +573,7 @@ settings-routing-hands-warning = <b>Warning:</b> Routing your hands to SteamVR/M
     Route hands there anyway?
 settings-routing-hands-warning-cancel = Cancel
 settings-routing-hands-warning-done = Route hands
+settings-routing-virtual_hand_suppressed-note = Virtual hand tracker output is temporarily paused on hands managed by Controller Tracking Fallback to avoid duplicate hand poses in SteamVR.
 
 ## SteamVR / Monado output settings
 
@@ -599,6 +600,55 @@ settings-driver-velocity = Send velocity
 settings-driver-velocity-description = Send linear and angular velocity data to the driver. Allows SteamVR/Monado tracker pose prediction and compatibility with applications that expect this data.
 settings-driver-keep_output_on_exit = Keep SteamVR tracker output on exit
 settings-driver-keep_output_on_exit-description = Hold the last virtual tracker poses in SteamVR instead of disconnecting them when the app exits or restarts for an update. Applies to the bundled { -app-name } OpenVR driver.
+settings-driver-controller_fallback-group = Controller tracking fallback
+settings-driver-controller_fallback-description = Drive SteamVR controllers from calibrated arm and hand IMU trackers when optical controller tracking is lost or diverges. Requires the bundled { -app-name } OpenVR driver.
+settings-driver-controller_fallback-enable = Enable controller tracking fallback
+settings-driver-controller_fallback-enable-description = Requires calibrated Upper Arm, Lower Arm, and Hand IMU trackers on each supported hand plus a 6DoF headset. Run a Full reset while holding your tracked controllers to pair the rigid offset.
+settings-driver-controller_fallback-deadzone = Pose deadzone
+settings-driver-controller_fallback-deadzone-description = Distance threshold between IMU and controller position before fallback takes over.
+settings-driver-controller_fallback-interpolation = Smooth handover
+settings-driver-controller_fallback-interpolation-description = Blend controller position and rotation smoothly when entering and leaving fallback within the interpolation range.
+settings-driver-controller_fallback-interpolation_range = Interpolation range
+settings-driver-controller_fallback-interpolation_range-description = Maximum distance across which handover blending is applied. Jumps larger than this snap immediately.
+settings-driver-controller_fallback-left_hand = Left controller
+settings-driver-controller_fallback-right_hand = Right controller
+settings-driver-controller_fallback-virtual_hand_suppressed = Active; virtual hand tracker paused to avoid duplicate poses.
+settings-driver-controller_fallback-hook-peer_unsupported = The connected driver does not support Controller Tracking Fallback extensions. Switch to the bundled { -app-name } OpenVR driver.
+settings-driver-controller_fallback-hook-runtime_unsupported = Controller pose interception is not supported on this platform architecture.
+settings-driver-controller_fallback-hook-install_failed = Could not install the SteamVR controller pose hook in this session.
+settings-driver-controller_fallback-state-unavailable = Unavailable
+settings-driver-controller_fallback-state-checking = Checking
+settings-driver-controller_fallback-state-needs_full_reset = Needs full reset
+settings-driver-controller_fallback-state-pairing = Pairing
+settings-driver-controller_fallback-state-armed = Armed
+settings-driver-controller_fallback-state-overriding = Fallback active
+settings-driver-controller_fallback-state-recovering = Handing back
+settings-driver-controller_fallback-state-suspended = Suspended
+settings-driver-controller_fallback-state_desc-unavailable = Fallback is not active for this hand.
+settings-driver-controller_fallback-state_desc-checking = Verifying controller coordinate frame against SteamVR before arming.
+settings-driver-controller_fallback-state_desc-needs_full_reset = Run a Full reset while holding the tracked controller to pair the offset.
+settings-driver-controller_fallback-state_desc-pairing = Hold steady briefly to lock the controller-to-hand offset.
+settings-driver-controller_fallback-state_desc-armed = Monitoring optical controller tracking; ready to take over on loss.
+settings-driver-controller_fallback-state_desc-overriding = Driving the controller pose from your arm and hand IMU trackers.
+settings-driver-controller_fallback-state_desc-recovering = Blending smoothly back to native controller tracking.
+settings-driver-controller_fallback-state_desc-suspended = Temporarily paused while tracking is paused or IMU data is stale.
+settings-driver-controller_fallback-availability-missing_hand_imu = Assign a physical IMU tracker to this hand.
+settings-driver-controller_fallback-availability-missing_arm_imu = Assign physical Upper Arm and Lower Arm IMU trackers on this side.
+settings-driver-controller_fallback-availability-needs_imu_calibration = Complete a Full reset to calibrate the arm and hand IMUs first.
+settings-driver-controller_fallback-availability-source_unavailable = One or more arm/hand IMU trackers are offline or unavailable.
+settings-driver-controller_fallback-availability-no_positional_head = Waiting for a live 6DoF headset position.
+settings-driver-controller_fallback-availability-depends_on_controller = Arm chain depends on a SteamVR controller; assign physical IMUs to avoid a feedback loop.
+settings-driver-controller_fallback-availability-paused = Tracking is currently paused.
+settings-driver-controller_fallback-availability-reset_in_progress = Reset in progress.
+settings-driver-controller_fallback-reason-tracking_lost = Native controller tracking lost; driving from IMUs.
+settings-driver-controller_fallback-reason-stalled = Native controller pose stream stalled; driving from IMUs.
+settings-driver-controller_fallback-reason-diverged = Controller pose diverged beyond deadzone; driving from IMUs.
+settings-driver-controller_fallback-reason-awaiting_native_motion = Move the controller slightly in view to confirm optical tracking recovered.
+settings-driver-controller_fallback-reason-native_model_disagreement = Native controller is moving smoothly but disagrees with IMU pose; recalibrate with a Full reset.
+settings-driver-controller_fallback-reason-transform_mismatch = Controller frame self-check did not match SteamVR raw poses; override disabled for safety.
+settings-driver-controller_fallback-reason-no_controller = No connected SteamVR controller detected for this hand.
+settings-driver-controller_fallback-reason-space_unknown = Waiting for SteamVR standing playspace transform.
+settings-driver-controller_fallback-reason-source_stale = Arm/hand IMU pose stream became stale; handed back to native tracking.
 
 ## Tracker mechanics
 settings-general-mounting_method = Mounting calibration method

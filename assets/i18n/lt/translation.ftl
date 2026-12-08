@@ -545,6 +545,7 @@ settings-routing-hands-warning = <b>Įspėjimas:</b> nukreipus rankas į SteamVR
     Vis tiek nukreipti rankas ten?
 settings-routing-hands-warning-cancel = Atšaukti
 settings-routing-hands-warning-done = Nukreipti rankas
+settings-routing-virtual_hand_suppressed-note = Virtualaus rankos sekiklio išvestis laikinai pristabdoma tose rankose, kurias valdo Valdiklio sekimo atsarginis režimas, kad SteamVR nesidubliuotų rankų pozos.
 
 ## SteamVR / Monado output settings
 
@@ -571,6 +572,55 @@ settings-driver-velocity = Siųsti greitį
 settings-driver-velocity-description = Siųsti linijinio ir kampinio greičio duomenis tvarkyklei. Tai leidžia SteamVR / Monado numatyti sekiklių pozas ir užtikrina suderinamumą su programomis, kurioms šių duomenų reikia.
 settings-driver-keep_output_on_exit = Keep SteamVR tracker output on exit
 settings-driver-keep_output_on_exit-description = Hold the last virtual tracker poses in SteamVR instead of disconnecting them when the app exits or restarts for an update. Applies to the bundled { -app-name } OpenVR driver.
+settings-driver-controller_fallback-group = Valdiklio sekimo atsarginis režimas
+settings-driver-controller_fallback-description = Valdykite SteamVR valdiklius pagal sukalibruotus rankos ir plaštakos IMU sekiklius, kai prarandamas arba nukrypsta optinis valdiklio sekimas. Reikalinga integruota { -app-name } OpenVR tvarkyklė.
+settings-driver-controller_fallback-enable = Įjungti valdiklio sekimo atsarginį režimą
+settings-driver-controller_fallback-enable-description = Kiekvienai palaikomai rankai reikalingi sukalibruoti žasto, dilbio ir rankos IMU sekikliai bei 6DoF akiniai. Laikydami sekamus valdiklius atlikite Pilną atstatymą, kad susietumėte standųjį poslinkį.
+settings-driver-controller_fallback-deadzone = Padėties negyvoji zona
+settings-driver-controller_fallback-deadzone-description = Atstumo slenkstis tarp IMU ir valdiklio padėties, kurį viršijus perima atsarginis režimas.
+settings-driver-controller_fallback-interpolation = Sklandus perdavimas
+settings-driver-controller_fallback-interpolation-description = Sklandžiai suliekite valdiklio padėtį ir pasukimą pereidami į atsarginį režimą ir iš jo interpoliacijos diapazone.
+settings-driver-controller_fallback-interpolation_range = Interpoliacijos diapazonas
+settings-driver-controller_fallback-interpolation_range-description = Didžiausias atstumas, kuriame taikomas perdavimo suliejimas. Didesni šuoliai perjungiami iš karto.
+settings-driver-controller_fallback-left_hand = Kairysis valdiklis
+settings-driver-controller_fallback-right_hand = Dešinysis valdiklis
+settings-driver-controller_fallback-virtual_hand_suppressed = Aktyvu; virtualus rankos sekiklis pristabdytas, kad nesidubliuotų pozos.
+settings-driver-controller_fallback-hook-peer_unsupported = Prijungta tvarkyklė nepalaiko Valdiklio sekimo atsarginio režimo plėtinių. Perjunkite į integruotą { -app-name } OpenVR tvarkyklę.
+settings-driver-controller_fallback-hook-runtime_unsupported = Valdiklio pozos perėmimas šioje platformos architektūroje nepalaikomas.
+settings-driver-controller_fallback-hook-install_failed = Nepavyko įdiegti SteamVR valdiklio pozos perėmimo kablio šioje sesijoje.
+settings-driver-controller_fallback-state-unavailable = Nepasiekiama
+settings-driver-controller_fallback-state-checking = Tikrinama
+settings-driver-controller_fallback-state-needs_full_reset = Reikia pilno atstatymo
+settings-driver-controller_fallback-state-pairing = Susiejama
+settings-driver-controller_fallback-state-armed = Parengta
+settings-driver-controller_fallback-state-overriding = Atsarginis režimas aktyvus
+settings-driver-controller_fallback-state-recovering = Grąžinama kontrolė
+settings-driver-controller_fallback-state-suspended = Pristabdyta
+settings-driver-controller_fallback-state_desc-unavailable = Šiai rankai atsarginis režimas neaktyvus.
+settings-driver-controller_fallback-state_desc-checking = Prieš parengiant tikrinama valdiklio koordinačių sistema su SteamVR.
+settings-driver-controller_fallback-state_desc-needs_full_reset = Laikydami sekamą valdiklį atlikite Pilną atstatymą, kad susietumėte poslinkį.
+settings-driver-controller_fallback-state_desc-pairing = Trumpam laikykite ranką stabiliai, kad užfiksuotumėte valdiklio ir rankos poslinkį.
+settings-driver-controller_fallback-state_desc-armed = Stebimas optinis valdiklio sekimas; parengta perimti praradus ryšį.
+settings-driver-controller_fallback-state_desc-overriding = Valdiklio poza valdoma iš jūsų rankos ir plaštakos IMU sekiklių.
+settings-driver-controller_fallback-state_desc-recovering = Sklandžiai grąžinama į įprastą valdiklio sekimą.
+settings-driver-controller_fallback-state_desc-suspended = Laikinai pristabdyta, kol sekimas sustabdytas arba IMU duomenys pasenę.
+settings-driver-controller_fallback-availability-missing_hand_imu = Priskirkite šiai rankai fizinį IMU sekiklį.
+settings-driver-controller_fallback-availability-missing_arm_imu = Priskirkite šiai pusei fizinius žasto ir dilbio IMU sekiklius.
+settings-driver-controller_fallback-availability-needs_imu_calibration = Pirmiausia atlikite Pilną atstatymą, kad sukalibruotumėte rankos ir plaštakos IMU.
+settings-driver-controller_fallback-availability-source_unavailable = Vienas ar keli rankos / plaštakos IMU sekikliai yra neprisijungę arba nepasiekiami.
+settings-driver-controller_fallback-availability-no_positional_head = Laukiama tiesioginės 6DoF akinių padėties.
+settings-driver-controller_fallback-availability-depends_on_controller = Rankos grandinė priklauso nuo SteamVR valdiklio; priskirkite fizinius IMU, kad išvengtumėte grįžtamojo ryšio kilpos.
+settings-driver-controller_fallback-availability-paused = Sekimas šiuo metu pristabdytas.
+settings-driver-controller_fallback-availability-reset_in_progress = Vykdomas atstatymas.
+settings-driver-controller_fallback-reason-tracking_lost = Įprastas valdiklio sekimas prarastas; valdoma per IMU.
+settings-driver-controller_fallback-reason-stalled = Įprasto valdiklio pozos srautas sustojo; valdoma per IMU.
+settings-driver-controller_fallback-reason-diverged = Valdiklio poza nukrypo už negyvosios zonos; valdoma per IMU.
+settings-driver-controller_fallback-reason-awaiting_native_motion = Švelniai pajudinkite valdiklį matymo lauke, kad patvirtintumėte optinio sekimo atsigavimą.
+settings-driver-controller_fallback-reason-native_model_disagreement = Įprastas valdiklis juda sklandžiai, tačiau nesutampa su IMU poza; iš naujo sukalibruokite Pilnu atstatymu.
+settings-driver-controller_fallback-reason-transform_mismatch = Valdiklio koordinačių savitikra nesutapo su neapdorotomis SteamVR pozomis; perėmimas išjungtas saugumo sumetimais.
+settings-driver-controller_fallback-reason-no_controller = Šiai rankai nerastas joks prijungtas SteamVR valdiklis.
+settings-driver-controller_fallback-reason-space_unknown = Laukiama SteamVR stovimos žaidimo erdvės transformacijos.
+settings-driver-controller_fallback-reason-source_stale = Rankos / plaštakos IMU pozos srautas paseno; valdymas grąžintas įprastam sekimui.
 
 ## Tracker mechanics
 settings-general-mounting_method = Tvirtinimo kalibravimo būdas
@@ -2587,7 +2637,6 @@ tracker-firmware-cal-outcome-failed = Failed
 tracker-firmware-cal-outcome-cancelled = Cancelled
 tracker-firmware-cal-outcome-skipped = Skipped
 tracker-firmware-cal-outcome-unknown = Unknown
-
 charts-avg = Avg
 charts-radio_window = Radio history window
 common-unavailable = Unavailable
@@ -2597,6 +2646,5 @@ settings-continuous_calibration-status-badge-bypassed = Bypassed
 settings-continuous_calibration-status-text-bypassed = Adjustments are temporarily bypassed; recorded calibration values are held without changing.
 settings-continuous_calibration-tracker-bypassed = Bypassed
 tracker-continuous_calibration-bypassed = Continuous Calibration bypassed
-
 home-continuous_calibration_bypassed_banner = Continuous Calibration is bypassed — click to manage
 tracker-firmware-fusion_backend-unknown = Fusion

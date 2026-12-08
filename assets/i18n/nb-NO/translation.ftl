@@ -542,6 +542,7 @@ settings-routing-hands-warning = <b>Advarsel:</b> Å rute hendene dine til Steam
     Rute hender dit likevel?
 settings-routing-hands-warning-cancel = Avslutt
 settings-routing-hands-warning-done = Rute hender
+settings-routing-virtual_hand_suppressed-note = Utdata fra virtuell håndsporer er midlertidig satt på pause på hender som styres av reservesporing for kontrollere, for å unngå dupliserte håndposisjoner i SteamVR.
 
 ## SteamVR / Monado output settings
 
@@ -568,6 +569,55 @@ settings-driver-velocity = Send hastighet
 settings-driver-velocity-description = Send data for lineær hastighet og vinkelhastighet til driveren. Muliggjør posisjonsforutsigelse for SteamVR/Monado-trackere og kompatibilitet med programmer som forventer slike data.
 settings-driver-keep_output_on_exit = Keep SteamVR tracker output on exit
 settings-driver-keep_output_on_exit-description = Hold the last virtual tracker poses in SteamVR instead of disconnecting them when the app exits or restarts for an update. Applies to the bundled { -app-name } OpenVR driver.
+settings-driver-controller_fallback-group = Reservesporing for kontrollere
+settings-driver-controller_fallback-description = Styr SteamVR-kontrollere fra kalibrerte arm- og hånd-IMU-sporere når optisk kontrollersporing faller ut eller avviker. Krever den medfølgende { -app-name } OpenVR-driveren.
+settings-driver-controller_fallback-enable = Aktiver reservesporing for kontrollere
+settings-driver-controller_fallback-enable-description = Krever kalibrerte IMU-sporere for overarm, underarm og hånd på hver støttet hånd samt et 6DoF-hodesett. Kjør en full tilbakestilling mens du holder de sporede kontrollerne for å pare den faste forskyvningen.
+settings-driver-controller_fallback-deadzone = Dødsone for posisjon
+settings-driver-controller_fallback-deadzone-description = Avstandsterskel mellom IMU- og kontrollerposisjon før reservesporing tar over.
+settings-driver-controller_fallback-interpolation = Jevn overlevering
+settings-driver-controller_fallback-interpolation-description = Blander kontrollerens posisjon og rotasjon jevnt når reservesporing aktiveres og avsluttes innenfor interpoleringsområdet.
+settings-driver-controller_fallback-interpolation_range = Interpoleringsområde
+settings-driver-controller_fallback-interpolation_range-description = Maksimal avstand der jevn overleveringsblanding brukes. Hopp større enn dette byttes umiddelbart.
+settings-driver-controller_fallback-left_hand = Venstre kontroller
+settings-driver-controller_fallback-right_hand = Høyre kontroller
+settings-driver-controller_fallback-virtual_hand_suppressed = Aktiv; virtuell håndsporer satt på pause for å unngå dupliserte posisjoner.
+settings-driver-controller_fallback-hook-peer_unsupported = Den tilkoblede driveren støtter ikke utvidelser for reservesporing av kontrollere. Bytt til den medfølgende { -app-name } OpenVR-driveren.
+settings-driver-controller_fallback-hook-runtime_unsupported = Avskjæring av kontrollerposisjon støttes ikke på denne plattformarkitekturen.
+settings-driver-controller_fallback-hook-install_failed = Kunne ikke installere SteamVR-kroken for kontrollerposisjon i denne økten.
+settings-driver-controller_fallback-state-unavailable = Utilgjengelig
+settings-driver-controller_fallback-state-checking = Kontrollerer
+settings-driver-controller_fallback-state-needs_full_reset = Trenger full tilbakestilling
+settings-driver-controller_fallback-state-pairing = Parer
+settings-driver-controller_fallback-state-armed = Klar
+settings-driver-controller_fallback-state-overriding = Reserve aktiv
+settings-driver-controller_fallback-state-recovering = Gir tilbake
+settings-driver-controller_fallback-state-suspended = Satt på pause
+settings-driver-controller_fallback-state_desc-unavailable = Reservesporing er ikke aktiv for denne hånden.
+settings-driver-controller_fallback-state_desc-checking = Verifiserer kontrollerens koordinatsystem mot SteamVR før aktivering.
+settings-driver-controller_fallback-state_desc-needs_full_reset = Kjør en full tilbakestilling mens du holder den sporede kontrolleren for å pare forskyvningen.
+settings-driver-controller_fallback-state_desc-pairing = Hold i ro et kort øyeblikk for å låse forskyvningen mellom kontroller og hånd.
+settings-driver-controller_fallback-state_desc-armed = Overvåker optisk kontrollersporing; klar til å ta over ved bortfall.
+settings-driver-controller_fallback-state_desc-overriding = Styrer kontrollerens posisjon og rotasjon fra arm- og hånd-IMU-sporerne dine.
+settings-driver-controller_fallback-state_desc-recovering = Blander jevnt tilbake til innebygd kontrollersporing.
+settings-driver-controller_fallback-state_desc-suspended = Midlertidig satt på pause mens sporing er pauset eller IMU-data er utdaterte.
+settings-driver-controller_fallback-availability-missing_hand_imu = Tilordne en fysisk IMU-sporer til denne hånden.
+settings-driver-controller_fallback-availability-missing_arm_imu = Tilordne fysiske IMU-sporere for overarm og underarm på denne siden.
+settings-driver-controller_fallback-availability-needs_imu_calibration = Fullfør en full tilbakestilling for å kalibrere arm- og hånd-IMU-ene først.
+settings-driver-controller_fallback-availability-source_unavailable = Én eller flere arm-/hånd-IMU-sporere er frakoblet eller utilgjengelige.
+settings-driver-controller_fallback-availability-no_positional_head = Venter på en aktiv 6DoF-hodesettposisjon.
+settings-driver-controller_fallback-availability-depends_on_controller = Armkjeden avhenger av en SteamVR-kontroller; tilordne fysiske IMU-er for å unngå en tilbakekoblingssløyfe.
+settings-driver-controller_fallback-availability-paused = Sporing er for øyeblikket satt på pause.
+settings-driver-controller_fallback-availability-reset_in_progress = Tilbakestilling pågår.
+settings-driver-controller_fallback-reason-tracking_lost = Innebygd kontrollersporing tapt; styrer fra IMU-er.
+settings-driver-controller_fallback-reason-stalled = Posisjonsstrømmen fra innebygd kontroller stoppet opp; styrer fra IMU-er.
+settings-driver-controller_fallback-reason-diverged = Kontrollerposisjonen avvek utenfor dødsonen; styrer fra IMU-er.
+settings-driver-controller_fallback-reason-awaiting_native_motion = Beveg kontrolleren lett i synsfeltet for å bekrefte at optisk sporing er gjenopprettet.
+settings-driver-controller_fallback-reason-native_model_disagreement = Innebygd kontroller beveger seg jevnt, men stemmer ikke overens med IMU-posisjonen; kalibrer på nytt med en full tilbakestilling.
+settings-driver-controller_fallback-reason-transform_mismatch = Selvkontrollen av kontrollerens koordinatsystem samsvarte ikke med råposisjoner i SteamVR; overstyring deaktivert av sikkerhetshensyn.
+settings-driver-controller_fallback-reason-no_controller = Ingen tilkoblet SteamVR-kontroller funnet for denne hånden.
+settings-driver-controller_fallback-reason-space_unknown = Venter på SteamVR-transformasjon for stående spillområde.
+settings-driver-controller_fallback-reason-source_stale = Posisjonsstrømmen fra arm-/hånd-IMU ble utdatert; overlot styringen tilbake til innebygd sporing.
 
 ## Tracker mechanics
 settings-general-mounting_method = Metode for monteringskalibrering
@@ -2537,7 +2587,6 @@ tracker-firmware-cal-outcome-failed = Failed
 tracker-firmware-cal-outcome-cancelled = Cancelled
 tracker-firmware-cal-outcome-skipped = Skipped
 tracker-firmware-cal-outcome-unknown = Unknown
-
 charts-avg = Avg
 charts-radio_window = Radio history window
 common-unavailable = Unavailable
@@ -2547,6 +2596,5 @@ settings-continuous_calibration-status-badge-bypassed = Bypassed
 settings-continuous_calibration-status-text-bypassed = Adjustments are temporarily bypassed; recorded calibration values are held without changing.
 settings-continuous_calibration-tracker-bypassed = Bypassed
 tracker-continuous_calibration-bypassed = Continuous Calibration bypassed
-
 home-continuous_calibration_bypassed_banner = Continuous Calibration is bypassed — click to manage
 tracker-firmware-fusion_backend-unknown = Fusion
