@@ -66,6 +66,8 @@ pub struct HeadingTrackerSnapshot {
     pub observed_at: Option<MonoTime>,
     /// True when on-tracker hardware rest telemetry explicitly reports active motion.
     pub firmware_moving: bool,
+    /// True when on-tracker hardware rest telemetry explicitly confirms stationary rest.
+    pub firmware_resting: bool,
     pub joint_axes: JointSensorAxes,
 }
 
@@ -339,6 +341,8 @@ impl HeadingEstimator {
             let cur_delta = self.filter.delta_rad(slot);
             let obs_at = snap.observed_at.unwrap_or(at);
             let d_rest = self.rest[idx].update(
+                bone,
+                at,
                 obs_at,
                 snap.raw,
                 snap.calibration,
@@ -346,6 +350,7 @@ impl HeadingEstimator {
                 snap.status,
                 snap.rotation_fresh,
                 snap.firmware_moving,
+                snap.firmware_resting,
                 snap.prior_rate_rad_s,
                 common_mode_yaw_rate,
                 dt_s as f32,
@@ -596,6 +601,7 @@ mod tests {
             kinematics_fresh: true,
             observed_at: None,
             firmware_moving: false,
+            firmware_resting: false,
             joint_axes: JointSensorAxes::default(),
         }
     }

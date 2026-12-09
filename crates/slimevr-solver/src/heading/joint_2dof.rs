@@ -90,6 +90,10 @@ impl JointKind {
         matches!(self, Self::LeftElbow | Self::RightElbow)
     }
 
+    const fn is_ankle(self) -> bool {
+        matches!(self, Self::LeftAnkle | Self::RightAnkle)
+    }
+
     const fn elbow_sign_ref(self) -> [f64; 3] {
         // Bisector of forward (+X, palms-to-thighs Full Reset) and inward (∓Z, palms-forward T-pose),
         // keeping a smooth positive sign across the entire natural humeral flexion quadrant.
@@ -372,12 +376,9 @@ impl JointTracker {
         {
             return;
         }
-        let j1_s = normalize3(a1);
-        let j2_s = normalize3(a2);
-        let (_, nom2) = self.kind.nominal_axes();
-        let (j1_b, err1_deg) = parent_sensor_to_bone_and_err(self.kind, cal1, j1_s);
-        let j2_b = sensor_to_bone(cal2, j2_s, nom2);
-        let _ = j1_b;
+        let (j1_s, j2_s) = (normalize3(a1), normalize3(a2));
+        let (_, err1_deg) = parent_sensor_to_bone_and_err(self.kind, cal1, j1_s);
+        let (_, err2_deg) = child_sensor_to_bone_and_err(self.kind, cal2, j2_s);
         self.j1_sensor = Some(j1_s);
         self.j2_sensor = Some(j2_s);
         self.loaded_from_persisted = true;
@@ -385,7 +386,7 @@ impl JointTracker {
         self.verify_sum_sq = 0.0;
         self.verify_count = 0;
         self.diag_parent_deg = Some(err1_deg);
-        self.diag_child_deg = Some(axis_angle_deg(j2_b, nom2));
+        self.diag_child_deg = Some(err2_deg);
     }
 
     fn advance_kinematics(
@@ -540,10 +541,8 @@ impl JointTracker {
         let (Some(j1_s), Some(j2_s)) = (self.j1_sensor, self.j2_sensor) else {
             return;
         };
-        let (_, nom2) = self.kind.nominal_axes();
         let (j1_bone, err1_deg) = parent_sensor_to_bone_and_err(self.kind, input.cal1, j1_s);
-        let j2_bone = sensor_to_bone(input.cal2, j2_s, nom2);
-        let err2_deg = axis_angle_deg(j2_bone, nom2);
+        let (j2_bone, err2_deg) = child_sensor_to_bone_and_err(self.kind, input.cal2, j2_s);
         self.diag_parent_deg = Some(err1_deg);
         self.diag_child_deg = Some(err2_deg);
 
@@ -681,10 +680,12 @@ impl JointTracker {
 
     fn try_calibrate_axes_4d(&mut self, cal1: TrackerCalibration, cal2: TrackerCalibration) {
         let samples = &self.axis_buf[..self.axis_len];
-        let (default_nom1, nom2) = self.kind.nominal_axes();
+        let (default_nom1, default_nom2) = self.kind.nominal_axes();
         // For elbows, select the horizontal XZ humeral hinge seed matching the user's actual
         // Full Reset palm azimuth (palms-forward ∓Z, 45° neutral, or palms-to-thighs +X).
-        let (seed1, mut nom_rms) = if self.kind.is_elbow() {
+        // For ankles, seed across natural external tibial torsion (±22° in XZ) and Inman ~35°
+        // inclined subtalar axes so natural human ankle anatomy converges accurately.
+        let (seed1, seed2, mut nom_rms) = if self.kind.is_elbow() {
             let z = default_nom1[2];
             let s = std::f64::consts::FRAC_1_SQRT_2;
             let seeds = [
@@ -696,20 +697,44 @@ impl JointTracker {
             let mut best_seed = default_nom1;
             let mut best_rms = f64::INFINITY;
             for cand_seed in seeds {
-                let r = rms_residual(samples, cand_seed, nom2, 0.0);
+                let r = rms_residual(samples, cand_seed, default_nom2, 0.0);
                 if r < best_rms {
                     best_rms = r;
                     best_seed = cand_seed;
                 }
             }
-            (best_seed, best_rms)
+            (best_seed, default_nom2, best_rms)
+        } else if self.kind.is_ankle() {
+            let (st, ct) = 22.0_f64.to_radians().sin_cos();
+            let (ss, cs) = 35.0_f64.to_radians().sin_cos();
+            let j1_seeds = [default_nom1, [ct, 0.0, -st], [ct, 0.0, st]];
+            let j2_seeds = [default_nom2, [0.0, ss, cs], [0.0, -ss, cs]];
+            let mut best_s1 = default_nom1;
+            let mut best_s2 = default_nom2;
+            let mut best_rms = f64::INFINITY;
+            for cand1 in j1_seeds {
+                for cand2 in j2_seeds {
+                    let r = rms_residual(samples, cand1, cand2, 0.0);
+                    if r < best_rms {
+                        best_rms = r;
+                        best_s1 = cand1;
+                        best_s2 = cand2;
+                    }
+                }
+            }
+            (best_s1, best_s2, best_rms)
         } else {
-            (default_nom1, rms_residual(samples, default_nom1, nom2, 0.0))
+            (
+                default_nom1,
+                default_nom2,
+                rms_residual(samples, default_nom1, default_nom2, 0.0),
+            )
         };
         if !nom_rms.is_finite() {
             return;
         }
         let nom1 = seed1;
+        let nom2 = seed2;
 
         let mut p1 = AxisChart::from_vec(nom1);
         let mut p2 = AxisChart::from_vec(nom2);
@@ -795,29 +820,38 @@ impl JointTracker {
         let sign_ref1 = if self.kind.is_elbow() {
             self.kind.elbow_sign_ref()
         } else {
-            nom1
+            default_nom1
         };
         let cand1 = ensure_positive_sign(p1.to_vec(), sign_ref1);
-        let cand2 = ensure_positive_sign(p2.to_vec(), nom2);
+        let cand2 = ensure_positive_sign(p2.to_vec(), default_nom2);
+        let ankle_diag_max1 = DIAG_MAX_OFFSET_RAD + 35.0_f64.to_radians();
+        let ankle_diag_max2 = DIAG_MAX_OFFSET_RAD + 48.0_f64.to_radians();
         let diag1 = if self.kind.is_elbow() {
             clamp_elbow_parent_tilt(cand1, DIAG_MAX_OFFSET_RAD)
+        } else if self.kind.is_ankle() {
+            clamp_axis_offset(cand1, default_nom1, ankle_diag_max1)
         } else {
             clamp_axis_offset(cand1, nom1, DIAG_MAX_OFFSET_RAD)
         };
-        let diag2 = clamp_axis_offset(cand2, nom2, DIAG_MAX_OFFSET_RAD);
+        let diag2 = if self.kind.is_ankle() {
+            clamp_axis_offset(cand2, default_nom2, ankle_diag_max2)
+        } else {
+            clamp_axis_offset(cand2, nom2, DIAG_MAX_OFFSET_RAD)
+        };
         let diag_rms = rms_residual(samples, diag1, diag2, 0.0);
         if !diag_rms.is_finite() || diag_rms > AXIS_MAX_FIT_RMS {
             return;
         }
 
         let parent_err_deg = parent_bone_axis_err_deg(self.kind, diag1);
-        let child_err_deg = axis_angle_deg(diag2, nom2);
+        let child_err_deg = child_bone_axis_err_deg(self.kind, diag2);
         nom_rms = nom_rms.min(rms_residual(samples, nom1, nom2, 0.0));
 
         if nom_rms < 0.05 && diag_rms > nom_rms * 0.85 {
             let nom1_canon = ensure_positive_sign(nom1, sign_ref1);
+            let nom2_canon = ensure_positive_sign(nom2, default_nom2);
             self.j1_sensor = Some(bone_to_sensor(cal1, nom1_canon));
-            self.j2_sensor = Some(bone_to_sensor(cal2, nom2));
+            self.j2_sensor = Some(bone_to_sensor(cal2, nom2_canon));
             self.loaded_from_persisted = false;
             self.verify_loaded = false;
             self.stale_cleared_pending = false;
@@ -835,10 +869,24 @@ impl JointTracker {
         {
             let j1_bone = if self.kind.is_elbow() {
                 clamp_elbow_parent_tilt(cand1, AXIS_MAX_OFFSET_RAD)
+            } else if self.kind.is_ankle() {
+                clamp_axis_offset(
+                    cand1,
+                    default_nom1,
+                    AXIS_MAX_OFFSET_RAD + 35.0_f64.to_radians(),
+                )
             } else {
                 clamp_axis_offset(cand1, nom1, AXIS_MAX_OFFSET_RAD)
             };
-            let j2_bone = clamp_axis_offset(cand2, nom2, AXIS_MAX_OFFSET_RAD);
+            let j2_bone = if self.kind.is_ankle() {
+                clamp_axis_offset(
+                    cand2,
+                    default_nom2,
+                    AXIS_MAX_OFFSET_RAD + 48.0_f64.to_radians(),
+                )
+            } else {
+                clamp_axis_offset(cand2, nom2, AXIS_MAX_OFFSET_RAD)
+            };
             self.j1_sensor = Some(bone_to_sensor(cal1, j1_bone));
             self.j2_sensor = Some(bone_to_sensor(cal2, j2_bone));
             self.loaded_from_persisted = false;
@@ -1074,10 +1122,57 @@ fn parent_bone_axis_err_deg(kind: JointKind, j1_bone: [f64; 3]) -> f32 {
     if kind.is_elbow() {
         let v = normalize3(j1_bone);
         v[1].clamp(-1.0, 1.0).abs().asin().to_degrees() as f32
+    } else if kind.is_ankle() {
+        // Human bimalleolar talocrural hinge naturally exhibits up to ~35° external tibial torsion
+        // in horizontal XZ and ~12° frontal malleolar slope; report only excess deviation beyond
+        // normal anatomy so properly side-mounted shins never show false 22°–33° warnings.
+        let v = normalize3(j1_bone);
+        let tilt = v[1].clamp(-1.0, 1.0).abs().asin();
+        let excess_tilt = (tilt - 12.0_f64.to_radians()).max(0.0);
+        let horiz = v[0].hypot(v[2]);
+        let az = if horiz > 1e-9 {
+            v[2].abs().atan2(v[0])
+        } else {
+            0.0
+        };
+        let excess_az = (az - 35.0_f64.to_radians()).max(0.0);
+        excess_tilt.hypot(excess_az).to_degrees() as f32
     } else {
         let (nom1, _) = kind.nominal_axes();
         axis_angle_deg(j1_bone, nom1)
     }
+}
+
+fn child_bone_axis_err_deg(kind: JointKind, j2_bone: [f64; 3]) -> f32 {
+    if kind.is_ankle() {
+        // Human Henke subtalar axis is inclined ~42° upward in the sagittal YZ plane and ~16°–22°
+        // medially; report only excess deviation outside that anatomical cone.
+        let v = normalize3(j2_bone);
+        let lat = v[0].clamp(-1.0, 1.0).abs().asin();
+        let excess_lat = (lat - 22.0_f64.to_radians()).max(0.0);
+        let yz = v[1].hypot(v[2]);
+        let pitch = if yz > 1e-9 {
+            v[1].abs().atan2(v[2])
+        } else {
+            0.0
+        };
+        let excess_pitch = (pitch - 48.0_f64.to_radians()).max(0.0);
+        excess_lat.hypot(excess_pitch).to_degrees() as f32
+    } else {
+        let (_, nom2) = kind.nominal_axes();
+        axis_angle_deg(j2_bone, nom2)
+    }
+}
+
+fn child_sensor_to_bone_and_err(
+    kind: JointKind,
+    cal2: TrackerCalibration,
+    j2_sensor: [f64; 3],
+) -> ([f64; 3], f32) {
+    let (_, nom2) = kind.nominal_axes();
+    let j2_bone = sensor_to_bone(cal2, j2_sensor, nom2);
+    let err_deg = child_bone_axis_err_deg(kind, j2_bone);
+    (j2_bone, err_deg)
 }
 
 fn parent_sensor_to_bone_and_err(
@@ -1778,6 +1873,110 @@ mod tests {
         assert!(
             forearm_pull_deg < 0.1,
             "corrupted persisted elbow axes must not pull forearm yaw, got {forearm_pull_deg:.2} deg"
+        );
+    }
+
+    #[test]
+    fn anatomical_ankle_tibial_torsion_and_subtalar_inclination_calibrate_without_false_warning() {
+        let mut mgr = Joint2DofManager::default();
+        let mut filter = HeadingFilter::default();
+        filter.ensure_slot(0, true);
+        filter.ensure_slot(1, true);
+
+        // Side-mounted shin with natural 31 deg external tibial torsion + 7 deg malleolar slope,
+        // and foot with 40 deg upward-inclined, 16 deg medial Henke subtalar axis.
+        let j1_true = {
+            let (st, ct) = 31.0_f32.to_radians().sin_cos();
+            let (sm, cm) = 7.0_f32.to_radians().sin_cos();
+            slimevr_domain::Vector::<WorldSpace>::new(ct * cm, sm, st * cm).normalize_or_zero()
+        };
+        let j2_true = {
+            let (sp, cp) = 40.0_f32.to_radians().sin_cos();
+            let (sl, cl) = 16.0_f32.to_radians().sin_cos();
+            slimevr_domain::Vector::<WorldSpace>::new(-sl * cp, sp, cl * cp).normalize_or_zero()
+        };
+
+        for tick in 0..320 {
+            let t = tick as f32 * 0.02;
+            let q_shin =
+                rot_y(0.30 * (TAU * 0.25 * t).cos()) * rot_x(0.35 * (TAU * 0.40 * t).sin());
+            let pf = 0.55 * (TAU * 0.70 * t).sin();
+            let sub = 0.45 * (TAU * 0.52 * t + 0.5).sin();
+            let q_foot =
+                q_shin * Basis::from_axis_angle(j1_true, pf) * Basis::from_axis_angle(j2_true, sub);
+            mgr.step_joint(
+                JointKind::LeftAnkle,
+                Some(step_input(q_shin, q_foot)),
+                &mut filter,
+            );
+        }
+
+        assert!(
+            mgr.joint_axes(JointKind::LeftAnkle).2,
+            "ankle with 31 deg tibial torsion + 40 deg subtalar axis must calibrate in Phase 1"
+        );
+        let shin_mismatch = mgr
+            .bone_mounting_mismatch_deg(Bone::LeftLowerLeg)
+            .unwrap_or(0.0);
+        let foot_mismatch = mgr
+            .bone_mounting_mismatch_deg(Bone::LeftFoot)
+            .unwrap_or(0.0);
+        assert!(
+            shin_mismatch < 2.0 && foot_mismatch < 2.0,
+            "natural tibial torsion / subtalar anatomy must not trigger false 22/33 deg warnings: shin={shin_mismatch:.2} deg, foot={foot_mismatch:.2} deg"
+        );
+
+        // Phase 2: apply +18 deg foot yaw drift over 20 s with runtime EKF process noise and verify recovery.
+        let drift = 18.0_f32.to_radians();
+        for tick in 320..1_320 {
+            let t = tick as f32 * 0.02;
+            filter.predict_slot(0, 0.02, false, 0.20_f64.to_radians(), 0.01);
+            filter.predict_slot(1, 0.02, false, 0.20_f64.to_radians(), 0.01);
+            let q_shin = rot_x(0.35 * (TAU * 0.45 * t).sin());
+            let pf = 0.55 * (TAU * 0.70 * t).sin();
+            let sub = 0.45 * (TAU * 0.52 * t + 0.5).sin();
+            let q_foot_true =
+                q_shin * Basis::from_axis_angle(j1_true, pf) * Basis::from_axis_angle(j2_true, sub);
+            let q_foot_drifted = rot_y(drift) * q_foot_true;
+            mgr.step_joint(
+                JointKind::LeftAnkle,
+                Some(step_input(q_shin, q_foot_drifted)),
+                &mut filter,
+            );
+        }
+        let rel_delta = filter.delta_rad(1) - filter.delta_rad(0);
+        let residual_deg = (rel_delta + drift).to_degrees().abs();
+        assert!(
+            residual_deg < 3.0,
+            "calibrated anatomical ankle must recover 18 deg yaw drift, residual={residual_deg:.2} deg"
+        );
+
+        // Severely misaligned shin strap (65 deg azimuth > 35 deg tibial torsion bound) still emits warning.
+        let mut bad_mgr = Joint2DofManager::default();
+        let mut bad_filter = HeadingFilter::default();
+        bad_filter.ensure_slot(0, true);
+        bad_filter.ensure_slot(1, true);
+        let strap_err = 65.0_f32.to_radians();
+        for tick in 0..320 {
+            let t = tick as f32 * 0.02;
+            let q_shin_true =
+                rot_y(0.30 * (TAU * 0.25 * t).cos()) * rot_x(0.35 * (TAU * 0.40 * t).sin());
+            let pf = 0.55 * (TAU * 0.70 * t).sin();
+            let sub = 0.45 * (TAU * 0.52 * t + 0.5).sin();
+            let q_foot = q_shin_true * rot_x(pf) * rot_z(sub);
+            let q_shin_mis = q_shin_true * rot_y(strap_err);
+            bad_mgr.step_joint(
+                JointKind::LeftAnkle,
+                Some(step_input(q_shin_mis, q_foot)),
+                &mut bad_filter,
+            );
+        }
+        let bad_shin_deg = bad_mgr
+            .bone_mounting_mismatch_deg(Bone::LeftLowerLeg)
+            .unwrap_or(0.0);
+        assert!(
+            bad_shin_deg >= 20.0,
+            "65 deg misaligned shin strap must still surface mismatch warning, got {bad_shin_deg:.2} deg"
         );
     }
 }

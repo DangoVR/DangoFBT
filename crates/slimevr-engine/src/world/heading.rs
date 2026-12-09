@@ -71,11 +71,6 @@ impl World {
             if is_output_transport(input.origin) && !input.calibration.reliable_reference {
                 continue;
             }
-            let Some(sample) = sampled_raw_for_heading(input, target) else {
-                continue;
-            };
-            let rotation_fresh = sample.rotation_fresh && !input.heading_gap_pending;
-            let kinematics_fresh = sample.kinematics_fresh && !input.heading_gap_pending;
             let accel_mps2 = input.accel_history.sample_vector(target).or_else(|| {
                 input
                     .accel_history
@@ -88,6 +83,11 @@ impl World {
                     })
                     .map(|(_, value)| value)
             });
+            let Some(sample) = sampled_raw_for_heading(input, target, accel_mps2) else {
+                continue;
+            };
+            let rotation_fresh = sample.rotation_fresh && !input.heading_gap_pending;
+            let kinematics_fresh = sample.kinematics_fresh && !input.heading_gap_pending;
             let position = input.pos_history.sample_point(target).or_else(|| {
                 input
                     .pos_history
@@ -117,6 +117,7 @@ impl World {
                 kinematics_fresh,
                 observed_at: Some(sample.observed_at),
                 firmware_moving: input.firmware_moving(),
+                firmware_resting: input.firmware_resting(),
                 joint_axes: input.joint_axes,
             });
             slot_keys[bone.index()] = Some((row.key, tracker_enabled, status));
@@ -527,7 +528,11 @@ struct HeadingRawSample {
     kinematics_fresh: bool,
 }
 
-fn sampled_raw_for_heading(input: &TrackerInput, target: PoseTime) -> Option<HeadingRawSample> {
+fn sampled_raw_for_heading(
+    input: &TrackerInput,
+    target: PoseTime,
+    accel_mps2: Option<slimevr_domain::Vector<slimevr_domain::SensorSpace>>,
+) -> Option<HeadingRawSample> {
     // True short-span bracket (<= 120 ms) or exact hit: safe for both Factor A and 50 Hz Factor B.
     if let Some(att) = input.raw_rot_history.sample_attitude(target) {
         return Some(HeadingRawSample {
@@ -547,11 +552,29 @@ fn sampled_raw_for_heading(input: &TrackerInput, target: PoseTime) -> Option<Hea
         });
     }
     let (last_t, last_r) = input.raw_rot_history.latest().or(input.raw)?;
+    let stationary_hold = !input.firmware_moving()
+        && accel_mps2.is_none_or(|a| a.length() <= 0.35)
+        && (input.firmware_resting() || input.heading_locked || {
+            let n = input.raw_rot_history.samples.len();
+            n >= 2 && {
+                let (t0, r0) = input.raw_rot_history.samples[n - 2];
+                let (t1, r1) = input.raw_rot_history.samples[n - 1];
+                t1.0.checked_since(t0.0)
+                    .is_some_and(|span| span <= super::timed_history::MAX_STATIONARY_HOLD)
+                    && r0.attitude().angle_between(r1.attitude()).to_degrees()
+                        <= super::timed_history::STATIONARY_MAX_ANGLE_DEG
+            }
+        });
+    let hold_limit = if stationary_hold {
+        super::timed_history::MAX_STATIONARY_HOLD
+    } else {
+        ROTATION_FRESH_HOLD_MAX
+    };
     let fresh = if target.0 >= last_t.0 {
         target
             .0
             .checked_since(last_t.0)
-            .is_some_and(|age| age <= ROTATION_FRESH_HOLD_MAX)
+            .is_some_and(|age| age <= hold_limit)
     } else {
         last_t
             .0

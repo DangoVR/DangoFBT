@@ -6,11 +6,15 @@ use super::Orientation;
 use crate::TrackerCalibration;
 
 const ENTRY_ATTITUDE_DELTA_RAD: f32 = 2.0_f32.to_radians();
+const ENTRY_TORSO_ATTITUDE_DELTA_RAD: f32 = 4.2_f32.to_radians();
 const ENTRY_MAX_ACCEL_MPS2: f32 = 0.35;
 const ENTRY_DWELL: Duration = Duration::from_secs(1);
-const MAX_ABSORB_DT: Duration = Duration::from_millis(500);
+const FIRMWARE_REST_ENTRY_DWELL: Duration = Duration::from_millis(400);
+const MAX_ABSORB_DT: Duration = Duration::from_millis(1500);
 const REST_EXIT_ACCEL_MPS2: f32 = 0.45;
 const REST_EXIT_TILT_RAD: f32 = 2.0_f32.to_radians();
+const REST_TORSO_EXIT_TILT_RAD: f32 = 4.5_f32.to_radians();
+const REST_TORSO_FW_EXIT_TILT_RAD: f32 = 5.2_f32.to_radians();
 const REST_RATE_WINDOW_MIN_S: f32 = 0.16;
 const REST_MIN_EXIT_RATE_RAD_S: f32 = 1.5_f32.to_radians();
 const REST_MAX_ABSORB_RATE_RAD_S: f32 = 1.5_f32.to_radians();
@@ -105,6 +109,8 @@ impl RestDetector {
     )]
     pub(super) fn update(
         &mut self,
+        bone: Bone,
+        step_at: MonoTime,
         at: MonoTime,
         raw: RawRotation,
         calibration: TrackerCalibration,
@@ -112,6 +118,7 @@ impl RestDetector {
         status: ActiveStatus,
         rotation_fresh: bool,
         firmware_moving: bool,
+        firmware_resting: bool,
         prior_rate_rad_s: f32,
         common_mode_yaw_rate_rad_s: Option<f32>,
         step_dt_s: f32,
@@ -144,6 +151,27 @@ impl RestDetector {
             self.on_continuity_gap();
             return 0.0;
         }
+        let low_accel =
+            !firmware_moving && accel_mps2.is_none_or(|a| a.length() <= ENTRY_MAX_ACCEL_MPS2);
+        // Symmetric to NotRest above: when on-tracker 400 Hz rest detection explicitly confirms
+        // stationary rest during a 1 Hz pose-suppression hold, lock once the held pose has aged
+        // at least `FIRMWARE_REST_ENTRY_DWELL` without re-locking a pose that just exited rest.
+        if !self.is_resting()
+            && status == ActiveStatus::Ok
+            && firmware_resting
+            && low_accel
+            && self.last_obs_at.is_some_and(|prev| {
+                at <= prev
+                    && self.move_started_at != Some(prev)
+                    && step_at
+                        .checked_since(prev)
+                        .is_some_and(|held| held >= FIRMWARE_REST_ENTRY_DWELL)
+            })
+        {
+            let base_world = calibration.calibrated(raw, 0.0);
+            let calibrated = calibration.calibrated(raw, current_delta_rad);
+            return self.enter_resting(at, raw, base_world, calibrated, prior_rate_rad_s);
+        }
         // Repeated held sample from a low-TPS tracker (same PoseTime): preserve current state
         // without advancing dwell, absorption, or derivative anchors.
         if self.last_obs_at.is_some_and(|prev| at <= prev) {
@@ -159,8 +187,10 @@ impl RestDetector {
         let base_world = calibration.calibrated(raw, 0.0);
         let calibrated = calibration.calibrated(raw, current_delta_rad);
         let prev_base = self.prev_step_base.replace(base_world);
-        let low_accel =
-            !firmware_moving && accel_mps2.is_none_or(|a| a.length() <= ENTRY_MAX_ACCEL_MPS2);
+        let is_breathing_torso = matches!(
+            bone,
+            Bone::UpperChest | Bone::LowerChest | Bone::UpperWaist | Bone::LowerWaist
+        );
 
         // Common-mode chair-spin guard: if multiple fresh devices rotate cohesively in yaw
         // angular velocity, treat matching yaw motion as genuine body/chair rotation rather than drift.
@@ -188,13 +218,23 @@ impl RestDetector {
                 self.anchor = Some((at, raw));
                 return 0.0;
             };
+            let max_entry_delta = if is_breathing_torso {
+                ENTRY_TORSO_ATTITUDE_DELTA_RAD
+            } else {
+                ENTRY_ATTITUDE_DELTA_RAD
+            };
             let delta_angle = anchor_raw.attitude().angle_between(raw.attitude());
-            if delta_angle > ENTRY_ATTITUDE_DELTA_RAD || !low_accel {
+            if delta_angle > max_entry_delta || !low_accel {
                 self.anchor = Some((at, raw));
                 return 0.0;
             }
             let held = at.checked_since(since).unwrap_or_default();
-            if held >= ENTRY_DWELL && low_accel {
+            let required_dwell = if firmware_resting {
+                FIRMWARE_REST_ENTRY_DWELL
+            } else {
+                ENTRY_DWELL
+            };
+            if held >= required_dwell && low_accel {
                 return self.enter_resting(at, raw, base_world, calibrated, prior_rate_rad_s);
             }
             return 0.0;
@@ -202,9 +242,18 @@ impl RestDetector {
 
         // Resting exit checks: never slide the tilt reference or absorb genuine human motion.
         let high_accel = accel_mps2.is_some_and(|a| a.length() > REST_EXIT_ACCEL_MPS2);
+        let max_exit_tilt = if is_breathing_torso {
+            if firmware_resting {
+                REST_TORSO_FW_EXIT_TILT_RAD
+            } else {
+                REST_TORSO_EXIT_TILT_RAD
+            }
+        } else {
+            REST_EXIT_TILT_RAD
+        };
         let tilted = self
             .rest_tilt_ref
-            .is_some_and(|tref| tilt_angle_between(tref, calibrated) > REST_EXIT_TILT_RAD);
+            .is_some_and(|tref| tilt_angle_between(tref, calibrated) > max_exit_tilt);
         if firmware_moving || high_accel || tilted {
             self.exit_resting(at, raw, base_world, calibrated);
             return 0.0;

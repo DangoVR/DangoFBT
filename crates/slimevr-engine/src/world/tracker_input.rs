@@ -197,6 +197,10 @@ impl TrackerInput {
         matches!(self.firmware_rest, Some(false))
     }
 
+    pub(super) const fn firmware_resting(&self) -> bool {
+        matches!(self.firmware_rest, Some(true))
+    }
+
     pub(super) fn clear_heading_histories(&mut self) {
         self.raw_rot_history.clear();
         self.accel_history.clear();

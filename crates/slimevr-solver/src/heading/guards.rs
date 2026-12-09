@@ -224,8 +224,8 @@ fn hard_rom_excess(child: Bone, local: LocalRotation) -> f32 {
             varus_excess.hypot(yaw_excess)
         }
         Bone::LeftFoot | Bone::RightFoot => {
-            let [_, y, _] = local.to_euler_yxz();
-            (y.abs() - 35.0_f32.to_radians()).max(0.0)
+            let (_, twist_y) = local.swing_twist_y();
+            (quat_angle(twist_y) - 35.0_f32.to_radians()).max(0.0)
         }
         Bone::LeftUpperLeg | Bone::RightUpperLeg => {
             let (swing_xz, twist_y) = local.swing_twist_y();

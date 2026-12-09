@@ -19,12 +19,12 @@ const HP_FC_HZ: f64 = 0.5;
 const MAX_STEP_DT_S: f64 = 0.10;
 const MAX_HEAD_OMEGA_RAD_S: f64 = 1.2;
 const MIN_UPRIGHT_Y: f32 = 0.5;
-const MIN_HMD_SPEED_MPS: f64 = 0.40;
-const MIN_IMU_SPEED_MPS: f64 = 0.25;
-const MIN_WINDOW_SAMPLES: u32 = 25;
+const MIN_HMD_SPEED_MPS: f64 = 0.26;
+const MIN_IMU_SPEED_MPS: f64 = 0.16;
+const MIN_WINDOW_SAMPLES: u32 = 18;
 const MAX_REJECT_SAMPLES: u32 = 40;
-const MIN_HMD_ENERGY: f64 = 2.0;
-const MIN_CORRELATION: f64 = 0.88;
+const MIN_HMD_ENERGY: f64 = 1.1;
+const MIN_CORRELATION: f64 = 0.82;
 const MIN_AMP_RATIO: f64 = 0.60;
 const MAX_AMP_RATIO: f64 = 1.65;
 const STALE_ACCUM_S: f64 = 0.6;
@@ -347,6 +347,7 @@ mod tests {
                 kinematics_fresh: true,
                 observed_at: None,
                 firmware_moving: false,
+                firmware_resting: false,
                 joint_axes: Default::default(),
             };
             let mut snap_by_bone: [Option<&HeadingTrackerSnapshot>; BONE_COUNT] =
@@ -417,6 +418,7 @@ mod tests {
                 kinematics_fresh: true,
                 observed_at: None,
                 firmware_moving: false,
+                firmware_resting: false,
                 joint_axes: Default::default(),
             };
             let mut snap_by_bone: [Option<&HeadingTrackerSnapshot>; BONE_COUNT] =

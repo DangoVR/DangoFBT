@@ -2339,3 +2339,122 @@ fn low_tps_staggered_supine_legs_and_feet_do_not_splay_outward() {
         );
     }
 }
+
+#[test]
+fn one_hz_stationary_suppression_with_breathing_locks_upper_chest_and_shin_and_absorbs_drift() {
+    use slimevr_domain::{
+        TrackerEventSource, TrackerFirmwareEvent, TrackerFirmwareEventKind, TrackerRestDetail,
+        TrackerRestState,
+    };
+    let bones = [Bone::UpperChest, Bone::LeftLowerLeg];
+    let (mut core, mut ring, _head_ch, imus) = setup_rig(true, false, &bones);
+    let mut sink = LastPoseSink::default();
+    let chest_ch = imus
+        .iter()
+        .find(|&&(b, _, _)| b == Bone::UpperChest)
+        .unwrap()
+        .1;
+    let shin_ch = imus
+        .iter()
+        .find(|&&(b, _, _)| b == Bone::LeftLowerLeg)
+        .unwrap()
+        .1;
+
+    // Emit initial pose + SlimeNRF Observed Rest on both UpperChest and LeftLowerLeg.
+    for (idx, ch) in [(1_u16, chest_ch), (2_u16, shin_ch)] {
+        admit(
+            &mut ring,
+            40,
+            sample_rot(ch, 40, Rotation::IDENTITY, Some(Vector::ZERO)),
+        );
+        admit(
+            &mut ring,
+            40,
+            WorldInput::Ingress(IngressEvent::TrackerEvent {
+                channel: ch,
+                captured_at: CaptureTime(ms(40)),
+                event: TrackerFirmwareEvent {
+                    source: TrackerEventSource::Tracker,
+                    boot_nonce: 0x5100 + u32::from(idx),
+                    event_seq: 1,
+                    kind: TrackerFirmwareEventKind::TrackerRest {
+                        state: TrackerRestState::Rest,
+                        detail: TrackerRestDetail::Observed,
+                    },
+                },
+            }),
+        );
+    }
+    core.advance(ring.seal(ms(40)), &mut sink);
+
+    // Run 20 seconds at 50 Hz engine ticks while SlimeNRF suppresses stationary pose packets to
+    // 1 Hz (every 1000 ms). UpperChest breathes 3.4 deg peak at 0.25 Hz while drifting +0.30 deg/s;
+    // LeftLowerLeg drifts -0.30 deg/s.
+    for tick in 3..=1_020 {
+        let t_ms = tick * 20;
+        let t_s = (t_ms - 40) as f32 * 0.001;
+        if (t_ms - 40) % 1_000 == 0 {
+            let breath_rad =
+                (1.7_f32 - 1.7_f32 * (std::f32::consts::TAU * 0.25 * t_s).cos()).to_radians();
+            let chest_drift_rad = (0.30 * t_s).to_radians();
+            let shin_drift_rad = (-0.30 * t_s).to_radians();
+            let q_chest = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(
+                breath_rad,
+                chest_drift_rad,
+                0.0,
+            );
+            let q_shin =
+                Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(0.0, shin_drift_rad, 0.0);
+            admit(
+                &mut ring,
+                t_ms,
+                sample_rot(chest_ch, t_ms, q_chest, Some(Vector::ZERO)),
+            );
+            admit(
+                &mut ring,
+                t_ms,
+                sample_rot(shin_ch, t_ms, q_shin, Some(Vector::ZERO)),
+            );
+        }
+        core.advance(ring.seal(ms(t_ms)), &mut sink);
+
+        // Once past the 400 ms firmware-rest dwell, both trackers must stay continuously locked
+        // across every 1000 ms inter-packet gap (never wiped after 250 ms).
+        if t_ms >= 600 {
+            let ov = core.project_overview();
+            for bone in bones {
+                let row = ov
+                    .trackers
+                    .iter()
+                    .find(|t| t.assigned_bone == Some(bone))
+                    .unwrap();
+                assert!(
+                    row.continuous_calibration_locked,
+                    "{bone:?} lost Continuous Calibration rest lock at t={t_ms}ms during 1 Hz stationary suppression"
+                );
+            }
+        }
+    }
+
+    let ov = core.project_overview();
+    let chest_yaw = ov
+        .trackers
+        .iter()
+        .find(|t| t.assigned_bone == Some(Bone::UpperChest))
+        .and_then(|t| t.continuous_calibration_yaw_deg)
+        .unwrap_or(0.0);
+    let shin_yaw = ov
+        .trackers
+        .iter()
+        .find(|t| t.assigned_bone == Some(Bone::LeftLowerLeg))
+        .and_then(|t| t.continuous_calibration_yaw_deg)
+        .unwrap_or(0.0);
+    assert!(
+        (chest_yaw + 6.0).abs() < 1.0,
+        "UpperChest must absorb ~6.0 deg drift across 1 Hz breathing rest packets, got {chest_yaw:.2} deg"
+    );
+    assert!(
+        (shin_yaw - 6.0).abs() < 1.0,
+        "LeftLowerLeg must absorb ~-6.0 deg drift across 1 Hz rest packets, got {shin_yaw:.2} deg"
+    );
+}
