@@ -1,2 +1,2 @@
 export { BodyAssignmentPage } from "./BodyAssignmentPage";
-export { BodyFigureSelector } from "./BodyFigureSelector";
+export { BodyFigureSelector, type SlotOccupant } from "./BodyFigureSelector";

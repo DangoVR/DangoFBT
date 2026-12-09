@@ -865,6 +865,11 @@ fn wave8_exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
     // User height & bone proportions
     let props = session.set_user_height(1.80, cur_epoch).unwrap();
     assert!((props["standingHeightMetres"].as_f64().unwrap() - 1.80).abs() < 1e-3);
+    assert_eq!(props["armFromControllersAvailable"], json!(false));
+    let from_ctrl_err = session
+        .set_bone_proportions(json!({ "__FROM_CONTROLLERS__": 1 }), false, cur_epoch)
+        .unwrap_err();
+    assert!(from_ctrl_err.contains("headset"), "{from_ctrl_err}");
     let edited = session
         .set_bone_proportions(json!({ "NECK": 0.12 }), false, cur_epoch)
         .unwrap();

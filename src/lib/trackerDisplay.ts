@@ -150,6 +150,20 @@ export function trackerGlyphIcon(tracker: TrackerSummary): IconName {
   return "tracker";
 }
 
+/** Hardware-faithful icon for assignment lists and dual-lane wrist slots: physical IMU -> tracker, external HMD -> headset, external wrist/controller -> controller. */
+export function assignmentDeviceIcon(
+  tracker: Pick<TrackerSummary, "identity" | "assignedBone">,
+): IconName {
+  if (handSlotClass(tracker) === "physical") return "tracker";
+  if (tracker.assignedBone === "Head") return "headset";
+  if (tracker.assignedBone === "LeftHand" || tracker.assignedBone === "RightHand") return "controller";
+  if (tracker.identity.kind === "Persistent" && tracker.identity.hardwareId.kind === "Driver") {
+    const id = tracker.identity.hardwareId.hardwareId.toLowerCase();
+    if (id.includes("hmd") || id.includes("head")) return "headset";
+  }
+  return "controller";
+}
+
 /** Formats Continuous Calibration yaw correction matching upstream `Intl.NumberFormat` (`0.0 deg` in en, `0.0°` in CJK). */
 export function formatHeadingDegrees(yawDeg: number, locale = "en"): string {
   const normalized = Math.abs(yawDeg) < 0.05 ? 0 : yawDeg;

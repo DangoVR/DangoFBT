@@ -205,6 +205,9 @@ impl World {
                 reset_to_defaults,
                 epoch,
             } => self.cmd_set_bone_proportions(updates, *reset_to_defaults, *epoch, solver, sink),
+            Command::CalibrateArmProportionsFromControllers { epoch } => {
+                self.cmd_calibrate_arm_proportions_from_controllers(*epoch, solver, sink)
+            }
             Command::ClearConnectionEvents => {
                 self.telemetry.connection_health.clear(at);
                 Ok(Change::Transient)

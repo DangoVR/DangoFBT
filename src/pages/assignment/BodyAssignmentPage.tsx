@@ -2,9 +2,17 @@ import { batch, cleanup, computed, createAnimatedValue, effect, Scroll, signal, 
 import { TrackerStatusBadge } from "../../components";
 import { trackerKeyId, type AppRouter, type Bone, type EngineStore, type ProfileEpoch, type TrackerKey, type TrackerKeyId, type TrackerSummary, type Translate } from "../../store";
 import { AlertDialog, Button, Dialog, Icon, Progress, Sheet, Switch } from "../../ui";
-import { conflictsOnBone, handSlotClass, trackerName, type TrackerDetails, type TrackerDetailsLookup } from "../../lib/trackerDisplay";
+import {
+  assignmentDeviceIcon,
+  conflictsOnBone,
+  handSlotClass,
+  isWristBone,
+  trackerName,
+  type TrackerDetails,
+  type TrackerDetailsLookup,
+} from "../../lib/trackerDisplay";
 import { createTrackerVelocityTracker, trackerGlowStyle } from "../../lib/trackerVelocity";
-import { BodyFigureSelector } from "./BodyFigureSelector";
+import { BodyFigureSelector, type SlotOccupant } from "./BodyFigureSelector";
 import { boneLabel } from "./bodyFigures";
 import { computeAssignmentWarnings, getOfferedBodyParts } from "./bodyPartPrerequisites";
 
@@ -54,6 +62,19 @@ function dongleGroupId(tracker: TrackerSummary): string | null {
   return tracker.dongleId?.trim() || null;
 }
 
+function wristRoleInfo(
+  tracker: TrackerSummary,
+  t: Translate,
+): { label: string; tone: "neutral" | "primary" | "warning" } {
+  if (handSlotClass(tracker) === "external") {
+    return { label: t("onboarding-assign_trackers-role-controller"), tone: "neutral" };
+  }
+  if (tracker.fallbackActive) {
+    return { label: t("tracker-status-fallback"), tone: "warning" };
+  }
+  return { label: t("onboarding-assign_trackers-role-fallback"), tone: "primary" };
+}
+
 interface AssignmentRowProps {
   tracker: TrackerSummary;
   detailsLookup?: TrackerDetailsLookup;
@@ -96,7 +117,7 @@ function AssignmentRow(props: AssignmentRowProps) {
       >
         <View class="min-w-0 flex-1 flex-row items-center gap-2.5">
           <View class="size-8 shrink-0 items-center justify-center rounded-md bg-primary/15">
-            <Icon name="tracker" size={16} tone="primary" />
+            <Icon name={assignmentDeviceIcon(props.tracker)} size={16} tone="primary" />
           </View>
           <View class="min-w-0 flex-1 gap-0.5">
             <Text class="truncate text-(length:--type-sm) font-semibold text-foreground">{names().primary}</Text>
@@ -610,30 +631,66 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
     </View>
   );
 
+  const renderPartOccupantRow = (bone: Bone, tracker: TrackerSummary) => {
+    const role = isWristBone(bone) ? wristRoleInfo(tracker, t) : undefined;
+    const unassignTarget = role ? role.label : boneLabel(t, bone);
+    return (
+      <View
+        testID={`part-occupant-${bone}-${handSlotClass(tracker)}`}
+        class="flex-row items-center justify-between gap-2 rounded-lg border border-border bg-secondary/40 px-3 py-2"
+      >
+        <View class="min-w-0 flex-1 flex-row items-center gap-2.5">
+          <Icon
+            name={assignmentDeviceIcon(tracker)}
+            size={16}
+            tone={role?.tone === "warning" ? "warning" : "primary"}
+            class="shrink-0"
+          />
+          <View class="min-w-0 flex-1 gap-0.5">
+            <If when={role}>
+              {(r) => (
+                <Text
+                  class={`truncate text-(length:--type-xs) font-semibold leading-tight ${
+                    r().tone === "warning"
+                      ? "text-warning"
+                      : r().tone === "primary"
+                        ? "text-primary"
+                        : "text-muted-foreground"
+                  }`}
+                >
+                  {r().label}
+                </Text>
+              )}
+            </If>
+            <Text class="truncate text-(length:--type-sm) font-medium leading-tight text-foreground">
+              {resolveTrackerLabel(tracker, props.trackerDetails).primary}
+            </Text>
+          </View>
+        </View>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={busy()}
+          label={t("onboarding-assign_trackers-mobile-unassign", { part: unassignTarget })}
+          onPress={() => {
+            const epoch = pending()?.epoch;
+            if (epoch != null) void run(() => assign(trackerKeyId(tracker.key), null, epoch));
+          }}
+        />
+      </View>
+    );
+  };
+
   const renderCompactList = () => (
     <View class="gap-4 p-4">
       <If when={pendingPart()}>
         {(bone) => (
-          <View class="gap-1">
+          <View class="gap-2">
             <Text role="header" class="font-semibold text-foreground">
               {t("onboarding-assign_trackers-mobile-choose_tracker", { part: boneLabel(t, bone()) })}
             </Text>
             <Each of={partOccupants()} key={(tracker) => trackerKeyId(tracker.key)}>
-              {(tracker) => (
-                <Button
-                  variant="ghost"
-                  label={
-                    partOccupants().length > 1
-                      ? `${t("onboarding-assign_trackers-mobile-unassign", { part: boneLabel(t, bone()) })} (${resolveTrackerLabel(tracker(), props.trackerDetails).primary})`
-                      : t("onboarding-assign_trackers-mobile-unassign", { part: boneLabel(t, bone()) })
-                  }
-                  disabled={busy()}
-                  onPress={() => {
-                    const epoch = pending()?.epoch;
-                    if (epoch != null) void run(() => assign(trackerKeyId(tracker().key), null, epoch));
-                  }}
-                />
-              )}
+              {(tracker) => renderPartOccupantRow(bone(), tracker())}
             </Each>
           </View>
         )}
@@ -641,6 +698,22 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
       {renderUnassignedBody()}
     </View>
   );
+
+  const slotOccupantsFor = (bone: Bone): readonly SlotOccupant[] | undefined => {
+    const list = sections().occupants.get(bone);
+    if (!list || list.length === 0) return undefined;
+    const wrist = isWristBone(bone);
+    return list.map((tr) => {
+      const role = wrist ? wristRoleInfo(tr, t) : undefined;
+      return {
+        key: trackerKeyId(tr.key),
+        label: resolveTrackerLabel(tr, props.trackerDetails).primary,
+        icon: assignmentDeviceIcon(tr),
+        roleLabel: role?.label,
+        roleTone: role?.tone,
+      };
+    });
+  };
 
   const renderFigureSelector = () => (
     <BodyFigureSelector
@@ -655,6 +728,7 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
         const primary = list?.[list.length - 1];
         return primary ? trackerKeyId(primary.key) : undefined;
       }}
+      slotOccupants={slotOccupantsFor}
       velocityFor={velocityTracker.velocity}
       offeredParts={offeredParts()}
       partWarnings={warnings().warningsByPart}
@@ -754,30 +828,19 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
                   {t("onboarding-assign_trackers-tap_modal-description")}
                 </Text>
               </View>
+              <If when={partOccupants().length > 0}>
+                <View class="gap-1.5">
+                  <Each of={partOccupants()} key={(tracker) => trackerKeyId(tracker.key)}>
+                    {(tracker) => renderPartOccupantRow(bone(), tracker())}
+                  </Each>
+                </View>
+              </If>
               <If when={sections().unassigned.length > 0}>
                 <Scroll class="max-h-56" contentClass="gap-1.5">
                   <Each of={sections().unassigned}>{(key) => renderTrackerRow(key())}</Each>
                 </Scroll>
               </If>
               <View class="flex-row flex-wrap items-center justify-end gap-2">
-                <Each of={partOccupants()} key={(tracker) => trackerKeyId(tracker.key)}>
-                  {(tracker) => (
-                    <Button
-                      variant="ghost"
-                      class="mr-auto"
-                      disabled={busy()}
-                      label={
-                        partOccupants().length > 1
-                          ? `${t("onboarding-assign_trackers-mobile-unassign", { part: boneLabel(t, bone()) })} (${resolveTrackerLabel(tracker(), props.trackerDetails).primary})`
-                          : t("onboarding-assign_trackers-mobile-unassign", { part: boneLabel(t, bone()) })
-                      }
-                      onPress={() => {
-                        const epoch = pending()?.epoch;
-                        if (epoch != null) void run(() => assign(trackerKeyId(tracker().key), null, epoch));
-                      }}
-                    />
-                  )}
-                </Each>
                 <Button variant="secondary" label={t("onboarding-assign_trackers-tap_modal-cancel")} onPress={clear} disabled={busy()} />
               </View>
             </View>
@@ -792,7 +855,7 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
             style={{ left: Math.max(8, point().x - 112), top: Math.max(8, point().y - 24) }}
           >
             <View class="size-8 shrink-0 items-center justify-center rounded-lg bg-primary/20">
-              <Icon name="tracker" size={16} tone="primary" />
+              <Icon name={dragTracker() ? assignmentDeviceIcon(dragTracker()!) : "tracker"} size={16} tone="primary" />
             </View>
             <View class="min-w-0 flex-1">
               <Text class="truncate text-(length:--type-sm) font-semibold leading-tight text-foreground">

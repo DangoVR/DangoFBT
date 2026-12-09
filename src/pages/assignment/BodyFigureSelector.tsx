@@ -1,13 +1,22 @@
 import { Canvas, cleanup, computed, createAnimatedValue, Image, Scroll, signal, Text, token, View, type ViewRef } from "nsh";
 import type { Bone, TrackerKeyId, Translate } from "../../store";
-import { Button, Icon, Tabs, Tooltip } from "../../ui";
+import { Button, Icon, Tabs, Tooltip, type IconName } from "../../ui";
 import { trackerGlowStyle } from "../../lib/trackerVelocity";
 import { boneLabel, boneSide, figures, type FigureTab, type Side } from "./bodyFigures";
+
+export interface SlotOccupant {
+  readonly key: TrackerKeyId;
+  readonly label: string;
+  readonly icon: IconName;
+  readonly roleLabel?: string;
+  readonly roleTone?: "neutral" | "primary" | "warning";
+}
 
 export interface BodyFigureSelectorProps {
   t: Translate;
   tName?: (bone: Bone) => string | undefined;
   slotTrackerKey?: (bone: Bone) => TrackerKeyId | undefined;
+  slotOccupants?: (bone: Bone) => readonly SlotOccupant[] | undefined;
   velocityFor?: (key: TrackerKeyId) => number;
   offeredParts?: ReadonlySet<Bone>;
   partWarnings?: Readonly<Partial<Record<Bone, string>>>;
@@ -117,6 +126,7 @@ function SlotCard(props: {
   t: Translate;
   trackerName?: string;
   trackerKey?: TrackerKeyId;
+  occupants?: readonly SlotOccupant[];
   draggingKey?: TrackerKeyId | null;
   velocityFor?: (key: TrackerKeyId) => number;
   warning?: string;
@@ -134,21 +144,38 @@ function SlotCard(props: {
   let unregister: (() => void) | undefined;
   cleanup(() => unregister?.());
   const x = createAnimatedValue(0);
-  const canDrag = () => Boolean(
-    props.wide && !props.disabled && props.trackerKey && props.onDragAssignedStart && props.onDragAssignedEnd,
-  );
-  const isBeingDragged = () => Boolean(props.trackerKey && props.draggingKey === props.trackerKey);
-  const glow = computed(() => {
-    const key = props.trackerKey;
-    if (!key || !props.velocityFor) return undefined;
-    return trackerGlowStyle(props.velocityFor(key));
+  const resolvedOccupants = computed<readonly SlotOccupant[]>(() => {
+    if (props.occupants && props.occupants.length > 0) return props.occupants;
+    if (!props.trackerName) return [];
+    return [{
+      key: props.trackerKey ?? (`slot:${props.bone}` as TrackerKeyId),
+      label: props.trackerName,
+      icon: "tracker",
+    }];
   });
+  const hasOccupants = () => resolvedOccupants().length > 0;
+  const primaryDragKey = () => props.trackerKey ?? resolvedOccupants()[resolvedOccupants().length - 1]?.key;
+  const canDrag = () => Boolean(
+    props.wide && !props.disabled && primaryDragKey() && props.onDragAssignedStart && props.onDragAssignedEnd,
+  );
+  const isBeingDragged = () => Boolean(
+    props.draggingKey
+    && (props.draggingKey === props.trackerKey || resolvedOccupants().some((occ) => occ.key === props.draggingKey)),
+  );
+  const summaryLabel = () => {
+    const occs = resolvedOccupants();
+    if (occs.length === 0) return boneLabel(props.t, props.bone);
+    const summary = occs
+      .map((occ) => (occ.roleLabel ? `${occ.roleLabel}: ${occ.label}` : occ.label))
+      .join(", ");
+    return `${boneLabel(props.t, props.bone)}: ${summary}`;
+  };
 
   const surfaceClass = () => {
     if (props.selected) return "border-ring bg-primary/20";
     if (props.required) return "border-warning/80 bg-warning/10";
-    if (props.isTargeting && !props.trackerName) return "border-primary/40 bg-secondary/45";
-    if (props.trackerName) return "border-border/50 bg-card/85 hover:bg-secondary/60";
+    if (props.isTargeting && !hasOccupants()) return "border-primary/40 bg-secondary/45";
+    if (hasOccupants()) return "border-border/50 bg-card/85 hover:bg-secondary/60";
     return "border-transparent bg-card/50 hover:bg-secondary/60";
   };
 
@@ -161,12 +188,12 @@ function SlotCard(props: {
       }}
       pan={canDrag() ? { x } : undefined}
       onPanStart={canDrag() ? () => {
-        const key = props.trackerKey;
+        const key = primaryDragKey();
         if (key) props.onDragAssignedStart?.(key);
       } : undefined}
       onPanEnd={canDrag() ? (event) => {
         x.set(0);
-        const key = props.trackerKey;
+        const key = primaryDragKey();
         if (key) {
           props.onDragAssignedEnd?.(
             key,
@@ -176,13 +203,14 @@ function SlotCard(props: {
       } : undefined}
     >
       <Button
+        testID={`body-slot-${props.bone}`}
         onPress={props.onSelect}
         selected={props.selected}
         disabled={props.disabled}
         variant="ghost"
         size="sm"
         tooltip={props.warning ? <Tooltip label={props.warning} /> : undefined}
-        accessibilityLabel={props.trackerName ? `${boneLabel(props.t, props.bone)}: ${props.trackerName}` : boneLabel(props.t, props.bone)}
+        accessibilityLabel={summaryLabel()}
         class={`h-auto min-h-12 w-full flex-col items-stretch gap-1 overflow-hidden rounded-lg border px-2.5 py-1.5 ${surfaceClass()}`}
       >
         <View class={`min-w-0 flex-row items-center gap-1 ${props.align === "right" ? "justify-end" : "justify-start"}`}>
@@ -193,20 +221,65 @@ function SlotCard(props: {
             {boneLabel(props.t, props.bone)}
           </Text>
         </View>
-        <If when={props.trackerName} else={(
+        <If when={hasOccupants()} else={(
           <Text class={`truncate text-(length:--type-xs) leading-tight text-muted-foreground ${props.align === "right" ? "text-right" : "text-left"}`}>
             {props.t("body_part-NONE")}
           </Text>
         )}>
-          {(name) => (
-            <View
-              class={`min-w-0 max-w-full flex-row items-center gap-1.5 overflow-hidden rounded-md border border-border/50 bg-background/90 px-2 py-1 ${props.align === "right" ? "self-end" : "self-start"}`}
-              style={glow()}
-            >
-              <Icon name="tracker" size={12} tone="primary" class="shrink-0" />
-              <Text class="min-w-0 shrink truncate text-(length:--type-xs) font-medium leading-none text-foreground">{name()}</Text>
-            </View>
-          )}
+          <View class={`w-full flex-col gap-1 ${props.align === "right" ? "items-end" : "items-start"}`}>
+            <Each of={resolvedOccupants()} key={(occ) => occ.key}>
+              {(occ) => {
+                const occGlow = () => (props.velocityFor ? trackerGlowStyle(props.velocityFor(occ().key)) : undefined);
+                const roleTextClass = () => {
+                  if (occ().roleTone === "warning") return "text-warning";
+                  if (occ().roleTone === "primary") return "text-primary";
+                  return "text-muted-foreground";
+                };
+                return (
+                  <View
+                    testID={`slot-occupant-${props.bone}-${occ().icon}`}
+                    class={`min-w-0 w-full overflow-hidden rounded-md border border-border/50 bg-background/90 px-2 py-1 ${
+                      occ().roleLabel ? "flex-col gap-0.5" : "flex-row items-center gap-1.5"
+                    }`}
+                    style={occGlow()}
+                  >
+                    <If when={occ().roleLabel} else={(
+                      <>
+                        <Icon
+                          name={occ().icon}
+                          size={12}
+                          tone={occ().roleTone === "warning" ? "warning" : "primary"}
+                          class="shrink-0"
+                        />
+                        <Text class="min-w-0 flex-1 truncate text-(length:--type-xs) font-medium leading-tight text-foreground">
+                          {occ().label}
+                        </Text>
+                      </>
+                    )}>
+                      {(role) => (
+                        <>
+                          <View class={`min-w-0 flex-row items-center gap-1 ${props.align === "right" ? "justify-end" : "justify-start"}`}>
+                            <Icon
+                              name={occ().icon}
+                              size={11}
+                              tone={occ().roleTone === "warning" ? "warning" : "primary"}
+                              class="shrink-0"
+                            />
+                            <Text class={`min-w-0 shrink truncate text-(length:--type-xs) font-semibold leading-tight ${roleTextClass()}`}>
+                              {role()}
+                            </Text>
+                          </View>
+                          <Text class={`w-full truncate text-(length:--type-xs) font-medium leading-tight text-foreground ${props.align === "right" ? "text-right" : "text-left"}`}>
+                            {occ().label}
+                          </Text>
+                        </>
+                      )}
+                    </If>
+                  </View>
+                );
+              }}
+            </Each>
+          </View>
         </If>
       </Button>
     </View>
@@ -214,8 +287,10 @@ function SlotCard(props: {
 }
 
 function BodyDiagram(props: BodyFigureSelectorProps & { viewport: ViewportSize }) {
+  const slotAssigned = (bone: Bone) =>
+    (props.slotOccupants?.(bone)?.length ?? 0) > 0 || props.tName?.(bone) !== undefined;
   const slots = computed(() =>
-    bodySlots(props.mirror, props.showAll === true, props.offeredParts, (bone) => props.tName?.(bone) !== undefined),
+    bodySlots(props.mirror, props.showAll === true, props.offeredParts, slotAssigned),
   );
   const leftSlots = computed(() => slots().filter((s) => s.col === "left"));
   const rightSlots = computed(() => slots().filter((s) => s.col === "right"));
@@ -228,8 +303,16 @@ function BodyDiagram(props: BodyFigureSelectorProps & { viewport: ViewportSize }
     const availH = props.viewport.height > 0 ? props.viewport.height : 560;
     const stageW = Math.round(Math.max(460, Math.min(availW, 860)));
     const colW = Math.round(Math.max(144, Math.min(200, stageW * 0.255)));
-    const maxColCount = Math.max(leftSlots().length, rightSlots().length, 1);
-    const minColH = maxColCount * 52 + 24;
+    const extraRows = (items: readonly BodySlotLayout[]) =>
+      items.reduce((sum, s) => {
+        const occs = props.slotOccupants?.(s.bone);
+        if (!occs || occs.length === 0) return sum;
+        const roleLines = occs.filter((o) => Boolean(o.roleLabel)).length;
+        return sum + Math.max(0, occs.length - 1) * 32 + roleLines * 14;
+      }, 0);
+    const leftH = leftSlots().length * 52 + extraRows(leftSlots());
+    const rightH = rightSlots().length * 52 + extraRows(rightSlots());
+    const minColH = Math.max(leftH, rightH, 52) + 24;
     const stageH = Math.round(Math.max(minColH, Math.min(Math.max(availH, 360), 820)));
     const maxBodyW = Math.max(120, stageW - colW * 2 - 80);
     const maxBodyH = Math.max(240, stageH - 32);
@@ -275,7 +358,7 @@ function BodyDiagram(props: BodyFigureSelectorProps & { viewport: ViewportSize }
                 <View class="size-3 rounded-full border-2 border-foreground" style={{
                   backgroundColor: token(slotColorToken(
                     slot().bone,
-                    !!props.tName?.(slot().bone),
+                    slotAssigned(slot().bone),
                     props.selected === slot().bone,
                     props.requiredRoles?.has(slot().bone) === true,
                   )),
@@ -292,6 +375,7 @@ function BodyDiagram(props: BodyFigureSelectorProps & { viewport: ViewportSize }
                 t={props.t}
                 trackerName={props.tName?.(slot().bone)}
                 trackerKey={props.slotTrackerKey?.(slot().bone)}
+                occupants={props.slotOccupants?.(slot().bone)}
                 velocityFor={props.velocityFor}
                 warning={props.partWarnings?.[slot().bone]}
                 required={props.requiredRoles?.has(slot().bone)}
@@ -327,7 +411,7 @@ function BodyDiagram(props: BodyFigureSelectorProps & { viewport: ViewportSize }
                 const offset = Math.min(28, Math.max(14, gap * 0.35));
                 const kneeX = side === "left" ? cardX + offset : cardX - offset;
                 const active = props.selected === slot.bone;
-                const assigned = !!props.tName?.(slot.bone);
+                const assigned = slotAssigned(slot.bone);
                 const required = props.requiredRoles?.has(slot.bone) === true;
                 cx.strokeStyle = token(slotColorToken(slot.bone, assigned, active, required));
                 cx.lineWidth = active || required ? 2.5 : 1.5;
@@ -366,7 +450,7 @@ function BodyDiagram(props: BodyFigureSelectorProps & { viewport: ViewportSize }
                   style={{
                     backgroundColor: token(slotColorToken(
                       slot().bone,
-                      !!props.tName?.(slot().bone),
+                      slotAssigned(slot().bone),
                       props.selected === slot().bone,
                       props.requiredRoles?.has(slot().bone) === true,
                     )),
@@ -384,6 +468,7 @@ function BodyDiagram(props: BodyFigureSelectorProps & { viewport: ViewportSize }
                 t={props.t}
                 trackerName={props.tName?.(slot().bone)}
                 trackerKey={props.slotTrackerKey?.(slot().bone)}
+                occupants={props.slotOccupants?.(slot().bone)}
                 draggingKey={props.draggingKey}
                 velocityFor={props.velocityFor}
                 warning={props.partWarnings?.[slot().bone]}
@@ -409,6 +494,7 @@ function BodyDiagram(props: BodyFigureSelectorProps & { viewport: ViewportSize }
                 t={props.t}
                 trackerName={props.tName?.(slot().bone)}
                 trackerKey={props.slotTrackerKey?.(slot().bone)}
+                occupants={props.slotOccupants?.(slot().bone)}
                 draggingKey={props.draggingKey}
                 velocityFor={props.velocityFor}
                 warning={props.partWarnings?.[slot().bone]}
@@ -584,6 +670,7 @@ function FingersDiagram(props: BodyFigureSelectorProps & { side: Side; viewport:
           t={props.t}
           trackerName={props.tName?.(`${props.side}Hand` as Bone)}
           trackerKey={props.slotTrackerKey?.(`${props.side}Hand` as Bone)}
+          occupants={props.slotOccupants?.(`${props.side}Hand` as Bone)}
           velocityFor={props.velocityFor}
           warning={props.partWarnings?.[`${props.side}Hand` as Bone]}
           required={props.requiredRoles?.has(`${props.side}Hand` as Bone)}

@@ -21,7 +21,8 @@ export interface ProportionMeasurement {
 export type ProportionsUpdate =
   | { kind: "length"; bone: ProportionBone; metres: number }
   | { kind: "groupLength"; group: ProportionGroup; metres: number }
-  | { kind: "groupRatio"; group: ProportionGroup; bone: ProportionBone; ratio: number };
+  | { kind: "groupRatio"; group: ProportionGroup; bone: ProportionBone; ratio: number }
+  | { kind: "armFromControllers" };
 
 export interface ProportionsFileOptions {
   readonly suggestedName: "body-proportions.json";
@@ -32,6 +33,7 @@ export interface ProportionsFileOptions {
 export interface BodyProportionsManualPageProps extends CalibrationPageProps {
   proportions?: readonly ProportionMeasurement[] | null;
   heightMetres?: number | null;
+  armFromControllersAvailable?: boolean;
   skeletonSlot?: JSX.Element | (() => JSX.Element);
   skeletonMesh?: boolean;
   onResetCamera?: () => void;
@@ -272,6 +274,13 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
   }
 
   const fullResetCountdown = createResetCountdown<"Full">();
+  const armsCountdown = createResetCountdown<"Arms">();
+
+  function resolveCountdownDelayMs() {
+    return typeof props.fullResetDelayMs === "function"
+      ? (props.fullResetDelayMs() ?? 3_000)
+      : (props.fullResetDelayMs ?? 3_000);
+  }
 
   async function executeFullReset() {
     if (fullResetPending()) return;
@@ -288,14 +297,22 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
   function runFullReset() {
     if (fullResetPending()) return;
     action.error.set(null);
-    const delayMs = typeof props.fullResetDelayMs === "function"
-      ? (props.fullResetDelayMs() ?? 3_000)
-      : (props.fullResetDelayMs ?? 3_000);
     fullResetCountdown.start(
       "Full",
-      delayMs,
+      resolveCountdownDelayMs(),
       () => { void executeFullReset(); },
       { audio: props.audio, soundType: "full" },
+    );
+  }
+
+  function runArmsFromControllers() {
+    if (editingDisabled() || props.armFromControllersAvailable === false) return;
+    action.error.set(null);
+    armsCountdown.start(
+      "Arms",
+      resolveCountdownDelayMs(),
+      () => { void change({ kind: "armFromControllers" }); },
+      { audio: props.audio, soundType: "mounting" },
     );
   }
 
@@ -332,6 +349,30 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
                 size="sm" variant="ghost" icon="user"
                 label={t("onboarding-manual_proportions-fine_tuning_button")}
                 onPress={() => props.router.navigate("/onboarding/body-proportions/auto")}
+              />
+              <Button
+                testID="manual-arms-from-controllers"
+                size="sm"
+                variant={armsCountdown.counting() ? "secondary" : "ghost"}
+                icon={armsCountdown.counting() ? undefined : "controller"}
+                class={armsCountdown.counting() ? "border border-ring" : undefined}
+                accessibilityLabel={t("onboarding-manual_proportions-arms_from_controllers")}
+                label={
+                  armsCountdown.counting()
+                    ? `${armsCountdown.counting()!.secondsLeft}s`
+                    : t("onboarding-manual_proportions-arms_from_controllers")
+                }
+                tooltip={(
+                  <Tooltip
+                    label={t(
+                      props.armFromControllersAvailable === false
+                        ? "onboarding-manual_proportions-arms_from_controllers-disabled_tip"
+                        : "onboarding-manual_proportions-arms_from_controllers-tip",
+                    )}
+                  />
+                )}
+                disabled={editingDisabled() || props.armFromControllersAvailable === false}
+                onPress={runArmsFromControllers}
               />
             </View>
             <View class="flex-row items-center gap-1.5">

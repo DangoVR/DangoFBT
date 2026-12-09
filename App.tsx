@@ -1071,6 +1071,7 @@ export function App(props: AppProps) {
             router={router}
             proportions={proportions?.measurements() ?? null}
             heightMetres={proportions?.standingHeightMetres() ?? null}
+            armFromControllersAvailable={proportions?.armFromControllersAvailable() ?? false}
             skeletonSlot={() => renderSkeleton("manual", (ref) => { manualViewportRef = ref; })}
             skeletonMesh={settings?.values?.()?.skeletonMesh !== false}
             onResetCamera={() => manualViewportRef?.command("resetCamera")}

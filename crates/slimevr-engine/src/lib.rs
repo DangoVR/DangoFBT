@@ -176,6 +176,7 @@ pub struct AutoBoneStatusSnapshot {
 #[derive(Debug, Clone, PartialEq)]
 pub struct CalibrationStatusSnapshot {
     pub mounting_available: bool,
+    pub arm_from_controllers_available: bool,
     pub height_status: slimevr_solver::HeightCalibrationStatus,
     pub height_result_metres: Option<f32>,
     pub step_mounting_lifecycle: slimevr_solver::ResetLifecycle,

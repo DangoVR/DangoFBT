@@ -10,7 +10,7 @@ import { createEngineStore, type OverviewDelta, type SlimeNativeBridge, type Tra
 import { resolveTrackerLabel } from "./assignment/BodyAssignmentPage";
 import { createLiveProportionsAdapter } from "./calibration/liveProportions";
 import { formatHeadingDegrees, trackerGlyphIcon, trackerName } from "./home/TrackerCard";
-import { formatDeveloperFirmwareSummary } from "../lib/trackerDisplay";
+import { assignmentDeviceIcon, formatDeveloperFirmwareSummary } from "../lib/trackerDisplay";
 import { trackerDisplayName } from "./tracker/detailState";
 import { createLiveTrackerDetailSource } from "./tracker/liveDetailSources";
 import { createNativeSettingsBackend } from "./settings/liveSettingsBackend";
@@ -95,6 +95,12 @@ test("trackerGlyphIcon selects headset for HMD, controller for VR hands, and tra
   };
   expect(trackerGlyphIcon(unassignedHmd)).toBe("headset");
   expect(trackerGlyphIcon(unassignedCtrl)).toBe("controller");
+
+  // Assignment device icon distinguishes physical wrist fallback IMUs from external VR controllers.
+  expect(assignmentDeviceIcon({ ...base, assignedBone: "LeftHand" })).toBe("tracker");
+  expect(assignmentDeviceIcon({ ...base, assignedBone: "RightHand" })).toBe("tracker");
+  expect(assignmentDeviceIcon({ ...unassignedCtrl, assignedBone: "LeftHand" })).toBe("controller");
+  expect(assignmentDeviceIcon({ ...unassignedHmd, assignedBone: "Head" })).toBe("headset");
 });
 
 test("formatHeadingDegrees matches upstream locale degree units and clamps negative zero", () => {
@@ -765,4 +771,51 @@ test("StepMountingProgressModal auto-closes on Done and suppresses stale errors 
   // A subsequent run after unsuppressing still opens normally.
   await app.host.send("state", { status: "WaitingForMovement" });
   await app.waitFor("step_mounting-instructions-WAITING_FOR_MOVEMENT");
+});
+
+test("BodyAssignmentPage renders separate Controller and Fallback wrist occupants and BodyProportionsManualPage calibrates arms from controllers", async () => {
+  const app = await open("../test/fixtures/assignmentAndArms.tsx", {
+    width: 1280,
+    height: 800,
+    platform: "linux",
+    host: {},
+  });
+  await app.waitFor("id:assignment-arms-fixture");
+
+  // Both wrist lanes render separately on LeftHand with distinct icons and role badges.
+  await app.waitFor("id:slot-occupant-LeftHand-controller");
+  await app.waitFor("id:slot-occupant-LeftHand-tracker");
+  expect(app.shows("onboarding-assign_trackers-role-controller")).toBe(true);
+  expect(app.shows("onboarding-assign_trackers-role-fallback")).toBe(true);
+  expect(app.shows("Left Controller")).toBe(true);
+  expect(app.shows("Tracker #2")).toBe(true);
+
+  // Active fallback switches the physical wrist IMU role badge to live Fallback status.
+  await app.host.send("fallbackActive", true);
+  await app.waitFor("tracker-status-fallback");
+  await app.host.send("fallbackActive", false);
+  await app.waitFor("onboarding-assign_trackers-role-fallback");
+
+  // Pressing LeftHand opens the tap modal with separate Controller and Fallback occupant rows;
+  // unassigning Fallback keeps Controller assigned.
+  await app.press("id:body-slot-LeftHand");
+  await app.waitFor("id:part-occupant-LeftHand-external");
+  await app.waitFor("id:part-occupant-LeftHand-physical");
+  await app.press("onboarding-assign_trackers-mobile-unassign:onboarding-assign_trackers-role-fallback");
+  expect(app.shows("id:slot-occupant-LeftHand-controller")).toBe(true);
+  expect(app.shows("id:slot-occupant-LeftHand-tracker")).toBe(false);
+
+  // Switch to Manual Proportions: countdown displays and cancels on second press, and dispatches when instant.
+  await app.press("id:tab-manual-props");
+  await app.waitFor("id:manual-arms-from-controllers");
+  await app.press("id:manual-arms-from-controllers");
+  await app.waitFor("2s");
+  expect(app.shows("text:armUpdates:0")).toBe(true);
+  await app.press("id:manual-arms-from-controllers");
+  await app.waitFor("onboarding-manual_proportions-arms_from_controllers");
+  expect(app.shows("text:armUpdates:0")).toBe(true);
+
+  await app.host.send("delayMs", 0);
+  await app.press("id:manual-arms-from-controllers");
+  await app.waitFor("text:armUpdates:1");
 });

@@ -211,8 +211,10 @@ test("liveProportions resolves length, groupLength, groupRatio, and validated im
 
   const imported = parseImportedProportions(JSON.stringify({ version: 1, bones: { UPPER_LEG: 0.48, UNKNOWN: 1.0 } }), sample);
   expect(imported).toEqual({ UPPER_LEG: 0.48 });
+  expect(resolveProportionUpdate(sample, { kind: "armFromControllers" })).toEqual({ __FROM_CONTROLLERS__: 1 });
 
   let savedHeight = 1.7;
+  let armReady = true;
   const calls: string[] = [];
   const handle = createLiveProportionsAdapter({
     store: mockStore(),
@@ -220,6 +222,7 @@ test("liveProportions resolves length, groupLength, groupRatio, and validated im
       eyeHeightMetres: savedHeight * 0.936,
       standingHeightMetres: savedHeight,
       customProportions: false,
+      armFromControllersAvailable: armReady,
       measurements: sample,
       heightCalibration: { status: "None" },
       stepMounting: { status: "None" },
@@ -227,22 +230,27 @@ test("liveProportions resolves length, groupLength, groupRatio, and validated im
     setUserHeight: (h, epoch) => {
       calls.push(`height:${h}:${epoch}`);
       savedHeight = h;
-      return { eyeHeightMetres: h * 0.936, standingHeightMetres: h, customProportions: false, measurements: sample };
+      return { eyeHeightMetres: h * 0.936, standingHeightMetres: h, customProportions: false, armFromControllersAvailable: armReady, measurements: sample };
     },
     setBoneProportions: (updates, reset, epoch) => {
       calls.push(`props:${Object.keys(updates).join(",")}:${reset}:${epoch}`);
-      return { eyeHeightMetres: savedHeight * 0.936, standingHeightMetres: savedHeight, customProportions: !reset, measurements: sample };
+      return { eyeHeightMetres: savedHeight * 0.936, standingHeightMetres: savedHeight, customProportions: !reset, armFromControllersAvailable: armReady, measurements: sample };
     },
-    cancelHeightCalibration: () => ({ standingHeightMetres: savedHeight, customProportions: false, measurements: sample }),
-    cancelStepMounting: () => ({ standingHeightMetres: savedHeight, customProportions: false, measurements: sample }),
+    cancelHeightCalibration: () => ({ standingHeightMetres: savedHeight, customProportions: false, armFromControllersAvailable: armReady, measurements: sample }),
+    cancelStepMounting: () => ({ standingHeightMetres: savedHeight, customProportions: false, armFromControllersAvailable: armReady, measurements: sample }),
   });
 
   expect(handle.standingHeightMetres()).toBe(1.7);
+  expect(handle.armFromControllersAvailable()).toBe(true);
   await handle.onApplyHeight({ heightMetres: 1.8, epoch: 3 });
   expect(handle.standingHeightMetres()).toBe(1.8);
   await expect(handle.onApplyHeight({ heightMetres: 1.9, epoch: 2 })).rejects.toThrow("The active profile changed.");
+  await handle.onChangeProportions({ update: { kind: "armFromControllers" }, epoch: 3 });
   await handle.onResetDefaults({ epoch: 3 });
-  expect(calls).toEqual(["height:1.8:3", "props::true:3"]);
+  expect(calls).toEqual(["height:1.8:3", "props:__FROM_CONTROLLERS__:false:3", "props::true:3"]);
+  armReady = false;
+  handle.refresh();
+  expect(handle.armFromControllersAvailable()).toBe(false);
   handle.dispose();
 });
 

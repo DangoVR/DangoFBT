@@ -447,6 +447,9 @@ pub enum Command {
         reset_to_defaults: bool,
         epoch: ProfileEpoch,
     },
+    CalibrateArmProportionsFromControllers {
+        epoch: ProfileEpoch,
+    },
     SetChecklistMuted {
         step: Box<str>,
         muted: bool,

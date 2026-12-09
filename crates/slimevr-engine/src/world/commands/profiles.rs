@@ -503,6 +503,133 @@ impl World {
         Ok(Change::persistent(changed))
     }
 
+    pub(super) fn cmd_calibrate_arm_proportions_from_controllers(
+        &mut self,
+        epoch: ProfileEpoch,
+        solver: &mut SkeletonSolver,
+        sink: &mut impl EngineSink,
+    ) -> Result<Change, CommandError> {
+        const MIN_ARM_REACH_M: f32 = 0.25;
+        const MAX_ARM_REACH_M: f32 = 1.25;
+        const MAX_BILATERAL_REACH_DIFF_M: f32 = 0.18;
+
+        self.check_epoch(epoch)?;
+        let head_key = self
+            .trackers
+            .assigned_to(Bone::Head)
+            .filter(|&key| {
+                self.trackers
+                    .get(key)
+                    .is_some_and(|row| row.status.active().is_some() && !row.fallback_active)
+            })
+            .ok_or(CommandError::Precondition(
+                "headset with active position is required",
+            ))?;
+        let head_input = self
+            .inputs
+            .get(&head_key)
+            .ok_or(CommandError::Precondition(
+                "headset with active position is required",
+            ))?;
+        let (_, head_pos) = head_input.position.ok_or(CommandError::Precondition(
+            "headset with active position is required",
+        ))?;
+
+        let props = self.profiles.user.skeleton_proportions();
+        let head_rot = head_input
+            .calibrated
+            .unwrap_or(crate::world::Orientation::IDENTITY);
+        let torso_rot = [
+            Bone::UpperChest,
+            Bone::LowerChest,
+            Bone::UpperWaist,
+            Bone::LowerWaist,
+            Bone::Hip,
+        ]
+        .into_iter()
+        .find_map(|b| self.orientations[b.index()])
+        .unwrap_or_else(|| head_rot.project_yaw().into_space());
+        let neck_rot = self.orientations[Bone::Neck.index()].unwrap_or(head_rot);
+        let neck_tail = head_pos + neck_rot.rotate_vector(props.tail_offset(Bone::Neck));
+        let solver_head_synced = solver.last_had_explicit_head_position()
+            && solver.latest()[Bone::Head.index()].head.distance(head_pos) <= 0.03;
+        let shoulder_pivot = |side: usize| {
+            let (shoulder_bone, upper_arm_bone) = if side == 0 {
+                (Bone::LeftShoulder, Bone::LeftUpperArm)
+            } else {
+                (Bone::RightShoulder, Bone::RightUpperArm)
+            };
+            if solver_head_synced {
+                solver.latest()[upper_arm_bone.index()].head
+            } else {
+                let sh_rot = self.orientations[shoulder_bone.index()].unwrap_or(torso_rot);
+                neck_tail + sh_rot.rotate_vector(props.tail_offset(shoulder_bone))
+            }
+        };
+
+        let mut side_distances = [None; 2];
+        for (side, slot) in side_distances.iter_mut().enumerate() {
+            let Some(ctrl_key) = self.trackers.hand_controller(side) else {
+                continue;
+            };
+            if !self.is_wrist_controller_usable(ctrl_key) {
+                continue;
+            }
+            let Some((_, ctrl_pos)) = self.inputs.get(&ctrl_key).and_then(|input| input.position)
+            else {
+                continue;
+            };
+            let dist = ctrl_pos.distance(shoulder_pivot(side));
+            if !dist.is_finite() {
+                return Err(CommandError::Precondition(
+                    "controller position is non-finite",
+                ));
+            }
+            *slot = Some(dist);
+        }
+
+        let arm_total = match side_distances {
+            [Some(dl), Some(dr)] => {
+                if (dl - dr).abs() > MAX_BILATERAL_REACH_DIFF_M {
+                    return Err(CommandError::Precondition(
+                        "left and right controller distances differ; extend both arms equally",
+                    ));
+                }
+                0.5 * (dl + dr)
+            }
+            [Some(d), None] | [None, Some(d)] => d,
+            [None, None] => {
+                return Err(CommandError::Precondition(
+                    "at least one active wrist controller with position is required",
+                ));
+            }
+        };
+        if !(MIN_ARM_REACH_M..=MAX_ARM_REACH_M).contains(&arm_total) {
+            return Err(CommandError::Precondition(
+                "controller distance from shoulder is out of arm-length range; extend arms outward",
+            ));
+        }
+
+        let cur_total = props.upper_arm + props.lower_arm;
+        let default_ratio = slimevr_domain::SkeletonProportions::DEFAULT.upper_arm
+            / (slimevr_domain::SkeletonProportions::DEFAULT.upper_arm
+                + slimevr_domain::SkeletonProportions::DEFAULT.lower_arm);
+        let upper_ratio = if cur_total > 0.05 && props.upper_arm > 0.01 && props.lower_arm > 0.01 {
+            (props.upper_arm / cur_total).clamp(0.30, 0.70)
+        } else {
+            default_ratio
+        };
+        let round_mm = |v: f32| (v * 1000.0).round() / 1000.0;
+        let total_rounded = round_mm(arm_total);
+        let next_upper = round_mm(total_rounded * upper_ratio).clamp(0.05, 1.50);
+        let next_lower = round_mm((total_rounded - next_upper).max(0.05)).clamp(0.05, 1.50);
+        let updates: [(Box<str>, f32); 2] = [
+            ("UPPER_ARM".into(), next_upper),
+            ("LOWER_ARM".into(), next_lower),
+        ];
+        self.cmd_set_bone_proportions(&updates, false, epoch, solver, sink)
+    }
+
     pub(super) fn cmd_start_bvh_recording(
         &mut self,
         path: &Path,

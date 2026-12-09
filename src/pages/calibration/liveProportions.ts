@@ -102,6 +102,7 @@ export interface UserProportionsSnapshot {
   readonly eyeHeightMetres: number | null;
   readonly standingHeightMetres: number | null;
   readonly customProportions: boolean;
+  readonly armFromControllersAvailable?: boolean;
   readonly measurements: readonly ProportionMeasurement[];
   readonly heightCalibration: HeightCalibrationState | null;
   readonly stepMounting: StepMountingState | null;
@@ -128,6 +129,7 @@ export interface NativeProportionsAdapter {
 export interface LiveProportionsHandle {
   standingHeightMetres: () => number | null;
   customProportions: () => boolean;
+  armFromControllersAvailable: () => boolean;
   measurements: () => readonly ProportionMeasurement[] | null;
   heightCalibration: () => HeightCalibrationState | null;
   stepMounting: () => StepMountingState | null;
@@ -377,11 +379,13 @@ export function parseUserProportionsSnapshot(raw: unknown): UserProportionsSnaps
   }
 
   const autobone = parseAutoBoneState(obj.autobone);
+  const armFromControllersAvailable = obj.armFromControllersAvailable === true;
 
   return {
     eyeHeightMetres,
     standingHeightMetres,
     customProportions,
+    armFromControllersAvailable,
     measurements,
     heightCalibration,
     stepMounting,
@@ -394,6 +398,9 @@ export function resolveProportionUpdate(
   measurements: readonly ProportionMeasurement[],
   update: ProportionsUpdate,
 ): Record<string, number> {
+  if (update.kind === "armFromControllers") {
+    return { __FROM_CONTROLLERS__: 1 };
+  }
   const byBone = new Map(measurements.map((row) => [row.bone, row] as const));
   const clamp = (row: ProportionMeasurement, value: number) =>
     Math.max(row.minMetres, Math.min(row.maxMetres, value));
@@ -656,6 +663,7 @@ function sameSnapshot(a: UserProportionsSnapshot | null, b: UserProportionsSnaps
   return a.eyeHeightMetres === b.eyeHeightMetres
     && a.standingHeightMetres === b.standingHeightMetres
     && a.customProportions === b.customProportions
+    && Boolean(a.armFromControllersAvailable) === Boolean(b.armFromControllersAvailable)
     && sameHeightCalibration(a.heightCalibration, b.heightCalibration)
     && sameStepMounting(a.stepMounting, b.stepMounting)
     && sameAutoBone(a.autobone, b.autobone)
@@ -726,6 +734,7 @@ export function createLiveProportionsAdapter(adapter: NativeProportionsAdapter):
   return {
     standingHeightMetres: () => snapshot()?.standingHeightMetres ?? null,
     customProportions: () => snapshot()?.customProportions ?? false,
+    armFromControllersAvailable: () => snapshot()?.armFromControllersAvailable === true,
     measurements: () => snapshot()?.measurements ?? null,
     heightCalibration: () => snapshot()?.heightCalibration ?? null,
     stepMounting: () => snapshot()?.stepMounting ?? null,

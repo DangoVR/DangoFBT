@@ -212,7 +212,13 @@ impl SlimeEngineSession {
             ("autobone", autobone.into()),
             (
                 "mountingAvailable",
-                cal.is_some_and(|c| c.mounting_available).into(),
+                cal.as_ref().is_some_and(|c| c.mounting_available).into(),
+            ),
+            (
+                "armFromControllersAvailable",
+                cal.as_ref()
+                    .is_some_and(|c| c.arm_from_controllers_available)
+                    .into(),
             ),
         ])
     }
@@ -239,6 +245,16 @@ impl SlimeEngineSession {
         reset_to_defaults: bool,
         epoch: u64,
     ) -> Result<JsonValue, String> {
+        if !reset_to_defaults
+            && let JsonValue::Object(ref map) = updates
+            && map.len() == 1
+            && map.contains_key("__FROM_CONTROLLERS__")
+        {
+            self.run_command(Command::CalibrateArmProportionsFromControllers {
+                epoch: ProfileEpoch(epoch),
+            })?;
+            return Ok(self.get_user_proportions_impl());
+        }
         let mut parsed = Vec::new();
         if let JsonValue::Object(map) = updates {
             for (bone, val) in map {

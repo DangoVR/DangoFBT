@@ -761,6 +761,7 @@ impl World {
             let yaw = tracker.yaw_correction(applying);
             tracker.calibrated = Some(tracker.calibration.calibrated(raw, yaw));
         }
+        let had_position = tracker.position.is_some();
         let position_updated = sample.position.is_some()
             || (sample.rotation.is_some() && tracker.raw_position.is_some());
         if position_updated {
@@ -769,6 +770,7 @@ impl World {
                 tracker.pos_history.push(pos_at, pos, prune_cutoff);
             }
         }
+        let position_presence_changed = had_position != tracker.position.is_some();
         let tps = tracker.tps.sample(sample.captured_at.0);
         let status = tracker.status();
         let continuous_calibration_locked = tracker.continuous_calibration_locked(applying);
@@ -784,7 +786,7 @@ impl World {
         let step_accel = sample
             .accel_mps2
             .map(|value| tracker.world_acceleration(value, false));
-        ObservedSample {
+        let obs = ObservedSample {
             position_updated,
             tps,
             status,
@@ -799,7 +801,16 @@ impl World {
             origin: tracker.origin,
             linear_accel,
             step_accel,
+        };
+        if position_presence_changed
+            && matches!(
+                assigned_bone,
+                Some(Bone::Head | Bone::LeftHand | Bone::RightHand)
+            )
+        {
+            self.bump_calibration_status();
         }
+        obs
     }
 
     fn emit_sample_diagnostics_and_tap(
@@ -1193,8 +1204,24 @@ impl World {
     }
 
     pub(crate) fn calibration_status(&self) -> crate::CalibrationStatusSnapshot {
+        let head_ready = self
+            .trackers
+            .assigned_to(Bone::Head)
+            .filter(|&key| {
+                self.trackers
+                    .get(key)
+                    .is_some_and(|row| row.status.active().is_some() && !row.fallback_active)
+            })
+            .and_then(|key| self.inputs.get(&key))
+            .is_some_and(|input| input.position.is_some());
+        let controller_ready = [0usize, 1usize].into_iter().any(|side| {
+            self.trackers
+                .hand_controller(side)
+                .is_some_and(|key| self.is_wrist_controller_usable(key))
+        });
         crate::CalibrationStatusSnapshot {
             mounting_available: self.calibration.mounting_available,
+            arm_from_controllers_available: head_ready && controller_ready,
             height_status: self.calibration.height.status(),
             height_result_metres: self.calibration.height.result().map(|height| height.0),
             step_mounting_lifecycle: self.calibration.resets.lifecycle(),

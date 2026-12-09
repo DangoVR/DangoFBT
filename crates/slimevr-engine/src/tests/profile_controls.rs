@@ -307,6 +307,7 @@ fn late_profile_edits_cannot_overwrite_a_newly_selected_profile() {
             reset_to_defaults: false,
             epoch,
         },
+        Command::CalibrateArmProportionsFromControllers { epoch },
     ];
     let out = rig.advance(
         2,
@@ -315,7 +316,7 @@ fn late_profile_edits_cannot_overwrite_a_newly_selected_profile() {
             .enumerate()
             .map(|(i, edit)| command(i as u64 + 2, edit)),
     );
-    for ticket in 2..=5 {
+    for ticket in 2..=6 {
         assert_eq!(reply(&out, ticket), Err(CommandError::StaleEpoch));
     }
     assert_eq!(rig.core.project_overview().accepted_revision, accepted);
@@ -485,5 +486,160 @@ fn reset_feedback_sequence_tracks_full_yaw_and_mounting_completions() {
             seq: 3,
             kind: ResetFeedbackKind::Mounting,
         })
+    );
+}
+
+fn positioned_xyz(
+    ch: LiveChannel,
+    at: u64,
+    pos: [f32; 3],
+    rotation: Rotation<WorldSpace, WorldSpace>,
+) -> WorldInput {
+    WorldInput::Ingress(IngressEvent::Sample {
+        channel: ch,
+        sample: RawSample {
+            captured_at: CaptureTime(ms(at)),
+            pose_time: PoseTime(ms(at)),
+            position: Some(Point::new(pos[0], pos[1], pos[2])),
+            rotation: Some(RawRotation::from_wire_xyzw(rotation.xyzw())),
+            accel_mps2: None,
+            mag_ut: None,
+        },
+    })
+}
+
+#[test]
+fn calibrate_arm_proportions_from_controllers_measures_reach_preserves_ratio_and_checks_preconditions()
+ {
+    let mut rig = Rig::new();
+    let epoch = ProfileEpoch(0);
+    let head = channel(1, 0);
+    let left_ctrl = channel(1, 1);
+    let right_ctrl = channel(1, 2);
+
+    assert!(!rig.core.calibration_status().arm_from_controllers_available);
+
+    // Without headset or controllers, command fails with precondition.
+    let no_hmd = rig.advance(
+        1,
+        [command(
+            1,
+            Command::CalibrateArmProportionsFromControllers { epoch },
+        )],
+    );
+    assert!(matches!(
+        reply(&no_hmd, 1),
+        Err(CommandError::Precondition(_))
+    ));
+
+    // Register HMD and feed position; still unavailable without an active wrist controller.
+    rig.advance(
+        2,
+        [
+            open(head, TransportOrigin::Driver),
+            open(left_ctrl, TransportOrigin::Driver),
+            open(right_ctrl, TransportOrigin::Driver),
+            driver_tracker(head, "HMD", Bone::Head),
+            driver_tracker(left_ctrl, "controller-left", Bone::LeftHand),
+            driver_tracker(right_ctrl, "controller-right", Bone::RightHand),
+        ],
+    );
+    assert!(!rig.core.calibration_status().arm_from_controllers_available);
+    let rev_before_head = rig.core.calibration_status_revision();
+    rig.advance(
+        4,
+        [positioned_xyz(
+            head,
+            4,
+            [0.0, 1.70, 0.0],
+            Rotation::IDENTITY,
+        )],
+    );
+    assert_ne!(rig.core.calibration_status_revision(), rev_before_head);
+    assert!(!rig.core.calibration_status().arm_from_controllers_available);
+
+    // Set custom 60/40 upper/lower ratio first to verify ratio preservation.
+    rig.edit(
+        6,
+        Command::SetBoneProportions {
+            updates: Box::new([("UPPER_ARM".into(), 0.30), ("LOWER_ARM".into(), 0.20)]),
+            reset_to_defaults: false,
+            epoch,
+        },
+    );
+
+    // Default shoulder offsets at default height: neck = 0.10, shoulders_distance = 0.05,
+    // shoulders_width = 0.35 -> left shoulder at (-0.175, 1.55, 0.0), right at (+0.175, 1.55, 0.0).
+    // Single active left controller extended 0.640 m laterally along -X:
+    let rev_before_ctrl = rig.core.calibration_status_revision();
+    rig.advance(
+        8,
+        [positioned_xyz(
+            left_ctrl,
+            8,
+            [-0.175 - 0.640, 1.55, 0.0],
+            Rotation::IDENTITY,
+        )],
+    );
+    assert_ne!(rig.core.calibration_status_revision(), rev_before_ctrl);
+    assert!(rig.core.calibration_status().arm_from_controllers_available);
+
+    let single_out = rig.edit(
+        10,
+        Command::CalibrateArmProportionsFromControllers { epoch },
+    );
+    let user_single = saved(&single_out).user();
+    assert!((user_single.proportions["UPPER_ARM"] - 0.384).abs() < 1e-4);
+    assert!((user_single.proportions["LOWER_ARM"] - 0.256).abs() < 1e-4);
+
+    // Now activate right controller at an asymmetric distance (0.32 m vs 0.64 m) -> rejected.
+    rig.advance(
+        12,
+        [positioned_xyz(
+            right_ctrl,
+            12,
+            [0.175 + 0.320, 1.55, 0.0],
+            Rotation::IDENTITY,
+        )],
+    );
+    let asym = rig.advance(
+        14,
+        [command(
+            99,
+            Command::CalibrateArmProportionsFromControllers { epoch },
+        )],
+    );
+    assert!(matches!(
+        reply(&asym, 99),
+        Err(CommandError::Precondition(_))
+    ));
+
+    // Extend both controllers symmetrically (0.610 m left, 0.630 m right -> average 0.620 m).
+    rig.advance(
+        16,
+        [
+            positioned_xyz(
+                left_ctrl,
+                16,
+                [-0.175 - 0.610, 1.55, 0.0],
+                Rotation::IDENTITY,
+            ),
+            positioned_xyz(
+                right_ctrl,
+                16,
+                [0.175 + 0.630, 1.55, 0.0],
+                Rotation::IDENTITY,
+            ),
+        ],
+    );
+    let bilateral_out = rig.edit(
+        18,
+        Command::CalibrateArmProportionsFromControllers { epoch },
+    );
+    let user_bi = saved(&bilateral_out).user();
+    assert!((user_bi.proportions["UPPER_ARM"] - 0.372).abs() < 1e-4);
+    assert!((user_bi.proportions["LOWER_ARM"] - 0.248).abs() < 1e-4);
+    assert!(
+        (user_bi.proportions["UPPER_ARM"] + user_bi.proportions["LOWER_ARM"] - 0.620).abs() < 1e-4
     );
 }
