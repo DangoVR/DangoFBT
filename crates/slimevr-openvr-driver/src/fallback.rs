@@ -417,6 +417,23 @@ impl FallbackEngine {
     }
 
     #[must_use]
+    pub const fn hook_status(&self) -> FallbackHookStatus {
+        self.hook_status
+    }
+
+    #[must_use]
+    pub fn has_idle_fast_path(&self) -> bool {
+        !self.is_fallback_enabled()
+            && self.hook_status == FallbackHookStatus::Disabled
+            && !self.status_dirty
+            && self.pending_revocations.is_empty()
+            && self.hands[0].candidate_index.is_none()
+            && self.hands[1].candidate_index.is_none()
+            && !self.hands[0].revocation_pending
+            && !self.hands[1].revocation_pending
+    }
+
+    #[must_use]
     pub const fn is_fallback_enabled(&self) -> bool {
         self.negotiated
             && match self.eligibility {
@@ -1417,13 +1434,15 @@ impl FallbackEngine {
         })
     }
 
-    /// Returns a `FallbackStatusUpdateData` (kind 241) when state/binding changed or at 2 Hz.
+    /// Returns a `FallbackStatusUpdateData` (kind 241) when state/binding changed or at 2 Hz
+    /// while fallback is actively enabled.
     pub fn poll_status_report(&mut self, now_ns: u64) -> Option<FallbackStatusUpdateData<'_>> {
         if !self.negotiated {
             return None;
         }
         let due = self.status_dirty
-            || now_ns.saturating_sub(self.last_status_report_ns) >= STATUS_HEARTBEAT_NS;
+            || (self.is_fallback_enabled()
+                && now_ns.saturating_sub(self.last_status_report_ns) >= STATUS_HEARTBEAT_NS);
         if !due {
             return None;
         }

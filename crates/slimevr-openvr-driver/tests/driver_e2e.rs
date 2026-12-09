@@ -829,3 +829,105 @@ fn fallback_negotiation_status_and_virtual_hand_suppression_work_end_to_end() {
     runtime.cleanup();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn disabled_fallback_captures_feeder_on_run_frame_without_background_500hz_storm() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingHost {
+        inner: Arc<MockOpenVrHost>,
+        raw_pose_calls: AtomicUsize,
+    }
+
+    impl DriverHost for CountingHost {
+        fn add_virtual_tracker(&self, bone: Bone, serial: &str, tracker_role: &str) -> bool {
+            self.inner.add_virtual_tracker(bone, serial, tracker_role)
+        }
+        fn update_virtual_pose(&self, bone: Bone, pose: &DriverPose) {
+            self.inner.update_virtual_pose(bone, pose);
+        }
+        fn update_virtual_battery(&self, bone: Bone, battery_pct: f32, charging: bool) {
+            self.inner
+                .update_virtual_battery(bone, battery_pct, charging);
+        }
+        fn get_raw_poses(&self, out: &mut Vec<FeederPoseSample>) -> Option<u64> {
+            self.raw_pose_calls.fetch_add(1, Ordering::Relaxed);
+            self.inner.get_raw_poses(out)
+        }
+        fn get_device_meta(&self, device_index: u32) -> Option<FeederDeviceMeta> {
+            self.inner.get_device_meta(device_index)
+        }
+        fn get_chaperone_sources(&self) -> (Option<String>, Option<PathBuf>) {
+            self.inner.get_chaperone_sources()
+        }
+        fn log(&self, level: u8, message: &str) {
+            self.inner.log(level, message);
+        }
+    }
+
+    let _guard = IPC_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = temp_test_dir("no-500hz-storm");
+    let server = start_test_server(dir.clone());
+    let ipc_path = server.ipc_path().expect("desktop IPC path").to_path_buf();
+
+    let base_host = MockOpenVrHost::new();
+    {
+        let mut st = base_host.state.lock().unwrap();
+        st.universe_id = Some(0);
+        st.feeder_poses = vec![FeederPoseSample {
+            device_index: 0,
+            device_class: DEVICE_CLASS_HMD,
+            tracking_result: TRACKING_RESULT_RUNNING_OK,
+            device_is_connected: true,
+            pose_is_valid: true,
+            has_battery: false,
+            is_charging: false,
+            battery_percentage: 0.0,
+            matrix_3x4: identity_matrix_at(0.0, 1.65, 0.0),
+            velocity: [0.0; 3],
+            angular_velocity: [0.0; 3],
+        }];
+        st.feeder_metas.insert(
+            0,
+            FeederDeviceMeta {
+                device_index: 0,
+                device_class: DEVICE_CLASS_HMD,
+                controller_role_hint: 0,
+                tracking_system: "lighthouse".to_owned(),
+                serial: "LHR-HMD-PACING".to_owned(),
+                model: "Index HMD".to_owned(),
+                manufacturer: "Valve".to_owned(),
+                controller_type: String::new(),
+            },
+        );
+    }
+    let counting = Arc::new(CountingHost {
+        inner: base_host,
+        raw_pose_calls: AtomicUsize::new(0),
+    });
+
+    let mut runtime =
+        DriverRuntime::start(Arc::clone(&counting) as Arc<dyn DriverHost>, Some(ipc_path));
+    let connected = wait_until(Duration::from_secs(4), || {
+        runtime.run_frame(true);
+        server.handle().calibration_status().driver_connected
+    });
+    assert!(connected);
+
+    // Run 10 frames at ~90 Hz (11 ms apart = ~110 ms total) with fallback disabled.
+    // `get_raw_poses` must pace 1:1 with `RunFrame` (<= 12 calls) rather than 500 Hz (~55 calls)!
+    counting.raw_pose_calls.store(0, Ordering::SeqCst);
+    for _ in 0..10 {
+        runtime.run_frame(true);
+        thread::sleep(Duration::from_millis(11));
+    }
+    let calls = counting.raw_pose_calls.load(Ordering::SeqCst);
+    assert!(
+        (8..=13).contains(&calls),
+        "expected ~10 main-thread get_raw_poses calls across 10 90Hz RunFrames (no 500Hz background storm), got {calls}"
+    );
+
+    server.shutdown().unwrap();
+    runtime.cleanup();
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -800,19 +800,29 @@ private:
         uint8_t intercept_loss_left,
         uint8_t intercept_loss_right) {
         if (arm_hook == 0) {
-            g_hook_accepting.store(false, std::memory_order_release);
-            g_managed_mask.store(0, std::memory_order_release);
-            g_suppress_native_mask.store(0, std::memory_order_release);
-            g_intercept_loss_mask.store(0, std::memory_order_release);
+            if (g_hook_accepting.load(std::memory_order_acquire) ||
+                g_managed_mask.load(std::memory_order_acquire) != 0 ||
+                g_suppress_native_mask.load(std::memory_order_acquire) != 0 ||
+                g_intercept_loss_mask.load(std::memory_order_acquire) != 0) {
+                g_hook_accepting.store(false, std::memory_order_release);
+                g_managed_mask.store(0, std::memory_order_release);
+                g_suppress_native_mask.store(0, std::memory_order_release);
+                g_intercept_loss_mask.store(0, std::memory_order_release);
+            }
             return kHookDisabled;
         }
 #if defined(_WIN64) || (defined(__linux__) && defined(__x86_64__))
         auto* host = vr::VRServerDriverHost();
         if (!ensure_pose_hook_installed(host)) {
-            g_hook_accepting.store(false, std::memory_order_release);
-            g_managed_mask.store(0, std::memory_order_release);
-            g_suppress_native_mask.store(0, std::memory_order_release);
-            g_intercept_loss_mask.store(0, std::memory_order_release);
+            if (g_hook_accepting.load(std::memory_order_acquire) ||
+                g_managed_mask.load(std::memory_order_acquire) != 0 ||
+                g_suppress_native_mask.load(std::memory_order_acquire) != 0 ||
+                g_intercept_loss_mask.load(std::memory_order_acquire) != 0) {
+                g_hook_accepting.store(false, std::memory_order_release);
+                g_managed_mask.store(0, std::memory_order_release);
+                g_suppress_native_mask.store(0, std::memory_order_release);
+                g_intercept_loss_mask.store(0, std::memory_order_release);
+            }
             return kHookInstallFailed;
         }
         const uint64_t own_mask = g_own_virtual_mask.load(std::memory_order_acquire);
@@ -843,6 +853,13 @@ private:
         managed &= ~own_mask;
         suppress &= managed;
         intercept &= managed;
+
+        if (g_hook_accepting.load(std::memory_order_acquire) &&
+            g_managed_mask.load(std::memory_order_acquire) == managed &&
+            g_suppress_native_mask.load(std::memory_order_acquire) == suppress &&
+            g_intercept_loss_mask.load(std::memory_order_acquire) == intercept) {
+            return kHookActive;
+        }
 
         const uint64_t prev_managed = g_managed_mask.exchange(managed, std::memory_order_acq_rel);
         const uint64_t prev_suppress =
@@ -879,10 +896,15 @@ private:
         (void)suppress_right;
         (void)intercept_loss_left;
         (void)intercept_loss_right;
-        g_hook_accepting.store(false, std::memory_order_release);
-        g_managed_mask.store(0, std::memory_order_release);
-        g_suppress_native_mask.store(0, std::memory_order_release);
-        g_intercept_loss_mask.store(0, std::memory_order_release);
+        if (g_hook_accepting.load(std::memory_order_acquire) ||
+            g_managed_mask.load(std::memory_order_acquire) != 0 ||
+            g_suppress_native_mask.load(std::memory_order_acquire) != 0 ||
+            g_intercept_loss_mask.load(std::memory_order_acquire) != 0) {
+            g_hook_accepting.store(false, std::memory_order_release);
+            g_managed_mask.store(0, std::memory_order_release);
+            g_suppress_native_mask.store(0, std::memory_order_release);
+            g_intercept_loss_mask.store(0, std::memory_order_release);
+        }
         return kHookRuntimeUnsupported;
 #endif
     }

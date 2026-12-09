@@ -1,4 +1,4 @@
-//! Background worker lifecycle (IPC RX/reconnect + 2 ms feeder loop) and nonblocking `RunFrame`.
+//! Background worker lifecycle (IPC RX/reconnect + async feeder serializer) and nonblocking `RunFrame`.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -10,15 +10,39 @@ use std::time::{Duration, Instant};
 use slimevr_domain::{BONE_COUNT, Bone};
 
 use crate::chaperone::{default_chaperone_path_from, default_openvrpaths_path, search_universes};
-use crate::core::{CoreActions, DriverCore, DriverHost, DriverPose, FallbackHookSync};
+use crate::core::{
+    CoreActions, DriverCore, DriverHost, DriverPose, FallbackHookSync, FeederDeviceMeta,
+    FeederPoseSample,
+};
 use crate::fallback::{NativePoseSample, os_monotonic_ns};
 use crate::ipc::{IpcReader, IpcWriter, candidate_socket_paths};
 use crate::log::{DriverLogger, LOG_INFO, LOG_WARN};
 use crate::math::{FullDriverPose, UniverseTranslation};
 
 const RECONNECT_BACKOFF: Duration = Duration::from_millis(100);
-const FEEDER_INTERVAL: Duration = Duration::from_millis(2);
+/// Minimum interval between main-thread `RunFrame` feeder pose snapshots (caps tight spin loops
+/// at 250 Hz while capturing 1:1 on 72/80/90/120/144 Hz SteamVR frames without background OpenVR contention).
+const MIN_MAIN_FEED_INTERVAL: Duration = Duration::from_millis(4);
+/// Standby background poll interval used ONLY when `RunFrame` has not fired for >= 50 ms.
+const STANDBY_FEED_INTERVAL: Duration = Duration::from_millis(50);
 const MAX_MAILBOX_SAMPLES: usize = 64;
+
+struct FeederSnapshot {
+    poses: Vec<FeederPoseSample>,
+    universe_id: Option<u64>,
+    chaperone_sources: Option<(Option<String>, Option<PathBuf>)>,
+    fetched_metas: HashMap<u32, FeederDeviceMeta>,
+    captured_at: Instant,
+    captured_ns: u64,
+}
+
+#[derive(Default)]
+struct FeederInbox {
+    pending: Option<FeederSnapshot>,
+    recycled_poses: Vec<FeederPoseSample>,
+    last_main_capture_at: Option<Instant>,
+    wake_seq: u64,
+}
 
 struct PendingVirtualUpdates {
     poses: [Option<DriverPose>; BONE_COUNT],
@@ -46,6 +70,9 @@ struct SharedState {
     /// Leaf lock exclusively for C++ hook -> `RunFrame` native pose handoff.
     /// Never acquired while holding `core`, and never calls back into OpenVR.
     fallback_mailbox: Mutex<Vec<NativePoseSample>>,
+    mailbox_has_samples: AtomicBool,
+    feeder_inbox: Mutex<FeederInbox>,
+    feeder_cv: Condvar,
     native_seq: AtomicU64,
     stop: AtomicBool,
     wake_lock: Mutex<u64>,
@@ -67,6 +94,14 @@ impl SharedState {
             *seq = seq.wrapping_add(1);
             self.wake_cv.notify_all();
         }
+        self.wake_feeder();
+    }
+
+    fn wake_feeder(&self) {
+        if let Ok(mut inbox) = self.feeder_inbox.lock() {
+            inbox.wake_seq = inbox.wake_seq.wrapping_add(1);
+            self.feeder_cv.notify_one();
+        }
     }
 
     fn wait_or_stop(&self, timeout: Duration) -> bool {
@@ -80,28 +115,6 @@ impl SharedState {
         self.stop.load(Ordering::Acquire)
     }
 
-    fn sleep_duration_or_stop(&self, duration: Duration) -> bool {
-        let deadline = Instant::now() + duration;
-        let Ok(mut guard) = self.wake_lock.lock() else {
-            return true;
-        };
-        loop {
-            if self.stop.load(Ordering::Acquire) {
-                return true;
-            }
-            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-                return false;
-            };
-            if remaining.is_zero() {
-                return false;
-            }
-            let Ok((next_guard, _)) = self.wake_cv.wait_timeout(guard, remaining) else {
-                return true;
-            };
-            guard = next_guard;
-        }
-    }
-
     fn enqueue_outbound(&self, bundle: Vec<u8>) {
         if bundle.is_empty() {
             return;
@@ -109,7 +122,7 @@ impl SharedState {
         if let Ok(mut queue) = self.outbound_queue.lock() {
             queue.push_back(bundle);
         }
-        self.wake_all();
+        self.wake_feeder();
     }
 
     fn flush_outbound(&self, writer: &IpcWriter) -> Result<(), String> {
@@ -204,6 +217,14 @@ impl DriverRuntime {
             core: Mutex::new(DriverCore::new()),
             pending_virtual: Mutex::new(PendingVirtualUpdates::default()),
             fallback_mailbox: Mutex::new(Vec::with_capacity(16)),
+            mailbox_has_samples: AtomicBool::new(false),
+            feeder_inbox: Mutex::new(FeederInbox {
+                pending: None,
+                recycled_poses: Vec::with_capacity(crate::MAX_TRACKED_DEVICES),
+                last_main_capture_at: None,
+                wake_seq: 0,
+            }),
+            feeder_cv: Condvar::new(),
             native_seq: AtomicU64::new(0),
             stop: AtomicBool::new(false),
             wake_lock: Mutex::new(0),
@@ -259,23 +280,35 @@ impl DriverRuntime {
                 }
             }
             box_vec.push(sample);
+            self.shared
+                .mailbox_has_samples
+                .store(true, Ordering::Release);
         }
     }
 
     /// Nonblocking main-thread `IServerTrackedDeviceProvider::RunFrame` hook.
     ///
-    /// Performs zero socket I/O. Signals SteamVR readiness, drains pending `TrackedDeviceAdded`
-    /// registrations, steps the controller fallback state machine, and submits controller poses
-    /// outside all locks.
+    /// Performs zero socket I/O and zero FlatBuffer serialization. Signals SteamVR readiness,
+    /// drains pending `TrackedDeviceAdded` registrations, flushes coalesced virtual tracker
+    /// updates, steps the controller fallback state machine, and snapshots raw feeder poses on
+    /// `vrserver.exe`'s main thread so background threads never hammer OpenVR APIs.
     pub fn run_frame(&self, hmd_ready: bool) {
-        let drained_native = self
+        let drained_native = if self
             .shared
-            .fallback_mailbox
-            .lock()
-            .map(|mut q| std::mem::take(&mut *q))
-            .unwrap_or_default();
+            .mailbox_has_samples
+            .swap(false, Ordering::AcqRel)
+        {
+            self.shared
+                .fallback_mailbox
+                .lock()
+                .map(|mut q| std::mem::take(&mut *q))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
 
-        let (handshake_bundle, wants_candidates) = {
+        let now = Instant::now();
+        let (handshake_bundle, wants_candidates, fast_idle) = {
             let Ok(mut core) = self.shared.core.lock() else {
                 return;
             };
@@ -284,8 +317,39 @@ impl DriverRuntime {
             } else {
                 None
             };
-            (handshake, hmd_ready && core.wants_fallback_hook())
+            let wants_cand = hmd_ready && core.wants_fallback_hook();
+            if !wants_cand && drained_native.is_empty() && core.fallback().has_idle_fast_path() {
+                let adds = core.take_pending_adds();
+                let feed_meta =
+                    (core.is_steamvr_ready() && core.is_handshake_accepted()).then(|| {
+                        (
+                            core.current_universe_id(),
+                            core.feeder_eligible_meta_mask(now),
+                        )
+                    });
+                (handshake, false, Some((adds, feed_meta)))
+            } else {
+                (handshake, wants_cand, None)
+            }
         };
+
+        if let Some((pending_adds, feed_meta)) = fast_idle {
+            let _ = self
+                .shared
+                .host
+                .sync_fallback_hook(FallbackHookSync::default());
+            if let Some(bundle) = handshake_bundle {
+                self.shared.enqueue_outbound(bundle);
+            }
+            for (bone, serial, role) in pending_adds {
+                self.shared.host.add_virtual_tracker(bone, serial, role);
+            }
+            self.shared.flush_pending_virtual_on_main_thread();
+            if let Some((known_uid, eligible_meta_mask)) = feed_meta {
+                self.capture_main_thread_feeder_if_due(now, known_uid, eligible_meta_mask);
+            }
+            return;
+        }
 
         let candidates = if wants_candidates {
             self.shared.host.get_controller_candidates()
@@ -306,7 +370,7 @@ impl DriverRuntime {
         let hook_status = self.shared.host.sync_fallback_hook(pre_hook);
 
         let now_ns = os_monotonic_ns();
-        let (submissions, fb_actions, pending_adds, post_hook) = {
+        let (submissions, fb_actions, pending_adds, post_hook, feed_meta) = {
             let Ok(mut core) = self.shared.core.lock() else {
                 return;
             };
@@ -315,7 +379,13 @@ impl DriverRuntime {
             // already in effect before any `TrackedDeviceAdded` call runs.
             let adds = core.take_pending_adds();
             let next_hook = core.fallback_hook_sync();
-            (subs, acts, adds, next_hook)
+            let feed = (core.is_steamvr_ready() && core.is_handshake_accepted()).then(|| {
+                (
+                    core.current_universe_id(),
+                    core.feeder_eligible_meta_mask(now),
+                )
+            });
+            (subs, acts, adds, next_hook, feed)
         };
 
         if let Some(bundle) = handshake_bundle {
@@ -357,6 +427,51 @@ impl DriverRuntime {
         // reopen native forwarding (or disarm hook) to match `post_hook`.
         if post_hook != entry_hook {
             let _ = self.shared.host.sync_fallback_hook(post_hook);
+        }
+
+        if let Some((known_uid, eligible_meta_mask)) = feed_meta {
+            self.capture_main_thread_feeder_if_due(now, known_uid, eligible_meta_mask);
+        }
+    }
+
+    fn capture_main_thread_feeder_if_due(
+        &self,
+        now: Instant,
+        known_uid: Option<u64>,
+        eligible_meta_mask: u64,
+    ) {
+        let mut poses = {
+            let Ok(mut inbox) = self.shared.feeder_inbox.lock() else {
+                return;
+            };
+            if inbox
+                .last_main_capture_at
+                .is_some_and(|prev| now.saturating_duration_since(prev) < MIN_MAIN_FEED_INTERVAL)
+            {
+                return;
+            }
+            inbox.last_main_capture_at = Some(now);
+            let mut buf = if let Some(prev) = inbox.pending.take() {
+                prev.poses
+            } else {
+                std::mem::take(&mut inbox.recycled_poses)
+            };
+            buf.clear();
+            buf
+        };
+
+        let snap = capture_feeder_snapshot(
+            self.shared.host.as_ref(),
+            &mut poses,
+            now,
+            known_uid,
+            eligible_meta_mask,
+        );
+
+        if let Ok(mut inbox) = self.shared.feeder_inbox.lock() {
+            inbox.pending = Some(snap);
+            inbox.wake_seq = inbox.wake_seq.wrapping_add(1);
+            self.shared.feeder_cv.notify_one();
         }
     }
 
@@ -480,12 +595,14 @@ fn run_ipc_loop(shared: Arc<SharedState>) {
             }
 
             for frame in received_frames {
+                // Decode incoming FlatBuffer outside `core.lock()` so `RunFrame` never blocks on parsing.
+                let decoded = DriverCore::decode_server_bundle(&frame);
                 let (actions, became_ready) = {
                     let Ok(mut core) = shared.core.lock() else {
                         break;
                     };
                     let was_ready = core.is_handshake_accepted();
-                    let actions = core.handle_server_bundle(&frame);
+                    let actions = core.apply_decoded_server_bundle(decoded);
                     let now_ready = core.is_handshake_accepted();
                     (actions, !was_ready && now_ready)
                 };
@@ -502,6 +619,12 @@ fn run_ipc_loop(shared: Arc<SharedState>) {
         }
         if let Ok(mut q) = shared.outbound_queue.lock() {
             q.clear();
+        }
+        if let Ok(mut inbox) = shared.feeder_inbox.lock()
+            && let Some(mut stale) = inbox.pending.take()
+        {
+            stale.poses.clear();
+            inbox.recycled_poses = stale.poses;
         }
         let keep_output = connected_path.with_extension("keep_output").exists();
         if keep_output {
@@ -523,87 +646,157 @@ fn run_ipc_loop(shared: Arc<SharedState>) {
     }
 }
 
-fn run_feeder_loop(shared: Arc<SharedState>) {
-    let mut poses = Vec::with_capacity(crate::MAX_TRACKED_DEVICES);
-    while !shared.stop.load(Ordering::Acquire) {
-        let ready = shared
+fn capture_feeder_snapshot(
+    host: &dyn DriverHost,
+    poses_buf: &mut Vec<FeederPoseSample>,
+    now: Instant,
+    known_uid: Option<u64>,
+    eligible_meta_mask: u64,
+) -> FeederSnapshot {
+    poses_buf.clear();
+    let universe_id = host.get_raw_poses(poses_buf);
+    let chaperone_sources = universe_id
+        .filter(|&uid| Some(uid) != known_uid)
+        .map(|_| host.get_chaperone_sources());
+    let mut fetched_metas = HashMap::new();
+    if eligible_meta_mask != 0 {
+        for sample in poses_buf.iter() {
+            if sample.device_is_connected
+                && sample.device_index < 64
+                && (eligible_meta_mask & (1u64 << sample.device_index)) != 0
+                && let Some(meta) = host.get_device_meta(sample.device_index)
+            {
+                fetched_metas.insert(sample.device_index, meta);
+            }
+        }
+    }
+    FeederSnapshot {
+        poses: std::mem::take(poses_buf),
+        universe_id,
+        chaperone_sources,
+        fetched_metas,
+        captured_at: now,
+        captured_ns: os_monotonic_ns(),
+    }
+}
+
+fn process_feeder_snapshot(shared: &SharedState, mut snap: FeederSnapshot) {
+    if let Some(uid) = snap.universe_id {
+        let needs_lookup = shared
             .core
             .lock()
-            .is_ok_and(|c| c.is_steamvr_ready() && c.is_handshake_accepted());
-        if !ready {
-            if shared.wait_or_stop(Duration::from_millis(25)) {
-                break;
-            }
-            continue;
-        }
-
-        let tick_start = Instant::now();
-        poses.clear();
-        let universe_id = shared.host.get_raw_poses(&mut poses);
-
-        if let Some(uid) = universe_id {
-            let needs_lookup = shared
-                .core
-                .lock()
-                .is_ok_and(|c| c.current_universe_id() != Some(uid));
-            if needs_lookup {
-                let (driver_json, driver_path) = shared.host.get_chaperone_sources();
-                let found = search_universes(
-                    uid,
-                    driver_json.as_deref(),
-                    driver_path.as_deref(),
-                    shared.default_chap_path.as_deref(),
-                );
-                if let Ok(mut core) = shared.core.lock() {
-                    if let Some(uni) = found {
-                        core.set_current_universe(uid, uni);
-                    } else if uid == 0 {
-                        core.set_current_universe(0, UniverseTranslation::default());
-                    } else {
-                        core.clear_current_universe();
-                    }
+            .is_ok_and(|c| c.current_universe_id() != Some(uid));
+        if needs_lookup {
+            let (driver_json, driver_path) = snap
+                .chaperone_sources
+                .take()
+                .unwrap_or_else(|| shared.host.get_chaperone_sources());
+            let found = search_universes(
+                uid,
+                driver_json.as_deref(),
+                driver_path.as_deref(),
+                shared.default_chap_path.as_deref(),
+            );
+            if let Ok(mut core) = shared.core.lock() {
+                if let Some(uni) = found {
+                    core.set_current_universe(uid, uni);
+                } else if uid == 0 {
+                    core.set_current_universe(0, UniverseTranslation::default());
+                } else {
+                    core.clear_current_universe();
                 }
             }
         }
+    }
 
-        let now = Instant::now();
-        // Query OpenVR metadata OUTSIDE the `core` mutex so host calls never nest under locks.
-        let need_meta_indices = shared
-            .core
-            .lock()
-            .map(|c| c.feeder_indices_needing_meta(&poses, now))
-            .unwrap_or_default();
-        let mut fetched_metas = HashMap::with_capacity(need_meta_indices.len());
-        for idx in need_meta_indices {
-            if let Some(meta) = shared.host.get_device_meta(idx) {
-                fetched_metas.insert(idx, meta);
-            }
-        }
-
-        let now_ns = os_monotonic_ns();
-        let bundle = {
-            let Ok(mut core) = shared.core.lock() else {
-                break;
-            };
-            core.fallback_mut().observe_feeder_raw_poses(&poses);
-            core.process_feeder_poses_at(&poses, now, now_ns, |idx| {
-                fetched_metas.get(&idx).cloned()
-            })
+    let prepared = {
+        let Ok(mut core) = shared.core.lock() else {
+            return;
         };
+        if core.fallback().is_fallback_enabled() {
+            core.fallback_mut().observe_feeder_raw_poses(&snap.poses);
+        }
+        core.prepare_feeder_batch_at(&snap.poses, snap.captured_at, snap.captured_ns, |idx| {
+            snap.fetched_metas.remove(&idx)
+        })
+    };
 
-        if !bundle.is_empty()
-            && let Ok(guard) = shared.active_writer.lock()
-            && let Some(writer) = guard.as_ref()
-        {
+    // Recycle `poses` capacity back to `feeder_inbox` for the next `RunFrame` snapshot.
+    snap.poses.clear();
+    if let Ok(mut inbox) = shared.feeder_inbox.lock()
+        && inbox.recycled_poses.capacity() < snap.poses.capacity()
+    {
+        inbox.recycled_poses = snap.poses;
+    }
+
+    // Encode FlatBuffer outside `core.lock()` and send over IPC.
+    let bundle = prepared.encode();
+    if !bundle.is_empty() {
+        let active = shared.active_writer.lock().ok().and_then(|g| g.clone());
+        if let Some(writer) = active {
             let _ = writer.send_bundle(&bundle);
         }
+    }
+}
 
-        let elapsed = tick_start.elapsed();
-        if let Some(remaining) = FEEDER_INTERVAL.checked_sub(elapsed)
-            && !remaining.is_zero()
-            && shared.sleep_duration_or_stop(remaining)
-        {
-            break;
+fn run_feeder_loop(shared: Arc<SharedState>) {
+    let mut standby_poses = Vec::with_capacity(crate::MAX_TRACKED_DEVICES);
+    while !shared.stop.load(Ordering::Acquire) {
+        // Immediately drain any outbound control bundles (`HandshakeRequest`, `FallbackStatusUpdate`)
+        // without waiting on `IpcReader`'s 50 ms `SO_RCVTIMEO`.
+        let active_writer = shared.active_writer.lock().ok().and_then(|g| g.clone());
+        if let Some(writer) = active_writer.as_ref() {
+            let _ = shared.flush_outbound(writer);
+        }
+
+        let (maybe_snap, main_stalled) = {
+            let Ok(mut inbox) = shared.feeder_inbox.lock() else {
+                break;
+            };
+            if inbox.pending.is_none() && !shared.stop.load(Ordering::Acquire) {
+                let Ok((next_inbox, _)) =
+                    shared.feeder_cv.wait_timeout(inbox, STANDBY_FEED_INTERVAL)
+                else {
+                    break;
+                };
+                inbox = next_inbox;
+            }
+            if shared.stop.load(Ordering::Acquire) {
+                break;
+            }
+            let snap = inbox.pending.take();
+            let stalled = snap.is_none()
+                && inbox.last_main_capture_at.is_none_or(|prev| {
+                    Instant::now().saturating_duration_since(prev) >= STANDBY_FEED_INTERVAL
+                });
+            (snap, stalled)
+        };
+
+        // Re-check outbound queue right after wakeup in case `enqueue_outbound` woke us.
+        let active_writer = shared.active_writer.lock().ok().and_then(|g| g.clone());
+        if let Some(writer) = active_writer.as_ref() {
+            let _ = shared.flush_outbound(writer);
+        }
+
+        if let Some(snap) = maybe_snap {
+            process_feeder_snapshot(&shared, snap);
+        } else if main_stalled {
+            let now = Instant::now();
+            let standby_meta = shared.core.lock().ok().and_then(|c| {
+                (c.is_steamvr_ready() && c.is_handshake_accepted())
+                    .then(|| (c.current_universe_id(), c.feeder_eligible_meta_mask(now)))
+            });
+            if let Some((known_uid, eligible_meta_mask)) = standby_meta {
+                let snap = capture_feeder_snapshot(
+                    shared.host.as_ref(),
+                    &mut standby_poses,
+                    now,
+                    known_uid,
+                    eligible_meta_mask,
+                );
+                standby_poses = Vec::with_capacity(crate::MAX_TRACKED_DEVICES);
+                process_feeder_snapshot(&shared, snap);
+            }
         }
     }
 }
