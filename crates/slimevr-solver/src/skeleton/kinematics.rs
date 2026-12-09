@@ -764,29 +764,32 @@ fn constrain_ankle_anatomical(parent: Orientation, child: Orientation, side: f32
         (rad(-55.0), rad(30.0))
     };
 
-    // Decouple horizontal world-heading yaw from shin sagittal pitch before clamping so natural
-    // toe-out (`15°..25°`) in squats or floor kneeling (`50°..110°` forward shin tilt) never
-    // inflates `YXZ` yaw or gimbal-flips past `±90°`.
-    let h_parent: Rotation<WorldSpace, WorldSpace> = parent.project_yaw().into_space();
-    let p_tilt = h_parent.inverse() * parent;
-    let c_in_hp = h_parent.inverse() * child;
-    let [[_, _, c_zx], [_, c_yy, _], [_, _, c_zz]] = c_in_hp.to_mat3();
-    let foot_cos_pitch = c_zx.hypot(c_zz);
+    let local = parent.inverse() * child;
+    let q_quat = constrain_ankle_local_quat(local, z_min, z_max, rad(25.0));
 
-    if foot_cos_pitch >= 0.35 && c_yy.abs() > 0.05 {
-        let sign = if c_yy >= 0.0 { 1.0 } else { -1.0 };
-        let y_rel = (sign * c_zx).atan2(sign * c_zz);
+    // Work strictly in the intrinsic shin-local joint frame (`local = parent^-1 * child`) so
+    // external/internal leg rotation or lying supine never hits a world-+Y projection singularity
+    // or flips hemisphere sign. In plantarflexion (`l_zy > 0`) while forward-facing (`l_zz > 0.15`),
+    // decouple shin-axis yaw (`±25°`) first so cross-legged twist does not alias into inversion;
+    // in dorsiflexion (`l_zy <= 0`, squats and floor kneeling up to `+110°`), `q_quat` extracts
+    // sagittal pitch first without any ±90° Euler gimbal flip. Both agree identically at `l_zy == 0`.
+    let [[_, _, l_zx], [_, _, l_zy], [_, _, l_zz]] = local.to_mat3();
+    if l_zy > 0.0 && l_zz > 0.15 {
+        let w_plantar = (l_zy / 0.25).clamp(0.0, 1.0);
+        let w_zz = ((l_zz - 0.15) / 0.25).clamp(0.0, 1.0);
+        let t = w_plantar * w_zz;
+        let w = t * t * (3.0 - 2.0 * t);
+        let y_rel = l_zx.atan2(l_zz);
         let y_clamped = y_rel.clamp(rad(-25.0), rad(25.0));
-        let strip_y = Rotation::<WorldSpace, WorldSpace>::from_axis_angle(Vector::Y, -y_rel);
-        let c_tilt = strip_y * c_in_hp;
-        let tilt_local = p_tilt.inverse() * c_tilt;
-        let c_tilt_out = p_tilt * constrain_ankle_local_quat(tilt_local, z_min, z_max, rad(15.0));
-        let apply_y = Rotation::<WorldSpace, WorldSpace>::from_axis_angle(Vector::Y, y_clamped);
-        return (h_parent * apply_y) * c_tilt_out;
+        let strip_y = LocalRotation::from_axis_angle(Vector::Y, -y_rel);
+        let tilt_local = strip_y * local;
+        let tilt_out = constrain_ankle_local_quat(tilt_local, z_min, z_max, rad(15.0));
+        let apply_y = LocalRotation::from_axis_angle(Vector::Y, y_clamped);
+        let q_ydec = apply_y * tilt_out;
+        return parent * q_quat.slerp(q_ydec, w);
     }
 
-    // Vertical-foot / side-rolled fallback using Euler-free quaternion twist-swing clamping.
-    parent * constrain_ankle_local_quat(parent.inverse() * child, z_min, z_max, rad(25.0))
+    parent * q_quat
 }
 
 fn constrain_knee_anatomical(local: LocalRotation) -> LocalRotation {
@@ -1889,5 +1892,52 @@ mod tests {
             "deep look-down dragged physical UpperChest forward by {} deg",
             drift.to_degrees()
         );
+    }
+
+    #[test]
+    fn anatomical_ankle_external_and_internal_rotation_sweeps_are_smooth_without_folding() {
+        let rad = f32::to_radians;
+        for (bone, outward_sign) in [(Bone::LeftFoot, 1.0_f32), (Bone::RightFoot, -1.0_f32)] {
+            // Sweep both upright external/internal leg rotation and supine butterfly leg rotation
+            // (where `child * Vector::Y` crosses world horizontal `y = 0`).
+            for (supine_pitch_deg, splay_roll_deg) in [(0.0_f32, 0.0_f32), (78.0_f32, 42.0_f32)] {
+                for foot_pitch_deg in [-25.0_f32, 0.0, 22.0] {
+                    let mut prev_out: Option<Orientation> = None;
+                    for rot_step in -60..=60 {
+                        let leg_rot_deg = (rot_step * 2) as f32;
+                        let base_pose =
+                            Orientation::from_axis_angle(Vector::X, rad(supine_pitch_deg))
+                                * LocalRotation::from_axis_angle(
+                                    Vector::Z,
+                                    rad(outward_sign * splay_roll_deg),
+                                );
+                        let shin = base_pose
+                            * LocalRotation::from_axis_angle(
+                                Vector::Y,
+                                rad(outward_sign * leg_rot_deg),
+                            );
+                        let raw_foot = shin
+                            * LocalRotation::from_axis_angle(Vector::X, rad(foot_pitch_deg))
+                            * LocalRotation::from_axis_angle(Vector::Y, rad(outward_sign * 18.0));
+                        let solved =
+                            constrain(bone, shin, raw_foot, JointConstraintMode::Anatomical);
+
+                        if let Some(prev) = prev_out {
+                            let step_deg = prev.angle_between(solved).to_degrees();
+                            assert!(
+                                step_deg < 5.0,
+                                "{bone:?} stuttered/jumped {step_deg:.2} deg at rot={leg_rot_deg} deg (supine={supine_pitch_deg}, foot_pitch={foot_pitch_deg})"
+                            );
+                        }
+                        let shin_to_foot_deg = shin.angle_between(solved).to_degrees();
+                        assert!(
+                            shin_to_foot_deg < 45.0,
+                            "{bone:?} folded onto shin ({shin_to_foot_deg:.2} deg) at rot={leg_rot_deg} deg (supine={supine_pitch_deg}, foot_pitch={foot_pitch_deg})"
+                        );
+                        prev_out = Some(solved);
+                    }
+                }
+            }
+        }
     }
 }

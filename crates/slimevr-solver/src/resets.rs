@@ -157,6 +157,7 @@ impl Default for ResetOptions {
 const LYING_HEAD_MAX_UP_Y: f32 = 0.45;
 const LYING_HEAD_PILLOW_MAX_UP_Y: f32 = 0.85;
 const LYING_TORSO_MAX_UP_Y: f32 = 0.55;
+const LYING_TORSO_PILLOW_MAX_UP_Y: f32 = 0.78;
 const LYING_MIN_BONE_XZ: f32 = 0.25;
 const LYING_SIDE_MIN_RIGHT_Y: f32 = 0.55;
 
@@ -419,6 +420,7 @@ fn detect_lying_yaw_bed(
         return None;
     }
     let mut active_torso_count = 0usize;
+    let mut flat_torso_count = 0usize;
     for tracker in trackers {
         let Some(bone) = tracker.bone else {
             continue;
@@ -439,11 +441,17 @@ fn detect_lying_yaw_bed(
                 .into_space::<WorldSpace, WorldSpace>()
                 .rotate_vector(Vector::Y)
                 .0;
-            if torso_up[1].abs() >= LYING_TORSO_MAX_UP_Y {
+            if torso_up[1].abs() >= LYING_TORSO_PILLOW_MAX_UP_Y {
                 return None;
+            }
+            if torso_up[1].abs() < LYING_TORSO_MAX_UP_Y {
+                flat_torso_count += 1;
             }
             active_torso_count += 1;
         }
+    }
+    if active_torso_count > 0 && flat_torso_count == 0 {
+        return None;
     }
     let head_up = head_rotation.rotate_vector(Vector::Y).0;
     let max_head_up_y = if active_torso_count > 0 {
@@ -451,10 +459,20 @@ fn detect_lying_yaw_bed(
     } else {
         LYING_HEAD_MAX_UP_Y
     };
-    if head_up[1].abs() >= max_head_up_y || head_up[0].hypot(head_up[2]) < LYING_MIN_BONE_XZ {
-        return None;
+    if head_up[1].abs() < max_head_up_y && head_up[0].hypot(head_up[2]) >= LYING_MIN_BONE_XZ {
+        return Some(head_up[0].atan2(head_up[2]));
     }
-    Some(head_up[0].atan2(head_up[2]))
+    // When torso sensors confirm a horizontal lying posture, allow chin-tucked / tall-pillow
+    // head elevation (e.g. looking down at one's body or VR menu) by extracting the headboard
+    // direction from the sagittal head axis (`+Z` when supine, `-Z` when prone).
+    if active_torso_count > 0 {
+        let head_back = head_rotation.rotate_vector(Vector::Z).0;
+        if head_back[0].hypot(head_back[2]) >= LYING_MIN_BONE_XZ {
+            let sign = if head_back[1] <= 0.0 { 1.0 } else { -1.0 };
+            return Some((sign * head_back[0]).atan2(sign * head_back[2]));
+        }
+    }
+    None
 }
 
 fn wrap_signed_pi(mut angle: f32) -> f32 {
@@ -468,11 +486,20 @@ fn wrap_signed_pi(mut angle: f32) -> f32 {
 }
 
 fn reference_upright_yaw(reference: Basis) -> Basis {
-    let [x, y, _] = reference.to_euler_yxz();
-    if x.abs() < 80.0_f32.to_radians() {
-        yaw(y)
-    } else {
+    let up_y = reference.rotate_vector(Vector::Y).0[1];
+    let hi_up = 50.0_f32.to_radians().cos();
+    let lo_up = 68.0_f32.to_radians().cos();
+    if up_y <= lo_up {
         reference.project_yaw()
+    } else {
+        let [_, y, _] = reference.to_euler_yxz();
+        if up_y >= hi_up {
+            yaw(y)
+        } else {
+            let t = (hi_up - up_y) / (hi_up - lo_up);
+            let w = t * t * (3.0 - 2.0 * t);
+            yaw(y).slerp(reference.project_yaw(), w)
+        }
     }
 }
 
@@ -592,7 +619,18 @@ fn apply_lying_yaw_reset(
             continue;
         }
         let (bone_up, _) = calibrated_up_and_side(tracker);
-        if let Some(delta_rad) = direct_lying_delta(bone_up, yaw_bed) {
+        let delta_opt = direct_lying_delta(bone_up, yaw_bed).or_else(|| {
+            let cur: Basis = tracker
+                .calibration
+                .calibrated(tracker.raw, 0.0)
+                .into_space();
+            let back = cur.rotate_vector(Vector::Z).0;
+            (back[0].hypot(back[2]) >= LYING_MIN_BONE_XZ).then(|| {
+                let sign = if back[1] <= 0.0 { 1.0 } else { -1.0 };
+                wrap_signed_pi(yaw_bed - (sign * back[0]).atan2(sign * back[2]))
+            })
+        });
+        if let Some(delta_rad) = delta_opt {
             apply_lying_delta(tracker, delta_rad, options, at);
             if bone == Bone::Hip {
                 hip_delta = Some(delta_rad);
@@ -808,7 +846,7 @@ fn reset_tracker(
             if (!positional || reference.is_none()) && !calibration.reliable_reference {
                 let reference_rotation = reference
                     .unwrap_or_else(|| calibration.calibrated(tracker.raw, 0.0).into_space());
-                let up = (reference_rotation.project_yaw().inverse()
+                let up = (reference_upright_yaw(reference_rotation).inverse()
                     * calibration.heading_correction
                     * raw
                     * calibration.attitude_alignment)
@@ -1487,5 +1525,77 @@ mod tests {
             (accel_corr - expected_accel).length() < 1e-5,
             "world_acceleration(raw, delta, a) must equal R_y(delta) * world_acceleration(raw, 0, a)"
         );
+    }
+
+    #[test]
+    fn supine_chin_tucked_and_pillow_propped_lying_yaw_reset_aligns_upper_chest_and_hip() {
+        let mut manager = ResetsManager {
+            last_full: Some(at(0)),
+            ..Default::default()
+        };
+        let yaw_bed = 35.0_f32.to_radians();
+        let bed = yaw(yaw_bed);
+
+        // Supine HMD with chin tucked forward (`pitch = +25 deg`, `head_up.y = 0.906 > 0.85`)
+        // looking down toward chest/feet while double-tapping UpperChest.
+        let mut hmd = tracker(
+            Bone::Head,
+            bed * Basis::from_axis_angle(Vector::X, 25.0_f32.to_radians()),
+        );
+        hmd.position = Some(Point::ORIGIN);
+        hmd.is_hmd = true;
+        hmd.calibration.reliable_reference = true;
+
+        // UpperChest propped 40 deg on pillow (`torso_up.y = 0.643` > 0.55) with -28 deg drift
+        // and non-identity mounting alignment; Hip flat (`85 deg`) with +22 deg drift.
+        let chest_true = bed * Basis::from_axis_angle(Vector::X, 50.0_f32.to_radians());
+        let hip_true = bed * Basis::from_axis_angle(Vector::X, 85.0_f32.to_radians());
+        let chest_h = yaw(145.0_f32.to_radians());
+        let chest_raw = chest_h * yaw((-28.0_f32).to_radians()) * chest_true * chest_h.inverse();
+        let mut chest = tracker(Bone::UpperChest, chest_raw);
+        chest.calibration.heading_alignment = chest_h;
+        let hip = tracker(Bone::Hip, yaw(22.0_f32.to_radians()) * hip_true);
+
+        let mut trackers = [hmd, chest, hip];
+        assert_eq!(
+            manager.apply(at(1), &ResetKind::Yaw, &mut trackers),
+            ResetAvailability::Available
+        );
+
+        let solved_chest: Basis = trackers[1]
+            .calibration
+            .calibrated(trackers[1].raw, 0.0)
+            .into_space();
+        let solved_hip: Basis = trackers[2]
+            .calibration
+            .calibrated(trackers[2].raw, 0.0)
+            .into_space();
+        assert!(
+            solved_chest.angle_between(chest_true).to_degrees() < 0.5,
+            "pillow-propped UpperChest failed to align in chin-tucked lying yaw reset: {:.2} deg",
+            solved_chest.angle_between(chest_true).to_degrees()
+        );
+        assert!(
+            solved_hip.angle_between(hip_true).to_degrees() < 0.5,
+            "supine Hip failed to align in chin-tucked lying yaw reset: {:.2} deg",
+            solved_hip.angle_between(hip_true).to_degrees()
+        );
+    }
+
+    #[test]
+    fn supine_and_hyperextended_head_reference_upright_yaw_never_flips_when_lying_reset_disabled() {
+        let bed_yaw = (-25.0_f32).to_radians();
+        let bed = yaw(bed_yaw);
+        for pitch_deg in [70.0_f32, 82.0, 88.0, 90.0, 96.0, 112.0, 125.0] {
+            let head_rot = bed
+                * Basis::from_axis_angle(Vector::X, pitch_deg.to_radians())
+                * Basis::from_axis_angle(Vector::Y, 12.0_f32.to_radians());
+            let ref_yaw = reference_upright_yaw(head_rot);
+            let err_deg = ref_yaw.angle_between(bed).to_degrees();
+            assert!(
+                err_deg < 20.0,
+                "reference_upright_yaw blew up or flipped 180 deg at pitch={pitch_deg}: err={err_deg:.2} deg"
+            );
+        }
     }
 }

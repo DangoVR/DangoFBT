@@ -602,14 +602,16 @@ impl SkeletonSolver {
                 root,
                 kinematics::IkState {
                     constrained: true,
-                    constraint_mode: self.options.constraint_mode,
+                    constraint_mode: if self.options.enforce_constraints {
+                        self.options.constraint_mode
+                    } else {
+                        JointConstraintMode::Classic
+                    },
                     last_poles: &mut self.last_poles,
                     raw_hand_rotations,
                 },
             );
-            if self.options.enforce_constraints
-                || self.options.constraint_mode == JointConstraintMode::Anatomical
-            {
+            if self.options.enforce_constraints {
                 kinematics::constrain_feet(
                     &mut self.published,
                     &self.geometry,
@@ -674,14 +676,16 @@ impl SkeletonSolver {
                         root,
                         kinematics::IkState {
                             constrained: true,
-                            constraint_mode: self.options.constraint_mode,
+                            constraint_mode: if self.options.enforce_constraints {
+                                self.options.constraint_mode
+                            } else {
+                                JointConstraintMode::Classic
+                            },
                             last_poles: &mut self.last_poles,
                             raw_hand_rotations,
                         },
                     );
-                    if self.options.enforce_constraints
-                        || self.options.constraint_mode == JointConstraintMode::Anatomical
-                    {
+                    if self.options.enforce_constraints {
                         kinematics::constrain_feet(
                             &mut self.published,
                             &self.geometry,
@@ -1778,5 +1782,49 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn disabling_enforce_constraints_in_anatomical_mode_matches_classic_and_skips_constrain_feet() {
+        let rad = f32::to_radians;
+        let run = |mode: JointConstraintMode| {
+            let mut s = solver();
+            s.options.enforce_constraints = false;
+            s.options.constraint_mode = mode;
+            s.options.floor_clip = false;
+            s.options.foot_plant = false;
+            s.options.toe_snap = false;
+            s.options.skating_correction = false;
+            let shin = Orientation::from_euler_yxz(rad(72.0), rad(35.0), rad(48.0));
+            let extreme_foot = shin
+                * LocalRotation::from_axis_angle(Vector::Y, rad(68.0))
+                * LocalRotation::from_axis_angle(Vector::Z, rad(-58.0));
+            s.set_rotation(Bone::LeftUpperLeg, pose_time(0), shin);
+            s.set_rotation(Bone::LeftLowerLeg, pose_time(0), shin);
+            s.set_rotation(Bone::LeftFoot, pose_time(0), extreme_foot);
+            (
+                *s.step(pose_time(0), Duration::from_millis(2)),
+                extreme_foot,
+            )
+        };
+
+        let (pose_anat, extreme_foot) = run(JointConstraintMode::Anatomical);
+        let (pose_classic, _) = run(JointConstraintMode::Classic);
+        let diff_deg = pose_anat[Bone::LeftFoot.index()]
+            .rotation
+            .angle_between(pose_classic[Bone::LeftFoot.index()].rotation)
+            .to_degrees();
+        assert!(
+            diff_deg < 1e-3,
+            "Anatomical mode with enforce_constraints=false must match Classic, diff={diff_deg:.5} deg"
+        );
+        let unclamped_err_deg = pose_anat[Bone::LeftFoot.index()]
+            .rotation
+            .angle_between(extreme_foot)
+            .to_degrees();
+        assert!(
+            unclamped_err_deg < 0.5,
+            "enforce_constraints=false must not clamp tracked ankle rotation, err={unclamped_err_deg:.2} deg"
+        );
     }
 }
