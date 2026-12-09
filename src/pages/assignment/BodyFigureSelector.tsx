@@ -238,8 +238,10 @@ function SlotCard(props: {
                 return (
                   <View
                     testID={`slot-occupant-${props.bone}-${occ().icon}`}
-                    class={`min-w-0 w-full overflow-hidden rounded-md border border-border/50 bg-background/90 px-2 py-1 ${
-                      occ().roleLabel ? "flex-col gap-0.5" : "flex-row items-center gap-1.5"
+                    class={`min-w-0 w-full overflow-hidden rounded-md border border-border/50 bg-background/90 px-2 py-0.5 ${
+                      occ().roleLabel
+                        ? "flex-col gap-0.5"
+                        : `flex-row items-center gap-1.5 ${props.align === "right" ? "justify-end" : "justify-start"}`
                     }`}
                     style={occGlow()}
                   >
@@ -247,11 +249,11 @@ function SlotCard(props: {
                       <>
                         <Icon
                           name={occ().icon}
-                          size={12}
+                          size={11}
                           tone={occ().roleTone === "warning" ? "warning" : "primary"}
                           class="shrink-0"
                         />
-                        <Text class="min-w-0 flex-1 truncate text-(length:--type-xs) font-medium leading-tight text-foreground">
+                        <Text class={`min-w-0 flex-1 truncate text-(length:--type-xs) font-medium leading-tight text-foreground ${props.align === "right" ? "text-right" : "text-left"}`}>
                           {occ().label}
                         </Text>
                       </>
@@ -298,20 +300,27 @@ function BodyDiagram(props: BodyFigureSelectorProps & { viewport: ViewportSize }
   const compactScaleX = COMPACT_BODY_W / figures.body.width;
   const compactScaleY = COMPACT_BODY_H / figures.body.height;
 
+  const estimateSlotHeight = (bone: Bone): number => {
+    const occs = props.slotOccupants?.(bone);
+    const occCount = occs?.length ?? (props.tName?.(bone) !== undefined ? 1 : 0);
+    if (occCount <= 0) return 50;
+    const roleLines = occs ? occs.filter((o) => Boolean(o.roleLabel)).length : 0;
+    return 56 + (occCount - 1) * 28 + roleLines * 16;
+  };
+
+  const estimateColumnHeight = (items: readonly BodySlotLayout[]): number => {
+    if (items.length === 0) return 50;
+    const cardsH = items.reduce((sum, s) => sum + estimateSlotHeight(s.bone), 0);
+    return cardsH + Math.max(0, items.length - 1) * 6;
+  };
+
   const metrics = computed(() => {
     const availW = props.viewport.width > 0 ? props.viewport.width : 680;
     const availH = props.viewport.height > 0 ? props.viewport.height : 560;
     const stageW = Math.round(Math.max(460, Math.min(availW, 860)));
-    const colW = Math.round(Math.max(144, Math.min(200, stageW * 0.255)));
-    const extraRows = (items: readonly BodySlotLayout[]) =>
-      items.reduce((sum, s) => {
-        const occs = props.slotOccupants?.(s.bone);
-        if (!occs || occs.length === 0) return sum;
-        const roleLines = occs.filter((o) => Boolean(o.roleLabel)).length;
-        return sum + Math.max(0, occs.length - 1) * 32 + roleLines * 14;
-      }, 0);
-    const leftH = leftSlots().length * 52 + extraRows(leftSlots());
-    const rightH = rightSlots().length * 52 + extraRows(rightSlots());
+    const colW = Math.round(Math.max(148, Math.min(208, stageW * 0.26)));
+    const leftH = estimateColumnHeight(leftSlots());
+    const rightH = estimateColumnHeight(rightSlots());
     const minColH = Math.max(leftH, rightH, 52) + 24;
     const stageH = Math.round(Math.max(minColH, Math.min(Math.max(availH, 360), 820)));
     const maxBodyW = Math.max(120, stageW - colW * 2 - 80);
@@ -400,10 +409,16 @@ function BodyDiagram(props: BodyFigureSelectorProps & { viewport: ViewportSize }
             const leftList = list.filter((s) => s.col === "left");
             const rightList = list.filter((s) => s.col === "right");
             const drawColumnLines = (items: readonly BodySlotLayout[], side: "left" | "right") => {
-              const span = Math.max(0, m.stageH - 72);
-              const step = items.length > 1 ? span / (items.length - 1) : 0;
+              if (items.length === 0) return;
+              const heights = items.map((s) => estimateSlotHeight(s.bone));
+              const cardsTotal = heights.reduce((acc, h) => acc + h, 0);
+              const innerH = Math.max(cardsTotal, m.stageH - 24);
+              const gapBetween = items.length > 1 ? (innerH - cardsTotal) / (items.length - 1) : 0;
+              let cursorY = items.length === 1 ? (m.stageH - (heights[0] ?? 50)) / 2 : 12;
               items.forEach((slot, idx) => {
-                const cardY = items.length === 1 ? m.stageH / 2 : 36 + idx * step;
+                const cardH = heights[idx] ?? 50;
+                const cardY = cursorY + cardH / 2;
+                cursorY += cardH + gapBetween;
                 const cardX = side === "left" ? m.colW : m.stageW - m.colW;
                 const dotX = m.imgX + slot.rawDotX * m.scaleX;
                 const dotY = m.imgY + slot.rawDotY * m.scaleY;
@@ -460,7 +475,7 @@ function BodyDiagram(props: BodyFigureSelectorProps & { viewport: ViewportSize }
             )}
           </Each>
         </View>
-        <View class="absolute top-3 bottom-3 left-0 justify-between" style={{ width: metrics().colW }}>
+        <View class="absolute top-3 bottom-3 left-0 justify-between gap-1.5" style={{ width: metrics().colW }}>
           <Each of={leftSlots()} key={(slot) => slot.bone}>
             {(slot) => (
               <SlotCard
@@ -486,7 +501,7 @@ function BodyDiagram(props: BodyFigureSelectorProps & { viewport: ViewportSize }
             )}
           </Each>
         </View>
-        <View class="absolute top-3 bottom-3 right-0 justify-between" style={{ width: metrics().colW }}>
+        <View class="absolute top-3 bottom-3 right-0 justify-between gap-1.5" style={{ width: metrics().colW }}>
           <Each of={rightSlots()} key={(slot) => slot.bone}>
             {(slot) => (
               <SlotCard

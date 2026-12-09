@@ -28,6 +28,22 @@ const initialTrackers: TrackerSummary[] = [
     assignedBone: "LeftHand",
     tps: 100,
   },
+  {
+    key: { slot: 2, generation: 1 },
+    rowRevision: 1,
+    identity: { kind: "Persistent", hardwareId: { kind: "Driver", hardwareId: "Right Controller" } },
+    status: { kind: "Active", status: "Ok" },
+    assignedBone: "RightHand",
+    tps: 90,
+  },
+  {
+    key: { slot: 3, generation: 1 },
+    rowRevision: 1,
+    identity: { kind: "Persistent", hardwareId: { kind: "HidRadioV3", hardwareId: [9, 2, 3, 4, 5, 6, 7, 8] } },
+    status: { kind: "Active", status: "Ok" },
+    assignedBone: "RightHand",
+    tps: 100,
+  },
 ];
 
 let currentTrackers = [...initialTrackers];

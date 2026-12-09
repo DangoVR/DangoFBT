@@ -65,22 +65,36 @@ run_ps() {
   " < /dev/null
 }
 
-step "Windows cargo clippy & test (sequential)"
+step "Windows cargo clippy & test (sequential, isolated %TEMP%)"
 run_ps 600 "
   cargo.exe clippy --workspace --all-targets -- -D warnings
   cargo.exe clippy --manifest-path ext\\slimevr-native\\Cargo.toml --all-targets -- -D warnings
-  cargo.exe test --workspace
-  cargo.exe test --manifest-path ext\\slimevr-native\\Cargo.toml
+  \$origTemp = \$env:TEMP
+  \$cargoTmp = Join-Path \$origTemp ('svt-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+  New-Item -ItemType Directory -Force -Path \$cargoTmp | Out-Null
+  try {
+    \$env:TEMP = \$cargoTmp
+    \$env:TMP = \$cargoTmp
+    cargo.exe test --workspace
+    cargo.exe test --manifest-path ext\\slimevr-native\\Cargo.toml
+  } finally {
+    \$env:TEMP = \$origTemp
+    \$env:TMP = \$origTemp
+    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue \$cargoTmp
+  }
 "
 
 step "Windows nsh check & isolated nsh test"
 run_ps 300 "
   nsh.exe check .
-  \$tmp = Join-Path \$env:TEMP ('slimevr-nsh-test-' + [Guid]::NewGuid().ToString('N'))
+  \$origTemp = \$env:TEMP
+  \$tmp = Join-Path \$origTemp ('svn-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
   \$appData = Join-Path \$tmp 'appdata'
   \$localAppData = Join-Path \$tmp 'localappdata'
   New-Item -ItemType Directory -Force -Path \$appData, \$localAppData | Out-Null
   try {
+    \$env:TEMP = \$tmp
+    \$env:TMP = \$tmp
     \$env:APPDATA = \$appData
     \$env:LOCALAPPDATA = \$localAppData
     \$env:SLIMEVR_BIND_LOOPBACK = '1'
@@ -89,6 +103,8 @@ run_ps 300 "
     \$env:SLIMEVR_UDP_PORT = '0'
     nsh.exe test .
   } finally {
+    \$env:TEMP = \$origTemp
+    \$env:TMP = \$origTemp
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue \$tmp
   }
 "

@@ -791,13 +791,41 @@ test("BodyAssignmentPage renders separate Controller and Fallback wrist occupant
   });
   await app.waitFor("id:assignment-arms-fixture");
 
-  // Both wrist lanes render separately on LeftHand with distinct icons and role badges.
+  // Both wrist lanes render separately on LeftHand and RightHand with distinct icons and role badges.
   await app.waitFor("id:slot-occupant-LeftHand-controller");
   await app.waitFor("id:slot-occupant-LeftHand-tracker");
+  await app.waitFor("id:slot-occupant-RightHand-controller");
+  await app.waitFor("id:slot-occupant-RightHand-tracker");
   expect(app.shows("onboarding-assign_trackers-role-controller")).toBe(true);
   expect(app.shows("onboarding-assign_trackers-role-fallback")).toBe(true);
   expect(app.shows("Left Controller")).toBe(true);
   expect(app.shows("Tracker #2")).toBe(true);
+
+  // Toggling `showAll` in wide mode (11 cards in right column including dual-occupant RightHand)
+  // keeps every slot card strictly non-overlapping vertically.
+  await app.press("onboarding-assign_trackers-show_all");
+  await app.waitFor("id:body-slot-LowerChest");
+  await app.waitFor("id:body-slot-LowerWaist");
+  const rightColumnBones = [
+    "UpperChest",
+    "LowerChest",
+    "RightShoulder",
+    "RightUpperArm",
+    "RightLowerArm",
+    "RightHand",
+    "UpperWaist",
+    "LowerWaist",
+    "RightUpperLeg",
+    "RightLowerLeg",
+    "RightFoot",
+  ] as const;
+  let prevBottom = -Infinity;
+  for (const bone of rightColumnBones) {
+    const rect = app.layout(`id:body-slot-${bone}`);
+    expect(rect).not.toBeNull();
+    expect(rect!.y).toBeGreaterThanOrEqual(prevBottom - 0.5);
+    prevBottom = rect!.y + rect!.height;
+  }
 
   // Active fallback switches the physical wrist IMU role badge to live Fallback status.
   await app.host.send("fallbackActive", true);
