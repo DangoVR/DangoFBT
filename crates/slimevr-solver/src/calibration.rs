@@ -390,6 +390,11 @@ const MIN_STEP_TRIGGER_HEAD_PATH_METRES: f32 = 0.12;
 const MAX_SEGMENT_ERROR_METRES: f32 = 0.40;
 const TORSO_MIN_CORRELATION: f32 = 0.72;
 const ARM_SEG_MIN_CORRELATION: f32 = 0.60;
+const ARM_SWING_MIN_HEAD_DISP_METRES: f32 = 0.30;
+const ARM_SWING_MAX_ERROR_METRES: f32 = 0.18;
+const ARM_SWING_MIN_LINEARITY: f32 = 0.85;
+const ARM_SWING_MIN_CORRELATION: f32 = 0.30;
+const ARM_SWING_MIN_ANGLE_COS: f32 = 0.94;
 const TORSO_MIN_SCALE: f32 = 0.45;
 const TORSO_MAX_SCALE: f32 = 1.85;
 const LIMB_MAX_ERROR_METRES: f32 = 0.35;
@@ -415,6 +420,7 @@ struct AccumulatedBone {
     last_tracker_offset: Vector<WorldSpace>,
     last_acceleration_bias: Vector<WorldSpace>,
     segment_count: u32,
+    collinear_swing_segments: u32,
     rejected_segments: u32,
 }
 
@@ -433,6 +439,7 @@ impl Default for AccumulatedBone {
             last_tracker_offset: Vector::ZERO,
             last_acceleration_bias: Vector::ZERO,
             segment_count: 0,
+            collinear_swing_segments: 0,
             rejected_segments: 0,
         }
     }
@@ -863,6 +870,9 @@ impl StepMounting {
             let mut seg_vel_sin = 0.0_f32;
             let mut seg_vel_head_energy = 0.0_f32;
             let mut seg_vel_tracker_energy = 0.0_f32;
+            let mut seg_gxx = 0.0_f32;
+            let mut seg_gzz = 0.0_f32;
+            let mut seg_gxz = 0.0_f32;
             for sample in samples.iter().skip(1) {
                 let Some(dt) = sample.at.checked_since(prev_t).map(|d| d.as_secs_f32()) else {
                     continue;
@@ -885,10 +895,21 @@ impl StepMounting {
                     seg_vel_sin += dt * (vh_z * vt_x - vh_x * vt_z);
                     seg_vel_head_energy += dt * (vh_x * vh_x + vh_z * vh_z);
                     seg_vel_tracker_energy += dt * (vt_x * vt_x + vt_z * vt_z);
+                    seg_gxx += dt * vt_x * vt_x;
+                    seg_gzz += dt * vt_z * vt_z;
+                    seg_gxz += dt * vt_x * vt_z;
                 }
             }
 
+            let tracker_xz = offset.project_xz();
+            let seg_error = (tracker_xz.length() - head_disp_len).abs();
+            let seg_disp_cos =
+                head_disp_xz.0[0] * tracker_xz.0[0] + head_disp_xz.0[2] * tracker_xz.0[2];
+            let seg_disp_sin =
+                head_disp_xz.0[2] * tracker_xz.0[0] - head_disp_xz.0[0] * tracker_xz.0[2];
+
             let acc = &mut self.accumulated[index];
+            let mut used_collinear_swing = false;
             if is_arm_or_hand_bone(bone)
                 && dense_head
                 && seg_vel_head_energy > ENERGY_EPS
@@ -897,33 +918,52 @@ impl StepMounting {
                 let seg_rho = seg_vel_cos.hypot(seg_vel_sin)
                     / (seg_vel_head_energy * seg_vel_tracker_energy).sqrt();
                 let seg_scale = (seg_vel_tracker_energy / seg_vel_head_energy).sqrt();
-                if seg_rho < ARM_SEG_MIN_CORRELATION
-                    || !(TORSO_MIN_SCALE..=TORSO_MAX_SCALE).contains(&seg_scale)
-                {
+                let steady_ok = seg_rho >= ARM_SEG_MIN_CORRELATION
+                    && (TORSO_MIN_SCALE..=TORSO_MAX_SCALE).contains(&seg_scale);
+                let trace = seg_gxx + seg_gzz;
+                let linearity = if trace > ENERGY_EPS {
+                    0.5 * (trace + (seg_gxx - seg_gzz).hypot(2.0 * seg_gxz)) / trace
+                } else {
+                    0.0
+                };
+                let vel_norm = seg_vel_cos.hypot(seg_vel_sin);
+                let disp_norm = seg_disp_cos.hypot(seg_disp_sin);
+                let angle_cos = if vel_norm > ENERGY_EPS && disp_norm > ENERGY_EPS {
+                    (seg_vel_cos * seg_disp_cos + seg_vel_sin * seg_disp_sin)
+                        / (vel_norm * disp_norm)
+                } else {
+                    0.0
+                };
+                let collinear_swing_ok = head_disp_len >= ARM_SWING_MIN_HEAD_DISP_METRES
+                    && seg_error <= ARM_SWING_MAX_ERROR_METRES
+                    && linearity >= ARM_SWING_MIN_LINEARITY
+                    && seg_rho >= ARM_SWING_MIN_CORRELATION
+                    && angle_cos >= ARM_SWING_MIN_ANGLE_COS;
+                if !(steady_ok || collinear_swing_ok) {
                     acc.rejected_segments += 1;
                     acc.last_tracker_offset = offset;
                     acc.last_acceleration_bias = bias;
                     any_bone = true;
                     continue;
                 }
+                used_collinear_swing = collinear_swing_ok;
             }
 
-            let tracker_xz = offset.project_xz();
-            let seg_error = (tracker_xz.length() - head_disp_len).abs();
             acc.vel_cos += seg_vel_cos;
             acc.vel_sin += seg_vel_sin;
             acc.vel_head_energy += seg_vel_head_energy;
             acc.vel_tracker_energy += seg_vel_tracker_energy;
-            acc.disp_cos +=
-                head_disp_xz.0[0] * tracker_xz.0[0] + head_disp_xz.0[2] * tracker_xz.0[2];
-            acc.disp_sin +=
-                head_disp_xz.0[2] * tracker_xz.0[0] - head_disp_xz.0[0] * tracker_xz.0[2];
+            acc.disp_cos += seg_disp_cos;
+            acc.disp_sin += seg_disp_sin;
             acc.disp_head_len_sum += head_disp_len;
             acc.accepted_head_path_metres += seg_head_path;
             acc.max_segment_error_metres = acc.max_segment_error_metres.max(seg_error);
             acc.last_tracker_offset = offset;
             acc.last_acceleration_bias = bias;
             acc.segment_count += 1;
+            if used_collinear_swing {
+                acc.collinear_swing_segments += 1;
+            }
             any_bone = true;
         }
         if any_bone {
@@ -992,7 +1032,22 @@ impl StepMounting {
                 acc.max_segment_error_metres < LIMB_MAX_ERROR_METRES
             };
             let vel_ok = if vel_tracked && has_dense_vel {
-                rho >= TORSO_MIN_CORRELATION && (TORSO_MIN_SCALE..=TORSO_MAX_SCALE).contains(&scale)
+                let steady_ok = rho >= TORSO_MIN_CORRELATION
+                    && (TORSO_MIN_SCALE..=TORSO_MAX_SCALE).contains(&scale);
+                let arm_swing_ok = is_arm_or_hand_bone(bone)
+                    && acc.collinear_swing_segments > 0
+                    && rho >= ARM_SWING_MIN_CORRELATION
+                    && acc.max_segment_error_metres <= ARM_SWING_MAX_ERROR_METRES
+                    && {
+                        let vel_norm = acc.vel_cos.hypot(acc.vel_sin);
+                        let disp_norm = acc.disp_cos.hypot(acc.disp_sin);
+                        vel_norm > ENERGY_EPS
+                            && disp_norm > ENERGY_EPS
+                            && (acc.vel_cos * acc.disp_cos + acc.vel_sin * acc.disp_sin)
+                                / (vel_norm * disp_norm)
+                                >= ARM_SWING_MIN_ANGLE_COS
+                    };
+                steady_ok || arm_swing_ok
             } else {
                 true
             };
@@ -1929,5 +1984,219 @@ mod tests {
         }
         assert_eq!(step.status(), StepMountingStatus::ErrorThresholdExceeded);
         assert!(step.result(hand).is_none());
+    }
+
+    #[test]
+    fn step_mounting_accepts_natural_forward_backward_gait_arm_swing_and_rejects_chest_drop() {
+        let chest = Bone::UpperChest;
+        let left_hand = Bone::LeftHand;
+        let right_hand = Bone::RightHand;
+        let left_yaw = 40.0_f32.to_radians();
+        let right_yaw = -75.0_f32.to_radians();
+        let left_rot: Rotation<WorldSpace, WorldSpace> =
+            Rotation::from_euler_yxz(0.0, left_yaw, 0.0);
+        let right_rot: Rotation<WorldSpace, WorldSpace> =
+            Rotation::from_euler_yxz(0.0, right_yaw, 0.0);
+
+        // 1. Vigorous opposite-phase forward/backward gait arm swing (±0.35 m with 8° inward arc)
+        //    on a 0.65 m forward step, returning to neutral at rest: must finish cleanly in 1 step.
+        let mut step = StepMounting::default();
+        step.start(at(0));
+        feed_warmup(&mut step, &[chest, left_hand, right_hand], Point::ORIGIN);
+        let inward = 8.0_f32.to_radians().sin();
+        for ms in (1400..=5000).step_by(20) {
+            let t = (ms - 1400) as f32 / 1000.0;
+            let (sz, az) = smooth_step_kinematics(t, 1.2, -0.65);
+            let (_, swing_out) = smooth_step_kinematics(t, 0.6, -0.35);
+            let (_, swing_back) = smooth_step_kinematics(t - 0.6, 0.6, 0.35);
+            let a_swing = swing_out + swing_back;
+            let left_world = Vector::new(-a_swing * inward, 0.0, az + a_swing);
+            let right_world = Vector::new(a_swing * inward, 0.0, az - a_swing);
+            step.observe_head(at(ms), Point::new(0.0, 0.0, sz));
+            step.observe_acceleration(
+                chest,
+                AccelerationSample {
+                    at: at(ms),
+                    acceleration: Vector::new(0.0, 0.0, az),
+                },
+            );
+            step.observe_acceleration(
+                left_hand,
+                AccelerationSample {
+                    at: at(ms),
+                    acceleration: left_rot.rotate_vector(left_world),
+                },
+            );
+            step.observe_acceleration(
+                right_hand,
+                AccelerationSample {
+                    at: at(ms),
+                    acceleration: right_rot.rotate_vector(right_world),
+                },
+            );
+            step.advance(at(ms));
+            if step.status() == StepMountingStatus::Done {
+                break;
+            }
+        }
+        assert_eq!(step.status(), StepMountingStatus::Done);
+        for (bone, expected_rot) in [(left_hand, left_rot), (right_hand, right_rot)] {
+            let result = step.result(bone).expect("arm result during gait swing");
+            let rotated = result.heading_alignment.rotate_vector(Vector::Z);
+            let expected = expected_rot.rotate_vector(Vector::Z);
+            let mut diff =
+                (rotated.0[0].atan2(rotated.0[2]) - expected.0[0].atan2(expected.0[2])).abs();
+            if diff > std::f32::consts::PI {
+                diff = std::f32::consts::TAU - diff;
+            }
+            assert!(
+                diff.to_degrees() < 3.0,
+                "{bone:?}: expected < 3 deg error during forward/back arm swing, got {:.2} deg",
+                diff.to_degrees()
+            );
+        }
+
+        // 2. Dropping a raised controller straight backward (+0.35 m) while stepping forward (-0.55 m)
+        //    leaves a 0.35 m net displacement mismatch (> 0.18 m) and must still prompt NeedMoreMovement.
+        let mut drop_step = StepMounting::default();
+        drop_step.start(at(0));
+        feed_warmup(&mut drop_step, &[chest, right_hand], Point::ORIGIN);
+        for ms in (1400..=5000).step_by(20) {
+            let t = (ms - 1400) as f32 / 1000.0;
+            let (sz, az) = smooth_step_kinematics(t, 1.0, -0.55);
+            let (_, a_drop_back) = smooth_step_kinematics(t, 0.5, 0.35);
+            drop_step.observe_head(at(ms), Point::new(0.0, 0.0, sz));
+            drop_step.observe_acceleration(
+                chest,
+                AccelerationSample {
+                    at: at(ms),
+                    acceleration: Vector::new(0.0, 0.0, az),
+                },
+            );
+            drop_step.observe_acceleration(
+                right_hand,
+                AccelerationSample {
+                    at: at(ms),
+                    acceleration: right_rot.rotate_vector(Vector::new(0.0, 0.0, az + a_drop_back)),
+                },
+            );
+            drop_step.advance(at(ms));
+            if drop_step.status() == StepMountingStatus::NeedMoreMovement {
+                break;
+            }
+        }
+        assert_eq!(drop_step.status(), StepMountingStatus::NeedMoreMovement);
+    }
+
+    #[test]
+    fn step_mounting_is_pose_invariant_when_stepping_in_t_pose() {
+        use crate::{ResetTracker, ResetsManager, TrackerCalibration};
+        use slimevr_domain::{ActiveStatus, RawRotation, ResetKind, SensorSpace, TrackerStatus};
+
+        // Arm tracker mounted at arbitrary yaw + tilt; user runs Full Reset with arms down,
+        // then raises arms 90° into a T-pose with 60° forearm pronation and steps forward.
+        let mount = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(
+            12.0_f32.to_radians(),
+            -55.0_f32.to_radians(),
+            -8.0_f32.to_radians(),
+        );
+        let sensor_world_drift =
+            Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(0.0, 32.0_f32.to_radians(), 0.0);
+        let raw_standing = sensor_world_drift * mount;
+        let t_pose_rot = Rotation::<WorldSpace, WorldSpace>::from_axis_angle(
+            Vector::Z,
+            -std::f32::consts::FRAC_PI_2,
+        ) * Rotation::<WorldSpace, WorldSpace>::from_axis_angle(
+            Vector::Y,
+            60.0_f32.to_radians(),
+        );
+        let true_sensor_t_pose = t_pose_rot * mount;
+        let raw_t_pose = sensor_world_drift * true_sensor_t_pose;
+
+        let mut manager = ResetsManager::default();
+        let mut trackers = [
+            ResetTracker {
+                tracker_id: Some(1),
+                bone: Some(Bone::Head),
+                raw: RawRotation::from_wire_xyzw(
+                    Rotation::<WorldSpace, WorldSpace>::IDENTITY.xyzw(),
+                ),
+                position: Some(Point::new(0.0, 1.65, 0.0)),
+                status: TrackerStatus::Active(ActiveStatus::Ok),
+                calibration: TrackerCalibration {
+                    reliable_reference: true,
+                    ..TrackerCalibration::default()
+                },
+                manual_mounting: Rotation::IDENTITY,
+                is_hmd: true,
+                yaw_smoothing: None,
+                mounting_applied: false,
+            },
+            ResetTracker {
+                tracker_id: Some(2),
+                bone: Some(Bone::LeftLowerArm),
+                raw: RawRotation::from_wire_xyzw(raw_standing.xyzw()),
+                position: None,
+                status: TrackerStatus::Active(ActiveStatus::Ok),
+                calibration: TrackerCalibration::default(),
+                manual_mounting: Rotation::IDENTITY,
+                is_hmd: false,
+                yaw_smoothing: None,
+                mounting_applied: false,
+            },
+        ];
+
+        manager.apply(at(0), &ResetKind::Full, &mut trackers);
+        trackers[1].raw = RawRotation::from_wire_xyzw(raw_t_pose.xyzw());
+        manager.apply(at(20), &ResetKind::MountingStep, &mut trackers);
+
+        for i in 0..70 {
+            let t = at(20 + i * 20);
+            manager
+                .step_mounting
+                .observe_head(t, Point::new(0.0, 1.65, 0.0));
+            manager.step_mounting.observe_tracker_acceleration(
+                2,
+                AccelerationSample {
+                    at: t,
+                    acceleration: Vector::ZERO,
+                },
+            );
+            manager.advance(t, &mut trackers);
+        }
+        for ms in (1420..=5000).step_by(20) {
+            let t = (ms - 1420) as f32 / 1000.0;
+            let (sz, az) = smooth_step_kinematics(t, 1.0, -0.65);
+            let a_world = Vector::<WorldSpace>::new(0.0, 0.0, az);
+            let a_sensor: Vector<SensorSpace> = true_sensor_t_pose
+                .inverse()
+                .rotate_vector(a_world)
+                .into_space();
+            let a_cal = trackers[1]
+                .calibration
+                .world_acceleration(trackers[1].raw, 0.0, a_sensor);
+            manager
+                .step_mounting
+                .observe_head(at(ms), Point::new(0.0, 1.65, sz));
+            manager.step_mounting.observe_tracker_acceleration(
+                2,
+                AccelerationSample {
+                    at: at(ms),
+                    acceleration: a_cal,
+                },
+            );
+            manager.advance(at(ms), &mut trackers);
+            if manager.lifecycle() == crate::ResetLifecycle::Done {
+                break;
+            }
+        }
+        assert_eq!(manager.lifecycle(), crate::ResetLifecycle::Done);
+        let calibrated_t_pose = trackers[1].calibration.calibrated(trackers[1].raw, 0.0);
+        let expected: Rotation<slimevr_domain::BoneSpace, WorldSpace> = t_pose_rot.into_space();
+        let err_deg = calibrated_t_pose.angle_between(expected).to_degrees();
+        assert!(
+            err_deg < 3.0,
+            "T-pose step mounting must recover true arm orientation, got {err_deg:.2} deg error"
+        );
     }
 }
