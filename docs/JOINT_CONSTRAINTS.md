@@ -19,7 +19,7 @@ In `slimevr-domain`, bone-local frames are right-handed (`+X` right, `+Y` up, `-
 - **Ankle (`LowerLeg → Foot`)**:
   - `+X`: dorsiflexion (toes up); `-X`: plantarflexion (toes down)
   - `±Y`: horizontal yaw (toe-in / toe-out)
-  - `Z`: inversion/eversion — for `LeftFoot`, `-Z` is inversion (sole tilts inward, needed when sitting cross-legged) and `+Z` is eversion; for `RightFoot`, `+Z` is inversion and `-Z` is eversion.
+  - `Z`: inversion/eversion — right-handed `+Z` rotates sole normal `(0, -1, 0)` toward `+X`, so for `LeftFoot` (`-X` side) `+Z` is inversion (sole tilts inward, needed when sitting cross-legged or in a side lunge) and `-Z` is eversion; for `RightFoot` (`+X` side) `-Z` is inversion and `+Z` is eversion.
 - **Knee (`UpperLeg → LowerLeg`)**:
   - `-X`: knee flexion; `+X`: hyperextension
   - `±Y`: tibial axial rotation (around the shin's own long axis)
@@ -33,7 +33,7 @@ In `slimevr-domain`, bone-local frames are right-handed (`+X` right, `+Y` up, `-
 
 | Joint (Parent → Child) | Upstream (`Classic`) | Clinical Normal ROM (AAOS / Norkin & White) | Audit Findings | `slimevr-rust` `Anatomical` Limit |
 |---|---|---|---|---|
-| **Ankle** (`LowerLeg → Foot`) | `hinge(X, -45°..+20°, dev=55°)` | Plantarflexion `50°`, Dorsiflexion `20°`, Inversion `35°`, Eversion `15°`, **Horizontal Yaw `±10°–15°`** | Isotropic `55°` cone bundles Y-yaw with Z-roll, allowing `55°` horizontal foot twisting; plantarflexion `-45°` slightly tight. | Decoupled `to_euler_yxz`: `X ∈ [-60°, +35°]`, `Y ∈ [-25°, +25°]`, asymmetric `Z` (`45°` inversion / `30°` eversion). |
+| **Ankle** (`LowerLeg → Foot`) | `hinge(X, -45°..+20°, dev=55°)` | Plantarflexion `50°`, Dorsiflexion `20°` (weight-bearing squat `35°–45°`), Inversion `35°`, Eversion `15°`, **Horizontal Yaw `±10°–15°`** | Isotropic `55°` cone bundles Y-yaw with Z-roll, allowing `55°` horizontal foot twisting; plantarflexion `-45°` and dorsiflexion `+20°` are tight for squats and side lunges. | Decoupled `to_euler_yxz`: `X ∈ [-60°, +50°]`, `Y ∈ [-25°, +25°]`, asymmetric `Z` (`55°` inversion: `+Z` Left / `-Z` Right; `30°` eversion). |
 | **Knee** (`UpperLeg → LowerLeg`) | `hinge(X, -165°..+6°, dev=65°)` | Flexion `135°` (deep squat `150°–160°`), Hyperext `0°–5°`, **Varus/Valgus `~0°–5°`**, **Tibial Yaw**: `~0°` straight → `30°–45°` at `90°` flexion | `65°` cone allows extreme sideways knee bending and straight-leg twisting; compounds with ankle drift when sitting cross-legged. | `swing_twist_y` + hinge: `X ∈ [-165°, +10°]`, sideways `Z ≤ ±22°`, tibial `Y` ramps smoothly from `±20°` (straight) to `±45°` (`≥ 90°` flexion). |
 | **Hip** (`Hip → UpperLeg`) | `hinge(X, -50°..+165°, dev=90°)` | Flexion `120°–135°`, Extension `30°`, Abduction `45°` (splits `70°–85°`), Adduction `20°–30°`, Int/Ext Rot `±45°` | Loose but necessary for cross-legged sitting / splits in VR. | Retained (`hinge(X, -50°..+165°, dev=90°)`). |
 | **Neck** (`Neck → UpperChest`) | `swing_twist(twist=95°, swing=105°)` | Cervical Rot `60°–80°`, Flex/Ext/Lat `45°` | `105°` swing far exceeds cervical ROM (`45°–60°`). | `swing_twist(twist=90°, swing=85°)` when `Neck` is tracked; constrains physical `UpperChest` against `Head` (`Classic` `95°/105°`) when `Neck` is untracked so deep look-down does not drag the chest forward. |
@@ -57,5 +57,5 @@ When sitting cross-legged, feet are close to the floor and frequently trigger th
 
 ## 5. Gimbal-Lock-Free Decompositions
 
-- **Ankle**: uses intrinsic `YXZ` Euler decomposition (`to_euler_yxz`), whose singularity is at `x = ±90°`. Because ankle plantarflexion/dorsiflexion is bounded to `[-60°, +35°]`, it stays `30°` clear of gimbal lock.
+- **Ankle**: uses intrinsic `YXZ` Euler decomposition (`to_euler_yxz`), whose singularity is at `x = ±90°`. Because ankle plantarflexion/dorsiflexion is bounded to `[-60°, +50°]`, it stays `30°–40°` clear of gimbal lock.
 - **Knee & Elbow**: flexion passes directly through `±90°`, so Euler decomposition would hit gimbal lock while sitting. Both use `swing_twist_y()` first to isolate axial rotation around the child bone's long axis (`Y`), then apply a hinge constraint to the remaining `swing_xz` component — completely free of gimbal lock across the full `0°..165°` flexion range.
