@@ -518,9 +518,11 @@ impl World {
             .trackers
             .assigned_to(Bone::Head)
             .filter(|&key| {
-                self.trackers
-                    .get(key)
-                    .is_some_and(|row| row.status.active().is_some() && !row.fallback_active)
+                self.trackers.get(key).is_some_and(|row| {
+                    row.status
+                        == slimevr_domain::TrackerStatus::Active(slimevr_domain::ActiveStatus::Ok)
+                        && !row.fallback_active
+                })
             })
             .ok_or(CommandError::Precondition(
                 "headset with active position is required",

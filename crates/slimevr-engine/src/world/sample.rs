@@ -144,6 +144,8 @@ impl World {
         let now_present = status.is_present();
         let present_changed = prev_present != now_present;
         let active_changed = row.status.active().is_some() != status.active().is_some();
+        let ok_changed = (row.status == TrackerStatus::Active(ActiveStatus::Ok))
+            != (status == TrackerStatus::Active(ActiveStatus::Ok));
         let bone = row.assigned_bone;
         let is_wrist_controller = bone.is_some_and(|b| {
             hand_side_for_bone(b)
@@ -205,6 +207,9 @@ impl World {
         self.recompute_fallback(solver);
         if present_changed || active_changed || bone.and_then(hand_side_for_bone).is_some() {
             self.sync_bone(bone, solver);
+        }
+        if ok_changed && bone == Some(Bone::Head) {
+            self.bump_calibration_status();
         }
         if present_changed {
             self.try_restore_head(solver);
@@ -1208,9 +1213,9 @@ impl World {
             .trackers
             .assigned_to(Bone::Head)
             .filter(|&key| {
-                self.trackers
-                    .get(key)
-                    .is_some_and(|row| row.status.active().is_some() && !row.fallback_active)
+                self.trackers.get(key).is_some_and(|row| {
+                    row.status == TrackerStatus::Active(ActiveStatus::Ok) && !row.fallback_active
+                })
             })
             .and_then(|key| self.inputs.get(&key))
             .is_some_and(|input| input.position.is_some());

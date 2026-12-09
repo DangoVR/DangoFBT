@@ -642,4 +642,28 @@ fn calibrate_arm_proportions_from_controllers_measures_reach_preserves_ratio_and
     assert!(
         (user_bi.proportions["UPPER_ARM"] + user_bi.proportions["LOWER_ARM"] - 0.620).abs() < 1e-4
     );
+
+    // Timed-out or sleeping HMD must disable arm measurement and reject stale cached desk position.
+    let rev_before_timeout = rig.core.calibration_status_revision();
+    rig.advance(
+        20,
+        [WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+            channel: head,
+            status: slimevr_domain::TrackerStatus::Active(slimevr_domain::ActiveStatus::TimedOut),
+            completed_rest_calibration: None,
+        })],
+    );
+    assert_ne!(rig.core.calibration_status_revision(), rev_before_timeout);
+    assert!(!rig.core.calibration_status().arm_from_controllers_available);
+    let stale_hmd = rig.advance(
+        22,
+        [command(
+            101,
+            Command::CalibrateArmProportionsFromControllers { epoch },
+        )],
+    );
+    assert!(matches!(
+        reply(&stale_hmd, 101),
+        Err(CommandError::Precondition(_))
+    ));
 }
