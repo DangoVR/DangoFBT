@@ -1697,7 +1697,8 @@ mod tests {
         //    pitch), never forced onto tiptoes (`点地`).
         for (hmd_drop, thigh_deg, shin_deg) in [
             (0.42_f32, 65.0_f32, -55.0_f32), // half-squat with toe-out + floor_clip lift
-            (0.68_f32, 85.0_f32, -72.0_f32), // kneeling front leg with flat outward-turned foot
+            (0.68_f32, 85.0_f32, -72.0_f32), // deep squat / single-knee front leg with flat outward-turned foot
+            (0.45_f32, 14.0_f32, -94.0_f32), // bilateral floor kneel where floor_clip pitches shin past -90 deg
         ] {
             let mut s = solver();
             s.set_floor_level(Metres(0.0));
@@ -1744,7 +1745,8 @@ mod tests {
         //    both must plant flat (< 8 deg pitch) rather than snapping to -45 deg / -68 deg tiptoe!
         for (hmd_drop, thigh_deg, shin_deg) in [
             (0.18_f32, 48.0_f32, -38.0_f32), // half-squat with ~7 cm FK hover above floor
-            (0.62_f32, 82.0_f32, -68.0_f32), // deep squat / kneel on floor
+            (0.62_f32, 82.0_f32, -68.0_f32), // deep squat on floor
+            (0.45_f32, 14.0_f32, -94.0_f32), // bilateral floor kneel (horizontal / >90 deg shin)
         ] {
             let mut s = solver();
             s.set_floor_level(Metres(0.0));

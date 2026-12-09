@@ -243,7 +243,7 @@ pub(super) fn foot_attitude(
         let plant_range = 0.10 + 0.10 * squat_lean;
         let t = (sole_height / plant_range).clamp(0.0, 1.0);
         let height_weight = 1.0 - t * t * (3.0 - 2.0 * t);
-        let ratio = height_weight * remap(ankle_down, 0.12, 0.32, 0.0, 1.0);
+        let ratio = height_weight * remap(ankle_down, 0.12, 0.32, 0.0, 1.0).max(squat_lean);
         if ratio > 0.0 {
             rotation = rotation.slerp(rotation.euler_heading().into_space(), ratio);
         }

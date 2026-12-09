@@ -559,8 +559,14 @@ impl JointTracker {
 
         // Post-Full-Reset residual sanity check for persisted axes loaded from disk.
         if self.verify_loaded {
-            let rel_speed = norm3(sub3(w1, w2));
-            if rel_speed >= 0.35
+            let w_rel = sub3(w1, w2);
+            let j2_w = rotate_vec_q(q2_aligned, j2_bone);
+            // Require non-axial flexion excitation (`|w_rel x j2_w| >= 0.35`) so pure forearm
+            // pronation or tibial twist (`w_rel || j2_w`, where `e == 0` for any `j1_bone`) cannot
+            // falsely validate a corrupted persisted `j1_sensor`.
+            let ortho_speed = norm3(cross3(w_rel, j2_w));
+            if norm3(w_rel) >= 0.35
+                && ortho_speed >= 0.35
                 && let Some((e, _)) =
                     eval_constraint_2dof(q1_aligned, q2_aligned, w1, w2, j1_bone, j2_bone, 0.0)
             {
@@ -1718,6 +1724,60 @@ mod tests {
         assert!(
             pull_deg < 0.05,
             "stale persisted axes must never pull yaw before verification, got {pull_deg:.3} deg"
+        );
+    }
+
+    #[test]
+    fn pure_wrist_pronation_does_not_falsely_validate_corrupted_persisted_elbow_hinge() {
+        let mut mgr = Joint2DofManager::default();
+        let mut filter = HeadingFilter::default();
+        filter.ensure_slot(1, true);
+
+        // Corrupted persisted elbow j1_sensor (`-Z` T-pose prior saved from pure pronation)
+        // while the user actually performed a palms-to-thighs Full Reset (`+X` forward hinge).
+        let corrupted_j1 = [0.0_f32, 0.0, -1.0];
+        let persisted_j2 = [0.0_f32, 1.0, 0.0];
+
+        // 1. 4 seconds (200 ticks) of pure forearm pronation/supination around +Y (`w_rel || j2_w`):
+        //    must NOT advance `verify_loaded` to approval despite `|w_rel| > 1.0 rad/s` and `e == 0`.
+        for tick in 0..200 {
+            let t = tick as f32 * 0.02;
+            let q_upper = rot_x(25.0_f32.to_radians());
+            let pronation = 0.85 * (TAU * 0.7 * t).sin();
+            let q_lower = q_upper * rot_x(70.0_f32.to_radians()) * rot_y(pronation);
+            let mut input = step_input(q_upper, q_lower);
+            input.parent_slot = None; // Magnetometer upper arm (`0.0 deg`), 6-axis forearm (`slot 1`).
+            input.child_slot = Some(1);
+            input.persisted_j1 = Some(corrupted_j1);
+            input.persisted_j2 = Some(persisted_j2);
+            mgr.step_joint(JointKind::LeftElbow, Some(input), &mut filter);
+        }
+
+        // 2. Subsequent forward elbow flexion around `+X` must test & REJECT the 90-deg-wrong
+        //    persisted `j1_sensor` with zero false forearm yaw pull!
+        for tick in 200..450 {
+            let t = (tick - 200) as f32 * 0.02;
+            let q_upper = rot_x(20.0_f32.to_radians()) * rot_z(-15.0_f32.to_radians());
+            let flex = 0.35 + 0.85 * (0.5 - 0.5 * (TAU * 0.65 * t).cos());
+            let pronation = 0.25 * (TAU * 0.8 * t).sin();
+            let q_lower = q_upper * rot_x(flex) * rot_y(pronation);
+            let mut input = step_input(q_upper, q_lower);
+            input.parent_slot = None;
+            input.child_slot = Some(1);
+            input.persisted_j1 = Some(corrupted_j1);
+            input.persisted_j2 = Some(persisted_j2);
+            mgr.step_joint(JointKind::LeftElbow, Some(input), &mut filter);
+        }
+
+        let flags = mgr.take_stale_cleared_flags();
+        assert!(
+            flags[Bone::LeftUpperArm.index()].1 && flags[Bone::LeftLowerArm.index()].0,
+            "corrupted persisted elbow axes must be rejected and cleared on flexion"
+        );
+        let forearm_pull_deg = filter.delta_rad(1).to_degrees().abs();
+        assert!(
+            forearm_pull_deg < 0.1,
+            "corrupted persisted elbow axes must not pull forearm yaw, got {forearm_pull_deg:.2} deg"
         );
     }
 }

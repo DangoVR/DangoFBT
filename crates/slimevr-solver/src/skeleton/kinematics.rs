@@ -710,6 +710,50 @@ fn swing_twist(local: LocalRotation, max_twist: f32, max_swing: f32) -> LocalRot
     limit_angle(swing, max_swing.to_radians()) * limit_angle(twist, max_twist.to_radians())
 }
 
+fn constrain_ankle_local_quat(
+    local: LocalRotation,
+    z_min: f32,
+    z_max: f32,
+    max_y_rad: f32,
+) -> LocalRotation {
+    let flex = twist_about(local, Vector::X);
+    let [fx, fy, fz, fw] = flex.xyzw();
+    let x_angle = Angle::from_radians(
+        2.0 * Vector::<BoneSpace>::new(fx, fy, fz)
+            .dot(Vector::X)
+            .atan2(fw),
+    );
+    // Allow up to +110° dorsiflexion (+X) so deep squats and floor kneeling (where `floor_clip`
+    // lifts the ankle above the knee and pitches the shin past horizontal `-95°..-108°`) never
+    // gimbal-flip or force a physically flat foot tracker downward onto its toes.
+    let x_min = Angle::from_degrees(-60.0);
+    let x_max = Angle::from_degrees(110.0);
+    let x_clamped = if (x_min.radians()..=x_max.radians()).contains(&x_angle.radians()) {
+        x_angle
+    } else if x_angle.signed_radians_to(x_min).abs() < x_angle.signed_radians_to(x_max).abs() {
+        x_min
+    } else {
+        x_max
+    };
+    let flex_out = LocalRotation::from_axis_angle(Vector::X, x_clamped.radians());
+
+    // Residual subtalar roll (+Z) and internal/external twist (+Y) in the foot's pitched frame.
+    let rem = flex.inverse() * local;
+    let roll_z = twist_about(rem, Vector::Z);
+    let [zx, zy, zz, zw] = roll_z.xyzw();
+    let z_angle = Angle::from_radians(
+        2.0 * Vector::<BoneSpace>::new(zx, zy, zz)
+            .dot(Vector::Z)
+            .atan2(zw),
+    )
+    .radians();
+    let roll_out = LocalRotation::from_axis_angle(Vector::Z, z_angle.clamp(z_min, z_max));
+
+    let rem_y = rem * roll_z.inverse();
+    let y_out = limit_angle(rem_y, max_y_rad);
+    flex_out * y_out * roll_out
+}
+
 fn constrain_ankle_anatomical(parent: Orientation, child: Orientation, side: f32) -> Orientation {
     let rad = f32::to_radians;
     let (z_min, z_max) = if side > 0.0 {
@@ -721,38 +765,28 @@ fn constrain_ankle_anatomical(parent: Orientation, child: Orientation, side: f32
     };
 
     // Decouple horizontal world-heading yaw from shin sagittal pitch before clamping so natural
-    // toe-out (`15°..30°`) in a half-squat or kneel (`50°..85°` forward shin lean) never inflates
-    // `YXZ` yaw by `1 / cos(pitch)` and pitches a flat foot downward onto its toes.
+    // toe-out (`15°..25°`) in squats or floor kneeling (`50°..110°` forward shin tilt) never
+    // inflates `YXZ` yaw or gimbal-flips past `±90°`.
     let h_parent: Rotation<WorldSpace, WorldSpace> = parent.project_yaw().into_space();
     let p_tilt = h_parent.inverse() * parent;
     let c_in_hp = h_parent.inverse() * child;
-    let [[_, _, c_zx], _, [_, _, c_zz]] = c_in_hp.to_mat3();
+    let [[_, _, c_zx], [_, c_yy, _], [_, _, c_zz]] = c_in_hp.to_mat3();
     let foot_cos_pitch = c_zx.hypot(c_zz);
 
-    if foot_cos_pitch >= 0.35 {
-        let [_, y_rel, _] = c_in_hp.to_euler_yxz();
+    if foot_cos_pitch >= 0.35 && c_yy.abs() > 0.05 {
+        let sign = if c_yy >= 0.0 { 1.0 } else { -1.0 };
+        let y_rel = (sign * c_zx).atan2(sign * c_zz);
         let y_clamped = y_rel.clamp(rad(-25.0), rad(25.0));
-        let strip_y = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(0.0, -y_rel, 0.0);
+        let strip_y = Rotation::<WorldSpace, WorldSpace>::from_axis_angle(Vector::Y, -y_rel);
         let c_tilt = strip_y * c_in_hp;
         let tilt_local = p_tilt.inverse() * c_tilt;
-        let [x, y_res, z] = tilt_local.to_euler_yxz();
-        // Allow up to 85° dorsiflexion (+X) so deep squats, kneeling, and IK ankle lifts never
-        // force a physically flat foot tracker downward onto its toes.
-        let x = x.clamp(rad(-60.0), rad(85.0));
-        let y_res = y_res.clamp(rad(-15.0), rad(15.0));
-        let z = z.clamp(z_min, z_max);
-        let c_tilt_out = p_tilt * LocalRotation::from_euler_yxz(x, y_res, z);
-        let apply_y = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(0.0, y_clamped, 0.0);
-        return h_parent * apply_y * c_tilt_out;
+        let c_tilt_out = p_tilt * constrain_ankle_local_quat(tilt_local, z_min, z_max, rad(15.0));
+        let apply_y = Rotation::<WorldSpace, WorldSpace>::from_axis_angle(Vector::Y, y_clamped);
+        return (h_parent * apply_y) * c_tilt_out;
     }
 
-    // Supine/vertical-foot fallback when foot points within 20° of world ±Y.
-    let local = parent.inverse() * child;
-    let [x, y, z] = local.to_euler_yxz();
-    let x = x.clamp(rad(-60.0), rad(85.0));
-    let y = y.clamp(rad(-25.0), rad(25.0));
-    let z = z.clamp(z_min, z_max);
-    parent * LocalRotation::from_euler_yxz(x, y, z)
+    // Vertical-foot / side-rolled fallback using Euler-free quaternion twist-swing clamping.
+    parent * constrain_ankle_local_quat(parent.inverse() * child, z_min, z_max, rad(25.0))
 }
 
 fn constrain_knee_anatomical(local: LocalRotation) -> LocalRotation {
@@ -852,7 +886,7 @@ fn constrain(
             if anatomical {
                 return constrain_ankle_anatomical(parent, child, side);
             } else {
-                hinge(local, Vector::X, -45.0, 75.0, rad(55.0))
+                hinge(local, Vector::X, -45.0, 110.0, rad(55.0))
             }
         }
         LeftThumbMetacarpal | RightThumbMetacarpal => {
@@ -1286,6 +1320,38 @@ mod tests {
             side_lunge_foot
                 .angle_between(Orientation::IDENTITY)
                 .to_degrees()
+        );
+
+        // Floor kneeling (`floor_clip` pitches shin past horizontal to `-104°`) with 22° toe-out:
+        // flat foot must NOT gimbal-flip at 90° or pitch downward onto tiptoes.
+        let kneel_shin = Orientation::from_axis_angle(Vector::X, rad(-104.0));
+        let kneel_flat_foot = Orientation::from_axis_angle(Vector::Y, rad(22.0));
+        let kneel_out = constrain(
+            Bone::LeftFoot,
+            kneel_shin,
+            kneel_flat_foot,
+            JointConstraintMode::Anatomical,
+        );
+        assert!(
+            kneel_out.angle_between(kneel_flat_foot).to_degrees() < 1.0,
+            "kneeling flat foot past 90° shin tilt gimbal-flipped: delta={} deg",
+            kneel_out.angle_between(kneel_flat_foot).to_degrees()
+        );
+
+        // Seiza kneeling (`正坐`: shin `-95°`, foot topside-down `-152°` = `-57°` plantarflexion
+        // with 10° yaw): must NOT flip yaw by 180° across the ±90° Euler boundary.
+        let seiza_foot = Orientation::from_axis_angle(Vector::Y, rad(10.0))
+            * LocalRotation::from_axis_angle(Vector::X, rad(-152.0));
+        let seiza_out = constrain(
+            Bone::LeftFoot,
+            Orientation::from_axis_angle(Vector::X, rad(-95.0)),
+            seiza_foot,
+            JointConstraintMode::Anatomical,
+        );
+        assert!(
+            seiza_out.angle_between(seiza_foot).to_degrees() < 2.0,
+            "seiza plantarflexed foot flipped yaw: delta={} deg",
+            seiza_out.angle_between(seiza_foot).to_degrees()
         );
     }
 
