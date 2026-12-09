@@ -386,8 +386,10 @@ const HEAD_VEL_HALF_WINDOW: Duration = Duration::from_millis(60);
 const START_MOTION_THRESHOLD: f32 = 0.4;
 const END_MOTION_THRESHOLD: f32 = 0.3;
 const MIN_HEAD_PATH_METRES: f32 = 0.40;
+const MIN_STEP_TRIGGER_HEAD_PATH_METRES: f32 = 0.12;
 const MAX_SEGMENT_ERROR_METRES: f32 = 0.40;
 const TORSO_MIN_CORRELATION: f32 = 0.72;
+const ARM_SEG_MIN_CORRELATION: f32 = 0.60;
 const TORSO_MIN_SCALE: f32 = 0.45;
 const TORSO_MAX_SCALE: f32 = 1.85;
 const LIMB_MAX_ERROR_METRES: f32 = 0.35;
@@ -408,10 +410,12 @@ struct AccumulatedBone {
     disp_cos: f32,
     disp_sin: f32,
     disp_head_len_sum: f32,
+    accepted_head_path_metres: f32,
     max_segment_error_metres: f32,
     last_tracker_offset: Vector<WorldSpace>,
     last_acceleration_bias: Vector<WorldSpace>,
     segment_count: u32,
+    rejected_segments: u32,
 }
 
 impl Default for AccumulatedBone {
@@ -424,16 +428,36 @@ impl Default for AccumulatedBone {
             disp_cos: 0.0,
             disp_sin: 0.0,
             disp_head_len_sum: 0.0,
+            accepted_head_path_metres: 0.0,
             max_segment_error_metres: 0.0,
             last_tracker_offset: Vector::ZERO,
             last_acceleration_bias: Vector::ZERO,
             segment_count: 0,
+            rejected_segments: 0,
         }
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SegmentAccumulation {
+    Accumulated,
+    NoData,
+    TooSmallHeadMotion,
+}
+
 fn is_torso_bone(bone: Bone) -> bool {
     bone.region() == BoneRegion::Torso
+}
+
+fn is_arm_or_hand_bone(bone: Bone) -> bool {
+    matches!(
+        bone.region(),
+        BoneRegion::LeftArm | BoneRegion::RightArm | BoneRegion::LeftHand | BoneRegion::RightHand
+    )
+}
+
+fn uses_velocity_procrustes(bone: Bone) -> bool {
+    is_torso_bone(bone) || is_arm_or_hand_bone(bone)
 }
 
 fn trim_head_preroll(buf: &mut VecDeque<HeadSample>, now: MonoTime) {
@@ -705,7 +729,11 @@ impl StepMounting {
         match self.status {
             WaitingForMovement => {
                 let elapsed = at.checked_since(self.phase_started).unwrap_or_default();
-                if elapsed >= WAIT_TIMEOUT {
+                let total_elapsed = self
+                    .recording_started
+                    .and_then(|start| at.checked_since(start))
+                    .unwrap_or_default();
+                if elapsed >= WAIT_TIMEOUT || total_elapsed >= RECORD_TIMEOUT {
                     self.status = ErrorTimeout;
                 } else if self.motion() >= START_MOTION_THRESHOLD {
                     self.begin_segment(at);
@@ -782,20 +810,29 @@ impl StepMounting {
             .fold(0.0, f32::max)
     }
 
-    fn accumulate_active_segment(&mut self) -> bool {
+    fn accumulate_active_segment(&mut self) -> SegmentAccumulation {
         let (Some(first_head), Some(last_head)) =
             (self.head_samples.first(), self.head_samples.last())
         else {
-            return false;
+            return SegmentAccumulation::NoData;
         };
         let head_disp = last_head.position - first_head.position;
         let head_disp_xz = head_disp.project_xz();
         let head_disp_len = head_disp_xz.length();
         let dense_head = self.head_samples.len() >= 6;
-        self.total_head_path_metres += segment_head_path_xz(&self.head_samples);
+        let seg_head_path = segment_head_path_xz(&self.head_samples);
+        if seg_head_path < MIN_STEP_TRIGGER_HEAD_PATH_METRES
+            && head_disp_len < MIN_STEP_TRIGGER_HEAD_PATH_METRES
+        {
+            return SegmentAccumulation::TooSmallHeadMotion;
+        }
+        self.total_head_path_metres += seg_head_path;
 
         let mut any_bone = false;
         for (index, samples) in self.tracker_samples.iter().enumerate() {
+            let Some(bone) = Bone::ALL.get(index).copied() else {
+                continue;
+            };
             let (Some(first), Some(last)) = (samples.first(), samples.last()) else {
                 continue;
             };
@@ -822,7 +859,10 @@ impl StepMounting {
             let mut vel = Vector::ZERO;
             let mut offset = Vector::ZERO;
             let mut prev_t = first.at;
-            let acc = &mut self.accumulated[index];
+            let mut seg_vel_cos = 0.0_f32;
+            let mut seg_vel_sin = 0.0_f32;
+            let mut seg_vel_head_energy = 0.0_f32;
+            let mut seg_vel_tracker_energy = 0.0_f32;
             for sample in samples.iter().skip(1) {
                 let Some(dt) = sample.at.checked_since(prev_t).map(|d| d.as_secs_f32()) else {
                     continue;
@@ -841,27 +881,56 @@ impl StepMounting {
                 {
                     let vt_x = v_mid.0[0];
                     let vt_z = v_mid.0[2];
-                    acc.vel_cos += dt * (vh_x * vt_x + vh_z * vt_z);
-                    acc.vel_sin += dt * (vh_z * vt_x - vh_x * vt_z);
-                    acc.vel_head_energy += dt * (vh_x * vh_x + vh_z * vh_z);
-                    acc.vel_tracker_energy += dt * (vt_x * vt_x + vt_z * vt_z);
+                    seg_vel_cos += dt * (vh_x * vt_x + vh_z * vt_z);
+                    seg_vel_sin += dt * (vh_z * vt_x - vh_x * vt_z);
+                    seg_vel_head_energy += dt * (vh_x * vh_x + vh_z * vh_z);
+                    seg_vel_tracker_energy += dt * (vt_x * vt_x + vt_z * vt_z);
+                }
+            }
+
+            let acc = &mut self.accumulated[index];
+            if is_arm_or_hand_bone(bone)
+                && dense_head
+                && seg_vel_head_energy > ENERGY_EPS
+                && seg_vel_tracker_energy > ENERGY_EPS
+            {
+                let seg_rho = seg_vel_cos.hypot(seg_vel_sin)
+                    / (seg_vel_head_energy * seg_vel_tracker_energy).sqrt();
+                let seg_scale = (seg_vel_tracker_energy / seg_vel_head_energy).sqrt();
+                if seg_rho < ARM_SEG_MIN_CORRELATION
+                    || !(TORSO_MIN_SCALE..=TORSO_MAX_SCALE).contains(&seg_scale)
+                {
+                    acc.rejected_segments += 1;
+                    acc.last_tracker_offset = offset;
+                    acc.last_acceleration_bias = bias;
+                    any_bone = true;
+                    continue;
                 }
             }
 
             let tracker_xz = offset.project_xz();
             let seg_error = (tracker_xz.length() - head_disp_len).abs();
+            acc.vel_cos += seg_vel_cos;
+            acc.vel_sin += seg_vel_sin;
+            acc.vel_head_energy += seg_vel_head_energy;
+            acc.vel_tracker_energy += seg_vel_tracker_energy;
             acc.disp_cos +=
                 head_disp_xz.0[0] * tracker_xz.0[0] + head_disp_xz.0[2] * tracker_xz.0[2];
             acc.disp_sin +=
                 head_disp_xz.0[2] * tracker_xz.0[0] - head_disp_xz.0[0] * tracker_xz.0[2];
             acc.disp_head_len_sum += head_disp_len;
+            acc.accepted_head_path_metres += seg_head_path;
             acc.max_segment_error_metres = acc.max_segment_error_metres.max(seg_error);
             acc.last_tracker_offset = offset;
             acc.last_acceleration_bias = bias;
             acc.segment_count += 1;
             any_bone = true;
         }
-        any_bone
+        if any_bone {
+            SegmentAccumulation::Accumulated
+        } else {
+            SegmentAccumulation::NoData
+        }
     }
 
     fn compute_candidates(&self) -> (bool, bool, [Option<StepMountingResult>; BONE_COUNT]) {
@@ -871,6 +940,10 @@ impl StepMounting {
 
         for (index, acc) in self.accumulated.iter().enumerate() {
             if acc.segment_count == 0 {
+                if acc.rejected_segments > 0 {
+                    any_bone = true;
+                    all_confident = false;
+                }
                 continue;
             }
             let Some(bone) = Bone::ALL.get(index).copied() else {
@@ -892,8 +965,8 @@ impl StepMounting {
                 1.0
             };
 
-            let torso = is_torso_bone(bone);
-            let use_velocity = torso && has_dense_vel;
+            let vel_tracked = uses_velocity_procrustes(bone);
+            let use_velocity = vel_tracked && has_dense_vel;
 
             let (c, s) = if use_velocity {
                 (acc.vel_cos, acc.vel_sin)
@@ -907,18 +980,18 @@ impl StepMounting {
                 Rotation::from_euler_yxz(0.0, s.atan2(c), 0.0)
             };
 
-            let path_ok = if torso {
-                self.total_head_path_metres >= MIN_HEAD_PATH_METRES
+            let path_ok = if vel_tracked {
+                acc.accepted_head_path_metres >= MIN_HEAD_PATH_METRES
                     || acc.disp_head_len_sum >= MIN_HEAD_PATH_METRES
             } else {
                 acc.disp_head_len_sum >= MIN_HEAD_PATH_METRES && c.hypot(s) > ENERGY_EPS
             };
-            let error_ok = if torso {
+            let error_ok = if vel_tracked {
                 acc.max_segment_error_metres < MAX_SEGMENT_ERROR_METRES
             } else {
                 acc.max_segment_error_metres < LIMB_MAX_ERROR_METRES
             };
-            let vel_ok = if torso && has_dense_vel {
+            let vel_ok = if vel_tracked && has_dense_vel {
                 rho >= TORSO_MIN_CORRELATION && (TORSO_MIN_SCALE..=TORSO_MAX_SCALE).contains(&scale)
             } else {
                 true
@@ -950,8 +1023,17 @@ impl StepMounting {
 
     fn evaluate_segment(&mut self, final_attempt: bool) {
         use StepMountingStatus::*;
-        self.accumulate_active_segment();
+        let outcome = self.accumulate_active_segment();
         self.clear_active_segment();
+
+        if outcome == SegmentAccumulation::TooSmallHeadMotion && !final_attempt {
+            self.status = if self.total_head_path_metres > 0.0 {
+                NeedMoreMovement
+            } else {
+                WaitingForMovement
+            };
+            return;
+        }
 
         let (any_bone, all_confident, results) = self.compute_candidates();
         if !any_bone {
@@ -1664,5 +1746,188 @@ mod tests {
                 "{bone:?}: expected < 3 deg error, got {err_deg:.2} deg"
             );
         }
+    }
+
+    #[test]
+    fn step_mounting_ignores_pre_step_arm_lowering_and_rejects_swinging_forearm_until_clean_step() {
+        let chest = Bone::UpperChest;
+        let forearm = Bone::RightLowerArm;
+        let hand = Bone::RightHand;
+        let chest_yaw = 20.0_f32.to_radians();
+        let forearm_yaw = -65.0_f32.to_radians();
+        let hand_yaw = 110.0_f32.to_radians();
+        let chest_rot: Rotation<WorldSpace, WorldSpace> =
+            Rotation::from_euler_yxz(0.0, chest_yaw, 0.0);
+        let forearm_rot: Rotation<WorldSpace, WorldSpace> =
+            Rotation::from_euler_yxz(0.0, forearm_yaw, 0.0);
+        let hand_rot: Rotation<WorldSpace, WorldSpace> =
+            Rotation::from_euler_yxz(0.0, hand_yaw, 0.0);
+
+        let mut step = StepMounting::default();
+        step.start(at(0));
+        feed_warmup(&mut step, &[chest, forearm, hand], Point::ORIGIN);
+
+        // Phase 1: User lowers controller hand after clicking Start while head stays still.
+        let mut t_ms = 1400_u64;
+        while t_ms <= 3600 {
+            let t = (t_ms - 1400) as f32 / 1000.0;
+            let (_, ax_drop) = smooth_step_kinematics(t, 0.6, 0.35);
+            step.observe_head(at(t_ms), Point::ORIGIN);
+            step.observe_acceleration(
+                chest,
+                AccelerationSample {
+                    at: at(t_ms),
+                    acceleration: Vector::ZERO,
+                },
+            );
+            step.observe_acceleration(
+                forearm,
+                AccelerationSample {
+                    at: at(t_ms),
+                    acceleration: forearm_rot.rotate_vector(Vector::new(ax_drop, 0.0, 0.0)),
+                },
+            );
+            step.observe_acceleration(
+                hand,
+                AccelerationSample {
+                    at: at(t_ms),
+                    acceleration: hand_rot.rotate_vector(Vector::new(ax_drop, 0.0, 0.0)),
+                },
+            );
+            step.advance(at(t_ms));
+            t_ms += 20;
+            if t_ms > 2600 && step.status() == StepMountingStatus::WaitingForMovement {
+                break;
+            }
+        }
+        assert_eq!(step.status(), StepMountingStatus::WaitingForMovement);
+
+        // Phase 2: Step 1 forward 0.65 m while forearm/hand swing orthogonally/out-of-phase -> NeedMoreMovement.
+        let seg1_start = t_ms;
+        while t_ms <= seg1_start + 3500 {
+            let t = (t_ms - seg1_start) as f32 / 1000.0;
+            let (sz, az) = smooth_step_kinematics(t, 1.0, -0.65);
+            let (_, a_swing_x) = smooth_step_kinematics(t, 0.5, 0.50);
+            let (_, a_swing_z) = smooth_step_kinematics(t - 0.5, 0.5, -0.65);
+            step.observe_head(at(t_ms), Point::new(0.0, 0.0, sz));
+            step.observe_acceleration(
+                chest,
+                AccelerationSample {
+                    at: at(t_ms),
+                    acceleration: chest_rot.rotate_vector(Vector::new(0.0, 0.0, az)),
+                },
+            );
+            step.observe_acceleration(
+                forearm,
+                AccelerationSample {
+                    at: at(t_ms),
+                    acceleration: forearm_rot.rotate_vector(Vector::new(a_swing_x, 0.0, a_swing_z)),
+                },
+            );
+            step.observe_acceleration(
+                hand,
+                AccelerationSample {
+                    at: at(t_ms),
+                    acceleration: hand_rot.rotate_vector(Vector::new(a_swing_x, 0.0, a_swing_z)),
+                },
+            );
+            step.advance(at(t_ms));
+            t_ms += 20;
+            if step.status() == StepMountingStatus::NeedMoreMovement {
+                break;
+            }
+        }
+        assert_eq!(step.status(), StepMountingStatus::NeedMoreMovement);
+
+        // Phase 3: Clean step back (+0.65 m) with arms held steady at sides -> Done with < 3 deg error.
+        let seg2_start = t_ms + 200;
+        while t_ms < seg2_start {
+            step.observe_head(at(t_ms), Point::new(0.0, 0.0, -0.65));
+            for bone in [chest, forearm, hand] {
+                step.observe_acceleration(
+                    bone,
+                    AccelerationSample {
+                        at: at(t_ms),
+                        acceleration: Vector::ZERO,
+                    },
+                );
+            }
+            step.advance(at(t_ms));
+            t_ms += 20;
+        }
+        while t_ms <= seg2_start + 3500 {
+            let t = (t_ms - seg2_start) as f32 / 1000.0;
+            let (sz, az) = smooth_step_kinematics(t, 1.0, 0.65);
+            step.observe_head(at(t_ms), Point::new(0.0, 0.0, -0.65 + sz));
+            for (bone, rot) in [(chest, chest_rot), (forearm, forearm_rot), (hand, hand_rot)] {
+                step.observe_acceleration(
+                    bone,
+                    AccelerationSample {
+                        at: at(t_ms),
+                        acceleration: rot.rotate_vector(Vector::new(0.0, 0.0, az)),
+                    },
+                );
+            }
+            step.advance(at(t_ms));
+            t_ms += 20;
+            if step.status() == StepMountingStatus::Done {
+                break;
+            }
+        }
+        assert_eq!(step.status(), StepMountingStatus::Done);
+        for (bone, expected_rot) in [(chest, chest_rot), (forearm, forearm_rot), (hand, hand_rot)] {
+            let result = step.result(bone).expect("bone result");
+            let rotated = result.heading_alignment.rotate_vector(Vector::Z);
+            let expected = expected_rot.rotate_vector(Vector::Z);
+            let mut diff =
+                (rotated.0[0].atan2(rotated.0[2]) - expected.0[0].atan2(expected.0[2])).abs();
+            if diff > std::f32::consts::PI {
+                diff = std::f32::consts::TAU - diff;
+            }
+            let err_deg = diff.to_degrees();
+            assert!(
+                err_deg < 3.0,
+                "{bone:?}: expected < 3 deg error after clean step, got {err_deg:.2} deg"
+            );
+        }
+    }
+
+    #[test]
+    fn step_mounting_fails_on_timeout_when_arm_never_has_correlated_step() {
+        let chest = Bone::UpperChest;
+        let hand = Bone::RightHand;
+        let mut step = StepMounting::default();
+        step.start(at(0));
+        feed_warmup(&mut step, &[chest, hand], Point::ORIGIN);
+
+        let mut t_ms = 1400_u64;
+        while t_ms <= 16_000 {
+            let t = (t_ms - 1400) as f32 / 1000.0;
+            let (sz, az) = smooth_step_kinematics(t, 1.0, -0.65);
+            let (_, a_swing_x) = smooth_step_kinematics(t, 0.5, 0.50);
+            let (_, a_swing_z) = smooth_step_kinematics(t - 0.5, 0.5, -0.65);
+            step.observe_head(at(t_ms), Point::new(0.0, 0.0, sz));
+            step.observe_acceleration(
+                chest,
+                AccelerationSample {
+                    at: at(t_ms),
+                    acceleration: Vector::new(0.0, 0.0, az),
+                },
+            );
+            step.observe_acceleration(
+                hand,
+                AccelerationSample {
+                    at: at(t_ms),
+                    acceleration: Vector::new(a_swing_x, 0.0, a_swing_z),
+                },
+            );
+            step.advance(at(t_ms));
+            if step.status() == StepMountingStatus::ErrorThresholdExceeded {
+                break;
+            }
+            t_ms += 20;
+        }
+        assert_eq!(step.status(), StepMountingStatus::ErrorThresholdExceeded);
+        assert!(step.result(hand).is_none());
     }
 }

@@ -713,14 +713,16 @@ fn swing_twist(local: LocalRotation, max_twist: f32, max_swing: f32) -> LocalRot
 fn constrain_ankle_anatomical(local: LocalRotation, side: f32) -> LocalRotation {
     let rad = f32::to_radians;
     let [x, y, z] = local.to_euler_yxz();
-    let x = x.clamp(rad(-60.0), rad(35.0));
+    // +X is dorsiflexion (up to 50° for weight-bearing squats + soft-tissue/strap margin),
+    // -X is plantarflexion.
+    let x = x.clamp(rad(-60.0), rad(50.0));
     let y = y.clamp(rad(-25.0), rad(25.0));
     let (z_min, z_max) = if side > 0.0 {
-        // LeftFoot: -Z is inversion (sole inward), +Z is eversion.
-        (rad(-45.0), rad(30.0))
+        // LeftFoot (-X side): +Z tilts sole (-Y) toward +X (inward = inversion), -Z is eversion.
+        (rad(-30.0), rad(55.0))
     } else {
-        // RightFoot: +Z is inversion (sole inward), -Z is eversion.
-        (rad(-30.0), rad(45.0))
+        // RightFoot (+X side): -Z tilts sole (-Y) toward -X (inward = inversion), +Z is eversion.
+        (rad(-55.0), rad(30.0))
     };
     let z = z.clamp(z_min, z_max);
     LocalRotation::from_euler_yxz(x, y, z)
@@ -1163,8 +1165,13 @@ mod tests {
     #[test]
     fn anatomical_ankle_clamps_yaw_while_preserving_cross_legged_inversion() {
         let rad = f32::to_radians;
-        // 45° plantarflexion, 45° unnatural yaw, 30° inversion (-Z for LeftFoot).
-        let proposed = Orientation::from_euler_yxz(rad(-45.0), rad(45.0), rad(-30.0));
+        // 45° plantarflexion, 45° unnatural yaw, 30° inversion (+Z tilts LeftFoot sole toward +X inward).
+        let proposed = Orientation::from_euler_yxz(rad(-45.0), rad(45.0), rad(30.0));
+        let sole_after = proposed.rotate_vector(Vector::new(0.0, -1.0, 0.0));
+        assert!(
+            sole_after.0[0] > 0.3,
+            "LeftFoot +Z inversion must tilt sole inward (+X), got {sole_after:?}"
+        );
         let anatomical = constrain(
             Bone::LeftFoot,
             Orientation::IDENTITY,
@@ -1174,7 +1181,40 @@ mod tests {
         let [x, y, z] = anatomical.to_euler_yxz();
         assert!((x.to_degrees() - (-45.0)).abs() < 0.1);
         assert!((y.to_degrees() - 25.0).abs() < 0.1);
-        assert!((z.to_degrees() - (-30.0)).abs() < 0.1);
+        assert!((z.to_degrees() - 30.0).abs() < 0.1);
+
+        // Deep inversion (+Z on LeftFoot, -Z on RightFoot) is preserved up to 55°; eversion clamps at 30°.
+        let left_inversion = constrain(
+            Bone::LeftFoot,
+            Orientation::IDENTITY,
+            Orientation::from_euler_yxz(0.0, 0.0, rad(50.0)),
+            JointConstraintMode::Anatomical,
+        );
+        assert!((left_inversion.to_euler_yxz()[2].to_degrees() - 50.0).abs() < 0.1);
+
+        let left_eversion = constrain(
+            Bone::LeftFoot,
+            Orientation::IDENTITY,
+            Orientation::from_euler_yxz(0.0, 0.0, rad(-45.0)),
+            JointConstraintMode::Anatomical,
+        );
+        assert!((left_eversion.to_euler_yxz()[2].to_degrees() - (-30.0)).abs() < 0.1);
+
+        let right_inversion = constrain(
+            Bone::RightFoot,
+            Orientation::IDENTITY,
+            Orientation::from_euler_yxz(0.0, 0.0, rad(-50.0)),
+            JointConstraintMode::Anatomical,
+        );
+        assert!((right_inversion.to_euler_yxz()[2].to_degrees() - (-50.0)).abs() < 0.1);
+
+        let right_eversion = constrain(
+            Bone::RightFoot,
+            Orientation::IDENTITY,
+            Orientation::from_euler_yxz(0.0, 0.0, rad(45.0)),
+            JointConstraintMode::Anatomical,
+        );
+        assert!((right_eversion.to_euler_yxz()[2].to_degrees() - 30.0).abs() < 0.1);
 
         // Classic mode allows 45° yaw inside its 55° cone.
         let classic = constrain(
@@ -1185,6 +1225,43 @@ mod tests {
         );
         let [_, classic_y, _] = classic.to_euler_yxz();
         assert!(classic_y.to_degrees() > 35.0);
+    }
+
+    #[test]
+    fn anatomical_ankle_preserves_flat_foot_in_squat_and_side_lunge() {
+        let rad = f32::to_radians;
+        // Half/deep squat: shin leans forward 45° (-X), foot remains flat on the floor (IDENTITY).
+        let squat_shin = Orientation::from_axis_angle(Vector::X, rad(-45.0));
+        let squat_foot = constrain(
+            Bone::LeftFoot,
+            squat_shin,
+            Orientation::IDENTITY,
+            JointConstraintMode::Anatomical,
+        );
+        assert!(
+            squat_foot.angle_between(Orientation::IDENTITY).to_degrees() < 0.1,
+            "squat flat foot should not tip onto toes, delta={} deg",
+            squat_foot.angle_between(Orientation::IDENTITY).to_degrees()
+        );
+
+        // Side lunge: right leg extends 50° out to +X (R_z(+50°)), right foot stays flat on floor.
+        let side_lunge_shin = Orientation::from_axis_angle(Vector::Z, rad(50.0));
+        let side_lunge_foot = constrain(
+            Bone::RightFoot,
+            side_lunge_shin,
+            Orientation::IDENTITY,
+            JointConstraintMode::Anatomical,
+        );
+        assert!(
+            side_lunge_foot
+                .angle_between(Orientation::IDENTITY)
+                .to_degrees()
+                < 0.1,
+            "side-lunge flat foot should stay flat, delta={} deg",
+            side_lunge_foot
+                .angle_between(Orientation::IDENTITY)
+                .to_degrees()
+        );
     }
 
     #[test]

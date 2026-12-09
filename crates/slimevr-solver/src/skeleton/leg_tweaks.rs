@@ -235,14 +235,19 @@ pub(super) fn foot_attitude(
     if options.foot_plant {
         let t = (sole_height / 0.1).clamp(0.0, 1.0);
         let height_weight = 1.0 - t * t * (3.0 - 2.0 * t);
-        let ratio = height_weight * remap(ankle_down, 0.35, 0.63, 0.0, 1.0);
+        let ratio = height_weight * remap(ankle_down, 0.30, 0.52, 0.0, 1.0);
         if ratio > 0.0 {
             rotation = rotation.slerp(rotation.euler_heading().into_space(), ratio);
         }
     }
     let length = foot_state.length.0;
     if options.toe_snap && length > 0.0 {
-        let floor_ratio = (sole_height / length).clamp(0.0, 1.0);
+        let start = if options.foot_plant {
+            0.04_f32.min(0.5 * length)
+        } else {
+            0.0
+        };
+        let floor_ratio = ((sole_height - start) / (length - start)).clamp(0.0, 1.0);
         let range_ratio = ((sole_height - length) / (1.64 * length)).clamp(0.0, 1.0);
         let ratio = (1.0 - range_ratio) * floor_ratio * remap(ankle_down, 0.75, 0.94, 0.0, 1.0);
         if ratio > 0.0 {
@@ -1171,6 +1176,84 @@ mod attitude_tests {
         // At 0.08 m (t = 0.8), smoothstep eases out faster (weight 0.104 vs linear 0.2).
         let rem_8cm = eval_at_sole_height(0.08);
         assert!((rem_8cm - 0.4 * (1.0 - 0.104)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn foot_attitude_keeps_near_floor_squat_and_side_lunge_feet_flat() {
+        let geometry = Bone::ALL.map(|b| Geometry::new(SkeletonProportions::DEFAULT, b));
+        let [_, shin, foot] = LEGS[1];
+        let mut inputs = [InputSample::default(); BONE_COUNT];
+        let mut bones = [BoneState::DEFAULT; BONE_COUNT];
+        let i = foot.index();
+        let options = SkeletonOptions::default();
+
+        // Squat with 3 cm floor-height discrepancy: toe_snap must stay quiet while foot_plant dominates.
+        let shin_squat = Orientation::from_axis_angle(Vector::X, (-30.0_f32).to_radians());
+        inputs[i].rotation = shin_squat;
+        let sample_ankle = Point::new(0.0, 1.0, 0.0);
+        let sample_foot = BoneState::new(
+            sample_ankle,
+            sample_ankle + shin_squat.rotate_vector(geometry[i].tail),
+            shin_squat,
+        );
+        let sole_drop = sample_ankle.0[1]
+            - geometry[i]
+                .collider
+                .lowest_contact(&sample_foot, geometry[i].tail)
+                .min_y;
+        let ankle = Point::new(0.0, sole_drop + 0.03, 0.0);
+        bones[shin.index()] = BoneState::new(
+            ankle
+                + shin_squat
+                    .rotate_vector(geometry[shin.index()].tail)
+                    .scale(-1.0),
+            ankle,
+            shin_squat,
+        );
+        bones[i] = BoneState::new(
+            ankle,
+            ankle + shin_squat.rotate_vector(geometry[i].tail),
+            shin_squat,
+        );
+        bones[i].length = geometry[i].length;
+        let out = foot_attitude(&geometry, &inputs, &bones, 0.0, shin, foot, &options)
+            .expect("near-floor squat foot should plant");
+        assert!(
+            out.angle_between(Orientation::IDENTITY).to_degrees() < 8.0,
+            "near-floor squat foot should stay nearly flat, got {} deg",
+            out.angle_between(Orientation::IDENTITY).to_degrees()
+        );
+
+        // Wide side-lunge (55° lateral shin abduction) resting on floor must plant 100% flat.
+        let shin_side = Orientation::from_axis_angle(Vector::Z, 55.0_f32.to_radians());
+        inputs[i].rotation = shin_side;
+        let side_ankle = Point::new(0.0, SkeletonProportions::DEFAULT.foot_distance, 0.0);
+        bones[shin.index()] = BoneState::new(
+            side_ankle
+                + shin_side
+                    .rotate_vector(geometry[shin.index()].tail)
+                    .scale(-1.0),
+            side_ankle,
+            shin_side,
+        );
+        bones[i] = BoneState::new(
+            side_ankle,
+            side_ankle + shin_side.rotate_vector(geometry[i].tail),
+            shin_side,
+        );
+        bones[i].length = geometry[i].length;
+        let planted_side = foot_attitude(&geometry, &inputs, &bones, 0.0, shin, foot, &options)
+            .expect("grounded side-lunge foot should plant");
+        assert!(
+            planted_side
+                .angle_between(Orientation::IDENTITY)
+                .to_degrees()
+                < 0.1,
+            "grounded side-lunge foot should plant flat, got {} deg",
+            planted_side
+                .angle_between(Orientation::IDENTITY)
+                .to_degrees()
+        );
     }
 
     #[test]
