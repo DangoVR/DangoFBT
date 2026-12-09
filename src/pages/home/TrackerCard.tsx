@@ -18,7 +18,9 @@ import {
   formatPacketLossSummary,
   formatHeadingDegrees,
   formatTrackerVector,
+  handSlotClass,
   isTrackerCharging,
+  isWristBone,
   signalIcon,
   signalTone,
   trackerBatteryPercent,
@@ -108,7 +110,11 @@ export function TrackerIdentityCell(props: {
           <Text style={{ numberOfLines: 1 }} class="min-w-0 shrink truncate text-(length:--type-xs) text-muted-foreground">
             {devSummary() ? `${props.t(status().labelKey)} · ${devSummary()}` : props.t(status().labelKey)}
           </Text>
-          <If when={props.tracker.fallbackActive}>
+          <If when={props.tracker.fallbackActive} else={(
+            <If when={isWristBone(props.tracker.assignedBone) && handSlotClass(props.tracker) === "physical"}>
+              <Badge label={props.t("onboarding-assign_trackers-role-fallback")} class="min-h-5 shrink-0 px-1.5 py-0" />
+            </If>
+          )}>
             <Badge status="warning" label={props.t("tracker-status-fallback")} class="min-h-5 shrink-0 px-1.5 py-0" />
           </If>
         </View>

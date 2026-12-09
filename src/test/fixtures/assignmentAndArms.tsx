@@ -2,6 +2,7 @@ import { host, mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { BodyAssignmentPage } from "../../pages/assignment/BodyAssignmentPage";
 import { BodyProportionsManualPage, type ProportionsUpdate } from "../../pages/calibration/BodyProportionsManualPage";
+import { BodyProportionsScaledPage } from "../../pages/calibration/BodyProportionsScaledPage";
 import { createEngineStore, createRouter, type OverviewDelta, type SlimeNativeBridge, type TrackerSummary } from "../../store";
 import { Button } from "../../ui";
 
@@ -90,7 +91,7 @@ host.on<boolean>("armAvailable", (next) => {
 });
 
 function AssignmentAndArmsFixture() {
-  const tab = signal<"assign" | "manual">("assign");
+  const tab = signal<"assign" | "manual" | "scaled">("assign");
 
   const handleChangeProportions = async (event: { update: ProportionsUpdate }) => {
     if (event.update.kind === "armFromControllers") {
@@ -103,6 +104,7 @@ function AssignmentAndArmsFixture() {
       <View class="flex-row items-center gap-2 p-2">
         <Button testID="tab-assign" label="assign" onPress={() => tab.set("assign")} />
         <Button testID="tab-manual-props" label="manual" onPress={() => tab.set("manual")} />
+        <Button testID="tab-scaled-props" label="scaled" onPress={() => tab.set("scaled")} />
         <Text testID="arm-updates-count">{`armUpdates:${armUpdates()}`}</Text>
       </View>
       <If when={tab() === "assign"}>
@@ -116,6 +118,16 @@ function AssignmentAndArmsFixture() {
             { bone: "UPPER_ARM", metres: 0.29, minMetres: 0.05, maxMetres: 1.5 },
             { bone: "LOWER_ARM", metres: 0.27, minMetres: 0.05, maxMetres: 1.5 },
           ]}
+          heightMetres={1.72}
+          armFromControllersAvailable={armAvailable()}
+          onChangeProportions={handleChangeProportions}
+          fullResetDelayMs={() => delayMs()}
+        />
+      </If>
+      <If when={tab() === "scaled"}>
+        <BodyProportionsScaledPage
+          store={store}
+          router={router}
           heightMetres={1.72}
           armFromControllersAvailable={armAvailable()}
           onChangeProportions={handleChangeProportions}

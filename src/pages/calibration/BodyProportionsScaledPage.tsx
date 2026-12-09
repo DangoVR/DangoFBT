@@ -6,6 +6,7 @@ import risePose from "../../../assets/images/user-height/stand-still.webp";
 import forwardPose from "../../../assets/images/user-height/look-forward-ok.webp";
 import { AlertDialog, Button, Icon, IconButton, Progress, Tooltip } from "../../ui";
 import type { ProfileEpoch } from "../../store";
+import type { ProportionsUpdate } from "./BodyProportionsManualPage";
 import { CalibrationError, createCalibrationAction, goBack, goNext, type CalibrationPageProps } from "./CalibrationLayout";
 
 export interface HeightCalibrationState {
@@ -27,6 +28,10 @@ export interface BodyProportionsScaledPageProps extends CalibrationPageProps {
   /** Apply standing height and rescale the current user's proportions. */
   onApplyHeight?: (event: { heightMetres: number; epoch?: ProfileEpoch | null }) => void | Promise<void>;
   onCancelHeightCalibration?: () => void | Promise<void>;
+  /** Whether an active positional HMD and at least one live 6DoF wrist controller are ready to measure arm reach. */
+  armFromControllersAvailable?: boolean;
+  /** Persist proportion updates (used for measuring arm lengths directly from controllers). */
+  onChangeProportions?: (event: { update: ProportionsUpdate; epoch: ProfileEpoch | null }) => void | Promise<void>;
   /** Full reset countdown delay in milliseconds (defaults to 3000 ms). */
   fullResetDelayMs?: number | (() => number | undefined);
   /** Desktop audio cue player for reset countdowns. */
@@ -142,6 +147,13 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
   }
 
   const fullResetCountdown = createResetCountdown<"Full">();
+  const armsCountdown = createResetCountdown<"Arms">();
+
+  function resolveCountdownDelayMs() {
+    return typeof props.fullResetDelayMs === "function"
+      ? (props.fullResetDelayMs() ?? 3_000)
+      : (props.fullResetDelayMs ?? 3_000);
+  }
 
   async function executeFullReset() {
     if (fullResetPending()) return;
@@ -158,14 +170,29 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
   function runFullReset() {
     if (fullResetPending()) return;
     action.error.set(null);
-    const delayMs = typeof props.fullResetDelayMs === "function"
-      ? (props.fullResetDelayMs() ?? 3_000)
-      : (props.fullResetDelayMs ?? 3_000);
     fullResetCountdown.start(
       "Full",
-      delayMs,
+      resolveCountdownDelayMs(),
       () => { void executeFullReset(); },
       { audio: props.audio, soundType: "full" },
+    );
+  }
+
+  function runArmsFromControllers() {
+    const save = props.onChangeProportions;
+    if (!save || action.busy() || !!phase() || props.armFromControllersAvailable === false) return;
+    action.error.set(null);
+    armsCountdown.start(
+      "Arms",
+      resolveCountdownDelayMs(),
+      () => {
+        const epoch = props.store.profileEpoch();
+        void action.run(
+          () => save({ update: { kind: "armFromControllers" }, epoch }),
+          t("calibration-proportions-save_error"),
+        );
+      },
+      { audio: props.audio, soundType: "mounting" },
     );
   }
 
@@ -402,6 +429,32 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
               </If>
               <Button testID="scaled-manual-proportions" size="sm" variant="secondary" label={t("onboarding-user_height-manual-proportions")} onPress={() => props.router.navigate("/onboarding/body-proportions/manual")} />
               <Button size="sm" variant="ghost" label={t("calibration-proportions-autobone")} onPress={() => props.router.navigate("/onboarding/body-proportions/auto")} />
+              <If when={props.onChangeProportions}>
+                <Button
+                  testID="scaled-arms-from-controllers"
+                  size="sm"
+                  variant={armsCountdown.counting() ? "secondary" : "ghost"}
+                  icon={armsCountdown.counting() ? undefined : "controller"}
+                  class={armsCountdown.counting() ? "border border-ring" : undefined}
+                  accessibilityLabel={t("onboarding-manual_proportions-arms_from_controllers")}
+                  label={
+                    armsCountdown.counting()
+                      ? `${armsCountdown.counting()!.secondsLeft}s`
+                      : t("onboarding-manual_proportions-arms_from_controllers")
+                  }
+                  tooltip={(
+                    <Tooltip
+                      label={t(
+                        props.armFromControllersAvailable === false
+                          ? "onboarding-manual_proportions-arms_from_controllers-disabled_tip"
+                          : "onboarding-manual_proportions-arms_from_controllers-tip",
+                      )}
+                    />
+                  )}
+                  disabled={action.busy() || !!phase() || props.armFromControllersAvailable === false}
+                  onPress={runArmsFromControllers}
+                />
+              </If>
             </View>
             <View class="flex-row flex-wrap items-center justify-end gap-2">
               <Button

@@ -136,32 +136,39 @@ export function formatPacketLossSummary(
   return formatPacketLoss(loss);
 }
 
-/** Matches upstream `BodyPartIcon` / device role icon: HMD -> headset, VR controllers -> controller, physical trackers -> tracker. */
-export function trackerGlyphIcon(tracker: TrackerSummary): IconName {
-  if (tracker.assignedBone === "Head") return "headset";
-  if (tracker.assignedBone === "LeftHand" || tracker.assignedBone === "RightHand") return "controller";
+function isExternalControllerId(tracker: Pick<TrackerSummary, "identity">): boolean {
   if (tracker.identity.kind === "Persistent" && tracker.identity.hardwareId.kind === "Driver") {
     const id = tracker.identity.hardwareId.hardwareId.toLowerCase();
-    if (id.includes("hmd") || id.includes("head")) return "headset";
-    if (id.includes("hand") || id.includes("controller") || id.includes("left") || id.includes("right")) {
-      return "controller";
-    }
+    return id.includes("hand") || id.includes("controller") || id.includes("left") || id.includes("right");
   }
+  return false;
+}
+
+function isExternalHeadsetId(tracker: Pick<TrackerSummary, "identity">): boolean {
+  if (tracker.identity.kind === "Persistent" && tracker.identity.hardwareId.kind === "Driver") {
+    const id = tracker.identity.hardwareId.hardwareId.toLowerCase();
+    return id.includes("hmd") || id.includes("head");
+  }
+  return false;
+}
+
+/** Matches device role icon: HMD -> headset, external VR controllers -> controller, physical IMUs & generic body trackers -> tracker. */
+export function trackerGlyphIcon(tracker: TrackerSummary): IconName {
+  if (tracker.assignedBone === "Head") return "headset";
+  if (isWristBone(tracker.assignedBone) && handSlotClass(tracker) === "external") return "controller";
+  if (isExternalHeadsetId(tracker)) return "headset";
+  if (isExternalControllerId(tracker)) return "controller";
   return "tracker";
 }
 
-/** Hardware-faithful icon for assignment lists and dual-lane wrist slots: physical IMU -> tracker, external HMD -> headset, external wrist/controller -> controller. */
+/** Hardware-faithful icon for assignment lists and dual-lane wrist slots: physical IMU & generic body trackers -> tracker, external HMD -> headset, external wrist/controller -> controller. */
 export function assignmentDeviceIcon(
   tracker: Pick<TrackerSummary, "identity" | "assignedBone">,
 ): IconName {
   if (handSlotClass(tracker) === "physical") return "tracker";
-  if (tracker.assignedBone === "Head") return "headset";
-  if (tracker.assignedBone === "LeftHand" || tracker.assignedBone === "RightHand") return "controller";
-  if (tracker.identity.kind === "Persistent" && tracker.identity.hardwareId.kind === "Driver") {
-    const id = tracker.identity.hardwareId.hardwareId.toLowerCase();
-    if (id.includes("hmd") || id.includes("head")) return "headset";
-  }
-  return "controller";
+  if (tracker.assignedBone === "Head" || isExternalHeadsetId(tracker)) return "headset";
+  if (isWristBone(tracker.assignedBone) || isExternalControllerId(tracker)) return "controller";
+  return "tracker";
 }
 
 /** Formats Continuous Calibration yaw correction matching upstream `Intl.NumberFormat` (`0.0 deg` in en, `0.0°` in CJK). */

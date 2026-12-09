@@ -82,8 +82,9 @@ test("trackerGlyphIcon selects headset for HMD, controller for VR hands, and tra
   expect(trackerGlyphIcon({ ...base, assignedBone: "Hip" })).toBe("tracker");
   expect(trackerGlyphIcon({ ...base, assignedBone: null })).toBe("tracker");
   expect(trackerGlyphIcon({ ...base, assignedBone: "Head" })).toBe("headset");
-  expect(trackerGlyphIcon({ ...base, assignedBone: "LeftHand" })).toBe("controller");
-  expect(trackerGlyphIcon({ ...base, assignedBone: "RightHand" })).toBe("controller");
+  // Physical wrist fallback IMUs remain tracker icons rather than masquerading as VR controllers.
+  expect(trackerGlyphIcon({ ...base, assignedBone: "LeftHand" })).toBe("tracker");
+  expect(trackerGlyphIcon({ ...base, assignedBone: "RightHand" })).toBe("tracker");
 
   const unassignedHmd: TrackerSummary = {
     ...base,
@@ -93,14 +94,22 @@ test("trackerGlyphIcon selects headset for HMD, controller for VR hands, and tra
     ...base,
     identity: { kind: "Persistent", hardwareId: { kind: "Driver", hardwareId: "Left Controller" } },
   };
+  const viveBodyTracker: TrackerSummary = {
+    ...base,
+    identity: { kind: "Persistent", hardwareId: { kind: "Driver", hardwareId: "LHR-12345678" } },
+  };
   expect(trackerGlyphIcon(unassignedHmd)).toBe("headset");
   expect(trackerGlyphIcon(unassignedCtrl)).toBe("controller");
+  expect(trackerGlyphIcon({ ...unassignedCtrl, assignedBone: "LeftHand" })).toBe("controller");
+  expect(trackerGlyphIcon({ ...viveBodyTracker, assignedBone: "Hip" })).toBe("tracker");
 
-  // Assignment device icon distinguishes physical wrist fallback IMUs from external VR controllers.
+  // Assignment device icon distinguishes physical wrist fallback IMUs, external VR controllers, and generic Vive/OSC body trackers.
   expect(assignmentDeviceIcon({ ...base, assignedBone: "LeftHand" })).toBe("tracker");
   expect(assignmentDeviceIcon({ ...base, assignedBone: "RightHand" })).toBe("tracker");
   expect(assignmentDeviceIcon({ ...unassignedCtrl, assignedBone: "LeftHand" })).toBe("controller");
   expect(assignmentDeviceIcon({ ...unassignedHmd, assignedBone: "Head" })).toBe("headset");
+  expect(assignmentDeviceIcon({ ...viveBodyTracker, assignedBone: "Hip" })).toBe("tracker");
+  expect(assignmentDeviceIcon({ ...viveBodyTracker, assignedBone: null })).toBe("tracker");
 });
 
 test("formatHeadingDegrees matches upstream locale degree units and clamps negative zero", () => {
@@ -818,4 +827,10 @@ test("BodyAssignmentPage renders separate Controller and Fallback wrist occupant
   await app.host.send("delayMs", 0);
   await app.press("id:manual-arms-from-controllers");
   await app.waitFor("text:armUpdates:1");
+
+  // Main Body Proportions landing page (`BodyProportionsScaledPage`) also exposes Set arms from controllers.
+  await app.press("id:tab-scaled-props");
+  await app.waitFor("id:scaled-arms-from-controllers");
+  await app.press("id:scaled-arms-from-controllers");
+  await app.waitFor("text:armUpdates:2");
 });

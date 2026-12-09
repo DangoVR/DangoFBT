@@ -1094,8 +1094,10 @@ export function App(props: AppProps) {
             heightMetres={proportions?.standingHeightMetres() ?? null}
             heightCalibration={proportions?.heightCalibration() ?? null}
             customProportions={proportions?.customProportions() ?? false}
+            armFromControllersAvailable={proportions?.armFromControllersAvailable() ?? false}
             onApplyHeight={proportions?.onApplyHeight}
             onCancelHeightCalibration={proportions?.onCancelHeightCalibration}
+            onChangeProportions={proportions?.onChangeProportions}
             skeletonSlot={() => renderSkeleton("scaled", (ref) => { scaledViewportRef = ref; })}
             skeletonMesh={settings?.values?.()?.skeletonMesh !== false}
             onResetCamera={() => scaledViewportRef?.command("resetCamera")}
