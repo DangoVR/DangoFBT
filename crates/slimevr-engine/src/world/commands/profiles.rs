@@ -537,40 +537,8 @@ impl World {
             "headset with active position is required",
         ))?;
 
-        let props = self.profiles.user.skeleton_proportions();
-        let head_rot = head_input
-            .calibrated
-            .unwrap_or(crate::world::Orientation::IDENTITY);
-        let torso_rot = [
-            Bone::UpperChest,
-            Bone::LowerChest,
-            Bone::UpperWaist,
-            Bone::LowerWaist,
-            Bone::Hip,
-        ]
-        .into_iter()
-        .find_map(|b| self.orientations[b.index()])
-        .unwrap_or_else(|| head_rot.project_yaw().into_space());
-        let neck_rot = self.orientations[Bone::Neck.index()].unwrap_or(head_rot);
-        let neck_tail = head_pos + neck_rot.rotate_vector(props.tail_offset(Bone::Neck));
-        let solver_head_synced = solver.last_had_explicit_head_position()
-            && solver.latest()[Bone::Head.index()].head.distance(head_pos) <= 0.03;
-        let shoulder_pivot = |side: usize| {
-            let (shoulder_bone, upper_arm_bone) = if side == 0 {
-                (Bone::LeftShoulder, Bone::LeftUpperArm)
-            } else {
-                (Bone::RightShoulder, Bone::RightUpperArm)
-            };
-            if solver_head_synced {
-                solver.latest()[upper_arm_bone.index()].head
-            } else {
-                let sh_rot = self.orientations[shoulder_bone.index()].unwrap_or(torso_rot);
-                neck_tail + sh_rot.rotate_vector(props.tail_offset(shoulder_bone))
-            }
-        };
-
-        let mut side_distances = [None; 2];
-        for (side, slot) in side_distances.iter_mut().enumerate() {
+        let mut ctrl_positions = [None; 2];
+        for (side, slot) in ctrl_positions.iter_mut().enumerate() {
             let Some(ctrl_key) = self.trackers.hand_controller(side) else {
                 continue;
             };
@@ -581,6 +549,98 @@ impl World {
             else {
                 continue;
             };
+            if !ctrl_pos.0.iter().all(|v| v.is_finite()) {
+                return Err(CommandError::Precondition(
+                    "controller position is non-finite",
+                ));
+            }
+            *slot = Some(ctrl_pos);
+        }
+
+        let props = self.profiles.user.skeleton_proportions();
+        let head_rot = head_input
+            .calibrated
+            .unwrap_or(crate::world::Orientation::IDENTITY);
+        let head_yaw: slimevr_domain::Rotation<
+            slimevr_domain::WorldSpace,
+            slimevr_domain::WorldSpace,
+        > = head_rot.project_yaw().into_space();
+        let optical_yaw = match ctrl_positions {
+            [Some(cl), Some(cr)] => {
+                let span_xz = (cr - cl).project_xz();
+                if span_xz.length() >= 0.30 {
+                    let right_xz = span_xz.normalize_or_zero();
+                    if head_yaw
+                        .rotate_vector(slimevr_domain::Vector::X)
+                        .dot(right_xz)
+                        <= 0.15
+                    {
+                        return Err(CommandError::Precondition(
+                            "left and right controllers appear crossed or swapped; extend arms outward",
+                        ));
+                    }
+                    slimevr_domain::Rotation::from_two_vectors(slimevr_domain::Vector::X, right_xz)
+                } else {
+                    head_yaw
+                }
+            }
+            _ => head_yaw,
+        };
+        let is_yaw_and_tilt_aligned = |rot: crate::world::Orientation, max_yaw_deg: f32| -> bool {
+            let yaw: slimevr_domain::Rotation<
+                slimevr_domain::WorldSpace,
+                slimevr_domain::WorldSpace,
+            > = rot.project_yaw().into_space();
+            rot.rotate_vector(slimevr_domain::Vector::Y).0[1] >= 0.75
+                && yaw.angle_between(optical_yaw).to_degrees() <= max_yaw_deg
+        };
+        let neck_rot = self.orientations[Bone::Neck.index()]
+            .filter(|&r| is_yaw_and_tilt_aligned(r, 30.0))
+            .unwrap_or(head_rot);
+        let neck_tail = head_pos + neck_rot.rotate_vector(props.tail_offset(Bone::Neck));
+        let optical_torso: crate::world::Orientation = optical_yaw.into_space();
+        let optical_right = optical_yaw.rotate_vector(slimevr_domain::Vector::X);
+        let solver_shoulders_aligned = solver.last_had_explicit_head_position()
+            && solver.latest()[Bone::Head.index()].head.distance(head_pos) <= 0.03
+            && {
+                let s_span = solver.latest()[Bone::RightUpperArm.index()].head
+                    - solver.latest()[Bone::LeftUpperArm.index()].head;
+                let s_xz = s_span.project_xz();
+                s_span.0[1].abs() <= 0.08
+                    && s_xz.length() >= 0.15
+                    && s_xz.normalize_or_zero().dot(optical_right) >= 0.966
+            };
+        let shoulder_pivot = |side: usize| {
+            let (shoulder_bone, upper_arm_bone) = if side == 0 {
+                (Bone::LeftShoulder, Bone::LeftUpperArm)
+            } else {
+                (Bone::RightShoulder, Bone::RightUpperArm)
+            };
+            if solver_shoulders_aligned {
+                solver.latest()[upper_arm_bone.index()].head
+            } else {
+                let sh_rot = self.orientations[shoulder_bone.index()]
+                    .filter(|&r| is_yaw_and_tilt_aligned(r, 20.0))
+                    .unwrap_or(optical_torso);
+                neck_tail + sh_rot.rotate_vector(props.tail_offset(shoulder_bone))
+            }
+        };
+
+        let mut side_distances = [None; 2];
+        for (side, slot) in side_distances.iter_mut().enumerate() {
+            let Some(ctrl_pos) = ctrl_positions[side] else {
+                continue;
+            };
+            let outward_xz = if side == 0 {
+                optical_right.scale(-1.0)
+            } else {
+                optical_right
+            };
+            if (ctrl_pos - neck_tail).project_xz().dot(outward_xz) < -0.05 {
+                return Err(CommandError::Precondition(
+                    "extend controller outward on its matching side",
+                ));
+            }
             let dist = ctrl_pos.distance(shoulder_pivot(side));
             if !dist.is_finite() {
                 return Err(CommandError::Precondition(

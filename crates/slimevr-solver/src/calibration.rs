@@ -420,12 +420,16 @@ struct AccumulatedBone {
     disp_cos: f32,
     disp_sin: f32,
     disp_head_len_sum: f32,
+    disp_tracker_len_sum: f32,
     accepted_head_path_metres: f32,
     max_segment_error_metres: f32,
+    max_error_ratio: f32,
+    max_swing_error_ratio: f32,
     last_tracker_offset: Vector<WorldSpace>,
     last_acceleration_bias: Vector<WorldSpace>,
     segment_count: u32,
     collinear_swing_segments: u32,
+    tpose_osc_segments: u32,
     rejected_segments: u32,
 }
 
@@ -439,12 +443,16 @@ impl Default for AccumulatedBone {
             disp_cos: 0.0,
             disp_sin: 0.0,
             disp_head_len_sum: 0.0,
+            disp_tracker_len_sum: 0.0,
             accepted_head_path_metres: 0.0,
             max_segment_error_metres: 0.0,
+            max_error_ratio: 0.0,
+            max_swing_error_ratio: 0.0,
             last_tracker_offset: Vector::ZERO,
             last_acceleration_bias: Vector::ZERO,
             segment_count: 0,
             collinear_swing_segments: 0,
+            tpose_osc_segments: 0,
             rejected_segments: 0,
         }
     }
@@ -470,6 +478,20 @@ fn is_arm_or_hand_bone(bone: Bone) -> bool {
 
 fn uses_velocity_procrustes(bone: Bone) -> bool {
     is_torso_bone(bone) || is_arm_or_hand_bone(bone)
+}
+
+fn max_segment_error_for(bone: Bone, head_disp_len: f32) -> f32 {
+    if uses_velocity_procrustes(bone) {
+        MAX_SEGMENT_ERROR_METRES.max(0.50 * head_disp_len).min(0.95)
+    } else {
+        LIMB_MAX_ERROR_METRES.max(0.48 * head_disp_len).min(0.90)
+    }
+}
+
+fn max_arm_swing_error_for(head_disp_len: f32) -> f32 {
+    ARM_SWING_MAX_ERROR_METRES
+        .max(0.30 * head_disp_len)
+        .min(0.60)
 }
 
 fn trim_head_preroll(buf: &mut VecDeque<HeadSample>, now: MonoTime) {
@@ -567,6 +589,33 @@ fn segment_head_path_xz(samples: &[HeadSample]) -> f32 {
     path
 }
 
+fn sample_head_deque_at(
+    samples: &VecDeque<HeadSample>,
+    target: MonoTime,
+) -> Option<Point<WorldSpace>> {
+    let first = samples.front()?;
+    let last = samples.back()?;
+    if target <= first.at {
+        return Some(first.position);
+    }
+    if target >= last.at {
+        return Some(last.position);
+    }
+    let idx = samples.partition_point(|s| s.at < target);
+    let hi = samples[idx];
+    if hi.at == target || idx == 0 {
+        return Some(hi.position);
+    }
+    let lo = samples[idx - 1];
+    let span = hi.at.checked_since(lo.at)?.as_secs_f32();
+    if span <= 0.0 {
+        return Some(hi.position);
+    }
+    let t = target.checked_since(lo.at)?.as_secs_f32() / span;
+    let delta = hi.position - lo.position;
+    Some(lo.position + delta.scale(t))
+}
+
 fn head_preroll_has_horizontal_motion(preroll: &VecDeque<HeadSample>) -> bool {
     if preroll.is_empty() {
         return true;
@@ -577,6 +626,14 @@ fn head_preroll_has_horizontal_motion(preroll: &VecDeque<HeadSample>) -> bool {
     let (Some(first), Some(last)) = (preroll.front(), preroll.back()) else {
         return false;
     };
+    // Guard against burst-coalesced IPC frames stamped within < 40 ms right after clicking Start.
+    if last
+        .at
+        .checked_since(first.at)
+        .is_none_or(|span| span < Duration::from_millis(40))
+    {
+        return false;
+    }
     let anchor_pos = first.position;
     let disp_ok = (last.position - anchor_pos).project_xz().length()
         >= HEAD_TRIGGER_MIN_DISP_XZ_METRES
@@ -586,34 +643,95 @@ fn head_preroll_has_horizontal_motion(preroll: &VecDeque<HeadSample>) -> bool {
     if !disp_ok {
         return false;
     }
-    // Require active horizontal translation near the current head timestamp so standing postural
-    // sway while raising arms into a T-pose never triggers Recording before the user walks.
-    let slice_len = preroll.len();
-    let recent: Vec<HeadSample> = preroll
-        .iter()
-        .skip(slice_len.saturating_sub(16))
-        .copied()
-        .collect();
-    head_velocity_xz(&recent, last.at)
-        .is_some_and(|(vx, vz)| vx.hypot(vz) >= HEAD_TRIGGER_MIN_SPEED_XZ_MPS)
+    // Evaluate trailing horizontal speed directly across the time-windowed preroll deque without
+    // heap allocations or fixed-sample truncation (immune to 500 Hz / burst-coalesced IPC reads).
+    let trailing_window = HEAD_VEL_HALF_WINDOW.saturating_mul(2);
+    let t0 =
+        MonoTime::from_elapsed(last.at.as_duration().saturating_sub(trailing_window)).max(first.at);
+    let Some(span_dur) = last.at.checked_since(t0) else {
+        return false;
+    };
+    if span_dur < Duration::from_millis(35) {
+        return false;
+    }
+    let span = span_dur.as_secs_f32();
+    let (Some(p0), Some(p1)) = (
+        sample_head_deque_at(preroll, t0),
+        sample_head_deque_at(preroll, last.at),
+    ) else {
+        return false;
+    };
+    let delta = (p1 - p0).project_xz();
+    (delta.0[0] / span).hypot(delta.0[2] / span) >= HEAD_TRIGGER_MIN_SPEED_XZ_MPS
 }
 
-/// Finds the pre-walk onset timestamp so pre-step arm-raise tails inside the 600 ms pre-roll
-/// are trimmed while preserving the full rest-settled end of the stride (`v_end == 0`) for
-/// trailing legs and feet that finish closing stance after the HMD decelerates.
+/// Finds the pre-walk onset timestamp so pre-step arm-raise tails and isolated head blips
+/// followed by a rest valley inside the pre-roll are trimmed while preserving the full
+/// rest-settled end of the stride (`v_end == 0`) for trailing legs and feet.
 fn active_head_walk_onset(samples: &[HeadSample]) -> Option<MonoTime> {
+    const REST_VALLEY_SPEED_MPS: f32 = 0.06;
+    const REST_VALLEY_MIN_GAP: Duration = Duration::from_millis(100);
+    const MICRO_BOUT_MAX_DISP_METRES: f32 = 0.15;
+
     if samples.len() < 6 {
         return None;
     }
-    let first_active = samples.iter().find_map(|hs| {
-        let (vx, vz) = head_velocity_xz(samples, hs.at)?;
-        (vx.hypot(vz) >= HEAD_ACTIVE_SPEED_XZ_MPS).then_some(hs.at)
-    })?;
+    let mut active_idx: Option<usize> = None;
+    let mut last_active_idx: usize = 0;
+    let mut rest_floor_at = samples.first()?.at;
+    let mut chosen_onset: Option<(MonoTime, MonoTime)> = None;
+    let mut fallback_onset: Option<(MonoTime, MonoTime, f32)> = None;
+
+    for (idx, hs) in samples.iter().enumerate() {
+        let speed = head_velocity_xz(samples, hs.at).map_or(0.0, |(vx, vz)| vx.hypot(vz));
+        if speed >= HEAD_ACTIVE_SPEED_XZ_MPS {
+            if active_idx.is_none() {
+                active_idx = Some(idx);
+            }
+            last_active_idx = idx;
+        } else if let Some(start_i) = active_idx
+            && speed < REST_VALLEY_SPEED_MPS
+            && hs
+                .at
+                .checked_since(samples[last_active_idx].at)
+                .is_some_and(|gap| gap >= REST_VALLEY_MIN_GAP)
+        {
+            let bout_disp = (samples[last_active_idx].position - samples[start_i].position)
+                .project_xz()
+                .length();
+            let bout_start = samples[start_i].at;
+            if bout_disp >= MICRO_BOUT_MAX_DISP_METRES && chosen_onset.is_none() {
+                chosen_onset = Some((bout_start, rest_floor_at));
+            }
+            if fallback_onset.is_none_or(|(_, _, best)| bout_disp > best) {
+                fallback_onset = Some((bout_start, rest_floor_at, bout_disp));
+            }
+            active_idx = None;
+            rest_floor_at = hs.at;
+        }
+    }
+
+    if let Some(start_i) = active_idx {
+        let bout_disp = (samples[last_active_idx].position - samples[start_i].position)
+            .project_xz()
+            .length();
+        let bout_start = samples[start_i].at;
+        if bout_disp >= MICRO_BOUT_MAX_DISP_METRES && chosen_onset.is_none() {
+            chosen_onset = Some((bout_start, rest_floor_at));
+        }
+        if fallback_onset.is_none_or(|(_, _, best)| bout_disp > best) {
+            fallback_onset = Some((bout_start, rest_floor_at, bout_disp));
+        }
+    }
+
+    let (first_active, floor_at) =
+        chosen_onset.or_else(|| fallback_onset.map(|(a, f, _)| (a, f)))?;
     let win_start = MonoTime::from_elapsed(
         first_active
             .as_duration()
             .saturating_sub(HEAD_ACTIVE_WINDOW_PAD),
     )
+    .max(floor_at)
     .max(samples.first()?.at);
     (win_start < samples.last()?.at).then_some(win_start)
 }
@@ -717,10 +835,28 @@ impl StepMounting {
         let sample = HeadSample { at, position };
         match self.status {
             StepMountingStatus::WaitingForMovement | StepMountingStatus::NeedMoreMovement => {
+                if let Some(back) = self.head_preroll.back_mut() {
+                    if at < back.at {
+                        return;
+                    }
+                    if at == back.at {
+                        back.position = position;
+                        return;
+                    }
+                }
                 self.head_preroll.push_back(sample);
                 trim_head_preroll(&mut self.head_preroll, at);
             }
             StepMountingStatus::Recording => {
+                if let Some(last) = self.head_samples.last_mut() {
+                    if at < last.at {
+                        return;
+                    }
+                    if at == last.at {
+                        last.position = position;
+                        return;
+                    }
+                }
                 self.head_samples.push(sample);
             }
             _ => {}
@@ -895,17 +1031,21 @@ impl StepMounting {
         } else {
             None
         };
-        let (head_disp_xz, head_disp_len) = if let Some(w0) = walk_start
+        let (head_disp_xz, head_disp_len, head_path_slice) = if let Some(w0) = walk_start
             && let Some(p0) = sample_head_at(&self.head_samples, w0)
         {
             let d = (last_head.position - p0).project_xz();
-            (d, d.length())
+            let lo = self
+                .head_samples
+                .partition_point(|s| s.at < w0)
+                .saturating_sub(1);
+            (d, d.length(), &self.head_samples[lo..])
         } else {
             let head_disp = last_head.position - first_head.position;
             let d = head_disp.project_xz();
-            (d, d.length())
+            (d, d.length(), self.head_samples.as_slice())
         };
-        let seg_head_path = segment_head_path_xz(&self.head_samples);
+        let seg_head_path = segment_head_path_xz(head_path_slice);
         if seg_head_path < MIN_STEP_TRIGGER_HEAD_PATH_METRES
             && head_disp_len < MIN_STEP_TRIGGER_HEAD_PATH_METRES
         {
@@ -990,19 +1130,18 @@ impl StepMounting {
             }
 
             let tracker_xz = offset.project_xz();
-            let seg_error = (tracker_xz.length() - head_disp_len).abs();
+            let tracker_disp_len = tracker_xz.length();
+            let seg_error = (tracker_disp_len - head_disp_len).abs();
             let seg_disp_cos =
                 head_disp_xz.0[0] * tracker_xz.0[0] + head_disp_xz.0[2] * tracker_xz.0[2];
             let seg_disp_sin =
                 head_disp_xz.0[2] * tracker_xz.0[0] - head_disp_xz.0[0] * tracker_xz.0[2];
 
             let acc = &mut self.accumulated[index];
-            let max_seg_err = if uses_velocity_procrustes(bone) {
-                MAX_SEGMENT_ERROR_METRES
-            } else {
-                LIMB_MAX_ERROR_METRES
-            };
+            let max_seg_err = max_segment_error_for(bone, head_disp_len);
+            let max_swing_err = max_arm_swing_error_for(head_disp_len);
             let mut used_collinear_swing = false;
+            let mut used_tpose_osc = false;
             if is_arm_or_hand_bone(bone)
                 && dense_head
                 && seg_vel_head_energy > ENERGY_EPS
@@ -1029,11 +1168,27 @@ impl StepMounting {
                     0.0
                 };
                 let collinear_swing_ok = head_disp_len >= ARM_SWING_MIN_HEAD_DISP_METRES
-                    && seg_error <= ARM_SWING_MAX_ERROR_METRES
+                    && seg_error <= max_swing_err
                     && linearity >= ARM_SWING_MIN_LINEARITY
                     && seg_rho >= ARM_SWING_MIN_CORRELATION
                     && angle_cos >= ARM_SWING_MIN_ANGLE_COS;
-                if !(steady_ok || collinear_swing_ok) {
+                let disp_ratio = if head_disp_len > 1e-3 {
+                    tracker_disp_len / head_disp_len
+                } else {
+                    0.0
+                };
+                // Cautious VR T-pose walks (~0.28..0.40 m/s with 0.60 m outstretched arms, thorax
+                // gait counter-rotation, and minor lateral abduction wobble) can yield `seg_rho`
+                // in 0.45..0.60 with IMU scale drift > 0.18 m; require principal-axis linearity
+                // (`>= 0.82`) so orthogonal L-shaped arm waves cannot bias the heading angle.
+                let tpose_osc_ok = head_disp_len >= ARM_SWING_MIN_HEAD_DISP_METRES
+                    && linearity >= 0.82
+                    && seg_rho >= 0.45
+                    && (0.62..=ARM_MAX_SCALE).contains(&seg_scale)
+                    && (0.62..=1.45).contains(&disp_ratio)
+                    && angle_cos >= ARM_SWING_MIN_ANGLE_COS
+                    && seg_error < max_seg_err;
+                if !(steady_ok || collinear_swing_ok || tpose_osc_ok) {
                     acc.rejected_segments += 1;
                     acc.last_tracker_offset = offset;
                     acc.last_acceleration_bias = bias;
@@ -1041,7 +1196,13 @@ impl StepMounting {
                     continue;
                 }
                 used_collinear_swing = collinear_swing_ok;
-            } else if seg_error >= max_seg_err {
+                used_tpose_osc = !steady_ok && !collinear_swing_ok && tpose_osc_ok;
+            } else if seg_error >= max_seg_err
+                || (!uses_velocity_procrustes(bone)
+                    && dense_head
+                    && head_disp_len >= MIN_HEAD_PATH_METRES
+                    && tracker_disp_len < 0.35 * head_disp_len)
+            {
                 // Reject outlier segments per bone rather than latching `max_segment_error_metres`
                 // across subsequent clean steps in `NeedMoreMovement`.
                 acc.rejected_segments += 1;
@@ -1058,13 +1219,19 @@ impl StepMounting {
             acc.disp_cos += seg_disp_cos;
             acc.disp_sin += seg_disp_sin;
             acc.disp_head_len_sum += head_disp_len;
+            acc.disp_tracker_len_sum += tracker_disp_len;
             acc.accepted_head_path_metres += seg_head_path;
             acc.max_segment_error_metres = acc.max_segment_error_metres.max(seg_error);
+            acc.max_error_ratio = acc.max_error_ratio.max(seg_error / max_seg_err);
+            acc.max_swing_error_ratio = acc.max_swing_error_ratio.max(seg_error / max_swing_err);
             acc.last_tracker_offset = offset;
             acc.last_acceleration_bias = bias;
             acc.segment_count += 1;
             if used_collinear_swing {
                 acc.collinear_swing_segments += 1;
+            }
+            if used_tpose_osc {
+                acc.tpose_osc_segments += 1;
             }
             any_bone = true;
         }
@@ -1128,11 +1295,7 @@ impl StepMounting {
             } else {
                 acc.disp_head_len_sum >= MIN_HEAD_PATH_METRES && c.hypot(s) > ENERGY_EPS
             };
-            let error_ok = if vel_tracked {
-                acc.max_segment_error_metres < MAX_SEGMENT_ERROR_METRES
-            } else {
-                acc.max_segment_error_metres < LIMB_MAX_ERROR_METRES
-            };
+            let error_ok = acc.max_error_ratio < 1.0;
             let vel_ok = if vel_tracked && has_dense_vel {
                 let (min_corr, max_scale) = if is_arm_or_hand_bone(bone) {
                     (ARM_SEG_MIN_CORRELATION, ARM_MAX_SCALE)
@@ -1140,20 +1303,32 @@ impl StepMounting {
                     (TORSO_MIN_CORRELATION, TORSO_MAX_SCALE)
                 };
                 let steady_ok = rho >= min_corr && (TORSO_MIN_SCALE..=max_scale).contains(&scale);
+                let heading_agreed = {
+                    let vel_norm = acc.vel_cos.hypot(acc.vel_sin);
+                    let disp_norm = acc.disp_cos.hypot(acc.disp_sin);
+                    vel_norm > ENERGY_EPS
+                        && disp_norm > ENERGY_EPS
+                        && (acc.vel_cos * acc.disp_cos + acc.vel_sin * acc.disp_sin)
+                            / (vel_norm * disp_norm)
+                            >= ARM_SWING_MIN_ANGLE_COS
+                };
                 let arm_swing_ok = is_arm_or_hand_bone(bone)
                     && acc.collinear_swing_segments > 0
                     && rho >= ARM_SWING_MIN_CORRELATION
-                    && acc.max_segment_error_metres <= ARM_SWING_MAX_ERROR_METRES
-                    && {
-                        let vel_norm = acc.vel_cos.hypot(acc.vel_sin);
-                        let disp_norm = acc.disp_cos.hypot(acc.disp_sin);
-                        vel_norm > ENERGY_EPS
-                            && disp_norm > ENERGY_EPS
-                            && (acc.vel_cos * acc.disp_cos + acc.vel_sin * acc.disp_sin)
-                                / (vel_norm * disp_norm)
-                                >= ARM_SWING_MIN_ANGLE_COS
-                    };
-                steady_ok || arm_swing_ok
+                    && acc.max_swing_error_ratio <= 1.0
+                    && heading_agreed;
+                let disp_ratio = if acc.disp_head_len_sum > 1e-3 {
+                    acc.disp_tracker_len_sum / acc.disp_head_len_sum
+                } else {
+                    0.0
+                };
+                let arm_tpose_osc_ok = is_arm_or_hand_bone(bone)
+                    && acc.tpose_osc_segments > 0
+                    && rho >= 0.45
+                    && (0.62..=ARM_MAX_SCALE).contains(&scale)
+                    && (0.62..=1.45).contains(&disp_ratio)
+                    && heading_agreed;
+                steady_ok || arm_swing_ok || arm_tpose_osc_ok
             } else {
                 true
             };
@@ -1222,11 +1397,12 @@ impl StepMounting {
         for (output, samples) in self.results.iter_mut().zip(&self.tracker_samples) {
             *output = estimate_step_mounting(samples, head_offset);
         }
+        let classic_max_err = max_segment_error_for(Bone::Hip, head_offset.project_xz().length());
         self.status = if self
             .results
             .iter()
             .flatten()
-            .any(|it| it.error_metres >= MAX_SEGMENT_ERROR_METRES)
+            .any(|it| it.error_metres >= classic_max_err)
         {
             ErrorThresholdExceeded
         } else if self.results.iter().all(Option::is_none) {
@@ -2559,6 +2735,181 @@ mod tests {
         for &(bone, yaw) in &bones_and_yaws {
             let exp_rot: Rotation<WorldSpace, WorldSpace> = Rotation::from_euler_yxz(0.0, yaw, 0.0);
             let res = step.result(bone).expect("solved bone");
+            let got = res.heading_alignment.rotate_vector(Vector::Z);
+            let exp = exp_rot.rotate_vector(Vector::Z);
+            let mut diff = (got.0[0].atan2(got.0[2]) - exp.0[0].atan2(exp.0[2])).abs();
+            if diff > std::f32::consts::PI {
+                diff = std::f32::consts::TAU - diff;
+            }
+            assert!(
+                diff.to_degrees() < 4.0,
+                "{bone:?}: expected < 4 deg error, got {:.2} deg",
+                diff.to_degrees()
+            );
+        }
+    }
+
+    #[test]
+    fn step_mounting_handles_500hz_burst_coalesced_preroll_pre_walk_blip_and_multistep_cautious_t_pose()
+     {
+        let chest = Bone::UpperChest;
+        let left_arm = Bone::LeftLowerArm;
+        let right_arm = Bone::RightLowerArm;
+        let lead_shin = Bone::RightLowerLeg;
+        let trail_shin = Bone::LeftLowerLeg;
+        let trail_foot = Bone::LeftFoot;
+
+        let bones_and_yaws = [
+            (chest, -22.0_f32.to_radians()),
+            (left_arm, 78.0_f32.to_radians()),
+            (right_arm, -135.0_f32.to_radians()),
+            (lead_shin, 30.0_f32.to_radians()),
+            (trail_shin, -48.0_f32.to_radians()),
+            (trail_foot, 55.0_f32.to_radians()),
+        ];
+
+        let mut step = StepMounting::default();
+        step.start(at(0));
+
+        // 1. Coalesced startup burst of 20 HMD frames all stamped within 20 ms (< 40 ms minimum
+        //    preroll span) right after clicking Start must NOT prematurely trigger Recording.
+        for i in 0..20_u64 {
+            let t_burst = MonoTime::from_elapsed(Duration::from_micros(i * 50));
+            step.observe_head(t_burst, Point::new(0.0, 1.55, -0.006 * i as f32));
+        }
+        for &(bone, _) in &bones_and_yaws {
+            step.observe_acceleration(
+                bone,
+                AccelerationSample {
+                    at: at(10),
+                    acceleration: Vector::new(1.5, 2.0, 0.0),
+                },
+            );
+        }
+        step.advance(at(10));
+        assert_eq!(
+            step.status(),
+            StepMountingStatus::WaitingForMovement,
+            "single <40 ms IPC burst must not prematurely enter Recording"
+        );
+
+        // Warmup Movement filter with 500 Hz burst-coalesced HMD batches (20 HMD updates arriving
+        // every 20 ms within a 95 µs socket-drain burst, including duplicate timestamps).
+        for ms in (20..1400).step_by(20) {
+            for b in 0..20_u64 {
+                let ts = MonoTime::from_elapsed(
+                    Duration::from_millis(ms) + Duration::from_micros((b / 2) * 10),
+                );
+                step.observe_head(ts, Point::new(0.0, 1.55, 0.0));
+            }
+            for &(bone, _) in &bones_and_yaws {
+                step.observe_acceleration(
+                    bone,
+                    AccelerationSample {
+                        at: at(ms),
+                        acceleration: Vector::ZERO,
+                    },
+                );
+            }
+        }
+
+        // 2. Pre-walk micro-blip (11 cm lateral sway over [1400..1650 ms]) followed by a 250 ms
+        //    standstill rest valley ([1650..1900 ms]), then a cautious 2.5-step (1.55 m over 2.4 s)
+        //    T-pose walk with 28% IMU scale drift (`seg_error > 0.42 m`) and thorax yaw oscillation
+        //    (`seg_rho` in 0.48..0.58) while HMD poses arrive in 20-sample IPC bursts!
+        let mut entered_recording = false;
+        for ms in (1400..=8500).step_by(20) {
+            let t_blip = (ms as f32 - 1400.0) / 1000.0;
+            let (blip_x, _) = smooth_step_kinematics(t_blip, 0.25, 0.11);
+
+            let t_walk = (ms as f32 - 1900.0) / 1000.0;
+            let (sz, az) = smooth_step_kinematics(t_walk, 2.40, -1.55);
+            // 36% double-integration over-estimation (`> 0.42 m` error, above old 0.35/0.40 m caps).
+            let scale_drift = 1.36_f32;
+            let (_, a_lead) = smooth_step_kinematics(t_walk, 2.15, -1.55 * 1.35);
+            let (_, a_trail) = smooth_step_kinematics(t_walk - 0.30, 2.25, -1.55 * 1.35);
+            // Full-cycle thorax gait yaw counter-rotation on 0.60 m outstretched T-pose arms
+            // plus subtle lateral arm wobble (`seg_rho ~ 0.52`, `linearity >= 0.85`, `v_end == 0`).
+            let (yaw_osc, lat_wobble) = if (0.0..2.40).contains(&t_walk) {
+                let cycle = t_walk * std::f32::consts::TAU / 2.40;
+                (1.45 * (3.0 * cycle).sin(), 0.25 * (2.0 * cycle).sin())
+            } else {
+                (0.0, 0.0)
+            };
+
+            // Deliver 20 burst-coalesced HMD samples within 95 µs at `ms`.
+            for b in 0..20_u64 {
+                let ts = MonoTime::from_elapsed(
+                    Duration::from_millis(ms) + Duration::from_micros(b * 5),
+                );
+                step.observe_head(ts, Point::new(blip_x, 1.55, sz));
+            }
+
+            for &(bone, yaw) in &bones_and_yaws {
+                let rot: Rotation<WorldSpace, WorldSpace> = Rotation::from_euler_yxz(0.0, yaw, 0.0);
+                let world_acc = if t_walk < 0.0 {
+                    Vector::ZERO
+                } else {
+                    match bone {
+                        Bone::UpperChest => Vector::new(0.0, 0.0, az * scale_drift),
+                        Bone::LeftLowerArm => {
+                            Vector::new(lat_wobble, 0.0, az * scale_drift + yaw_osc)
+                        }
+                        Bone::RightLowerArm => {
+                            Vector::new(-lat_wobble, 0.0, az * scale_drift - yaw_osc)
+                        }
+                        Bone::RightLowerLeg => Vector::new(0.0, 0.0, a_lead),
+                        Bone::LeftLowerLeg | Bone::LeftFoot => Vector::new(0.0, 0.0, a_trail),
+                        _ => Vector::ZERO,
+                    }
+                };
+                step.observe_acceleration(
+                    bone,
+                    AccelerationSample {
+                        at: at(ms),
+                        acceleration: rot.rotate_vector(world_acc),
+                    },
+                );
+            }
+            step.advance(at(ms));
+            if step.status() == StepMountingStatus::Recording {
+                entered_recording = true;
+            }
+            if step.status() == StepMountingStatus::Done {
+                break;
+            }
+        }
+
+        assert!(
+            entered_recording,
+            "burst-coalesced 500 Hz HMD stream must enter Recording when user walks"
+        );
+        assert_eq!(
+            step.status(),
+            StepMountingStatus::Done,
+            "multi-step cautious T-pose walk with 0.43 m IMU scale drift must succeed"
+        );
+        // Pre-walk 11 cm lateral blip must have been trimmed from `total_head_path_metres`.
+        assert!(
+            (step.total_head_path_metres - 1.55).abs() < 0.06,
+            "expected trimmed head path ~1.55 m (excluding 0.11 m pre-walk blip), got {:.3} m",
+            step.total_head_path_metres
+        );
+        for &(bone, yaw) in &bones_and_yaws {
+            let exp_rot: Rotation<WorldSpace, WorldSpace> = Rotation::from_euler_yxz(0.0, yaw, 0.0);
+            let res = step.result(bone).expect("solved bone");
+            let min_exercised_err = if bone == Bone::LeftLowerArm {
+                0.19 // > old ARM_SWING_MAX_ERROR_METRES (0.18 m)
+            } else if uses_velocity_procrustes(bone) {
+                0.40 // > old MAX_SEGMENT_ERROR_METRES (0.40 m)
+            } else {
+                0.35 // > old LIMB_MAX_ERROR_METRES (0.35 m)
+            };
+            assert!(
+                res.error_metres > min_exercised_err,
+                "{bone:?}: test must exercise error > {min_exercised_err:.2} m cap, got {:.3} m",
+                res.error_metres
+            );
             let got = res.heading_alignment.rotate_vector(Vector::Z);
             let exp = exp_rot.rotate_vector(Vector::Z);
             let mut diff = (got.0[0].atan2(got.0[2]) - exp.0[0].atan2(exp.0[2])).abs();

@@ -667,3 +667,231 @@ fn calibrate_arm_proportions_from_controllers_measures_reach_preserves_ratio_and
         Err(CommandError::Precondition(_))
     ));
 }
+
+#[test]
+fn calibrate_arm_proportions_from_controllers_ignores_misaligned_torso_imu_yaw_and_rejects_crossed_hands()
+ {
+    let mut rig = Rig::new();
+    let epoch = ProfileEpoch(0);
+    let head = channel(1, 0);
+    let left_ctrl = channel(1, 1);
+    let right_ctrl = channel(1, 2);
+    let chest_imu = channel(2, 0);
+    let hip_imu = channel(2, 1);
+    let neck_imu = channel(2, 2);
+
+    // Connect optical HMD + controllers facing -Z (`IDENTITY`), while wearable UpperChest, Hip,
+    // and Neck IMUs are rotated 180 deg in yaw (simulating pre-Full-Reset or drifted torso IMUs).
+    let yaw_180 =
+        Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(0.0, std::f32::consts::PI, 0.0);
+    rig.advance(
+        2,
+        [
+            open(head, TransportOrigin::Driver),
+            open(left_ctrl, TransportOrigin::Driver),
+            open(right_ctrl, TransportOrigin::Driver),
+            open(chest_imu, TransportOrigin::Udp),
+            open(hip_imu, TransportOrigin::Udp),
+            open(neck_imu, TransportOrigin::Udp),
+            driver_tracker(head, "HMD", Bone::Head),
+            driver_tracker(left_ctrl, "controller-left", Bone::LeftHand),
+            driver_tracker(right_ctrl, "controller-right", Bone::RightHand),
+            driver_tracker(chest_imu, "imu-chest", Bone::UpperChest),
+            driver_tracker(hip_imu, "imu-hip", Bone::Hip),
+            driver_tracker(neck_imu, "imu-neck", Bone::Neck),
+        ],
+    );
+    rig.advance(
+        4,
+        [
+            positioned_xyz(head, 4, [0.0, 1.70, 0.0], Rotation::IDENTITY),
+            positioned_xyz(
+                left_ctrl,
+                4,
+                [-0.175 - 0.620, 1.55, 0.0],
+                Rotation::IDENTITY,
+            ),
+            positioned_xyz(
+                right_ctrl,
+                4,
+                [0.175 + 0.620, 1.55, 0.0],
+                Rotation::IDENTITY,
+            ),
+            WorldInput::Ingress(IngressEvent::Sample {
+                channel: chest_imu,
+                sample: RawSample {
+                    captured_at: CaptureTime(ms(4)),
+                    pose_time: PoseTime(ms(4)),
+                    position: None,
+                    rotation: Some(RawRotation::from_wire_xyzw(yaw_180.xyzw())),
+                    accel_mps2: None,
+                    mag_ut: None,
+                },
+            }),
+            WorldInput::Ingress(IngressEvent::Sample {
+                channel: hip_imu,
+                sample: RawSample {
+                    captured_at: CaptureTime(ms(4)),
+                    pose_time: PoseTime(ms(4)),
+                    position: None,
+                    rotation: Some(RawRotation::from_wire_xyzw(yaw_180.xyzw())),
+                    accel_mps2: None,
+                    mag_ut: None,
+                },
+            }),
+            WorldInput::Ingress(IngressEvent::Sample {
+                channel: neck_imu,
+                sample: RawSample {
+                    captured_at: CaptureTime(ms(4)),
+                    pose_time: PoseTime(ms(4)),
+                    position: None,
+                    rotation: Some(RawRotation::from_wire_xyzw(yaw_180.xyzw())),
+                    accel_mps2: None,
+                    mag_ut: None,
+                },
+            }),
+        ],
+    );
+
+    // Advance solver tick so `solver.latest()[Head].head == head_pos` while `solver.latest()`
+    // shoulders are flipped +180 deg onto the opposite sides!
+    rig.advance(10, []);
+
+    let out = rig.edit(
+        12,
+        Command::CalibrateArmProportionsFromControllers { epoch },
+    );
+    let user = saved(&out).user();
+    let total = user.proportions["UPPER_ARM"] + user.proportions["LOWER_ARM"];
+    assert!(
+        (total - 0.620).abs() < 2e-3,
+        "180-deg misaligned torso IMU yaw must not add +35 cm shoulder width; got total={total:.3} m"
+    );
+
+    // Crossed/swapped controllers (left controller on +X, right controller on -X) must be rejected.
+    rig.advance(
+        14,
+        [
+            positioned_xyz(
+                left_ctrl,
+                14,
+                [0.175 + 0.620, 1.55, 0.0],
+                Rotation::IDENTITY,
+            ),
+            positioned_xyz(
+                right_ctrl,
+                14,
+                [-0.175 - 0.620, 1.55, 0.0],
+                Rotation::IDENTITY,
+            ),
+        ],
+    );
+    let crossed = rig.advance(
+        16,
+        [command(
+            77,
+            Command::CalibrateArmProportionsFromControllers { epoch },
+        )],
+    );
+    assert!(matches!(
+        reply(&crossed, 77),
+        Err(CommandError::Precondition(_))
+    ));
+}
+
+#[test]
+fn step_mounting_look_down_to_upright_head_pitch_does_not_false_trigger_recording() {
+    use slimevr_domain::{ResetKind, Vector};
+
+    let mut rig = Rig::new();
+    let head = channel(1, 0);
+    let forearm = channel(2, 0);
+
+    let props = slimevr_domain::SkeletonProportions::DEFAULT;
+    let neck_vec = props.tail_offset(Bone::Neck);
+    let c7_stationary = Point::new(0.0, 1.55, 0.0);
+    let head_for_pitch = |pitch_deg: f32| -> ([f32; 3], Rotation<WorldSpace, WorldSpace>) {
+        let rot =
+            Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(pitch_deg.to_radians(), 0.0, 0.0);
+        // `c7 = eye_pos + rot * neck_vec` => `eye_pos = c7 - rot * neck_vec`
+        // At -50 deg pitch, raw HMD eye center is 7.7 cm forward (-Z) of upright!
+        let eye = c7_stationary + rot.rotate_vector(neck_vec.into_space()).scale(-1.0);
+        (eye.0, rot)
+    };
+
+    let (eye_down, rot_down) = head_for_pitch(-50.0);
+    rig.advance(
+        0,
+        [
+            open(head, TransportOrigin::Driver),
+            open(forearm, TransportOrigin::Udp),
+            driver_tracker(head, "HMD", Bone::Head),
+            driver_tracker(forearm, "imu-forearm", Bone::LeftLowerArm),
+            positioned_xyz(head, 0, eye_down, rot_down),
+        ],
+    );
+    let _ = rig.advance(2, [command(1, Command::Reset(ResetKind::Full))]);
+    let _ = rig.advance(4, [command(2, Command::Reset(ResetKind::MountingStep))]);
+    assert_eq!(
+        rig.core.calibration_status().step_mounting_status,
+        StepMountingStatus::WaitingForMovement
+    );
+
+    // Warmup while looking down at VR UI (-50 deg pitch).
+    for t in (20..1400).step_by(20) {
+        rig.advance(
+            t,
+            [
+                positioned_xyz(head, t, eye_down, rot_down),
+                WorldInput::Ingress(IngressEvent::Sample {
+                    channel: forearm,
+                    sample: RawSample {
+                        captured_at: CaptureTime(ms(t)),
+                        pose_time: PoseTime(ms(t)),
+                        position: None,
+                        rotation: Some(RawRotation::from_wire_xyzw(
+                            Rotation::<WorldSpace, WorldSpace>::IDENTITY.xyzw(),
+                        )),
+                        accel_mps2: Some(Vector::new(0.0, 9.81, 0.0)),
+                        mag_ut: None,
+                    },
+                }),
+            ],
+        );
+    }
+
+    // User lifts head upright (-50 deg -> 0 deg over 450 ms, shifting raw HMD eye point +7.7 cm
+    // in Z at > 0.22 m/s, plus 2.5 cm postural sway = 10.2 cm raw eye movement!) while raising
+    // forearm into T-pose (3.2 m/s^2 lateral acceleration). Neck-base compensation must keep
+    // `StepMounting` in `WaitingForMovement` instead of prematurely triggering `Recording`!
+    for t in (1400..=2000).step_by(20) {
+        let frac = ((t - 1400) as f32 / 450.0).clamp(0.0, 1.0);
+        let smooth = frac * frac * (3.0 - 2.0 * frac);
+        let (mut eye, rot) = head_for_pitch(-50.0 * (1.0 - smooth));
+        eye[2] += 0.025 * smooth;
+        rig.advance(
+            t,
+            [
+                positioned_xyz(head, t, eye, rot),
+                WorldInput::Ingress(IngressEvent::Sample {
+                    channel: forearm,
+                    sample: RawSample {
+                        captured_at: CaptureTime(ms(t)),
+                        pose_time: PoseTime(ms(t)),
+                        position: None,
+                        rotation: Some(RawRotation::from_wire_xyzw(
+                            Rotation::<WorldSpace, WorldSpace>::IDENTITY.xyzw(),
+                        )),
+                        accel_mps2: Some(Vector::new(-3.2, 9.81 + 1.5, 0.0)),
+                        mag_ut: None,
+                    },
+                }),
+            ],
+        );
+        assert_eq!(
+            rig.core.calibration_status().step_mounting_status,
+            StepMountingStatus::WaitingForMovement,
+            "head pitch look-up + T-pose arm raise while standing must not false-trigger Recording at {t} ms"
+        );
+    }
+}

@@ -1424,10 +1424,16 @@ impl World {
                 self.calibration
                     .height
                     .observe_head(sample.captured_at.0, observation);
+                let neck_offset = rotation.rotate_vector(
+                    self.profiles
+                        .user
+                        .skeleton_proportions()
+                        .tail_offset(Bone::Neck),
+                );
                 self.calibration
                     .resets
                     .step_mounting
-                    .observe_head(sample.captured_at.0, position);
+                    .observe_head(sample.captured_at.0, position + neck_offset);
             }
         } else if matches!(bone, Bone::LeftHand | Bone::RightHand)
             && (sample.position.is_some() || sample.rotation.is_some())
