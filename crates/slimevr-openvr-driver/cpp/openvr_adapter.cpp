@@ -1096,18 +1096,26 @@ private:
             if (!p.bDeviceIsConnected && !slot_cache.ever_connected) {
                 continue;
             }
-            const auto container = props->TrackedDeviceToPropertyContainer(index);
-            if (container == vr::k_ulInvalidPropertyContainer) {
-                slot_cache = FeederSlotPropCache{};
-                continue;
+            if (slot_cache.container == vr::k_ulInvalidPropertyContainer ||
+                slot_cache.device_class == vr::TrackedDeviceClass_Invalid ||
+                p.bDeviceIsConnected != slot_cache.last_connected) {
+                const auto container = props->TrackedDeviceToPropertyContainer(index);
+                if (container == vr::k_ulInvalidPropertyContainer) {
+                    slot_cache = FeederSlotPropCache{};
+                    continue;
+                }
+                if (slot_cache.container != container ||
+                    slot_cache.device_class == vr::TrackedDeviceClass_Invalid) {
+                    const bool had_connected = slot_cache.ever_connected;
+                    slot_cache = FeederSlotPropCache{};
+                    slot_cache.ever_connected = had_connected;
+                    slot_cache.container = container;
+                    slot_cache.device_class =
+                        props->GetInt32Property(container, vr::Prop_DeviceClass_Int32);
+                }
+                slot_cache.last_connected = p.bDeviceIsConnected;
             }
-            if (slot_cache.container != container ||
-                slot_cache.device_class == vr::TrackedDeviceClass_Invalid) {
-                slot_cache = FeederSlotPropCache{};
-                slot_cache.container = container;
-                slot_cache.device_class =
-                    props->GetInt32Property(container, vr::Prop_DeviceClass_Int32);
-            }
+            const auto container = slot_cache.container;
             if (slot_cache.device_class == vr::TrackedDeviceClass_Invalid) {
                 continue;
             }
@@ -1241,6 +1249,7 @@ private:
         vr::PropertyContainerHandle_t container = vr::k_ulInvalidPropertyContainer;
         int32_t device_class = vr::TrackedDeviceClass_Invalid;
         bool ever_connected = false;
+        bool last_connected = false;
         bool battery_checked = false;
         bool provides_battery = false;
         bool is_charging = false;

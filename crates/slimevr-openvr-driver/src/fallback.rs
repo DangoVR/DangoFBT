@@ -28,8 +28,9 @@ const RECOVERY_MAX_GAP_NS: u64 = 25_000_000; // 25 ms
 const RECOVERY_LIVENESS_LATCH_NS: u64 = 500_000_000; // 500 ms
 const LIVENESS_SUBWINDOW_NS: u64 = 40_000_000; // 40 ms
 const LIVENESS_MIN_DISP_M: f64 = 0.015; // 1.5 cm above stationary noise floor
-const LIVENESS_EPS_ABS_M: f64 = 0.02;
-const LIVENESS_EPS_REL: f64 = 0.45;
+const LIVENESS_MIN_COS_SIM: f64 = 0.70; // <= 45 deg directional alignment
+const LIVENESS_MIN_SCALE_RATIO: f64 = 0.25;
+const LIVENESS_MAX_SCALE_RATIO: f64 = 4.0;
 const CALIBRATION_MIN_SAMPLES: usize = 3;
 const CALIBRATION_MAX_PAIR_DT_NS: u64 = 50_000_000; // 50 ms
 const CALIBRATION_MAX_DISPERSION_POS_M: f64 = 0.02;
@@ -266,6 +267,7 @@ struct HandState {
     frozen_watch_synth_pos: Option<Vec3>,
     healthy_streak: u8,
     healthy_streak_start_ns: Option<u64>,
+    healthy_streak_anchor_raw: Option<Vec3>,
     last_healthy_rx_ns: Option<u64>,
     liveness_history: VecDeque<(u64, Vec3, Vec3)>,
     recovery_proven_until_ns: Option<u64>,
@@ -291,6 +293,7 @@ impl HandState {
         self.frozen_watch_synth_pos = None;
         self.healthy_streak = 0;
         self.healthy_streak_start_ns = None;
+        self.healthy_streak_anchor_raw = None;
         self.last_healthy_rx_ns = None;
         self.liveness_history.clear();
         self.recovery_proven_until_ns = None;
@@ -523,7 +526,7 @@ impl FallbackEngine {
                     FallbackHandState::Overriding | FallbackHandState::Recovering
                 ) {
                     self.hands[side].revocation_pending = true;
-                } else if disabled && !self.hands[side].revocation_pending {
+                } else if !self.hands[side].revocation_pending {
                     self.hands[side].raw_tainted = false;
                 }
                 self.hands[side].reset_calibration();
@@ -533,6 +536,8 @@ impl FallbackEngine {
                     FallbackHandState::Overriding | FallbackHandState::Recovering
                 ) {
                     self.hands[side].revocation_pending = true;
+                } else if !self.hands[side].revocation_pending {
+                    self.hands[side].raw_tainted = false;
                 }
                 self.hands[side].reset_runtime_tracking();
             }
@@ -1086,11 +1091,15 @@ impl FallbackEngine {
                         if !gap_ok {
                             hand.healthy_streak = 0;
                             hand.healthy_streak_start_ns = None;
+                            hand.healthy_streak_anchor_raw = None;
                             hand.liveness_history.clear();
                         }
                         hand.last_healthy_rx_ns = Some(sample.rx_ns);
                         hand.healthy_streak = hand.healthy_streak.saturating_add(1);
                         let start = *hand.healthy_streak_start_ns.get_or_insert(sample.rx_ns);
+                        let streak_anchor_raw = *hand
+                            .healthy_streak_anchor_raw
+                            .get_or_insert(decoded.ref_pos_raw);
 
                         // Record reference-point positions in raw world (strips t_H so wrist rotation cannot spoof translation).
                         let synth_raw = universe.standing_to_raw_pose(synth_standing);
@@ -1121,12 +1130,13 @@ impl FallbackEngine {
                         let within_exit_deadzone = divergence_m.is_some_and(|d| d < d_exit);
                         let sustained_hard_loss_recovery = !hand.override_needs_liveness
                             && sample.rx_ns.saturating_sub(start) >= 120_000_000
-                            && hand
-                                .liveness_history
-                                .front()
-                                .is_some_and(|&(_, n_first, _)| {
-                                    vec3_norm(vec3_sub(decoded.ref_pos_raw, n_first)) >= 0.015
-                                });
+                            && (vec3_norm(vec3_sub(decoded.ref_pos_raw, streak_anchor_raw))
+                                >= 0.015
+                                || hand.liveness_history.front().is_some_and(
+                                    |&(_, n_first, _)| {
+                                        vec3_norm(vec3_sub(decoded.ref_pos_raw, n_first)) >= 0.015
+                                    },
+                                ));
                         let can_recover = if hand.override_needs_liveness {
                             proven_live
                         } else {
@@ -1159,6 +1169,7 @@ impl FallbackEngine {
                     } else {
                         hand.healthy_streak = 0;
                         hand.healthy_streak_start_ns = None;
+                        hand.healthy_streak_anchor_raw = None;
                         hand.last_healthy_rx_ns = None;
                         hand.liveness_history.clear();
                         hand.recovery_proven_until_ns = None;
@@ -1185,6 +1196,7 @@ impl FallbackEngine {
                     };
                     hand.healthy_streak = 0;
                     hand.healthy_streak_start_ns = None;
+                    hand.healthy_streak_anchor_raw = None;
                     hand.liveness_history.clear();
                     hand.recovery_proven_until_ns = None;
                 }
@@ -1270,6 +1282,7 @@ impl FallbackEngine {
                 // RunFrame reopens synchronous native forwarding.
                 hand.state = FallbackHandState::Armed;
                 hand.reason = FallbackHandReason::None;
+                hand.raw_tainted = false;
                 hand.frozen_watch_native_pos = Some(target_n.pos);
                 hand.frozen_watch_synth_pos = Some(synth_standing.pos);
                 hand.last_emitted_standing = Some(target_n);
@@ -1303,6 +1316,12 @@ impl FallbackEngine {
         if !hand.raw_tainted
             && (self.hook_status != FallbackHookStatus::Active
                 || !self.is_fallback_enabled()
+                || !matches!(
+                    hand.state,
+                    FallbackHandState::Armed
+                        | FallbackHandState::Overriding
+                        | FallbackHandState::Recovering
+                )
                 || (!hand.is_suppressing_native() && hand.last_native.is_none()))
         {
             return None;
@@ -1607,8 +1626,13 @@ fn prove_correlated_translation(history: &VecDeque<(u64, Vec3, Vec3)>) -> bool {
         if len_n < LIVENESS_MIN_DISP_M || len_f < LIVENESS_MIN_DISP_M {
             return false;
         }
-        let err = vec3_norm(vec3_sub(dn, df));
-        err <= LIVENESS_EPS_ABS_M + LIVENESS_EPS_REL * len_f
+        // Directional alignment (`<= 45 deg`) + bounded bidirectional scale ratio (`0.25..=4.0`)
+        // proves coherent 3D optical translation even when configured arm length is far shorter
+        // or longer than physical shoulder-to-controller reach.
+        let cos_sim = (dn[0] * df[0] + dn[1] * df[1] + dn[2] * df[2]) / (len_n * len_f);
+        let ratio = len_n / len_f;
+        cos_sim >= LIVENESS_MIN_COS_SIM
+            && (LIVENESS_MIN_SCALE_RATIO..=LIVENESS_MAX_SCALE_RATIO).contains(&ratio)
     };
 
     check_window(vec3_sub(n_mid, n_start), vec3_sub(f_mid, f_start))
@@ -2486,5 +2510,168 @@ mod tests {
             seq += 1;
         }
         assert_eq!(engine.hands[0].state, FallbackHandState::Armed);
+    }
+
+    #[test]
+    fn stall_override_recovers_under_short_configured_arm_length_and_unmanaged_hand_never_stalls_feeder()
+     {
+        let mut engine = FallbackEngine::new();
+        let uni = UniverseTranslation::default();
+        engine.set_negotiated(true);
+        engine.set_hook_status(FallbackHookStatus::Active);
+        engine.update_universe(Some(uni));
+        engine.update_candidates(&[
+            ControllerCandidate {
+                side: 0,
+                device_index: 1,
+                serial: "LHR-CTRL-L".to_owned(),
+                connected: true,
+            },
+            ControllerCandidate {
+                side: 1,
+                device_index: 2,
+                serial: "LHR-CTRL-R".to_owned(),
+                connected: true,
+            },
+        ]);
+        engine.mark_self_check_verified_for_test(0);
+
+        let t0 = 1_000_000_000u64;
+        // Left hand Ready, Right hand MissingHandImu (`Unavailable`).
+        engine.on_eligibility_update(ready_eligibility(1, 1, t0));
+        let mut seq = 1u64;
+        let mut pose_seq = 1u64;
+
+        // 1. Calibrate Left hand while configured arm length is ~2.3x shorter than real reach
+        //    (configured 0.28 m vs real 0.65 m). Right hand receives 1 native sample in Unavailable.
+        for i in 0..25u64 {
+            let t = t0 + i * 12_000_000;
+            engine.on_hand_bone(
+                0,
+                HandBoneSample {
+                    pose: RigidPose {
+                        pos: [-0.20, 1.35, -0.28],
+                        rot: QUAT_IDENTITY,
+                    },
+                    vel: Some([0.0; 3]),
+                    ang_vel: Some([0.0; 3]),
+                    pose_sequence: pose_seq,
+                    calibration_generation: 1,
+                    solved_at_ns: t,
+                    fallback_revision: 1,
+                },
+            );
+            pose_seq += 1;
+            let _ = engine.step(
+                t,
+                &[
+                    NativePoseSample {
+                        device_index: 1,
+                        seq,
+                        rx_ns: t,
+                        pose: native_pose_standing(
+                            [-0.20, 1.35, -0.65],
+                            QUAT_IDENTITY,
+                            [0.0; 3],
+                            [0.0; 3],
+                            uni,
+                        ),
+                    },
+                    NativePoseSample {
+                        device_index: 2,
+                        seq: seq + 1,
+                        rx_ns: t,
+                        pose: native_pose_standing(
+                            [0.20, 1.35, -0.65],
+                            QUAT_IDENTITY,
+                            [0.0; 3],
+                            [0.0; 3],
+                            uni,
+                        ),
+                    },
+                ],
+            );
+            seq += 2;
+        }
+        assert_eq!(engine.hands[0].state, FallbackHandState::Armed);
+        assert_eq!(engine.hands[1].state, FallbackHandState::Unavailable);
+
+        // Unmanaged right hand (`Unavailable`, `!raw_tainted`) must NOT be overridden as stalled/Occluded
+        // after > 80 ms without new hook samples.
+        assert!(
+            engine.feeder_native_override(2, t0 + 600_000_000).is_none(),
+            "untainted Unavailable hand must use SteamVR GetRawTrackedDevicePoses instead of stalling to Occluded"
+        );
+
+        // 2. Left controller stalls (> 80 ms without native update while arm moves) -> enters Overriding
+        //    with `override_needs_liveness = true` (requiring correlated translation to exit!).
+        let t_stall = t0 + 450_000_000;
+        engine.on_hand_bone(
+            0,
+            HandBoneSample {
+                pose: RigidPose {
+                    pos: [-0.10, 1.35, -0.28],
+                    rot: QUAT_IDENTITY,
+                },
+                vel: Some([0.6, 0.0, 0.0]),
+                ang_vel: Some([0.0; 3]),
+                pose_sequence: pose_seq,
+                calibration_generation: 1,
+                solved_at_ns: t_stall,
+                fallback_revision: 1,
+            },
+        );
+        pose_seq += 1;
+        let _ = engine.step(t_stall, &[]);
+        assert_eq!(engine.hands[0].state, FallbackHandState::Overriding);
+        assert!(engine.hands[0].override_needs_liveness);
+
+        // 3. Left controller resumes optical updates and user swings arm horizontally:
+        //    because configured arm is 2.3x shorter (`0.28 m` vs `0.65 m`), real tangential
+        //    displacement `dn` is 2.32x synthetic FK displacement `df` (`|dn - df| = 1.32 * |df|`).
+        //    Must prove correlated liveness, transition `Overriding -> Recovering -> Armed`,
+        //    and clear `raw_tainted` on handback!
+        for step in 0..45u64 {
+            let t = t_stall + 20_000_000 + step * 12_000_000;
+            let df_x = 0.008 * (step as f64);
+            let dn_x = 2.32 * df_x;
+            engine.on_hand_bone(
+                0,
+                HandBoneSample {
+                    pose: RigidPose {
+                        pos: [-0.20 + df_x, 1.35, -0.28],
+                        rot: QUAT_IDENTITY,
+                    },
+                    vel: Some([0.65, 0.0, 0.0]),
+                    ang_vel: Some([0.0; 3]),
+                    pose_sequence: pose_seq,
+                    calibration_generation: 1,
+                    solved_at_ns: t,
+                    fallback_revision: 1,
+                },
+            );
+            pose_seq += 1;
+            let _ = engine.step(
+                t,
+                &[NativePoseSample {
+                    device_index: 1,
+                    seq,
+                    rx_ns: t,
+                    pose: native_pose_standing(
+                        [-0.20 + dn_x, 1.35, -0.30],
+                        QUAT_IDENTITY,
+                        [1.5, 0.0, 0.0],
+                        [0.0; 3],
+                        uni,
+                    ),
+                }],
+            );
+            seq += 1;
+        }
+        assert_eq!(engine.hands[0].state, FallbackHandState::Armed);
+        assert!(
+            !engine.hands[0].raw_tainted,
+            "Recovering -> Armed handback must clear raw_tainted"
+        );
     }
 }
