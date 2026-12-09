@@ -9,9 +9,12 @@ const MIN_KINEMATICS_DT_S: f64 = 0.005;
 const MAX_KINEMATICS_DT_S: f64 = 0.10;
 const MIN_CROSS_NORM: f64 = 0.25;
 const MIN_REL_OMEGA_RAD_S: f64 = 0.50;
+const ELBOW_MIN_REL_OMEGA_RAD_S: f64 = 0.85;
+const ELBOW_MIN_FLEX_OMEGA_RAD_S: f64 = 0.45;
 const MAX_OMEGA_JUMP_RAD_S: f64 = 15.0;
 const SIGMA_OMEGA_RAD_S: f64 = 0.50;
 const ANKLE_SIGMA_OMEGA_RAD_S: f64 = 0.65;
+const ELBOW_SIGMA_OMEGA_RAD_S: f64 = 0.70;
 const MIN_J_DELTA: f64 = 0.22;
 const MIN_FISHER_ACC: f64 = 0.45;
 const HUBER_C: f64 = 1.5;
@@ -23,6 +26,7 @@ const AXIS_MAX_OFFSET_RAD: f64 = 25.0_f64.to_radians();
 const DIAG_MAX_OFFSET_RAD: f64 = 45.0_f64.to_radians();
 const AXIS_MAX_MOVING_WINDOW_S: f64 = 25.0;
 const AXIS_PRIOR_REG: f64 = 0.02;
+const MIN_AXIS_OBSERVABILITY: f64 = 0.60;
 const AXIS_MAX_FIT_RMS: f64 = 0.18;
 const RAW_RING_CAP: usize = 300;
 const RAW_RING_MIN_REPLAY: usize = 10;
@@ -77,7 +81,22 @@ impl JointKind {
     const fn sigma_omega_rad_s(self) -> f64 {
         match self {
             Self::LeftAnkle | Self::RightAnkle => ANKLE_SIGMA_OMEGA_RAD_S,
+            Self::LeftElbow | Self::RightElbow => ELBOW_SIGMA_OMEGA_RAD_S,
             _ => SIGMA_OMEGA_RAD_S,
+        }
+    }
+
+    const fn is_elbow(self) -> bool {
+        matches!(self, Self::LeftElbow | Self::RightElbow)
+    }
+
+    const fn elbow_sign_ref(self) -> [f64; 3] {
+        // Bisector of forward (+X, palms-to-thighs Full Reset) and inward (∓Z, palms-forward T-pose),
+        // keeping a smooth positive sign across the entire natural humeral flexion quadrant.
+        const S: f64 = std::f64::consts::FRAC_1_SQRT_2;
+        match self {
+            Self::RightElbow => [S, 0.0, S],
+            _ => [S, 0.0, -S],
         }
     }
 }
@@ -355,16 +374,17 @@ impl JointTracker {
         }
         let j1_s = normalize3(a1);
         let j2_s = normalize3(a2);
-        let (nom1, nom2) = self.kind.nominal_axes();
-        let j1_b = sensor_to_bone(cal1, j1_s, nom1);
+        let (_, nom2) = self.kind.nominal_axes();
+        let (j1_b, err1_deg) = parent_sensor_to_bone_and_err(self.kind, cal1, j1_s);
         let j2_b = sensor_to_bone(cal2, j2_s, nom2);
+        let _ = j1_b;
         self.j1_sensor = Some(j1_s);
         self.j2_sensor = Some(j2_s);
         self.loaded_from_persisted = true;
         self.verify_loaded = true;
         self.verify_sum_sq = 0.0;
         self.verify_count = 0;
-        self.diag_parent_deg = Some(axis_angle_deg(j1_b, nom1));
+        self.diag_parent_deg = Some(err1_deg);
         self.diag_child_deg = Some(axis_angle_deg(j2_b, nom2));
     }
 
@@ -520,10 +540,9 @@ impl JointTracker {
         let (Some(j1_s), Some(j2_s)) = (self.j1_sensor, self.j2_sensor) else {
             return;
         };
-        let (nom1, nom2) = self.kind.nominal_axes();
-        let j1_bone = sensor_to_bone(input.cal1, j1_s, nom1);
+        let (_, nom2) = self.kind.nominal_axes();
+        let (j1_bone, err1_deg) = parent_sensor_to_bone_and_err(self.kind, input.cal1, j1_s);
         let j2_bone = sensor_to_bone(input.cal2, j2_s, nom2);
-        let err1_deg = axis_angle_deg(j1_bone, nom1);
         let err2_deg = axis_angle_deg(j2_bone, nom2);
         self.diag_parent_deg = Some(err1_deg);
         self.diag_child_deg = Some(err2_deg);
@@ -572,6 +591,23 @@ impl JointTracker {
             .child_slot
             .map_or(0.0, |s| f64::from(filter.delta_rad(s)));
         let d_delta = delta_c - delta_p;
+
+        // Elbows require genuine active flexion/extension excitation rather than stationary
+        // wrist/forearm pronation or desk micro-tremor, preventing soft-tissue biceps strap slip
+        // from pulling forearm yaw while the arm is mostly at rest.
+        if self.kind.is_elbow() {
+            let w2_w = rotate_y(d_delta, w2);
+            let w_rel = sub3(w1, w2_w);
+            if norm3(w_rel) < ELBOW_MIN_REL_OMEGA_RAD_S {
+                self.fisher_acc *= 0.985;
+                return;
+            }
+            let j1_w = rotate_vec_q(q1_aligned, j1_bone);
+            if dot3(w_rel, j1_w).abs() < ELBOW_MIN_FLEX_OMEGA_RAD_S {
+                self.fisher_acc *= 0.985;
+                return;
+            }
+        }
 
         let Some((res, j_delta)) =
             eval_constraint_2dof(q1_aligned, q2_aligned, w1, w2, j1_bone, j2_bone, d_delta)
@@ -639,14 +675,40 @@ impl JointTracker {
 
     fn try_calibrate_axes_4d(&mut self, cal1: TrackerCalibration, cal2: TrackerCalibration) {
         let samples = &self.axis_buf[..self.axis_len];
-        let (nom1, nom2) = self.kind.nominal_axes();
-        let nom_rms = rms_residual(samples, nom1, nom2, 0.0);
+        let (default_nom1, nom2) = self.kind.nominal_axes();
+        // For elbows, select the horizontal XZ humeral hinge seed matching the user's actual
+        // Full Reset palm azimuth (palms-forward ∓Z, 45° neutral, or palms-to-thighs +X).
+        let (seed1, mut nom_rms) = if self.kind.is_elbow() {
+            let z = default_nom1[2];
+            let s = std::f64::consts::FRAC_1_SQRT_2;
+            let seeds = [
+                default_nom1,
+                [1.0, 0.0, 0.0],
+                [s, 0.0, s * z],
+                [-s, 0.0, s * z],
+            ];
+            let mut best_seed = default_nom1;
+            let mut best_rms = f64::INFINITY;
+            for cand_seed in seeds {
+                let r = rms_residual(samples, cand_seed, nom2, 0.0);
+                if r < best_rms {
+                    best_rms = r;
+                    best_seed = cand_seed;
+                }
+            }
+            (best_seed, best_rms)
+        } else {
+            (default_nom1, rms_residual(samples, default_nom1, nom2, 0.0))
+        };
         if !nom_rms.is_finite() {
             return;
         }
+        let nom1 = seed1;
 
         let mut p1 = AxisChart::from_vec(nom1);
         let mut p2 = AxisChart::from_vec(nom2);
+        let mut last_obs_tr1 = 0.0_f64;
+        let mut last_obs_tr2 = 0.0_f64;
 
         // 4D damped Gauss-Newton with `delta = 0.0` fixed (eliminates gauge ambiguity with yaw
         // drift during normal planar walking/squatting) and mild prior toward nominal anatomy.
@@ -691,6 +753,8 @@ impl JointTracker {
                     jtj[r][c] = jtj[c][r];
                 }
             }
+            last_obs_tr1 = jtj[0][0] + jtj[1][1];
+            last_obs_tr2 = jtj[2][2] + jtj[3][3];
 
             // Gentle Tikhonov regularization toward nominal axes keeps unexcited DoFs anchored.
             let err1 = sub3(j1, nom1);
@@ -716,20 +780,37 @@ impl JointTracker {
             }
         }
 
-        let cand1 = ensure_positive_sign(p1.to_vec(), nom1);
+        // Reject degenerate 1-DoF excitation (e.g. pure pronation without flexion or vice versa)
+        // so an unobservable axis is never locked in from the Tikhonov prior alone.
+        if last_obs_tr1 < MIN_AXIS_OBSERVABILITY || last_obs_tr2 < MIN_AXIS_OBSERVABILITY {
+            return;
+        }
+
+        let sign_ref1 = if self.kind.is_elbow() {
+            self.kind.elbow_sign_ref()
+        } else {
+            nom1
+        };
+        let cand1 = ensure_positive_sign(p1.to_vec(), sign_ref1);
         let cand2 = ensure_positive_sign(p2.to_vec(), nom2);
-        let diag1 = clamp_axis_offset(cand1, nom1, DIAG_MAX_OFFSET_RAD);
+        let diag1 = if self.kind.is_elbow() {
+            clamp_elbow_parent_tilt(cand1, DIAG_MAX_OFFSET_RAD)
+        } else {
+            clamp_axis_offset(cand1, nom1, DIAG_MAX_OFFSET_RAD)
+        };
         let diag2 = clamp_axis_offset(cand2, nom2, DIAG_MAX_OFFSET_RAD);
         let diag_rms = rms_residual(samples, diag1, diag2, 0.0);
         if !diag_rms.is_finite() || diag_rms > AXIS_MAX_FIT_RMS {
             return;
         }
 
-        let parent_err_deg = axis_angle_deg(diag1, nom1);
+        let parent_err_deg = parent_bone_axis_err_deg(self.kind, diag1);
         let child_err_deg = axis_angle_deg(diag2, nom2);
+        nom_rms = nom_rms.min(rms_residual(samples, nom1, nom2, 0.0));
 
         if nom_rms < 0.05 && diag_rms > nom_rms * 0.85 {
-            self.j1_sensor = Some(bone_to_sensor(cal1, nom1));
+            let nom1_canon = ensure_positive_sign(nom1, sign_ref1);
+            self.j1_sensor = Some(bone_to_sensor(cal1, nom1_canon));
             self.j2_sensor = Some(bone_to_sensor(cal2, nom2));
             self.loaded_from_persisted = false;
             self.verify_loaded = false;
@@ -746,7 +827,11 @@ impl JointTracker {
         if parent_err_deg <= AXIS_MAX_OFFSET_RAD.to_degrees() as f32
             && child_err_deg <= AXIS_MAX_OFFSET_RAD.to_degrees() as f32
         {
-            let j1_bone = clamp_axis_offset(cand1, nom1, AXIS_MAX_OFFSET_RAD);
+            let j1_bone = if self.kind.is_elbow() {
+                clamp_elbow_parent_tilt(cand1, AXIS_MAX_OFFSET_RAD)
+            } else {
+                clamp_axis_offset(cand1, nom1, AXIS_MAX_OFFSET_RAD)
+            };
             let j2_bone = clamp_axis_offset(cand2, nom2, AXIS_MAX_OFFSET_RAD);
             self.j1_sensor = Some(bone_to_sensor(cal1, j1_bone));
             self.j2_sensor = Some(bone_to_sensor(cal2, j2_bone));
@@ -977,6 +1062,48 @@ fn sensor_to_bone(cal: TrackerCalibration, j_sensor: [f64; 3], nominal: [f64; 3]
     let m = cal.bone_to_sensor_basis().xyzw().map(f64::from);
     let m_inv = [-m[0], -m[1], -m[2], m[3]];
     ensure_positive_sign(normalize3(rotate_vec_q(m_inv, j_sensor)), nominal)
+}
+
+fn parent_bone_axis_err_deg(kind: JointKind, j1_bone: [f64; 3]) -> f32 {
+    if kind.is_elbow() {
+        let v = normalize3(j1_bone);
+        v[1].clamp(-1.0, 1.0).abs().asin().to_degrees() as f32
+    } else {
+        let (nom1, _) = kind.nominal_axes();
+        axis_angle_deg(j1_bone, nom1)
+    }
+}
+
+fn parent_sensor_to_bone_and_err(
+    kind: JointKind,
+    cal1: TrackerCalibration,
+    j1_sensor: [f64; 3],
+) -> ([f64; 3], f32) {
+    let sign_ref = if kind.is_elbow() {
+        kind.elbow_sign_ref()
+    } else {
+        kind.nominal_axes().0
+    };
+    let j1_bone = sensor_to_bone(cal1, j1_sensor, sign_ref);
+    let err_deg = parent_bone_axis_err_deg(kind, j1_bone);
+    (j1_bone, err_deg)
+}
+
+fn clamp_elbow_parent_tilt(v: [f64; 3], max_tilt_rad: f64) -> [f64; 3] {
+    let v = normalize3(v);
+    let max_y = max_tilt_rad.sin();
+    if v[1].abs() <= max_y {
+        return v;
+    }
+    let y = v[1].signum() * max_y;
+    let xz_len = (v[0] * v[0] + v[2] * v[2]).sqrt();
+    let target_xz = (1.0 - y * y).max(0.0).sqrt();
+    if xz_len > 1e-9 {
+        let s = target_xz / xz_len;
+        normalize3([v[0] * s, y, v[2] * s])
+    } else {
+        normalize3([target_xz, y, 0.0])
+    }
 }
 
 /// Evaluates Laidig 2022 Eq. 7 in SlimeVR world (`+Y` up) coordinates and analytical

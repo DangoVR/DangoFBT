@@ -1201,4 +1201,109 @@ mod tests {
             "sleeping Moving tracker must not inflate sigma: {sigma0} -> {sigma_sleep}"
         );
     }
+
+    #[test]
+    fn stationary_and_micro_moving_forward_bent_forearms_never_drift_yaw_while_active_flexion_recovers()
+     {
+        let mut est = HeadingEstimator::new();
+        let props = SkeletonProportions::DEFAULT;
+
+        // 1. Reproduce Screenshot 2: 9-axis UpperArms (`prior_rate = 0`, `enabled = false`, hanging
+        //    at IDENTITY) + 6-axis LowerArms flexed 65 deg forward (`R_x(+65°)`) kept in `Moving`
+        //    state (`firmware_moving = true`) with subtle wrist pronation & micro-tremor for 90 s.
+        //    Forearm yaw corrections MUST remain ~0 deg instead of drifting to -25 deg / +32 deg!
+        for tick in 0..=4_500 {
+            let t_s = tick as f32 * 0.02;
+            let micro_pitch = (65.0 + 1.2 * (t_s * 1.7).sin()).to_radians();
+            let micro_pron = (18.0 * (t_s * 0.9).sin()).to_radians();
+            let q_left_lower: Orientation =
+                (Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(micro_pitch, 0.0, 0.0)
+                    * Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(0.0, micro_pron, 0.0))
+                .into_space();
+            let q_right_lower: Orientation =
+                (Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(micro_pitch, 0.0, 0.0)
+                    * Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(0.0, -micro_pron, 0.0))
+                .into_space();
+
+            let mut lu = snap(Bone::LeftUpperArm, Rotation::IDENTITY, 0.0, false);
+            lu.enabled = false;
+            lu.firmware_moving = true;
+            lu.observed_at = Some(ms(tick * 20));
+            let mut ru = snap(Bone::RightUpperArm, Rotation::IDENTITY, 0.0, false);
+            ru.enabled = false;
+            ru.firmware_moving = true;
+            ru.observed_at = Some(ms(tick * 20));
+            let mut ll = snap(Bone::LeftLowerArm, q_left_lower, 0.20, false);
+            ll.firmware_moving = true;
+            ll.observed_at = Some(ms(tick * 20));
+            let mut rl = snap(Bone::RightLowerArm, q_right_lower, 0.20, false);
+            rl.firmware_moving = true;
+            rl.observed_at = Some(ms(tick * 20));
+
+            let out = est.step(
+                ms(tick * 20),
+                &[lu, ru, ll, rl],
+                props,
+                [0.0; 2],
+                [0.0; 2],
+                true,
+            );
+            let l_deg = out[Bone::LeftLowerArm.index()].yaw_rad.to_degrees().abs();
+            let r_deg = out[Bone::RightLowerArm.index()].yaw_rad.to_degrees().abs();
+            assert!(
+                l_deg < 0.25 && r_deg < 0.25,
+                "mostly-stationary forward-bent forearms drifted at t={t_s:.1}s: L={l_deg:.2} deg, R={r_deg:.2} deg"
+            );
+        }
+
+        // 2. Palms-to-thighs I-pose Full Reset (`j1 = +X` forward flexion + `+Y` pronation):
+        //    active 2-DoF elbow movement calibrates the forward hinge axis and recovers 12 deg drift.
+        let mut est2 = HeadingEstimator::new();
+        let drift = (-12.0_f32).to_radians();
+        let mut final_err_deg = 99.0_f32;
+        for tick in 0..=1_200 {
+            let t_s = tick as f32 * 0.02;
+            let q_uarm: Orientation = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(
+                0.25 * (1.1 * t_s).sin(),
+                0.20 * (0.7 * t_s).cos(),
+                0.0,
+            )
+            .into_space();
+            let flex = (48.0 * (1.0 - (2.3 * t_s).cos())).to_radians();
+            let pron = (35.0 * (1.6 * t_s).sin()).to_radians();
+            let q_farm_true: Orientation = (q_uarm.into_space::<WorldSpace, WorldSpace>()
+                * Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(flex, 0.0, 0.0)
+                * Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(0.0, pron, 0.0))
+            .into_space();
+            let q_farm = if tick < 220 {
+                q_farm_true
+            } else {
+                (yaw_rotation(drift) * q_farm_true.into_space::<WorldSpace, WorldSpace>())
+                    .into_space()
+            };
+            let mut u_snap = snap(Bone::LeftUpperArm, q_uarm, 0.0, false);
+            u_snap.enabled = false;
+            u_snap.firmware_moving = true;
+            u_snap.observed_at = Some(ms(tick * 20));
+            let mut f_snap = snap(Bone::LeftLowerArm, q_farm, 0.20, false);
+            f_snap.firmware_moving = true;
+            f_snap.observed_at = Some(ms(tick * 20));
+
+            let out = est2.step(
+                ms(tick * 20),
+                &[u_snap, f_snap],
+                props,
+                [0.0; 2],
+                [0.0; 2],
+                true,
+            );
+            final_err_deg = (out[Bone::LeftLowerArm.index()].yaw_rad + drift)
+                .to_degrees()
+                .abs();
+        }
+        assert!(
+            final_err_deg < 3.5,
+            "forward-hinge elbow 2-DoF should recover 12 deg forearm drift, residual={final_err_deg:.2} deg"
+        );
+    }
 }

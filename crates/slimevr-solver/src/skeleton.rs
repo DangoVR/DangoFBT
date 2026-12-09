@@ -482,6 +482,14 @@ impl SkeletonSolver {
                 .rotation_active
                 .then_some(samples[Bone::RightHand.index()].rotation),
         ];
+        let raw_foot_rotations = [
+            samples[Bone::LeftFoot.index()]
+                .rotation_active
+                .then_some(samples[Bone::LeftFoot.index()].rotation),
+            samples[Bone::RightFoot.index()]
+                .rotation_active
+                .then_some(samples[Bone::RightFoot.index()].rotation),
+        ];
         self.last_had_explicit_head_position = samples[Bone::Head.index()].position.is_some();
         input::impute(&mut samples, &self.options);
         if !self.leg_tweaks_suppressed {
@@ -599,14 +607,49 @@ impl SkeletonSolver {
                     raw_hand_rotations,
                 },
             );
-            if self.options.constraint_mode == JointConstraintMode::Anatomical {
+            if self.options.enforce_constraints
+                || self.options.constraint_mode == JointConstraintMode::Anatomical
+            {
                 kinematics::constrain_feet(
                     &mut self.published,
                     &self.geometry,
                     &mut samples,
+                    raw_foot_rotations,
                     root,
                     self.options.constraint_mode,
                 );
+            }
+            if !self.leg_tweaks_suppressed {
+                for [_, shin, foot] in LEGS {
+                    if !samples[foot.index()].rotation_active && targets[shin.index()].is_some() {
+                        samples[foot.index()].rotation = samples[shin.index()].rotation;
+                        kinematics::build_subtree(
+                            &mut self.published,
+                            &self.geometry,
+                            &samples,
+                            root,
+                            foot,
+                        );
+                        if let Some(rotation) = leg_tweaks::foot_attitude(
+                            &self.geometry,
+                            &samples,
+                            &self.published,
+                            self.floor,
+                            shin,
+                            foot,
+                            &self.options,
+                        ) {
+                            samples[foot.index()].rotation = rotation;
+                            kinematics::build_subtree(
+                                &mut self.published,
+                                &self.geometry,
+                                &samples,
+                                root,
+                                foot,
+                            );
+                        }
+                    }
+                }
             }
             if !self.leg_tweaks_suppressed && self.options.floor_clip {
                 let mut post_targets = [None; BONE_COUNT];
@@ -636,14 +679,49 @@ impl SkeletonSolver {
                             raw_hand_rotations,
                         },
                     );
-                    if self.options.constraint_mode == JointConstraintMode::Anatomical {
+                    if self.options.enforce_constraints
+                        || self.options.constraint_mode == JointConstraintMode::Anatomical
+                    {
                         kinematics::constrain_feet(
                             &mut self.published,
                             &self.geometry,
                             &mut samples,
+                            raw_foot_rotations,
                             root,
                             self.options.constraint_mode,
                         );
+                    }
+                    for [_, shin, foot] in LEGS {
+                        if !samples[foot.index()].rotation_active
+                            && post_targets[shin.index()].is_some()
+                        {
+                            samples[foot.index()].rotation = samples[shin.index()].rotation;
+                            kinematics::build_subtree(
+                                &mut self.published,
+                                &self.geometry,
+                                &samples,
+                                root,
+                                foot,
+                            );
+                            if let Some(rotation) = leg_tweaks::foot_attitude(
+                                &self.geometry,
+                                &samples,
+                                &self.published,
+                                self.floor,
+                                shin,
+                                foot,
+                                &self.options,
+                            ) {
+                                samples[foot.index()].rotation = rotation;
+                                kinematics::build_subtree(
+                                    &mut self.published,
+                                    &self.geometry,
+                                    &samples,
+                                    root,
+                                    foot,
+                                );
+                            }
+                        }
                     }
                 }
             }
@@ -1607,6 +1685,96 @@ mod tests {
                 after_loss_main.tail.distance(baseline_fb.tail) < 1e-4,
                 "after controller loss, main wrist must return to IMU FK without stale IK target"
             );
+        }
+    }
+
+    #[test]
+    fn half_squat_and_kneeling_keep_tracked_and_untracked_feet_flat_without_tiptoeing() {
+        let rad = f32::to_radians;
+        // 1. Tracked feet (`LeftFoot` / `RightFoot` active and flat on floor with 25 deg natural
+        //    toe-out) during a deep half-squat & single-knee kneel where headset drop triggers
+        //    `floor_clip` ankle lift and > 65 deg forward shin tilt: feet MUST stay flat (< 2 deg
+        //    pitch), never forced onto tiptoes (`点地`).
+        for (hmd_drop, thigh_deg, shin_deg) in [
+            (0.42_f32, 65.0_f32, -55.0_f32), // half-squat with toe-out + floor_clip lift
+            (0.68_f32, 85.0_f32, -72.0_f32), // kneeling front leg with flat outward-turned foot
+        ] {
+            let mut s = solver();
+            s.set_floor_level(Metres(0.0));
+            s.options.floor_clip = true;
+            s.options.skating_correction = false;
+            let eye_height = s.eye_height;
+            s.set_position(Bone::Head, Point::new(0.0, eye_height - hmd_drop, 0.0));
+            s.set_rotation(Bone::Head, pose_time(0), Orientation::IDENTITY);
+            s.set_rotation(
+                Bone::UpperChest,
+                pose_time(0),
+                Orientation::from_axis_angle(Vector::X, rad(-12.0)),
+            );
+            s.set_rotation(Bone::Hip, pose_time(0), Orientation::IDENTITY);
+            let thigh_rot = Orientation::from_axis_angle(Vector::X, rad(thigh_deg));
+            let shin_rot = Orientation::from_axis_angle(Vector::X, rad(shin_deg));
+            let left_foot_flat = Orientation::from_axis_angle(Vector::Y, rad(24.0));
+            let right_foot_flat = Orientation::from_axis_angle(Vector::Y, rad(-24.0));
+            s.set_rotation(Bone::LeftUpperLeg, pose_time(0), thigh_rot);
+            s.set_rotation(Bone::RightUpperLeg, pose_time(0), thigh_rot);
+            s.set_rotation(Bone::LeftLowerLeg, pose_time(0), shin_rot);
+            s.set_rotation(Bone::RightLowerLeg, pose_time(0), shin_rot);
+            s.set_rotation(Bone::LeftFoot, pose_time(0), left_foot_flat);
+            s.set_rotation(Bone::RightFoot, pose_time(0), right_foot_flat);
+
+            let pose = s.step(pose_time(0), Duration::from_millis(2));
+            for (foot, expected_flat) in [
+                (Bone::LeftFoot, left_foot_flat),
+                (Bone::RightFoot, right_foot_flat),
+            ] {
+                let solved = pose[foot.index()].rotation;
+                let fwd = solved.rotate_vector(Vector::new(0.0, 0.0, -1.0));
+                let pitch_deg = fwd.0[1].clamp(-1.0, 1.0).asin().to_degrees().abs();
+                assert!(
+                    pitch_deg < 2.0 && solved.angle_between(expected_flat).to_degrees() < 2.5,
+                    "tracked {foot:?} tiptoed in squat/kneel (drop={hmd_drop}, shin={shin_deg}): pitch={pitch_deg:.2} deg"
+                );
+            }
+        }
+
+        // 2. Untracked feet (`LeftFoot` / `RightFoot` inherited from shins) during both:
+        //    (a) half-squat where FK leaves feet ~7 cm above floor (proportion mismatch), and
+        //    (b) deep kneel (`-68 deg` shin lean) contacting floor:
+        //    both must plant flat (< 8 deg pitch) rather than snapping to -45 deg / -68 deg tiptoe!
+        for (hmd_drop, thigh_deg, shin_deg) in [
+            (0.18_f32, 48.0_f32, -38.0_f32), // half-squat with ~7 cm FK hover above floor
+            (0.62_f32, 82.0_f32, -68.0_f32), // deep squat / kneel on floor
+        ] {
+            let mut s = solver();
+            s.set_floor_level(Metres(0.0));
+            s.options.floor_clip = true;
+            s.options.foot_plant = true;
+            s.options.toe_snap = true;
+            s.options.skating_correction = false;
+            let eye_height = s.eye_height;
+            s.set_position(Bone::Head, Point::new(0.0, eye_height - hmd_drop, 0.0));
+            s.set_rotation(Bone::Head, pose_time(0), Orientation::IDENTITY);
+            s.set_rotation(Bone::UpperChest, pose_time(0), Orientation::IDENTITY);
+            s.set_rotation(Bone::Hip, pose_time(0), Orientation::IDENTITY);
+            let thigh_rot = Orientation::from_axis_angle(Vector::X, rad(thigh_deg));
+            let shin_rot = Orientation::from_axis_angle(Vector::X, rad(shin_deg));
+            s.set_rotation(Bone::LeftUpperLeg, pose_time(0), thigh_rot);
+            s.set_rotation(Bone::RightUpperLeg, pose_time(0), thigh_rot);
+            s.set_rotation(Bone::LeftLowerLeg, pose_time(0), shin_rot);
+            s.set_rotation(Bone::RightLowerLeg, pose_time(0), shin_rot);
+
+            let pose = s.step(pose_time(0), Duration::from_millis(2));
+            for foot in [Bone::LeftFoot, Bone::RightFoot] {
+                let fwd = pose[foot.index()]
+                    .rotation
+                    .rotate_vector(Vector::new(0.0, 0.0, -1.0));
+                let pitch_deg = fwd.0[1].clamp(-1.0, 1.0).asin().to_degrees().abs();
+                assert!(
+                    pitch_deg < 8.0,
+                    "untracked {foot:?} tiptoed in squat/kneel (drop={hmd_drop}, shin={shin_deg}): pitch={pitch_deg:.2} deg"
+                );
+            }
         }
     }
 }

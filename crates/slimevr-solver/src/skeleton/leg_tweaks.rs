@@ -230,12 +230,20 @@ pub(super) fn foot_attitude(
         .min_y
         - floor;
     let ankle_down = -(ankle.tail - ankle.head).normalize_or_zero().0[1].min(0.0);
+    let shin_fwd: Displacement = ankle
+        .rotation
+        .euler_heading()
+        .into_space::<slimevr_domain::WorldSpace, slimevr_domain::WorldSpace>()
+        .rotate_vector(Vector::new(0.0, 0.0, -1.0));
+    let knee_forward_m = (ankle.head - ankle.tail).dot(shin_fwd);
+    let squat_lean = remap(knee_forward_m, 0.10, 0.22, 0.0, 1.0);
     let input = inputs[foot.index()].rotation;
     let mut rotation = input;
     if options.foot_plant {
-        let t = (sole_height / 0.1).clamp(0.0, 1.0);
+        let plant_range = 0.10 + 0.10 * squat_lean;
+        let t = (sole_height / plant_range).clamp(0.0, 1.0);
         let height_weight = 1.0 - t * t * (3.0 - 2.0 * t);
-        let ratio = height_weight * remap(ankle_down, 0.30, 0.52, 0.0, 1.0);
+        let ratio = height_weight * remap(ankle_down, 0.12, 0.32, 0.0, 1.0);
         if ratio > 0.0 {
             rotation = rotation.slerp(rotation.euler_heading().into_space(), ratio);
         }
@@ -249,7 +257,10 @@ pub(super) fn foot_attitude(
         };
         let floor_ratio = ((sole_height - start) / (length - start)).clamp(0.0, 1.0);
         let range_ratio = ((sole_height - length) / (1.64 * length)).clamp(0.0, 1.0);
-        let ratio = (1.0 - range_ratio) * floor_ratio * remap(ankle_down, 0.75, 0.94, 0.0, 1.0);
+        let ratio = (1.0 - squat_lean)
+            * (1.0 - range_ratio)
+            * floor_ratio
+            * remap(ankle_down, 0.75, 0.94, 0.0, 1.0);
         if ratio > 0.0 {
             let pitch = LocalRotation::from_axis_angle(Vector::X, -0.8);
             let target: Orientation = (rotation.euler_heading() * pitch).into_space();

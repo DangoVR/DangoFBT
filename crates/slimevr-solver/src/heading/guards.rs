@@ -1,4 +1,4 @@
-use slimevr_domain::{Angle, Bone, BoneSide, BoneSpace, Rotation, Vector};
+use slimevr_domain::{Angle, Bone, BoneSpace, Rotation, Vector};
 
 type LocalRotation = Rotation<BoneSpace, BoneSpace>;
 
@@ -86,11 +86,12 @@ pub(super) fn apply_guards(
     }
 
     // 2. Hard-ROM excess drain across anatomical joints with active fresh parent & child trackers.
-    const PAIRS: [(Bone, Bone); 8] = [
+    // Note: UpperArm -> LowerArm is intentionally excluded because static humeral internal/external
+    // rotation + soft-tissue biceps strap slip spans > ±135° in azimuth, making static elbow posture
+    // unobservable for yaw drift and otherwise shoving stationary bent forearms sideways.
+    const PAIRS: [(Bone, Bone); 6] = [
         (Bone::LeftUpperLeg, Bone::LeftLowerLeg),
         (Bone::RightUpperLeg, Bone::RightLowerLeg),
-        (Bone::LeftUpperArm, Bone::LeftLowerArm),
-        (Bone::RightUpperArm, Bone::RightLowerArm),
         (Bone::LeftLowerLeg, Bone::LeftFoot),
         (Bone::RightLowerLeg, Bone::RightFoot),
         (Bone::Hip, Bone::LeftUpperLeg),
@@ -210,11 +211,6 @@ fn is_torso_upright_or_absent(
 }
 
 fn hard_rom_excess(child: Bone, local: LocalRotation) -> f32 {
-    let side = if child.side() == BoneSide::Left {
-        1.0
-    } else {
-        -1.0
-    };
     match child {
         Bone::LeftLowerLeg | Bone::RightLowerLeg => {
             let (swing_xz, twist_y) = local.swing_twist_y();
@@ -226,15 +222,6 @@ fn hard_rom_excess(child: Bone, local: LocalRotation) -> f32 {
             let varus_excess = (quat_angle(varus) - 30.0_f32.to_radians()).max(0.0);
             let yaw_excess = (quat_angle(twist_y) - max_yaw).max(0.0);
             varus_excess.hypot(yaw_excess)
-        }
-        Bone::LeftLowerArm | Bone::RightLowerArm => {
-            let (swing_xz, twist_y) = local.swing_twist_y();
-            let flex_axis = Vector::Z.scale(-side);
-            let flex = twist_about(swing_xz, flex_axis);
-            let sideways = swing_xz * flex.inverse();
-            let sideways_excess = (quat_angle(sideways) - 30.0_f32.to_radians()).max(0.0);
-            let twist_excess = (quat_angle(twist_y) - 110.0_f32.to_radians()).max(0.0);
-            sideways_excess.hypot(twist_excess)
         }
         Bone::LeftFoot | Bone::RightFoot => {
             let [_, y, _] = local.to_euler_yxz();

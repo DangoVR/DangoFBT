@@ -710,13 +710,8 @@ fn swing_twist(local: LocalRotation, max_twist: f32, max_swing: f32) -> LocalRot
     limit_angle(swing, max_swing.to_radians()) * limit_angle(twist, max_twist.to_radians())
 }
 
-fn constrain_ankle_anatomical(local: LocalRotation, side: f32) -> LocalRotation {
+fn constrain_ankle_anatomical(parent: Orientation, child: Orientation, side: f32) -> Orientation {
     let rad = f32::to_radians;
-    let [x, y, z] = local.to_euler_yxz();
-    // +X is dorsiflexion (up to 50° for weight-bearing squats + soft-tissue/strap margin),
-    // -X is plantarflexion.
-    let x = x.clamp(rad(-60.0), rad(50.0));
-    let y = y.clamp(rad(-25.0), rad(25.0));
     let (z_min, z_max) = if side > 0.0 {
         // LeftFoot (-X side): +Z tilts sole (-Y) toward +X (inward = inversion), -Z is eversion.
         (rad(-30.0), rad(55.0))
@@ -724,8 +719,40 @@ fn constrain_ankle_anatomical(local: LocalRotation, side: f32) -> LocalRotation 
         // RightFoot (+X side): -Z tilts sole (-Y) toward -X (inward = inversion), +Z is eversion.
         (rad(-55.0), rad(30.0))
     };
+
+    // Decouple horizontal world-heading yaw from shin sagittal pitch before clamping so natural
+    // toe-out (`15°..30°`) in a half-squat or kneel (`50°..85°` forward shin lean) never inflates
+    // `YXZ` yaw by `1 / cos(pitch)` and pitches a flat foot downward onto its toes.
+    let h_parent: Rotation<WorldSpace, WorldSpace> = parent.project_yaw().into_space();
+    let p_tilt = h_parent.inverse() * parent;
+    let c_in_hp = h_parent.inverse() * child;
+    let [[_, _, c_zx], _, [_, _, c_zz]] = c_in_hp.to_mat3();
+    let foot_cos_pitch = c_zx.hypot(c_zz);
+
+    if foot_cos_pitch >= 0.35 {
+        let [_, y_rel, _] = c_in_hp.to_euler_yxz();
+        let y_clamped = y_rel.clamp(rad(-25.0), rad(25.0));
+        let strip_y = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(0.0, -y_rel, 0.0);
+        let c_tilt = strip_y * c_in_hp;
+        let tilt_local = p_tilt.inverse() * c_tilt;
+        let [x, y_res, z] = tilt_local.to_euler_yxz();
+        // Allow up to 85° dorsiflexion (+X) so deep squats, kneeling, and IK ankle lifts never
+        // force a physically flat foot tracker downward onto its toes.
+        let x = x.clamp(rad(-60.0), rad(85.0));
+        let y_res = y_res.clamp(rad(-15.0), rad(15.0));
+        let z = z.clamp(z_min, z_max);
+        let c_tilt_out = p_tilt * LocalRotation::from_euler_yxz(x, y_res, z);
+        let apply_y = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(0.0, y_clamped, 0.0);
+        return h_parent * apply_y * c_tilt_out;
+    }
+
+    // Supine/vertical-foot fallback when foot points within 20° of world ±Y.
+    let local = parent.inverse() * child;
+    let [x, y, z] = local.to_euler_yxz();
+    let x = x.clamp(rad(-60.0), rad(85.0));
+    let y = y.clamp(rad(-25.0), rad(25.0));
     let z = z.clamp(z_min, z_max);
-    LocalRotation::from_euler_yxz(x, y, z)
+    parent * LocalRotation::from_euler_yxz(x, y, z)
 }
 
 fn constrain_knee_anatomical(local: LocalRotation) -> LocalRotation {
@@ -823,9 +850,9 @@ fn constrain(
         }
         LeftFoot | RightFoot => {
             if anatomical {
-                constrain_ankle_anatomical(local, side)
+                return constrain_ankle_anatomical(parent, child, side);
             } else {
-                hinge(local, Vector::X, -45.0, 20.0, rad(55.0))
+                hinge(local, Vector::X, -45.0, 75.0, rad(55.0))
             }
         }
         LeftThumbMetacarpal | RightThumbMetacarpal => {
@@ -895,18 +922,16 @@ pub(super) fn constrain_feet(
     bones: &mut [BoneState; BONE_COUNT],
     geometry: &[Geometry; BONE_COUNT],
     inputs: &mut [InputSample; BONE_COUNT],
+    raw_foot_rotations: [Option<Orientation>; 2],
     root: Position,
     mode: JointConstraintMode,
 ) {
-    for [_, shin, foot] in super::LEGS {
+    for (side_idx, [_, shin, foot]) in super::LEGS.into_iter().enumerate() {
         let foot_idx = foot.index();
         if inputs[foot_idx].rotation_active {
-            inputs[foot_idx].rotation = constrain(
-                foot,
-                inputs[shin.index()].rotation,
-                inputs[foot_idx].rotation,
-                mode,
-            );
+            let base_foot = raw_foot_rotations[side_idx].unwrap_or(inputs[foot_idx].rotation);
+            inputs[foot_idx].rotation =
+                constrain(foot, inputs[shin.index()].rotation, base_foot, mode);
             build_subtree(bones, geometry, inputs, root, foot);
         }
     }
