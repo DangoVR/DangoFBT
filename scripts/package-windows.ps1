@@ -138,6 +138,17 @@ if (-not [string]::IsNullOrWhiteSpace($openvrSrc)) {
     Write-Host "note: openvr_api.dll not staged (set SLIMEVR_OPENVR_LIB to bundle it alongside slimevr-bindings-provider.exe)"
 }
 
+# Prune optional DirectX Shader Compiler binaries bundled by NSH when the runner
+# keeps the `shader` feature: the UI has no NSH shader views and the 3D viewport's
+# three SM5.0 shaders fall back to built-in Windows FXC (`Dx12Compiler::Auto`).
+$prunedDxc = @(Get-ChildItem -LiteralPath $appDir -File | Where-Object {
+    $_.Name -ieq "dxcompiler.dll" -or $_.Name -ilike "dxcompiler.LICENSE-*.txt"
+})
+if ($prunedDxc.Count -gt 0) {
+    $prunedDxc | Remove-Item -Force
+    Write-Host "pruned optional DXC files from $($appDir): $($prunedDxc.Name -join ', ')"
+}
+
 $zipPath = Join-Path $OutDir "$appName.zip"
 Write-Host "`n== rebuild $zipPath with bundled slimevr-bindings-provider.exe" -ForegroundColor Cyan
 if (Test-Path -LiteralPath $zipPath) {
