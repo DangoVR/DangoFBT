@@ -717,47 +717,52 @@ test("Setup Wizard hides shell chrome and occupies the full window width", async
 });
 
 test("StepMountingProgressModal auto-closes on Done and suppresses stale errors from the step page", async () => {
-  const app = await open("../test/fixtures/stepMountingModal.tsx", { width: 960, height: 640, platform: "linux" });
-  await app.waitFor("id:set-waiting");
+  const app = await open("../test/fixtures/stepMountingModal.tsx", {
+    width: 960,
+    height: 640,
+    platform: "linux",
+    host: {},
+  });
+  await app.waitFor("id:step-mounting-fixture");
   expect(app.shows("step_mounting-title")).toBe(false);
 
   // Running phases (including NeedMoreMovement) keep the modal open and show progress instructions.
-  await app.press("id:set-waiting");
+  await app.host.send("state", { status: "WaitingForMovement" });
   await app.waitFor("step_mounting-instructions-WAITING_FOR_MOVEMENT");
-  await app.press("id:set-recording");
+  await app.host.send("state", { status: "Recording" });
   await app.waitFor("step_mounting-instructions-RECORDING");
-  await app.press("id:set-need-more");
+  await app.host.send("state", { status: "NeedMoreMovement" });
   await app.waitFor("step_mounting-instructions-NEED_MORE_MOVEMENT");
-  await app.press("id:set-processing");
+  await app.host.send("state", { status: "Processing" });
   await app.waitFor("step_mounting-instructions-PROCESSING");
 
   // Completing step mounting automatically closes the modal without manual dismissal.
-  await app.press("id:set-done");
+  await app.host.send("state", { status: "Done" });
   expect(app.shows("step_mounting-title")).toBe(false);
 
   // Errors keep the modal open with Close and Retry; closing dismisses until a new run starts.
-  await app.press("id:set-waiting");
+  await app.host.send("state", { status: "WaitingForMovement" });
   await app.waitFor("step_mounting-instructions-WAITING_FOR_MOVEMENT");
-  await app.press("id:set-error");
+  await app.host.send("state", { status: "ErrorTimeout" });
   await app.waitFor("step_mounting-status-ERROR_TIMEOUT");
   expect(app.shows("step_mounting-retry")).toBe(true);
   await app.press("step_mounting-close");
   expect(app.shows("step_mounting-title")).toBe(false);
 
   // Starting a fresh run after dismissal opens the modal again; Cancel closes it.
-  await app.press("id:set-waiting");
+  await app.host.send("state", { status: "WaitingForMovement" });
   await app.waitFor("step_mounting-instructions-WAITING_FOR_MOVEMENT");
   await app.press("step_mounting-cancel");
   expect(app.shows("step_mounting-title")).toBe(false);
 
   // Errors encountered while suppressed (on /onboarding/mounting/step) do not pop up on leave.
-  await app.press("id:suppress-on");
-  await app.press("id:set-error");
+  await app.host.send("suppressed", true);
+  await app.host.send("state", { status: "ErrorTimeout" });
   expect(app.shows("step_mounting-title")).toBe(false);
-  await app.press("id:suppress-off");
+  await app.host.send("suppressed", false);
   expect(app.shows("step_mounting-title")).toBe(false);
 
   // A subsequent run after unsuppressing still opens normally.
-  await app.press("id:set-waiting");
+  await app.host.send("state", { status: "WaitingForMovement" });
   await app.waitFor("step_mounting-instructions-WAITING_FOR_MOVEMENT");
 });

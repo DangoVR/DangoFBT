@@ -1175,7 +1175,7 @@ function ColumnHeaderCell(props: {
   return (
     <View
       testID={`tracker-col-header-${props.column.id}`}
-      class={`min-w-0 flex-1 flex-row items-center rounded-sm ${
+      class={`min-w-0 flex-1 flex-row items-center overflow-hidden rounded-sm ${
         isDragging()
           ? "bg-accent/40 opacity-60"
           : dropEdge() === "left"
@@ -1194,11 +1194,11 @@ function ColumnHeaderCell(props: {
         {(sortKey) => (
           <Button
             variant="ghost" size="sm"
-            class={`min-w-0 flex-1 h-7 px-1 text-(length:--type-xs) font-medium text-muted-foreground ${isName() ? "justify-start" : "justify-center"}`}
+            class={`min-w-0 flex-1 overflow-hidden h-7 px-1 text-(length:--type-xs) font-medium text-muted-foreground ${isName() ? "justify-start" : "justify-center"}`}
             accessibilityLabel={props.label}
             onPress={() => props.onSort(sortKey())}
           >
-            <Text class="truncate text-(length:--type-xs) font-medium text-muted-foreground">{props.label}</Text>
+            <Text class="min-w-0 shrink truncate text-(length:--type-xs) font-medium text-muted-foreground">{props.label}</Text>
             <If when={props.sortState?.key === sortKey()}>
               <Icon name={props.sortState?.dir === "asc" ? "chevron-up" : "chevron-down"} size={12} tone="primary" />
             </If>
