@@ -344,6 +344,16 @@ fn real_desktop_ipc_round_trip_toggles_pause_and_dispatches_resets() {
     assert_eq!(runner.step(), StepOutcome::Continue);
     assert!(runner.is_connected());
 
+    // 4. Flood of non-Quit events never blocks `step()` from completing in bounded time.
+    runner.backend_mut().clear_states();
+    for i in 0..500u32 {
+        runner.backend_mut().events.push_back(VrEvent::Other(i));
+    }
+    assert_eq!(runner.step(), StepOutcome::Continue);
+
+    // 5. Server shutdown is detected proactively on the next idle tick via `drain_unsolicited`.
     server.shutdown().unwrap();
+    assert_eq!(runner.step(), StepOutcome::Continue);
+    assert!(!runner.is_connected());
     let _ = std::fs::remove_dir_all(&tmp);
 }

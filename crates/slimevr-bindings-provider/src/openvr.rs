@@ -20,7 +20,7 @@ const VR_INPUT_ERROR_IPC_ERROR: c_int = 7;
 const VR_EVENT_QUIT: u32 = 700;
 const INVALID_HANDLE: u64 = 0;
 
-const IVR_SYSTEM_FN_TABLE: &[u8] = b"FnTable:IVRSystem_022\0";
+const IVR_SYSTEM_FN_TABLES: [&[u8]; 2] = [b"FnTable:IVRSystem_023\0", b"FnTable:IVRSystem_022\0"];
 const IVR_INPUT_FN_TABLE: &[u8] = b"FnTable:IVRInput_010\0";
 const IVR_APPLICATIONS_FN_TABLE: &[u8] = b"FnTable:IVRApplications_007\0";
 const VR_APPLICATION_ERROR_NONE: c_int = 0;
@@ -36,13 +36,24 @@ type VrGetInitErrorSymbolFn = unsafe extern "C" fn(c_int) -> *const c_char;
 type AddApplicationManifestFn = unsafe extern "C" fn(*const c_char, bool) -> c_int;
 type SetApplicationAutoLaunchFn = unsafe extern "C" fn(*const c_char, bool) -> c_int;
 
-// OpenVR C API `VREvent_t` (eventType is the first u32; total size <= 64 bytes across platforms).
+// OpenVR C API `VREvent_t` (`openvr_capi.h`: `#pragma pack(push, 4)` on Linux/macOS -> 60 bytes;
+// default 8-byte union alignment on Windows -> 64 bytes with `data` at offset 16).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[repr(C, packed(4))]
+struct VrEventRaw {
+    event_type: u32,
+    tracked_device_index: u32,
+    event_age_seconds: f32,
+    data: [u64; 6],
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 #[repr(C)]
 struct VrEventRaw {
     event_type: u32,
     tracked_device_index: u32,
     event_age_seconds: f32,
-    data: [u8; 64],
+    data: [u64; 6],
 }
 
 #[repr(C)]
@@ -77,8 +88,8 @@ struct VrInputFnTable {
         unsafe extern "C" fn(u64, *mut InputDigitalActionDataRaw, u32, u64) -> c_int,
 }
 
-// `PollNextEvent` is at slot 36 in `VR_IVRSystem_FnTable` (IVRSystem_022).
-const IVR_SYSTEM_POLL_NEXT_EVENT_SLOT: usize = 36;
+// `PollNextEvent` is at slot 29 in `VR_IVRSystem_FnTable` (`IVRSystem_022` and `IVRSystem_023`).
+const IVR_SYSTEM_POLL_NEXT_EVENT_SLOT: usize = 29;
 type PollNextEventFn = unsafe extern "C" fn(*mut VrEventRaw, u32) -> bool;
 
 /// Live OpenVR client backed by a dynamically loaded `openvr_api` shared library.
@@ -154,18 +165,22 @@ impl DynamicOpenVr {
         }
 
         let mut iface_err = VR_INIT_ERROR_NONE;
-        // SAFETY: `IVR_SYSTEM_FN_TABLE` is NUL-terminated; `iface_err` is a valid out-pointer.
-        let sys_ptr = unsafe {
-            get_iface(
-                IVR_SYSTEM_FN_TABLE.as_ptr().cast::<c_char>(),
-                &mut iface_err,
-            )
-        };
-        if sys_ptr.is_null() || iface_err != VR_INIT_ERROR_NONE {
+        let mut sys_ptr = std::ptr::null_mut();
+        for table_name in IVR_SYSTEM_FN_TABLES {
+            iface_err = VR_INIT_ERROR_NONE;
+            // SAFETY: `table_name` is NUL-terminated; `iface_err` is a valid out-pointer.
+            let candidate =
+                unsafe { get_iface(table_name.as_ptr().cast::<c_char>(), &mut iface_err) };
+            if !candidate.is_null() && iface_err == VR_INIT_ERROR_NONE {
+                sys_ptr = candidate;
+                break;
+            }
+        }
+        if sys_ptr.is_null() {
             // SAFETY: `VR_InitInternal` succeeded above; shut down before returning error.
             unsafe { shutdown() };
             return Err(format!(
-                "OpenVR IVRSystem_022 unavailable (error {iface_err})"
+                "OpenVR IVRSystem_023/022 unavailable (error {iface_err})"
             ));
         }
 
@@ -378,7 +393,7 @@ impl OpenVrBackend for DynamicOpenVr {
             event_type: 0,
             tracked_device_index: 0,
             event_age_seconds: 0.0,
-            data: [0; 64],
+            data: [0; 6],
         };
         // SAFETY: `raw` is properly initialized and sized for `PollNextEvent`.
         let has_event =
@@ -386,10 +401,11 @@ impl OpenVrBackend for DynamicOpenVr {
         if !has_event {
             return None;
         }
-        if raw.event_type == VR_EVENT_QUIT {
+        let event_type = raw.event_type;
+        if event_type == VR_EVENT_QUIT {
             Some(VrEvent::Quit)
         } else {
-            Some(VrEvent::Other(raw.event_type))
+            Some(VrEvent::Other(event_type))
         }
     }
 
@@ -588,8 +604,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn openvr_retry_error_codes_match_openvr_headers() {
+    fn openvr_retry_error_codes_and_abi_match_openvr_headers() {
         assert_eq!(VR_INPUT_ERROR_IPC_ERROR, 7);
         assert_eq!(VR_INIT_ERROR_INIT_RETRY, 115);
+        assert_eq!(IVR_SYSTEM_POLL_NEXT_EVENT_SLOT, 29);
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            assert_eq!(std::mem::size_of::<VrEventRaw>(), 60);
+            assert_eq!(std::mem::offset_of!(VrEventRaw, data), 12);
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        {
+            assert_eq!(std::mem::size_of::<VrEventRaw>(), 64);
+            assert_eq!(std::mem::offset_of!(VrEventRaw, data), 16);
+        }
     }
 }

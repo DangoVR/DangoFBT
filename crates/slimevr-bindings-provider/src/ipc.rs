@@ -118,6 +118,50 @@ impl RpcTransport for IpcClient {
         self.stream = Some(stream);
         Ok(())
     }
+
+    fn drain_unsolicited(&mut self) -> Result<(), String> {
+        self.pending.clear();
+        let Some(stream) = self.stream.as_mut() else {
+            return Err("IPC client is not connected".to_string());
+        };
+        stream
+            .set_nonblocking(true)
+            .map_err(|e| format!("failed to set nonblocking IPC mode: {e}"))?;
+        let mut outcome = Ok(());
+        loop {
+            match stream.read(&mut self.read_buf) {
+                Ok(0) => {
+                    outcome = Err("IPC peer closed connection".to_string());
+                    break;
+                }
+                Ok(n) => {
+                    if let Err(e) = self.decoder.push(&self.read_buf[..n], |_| {}) {
+                        outcome = Err(format!("IPC frame decode failed: {e:?}"));
+                        break;
+                    }
+                }
+                Err(err)
+                    if matches!(
+                        err.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    break;
+                }
+                Err(err) => {
+                    outcome = Err(format!("IPC read failed: {err}"));
+                    break;
+                }
+            }
+        }
+        let _ = stream.set_nonblocking(false);
+        if outcome.is_err() {
+            self.stream = None;
+            self.decoder = FrameDecoder::new();
+            self.pending.clear();
+        }
+        outcome
+    }
 }
 
 #[cfg(unix)]
@@ -134,6 +178,10 @@ impl PlatformStream {
 
     fn set_read_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()> {
         self.0.set_read_timeout(timeout)
+    }
+
+    fn set_nonblocking(&self, nonblocking: bool) -> std::io::Result<()> {
+        self.0.set_nonblocking(nonblocking)
     }
 
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
@@ -159,6 +207,10 @@ impl PlatformStream {
         self.0.set_read_timeout(timeout)
     }
 
+    fn set_nonblocking(&self, nonblocking: bool) -> std::io::Result<()> {
+        self.0.set_nonblocking(nonblocking)
+    }
+
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         self.0.read(buf)
     }
@@ -179,6 +231,8 @@ mod windows_unix_socket {
     const SOCK_STREAM: c_int = 1;
     const SOL_SOCKET: c_int = 0xffff;
     const SO_RCVTIMEO: c_int = 0x1006;
+    const FIONBIO: c_int = 0x8004_667e_u32 as c_int;
+    const WSAEWOULDBLOCK: c_int = 10035;
     const INVALID_SOCKET: usize = !0usize;
     const SOCKET_ERROR: c_int = -1;
     const UNIX_PATH_MAX: usize = 108;
@@ -208,6 +262,7 @@ mod windows_unix_socket {
             optval: *const u8,
             optlen: c_int,
         ) -> c_int;
+        fn ioctlsocket(s: usize, cmd: c_int, argp: *mut u32) -> c_int;
         fn closesocket(s: usize) -> c_int;
         fn WSAGetLastError() -> c_int;
     }
@@ -280,6 +335,17 @@ mod windows_unix_socket {
             }
         }
 
+        pub(super) fn set_nonblocking(&self, nonblocking: bool) -> std::io::Result<()> {
+            let mut mode: u32 = u32::from(nonblocking);
+            // SAFETY: `ioctlsocket(FIONBIO)` takes a valid `u_long` pointer on Windows x64.
+            let rc = unsafe { ioctlsocket(self.0, FIONBIO, &raw mut mode) };
+            if rc == SOCKET_ERROR {
+                Err(std::io::Error::other("ioctlsocket FIONBIO failed"))
+            } else {
+                Ok(())
+            }
+        }
+
         pub(super) fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
             let cap = buf.len().min(c_int::MAX as usize) as c_int;
             // SAFETY: `buf` is valid for `cap` writable bytes.
@@ -287,6 +353,12 @@ mod windows_unix_socket {
             if n == SOCKET_ERROR {
                 // SAFETY: `WSAGetLastError` reads thread-local Winsock error state.
                 let err = unsafe { WSAGetLastError() };
+                if err == WSAEWOULDBLOCK {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::WouldBlock,
+                        "WSAEWOULDBLOCK",
+                    ));
+                }
                 if err == 10060 {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::TimedOut,

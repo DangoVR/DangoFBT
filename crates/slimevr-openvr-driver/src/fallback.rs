@@ -262,6 +262,8 @@ struct HandState {
     offset: Option<RigidPose>,
     override_needs_liveness: bool,
     divergence_since_ns: Option<u64>,
+    frozen_watch_native_pos: Option<Vec3>,
+    frozen_watch_synth_pos: Option<Vec3>,
     healthy_streak: u8,
     healthy_streak_start_ns: Option<u64>,
     last_healthy_rx_ns: Option<u64>,
@@ -285,6 +287,8 @@ impl HandState {
     fn reset_runtime_tracking(&mut self) {
         self.override_needs_liveness = false;
         self.divergence_since_ns = None;
+        self.frozen_watch_native_pos = None;
+        self.frozen_watch_synth_pos = None;
         self.healthy_streak = 0;
         self.healthy_streak_start_ns = None;
         self.last_healthy_rx_ns = None;
@@ -398,6 +402,8 @@ impl FallbackEngine {
                         FallbackHandState::Overriding | FallbackHandState::Recovering
                     ) {
                         hand.revocation_pending = true;
+                    } else if !hand.revocation_pending {
+                        hand.raw_tainted = false;
                     }
                     hand.reset_runtime_tracking();
                     hand.state = FallbackHandState::Unavailable;
@@ -486,6 +492,8 @@ impl FallbackEngine {
                 FallbackHandState::Overriding | FallbackHandState::Recovering
             ) {
                 hand.revocation_pending = true;
+            } else if !hand.revocation_pending {
+                hand.raw_tainted = false;
             }
             hand.reset_calibration();
             hand.last_bone = None;
@@ -515,6 +523,8 @@ impl FallbackEngine {
                     FallbackHandState::Overriding | FallbackHandState::Recovering
                 ) {
                     self.hands[side].revocation_pending = true;
+                } else if disabled && !self.hands[side].revocation_pending {
+                    self.hands[side].raw_tainted = false;
                 }
                 self.hands[side].reset_calibration();
             } else if ineligible || update.tracking_paused {
@@ -890,6 +900,8 @@ impl FallbackEngine {
                                     hand.calibrated_key = Some(key);
                                     hand.calibration_samples.clear();
                                     hand.reset_runtime_tracking();
+                                    hand.frozen_watch_native_pos = Some(c_standing.pos);
+                                    hand.frozen_watch_synth_pos = Some(c_standing.pos);
                                     hand.state = FallbackHandState::Armed;
                                     hand.reason = FallbackHandReason::None;
                                 } else {
@@ -975,6 +987,30 @@ impl FallbackEngine {
 
                 let hard_loss = native_sample.is_some() && !native_healthy_flags;
                 let disconnected_loss = native_sample.is_some_and(|n| !n.pose.device_is_connected);
+
+                // Track a standstill anchor on the native controller so static arm-length mismatch
+                // never hijacks a live controller merely because the user paused hand movement.
+                let mut native_frozen_while_synth_moved = false;
+                if native_healthy_flags
+                    && !native_stalled
+                    && let Some(n_pose) = native_standing
+                {
+                    let native_moved = hand
+                        .frozen_watch_native_pos
+                        .is_none_or(|anchor_n| vec3_norm(vec3_sub(n_pose.pos, anchor_n)) > 0.02);
+                    if native_moved {
+                        hand.frozen_watch_native_pos = Some(n_pose.pos);
+                        hand.frozen_watch_synth_pos = Some(synth_standing.pos);
+                    } else if let Some(anchor_s) = hand.frozen_watch_synth_pos {
+                        let synth_move_thresh = (0.5 * d_enter).max(0.08);
+                        native_frozen_while_synth_moved =
+                            vec3_norm(vec3_sub(synth_standing.pos, anchor_s)) >= synth_move_thresh;
+                    }
+                } else {
+                    hand.frozen_watch_native_pos = None;
+                    hand.frozen_watch_synth_pos = None;
+                }
+
                 let diverged_now = native_healthy_flags
                     && !native_stalled
                     && divergence_m.is_some_and(|d| d > d_enter);
@@ -993,8 +1029,11 @@ impl FallbackEngine {
                 let native_actively_moving = hand
                     .last_native_decoded
                     .is_some_and(|d| vec3_norm(d.vel_raw) > 0.35);
+                let frozen_diverged = diverged_confirmed
+                    && !native_actively_moving
+                    && native_frozen_while_synth_moved;
 
-                if hard_loss || native_stalled || (diverged_confirmed && !native_actively_moving) {
+                if hard_loss || native_stalled || frozen_diverged {
                     let prev_emitted = hand
                         .last_emitted_standing
                         .or(native_standing)
@@ -1010,7 +1049,7 @@ impl FallbackEngine {
                     // Hard optical loss or explicit RF disconnect recovers cleanly on explicit
                     // reconnect without requiring extra liveness translation proof.
                     hand.override_needs_liveness =
-                        !hard_loss && (native_stalled || diverged_confirmed);
+                        !hard_loss && (native_stalled || frozen_diverged);
                     hand.reason = if disconnected_loss || hard_loss {
                         FallbackHandReason::TrackingLost
                     } else if native_stalled {
@@ -1023,7 +1062,7 @@ impl FallbackEngine {
                     hand.liveness_history.clear();
                     hand.recovery_proven_until_ns = None;
                 } else {
-                    if diverged_confirmed && native_actively_moving {
+                    if diverged_confirmed {
                         hand.reason = FallbackHandReason::NativeModelDisagreement;
                     }
                     return observe_native_passthrough(hand, incoming_loss_intercepted);
@@ -1038,7 +1077,7 @@ impl FallbackEngine {
                         hand.reason = FallbackHandReason::TrackingLost;
                     }
                     if native_healthy_flags
-                        && divergence_m.is_some_and(|d| d < d_exit)
+                        && !native_stalled
                         && let Some(decoded) = hand.last_native_decoded
                     {
                         let gap_ok = hand.last_healthy_rx_ns.is_none_or(|prev| {
@@ -1071,22 +1110,33 @@ impl FallbackEngine {
                             hand.liveness_history.pop_front();
                         }
 
-                        if hand.override_needs_liveness
-                            && prove_correlated_translation(&hand.liveness_history)
-                        {
+                        if prove_correlated_translation(&hand.liveness_history) {
                             hand.recovery_proven_until_ns =
                                 Some(now_ns.saturating_add(RECOVERY_LIVENESS_LATCH_NS));
                         }
 
-                        let liveness_ok = !hand.override_needs_liveness
-                            || hand
-                                .recovery_proven_until_ns
-                                .is_some_and(|until| now_ns <= until);
+                        let proven_live = hand
+                            .recovery_proven_until_ns
+                            .is_some_and(|until| now_ns <= until);
+                        let within_exit_deadzone = divergence_m.is_some_and(|d| d < d_exit);
+                        let sustained_hard_loss_recovery = !hand.override_needs_liveness
+                            && sample.rx_ns.saturating_sub(start) >= 120_000_000
+                            && hand
+                                .liveness_history
+                                .front()
+                                .is_some_and(|&(_, n_first, _)| {
+                                    vec3_norm(vec3_sub(decoded.ref_pos_raw, n_first)) >= 0.015
+                                });
+                        let can_recover = if hand.override_needs_liveness {
+                            proven_live
+                        } else {
+                            within_exit_deadzone || proven_live || sustained_hard_loss_recovery
+                        };
 
                         if hand.healthy_streak >= RECOVERY_MIN_FRAMES
                             && sample.rx_ns.saturating_sub(start) >= RECOVERY_MIN_SPAN_NS
                         {
-                            if liveness_ok {
+                            if can_recover {
                                 if let Some(target_n) = native_standing {
                                     let prev_emitted =
                                         hand.last_emitted_standing.unwrap_or(synth_standing);
@@ -1097,6 +1147,8 @@ impl FallbackEngine {
                                         elig.interpolation,
                                         max_range,
                                     );
+                                    hand.frozen_watch_native_pos = Some(target_n.pos);
+                                    hand.frozen_watch_synth_pos = Some(synth_standing.pos);
                                     hand.state = FallbackHandState::Recovering;
                                     hand.reason = FallbackHandReason::None;
                                 }
@@ -1114,9 +1166,7 @@ impl FallbackEngine {
                 }
             }
             FallbackHandState::Recovering => {
-                let degraded = !native_healthy_flags
-                    || native_stalled
-                    || divergence_m.is_some_and(|d| d > d_enter);
+                let degraded = !native_healthy_flags || native_stalled;
                 if degraded {
                     let prev_emitted = hand.last_emitted_standing.unwrap_or(synth_standing);
                     hand.transition = HandoverCurve::start(
@@ -1127,14 +1177,11 @@ impl FallbackEngine {
                         max_range,
                     );
                     hand.state = FallbackHandState::Overriding;
-                    hand.override_needs_liveness =
-                        native_stalled || divergence_m.is_some_and(|d| d > d_enter);
+                    hand.override_needs_liveness = native_stalled;
                     hand.reason = if native_stalled {
                         FallbackHandReason::Stalled
-                    } else if !native_healthy_flags {
-                        FallbackHandReason::TrackingLost
                     } else {
-                        FallbackHandReason::Diverged
+                        FallbackHandReason::TrackingLost
                     };
                     hand.healthy_streak = 0;
                     hand.healthy_streak_start_ns = None;
@@ -1223,6 +1270,8 @@ impl FallbackEngine {
                 // RunFrame reopens synchronous native forwarding.
                 hand.state = FallbackHandState::Armed;
                 hand.reason = FallbackHandReason::None;
+                hand.frozen_watch_native_pos = Some(target_n.pos);
+                hand.frozen_watch_synth_pos = Some(synth_standing.pos);
                 hand.last_emitted_standing = Some(target_n);
                 hand.last_emitted_quat = Some(target_n.rot);
                 hand.last_native_submitted_seq = native_sample.seq;
@@ -1251,7 +1300,11 @@ impl FallbackEngine {
             .hands
             .iter()
             .find(|h| h.candidate_index == Some(device_index))?;
-        if !hand.raw_tainted && self.hook_status != FallbackHookStatus::Active {
+        if !hand.raw_tainted
+            && (self.hook_status != FallbackHookStatus::Active
+                || !self.is_fallback_enabled()
+                || (!hand.is_suppressing_native() && hand.last_native.is_none()))
+        {
             return None;
         }
         let Some(native) = hand.last_native else {
@@ -1427,6 +1480,7 @@ fn revoke_or_observe_passthrough(
 ) -> Option<ControllerPoseSubmission> {
     if hand.revocation_pending {
         hand.revocation_pending = false;
+        hand.raw_tainted = false;
         // If a fresh native sample exists on this binding (including an explicit disconnect),
         // hand it back immediately; otherwise emit one invalid-pose frame preserving connection.
         if let Some(sample) = hand.last_native
@@ -2153,5 +2207,284 @@ mod tests {
         assert_eq!(subs.len(), 1);
         assert_eq!(subs[0].device_index, 1);
         assert!(!subs[0].pose.pose_is_valid);
+    }
+
+    #[test]
+    fn disabling_fallback_after_override_clears_taint_so_feeder_never_sticks_occluded() {
+        let uni = UniverseTranslation {
+            translation: [0.0; 3],
+            yaw: 0.0,
+        };
+        let mut engine = FallbackEngine::new();
+        engine.set_negotiated(true);
+        engine.set_hook_status(FallbackHookStatus::Active);
+        engine.update_universe(Some(uni));
+        engine.update_candidates(&[ControllerCandidate {
+            side: 0,
+            device_index: 1,
+            serial: "CTRL-LEFT".into(),
+            connected: true,
+        }]);
+        // Before any hook callback arrives for an untainted controller, feeder must pass through
+        // `None` (trusting GetRawTrackedDevicePoses) rather than synthesizing a bogus Occluded frame.
+        assert!(engine.feeder_native_override(1, 1_000_000).is_none());
+
+        engine.mark_self_check_verified_for_test(0);
+        let t0 = 4_000_000_000u64;
+        engine.on_eligibility_update(ready_eligibility(1, 1, t0));
+        let p0 = [0.0, 1.0, 0.0];
+        for i in 0..3u64 {
+            let t = t0 + i * 10_000_000;
+            engine.on_hand_bone(
+                0,
+                HandBoneSample {
+                    pose: RigidPose {
+                        pos: p0,
+                        rot: QUAT_IDENTITY,
+                    },
+                    vel: Some([0.0; 3]),
+                    ang_vel: Some([0.0; 3]),
+                    pose_sequence: i + 1,
+                    calibration_generation: 1,
+                    solved_at_ns: t,
+                    fallback_revision: 1,
+                },
+            );
+            let _ = engine.step(
+                t,
+                &[NativePoseSample {
+                    device_index: 1,
+                    seq: i + 1,
+                    rx_ns: t,
+                    pose: native_pose_standing(p0, QUAT_IDENTITY, [0.0; 3], [0.0; 3], uni),
+                }],
+            );
+        }
+
+        // Trigger optical tracking loss -> enters Overriding and marks raw_tainted = true.
+        let t_lost = t0 + 80_000_000;
+        engine.on_hand_bone(
+            0,
+            HandBoneSample {
+                pose: RigidPose {
+                    pos: [0.1, 1.0, 0.0],
+                    rot: QUAT_IDENTITY,
+                },
+                vel: Some([0.0; 3]),
+                ang_vel: Some([0.0; 3]),
+                pose_sequence: 10,
+                calibration_generation: 1,
+                solved_at_ns: t_lost,
+                fallback_revision: 1,
+            },
+        );
+        let _ = engine.step(
+            t_lost,
+            &[NativePoseSample {
+                device_index: 1,
+                seq: 10,
+                rx_ns: t_lost,
+                pose: FullDriverPose {
+                    device_is_connected: true,
+                    pose_is_valid: false,
+                    tracking_result: TRACKING_RESULT_RUNNING_OUT_OF_RANGE,
+                    ..FullDriverPose::default()
+                },
+            }],
+        );
+        assert_eq!(engine.hands[0].state, FallbackHandState::Overriding);
+        assert!(engine.hands[0].raw_tainted);
+
+        // User disables fallback -> RunFrame disarms hook (Disabled) so no new hook callbacks arrive.
+        let mut disabled = ready_eligibility(2, 1, t0);
+        disabled.fallback_enabled = false;
+        engine.on_eligibility_update(disabled);
+        engine.set_hook_status(FallbackHookStatus::Disabled);
+        let subs = engine.step(t_lost + 10_000_000, &[]);
+        assert_eq!(subs.len(), 1);
+        assert!(!engine.hands[0].raw_tainted);
+
+        // 500 ms later (well past STALL_TIMEOUT_NS) with zero new hook samples: feeder MUST NOT
+        // synthesize a stalled Occluded override; it returns None so raw OpenVR poses flow at full TPS.
+        assert!(
+            engine
+                .feeder_native_override(1, t_lost + 500_000_000)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn arm_length_mismatch_neither_hijacks_live_controller_nor_traps_override_recovery() {
+        let uni = UniverseTranslation {
+            translation: [0.0; 3],
+            yaw: 0.0,
+        };
+        let mut engine = FallbackEngine::new();
+        engine.set_negotiated(true);
+        engine.set_hook_status(FallbackHookStatus::Active);
+        engine.update_universe(Some(uni));
+        engine.update_candidates(&[ControllerCandidate {
+            side: 0,
+            device_index: 1,
+            serial: "CTRL-ARM-MISMATCH".into(),
+            connected: true,
+        }]);
+        engine.mark_self_check_verified_for_test(0);
+
+        let t0 = 5_000_000_000u64;
+        engine.on_eligibility_update(ready_eligibility(1, 1, t0));
+        let p0 = [-0.25, 0.85, 0.0];
+        let mut seq = 1u64;
+        let mut pose_seq = 1u64;
+        for step in 0..3u64 {
+            let t = t0 + step * 10_000_000;
+            engine.on_hand_bone(
+                0,
+                HandBoneSample {
+                    pose: RigidPose {
+                        pos: p0,
+                        rot: QUAT_IDENTITY,
+                    },
+                    vel: Some([0.0; 3]),
+                    ang_vel: Some([0.0; 3]),
+                    pose_sequence: pose_seq,
+                    calibration_generation: 1,
+                    solved_at_ns: t,
+                    fallback_revision: 1,
+                },
+            );
+            pose_seq += 1;
+            let _ = engine.step(
+                t,
+                &[NativePoseSample {
+                    device_index: 1,
+                    seq,
+                    rx_ns: t,
+                    pose: native_pose_standing(p0, QUAT_IDENTITY, [0.0; 3], [0.0; 3], uni),
+                }],
+            );
+            seq += 1;
+        }
+        assert_eq!(engine.hands[0].state, FallbackHandState::Armed);
+
+        // 1. User bends elbow 90 deg and holds controller completely stationary (`vel = 0`),
+        // producing a static 30 cm arm-length mismatch (> d_enter = 20 cm and > d_exit = 14 cm).
+        // Because the live controller moved there together with the arm and paused, it must stay Armed!
+        for step in 1..=20u64 {
+            let t = t0 + 50_000_000 + step * 15_000_000;
+            let frac = (step as f64 / 10.0).min(1.0);
+            let ctrl_pos = [-0.25, 0.85 + 0.35 * frac, -0.35 * frac];
+            let synth_pos = [-0.25, 0.85 + 0.35 * frac, -0.65 * frac]; // 30 cm mismatch when frac == 1.0
+            let vel = if step <= 10 {
+                [0.0, 2.3, -2.3]
+            } else {
+                [0.0; 3]
+            };
+            engine.on_hand_bone(
+                0,
+                HandBoneSample {
+                    pose: RigidPose {
+                        pos: synth_pos,
+                        rot: QUAT_IDENTITY,
+                    },
+                    vel: Some(vel),
+                    ang_vel: Some([0.0; 3]),
+                    pose_sequence: pose_seq,
+                    calibration_generation: 1,
+                    solved_at_ns: t,
+                    fallback_revision: 1,
+                },
+            );
+            pose_seq += 1;
+            let _ = engine.step(
+                t,
+                &[NativePoseSample {
+                    device_index: 1,
+                    seq,
+                    rx_ns: t,
+                    pose: native_pose_standing(ctrl_pos, QUAT_IDENTITY, vel, [0.0; 3], uni),
+                }],
+            );
+            seq += 1;
+        }
+        assert_eq!(engine.hands[0].state, FallbackHandState::Armed);
+
+        // 2. Genuine optical loss occurs -> enters Overriding (TrackingLost).
+        let t_lost = t0 + 400_000_000;
+        engine.on_hand_bone(
+            0,
+            HandBoneSample {
+                pose: RigidPose {
+                    pos: [-0.25, 1.20, -0.65],
+                    rot: QUAT_IDENTITY,
+                },
+                vel: Some([0.0; 3]),
+                ang_vel: Some([0.0; 3]),
+                pose_sequence: pose_seq,
+                calibration_generation: 1,
+                solved_at_ns: t_lost,
+                fallback_revision: 1,
+            },
+        );
+        pose_seq += 1;
+        let _ = engine.step(
+            t_lost,
+            &[NativePoseSample {
+                device_index: 1,
+                seq,
+                rx_ns: t_lost,
+                pose: FullDriverPose {
+                    device_is_connected: true,
+                    pose_is_valid: false,
+                    tracking_result: TRACKING_RESULT_RUNNING_OUT_OF_RANGE,
+                    ..FullDriverPose::default()
+                },
+            }],
+        );
+        seq += 1;
+        assert_eq!(engine.hands[0].state, FallbackHandState::Overriding);
+
+        // 3. Controller regains tracking while STILL having the 30 cm arm-length mismatch
+        // (`divergence_m = 0.30 > d_exit = 0.14`), and user moves arm coherently -> must recover
+        // cleanly back to Armed without bouncing or getting stuck in Overriding!
+        for step in 0..40u64 {
+            let t = t_lost + 20_000_000 + step * 12_000_000;
+            let dx = 0.012 * (step as f64);
+            let ctrl_pos = [-0.25 + dx, 1.20, -0.35];
+            let synth_pos = [-0.25 + dx, 1.20, -0.65];
+            engine.on_hand_bone(
+                0,
+                HandBoneSample {
+                    pose: RigidPose {
+                        pos: synth_pos,
+                        rot: QUAT_IDENTITY,
+                    },
+                    vel: Some([1.0, 0.0, 0.0]),
+                    ang_vel: Some([0.0; 3]),
+                    pose_sequence: pose_seq,
+                    calibration_generation: 1,
+                    solved_at_ns: t,
+                    fallback_revision: 1,
+                },
+            );
+            pose_seq += 1;
+            let _ = engine.step(
+                t,
+                &[NativePoseSample {
+                    device_index: 1,
+                    seq,
+                    rx_ns: t,
+                    pose: native_pose_standing(
+                        ctrl_pos,
+                        QUAT_IDENTITY,
+                        [1.0, 0.0, 0.0],
+                        [0.0; 3],
+                        uni,
+                    ),
+                }],
+            );
+            seq += 1;
+        }
+        assert_eq!(engine.hands[0].state, FallbackHandState::Armed);
     }
 }

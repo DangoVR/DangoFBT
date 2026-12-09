@@ -5,6 +5,8 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -64,6 +66,12 @@ std::array<std::atomic<vr::IVRServerDriverHost*>, vr::k_unMaxTrackedDeviceCount>
 std::array<std::atomic<int32_t>, vr::k_unMaxTrackedDeviceCount> g_native_forward_inflight{};
 std::atomic<SlimeVrDriverRuntime*> g_runtime_ptr{nullptr};
 std::mutex g_hook_install_mutex;
+
+uint64_t monotonic_now_ns() {
+    const auto now = std::chrono::steady_clock::now().time_since_epoch();
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(now).count());
+}
 
 vr::DriverPose_t to_openvr_full_pose(const CFullDriverPose& src) {
     vr::DriverPose_t dst{};
@@ -441,6 +449,7 @@ public:
 
     vr::EVRInitError Activate(uint32_t unObjectId) override {
         object_id_.store(unObjectId, std::memory_order_release);
+        reset_battery_cache();
         if (unObjectId < 64) {
             g_own_virtual_mask.fetch_or(1ULL << unObjectId, std::memory_order_acq_rel);
         }
@@ -475,6 +484,7 @@ public:
         const auto prev = object_id_.exchange(
             vr::k_unTrackedDeviceIndexInvalid,
             std::memory_order_acq_rel);
+        reset_battery_cache();
         if (prev < 64) {
             g_own_virtual_mask.fetch_and(~(1ULL << prev), std::memory_order_acq_rel);
         }
@@ -502,10 +512,43 @@ public:
         return to_openvr_pose(raw);
     }
 
+    void update_battery_if_changed(
+        vr::CVRPropertyHelpers* props,
+        vr::PropertyContainerHandle_t container,
+        float battery_pct,
+        bool charging) {
+        if (!battery_initialized_) {
+            props->SetBoolProperty(container, vr::Prop_DeviceProvidesBatteryStatus_Bool, true);
+            props->SetBoolProperty(container, vr::Prop_DeviceIsCharging_Bool, charging);
+            props->SetFloatProperty(container, vr::Prop_DeviceBatteryPercentage_Float, battery_pct);
+            battery_initialized_ = true;
+            last_charging_ = charging;
+            last_battery_pct_ = battery_pct;
+            return;
+        }
+        if (charging != last_charging_) {
+            props->SetBoolProperty(container, vr::Prop_DeviceIsCharging_Bool, charging);
+            last_charging_ = charging;
+        }
+        if (std::fabs(battery_pct - last_battery_pct_) >= 0.001f) {
+            props->SetFloatProperty(container, vr::Prop_DeviceBatteryPercentage_Float, battery_pct);
+            last_battery_pct_ = battery_pct;
+        }
+    }
+
 private:
+    void reset_battery_cache() {
+        battery_initialized_ = false;
+        last_charging_ = false;
+        last_battery_pct_ = -1.0f;
+    }
+
     uint8_t body_part_;
     SlimeVrDriverRuntime* runtime_;
     std::atomic<vr::TrackedDeviceIndex_t> object_id_{vr::k_unTrackedDeviceIndexInvalid};
+    bool battery_initialized_ = false;
+    bool last_charging_ = false;
+    float last_battery_pct_ = -1.0f;
 };
 
 class OpenVrProvider final : public vr::IServerTrackedDeviceProvider {
@@ -572,6 +615,7 @@ public:
         }
         g_own_virtual_mask.store(0, std::memory_order_release);
         cached_candidates_.clear();
+        feeder_prop_cache_ = {};
         hmd_ready_ = false;
         VR_CLEANUP_SERVER_DRIVER_CONTEXT();
     }
@@ -588,9 +632,12 @@ public:
             while (host->PollNextEvent(&event, sizeof(event))) {
                 if (event.eventType == vr::VREvent_TrackedDeviceActivated ||
                     event.eventType == vr::VREvent_TrackedDeviceDeactivated ||
-                    event.eventType == vr::VREvent_TrackedDeviceUpdated ||
                     event.eventType == vr::VREvent_TrackedDeviceRoleChanged) {
                     candidate_scan_dirty_ = true;
+                    if (event.trackedDeviceIndex < vr::k_unMaxTrackedDeviceCount) {
+                        std::lock_guard<std::mutex> cache_lock(feeder_prop_mutex_);
+                        feeder_prop_cache_[event.trackedDeviceIndex] = FeederSlotPropCache{};
+                    }
                     if (event.eventType == vr::VREvent_TrackedDeviceDeactivated &&
                         event.trackedDeviceIndex < vr::k_unMaxTrackedDeviceCount) {
                         const uint64_t bit = 1ULL << event.trackedDeviceIndex;
@@ -966,31 +1013,28 @@ private:
         if (self == nullptr) {
             return;
         }
-        vr::TrackedDeviceIndex_t object_id = vr::k_unTrackedDeviceIndexInvalid;
-        {
-            std::lock_guard<std::mutex> lock(self->devices_mutex_);
-            auto it = self->devices_.find(body_part);
-            if (it != self->devices_.end()) {
-                object_id = it->second->object_id();
-            }
-        }
-        if (object_id == vr::k_unTrackedDeviceIndexInvalid) {
-            return;
-        }
         auto* props = vr::VRProperties();
         if (props == nullptr) {
             return;
         }
-        const auto container = props->TrackedDeviceToPropertyContainer(object_id);
-        if (!props->GetBoolProperty(container, vr::Prop_DeviceProvidesBatteryStatus_Bool)) {
-            props->SetBoolProperty(container, vr::Prop_DeviceProvidesBatteryStatus_Bool, true);
+        std::lock_guard<std::mutex> lock(self->devices_mutex_);
+        auto it = self->devices_.find(body_part);
+        if (it == self->devices_.end()) {
+            return;
         }
-        props->SetBoolProperty(container, vr::Prop_DeviceIsCharging_Bool, charging != 0);
-        props->SetFloatProperty(container, vr::Prop_DeviceBatteryPercentage_Float, battery_pct);
+        const vr::TrackedDeviceIndex_t object_id = it->second->object_id();
+        if (object_id == vr::k_unTrackedDeviceIndexInvalid) {
+            return;
+        }
+        const auto container = props->TrackedDeviceToPropertyContainer(object_id);
+        if (container == vr::k_ulInvalidPropertyContainer) {
+            return;
+        }
+        it->second->update_battery_if_changed(props, container, battery_pct, charging != 0);
     }
 
     static uint32_t cb_get_raw_poses(
-        void* /*ctx*/,
+        void* ctx,
         CFeederPoseSample* out_poses,
         uint32_t max_count,
         uint64_t* out_universe_id,
@@ -998,7 +1042,8 @@ private:
         if (out_has_universe != nullptr) {
             *out_has_universe = 0;
         }
-        if (out_poses == nullptr || max_count == 0) {
+        auto* self = static_cast<OpenVrProvider*>(ctx);
+        if (self == nullptr || out_poses == nullptr || max_count == 0) {
             return 0;
         }
         auto* host = vr::VRServerDriverHost();
@@ -1009,16 +1054,31 @@ private:
 
         std::array<vr::TrackedDevicePose_t, vr::k_unMaxTrackedDeviceCount> poses{};
         host->GetRawTrackedDevicePoses(0.0f, poses.data(), static_cast<uint32_t>(poses.size()));
+        const uint64_t own_mask = g_own_virtual_mask.load(std::memory_order_acquire);
+        const uint64_t now_ns = monotonic_now_ns();
+        constexpr uint64_t kBatteryPollIntervalNs = 100ULL * 1000ULL * 1000ULL;
+        constexpr uint64_t kUniversePollIntervalNs = 250ULL * 1000ULL * 1000ULL;
 
-        const auto hmd_container =
-            props->TrackedDeviceToPropertyContainer(vr::k_unTrackedDeviceIndex_Hmd);
-        if (hmd_container != vr::k_ulInvalidPropertyContainer) {
-            vr::ETrackedPropertyError err = vr::TrackedProp_Success;
-            const uint64_t uni =
-                props->GetUint64Property(hmd_container, vr::Prop_CurrentUniverseId_Uint64, &err);
-            if (err == vr::TrackedProp_Success && out_universe_id != nullptr &&
+        {
+            std::lock_guard<std::mutex> cache_lock(self->feeder_prop_mutex_);
+            if (!self->universe_cached_ ||
+                now_ns - self->last_universe_poll_ns_ >= kUniversePollIntervalNs) {
+                self->last_universe_poll_ns_ = now_ns;
+                const auto hmd_container =
+                    props->TrackedDeviceToPropertyContainer(vr::k_unTrackedDeviceIndex_Hmd);
+                if (hmd_container != vr::k_ulInvalidPropertyContainer) {
+                    vr::ETrackedPropertyError err = vr::TrackedProp_Success;
+                    const uint64_t uni = props->GetUint64Property(
+                        hmd_container, vr::Prop_CurrentUniverseId_Uint64, &err);
+                    if (err == vr::TrackedProp_Success) {
+                        self->cached_universe_id_ = uni;
+                        self->universe_cached_ = true;
+                    }
+                }
+            }
+            if (self->universe_cached_ && out_universe_id != nullptr &&
                 out_has_universe != nullptr) {
-                *out_universe_id = uni;
+                *out_universe_id = self->cached_universe_id_;
                 *out_has_universe = 1;
             }
         }
@@ -1026,25 +1086,59 @@ private:
         uint32_t written = 0;
         const uint32_t limit =
             max_count < vr::k_unMaxTrackedDeviceCount ? max_count : vr::k_unMaxTrackedDeviceCount;
+        std::lock_guard<std::mutex> cache_lock(self->feeder_prop_mutex_);
         for (uint32_t index = 0; index < limit; ++index) {
-            const auto container = props->TrackedDeviceToPropertyContainer(index);
-            if (container == vr::k_ulInvalidPropertyContainer) {
+            if ((own_mask & (1ULL << index)) != 0) {
                 continue;
             }
             const vr::TrackedDevicePose_t& p = poses[index];
+            FeederSlotPropCache& slot_cache = self->feeder_prop_cache_[index];
+            if (!p.bDeviceIsConnected && !slot_cache.ever_connected) {
+                continue;
+            }
+            const auto container = props->TrackedDeviceToPropertyContainer(index);
+            if (container == vr::k_ulInvalidPropertyContainer) {
+                slot_cache = FeederSlotPropCache{};
+                continue;
+            }
+            if (slot_cache.container != container ||
+                slot_cache.device_class == vr::TrackedDeviceClass_Invalid) {
+                slot_cache = FeederSlotPropCache{};
+                slot_cache.container = container;
+                slot_cache.device_class =
+                    props->GetInt32Property(container, vr::Prop_DeviceClass_Int32);
+            }
+            if (slot_cache.device_class == vr::TrackedDeviceClass_Invalid) {
+                continue;
+            }
+            if (p.bDeviceIsConnected) {
+                slot_cache.ever_connected = true;
+            }
             CFeederPoseSample sample{};
             sample.device_index = index;
-            sample.device_class = props->GetInt32Property(container, vr::Prop_DeviceClass_Int32);
+            sample.device_class = slot_cache.device_class;
             sample.tracking_result = static_cast<int32_t>(p.eTrackingResult);
             sample.device_is_connected = p.bDeviceIsConnected ? 1 : 0;
             sample.pose_is_valid = p.bPoseIsValid ? 1 : 0;
-            if (p.bDeviceIsConnected &&
-                props->GetBoolProperty(container, vr::Prop_DeviceProvidesBatteryStatus_Bool)) {
-                sample.has_battery = 1;
-                sample.is_charging =
-                    props->GetBoolProperty(container, vr::Prop_DeviceIsCharging_Bool) ? 1 : 0;
-                sample.battery_percentage =
-                    props->GetFloatProperty(container, vr::Prop_DeviceBatteryPercentage_Float);
+            if (p.bDeviceIsConnected) {
+                if (!slot_cache.battery_checked ||
+                    now_ns - slot_cache.last_battery_poll_ns >= kBatteryPollIntervalNs) {
+                    slot_cache.battery_checked = true;
+                    slot_cache.last_battery_poll_ns = now_ns;
+                    slot_cache.provides_battery = props->GetBoolProperty(
+                        container, vr::Prop_DeviceProvidesBatteryStatus_Bool);
+                    if (slot_cache.provides_battery) {
+                        slot_cache.is_charging = props->GetBoolProperty(
+                            container, vr::Prop_DeviceIsCharging_Bool);
+                        slot_cache.battery_percentage = props->GetFloatProperty(
+                            container, vr::Prop_DeviceBatteryPercentage_Float);
+                    }
+                }
+                if (slot_cache.provides_battery) {
+                    sample.has_battery = 1;
+                    sample.is_charging = slot_cache.is_charging ? 1 : 0;
+                    sample.battery_percentage = slot_cache.battery_percentage;
+                }
             }
             for (int r = 0; r < 3; ++r) {
                 for (int c = 0; c < 4; ++c) {
@@ -1143,11 +1237,27 @@ private:
         cb(user_data, json.c_str(), path.c_str());
     }
 
+    struct FeederSlotPropCache {
+        vr::PropertyContainerHandle_t container = vr::k_ulInvalidPropertyContainer;
+        int32_t device_class = vr::TrackedDeviceClass_Invalid;
+        bool ever_connected = false;
+        bool battery_checked = false;
+        bool provides_battery = false;
+        bool is_charging = false;
+        float battery_percentage = 0.0f;
+        uint64_t last_battery_poll_ns = 0;
+    };
+
     SlimeVrDriverRuntime* runtime_ = nullptr;
     bool hmd_ready_ = false;
     bool candidate_scan_dirty_ = true;
     uint32_t candidate_scan_countdown_ = 0;
     std::vector<CachedCandidate> cached_candidates_;
+    std::mutex feeder_prop_mutex_;
+    std::array<FeederSlotPropCache, vr::k_unMaxTrackedDeviceCount> feeder_prop_cache_{};
+    bool universe_cached_ = false;
+    uint64_t cached_universe_id_ = 0;
+    uint64_t last_universe_poll_ns_ = 0;
     std::mutex devices_mutex_;
     std::unordered_map<uint8_t, std::unique_ptr<VirtualTrackerDevice>> devices_;
 };

@@ -27,6 +27,7 @@ pub const ACTION_SET_PATH: &str = "/actions/main";
 pub const POLL_INTERVAL: Duration = Duration::from_millis(33);
 
 const PAUSE_QUERY_TIMEOUT: Duration = Duration::from_millis(500);
+const MAX_EVENTS_PER_STEP: usize = 64;
 
 const MANIFEST_VRMANIFEST: &str = include_str!("../resources/manifest.vrmanifest");
 const ACTION_MANIFEST_JSON: &str = include_str!("../resources/action_manifest.json");
@@ -106,6 +107,9 @@ pub trait RpcTransport {
     fn send_bundle(&mut self, payload: &[u8]) -> Result<(), String>;
     fn recv_bundle(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, String>;
     fn reconnect(&mut self) -> Result<(), String>;
+    fn drain_unsolicited(&mut self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// Outcome of a single polling tick.
@@ -195,14 +199,22 @@ impl<B: OpenVrBackend, T: RpcTransport> BindingsRunner<B, T> {
 
     /// Executes one ~30 Hz polling iteration.
     pub fn step(&mut self) -> StepOutcome {
-        while let Some(event) = self.backend.poll_event() {
+        for _ in 0..MAX_EVENTS_PER_STEP {
+            let Some(event) = self.backend.poll_event() else {
+                break;
+            };
             if event == VrEvent::Quit {
                 return StepOutcome::Quit;
             }
         }
 
+        if self.connected && self.transport.drain_unsolicited().is_err() {
+            self.connected = false;
+        }
+
         if !self.connected && self.transport.reconnect().is_ok() {
             self.connected = true;
+            let _ = self.transport.drain_unsolicited();
             log_stdout_info("Reconnected to SlimeVRRpc IPC");
         }
 

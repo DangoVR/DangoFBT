@@ -61,6 +61,28 @@ impl SharedState {
         self.stop.load(Ordering::Acquire)
     }
 
+    fn sleep_duration_or_stop(&self, duration: Duration) -> bool {
+        let deadline = Instant::now() + duration;
+        let Ok(mut guard) = self.wake_lock.lock() else {
+            return true;
+        };
+        loop {
+            if self.stop.load(Ordering::Acquire) {
+                return true;
+            }
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                return false;
+            };
+            if remaining.is_zero() {
+                return false;
+            }
+            let Ok((next_guard, _)) = self.wake_cv.wait_timeout(guard, remaining) else {
+                return true;
+            };
+            guard = next_guard;
+        }
+    }
+
     fn enqueue_outbound(&self, bundle: Vec<u8>) {
         if bundle.is_empty() {
             return;
@@ -200,13 +222,7 @@ impl DriverRuntime {
             .map(|mut q| std::mem::take(&mut *q))
             .unwrap_or_default();
 
-        let candidates = if hmd_ready {
-            self.shared.host.get_controller_candidates()
-        } else {
-            Vec::new()
-        };
-
-        let (handshake_bundle, pre_hook) = {
+        let (handshake_bundle, wants_candidates) = {
             let Ok(mut core) = self.shared.core.lock() else {
                 return;
             };
@@ -215,11 +231,23 @@ impl DriverRuntime {
             } else {
                 None
             };
-            if hmd_ready {
+            (handshake, hmd_ready && core.wants_fallback_hook())
+        };
+
+        let candidates = if wants_candidates {
+            self.shared.host.get_controller_candidates()
+        } else {
+            Vec::new()
+        };
+
+        let pre_hook = {
+            let Ok(mut core) = self.shared.core.lock() else {
+                return;
+            };
+            if wants_candidates {
                 core.update_controller_candidates(&candidates);
             }
-            let hook = core.fallback_hook_sync();
-            (handshake, hook)
+            core.fallback_hook_sync()
         };
 
         let hook_status = self.shared.host.sync_fallback_hook(pre_hook);
@@ -394,14 +422,19 @@ fn run_ipc_loop(shared: Arc<SharedState>) {
             }
 
             for frame in received_frames {
-                let actions = {
+                let (actions, became_ready) = {
                     let Ok(mut core) = shared.core.lock() else {
                         break;
                     };
-                    core.handle_server_bundle(&frame)
+                    let was_ready = core.is_handshake_accepted();
+                    let actions = core.handle_server_bundle(&frame);
+                    let now_ready = core.is_handshake_accepted();
+                    (actions, !was_ready && now_ready)
                 };
                 shared.dispatch_actions(actions, Some(&writer));
-                shared.wake_all();
+                if became_ready {
+                    shared.wake_all();
+                }
             }
         }
 
@@ -510,7 +543,7 @@ fn run_feeder_loop(shared: Arc<SharedState>) {
         let elapsed = tick_start.elapsed();
         if let Some(remaining) = FEEDER_INTERVAL.checked_sub(elapsed)
             && !remaining.is_zero()
-            && shared.wait_or_stop(remaining)
+            && shared.sleep_duration_or_stop(remaining)
         {
             break;
         }
