@@ -1026,6 +1026,10 @@ pub enum DriverMessage<'a> {
         pose: &'a PoseFrame,
         mask: BoneMask,
         sync: Option<SkeletonSyncMeta>,
+        /// Pure-IMU un-leaded FK hand poses (`[LeftHand, RightHand]`) sent in a dedicated
+        /// trailing field when `EXT_FALLBACK_V1` is active so main-skeleton `pose` is never
+        /// overwritten by FK fallback kinematics.
+        fallback_hands: [Option<slimevr_domain::BoneState>; 2],
     },
     BoneBatteryUpdate {
         bone: Bone,
@@ -1070,6 +1074,7 @@ pub enum DecodedDriverMessage {
     SkeletonUpdate {
         bones: Vec<DriverBonePose>,
         sync: Option<SkeletonSyncMeta>,
+        fallback_hands: Vec<DriverBonePose>,
     },
     BoneBatteryUpdate {
         bone: Bone,
@@ -2063,7 +2068,12 @@ fn encode_driver_headers(b: &mut FbBuilder, messages: &[DriverOutgoing<'_>]) -> 
                 DriverMessage::AddTrackerResponse { status, tracker_id } => {
                     (5u8, b.table([Byte(status as u8), Short(tracker_id)]))
                 }
-                DriverMessage::SkeletonUpdate { pose, mask, sync } => {
+                DriverMessage::SkeletonUpdate {
+                    pose,
+                    mask,
+                    sync,
+                    fallback_hands,
+                } => {
                     let mut bones = [0usize; slimevr_domain::BONE_COUNT];
                     let mut count = 0;
                     for bone in Bone::ALL {
@@ -2075,12 +2085,30 @@ fn encode_driver_headers(b: &mut FbBuilder, messages: &[DriverOutgoing<'_>]) -> 
                     }
                     let bones = Ref(b.vector(&bones[..count]));
                     let table = if let Some(sync) = sync {
+                        let mut fb_bones = [0usize; 2];
+                        let mut fb_count = 0;
+                        for (side, hand_bone) in
+                            [(0usize, Bone::LeftHand), (1usize, Bone::RightHand)]
+                        {
+                            if let Some(state) = fallback_hands[side]
+                                && let Some(part) = WireVersion::Rewrite.body_part(hand_bone)
+                            {
+                                fb_bones[fb_count] = encode_masked_bone(b, part, &state, mask);
+                                fb_count += 1;
+                            }
+                        }
+                        let fb_field = if fb_count > 0 {
+                            Ref(b.vector(&fb_bones[..fb_count]))
+                        } else {
+                            Absent
+                        };
                         b.table([
                             bones,
                             Quad(sync.pose_sequence),
                             Quad(sync.calibration_generation),
                             Quad(sync.solved_at_ns),
                             Quad(sync.fallback_revision),
+                            fb_field,
                         ])
                     } else {
                         b.table([bones])
@@ -2708,7 +2736,27 @@ pub fn decode_driver_messages(payload: &[u8]) -> Result<Vec<DecodedDriverOutgoin
                     (None, None, None, None) => None,
                     _ => return Err(INVALID),
                 };
-                DecodedDriverMessage::SkeletonUpdate { bones, sync }
+                let mut fallback_hands = Vec::new();
+                for bone_entry in table.tables(5)? {
+                    let bone = bone_entry?;
+                    if let Some(part) = WireVersion::Rewrite.bone(bone.u8(0)?) {
+                        fallback_hands.push(DriverBonePose {
+                            bone: part,
+                            length: bone.floats::<1>(1)?.map(|[len]| len),
+                            rotation: bone.floats(2)?,
+                            orientation: bone.floats(3)?,
+                            head: bone.floats(4)?,
+                            tail: bone.floats(5)?,
+                            linear_velocity: bone.floats(6)?,
+                            angular_velocity: bone.floats(7)?,
+                        });
+                    }
+                }
+                DecodedDriverMessage::SkeletonUpdate {
+                    bones,
+                    sync,
+                    fallback_hands,
+                }
             }
             10 => {
                 let Some(bone) = WireVersion::Rewrite.bone(table.u8(0)?) else {
@@ -3261,6 +3309,7 @@ mod tests {
                     pose: &pose,
                     mask,
                     sync: None,
+                    fallback_hands: [None; 2],
                 },
             },
             DriverOutgoing {
@@ -3303,8 +3352,13 @@ mod tests {
             }
         );
         match &decoded_resp[3].message {
-            DecodedDriverMessage::SkeletonUpdate { bones, sync } => {
+            DecodedDriverMessage::SkeletonUpdate {
+                bones,
+                sync,
+                fallback_hands,
+            } => {
                 assert_eq!(*sync, None);
+                assert!(fallback_hands.is_empty());
                 let hip = bones.iter().find(|b| b.bone == Bone::Hip).unwrap();
                 assert_eq!(hip.head, Some([0.0, 1.0, 0.0]));
                 assert_eq!(hip.tail, Some([0.0, 0.75, 0.0]));
@@ -3652,6 +3706,7 @@ mod tests {
                 pose: &pose,
                 mask: full_mask,
                 sync: None,
+                fallback_hands: [None; 2],
             },
         }]);
         let decoded_full = decode_driver_messages(&encoded_full).unwrap();
@@ -3682,6 +3737,7 @@ mod tests {
                 pose: &pose,
                 mask: no_vel_mask,
                 sync: None,
+                fallback_hands: [None; 2],
             },
         }]);
         let decoded_no_vel = decode_driver_messages(&encoded_no_vel).unwrap();
@@ -4276,6 +4332,7 @@ mod tests {
                     pose: &pose,
                     mask: BoneMask::all(),
                     sync: Some(sync),
+                    fallback_hands: [Some(pose.bones[Bone::LeftHand.index()]), None],
                 },
             },
         ];
@@ -4298,9 +4355,12 @@ mod tests {
             DecodedDriverMessage::SkeletonUpdate {
                 bones,
                 sync: decoded_sync,
+                fallback_hands,
             } => {
                 assert_eq!(*decoded_sync, Some(sync));
                 assert!(bones.iter().any(|b| b.bone == Bone::LeftHand));
+                assert_eq!(fallback_hands.len(), 1);
+                assert_eq!(fallback_hands[0].bone, Bone::LeftHand);
             }
             other => panic!("expected SkeletonUpdate, got {other:?}"),
         }

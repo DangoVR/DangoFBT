@@ -107,6 +107,18 @@ pub struct FeederDeviceMeta {
     pub controller_type: String,
 }
 
+/// Synchronization parameters for the C++ `TrackedDevicePoseUpdated` mailbox/suppression hook.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FallbackHookSync {
+    pub arm_hook: bool,
+    pub managed_indices: [Option<u32>; 2],
+    /// Sides actively in `Overriding` or `Recovering` — suppress forwarding native poses.
+    pub suppress_native: [bool; 2],
+    /// Sides in `Armed` (calibrated & ready) — suppress native loss/disconnect frames immediately
+    /// inside the hook so SteamVR sees zero disconnect flicker before `RunFrame` takes over.
+    pub intercept_loss: [bool; 2],
+}
+
 /// Host abstraction implemented by `FfiHost` (C++ OpenVR adapter) and test mocks.
 pub trait DriverHost: Send + Sync {
     fn add_virtual_tracker(&self, bone: Bone, serial: &str, tracker_role: &str) -> bool;
@@ -120,12 +132,8 @@ pub trait DriverHost: Send + Sync {
     /// Submits a controller pose via the original pre-hook `TrackedDevicePoseUpdated` pointer.
     fn submit_controller_pose(&self, _device_index: u32, _pose: &FullDriverPose) {}
 
-    /// Arms or disarms the native controller pose hook for `managed_indices` and returns hook status.
-    fn sync_fallback_hook(
-        &self,
-        _arm_hook: bool,
-        _managed_indices: [Option<u32>; 2],
-    ) -> FallbackHookStatus {
+    /// Arms/disarms and updates capture/suppression masks for the native controller pose hook.
+    fn sync_fallback_hook(&self, _sync: FallbackHookSync) -> FallbackHookStatus {
         FallbackHookStatus::Disabled
     }
 
@@ -234,6 +242,20 @@ impl DriverCore {
     }
 
     #[must_use]
+    pub fn fallback_hook_sync(&self) -> FallbackHookSync {
+        let arm_hook = self.wants_fallback_hook();
+        if !arm_hook {
+            return FallbackHookSync::default();
+        }
+        FallbackHookSync {
+            arm_hook: true,
+            managed_indices: self.fallback.managed_device_indices(),
+            suppress_native: self.fallback.suppress_native_sides(),
+            intercept_loss: self.fallback.intercept_loss_sides(),
+        }
+    }
+
+    #[must_use]
     pub fn is_steamvr_ready(&self) -> bool {
         self.steamvr_ready
     }
@@ -332,8 +354,16 @@ impl DriverCore {
     }
 
     /// Drains virtual trackers queued for `TrackedDeviceAdded` on `RunFrame`.
+    /// Never emits virtual hand trackers while controller tracking fallback is enabled.
     pub fn take_pending_adds(&mut self) -> Vec<(Bone, &'static str, &'static str)> {
-        std::mem::take(&mut self.pending_adds)
+        let mut adds = std::mem::take(&mut self.pending_adds);
+        if self.fallback.is_fallback_enabled() {
+            adds.retain(|(bone, _, _)| !matches!(bone, Bone::LeftHand | Bone::RightHand));
+            self.virtual_trackers.retain(|bone, state| {
+                state.activated || !matches!(bone, Bone::LeftHand | Bone::RightHand)
+            });
+        }
+        adds
     }
 
     /// Marks `bone` activated and returns its staged pose + any pending battery to replay.
@@ -513,56 +543,70 @@ impl DriverCore {
                             }
                         }
                     }
-                    DecodedDriverMessage::SkeletonUpdate { bones, sync } => {
+                    DecodedDriverMessage::SkeletonUpdate {
+                        bones,
+                        sync,
+                        fallback_hands,
+                    } => {
                         let universe = self.current_universe.map(|(_, u)| u);
-                        for bone_pose in bones {
-                            // Feed solved hand bones to fallback BEFORE checking virtual tracker routing.
-                            if let (Some(sync), Some(side)) =
-                                (sync, hand_side_for_bone(bone_pose.bone))
-                                && let (Some(tail), Some(rot)) =
-                                    (bone_pose.tail, bone_pose.orientation.or(bone_pose.rotation))
-                                && let Some(q) = quat_normalize([
-                                    sanitize_f64(f64::from(rot[3])),
-                                    sanitize_f64(f64::from(rot[0])),
-                                    sanitize_f64(f64::from(rot[1])),
-                                    sanitize_f64(f64::from(rot[2])),
-                                ])
-                            {
-                                let vel = bone_pose.linear_velocity.map(|v| {
-                                    [
-                                        sanitize_f64(f64::from(v[0])),
-                                        sanitize_f64(f64::from(v[1])),
-                                        sanitize_f64(f64::from(v[2])),
-                                    ]
-                                });
-                                let ang_vel = bone_pose.angular_velocity.map(|w| {
-                                    [
-                                        sanitize_f64(f64::from(w[0])),
-                                        sanitize_f64(f64::from(w[1])),
-                                        sanitize_f64(f64::from(w[2])),
-                                    ]
-                                });
-                                self.fallback.on_hand_bone(
-                                    side,
-                                    HandBoneSample {
-                                        pose: RigidPose {
-                                            pos: [
-                                                sanitize_f64(f64::from(tail[0])),
-                                                sanitize_f64(f64::from(tail[1])),
-                                                sanitize_f64(f64::from(tail[2])),
-                                            ],
-                                            rot: q,
+                        // Feed dedicated pure-IMU FK hand poses into fallback (never falls back to
+                        // controller-anchored main-skeleton wrist poses when dedicated FK payload exists).
+                        let fb_source = if !fallback_hands.is_empty() {
+                            fallback_hands.as_slice()
+                        } else {
+                            bones.as_slice()
+                        };
+                        if let Some(sync) = sync {
+                            for bone_pose in fb_source {
+                                if let Some(side) = hand_side_for_bone(bone_pose.bone)
+                                    && let (Some(tail), Some(rot)) = (
+                                        bone_pose.tail,
+                                        bone_pose.orientation.or(bone_pose.rotation),
+                                    )
+                                    && let Some(q) = quat_normalize([
+                                        sanitize_f64(f64::from(rot[3])),
+                                        sanitize_f64(f64::from(rot[0])),
+                                        sanitize_f64(f64::from(rot[1])),
+                                        sanitize_f64(f64::from(rot[2])),
+                                    ])
+                                {
+                                    let vel = bone_pose.linear_velocity.map(|v| {
+                                        [
+                                            sanitize_f64(f64::from(v[0])),
+                                            sanitize_f64(f64::from(v[1])),
+                                            sanitize_f64(f64::from(v[2])),
+                                        ]
+                                    });
+                                    let ang_vel = bone_pose.angular_velocity.map(|w| {
+                                        [
+                                            sanitize_f64(f64::from(w[0])),
+                                            sanitize_f64(f64::from(w[1])),
+                                            sanitize_f64(f64::from(w[2])),
+                                        ]
+                                    });
+                                    self.fallback.on_hand_bone(
+                                        side,
+                                        HandBoneSample {
+                                            pose: RigidPose {
+                                                pos: [
+                                                    sanitize_f64(f64::from(tail[0])),
+                                                    sanitize_f64(f64::from(tail[1])),
+                                                    sanitize_f64(f64::from(tail[2])),
+                                                ],
+                                                rot: q,
+                                            },
+                                            vel,
+                                            ang_vel,
+                                            pose_sequence: sync.pose_sequence,
+                                            calibration_generation: sync.calibration_generation,
+                                            solved_at_ns: sync.solved_at_ns,
+                                            fallback_revision: sync.fallback_revision,
                                         },
-                                        vel,
-                                        ang_vel,
-                                        pose_sequence: sync.pose_sequence,
-                                        calibration_generation: sync.calibration_generation,
-                                        solved_at_ns: sync.solved_at_ns,
-                                        fallback_revision: sync.fallback_revision,
-                                    },
-                                );
+                                    );
+                                }
                             }
-
+                        }
+                        for bone_pose in bones {
                             if bone_pose.bone == Bone::Head || !self.is_bone_enabled(bone_pose.bone)
                             {
                                 continue;
@@ -946,6 +990,10 @@ impl DriverCore {
     }
 
     fn sync_virtual_hand_suppression(&mut self, actions: &mut CoreActions) {
+        if self.fallback.is_fallback_enabled() {
+            self.pending_adds
+                .retain(|(bone, _, _)| !matches!(bone, Bone::LeftHand | Bone::RightHand));
+        }
         for (side, bone) in [(0usize, Bone::LeftHand), (1usize, Bone::RightHand)] {
             if self.fallback.is_virtual_hand_suppressed(side)
                 && let Some(state) = self.virtual_trackers.get_mut(&bone)

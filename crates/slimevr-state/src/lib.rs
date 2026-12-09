@@ -29,8 +29,9 @@ pub use legacy_import::{
     parse_classic_vrconfig_yaml, parse_official_config_file, parse_official_json_file,
 };
 pub use registry::{
-    CalibrationState, DongleKey, DongleRegistry, OverviewBuilder, TrackerFacts, TrackerRegistry,
-    TrackerTelemetryMut, UnknownTracker,
+    CalibrationState, DongleKey, DongleRegistry, HandSlotClass, OverviewBuilder,
+    RestorePlacementOutcome, TrackerFacts, TrackerRegistry, TrackerTelemetryMut, UnknownTracker,
+    hand_side_for_bone,
 };
 pub use routing::{
     DRIVER_SUPPORTED_BONES, OVERRIDABLE_BONES, RoutingCell, VMC_SUPPORTED_BONES,

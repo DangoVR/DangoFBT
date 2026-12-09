@@ -104,7 +104,11 @@ typedef struct CHostCallbacks {
         void* ctx,
         uint8_t arm_hook,
         int32_t left_device_index,
-        int32_t right_device_index);
+        int32_t right_device_index,
+        uint8_t suppress_left,
+        uint8_t suppress_right,
+        uint8_t intercept_loss_left,
+        uint8_t intercept_loss_right);
     void (*get_controller_candidates)(
         void* ctx,
         void (*cb)(void* user_data, const CControllerCandidate* candidates, uint32_t count),

@@ -200,8 +200,8 @@ impl TrackingChecklist {
         let mut has_tracker = false;
         let mut first_hmd = None;
         let mut assigned_hmd = false;
-        let mut controllers = false;
-        let mut wearable_hands = false;
+        let mut hand_controllers = [false; 2];
+        let mut hand_wearables = [false; 2];
         let mut has_assigned_imu = false;
         let mut has_mounting_imu = false;
         let mut has_foot_imu = false;
@@ -223,9 +223,13 @@ impl TrackingChecklist {
                 first_hmd.get_or_insert(tracker.key);
                 assigned_hmd |= assigned == Some(Bone::Head);
             }
-            if matches!(assigned, Some(Bone::LeftHand | Bone::RightHand)) {
-                controllers |= facts.origin == TransportOrigin::Driver;
-                wearable_hands |= !matches!(
+            if let Some(side) = match assigned {
+                Some(Bone::LeftHand) => Some(0usize),
+                Some(Bone::RightHand) => Some(1usize),
+                _ => None,
+            } {
+                hand_controllers[side] |= facts.origin == TransportOrigin::Driver;
+                hand_wearables[side] |= !matches!(
                     facts.origin,
                     TransportOrigin::Driver | TransportOrigin::VrChatOsc
                 );
@@ -289,8 +293,10 @@ impl TrackingChecklist {
             || (!context.can_do_mounting_reset
                 && (mounting_pending || (feet_enabled && feet_pending)));
         let needs_method = method == crate::MountingMethod::Unknown;
-        let hands_routed =
-            context.left_hand_routed_to_driver || context.right_hand_routed_to_driver;
+        let left_hand_valid =
+            !context.left_hand_routed_to_driver || (!hand_controllers[0] && hand_wearables[0]);
+        let right_hand_valid =
+            !context.right_hand_routed_to_driver || (!hand_controllers[1] && hand_wearables[1]);
 
         for (step, enabled, valid) in [
             (
@@ -301,7 +307,7 @@ impl TrackingChecklist {
             (
                 SteamVrHandsEnabled,
                 context.steamvr_driver_connected,
-                !hands_routed || (!controllers && wearable_hands),
+                left_hand_valid && right_hand_valid,
             ),
             (TrackerError, has_tracker, !tracker_error),
             (TrackersRestCalibration, has_tracker, !rest_pending),
@@ -493,10 +499,24 @@ mod tests {
         assert!(report.status(SteamVrHandsEnabled).valid);
         assert!(report.status(MountingCalibration).enabled);
 
+        // A controller on the opposite (unrouted) hand does not conflict with LeftHand routing,
+        // while a controller on the routed LeftHand does.
+        let right_ctrl = tracker(
+            &mut trackers,
+            "driver:controller-right",
+            Some(Bone::RightHand),
+            active,
+        );
+        assert!(
+            checklist
+                .evaluate(&trackers, &settings, context)
+                .status(SteamVrHandsEnabled)
+                .valid
+        );
         tracker(
             &mut trackers,
-            "driver:controller",
-            Some(Bone::RightHand),
+            "driver:controller-left",
+            Some(Bone::LeftHand),
             active,
         );
         assert!(
@@ -505,6 +525,21 @@ mod tests {
                 .status(SteamVrHandsEnabled)
                 .valid
         );
+        // Coexisting controller + wearable IMU without Driver hand routing is valid.
+        assert!(
+            checklist
+                .evaluate(
+                    &trackers,
+                    &settings,
+                    ChecklistContext {
+                        steamvr_driver_connected: true,
+                        ..ChecklistContext::default()
+                    }
+                )
+                .status(SteamVrHandsEnabled)
+                .valid
+        );
+        let _ = right_ctrl;
         trackers
             .assign(worn, Some(Bone::LeftIndexDistal), Revision(2))
             .unwrap();

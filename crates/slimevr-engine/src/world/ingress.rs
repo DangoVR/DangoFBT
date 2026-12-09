@@ -8,7 +8,9 @@ use slimevr_domain::{
     TrackerStatus, TransportOrigin,
 };
 use slimevr_solver::SkeletonSolver;
-use slimevr_state::{DongleSummary, TrackerFacts, TrackerWarmupState};
+use slimevr_state::{
+    DongleSummary, RestorePlacementOutcome, TrackerFacts, TrackerWarmupState, hand_side_for_bone,
+};
 
 use super::tracker_input::{
     Session, TrackerInput, effective_yaw_rate, opt_f32_changed, opt_i8_changed,
@@ -774,16 +776,38 @@ impl World {
             }
             _ => None,
         });
-        let restored_handoff = if let TrackerIdentity::Persistent(id) = identity {
-            self.handoff_take_pending(id, bone, at, solver)
-        } else {
-            None
-        };
         let reboot_invalidated = matches!(
             identity,
             TrackerIdentity::Persistent(id) if self.handoff_is_reboot_invalidated(id)
         );
         let use_saved_full = save_mounting && !reboot_invalidated;
+        if let Some(previous) = self.inputs.get(&key).map(|input| input.channel) {
+            self.detach(key, false, solver);
+            self.update_session_dongle(previous.session);
+        }
+        let initial_method = if cfg_alignment.is_some() {
+            slimevr_state::MountingMethod::Pose
+        } else {
+            slimevr_state::MountingMethod::Manual
+        };
+        let accepted_bone = self.apply_registered_metadata_and_placement(
+            key,
+            identity,
+            meta,
+            origin,
+            bone,
+            initial_method,
+            revision,
+        );
+        // Claim handoff only AFTER placement succeeds so a rejected restore never consumes
+        // another tracker's handoff or restores floor/full-reset state for an unassigned row.
+        let restored_handoff = if let (TrackerIdentity::Persistent(id), Some(placed_bone)) =
+            (identity, accepted_bone)
+        {
+            self.handoff_take_pending(id, Some(placed_bone), at, solver)
+        } else {
+            None
+        };
         let saved_alignment = restored_handoff
             .as_ref()
             .and_then(|entry| entry.heading_alignment)
@@ -803,18 +827,6 @@ impl World {
         let restored_mounting_method = restored_handoff
             .as_ref()
             .and_then(|entry| entry.mounting_method);
-        let method = restored_mounting_method.unwrap_or(if saved_alignment.is_some() {
-            slimevr_state::MountingMethod::Pose
-        } else {
-            slimevr_state::MountingMethod::Manual
-        });
-        if let Some(previous) = self.inputs.get(&key).map(|input| input.channel) {
-            self.detach(key, false, solver);
-            self.update_session_dongle(previous.session);
-        }
-        self.apply_registered_metadata_and_placement(
-            key, identity, meta, origin, bone, method, revision,
-        );
         let mut tracker = self.build_registered_tracker_input(
             channel,
             origin,
@@ -823,7 +835,7 @@ impl World {
             meta,
             mounting,
             saved_alignment,
-            bone,
+            accepted_bone,
         );
         if let Some(entry) = &restored_handoff
             && !entry.joint_axes.is_empty()
@@ -891,13 +903,33 @@ impl World {
             }
             let next_imu = (!meta.reliable_reference).then_some(meta.imu_type);
             if let Some(mut facts) = self.trackers.facts(old_key)
-                && facts.imu_type != next_imu
+                && (facts.imu_type != next_imu || facts.intended_bone != meta.intended_role)
             {
                 facts.imu_type = next_imu;
+                facts.intended_bone = meta.intended_role;
                 self.trackers
                     .set_facts(old_key, facts)
                     .expect("registered tracker");
                 self.changed();
+            }
+            if let Some(input) = self.inputs.get_mut(&old_key) {
+                input.intended_role = meta.intended_role;
+                if let (Some(role), Some(offset)) = (meta.intended_role, meta.intended_bone_offset)
+                {
+                    let has_user_override = matches!(
+                        identity,
+                        TrackerIdentity::Persistent(id)
+                            if self
+                                .profiles
+                                .devices
+                                .tracker(id)
+                                .is_some_and(|cfg| cfg.bone_offsets.contains_key(&role))
+                    );
+                    if !has_user_override {
+                        input.bone_offsets.insert(role, offset);
+                        input.position = input.effective_position(assigned_bone);
+                    }
+                }
             }
             let new_rate = effective_yaw_rate(meta);
             let enabled = self.profiles.continuous_calibration_enabled;
@@ -957,7 +989,7 @@ impl World {
         bone: Option<Bone>,
         method: slimevr_state::MountingMethod,
         revision: slimevr_domain::Revision,
-    ) {
+    ) -> Option<Bone> {
         if matches!(identity, TrackerIdentity::Persistent(_)) {
             self.trackers
                 .set_hardware(key, meta, revision)
@@ -975,20 +1007,28 @@ impl World {
                 },
             )
             .expect("newly registered tracker");
-        let prev_occupant = bone.and_then(|b| self.trackers.assigned_to(b));
-        if let Some(bone) = bone
-            && self
+        if let Some(bone) = bone {
+            match self
                 .trackers
                 .restore_placement(key, bone, method, revision)
                 .expect("registered tracker placement")
-            && let Some(occ_key) = prev_occupant
-            && occ_key != key
-            && let Some(occ_input) = self.inputs.get_mut(&occ_key)
-        {
-            occ_input.sync_reliable_reference(None);
-            occ_input.clear_last_sent();
-            occ_input.position = occ_input.effective_position(None);
+            {
+                RestorePlacementOutcome::Restored { displaced } => {
+                    if let Some(occ_key) = displaced
+                        && occ_key != key
+                        && let Some(occ_input) = self.inputs.get_mut(&occ_key)
+                    {
+                        occ_input.sync_reliable_reference(None);
+                        occ_input.clear_last_sent();
+                        occ_input.position = occ_input.effective_position(None);
+                    }
+                }
+                RestorePlacementOutcome::Rejected => {}
+            }
         }
+        let accepted = self.trackers.get(key).and_then(|row| row.assigned_bone);
+        let _ = hand_side_for_bone;
+        accepted
     }
 
     #[allow(

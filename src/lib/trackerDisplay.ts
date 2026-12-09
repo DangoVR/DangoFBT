@@ -33,6 +33,30 @@ export interface TrackerDetails {
 
 export type TrackerDetailsLookup = (key: TrackerKeyId) => TrackerDetails | undefined;
 
+export type HandSlotClass = "external" | "physical";
+
+/** Immutable wrist coexistence class matching Rust `HandSlotClass::for_identity`. */
+export function handSlotClass(tracker: Pick<TrackerSummary, "identity">): HandSlotClass {
+  const id = tracker.identity;
+  if (id.kind === "Persistent") {
+    return id.hardwareId.kind === "Driver" ? "external" : "physical";
+  }
+  return id.origin === "VrChatOsc" || id.origin === "Vmc" ? "external" : "physical";
+}
+
+export function isWristBone(bone: Bone | null | undefined): boolean {
+  return bone === "LeftHand" || bone === "RightHand";
+}
+
+/** Returns `true` when assigning `candidate` to `bone` will displace `occupant`. */
+export function conflictsOnBone(
+  candidate: Pick<TrackerSummary, "identity">,
+  occupant: Pick<TrackerSummary, "identity">,
+  bone: Bone,
+): boolean {
+  return !isWristBone(bone) || handSlotClass(candidate) === handSlotClass(occupant);
+}
+
 export function trackerName(tracker: TrackerSummary, details?: TrackerDetails) {
   if (details?.name) return details.name;
   const identity = tracker.identity;

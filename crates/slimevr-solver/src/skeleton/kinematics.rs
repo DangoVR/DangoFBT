@@ -983,6 +983,12 @@ impl VelocityHistory {
 pub(super) struct HandVelocityHistory([Option<VelocitySample>; 2]);
 
 impl HandVelocityHistory {
+    pub(super) fn clear_side(&mut self, side: usize) {
+        if let Some(slot) = self.0.get_mut(side) {
+            *slot = None;
+        }
+    }
+
     pub(super) fn update(&mut self, hands: &mut [BoneState; 2], dt: f32) {
         let scale = if dt > 0.0 { dt.recip() } else { 0.0 };
         let smoothing = (dt / 0.020).min(1.0);

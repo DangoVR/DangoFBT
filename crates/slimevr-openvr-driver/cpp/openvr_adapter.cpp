@@ -50,11 +50,18 @@ using PoseUpdatedFn = void (*)(
     uint32_t unPoseStructSize);
 
 std::atomic<PoseUpdatedFn> g_orig_pose_updated{nullptr};
+std::atomic<void**> g_hooked_vtable_slot{nullptr};
 std::atomic<bool> g_hook_installed{false};
 std::atomic<bool> g_hook_accepting{false};
 std::atomic<int32_t> g_hook_inflight{0};
 std::atomic<uint64_t> g_managed_mask{0};
+std::atomic<uint64_t> g_suppress_native_mask{0};
+std::atomic<uint64_t> g_intercept_loss_mask{0};
 std::atomic<uint64_t> g_own_virtual_mask{0};
+std::atomic<uint64_t> g_native_seen_mask{0};
+std::atomic<uint64_t> g_native_connected_mask{0};
+std::array<std::atomic<vr::IVRServerDriverHost*>, vr::k_unMaxTrackedDeviceCount> g_device_host{};
+std::array<std::atomic<int32_t>, vr::k_unMaxTrackedDeviceCount> g_native_forward_inflight{};
 std::atomic<SlimeVrDriverRuntime*> g_runtime_ptr{nullptr};
 std::mutex g_hook_install_mutex;
 
@@ -189,10 +196,39 @@ void hooked_pose_updated(
         return;
     }
 
-    // Copy pre-hook native pose into bounded Rust mailbox; RunFrame is the single submitter.
+    // Capture the physical driver's own IVRServerDriverHost* receiver and native connectivity.
+    g_device_host[unWhichDevice].store(self, std::memory_order_release);
+    g_native_seen_mask.fetch_or(bit, std::memory_order_acq_rel);
+    if (newPose.deviceIsConnected) {
+        g_native_connected_mask.fetch_or(bit, std::memory_order_acq_rel);
+    } else {
+        g_native_connected_mask.fetch_and(~bit, std::memory_order_acq_rel);
+    }
+
+    // Copy pre-hook native pose into bounded Rust mailbox.
     const CFullDriverPose c_pose = from_openvr_pose(newPose);
     slimevr_driver_hook_native_pose(rt, unWhichDevice, &c_pose);
     g_hook_inflight.fetch_sub(1, std::memory_order_acq_rel);
+
+    // Zero-latency native passthrough when not suppressing override/recovering and not
+    // intercepting an armed tracking/disconnect loss transition.
+    const bool suppress_active =
+        (g_suppress_native_mask.load(std::memory_order_acquire) & bit) != 0;
+    const bool is_loss_frame = !newPose.deviceIsConnected || !newPose.poseIsValid ||
+                               newPose.result != vr::TrackingResult_Running_OK;
+    const bool intercept_loss =
+        is_loss_frame && ((g_intercept_loss_mask.load(std::memory_order_acquire) & bit) != 0);
+    if (suppress_active || intercept_loss) {
+        return;
+    }
+
+    g_native_forward_inflight[unWhichDevice].fetch_add(1, std::memory_order_acq_rel);
+    // Re-check suppression after publishing in-flight counter so RunFrame's entry drain
+    // strictly orders the last native forward before the first synthetic submission.
+    if ((g_suppress_native_mask.load(std::memory_order_acquire) & bit) == 0 && orig != nullptr) {
+        orig(self, unWhichDevice, newPose, unPoseStructSize);
+    }
+    g_native_forward_inflight[unWhichDevice].fetch_sub(1, std::memory_order_acq_rel);
 }
 
 #if defined(__linux__) && defined(__x86_64__)
@@ -266,6 +302,7 @@ bool ensure_pose_hook_installed(vr::IVRServerDriverHost* host) {
     }
     DWORD unused_protect = 0;
     VirtualProtect(slot, sizeof(void*), old_protect, &unused_protect);
+    g_hooked_vtable_slot.store(slot, std::memory_order_release);
     g_hook_installed.store(true, std::memory_order_release);
     return true;
 #elif defined(__linux__) && defined(__x86_64__)
@@ -292,8 +329,60 @@ bool ensure_pose_hook_installed(vr::IVRServerDriverHost* host) {
         g_orig_pose_updated.store(reinterpret_cast<PoseUpdatedFn>(prev), std::memory_order_release);
     }
     (void)mprotect(reinterpret_cast<void*>(page_start), page_size, orig_prot);
+    g_hooked_vtable_slot.store(slot, std::memory_order_release);
     g_hook_installed.store(true, std::memory_order_release);
     return true;
+#endif
+}
+
+void try_restore_pose_hook_on_cleanup() {
+    std::lock_guard<std::mutex> lock(g_hook_install_mutex);
+    if (!g_hook_installed.load(std::memory_order_acquire)) {
+        return;
+    }
+    void** slot = g_hooked_vtable_slot.load(std::memory_order_acquire);
+    PoseUpdatedFn orig = g_orig_pose_updated.load(std::memory_order_acquire);
+    if (slot == nullptr || orig == nullptr) {
+        return;
+    }
+    if (*slot != reinterpret_cast<void*>(&hooked_pose_updated)) {
+        // Another hook chained on top; stay resident as lock-free passthrough.
+        return;
+    }
+#if defined(_WIN64)
+    DWORD old_protect = 0;
+    if (VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &old_protect)) {
+        InterlockedCompareExchangePointer(
+            slot,
+            reinterpret_cast<void*>(orig),
+            reinterpret_cast<void*>(&hooked_pose_updated));
+        DWORD unused_protect = 0;
+        VirtualProtect(slot, sizeof(void*), old_protect, &unused_protect);
+        g_hook_installed.store(false, std::memory_order_release);
+        g_hooked_vtable_slot.store(nullptr, std::memory_order_release);
+    }
+#elif defined(__linux__) && defined(__x86_64__)
+    const long page_size_l = sysconf(_SC_PAGESIZE);
+    if (page_size_l > 0) {
+        const uintptr_t page_size = static_cast<uintptr_t>(page_size_l);
+        const uintptr_t slot_addr = reinterpret_cast<uintptr_t>(slot);
+        const uintptr_t page_start = slot_addr & ~(page_size - 1);
+        int orig_prot = PROT_READ;
+        if (query_linux_page_prot(slot_addr, &orig_prot) &&
+            mprotect(reinterpret_cast<void*>(page_start), page_size, PROT_READ | PROT_WRITE) == 0) {
+            void* expected = reinterpret_cast<void*>(&hooked_pose_updated);
+            __atomic_compare_exchange_n(
+                slot,
+                &expected,
+                reinterpret_cast<void*>(orig),
+                false,
+                __ATOMIC_ACQ_REL,
+                __ATOMIC_ACQUIRE);
+            (void)mprotect(reinterpret_cast<void*>(page_start), page_size, orig_prot);
+            g_hook_installed.store(false, std::memory_order_release);
+            g_hooked_vtable_slot.store(nullptr, std::memory_order_release);
+        }
+    }
 #endif
 }
 
@@ -450,14 +539,28 @@ public:
     }
 
     void Cleanup() override {
-        // Logical deactivation contract: switch hook thunk to pure lock-free passthrough,
-        // wait for any in-flight mailbox push to finish, and keep thunk resident until exit.
+        // Switch hook thunk to pure lock-free passthrough, drain any in-flight mailbox push
+        // and native forward calls, restore the vtable slot if we are still top-of-chain,
+        // and clear cached foreign host pointers.
         g_hook_accepting.store(false, std::memory_order_release);
         g_managed_mask.store(0, std::memory_order_release);
+        g_suppress_native_mask.store(0, std::memory_order_release);
+        g_intercept_loss_mask.store(0, std::memory_order_release);
         while (g_hook_inflight.load(std::memory_order_acquire) > 0) {
             std::this_thread::yield();
         }
+        for (uint32_t i = 0; i < vr::k_unMaxTrackedDeviceCount; ++i) {
+            while (g_native_forward_inflight[i].load(std::memory_order_acquire) > 0) {
+                std::this_thread::yield();
+            }
+            g_device_host[i].store(nullptr, std::memory_order_release);
+        }
+        g_native_seen_mask.store(0, std::memory_order_release);
+        g_native_connected_mask.store(0, std::memory_order_release);
         g_runtime_ptr.store(nullptr, std::memory_order_release);
+#if defined(_WIN64) || (defined(__linux__) && defined(__x86_64__))
+        try_restore_pose_hook_on_cleanup();
+#endif
 
         if (runtime_ != nullptr) {
             slimevr_driver_cleanup(runtime_);
@@ -488,6 +591,14 @@ public:
                     event.eventType == vr::VREvent_TrackedDeviceUpdated ||
                     event.eventType == vr::VREvent_TrackedDeviceRoleChanged) {
                     candidate_scan_dirty_ = true;
+                    if (event.eventType == vr::VREvent_TrackedDeviceDeactivated &&
+                        event.trackedDeviceIndex < vr::k_unMaxTrackedDeviceCount) {
+                        const uint64_t bit = 1ULL << event.trackedDeviceIndex;
+                        g_device_host[event.trackedDeviceIndex].store(
+                            nullptr, std::memory_order_release);
+                        g_native_seen_mask.fetch_and(~bit, std::memory_order_acq_rel);
+                        g_native_connected_mask.fetch_and(~bit, std::memory_order_acq_rel);
+                    }
                 }
                 if (!hmd_ready_ && props != nullptr) {
                     const auto hmd_container =
@@ -613,16 +724,22 @@ private:
         if (pose == nullptr || device_index >= vr::k_unMaxTrackedDeviceCount) {
             return;
         }
-        auto* host = vr::VRServerDriverHost();
-        if (host == nullptr) {
+        // Prefer the physical controller driver's own IVRServerDriverHost* captured by the hook;
+        // fall back to our provider's host pointer only when no foreign host has been observed.
+        vr::IVRServerDriverHost* target_host =
+            g_device_host[device_index].load(std::memory_order_acquire);
+        if (target_host == nullptr) {
+            target_host = vr::VRServerDriverHost();
+        }
+        if (target_host == nullptr) {
             return;
         }
         const vr::DriverPose_t vr_pose = to_openvr_full_pose(*pose);
         const PoseUpdatedFn orig = g_orig_pose_updated.load(std::memory_order_acquire);
         if (orig != nullptr) {
-            orig(host, device_index, vr_pose, sizeof(vr::DriverPose_t));
+            orig(target_host, device_index, vr_pose, sizeof(vr::DriverPose_t));
         } else {
-            host->TrackedDevicePoseUpdated(device_index, vr_pose, sizeof(vr::DriverPose_t));
+            target_host->TrackedDevicePoseUpdated(device_index, vr_pose, sizeof(vr::DriverPose_t));
         }
     }
 
@@ -630,10 +747,16 @@ private:
         void* /*ctx*/,
         uint8_t arm_hook,
         int32_t left_device_index,
-        int32_t right_device_index) {
+        int32_t right_device_index,
+        uint8_t suppress_left,
+        uint8_t suppress_right,
+        uint8_t intercept_loss_left,
+        uint8_t intercept_loss_right) {
         if (arm_hook == 0) {
             g_hook_accepting.store(false, std::memory_order_release);
             g_managed_mask.store(0, std::memory_order_release);
+            g_suppress_native_mask.store(0, std::memory_order_release);
+            g_intercept_loss_mask.store(0, std::memory_order_release);
             return kHookDisabled;
         }
 #if defined(_WIN64) || (defined(__linux__) && defined(__x86_64__))
@@ -641,25 +764,78 @@ private:
         if (!ensure_pose_hook_installed(host)) {
             g_hook_accepting.store(false, std::memory_order_release);
             g_managed_mask.store(0, std::memory_order_release);
+            g_suppress_native_mask.store(0, std::memory_order_release);
+            g_intercept_loss_mask.store(0, std::memory_order_release);
             return kHookInstallFailed;
         }
-        uint64_t mask = 0;
+        const uint64_t own_mask = g_own_virtual_mask.load(std::memory_order_acquire);
+        uint64_t managed = 0;
+        uint64_t suppress = 0;
+        uint64_t intercept = 0;
         if (left_device_index >= 0 && left_device_index < 64) {
-            mask |= (1ULL << static_cast<uint32_t>(left_device_index));
+            const uint64_t bit = 1ULL << static_cast<uint32_t>(left_device_index);
+            managed |= bit;
+            if (suppress_left != 0) {
+                suppress |= bit;
+            }
+            if (intercept_loss_left != 0) {
+                intercept |= bit;
+            }
         }
         if (right_device_index >= 0 && right_device_index < 64) {
-            mask |= (1ULL << static_cast<uint32_t>(right_device_index));
+            const uint64_t bit = 1ULL << static_cast<uint32_t>(right_device_index);
+            managed |= bit;
+            if (suppress_right != 0) {
+                suppress |= bit;
+            }
+            if (intercept_loss_right != 0) {
+                intercept |= bit;
+            }
         }
         // Never manage our own virtual tracker indices.
-        mask &= ~g_own_virtual_mask.load(std::memory_order_acquire);
-        g_managed_mask.store(mask, std::memory_order_release);
+        managed &= ~own_mask;
+        suppress &= managed;
+        intercept &= managed;
+
+        const uint64_t prev_managed = g_managed_mask.exchange(managed, std::memory_order_acq_rel);
+        const uint64_t prev_suppress =
+            g_suppress_native_mask.exchange(suppress, std::memory_order_acq_rel);
+        g_intercept_loss_mask.store(intercept, std::memory_order_release);
         g_hook_accepting.store(true, std::memory_order_release);
+
+        // Drain any in-flight synchronous native forward for devices newly entering suppression
+        // so the last native forward strictly precedes the first synthetic submission.
+        const uint64_t newly_suppressed = suppress & ~prev_suppress;
+        if (newly_suppressed != 0) {
+            for (uint32_t i = 0; i < vr::k_unMaxTrackedDeviceCount; ++i) {
+                if ((newly_suppressed & (1ULL << i)) != 0) {
+                    while (g_native_forward_inflight[i].load(std::memory_order_acquire) > 0) {
+                        std::this_thread::yield();
+                    }
+                }
+            }
+        }
+        // Clear cached foreign host pointers for devices no longer managed.
+        const uint64_t dropped = prev_managed & ~managed;
+        if (dropped != 0) {
+            for (uint32_t i = 0; i < vr::k_unMaxTrackedDeviceCount; ++i) {
+                if ((dropped & (1ULL << i)) != 0) {
+                    g_device_host[i].store(nullptr, std::memory_order_release);
+                }
+            }
+        }
         return kHookActive;
 #else
         (void)left_device_index;
         (void)right_device_index;
+        (void)suppress_left;
+        (void)suppress_right;
+        (void)intercept_loss_left;
+        (void)intercept_loss_right;
         g_hook_accepting.store(false, std::memory_order_release);
         g_managed_mask.store(0, std::memory_order_release);
+        g_suppress_native_mask.store(0, std::memory_order_release);
+        g_intercept_loss_mask.store(0, std::memory_order_release);
         return kHookRuntimeUnsupported;
 #endif
     }
@@ -725,7 +901,14 @@ private:
             if (err != vr::TrackedProp_Success || serial.empty()) {
                 continue;
             }
-            const uint8_t connected = poses[index].bDeviceIsConnected ? 1 : 0;
+            const uint64_t bit = 1ULL << index;
+            // Rank duplicate role controllers by native pre-hook connectivity when available so
+            // an overridden sleeping controller cannot outrank a newly connected physical device.
+            const uint8_t connected =
+                ((g_native_seen_mask.load(std::memory_order_acquire) & bit) != 0)
+                    ? (((g_native_connected_mask.load(std::memory_order_acquire) & bit) != 0) ? 1
+                                                                                              : 0)
+                    : (poses[index].bDeviceIsConnected ? 1 : 0);
             // Prefer connected controller over disconnected duplicate for the same hand role.
             if (!has_best[side] || (connected != 0 && best[side].connected == 0)) {
                 best[side] = CachedCandidate{side, connected, index, serial};

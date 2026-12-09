@@ -1,6 +1,7 @@
 import { expect, test } from "nsh/test";
 import { createAudioController, perceptualVolume, resetSoundTypeOf, synthesizeXylophoneWav, type SoundHandle } from "../desktop/audio";
 import { countConnectedTrackers, formatNshShortcut } from "../desktop/trayAndLifecycle";
+import { conflictsOnBone, handSlotClass } from "../lib/trackerDisplay";
 import type { EngineStore, TrackerKeyId, TrackerSummary } from "../store";
 import { createLiveProportionsAdapter, parseImportedProportions, resolveProportionUpdate } from "./calibration/liveProportions";
 import type { ProportionMeasurement } from "./calibration/BodyProportionsManualPage";
@@ -726,4 +727,22 @@ test("liveSettingsBackend exposes driverFallbackStatus and checks epoch on atomi
     staleRejected = true;
   }
   expect(staleRejected).toBe(true);
+});
+
+test("wrist coexistence rules allow controller and physical IMU on hands without conflict", () => {
+  const controller = {
+    identity: { kind: "Persistent" as const, hardwareId: { kind: "Driver" as const, hardwareId: "LHR-CTRL-L" } },
+  };
+  const handImu = {
+    identity: { kind: "Persistent" as const, hardwareId: { kind: "HidRadioV3" as const, hardwareId: [1, 2, 3, 4, 5, 6, 7, 8] as const } },
+  };
+  const secondImu = {
+    identity: { kind: "Persistent" as const, hardwareId: { kind: "Udp" as const, deviceMacOrHost: "AA:BB:CC:DD:EE:01", sensorIndex: 0 } },
+  };
+  expect(handSlotClass(controller)).toBe("external");
+  expect(handSlotClass(handImu)).toBe("physical");
+  expect(conflictsOnBone(handImu, controller, "LeftHand")).toBe(false);
+  expect(conflictsOnBone(controller, handImu, "RightHand")).toBe(false);
+  expect(conflictsOnBone(secondImu, handImu, "LeftHand")).toBe(true);
+  expect(conflictsOnBone(handImu, controller, "Hip")).toBe(true);
 });

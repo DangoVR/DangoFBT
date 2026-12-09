@@ -7,7 +7,7 @@ use std::sync::Arc;
 use slimevr_domain::Bone;
 use slimevr_protocol::solarxr::FallbackHookStatus;
 
-use crate::core::{DriverHost, DriverPose, FeederDeviceMeta, FeederPoseSample};
+use crate::core::{DriverHost, DriverPose, FallbackHookSync, FeederDeviceMeta, FeederPoseSample};
 use crate::fallback::{ControllerCandidate, os_monotonic_ns};
 use crate::math::FullDriverPose;
 use crate::runtime::DriverRuntime;
@@ -222,6 +222,10 @@ pub struct CHostCallbacks {
         arm_hook: u8,
         left_device_index: i32,
         right_device_index: i32,
+        suppress_left: u8,
+        suppress_right: u8,
+        intercept_loss_left: u8,
+        intercept_loss_right: u8,
     ) -> u8,
     pub get_controller_candidates: extern "C" fn(
         ctx: *mut c_void,
@@ -390,14 +394,19 @@ impl DriverHost for FfiHost {
         (self.cb.submit_controller_pose)(self.cb.ctx, device_index, &c_pose);
     }
 
-    fn sync_fallback_hook(
-        &self,
-        arm_hook: bool,
-        managed_indices: [Option<u32>; 2],
-    ) -> FallbackHookStatus {
-        let left = managed_indices[0].map_or(-1i32, |v| v as i32);
-        let right = managed_indices[1].map_or(-1i32, |v| v as i32);
-        let raw = (self.cb.sync_fallback_hook)(self.cb.ctx, u8::from(arm_hook), left, right);
+    fn sync_fallback_hook(&self, sync: FallbackHookSync) -> FallbackHookStatus {
+        let left = sync.managed_indices[0].map_or(-1i32, |v| v as i32);
+        let right = sync.managed_indices[1].map_or(-1i32, |v| v as i32);
+        let raw = (self.cb.sync_fallback_hook)(
+            self.cb.ctx,
+            u8::from(sync.arm_hook),
+            left,
+            right,
+            u8::from(sync.suppress_native[0]),
+            u8::from(sync.suppress_native[1]),
+            u8::from(sync.intercept_loss[0]),
+            u8::from(sync.intercept_loss[1]),
+        );
         FallbackHookStatus::from_wire(raw)
     }
 

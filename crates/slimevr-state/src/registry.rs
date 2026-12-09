@@ -229,12 +229,84 @@ impl fmt::Display for UnknownTracker {
 
 impl std::error::Error for UnknownTracker {}
 
+/// Slot class for wrist coexistence (`LeftHand` / `RightHand`).
+///
+/// Derived strictly from immutable [`TrackerIdentity`] so a tracker can never change slot class
+/// at runtime due to transient status, position, or metadata updates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HandSlotClass {
+    /// External tracking systems (SteamVR Driver, VRChat OSC, VMC).
+    External,
+    /// Physical wearable IMUs (UDP, HID legacy/v3, session-only hardware).
+    Physical,
+}
+
+impl HandSlotClass {
+    #[must_use]
+    pub const fn for_identity(identity: &TrackerIdentity) -> Self {
+        match identity {
+            TrackerIdentity::Persistent(HardwareTrackerId::Driver { .. })
+            | TrackerIdentity::Ephemeral {
+                origin: EphemeralOrigin::VrChatOsc | EphemeralOrigin::Vmc,
+                ..
+            } => Self::External,
+            _ => Self::Physical,
+        }
+    }
+
+    #[must_use]
+    pub const fn for_origin(origin: TransportOrigin) -> Self {
+        match origin {
+            TransportOrigin::Driver | TransportOrigin::VrChatOsc | TransportOrigin::Vmc => {
+                Self::External
+            }
+            _ => Self::Physical,
+        }
+    }
+}
+
+/// Outcome of [`TrackerRegistry::restore_placement`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestorePlacementOutcome {
+    /// Placement was not applied (tracker already assigned or active same-slot occupant present).
+    Rejected,
+    /// Placement succeeded, optionally displacing an offline same-slot occupant.
+    Restored { displaced: Option<TrackerKey> },
+}
+
+impl RestorePlacementOutcome {
+    #[must_use]
+    pub const fn is_restored(self) -> bool {
+        matches!(self, Self::Restored { .. })
+    }
+
+    #[must_use]
+    pub const fn displaced(self) -> Option<TrackerKey> {
+        match self {
+            Self::Rejected => None,
+            Self::Restored { displaced } => displaced,
+        }
+    }
+}
+
+/// Returns `Some(0)` for `LeftHand`, `Some(1)` for `RightHand`, and `None` for all other bones.
+#[must_use]
+pub const fn hand_side_for_bone(bone: Bone) -> Option<usize> {
+    match bone {
+        Bone::LeftHand => Some(0),
+        Bone::RightHand => Some(1),
+        _ => None,
+    }
+}
+
 /// One live row per persistent identity, with generations guarding reused slots.
 #[derive(Debug)]
 pub struct TrackerRegistry {
     arena: Arena<TrackerEntry>,
     hardware: BTreeMap<HardwareTrackerId, TrackerKey>,
     assignments: [Option<TrackerKey>; BONE_COUNT],
+    hand_external: [Option<TrackerKey>; 2],
+    hand_physical: [Option<TrackerKey>; 2],
 }
 
 impl Default for TrackerRegistry {
@@ -243,6 +315,8 @@ impl Default for TrackerRegistry {
             arena: Arena::default(),
             hardware: BTreeMap::new(),
             assignments: [None; BONE_COUNT],
+            hand_external: [None; 2],
+            hand_physical: [None; 2],
         }
     }
 }
@@ -310,8 +384,66 @@ impl TrackerRegistry {
         self.hardware.get(id).copied()
     }
 
+    fn slot_mut(&mut self, bone: Bone, class: HandSlotClass) -> &mut Option<TrackerKey> {
+        if let Some(side) = hand_side_for_bone(bone) {
+            match class {
+                HandSlotClass::External => &mut self.hand_external[side],
+                HandSlotClass::Physical => &mut self.hand_physical[side],
+            }
+        } else {
+            &mut self.assignments[bone.index()]
+        }
+    }
+
+    /// Returns the single-slot occupant for non-hand bones, or the primary wrist occupant
+    /// (external controller if assigned, otherwise physical IMU) for `LeftHand`/`RightHand`.
+    /// Callers that distinguish wrist classes should prefer [`Self::hand_controller`],
+    /// [`Self::hand_imu`], or [`Self::assigned_trackers`].
     pub fn assigned_to(&self, bone: Bone) -> Option<TrackerKey> {
-        self.assignments[bone.index()]
+        if let Some(side) = hand_side_for_bone(bone) {
+            self.hand_external[side].or(self.hand_physical[side])
+        } else {
+            self.assignments[bone.index()]
+        }
+    }
+
+    /// Returns the external/controller tracker assigned to wrist `side` (`0` = left, `1` = right).
+    #[must_use]
+    pub fn hand_controller(&self, side: usize) -> Option<TrackerKey> {
+        self.hand_external.get(side).copied().flatten()
+    }
+
+    /// Returns the physical wearable IMU assigned to wrist `side` (`0` = left, `1` = right).
+    #[must_use]
+    pub fn hand_imu(&self, side: usize) -> Option<TrackerKey> {
+        self.hand_physical.get(side).copied().flatten()
+    }
+
+    /// Returns the occupant for wrist `side` in the given [`HandSlotClass`].
+    #[must_use]
+    pub fn hand_occupant(&self, side: usize, class: HandSlotClass) -> Option<TrackerKey> {
+        match class {
+            HandSlotClass::External => self.hand_controller(side),
+            HandSlotClass::Physical => self.hand_imu(side),
+        }
+    }
+
+    /// Enumerates all trackers currently assigned to `bone` (up to 2 on wrists, at most 1 elsewhere).
+    #[must_use]
+    pub fn assigned_trackers(&self, bone: Bone) -> [Option<TrackerKey>; 2] {
+        if let Some(side) = hand_side_for_bone(bone) {
+            [self.hand_external[side], self.hand_physical[side]]
+        } else {
+            [self.assignments[bone.index()], None]
+        }
+    }
+
+    /// Returns the immutable [`HandSlotClass`] for `key`, if registered.
+    #[must_use]
+    pub fn hand_slot_class(&self, key: TrackerKey) -> Option<HandSlotClass> {
+        self.arena
+            .get(key)
+            .map(|entry| HandSlotClass::for_identity(&entry.summary.identity))
     }
 
     pub fn get(&self, key: TrackerKey) -> Option<&TrackerSummary> {
@@ -408,20 +540,33 @@ impl TrackerRegistry {
     }
 
     /// Assigns a role and returns the displaced tracker so its durable role can also be cleared.
+    ///
+    /// On `LeftHand` and `RightHand`, external controllers (`HandSlotClass::External`) and
+    /// physical IMUs (`HandSlotClass::Physical`) coexist in independent slots and never displace
+    /// each other; same-class assignment displaces only the prior occupant of that same slot.
     pub fn assign(
         &mut self,
         key: TrackerKey,
         bone: Option<Bone>,
         revision: Revision,
     ) -> Result<Option<TrackerKey>, UnknownTracker> {
-        let previous = self.get(key).ok_or(UnknownTracker(key))?.assigned_bone;
+        let (previous, class) = {
+            let entry = self.arena.get(key).ok_or(UnknownTracker(key))?;
+            (
+                entry.summary.assigned_bone,
+                HandSlotClass::for_identity(&entry.summary.identity),
+            )
+        };
         if previous == bone {
             return Ok(None);
         }
         if let Some(old) = previous {
-            self.assignments[old.index()] = None;
+            let slot = self.slot_mut(old, class);
+            if *slot == Some(key) {
+                *slot = None;
+            }
         }
-        let displaced = bone.and_then(|new| self.assignments[new.index()].replace(key));
+        let displaced = bone.and_then(|new| self.slot_mut(new, class).replace(key));
         if let Some(old) = displaced {
             let old = self
                 .arena
@@ -446,39 +591,43 @@ impl TrackerRegistry {
         Ok(displaced)
     }
 
-    /// Restores saved placement on admission if no active tracker owns the bone.
-    /// A disconnected occupant does not block a newly connecting tracker from reclaiming the slot.
+    /// Restores saved placement on admission if no active same-slot tracker owns the bone.
+    /// A disconnected same-slot occupant does not block a newly connecting tracker from reclaiming
+    /// the slot; on wrists, an opposite-class occupant never blocks restore.
     pub fn restore_placement(
         &mut self,
         key: TrackerKey,
         bone: Bone,
         method: MountingMethod,
         revision: Revision,
-    ) -> Result<bool, UnknownTracker> {
-        let already_assigned = self
-            .arena
-            .get(key)
-            .ok_or(UnknownTracker(key))?
-            .summary
-            .assigned_bone
-            .is_some();
+    ) -> Result<RestorePlacementOutcome, UnknownTracker> {
+        let (already_assigned, class) = {
+            let entry = self.arena.get(key).ok_or(UnknownTracker(key))?;
+            (
+                entry.summary.assigned_bone.is_some(),
+                HandSlotClass::for_identity(&entry.summary.identity),
+            )
+        };
         if already_assigned {
-            return Ok(false);
+            return Ok(RestorePlacementOutcome::Rejected);
         }
-        if let Some(occupant_key) = self.assignments[bone.index()] {
+        let occupant_key = *self.slot_mut(bone, class);
+        let mut displaced = None;
+        if let Some(occupant_key) = occupant_key {
             let occupant_present = self
                 .arena
                 .get(occupant_key)
                 .is_some_and(|entry| entry.summary.status.is_present());
             if occupant_present {
-                return Ok(false);
+                return Ok(RestorePlacementOutcome::Rejected);
             }
             if let Some(occupant) = self.arena.get_mut(occupant_key) {
                 occupant.summary.assigned_bone = None;
                 occupant.summary.row_revision = revision;
             }
+            displaced = Some(occupant_key);
         }
-        self.assignments[bone.index()] = Some(key);
+        *self.slot_mut(bone, class) = Some(key);
         let entry = self
             .arena
             .get_mut(key)
@@ -489,7 +638,7 @@ impl TrackerRegistry {
         if entry.summary.status.is_present() {
             entry.mark_in_use(false);
         }
-        Ok(true)
+        Ok(RestorePlacementOutcome::Restored { displaced })
     }
 
     /// Reconnects require a new full reset but retain the mounting of an unchanged role.
@@ -579,7 +728,11 @@ impl TrackerRegistry {
             self.hardware.remove(id);
         }
         if let Some(bone) = entry.summary.assigned_bone {
-            self.assignments[bone.index()] = None;
+            let class = HandSlotClass::for_identity(&entry.summary.identity);
+            let slot = self.slot_mut(bone, class);
+            if *slot == Some(key) {
+                *slot = None;
+            }
         }
         Some(entry.summary)
     }
@@ -736,6 +889,7 @@ mod tests {
             trackers
                 .restore_placement(key, Bone::LeftFoot, MountingMethod::Pose, Revision(1))
                 .unwrap()
+                .is_restored()
         );
         let ok = TrackerStatus::Active(ActiveStatus::Ok);
         trackers.set_status(key, ok, Revision(2)).unwrap();
@@ -866,10 +1020,11 @@ mod tests {
         assert_eq!(trackers.assigned_to(Bone::Hip), Some(first));
 
         // While first is present, second cannot reclaim Hip.
-        assert!(
-            !trackers
+        assert_eq!(
+            trackers
                 .restore_placement(second, Bone::Hip, MountingMethod::Manual, Revision(5))
-                .unwrap()
+                .unwrap(),
+            RestorePlacementOutcome::Rejected
         );
         assert_eq!(trackers.assigned_to(Bone::Hip), Some(first));
 
@@ -877,13 +1032,106 @@ mod tests {
         trackers
             .set_status(first, TrackerStatus::Disconnected, Revision(6))
             .unwrap();
-        assert!(
+        assert_eq!(
             trackers
                 .restore_placement(second, Bone::Hip, MountingMethod::Manual, Revision(7))
-                .unwrap()
+                .unwrap(),
+            RestorePlacementOutcome::Restored {
+                displaced: Some(first)
+            }
         );
         assert_eq!(trackers.assigned_to(Bone::Hip), Some(second));
         assert_eq!(trackers.get(first).unwrap().assigned_bone, None);
         assert_eq!(trackers.get(second).unwrap().assigned_bone, Some(Bone::Hip));
+    }
+
+    #[test]
+    fn wrist_slots_allow_controller_and_imu_coexistence_and_isolate_displacement() {
+        let mut trackers = TrackerRegistry::default();
+        let ctrl_a = trackers.register(
+            TrackerIdentity::Persistent("driver:LHR-CTRL-A".parse().unwrap()),
+            Revision(1),
+        );
+        let ctrl_b = trackers.register(
+            TrackerIdentity::Persistent("driver:LHR-CTRL-B".parse().unwrap()),
+            Revision(2),
+        );
+        let imu_a = trackers.register(
+            TrackerIdentity::Persistent("hid:AA11BB22CC33".parse().unwrap()),
+            Revision(3),
+        );
+        let imu_b = trackers.register(
+            TrackerIdentity::Persistent("hid:DD44EE55FF66".parse().unwrap()),
+            Revision(4),
+        );
+        let ok = TrackerStatus::Active(ActiveStatus::Ok);
+        for key in [ctrl_a, ctrl_b, imu_a, imu_b] {
+            trackers.set_status(key, ok, Revision(5)).unwrap();
+        }
+
+        // Controller and IMU coexist on LeftHand without displacing each other.
+        assert_eq!(
+            trackers
+                .assign(ctrl_a, Some(Bone::LeftHand), Revision(6))
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            trackers
+                .assign(imu_a, Some(Bone::LeftHand), Revision(7))
+                .unwrap(),
+            None
+        );
+        assert_eq!(trackers.hand_controller(0), Some(ctrl_a));
+        assert_eq!(trackers.hand_imu(0), Some(imu_a));
+        assert_eq!(
+            trackers.assigned_trackers(Bone::LeftHand),
+            [Some(ctrl_a), Some(imu_a)]
+        );
+        assert_eq!(
+            trackers.get(ctrl_a).unwrap().assigned_bone,
+            Some(Bone::LeftHand)
+        );
+        assert_eq!(
+            trackers.get(imu_a).unwrap().assigned_bone,
+            Some(Bone::LeftHand)
+        );
+
+        // Assigning a second IMU replaces only imu_a, leaving ctrl_a intact.
+        assert_eq!(
+            trackers
+                .assign(imu_b, Some(Bone::LeftHand), Revision(8))
+                .unwrap(),
+            Some(imu_a)
+        );
+        assert_eq!(trackers.hand_controller(0), Some(ctrl_a));
+        assert_eq!(trackers.hand_imu(0), Some(imu_b));
+        assert_eq!(trackers.get(imu_a).unwrap().assigned_bone, None);
+
+        // Assigning a second controller replaces only ctrl_a, leaving imu_b intact.
+        assert_eq!(
+            trackers
+                .assign(ctrl_b, Some(Bone::LeftHand), Revision(9))
+                .unwrap(),
+            Some(ctrl_a)
+        );
+        assert_eq!(trackers.hand_controller(0), Some(ctrl_b));
+        assert_eq!(trackers.hand_imu(0), Some(imu_b));
+        assert_eq!(trackers.get(ctrl_a).unwrap().assigned_bone, None);
+
+        // Removing ctrl_b leaves imu_b assigned.
+        trackers.remove(ctrl_b);
+        assert_eq!(trackers.hand_controller(0), None);
+        assert_eq!(trackers.hand_imu(0), Some(imu_b));
+
+        // Restore placement of an opposite-class tracker succeeds even when the other class is active.
+        assert_eq!(
+            trackers
+                .restore_placement(ctrl_a, Bone::LeftHand, MountingMethod::Manual, Revision(10))
+                .unwrap(),
+            RestorePlacementOutcome::Restored { displaced: None }
+        );
+        assert_eq!(trackers.hand_controller(0), Some(ctrl_a));
+        assert_eq!(trackers.hand_imu(0), Some(imu_b));
     }
 }

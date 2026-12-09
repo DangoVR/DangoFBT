@@ -167,6 +167,8 @@ pub struct SkeletonSolver {
     floor_calibrated: bool,
     initial_head: Option<Position>,
     inputs: [Input; BONE_COUNT],
+    hand_imu_inputs: [Input; 2],
+    hand_controller_active: [bool; 2],
     seed_rotations: [Orientation; BONE_COUNT],
     fk_velocity: VelocityHistory,
     ik_velocity: VelocityHistory,
@@ -214,6 +216,8 @@ impl SkeletonSolver {
             floor_calibrated: initial_head.is_some(),
             initial_head,
             inputs: std::array::from_fn(|_| Input::default()),
+            hand_imu_inputs: [Input::default(), Input::default()],
+            hand_controller_active: [false; 2],
             seed_rotations,
             fk_velocity: VelocityHistory::default(),
             ik_velocity: VelocityHistory::default(),
@@ -263,9 +267,68 @@ impl SkeletonSolver {
         self.inputs[bone.index()] = Input::default();
     }
 
+    /// Supplies a physical wearable hand IMU orientation on the dedicated wrist IMU lane
+    /// (`side`: `0` = LeftHand, `1` = RightHand). Used for pure-IMU fallback FK at all times
+    /// and for the main skeleton whenever the controller lane is not active.
+    pub fn set_hand_imu_rotation(&mut self, side: usize, at: PoseTime, rotation: Orientation) {
+        if let Some(input) = self.hand_imu_inputs.get_mut(side) {
+            input.set_rotation(at, rotation);
+        }
+    }
+
+    /// Supplies calibrated acceleration on the dedicated wrist IMU lane.
+    pub fn set_hand_imu_acceleration(&mut self, side: usize, acceleration: Displacement) {
+        if let Some(input) = self.hand_imu_inputs.get_mut(side) {
+            input.set_acceleration(acceleration);
+        }
+    }
+
+    /// Clears the dedicated wrist IMU lane and its fallback velocity history.
+    pub fn clear_hand_imu(&mut self, side: usize) {
+        if let Some(input) = self.hand_imu_inputs.get_mut(side) {
+            *input = Input::default();
+        }
+        self.fallback_hand_velocity.clear_side(side);
+    }
+
+    /// Resets the fallback hand velocity differentiator for `side` after a source discontinuity.
+    pub fn reset_fallback_hand_velocity(&mut self, side: usize) {
+        self.fallback_hand_velocity.clear_side(side);
+    }
+
+    /// Selects whether the external controller lane drives the main skeleton wrist for `side`.
+    /// Clears stale arm IK poles on every source switch and purges the controller input lane
+    /// whenever switching away from the controller so no pre-occlusion IK target can linger.
+    pub fn set_hand_controller_active(&mut self, side: usize, active: bool) {
+        let Some(flag) = self.hand_controller_active.get_mut(side) else {
+            return;
+        };
+        if *flag != active {
+            *flag = active;
+            self.last_poles[2 + side] = None;
+            if !active {
+                let bone = if side == 0 {
+                    Bone::LeftHand
+                } else {
+                    Bone::RightHand
+                };
+                self.inputs[bone.index()] = Input::default();
+            }
+        }
+    }
+
     /// Reports whether rotation and position inputs are currently active for `bone`.
     #[must_use]
     pub fn has_active_input(&self, bone: Bone) -> (bool, bool) {
+        if let Some(side) = match bone {
+            Bone::LeftHand => Some(0usize),
+            Bone::RightHand => Some(1usize),
+            _ => None,
+        } && !self.hand_controller_active[side]
+            && self.hand_imu_inputs[side].is_active().0
+        {
+            return self.hand_imu_inputs[side].is_active();
+        }
         self.inputs[bone.index()].is_active()
     }
 
@@ -336,6 +399,9 @@ impl SkeletonSolver {
         for input in &mut self.inputs {
             input.reset_filter();
         }
+        for input in &mut self.hand_imu_inputs {
+            input.reset_filter();
+        }
         self.fk_velocity = VelocityHistory::default();
         self.ik_velocity = VelocityHistory::default();
         self.fallback_hand_velocity = HandVelocityHistory::default();
@@ -385,7 +451,28 @@ impl SkeletonSolver {
     pub fn step(&mut self, at: PoseTime, dt: Duration) -> &[BoneState; BONE_COUNT] {
         let dt = dt.as_secs_f32();
         let mut samples = std::array::from_fn(|i| {
-            self.inputs[i].resample(at, dt, Bone::ALL[i], self.seed_rotations[i], &self.options)
+            let bone = Bone::ALL[i];
+            if let Some(side) = match bone {
+                Bone::LeftHand => Some(0usize),
+                Bone::RightHand => Some(1usize),
+                _ => None,
+            } {
+                if self.hand_controller_active[side] {
+                    self.inputs[i].resample(at, dt, bone, self.seed_rotations[i], &self.options)
+                } else if self.hand_imu_inputs[side].is_active().0 {
+                    self.hand_imu_inputs[side].resample(
+                        at,
+                        dt,
+                        bone,
+                        self.seed_rotations[i],
+                        &self.options,
+                    )
+                } else {
+                    self.inputs[i].resample(at, dt, bone, self.seed_rotations[i], &self.options)
+                }
+            } else {
+                self.inputs[i].resample(at, dt, bone, self.seed_rotations[i], &self.options)
+            }
         });
         let raw_hand_rotations = [
             samples[Bone::LeftHand.index()]
@@ -395,8 +482,6 @@ impl SkeletonSolver {
                 .rotation_active
                 .then_some(samples[Bone::RightHand.index()].rotation),
         ];
-        self.last_hand_dependencies =
-            compute_hand_dependencies(&samples, self.options.use_tracker_positions);
         self.last_had_explicit_head_position = samples[Bone::Head.index()].position.is_some();
         input::impute(&mut samples, &self.options);
         if !self.leg_tweaks_suppressed {
@@ -582,20 +667,27 @@ impl SkeletonSolver {
     }
 
     fn update_fallback_hands(&mut self, root: Position, dt: f32) {
-        if self.options.prediction_strength <= 0.0 || self.frozen_body.is_some() {
-            let mut hands = [
-                self.published[Bone::LeftHand.index()],
-                self.published[Bone::RightHand.index()],
-            ];
-            self.fallback_hand_velocity.update(&mut hands, dt);
-            self.last_fallback_hands = [
-                Some(self.published[Bone::LeftHand.index()]),
-                Some(self.published[Bone::RightHand.index()]),
-            ];
+        if self.frozen_body.is_some() {
+            self.fallback_hand_velocity = HandVelocityHistory::default();
+            self.last_fallback_hands = [None, None];
+            self.last_hand_dependencies = [0; 2];
             return;
         }
+        // Build un-leaded pure-IMU FK wrist poses at every prediction setting (never copies
+        // controller-anchored IK from `self.published`).
         let mut unpredicted =
             std::array::from_fn(|i| self.inputs[i].unpredicted_sample(self.seed_rotations[i]));
+        for (side, bone) in [(0usize, Bone::LeftHand), (1usize, Bone::RightHand)] {
+            let idx = bone.index();
+            if self.hand_imu_inputs[side].is_active().0 {
+                unpredicted[idx] =
+                    self.hand_imu_inputs[side].unpredicted_sample(self.seed_rotations[idx]);
+            } else if self.hand_controller_active[side] {
+                // Controller drives the main wrist, but no physical hand IMU is present for fallback.
+                unpredicted[idx] = InputSample::default();
+            }
+        }
+        self.last_hand_dependencies = compute_hand_dependencies(&unpredicted, false);
         input::impute(&mut unpredicted, &self.options);
         let mut scratch = self.published;
         kinematics::build_all(&mut scratch, &self.geometry, &unpredicted, root);
@@ -1458,5 +1550,63 @@ mod tests {
                 < 1e-4,
             "live solver and impute_autobone_frame must apply identical LeftLowerLeg compensation"
         );
+    }
+
+    #[test]
+    fn dual_lane_wrist_keeps_fallback_fk_invariant_to_controller_ik() {
+        for prediction_strength in [0.0_f32, 0.25_f32] {
+            let mut s = solver();
+            s.options.prediction_strength = prediction_strength;
+            s.options.use_tracker_positions = true;
+            let t0 = pose_time(0);
+            let t1 = pose_time(10);
+            let t2 = pose_time(20);
+            let head_pos = Point::new(0.0, 1.65, 0.0);
+            s.set_position(Bone::Head, head_pos);
+            s.set_rotation(Bone::Head, t0, Orientation::IDENTITY);
+            s.set_rotation(Bone::UpperChest, t0, Orientation::IDENTITY);
+            s.set_rotation(Bone::LeftUpperArm, t0, Orientation::IDENTITY);
+            s.set_rotation(Bone::LeftLowerArm, t0, Orientation::IDENTITY);
+            let imu_rot = Orientation::from_axis_angle(Vector::X, 0.35);
+            s.set_hand_imu_rotation(0, t0, imu_rot);
+
+            // Baseline with no controller active: main wrist == fallback wrist (pure FK).
+            s.set_hand_controller_active(0, false);
+            let baseline_main = s.step(t0, Duration::from_millis(10))[Bone::LeftHand.index()];
+            let baseline_fb = s.last_fallback_hands()[0].expect("fallback left hand");
+            assert!(baseline_main.tail.distance(baseline_fb.tail) < 1e-4);
+
+            // Activate 6DoF controller far away: main wrist follows controller IK,
+            // while fallback FK wrist remains completely unchanged.
+            s.set_hand_controller_active(0, true);
+            let ctrl_pos = Point::new(-0.35, 1.35, -0.42);
+            let ctrl_rot = Orientation::from_axis_angle(Vector::Y, 1.1);
+            s.set_position_at(Bone::LeftHand, t1, ctrl_pos);
+            s.set_rotation(Bone::LeftHand, t1, ctrl_rot);
+            let with_ctrl_main = s.step(t1, Duration::from_millis(10))[Bone::LeftHand.index()];
+            let with_ctrl_fb = s.last_fallback_hands()[0].expect("fallback left hand");
+            assert!(
+                with_ctrl_main.tail.distance(baseline_fb.tail) > 0.10,
+                "main wrist should move toward controller IK target (pred={prediction_strength})"
+            );
+            assert!(
+                with_ctrl_fb.tail.distance(baseline_fb.tail) < 1e-5,
+                "fallback FK wrist must be invariant to controller IK (pred={prediction_strength})"
+            );
+            assert!(
+                with_ctrl_fb.rotation.angle_between(baseline_fb.rotation) < 1e-5,
+                "fallback FK rotation must be invariant to controller rotation"
+            );
+
+            // Deactivate controller (occluded/lost): main wrist snaps cleanly back to IMU FK
+            // with zero lingering controller IK target.
+            s.set_hand_controller_active(0, false);
+            s.set_hand_imu_rotation(0, t2, imu_rot);
+            let after_loss_main = s.step(t2, Duration::from_millis(10))[Bone::LeftHand.index()];
+            assert!(
+                after_loss_main.tail.distance(baseline_fb.tail) < 1e-4,
+                "after controller loss, main wrist must return to IMU FK without stale IK target"
+            );
+        }
     }
 }

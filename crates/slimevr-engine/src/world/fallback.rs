@@ -6,6 +6,7 @@ use slimevr_domain::{
     MAX_FALLBACK_DEP_CHANNELS, MonoTime, ProfileEpoch, TrackerKey, TrackerStatus, TransportOrigin,
 };
 use slimevr_solver::{ResetLifecycle, SkeletonSolver};
+use slimevr_state::hand_side_for_bone;
 
 use super::commands::Change;
 use super::{World, is_output_transport};
@@ -57,6 +58,10 @@ impl FallbackWorldState {
 
     pub(super) fn clear_pending_windows(&mut self) {
         self.calibration_windows = [None; 2];
+    }
+
+    pub(super) fn sync_hand_keys(&mut self, keys: [[Option<TrackerKey>; 3]; 2]) {
+        self.last_hand_keys = keys;
     }
 
     pub(super) fn on_full_reset_committed(
@@ -176,6 +181,17 @@ impl World {
             .is_none_or(|age| age <= HEAD_FRESHNESS_LIMIT)
     }
 
+    pub(super) fn fallback_imu_chain_keys(&self) -> [[Option<TrackerKey>; 3]; 2] {
+        std::array::from_fn(|side| {
+            let chain = SIDE_CHAINS[side];
+            [
+                self.trackers.assigned_to(chain[0]),
+                self.trackers.assigned_to(chain[1]),
+                self.trackers.hand_imu(side),
+            ]
+        })
+    }
+
     fn evaluate_hand_meta(
         &mut self,
         at: MonoTime,
@@ -185,7 +201,11 @@ impl World {
         reset_running: bool,
     ) -> FallbackHandMeta {
         let chain = SIDE_CHAINS[side];
-        let keys = chain.map(|bone| self.trackers.assigned_to(bone));
+        let keys = [
+            self.trackers.assigned_to(chain[0]),
+            self.trackers.assigned_to(chain[1]),
+            self.trackers.hand_imu(side),
+        ];
         if keys != self.fallback.last_hand_keys[side] {
             self.fallback.last_hand_keys[side] = keys;
             self.fallback.invalidate_side(side);
@@ -279,6 +299,17 @@ impl World {
             Ok(())
         };
 
+        // Check circular external-driver dependency across all three slots first so a Driver
+        // tracker placed on UpperArm/LowerArm always reports `DependsOnController` even before
+        // the physical hand IMU completes Full Reset.
+        for slot_idx in [2, 0, 1] {
+            if let Some(key) = keys[slot_idx]
+                && let Some(input) = self.inputs.get(&key)
+                && is_output_transport(input.origin)
+            {
+                return FallbackHandAvailability::DependsOnController;
+            }
+        }
         // Check Hand first so a missing hand tracker reports `MissingHandImu` directly.
         if let Err(reason) = check_slot(2) {
             return reason;
@@ -304,7 +335,15 @@ impl World {
             if dependency_bones & (1u64 << bone.index()) == 0 {
                 continue;
             }
-            let Some(key) = self.trackers.assigned_to(bone) else {
+            // Pure-IMU fallback FK never reads the coexisting wrist controller lane;
+            // resolve wrist bits to the physical hand IMU slot while still checking every
+            // other bone (Head, torso, arms, legs) for real Driver dependencies.
+            let key = if let Some(side) = hand_side_for_bone(bone) {
+                self.trackers.hand_imu(side)
+            } else {
+                self.trackers.assigned_to(bone)
+            };
+            let Some(key) = key else {
                 continue;
             };
             let Some(input) = self.inputs.get(&key) else {

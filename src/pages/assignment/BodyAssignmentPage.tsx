@@ -2,7 +2,7 @@ import { batch, cleanup, computed, createAnimatedValue, effect, Scroll, signal, 
 import { TrackerStatusBadge } from "../../components";
 import { trackerKeyId, type AppRouter, type Bone, type EngineStore, type ProfileEpoch, type TrackerKey, type TrackerKeyId, type TrackerSummary, type Translate } from "../../store";
 import { AlertDialog, Button, Dialog, Icon, Progress, Sheet, Switch } from "../../ui";
-import { trackerName, type TrackerDetails, type TrackerDetailsLookup } from "../../lib/trackerDisplay";
+import { conflictsOnBone, handSlotClass, trackerName, type TrackerDetails, type TrackerDetailsLookup } from "../../lib/trackerDisplay";
 import { createTrackerVelocityTracker, trackerGlowStyle } from "../../lib/trackerVelocity";
 import { BodyFigureSelector } from "./BodyFigureSelector";
 import { boneLabel } from "./bodyFigures";
@@ -155,7 +155,7 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
   const sections = computed(() => {
     const assigned: TrackerKeyId[] = [];
     const unassigned: TrackerKeyId[] = [];
-    const occupants = new Map<Bone, TrackerSummary>();
+    const occupants = new Map<Bone, TrackerSummary[]>();
     const assignedRoles = new Set<Bone>();
     const dongleGroups = new Map<string, TrackerKeyId[]>();
     const directUnassigned: TrackerKeyId[] = [];
@@ -164,7 +164,12 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
       if (!tracker) continue;
       if (tracker.assignedBone) {
         assigned.push(key);
-        occupants.set(tracker.assignedBone, tracker);
+        const list = occupants.get(tracker.assignedBone) ?? [];
+        list.push(tracker);
+        if (list.length > 1) {
+          list.sort((a, b) => (handSlotClass(a) === "external" ? 0 : 1) - (handSlotClass(b) === "external" ? 0 : 1));
+        }
+        occupants.set(tracker.assignedBone, list);
         assignedRoles.add(tracker.assignedBone);
       } else if (tracker.status.kind !== "Disconnected") {
         unassigned.push(key);
@@ -210,9 +215,9 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
     const current = pending();
     return current?.kind === "tracker" ? props.store.tracker(current.key) : undefined;
   });
-  const occupant = computed(() => {
+  const partOccupants = computed(() => {
     const part = pendingPart();
-    return part ? sections().occupants.get(part) : undefined;
+    return part ? (sections().occupants.get(part) ?? []) : [];
   });
 
   const dropTargets = new Map<ViewRef, Bone>();
@@ -276,8 +281,10 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
       if (!mounted || warning.action !== "accept") return;
       neckAcknowledged = true;
     }
-    const previous = bone ? sections().occupants.get(bone) : undefined;
-    if (previous && trackerKeyId(previous.key) !== key && previous.status.kind !== "Disconnected") {
+    const previous = bone
+      ? sections().occupants.get(bone)?.find((occ) => trackerKeyId(occ.key) !== key && conflictsOnBone(tracker, occ, bone))
+      : undefined;
+    if (previous && previous.status.kind !== "Disconnected") {
       const replace = await AlertDialog.show({
         title: t("onboarding-assign_trackers-replace_title", { part: boneLabel(t, bone) }),
         description: t("onboarding-assign_trackers-replace_desc", {
@@ -290,8 +297,10 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
         closeOnEscape: true,
       });
       if (!mounted || replace.action !== "replace") return;
-      const latest = bone ? sections().occupants.get(bone) : undefined;
-      if (latest && trackerKeyId(latest.key) !== trackerKeyId(previous.key) && trackerKeyId(latest.key) !== key) {
+      const latest = bone
+        ? sections().occupants.get(bone)?.find((occ) => trackerKeyId(occ.key) !== key && conflictsOnBone(tracker, occ, bone))
+        : undefined;
+      if (latest && trackerKeyId(latest.key) !== trackerKeyId(previous.key)) {
         throw new Error(t("onboarding-assign_trackers-changed"));
       }
     }
@@ -609,12 +618,23 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
             <Text role="header" class="font-semibold text-foreground">
               {t("onboarding-assign_trackers-mobile-choose_tracker", { part: boneLabel(t, bone()) })}
             </Text>
-            <If when={occupant()}>
-              {(tracker) => <Button variant="ghost" label={t("onboarding-assign_trackers-mobile-unassign", { part: boneLabel(t, bone()) })} disabled={busy()} onPress={() => {
-                const epoch = pending()?.epoch;
-                if (epoch != null) void run(() => assign(trackerKeyId(tracker().key), null, epoch));
-              }} />}
-            </If>
+            <Each of={partOccupants()} key={(tracker) => trackerKeyId(tracker.key)}>
+              {(tracker) => (
+                <Button
+                  variant="ghost"
+                  label={
+                    partOccupants().length > 1
+                      ? `${t("onboarding-assign_trackers-mobile-unassign", { part: boneLabel(t, bone()) })} (${resolveTrackerLabel(tracker(), props.trackerDetails).primary})`
+                      : t("onboarding-assign_trackers-mobile-unassign", { part: boneLabel(t, bone()) })
+                  }
+                  disabled={busy()}
+                  onPress={() => {
+                    const epoch = pending()?.epoch;
+                    if (epoch != null) void run(() => assign(trackerKeyId(tracker().key), null, epoch));
+                  }}
+                />
+              )}
+            </Each>
           </View>
         )}
       </If>
@@ -626,12 +646,14 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
     <BodyFigureSelector
       t={t}
       tName={(bone) => {
-        const tracker = sections().occupants.get(bone);
-        return tracker ? resolveTrackerLabel(tracker, props.trackerDetails).primary : undefined;
+        const list = sections().occupants.get(bone);
+        if (!list || list.length === 0) return undefined;
+        return list.map((tr) => resolveTrackerLabel(tr, props.trackerDetails).primary).join(" + ");
       }}
       slotTrackerKey={(bone) => {
-        const tracker = sections().occupants.get(bone);
-        return tracker ? trackerKeyId(tracker.key) : undefined;
+        const list = sections().occupants.get(bone);
+        const primary = list?.[list.length - 1];
+        return primary ? trackerKeyId(primary.key) : undefined;
       }}
       velocityFor={velocityTracker.velocity}
       offeredParts={offeredParts()}
@@ -737,21 +759,25 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
                   <Each of={sections().unassigned}>{(key) => renderTrackerRow(key())}</Each>
                 </Scroll>
               </If>
-              <View class="flex-row items-center justify-end gap-2">
-                <If when={occupant()}>
+              <View class="flex-row flex-wrap items-center justify-end gap-2">
+                <Each of={partOccupants()} key={(tracker) => trackerKeyId(tracker.key)}>
                   {(tracker) => (
                     <Button
                       variant="ghost"
                       class="mr-auto"
                       disabled={busy()}
-                      label={t("onboarding-assign_trackers-mobile-unassign", { part: boneLabel(t, bone()) })}
+                      label={
+                        partOccupants().length > 1
+                          ? `${t("onboarding-assign_trackers-mobile-unassign", { part: boneLabel(t, bone()) })} (${resolveTrackerLabel(tracker(), props.trackerDetails).primary})`
+                          : t("onboarding-assign_trackers-mobile-unassign", { part: boneLabel(t, bone()) })
+                      }
                       onPress={() => {
                         const epoch = pending()?.epoch;
                         if (epoch != null) void run(() => assign(trackerKeyId(tracker().key), null, epoch));
                       }}
                     />
                   )}
-                </If>
+                </Each>
                 <Button variant="secondary" label={t("onboarding-assign_trackers-tap_modal-cancel")} onPress={clear} disabled={busy()} />
               </View>
             </View>

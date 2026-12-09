@@ -184,8 +184,10 @@ impl World {
             })
             .collect();
         let save_mounting = self.profiles.settings.save_mounting_reset();
-        for (key, identity, hardware, origin, prev_bone) in tracker_rows {
-            let config = match &identity {
+        // Pass 1: apply target assignments first so displaced rows get finalized before
+        // Pass 2 projects calibrated orientations, offsets, and reliable-reference flags.
+        for &(key, ref identity, ref hardware, origin, prev_bone) in &tracker_rows {
+            let config = match identity {
                 TrackerIdentity::Persistent(id) => self.profiles.devices.tracker(id),
                 TrackerIdentity::Ephemeral { .. } => None,
             };
@@ -197,11 +199,24 @@ impl World {
                     ) => intended,
                     _ => None,
                 });
-                if prev_bone != target_bone {
-                    let _ =
+                if prev_bone != target_bone
+                    && let Ok(Some(displaced)) =
                         self.trackers
-                            .assign(key, target_bone, self.revisions.accepted_revision);
+                            .assign(key, target_bone, self.revisions.accepted_revision)
+                    && let Some(occ_input) = self.inputs.get_mut(&displaced)
+                {
+                    occ_input.sync_reliable_reference(None);
+                    occ_input.clear_last_sent();
+                    occ_input.position = occ_input.effective_position(None);
                 }
+            }
+        }
+        for (key, identity, hardware, _origin, _prev_bone) in tracker_rows {
+            let config = match &identity {
+                TrackerIdentity::Persistent(id) => self.profiles.devices.tracker(id),
+                TrackerIdentity::Ephemeral { .. } => None,
+            };
+            if let Some(config) = config {
                 let mounting = Mounting::try_from_xyzw(config.mounting_orientation)
                     .unwrap_or(Mounting::IDENTITY);
                 let saved_alignment = config

@@ -8,7 +8,8 @@ use slimevr_solver::{HeightObservation, SkeletonSolver};
 #[cfg(test)]
 use slimevr_state::TrackerFacts;
 use slimevr_state::{
-    BridgeTopology, ChecklistContext, OverviewBuilder, OverviewSnapshot, TrackerWarmupState,
+    BridgeTopology, ChecklistContext, OverviewBuilder, OverviewSnapshot, RestorePlacementOutcome,
+    TrackerWarmupState, hand_side_for_bone,
 };
 
 use super::telemetry::{FALLBACK_GROUPS, WARMUP_EVAL_INTERVAL, fallback_group_index};
@@ -85,14 +86,21 @@ impl World {
                 ) {
                     input.heading_gap_pending = true;
                 }
+                let is_wrist_controller = bone.is_some_and(|b| {
+                    hand_side_for_bone(b)
+                        .is_some_and(|side| self.trackers.hand_controller(side) == Some(key))
+                });
                 if disconnected {
                     input.temp_history.clear();
                     input.clear_heading_histories();
-                    if let Some(bone) = bone {
+                    if let Some(bone) = bone
+                        && !is_wrist_controller
+                    {
                         self.heading.invalidate_bone_drift(bone);
                     }
                 } else if input.transport_status == TrackerStatus::Active(ActiveStatus::TimedOut)
                     && let Some(bone) = bone
+                    && !is_wrist_controller
                 {
                     self.heading.on_continuity_gap(bone);
                 }
@@ -137,6 +145,10 @@ impl World {
         let present_changed = prev_present != now_present;
         let active_changed = row.status.active().is_some() != status.active().is_some();
         let bone = row.assigned_bone;
+        let is_wrist_controller = bone.is_some_and(|b| {
+            hand_side_for_bone(b)
+                .is_some_and(|side| self.trackers.hand_controller(side) == Some(key))
+        });
         let revision = self.changed();
         self.trackers
             .set_status(key, status, revision)
@@ -151,12 +163,24 @@ impl World {
                 input.first_seen = self.last_engine_at;
                 input.temp_history.clear();
             }
+            // Leaving `Active(Ok)` on a wrist controller (e.g. `Ok -> Occluded` or disconnect)
+            // purges cached 6DoF pose so recovery requires a genuinely fresh post-occlusion pose.
+            if is_wrist_controller && status != TrackerStatus::Active(ActiveStatus::Ok) {
+                input.position = None;
+                input.raw_position = None;
+                input.clear_last_sent();
+            }
         }
         if !now_present {
-            if let Some(bone) = bone {
+            if let Some(bone) = bone
+                && !is_wrist_controller
+            {
                 self.heading.invalidate_bone_drift(bone);
             }
-        } else if !prev_present && let Some(bone) = bone {
+        } else if !prev_present
+            && let Some(bone) = bone
+            && !is_wrist_controller
+        {
             self.heading.on_continuity_gap(bone);
         }
         if !now_present && let Some(telemetry) = self.trackers.telemetry_mut(key) {
@@ -179,7 +203,7 @@ impl World {
             drift.on_disconnect();
         }
         self.recompute_fallback(solver);
-        if present_changed || active_changed {
+        if present_changed || active_changed || bone.and_then(hand_side_for_bone).is_some() {
             self.sync_bone(bone, solver);
         }
         if present_changed {
@@ -228,14 +252,15 @@ impl World {
                 cal.last_mounting_method
             });
         let revision = self.changed();
-        if self
+        let RestorePlacementOutcome::Restored { displaced } = self
             .trackers
             .restore_placement(cand_key, Bone::Head, method, revision)
-            != Ok(true)
-        {
+            .expect("registered head candidate")
+        else {
             return;
-        }
-        if let Some(occ_key) = prev_occupant
+        };
+        let _ = prev_occupant;
+        if let Some(occ_key) = displaced
             && occ_key != cand_key
             && let Some(occ_input) = self.inputs.get_mut(&occ_key)
         {
@@ -400,10 +425,29 @@ impl World {
         }
     }
 
+    /// Returns `true` when `key` is an assigned wrist controller with exact `Active(Ok)` status,
+    /// no fallback flag, and a usable live positional observation (6DoF or position-only target).
+    pub(super) fn is_wrist_controller_usable(&self, key: TrackerKey) -> bool {
+        let Some(row) = self.trackers.get(key) else {
+            return false;
+        };
+        if row.fallback_active || row.status != TrackerStatus::Active(ActiveStatus::Ok) {
+            return false;
+        }
+        let Some(input) = self.inputs.get(&key) else {
+            return false;
+        };
+        input.position.is_some()
+    }
+
     pub(super) fn sync_bone(&mut self, bone: Option<Bone>, solver: &mut SkeletonSolver) {
         let Some(bone) = bone else {
             return;
         };
+        if let Some(side) = hand_side_for_bone(bone) {
+            self.sync_wrist_bone(bone, side, solver);
+            return;
+        }
         let assigned_key = self.trackers.assigned_to(bone).filter(|&key| {
             self.trackers
                 .get(key)
@@ -476,6 +520,100 @@ impl World {
         }
     }
 
+    fn sync_wrist_bone(&mut self, bone: Bone, side: usize, solver: &mut SkeletonSolver) {
+        let bit = 1 << bone.index();
+        let prev_physical = self.telemetry.tracked_physical_bones;
+
+        let imu_key = self.trackers.hand_imu(side).filter(|&key| {
+            self.trackers
+                .get(key)
+                .is_some_and(|row| row.status.is_present())
+        });
+        let imu_fallback = imu_key.is_some_and(|key| {
+            self.trackers
+                .get(key)
+                .is_some_and(|row| row.fallback_active)
+        });
+        if imu_key.is_some() {
+            self.telemetry.tracked_physical_bones |= bit;
+        } else {
+            self.telemetry.tracked_physical_bones &= !bit;
+        }
+        let cal_changed = self.telemetry.tracked_physical_bones != prev_physical;
+
+        // 1. Always keep the dedicated pure-IMU wrist lane synchronized.
+        let mut imu_active = false;
+        if let Some(key) = imu_key
+            && !imu_fallback
+            && let Some(input) = self.inputs.get_mut(&key)
+        {
+            imu_active = input.raw.is_some() || input.position.is_some();
+            if let (Some((at, _)), Some(rotation)) = (input.raw, input.calibrated) {
+                solver.set_hand_imu_rotation(side, at, rotation);
+                input.last_sent_rotation = Some(rotation);
+            }
+        } else {
+            if let Some(key) = imu_key
+                && let Some(input) = self.inputs.get_mut(&key)
+            {
+                input.clear_last_sent();
+            }
+            solver.clear_hand_imu(side);
+        }
+
+        // 2. Select the main-skeleton wrist writer: usable 6DoF controller wins; otherwise IMU.
+        let ctrl_key = self.trackers.hand_controller(side);
+        let ctrl_usable = ctrl_key.is_some_and(|key| self.is_wrist_controller_usable(key));
+        solver.set_hand_controller_active(side, ctrl_usable);
+
+        if ctrl_usable
+            && let Some(key) = ctrl_key
+            && let Some(input) = self.inputs.get_mut(&key)
+        {
+            if let (Some((at, _)), Some(rotation)) = (input.raw, input.calibrated) {
+                solver.set_rotation(bone, at, rotation);
+                input.last_sent_rotation = Some(rotation);
+            }
+            if let Some((at, position)) = input.position {
+                solver.set_position_at(bone, at, position);
+                input.last_sent_position = Some(position);
+            }
+        } else {
+            if let Some(key) = ctrl_key
+                && let Some(input) = self.inputs.get_mut(&key)
+            {
+                input.clear_last_sent();
+            }
+            solver.clear_input(bone);
+        }
+
+        let ctrl_present = ctrl_key.is_some_and(|key| {
+            self.trackers
+                .get(key)
+                .is_some_and(|row| row.status.is_present())
+        });
+        if ctrl_present || imu_active {
+            self.telemetry.active_inputs |= bit;
+        } else {
+            self.telemetry.active_inputs &= !bit;
+        }
+
+        let display_key = if ctrl_usable { ctrl_key } else { imu_key };
+        let display_input = display_key.and_then(|key| self.inputs.get(&key));
+        let next_orientation = display_input.and_then(|input| input.calibrated);
+        let next_rotation_at = display_input
+            .filter(|_| next_orientation.is_some())
+            .and_then(|input| input.last_rotation_at);
+        self.last_rotation_at[bone.index()] = next_rotation_at;
+        if self.orientations[bone.index()] != next_orientation {
+            self.orientations[bone.index()] = next_orientation;
+        }
+
+        if cal_changed {
+            self.bump_calibration_status();
+        }
+    }
+
     pub(super) fn sample(
         &mut self,
         at: MonoTime,
@@ -500,7 +638,11 @@ impl World {
                     .expect("registered sample tracker")
                     .heading_gap_pending = false;
                 if let Some(bone) = assigned_bone {
-                    self.heading.on_continuity_gap(bone);
+                    let is_wrist_ctrl = hand_side_for_bone(bone)
+                        .is_some_and(|side| self.trackers.hand_controller(side) == Some(key));
+                    if !is_wrist_ctrl {
+                        self.heading.on_continuity_gap(bone);
+                    }
                 }
             }
         } else if waking {
@@ -785,6 +927,10 @@ impl World {
         obs: &ObservedSample,
         solver: &mut SkeletonSolver,
     ) {
+        if let Some(side) = hand_side_for_bone(bone) {
+            self.apply_wrist_sample_to_bone(at, key, bone, side, has_position, sample, obs, solver);
+            return;
+        }
         if sample.rotation.is_some() {
             self.last_rotation_at[bone.index()] = Some(sample.captured_at);
         }
@@ -825,6 +971,118 @@ impl World {
                 input.last_sent_acceleration = Some(acceleration);
             }
         }
+        self.observe_calibration(
+            key,
+            bone,
+            sample,
+            obs.resolved_position.map(|(_, position)| position),
+            obs.calibrated,
+            obs.step_accel,
+            has_position,
+        );
+        let ab_raw_pos = sample.position.map(|pos| (sample.pose_time, pos));
+        let ab_rot = obs
+            .calibrated
+            .filter(|_| sample.rotation.is_some())
+            .map(|r| (sample.pose_time, r));
+        let ab_accel_sq = sample.accel_mps2.and_then(|v| {
+            let sq = v.length_sq();
+            sq.is_finite().then_some((sample.pose_time, sq))
+        });
+        self.on_autobone_sample(at, key, Some(bone), ab_raw_pos, ab_rot, ab_accel_sq);
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "applies wrist sample to its exact coexistence lane without re-borrowing World"
+    )]
+    fn apply_wrist_sample_to_bone(
+        &mut self,
+        at: MonoTime,
+        key: TrackerKey,
+        bone: Bone,
+        side: usize,
+        has_position: bool,
+        sample: &RawSample,
+        obs: &ObservedSample,
+        solver: &mut SkeletonSolver,
+    ) {
+        let is_imu = self.trackers.hand_imu(side) == Some(key);
+        let is_ctrl = self.trackers.hand_controller(side) == Some(key);
+        if sample.rotation.is_some() || sample.position.is_some() {
+            self.telemetry.active_inputs |= 1 << bone.index();
+        }
+
+        if is_imu {
+            if let Some(rotation) = obs.calibrated.filter(|_| sample.rotation.is_some()) {
+                let input = self
+                    .inputs
+                    .get_mut(&key)
+                    .expect("registered wrist IMU tracker");
+                if input.last_sent_rotation != Some(rotation) {
+                    solver.set_hand_imu_rotation(side, sample.pose_time, rotation);
+                    input.last_sent_rotation = Some(rotation);
+                }
+            }
+            if let Some(acceleration) = obs.linear_accel {
+                let input = self
+                    .inputs
+                    .get_mut(&key)
+                    .expect("registered wrist IMU tracker");
+                if input.last_sent_acceleration != Some(acceleration) {
+                    solver.set_hand_imu_acceleration(side, acceleration);
+                    input.last_sent_acceleration = Some(acceleration);
+                }
+            }
+            let ctrl_usable = self
+                .trackers
+                .hand_controller(side)
+                .is_some_and(|ctrl_key| self.is_wrist_controller_usable(ctrl_key));
+            if !ctrl_usable {
+                if sample.rotation.is_some() {
+                    self.last_rotation_at[bone.index()] = Some(sample.captured_at);
+                }
+                if self.orientations[bone.index()] != obs.calibrated {
+                    self.orientations[bone.index()] = obs.calibrated;
+                }
+            }
+        } else if is_ctrl {
+            let ctrl_usable = self.is_wrist_controller_usable(key);
+            solver.set_hand_controller_active(side, ctrl_usable);
+            if ctrl_usable {
+                if sample.rotation.is_some() {
+                    self.last_rotation_at[bone.index()] = Some(sample.captured_at);
+                }
+                if self.orientations[bone.index()] != obs.calibrated {
+                    self.orientations[bone.index()] = obs.calibrated;
+                }
+                let input = self
+                    .inputs
+                    .get_mut(&key)
+                    .expect("registered wrist controller tracker");
+                if let Some(rotation) = obs.calibrated
+                    && input.last_sent_rotation != Some(rotation)
+                {
+                    solver.set_rotation(bone, sample.pose_time, rotation);
+                    input.last_sent_rotation = Some(rotation);
+                }
+                if let Some((pose_time, position)) = obs.resolved_position
+                    && input.last_sent_position != Some(position)
+                {
+                    solver.set_position_at(bone, pose_time, position);
+                    input.last_sent_position = Some(position);
+                }
+                if let Some(acceleration) = obs.linear_accel
+                    && input.last_sent_acceleration != Some(acceleration)
+                {
+                    solver.set_acceleration(bone, acceleration);
+                    input.last_sent_acceleration = Some(acceleration);
+                }
+            } else if let Some(input) = self.inputs.get_mut(&key) {
+                input.clear_last_sent();
+            }
+        }
+
         self.observe_calibration(
             key,
             bone,
@@ -1098,17 +1356,18 @@ impl World {
         (overview, checklist)
     }
 
-    fn lowest_hand_observation(&self) -> Option<(Bone, HeightObservation)> {
-        [Bone::LeftHand, Bone::RightHand]
+    fn lowest_hand_observation(&self) -> Option<(TrackerKey, HeightObservation)> {
+        [0usize, 1usize]
             .into_iter()
-            .filter_map(|hand| {
-                let key = self.trackers.assigned_to(hand)?;
-                let row = self.trackers.get(key)?;
-                row.status.active()?;
+            .filter_map(|side| {
+                let key = self.trackers.hand_controller(side)?;
+                if !self.is_wrist_controller_usable(key) {
+                    return None;
+                }
                 let input = self.inputs.get(&key)?;
                 let (_, position) = input.position?;
                 let rotation = input.calibrated?;
-                Some((hand, HeightObservation { position, rotation }))
+                Some((key, HeightObservation { position, rotation }))
             })
             .min_by(|(_, a), (_, b)| a.position.0[1].total_cmp(&b.position.0[1]))
     }
@@ -1139,8 +1398,9 @@ impl World {
                     .observe_head(sample.captured_at.0, position);
             }
         } else if matches!(bone, Bone::LeftHand | Bone::RightHand)
-            && let Some((lowest_bone, observation)) = self.lowest_hand_observation()
-            && lowest_bone == bone
+            && (sample.position.is_some() || sample.rotation.is_some())
+            && let Some((lowest_key, observation)) = self.lowest_hand_observation()
+            && lowest_key == key
         {
             self.calibration
                 .height

@@ -157,6 +157,7 @@ function MatrixCell(props: {
   output: (typeof ROUTING_OUTPUTS)[number];
   matrix: RoutingMatrix;
   automatic: boolean;
+  fallbackActive: boolean;
   disabled: boolean;
   t: Translate;
   onChange: (bones: readonly Bone[], output: RoutingOutput, checked: boolean) => void;
@@ -170,6 +171,7 @@ function MatrixCell(props: {
   const on = computed(() => count("on"));
   const routed = () => on() + required() > 0;
   const overridable = () => isDriverHandOverridable(props.row, props.output.id);
+  const blockedByFallback = () => props.fallbackActive && overridable() && !routed();
   const label = () => `${props.t(props.row.labelKey)}, ${props.t(props.output.labelKey)}`;
 
   return (
@@ -193,7 +195,7 @@ function MatrixCell(props: {
               checked={off() === 0 && routed()}
               indeterminate={off() > 0 && on() + required() > 0}
               accessibilityLabel={label()}
-              disabled={props.disabled}
+              disabled={props.disabled || blockedByFallback()}
               onChange={({ checked }) => props.onChange(writable(), props.output.id, checked)}
             />
           </If>
@@ -222,6 +224,7 @@ export function RoutingSettings(props: SettingsFormProps) {
   const openGroups = signal<ReadonlySet<string>>(new Set(["spine", "legs", "arms"]));
   const pendingHands = signal<{ bones: readonly Bone[]; output: RoutingOutput } | null>(null);
   const automatic = () => form.value("automaticRouting") !== false;
+  const fallbackActive = () => form.value("driverControllerTrackingFallback") === true;
 
   function toggleGroup(id: string) {
     openGroups.update((prev) => {
@@ -243,6 +246,7 @@ export function RoutingSettings(props: SettingsFormProps) {
     const isHands = output === "driver" && bones.every((b) => b === "LeftHand" || b === "RightHand");
     if (automatic() && !isHands) return;
     if (enabled && isHands) {
+      if (fallbackActive()) return;
       pendingHands.set({ bones, output });
       return;
     }
@@ -333,7 +337,8 @@ export function RoutingSettings(props: SettingsFormProps) {
             <RoutingLegend automatic={automatic()} t={t} />
             <If
               when={Boolean(
-                props.settings?.driverFallbackStatus?.()?.left.virtualHandSuppressed
+                fallbackActive()
+                || props.settings?.driverFallbackStatus?.()?.left.virtualHandSuppressed
                 || props.settings?.driverFallbackStatus?.()?.right.virtualHandSuppressed,
               )}
             >
@@ -398,6 +403,7 @@ export function RoutingSettings(props: SettingsFormProps) {
                                       output={output()}
                                       matrix={matrix()}
                                       automatic={automatic()}
+                                      fallbackActive={fallbackActive()}
                                       onChange={change}
                                       t={t}
                                       disabled={!props.settings?.setRouting || form.pending()}

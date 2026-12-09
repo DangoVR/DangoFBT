@@ -5,7 +5,7 @@ use slimevr_solver::{
     AutoBoneFailure, HeightCalibrationStatus, ResetAvailability, ResetLifecycle, ResetTracker,
     SkeletonSolver, TrackerCalibration, has_yaw, tracker_yaw,
 };
-use slimevr_state::{JointAxesConfig, MountingMethod};
+use slimevr_state::{JointAxesConfig, MountingMethod, hand_side_for_bone};
 
 use super::Change;
 use crate::EngineSink;
@@ -269,19 +269,24 @@ impl World {
         let mut saved = false;
         let mut any_mounting_applied = false;
         let mut modified_mounting_bones = 0u64;
-        let mut full_reset_bones = 0u64;
+        let mut full_reset_physical_keys: Vec<slimevr_domain::TrackerKey> = Vec::new();
+        let mut had_positional_head_in_reset = false;
         let applying = self.continuous_calibration_applying();
         for index in 0..self.calibration.reset_keys.len() {
             let key = self.calibration.reset_keys[index];
             let reset = self.calibration.reset_scratch[index];
+            if reset.bone == Some(Bone::Head) && reset.position.is_some() {
+                had_positional_head_in_reset = true;
+            }
             let mut drift_update = None;
-            let (mounting_invalidated, drift_only) = {
+            let (mounting_invalidated, drift_only, is_physical_imu) = {
                 let input = self
                     .inputs
                     .get_mut(&key)
                     .expect("reset target remained registered");
+                let is_physical = !is_output_transport(input.origin);
                 if matches!(kind, Some(ResetKind::Full | ResetKind::Yaw))
-                    && !is_output_transport(input.origin)
+                    && is_physical
                     && !input.is_reliable_reference
                 {
                     let before_raw = input.calibration.calibrated(reset.raw, 0.0);
@@ -304,16 +309,17 @@ impl World {
                 let drift_only = matches!(kind, Some(ResetKind::Full | ResetKind::Yaw));
                 input.calibration = reset.calibration;
                 input.yaw_smoothing = reset.yaw_smoothing;
-                (mounting_invalidated, drift_only)
+                (mounting_invalidated, drift_only, is_physical)
             };
             any_mounting_applied |= reset.mounting_applied;
-            if mounting_invalidated && let Some(bone) = reset.bone {
-                modified_mounting_bones |= 1u64 << bone.index();
-            }
-            if matches!(kind, Some(ResetKind::Full))
+            if mounting_invalidated
+                && is_physical_imu
                 && let Some(bone) = reset.bone
             {
-                full_reset_bones |= 1u64 << bone.index();
+                modified_mounting_bones |= 1u64 << bone.index();
+            }
+            if matches!(kind, Some(ResetKind::Full)) && is_physical_imu {
+                full_reset_physical_keys.push(key);
             }
             if let Some((rate, stability)) = drift_update
                 && let Some(telemetry) = self.trackers.telemetry_mut(key)
@@ -429,16 +435,23 @@ impl World {
             self.sync_bone(reset.bone, solver);
         }
         if matches!(kind, Some(ResetKind::Full)) {
-            let left_mask = (1u64 << Bone::LeftUpperArm.index())
-                | (1u64 << Bone::LeftLowerArm.index())
-                | (1u64 << Bone::LeftHand.index());
-            let right_mask = (1u64 << Bone::RightUpperArm.index())
-                | (1u64 << Bone::RightLowerArm.index())
-                | (1u64 << Bone::RightHand.index());
-            let participated = [
-                (full_reset_bones & left_mask) == left_mask,
-                (full_reset_bones & right_mask) == right_mask,
-            ];
+            let chain_keys = self.fallback_imu_chain_keys();
+            self.fallback.sync_hand_keys(chain_keys);
+            let participated = std::array::from_fn(|side| {
+                had_positional_head_in_reset
+                    && chain_keys[side].iter().all(|slot| {
+                        slot.is_some_and(|key| {
+                            full_reset_physical_keys.contains(&key)
+                                && self.trackers.get(key).is_some_and(|row| {
+                                    !row.fallback_active
+                                        && row.status
+                                            == slimevr_domain::TrackerStatus::Active(
+                                                slimevr_domain::ActiveStatus::Ok,
+                                            )
+                                })
+                        })
+                    })
+            });
             self.fallback
                 .on_full_reset_committed(at, participated, self.paused);
         } else if modified_mounting_bones != 0 {
@@ -453,6 +466,9 @@ impl World {
                     && row.status.active().is_some()
                     && let Some(input) = self.inputs.get(&row.key)
                 {
+                    if hand_side_for_bone(bone).is_some() && is_output_transport(input.origin) {
+                        continue;
+                    }
                     cals[bone.index()] = Some(input.calibration);
                     keys_by_bone[bone.index()] = Some(row.key);
                 }

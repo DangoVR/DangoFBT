@@ -5,7 +5,7 @@ use slimevr_domain::{
     Vector,
 };
 use slimevr_solver::{AutoBoneFailure, SkeletonSolver};
-use slimevr_state::MountingMethod;
+use slimevr_state::{HandSlotClass, MountingMethod, hand_side_for_bone};
 
 use super::Change;
 use crate::EngineSink;
@@ -275,16 +275,38 @@ impl World {
         if prev == bone {
             return Ok(Change::None);
         }
+        let class = self
+            .trackers
+            .hand_slot_class(tracker)
+            .ok_or(CommandError::NotFound)?;
         let revision = self.changed();
         let displaced = self
             .trackers
             .assign(tracker, bone, revision)
             .expect("assignment target is registered");
         if let Some(prev_bone) = prev {
-            self.heading.invalidate_bone_mounting(prev_bone, true);
+            let is_wrist_ctrl =
+                hand_side_for_bone(prev_bone).is_some() && class == HandSlotClass::External;
+            if !is_wrist_ctrl {
+                self.heading.invalidate_bone_mounting(prev_bone, true);
+            }
+            if let Some(side) = hand_side_for_bone(prev_bone)
+                && class == HandSlotClass::Physical
+            {
+                solver.reset_fallback_hand_velocity(side);
+            }
         }
         if let Some(next_bone) = bone {
-            self.heading.invalidate_bone_mounting(next_bone, true);
+            let is_wrist_ctrl =
+                hand_side_for_bone(next_bone).is_some() && class == HandSlotClass::External;
+            if !is_wrist_ctrl {
+                self.heading.invalidate_bone_mounting(next_bone, true);
+            }
+            if let Some(side) = hand_side_for_bone(next_bone)
+                && class == HandSlotClass::Physical
+            {
+                solver.reset_fallback_hand_velocity(side);
+            }
         }
         let mut durable = false;
         for (key, role) in std::iter::once((tracker, bone)).chain(displaced.map(|key| (key, None)))
@@ -349,28 +371,59 @@ impl World {
         solver: &mut SkeletonSolver,
     ) -> Result<Change, CommandError> {
         self.check_epoch(epoch)?;
-        let mut assigned_keys = Vec::new();
-        let mut intended: [Option<(TrackerKey, bool)>; slimevr_domain::BONE_COUNT] =
+        let mut single_intended: [Option<(TrackerKey, bool)>; slimevr_domain::BONE_COUNT] =
             [None; slimevr_domain::BONE_COUNT];
+        let mut wrist_external: [Option<(TrackerKey, bool)>; 2] = [None; 2];
+        let mut wrist_physical: [Option<(TrackerKey, bool)>; 2] = [None; 2];
+
         for row in self.trackers.iter() {
-            if row.assigned_bone.is_some() {
-                assigned_keys.push(row.key);
-            }
             let intended_bone = self
                 .trackers
                 .facts(row.key)
                 .and_then(|facts| facts.intended_bone)
                 .or_else(|| row.hardware.as_deref().and_then(|meta| meta.intended_role));
-            if let Some(bone) = intended_bone {
-                let present = row.status.is_present();
-                let slot = &mut intended[bone.index()];
-                match *slot {
-                    None => *slot = Some((row.key, present)),
-                    Some((_, false)) if present => *slot = Some((row.key, true)),
-                    _ => {}
+            let Some(bone) = intended_bone else {
+                continue;
+            };
+            let present = row.status.is_present();
+            let slot = if let Some(side) = hand_side_for_bone(bone) {
+                match HandSlotClass::for_identity(&row.identity) {
+                    HandSlotClass::External => &mut wrist_external[side],
+                    HandSlotClass::Physical => &mut wrist_physical[side],
                 }
+            } else {
+                &mut single_intended[bone.index()]
+            };
+            match *slot {
+                None => *slot = Some((row.key, present)),
+                Some((_, false)) if present => *slot = Some((row.key, true)),
+                _ => {}
             }
         }
+
+        // Compute exact target role per tracker and apply only the diff so unchanged winners
+        // preserve calibration, joint axes, and handoff state.
+        let mut desired: Vec<(TrackerKey, Option<Bone>)> = Vec::new();
+        for row in self.trackers.iter() {
+            let mut target = None;
+            for bone in Bone::ALL {
+                if let Some(side) = hand_side_for_bone(bone) {
+                    if wrist_external[side].is_some_and(|(k, _)| k == row.key)
+                        || wrist_physical[side].is_some_and(|(k, _)| k == row.key)
+                    {
+                        target = Some(bone);
+                        break;
+                    }
+                } else if single_intended[bone.index()].is_some_and(|(k, _)| k == row.key) {
+                    target = Some(bone);
+                    break;
+                }
+            }
+            if row.assigned_bone != target {
+                desired.push((row.key, target));
+            }
+        }
+
         let mut change = Change::None;
         let mut merge = |next: Change| {
             change = match (change, next) {
@@ -379,12 +432,16 @@ impl World {
                 _ => change,
             };
         };
-        for key in assigned_keys {
-            merge(self.assign(key, None, solver)?);
+        // Unassign displaced/non-winning trackers first so subsequent assignments do not
+        // collide with a tracker that is vacating its slot.
+        for &(key, target) in &desired {
+            if target.is_none() {
+                merge(self.assign(key, None, solver)?);
+            }
         }
-        for bone in Bone::ALL {
-            if let Some((key, _)) = intended[bone.index()] {
-                merge(self.assign(key, Some(bone), solver)?);
+        for &(key, target) in &desired {
+            if target.is_some() {
+                merge(self.assign(key, target, solver)?);
             }
         }
         Ok(change)

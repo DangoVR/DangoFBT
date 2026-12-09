@@ -677,11 +677,10 @@ fn fallback_negotiation_status_and_virtual_hand_suppression_work_end_to_end() {
 
         fn sync_fallback_hook(
             &self,
-            arm_hook: bool,
-            _managed_indices: [Option<u32>; 2],
+            sync: slimevr_openvr_driver::core::FallbackHookSync,
         ) -> FallbackHookStatus {
-            self.state.lock().unwrap().hook_armed = arm_hook;
-            if arm_hook {
+            self.state.lock().unwrap().hook_armed = sync.arm_hook;
+            if sync.arm_hook {
                 FallbackHookStatus::Active
             } else {
                 FallbackHookStatus::Disabled

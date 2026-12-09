@@ -4,6 +4,7 @@ import { formatCalendarDate, type DateFormatPreference } from "../../lib/dateFor
 import { trackerKeyId, type AppRouter, type Bone, type EngineStore, type ProfileEpoch, type Stop, type TrackerKey, type Translate } from "../../store";
 import { AlertDialog, Badge, Button, Card, CardDescription, CardTitle, Icon, Input, NumberInput, Select, Switch } from "../../ui";
 import {
+  conflictsOnBone,
   formatFirmwareCalibration,
   formatFirmwareFusionRest,
   formatFirmwareTrackerRest,
@@ -250,9 +251,14 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
       }
       if (bone) {
         const keyId = trackerKeyId(key);
+        const currentTracker = tracker();
         let other;
         for (const entry of props.store.trackersByKey().values()) {
-          if (entry.assignedBone === bone && trackerKeyId(entry.key) !== keyId) {
+          if (
+            entry.assignedBone === bone
+            && trackerKeyId(entry.key) !== keyId
+            && (!currentTracker || conflictsOnBone(currentTracker, entry, bone))
+          ) {
             other = entry;
             break;
           }
@@ -270,6 +276,7 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
           if (prompt.action !== "replace" || !isMounted()) return;
           for (const entry of props.store.trackersByKey().values()) {
             if (entry.assignedBone !== bone) continue;
+            if (currentTracker && !conflictsOnBone(currentTracker, entry, bone)) continue;
             const occupant = trackerKeyId(entry.key);
             if (occupant !== trackerKeyId(other.key) && occupant !== keyId) throw new Error("Assignment changed");
           }

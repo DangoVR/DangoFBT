@@ -61,6 +61,13 @@ impl World {
             let Some(input) = self.inputs.get(&row.key) else {
                 continue;
             };
+            // On wrists (`LeftHand` / `RightHand`), the physical IMU exclusively owns the
+            // continuous-calibration heading slot so a coexisting controller never stomps it.
+            if slimevr_state::hand_side_for_bone(bone).is_some()
+                && is_output_transport(input.origin)
+            {
+                continue;
+            }
             if is_output_transport(input.origin) && !input.calibration.reliable_reference {
                 continue;
             }
@@ -147,6 +154,11 @@ impl World {
                 (0.0, None, None, false)
             };
 
+            let wrist_ctrl_active = slimevr_state::hand_side_for_bone(bone).is_some_and(|side| {
+                self.trackers
+                    .hand_controller(side)
+                    .is_some_and(|ctrl_key| self.is_wrist_controller_usable(ctrl_key))
+            });
             let mut updated_axes = None;
             let updated_rot = if let Some(input) = self.inputs.get_mut(&key) {
                 let mut next_axes = input.joint_axes;
@@ -171,7 +183,9 @@ impl World {
                 input.heading_locked = locked;
                 input.recalibrate(global_enabled);
                 let calibrated = input.calibrated;
-                self.orientations[idx] = calibrated;
+                if !wrist_ctrl_active {
+                    self.orientations[idx] = calibrated;
+                }
                 if let (Some((raw_at, _)), Some(rot)) = (input.raw, calibrated)
                     && input.last_sent_rotation != Some(rot)
                 {
@@ -205,7 +219,13 @@ impl World {
                 }
             }
             if let Some((rot_at, rot)) = updated_rot {
-                solver.set_rotation(bone, rot_at, rot);
+                if let Some(side) = slimevr_state::hand_side_for_bone(bone)
+                    && self.trackers.hand_imu(side) == Some(key)
+                {
+                    solver.set_hand_imu_rotation(side, rot_at, rot);
+                } else {
+                    solver.set_rotation(bone, rot_at, rot);
+                }
             }
 
             let next_yaw_deg = self.inputs.get(&key).and_then(|input| {
@@ -244,7 +264,11 @@ impl World {
     pub(in crate::world) fn invalidate_continuous_calibration_drift(&mut self, key: TrackerKey) {
         let bone = self.trackers.get(key).and_then(|row| row.assigned_bone);
         if let Some(bone) = bone {
-            self.heading.invalidate_bone_drift(bone);
+            let is_wrist_ctrl = slimevr_state::hand_side_for_bone(bone)
+                .is_some_and(|side| self.trackers.hand_controller(side) == Some(key));
+            if !is_wrist_ctrl {
+                self.heading.invalidate_bone_drift(bone);
+            }
         }
         self.clear_continuous_calibration_cached_output(key, false);
     }
@@ -258,7 +282,11 @@ impl World {
     ) {
         let bone = self.trackers.get(key).and_then(|row| row.assigned_bone);
         if let Some(bone) = bone {
-            self.heading.invalidate_bone_mounting(bone, clear_raw_ring);
+            let is_wrist_ctrl = slimevr_state::hand_side_for_bone(bone)
+                .is_some_and(|side| self.trackers.hand_controller(side) == Some(key));
+            if !is_wrist_ctrl {
+                self.heading.invalidate_bone_mounting(bone, clear_raw_ring);
+            }
         }
         self.clear_continuous_calibration_cached_output(key, true);
     }
@@ -392,7 +420,13 @@ impl World {
             {
                 let acceleration = input.world_acceleration(raw_accel, applying);
                 if input.last_sent_acceleration != Some(acceleration) {
-                    solver.set_acceleration(bone, acceleration);
+                    if let Some(side) = slimevr_state::hand_side_for_bone(bone)
+                        && self.trackers.hand_imu(side) == Some(key)
+                    {
+                        solver.set_hand_imu_acceleration(side, acceleration);
+                    } else if slimevr_state::hand_side_for_bone(bone).is_none() {
+                        solver.set_acceleration(bone, acceleration);
+                    }
                     input.last_sent_acceleration = Some(acceleration);
                 }
             }
@@ -447,7 +481,12 @@ impl World {
             self.revisions.urgent_overview_revision = next_rev;
         }
         for bone in Bone::ALL {
-            if self.trackers.assigned_to(bone).is_some() {
+            if self
+                .trackers
+                .assigned_trackers(bone)
+                .into_iter()
+                .any(|key| key.is_some())
+            {
                 self.sync_bone(Some(bone), solver);
             }
         }

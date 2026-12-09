@@ -276,16 +276,287 @@ fn driver_controller_on_hand_appears_in_dependency_driver_channels() {
     core.advance(ring.seal(ms(12)), &mut out);
 
     let meta = out.fallback_metas.last().unwrap();
+    // With wrist coexistence, a controller alone on RightHand simply reports MissingHandImu
+    // (pure-IMU fallback FK never reads the controller lane).
+    assert_eq!(
+        meta.right.availability,
+        FallbackHandAvailability::MissingHandImu
+    );
+    assert!(
+        !meta
+            .right
+            .dependency_driver_channels
+            .contains(&Some(r_hand_ctrl)),
+        "coexisting wrist controller must not pollute pure-IMU fallback dependencies: {:?}",
+        meta.right.dependency_driver_channels
+    );
+
+    // Assigning a Driver tracker to an upstream arm bone (RightUpperArm) DOES create a real
+    // Driver dependency and must report DependsOnController + include its channel.
+    let overview = core.project_overview();
+    let epoch = overview.profile_epoch;
+    let ctrl_key = overview
+        .trackers
+        .iter()
+        .find(|t| {
+            matches!(
+                &t.identity,
+                TrackerIdentity::Persistent(HardwareTrackerId::Driver { hardware_id })
+                    if hardware_id.as_ref() == "LHR-CTRL-R"
+            )
+        })
+        .unwrap()
+        .key;
+    admit(
+        &mut ring,
+        14,
+        command(
+            10,
+            Command::AssignTracker {
+                tracker: ctrl_key,
+                epoch,
+                bone: Some(Bone::RightUpperArm),
+            },
+        ),
+    );
+    admit(
+        &mut ring,
+        15,
+        sample_pose(
+            r_hand_ctrl,
+            15,
+            Some(Rotation::IDENTITY),
+            Some(Point::new(0.2, 1.3, -0.2)),
+        ),
+    );
+    core.advance(ring.seal(ms(16)), &mut out);
+    let meta = out.fallback_metas.last().unwrap();
     assert!(
         meta.right
             .dependency_driver_channels
             .contains(&Some(r_hand_ctrl)),
-        "right hand dependency list should include driver controller channel for circular check: {:?}",
+        "driver tracker on RightUpperArm must appear in dependency_driver_channels: {:?}",
         meta.right.dependency_driver_channels
     );
+    // Assign a physical hand IMU so RightUpperArm is the blocking slot.
+    let r_hand_imu = channel(7, 0);
+    register_and_assign_udp_imu(
+        &mut core,
+        &mut out,
+        &mut ring,
+        18,
+        11,
+        r_hand_imu,
+        "BB:00:00:00:00:03",
+        Bone::RightHand,
+    );
+    admit(&mut ring, 20, sample(r_hand_imu, 20, 0.0));
+    core.advance(ring.seal(ms(20)), &mut out);
+    let meta = out.fallback_metas.last().unwrap();
     assert_eq!(
         meta.right.availability,
         FallbackHandAvailability::DependsOnController
+    );
+}
+
+#[test]
+fn wrist_coexistence_keeps_controller_ik_and_independent_imu_fallback() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(64, 16);
+
+    let head = channel(1, 0);
+    let l_ctrl = channel(1, 1);
+    let l_upper = channel(2, 0);
+    let l_lower = channel(3, 0);
+    let l_hand_imu = channel(4, 0);
+
+    admit(&mut ring, 0, open(head, TransportOrigin::Driver));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            head,
+            HardwareTrackerId::Driver {
+                hardware_id: "HMD-COEX".into(),
+            },
+            Some(Bone::Head),
+        ),
+    );
+    admit(
+        &mut ring,
+        0,
+        registered(
+            l_ctrl,
+            HardwareTrackerId::Driver {
+                hardware_id: "LHR-COEX-L".into(),
+            },
+            Some(Bone::LeftHand),
+        ),
+    );
+    register_and_assign_udp_imu(
+        &mut core,
+        &mut out,
+        &mut ring,
+        2,
+        2,
+        l_upper,
+        "CC:00:00:00:00:01",
+        Bone::LeftUpperArm,
+    );
+    register_and_assign_udp_imu(
+        &mut core,
+        &mut out,
+        &mut ring,
+        4,
+        3,
+        l_lower,
+        "CC:00:00:00:00:02",
+        Bone::LeftLowerArm,
+    );
+    // Assign physical LeftHand IMU while LeftHand controller is already assigned -> BOTH coexist!
+    register_and_assign_udp_imu(
+        &mut core,
+        &mut out,
+        &mut ring,
+        6,
+        4,
+        l_hand_imu,
+        "CC:00:00:00:00:03",
+        Bone::LeftHand,
+    );
+
+    let overview = core.project_overview();
+    let left_hand_trackers: Vec<_> = overview
+        .trackers
+        .iter()
+        .filter(|t| t.assigned_bone == Some(Bone::LeftHand))
+        .collect();
+    assert_eq!(
+        left_hand_trackers.len(),
+        2,
+        "controller and physical hand IMU must both remain assigned to LeftHand"
+    );
+
+    // Feed HMD + arm/hand IMUs + healthy 6DoF controller, then run Full reset.
+    let head_pos = Point::new(0.0, 1.7, 0.0);
+    let ctrl_pos_a = Point::new(-0.32, 1.38, -0.44);
+    admit(
+        &mut ring,
+        10,
+        sample_pose(head, 10, Some(Rotation::IDENTITY), Some(head_pos)),
+    );
+    admit(&mut ring, 10, sample(l_upper, 10, 0.0));
+    admit(&mut ring, 10, sample(l_lower, 10, 0.0));
+    admit(&mut ring, 10, sample(l_hand_imu, 10, 0.25));
+    admit(
+        &mut ring,
+        10,
+        sample_pose(l_ctrl, 10, Some(Rotation::IDENTITY), Some(ctrl_pos_a)),
+    );
+    core.advance(ring.seal(ms(12)), &mut out);
+
+    admit(&mut ring, 15, command(20, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(20)), &mut out);
+
+    let meta_a = *out.fallback_metas.last().unwrap();
+    let pose_a = *out.poses.last().unwrap();
+    assert_eq!(meta_a.left.availability, FallbackHandAvailability::Ready);
+    assert!(
+        meta_a.left.calibration_window.is_some(),
+        "Full reset with coexisting hand IMU must open calibration window"
+    );
+    assert!(
+        !meta_a
+            .left
+            .dependency_driver_channels
+            .contains(&Some(l_ctrl)),
+        "fallback dependencies must never include coexisting wrist controller"
+    );
+    let fk_a = meta_a.fallback_hands[0].expect("pure-IMU FK left hand");
+    let main_wrist_a = pose_a.bones[Bone::LeftLowerArm.index()].tail;
+    assert!(
+        main_wrist_a.distance(ctrl_pos_a) < 0.05,
+        "healthy controller must drive main wrist IK (dist={})",
+        main_wrist_a.distance(ctrl_pos_a)
+    );
+
+    // Move controller far away while HMD and IMUs stay fixed:
+    // main wrist follows controller, while FK fallback hand & source_epoch stay invariant!
+    let ctrl_pos_b = Point::new(-0.40, 1.52, -0.28);
+    admit(
+        &mut ring,
+        30,
+        sample_pose(head, 30, Some(Rotation::IDENTITY), Some(head_pos)),
+    );
+    admit(&mut ring, 30, sample(l_upper, 30, 0.0));
+    admit(&mut ring, 30, sample(l_lower, 30, 0.0));
+    admit(&mut ring, 30, sample(l_hand_imu, 30, 0.25));
+    admit(
+        &mut ring,
+        30,
+        sample_pose(l_ctrl, 30, Some(Rotation::IDENTITY), Some(ctrl_pos_b)),
+    );
+    core.advance(ring.seal(ms(30)), &mut out);
+    core.advance(ring.seal(ms(55)), &mut out);
+    core.advance(ring.seal(ms(80)), &mut out);
+
+    let meta_b = *out.fallback_metas.last().unwrap();
+    let pose_b = *out.poses.last().unwrap();
+    let fk_b = meta_b.fallback_hands[0].expect("pure-IMU FK left hand");
+    assert_eq!(meta_b.left.source_epoch, meta_a.left.source_epoch);
+    assert!(
+        fk_b.tail.distance(fk_a.tail) < 1e-4,
+        "fallback FK hand must stay invariant when controller moves (delta={})",
+        fk_b.tail.distance(fk_a.tail)
+    );
+    let main_wrist_b = pose_b.bones[Bone::LeftLowerArm.index()].tail;
+    assert!(
+        main_wrist_b.distance(ctrl_pos_b) < 0.05,
+        "main wrist must follow moved controller (wrist={main_wrist_b:?}, target={ctrl_pos_b:?}, dist={})",
+        main_wrist_b.distance(ctrl_pos_b)
+    );
+
+    // Occlude controller: main wrist falls back to IMU FK without stale IK target;
+    // source_epoch and FK hand remain unchanged.
+    admit(
+        &mut ring,
+        90,
+        WorldInput::Ingress(IngressEvent::OcclusionChanged {
+            channel: l_ctrl,
+            occluded: true,
+        }),
+    );
+    core.advance(ring.seal(ms(100)), &mut out);
+    let meta_occ = *out.fallback_metas.last().unwrap();
+    let pose_occ = *out.poses.last().unwrap();
+    assert_eq!(meta_occ.left.availability, FallbackHandAvailability::Ready);
+    assert_eq!(meta_occ.left.source_epoch, meta_a.left.source_epoch);
+    assert!(
+        pose_occ.bones[Bone::LeftHand.index()]
+            .tail
+            .distance(fk_a.tail)
+            < 1e-2,
+        "occluded controller must switch main hand cleanly to IMU FK"
+    );
+
+    // Clearing occlusion BEFORE a fresh pose arrives must NOT reuse pre-occlusion ctrl_pos_b!
+    admit(
+        &mut ring,
+        110,
+        WorldInput::Ingress(IngressEvent::OcclusionChanged {
+            channel: l_ctrl,
+            occluded: false,
+        }),
+    );
+    core.advance(ring.seal(ms(125)), &mut out);
+    let pose_unocc_no_sample = *out.poses.last().unwrap();
+    assert!(
+        pose_unocc_no_sample.bones[Bone::LeftLowerArm.index()]
+            .tail
+            .distance(ctrl_pos_b)
+            > 0.15,
+        "un-occluding without a fresh pose must not reuse pre-occlusion controller target"
     );
 }
 

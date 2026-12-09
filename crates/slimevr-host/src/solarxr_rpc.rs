@@ -1276,7 +1276,7 @@ impl DriverPeer {
             Some((*pose, *fallback))
         });
 
-        if let Some((mut pose, fallback)) = latest {
+        if let Some((pose, fallback)) = latest {
             let mut battery_updates = Vec::new();
             if self.last_battery_overview_rev != Some(overview_rev) {
                 self.last_battery_overview_rev = Some(overview_rev);
@@ -1288,6 +1288,7 @@ impl DriverPeer {
             }
             let mut outgoing = Vec::with_capacity(2 + battery_updates.len());
             let mut sync_meta = None;
+            let mut fallback_hands = [None; 2];
             if ext_fallback {
                 let prev_avail = self.last_engine_availability;
                 let mut map_hand = |side: usize, meta: &slimevr_domain::FallbackHandMeta| {
@@ -1355,14 +1356,10 @@ impl DriverPeer {
                         message: DriverMessage::FallbackEligibilityUpdate(updated),
                     });
                 }
-                // Supply un-leaded hand kinematics when fallback is enabled.
+                // Carry pure-IMU un-leaded FK hands in the dedicated trailing field without
+                // mutating the main skeleton `pose` (which may reflect a live 6DoF controller).
                 if wire_driver_settings.controller_tracking_fallback {
-                    if let Some(left_hand) = fallback.fallback_hands[0] {
-                        pose.bones[Bone::LeftHand.index()] = left_hand;
-                    }
-                    if let Some(right_hand) = fallback.fallback_hands[1] {
-                        pose.bones[Bone::RightHand.index()] = right_hand;
-                    }
+                    fallback_hands = fallback.fallback_hands;
                 }
                 sync_meta = Some(SkeletonSyncMeta {
                     pose_sequence: pose.sequence,
@@ -1377,6 +1374,7 @@ impl DriverPeer {
                     pose: &pose,
                     mask,
                     sync: sync_meta,
+                    fallback_hands,
                 },
             });
             for &(bone, battery_level, charging) in &battery_updates {
@@ -1577,6 +1575,11 @@ fn collect_bone_batteries(
         if matches!(
             tracker.identity,
             TrackerIdentity::Persistent(HardwareTrackerId::Driver { .. })
+                | TrackerIdentity::Ephemeral {
+                    origin: slimevr_domain::EphemeralOrigin::VrChatOsc
+                        | slimevr_domain::EphemeralOrigin::Vmc,
+                    ..
+                }
         ) {
             continue;
         }

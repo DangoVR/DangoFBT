@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use slimevr_domain::Bone;
 
 use crate::chaperone::{default_chaperone_path_from, default_openvrpaths_path, search_universes};
-use crate::core::{CoreActions, DriverCore, DriverHost, DriverPose};
+use crate::core::{CoreActions, DriverCore, DriverHost, DriverPose, FallbackHookSync};
 use crate::fallback::{NativePoseSample, os_monotonic_ns};
 use crate::ipc::{IpcReader, IpcWriter, candidate_socket_paths};
 use crate::log::{DriverLogger, LOG_INFO, LOG_WARN};
@@ -206,7 +206,7 @@ impl DriverRuntime {
             Vec::new()
         };
 
-        let (handshake_bundle, pending_adds, arm_hook, managed_indices) = {
+        let (handshake_bundle, pre_hook) = {
             let Ok(mut core) = self.shared.core.lock() else {
                 return;
             };
@@ -218,26 +218,23 @@ impl DriverRuntime {
             if hmd_ready {
                 core.update_controller_candidates(&candidates);
             }
-            let adds = core.take_pending_adds();
-            let arm = core.wants_fallback_hook();
-            let managed = core.fallback().managed_device_indices();
-            (handshake, adds, arm, managed)
+            let hook = core.fallback_hook_sync();
+            (handshake, hook)
         };
 
-        let hook_status = self
-            .shared
-            .host
-            .sync_fallback_hook(arm_hook, managed_indices);
+        let hook_status = self.shared.host.sync_fallback_hook(pre_hook);
 
         let now_ns = os_monotonic_ns();
-        let (submissions, fb_actions, post_arm_hook, post_managed) = {
+        let (submissions, fb_actions, pending_adds, post_hook) = {
             let Ok(mut core) = self.shared.core.lock() else {
                 return;
             };
             let (subs, acts) = core.step_fallback(now_ns, hook_status, &drained_native);
-            let next_arm = core.wants_fallback_hook();
-            let next_managed = core.fallback().managed_device_indices();
-            (subs, acts, next_arm, next_managed)
+            // Drain pending adds AFTER stepping fallback so virtual hand suppression is
+            // already in effect before any `TrackedDeviceAdded` call runs.
+            let adds = core.take_pending_adds();
+            let next_hook = core.fallback_hook_sync();
+            (subs, acts, adds, next_hook)
         };
 
         if let Some(bundle) = handshake_bundle {
@@ -249,17 +246,35 @@ impl DriverRuntime {
             self.shared.host.add_virtual_tracker(bone, serial, role);
         }
 
+        // Phase 1 handoff serialization: engage suppression (and drain in-flight native forwards)
+        // for any side ENTERING override/recovery BEFORE submitting the first synthetic pose,
+        // while keeping suppression closed for sides EXITING override until their handback finishes.
+        let entry_hook = FallbackHookSync {
+            arm_hook: pre_hook.arm_hook || post_hook.arm_hook,
+            managed_indices: [
+                post_hook.managed_indices[0].or(pre_hook.managed_indices[0]),
+                post_hook.managed_indices[1].or(pre_hook.managed_indices[1]),
+            ],
+            suppress_native: [
+                pre_hook.suppress_native[0] || post_hook.suppress_native[0],
+                pre_hook.suppress_native[1] || post_hook.suppress_native[1],
+            ],
+            intercept_loss: post_hook.intercept_loss,
+        };
+        if entry_hook != pre_hook {
+            let _ = self.shared.host.sync_fallback_hook(entry_hook);
+        }
+
         for sub in submissions {
             self.shared
                 .host
                 .submit_controller_pose(sub.device_index, &sub.pose);
         }
 
-        if post_arm_hook != arm_hook || post_managed != managed_indices {
-            let _ = self
-                .shared
-                .host
-                .sync_fallback_hook(post_arm_hook, post_managed);
+        // Phase 2 handoff serialization: AFTER final handback poses have been submitted,
+        // reopen native forwarding (or disarm hook) to match `post_hook`.
+        if post_hook != entry_hook {
+            let _ = self.shared.host.sync_fallback_hook(post_hook);
         }
     }
 
