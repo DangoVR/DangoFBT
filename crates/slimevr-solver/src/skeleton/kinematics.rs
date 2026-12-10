@@ -832,14 +832,18 @@ fn constrain_knee_anatomical(local: LocalRotation) -> LocalRotation {
 
 fn project_elbow_for_axis(
     local: LocalRotation,
+    true_pronation: LocalRotation,
     axis: Vector<BoneSpace>,
     swing_angle_along_axis: f32,
 ) -> LocalRotation {
     let rad = f32::to_radians;
     let max_flex = rad(165.0);
+    let max_carry = rad(22.0);
     // Extract positive flexion `[0°, 165°]` from the pronation-invariant forearm bone direction
-    // (`local * -Y`) rather than `twist_about(local, axis)` so forearm `+Y` pronation never leaks
-    // `(-k) * j = +i` cross-terms into the hinge angle or causes `180°` `swing_twist_y()` blowup.
+    // (`local * -Y`). Within the physiological carrying cone (`carry <= 35°`), `rem.swing_twist_y()`
+    // recovers exact intrinsic forearm pronation; when out-of-plane `carry` approaches `180°`
+    // (`carry >= 110°`), blend axial twist to `true_pronation` so `rem.swing_twist_y()` never wraps
+    // across `±180°` or triggers a discrete `alpha` jump.
     let (flex_clamped, flex_for_rem) = if swing_angle_along_axis <= 0.0 {
         (LocalRotation::IDENTITY, LocalRotation::IDENTITY)
     } else if swing_angle_along_axis <= max_flex {
@@ -851,44 +855,109 @@ fn project_elbow_for_axis(
             LocalRotation::from_axis_angle(axis, swing_angle_along_axis),
         )
     };
+    let neg_y = Vector::Y.scale(-1.0);
     let rem = flex_for_rem.inverse() * local;
-    let (carry, pronation) = rem.swing_twist_y();
-    flex_clamped * limit_angle(carry, rad(22.0)) * limit_angle(pronation, rad(95.0))
+    let carry = LocalRotation::from_two_vectors(neg_y, rem.rotate_vector(neg_y));
+    let carry_angle = carry.angle_between(LocalRotation::IDENTITY);
+    let pronation = if carry_angle >= rad(72.0) {
+        true_pronation
+    } else {
+        let rem_pronation = carry.inverse() * rem;
+        if carry_angle <= rad(24.0) {
+            rem_pronation
+        } else {
+            let w = (carry_angle - rad(24.0)) / rad(48.0);
+            rem_pronation.slerp(true_pronation, w)
+        }
+    };
+    flex_clamped * limit_angle(carry, max_carry) * limit_angle(pronation, rad(95.0))
 }
 
 fn constrain_elbow_anatomical(local: LocalRotation, side: f32) -> LocalRotation {
-    let target_dir = local.rotate_vector(Vector::Y.scale(-1.0));
+    let rad = f32::to_radians;
+    let neg_y = Vector::Y.scale(-1.0);
+    let target_dir = local.rotate_vector(neg_y);
+    let full_swing = LocalRotation::from_two_vectors(neg_y, target_dir);
+    let true_pronation = full_swing.inverse() * local;
     let [dx, dy, dz] = target_dir.0;
     let horiz = dx.hypot(dz);
     let theta = horiz.atan2(-dy);
     let scale = if horiz > 1e-6 { theta / horiz } else { 1.0 };
     let vx = -dz * scale;
     let vz = side * dx * scale;
+    let carry_hi = rad(25.0).sin();
+    let carry_lo = rad(46.0).sin();
 
     let eval = |alpha: f32| -> (LocalRotation, f32, f32) {
         let (s, c) = alpha.sin_cos();
         let axis = Vector::new(c, 0.0, side * s);
-        let swing_along = vx * c + vz * s;
-        let out = project_elbow_for_axis(local, axis, swing_along);
+        let log_along = vx * c + vz * s;
+        // Project onto the great-circle flexion plane orthogonal to `axis` (`f_dot = target_dir · (axis × -Y)`)
+        // so lateral cubitus-valgus carrying angle (`<= 22°`) at deep flexion (`130°..165°`) is not
+        // foreshortened by tangent-space log distortion, blending smoothly back to `log_along`
+        // outside the carrying cone or as `az_off -> 90°`.
+        let f_dot = side * s * dx - c * dz;
+        let axis_abs = (c * dx + side * s * dz).abs();
+        let swing_along = if f_dot <= 0.0 {
+            log_along
+        } else {
+            let az_off = axis_abs.atan2(f_dot);
+            let taper = if az_off <= rad(72.0) {
+                1.0
+            } else if az_off >= rad(88.0) {
+                0.0
+            } else {
+                let u = (rad(88.0) - az_off) / rad(16.0);
+                u * u * (3.0 - 2.0 * u)
+            };
+            let base_along = if axis_abs < carry_lo {
+                let sph_along = f_dot.atan2(-dy);
+                let w_carry = if axis_abs <= carry_hi {
+                    1.0
+                } else {
+                    (carry_lo - axis_abs) / (carry_lo - carry_hi)
+                };
+                let az_hi = rad(41.0);
+                let w_az = if az_off <= az_hi {
+                    1.0
+                } else {
+                    (std::f32::consts::FRAC_PI_2 - az_off) / (std::f32::consts::FRAC_PI_2 - az_hi)
+                };
+                let w = w_carry * w_az;
+                log_along + w * (sph_along - log_along)
+            } else {
+                log_along
+            };
+            taper * base_along
+        };
+        let out = project_elbow_for_axis(local, true_pronation, axis, swing_along);
         let rot_err = local.angle_between(out);
-        let out_dir = out.rotate_vector(Vector::Y.scale(-1.0));
+        let out_dir = out.rotate_vector(neg_y);
         let dir_err = target_dir.dot(out_dir).clamp(-1.0, 1.0).acos();
         // Weight forearm bone-axis deflection heavily over axial `+Y` pronation clamping so
         // spherical holonomy never deflects the forearm off its true 3D bend plane just to shave
         // excess pronation when `|twist_y| > 95°`.
         (out, rot_err, 4.0 * dir_err + rot_err)
     };
-    // Project onto the physiological anterior-medial humeral hinge sector `α ∈ [0°, 90°]`,
-    // spanning palms-to-thighs forward flexion (`α = 0°`, `+X`), 45° neutral semi-pronated hang,
-    // and palms-back / T-pose medial flexion (`α = 90°`, `+side * Z` = `-(-side * Z)`).
-    let step = std::f32::consts::FRAC_PI_2 / 6.0;
-    let mut best_alpha = 0.0_f32;
-    let (mut best_out, mut best_rot_err, mut best_cost) = eval(0.0);
+    // Project onto the active `f_dot >= 0` sub-interval `[lo_alpha, hi_alpha]` of the physiological
+    // anterior-medial humeral hinge sector `α ∈ [0°, 90°]` (`+X` palms-to-thighs forward flexion
+    // through `45°` neutral hang to `+side * Z` medial flexion) so narrow boundary wedges near
+    // `az = ±180°` or `-90°` never get stranded on the flat `f_dot <= 0` plateau.
+    let az = (side * dx).atan2(-dz);
+    let lo_alpha = (az - std::f32::consts::FRAC_PI_2).max(0.0);
+    let hi_alpha = (az + std::f32::consts::FRAC_PI_2).min(std::f32::consts::FRAC_PI_2);
+    if horiz <= 1e-6 || lo_alpha >= hi_alpha {
+        return eval(0.0).0;
+    }
+    let span = hi_alpha - lo_alpha;
+    let step = span / 6.0;
+    let mut best_alpha = lo_alpha;
+    let (mut best_out, mut best_rot_err, mut best_cost) = eval(lo_alpha);
     if best_rot_err <= 1e-5 {
         return best_out;
     }
     for k in 1..=6 {
-        let alpha = (k as f32) * step;
+        let alpha = lo_alpha + (k as f32) * step;
         let (out, rot_err, cost) = eval(alpha);
         if cost < best_cost {
             best_cost = cost;
@@ -901,10 +970,10 @@ fn constrain_elbow_anatomical(local: LocalRotation, side: f32) -> LocalRotation 
         }
     }
     let mut half_span = 0.5 * step;
-    for _ in 0..6 {
+    for _ in 0..8 {
         for cand in [
-            (best_alpha - half_span).max(0.0),
-            (best_alpha + half_span).min(std::f32::consts::FRAC_PI_2),
+            (best_alpha - half_span).max(lo_alpha),
+            (best_alpha + half_span).min(hi_alpha),
         ] {
             let (out, rot_err, cost) = eval(cand);
             if cost < best_cost {
@@ -1517,23 +1586,26 @@ mod tests {
             );
             assert!(out_pronated.angle_between(pronated).to_degrees() < 0.5);
 
-            // Palms-to-thighs (+X) forward elbow flexion across 65°..155° (with carrying angle & pronation)
-            // must pass unclamped instead of being crushed down to 22°.
-            for flex_deg in [40.0_f32, 65.0, 95.0, 130.0, 155.0] {
-                let forward_flex = Orientation::from_axis_angle(Vector::X, rad(flex_deg))
-                    * LocalRotation::from_axis_angle(Vector::Z, rad(10.0 * side))
-                    * LocalRotation::from_axis_angle(Vector::Y, rad(65.0 * side));
-                let out_forward = constrain(
-                    bone,
-                    Orientation::IDENTITY,
-                    forward_flex,
-                    JointConstraintMode::Anatomical,
-                );
-                assert!(
-                    out_forward.angle_between(forward_flex).to_degrees() < 0.5,
-                    "{bone:?} crushed palms-to-thighs +X forward elbow flexion at {flex_deg} deg: err={:.2} deg",
-                    out_forward.angle_between(forward_flex).to_degrees()
-                );
+            // Palms-to-thighs (+X) forward elbow flexion across 40°..162° with BOTH medial tilt
+            // (`+10° * side`) AND physiological lateral cubitus-valgus carrying angle (`-15° * side`)
+            // plus forearm pronation must pass unclamped instead of being crushed.
+            for carry_deg in [10.0_f32, -15.0_f32] {
+                for flex_deg in [40.0_f32, 65.0, 95.0, 130.0, 155.0, 162.0] {
+                    let forward_flex = Orientation::from_axis_angle(Vector::X, rad(flex_deg))
+                        * LocalRotation::from_axis_angle(Vector::Z, rad(carry_deg * side))
+                        * LocalRotation::from_axis_angle(Vector::Y, rad(65.0 * side));
+                    let out_forward = constrain(
+                        bone,
+                        Orientation::IDENTITY,
+                        forward_flex,
+                        JointConstraintMode::Anatomical,
+                    );
+                    assert!(
+                        out_forward.angle_between(forward_flex).to_degrees() < 0.5,
+                        "{bone:?} crushed palms-to-thighs +X forward elbow flexion at flex={flex_deg} deg, carry={carry_deg} deg: err={:.2} deg",
+                        out_forward.angle_between(forward_flex).to_degrees()
+                    );
+                }
             }
 
             // Outward lateral valgus break (`-side * Z` `+40°`, swinging forearm outward away from torso)
@@ -2162,11 +2234,16 @@ mod tests {
             (Bone::LeftLowerArm, 1.0_f32),
             (Bone::RightLowerArm, -1.0_f32),
         ] {
-            for swing_deg in [55.0_f32, 125.0_f32] {
+            for (swing_deg, step_deg, max_step) in [
+                (55.0_f32, 0.5_f32, 2.5_f32),
+                (125.0, 0.5, 2.5),
+                (155.0, 0.1, 1.0),
+            ] {
+                let steps = (360.0 / step_deg).round() as i32;
                 let mut prev: Option<Orientation> = None;
                 let mut first: Option<Orientation> = None;
-                for az_step in 0..=720 {
-                    let az = az_step as f32 * 0.5;
+                for az_step in 0..=steps {
+                    let az = az_step as f32 * step_deg;
                     let (s, c) = az.to_radians().sin_cos();
                     let axis = Vector::new(c, 0.0, side * s);
                     let raw = Orientation::from_axis_angle(axis, rad(swing_deg))
@@ -2180,8 +2257,8 @@ mod tests {
                     if let Some(p) = prev {
                         let jump = p.angle_between(solved).to_degrees();
                         assert!(
-                            jump < 2.5,
-                            "{bone:?} jumped {jump:.2} deg during 0.5-deg 360-deg elbow sweep at swing={swing_deg} deg, az={az} deg"
+                            jump < max_step,
+                            "{bone:?} jumped {jump:.2} deg during {step_deg}-deg 360-deg elbow sweep at swing={swing_deg} deg, az={az} deg"
                         );
                     } else {
                         first = Some(solved);

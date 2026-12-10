@@ -376,6 +376,7 @@ impl Movement {
 }
 
 const PRE_ROLL: Duration = Duration::from_millis(600);
+const ACCEL_PRE_ROLL: Duration = Duration::from_millis(2_500);
 const WAIT_TIMEOUT: Duration = Duration::from_secs(10);
 const RECORD_TIMEOUT: Duration = Duration::from_secs(12);
 const CLASSIC_RECORD_TIMEOUT: Duration = Duration::from_secs(8);
@@ -511,7 +512,7 @@ fn trim_accel_preroll(buf: &mut VecDeque<AccelerationSample>, now: MonoTime) {
     while let Some(front) = buf.front() {
         if now
             .checked_since(front.at)
-            .is_some_and(|age| age > PRE_ROLL)
+            .is_some_and(|age| age > ACCEL_PRE_ROLL)
         {
             buf.pop_front();
         } else {
@@ -1058,14 +1059,15 @@ impl StepMounting {
             let Some(bone) = Bone::ALL.get(index).copied() else {
                 continue;
             };
-            let lo_idx = walk_start.map_or(0, |w0| {
-                let lo = all_samples.partition_point(|s| s.at < w0);
+            let trim_anchor = walk_start.unwrap_or(first_head.at);
+            let lo_idx = {
+                let lo = all_samples.partition_point(|s| s.at < trim_anchor);
                 if all_samples.len().saturating_sub(lo) >= 4 {
                     lo
                 } else {
                     0
                 }
-            });
+            };
             let trimmed_samples = &all_samples[lo_idx..];
             let (Some(trim_first), Some(last)) = (trimmed_samples.first(), trimmed_samples.last())
             else {
@@ -1097,24 +1099,43 @@ impl StepMounting {
             });
 
             // Detect whether an arm/hand tracker was mid-lift across the trimmed walk boundary `w0`
-            // within a segment whose pre-roll itself began at rest (`v(t_0) == 0`). If so,
-            // reconstruct velocity across the full rest-to-rest buffer so `v(w0) != 0` does not
-            // alias into a fake constant bias.
+            // within a segment whose pre-roll itself began at rest (`v(t_0) == 0`). Integrate from
+            // the true rest start up to `w0` so smooth `>= 1.6 s` raises and inflection-point walk
+            // onsets (`a(w0) == 0` at peak `v(w0)`) cannot slice mid-lift and alias `-v(w0) / D`
+            // into a fake constant bias that masks vertical excursion.
             let mid_motion_at_cut = if is_arm_or_hand_bone(bone) && lo_idx > 0 && start_is_at_rest {
-                let cut_at = trim_first.at;
-                let tail_ref = trimmed_samples[trimmed_samples.len() - 1].acceleration;
-                let win_lo = MonoTime::from_elapsed(
-                    cut_at
-                        .as_duration()
-                        .saturating_sub(Duration::from_millis(80)),
-                );
-                all_samples
-                    .iter()
-                    .filter(|s| s.at >= win_lo && s.at <= cut_at)
-                    .any(|s| {
-                        (s.acceleration - tail_ref).length() > 1.0
-                            && (s.acceleration.0[1] - tail_ref.0[1]).abs() > 0.75
-                    })
+                if let Some(buf_first) = all_samples.first()
+                    && let Some(full_dur) =
+                        last.at.checked_since(buf_first.at).map(|d| d.as_secs_f32())
+                    && full_dur > 0.0
+                {
+                    let mut raw_all = Vector::ZERO;
+                    let mut prev_t = buf_first.at;
+                    for s in all_samples.iter().skip(1) {
+                        let Some(dt) = s.at.checked_since(prev_t).map(|d| d.as_secs_f32()) else {
+                            continue;
+                        };
+                        prev_t = s.at;
+                        raw_all = raw_all + s.acceleration.scale(dt);
+                    }
+                    let bias_all = raw_all.scale(full_dur.recip());
+                    let cut_at = trim_first.at;
+                    let mut v_cut = Vector::ZERO;
+                    let mut prev_t = buf_first.at;
+                    for s in all_samples.iter().skip(1) {
+                        if s.at > cut_at {
+                            break;
+                        }
+                        let Some(dt) = s.at.checked_since(prev_t).map(|d| d.as_secs_f32()) else {
+                            continue;
+                        };
+                        prev_t = s.at;
+                        v_cut = v_cut + (s.acceleration - bias_all).scale(dt);
+                    }
+                    v_cut.length() > 0.08 || v_cut.0[1].abs() > 0.05
+                } else {
+                    false
+                }
             } else {
                 false
             };
@@ -1159,24 +1180,35 @@ impl StepMounting {
                     let win_lo = MonoTime::from_elapsed(
                         cut_at
                             .as_duration()
-                            .saturating_sub(Duration::from_millis(80)),
+                            .saturating_sub(Duration::from_millis(100)),
                     );
+                    let mut count = 0usize;
                     all_samples
                         .iter()
                         .filter(|s| s.at >= win_lo && s.at <= cut_at)
-                        .all(|s| (s.acceleration.0[1] - tail_ref.0[1]).abs() <= 0.75)
+                        .all(|s| {
+                            count += 1;
+                            (s.acceleration - tail_ref).length() <= 0.35
+                        })
+                        && count >= 2
                 });
             let mut eval_start = trim_first.at;
             let mut unseparated_vertical_lift = false;
             if is_arm_or_hand_bone(bone) && samples_start_at_rest {
+                let head_y0 = sample_head_at(&self.head_samples, first.at)
+                    .unwrap_or(first_head.position)
+                    .0[1];
                 let mut v_scan = Vector::ZERO;
                 let mut y_scan = 0.0_f32;
-                let mut min_y_after_trim = 0.0_f32;
-                let mut max_y_after_trim = 0.0_f32;
+                let mut max_abs_vy = 0.0_f32;
+                let mut min_rel_y = 0.0_f32;
+                let mut max_rel_y = 0.0_f32;
+                let mut min_rel_y_trim = 0.0_f32;
+                let mut max_rel_y_trim = 0.0_f32;
                 let mut have_trim_y = false;
+                let mut rel_traj: Vec<(MonoTime, f32, f32)> = Vec::with_capacity(samples.len());
+                rel_traj.push((first.at, 0.0, 0.0));
                 let mut prev_scan = first.at;
-                let mut saw_vertical_lift = false;
-                let mut settled_after_lift: Option<MonoTime> = None;
                 for sample in samples.iter().skip(1) {
                     let Some(dt) = sample.at.checked_since(prev_scan).map(|d| d.as_secs_f32())
                     else {
@@ -1189,39 +1221,56 @@ impl StepMounting {
                     let ay = sample.acceleration.0[1] - bias.0[1];
                     y_scan += v_scan.0[1] * dt + 0.5 * ay * dt * dt;
                     v_scan = v_scan + (sample.acceleration - bias).scale(dt);
+                    max_abs_vy = max_abs_vy.max(v_scan.0[1].abs());
+                    let head_dy = sample_head_at(&self.head_samples, sample.at)
+                        .unwrap_or(last_head.position)
+                        .0[1]
+                        - head_y0;
+                    let rel_y = y_scan - head_dy;
+                    min_rel_y = min_rel_y.min(rel_y);
+                    max_rel_y = max_rel_y.max(rel_y);
                     if sample.at >= trim_first.at {
                         if !have_trim_y {
-                            min_y_after_trim = y_scan;
-                            max_y_after_trim = y_scan;
+                            min_rel_y_trim = rel_y;
+                            max_rel_y_trim = rel_y;
                             have_trim_y = true;
                         } else {
-                            min_y_after_trim = min_y_after_trim.min(y_scan);
-                            max_y_after_trim = max_y_after_trim.max(y_scan);
+                            min_rel_y_trim = min_rel_y_trim.min(rel_y);
+                            max_rel_y_trim = max_rel_y_trim.max(rel_y);
                         }
                     }
-                    if v_scan.0[1].abs() > 0.35 {
-                        saw_vertical_lift = true;
-                        settled_after_lift = None;
-                    } else if saw_vertical_lift
-                        && settled_after_lift.is_none()
-                        && sample.at >= trim_first.at
-                        && v_scan.0[1].abs() <= 0.25
-                    {
-                        settled_after_lift = Some(sample.at);
-                    }
+                    rel_traj.push((sample.at, rel_y, v_scan.0[1]));
                 }
-                if saw_vertical_lift {
+                let full_excursion = max_rel_y - min_rel_y;
+                let trim_excursion = if have_trim_y {
+                    max_rel_y_trim - min_rel_y_trim
+                } else {
+                    0.0
+                };
+                let lift_overlaps_window = max_abs_vy > 0.35
+                    || trim_excursion > 0.25
+                    || (mid_motion_at_cut && full_excursion > 0.25 && trim_excursion > 0.10);
+                if lift_overlaps_window {
+                    let rel_y_end = rel_traj.last().map_or(0.0, |&(_, ry, _)| ry);
+                    // A vertical arm lift is only genuinely settled once the arm remains within
+                    // 2.5 cm of its final T-pose height (relative to Head, cancelling common-mode
+                    // gait bounce) with `|v_y| <= 0.15 m/s`, and at least `MIN_HEAD_PATH_METRES`
+                    // (`0.40 m`) of clean forward head travel still follows.
+                    let last_unsettled_idx = rel_traj
+                        .iter()
+                        .rposition(|&(_, ry, _)| (ry - rel_y_end).abs() > 0.025);
+                    let search_from = last_unsettled_idx.map_or(0, |i| i + 1);
+                    let settled_after_lift = rel_traj[search_from..]
+                        .iter()
+                        .find(|&&(t, _, vy)| t >= trim_first.at && vy.abs() <= 0.15)
+                        .map(|&(t, _, _)| t);
                     if let Some(cand_at) = settled_after_lift
                         && let Some(p_cand) = sample_head_at(&self.head_samples, cand_at)
-                        && (last_head.position - p_cand).project_xz().length() >= 0.30
+                        && (last_head.position - p_cand).project_xz().length()
+                            >= MIN_HEAD_PATH_METRES
                     {
                         eval_start = cand_at;
                     } else {
-                        unseparated_vertical_lift = true;
-                    }
-                } else if have_trim_y {
-                    let head_dy = (last_head.position.0[1] - first_head.position.0[1]).abs();
-                    if (max_y_after_trim - min_y_after_trim) - head_dy > 0.25 {
                         unseparated_vertical_lift = true;
                     }
                 }
@@ -1392,8 +1441,12 @@ impl StepMounting {
             acc.disp_sin += seg_disp_sin;
             acc.disp_head_len_sum += bone_head_disp_len;
             acc.disp_tracker_len_sum += tracker_disp_len;
-            acc.accepted_head_path_metres +=
-                seg_head_path.min(bone_head_disp_len.max(seg_head_path));
+            let eval_head_path = if eval_start > trim_first.at {
+                bone_head_disp_len
+            } else {
+                seg_head_path
+            };
+            acc.accepted_head_path_metres += eval_head_path;
             acc.max_segment_error_metres = acc.max_segment_error_metres.max(seg_error);
             acc.max_error_ratio = acc.max_error_ratio.max(seg_error / max_seg_err);
             acc.max_swing_error_ratio = acc.max_swing_error_ratio.max(seg_error / max_swing_err);
@@ -3372,6 +3425,127 @@ mod tests {
                     diff.to_degrees()
                 );
             }
+        }
+    }
+
+    #[test]
+    fn step_mounting_rejects_pre_walk_inflection_arm_raise_spanning_stride_even_past_600ms_lead_in()
+    {
+        let bones_and_yaws = [
+            (Bone::UpperChest, 24.0_f32.to_radians()),
+            (Bone::LeftLowerArm, -72.0_f32.to_radians()),
+            (Bone::RightLowerArm, 118.0_f32.to_radians()),
+            (Bone::LeftLowerLeg, 36.0_f32.to_radians()),
+        ];
+
+        // User stands still for 800 ms, begins a smooth 2.0 s T-pose arm raise at `t = 800 ms`
+        // (`|a_max| < 1.0 m/s^2`), and starts walking `-1.20 m` at `t = 1550 ms` (750 ms into the
+        // arm raise, > 600 ms head pre-roll AND right near the arm lift's midpoint inflection
+        // `a(w0) ~ 0`, with lateral abduction opening during `[1500..2800 ms]`).
+        // Must reject the unseparated arm segment (`NeedMoreMovement`) rather than slicing at `w0`
+        // and accepting ~20 deg corrupted arm mounting!
+        let mut step = StepMounting::default();
+        step.start(at(0));
+        for ms in (0..800).step_by(20) {
+            step.observe_head(at(ms), Point::new(0.0, 1.65, 0.0));
+            for &(bone, _) in &bones_and_yaws {
+                step.observe_acceleration(
+                    bone,
+                    AccelerationSample {
+                        at: at(ms),
+                        acceleration: Vector::ZERO,
+                    },
+                );
+            }
+        }
+
+        let mut t_ms = 800_u64;
+        while t_ms <= 4_200 {
+            let t_up = (t_ms as f32 - 800.0) / 1000.0;
+            let t_lat = (t_ms as f32 - 1500.0) / 1000.0;
+            let t_walk = (t_ms as f32 - 1550.0) / 1000.0;
+            let (_, a_up) = smooth_step_kinematics(t_up, 2.00, 0.48);
+            let (_, a_lat) = smooth_step_kinematics(t_lat, 1.35, 0.52);
+            let (walk_z, a_walk_z) = smooth_step_kinematics(t_walk, 1.40, -1.20);
+            step.observe_head(at(t_ms), Point::new(0.0, 1.65, walk_z));
+            for &(bone, yaw) in &bones_and_yaws {
+                let rot: Rotation<WorldSpace, WorldSpace> = Rotation::from_euler_yxz(0.0, yaw, 0.0);
+                let world_acc = match bone {
+                    Bone::LeftLowerArm => Vector::new(-a_lat, a_up, a_walk_z),
+                    Bone::RightLowerArm => Vector::new(a_lat, a_up, a_walk_z),
+                    _ => Vector::new(0.0, 0.0, a_walk_z),
+                };
+                step.observe_acceleration(
+                    bone,
+                    AccelerationSample {
+                        at: at(t_ms),
+                        acceleration: rot.rotate_vector(world_acc),
+                    },
+                );
+            }
+            step.advance(at(t_ms));
+            t_ms += 20;
+            if step.status() == StepMountingStatus::NeedMoreMovement {
+                break;
+            }
+        }
+        assert_eq!(
+            step.status(),
+            StepMountingStatus::NeedMoreMovement,
+            "750 ms pre-walk inflection-point T-pose arm raise spanning stride must prompt NeedMoreMovement"
+        );
+
+        // Follow-up clean T-pose step completes `Done` with < 3 deg error on all bones.
+        let step2_start = t_ms + 300;
+        while t_ms < step2_start {
+            step.observe_head(at(t_ms), Point::new(0.0, 1.65, -1.20));
+            for &(bone, _) in &bones_and_yaws {
+                step.observe_acceleration(
+                    bone,
+                    AccelerationSample {
+                        at: at(t_ms),
+                        acceleration: Vector::ZERO,
+                    },
+                );
+            }
+            step.advance(at(t_ms));
+            t_ms += 20;
+        }
+        while t_ms <= step2_start + 3_200 {
+            let t = (t_ms - step2_start) as f32 / 1000.0;
+            let (walk_z, a_walk_z) = smooth_step_kinematics(t, 1.10, -0.72);
+            step.observe_head(at(t_ms), Point::new(0.0, 1.65, -1.20 + walk_z));
+            for &(bone, yaw) in &bones_and_yaws {
+                let rot: Rotation<WorldSpace, WorldSpace> = Rotation::from_euler_yxz(0.0, yaw, 0.0);
+                step.observe_acceleration(
+                    bone,
+                    AccelerationSample {
+                        at: at(t_ms),
+                        acceleration: rot.rotate_vector(Vector::new(0.0, 0.0, a_walk_z)),
+                    },
+                );
+            }
+            step.advance(at(t_ms));
+            t_ms += 20;
+            if step.status() == StepMountingStatus::Done {
+                break;
+            }
+        }
+        assert_eq!(step.status(), StepMountingStatus::Done);
+        for &(bone, yaw) in &bones_and_yaws {
+            let exp_rot: Rotation<WorldSpace, WorldSpace> = Rotation::from_euler_yxz(0.0, yaw, 0.0);
+            let res = step.result(bone).expect("solved bone");
+            let got = res.heading_alignment.rotate_vector(Vector::Z);
+            let exp = exp_rot.rotate_vector(Vector::Z);
+            let mut diff = (got.0[0].atan2(got.0[2]) - exp.0[0].atan2(exp.0[2])).abs();
+            if diff > std::f32::consts::PI {
+                diff = std::f32::consts::TAU - diff;
+            }
+            assert!(
+                diff.to_degrees() < 3.0,
+                "{bone:?}: expected < 3 deg error, got {:.2} deg",
+                diff.to_degrees()
+            );
         }
     }
 }
