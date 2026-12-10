@@ -737,6 +737,18 @@ fn constrain_ankle_local_quat(
     };
     let flex_out = LocalRotation::from_axis_angle(Vector::X, x_clamped.radians());
 
+    // During deep dorsiflexion (`+35°..+85°`, half-squats and floor kneeling), knee-flexed shin
+    // tibial twist (`±45°`) maps onto the foot's residual Z/Y axes; widen the tighter 30° eversion
+    // and twist bounds smoothly so physically flat feet never pitch onto their toes (`显示点地`).
+    let rad = f32::to_radians;
+    let x_deg = x_clamped.radians().to_degrees();
+    let dorsi_t = ((x_deg - 35.0) / 50.0).clamp(0.0, 1.0);
+    let dorsi_w = dorsi_t * dorsi_t * (3.0 - 2.0 * dorsi_t);
+    let dorsi_roll = rad(30.0 + 20.0 * dorsi_w);
+    let z_min_eff = z_min.min(-dorsi_roll);
+    let z_max_eff = z_max.max(dorsi_roll);
+    let max_y_eff = max_y_rad + dorsi_w * (rad(42.0) - max_y_rad).max(0.0);
+
     // Residual subtalar roll (+Z) and internal/external twist (+Y) in the foot's pitched frame.
     let rem = flex.inverse() * local;
     let roll_z = twist_about(rem, Vector::Z);
@@ -747,10 +759,10 @@ fn constrain_ankle_local_quat(
             .atan2(zw),
     )
     .radians();
-    let roll_out = LocalRotation::from_axis_angle(Vector::Z, z_angle.clamp(z_min, z_max));
+    let roll_out = LocalRotation::from_axis_angle(Vector::Z, z_angle.clamp(z_min_eff, z_max_eff));
 
     let rem_y = rem * roll_z.inverse();
-    let y_out = limit_angle(rem_y, max_y_rad);
+    let y_out = limit_angle(rem_y, max_y_eff);
     flex_out * y_out * roll_out
 }
 
@@ -794,9 +806,10 @@ fn constrain_ankle_anatomical(parent: Orientation, child: Orientation, side: f32
 
 fn constrain_knee_anatomical(local: LocalRotation) -> LocalRotation {
     let rad = f32::to_radians;
-    let (swing_xz, twist_y) = local.swing_twist_y();
-    let flex = twist_about(swing_xz, Vector::X);
-    let varus = swing_xz * flex.inverse();
+    // Extract primary sagittal flexion (`Vector::X`, `-165°..+10°`) FIRST so deep knee flexion
+    // (`-135°..-165°` when kneeling or folding legs) never hits `swing_twist_y()`'s 180° pole
+    // or magnifies small varus offsets by `1 / cos(flex / 2)`.
+    let flex = twist_about(local, Vector::X);
     let [x, y, z, w] = flex.xyzw();
     let angle =
         Angle::from_radians(2.0 * Vector::<BoneSpace>::new(x, y, z).dot(Vector::X).atan2(w));
@@ -810,16 +823,35 @@ fn constrain_knee_anatomical(local: LocalRotation) -> LocalRotation {
         max
     };
     let flex_clamped = LocalRotation::from_axis_angle(Vector::X, clamped_angle.radians());
+    let rem = flex.inverse() * local;
+    let (varus, twist_y) = rem.swing_twist_y();
     let flex_deg = (-clamped_angle.radians().to_degrees()).clamp(0.0, 90.0);
     let max_yaw = 20.0 + (45.0 - 20.0) * (flex_deg / 90.0);
-    limit_angle(varus, rad(22.0)) * flex_clamped * limit_angle(twist_y, rad(max_yaw))
+    flex_clamped * limit_angle(varus, rad(22.0)) * limit_angle(twist_y, rad(max_yaw))
 }
 
 fn constrain_elbow_anatomical(local: LocalRotation, side: f32) -> LocalRotation {
     let rad = f32::to_radians;
-    let (swing_xz, twist_y) = local.swing_twist_y();
-    hinge(swing_xz, Vector::Z.scale(-side), -165.0, 10.0, rad(22.0))
-        * limit_angle(twist_y, rad(95.0))
+    let axis = Vector::Z.scale(-side);
+    // Extract primary humeral-ulnar flexion (`∓Z`, `-165°..+10°`) FIRST so deep elbow flexion
+    // never hits `swing_twist_y()`'s 180° pole, then decompose carrying angle and forearm
+    // pronation/supination (`±95°`) in the flexed forearm's intrinsic `+Y` frame.
+    let flex = twist_about(local, axis);
+    let [x, y, z, w] = flex.xyzw();
+    let angle = Angle::from_radians(2.0 * Vector::<BoneSpace>::new(x, y, z).dot(axis).atan2(w));
+    let min = Angle::from_degrees(-165.0);
+    let max = Angle::from_degrees(10.0);
+    let clamped = if (min.radians()..=max.radians()).contains(&angle.radians()) {
+        angle
+    } else if angle.signed_radians_to(min).abs() < angle.signed_radians_to(max).abs() {
+        min
+    } else {
+        max
+    };
+    let flex_clamped = LocalRotation::from_axis_angle(axis, clamped.radians());
+    let rem = flex.inverse() * local;
+    let (carry, pronation) = rem.swing_twist_y();
+    flex_clamped * limit_angle(carry, rad(22.0)) * limit_angle(pronation, rad(95.0))
 }
 
 fn constrain(
@@ -1938,6 +1970,69 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn anatomical_deep_knee_and_elbow_flexion_avoid_swing_twist_pole_and_squat_keeps_feet_flat() {
+        let rad = f32::to_radians;
+
+        // 1. Deep knee flexion (`-155°`) + physiological `12°` varus + `18°` tibial twist must not
+        //    blow up `swing_twist_y()` by `1 / cos(flex / 2)` or snap tibial twist.
+        let thigh = Orientation::IDENTITY;
+        let deep_shin = thigh
+            * LocalRotation::from_axis_angle(Vector::X, rad(-155.0))
+            * LocalRotation::from_axis_angle(Vector::Y, rad(18.0))
+            * LocalRotation::from_axis_angle(Vector::Z, rad(12.0));
+        let solved_shin = constrain(
+            Bone::LeftLowerLeg,
+            thigh,
+            deep_shin,
+            JointConstraintMode::Anatomical,
+        );
+        assert!(
+            solved_shin.angle_between(deep_shin).to_degrees() < 2.0,
+            "deep knee flexion (-155 deg) suffered swing_twist_y pole distortion: {:.2} deg",
+            solved_shin.angle_between(deep_shin).to_degrees()
+        );
+
+        // 2. Deep elbow flexion (`-155°`) + `12°` carrying angle + `70°` forearm pronation must
+        //    stay smooth without `swing_twist_y()` singularity clamping.
+        let upper_arm = Orientation::IDENTITY;
+        let deep_forearm = upper_arm
+            * LocalRotation::from_axis_angle(Vector::Z.scale(-1.0), rad(-155.0))
+            * LocalRotation::from_axis_angle(Vector::X, rad(12.0))
+            * LocalRotation::from_axis_angle(Vector::Y, rad(70.0));
+        let solved_forearm = constrain(
+            Bone::LeftLowerArm,
+            upper_arm,
+            deep_forearm,
+            JointConstraintMode::Anatomical,
+        );
+        assert!(
+            solved_forearm.angle_between(deep_forearm).to_degrees() < 2.0,
+            "deep elbow flexion (-155 deg) suffered swing_twist_y pole distortion: {:.2} deg",
+            solved_forearm.angle_between(deep_forearm).to_degrees()
+        );
+
+        // 3. Deep half-squat / kneeling dorsiflexion (`shin` pitched forward `-78°` with `-38°`
+        //    tibial twist while `LeftFoot` and `RightFoot` are physically flat on the floor):
+        //    solved foot sole must remain flat (`< 1.5°` from floor normal) without tiptoeing.
+        for (foot_bone, sign) in [(Bone::LeftFoot, 1.0_f32), (Bone::RightFoot, -1.0_f32)] {
+            let squat_shin = Orientation::from_axis_angle(Vector::X, rad(-78.0))
+                * LocalRotation::from_axis_angle(Vector::Y, rad(-38.0 * sign));
+            let flat_foot = Orientation::IDENTITY;
+            let solved_foot = constrain(
+                foot_bone,
+                squat_shin,
+                flat_foot,
+                JointConstraintMode::Anatomical,
+            );
+            let tilt_deg = solved_foot.angle_between(flat_foot).to_degrees();
+            assert!(
+                tilt_deg < 1.5,
+                "{foot_bone:?} pitched onto toes ({tilt_deg:.2} deg) during deep squat with flat physical foot"
+            );
         }
     }
 }
