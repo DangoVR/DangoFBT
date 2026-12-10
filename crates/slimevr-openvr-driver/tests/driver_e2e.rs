@@ -1068,3 +1068,104 @@ fn unresolved_nonzero_universe_id_throttles_chaperone_queries_and_resolves_immed
     runtime.cleanup();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn vrresources_status_icons_are_32x32_rgba_pngs() {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let resources_dir = manifest_dir.join("resources").join("resources");
+    let vrresources_path = resources_dir.join("driver.vrresources");
+    let vrresources = std::fs::read_to_string(&vrresources_path)
+        .expect("driver.vrresources must exist and be readable");
+
+    for alias in ["\"GenericTracker\"", "\"SlimeVR-Rust Virtual Tracker\""] {
+        assert!(
+            vrresources.contains(alias),
+            "driver.vrresources missing alias {alias}"
+        );
+    }
+
+    let expected_keys = [
+        (
+            "Prop_NamedIconPathDeviceOff_String",
+            "tracker_status_off.png",
+        ),
+        (
+            "Prop_NamedIconPathDeviceSearching_String",
+            "tracker_status_ready.png",
+        ),
+        (
+            "Prop_NamedIconPathDeviceSearchingAlert_String",
+            "tracker_status_ready_alert.png",
+        ),
+        (
+            "Prop_NamedIconPathDeviceReady_String",
+            "tracker_status_ready.png",
+        ),
+        (
+            "Prop_NamedIconPathDeviceReadyAlert_String",
+            "tracker_status_ready_alert.png",
+        ),
+        (
+            "Prop_NamedIconPathDeviceNotReady_String",
+            "tracker_status_error.png",
+        ),
+        (
+            "Prop_NamedIconPathDeviceStandby_String",
+            "tracker_status_standby.png",
+        ),
+        (
+            "Prop_NamedIconPathDeviceStandbyAlert_String",
+            "tracker_status_standby_alert.png",
+        ),
+        (
+            "Prop_NamedIconPathDeviceAlertLow_String",
+            "tracker_status_ready_low.png",
+        ),
+    ];
+    for (key, file) in expected_keys {
+        let needle = format!("\"{key}\": \"{{slimevr_rust}}/icons/{file}\"");
+        assert!(
+            vrresources.contains(&needle),
+            "driver.vrresources missing expected mapping {needle}"
+        );
+    }
+
+    let states = [
+        ("ready", "b4bfb144"),
+        ("ready_alert", "b4bfb144"),
+        ("ready_low", "b4bfb144"),
+        ("error", "b4bfb144"),
+        ("standby", "b4bfb144"),
+        ("standby_alert", "b4bfb144"),
+        ("off", "6e6c89c9"),
+    ];
+    let icons_dir = resources_dir.join("icons");
+    for (state, hash_suffix) in states {
+        for filename in [
+            format!("tracker_status_{state}.png"),
+            format!("tracker_status_{state}.{hash_suffix}.png"),
+        ] {
+            let path = icons_dir.join(&filename);
+            let bytes = std::fs::read(&path)
+                .unwrap_or_else(|err| panic!("missing icon {}: {err}", path.display()));
+            assert!(
+                bytes.len() >= 33 && &bytes[0..8] == b"\x89PNG\r\n\x1a\n",
+                "{filename} is not a valid PNG"
+            );
+            assert_eq!(
+                &bytes[12..16],
+                b"IHDR",
+                "{filename} missing leading IHDR chunk"
+            );
+            let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+            let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+            let bit_depth = bytes[24];
+            let color_type = bytes[25];
+            assert_eq!(
+                (width, height, bit_depth, color_type),
+                (32, 32, 8, 6),
+                "{filename} must be a 32x32 8-bit RGBA PNG (got {width}x{height} bd={bit_depth} ct={color_type})"
+            );
+        }
+    }
+}

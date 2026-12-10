@@ -371,6 +371,10 @@ if (Test-Path -LiteralPath $issPath -PathType Leaf) {
         $issContent = $issContent -replace '(\[Run\]\r?\n)', "`$1$runBlock`r`n"
     }
 
+    if ($issContent -notmatch '\[InstallDelete\]') {
+        $issContent = $issContent -replace '(\[Code\]\r?\n)', "[InstallDelete]`r`nType: files; Name: `"{app}\drivers\slimevr_rust\resources\icons\*.png`"`r`n`r`n`$1"
+    }
+
     if ($issContent -notmatch '\[UninstallRun\]') {
         $issContent = $issContent -replace '(\[Code\]\r?\n)', "[UninstallRun]`r`nFilename: `"powershell.exe`"; Parameters: `"-NoProfile -ExecutionPolicy Bypass -File `"`"`{app}\steamvr-driver.ps1`"`" -Action unregister -DriverDir `"`"`{app}\drivers\slimevr_rust`"`"`"; RunOnceId: `"UnregisterSlimeVrRustDriver`"; Check: ShouldUnregisterDriver; Flags: runhidden waituntilterminated`r`n`r`n`$1"
     }

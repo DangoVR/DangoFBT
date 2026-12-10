@@ -9,7 +9,14 @@
       "Prop_NamedIconPathDeviceReadyAlert_String": "{slimevr_rust}/icons/tracker_status_ready_alert.png",
       "Prop_NamedIconPathDeviceNotReady_String": "{slimevr_rust}/icons/tracker_status_error.png",
       "Prop_NamedIconPathDeviceStandby_String": "{slimevr_rust}/icons/tracker_status_standby.png",
+      "Prop_NamedIconPathDeviceStandbyAlert_String": "{slimevr_rust}/icons/tracker_status_standby_alert.png",
       "Prop_NamedIconPathDeviceAlertLow_String": "{slimevr_rust}/icons/tracker_status_ready_low.png"
+    },
+    "GenericTracker": {
+      "Alias": "Tracker"
+    },
+    "SlimeVR-Rust Virtual Tracker": {
+      "Alias": "Tracker"
     }
   }
 }
