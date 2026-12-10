@@ -1611,6 +1611,7 @@ export function App(props: AppProps) {
         <CloseConfirmDialog
           t={store.t}
           prompt={() => desktop?.closePrompt() ?? null}
+          remember={() => desktop?.closePromptRemember() ?? false}
           onRememberChange={(remember) => desktop?.setClosePromptRemember(remember)}
           onResolve={(action) => desktop?.resolveClosePrompt(action)}
         />

@@ -120,10 +120,14 @@ test("close confirmation dialog remembers minimize preference only when checked 
   await app.waitFor("main-layout");
   const mainWin = app.window("main");
 
-  // 1. Leave "Remember my choice" unchecked and minimize -> next close still prompts.
+  // 1. Toggle "Remember my choice" on then off and minimize -> dialog stays open while toggling and next close still prompts.
   await mainWin.pressClose();
   await app.waitFor("id:close-confirm-dialog");
   expect(app.shows("id:close-confirm-remember")).toBe(true);
+  await app.press("id:close-confirm-remember");
+  expect(app.shows("id:close-confirm-dialog")).toBe(true);
+  await app.press("id:close-confirm-remember");
+  expect(app.shows("id:close-confirm-dialog")).toBe(true);
   await app.press("id:close-confirm-minimize");
   await app.waitUntil(() => mainWin.state()?.visible === false);
   expect(app.quit()).toBe(false);

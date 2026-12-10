@@ -5,6 +5,7 @@ import type { ClosePromptAction, ClosePromptState } from "./trayAndLifecycle";
 export interface CloseConfirmDialogProps {
   t: (key: string, params?: Record<string, string | number>) => string;
   prompt: () => ClosePromptState | null;
+  remember: () => boolean;
   onRememberChange: (remember: boolean) => void;
   onResolve: (action: ClosePromptAction) => void;
 }
@@ -47,6 +48,7 @@ export function CloseConfirmDialog(props: CloseConfirmDialogProps) {
     <Dialog
       testID="close-confirm-dialog"
       role="alertdialog"
+      animation="fade"
       open={props.prompt() !== null}
       onOpenChange={({ open }) => {
         if (!open && props.prompt() !== null) props.onResolve("cancel");
@@ -65,7 +67,7 @@ export function CloseConfirmDialog(props: CloseConfirmDialogProps) {
       <If when={Boolean(props.prompt()?.canRemember)}>
         <Checkbox
           testID="close-confirm-remember"
-          checked={Boolean(props.prompt()?.remember)}
+          checked={props.remember()}
           onChange={({ checked }) => props.onRememberChange(checked)}
           label={props.t("tray_first_close-remember")}
         />

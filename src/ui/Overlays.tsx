@@ -1,4 +1,4 @@
-import { reduceMotion, split, Text } from "nsh";
+import { computed, reduceMotion, split, Text } from "nsh";
 import {
   Dialog as BaseDialog,
   Popover as BasePopover,
@@ -23,12 +23,14 @@ export type DialogProps = Omit<BaseDialogProps, "backdropClass" | "backdropStyle
 
 /** A centred modal with NSH's native focus, dismissal and presentation. */
 export function Dialog(props: DialogProps) {
-  const [own, rest] = split(props, ["class", "animation", "children"]);
+  const [own, rest] = split(props, ["open", "class", "animation", "children"]);
+  const isOpen = computed(() => own.open !== false);
   const hasWidth = /\bw-/.test(own.class ?? "");
   const hasMaxWidth = /\bmax-w-/.test(own.class ?? "");
   return (
     <BaseDialog
       {...rest}
+      open={isOpen()}
       class={`m-auto ${hasWidth ? "" : "w-[90%] "}${hasMaxWidth ? "" : "max-w-sm "}gap-3 p-4 ${popupSurface} ${own.class ?? ""}`}
       backdropClass={backdrop}
       animation={reduceMotion() && own.animation !== "none" ? "fade" : own.animation ?? "slide"}

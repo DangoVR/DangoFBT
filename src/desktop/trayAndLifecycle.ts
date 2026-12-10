@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, Notifications, signal, untracked } from "nsh";
+import { batch, cleanup, computed, effect, Notifications, signal, untracked } from "nsh";
 import { Application, GlobalShortcut, isAvailable as isDesktopAvailable, Tray, type MenuItem, type WindowRef } from "nsh/desktop";
 import trayIcon from "../../assets/icon.png";
 import type { EngineStore, ResetKind } from "../store";
@@ -87,7 +87,6 @@ export interface ClosePromptState {
   readonly mode: ClosePromptMode;
   readonly allowMinimize: boolean;
   readonly canRemember: boolean;
-  readonly remember: boolean;
   readonly connectedCount: number;
 }
 
@@ -111,6 +110,7 @@ export interface DesktopIntegrationOptions {
 export interface DesktopIntegrationHandle {
   handleWindowCloseRequest(): void;
   closePrompt(): ClosePromptState | null;
+  closePromptRemember(): boolean;
   setClosePromptRemember(remember: boolean): void;
   resolveClosePrompt(action: ClosePromptAction): void;
   triggerReset(reset: ResetKind, overrideDelayMs?: number): Promise<void>;
@@ -130,28 +130,36 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
   let lastBadge = 0;
   const activeTimers = new Set<ReturnType<typeof setTimeout>>();
   const closePromptState = signal<ClosePromptState | null>(null);
+  const closePromptRemember = signal(false);
   let resolvePendingPrompt: ((result: { action: ClosePromptAction; remember: boolean }) => void) | null = null;
 
   function openClosePrompt(state: ClosePromptState): Promise<{ action: ClosePromptAction; remember: boolean }> {
     return new Promise((resolve) => {
       resolvePendingPrompt = resolve;
-      closePromptState.set(state);
+      batch(() => {
+        closePromptRemember.set(false);
+        closePromptState.set(state);
+      });
     });
   }
 
   function setClosePromptRemember(remember: boolean) {
     const current = untracked(() => closePromptState());
     if (!current || !current.canRemember) return;
-    closePromptState.set({ ...current, remember });
+    closePromptRemember.set(remember);
   }
 
   function resolveClosePrompt(action: ClosePromptAction) {
     const current = untracked(() => closePromptState());
+    const remembered = untracked(() => closePromptRemember());
     const resolver = resolvePendingPrompt;
     resolvePendingPrompt = null;
-    closePromptState.set(null);
+    batch(() => {
+      closePromptState.set(null);
+      closePromptRemember.set(false);
+    });
     if (resolver) {
-      resolver({ action, remember: Boolean(current?.canRemember && current?.remember) });
+      resolver({ action, remember: Boolean(current?.canRemember && remembered) });
     }
   }
 
@@ -241,7 +249,6 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
         mode: "connected-warning",
         allowMinimize: allowMin,
         canRemember: allowMin && !fromQuitRequest && Boolean(options.onChooseMinimizeToTray),
-        remember: false,
         connectedCount: connected,
       });
       if (choice.action === "quit") {
@@ -280,7 +287,6 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
         mode: "choose",
         allowMinimize: true,
         canRemember: Boolean(options.onChooseMinimizeToTray),
-        remember: false,
         connectedCount,
       });
       if (choice.action === "minimize") {
@@ -464,6 +470,7 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
   return {
     handleWindowCloseRequest,
     closePrompt: () => closePromptState(),
+    closePromptRemember: () => closePromptRemember(),
     setClosePromptRemember,
     resolveClosePrompt,
     triggerReset,
