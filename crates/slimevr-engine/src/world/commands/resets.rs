@@ -341,9 +341,20 @@ impl World {
                 input.position = input.effective_position(assigned);
             }
             if matches!(kind, Some(ResetKind::Full)) {
+                let adopted_pending = self.inputs.get_mut(&key).and_then(|input| {
+                    input.shutdown_announced = false;
+                    input.silent_timeout_wake = false;
+                    input
+                        .pending_unannounced_nonce
+                        .take()
+                        .map(|(nonce, _)| nonce)
+                });
                 self.trackers
                     .complete_full_reset(key)
                     .expect("reset target remained registered");
+                if let Some(nonce) = adopted_pending {
+                    self.handoff_adopt_wom_boot_nonce(key, nonce);
+                }
             } else if matches!(kind, Some(ResetKind::ClearMounting)) {
                 self.trackers
                     .clear_mounting_reset(key)

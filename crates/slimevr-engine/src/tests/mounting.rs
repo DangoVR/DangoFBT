@@ -1512,3 +1512,606 @@ fn handoff_floor_level_applies_only_on_claim_and_offline_manual_mounting_invalid
         "restored Manual-mounted tracker should keep MountingCalibration clear"
     );
 }
+
+#[test]
+fn wom_wake_new_boot_nonce_preserves_calibration_and_foot_mounting() {
+    use slimevr_domain::{
+        ActiveStatus, TrackerEventSource, TrackerFirmwareEvent, TrackerFirmwareEventKind,
+        TrackerPowerPhase, TrackerRestDetail, TrackerRestState, TrackerStatus,
+    };
+
+    let settings = SettingsProfile::from_json(
+        r#"{"driverConfig":{"keepOutputOnExit":true},"resetsConfig":{"saveMountingReset":false,"mountingMethod":"POSE"}}"#,
+    )
+    .unwrap();
+    let initial = slimevr_state::PersistentSnapshot::from_profiles(
+        slimevr_domain::Revision(0),
+        Default::default(),
+        settings,
+        Default::default(),
+        Default::default(),
+    );
+    let mut core = TrackingCore::with_snapshot(
+        SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]),
+        &initial,
+    );
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(128, 16);
+    let ch_head = channel(1, 0);
+    let ch_hip = channel(2, 0);
+    let ch_foot = channel(3, 0);
+    let hip_id = HardwareTrackerId::HidRadio {
+        wireless_addr: [0x21, 0x22, 0x23, 0x24, 0x25, 0x26],
+    };
+    let foot_id = HardwareTrackerId::HidRadio {
+        wireless_addr: [0x31, 0x32, 0x33, 0x34, 0x35, 0x36],
+    };
+
+    admit(&mut ring, 0, open(ch_head, TransportOrigin::Driver));
+    admit(&mut ring, 0, open(ch_hip, TransportOrigin::HidLegacy));
+    admit(&mut ring, 0, open(ch_foot, TransportOrigin::HidLegacy));
+    admit(
+        &mut ring,
+        0,
+        WorldInput::Ingress(IngressEvent::TrackerRegistered {
+            channel: ch_head,
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::Driver {
+                hardware_id: "hmd".into(),
+            }),
+            meta: TrackerHardwareMeta {
+                intended_role: Some(Bone::Head),
+                reliable_reference: true,
+                ..TrackerHardwareMeta::default()
+            },
+        }),
+    );
+    admit(&mut ring, 0, registered(ch_hip, hip_id.clone(), None));
+    admit(&mut ring, 0, registered(ch_foot, foot_id.clone(), None));
+    core.advance(ring.seal(ms(0)), &mut out);
+
+    let find_key = |core: &TrackingCore, id: &HardwareTrackerId| {
+        core.project_overview()
+            .trackers
+            .iter()
+            .find(|row| row.identity == TrackerIdentity::Persistent(id.clone()))
+            .unwrap()
+            .key
+    };
+    let hip_key = find_key(&core, &hip_id);
+    let foot_key = find_key(&core, &foot_id);
+    let epoch = core.project_overview().profile_epoch;
+    admit(
+        &mut ring,
+        10,
+        command(
+            1,
+            Command::AssignTracker {
+                tracker: hip_key,
+                epoch,
+                bone: Some(Bone::Hip),
+            },
+        ),
+    );
+    core.advance(ring.seal(ms(10)), &mut out);
+    let epoch = core.project_overview().profile_epoch;
+    admit(
+        &mut ring,
+        20,
+        command(
+            2,
+            Command::AssignTracker {
+                tracker: foot_key,
+                epoch,
+                bone: Some(Bone::LeftFoot),
+            },
+        ),
+    );
+    core.advance(ring.seal(ms(20)), &mut out);
+
+    let raw_sample = |ch, at_ms: u64, q: [f32; 4], pos: Option<[f32; 3]>| {
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: ch,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(at_ms)),
+                pose_time: PoseTime(ms(at_ms)),
+                rotation: Some(RawRotation::from_wire_xyzw(q)),
+                position: pos.map(|[x, y, z]| slimevr_domain::Point::new(x, y, z)),
+                accel_mps2: None,
+                mag_ut: None,
+            },
+        })
+    };
+    let tracker_event = |ch, at_ms: u64, nonce: u32, seq: u16, kind: TrackerFirmwareEventKind| {
+        WorldInput::Ingress(IngressEvent::TrackerEvent {
+            channel: ch,
+            captured_at: CaptureTime(ms(at_ms)),
+            event: TrackerFirmwareEvent {
+                source: TrackerEventSource::Tracker,
+                boot_nonce: nonce,
+                event_seq: seq,
+                kind,
+            },
+        })
+    };
+
+    // Foot tracker strapped on instep: 180 deg yaw + 55 deg pitch tilt.
+    let foot_mount =
+        Rotation::<WorldSpace, WorldSpace>::from_axis_angle(Vector::Y, std::f32::consts::PI)
+            * Rotation::<WorldSpace, WorldSpace>::from_axis_angle(Vector::X, 55.0_f32.to_radians());
+    let hip_standing = Rotation::<WorldSpace, WorldSpace>::IDENTITY;
+
+    admit(
+        &mut ring,
+        40,
+        raw_sample(ch_head, 40, [0.0, 0.0, 0.0, 1.0], Some([0.0, 1.7, 0.0])),
+    );
+    admit(
+        &mut ring,
+        40,
+        raw_sample(ch_hip, 40, hip_standing.xyzw(), None),
+    );
+    admit(
+        &mut ring,
+        40,
+        raw_sample(ch_foot, 40, foot_mount.xyzw(), None),
+    );
+    admit(
+        &mut ring,
+        40,
+        tracker_event(
+            ch_foot,
+            40,
+            0x1111_2222,
+            1,
+            TrackerFirmwareEventKind::TrackerRest {
+                state: TrackerRestState::NotRest,
+                detail: TrackerRestDetail::Observed,
+            },
+        ),
+    );
+    admit(&mut ring, 40, command(3, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(40)), &mut out);
+
+    // Ski-pose mounting calibration for Hip + LeftFoot (forward lean is -X in Y-up RH).
+    let ski_pitch = Rotation::<WorldSpace, WorldSpace>::from_axis_angle(Vector::X, -0.45);
+    let foot_ski = ski_pitch * foot_mount;
+    admit(
+        &mut ring,
+        60,
+        raw_sample(ch_hip, 60, (ski_pitch * hip_standing).xyzw(), None),
+    );
+    admit(
+        &mut ring,
+        60,
+        raw_sample(ch_foot, 60, foot_ski.xyzw(), None),
+    );
+    admit(
+        &mut ring,
+        60,
+        command(4, Command::Reset(ResetKind::MountingPose { parts: None })),
+    );
+    admit(
+        &mut ring,
+        70,
+        command(
+            5,
+            Command::Reset(ResetKind::MountingPose {
+                parts: Some(vec![Bone::LeftFoot].into_boxed_slice()),
+            }),
+        ),
+    );
+    admit(
+        &mut ring,
+        80,
+        raw_sample(ch_hip, 80, hip_standing.xyzw(), None),
+    );
+    admit(
+        &mut ring,
+        80,
+        raw_sample(ch_foot, 80, foot_mount.xyzw(), None),
+    );
+    core.advance(ring.seal(ms(80)), &mut out);
+
+    let foot_rot_before = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|row| row.key == foot_key)
+        .unwrap()
+        .rotation_deg
+        .unwrap();
+    for angle in foot_rot_before {
+        assert!(
+            angle.abs() < 1.0,
+            "foot should be flat before WOM sleep, got {foot_rot_before:?}"
+        );
+    }
+
+    // Enter announced WOM sleep (WillWom + WakeOnMotion deadline, then go silent past HID_TIMEOUT).
+    admit(
+        &mut ring,
+        1_000,
+        WorldInput::Ingress(IngressEvent::WakeOnMotion {
+            channel: ch_foot,
+            captured_at: CaptureTime(ms(1_000)),
+            deadline: Some(ms(6_000)),
+        }),
+    );
+    admit(
+        &mut ring,
+        1_000,
+        tracker_event(
+            ch_foot,
+            1_000,
+            0x1111_2222,
+            2,
+            TrackerFirmwareEventKind::Power(TrackerPowerPhase::WillWom { forced: false }),
+        ),
+    );
+    admit(
+        &mut ring,
+        5_900,
+        raw_sample(ch_foot, 5_900, foot_mount.xyzw(), None),
+    );
+    core.advance(ring.seal(ms(5_900)), &mut out);
+    // Advance past HID_TIMEOUT (2s) so the tracker enters ActiveStatus::Sleeping.
+    core.advance(ring.seal(ms(8_500)), &mut out);
+    let foot_sleeping = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|row| row.key == foot_key)
+        .unwrap()
+        .status;
+    assert_eq!(foot_sleeping, TrackerStatus::Active(ActiveStatus::Sleeping));
+
+    // Real firmware wake sequence:
+    // 1) Motion sample arrives first (~30 ms after wake), clearing Sleeping -> Ok.
+    admit(
+        &mut ring,
+        60_030,
+        raw_sample(ch_foot, 60_030, foot_mount.xyzw(), None),
+    );
+    core.advance(ring.seal(ms(60_030)), &mut out);
+    // 2) TrackerRest arrives (~80 ms) carrying a NEW random boot_nonce minted in .bss.
+    admit(
+        &mut ring,
+        60_080,
+        tracker_event(
+            ch_foot,
+            60_080,
+            0xCAFE_BABE,
+            1,
+            TrackerFirmwareEventKind::TrackerRest {
+                state: TrackerRestState::NotRest,
+                detail: TrackerRestDetail::Observed,
+            },
+        ),
+    );
+    core.advance(ring.seal(ms(60_080)), &mut out);
+    // 3) POWER_WAKE arrives +3 s later (TRACKER_EVENT_BOOT_DELAY_MS) with the new boot_nonce.
+    admit(
+        &mut ring,
+        63_080,
+        tracker_event(
+            ch_foot,
+            63_080,
+            0xCAFE_BABE,
+            2,
+            TrackerFirmwareEventKind::Power(TrackerPowerPhase::Wake),
+        ),
+    );
+    admit(
+        &mut ring,
+        63_100,
+        raw_sample(ch_foot, 63_100, foot_mount.xyzw(), None),
+    );
+    core.advance(ring.seal(ms(63_100)), &mut out);
+
+    let checklist = core.checklist_snapshot();
+    assert_eq!(
+        checklist.pending_bits & slimevr_state::ChecklistStep::FullReset.bit(),
+        0,
+        "announced WOM wake with new boot_nonce must not require FullReset"
+    );
+    assert_eq!(
+        checklist.pending_bits & slimevr_state::ChecklistStep::FeetMountingCalibration.bit(),
+        0,
+        "announced WOM wake must preserve foot mounting calibration"
+    );
+    let foot_rot_after = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|row| row.key == foot_key)
+        .unwrap()
+        .rotation_deg
+        .unwrap();
+    for angle in foot_rot_after {
+        assert!(
+            angle.abs() < 1.0,
+            "foot must remain flat after WOM wake (no shin fold), got {foot_rot_after:?}"
+        );
+    }
+    let handoff = core
+        .export_session_handoff(1_700_000_000_000)
+        .expect("handoff must stay valid across WOM wake");
+    assert_eq!(
+        handoff
+            .trackers
+            .get(&foot_id.to_string())
+            .and_then(|entry| entry.last_boot_nonce),
+        Some(0xCAFE_BABE),
+        "handoff must adopt the new post-WOM boot_nonce"
+    );
+
+    // An in-session cold Boot still requires FullReset, but must keep gravity-referenced
+    // attitude_alignment intact so the foot does not fold against the shin while awaiting reset.
+    admit(
+        &mut ring,
+        65_000,
+        tracker_event(
+            ch_foot,
+            65_000,
+            0xDEAD_BEEF,
+            1,
+            TrackerFirmwareEventKind::Power(TrackerPowerPhase::Boot),
+        ),
+    );
+    admit(
+        &mut ring,
+        65_020,
+        raw_sample(ch_foot, 65_020, foot_mount.xyzw(), None),
+    );
+    core.advance(ring.seal(ms(65_020)), &mut out);
+    assert_ne!(
+        core.checklist_snapshot().pending_bits & slimevr_state::ChecklistStep::FullReset.bit(),
+        0,
+        "cold Power(Boot) must require FullReset"
+    );
+    let foot_rot_after_boot = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|row| row.key == foot_key)
+        .unwrap()
+        .rotation_deg
+        .unwrap();
+    assert!(
+        foot_rot_after_boot[0].abs() < 1.0 && foot_rot_after_boot[2].abs() < 1.0,
+        "in-session cold Boot must keep pitch/roll attitude intact instead of folding foot, got {foot_rot_after_boot:?}"
+    );
+}
+
+#[test]
+fn unannounced_timeout_wom_wake_pending_nonce_and_shutdown_invalidation() {
+    use slimevr_domain::{
+        ActiveStatus, TrackerEventSource, TrackerFirmwareEvent, TrackerFirmwareEventKind,
+        TrackerPowerPhase, TrackerRestDetail, TrackerRestState, TrackerStatus,
+    };
+
+    let settings = SettingsProfile::from_json(
+        r#"{"driverConfig":{"keepOutputOnExit":true},"resetsConfig":{"saveMountingReset":false,"mountingMethod":"POSE"}}"#,
+    )
+    .unwrap();
+    let initial = slimevr_state::PersistentSnapshot::from_profiles(
+        slimevr_domain::Revision(0),
+        Default::default(),
+        settings,
+        Default::default(),
+        Default::default(),
+    );
+    let mut core = TrackingCore::with_snapshot(
+        SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]),
+        &initial,
+    );
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(128, 16);
+    let ch_head = channel(1, 0);
+    let ch_hip = channel(2, 0);
+    let hip_id = HardwareTrackerId::HidRadio {
+        wireless_addr: [0x41, 0x42, 0x43, 0x44, 0x45, 0x46],
+    };
+
+    admit(&mut ring, 0, open(ch_head, TransportOrigin::Driver));
+    admit(&mut ring, 0, open(ch_hip, TransportOrigin::HidLegacy));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            ch_head,
+            HardwareTrackerId::Driver {
+                hardware_id: "hmd".into(),
+            },
+            Some(Bone::Head),
+        ),
+    );
+    admit(&mut ring, 0, registered(ch_hip, hip_id.clone(), None));
+    core.advance(ring.seal(ms(0)), &mut out);
+
+    let hip_key = core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|row| row.identity == TrackerIdentity::Persistent(hip_id.clone()))
+        .unwrap()
+        .key;
+    let epoch = core.project_overview().profile_epoch;
+    admit(
+        &mut ring,
+        10,
+        command(
+            1,
+            Command::AssignTracker {
+                tracker: hip_key,
+                epoch,
+                bone: Some(Bone::Hip),
+            },
+        ),
+    );
+    let tracker_event = |ch, at_ms: u64, nonce: u32, seq: u16, kind: TrackerFirmwareEventKind| {
+        WorldInput::Ingress(IngressEvent::TrackerEvent {
+            channel: ch,
+            captured_at: CaptureTime(ms(at_ms)),
+            event: TrackerFirmwareEvent {
+                source: TrackerEventSource::Tracker,
+                boot_nonce: nonce,
+                event_seq: seq,
+                kind,
+            },
+        })
+    };
+    admit(&mut ring, 20, sample(ch_head, 20, 0.0));
+    admit(&mut ring, 20, sample(ch_hip, 20, 0.0));
+    admit(
+        &mut ring,
+        20,
+        tracker_event(
+            ch_hip,
+            20,
+            0x1000_0001,
+            1,
+            TrackerFirmwareEventKind::TrackerRest {
+                state: TrackerRestState::NotRest,
+                detail: TrackerRestDetail::Observed,
+            },
+        ),
+    );
+    admit(&mut ring, 20, command(2, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(20)), &mut out);
+
+    // Case 1: WillWom lost over RF -> tracker goes TimedOut -> wakes with sample + TrackerRest(new_nonce)
+    // -> handoff withholds pending tracker -> +3s Power(Wake) confirms WOM wake and restores export.
+    core.advance(ring.seal(ms(3_000)), &mut out);
+    assert_eq!(
+        core.project_overview()
+            .trackers
+            .iter()
+            .find(|r| r.key == hip_key)
+            .unwrap()
+            .status,
+        TrackerStatus::Active(ActiveStatus::TimedOut)
+    );
+    admit(&mut ring, 10_000, sample(ch_hip, 10_000, 0.0));
+    admit(
+        &mut ring,
+        10_050,
+        tracker_event(
+            ch_hip,
+            10_050,
+            0x2000_0002,
+            1,
+            TrackerFirmwareEventKind::TrackerRest {
+                state: TrackerRestState::NotRest,
+                detail: TrackerRestDetail::Observed,
+            },
+        ),
+    );
+    core.advance(ring.seal(ms(10_050)), &mut out);
+    assert_eq!(
+        core.checklist_snapshot().pending_bits & slimevr_state::ChecklistStep::FullReset.bit(),
+        0,
+        "pending unannounced wake should not eagerly invalidate before Power(Wake)"
+    );
+    assert!(
+        core.export_session_handoff(1_700_000_000_000).is_none(),
+        "handoff must omit tracker while its unannounced boot_nonce is unconfirmed"
+    );
+    admit(
+        &mut ring,
+        13_050,
+        tracker_event(
+            ch_hip,
+            13_050,
+            0x2000_0002,
+            2,
+            TrackerFirmwareEventKind::Power(TrackerPowerPhase::Wake),
+        ),
+    );
+    core.advance(ring.seal(ms(13_050)), &mut out);
+    assert_eq!(
+        core.checklist_snapshot().pending_bits & slimevr_state::ChecklistStep::FullReset.bit(),
+        0
+    );
+    assert_eq!(
+        core.export_session_handoff(1_700_000_001_000)
+            .unwrap()
+            .trackers
+            .get(&hip_id.to_string())
+            .and_then(|e| e.last_boot_nonce),
+        Some(0x2000_0002)
+    );
+
+    // Case 2: TimedOut -> TrackerRest(new_nonce) -> no Power(Wake) within 5s -> expires and invalidates.
+    core.advance(ring.seal(ms(16_000)), &mut out);
+    admit(&mut ring, 20_000, sample(ch_hip, 20_000, 0.0));
+    admit(
+        &mut ring,
+        20_050,
+        tracker_event(
+            ch_hip,
+            20_050,
+            0x3000_0003,
+            1,
+            TrackerFirmwareEventKind::TrackerRest {
+                state: TrackerRestState::NotRest,
+                detail: TrackerRestDetail::Observed,
+            },
+        ),
+    );
+    core.advance(ring.seal(ms(20_050)), &mut out);
+    assert_eq!(
+        core.checklist_snapshot().pending_bits & slimevr_state::ChecklistStep::FullReset.bit(),
+        0
+    );
+    core.advance(ring.seal(ms(25_100)), &mut out);
+    assert_ne!(
+        core.checklist_snapshot().pending_bits & slimevr_state::ChecklistStep::FullReset.bit(),
+        0,
+        "unconfirmed new boot_nonce must invalidate after the 5s wake window expires"
+    );
+
+    // Re-calibrate, then verify Case 3: WillShutdown + TimedOut + Power(Wake) (button off/on) invalidates.
+    admit(&mut ring, 26_000, sample(ch_head, 26_000, 0.0));
+    admit(&mut ring, 26_000, sample(ch_hip, 26_000, 0.0));
+    admit(
+        &mut ring,
+        26_000,
+        command(3, Command::Reset(ResetKind::Full)),
+    );
+    core.advance(ring.seal(ms(26_000)), &mut out);
+    assert_eq!(
+        core.checklist_snapshot().pending_bits & slimevr_state::ChecklistStep::FullReset.bit(),
+        0
+    );
+    admit(
+        &mut ring,
+        27_000,
+        tracker_event(
+            ch_hip,
+            27_000,
+            0x3000_0003,
+            2,
+            TrackerFirmwareEventKind::Power(TrackerPowerPhase::WillShutdown),
+        ),
+    );
+    core.advance(ring.seal(ms(27_000)), &mut out);
+    core.advance(ring.seal(ms(30_000)), &mut out);
+    admit(
+        &mut ring,
+        35_000,
+        tracker_event(
+            ch_hip,
+            35_000,
+            0x4000_0004,
+            1,
+            TrackerFirmwareEventKind::Power(TrackerPowerPhase::Wake),
+        ),
+    );
+    core.advance(ring.seal(ms(35_000)), &mut out);
+    assert_ne!(
+        core.checklist_snapshot().pending_bits & slimevr_state::ChecklistStep::FullReset.bit(),
+        0,
+        "Power(Wake) after WillShutdown (button power-off/on) must invalidate calibration"
+    );
+}

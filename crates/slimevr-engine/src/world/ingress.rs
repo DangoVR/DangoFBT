@@ -182,6 +182,27 @@ impl World {
             ) {
                 input.heading_gap_pending = true;
             }
+            if input.origin != TransportOrigin::Udp {
+                match status {
+                    TrackerStatus::Active(slimevr_domain::ActiveStatus::Sleeping) => {
+                        input.wom_slept = true;
+                        input.silent_timeout_wake = false;
+                        input.pending_unannounced_nonce = None;
+                    }
+                    TrackerStatus::Active(slimevr_domain::ActiveStatus::TimedOut)
+                        if !input.shutdown_announced =>
+                    {
+                        input.silent_timeout_wake = true;
+                    }
+                    TrackerStatus::Disconnected => {
+                        input.wom_rollover_until = None;
+                        input.wom_slept = false;
+                        input.silent_timeout_wake = false;
+                        input.pending_unannounced_nonce = None;
+                    }
+                    _ => {}
+                }
+            }
         }
         if status.is_present() {
             input.last_seen = input.last_seen.max(at);
@@ -214,10 +235,20 @@ impl World {
         let Some(key) = self.channel_key(channel) else {
             return;
         };
-        self.inputs
-            .get_mut(&key)
-            .expect("bound WOM tracker")
-            .wom_deadline = deadline;
+        let input = self.inputs.get_mut(&key).expect("bound WOM tracker");
+        input.wom_deadline = deadline;
+        if let Some(dl) = deadline {
+            input.shutdown_announced = false;
+            input.wom_rollover_until = Some(MonoTime::from_elapsed(
+                dl.as_duration()
+                    + super::tracker_input::WOM_WINDOW
+                    + super::tracker_input::HID_TIMEOUT
+                    + super::tracker_input::WOM_ROLLOVER_GRACE,
+            ));
+        } else {
+            input.wom_rollover_until = None;
+            input.wom_slept = false;
+        }
         self.touch(key, captured_at);
         self.sync_status(key, solver);
         if self
@@ -445,10 +476,136 @@ impl World {
         let mut next_fw = prev_fw;
         let mut should_log = false;
         let mut reboot_invalidated = false;
-        if event.source == TrackerEventSource::Tracker
-            && self.handoff_observe_boot_nonce(key, event.boot_nonce)
-        {
-            reboot_invalidated = true;
+        let had_unverified_restore = self.handoff_has_unverified_restore(key);
+        if event.source == TrackerEventSource::Tracker {
+            match event.kind {
+                TrackerFirmwareEventKind::Power(
+                    TrackerPowerPhase::Boot | TrackerPowerPhase::WatchdogReset,
+                ) => {
+                    if let Some(input) = self.inputs.get_mut(&key) {
+                        input.wom_rollover_until = None;
+                        input.wom_slept = false;
+                        input.shutdown_announced = false;
+                        input.silent_timeout_wake = false;
+                        input.pending_unannounced_nonce = None;
+                    }
+                    let _ = self.handoff_observe_boot_nonce(key, event.boot_nonce);
+                }
+                TrackerFirmwareEventKind::Power(
+                    TrackerPowerPhase::WillShutdown | TrackerPowerPhase::WillReboot,
+                ) => {
+                    if let Some(input) = self.inputs.get_mut(&key) {
+                        input.wom_rollover_until = None;
+                        input.wom_slept = false;
+                        input.shutdown_announced = true;
+                        input.silent_timeout_wake = false;
+                        input.pending_unannounced_nonce = None;
+                    }
+                    if self.handoff_observe_boot_nonce(key, event.boot_nonce) {
+                        reboot_invalidated = true;
+                    }
+                }
+                TrackerFirmwareEventKind::Power(TrackerPowerPhase::WillWom { .. }) => {
+                    if let Some(input) = self.inputs.get_mut(&key) {
+                        input.shutdown_announced = false;
+                    }
+                    if self.handoff_observe_boot_nonce(key, event.boot_nonce) {
+                        reboot_invalidated = true;
+                    }
+                }
+                TrackerFirmwareEventKind::Power(TrackerPowerPhase::Wake) => {
+                    let shutdown_announced = self
+                        .inputs
+                        .get(&key)
+                        .is_some_and(|input| input.shutdown_announced);
+                    if let Some(input) = self.inputs.get_mut(&key) {
+                        input.wom_rollover_until = None;
+                        input.wom_slept = false;
+                        input.shutdown_announced = false;
+                        input.silent_timeout_wake = false;
+                        input.pending_unannounced_nonce = None;
+                    }
+                    if shutdown_announced {
+                        let _ = self.handoff_observe_boot_nonce(key, event.boot_nonce);
+                        reboot_invalidated = true;
+                    } else if had_unverified_restore {
+                        if self.handoff_observe_boot_nonce(key, event.boot_nonce) {
+                            reboot_invalidated = true;
+                        }
+                    } else if event.boot_nonce != 0 {
+                        self.handoff_adopt_wom_boot_nonce(key, event.boot_nonce);
+                    }
+                }
+                _ => {
+                    if event.boot_nonce != 0 {
+                        let prev_nonce = self.handoff_expected_boot_nonce(key);
+                        let nonce_changed = prev_nonce.is_some_and(|prev| prev != event.boot_nonce);
+                        let (announced_wom, shutdown_announced, silent_timeout, pending_nonce) =
+                            self.inputs
+                                .get(&key)
+                                .map_or((false, false, false, None), |input| {
+                                    (
+                                        input.wom_slept
+                                            || input
+                                                .wom_rollover_until
+                                                .is_some_and(|until| captured_at.0 <= until),
+                                        input.shutdown_announced,
+                                        input.silent_timeout_wake,
+                                        input.pending_unannounced_nonce.map(|(n, _)| n),
+                                    )
+                                });
+                        if !nonce_changed {
+                            if let Some(input) = self.inputs.get_mut(&key) {
+                                input.wom_slept = false;
+                                input.silent_timeout_wake = false;
+                                input.pending_unannounced_nonce = None;
+                            }
+                            if self.handoff_observe_boot_nonce(key, event.boot_nonce) {
+                                reboot_invalidated = true;
+                            }
+                        } else if !had_unverified_restore && !shutdown_announced && announced_wom {
+                            if let Some(input) = self.inputs.get_mut(&key) {
+                                input.wom_rollover_until = None;
+                                input.wom_slept = false;
+                                input.silent_timeout_wake = false;
+                                input.pending_unannounced_nonce = None;
+                                input.heading_gap_pending = true;
+                            }
+                            if let Some(bone) = assigned_bone {
+                                self.heading.on_continuity_gap(bone);
+                            }
+                            self.handoff_adopt_wom_boot_nonce(key, event.boot_nonce);
+                        } else if !had_unverified_restore
+                            && !shutdown_announced
+                            && pending_nonce == Some(event.boot_nonce)
+                        {
+                            // Awaiting Power(Wake) within the unannounced wake window.
+                        } else if !had_unverified_restore
+                            && !shutdown_announced
+                            && silent_timeout
+                            && pending_nonce.is_none()
+                        {
+                            let deadline = MonoTime::from_elapsed(
+                                captured_at.0.as_duration()
+                                    + super::tracker_input::UNANNOUNCED_WAKE_NONCE_WINDOW,
+                            );
+                            if let Some(input) = self.inputs.get_mut(&key) {
+                                input.silent_timeout_wake = false;
+                                input.pending_unannounced_nonce =
+                                    Some((event.boot_nonce, deadline));
+                            }
+                        } else {
+                            if let Some(input) = self.inputs.get_mut(&key) {
+                                input.pending_unannounced_nonce = None;
+                                input.silent_timeout_wake = false;
+                            }
+                            if self.handoff_observe_boot_nonce(key, event.boot_nonce) {
+                                reboot_invalidated = true;
+                            }
+                        }
+                    }
+                }
+            }
         }
         match event.kind {
             TrackerFirmwareEventKind::Power(phase)
@@ -590,17 +747,7 @@ impl World {
             TrackerFirmwareEventKind::Power(_) => (),
         }
         if reboot_invalidated {
-            self.handoff_mark_reboot_invalidated(key);
-            if let Some(input) = self.inputs.get_mut(&key) {
-                input.calibration.attitude_alignment = Rotation::IDENTITY;
-                input.calibration.heading_correction = Rotation::IDENTITY;
-                input.yaw_smoothing = None;
-            }
-            self.invalidate_continuous_calibration_drift(key);
-            if self.trackers.mark_needs_full_reset(key) {
-                self.changed();
-            }
-            self.sync_bone(assigned_bone, solver);
+            self.invalidate_rebooted_tracker(key, had_unverified_restore, solver);
         }
         if next_fw != prev_fw {
             let revision = self.telemetry_changed();
@@ -612,6 +759,36 @@ impl World {
         if should_log {
             sink.on_effect(crate::EngineEffect::TrackerFirmwareEvent { key, event });
         }
+    }
+
+    pub(super) fn invalidate_rebooted_tracker(
+        &mut self,
+        key: TrackerKey,
+        rejected_startup_handoff: bool,
+        solver: &mut SkeletonSolver,
+    ) {
+        let assigned_bone = self.trackers.get(key).and_then(|row| row.assigned_bone);
+        let applying = self.continuous_calibration_applying();
+        let rollback_mounting =
+            rejected_startup_handoff && !self.profiles.settings.save_mounting_reset();
+        self.handoff_mark_reboot_invalidated(key);
+        if let Some(input) = self.inputs.get_mut(&key) {
+            input.calibration.heading_correction = Rotation::IDENTITY;
+            input.yaw_smoothing = None;
+            if rollback_mounting {
+                input.calibration.attitude_alignment = Rotation::IDENTITY;
+                input.calibration.heading_alignment = input.manual_mounting.into_space();
+            }
+            input.recalibrate(applying);
+        }
+        if rollback_mounting {
+            let _ = self.trackers.clear_mounting_reset(key);
+        }
+        self.invalidate_continuous_calibration_drift(key);
+        if self.trackers.mark_needs_full_reset(key) || rollback_mounting {
+            self.changed();
+        }
+        self.sync_bone(assigned_bone, solver);
     }
 
     fn on_continuity_gap(&mut self, session: SessionId, channel: Option<LiveChannel>) {

@@ -1893,17 +1893,8 @@ fn legacy_hid_tracker_events_drive_wom_sleep_boot_reset_firmware_rest_and_calibr
     );
     let delta_before_wake = thigh_sleeping.continuous_calibration_yaw_deg.unwrap();
 
-    // 4. POWER_WAKE preserves heading delta across sleep gap.
-    admit(
-        &mut ring,
-        11_020,
-        tracker_event(
-            thigh_ch,
-            11_020,
-            3,
-            TrackerFirmwareEventKind::Power(TrackerPowerPhase::Wake),
-        ),
-    );
+    // 4. WOM wake: motion sample clears Sleeping, TrackerRest carries a new boot_nonce,
+    // then POWER_WAKE arrives +3s later — heading delta and calibration must survive.
     admit(
         &mut ring,
         11_020,
@@ -1919,7 +1910,38 @@ fn legacy_hid_tracker_events_drive_wom_sleep_boot_reset_firmware_rest_and_calibr
             Some(Vector::ZERO),
         ),
     );
-    core.advance(ring.seal(ms(11_020)), &mut sink);
+    admit(
+        &mut ring,
+        11_060,
+        WorldInput::Ingress(IngressEvent::TrackerEvent {
+            channel: thigh_ch,
+            captured_at: CaptureTime(ms(11_060)),
+            event: TrackerFirmwareEvent {
+                source: TrackerEventSource::Tracker,
+                boot_nonce: 0x8765_4321,
+                event_seq: 1,
+                kind: TrackerFirmwareEventKind::TrackerRest {
+                    state: TrackerRestState::NotRest,
+                    detail: TrackerRestDetail::Observed,
+                },
+            },
+        }),
+    );
+    admit(
+        &mut ring,
+        14_060,
+        WorldInput::Ingress(IngressEvent::TrackerEvent {
+            channel: thigh_ch,
+            captured_at: CaptureTime(ms(14_060)),
+            event: TrackerFirmwareEvent {
+                source: TrackerEventSource::Tracker,
+                boot_nonce: 0x8765_4321,
+                event_seq: 2,
+                kind: TrackerFirmwareEventKind::Power(TrackerPowerPhase::Wake),
+            },
+        }),
+    );
+    core.advance(ring.seal(ms(14_060)), &mut sink);
     let thigh_after_wake = core
         .project_overview()
         .trackers
@@ -1933,21 +1955,21 @@ fn legacy_hid_tracker_events_drive_wom_sleep_boot_reset_firmware_rest_and_calibr
     );
     assert!(
         (thigh_after_wake.continuous_calibration_yaw_deg.unwrap() - delta_before_wake).abs() < 0.1,
-        "POWER_WAKE must preserve accumulated heading delta"
+        "POWER_WAKE with new WOM boot_nonce must preserve accumulated heading delta"
     );
 
     // 5. POWER_BOOT invalidates continuous-calibration drift back to 0 deg.
     admit(
         &mut ring,
-        11_040,
+        14_080,
         tracker_event(
             thigh_ch,
-            11_040,
+            14_080,
             4,
             TrackerFirmwareEventKind::Power(TrackerPowerPhase::Boot),
         ),
     );
-    core.advance(ring.seal(ms(11_040)), &mut sink);
+    core.advance(ring.seal(ms(14_080)), &mut sink);
     let thigh_after_boot = core
         .project_overview()
         .trackers
@@ -1968,10 +1990,10 @@ fn legacy_hid_tracker_events_drive_wom_sleep_boot_reset_firmware_rest_and_calibr
     // 6. Calibration IMU_ZRO Begin -> End(Success) updates completed_rest_calibration.
     admit(
         &mut ring,
-        11_060,
+        14_100,
         tracker_event(
             thigh_ch,
-            11_060,
+            14_100,
             5,
             TrackerFirmwareEventKind::Calibration {
                 kind: TrackerCalibrationKind::ImuZro,
@@ -1984,7 +2006,7 @@ fn legacy_hid_tracker_events_drive_wom_sleep_boot_reset_firmware_rest_and_calibr
             },
         ),
     );
-    core.advance(ring.seal(ms(11_060)), &mut sink);
+    core.advance(ring.seal(ms(14_100)), &mut sink);
     let thigh_key = core
         .project_overview()
         .trackers
@@ -2000,10 +2022,10 @@ fn legacy_hid_tracker_events_drive_wom_sleep_boot_reset_firmware_rest_and_calibr
 
     admit(
         &mut ring,
-        11_080,
+        14_120,
         tracker_event(
             thigh_ch,
-            11_080,
+            14_120,
             6,
             TrackerFirmwareEventKind::Calibration {
                 kind: TrackerCalibrationKind::ImuZro,
@@ -2016,7 +2038,7 @@ fn legacy_hid_tracker_events_drive_wom_sleep_boot_reset_firmware_rest_and_calibr
             },
         ),
     );
-    core.advance(ring.seal(ms(11_080)), &mut sink);
+    core.advance(ring.seal(ms(14_120)), &mut sink);
     let cal_done = core
         .tracker_facts(thigh_key)
         .unwrap()
@@ -2026,23 +2048,23 @@ fn legacy_hid_tracker_events_drive_wom_sleep_boot_reset_firmware_rest_and_calibr
     // 7. Arm WOM then cancel via WakeOnMotion(None) -> silence transitions to TimedOut.
     admit(
         &mut ring,
-        11_100,
+        14_140,
         WorldInput::Ingress(IngressEvent::WakeOnMotion {
             channel: thigh_ch,
-            captured_at: CaptureTime(ms(11_100)),
-            deadline: Some(ms(16_100)),
+            captured_at: CaptureTime(ms(14_140)),
+            deadline: Some(ms(19_140)),
         }),
     );
     admit(
         &mut ring,
-        11_120,
+        14_160,
         WorldInput::Ingress(IngressEvent::WakeOnMotion {
             channel: thigh_ch,
-            captured_at: CaptureTime(ms(11_120)),
+            captured_at: CaptureTime(ms(14_160)),
             deadline: None,
         }),
     );
-    for tick in 557..=670 {
+    for tick in 709..=825 {
         let t_ms = tick * 20;
         admit(
             &mut ring,

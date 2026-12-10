@@ -189,10 +189,14 @@ impl World {
             }
             if let Ok(hw_id) = id_str.parse::<HardwareTrackerId>()
                 && let Some(key) = self.trackers.by_hardware_id(&hw_id)
-                && self
+                && (self
                     .trackers
                     .calibration(key)
                     .is_some_and(|cal| cal.needs_full_reset)
+                    || self
+                        .inputs
+                        .get(&key)
+                        .is_some_and(|input| input.pending_unannounced_nonce.is_some()))
             {
                 continue;
             }
@@ -388,6 +392,56 @@ impl World {
         }
     }
 
+    /// Returns whether `key` is still awaiting its first tracker event to validate a startup
+    /// handoff's `boot_nonce`.
+    #[must_use]
+    pub(super) fn handoff_has_unverified_restore(&self, key: TrackerKey) -> bool {
+        self.handoff
+            .restored_boot_nonces
+            .get(&key)
+            .is_some_and(|slot| slot.is_some())
+    }
+
+    /// Returns the last known `boot_nonce` associated with `key`, if any.
+    #[must_use]
+    pub(super) fn handoff_expected_boot_nonce(&self, key: TrackerKey) -> Option<u32> {
+        if let Some(Some(nonce)) = self.handoff.restored_boot_nonces.get(&key).copied() {
+            return Some(nonce);
+        }
+        if let Some(nonce) = self.handoff.observed_boot_nonces.get(&key).copied() {
+            return Some(nonce);
+        }
+        let row = self.trackers.get(key)?;
+        let TrackerIdentity::Persistent(id) = &row.identity else {
+            return None;
+        };
+        self.handoff
+            .active_entries
+            .get(&id.to_string())
+            .and_then(|entry| entry.last_boot_nonce)
+    }
+
+    /// Adopts a fresh `boot_nonce` minted when a tracker wakes from Wake-on-Motion sleep with
+    /// continuous `.retained` fusion state, keeping calibration and restart handoff intact.
+    pub(super) fn handoff_adopt_wom_boot_nonce(&mut self, key: TrackerKey, boot_nonce: u32) {
+        if boot_nonce == 0 {
+            return;
+        }
+        self.handoff.observed_boot_nonces.insert(key, boot_nonce);
+        if let Some(row) = self.trackers.get(key)
+            && let TrackerIdentity::Persistent(id) = &row.identity
+            && self
+                .trackers
+                .calibration(key)
+                .is_some_and(|cal| !cal.needs_full_reset)
+            && let Some(entry) = self.handoff.active_entries.get_mut(&id.to_string())
+            && entry.last_boot_nonce != Some(boot_nonce)
+        {
+            entry.last_boot_nonce = Some(boot_nonce);
+            self.handoff.revision = self.handoff.revision.wrapping_add(1);
+        }
+    }
+
     /// Records a legacy HID `boot_nonce` observed from `key`.
     ///
     /// Returns `true` when `key` was restored from a restart handoff (or held an active
@@ -398,16 +452,15 @@ impl World {
             return false;
         }
         self.handoff.observed_boot_nonces.insert(key, boot_nonce);
-        if let Some(expected_slot) = self.handoff.restored_boot_nonces.get_mut(&key) {
-            match *expected_slot {
+        if let Some(expected_slot) = self.handoff.restored_boot_nonces.get(&key).copied() {
+            match expected_slot {
                 Some(expected) if expected != boot_nonce => {
                     self.handoff_mark_reboot_invalidated(key);
                     return true;
                 }
-                None => {
-                    *expected_slot = Some(boot_nonce);
+                Some(_) | None => {
+                    self.handoff.restored_boot_nonces.remove(&key);
                 }
-                Some(_) => {}
             }
         }
         if let Some(row) = self.trackers.get(key)

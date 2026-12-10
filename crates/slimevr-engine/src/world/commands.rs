@@ -264,6 +264,7 @@ impl World {
             }
         }
         self.step_yaw_smoothing(at, solver);
+        self.check_pending_wake_nonces(at, solver);
         self.refresh_warmup_states(at);
         if self.calibration.height_in_progress {
             self.calibration.height.advance(at);

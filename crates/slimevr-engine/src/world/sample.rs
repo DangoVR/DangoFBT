@@ -86,6 +86,21 @@ impl World {
                 ) {
                     input.heading_gap_pending = true;
                 }
+                if input.origin != TransportOrigin::Udp {
+                    match input.transport_status {
+                        TrackerStatus::Active(ActiveStatus::Sleeping) => {
+                            input.wom_slept = true;
+                            input.silent_timeout_wake = false;
+                            input.pending_unannounced_nonce = None;
+                        }
+                        TrackerStatus::Active(ActiveStatus::TimedOut)
+                            if !input.shutdown_announced =>
+                        {
+                            input.silent_timeout_wake = true;
+                        }
+                        _ => {}
+                    }
+                }
                 let is_wrist_controller = bone.is_some_and(|b| {
                     hand_side_for_bone(b)
                         .is_some_and(|side| self.trackers.hand_controller(side) == Some(key))
@@ -128,6 +143,26 @@ impl World {
                         .map_or(deadline, |next| next.min(deadline)),
                 );
             }
+        }
+    }
+
+    pub(super) fn check_pending_wake_nonces(&mut self, at: MonoTime, solver: &mut SkeletonSolver) {
+        let expired: Vec<(TrackerKey, u32)> = self
+            .inputs
+            .iter_mut()
+            .filter_map(|(&key, input)| {
+                let (nonce, deadline) = input.pending_unannounced_nonce?;
+                if at >= deadline {
+                    input.pending_unannounced_nonce = None;
+                    Some((key, nonce))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for (key, nonce) in expired {
+            let _ = self.handoff_observe_boot_nonce(key, nonce);
+            self.invalidate_rebooted_tracker(key, false, solver);
         }
     }
 

@@ -13,8 +13,10 @@ use super::timed_history::TimedHistory;
 use super::{Mounting, OK, Orientation};
 
 pub(super) const UDP_TIMEOUT: Duration = Duration::from_secs(5);
-const HID_TIMEOUT: Duration = Duration::from_secs(2);
+pub(super) const HID_TIMEOUT: Duration = Duration::from_secs(2);
 pub(super) const WOM_WINDOW: Duration = Duration::from_secs(3);
+pub(super) const WOM_ROLLOVER_GRACE: Duration = Duration::from_secs(15);
+pub(super) const UNANNOUNCED_WAKE_NONCE_WINDOW: Duration = Duration::from_secs(5);
 
 #[derive(Debug)]
 pub(super) struct Session {
@@ -30,6 +32,11 @@ pub(super) struct TrackerInput {
     pub(super) first_seen: MonoTime,
     pub(super) last_seen: MonoTime,
     pub(super) wom_deadline: Option<MonoTime>,
+    pub(super) wom_rollover_until: Option<MonoTime>,
+    pub(super) wom_slept: bool,
+    pub(super) shutdown_announced: bool,
+    pub(super) silent_timeout_wake: bool,
+    pub(super) pending_unannounced_nonce: Option<(u32, MonoTime)>,
     pub(super) occluded: bool,
     pub(super) transport_status: TrackerStatus,
     pub(super) temp_history: TempWarmupHistory,
@@ -80,6 +87,11 @@ impl TrackerInput {
             first_seen: at,
             last_seen: at,
             wom_deadline: None,
+            wom_rollover_until: None,
+            wom_slept: false,
+            shutdown_announced: false,
+            silent_timeout_wake: false,
+            pending_unannounced_nonce: None,
             occluded: false,
             transport_status: OK,
             temp_history: TempWarmupHistory::default(),
