@@ -41,6 +41,7 @@ struct FeederInbox {
     pending: Option<FeederSnapshot>,
     recycled_poses: Vec<FeederPoseSample>,
     last_main_capture_at: Option<Instant>,
+    in_flight_universe_probe: Option<(u64, Instant)>,
     wake_seq: u64,
 }
 
@@ -222,6 +223,7 @@ impl DriverRuntime {
                 pending: None,
                 recycled_poses: Vec::with_capacity(crate::MAX_TRACKED_DEVICES),
                 last_main_capture_at: None,
+                in_flight_universe_probe: None,
                 wake_seq: 0,
             }),
             feeder_cv: Condvar::new(),
@@ -323,7 +325,7 @@ impl DriverRuntime {
                 let feed_meta =
                     (core.is_steamvr_ready() && core.is_handshake_accepted()).then(|| {
                         (
-                            core.current_universe_id(),
+                            core.known_or_throttled_universe_id(now),
                             core.feeder_eligible_meta_mask(now),
                         )
                     });
@@ -381,7 +383,7 @@ impl DriverRuntime {
             let next_hook = core.fallback_hook_sync();
             let feed = (core.is_steamvr_ready() && core.is_handshake_accepted()).then(|| {
                 (
-                    core.current_universe_id(),
+                    core.known_or_throttled_universe_id(now),
                     core.feeder_eligible_meta_mask(now),
                 )
             });
@@ -440,7 +442,7 @@ impl DriverRuntime {
         known_uid: Option<u64>,
         eligible_meta_mask: u64,
     ) {
-        let mut poses = {
+        let (mut poses, effective_known_uid, mut carry_chap) = {
             let Ok(mut inbox) = self.shared.feeder_inbox.lock() else {
                 return;
             };
@@ -451,24 +453,36 @@ impl DriverRuntime {
                 return;
             }
             inbox.last_main_capture_at = Some(now);
-            let mut buf = if let Some(prev) = inbox.pending.take() {
-                prev.poses
+            let in_flight_uid = inbox.in_flight_universe_probe.and_then(|(uid, at)| {
+                (now.saturating_duration_since(at) < Duration::from_millis(250)).then_some(uid)
+            });
+            let (mut buf, prev_chap) = if let Some(prev) = inbox.pending.take() {
+                (prev.poses, prev.universe_id.zip(prev.chaperone_sources))
             } else {
-                std::mem::take(&mut inbox.recycled_poses)
+                (std::mem::take(&mut inbox.recycled_poses), None)
             };
             buf.clear();
-            buf
+            (buf, known_uid.or(in_flight_uid), prev_chap)
         };
 
-        let snap = capture_feeder_snapshot(
+        let mut snap = capture_feeder_snapshot(
             self.shared.host.as_ref(),
             &mut poses,
             now,
-            known_uid,
+            effective_known_uid,
             eligible_meta_mask,
         );
+        if snap.chaperone_sources.is_none()
+            && let Some((prev_uid, sources)) = carry_chap.take()
+            && snap.universe_id == Some(prev_uid)
+        {
+            snap.chaperone_sources = Some(sources);
+        }
 
         if let Ok(mut inbox) = self.shared.feeder_inbox.lock() {
+            if let (Some(uid), true) = (snap.universe_id, snap.chaperone_sources.is_some()) {
+                inbox.in_flight_universe_probe = Some((uid, now));
+            }
             inbox.pending = Some(snap);
             inbox.wake_seq = inbox.wake_seq.wrapping_add(1);
             self.shared.feeder_cv.notify_one();
@@ -620,11 +634,12 @@ fn run_ipc_loop(shared: Arc<SharedState>) {
         if let Ok(mut q) = shared.outbound_queue.lock() {
             q.clear();
         }
-        if let Ok(mut inbox) = shared.feeder_inbox.lock()
-            && let Some(mut stale) = inbox.pending.take()
-        {
-            stale.poses.clear();
-            inbox.recycled_poses = stale.poses;
+        if let Ok(mut inbox) = shared.feeder_inbox.lock() {
+            inbox.in_flight_universe_probe = None;
+            if let Some(mut stale) = inbox.pending.take() {
+                stale.poses.clear();
+                inbox.recycled_poses = stale.poses;
+            }
         }
         let keep_output = connected_path.with_extension("keep_output").exists();
         if keep_output {
@@ -685,7 +700,7 @@ fn process_feeder_snapshot(shared: &SharedState, mut snap: FeederSnapshot) {
         let needs_lookup = shared
             .core
             .lock()
-            .is_ok_and(|c| c.current_universe_id() != Some(uid));
+            .is_ok_and(|c| c.needs_universe_lookup(uid, snap.captured_at));
         if needs_lookup {
             let (driver_json, driver_path) = snap
                 .chaperone_sources
@@ -703,7 +718,7 @@ fn process_feeder_snapshot(shared: &SharedState, mut snap: FeederSnapshot) {
                 } else if uid == 0 {
                     core.set_current_universe(0, UniverseTranslation::default());
                 } else {
-                    core.clear_current_universe();
+                    core.record_unresolved_universe(uid, snap.captured_at);
                 }
             }
         }
@@ -783,8 +798,12 @@ fn run_feeder_loop(shared: Arc<SharedState>) {
         } else if main_stalled {
             let now = Instant::now();
             let standby_meta = shared.core.lock().ok().and_then(|c| {
-                (c.is_steamvr_ready() && c.is_handshake_accepted())
-                    .then(|| (c.current_universe_id(), c.feeder_eligible_meta_mask(now)))
+                (c.is_steamvr_ready() && c.is_handshake_accepted()).then(|| {
+                    (
+                        c.known_or_throttled_universe_id(now),
+                        c.feeder_eligible_meta_mask(now),
+                    )
+                })
             });
             if let Some((known_uid, eligible_meta_mask)) = standby_meta {
                 let snap = capture_feeder_snapshot(

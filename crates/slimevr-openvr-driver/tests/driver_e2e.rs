@@ -931,3 +931,125 @@ fn disabled_fallback_captures_feeder_on_run_frame_without_background_500hz_storm
     runtime.cleanup();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn unresolved_nonzero_universe_id_throttles_chaperone_queries_and_resolves_immediately_on_change() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct ChaperoneCountingHost {
+        inner: Arc<MockOpenVrHost>,
+        chaperone_calls: AtomicUsize,
+    }
+
+    impl DriverHost for ChaperoneCountingHost {
+        fn add_virtual_tracker(&self, bone: Bone, serial: &str, tracker_role: &str) -> bool {
+            self.inner.add_virtual_tracker(bone, serial, tracker_role)
+        }
+        fn update_virtual_pose(&self, bone: Bone, pose: &DriverPose) {
+            self.inner.update_virtual_pose(bone, pose);
+        }
+        fn update_virtual_battery(&self, bone: Bone, battery_pct: f32, charging: bool) {
+            self.inner
+                .update_virtual_battery(bone, battery_pct, charging);
+        }
+        fn get_raw_poses(&self, out: &mut Vec<FeederPoseSample>) -> Option<u64> {
+            self.inner.get_raw_poses(out)
+        }
+        fn get_device_meta(&self, device_index: u32) -> Option<FeederDeviceMeta> {
+            self.inner.get_device_meta(device_index)
+        }
+        fn get_chaperone_sources(&self) -> (Option<String>, Option<PathBuf>) {
+            self.chaperone_calls.fetch_add(1, Ordering::SeqCst);
+            self.inner.get_chaperone_sources()
+        }
+        fn log(&self, level: u8, message: &str) {
+            self.inner.log(level, message);
+        }
+    }
+
+    let _guard = IPC_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = temp_test_dir("unresolved_universe_throttle");
+    let server = start_test_server(dir.clone());
+    let ipc_path = server.ipc_path().expect("desktop IPC path").to_path_buf();
+
+    let base_host = MockOpenVrHost::new();
+    {
+        let mut st = base_host.state.lock().unwrap();
+        // Streaming HMD reports non-zero universe ID 999999 that does not exist in chaperone JSON.
+        st.universe_id = Some(999_999);
+        st.chaperone_json = Some(
+            r#"{"universes":[{"universeID":"777777","standing":{"translation":[1.0,0.0,0.0],"yaw":0.0}}]}"#
+                .to_owned(),
+        );
+        st.feeder_poses = vec![FeederPoseSample {
+            device_index: 0,
+            device_class: DEVICE_CLASS_HMD,
+            tracking_result: TRACKING_RESULT_RUNNING_OK,
+            device_is_connected: true,
+            pose_is_valid: true,
+            has_battery: false,
+            is_charging: false,
+            battery_percentage: 0.0,
+            matrix_3x4: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.6, 0.0, 0.0, 1.0, 0.0],
+            velocity: [0.0; 3],
+            angular_velocity: [0.0; 3],
+        }];
+        st.feeder_metas.insert(
+            0,
+            FeederDeviceMeta {
+                device_index: 0,
+                device_class: DEVICE_CLASS_HMD,
+                controller_role_hint: 0,
+                tracking_system: "oculus".to_owned(),
+                serial: "STREAM-HMD-UNI".to_owned(),
+                model: "Quest Streaming HMD".to_owned(),
+                manufacturer: "Meta".to_owned(),
+                controller_type: String::new(),
+            },
+        );
+    }
+
+    let counting = Arc::new(ChaperoneCountingHost {
+        inner: Arc::clone(&base_host),
+        chaperone_calls: AtomicUsize::new(0),
+    });
+
+    let mut runtime =
+        DriverRuntime::start(Arc::clone(&counting) as Arc<dyn DriverHost>, Some(ipc_path));
+    let connected = wait_until(Duration::from_secs(4), || {
+        runtime.run_frame(true);
+        server.handle().calibration_status().driver_connected
+    });
+    assert!(connected);
+
+    // Run 25 feeder frames (~250 ms at 100 Hz) with fallback OFF and unresolved universe 999999.
+    // Must NOT hammer `get_chaperone_sources` on every frame.
+    runtime.run_frame(true);
+    thread::sleep(Duration::from_millis(20));
+    counting.chaperone_calls.store(0, Ordering::SeqCst);
+    for _ in 0..25 {
+        runtime.run_frame(true);
+        thread::sleep(Duration::from_millis(10));
+    }
+    let unresolved_calls = counting.chaperone_calls.load(Ordering::SeqCst);
+    assert_eq!(
+        unresolved_calls, 0,
+        "unresolved non-zero universe_id must stay throttled instead of polling VRProperties/disk at frame rate, got {unresolved_calls}"
+    );
+
+    // Switching to a DIFFERENT universe_id (`777777`, which IS in chaperone_json) must resolve immediately!
+    base_host.state.lock().unwrap().universe_id = Some(777_777);
+    for _ in 0..8 {
+        runtime.run_frame(true);
+        thread::sleep(Duration::from_millis(10));
+    }
+    let switch_calls = counting.chaperone_calls.load(Ordering::SeqCst);
+    assert_eq!(
+        switch_calls, 1,
+        "switching to a new universe_id must trigger exactly one immediate chaperone lookup, got {switch_calls}"
+    );
+
+    server.shutdown().unwrap();
+    runtime.cleanup();
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -636,15 +636,39 @@ public:
                     candidate_scan_dirty_ = true;
                     if (event.trackedDeviceIndex < vr::k_unMaxTrackedDeviceCount) {
                         std::lock_guard<std::mutex> cache_lock(feeder_prop_mutex_);
-                        feeder_prop_cache_[event.trackedDeviceIndex] = FeederSlotPropCache{};
+                        invalidate_feeder_slot_on_event(
+                            feeder_prop_cache_[event.trackedDeviceIndex], event.eventType);
+                    }
+                    if (event.eventType == vr::VREvent_TrackedDeviceActivated &&
+                        event.trackedDeviceIndex < vr::k_unMaxTrackedDeviceCount) {
+                        const uint64_t bit = 1ULL << event.trackedDeviceIndex;
+                        g_native_seen_mask.fetch_and(~bit, std::memory_order_acq_rel);
+                        g_native_connected_mask.fetch_and(~bit, std::memory_order_acq_rel);
                     }
                     if (event.eventType == vr::VREvent_TrackedDeviceDeactivated &&
                         event.trackedDeviceIndex < vr::k_unMaxTrackedDeviceCount) {
                         const uint64_t bit = 1ULL << event.trackedDeviceIndex;
                         g_device_host[event.trackedDeviceIndex].store(
                             nullptr, std::memory_order_release);
-                        g_native_seen_mask.fetch_and(~bit, std::memory_order_acq_rel);
+                        // Keep `g_native_seen_mask` set with `g_native_connected_mask` cleared so
+                        // `refresh_controller_candidates` never trusts a fallback-tainted raw pose,
+                        // and synthesize a native disconnect sample if the device deactivated
+                        // without a final `TrackedDevicePoseUpdated(deviceIsConnected = false)`.
+                        g_native_seen_mask.fetch_or(bit, std::memory_order_acq_rel);
                         g_native_connected_mask.fetch_and(~bit, std::memory_order_acq_rel);
+                        if (runtime_ != nullptr &&
+                            (g_managed_mask.load(std::memory_order_acquire) & bit) != 0) {
+                            CFullDriverPose disc{};
+                            disc.world_from_driver_rot_wxyz[0] = 1.0;
+                            disc.driver_from_head_rot_wxyz[0] = 1.0;
+                            disc.rot_wxyz[0] = 1.0;
+                            disc.tracking_result =
+                                static_cast<int32_t>(vr::TrackingResult_Uninitialized);
+                            disc.device_is_connected = 0;
+                            disc.pose_is_valid = 0;
+                            slimevr_driver_hook_native_pose(
+                                runtime_, event.trackedDeviceIndex, &disc);
+                        }
                     }
                 }
                 if (!hmd_ready_ && props != nullptr) {
@@ -1115,35 +1139,17 @@ private:
             }
             const vr::TrackedDevicePose_t& p = poses[index];
             FeederSlotPropCache& slot_cache = self->feeder_prop_cache_[index];
-            if (!p.bDeviceIsConnected && !slot_cache.ever_connected) {
+            const bool emit_sample = prepare_feeder_slot_for_raw_pose(
+                slot_cache,
+                p.bDeviceIsConnected,
+                [&]() { return props->TrackedDeviceToPropertyContainer(index); },
+                [&](vr::PropertyContainerHandle_t c) {
+                    return props->GetInt32Property(c, vr::Prop_DeviceClass_Int32);
+                });
+            if (!emit_sample) {
                 continue;
-            }
-            if (slot_cache.container == vr::k_ulInvalidPropertyContainer ||
-                slot_cache.device_class == vr::TrackedDeviceClass_Invalid ||
-                p.bDeviceIsConnected != slot_cache.last_connected) {
-                const auto container = props->TrackedDeviceToPropertyContainer(index);
-                if (container == vr::k_ulInvalidPropertyContainer) {
-                    slot_cache = FeederSlotPropCache{};
-                    continue;
-                }
-                if (slot_cache.container != container ||
-                    slot_cache.device_class == vr::TrackedDeviceClass_Invalid) {
-                    const bool had_connected = slot_cache.ever_connected;
-                    slot_cache = FeederSlotPropCache{};
-                    slot_cache.ever_connected = had_connected;
-                    slot_cache.container = container;
-                    slot_cache.device_class =
-                        props->GetInt32Property(container, vr::Prop_DeviceClass_Int32);
-                }
-                slot_cache.last_connected = p.bDeviceIsConnected;
             }
             const auto container = slot_cache.container;
-            if (slot_cache.device_class == vr::TrackedDeviceClass_Invalid) {
-                continue;
-            }
-            if (p.bDeviceIsConnected) {
-                slot_cache.ever_connected = true;
-            }
             CFeederPoseSample sample{};
             sample.device_index = index;
             sample.device_class = slot_cache.device_class;
@@ -1280,6 +1286,145 @@ private:
         uint64_t last_battery_poll_ns = 0;
     };
 
+    static void invalidate_feeder_slot_on_event(
+        FeederSlotPropCache& slot_cache,
+        uint32_t event_type) {
+        const bool had_connected = slot_cache.ever_connected;
+        const int32_t prev_class = slot_cache.device_class;
+        slot_cache = FeederSlotPropCache{};
+        slot_cache.ever_connected = had_connected;
+        // Preserve known `device_class` across deactivation/role events so `cb_get_raw_poses`
+        // always emits the `device_is_connected = 0` transition even if OpenVR tears down the
+        // property container immediately on `VREvent_TrackedDeviceDeactivated`.
+        if (event_type != vr::VREvent_TrackedDeviceActivated) {
+            slot_cache.device_class = prev_class;
+        }
+    }
+
+    template <typename QueryContainerFn, typename QueryClassFn>
+    static bool prepare_feeder_slot_for_raw_pose(
+        FeederSlotPropCache& slot_cache,
+        bool is_connected,
+        QueryContainerFn&& query_container,
+        QueryClassFn&& query_class) {
+        if (!is_connected && !slot_cache.ever_connected) {
+            return false;
+        }
+        if (is_connected) {
+            if (slot_cache.container == vr::k_ulInvalidPropertyContainer ||
+                slot_cache.device_class == vr::TrackedDeviceClass_Invalid ||
+                is_connected != slot_cache.last_connected) {
+                const vr::PropertyContainerHandle_t container = query_container();
+                if (container == vr::k_ulInvalidPropertyContainer) {
+                    const bool had_connected = slot_cache.ever_connected;
+                    const int32_t prev_class = slot_cache.device_class;
+                    slot_cache = FeederSlotPropCache{};
+                    slot_cache.ever_connected = had_connected;
+                    slot_cache.device_class = prev_class;
+                    return false;
+                }
+                if (slot_cache.container != container ||
+                    slot_cache.device_class == vr::TrackedDeviceClass_Invalid) {
+                    const bool had_connected = slot_cache.ever_connected;
+                    slot_cache = FeederSlotPropCache{};
+                    slot_cache.ever_connected = had_connected;
+                    slot_cache.container = container;
+                    slot_cache.device_class = query_class(container);
+                }
+                slot_cache.last_connected = true;
+            }
+            if (slot_cache.device_class == vr::TrackedDeviceClass_Invalid) {
+                return false;
+            }
+            slot_cache.ever_connected = true;
+            return true;
+        }
+
+        slot_cache.last_connected = false;
+        if (slot_cache.device_class == vr::TrackedDeviceClass_Invalid) {
+            const vr::PropertyContainerHandle_t container = query_container();
+            if (container != vr::k_ulInvalidPropertyContainer) {
+                slot_cache.container = container;
+                slot_cache.device_class = query_class(container);
+            }
+        }
+        return slot_cache.device_class != vr::TrackedDeviceClass_Invalid;
+    }
+
+  public:
+    static int test_feeder_slot_deactivation() {
+        FeederSlotPropCache slot{};
+        int prop_calls = 0;
+
+        // 1. Never-connected slot must be skipped with zero VRProperties queries.
+        if (prepare_feeder_slot_for_raw_pose(
+                slot,
+                false,
+                [&]() -> vr::PropertyContainerHandle_t {
+                    ++prop_calls;
+                    return 10;
+                },
+                [&](vr::PropertyContainerHandle_t) -> int32_t {
+                    ++prop_calls;
+                    return vr::TrackedDeviceClass_Controller;
+                })) {
+            return 1;
+        }
+        if (prop_calls != 0) {
+            return 2;
+        }
+
+        // 2. Controller connects and reports valid pose.
+        if (!prepare_feeder_slot_for_raw_pose(
+                slot,
+                true,
+                [&]() -> vr::PropertyContainerHandle_t { return 42; },
+                [&](vr::PropertyContainerHandle_t) -> int32_t {
+                    return vr::TrackedDeviceClass_Controller;
+                })) {
+            return 3;
+        }
+        if (!slot.ever_connected || slot.device_class != vr::TrackedDeviceClass_Controller) {
+            return 4;
+        }
+        slot.battery_checked = true;
+
+        // 3. `RunFrame` processes `VREvent_TrackedDeviceDeactivated` BEFORE `cb_get_raw_poses` runs,
+        //    and OpenVR invalidates the property container (`k_ulInvalidPropertyContainer`).
+        //    `prepare_feeder_slot_for_raw_pose` MUST still emit the `device_is_connected = false` sample!
+        invalidate_feeder_slot_on_event(slot, vr::VREvent_TrackedDeviceDeactivated);
+        if (!prepare_feeder_slot_for_raw_pose(
+                slot,
+                false,
+                [&]() -> vr::PropertyContainerHandle_t { return vr::k_ulInvalidPropertyContainer; },
+                [&](vr::PropertyContainerHandle_t) -> int32_t {
+                    return vr::TrackedDeviceClass_Invalid;
+                })) {
+            return 5;
+        }
+        if (slot.device_class != vr::TrackedDeviceClass_Controller || !slot.ever_connected) {
+            return 6;
+        }
+
+        // 4. Subsequent `VREvent_TrackedDeviceActivated` re-probes `device_class` and battery capability.
+        invalidate_feeder_slot_on_event(slot, vr::VREvent_TrackedDeviceActivated);
+        if (!prepare_feeder_slot_for_raw_pose(
+                slot,
+                true,
+                [&]() -> vr::PropertyContainerHandle_t { return 77; },
+                [&](vr::PropertyContainerHandle_t) -> int32_t {
+                    return vr::TrackedDeviceClass_GenericTracker;
+                })) {
+            return 7;
+        }
+        if (slot.device_class != vr::TrackedDeviceClass_GenericTracker || slot.battery_checked) {
+            return 8;
+        }
+        return 0;
+    }
+
+  private:
+
     SlimeVrDriverRuntime* runtime_ = nullptr;
     bool hmd_ready_ = false;
     bool candidate_scan_dirty_ = true;
@@ -1300,6 +1445,10 @@ OpenVrProvider& global_provider() {
 }
 
 }  // namespace
+
+extern "C" int adapter_test_feeder_slot_deactivation() {
+    return OpenVrProvider::test_feeder_slot_deactivation();
+}
 
 extern "C" void* adapter_hmd_driver_factory(const char* interface_name, int* return_code) {
     if (interface_name != nullptr &&

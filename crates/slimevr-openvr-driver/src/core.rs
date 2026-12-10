@@ -28,6 +28,10 @@ use crate::{HANDSHAKE_DRIVER_NAME, MAX_TRACKED_DEVICES};
 pub const TRACKING_RESULT_UNINITIALIZED: i32 = 1;
 pub const TRACKING_RESULT_CALIBRATING_OUT_OF_RANGE: i32 = 101;
 pub const TRACKING_RESULT_RUNNING_OK: i32 = 200;
+
+/// Retry interval before re-probing chaperone sources for the same unresolved non-zero
+/// `Prop_CurrentUniverseId_Uint64` (prevents 250 Hz `VRProperties` + disk JSON storms on streaming HMDs).
+const UNRESOLVED_UNIVERSE_RETRY_INTERVAL: Duration = Duration::from_secs(3);
 pub const TRACKING_RESULT_RUNNING_OUT_OF_RANGE: i32 = 201;
 pub const TRACKING_RESULT_FALLBACK_ROTATION_ONLY: i32 = 300;
 
@@ -289,6 +293,7 @@ pub struct DriverCore {
     queued_bone_battery: HashMap<Bone, (u8, bool)>,
     feeder_devices: [FeederDeviceSlot; MAX_TRACKED_DEVICES],
     current_universe: Option<(u64, UniverseTranslation)>,
+    unresolved_universe: Option<(u64, Instant)>,
     fallback: FallbackEngine,
 }
 
@@ -311,6 +316,7 @@ impl DriverCore {
             queued_bone_battery: HashMap::new(),
             feeder_devices: std::array::from_fn(|_| FeederDeviceSlot::default()),
             current_universe: None,
+            unresolved_universe: None,
             fallback: FallbackEngine::new(),
         }
     }
@@ -358,8 +364,32 @@ impl DriverCore {
         self.current_universe.map(|(id, _)| id)
     }
 
+    /// Returns either the resolved `current_universe_id` or an unresolved non-zero `universe_id`
+    /// currently within its retry backoff window so `RunFrame` skips redundant `VRProperties`
+    /// chaperone queries while still reacting immediately if the HMD switches to another ID.
+    #[must_use]
+    pub fn known_or_throttled_universe_id(&self, now: Instant) -> Option<u64> {
+        if let Some((id, _)) = self.current_universe {
+            return Some(id);
+        }
+        self.unresolved_universe
+            .and_then(|(id, retry_after)| (now < retry_after).then_some(id))
+    }
+
+    /// Returns true if `uid` is neither resolved nor throttled in the unresolved backoff window.
+    #[must_use]
+    pub fn needs_universe_lookup(&self, uid: u64, now: Instant) -> bool {
+        if self.current_universe_id() == Some(uid) {
+            return false;
+        }
+        !self
+            .unresolved_universe
+            .is_some_and(|(failed_id, retry_after)| failed_id == uid && now < retry_after)
+    }
+
     pub fn set_current_universe(&mut self, id: u64, translation: UniverseTranslation) {
         self.current_universe = Some((id, translation));
+        self.unresolved_universe = None;
         self.fallback.update_universe(Some(translation));
     }
 
@@ -367,7 +397,17 @@ impl DriverCore {
     /// universe ID) and invalidates controller fallback calibration.
     pub fn clear_current_universe(&mut self) {
         self.current_universe = None;
+        self.unresolved_universe = None;
         self.fallback.update_universe(None);
+    }
+
+    /// Records a failed chaperone lookup for non-zero `uid`, clearing any resolved transform
+    /// while throttling subsequent chaperone probes for `UNRESOLVED_UNIVERSE_RETRY_INTERVAL`.
+    pub fn record_unresolved_universe(&mut self, uid: u64, now: Instant) {
+        self.clear_current_universe();
+        if uid != 0 {
+            self.unresolved_universe = Some((uid, now + UNRESOLVED_UNIVERSE_RETRY_INTERVAL));
+        }
     }
 
     /// Updates physical controller candidates discovered on `RunFrame`.
@@ -513,6 +553,7 @@ impl DriverCore {
         self.handshake_accepted = false;
         self.pending_handshake_available = false;
         self.body_part_mask = 0;
+        self.unresolved_universe = None;
         self.fallback.set_negotiated(false);
         self.fallback.on_disconnected();
         for slot in &mut self.feeder_devices {
@@ -879,9 +920,13 @@ impl DriverCore {
 
         let universe = self.current_universe.map(|(_, u)| u);
         let mut batch = PreparedFeederBatch::default();
+        let mut seen_mask = 0u64;
 
         for sample in samples {
             let idx = sample.device_index as usize;
+            if idx < 64 {
+                seen_mask |= 1u64 << idx;
+            }
             let Some(slot) = self.feeder_devices.get_mut(idx) else {
                 continue;
             };
@@ -1055,6 +1100,28 @@ impl DriverCore {
             }
         }
 
+        // Any previously registered feeder slot omitted from the raw-pose snapshot (for example
+        // after `VREvent_TrackedDeviceDeactivated`) must transition cleanly to `Disconnected`
+        // rather than freezing in SlimeVR's `Ok` or `Occluded` (`TPS 0`) state.
+        for (idx, slot) in self.feeder_devices.iter_mut().enumerate() {
+            if slot.tracker_id == 0 || slot.status == TrackerStatus::Disconnected {
+                continue;
+            }
+            if idx < 64 && (seen_mask & (1u64 << idx)) != 0 {
+                continue;
+            }
+            let still_connected_in_override = self
+                .fallback
+                .feeder_native_override(idx as u32, now_ns)
+                .is_some_and(|ov| ov.device_is_connected);
+            if !still_connected_in_override {
+                slot.status = TrackerStatus::Disconnected;
+                batch
+                    .status_updates
+                    .push((slot.tracker_id, TrackerStatus::Disconnected as u8));
+            }
+        }
+
         batch
     }
 
@@ -1188,5 +1255,29 @@ mod tests {
         assert_eq!(off.pose_updates.len(), 1);
         assert!(!off.pose_updates[0].1.device_is_connected);
         assert!(!off.pose_updates[0].1.pose_is_valid);
+    }
+
+    #[test]
+    fn deactivated_feeder_slot_omitted_from_snapshot_transitions_to_disconnected() {
+        let mut core = DriverCore::new();
+        core.handshake_accepted = true;
+        core.feeder_devices[2].sent_add_message = true;
+        core.feeder_devices[2].tracker_id = 7;
+        core.feeder_devices[2].status = TrackerStatus::Occluded;
+
+        let t0 = Instant::now();
+        let batch = core.prepare_feeder_batch_at(&[], t0, 100_000_000, |_| None);
+        assert_eq!(
+            batch.status_updates,
+            vec![(7, TrackerStatus::Disconnected as u8)]
+        );
+        assert_eq!(core.feeder_devices[2].status, TrackerStatus::Disconnected);
+
+        // Subsequent empty snapshots do not spam duplicate status updates.
+        let batch2 =
+            core.prepare_feeder_batch_at(&[], t0 + Duration::from_millis(10), 110_000_000, |_| {
+                None
+            });
+        assert!(batch2.status_updates.is_empty());
     }
 }

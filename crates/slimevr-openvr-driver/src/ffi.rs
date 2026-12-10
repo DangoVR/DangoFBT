@@ -583,6 +583,8 @@ unsafe extern "C" {
         interface_name: *const c_char,
         return_code: *mut c_int,
     ) -> *mut c_void;
+    #[cfg(test)]
+    fn adapter_test_feeder_slot_deactivation() -> c_int;
 }
 
 /// OpenVR driver entry point exported from `driver_slimevr_rust.{so,dll}`.
@@ -598,4 +600,19 @@ pub unsafe extern "C" fn HmdDriverFactory(
 ) -> *mut c_void {
     // SAFETY: Forwards SteamVR's factory arguments directly to the C++ OpenVR adapter.
     unsafe { adapter_hmd_driver_factory(interface_name, return_code) }
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
+mod tests {
+    use super::adapter_test_feeder_slot_deactivation;
+
+    #[test]
+    fn cpp_feeder_slot_cache_emits_disconnect_sample_after_deactivation_event() {
+        // SAFETY: Pure self-contained stack test in `openvr_adapter.cpp` taking no arguments.
+        let rc = unsafe { adapter_test_feeder_slot_deactivation() };
+        assert_eq!(
+            rc, 0,
+            "C++ FeederSlotPropCache deactivation regression check failed at step {rc}"
+        );
+    }
 }
