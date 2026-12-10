@@ -16,7 +16,7 @@ use crate::EngineSink;
 const HEADING_SLOT_INTERVAL: Duration = Duration::from_millis(20);
 const HISTORY_HOLD_MAX: Duration = Duration::from_millis(500);
 const ROTATION_FRESH_HOLD_MAX: Duration = Duration::from_millis(250);
-const ROTATION_FRESH_LEAD_MAX: Duration = Duration::from_millis(100);
+const ROTATION_FRESH_LEAD_MAX: Duration = Duration::from_millis(150);
 const MIN_PRIOR_RATE_RAD_S: f32 = 0.05_f32.to_radians();
 
 impl World {
@@ -83,7 +83,7 @@ impl World {
                     })
                     .map(|(_, value)| value)
             });
-            let Some(sample) = sampled_raw_for_heading(input, target, accel_mps2) else {
+            let Some(sample) = sampled_raw_for_heading(bone, input, target, accel_mps2) else {
                 continue;
             };
             let rotation_fresh = sample.rotation_fresh && !input.heading_gap_pending;
@@ -529,10 +529,19 @@ struct HeadingRawSample {
 }
 
 fn sampled_raw_for_heading(
+    bone: Bone,
     input: &TrackerInput,
     target: PoseTime,
     accel_mps2: Option<slimevr_domain::Vector<slimevr_domain::SensorSpace>>,
 ) -> Option<HeadingRawSample> {
+    let max_stationary_deg = if matches!(
+        bone,
+        Bone::UpperChest | Bone::LowerChest | Bone::UpperWaist | Bone::LowerWaist
+    ) {
+        super::timed_history::TORSO_STATIONARY_MAX_ANGLE_DEG
+    } else {
+        super::timed_history::STATIONARY_MAX_ANGLE_DEG
+    };
     // True short-span bracket (<= 120 ms) or exact hit: safe for both Factor A and 50 Hz Factor B.
     if let Some(att) = input.raw_rot_history.sample_attitude(target) {
         return Some(HeadingRawSample {
@@ -542,8 +551,11 @@ fn sampled_raw_for_heading(
             kinematics_fresh: true,
         });
     }
-    // Long stationary bracket (<= 1500 ms, <= 2 deg): smooth attitude for Rest/Guards, never 50 Hz B.
-    if let Some(raw) = input.raw_rot_history.sample_raw(target, false) {
+    // Long stationary bracket (<= 1500 ms, <= 2.0/4.5 deg): smooth attitude for Rest/Guards, never 50 Hz B.
+    if let Some(raw) = input
+        .raw_rot_history
+        .sample_raw(target, false, max_stationary_deg)
+    {
         return Some(HeadingRawSample {
             raw,
             observed_at: target.0,
@@ -561,8 +573,7 @@ fn sampled_raw_for_heading(
                 let (t1, r1) = input.raw_rot_history.samples[n - 1];
                 t1.0.checked_since(t0.0)
                     .is_some_and(|span| span <= super::timed_history::MAX_STATIONARY_HOLD)
-                    && r0.attitude().angle_between(r1.attitude()).to_degrees()
-                        <= super::timed_history::STATIONARY_MAX_ANGLE_DEG
+                    && r0.attitude().angle_between(r1.attitude()).to_degrees() <= max_stationary_deg
             }
         });
     let hold_limit = if stationary_hold {

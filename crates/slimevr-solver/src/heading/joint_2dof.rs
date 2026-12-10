@@ -23,10 +23,12 @@ const AXIS_BUF_CAP: usize = 120;
 const AXIS_MIN_SAMPLES: usize = 75;
 const AXIS_MIN_REL_SPREAD_RAD: f64 = 25.0_f64.to_radians();
 const AXIS_MAX_OFFSET_RAD: f64 = 25.0_f64.to_radians();
+const KNEE_PARENT_MAX_HORIZ_AZ_RAD: f64 = 42.0_f64.to_radians();
 const DIAG_MAX_OFFSET_RAD: f64 = 45.0_f64.to_radians();
-const AXIS_MAX_MOVING_WINDOW_S: f64 = 25.0;
+const AXIS_MAX_MOVING_WINDOW_S: f64 = 45.0;
 const AXIS_PRIOR_REG: f64 = 0.02;
 const MIN_AXIS_OBSERVABILITY: f64 = 0.60;
+const ANKLE_MIN_SUBTALAR_OBSERVABILITY: f64 = 0.18;
 const AXIS_MAX_FIT_RMS: f64 = 0.18;
 const RAW_RING_CAP: usize = 300;
 const RAW_RING_MIN_REPLAY: usize = 10;
@@ -92,6 +94,10 @@ impl JointKind {
 
     const fn is_ankle(self) -> bool {
         matches!(self, Self::LeftAnkle | Self::RightAnkle)
+    }
+
+    const fn is_knee(self) -> bool {
+        matches!(self, Self::LeftKnee | Self::RightKnee)
     }
 
     const fn elbow_sign_ref(self) -> [f64; 3] {
@@ -547,7 +553,7 @@ impl JointTracker {
         self.diag_child_deg = Some(err2_deg);
 
         let max_offset_deg = AXIS_MAX_OFFSET_RAD.to_degrees() as f32;
-        if err1_deg > max_offset_deg || err2_deg > max_offset_deg {
+        if !parent_axis_acceptable(self.kind, j1_bone, err1_deg) || err2_deg > max_offset_deg {
             return;
         }
 
@@ -664,10 +670,15 @@ impl JointTracker {
         if rel_speed < 0.35 {
             return;
         }
-        self.moving_time_s += moving_dt_s;
         let rel_q = mul_quat([-q1[0], -q1[1], -q1[2], q1[3]], q2);
         let first_rel = *self.first_rel_q.get_or_insert(rel_q);
         self.max_rel_spread = self.max_rel_spread.max(quat_angle(first_rel, rel_q));
+        // Only charge the Phase-1 moving-window budget once joint spread exceeds minor standing
+        // fidgeting (`15°`), preventing 30 s of idle conversation/micro-pronation from permanently
+        // disabling 2-DoF calibration before the user starts walking or bending limbs.
+        if self.max_rel_spread >= 15.0_f64.to_radians() {
+            self.moving_time_s += moving_dt_s;
+        }
 
         self.axis_buf[self.axis_cursor] = AxisSample { q1, q2, w1, w2 };
         self.axis_cursor = (self.axis_cursor + 1) % AXIS_BUF_CAP;
@@ -685,7 +696,7 @@ impl JointTracker {
         // Full Reset palm azimuth (palms-forward ∓Z, 45° neutral, or palms-to-thighs +X).
         // For ankles, seed across natural external tibial torsion (±22° in XZ) and Inman ~35°
         // inclined subtalar axes so natural human ankle anatomy converges accurately.
-        let (seed1, seed2, mut nom_rms) = if self.kind.is_elbow() {
+        let (seed1, seed2, nom_rms) = if self.kind.is_elbow() {
             let z = default_nom1[2];
             let s = std::f64::consts::FRAC_1_SQRT_2;
             let seeds = [
@@ -723,6 +734,19 @@ impl JointTracker {
                 }
             }
             (best_s1, best_s2, best_rms)
+        } else if self.kind.is_knee() {
+            let (sk, ck) = 24.0_f64.to_radians().sin_cos();
+            let seeds = [default_nom1, [ck, 0.0, -sk], [ck, 0.0, sk]];
+            let mut best_s1 = default_nom1;
+            let mut best_rms = f64::INFINITY;
+            for cand1 in seeds {
+                let r = rms_residual(samples, cand1, default_nom2, 0.0);
+                if r < best_rms {
+                    best_rms = r;
+                    best_s1 = cand1;
+                }
+            }
+            (best_s1, default_nom2, best_rms)
         } else {
             (
                 default_nom1,
@@ -811,9 +835,16 @@ impl JointTracker {
             }
         }
 
-        // Reject degenerate 1-DoF excitation (e.g. pure pronation without flexion or vice versa)
-        // so an unobservable axis is never locked in from the Tikhonov prior alone.
-        if last_obs_tr1 < MIN_AXIS_OBSERVABILITY || last_obs_tr2 < MIN_AXIS_OBSERVABILITY {
+        // Reject degenerate 1-DoF excitation (e.g. pure pronation without flexion where
+        // `last_obs_tr1 ≈ 0`) so an unobservable hinge is never locked in from the prior alone.
+        // During normal flat-floor walking, ankle talocrural flexion (`last_obs_tr1 >= 0.60`)
+        // excites natural gait pronation/supination (`last_obs_tr2 >= 0.18`).
+        let min_obs2 = if self.kind.is_ankle() {
+            ANKLE_MIN_SUBTALAR_OBSERVABILITY
+        } else {
+            MIN_AXIS_OBSERVABILITY
+        };
+        if last_obs_tr1 < MIN_AXIS_OBSERVABILITY || last_obs_tr2 < min_obs2 {
             return;
         }
 
@@ -830,6 +861,12 @@ impl JointTracker {
             clamp_elbow_parent_tilt(cand1, DIAG_MAX_OFFSET_RAD)
         } else if self.kind.is_ankle() {
             clamp_axis_offset(cand1, default_nom1, ankle_diag_max1)
+        } else if self.kind.is_knee() {
+            clamp_axis_offset(
+                cand1,
+                default_nom1,
+                DIAG_MAX_OFFSET_RAD + 15.0_f64.to_radians(),
+            )
         } else {
             clamp_axis_offset(cand1, nom1, DIAG_MAX_OFFSET_RAD)
         };
@@ -845,10 +882,19 @@ impl JointTracker {
 
         let parent_err_deg = parent_bone_axis_err_deg(self.kind, diag1);
         let child_err_deg = child_bone_axis_err_deg(self.kind, diag2);
-        nom_rms = nom_rms.min(rms_residual(samples, nom1, nom2, 0.0));
+        let snap_nom_rms = if self.kind.is_knee() {
+            rms_residual(samples, default_nom1, default_nom2, 0.0)
+        } else {
+            nom_rms.min(rms_residual(samples, nom1, nom2, 0.0))
+        };
 
-        if nom_rms < 0.05 && diag_rms > nom_rms * 0.85 {
-            let nom1_canon = ensure_positive_sign(nom1, sign_ref1);
+        if snap_nom_rms < 0.05 && diag_rms > snap_nom_rms * 0.85 {
+            let snap1 = if self.kind.is_knee() {
+                default_nom1
+            } else {
+                nom1
+            };
+            let nom1_canon = ensure_positive_sign(snap1, sign_ref1);
             let nom2_canon = ensure_positive_sign(nom2, default_nom2);
             self.j1_sensor = Some(bone_to_sensor(cal1, nom1_canon));
             self.j2_sensor = Some(bone_to_sensor(cal2, nom2_canon));
@@ -856,15 +902,15 @@ impl JointTracker {
             self.verify_loaded = false;
             self.stale_cleared_pending = false;
             self.armed_after_mounting = false;
-            self.diag_parent_deg = Some(0.0);
-            self.diag_child_deg = Some(0.0);
+            self.diag_parent_deg = Some(parent_bone_axis_err_deg(self.kind, nom1_canon));
+            self.diag_child_deg = Some(child_bone_axis_err_deg(self.kind, nom2_canon));
             return;
         }
 
         self.diag_parent_deg = Some(parent_err_deg);
         self.diag_child_deg = Some(child_err_deg);
 
-        if parent_err_deg <= AXIS_MAX_OFFSET_RAD.to_degrees() as f32
+        if parent_axis_acceptable(self.kind, diag1, parent_err_deg)
             && child_err_deg <= AXIS_MAX_OFFSET_RAD.to_degrees() as f32
         {
             let j1_bone = if self.kind.is_elbow() {
@@ -875,6 +921,8 @@ impl JointTracker {
                     default_nom1,
                     AXIS_MAX_OFFSET_RAD + 35.0_f64.to_radians(),
                 )
+            } else if self.kind.is_knee() {
+                clamp_axis_offset(cand1, default_nom1, KNEE_PARENT_MAX_HORIZ_AZ_RAD)
             } else {
                 clamp_axis_offset(cand1, nom1, AXIS_MAX_OFFSET_RAD)
             };
@@ -1116,6 +1164,25 @@ fn sensor_to_bone(cal: TrackerCalibration, j_sensor: [f64; 3], nominal: [f64; 3]
     let m = cal.bone_to_sensor_basis().xyzw().map(f64::from);
     let m_inv = [-m[0], -m[1], -m[2], m[3]];
     ensure_positive_sign(normalize3(rotate_vec_q(m_inv, j_sensor)), nominal)
+}
+
+fn parent_axis_acceptable(kind: JointKind, j1_bone: [f64; 3], err1_deg: f32) -> bool {
+    let max_offset_deg = AXIS_MAX_OFFSET_RAD.to_degrees() as f32;
+    if kind.is_knee() {
+        // Anterolateral thigh straps sit up to ~42° in horizontal XZ while keeping frontal tilt
+        // within 25°; accept and calibrate `j1_sensor` while still surfacing `err1_deg` in UI.
+        let v = normalize3(j1_bone);
+        let tilt_rad = v[1].clamp(-1.0, 1.0).abs().asin();
+        let horiz = v[0].hypot(v[2]);
+        let az_rad = if horiz > 1e-9 {
+            v[2].abs().atan2(v[0])
+        } else {
+            0.0
+        };
+        tilt_rad <= AXIS_MAX_OFFSET_RAD && az_rad <= KNEE_PARENT_MAX_HORIZ_AZ_RAD
+    } else {
+        err1_deg <= max_offset_deg
+    }
 }
 
 fn parent_bone_axis_err_deg(kind: JointKind, j1_bone: [f64; 3]) -> f32 {
@@ -1977,6 +2044,85 @@ mod tests {
         assert!(
             bad_shin_deg >= 20.0,
             "65 deg misaligned shin strap must still surface mismatch warning, got {bad_shin_deg:.2} deg"
+        );
+    }
+
+    #[test]
+    fn anterolateral_thigh_knee_and_flat_floor_walking_ankle_calibrate_after_standing_fidget() {
+        let mut mgr = Joint2DofManager::default();
+        let mut filter = HeadingFilter::default();
+        filter.ensure_slot(0, true);
+        filter.ensure_slot(1, true);
+
+        // 1. 30 seconds of low-amplitude (`< 10°`) standing fidgeting (`> 25 s` old give-up cap)
+        //    must not latch `cal_failed_permanent` before the user begins walking.
+        for tick in 0..1_500 {
+            let t = tick as f32 * 0.02;
+            let q_thigh = rot_x(0.08 * (TAU * 0.6 * t).sin());
+            let q_shin = q_thigh * rot_x(-0.10 * (TAU * 0.7 * t).sin());
+            let q_foot = q_shin * rot_x(0.08 * (TAU * 0.8 * t).cos());
+            mgr.step_joint(
+                JointKind::LeftKnee,
+                Some(step_input(q_thigh, q_shin)),
+                &mut filter,
+            );
+            mgr.step_joint(
+                JointKind::LeftAnkle,
+                Some(step_input(q_shin, q_foot)),
+                &mut filter,
+            );
+        }
+
+        // 2. Normal flat-floor walking with a `32°` anterolateral thigh strap (`> 25°` old knee
+        //    rejection limit) and `28°` tibial torsion + subtle `11°` flat-floor subtalar roll
+        //    (`last_obs_tr2 < 0.60` old ankle gate). Both joints must calibrate cleanly.
+        let thigh_strap_az = 32.0_f32.to_radians();
+        let (st, ct) = 28.0_f32.to_radians().sin_cos();
+        let (ss, cs) = 36.0_f32.to_radians().sin_cos();
+        let j1_ankle = slimevr_domain::Vector::<WorldSpace>::new(ct, 0.0, -st);
+        let j2_ankle = slimevr_domain::Vector::<WorldSpace>::new(0.0, ss, cs);
+
+        for tick in 1_500..2_000 {
+            let t = (tick - 1_500) as f32 * 0.02;
+            let q_thigh_true =
+                rot_y(0.20 * (TAU * 0.30 * t).sin()) * rot_x(0.45 * (TAU * 0.85 * t).sin());
+            let knee_flex = -0.55 - 0.50 * (TAU * 0.85 * t + 0.6).sin();
+            let shin_twist = 0.22 * (TAU * 0.65 * t).cos();
+            let q_shin = q_thigh_true * rot_x(knee_flex) * rot_y(shin_twist);
+            let q_thigh_mounted = q_thigh_true * rot_y(thigh_strap_az);
+
+            let ankle_pf = 0.48 * (TAU * 0.90 * t).sin();
+            let ankle_sub = 0.20 * (TAU * 0.58 * t + 0.4).sin();
+            let q_foot = q_shin
+                * Basis::from_axis_angle(j1_ankle, ankle_pf)
+                * Basis::from_axis_angle(j2_ankle, ankle_sub);
+
+            mgr.step_joint(
+                JointKind::LeftKnee,
+                Some(step_input(q_thigh_mounted, q_shin)),
+                &mut filter,
+            );
+            mgr.step_joint(
+                JointKind::LeftAnkle,
+                Some(step_input(q_shin, q_foot)),
+                &mut filter,
+            );
+        }
+
+        assert!(
+            mgr.joint_axes(JointKind::LeftKnee).2,
+            "LeftKnee with 32 deg anterolateral thigh strap failed to calibrate after standing fidget"
+        );
+        assert!(
+            mgr.joint_axes(JointKind::LeftAnkle).2,
+            "LeftAnkle failed to calibrate during flat-floor walking after standing fidget"
+        );
+        let shin_mismatch = mgr
+            .bone_mounting_mismatch_deg(Bone::LeftLowerLeg)
+            .unwrap_or(0.0);
+        assert!(
+            shin_mismatch < 3.0,
+            "calibrated LeftLowerLeg reported false mounting mismatch: {shin_mismatch:.2} deg"
         );
     }
 }

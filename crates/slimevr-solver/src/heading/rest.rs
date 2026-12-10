@@ -50,6 +50,7 @@ pub(super) struct RestDetector {
     motion: RestMotion,
     resting_axis: usize,
     last_raw_heading_rad: f32,
+    pending_absorb_rad: f32,
     last_absorb_at: Option<MonoTime>,
     rest_tilt_ref: Option<Orientation>,
     last_resting_frame: Option<(MonoTime, Orientation, Orientation)>,
@@ -68,6 +69,7 @@ impl Default for RestDetector {
             motion: RestMotion::Moving,
             resting_axis: 0,
             last_raw_heading_rad: 0.0,
+            pending_absorb_rad: 0.0,
             last_absorb_at: None,
             rest_tilt_ref: None,
             last_resting_frame: None,
@@ -88,6 +90,7 @@ impl RestDetector {
         // Keep Resting classification and tilt ref across brief continuity gaps/WOM,
         // but drop timing/keyframe anchors so resumed samples never absorb or relock across a gap.
         self.last_absorb_at = None;
+        self.pending_absorb_rad = 0.0;
         self.rate_window_anchor = None;
         self.anchor = None;
         self.prev_step_base = None;
@@ -127,6 +130,7 @@ impl RestDetector {
         // HID WOM Sleeping keeps the tracker locked without advancing absorption.
         if status == ActiveStatus::Sleeping {
             self.last_absorb_at = None;
+            self.pending_absorb_rad = 0.0;
             self.rate_window_anchor = None;
             self.prev_step_base = None;
             self.last_obs_at = None;
@@ -140,6 +144,7 @@ impl RestDetector {
         {
             self.motion = RestMotion::Moving;
             self.last_absorb_at = None;
+            self.pending_absorb_rad = 0.0;
             self.rest_tilt_ref = None;
             self.rate_window_anchor = None;
             self.anchor = None;
@@ -279,7 +284,16 @@ impl RestDetector {
         let dt_s = dt.as_secs_f32();
         let d_raw = prev_heading.signed_radians_to(heading);
         let exit_rate = (3.5 * prior_rate_rad_s).max(REST_MIN_EXIT_RATE_RAD_S);
-        if (d_raw.abs() / dt_s) > exit_rate * 1.5 {
+        // Include physiological step-jitter floor (`0.15°` limb / `0.45°` breathing torso) and
+        // `160 ms` windowed jitter floor (`0.35°` limb / `0.75°` breathing torso) so 50 Hz (`dt = 20 ms`)
+        // interpolated packets at 9..50 TPS never falsely unlock on `< 0.15°` heartbeat, breathing,
+        // or quantization ripple while immediately exiting on real `> 10°/s` motion.
+        let (step_jitter_tol, win_jitter_tol) = if is_breathing_torso {
+            (0.45_f32.to_radians(), 0.75_f32.to_radians())
+        } else {
+            (0.15_f32.to_radians(), 0.35_f32.to_radians())
+        };
+        if d_raw.abs() > exit_rate * 1.5 * dt_s + step_jitter_tol {
             self.exit_resting(at, raw, base_world, calibrated);
             return 0.0;
         }
@@ -291,7 +305,7 @@ impl RestDetector {
                     let win_dyaw = Angle::from_radians(win_heading)
                         .signed_radians_to(heading)
                         .abs();
-                    if win_dyaw > exit_rate * win_dt + 0.35_f32.to_radians() {
+                    if win_dyaw > exit_rate * win_dt + win_jitter_tol {
                         self.exit_resting(at, raw, base_world, calibrated);
                         return 0.0;
                     }
@@ -305,7 +319,14 @@ impl RestDetector {
         self.last_resting_frame = Some((at, base_world, calibrated));
         let max_absorb =
             (3.0 * prior_rate_rad_s).clamp(0.4_f32.to_radians(), REST_MAX_ABSORB_RATE_RAD_S) * dt_s;
-        -d_raw.clamp(-max_absorb, max_absorb)
+        // Buffer zero-mean respiratory/pulse yaw micro-ripple without asymmetric per-tick
+        // rectification loss so steady drift is absorbed completely while sudden turns discard
+        // any unabsorbed residual on `exit_resting`.
+        self.pending_absorb_rad =
+            (self.pending_absorb_rad - d_raw).clamp(-win_jitter_tol, win_jitter_tol);
+        let step = self.pending_absorb_rad.clamp(-max_absorb, max_absorb);
+        self.pending_absorb_rad -= step;
+        step
     }
 
     fn exit_resting(
@@ -323,6 +344,7 @@ impl RestDetector {
         self.motion = RestMotion::Moving;
         self.move_started_at = Some(at);
         self.last_absorb_at = None;
+        self.pending_absorb_rad = 0.0;
         self.rest_tilt_ref = None;
         self.rate_window_anchor = None;
         self.anchor = Some((at, raw));

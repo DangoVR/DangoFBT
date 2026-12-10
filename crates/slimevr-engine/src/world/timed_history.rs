@@ -10,6 +10,7 @@ pub(super) const ALIGN_LAG: Duration = Duration::from_millis(60);
 pub(super) const MAX_BRACKET_SPAN: Duration = Duration::from_millis(120);
 pub(super) const MAX_STATIONARY_HOLD: Duration = Duration::from_millis(1500);
 pub(super) const STATIONARY_MAX_ANGLE_DEG: f32 = 2.0;
+pub(super) const TORSO_STATIONARY_MAX_ANGLE_DEG: f32 = 4.5;
 pub(super) const MAX_HISTORY_SAMPLES: usize = 200;
 
 /// Monotonically ordered bounded sample history keyed by [`PoseTime`].
@@ -156,6 +157,7 @@ impl TimedHistory<RawRotation> {
         &self,
         target: PoseTime,
         allow_stationary_hold: bool,
+        max_stationary_angle_deg: f32,
     ) -> Option<RawRotation> {
         let len = self.samples.len();
         if len == 0 || target < self.samples[0].0 {
@@ -185,7 +187,7 @@ impl TimedHistory<RawRotation> {
                 t1.0.checked_since(t0.0)
                     .is_some_and(|span| span <= MAX_STATIONARY_HOLD)
                     && r0.attitude().angle_between(r1.attitude()).to_degrees()
-                        <= STATIONARY_MAX_ANGLE_DEG;
+                        <= max_stationary_angle_deg;
             if stationary_bracket {
                 let elapsed = target.0.checked_since(t0.0)?;
                 let span = t1.0.checked_since(t0.0)?;

@@ -2458,3 +2458,117 @@ fn one_hz_stationary_suppression_with_breathing_locks_upper_chest_and_shin_and_a
         "LeftLowerLeg must absorb ~-6.0 deg drift across 1 Hz rest packets, got {shin_yaw:.2} deg"
     );
 }
+
+#[test]
+fn twenty_eight_tps_resting_upper_chest_and_shin_stay_locked_under_breathing_and_micro_ripple() {
+    use slimevr_domain::{
+        TrackerEventSource, TrackerFirmwareEvent, TrackerFirmwareEventKind, TrackerRestDetail,
+        TrackerRestState,
+    };
+    let bones = [Bone::UpperChest, Bone::LeftLowerLeg];
+    let (mut core, mut ring, _head_ch, imus) = setup_rig(true, false, &bones);
+    let mut sink = LastPoseSink::default();
+    let chest_ch = imus
+        .iter()
+        .find(|&&(b, _, _)| b == Bone::UpperChest)
+        .unwrap()
+        .1;
+    let shin_ch = imus
+        .iter()
+        .find(|&&(b, _, _)| b == Bone::LeftLowerLeg)
+        .unwrap()
+        .1;
+
+    for (idx, ch) in [(1_u16, chest_ch), (2_u16, shin_ch)] {
+        admit(
+            &mut ring,
+            40,
+            sample_rot(ch, 40, Rotation::IDENTITY, Some(Vector::ZERO)),
+        );
+        admit(
+            &mut ring,
+            40,
+            WorldInput::Ingress(IngressEvent::TrackerEvent {
+                channel: ch,
+                captured_at: CaptureTime(ms(40)),
+                event: TrackerFirmwareEvent {
+                    source: TrackerEventSource::Tracker,
+                    boot_nonce: 0x6200 + u32::from(idx),
+                    event_seq: 1,
+                    kind: TrackerFirmwareEventKind::TrackerRest {
+                        state: TrackerRestState::Rest,
+                        detail: TrackerRestDetail::Observed,
+                    },
+                },
+            }),
+        );
+    }
+    core.advance(ring.seal(ms(40)), &mut sink);
+
+    // Stream at ~25..28 TPS (every 40 ms) while firmware reports `Rest`: `UpperChest` breathes
+    // `3.8°` peak with `±0.14°` heartbeat yaw ripple per packet (`> 0.045°` old 20 ms exit cliff),
+    // and `LeftLowerLeg` has `±0.09°` pulse ripple (`> 0.045°` old cliff) while both drift 0.30 deg/s.
+    for tick in 3..=620 {
+        let t_ms = tick * 20;
+        let t_s = (t_ms - 40) as f32 * 0.001;
+        if (t_ms - 40) % 40 == 0 {
+            let breath_rad =
+                (1.9_f32 - 1.9_f32 * (std::f32::consts::TAU * 0.28 * t_s).cos()).to_radians();
+            let chest_ripple = (0.14_f32 * (std::f32::consts::TAU * 1.25 * t_s).sin()).to_radians();
+            let shin_ripple = (0.09_f32 * (std::f32::consts::TAU * 1.25 * t_s).cos()).to_radians();
+            let chest_drift_rad = (0.30 * t_s).to_radians() + chest_ripple;
+            let shin_drift_rad = (-0.30 * t_s).to_radians() + shin_ripple;
+            let q_chest = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(
+                breath_rad,
+                chest_drift_rad,
+                0.0,
+            );
+            let q_shin =
+                Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(0.0, shin_drift_rad, 0.0);
+            admit(
+                &mut ring,
+                t_ms,
+                sample_rot(chest_ch, t_ms, q_chest, Some(Vector::ZERO)),
+            );
+            admit(
+                &mut ring,
+                t_ms,
+                sample_rot(shin_ch, t_ms, q_shin, Some(Vector::ZERO)),
+            );
+        }
+        core.advance(ring.seal(ms(t_ms)), &mut sink);
+
+        if t_ms >= 600 {
+            let ov = core.project_overview();
+            for bone in bones {
+                let row = ov
+                    .trackers
+                    .iter()
+                    .find(|t| t.assigned_bone == Some(bone))
+                    .unwrap();
+                assert!(
+                    row.continuous_calibration_locked,
+                    "{bone:?} unlocked at t={t_ms}ms under 25..28 TPS breathing/heartbeat micro-ripple"
+                );
+            }
+        }
+    }
+
+    let ov = core.project_overview();
+    let chest_yaw = ov
+        .trackers
+        .iter()
+        .find(|t| t.assigned_bone == Some(Bone::UpperChest))
+        .and_then(|t| t.continuous_calibration_yaw_deg)
+        .unwrap_or(0.0);
+    let shin_yaw = ov
+        .trackers
+        .iter()
+        .find(|t| t.assigned_bone == Some(Bone::LeftLowerLeg))
+        .and_then(|t| t.continuous_calibration_yaw_deg)
+        .unwrap_or(0.0);
+    assert!(
+        chest_yaw < -2.8 && shin_yaw > 2.8,
+        "28 TPS resting UpperChest ({chest_yaw:.2} deg) and LeftLowerLeg ({shin_yaw:.2} deg) failed to absorb drift"
+    );
+}

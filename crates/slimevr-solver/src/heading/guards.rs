@@ -213,9 +213,8 @@ fn is_torso_upright_or_absent(
 fn hard_rom_excess(child: Bone, local: LocalRotation) -> f32 {
     match child {
         Bone::LeftLowerLeg | Bone::RightLowerLeg => {
-            let (swing_xz, twist_y) = local.swing_twist_y();
-            let flex = twist_about(swing_xz, Vector::X);
-            let varus = swing_xz * flex.inverse();
+            let flex = twist_about(local, Vector::X);
+            let (varus, twist_y) = (flex.inverse() * local).swing_twist_y();
             let flex_angle = axis_twist_angle(flex, Vector::X);
             let flex_deg = (-flex_angle.radians().to_degrees()).clamp(0.0, 90.0);
             let max_yaw = (20.0 + 25.0 * (flex_deg / 90.0) + 15.0).to_radians();
@@ -228,9 +227,8 @@ fn hard_rom_excess(child: Bone, local: LocalRotation) -> f32 {
             (quat_angle(twist_y) - 35.0_f32.to_radians()).max(0.0)
         }
         Bone::LeftUpperLeg | Bone::RightUpperLeg => {
-            let (swing_xz, twist_y) = local.swing_twist_y();
-            let flex = twist_about(swing_xz, Vector::X);
-            let side = swing_xz * flex.inverse();
+            let flex = twist_about(local, Vector::X);
+            let (side, twist_y) = (flex.inverse() * local).swing_twist_y();
             let flex_rad = axis_twist_angle(flex, Vector::X).radians();
             // Align with downstream Hip -> UpperLeg hinge bounds: X in [-50°, +165°], side <= 90°.
             let flex_excess = if flex_rad > 165.0_f32.to_radians() {
