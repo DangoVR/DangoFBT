@@ -830,28 +830,96 @@ fn constrain_knee_anatomical(local: LocalRotation) -> LocalRotation {
     flex_clamped * limit_angle(varus, rad(22.0)) * limit_angle(twist_y, rad(max_yaw))
 }
 
-fn constrain_elbow_anatomical(local: LocalRotation, side: f32) -> LocalRotation {
+fn project_elbow_for_axis(
+    local: LocalRotation,
+    axis: Vector<BoneSpace>,
+    swing_angle_along_axis: f32,
+) -> LocalRotation {
     let rad = f32::to_radians;
-    let axis = Vector::Z.scale(-side);
-    // Extract primary humeral-ulnar flexion (`∓Z`, `-165°..+10°`) FIRST so deep elbow flexion
-    // never hits `swing_twist_y()`'s 180° pole, then decompose carrying angle and forearm
-    // pronation/supination (`±95°`) in the flexed forearm's intrinsic `+Y` frame.
-    let flex = twist_about(local, axis);
-    let [x, y, z, w] = flex.xyzw();
-    let angle = Angle::from_radians(2.0 * Vector::<BoneSpace>::new(x, y, z).dot(axis).atan2(w));
-    let min = Angle::from_degrees(-165.0);
-    let max = Angle::from_degrees(10.0);
-    let clamped = if (min.radians()..=max.radians()).contains(&angle.radians()) {
-        angle
-    } else if angle.signed_radians_to(min).abs() < angle.signed_radians_to(max).abs() {
-        min
+    let max_flex = rad(165.0);
+    // Extract positive flexion `[0°, 165°]` from the pronation-invariant forearm bone direction
+    // (`local * -Y`) rather than `twist_about(local, axis)` so forearm `+Y` pronation never leaks
+    // `(-k) * j = +i` cross-terms into the hinge angle or causes `180°` `swing_twist_y()` blowup.
+    let (flex_clamped, flex_for_rem) = if swing_angle_along_axis <= 0.0 {
+        (LocalRotation::IDENTITY, LocalRotation::IDENTITY)
+    } else if swing_angle_along_axis <= max_flex {
+        let flex = LocalRotation::from_axis_angle(axis, swing_angle_along_axis);
+        (flex, flex)
     } else {
-        max
+        (
+            LocalRotation::from_axis_angle(axis, max_flex),
+            LocalRotation::from_axis_angle(axis, swing_angle_along_axis),
+        )
     };
-    let flex_clamped = LocalRotation::from_axis_angle(axis, clamped.radians());
-    let rem = flex.inverse() * local;
+    let rem = flex_for_rem.inverse() * local;
     let (carry, pronation) = rem.swing_twist_y();
     flex_clamped * limit_angle(carry, rad(22.0)) * limit_angle(pronation, rad(95.0))
+}
+
+fn constrain_elbow_anatomical(local: LocalRotation, side: f32) -> LocalRotation {
+    let target_dir = local.rotate_vector(Vector::Y.scale(-1.0));
+    let [dx, dy, dz] = target_dir.0;
+    let horiz = dx.hypot(dz);
+    let theta = horiz.atan2(-dy);
+    let scale = if horiz > 1e-6 { theta / horiz } else { 1.0 };
+    let vx = -dz * scale;
+    let vz = side * dx * scale;
+
+    let eval = |alpha: f32| -> (LocalRotation, f32, f32) {
+        let (s, c) = alpha.sin_cos();
+        let axis = Vector::new(c, 0.0, side * s);
+        let swing_along = vx * c + vz * s;
+        let out = project_elbow_for_axis(local, axis, swing_along);
+        let rot_err = local.angle_between(out);
+        let out_dir = out.rotate_vector(Vector::Y.scale(-1.0));
+        let dir_err = target_dir.dot(out_dir).clamp(-1.0, 1.0).acos();
+        // Weight forearm bone-axis deflection heavily over axial `+Y` pronation clamping so
+        // spherical holonomy never deflects the forearm off its true 3D bend plane just to shave
+        // excess pronation when `|twist_y| > 95°`.
+        (out, rot_err, 4.0 * dir_err + rot_err)
+    };
+    // Project onto the physiological anterior-medial humeral hinge sector `α ∈ [0°, 90°]`,
+    // spanning palms-to-thighs forward flexion (`α = 0°`, `+X`), 45° neutral semi-pronated hang,
+    // and palms-back / T-pose medial flexion (`α = 90°`, `+side * Z` = `-(-side * Z)`).
+    let step = std::f32::consts::FRAC_PI_2 / 6.0;
+    let mut best_alpha = 0.0_f32;
+    let (mut best_out, mut best_rot_err, mut best_cost) = eval(0.0);
+    if best_rot_err <= 1e-5 {
+        return best_out;
+    }
+    for k in 1..=6 {
+        let alpha = (k as f32) * step;
+        let (out, rot_err, cost) = eval(alpha);
+        if cost < best_cost {
+            best_cost = cost;
+            best_rot_err = rot_err;
+            best_alpha = alpha;
+            best_out = out;
+            if best_rot_err <= 1e-5 {
+                return best_out;
+            }
+        }
+    }
+    let mut half_span = 0.5 * step;
+    for _ in 0..6 {
+        for cand in [
+            (best_alpha - half_span).max(0.0),
+            (best_alpha + half_span).min(std::f32::consts::FRAC_PI_2),
+        ] {
+            let (out, rot_err, cost) = eval(cand);
+            if cost < best_cost {
+                best_cost = cost;
+                best_rot_err = rot_err;
+                best_alpha = cand;
+                best_out = out;
+            }
+        }
+        if best_rot_err <= 1e-5 {
+            break;
+        }
+        half_span *= 0.5;
+    }
+    best_out
 }
 
 fn constrain(
@@ -1433,32 +1501,83 @@ mod tests {
     }
 
     #[test]
-    fn anatomical_elbow_allows_pronation_and_blocks_sideways_bend() {
+    fn anatomical_elbow_allows_pronation_forward_and_medial_flexion_and_blocks_lateral_and_hyperextension()
+     {
         let rad = f32::to_radians;
-        let pronated = Orientation::from_axis_angle(Vector::Y, rad(75.0));
-        let out_pronated = constrain(
-            Bone::LeftLowerArm,
-            Orientation::IDENTITY,
-            pronated,
-            JointConstraintMode::Anatomical,
-        );
-        assert!(out_pronated.angle_between(pronated).to_degrees() < 0.5);
+        for (bone, side) in [
+            (Bone::LeftLowerArm, 1.0_f32),
+            (Bone::RightLowerArm, -1.0_f32),
+        ] {
+            let pronated = Orientation::from_axis_angle(Vector::Y, rad(75.0 * side));
+            let out_pronated = constrain(
+                bone,
+                Orientation::IDENTITY,
+                pronated,
+                JointConstraintMode::Anatomical,
+            );
+            assert!(out_pronated.angle_between(pronated).to_degrees() < 0.5);
 
-        let sideways = Orientation::from_axis_angle(Vector::X, rad(40.0));
-        let out_sideways = constrain(
-            Bone::LeftLowerArm,
-            Orientation::IDENTITY,
-            sideways,
-            JointConstraintMode::Anatomical,
-        );
-        assert!(
-            (out_sideways
-                .angle_between(Orientation::IDENTITY)
-                .to_degrees()
-                - 22.0)
-                .abs()
-                < 0.1
-        );
+            // Palms-to-thighs (+X) forward elbow flexion across 65°..155° (with carrying angle & pronation)
+            // must pass unclamped instead of being crushed down to 22°.
+            for flex_deg in [40.0_f32, 65.0, 95.0, 130.0, 155.0] {
+                let forward_flex = Orientation::from_axis_angle(Vector::X, rad(flex_deg))
+                    * LocalRotation::from_axis_angle(Vector::Z, rad(10.0 * side))
+                    * LocalRotation::from_axis_angle(Vector::Y, rad(65.0 * side));
+                let out_forward = constrain(
+                    bone,
+                    Orientation::IDENTITY,
+                    forward_flex,
+                    JointConstraintMode::Anatomical,
+                );
+                assert!(
+                    out_forward.angle_between(forward_flex).to_degrees() < 0.5,
+                    "{bone:?} crushed palms-to-thighs +X forward elbow flexion at {flex_deg} deg: err={:.2} deg",
+                    out_forward.angle_between(forward_flex).to_degrees()
+                );
+            }
+
+            // Outward lateral valgus break (`-side * Z` `+40°`, swinging forearm outward away from torso)
+            // and backward hyperextension (`-X` `-40°`, swinging forearm behind back) are clamped to 22°.
+            let lateral_break = Orientation::from_axis_angle(Vector::Z.scale(-side), rad(40.0));
+            let out_lateral = constrain(
+                bone,
+                Orientation::IDENTITY,
+                lateral_break,
+                JointConstraintMode::Anatomical,
+            );
+            assert!(
+                (out_lateral
+                    .angle_between(Orientation::IDENTITY)
+                    .to_degrees()
+                    - 22.0)
+                    .abs()
+                    < 0.2,
+                "{bone:?} lateral break clamped to {:.2} deg instead of 22 deg",
+                out_lateral
+                    .angle_between(Orientation::IDENTITY)
+                    .to_degrees()
+            );
+
+            let backward_hyperext = Orientation::from_axis_angle(Vector::X, rad(-40.0));
+            let out_hyperext = constrain(
+                bone,
+                Orientation::IDENTITY,
+                backward_hyperext,
+                JointConstraintMode::Anatomical,
+            );
+            assert!(
+                (out_hyperext
+                    .angle_between(Orientation::IDENTITY)
+                    .to_degrees()
+                    - 22.0)
+                    .abs()
+                    < 0.2,
+                "{bone:?} backward hyperextension clamped to {:.2} deg instead of 22 deg",
+                out_hyperext
+                    .angle_between(Orientation::IDENTITY)
+                    .to_degrees()
+            );
+        }
     }
 
     #[test]
@@ -2033,6 +2152,47 @@ mod tests {
                 tilt_deg < 1.5,
                 "{foot_bone:?} pitched onto toes ({tilt_deg:.2} deg) during deep squat with flat physical foot"
             );
+        }
+    }
+
+    #[test]
+    fn anatomical_elbow_360_azimuth_sweep_at_moderate_and_deep_flexion_is_continuous() {
+        let rad = f32::to_radians;
+        for (bone, side) in [
+            (Bone::LeftLowerArm, 1.0_f32),
+            (Bone::RightLowerArm, -1.0_f32),
+        ] {
+            for swing_deg in [55.0_f32, 125.0_f32] {
+                let mut prev: Option<Orientation> = None;
+                let mut first: Option<Orientation> = None;
+                for az_step in 0..=720 {
+                    let az = az_step as f32 * 0.5;
+                    let (s, c) = az.to_radians().sin_cos();
+                    let axis = Vector::new(c, 0.0, side * s);
+                    let raw = Orientation::from_axis_angle(axis, rad(swing_deg))
+                        * LocalRotation::from_axis_angle(Vector::Y, rad(35.0 * side));
+                    let solved = constrain(
+                        bone,
+                        Orientation::IDENTITY,
+                        raw,
+                        JointConstraintMode::Anatomical,
+                    );
+                    if let Some(p) = prev {
+                        let jump = p.angle_between(solved).to_degrees();
+                        assert!(
+                            jump < 2.5,
+                            "{bone:?} jumped {jump:.2} deg during 0.5-deg 360-deg elbow sweep at swing={swing_deg} deg, az={az} deg"
+                        );
+                    } else {
+                        first = Some(solved);
+                    }
+                    prev = Some(solved);
+                }
+                assert!(
+                    prev.unwrap().angle_between(first.unwrap()).to_degrees() < 1e-3,
+                    "360-deg sweep must close continuously"
+                );
+            }
         }
     }
 }

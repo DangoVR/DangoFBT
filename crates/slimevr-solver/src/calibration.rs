@@ -1146,20 +1146,34 @@ impl StepMounting {
             }
             let bias = raw_vel.scale(duration.recip());
 
-            // When an arm/hand tracker enters T-pose via an upward 90° lift right before or
-            // overlapping walk onset (`|v_y| > 0.35 m/s` in the first 45% of the walk), advance
-            // the arm's horizontal correlation window past the vertical lift once `|v_y| <= 0.25 m/s`
-            // (provided >= 0.30 m of forward head displacement remains).
+            // When an arm/hand tracker enters T-pose via an upward 90° lift overlapping the stride,
+            // advance the arm's horizontal correlation window past the vertical lift once `|v_y| <= 0.25 m/s`
+            // ONLY if >= 0.30 m of clean forward head displacement remains afterward; otherwise
+            // reject the unseparated lift segment (`NeedMoreMovement`) so synchronous lateral arm
+            // abduction cannot bias mounting orientation by `arctan(d_lat / d_walk)`.
+            let samples_start_at_rest = mid_motion_at_cut
+                || start_is_at_rest
+                || (lo_idx > 0 && {
+                    let cut_at = trim_first.at;
+                    let tail_ref = trimmed_samples[trimmed_samples.len() - 1].acceleration;
+                    let win_lo = MonoTime::from_elapsed(
+                        cut_at
+                            .as_duration()
+                            .saturating_sub(Duration::from_millis(80)),
+                    );
+                    all_samples
+                        .iter()
+                        .filter(|s| s.at >= win_lo && s.at <= cut_at)
+                        .all(|s| (s.acceleration.0[1] - tail_ref.0[1]).abs() <= 0.75)
+                });
             let mut eval_start = trim_first.at;
-            if is_arm_or_hand_bone(bone) && (mid_motion_at_cut || (lo_idx == 0 && start_is_at_rest))
-            {
-                let lift_scan_end = MonoTime::from_elapsed(
-                    trim_first
-                        .at
-                        .as_duration()
-                        .saturating_add(Duration::from_secs_f32((0.45 * trim_dur).max(0.25))),
-                );
+            let mut unseparated_vertical_lift = false;
+            if is_arm_or_hand_bone(bone) && samples_start_at_rest {
                 let mut v_scan = Vector::ZERO;
+                let mut y_scan = 0.0_f32;
+                let mut min_y_after_trim = 0.0_f32;
+                let mut max_y_after_trim = 0.0_f32;
+                let mut have_trim_y = false;
                 let mut prev_scan = first.at;
                 let mut saw_vertical_lift = false;
                 let mut settled_after_lift: Option<MonoTime> = None;
@@ -1172,8 +1186,20 @@ impl StepMounting {
                     if dt <= 0.0 {
                         continue;
                     }
+                    let ay = sample.acceleration.0[1] - bias.0[1];
+                    y_scan += v_scan.0[1] * dt + 0.5 * ay * dt * dt;
                     v_scan = v_scan + (sample.acceleration - bias).scale(dt);
-                    if sample.at <= lift_scan_end && v_scan.0[1].abs() > 0.35 {
+                    if sample.at >= trim_first.at {
+                        if !have_trim_y {
+                            min_y_after_trim = y_scan;
+                            max_y_after_trim = y_scan;
+                            have_trim_y = true;
+                        } else {
+                            min_y_after_trim = min_y_after_trim.min(y_scan);
+                            max_y_after_trim = max_y_after_trim.max(y_scan);
+                        }
+                    }
+                    if v_scan.0[1].abs() > 0.35 {
                         saw_vertical_lift = true;
                         settled_after_lift = None;
                     } else if saw_vertical_lift
@@ -1184,22 +1210,42 @@ impl StepMounting {
                         settled_after_lift = Some(sample.at);
                     }
                 }
-                if let Some(cand_at) = settled_after_lift
-                    && let Some(p_cand) = sample_head_at(&self.head_samples, cand_at)
-                    && (last_head.position - p_cand).project_xz().length() >= 0.30
-                {
-                    eval_start = cand_at;
+                if saw_vertical_lift {
+                    if let Some(cand_at) = settled_after_lift
+                        && let Some(p_cand) = sample_head_at(&self.head_samples, cand_at)
+                        && (last_head.position - p_cand).project_xz().length() >= 0.30
+                    {
+                        eval_start = cand_at;
+                    } else {
+                        unseparated_vertical_lift = true;
+                    }
+                } else if have_trim_y {
+                    let head_dy = (last_head.position.0[1] - first_head.position.0[1]).abs();
+                    if (max_y_after_trim - min_y_after_trim) - head_dy > 0.25 {
+                        unseparated_vertical_lift = true;
+                    }
                 }
             }
+            if unseparated_vertical_lift {
+                self.accumulated[index].rejected_segments += 1;
+                any_bone = true;
+                continue;
+            }
 
-            let (bone_head_disp_xz, bone_head_disp_len) = if eval_start > trim_first.at
-                && let Some(p_eval) = sample_head_at(&self.head_samples, eval_start)
-            {
-                let d = (last_head.position - p_eval).project_xz();
-                (d, d.length())
-            } else {
-                (head_disp_xz, head_disp_len)
-            };
+            let eval_head_pos = (eval_start > trim_first.at)
+                .then(|| sample_head_at(&self.head_samples, eval_start))
+                .flatten();
+            let (bone_head_disp_xz, bone_head_disp_len, eval_head_dy) =
+                if let Some(p_eval) = eval_head_pos {
+                    let d = (last_head.position - p_eval).project_xz();
+                    (d, d.length(), last_head.position.0[1] - p_eval.0[1])
+                } else {
+                    (
+                        head_disp_xz,
+                        head_disp_len,
+                        last_head.position.0[1] - first_head.position.0[1],
+                    )
+                };
 
             // Pass 2: integrate unbiased acceleration for velocity trajectory and displacement.
             let mut vel = Vector::ZERO;
@@ -1247,6 +1293,14 @@ impl StepMounting {
             }
 
             let eval_offset = offset - offset_at_eval.unwrap_or(Vector::ZERO);
+            if is_arm_or_hand_bone(bone) && (eval_offset.0[1] - eval_head_dy).abs() > 0.22 {
+                let acc = &mut self.accumulated[index];
+                acc.rejected_segments += 1;
+                acc.last_tracker_offset = eval_offset;
+                acc.last_acceleration_bias = bias;
+                any_bone = true;
+                continue;
+            }
             let tracker_xz = eval_offset.project_xz();
             let tracker_disp_len = tracker_xz.length();
             let seg_error = (tracker_disp_len - bone_head_disp_len).abs();
@@ -3195,6 +3249,126 @@ mod tests {
                 assert!(
                     diff.to_degrees() < 4.0,
                     "{label} {bone:?}: expected < 4 deg error, got {:.2} deg",
+                    diff.to_degrees()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn step_mounting_rejects_full_stride_t_pose_arm_raise_and_recovers_on_follow_up_step() {
+        let bones_and_yaws = [
+            (Bone::UpperChest, 24.0_f32.to_radians()),
+            (Bone::LeftLowerArm, -72.0_f32.to_radians()),
+            (Bone::RightLowerArm, 118.0_f32.to_radians()),
+            (Bone::LeftLowerLeg, 36.0_f32.to_radians()),
+        ];
+
+        // Test both normal-speed (`1.30 s`, `|v_y| > 0.35 m/s`) and slow (`2.20 s`, `|v_y| < 0.35 m/s`)
+        // simultaneous arm-raises spanning the ENTIRE `1.20 m` forward walk (`< 0.30 m` remaining after lift).
+        for stride_secs in [1.30_f32, 2.20_f32] {
+            let mut step = StepMounting::default();
+            step.start(at(0));
+            for ms in (0..600).step_by(20) {
+                step.observe_head(at(ms), Point::new(0.0, 1.65, 0.0));
+                for &(bone, _) in &bones_and_yaws {
+                    step.observe_acceleration(
+                        bone,
+                        AccelerationSample {
+                            at: at(ms),
+                            acceleration: Vector::ZERO,
+                        },
+                    );
+                }
+            }
+
+            let mut t_ms = 600_u64;
+            let step1_end_ms = 600 + (stride_secs * 1000.0) as u64 + 1400;
+            while t_ms <= step1_end_ms {
+                let t = (t_ms - 600) as f32 / 1000.0;
+                let (walk_z, a_walk_z) = smooth_step_kinematics(t, stride_secs, -1.20);
+                let (_, a_lat) = smooth_step_kinematics(t, stride_secs, 0.52);
+                let (_, a_up) = smooth_step_kinematics(t, stride_secs, 0.48);
+                step.observe_head(at(t_ms), Point::new(0.0, 1.65, walk_z));
+                for &(bone, yaw) in &bones_and_yaws {
+                    let rot: Rotation<WorldSpace, WorldSpace> =
+                        Rotation::from_euler_yxz(0.0, yaw, 0.0);
+                    let world_acc = match bone {
+                        Bone::LeftLowerArm => Vector::new(-a_lat, a_up, a_walk_z),
+                        Bone::RightLowerArm => Vector::new(a_lat, a_up, a_walk_z),
+                        _ => Vector::new(0.0, 0.0, a_walk_z),
+                    };
+                    step.observe_acceleration(
+                        bone,
+                        AccelerationSample {
+                            at: at(t_ms),
+                            acceleration: rot.rotate_vector(world_acc),
+                        },
+                    );
+                }
+                step.advance(at(t_ms));
+                t_ms += 20;
+                if step.status() == StepMountingStatus::NeedMoreMovement {
+                    break;
+                }
+            }
+            assert_eq!(
+                step.status(),
+                StepMountingStatus::NeedMoreMovement,
+                "full-stride synchronous arm raise (stride_secs={stride_secs}) must prompt NeedMoreMovement instead of accepting ±23.4 deg corrupted arm alignment"
+            );
+
+            // Brief stationary hold in T-pose followed by one clean step completes `Done` with < 3 deg error.
+            let step2_start_ms = t_ms + 300;
+            while t_ms < step2_start_ms {
+                step.observe_head(at(t_ms), Point::new(0.0, 1.65, -1.20));
+                for &(bone, _) in &bones_and_yaws {
+                    step.observe_acceleration(
+                        bone,
+                        AccelerationSample {
+                            at: at(t_ms),
+                            acceleration: Vector::ZERO,
+                        },
+                    );
+                }
+                step.advance(at(t_ms));
+                t_ms += 20;
+            }
+            while t_ms <= step2_start_ms + 3500 {
+                let t = (t_ms - step2_start_ms) as f32 / 1000.0;
+                let (walk_z, a_walk_z) = smooth_step_kinematics(t, 1.10, -0.70);
+                step.observe_head(at(t_ms), Point::new(0.0, 1.65, -1.20 + walk_z));
+                for &(bone, yaw) in &bones_and_yaws {
+                    let rot: Rotation<WorldSpace, WorldSpace> =
+                        Rotation::from_euler_yxz(0.0, yaw, 0.0);
+                    step.observe_acceleration(
+                        bone,
+                        AccelerationSample {
+                            at: at(t_ms),
+                            acceleration: rot.rotate_vector(Vector::new(0.0, 0.0, a_walk_z)),
+                        },
+                    );
+                }
+                step.advance(at(t_ms));
+                t_ms += 20;
+                if step.status() == StepMountingStatus::Done {
+                    break;
+                }
+            }
+            assert_eq!(step.status(), StepMountingStatus::Done);
+            for &(bone, yaw) in &bones_and_yaws {
+                let exp_rot: Rotation<WorldSpace, WorldSpace> =
+                    Rotation::from_euler_yxz(0.0, yaw, 0.0);
+                let res = step.result(bone).expect("solved bone");
+                let got = res.heading_alignment.rotate_vector(Vector::Z);
+                let exp = exp_rot.rotate_vector(Vector::Z);
+                let mut diff = (got.0[0].atan2(got.0[2]) - exp.0[0].atan2(exp.0[2])).abs();
+                if diff > std::f32::consts::PI {
+                    diff = std::f32::consts::TAU - diff;
+                }
+                assert!(
+                    diff.to_degrees() < 3.0,
+                    "{bone:?} (stride_secs={stride_secs}): expected < 3 deg error, got {:.2} deg",
                     diff.to_degrees()
                 );
             }
