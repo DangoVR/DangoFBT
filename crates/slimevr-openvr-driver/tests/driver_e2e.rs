@@ -1049,6 +1049,21 @@ fn unresolved_nonzero_universe_id_throttles_chaperone_queries_and_resolves_immed
         "switching to a new universe_id must trigger exactly one immediate chaperone lookup, got {switch_calls}"
     );
 
+    // Switching FROM a resolved universe (`777777`) to a NEW unresolved universe (`888888`) across
+    // back-to-back 5 ms RunFrames must NOT shadow `in_flight_universe_probe` behind `known_uid`!
+    counting.chaperone_calls.store(0, Ordering::SeqCst);
+    base_host.state.lock().unwrap().universe_id = Some(888_888);
+    runtime.run_frame(true);
+    thread::sleep(Duration::from_millis(5));
+    runtime.run_frame(true);
+    thread::sleep(Duration::from_millis(5));
+    runtime.run_frame(true);
+    let burst_switch_calls = counting.chaperone_calls.load(Ordering::SeqCst);
+    assert_eq!(
+        burst_switch_calls, 1,
+        "resolved -> unresolved universe transition must deduplicate in-flight main-thread probes, got {burst_switch_calls}"
+    );
+
     server.shutdown().unwrap();
     runtime.cleanup();
     let _ = std::fs::remove_dir_all(&dir);

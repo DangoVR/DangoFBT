@@ -359,19 +359,19 @@ impl DriverRuntime {
             Vec::new()
         };
 
+        let now_ns = os_monotonic_ns();
         let pre_hook = {
             let Ok(mut core) = self.shared.core.lock() else {
                 return;
             };
             if wants_candidates {
-                core.update_controller_candidates(&candidates);
+                core.update_controller_candidates_with_native(&candidates, &drained_native, now_ns);
             }
             core.fallback_hook_sync()
         };
 
         let hook_status = self.shared.host.sync_fallback_hook(pre_hook);
 
-        let now_ns = os_monotonic_ns();
         let (submissions, fb_actions, pending_adds, post_hook, feed_meta) = {
             let Ok(mut core) = self.shared.core.lock() else {
                 return;
@@ -442,7 +442,7 @@ impl DriverRuntime {
         known_uid: Option<u64>,
         eligible_meta_mask: u64,
     ) {
-        let (mut poses, effective_known_uid, mut carry_chap) = {
+        let (mut poses, in_flight_uid, mut carry_chap) = {
             let Ok(mut inbox) = self.shared.feeder_inbox.lock() else {
                 return;
             };
@@ -462,14 +462,15 @@ impl DriverRuntime {
                 (std::mem::take(&mut inbox.recycled_poses), None)
             };
             buf.clear();
-            (buf, known_uid.or(in_flight_uid), prev_chap)
+            (buf, in_flight_uid, prev_chap)
         };
 
         let mut snap = capture_feeder_snapshot(
             self.shared.host.as_ref(),
             &mut poses,
             now,
-            effective_known_uid,
+            known_uid,
+            in_flight_uid,
             eligible_meta_mask,
         );
         if snap.chaperone_sources.is_none()
@@ -666,12 +667,13 @@ fn capture_feeder_snapshot(
     poses_buf: &mut Vec<FeederPoseSample>,
     now: Instant,
     known_uid: Option<u64>,
+    in_flight_uid: Option<u64>,
     eligible_meta_mask: u64,
 ) -> FeederSnapshot {
     poses_buf.clear();
     let universe_id = host.get_raw_poses(poses_buf);
     let chaperone_sources = universe_id
-        .filter(|&uid| Some(uid) != known_uid)
+        .filter(|&uid| Some(uid) != known_uid && Some(uid) != in_flight_uid)
         .map(|_| host.get_chaperone_sources());
     let mut fetched_metas = HashMap::new();
     if eligible_meta_mask != 0 {
@@ -720,6 +722,13 @@ fn process_feeder_snapshot(shared: &SharedState, mut snap: FeederSnapshot) {
                 } else {
                     core.record_unresolved_universe(uid, snap.captured_at);
                 }
+            }
+            if let Ok(mut inbox) = shared.feeder_inbox.lock()
+                && inbox
+                    .in_flight_universe_probe
+                    .is_some_and(|(probed_uid, _)| probed_uid == uid)
+            {
+                inbox.in_flight_universe_probe = None;
             }
         }
     }
@@ -811,6 +820,7 @@ fn run_feeder_loop(shared: Arc<SharedState>) {
                     &mut standby_poses,
                     now,
                     known_uid,
+                    None,
                     eligible_meta_mask,
                 );
                 standby_poses = Vec::with_capacity(crate::MAX_TRACKED_DEVICES);

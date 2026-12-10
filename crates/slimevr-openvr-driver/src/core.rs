@@ -415,6 +415,18 @@ impl DriverCore {
         self.fallback.update_candidates(candidates);
     }
 
+    /// Updates physical controller candidates while folding in drained pre-hook native samples so
+    /// deactivated/removed slots never emit stale `device_is_connected = true` revocation poses.
+    pub fn update_controller_candidates_with_native(
+        &mut self,
+        candidates: &[ControllerCandidate],
+        drained_native: &[NativePoseSample],
+        now_ns: u64,
+    ) {
+        self.fallback
+            .update_candidates_with_native(candidates, drained_native, now_ns);
+    }
+
     /// Steps the controller fallback state machine on `RunFrame` and returns pose submissions
     /// plus side effects (virtual-hand suppression updates and `FallbackStatusUpdate(241)`).
     pub fn step_fallback(

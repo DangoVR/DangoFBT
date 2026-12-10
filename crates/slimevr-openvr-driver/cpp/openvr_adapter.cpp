@@ -650,24 +650,30 @@ public:
                         const uint64_t bit = 1ULL << event.trackedDeviceIndex;
                         g_device_host[event.trackedDeviceIndex].store(
                             nullptr, std::memory_order_release);
-                        // Keep `g_native_seen_mask` set with `g_native_connected_mask` cleared so
-                        // `refresh_controller_candidates` never trusts a fallback-tainted raw pose,
-                        // and synthesize a native disconnect sample if the device deactivated
-                        // without a final `TrackedDevicePoseUpdated(deviceIsConnected = false)`.
-                        g_native_seen_mask.fetch_or(bit, std::memory_order_acq_rel);
-                        g_native_connected_mask.fetch_and(~bit, std::memory_order_acq_rel);
-                        if (runtime_ != nullptr &&
-                            (g_managed_mask.load(std::memory_order_acquire) & bit) != 0) {
-                            CFullDriverPose disc{};
-                            disc.world_from_driver_rot_wxyz[0] = 1.0;
-                            disc.driver_from_head_rot_wxyz[0] = 1.0;
-                            disc.rot_wxyz[0] = 1.0;
-                            disc.tracking_result =
-                                static_cast<int32_t>(vr::TrackingResult_Uninitialized);
-                            disc.device_is_connected = 0;
-                            disc.pose_is_valid = 0;
-                            slimevr_driver_hook_native_pose(
-                                runtime_, event.trackedDeviceIndex, &disc);
+                        const bool managed =
+                            (g_managed_mask.load(std::memory_order_acquire) & bit) != 0;
+                        if (managed) {
+                            // Keep `g_native_seen_mask` set with `g_native_connected_mask` cleared so
+                            // `refresh_controller_candidates` never trusts a fallback-tainted raw pose,
+                            // and synthesize a native disconnect sample if the device deactivated
+                            // without a final `TrackedDevicePoseUpdated(deviceIsConnected = false)`.
+                            g_native_seen_mask.fetch_or(bit, std::memory_order_acq_rel);
+                            g_native_connected_mask.fetch_and(~bit, std::memory_order_acq_rel);
+                            if (runtime_ != nullptr) {
+                                CFullDriverPose disc{};
+                                disc.world_from_driver_rot_wxyz[0] = 1.0;
+                                disc.driver_from_head_rot_wxyz[0] = 1.0;
+                                disc.rot_wxyz[0] = 1.0;
+                                disc.tracking_result =
+                                    static_cast<int32_t>(vr::TrackingResult_Uninitialized);
+                                disc.device_is_connected = 0;
+                                disc.pose_is_valid = 0;
+                                slimevr_driver_hook_native_pose(
+                                    runtime_, event.trackedDeviceIndex, &disc);
+                            }
+                        } else {
+                            g_native_seen_mask.fetch_and(~bit, std::memory_order_acq_rel);
+                            g_native_connected_mask.fetch_and(~bit, std::memory_order_acq_rel);
                         }
                     }
                 }
@@ -827,11 +833,14 @@ private:
             if (g_hook_accepting.load(std::memory_order_acquire) ||
                 g_managed_mask.load(std::memory_order_acquire) != 0 ||
                 g_suppress_native_mask.load(std::memory_order_acquire) != 0 ||
-                g_intercept_loss_mask.load(std::memory_order_acquire) != 0) {
+                g_intercept_loss_mask.load(std::memory_order_acquire) != 0 ||
+                g_native_seen_mask.load(std::memory_order_acquire) != 0) {
                 g_hook_accepting.store(false, std::memory_order_release);
                 g_managed_mask.store(0, std::memory_order_release);
                 g_suppress_native_mask.store(0, std::memory_order_release);
                 g_intercept_loss_mask.store(0, std::memory_order_release);
+                g_native_seen_mask.store(0, std::memory_order_release);
+                g_native_connected_mask.store(0, std::memory_order_release);
             }
             return kHookDisabled;
         }
@@ -841,11 +850,14 @@ private:
             if (g_hook_accepting.load(std::memory_order_acquire) ||
                 g_managed_mask.load(std::memory_order_acquire) != 0 ||
                 g_suppress_native_mask.load(std::memory_order_acquire) != 0 ||
-                g_intercept_loss_mask.load(std::memory_order_acquire) != 0) {
+                g_intercept_loss_mask.load(std::memory_order_acquire) != 0 ||
+                g_native_seen_mask.load(std::memory_order_acquire) != 0) {
                 g_hook_accepting.store(false, std::memory_order_release);
                 g_managed_mask.store(0, std::memory_order_release);
                 g_suppress_native_mask.store(0, std::memory_order_release);
                 g_intercept_loss_mask.store(0, std::memory_order_release);
+                g_native_seen_mask.store(0, std::memory_order_release);
+                g_native_connected_mask.store(0, std::memory_order_release);
             }
             return kHookInstallFailed;
         }
@@ -903,9 +915,11 @@ private:
                 }
             }
         }
-        // Clear cached foreign host pointers for devices no longer managed.
+        // Clear cached foreign host pointers and pre-hook masks for devices no longer managed.
         const uint64_t dropped = prev_managed & ~managed;
         if (dropped != 0) {
+            g_native_seen_mask.fetch_and(~dropped, std::memory_order_acq_rel);
+            g_native_connected_mask.fetch_and(~dropped, std::memory_order_acq_rel);
             for (uint32_t i = 0; i < vr::k_unMaxTrackedDeviceCount; ++i) {
                 if ((dropped & (1ULL << i)) != 0) {
                     g_device_host[i].store(nullptr, std::memory_order_release);

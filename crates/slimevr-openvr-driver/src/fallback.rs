@@ -33,6 +33,7 @@ const LIVENESS_SUBWINDOWS_NS: [u64; 4] = [
     320_000_000, // 320 ms (gentle >= 0.05 m/s)
 ];
 const LIVENESS_HISTORY_CAP: usize = 128;
+const LIVENESS_MIN_SAMPLE_STEP_NS: u64 = 8_000_000; // 8 ms stride -> 128 slots span >= 1.0 s even at 500..1000 Hz
 const LIVENESS_MIN_DISP_M: f64 = 0.015; // 1.5 cm optical displacement above stationary noise floor
 const LIVENESS_MIN_SYNTH_DISP_M: f64 = 0.005; // 0.5 cm synthetic FK floor (supports up to 3..4x short arm config)
 const LIVENESS_MIN_COS_SIM: f64 = 0.70; // <= 45 deg directional alignment
@@ -271,7 +272,12 @@ struct HandState {
     override_needs_liveness: bool,
     override_frozen_diverged: bool,
     override_entry_native_ref_raw: Option<Vec3>,
+    override_entry_synth_pos: Option<Vec3>,
+    override_entry_divergence_m: f64,
+    override_max_synth_excursion_m: f64,
     override_max_divergence_m: f64,
+    last_fresh_native_synth_pos: Option<Vec3>,
+    last_fresh_native_div_m: Option<f64>,
     divergence_since_ns: Option<u64>,
     frozen_watch_native_pos: Option<Vec3>,
     frozen_watch_synth_pos: Option<Vec3>,
@@ -300,7 +306,12 @@ impl HandState {
         self.override_needs_liveness = false;
         self.override_frozen_diverged = false;
         self.override_entry_native_ref_raw = None;
+        self.override_entry_synth_pos = None;
+        self.override_entry_divergence_m = 0.0;
+        self.override_max_synth_excursion_m = 0.0;
         self.override_max_divergence_m = 0.0;
+        self.last_fresh_native_synth_pos = None;
+        self.last_fresh_native_div_m = None;
         self.divergence_since_ns = None;
         self.frozen_watch_native_pos = None;
         self.frozen_watch_synth_pos = None;
@@ -592,6 +603,17 @@ impl FallbackEngine {
 
     /// Updates active physical controller candidates discovered during `RunFrame`.
     pub fn update_candidates(&mut self, candidates: &[ControllerCandidate]) {
+        self.update_candidates_with_native(candidates, &[], 0);
+    }
+
+    /// Updates physical controller candidates while folding in any drained pre-hook native samples
+    /// for outgoing slots so deactivation/removal never revokes a slot with a stale connected pose.
+    pub fn update_candidates_with_native(
+        &mut self,
+        candidates: &[ControllerCandidate],
+        pending_native: &[NativePoseSample],
+        now_ns: u64,
+    ) {
         let mut next: [Option<&ControllerCandidate>; 2] = [None, None];
         for cand in candidates {
             if cand.side < 2 {
@@ -610,15 +632,61 @@ impl FallbackEngine {
                 if hand.is_suppressing_native()
                     && let Some(old_idx) = hand.candidate_index
                 {
-                    let pose = hand.last_native.map_or_else(
-                        || FullDriverPose {
+                    let mut pending_for_old: Option<NativePoseSample> = None;
+                    for &sample in pending_native {
+                        if sample.device_index == old_idx {
+                            let replace = match pending_for_old {
+                                None => true,
+                                Some(prev) => {
+                                    !sample.pose.device_is_connected
+                                        || (prev.pose.device_is_connected && sample.seq >= prev.seq)
+                                }
+                            };
+                            if replace {
+                                pending_for_old = Some(sample);
+                            }
+                        }
+                    }
+                    let latest = pending_for_old.or(hand.last_native);
+                    let cand_still_connected = candidates
+                        .iter()
+                        .find(|c| c.device_index == old_idx)
+                        .map(|c| c.connected);
+                    let pose = if let Some(sample) = latest {
+                        if !sample.pose.device_is_connected || cand_still_connected == Some(false) {
+                            FullDriverPose {
+                                device_is_connected: false,
+                                pose_is_valid: false,
+                                ..sample.pose
+                            }
+                        } else if sample.pose.pose_is_valid
+                            && sample.pose.tracking_result == TRACKING_RESULT_RUNNING_OK
+                            && (now_ns == 0
+                                || now_ns.saturating_sub(sample.rx_ns) < STALL_TIMEOUT_NS)
+                        {
+                            if now_ns > 0 {
+                                adjust_passthrough_time(sample.pose, sample.rx_ns, now_ns)
+                            } else {
+                                sample.pose
+                            }
+                        } else {
+                            FullDriverPose {
+                                tracking_result: TRACKING_RESULT_RUNNING_OUT_OF_RANGE,
+                                pose_is_valid: false,
+                                device_is_connected: cand_still_connected
+                                    .unwrap_or(hand.candidate_connected),
+                                ..FullDriverPose::default()
+                            }
+                        }
+                    } else {
+                        FullDriverPose {
                             tracking_result: TRACKING_RESULT_RUNNING_OUT_OF_RANGE,
                             pose_is_valid: false,
-                            device_is_connected: hand.candidate_connected,
+                            device_is_connected: cand_still_connected
+                                .unwrap_or(hand.candidate_connected),
                             ..FullDriverPose::default()
-                        },
-                        |sample| sample.pose,
-                    );
+                        }
+                    };
                     self.pending_revocations.push(ControllerPoseSubmission {
                         device_index: old_idx,
                         pose,
@@ -1086,8 +1154,16 @@ impl FallbackEngine {
                     hand.override_needs_liveness =
                         !hard_loss && (native_stalled || frozen_diverged);
                     hand.override_frozen_diverged = !hard_loss && frozen_diverged;
+                    let entry_synth = hand
+                        .last_fresh_native_synth_pos
+                        .unwrap_or(synth_standing.pos);
                     hand.override_entry_native_ref_raw =
                         hand.last_native_decoded.map(|d| d.ref_pos_raw);
+                    hand.override_entry_synth_pos = Some(entry_synth);
+                    hand.override_entry_divergence_m =
+                        hand.last_fresh_native_div_m.or(divergence_m).unwrap_or(0.0);
+                    hand.override_max_synth_excursion_m =
+                        vec3_norm(vec3_sub(synth_standing.pos, entry_synth));
                     hand.override_max_divergence_m = divergence_m.unwrap_or(0.0);
                     hand.reason = if disconnected_loss || hard_loss {
                         FallbackHandReason::TrackingLost
@@ -1102,6 +1178,10 @@ impl FallbackEngine {
                     hand.liveness_history.clear();
                     hand.recovery_proven_until_ns = None;
                 } else {
+                    if native_healthy_flags && !native_stalled {
+                        hand.last_fresh_native_synth_pos = Some(synth_standing.pos);
+                        hand.last_fresh_native_div_m = divergence_m;
+                    }
                     if diverged_confirmed {
                         hand.reason = FallbackHandReason::NativeModelDisagreement;
                     }
@@ -1111,6 +1191,11 @@ impl FallbackEngine {
             FallbackHandState::Overriding => {
                 if let Some(d) = divergence_m {
                     hand.override_max_divergence_m = hand.override_max_divergence_m.max(d);
+                }
+                if let Some(s0) = hand.override_entry_synth_pos {
+                    hand.override_max_synth_excursion_m = hand
+                        .override_max_synth_excursion_m
+                        .max(vec3_norm(vec3_sub(synth_standing.pos, s0)));
                 }
                 // An explicit disconnect arriving while already overriding via stall/divergence
                 // clears the liveness requirement so subsequent reconnect recovers cleanly.
@@ -1149,13 +1234,20 @@ impl FallbackEngine {
                                 decoded.t_h,
                             ),
                         );
-                        hand.liveness_history.push_back((
-                            sample.rx_ns,
-                            decoded.ref_pos_raw,
-                            synth_ref_raw,
-                        ));
-                        while hand.liveness_history.len() > LIVENESS_HISTORY_CAP {
-                            hand.liveness_history.pop_front();
+                        let next_entry = (sample.rx_ns, decoded.ref_pos_raw, synth_ref_raw);
+                        let hist_len = hand.liveness_history.len();
+                        if hist_len >= 2
+                            && sample
+                                .rx_ns
+                                .saturating_sub(hand.liveness_history[hist_len - 2].0)
+                                < LIVENESS_MIN_SAMPLE_STEP_NS
+                        {
+                            hand.liveness_history[hist_len - 1] = next_entry;
+                        } else {
+                            hand.liveness_history.push_back(next_entry);
+                            while hand.liveness_history.len() > LIVENESS_HISTORY_CAP {
+                                hand.liveness_history.pop_front();
+                            }
                         }
 
                         if prove_correlated_translation(&hand.liveness_history) {
@@ -1172,15 +1264,23 @@ impl FallbackEngine {
                                 vec3_norm(vec3_sub(decoded.ref_pos_raw, anchor))
                                     >= LIVENESS_MIN_DISP_M
                             });
+                        let native_unchanged_at_rest = hand.override_max_synth_excursion_m < 0.04
+                            && hand.override_entry_native_ref_raw.is_some_and(|anchor| {
+                                vec3_norm(vec3_sub(decoded.ref_pos_raw, anchor)) < 0.04
+                            })
+                            && divergence_m
+                                .is_some_and(|d| d <= hand.override_entry_divergence_m + 0.03);
                         // Pure callback-stall entries (`!override_frozen_diverged`) recover cleanly
-                        // at standstill when continuous healthy optical updates resume within `d_exit`,
-                        // provided either the hand never diverged past `d_enter` during the stall or
-                        // the resumed optical pose actually moved from the pre-stall location.
+                        // at standstill when continuous healthy optical updates resume either within
+                        // `d_exit` (provided the hand never diverged past `d_enter` or native moved)
+                        // or at the exact pre-stall stationary geometry (even with static arm-length
+                        // offset >= `d_exit`).
                         let stall_deadzone_recovery = hand.override_needs_liveness
                             && !hand.override_frozen_diverged
-                            && within_exit_deadzone
-                            && (hand.override_max_divergence_m <= d_enter
-                                || native_moved_since_entry);
+                            && ((within_exit_deadzone
+                                && (hand.override_max_divergence_m <= d_enter
+                                    || native_moved_since_entry))
+                                || native_unchanged_at_rest);
                         let sustained_hard_loss_recovery = !hand.override_needs_liveness
                             && sample.rx_ns.saturating_sub(start) >= 120_000_000
                             && (vec3_norm(vec3_sub(decoded.ref_pos_raw, streak_anchor_raw))
@@ -1245,6 +1345,9 @@ impl FallbackEngine {
                     hand.override_frozen_diverged = false;
                     hand.override_entry_native_ref_raw =
                         hand.last_native_decoded.map(|d| d.ref_pos_raw);
+                    hand.override_entry_synth_pos = Some(synth_standing.pos);
+                    hand.override_entry_divergence_m = divergence_m.unwrap_or(0.0);
+                    hand.override_max_synth_excursion_m = 0.0;
                     hand.override_max_divergence_m = divergence_m.unwrap_or(0.0);
                     hand.reason = if native_stalled {
                         FallbackHandReason::Stalled
@@ -1342,6 +1445,8 @@ impl FallbackEngine {
                 hand.raw_tainted = false;
                 hand.frozen_watch_native_pos = Some(target_n.pos);
                 hand.frozen_watch_synth_pos = Some(synth_standing.pos);
+                hand.last_fresh_native_synth_pos = Some(synth_standing.pos);
+                hand.last_fresh_native_div_m = divergence_m;
                 hand.last_emitted_standing = Some(target_n);
                 hand.last_emitted_quat = Some(target_n.rot);
                 hand.last_native_submitted_seq = native_sample.seq;
@@ -2981,5 +3086,275 @@ mod tests {
             .feeder_native_override(1, t_slow0 + 800_000_000)
             .expect("deactivated candidate reports disconnect override");
         assert!(!deact_ov.device_is_connected);
+    }
+
+    #[test]
+    fn high_rate_500hz_slow_motion_and_mismatched_standstill_stall_recover_and_deactivated_removal_revokes_disconnected()
+     {
+        let uni = UniverseTranslation::default();
+        let mut engine = FallbackEngine::new();
+        engine.set_negotiated(true);
+        engine.set_hook_status(FallbackHookStatus::Active);
+        engine.update_universe(Some(uni));
+        engine.update_candidates(&[ControllerCandidate {
+            side: 0,
+            device_index: 1,
+            serial: "CTRL-500HZ".to_owned(),
+            connected: true,
+        }]);
+        engine.mark_self_check_verified_for_test(0);
+
+        let t0 = 10_000_000_000u64;
+        engine.on_eligibility_update(ready_eligibility(1, 1, t0));
+        let p0 = [-0.20, 1.20, -0.35];
+        let mut seq = 1u64;
+        let mut pose_seq = 1u64;
+
+        // 1. Calibrate at P0.
+        for i in 0..4u64 {
+            let t = t0 + i * 10_000_000;
+            engine.on_hand_bone(
+                0,
+                HandBoneSample {
+                    pose: RigidPose {
+                        pos: p0,
+                        rot: QUAT_IDENTITY,
+                    },
+                    vel: Some([0.0; 3]),
+                    ang_vel: Some([0.0; 3]),
+                    pose_sequence: pose_seq,
+                    calibration_generation: 1,
+                    solved_at_ns: t,
+                    fallback_revision: 1,
+                },
+            );
+            pose_seq += 1;
+            let _ = engine.step(
+                t,
+                &[NativePoseSample {
+                    device_index: 1,
+                    seq,
+                    rx_ns: t,
+                    pose: native_pose_standing(p0, QUAT_IDENTITY, [0.0; 3], [0.0; 3], uni),
+                }],
+            );
+            seq += 1;
+        }
+        assert_eq!(engine.hands[0].state, FallbackHandState::Armed);
+
+        // 2. Introduce a 16 cm static arm-length offset (`d_exit = 14 cm <= 16 cm <= d_enter = 20 cm`)
+        //    while Armed at standstill, then trigger an 85 ms callback stall -> Overriding.
+        let p_arm_mismatch = [p0[0], p0[1], p0[2] + 0.16];
+        let t_pre = t0 + 50_000_000;
+        engine.on_hand_bone(
+            0,
+            HandBoneSample {
+                pose: RigidPose {
+                    pos: p_arm_mismatch,
+                    rot: QUAT_IDENTITY,
+                },
+                vel: Some([0.0; 3]),
+                ang_vel: Some([0.0; 3]),
+                pose_sequence: pose_seq,
+                calibration_generation: 1,
+                solved_at_ns: t_pre,
+                fallback_revision: 1,
+            },
+        );
+        pose_seq += 1;
+        let _ = engine.step(
+            t_pre,
+            &[NativePoseSample {
+                device_index: 1,
+                seq,
+                rx_ns: t_pre,
+                pose: native_pose_standing(p0, QUAT_IDENTITY, [0.0; 3], [0.0; 3], uni),
+            }],
+        );
+        seq += 1;
+        assert_eq!(engine.hands[0].state, FallbackHandState::Armed);
+
+        let t_stall = t_pre + 90_000_000;
+        engine.on_hand_bone(
+            0,
+            HandBoneSample {
+                pose: RigidPose {
+                    pos: p_arm_mismatch,
+                    rot: QUAT_IDENTITY,
+                },
+                vel: Some([0.0; 3]),
+                ang_vel: Some([0.0; 3]),
+                pose_sequence: pose_seq,
+                calibration_generation: 1,
+                solved_at_ns: t_stall,
+                fallback_revision: 1,
+            },
+        );
+        pose_seq += 1;
+        let _ = engine.step(t_stall, &[]);
+        assert_eq!(engine.hands[0].state, FallbackHandState::Overriding);
+
+        // Stationary hand with 16 cm static offset (>= d_exit) must recover cleanly once callbacks resume!
+        for step in 1..=25u64 {
+            let t = t_stall + step * 11_000_000;
+            engine.on_hand_bone(
+                0,
+                HandBoneSample {
+                    pose: RigidPose {
+                        pos: p_arm_mismatch,
+                        rot: QUAT_IDENTITY,
+                    },
+                    vel: Some([0.0; 3]),
+                    ang_vel: Some([0.0; 3]),
+                    pose_sequence: pose_seq,
+                    calibration_generation: 1,
+                    solved_at_ns: t,
+                    fallback_revision: 1,
+                },
+            );
+            pose_seq += 1;
+            let _ = engine.step(
+                t,
+                &[NativePoseSample {
+                    device_index: 1,
+                    seq,
+                    rx_ns: t,
+                    pose: native_pose_standing(p0, QUAT_IDENTITY, [0.0; 3], [0.0; 3], uni),
+                }],
+            );
+            seq += 1;
+        }
+        assert_eq!(
+            engine.hands[0].state,
+            FallbackHandState::Armed,
+            "pure callback stall at standstill with 16 cm static offset (>= d_exit) must not stay trapped in Overriding"
+        );
+
+        // 3. Enter frozen-divergence Overriding, then resume at 500 Hz (`2 ms` callback spacing)
+        //    with gentle `0.06 m/s` hand movement requiring the `2 x 320 ms = 640 ms` liveness window
+        //    (320 frames > 128 raw frames!). Time-strided history must retain >= 640 ms and recover!
+        let t_freeze0 = t_stall + 400_000_000;
+        for step in 0..8u64 {
+            let t = t_freeze0 + step * 10_000_000;
+            engine.on_hand_bone(
+                0,
+                HandBoneSample {
+                    pose: RigidPose {
+                        pos: [p0[0] + 0.30, p0[1], p0[2]],
+                        rot: QUAT_IDENTITY,
+                    },
+                    vel: Some([0.5, 0.0, 0.0]),
+                    ang_vel: Some([0.0; 3]),
+                    pose_sequence: pose_seq,
+                    calibration_generation: 1,
+                    solved_at_ns: t,
+                    fallback_revision: 1,
+                },
+            );
+            pose_seq += 1;
+            let _ = engine.step(
+                t,
+                &[NativePoseSample {
+                    device_index: 1,
+                    seq,
+                    rx_ns: t,
+                    pose: native_pose_standing(p0, QUAT_IDENTITY, [0.0; 3], [0.0; 3], uni),
+                }],
+            );
+            seq += 1;
+        }
+        assert_eq!(engine.hands[0].state, FallbackHandState::Overriding);
+        assert!(engine.hands[0].override_frozen_diverged);
+
+        let t_500hz = t_freeze0 + 120_000_000;
+        for step in 0..480u64 {
+            let t = t_500hz + step * 2_000_000; // 500 Hz (2 ms)
+            let dx = 0.06 * (step as f64 * 0.002);
+            engine.on_hand_bone(
+                0,
+                HandBoneSample {
+                    pose: RigidPose {
+                        pos: [p0[0] + 0.30 + dx, p0[1], p0[2]],
+                        rot: QUAT_IDENTITY,
+                    },
+                    vel: Some([0.06, 0.0, 0.0]),
+                    ang_vel: Some([0.0; 3]),
+                    pose_sequence: pose_seq,
+                    calibration_generation: 1,
+                    solved_at_ns: t,
+                    fallback_revision: 1,
+                },
+            );
+            pose_seq += 1;
+            let _ = engine.step(
+                t,
+                &[NativePoseSample {
+                    device_index: 1,
+                    seq,
+                    rx_ns: t,
+                    pose: native_pose_standing(
+                        [p0[0] + dx, p0[1], p0[2]],
+                        QUAT_IDENTITY,
+                        [0.06, 0.0, 0.0],
+                        [0.0; 3],
+                        uni,
+                    ),
+                }],
+            );
+            seq += 1;
+        }
+        assert_eq!(
+            engine.hands[0].state,
+            FallbackHandState::Armed,
+            "500 Hz native stream at gentle 0.06 m/s motion must retain >= 640 ms liveness window and recover"
+        );
+
+        // 4. Re-enter Overriding via stall, then simulate `VREvent_TrackedDeviceDeactivated` where
+        //    the property container vanishes (`candidates = []`) in the SAME RunFrame as the
+        //    synthesized `device_is_connected = false` mailbox sample: revocation MUST emit
+        //    `device_is_connected = false` instead of re-tainting SteamVR with stale `true`!
+        let t_stall_deact = t_500hz + 1_200_000_000;
+        engine.on_hand_bone(
+            0,
+            HandBoneSample {
+                pose: RigidPose {
+                    pos: p0,
+                    rot: QUAT_IDENTITY,
+                },
+                vel: Some([0.0; 3]),
+                ang_vel: Some([0.0; 3]),
+                pose_sequence: pose_seq,
+                calibration_generation: 1,
+                solved_at_ns: t_stall_deact,
+                fallback_revision: 1,
+            },
+        );
+        let _ = engine.step(t_stall_deact, &[]);
+        assert_eq!(engine.hands[0].state, FallbackHandState::Overriding);
+        assert!(
+            engine.hands[0]
+                .last_native
+                .is_some_and(|s| s.pose.device_is_connected)
+        );
+
+        let disc_sample = NativePoseSample {
+            device_index: 1,
+            seq: seq + 1,
+            rx_ns: t_stall_deact + 10_000_000,
+            pose: FullDriverPose {
+                device_is_connected: false,
+                pose_is_valid: false,
+                ..FullDriverPose::default()
+            },
+        };
+        engine.update_candidates_with_native(&[], &[disc_sample], t_stall_deact + 10_000_000);
+        let subs = engine.step(t_stall_deact + 10_000_000, &[disc_sample]);
+        assert_eq!(subs.len(), 1);
+        assert_eq!(subs[0].device_index, 1);
+        assert!(
+            !subs[0].pose.device_is_connected && !subs[0].pose.pose_is_valid,
+            "deactivated candidate removal must revoke with device_is_connected=false, got {:?}",
+            subs[0].pose
+        );
     }
 }
