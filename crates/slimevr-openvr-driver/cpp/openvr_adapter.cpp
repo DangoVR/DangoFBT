@@ -1078,7 +1078,7 @@ private:
         host->GetRawTrackedDevicePoses(0.0f, poses.data(), static_cast<uint32_t>(poses.size()));
         const uint64_t own_mask = g_own_virtual_mask.load(std::memory_order_acquire);
         const uint64_t now_ns = monotonic_now_ns();
-        constexpr uint64_t kBatteryPollIntervalNs = 100ULL * 1000ULL * 1000ULL;
+        constexpr uint64_t kBatteryPollIntervalNs = 1000ULL * 1000ULL * 1000ULL;
         constexpr uint64_t kUniversePollIntervalNs = 250ULL * 1000ULL * 1000ULL;
 
         {
@@ -1151,18 +1151,19 @@ private:
             sample.device_is_connected = p.bDeviceIsConnected ? 1 : 0;
             sample.pose_is_valid = p.bPoseIsValid ? 1 : 0;
             if (p.bDeviceIsConnected) {
-                if (!slot_cache.battery_checked ||
-                    now_ns - slot_cache.last_battery_poll_ns >= kBatteryPollIntervalNs) {
+                if (!slot_cache.battery_checked) {
                     slot_cache.battery_checked = true;
-                    slot_cache.last_battery_poll_ns = now_ns;
                     slot_cache.provides_battery = props->GetBoolProperty(
                         container, vr::Prop_DeviceProvidesBatteryStatus_Bool);
-                    if (slot_cache.provides_battery) {
-                        slot_cache.is_charging = props->GetBoolProperty(
-                            container, vr::Prop_DeviceIsCharging_Bool);
-                        slot_cache.battery_percentage = props->GetFloatProperty(
-                            container, vr::Prop_DeviceBatteryPercentage_Float);
-                    }
+                }
+                if (slot_cache.provides_battery &&
+                    (slot_cache.last_battery_poll_ns == 0 ||
+                     now_ns - slot_cache.last_battery_poll_ns >= kBatteryPollIntervalNs)) {
+                    slot_cache.last_battery_poll_ns = now_ns;
+                    slot_cache.is_charging = props->GetBoolProperty(
+                        container, vr::Prop_DeviceIsCharging_Bool);
+                    slot_cache.battery_percentage = props->GetFloatProperty(
+                        container, vr::Prop_DeviceBatteryPercentage_Float);
                 }
                 if (slot_cache.provides_battery) {
                     sample.has_battery = 1;
