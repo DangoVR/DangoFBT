@@ -2300,6 +2300,7 @@ tray_first_close-title = ปิด { -app-name } หรือไม่?
 tray_first_close-description = เลือกว่าจะให้เกิดอะไรขึ้นเมื่อคุณปิดหน้าต่าง { -app-name } คุณสามารถเปลี่ยนการตั้งค่านี้ได้ภายหลังที่ การตั้งค่า → พฤติกรรมการทำงาน → พฤติกรรมเมื่อปิดหน้าต่าง
 tray_first_close-minimize = ย่อไปที่ถาดระบบ
 tray_first_close-quit = ออกจาก { -app-name }
+tray_first_close-remember = จดจำตัวเลือกของฉัน
 settings-interface-behavior-close_behavior = พฤติกรรมเมื่อปิดหน้าต่าง
 settings-interface-behavior-close_behavior-description = เลือกว่าจะให้เกิดอะไรขึ้นเมื่อคุณคลิกปุ่มปิดหน้าต่างหลัก
 settings-interface-behavior-close_behavior-ask = ถามทุกครั้ง

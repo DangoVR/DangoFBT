@@ -2371,6 +2371,7 @@ tray_first_close-title = Lukke { -app-name }?
 tray_first_close-description = Velg hva som skjer når du lukker { -app-name }-vinduet. Du kan endre dette senere under Innstillinger → Oppførsel → Lukkeatferd.
 tray_first_close-minimize = Minimer til systemstatusfeltet
 tray_first_close-quit = Avslutt { -app-name }
+tray_first_close-remember = Husk valget mitt
 settings-interface-behavior-close_behavior = Lukkeatferd
 settings-interface-behavior-close_behavior-description = Velg hva som skal skje når du klikker på lukkeknappen i hovedvinduet.
 settings-interface-behavior-close_behavior-ask = Spør hver gang

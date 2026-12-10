@@ -2421,6 +2421,7 @@ tray_first_close-title = Uždaryti { -app-name }?
 tray_first_close-description = Pasirinkite, kas nutinka uždarius { -app-name } langą. Vėliau tai galėsite pakeisti skiltyje Nustatymai → Elgsena → Uždarymo elgsena.
 tray_first_close-minimize = Sumažinti į dėklą
 tray_first_close-quit = Išeiti iš { -app-name }
+tray_first_close-remember = Prisiminti mano pasirinkimą
 settings-interface-behavior-close_behavior = Uždarymo elgsena
 settings-interface-behavior-close_behavior-description = Pasirinkite, kas nutinka spustelėjus pagrindinio lango uždarymo mygtuką.
 settings-interface-behavior-close_behavior-ask = Klausti kiekvieną kartą

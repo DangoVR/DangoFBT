@@ -2386,6 +2386,7 @@ tray_first_close-title = Kas sulgeda { -app-name }?
 tray_first_close-description = Vali, mis juhtub rakenduse { -app-name } akna sulgemisel. Saad seda hiljem muuta asukohas Seaded → Käitumine → Sulgemiskäitumine.
 tray_first_close-minimize = Minimeeri süsteemisalve
 tray_first_close-quit = Sulge { -app-name }
+tray_first_close-remember = Jäta minu valik meelde
 settings-interface-behavior-close_behavior = Sulgemiskäitumine
 settings-interface-behavior-close_behavior-description = Vali, mis juhtub põhiakna sulgemisnupu klõpsamisel.
 settings-interface-behavior-close_behavior-ask = Küsi iga kord

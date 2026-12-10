@@ -2363,6 +2363,7 @@ tray_first_close-title = { -app-name } sluiten?
 tray_first_close-description = Kies wat er gebeurt wanneer je het venster van { -app-name } sluit. Je kunt dit later wijzigen via Instellingen → Gedrag → Sluitgedrag.
 tray_first_close-minimize = Minimaliseren naar systeemvak
 tray_first_close-quit = { -app-name } afsluiten
+tray_first_close-remember = Mijn keuze onthouden
 settings-interface-behavior-close_behavior = Sluitgedrag
 settings-interface-behavior-close_behavior-description = Kies wat er gebeurt wanneer je op de sluitknop van het hoofdvenster klikt.
 settings-interface-behavior-close_behavior-ask = Elke keer vragen

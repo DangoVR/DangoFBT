@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, Notifications, untracked } from "nsh";
+import { cleanup, computed, effect, Notifications, signal, untracked } from "nsh";
 import { Application, GlobalShortcut, isAvailable as isDesktopAvailable, Tray, type MenuItem, type WindowRef } from "nsh/desktop";
 import trayIcon from "../../assets/icon.png";
 import type { EngineStore, ResetKind } from "../store";
@@ -80,6 +80,17 @@ export function isWindowForeground(
   return true;
 }
 
+export type ClosePromptMode = "choose" | "connected-warning";
+export type ClosePromptAction = "cancel" | "minimize" | "quit";
+
+export interface ClosePromptState {
+  readonly mode: ClosePromptMode;
+  readonly allowMinimize: boolean;
+  readonly canRemember: boolean;
+  readonly remember: boolean;
+  readonly connectedCount: number;
+}
+
 export interface DesktopIntegrationOptions {
   store: EngineStore;
   audio: SlimeAudioController;
@@ -88,7 +99,7 @@ export interface DesktopIntegrationOptions {
   trayBehaviorConfigured?: () => boolean;
   closeBehavior?: () => "ask" | "minimize" | "quit";
   closeWithSteamVr?: () => boolean;
-  onChooseMinimizeToTray?: (minimizeToTray: boolean) => void;
+  onChooseMinimizeToTray?: (minimizeToTray: boolean) => void | Promise<void>;
   connectedTrackersWarning: () => boolean;
   shortcuts: () => readonly Shortcut[];
   shortcutRecording: () => boolean;
@@ -99,6 +110,9 @@ export interface DesktopIntegrationOptions {
 
 export interface DesktopIntegrationHandle {
   handleWindowCloseRequest(): void;
+  closePrompt(): ClosePromptState | null;
+  setClosePromptRemember(remember: boolean): void;
+  resolveClosePrompt(action: ClosePromptAction): void;
   triggerReset(reset: ResetKind, overrideDelayMs?: number): Promise<void>;
   triggerTogglePause(): Promise<void>;
   dispose(): void;
@@ -115,6 +129,31 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
   let disposed = false;
   let lastBadge = 0;
   const activeTimers = new Set<ReturnType<typeof setTimeout>>();
+  const closePromptState = signal<ClosePromptState | null>(null);
+  let resolvePendingPrompt: ((result: { action: ClosePromptAction; remember: boolean }) => void) | null = null;
+
+  function openClosePrompt(state: ClosePromptState): Promise<{ action: ClosePromptAction; remember: boolean }> {
+    return new Promise((resolve) => {
+      resolvePendingPrompt = resolve;
+      closePromptState.set(state);
+    });
+  }
+
+  function setClosePromptRemember(remember: boolean) {
+    const current = untracked(() => closePromptState());
+    if (!current || !current.canRemember) return;
+    closePromptState.set({ ...current, remember });
+  }
+
+  function resolveClosePrompt(action: ClosePromptAction) {
+    const current = untracked(() => closePromptState());
+    const resolver = resolvePendingPrompt;
+    resolvePendingPrompt = null;
+    closePromptState.set(null);
+    if (resolver) {
+      resolver({ action, remember: Boolean(current?.canRemember && current?.remember) });
+    }
+  }
 
   function schedule(fn: () => void, ms: number) {
     const handle = setTimeout(() => {
@@ -197,23 +236,24 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
     showMainWindow();
     let approved = false;
     try {
-      const actions: { id: string; label: string; role?: "cancel" | "destructive" }[] = [
-        { id: "cancel", label: store.t("exit_warning-cancel"), role: "cancel" },
-      ];
-      if (allowMinimize && isDesktopAvailable) {
-        actions.push({ id: "minimize", label: store.t("exit_warning-minimize") });
-      }
-      actions.push({ id: "quit", label: store.t("exit_warning-confirm"), role: "destructive" });
-      const choice = await AlertDialog.show({
-        title: store.t("exit_warning-title"),
-        description: store.t("exit_warning-description", { count: connected }),
-        actions,
-        closeOnEscape: true,
+      const allowMin = allowMinimize && isDesktopAvailable;
+      const choice = await openClosePrompt({
+        mode: "connected-warning",
+        allowMinimize: allowMin,
+        canRemember: allowMin && !fromQuitRequest && Boolean(options.onChooseMinimizeToTray),
+        remember: false,
+        connectedCount: connected,
       });
       if (choice.action === "quit") {
         approved = true;
+        if (choice.remember) {
+          await options.onChooseMinimizeToTray?.(false);
+        }
         await performQuit();
       } else if (choice.action === "minimize") {
+        if (choice.remember) {
+          await options.onChooseMinimizeToTray?.(true);
+        }
         hideMainWindow();
       }
     } finally {
@@ -235,22 +275,24 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
     promptOpen = true;
     showMainWindow();
     try {
-      const choice = await AlertDialog.show({
-        title: store.t("tray_first_close-title"),
-        description: store.t("tray_first_close-description"),
-        actions: [
-          { id: "cancel", label: store.t("exit_warning-cancel"), role: "cancel" },
-          { id: "minimize", label: store.t("tray_first_close-minimize") },
-          { id: "quit", label: store.t("tray_first_close-quit"), role: "destructive" },
-        ],
-        closeOnEscape: true,
+      const connectedCount = options.connectedTrackersWarning() ? countConnectedTrackers(store) : 0;
+      const choice = await openClosePrompt({
+        mode: "choose",
+        allowMinimize: true,
+        canRemember: Boolean(options.onChooseMinimizeToTray),
+        remember: false,
+        connectedCount,
       });
       if (choice.action === "minimize") {
+        if (choice.remember) {
+          await options.onChooseMinimizeToTray?.(true);
+        }
         hideMainWindow();
       } else if (choice.action === "quit") {
-        promptOpen = false;
-        await confirmQuit(false);
-        return;
+        if (choice.remember) {
+          await options.onChooseMinimizeToTray?.(false);
+        }
+        await performQuit();
       }
     } finally {
       promptOpen = false;
@@ -404,6 +446,7 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
 
   const dispose = () => {
     disposed = true;
+    resolveClosePrompt("cancel");
     for (const timer of activeTimers) clearTimeout(timer);
     activeTimers.clear();
     if (isDesktopAvailable) {
@@ -420,6 +463,9 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
 
   return {
     handleWindowCloseRequest,
+    closePrompt: () => closePromptState(),
+    setClosePromptRemember,
+    resolveClosePrompt,
     triggerReset,
     triggerTogglePause,
     dispose,

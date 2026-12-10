@@ -2319,6 +2319,7 @@ tray_first_close-title = Đóng { -app-name }?
 tray_first_close-description = Chọn hành động khi bạn đóng cửa sổ { -app-name }. Bạn có thể thay đổi tùy chọn này sau trong Cài đặt → Hành vi → Hành vi khi đóng.
 tray_first_close-minimize = Thu nhỏ xuống khay hệ thống
 tray_first_close-quit = Thoát { -app-name }
+tray_first_close-remember = Ghi nhớ lựa chọn của tôi
 settings-interface-behavior-close_behavior = Hành vi khi đóng
 settings-interface-behavior-close_behavior-description = Chọn hành động khi bạn nhấn nút đóng cửa sổ chính.
 settings-interface-behavior-close_behavior-ask = Hỏi mỗi lần

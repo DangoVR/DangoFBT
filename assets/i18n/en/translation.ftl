@@ -2443,6 +2443,7 @@ tray_first_close-title = Close { -app-name }?
 tray_first_close-description = Choose what happens when you close the { -app-name } window. You can change this later in Settings → Behavior → Close behavior.
 tray_first_close-minimize = Minimize to tray
 tray_first_close-quit = Quit { -app-name }
+tray_first_close-remember = Remember my choice
 settings-interface-behavior-close_behavior = Close behavior
 settings-interface-behavior-close_behavior-description = Choose what happens when you click the main window close button.
 settings-interface-behavior-close_behavior-ask = Ask every time

@@ -2307,6 +2307,7 @@ tray_first_close-title = { -app-name }을(를) 닫으시겠습니까?
 tray_first_close-description = { -app-name } 창을 닫을 때의 동작을 선택하세요. 나중에 설정 → 동작 → 닫기 동작에서 변경할 수 있습니다.
 tray_first_close-minimize = 트레이로 최소화
 tray_first_close-quit = { -app-name } 종료
+tray_first_close-remember = 내 선택 기억하기
 settings-interface-behavior-close_behavior = 닫기 동작
 settings-interface-behavior-close_behavior-description = 기본 창 닫기 버튼을 클릭했을 때의 동작을 선택합니다.
 settings-interface-behavior-close_behavior-ask = 매번 묻기

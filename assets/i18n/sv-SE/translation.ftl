@@ -2367,6 +2367,7 @@ tray_first_close-title = Stänga { -app-name }?
 tray_first_close-description = Välj vad som ska hända när du stänger fönstret för { -app-name }. Du kan ändra detta senare under Inställningar → Beteende → Stängningsbeteende.
 tray_first_close-minimize = Minimera till systemfältet
 tray_first_close-quit = Avsluta { -app-name }
+tray_first_close-remember = Kom ihåg mitt val
 settings-interface-behavior-close_behavior = Stängningsbeteende
 settings-interface-behavior-close_behavior-description = Välj vad som ska hända när du klickar på huvudfönstrets stängknapp.
 settings-interface-behavior-close_behavior-ask = Fråga varje gång

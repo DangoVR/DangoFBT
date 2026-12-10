@@ -2371,6 +2371,7 @@ tray_first_close-title = Suljetaanko { -app-name }?
 tray_first_close-description = Valitse, mitä tapahtuu, kun suljet { -app-name }-ikkunan. Voit muuttaa tätä myöhemmin kohdassa Asetukset → Toiminta → Sulkemistoiminta.
 tray_first_close-minimize = Pienennä ilmoitusalueelle
 tray_first_close-quit = Lopeta { -app-name }
+tray_first_close-remember = Muista valintani
 settings-interface-behavior-close_behavior = Sulkemistoiminta
 settings-interface-behavior-close_behavior-description = Valitse, mitä tapahtuu, kun napsautat pääikkunan sulkemispainiketta.
 settings-interface-behavior-close_behavior-ask = Kysy joka kerta

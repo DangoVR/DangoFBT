@@ -2435,6 +2435,7 @@ tray_first_close-title = Закрыть { -app-name }?
 tray_first_close-description = Выберите действие при закрытии окна { -app-name }. Вы сможете изменить это позже в разделе «Настройки → Поведение → Поведение при закрытии».
 tray_first_close-minimize = Свернуть в трей
 tray_first_close-quit = Выйти из { -app-name }
+tray_first_close-remember = Запомнить мой выбор
 settings-interface-behavior-close_behavior = Действие при закрытии
 settings-interface-behavior-close_behavior-description = Выберите действие при нажатии кнопки закрытия главного окна.
 settings-interface-behavior-close_behavior-ask = Спрашивать каждый раз

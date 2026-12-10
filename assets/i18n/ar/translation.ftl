@@ -2462,6 +2462,7 @@ tray_first_close-title = هل تريد إغلاق { -app-name }؟
 tray_first_close-description = اختر ما يحدث عند إغلاق نافذة { -app-name }. يمكنك تغيير هذا لاحقًا من الإعدادات ← السلوك ← سلوك الإغلاق.
 tray_first_close-minimize = تصغير إلى شريط النظام
 tray_first_close-quit = إنهاء { -app-name }
+tray_first_close-remember = تذكّر اختياري
 settings-interface-behavior-close_behavior = سلوك الإغلاق
 settings-interface-behavior-close_behavior-description = اختر ما يحدث عند النقر على زر إغلاق النافذة الرئيسية.
 settings-interface-behavior-close_behavior-ask = السؤال في كل مرة

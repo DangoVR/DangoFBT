@@ -1,0 +1,2 @@
+import "./closePromptPreferences";
+import "../../../App";

@@ -2370,6 +2370,7 @@ tray_first_close-title = לסגור את { -app-name }?
 tray_first_close-description = בחר מה יקרה בעת סגירת החלון של { -app-name }. ניתן לשנות זאת מאוחר יותר תחת הגדרות ← התנהגות ← התנהגות בסגירה.
 tray_first_close-minimize = מזעור למגש המערכת
 tray_first_close-quit = יציאה מ-{ -app-name }
+tray_first_close-remember = זכור את הבחירה שלי
 settings-interface-behavior-close_behavior = התנהגות בסגירה
 settings-interface-behavior-close_behavior-description = בחר מה יקרה בעת לחיצה על כפתור הסגירה של החלון הראשי.
 settings-interface-behavior-close_behavior-ask = שאל בכל פעם

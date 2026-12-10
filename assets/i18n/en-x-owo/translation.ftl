@@ -2373,6 +2373,7 @@ tray_first_close-title = Cwose { -app-name }?
 tray_first_close-description = Choose what happens when you cwose the { -app-name } window~ You can change this watew in Settings → Behaviow → Cwose behaviow.
 tray_first_close-minimize = Minimize to tway
 tray_first_close-quit = Quit { -app-name }
+tray_first_close-remember = Wemembew my choice
 settings-interface-behavior-close_behavior = Cwose behaviow
 settings-interface-behavior-close_behavior-description = Choose what happens when you cwick the main window cwose button~
 settings-interface-behavior-close_behavior-ask = Ask evewy time

@@ -2309,6 +2309,7 @@ tray_first_close-title = 關閉 { -app-name }？
 tray_first_close-description = 選擇關閉 { -app-name } 視窗時的行為。您之後可在「設定 → 行為 → 關閉行為」中變更。
 tray_first_close-minimize = 最小化至系統匣
 tray_first_close-quit = 結束 { -app-name }
+tray_first_close-remember = 記住我的選擇
 settings-interface-behavior-close_behavior = 關閉行為
 settings-interface-behavior-close_behavior-description = 選擇按下主視窗關閉按鈕時的動作。
 settings-interface-behavior-close_behavior-ask = 每次詢問

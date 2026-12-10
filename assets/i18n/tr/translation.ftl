@@ -2371,6 +2371,7 @@ tray_first_close-title = { -app-name } kapatılsın mı?
 tray_first_close-description = { -app-name } penceresini kapattığınızda ne olacağını seçin. Bunu daha sonra Ayarlar → Davranış → Kapatma davranışı bölümünden değiştirebilirsiniz.
 tray_first_close-minimize = Sistem tepsisine küçült
 tray_first_close-quit = { -app-name } uygulamasından çık
+tray_first_close-remember = Seçimimi hatırla
 settings-interface-behavior-close_behavior = Kapatma davranışı
 settings-interface-behavior-close_behavior-description = Ana pencere kapatma düğmesine tıkladığınızda ne olacağını seçin.
 settings-interface-behavior-close_behavior-ask = Her seferinde sor

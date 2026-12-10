@@ -2386,6 +2386,7 @@ tray_first_close-title = Κλείσιμο του { -app-name };
 tray_first_close-description = Επιλέξτε τι θα συμβαίνει όταν κλείνετε το παράθυρο του { -app-name }. Μπορείτε να το αλλάξετε αργότερα από Ρυθμίσεις → Συμπεριφορά → Συμπεριφορά κλεισίματος.
 tray_first_close-minimize = Ελαχιστοποίηση στην περιοχή ειδοποιήσεων
 tray_first_close-quit = Έξοδος από το { -app-name }
+tray_first_close-remember = Απομνημόνευση της επιλογής μου
 settings-interface-behavior-close_behavior = Συμπεριφορά κλεισίματος
 settings-interface-behavior-close_behavior-description = Επιλέξτε τι θα συμβαίνει όταν κάνετε κλικ στο κουμπί κλεισίματος του κύριου παραθύρου.
 settings-interface-behavior-close_behavior-ask = Ερώτηση κάθε φορά

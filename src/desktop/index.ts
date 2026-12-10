@@ -9,6 +9,10 @@ export {
   type SlimeAudioController,
 } from "./audio";
 export {
+  CloseConfirmDialog,
+  type CloseConfirmDialogProps,
+} from "./CloseConfirmDialog";
+export {
   countConnectedTrackers,
   formatNshShortcut,
   isWindowForeground,
@@ -16,6 +20,9 @@ export {
   readStartOnBoot,
   setupDesktopIntegrations,
   syncStartOnBoot,
+  type ClosePromptAction,
+  type ClosePromptMode,
+  type ClosePromptState,
   type DesktopIntegrationHandle,
   type DesktopIntegrationOptions,
 } from "./trayAndLifecycle";

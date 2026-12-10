@@ -2397,6 +2397,7 @@ tray_first_close-title = Zatvoriti { -app-name }?
 tray_first_close-description = Odaberite što se događa kada zatvorite prozor aplikacije { -app-name }. To možete kasnije promijeniti u Postavke → Ponašanje → Ponašanje pri zatvaranju.
 tray_first_close-minimize = Minimiziraj u sistemsku traku
 tray_first_close-quit = Izađi iz aplikacije { -app-name }
+tray_first_close-remember = Zapamti moj odabir
 settings-interface-behavior-close_behavior = Ponašanje pri zatvaranju
 settings-interface-behavior-close_behavior-description = Odaberite što se događa kada kliknete gumb za zatvaranje glavnog prozora.
 settings-interface-behavior-close_behavior-ask = Pitaj svaki put

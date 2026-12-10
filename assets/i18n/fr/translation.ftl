@@ -2376,6 +2376,7 @@ tray_first_close-title = Fermer { -app-name } ?
 tray_first_close-description = Choisissez ce qui se passe lorsque vous fermez la fenêtre de { -app-name }. Vous pourrez modifier ce choix plus tard dans Paramètres → Comportement → Comportement à la fermeture.
 tray_first_close-minimize = Réduire dans la zone de notification
 tray_first_close-quit = Quitter { -app-name }
+tray_first_close-remember = Mémoriser mon choix
 settings-interface-behavior-close_behavior = Comportement à la fermeture
 settings-interface-behavior-close_behavior-description = Choisissez ce qui se passe lorsque vous cliquez sur le bouton de fermeture de la fenêtre principale.
 settings-interface-behavior-close_behavior-ask = Demander à chaque fois

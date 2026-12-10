@@ -2400,6 +2400,7 @@ tray_first_close-title = Zamknąć { -app-name }?
 tray_first_close-description = Wybierz, co ma się stać po zamknięciu okna { -app-name }. Możesz to zmienić później w Ustawienia → Zachowanie → Zachowanie przy zamykaniu.
 tray_first_close-minimize = Minimalizuj do zasobnika
 tray_first_close-quit = Zakończ { -app-name }
+tray_first_close-remember = Zapamiętaj mój wybór
 settings-interface-behavior-close_behavior = Zachowanie przy zamykaniu
 settings-interface-behavior-close_behavior-description = Wybierz, co ma się stać po kliknięciu przycisku zamknięcia głównego okna.
 settings-interface-behavior-close_behavior-ask = Pytaj za każdym razem

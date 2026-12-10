@@ -2292,6 +2292,7 @@ tray_first_close-title = { -app-name } を終了しますか？
 tray_first_close-description = { -app-name } ウィンドウを閉じたときの動作を選択してください。この設定は後から「設定 → 動作 → 閉じたときの動作」で変更できます。
 tray_first_close-minimize = トレイに最小化
 tray_first_close-quit = { -app-name } を終了
+tray_first_close-remember = 選択を記憶する
 settings-interface-behavior-close_behavior = 閉じたときの動作
 settings-interface-behavior-close_behavior-description = メインウィンドウの閉じるボタンをクリックしたときの動作を選択します。
 settings-interface-behavior-close_behavior-ask = 毎回確認する

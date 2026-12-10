@@ -2356,6 +2356,7 @@ tray_first_close-title = { -app-name } schließen?
 tray_first_close-description = Wählen Sie aus, was beim Schließen des { -app-name }-Fensters passiert. Sie können dies später unter Einstellungen → Verhalten → Schließverhalten ändern.
 tray_first_close-minimize = In den Infobereich minimieren
 tray_first_close-quit = { -app-name } beenden
+tray_first_close-remember = Meine Auswahl merken
 settings-interface-behavior-close_behavior = Schließverhalten
 settings-interface-behavior-close_behavior-description = Wählen Sie aus, was passiert, wenn Sie auf die Schließen-Schaltfläche des Hauptfensters klicken.
 settings-interface-behavior-close_behavior-ask = Jedes Mal fragen

@@ -2429,6 +2429,7 @@ tray_first_close-title = Zavřít { -app-name }?
 tray_first_close-description = Vyberte, co se má stát při zavření okna { -app-name }. Toto nastavení můžete kdykoli změnit v nabídce Nastavení → Chování → Chování při zavření.
 tray_first_close-minimize = Minimalizovat do systémové lišty
 tray_first_close-quit = Ukončit { -app-name }
+tray_first_close-remember = Zapamatovat si mou volbu
 settings-interface-behavior-close_behavior = Chování při zavření
 settings-interface-behavior-close_behavior-description = Vyberte, co se má stát po kliknutí na tlačítko zavření hlavního okna.
 settings-interface-behavior-close_behavior-ask = Vždy se zeptat

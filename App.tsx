@@ -21,7 +21,7 @@ import {
   type UiLocaleSpan,
   type UiState,
 } from "./src/store";
-import { createAudioController, createResetFeedbackObserver, isWindowForeground, isWindowSurfaceVisible, readStartOnBoot, setupDesktopIntegrations, syncStartOnBoot, type SlimeAudioController } from "./src/desktop";
+import { CloseConfirmDialog, createAudioController, createResetFeedbackObserver, isWindowForeground, isWindowSurfaceVisible, readStartOnBoot, setupDesktopIntegrations, syncStartOnBoot, type SlimeAudioController } from "./src/desktop";
 import { MainLayout } from "./src/pages/shell";
 import { HomePage, parseHomeTableColumnOrder, parseHomeTableColumnWidths, parseHomeTableSort, serializeHomeTableColumnOrder, serializeHomeTableColumnWidths, serializeHomeTableSort, type PendingWifiDevice, type TrackerDetailsLookup, type WifiDeviceDecision } from "./src/pages/home";
 import { VrModePage } from "./src/pages/vr-mode";
@@ -579,10 +579,12 @@ export function App(props: AppProps) {
         closeBehavior: () => settings?.values?.()?.closeBehavior ?? "ask",
         closeWithSteamVr: () => settings?.values?.()?.closeWithSteamVr === true,
         trayBehaviorConfigured: () => settings?.values?.()?.trayBehaviorConfigured === true,
-        onChooseMinimizeToTray: (minimize) => {
-          const epoch = store.profileEpoch();
-          void settings?.set?.("minimizeToTray", minimize, epoch).catch(() => {});
-          void settings?.set?.("trayBehaviorConfigured", true, epoch).catch(() => {});
+        onChooseMinimizeToTray: async (minimize) => {
+          try {
+            await settings?.set?.("closeBehavior", minimize ? "minimize" : "quit", store.profileEpoch());
+          } catch {
+            // Best-effort persistence: never block closing/hiding if settings save fails.
+          }
         },
         connectedTrackersWarning: () => settings?.values?.()?.connectedTrackersWarning !== false,
         shortcuts: () => settings?.shortcuts?.() ?? [],
@@ -1605,6 +1607,14 @@ export function App(props: AppProps) {
           proportions?.refresh();
         }}
       />
+      <If when={desktop !== null}>
+        <CloseConfirmDialog
+          t={store.t}
+          prompt={() => desktop?.closePrompt() ?? null}
+          onRememberChange={(remember) => desktop?.setClosePromptRemember(remember)}
+          onResolve={(action) => desktop?.resolveClosePrompt(action)}
+        />
+      </If>
     </View>
   );
 }

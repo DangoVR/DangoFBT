@@ -103,8 +103,73 @@ test("desktop main window closes cleanly when minimizeToTray is false and zero t
   expect(mainWin.state()?.visible).toBe(true);
   expect(app.quit()).toBe(false);
 
-  app.onDialog((dialog) => dialog.buttons[dialog.buttons.length - 1] ?? null);
   await mainWin.pressClose();
+  await app.waitFor("id:close-confirm-dialog");
+  await app.press("id:close-confirm-quit");
+  await app.waitUntil(() => app.quit());
+  expect(app.quit()).toBe(true);
+});
+
+test("close confirmation dialog remembers minimize preference only when checked and not cancelled", async () => {
+  const app = await open("./fixtures/closePromptApp.tsx", {
+    platform: "windows",
+    locale: "en-US",
+    width: 1280,
+    height: 800,
+  });
+  await app.waitFor("main-layout");
+  const mainWin = app.window("main");
+
+  // 1. Leave "Remember my choice" unchecked and minimize -> next close still prompts.
+  await mainWin.pressClose();
+  await app.waitFor("id:close-confirm-dialog");
+  expect(app.shows("id:close-confirm-remember")).toBe(true);
+  await app.press("id:close-confirm-minimize");
+  await app.waitUntil(() => mainWin.state()?.visible === false);
+  expect(app.quit()).toBe(false);
+
+  await app.reopen();
+  await app.waitUntil(() => mainWin.state()?.visible === true);
+
+  // 2. Check "Remember my choice" then cancel -> preference must NOT be saved.
+  await mainWin.pressClose();
+  await app.waitFor("id:close-confirm-dialog");
+  await app.press("id:close-confirm-remember");
+  await app.press("id:close-confirm-cancel");
+  await app.waitUntil(() => !app.shows("id:close-confirm-dialog"));
+  expect(mainWin.state()?.visible).toBe(true);
+
+  // 3. Close again -> dialog still opens; check "Remember my choice" and minimize -> persists "minimize".
+  await mainWin.pressClose();
+  await app.waitFor("id:close-confirm-dialog");
+  await app.press("id:close-confirm-remember");
+  await app.press("id:close-confirm-minimize");
+  await app.waitUntil(() => mainWin.state()?.visible === false);
+  expect(app.quit()).toBe(false);
+
+  // 4. Re-show and press close -> hides immediately without reopening the confirmation dialog.
+  await app.reopen();
+  await app.waitUntil(() => mainWin.state()?.visible === true);
+  await mainWin.pressClose();
+  await app.waitUntil(() => mainWin.state()?.visible === false);
+  expect(app.shows("id:close-confirm-dialog")).toBe(false);
+  expect(app.quit()).toBe(false);
+});
+
+test("close confirmation dialog remembers quit preference when checked", async () => {
+  const app = await open("./fixtures/closePromptApp.tsx", {
+    platform: "windows",
+    locale: "en-US",
+    width: 1280,
+    height: 800,
+  });
+  await app.waitFor("main-layout");
+  const mainWin = app.window("main");
+
+  await mainWin.pressClose();
+  await app.waitFor("id:close-confirm-dialog");
+  await app.press("id:close-confirm-remember");
+  await app.press("id:close-confirm-quit");
   await app.waitUntil(() => app.quit());
   expect(app.quit()).toBe(true);
 });
