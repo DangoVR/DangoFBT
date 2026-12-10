@@ -25,9 +25,9 @@ In `slimevr-domain`, bone-local frames are right-handed (`+X` right, `+Y` up, `-
   - `±Y`: tibial axial rotation (around the shin's own long axis)
   - `±Z`: varus/valgus sideways bending
 - **Elbow / Forearm (`UpperArm → LowerArm`)**:
-  - `∓Z` (`-side * Z`): elbow flexion/extension
+  - Anterior-medial horizontal humeral hinge sector `[+X .. +side * Z]` (`+X` forward flexion under palms-to-thighs Standing Full Reset through `45°` neutral hang to `+side * Z` = `-(-side * Z)` medial flexion under palms-back / T-pose mounts)
   - `±Y`: forearm pronation/supination (around the forearm's own long axis)
-  - `±X`: elbow varus/valgus sideways bending
+  - `-side * Z` / `-X`: outward lateral valgus break and backward hyperextension
 
 ## 3. Joint-by-Joint Audit Table
 
@@ -41,7 +41,7 @@ In `slimevr-domain`, bone-local frames are right-handed (`+X` right, `+Y` up, `-
 | **Hip Root** (`LowerWaist → Hip`) | `swing_twist(twist=50°, swing=80°)` | Part of thoracolumbar total (`30°–45°` rot, `60°` flex) | Single-segment `50°` twist / `80°` swing is overly permissive even for 2-tracker chest+hip setups. | `swing_twist(twist=45°, swing=70°)`. |
 | **Shoulder** (`Neck → Shoulder`) | `swing_twist(twist=105°, swing=70°)` | Scapular elevation/protraction `~20°–30°` | `105°` twist allows clavicle inversion when shoulder trackers are worn. | `swing_twist(twist=60°, swing=55°)`. |
 | **Upper Arm** (`Shoulder → UpperArm`) | `hinge(±Y, -40°..+125°, dev=180°)` | Flexion/Abduction `180°`, Int Rot `70°`, Ext Rot `90°` | Ball-and-socket 3D swing is physiologically `~180°`. | Retained. |
-| **Elbow / Forearm** (`UpperArm → LowerArm`) | `hinge(∓Z, -160°..0°, dev=55°)` | Flexion `150°`, Extension `0°`, **Sideways `~0°–5°`**, **Pronation/Supination `±80°`** | `55°` cone conflates forearm rotation (clamping natural `±80°` pronation/supination) with elbow sideways bending (failing to block `55°` sideways break). | Hinge-first (`twist_about(∓Z)` `∈ [-165°, +10°]`) + residual `swing_twist_y`: elbow sideways `≤ ±22°`, forearm `Y` twist `≤ ±95°`. |
+| **Elbow / Forearm** (`UpperArm → LowerArm`) | `hinge(∓Z, -160°..0°, dev=55°)` | Flexion `150°`, Extension `0°`, **Sideways `~0°–5°`**, **Pronation/Supination `±80°`** | `55°` cone conflates forearm rotation (clamping natural `±80°` pronation/supination) with elbow sideways bending (failing to block `55°` sideways break), while fixing the hinge solely to `∓Z` crushes `+X` forward flexion under palms-to-thighs Standing Full Reset. | Pronation-invariant swing projection across the anterior-medial humeral hinge sector `α ∈ [0°, 90°]` (`+X` forward through `+side * Z` medial flexion `∈ [0°, 165°]`) + residual `swing_twist_y`: lateral valgus / backward hyperextension `≤ 22°`, forearm `Y` twist `≤ ±95°`. |
 | **Wrist** (`LowerArm → Hand`) | `swing_twist(twist=70°, swing=95°)` | Flexion `80°`, Extension `70°`, Radial/Ulnar `20°–30°` | Reasonable engineering compromise for wrist trackers. | Retained. |
 | **Fingers (Intermediate / Distal)** | `hinge(±Z, -5°..+110°, 3.0)` **(Bug: 3.0 rad = 171.9°)** | PIP/DIP Flexion `90°–110°`, Extension `0°–5°`, Sideways `~0°–3°` | **Confirmed upstream bug** (`bodypart-constraints.kt:30` omitted `* FastMath.DEG_TO_RAD`). | Fixed to `3.0°` (`rad(3.0)`) in **both** `Anatomical` and `Classic` modes. |
 | **Toes** (`Foot → Toes`) | `hinge(-X, -70°..+90°, dev=30°)` | Extension `70°–90°`, Flexion `30°–45°` | Slightly loose, minimal practical impact. | Retained. |
@@ -58,4 +58,4 @@ When sitting cross-legged, feet are close to the floor and frequently trigger th
 ## 5. Gimbal-Lock-Free Decompositions
 
 - **Ankle**: operates strictly in the intrinsic shin-local frame (`local = parent⁻¹ * child`) using Euler-free `twist_about(X)` / `twist_about(Z)` quaternion factorization (`X ∈ [-60°, +110°]`, asymmetric `Z` widening smoothly across `+35°..+85°` dorsiflexion to accommodate knee-flexed tibial twist on flat feet, `Y ≤ ±25°`), smoothstep-blended into shin-axis yaw decoupling (`l_zx.atan2(l_zz) ∈ [-25°, +25°]`) during forward-facing plantarflexion (`l_zy > 0 && l_zz > 0.15`) — completely free of `±90°` `YXZ` gimbal lock and world-`+Y` projection sign flips across external leg rotation and supine poses.
-- **Knee & Elbow**: flexion passes through `90°` and approaches `165°` when kneeling or folding arms. Both extract primary hinge flexion (`twist_about(X)` for knee, `twist_about(∓Z)` for elbow) *first*, then decompose varus/carrying swing and longitudinal `+Y` twist via `swing_twist_y()` on `flex⁻¹ * local` — avoiding both `±90°` Euler gimbal lock and `swing_twist_y()`'s `180°`-swing `1 / cos(flex / 2)` singularity across the full `0°..165°` flexion range.
+- **Knee & Elbow**: flexion passes through `90°` and approaches `165°` when kneeling or folding arms. Knee extracts primary sagittal hinge flexion (`twist_about(X)`) *first*, while Elbow extracts pronation-invariant flexion (`[0°, 165°]`) across the `[+X .. +side * Z]` anterior-medial humeral hinge sector *first*, then both decompose varus/carrying swing and longitudinal `+Y` twist via `swing_twist_y()` on `flex⁻¹ * local` — avoiding both `±90°` Euler gimbal lock and `swing_twist_y()`'s `180°`-swing `1 / cos(flex / 2)` singularity across the full `0°..165°` flexion range.
