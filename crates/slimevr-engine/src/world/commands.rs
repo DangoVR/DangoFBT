@@ -233,6 +233,9 @@ impl World {
         self.verify_autobone_sources(sink);
         self.advance_autobone_watchdogs(at, sink);
         let mut save = false;
+        let prev_reset_lifecycle = self.calibration.resets.lifecycle();
+        let prev_step_status = self.calibration.resets.step_mounting.status();
+        let prev_height_status = self.calibration.height.status();
         if let Some(kind) = self.calibration.tap_detector.take_due_reset(at) {
             let reset = match kind {
                 super::tap_detection::TapResetKind::Yaw => ResetKind::Yaw,
@@ -280,6 +283,12 @@ impl World {
                     save = true;
                 }
             }
+        }
+        if self.calibration.resets.lifecycle() != prev_reset_lifecycle
+            || self.calibration.resets.step_mounting.status() != prev_step_status
+            || self.calibration.height.status() != prev_height_status
+        {
+            self.bump_calibration_status();
         }
         if save {
             self.revisions.accepted_revision = self.changed();

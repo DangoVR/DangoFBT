@@ -719,6 +719,7 @@ impl World {
             && let Some(raw_accel) = sample.accel_mps2
         {
             let accel = self.inputs[&key].world_acceleration(raw_accel, false);
+            let prev_step = self.calibration.resets.step_mounting.status();
             self.calibration
                 .resets
                 .step_mounting
@@ -729,6 +730,9 @@ impl World {
                         acceleration: accel,
                     },
                 );
+            if self.calibration.resets.step_mounting.status() != prev_step {
+                self.bump_calibration_status();
+            }
         }
         self.update_sample_telemetry(key, sample, &obs, &display);
     }
@@ -1453,6 +1457,8 @@ impl World {
         acceleration: Option<Vector<WorldSpace>>,
         has_position: bool,
     ) {
+        let prev_height = self.calibration.height.status();
+        let prev_step = self.calibration.resets.step_mounting.status();
         if bone == Bone::Head {
             if let (Some(position), Some(rotation)) = (adjusted_position, rotation) {
                 let observation = HeightObservation { position, rotation };
@@ -1500,6 +1506,11 @@ impl World {
                     .step_mounting
                     .observe_acceleration(bone, accel_sample);
             }
+        }
+        if self.calibration.height.status() != prev_height
+            || self.calibration.resets.step_mounting.status() != prev_step
+        {
+            self.bump_calibration_status();
         }
     }
 }

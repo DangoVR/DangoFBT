@@ -895,3 +895,138 @@ fn step_mounting_look_down_to_upright_head_pitch_does_not_false_trigger_recordin
         );
     }
 }
+
+#[test]
+fn step_mounting_bumps_calibration_status_revision_across_live_phases_at_100_tps() {
+    use slimevr_domain::{ResetKind, Vector};
+
+    let smooth_step = |t: f32, duration: f32, distance: f32| -> (f32, f32) {
+        if t <= 0.0 {
+            return (0.0, 0.0);
+        }
+        if t >= duration {
+            return (distance, 0.0);
+        }
+        let u = t / duration;
+        let s = distance * (10.0 * u.powi(3) - 15.0 * u.powi(4) + 6.0 * u.powi(5));
+        let a = distance / (duration * duration) * (60.0 * u - 180.0 * u * u + 120.0 * u.powi(3));
+        (s, a)
+    };
+
+    let mut rig = Rig::new();
+    let head = channel(1, 0);
+    let chest = channel(2, 0);
+    let chest_rot = Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(0.0, 0.6, 0.0);
+
+    rig.advance(
+        0,
+        [
+            open(head, TransportOrigin::Driver),
+            open(chest, TransportOrigin::Udp),
+            driver_tracker(head, "PICO-HMD", Bone::Head),
+            registered(
+                chest,
+                HardwareTrackerId::Udp {
+                    device_mac_or_host: "01:02:03:04:05:06".into(),
+                    sensor_index: 0,
+                },
+                None,
+            ),
+            positioned_xyz(head, 0, [0.0, 1.65, 0.0], Rotation::IDENTITY),
+            WorldInput::Ingress(IngressEvent::Sample {
+                channel: chest,
+                sample: RawSample {
+                    captured_at: CaptureTime(ms(0)),
+                    pose_time: PoseTime(ms(0)),
+                    position: None,
+                    rotation: Some(RawRotation::from_wire_xyzw(chest_rot.xyzw())),
+                    accel_mps2: Some(Vector::ZERO),
+                    mag_ut: None,
+                },
+            }),
+        ],
+    );
+    let chest_key = rig
+        .core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|row| row.assigned_bone.is_none())
+        .expect("unassigned chest tracker")
+        .key;
+    let _ = rig.advance(
+        1,
+        [command(
+            1,
+            Command::AssignTracker {
+                tracker: chest_key,
+                bone: Some(Bone::UpperChest),
+                epoch: ProfileEpoch(0),
+            },
+        )],
+    );
+    let _ = rig.advance(2, [command(2, Command::Reset(ResetKind::Full))]);
+    let _ = rig.advance(4, [command(3, Command::Reset(ResetKind::MountingStep))]);
+
+    let mut last_rev = rig.core.calibration_status_revision();
+    let mut last_status = rig.core.calibration_status().step_mounting_status;
+    assert_eq!(last_status, StepMountingStatus::WaitingForMovement);
+
+    let mut saw_recording = false;
+    let mut saw_need_more = false;
+    let mut saw_error = false;
+
+    // Stream 100 TPS (10 ms) headset + tracker samples: warmup, short 0.25 m step (< 0.40 m ->
+    // NeedMoreMovement), then stand still until RECORD_TIMEOUT -> ErrorThresholdExceeded.
+    for t in (10..=16_500).step_by(10) {
+        let (sz, az) = smooth_step((t as f32 - 1_500.0) / 1000.0, 0.9, -0.25);
+        let a_sensor = chest_rot
+            .inverse()
+            .rotate_vector(Vector::<WorldSpace>::new(0.0, 0.0, az))
+            .into_space();
+        rig.advance(
+            t,
+            [
+                positioned_xyz(head, t, [0.0, 1.65, sz], Rotation::IDENTITY),
+                WorldInput::Ingress(IngressEvent::Sample {
+                    channel: chest,
+                    sample: RawSample {
+                        captured_at: CaptureTime(ms(t)),
+                        pose_time: PoseTime(ms(t)),
+                        position: None,
+                        rotation: Some(RawRotation::from_wire_xyzw(chest_rot.xyzw())),
+                        accel_mps2: Some(a_sensor),
+                        mag_ut: None,
+                    },
+                }),
+            ],
+        );
+        let status = rig.core.calibration_status().step_mounting_status;
+        let rev = rig.core.calibration_status_revision();
+        if status != last_status {
+            assert!(
+                rev != last_rev,
+                "step_mounting transitioned {last_status:?} -> {status:?} at {t} ms without bumping calibration_status_revision"
+            );
+            last_rev = rev;
+            last_status = status;
+            match status {
+                StepMountingStatus::Recording => saw_recording = true,
+                StepMountingStatus::NeedMoreMovement => saw_need_more = true,
+                StepMountingStatus::ErrorThresholdExceeded => {
+                    saw_error = true;
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    assert!(saw_recording, "expected Recording transition");
+    assert!(saw_need_more, "expected NeedMoreMovement transition");
+    assert!(saw_error, "expected ErrorThresholdExceeded on timeout");
+    assert_eq!(
+        rig.core.calibration_status().step_mounting_lifecycle,
+        ResetLifecycle::Failed
+    );
+}
