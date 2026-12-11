@@ -30,7 +30,7 @@ export {
 export { BodyProportionsScaledPage } from "./BodyProportionsScaledPage";
 export type { BodyProportionsScaledPageProps, HeightCalibrationState } from "./BodyProportionsScaledPage";
 export { BodyProportionsManualPage } from "./BodyProportionsManualPage";
-export type { BodyProportionsManualPageProps, ProportionBone, ProportionGroup, ProportionMeasurement, ProportionsFileOptions, ProportionsUpdate } from "./BodyProportionsManualPage";
+export type { BodyProportionsManualPageProps, ProportionBone, ProportionGroup, ProportionMeasurement, ProportionsFileOptions, ProportionsFormat, ProportionsImportResult, ProportionsUpdate } from "./BodyProportionsManualPage";
 export { BodyProportionsAutoPage } from "./BodyProportionsAutoPage";
 export type { BodyProportionsAutoPageProps } from "./BodyProportionsAutoPage";
 export type { CalibrationPageProps, MountingAvailability } from "./CalibrationLayout";

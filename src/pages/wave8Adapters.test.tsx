@@ -210,7 +210,7 @@ test("liveProportions resolves length, groupLength, groupRatio, and validated im
   expect(Math.abs(rebalanced.UPPER_LEG! / 0.84 - 0.6)).toBeLessThan(1e-6);
 
   const imported = parseImportedProportions(JSON.stringify({ version: 1, bones: { UPPER_LEG: 0.48, UNKNOWN: 1.0 } }), sample);
-  expect(imported).toEqual({ UPPER_LEG: 0.48 });
+  expect(Math.abs(imported.UPPER_LEG! - 0.48)).toBeLessThan(1e-6);
   expect(resolveProportionUpdate(sample, { kind: "armFromControllers" })).toEqual({ __FROM_CONTROLLERS__: 1 });
 
   let savedHeight = 1.7;

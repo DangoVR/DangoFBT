@@ -9,6 +9,7 @@ mod codec;
 mod config;
 mod legacy;
 pub mod legacy_import;
+mod proportions;
 mod registry;
 mod routing;
 
@@ -27,6 +28,9 @@ pub use config::{
 pub use legacy_import::{
     OfficialConfigBundle, OfficialConfigKind, OfficialImportError, OfficialImportSummary,
     parse_classic_vrconfig_yaml, parse_official_config_file, parse_official_json_file,
+};
+pub use proportions::{
+    BodyProportionsFormat, BodyProportionsImport, export_body_proportions, parse_body_proportions,
 };
 pub use registry::{
     CalibrationState, DongleKey, DongleRegistry, HandSlotClass, OverviewBuilder,

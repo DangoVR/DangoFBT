@@ -627,7 +627,9 @@ export function App(props: AppProps) {
         finishAutoBoneRecording: (jobId) => nativeHandle.session.finishAutoboneRecording(jobId),
         cancelAutoBone: (jobId) => nativeHandle.session.cancelAutobone(jobId),
         applyAutoBone: (jobId, epoch) => nativeHandle.session.applyAutobone(jobId, epoch),
-        exportProportions: (json) => nativeHandle.session.exportProportions(json),
+        pickExportFile: ({ suggestedName }) =>
+          nativeHandle.session.pickSaveFile(store.t("calibration-proportions-export_title"), suggestedName, "json"),
+        exportProportions: (json, path, format) => nativeHandle.session.exportProportions(json, path, format),
       })
     : undefined;
   proportionsRef = proportions;

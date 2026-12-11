@@ -8,6 +8,7 @@ use slimevr_domain::{
     TrackerStatus,
 };
 use slimevr_host::LogLevel;
+use slimevr_state::{BodyProportionsFormat, export_body_proportions};
 
 use super::SlimeEngineSession;
 use super::formatters::{
@@ -329,20 +330,28 @@ impl SlimeEngineSession {
         Ok(self.get_user_proportions_impl())
     }
 
-    pub(super) fn export_proportions_impl(&self, json_body: String) -> Result<String, String> {
-        let dir = self.config.directory();
-        fs::create_dir_all(dir)
-            .map_err(|error| format!("could not create {}: {error}", dir.display()))?;
-        let path = dir.join("body-proportions.json");
-        fs::write(&path, json_body.as_bytes())
-            .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+    pub(super) fn export_proportions_impl(
+        &self,
+        json_body: String,
+        path: String,
+        format: String,
+    ) -> Result<String, String> {
+        let format = match format.as_str() {
+            "current" => BodyProportionsFormat::Current,
+            "v21" => BodyProportionsFormat::LegacyV21,
+            _ => return Err("unknown body proportions export format".to_owned()),
+        };
+        let output =
+            export_body_proportions(&json_body, format).map_err(|error| error.to_string())?;
+        fs::write(&path, output.as_bytes())
+            .map_err(|error| format!("could not write {path}: {error}"))?;
         if let Some(engine) = self.overview.borrow().bridge.engine() {
             engine.push_log(
                 LogLevel::Info,
                 "proportions",
-                format!("Exported body proportions to {}", path.display()),
+                format!("Exported body proportions to {path}"),
             );
         }
-        Ok(path.display().to_string())
+        Ok(path)
     }
 }

@@ -7,7 +7,7 @@ use super::json::{
     encode_object, float, get_float, object, parse_object, read_version, take_object,
 };
 
-const DEFAULT_USER_HEIGHT: f32 = 1.6;
+pub(crate) const DEFAULT_USER_HEIGHT: f32 = 1.6;
 pub(crate) const MIN_USER_HEIGHT: f32 = 0.9;
 
 /// Height and measurements (`user/<name>.json`).
@@ -109,7 +109,7 @@ impl UserProfile {
     }
 }
 
-pub(super) fn proportion_fields(p: &mut SkeletonProportions) -> [(&'static str, &mut f32); 17] {
+pub(crate) fn proportion_fields(p: &mut SkeletonProportions) -> [(&'static str, &mut f32); 17] {
     [
         ("NECK", &mut p.neck),
         ("UPPER_CHEST", &mut p.upper_chest),

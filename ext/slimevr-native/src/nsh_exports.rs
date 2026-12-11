@@ -528,9 +528,24 @@ impl SlimeEngineSession {
         self.apply_autobone_impl(job_id, epoch)
     }
 
-    /// Saves exported body proportions JSON into `<config_dir>/body-proportions.json`.
-    pub fn export_proportions(&self, json_body: String) -> Result<String, String> {
-        self.export_proportions_impl(json_body)
+    /// Converts legacy or current body proportions into current skeleton measurements.
+    pub fn parse_proportions(json_body: String, eye_height: f32) -> Result<JsonValue, String> {
+        let imported = slimevr_state::parse_body_proportions(&json_body, eye_height)
+            .map_err(|error| error.to_string())?;
+        Ok(serde_json::json!({
+            "bones": imported.bones,
+            "legacy": imported.legacy,
+        }))
+    }
+
+    /// Saves current or v21 body proportions JSON to the selected file.
+    pub fn export_proportions(
+        &self,
+        json_body: String,
+        path: String,
+        format: String,
+    ) -> Result<String, String> {
+        self.export_proportions_impl(json_body, path, format)
     }
 
     /// Returns discovered unapproved Wi-Fi trackers waiting for an explicit decision.

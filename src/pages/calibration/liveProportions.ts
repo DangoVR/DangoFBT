@@ -1,10 +1,13 @@
 import { cleanup, computed, effect, Picker, signal } from "nsh";
+import { SlimeEngineSession } from "slimevr-native";
 import type { EngineStore, ProfileEpoch } from "../../store";
 import type {
   ProportionBone,
   ProportionGroup,
   ProportionMeasurement,
   ProportionsFileOptions,
+  ProportionsFormat,
+  ProportionsImportResult,
   ProportionsUpdate,
 } from "./BodyProportionsManualPage";
 import type { HeightCalibrationState } from "./BodyProportionsScaledPage";
@@ -122,7 +125,8 @@ export interface NativeProportionsAdapter {
   finishAutoBoneRecording?(jobId: number): unknown;
   cancelAutoBone?(jobId: number): unknown;
   applyAutoBone?(jobId: number, epoch: number): unknown;
-  exportProportions?(json: string): string | Promise<string>;
+  exportProportions?(json: string, path: string, format: ProportionsFormat): string | Promise<string>;
+  pickExportFile?(options: ProportionsFileOptions): Promise<string | null>;
   pickImportFile?(): Promise<string | null>;
 }
 
@@ -143,8 +147,8 @@ export interface LiveProportionsHandle {
   onApplyAutoBone: (event: { jobId: number; epoch: ProfileEpoch | null }) => Promise<void>;
   onChangeProportions: (event: { update: ProportionsUpdate; epoch: ProfileEpoch | null }) => Promise<void>;
   onResetDefaults: (event: { epoch: ProfileEpoch | null }) => Promise<void>;
-  onExport: (options: ProportionsFileOptions) => Promise<void>;
-  onImport: (options: ProportionsFileOptions) => Promise<void>;
+  onExport: (options: ProportionsFileOptions) => Promise<string | null>;
+  onImport: (options: ProportionsFileOptions) => Promise<ProportionsImportResult | null>;
   refresh: () => void;
   dispose: () => void;
 }
@@ -445,92 +449,31 @@ export function resolveProportionUpdate(
   return updates;
 }
 
-const SKELETON_BONE_BY_ID: Readonly<Record<number, ProportionBone>> = {
-  1: "NECK",
-  2: "UPPER_CHEST",
-  3: "LOWER_CHEST",
-  4: "UPPER_WAIST",
-  5: "LOWER_WAIST",
-  6: "HIP",
-  7: "HIPS_WIDTH",
-  8: "UPPER_LEG",
-  9: "LOWER_LEG",
-  10: "FOOT_LENGTH",
-  11: "FOOT_SHIFT",
-  12: "SHOULDERS_DISTANCE",
-  13: "SHOULDERS_WIDTH",
-  14: "UPPER_ARM",
-  15: "LOWER_ARM",
-  16: "HAND",
-};
-
-/** Parses an exported proportions JSON payload into validated bone lengths. */
+/** Parses a proportions file with the native codec and clamps it to the editor's ranges. */
 export function parseImportedProportions(
   rawJson: string,
   measurements: readonly ProportionMeasurement[],
+  eyeHeight = 0,
 ): Record<string, number> {
-  const parsed: unknown = JSON.parse(rawJson);
-  if (!parsed || typeof parsed !== "object") {
-    throw new Error("Invalid body proportions JSON file.");
-  }
-  const obj = parsed as Record<string, unknown>;
+  return importedProportions(rawJson, measurements, eyeHeight).bones;
+}
+
+function importedProportions(
+  rawJson: string,
+  measurements: readonly ProportionMeasurement[],
+  eyeHeight: number,
+): { bones: Record<string, number>; legacy: boolean } {
+  const parsed = SlimeEngineSession.parseProportions(rawJson, eyeHeight) as { bones: Record<string, number>; legacy: boolean };
   const byBone = new Map(measurements.map((row) => [row.bone, row] as const));
-  const updates: Record<string, number> = {};
-
-  if ("skeletonParts" in obj) {
-    if (!Array.isArray(obj.skeletonParts) || obj.skeletonParts.length === 0) {
-      throw new Error("Invalid body proportions JSON file: skeletonParts must be a non-empty array.");
-    }
-    for (const entry of obj.skeletonParts) {
-      if (!entry || typeof entry !== "object") {
-        throw new Error("Invalid entry in skeletonParts.");
-      }
-      const part = entry as Record<string, unknown>;
-      let boneName: ProportionBone | undefined;
-      if (typeof part.bone === "string") {
-        if (part.bone === "NONE") continue;
-        if (byBone.has(part.bone as ProportionBone)) {
-          boneName = part.bone as ProportionBone;
-        } else {
-          throw new Error(`Unrecognized skeleton bone: ${part.bone}.`);
-        }
-      } else if (typeof part.bone === "number" && Number.isInteger(part.bone)) {
-        if (part.bone === 0) continue;
-        boneName = SKELETON_BONE_BY_ID[part.bone];
-        if (!boneName) {
-          throw new Error(`Unrecognized skeleton bone ID: ${part.bone}.`);
-        }
-      } else {
-        throw new Error("Invalid skeletonParts bone identifier.");
-      }
-      const row = byBone.get(boneName);
-      if (!row) continue;
-      if (typeof part.value !== "number" || !Number.isFinite(part.value)) {
-        throw new Error(`Invalid measurement for ${boneName}.`);
-      }
-      updates[boneName] = Math.max(row.minMetres, Math.min(row.maxMetres, part.value));
-    }
-    if (Object.keys(updates).length === 0) {
-      throw new Error("The selected file does not contain any recognized body proportions.");
-    }
-    return updates;
-  }
-
-  const source = obj.bones && typeof obj.bones === "object"
-    ? obj.bones as Record<string, unknown>
-    : obj;
-  for (const [bone, value] of Object.entries(source)) {
+  const bones: Record<string, number> = {};
+  for (const [bone, value] of Object.entries(parsed.bones)) {
     const row = byBone.get(bone as ProportionBone);
-    if (!row) continue;
-    if (typeof value !== "number" || !Number.isFinite(value)) {
-      throw new Error(`Invalid measurement for ${bone}.`);
-    }
-    updates[bone] = Math.max(row.minMetres, Math.min(row.maxMetres, value));
+    if (row) bones[bone] = Math.max(row.minMetres, Math.min(row.maxMetres, value));
   }
-  if (Object.keys(updates).length === 0) {
+  if (Object.keys(bones).length === 0) {
     throw new Error("The selected file does not contain any recognized body proportions.");
   }
-  return updates;
+  return { bones, legacy: parsed.legacy };
 }
 
 async function defaultPickImportFile(): Promise<string | null> {
@@ -802,32 +745,39 @@ export function createLiveProportionsAdapter(adapter: NativeProportionsAdapter):
       commitSnapshot(activeEpoch, parseUserProportionsSnapshot(result));
     },
 
-    async onExport({ epoch }) {
-      requireEpoch(epoch);
+    async onExport(options) {
+      const activeEpoch = requireEpoch(options.epoch);
       const current = snapshot();
       if (!current) throw new Error("Body proportions are unavailable.");
-      if (!adapter.exportProportions) throw new Error("Exporting body proportions is unavailable.");
+      if (!adapter.exportProportions || !adapter.pickExportFile) {
+        throw new Error("Exporting body proportions is unavailable.");
+      }
+      const format = options.format ?? "current";
+      const path = await adapter.pickExportFile({ ...options, format });
+      if (path === null) return null;
+      requireEpoch(activeEpoch);
       const bones: Record<string, number> = {};
       for (const row of current.measurements) bones[row.bone] = row.metres;
       const payload = JSON.stringify(
-        { version: 1, eyeHeightMetres: current.eyeHeightMetres, bones },
+        { version: 2, eyeHeightMetres: current.eyeHeightMetres, bones },
         null,
         2,
       );
-      await adapter.exportProportions(payload);
+      return adapter.exportProportions(payload, path, format);
     },
 
     async onImport({ epoch }) {
       const activeEpoch = requireEpoch(epoch);
+      if (!snapshot()) throw new Error("Body proportions are unavailable.");
+      const raw = await (adapter.pickImportFile ?? defaultPickImportFile)();
+      if (raw === null) return null;
+      requireEpoch(activeEpoch);
       const current = snapshot();
       if (!current) throw new Error("Body proportions are unavailable.");
-      const raw = await (adapter.pickImportFile ?? defaultPickImportFile)();
-      if (raw === null) return;
-      // Re-check epoch after file picker closes.
-      requireEpoch(activeEpoch);
-      const updates = parseImportedProportions(raw, current.measurements);
-      const result = await adapter.setBoneProportions(updates, false, activeEpoch);
+      const parsed = importedProportions(raw, current.measurements, current.eyeHeightMetres ?? 0);
+      const result = await adapter.setBoneProportions(parsed.bones, false, activeEpoch);
       commitSnapshot(activeEpoch, parseUserProportionsSnapshot(result));
+      return { legacy: parsed.legacy };
     },
 
     refresh,

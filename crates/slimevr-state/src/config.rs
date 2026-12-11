@@ -30,4 +30,6 @@ pub use ui_fields::{OscBridgeMode, OscBridgeSettings, UiSettingValue};
 pub use user::UserProfile;
 
 pub(crate) use json::{bone_name, float, parse_bone};
-pub(crate) use user::{MIN_USER_HEIGHT, migrate_legacy_foot_distance};
+pub(crate) use user::{
+    DEFAULT_USER_HEIGHT, MIN_USER_HEIGHT, migrate_legacy_foot_distance, proportion_fields,
+};

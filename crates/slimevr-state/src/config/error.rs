@@ -25,7 +25,7 @@ impl ConfigError {
         self.path.as_deref()
     }
 
-    pub(super) fn schema(message: &'static str) -> Self {
+    pub(crate) fn schema(message: &'static str) -> Self {
         Self {
             path: None,
             cause: ConfigFailure::Schema(message),

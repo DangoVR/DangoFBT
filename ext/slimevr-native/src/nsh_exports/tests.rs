@@ -384,6 +384,85 @@ impl Drop for TestConfigDir {
 }
 
 #[test]
+fn proportions_export_writes_the_selected_path_without_touching_the_config_copy() {
+    let config = TestConfigDir::new();
+    let destination = TestConfigDir::new();
+    let session = config.session();
+    let selected = destination.0.join("chosen-proportions.json");
+    let config_copy = config.0.join("body-proportions.json");
+    fs::write(&config_copy, "keep this config copy").unwrap();
+    let raw =
+        r#"{"eyeHeightMetres":1.7,"bones":{"NECK":0.12,"LOWER_LEG":0.4,"FOOT_DISTANCE":0.08}}"#;
+
+    let saved = session
+        .export_proportions(
+            raw.to_owned(),
+            selected.display().to_string(),
+            "current".to_owned(),
+        )
+        .unwrap();
+    assert_eq!(saved, selected.display().to_string());
+    let exported: JsonValue =
+        serde_json::from_str(&fs::read_to_string(&selected).unwrap()).unwrap();
+    assert_eq!(exported["version"], 2);
+    assert_eq!(exported["bones"]["NECK"], json!(0.12));
+    assert_eq!(exported["bones"]["LOWER_LEG"], json!(0.4));
+    assert_eq!(exported["bones"]["FOOT_DISTANCE"], json!(0.08));
+    assert_eq!(
+        fs::read_to_string(config_copy).unwrap(),
+        "keep this config copy"
+    );
+
+    session
+        .export_proportions(raw.to_owned(), saved, "v21".to_owned())
+        .unwrap();
+    let converted =
+        slimevr_state::parse_body_proportions(&fs::read_to_string(selected).unwrap(), 1.7).unwrap();
+    assert!((converted.bones["NECK"] - 0.12).abs() < 1e-6);
+    assert!((converted.bones["LOWER_LEG"] + converted.bones["FOOT_DISTANCE"] - 0.48).abs() < 1e-6);
+}
+
+#[test]
+fn proportions_export_reports_validation_and_write_errors_without_overwriting() {
+    let directory = TestConfigDir::new();
+    let session = directory.session();
+    let selected = directory.0.join("chosen-proportions.json");
+    let path = selected.display().to_string();
+    fs::write(&selected, "keep these proportions").unwrap();
+    for (raw, format) in [
+        ("not json", "current"),
+        (r#"{"bones":{"NECK":-1}}"#, "current"),
+        (r#"{"bones":{"NECK":0.12}}"#, "unknown"),
+    ] {
+        assert!(
+            session
+                .export_proportions(raw.to_owned(), path.clone(), format.to_owned())
+                .is_err()
+        );
+        assert_eq!(
+            fs::read_to_string(&selected).unwrap(),
+            "keep these proportions"
+        );
+    }
+    let error = session
+        .export_proportions(
+            r#"{"bones":{"NECK":0.12}}"#.to_owned(),
+            directory.0.display().to_string(),
+            "current".to_owned(),
+        )
+        .unwrap_err();
+    assert!(error.contains("could not write"), "{error}");
+    assert!(
+        error.contains(&directory.0.display().to_string()),
+        "{error}"
+    );
+    assert_eq!(
+        fs::read_to_string(selected).unwrap(),
+        "keep these proportions"
+    );
+}
+
+#[test]
 fn active_engine_settings_profiles_and_devices_round_trip() {
     use slimevr_host::{HostOptions, RunningServer};
     let directory = TestConfigDir::new();
@@ -874,10 +953,19 @@ fn wave8_exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
         .set_bone_proportions(json!({ "NECK": 0.12 }), false, cur_epoch)
         .unwrap();
     assert_eq!(edited["customProportions"], json!(true));
+    let selected_export = directory.0.join("exported-proportions.json");
     let export_path = session
-        .export_proportions(r#"{"version":1}"#.into())
+        .export_proportions(
+            r#"{"version":2,"bones":{"NECK":0.12,"FOOT_DISTANCE":0.08}}"#.into(),
+            selected_export.display().to_string(),
+            "current".into(),
+        )
         .unwrap();
-    assert!(std::path::Path::new(&export_path).is_file());
+    assert_eq!(export_path, selected_export.display().to_string());
+    let exported: JsonValue =
+        serde_json::from_str(&fs::read_to_string(export_path).unwrap()).unwrap();
+    assert_eq!(exported["version"], 2);
+    assert_eq!(exported["bones"]["NECK"], json!(0.12));
 
     // Continuous Calibration toggle + bypass + connection health smoke check
     let cc = session.set_continuous_calibration_enabled(true).unwrap();

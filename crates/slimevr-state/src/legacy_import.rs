@@ -265,9 +265,12 @@ pub fn parse_official_json_file(
         bundle
             .user_profiles
             .insert(stem, UserProfile::from_json(raw)?);
-    } else if (obj.contains_key("eyeHeightMetres") && obj.contains_key("measurements"))
+    } else if obj.contains_key("measurements")
         || obj.contains_key("skeletonParts")
         || obj.contains_key("bones")
+        || obj
+            .keys()
+            .any(|bone| crate::proportions::is_current_bone(bone))
     {
         bundle
             .user_profiles
@@ -295,28 +298,6 @@ pub fn parse_official_json_file(
     Ok(bundle)
 }
 
-fn skeleton_bone_from_id(id: i32) -> Option<&'static str> {
-    match id {
-        1 => Some("NECK"),
-        2 => Some("UPPER_CHEST"),
-        3 => Some("LOWER_CHEST"),
-        4 => Some("UPPER_WAIST"),
-        5 => Some("LOWER_WAIST"),
-        6 => Some("HIP"),
-        7 => Some("HIPS_WIDTH"),
-        8 => Some("UPPER_LEG"),
-        9 => Some("LOWER_LEG"),
-        10 => Some("FOOT_LENGTH"),
-        11 => Some("FOOT_SHIFT"),
-        12 => Some("SHOULDERS_DISTANCE"),
-        13 => Some("SHOULDERS_WIDTH"),
-        14 => Some("UPPER_ARM"),
-        15 => Some("LOWER_ARM"),
-        16 => Some("HAND"),
-        _ => None,
-    }
-}
-
 fn parse_exported_proportions(obj: &Object) -> Result<UserProfile, ConfigError> {
     let mut user = UserProfile::default();
     if let Some(eye_h) = obj.get("eyeHeightMetres").and_then(legacy_float)
@@ -324,50 +305,14 @@ fn parse_exported_proportions(obj: &Object) -> Result<UserProfile, ConfigError> 
     {
         user.set_user_height(eye_h)?;
     }
-    let mut updates: Vec<(&str, f32)> = Vec::new();
-    if let Some(parts) = obj.get("skeletonParts").and_then(Value::as_array) {
-        for item in parts {
-            let Some(row) = item.as_object() else {
-                continue;
-            };
-            let bone = row.get("bone").and_then(|val| {
-                val.as_str()
-                    .or_else(|| legacy_int(val).and_then(skeleton_bone_from_id))
-            });
-            let Some(bone) = bone.filter(|name| *name != "NONE") else {
-                continue;
-            };
-            if let Some(metres) = row.get("value").and_then(legacy_float) {
-                updates.push((bone, metres));
-            }
-        }
-    } else if let Some(bones) = obj.get("bones").and_then(Value::as_object) {
-        for (bone, value) in bones {
-            if let Some(metres) = legacy_float(value) {
-                updates.push((bone.as_str(), metres));
-            }
-        }
-    } else if let Some(items) = obj.get("measurements").and_then(Value::as_array) {
-        for item in items {
-            if let Some(row) = item.as_object()
-                && let (Some(bone), Some(metres)) = (
-                    row.get("bone").and_then(Value::as_str),
-                    row.get("metres").and_then(legacy_float),
-                )
-            {
-                updates.push((bone, metres));
-            }
-        }
-    }
-    if !updates.is_empty() {
-        let mut owned: BTreeMap<String, f32> = updates
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v))
-            .collect();
-        config::migrate_legacy_foot_distance(&mut owned, user.user_height);
-        let pairs: Vec<(&str, f32)> = owned.iter().map(|(k, &v)| (k.as_str(), v)).collect();
-        user.set_proportions(&pairs, false)?;
-    }
+    let imported = crate::proportions::parse_body_proportions_object(obj, user.user_height)?;
+    user.set_proportions_iter(
+        imported
+            .bones
+            .iter()
+            .map(|(bone, &value)| (bone.as_str(), value)),
+        false,
+    )?;
     Ok(user)
 }
 

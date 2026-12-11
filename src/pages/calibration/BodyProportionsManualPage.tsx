@@ -1,7 +1,7 @@
 import { computed, Scroll, signal, Text, View, type JSX } from "nsh";
 import { createResetCountdown, type ResetCountdownAudio } from "../../lib/resetCountdown";
 import type { ProfileEpoch, Translate } from "../../store";
-import { AlertDialog, Button, Collapsible, IconButton, Tooltip } from "../../ui";
+import { AlertDialog, Button, Collapsible, IconButton, Select, Tooltip } from "../../ui";
 import { CalibrationError, createCalibrationAction, goBack, goNext, type CalibrationPageProps } from "./CalibrationLayout";
 
 /** SolarXR proportion names, rather than the left/right bones resolved by the solver. */
@@ -24,10 +24,17 @@ export type ProportionsUpdate =
   | { kind: "groupRatio"; group: ProportionGroup; bone: ProportionBone; ratio: number }
   | { kind: "armFromControllers" };
 
+export type ProportionsFormat = "current" | "v21";
+
+export interface ProportionsImportResult {
+  readonly legacy: boolean;
+}
+
 export interface ProportionsFileOptions {
   readonly suggestedName: "body-proportions.json";
   readonly mimeType: "application/json";
   readonly epoch: ProfileEpoch | null;
+  readonly format?: ProportionsFormat;
 }
 
 export interface BodyProportionsManualPageProps extends CalibrationPageProps {
@@ -41,9 +48,9 @@ export interface BodyProportionsManualPageProps extends CalibrationPageProps {
   onChangeProportions?: (event: { update: ProportionsUpdate; epoch: ProfileEpoch | null }) => void | Promise<void>;
   onResetDefaults?: (event: { epoch: ProfileEpoch | null }) => void | Promise<void>;
   /** Select, validate and apply a versioned body-proportions JSON file to the active profile. */
-  onImport?: (options: ProportionsFileOptions) => void | Promise<void>;
+  onImport?: (options: ProportionsFileOptions) => ProportionsImportResult | null | void | Promise<ProportionsImportResult | null | void>;
   /** Save a versioned body-proportions JSON file for the active profile. */
-  onExport?: (options: ProportionsFileOptions) => void | Promise<void>;
+  onExport?: (options: ProportionsFileOptions) => string | null | void | Promise<string | null | void>;
   /** Full reset countdown delay in milliseconds (defaults to 3000 ms). */
   fullResetDelayMs?: number | (() => number | undefined);
   /** Desktop audio cue player for reset countdowns. */
@@ -227,6 +234,13 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
   const grouped = signal(false);
   const precise = signal(false);
   const fullResetPending = signal(false);
+  const exportFormat = signal<ProportionsFormat>("current");
+  const transferring = signal<"import" | "export" | null>(null);
+  const transferResult = signal<
+    { epoch: ProfileEpoch | null; kind: "import"; legacy: boolean }
+    | { epoch: ProfileEpoch | null; kind: "export"; path: string }
+    | null
+  >(null);
   const action = createCalibrationAction();
   const t: Translate = (key, args) => props.store.t(key, args);
   const epoch = () => props.store.profileEpoch();
@@ -240,6 +254,13 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
     const meters = props.heightMetres;
     return meters == null ? "—" : `${(meters * 100).toFixed(1)} cm`;
   });
+  const transferMessage = () => {
+    const result = transferResult();
+    if (!result || result.epoch !== epoch()) return null;
+    return result.kind === "export"
+      ? t("calibration-proportions-export_saved", { path: result.path })
+      : t(result.legacy ? "calibration-proportions-import_converted" : "calibration-proportions-import_applied");
+  };
 
   async function change(update: ProportionsUpdate) {
     const apply = props.onChangeProportions;
@@ -265,12 +286,31 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
     }, t("calibration-proportions-reset_error"));
   }
 
-  function transfer(direction: "import" | "export") {
+  async function transfer(direction: "import" | "export") {
+    if (action.busy()) return;
     const save = direction === "import" ? props.onImport : props.onExport;
     if (!save) return;
     const currentEpoch = epoch();
-    void action.run(() => save({ suggestedName: "body-proportions.json", mimeType: "application/json", epoch: currentEpoch }),
-      t(direction === "import" ? "calibration-proportions-import_error" : "calibration-proportions-export_error"));
+    transferResult.set(null);
+    transferring.set(direction);
+    try {
+      await action.run(async () => {
+        const result = await save({
+          suggestedName: "body-proportions.json",
+          mimeType: "application/json",
+          epoch: currentEpoch,
+          format: exportFormat(),
+        });
+        if (currentEpoch !== epoch()) return;
+        if (direction === "export" && typeof result === "string") {
+          transferResult.set({ epoch: currentEpoch, kind: "export", path: result });
+        } else if (direction === "import" && result && typeof result === "object") {
+          transferResult.set({ epoch: currentEpoch, kind: "import", legacy: result.legacy });
+        }
+      }, t(direction === "import" ? "calibration-proportions-import_error" : "calibration-proportions-export_error"));
+    } finally {
+      transferring.set(null);
+    }
   }
 
   const fullResetCountdown = createResetCountdown<"Full">();
@@ -375,25 +415,61 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
                 onPress={runArmsFromControllers}
               />
             </View>
-            <View class="flex-row items-center gap-1.5">
+            <View class="min-w-0 max-w-full flex-row flex-wrap items-center gap-1.5">
               <Button
+                testID="proportions-import"
                 size="sm" variant="ghost" icon="upload"
                 label={t("onboarding-manual_proportions-import")}
                 disabled={!props.onImport || action.busy()}
-                onPress={() => transfer("import")}
+                busy={transferring() === "import"}
+                onPress={() => { void transfer("import"); }}
               />
+              <If when={props.onExport}>
+                <View class="min-w-0 max-w-full flex-row flex-wrap items-center gap-1.5">
+                  <Text class="min-w-0 shrink text-(length:--type-xs) text-muted-foreground">{t("calibration-proportions-export_format")}</Text>
+                  <Select
+                    testID="proportions-export-format"
+                    size="sm"
+                    class="w-44 min-w-0"
+                    accessibilityLabel={t("calibration-proportions-export_format")}
+                    value={exportFormat()}
+                    disabled={action.busy()}
+                    items={[
+                      { value: "current", title: t("calibration-proportions-export_format_current") },
+                      { value: "v21", title: t("calibration-proportions-export_format_v21") },
+                    ]}
+                    onChange={({ value }) => { if (value === "current" || value === "v21") exportFormat.set(value); }}
+                  />
+                </View>
+              </If>
               <Button
+                testID="proportions-export"
                 size="sm" variant="ghost" icon="download"
                 label={t("onboarding-manual_proportions-export")}
                 disabled={!props.onExport || action.busy()}
-                onPress={() => transfer("export")}
+                busy={transferring() === "export"}
+                onPress={() => { void transfer("export"); }}
               />
               <If when={props.onNext}>
                 <Button size="sm" variant="primary" label={t("onboarding-continue")} onPress={() => goNext(props, "/onboarding/quiz/usage")} />
               </If>
             </View>
           </View>
+          <If when={props.onExport && exportFormat() === "v21"}>
+            <Text class="min-w-0 max-w-full text-(length:--type-sm) text-muted-foreground">{t("calibration-proportions-export_v21_note")}</Text>
+          </If>
           <CalibrationError message={action.error()} />
+          <If when={transferMessage()}>
+            {(message) => (
+              <Text
+                testID="proportions-transfer-status"
+                accessibilityLiveRegion="polite"
+                class="min-w-0 max-w-full select-text text-(length:--type-sm) text-foreground"
+              >
+                {message()}
+              </Text>
+            )}
+          </If>
           <If when={!props.onChangeProportions}>
             <Text class="text-(length:--type-xs) text-muted-foreground">{t("calibration-proportions-editing_unavailable")}</Text>
           </If>

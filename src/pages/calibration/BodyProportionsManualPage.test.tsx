@@ -1,0 +1,165 @@
+import { expect, open, test } from "nsh/test";
+import { NativeI18n } from "slimevr-native";
+import legacyProportions from "../../test/fixtures/body-proportions-v21.json";
+import type { ProportionMeasurement } from "./BodyProportionsManualPage";
+import { createLiveProportionsAdapter, parseImportedProportions } from "./liveProportions";
+
+const fixture = "../../test/fixtures/proportionsTransfer.tsx";
+const message = (key: string, args?: Record<string, string>) => NativeI18n.format("en", key, args);
+const editorOptions = { width: 1280, height: 800, platform: "linux" as const };
+
+const ankleMeasurements: readonly ProportionMeasurement[] = [
+  { bone: "LOWER_LEG", metres: 0.42, minMetres: 0.1, maxMetres: 1 },
+  { bone: "FOOT_DISTANCE", metres: 0.04, minMetres: 0, maxMetres: 0.5 },
+  { bone: "HAND", metres: 0.1, minMetres: 0, maxMetres: 0.5 },
+];
+
+test("native v21 import preserves knee-to-floor length and editor ranges without converting controller Z into hand length", () => {
+  const converted = parseImportedProportions(JSON.stringify(legacyProportions), ankleMeasurements, 1.6);
+  expect(Math.abs(converted.FOOT_DISTANCE! - 0.06314)).toBeLessThan(1e-6);
+  expect(Math.abs(converted.LOWER_LEG! + converted.FOOT_DISTANCE! - 0.435)).toBeLessThan(1e-6);
+  expect(converted.HAND).toBeUndefined();
+
+  const clamped = parseImportedProportions(JSON.stringify({
+    version: 2, bones: { LOWER_LEG: 2, FOOT_DISTANCE: 0.7 },
+  }), ankleMeasurements);
+  expect(clamped).toEqual({ LOWER_LEG: 1, FOOT_DISTANCE: 0.5 });
+});
+
+test("live export requires a save picker instead of writing to a default location", async () => {
+  let writes = 0;
+  const live = createLiveProportionsAdapter({
+    store: { profileEpoch: () => 3 },
+    getUserProportions: () => ({ eyeHeightMetres: 1.6, measurements: ankleMeasurements }),
+    setUserHeight: () => null,
+    setBoneProportions: () => null,
+    cancelHeightCalibration: () => null,
+    cancelStepMounting: () => null,
+    exportProportions: () => { writes += 1; return "body-proportions.json"; },
+  });
+  await expect(live.onExport({ suggestedName: "body-proportions.json", mimeType: "application/json", epoch: 3 }))
+    .rejects.toThrow("Exporting body proportions is unavailable.");
+  expect(writes).toBe(0);
+  live.dispose();
+});
+
+test("manual toolbar defaults to current export and reports the selected saved path", async () => {
+  const app = await open(fixture, editorOptions);
+  const path = "D:\\Profiles\\Body proportions\\body-proportions.json";
+  await app.waitFor(`text:${message("calibration-proportions-export_format_current")}`);
+  await app.host.send("exportPicker", { path, hold: true });
+  await app.press("id:proportions-export");
+  await app.waitFor("id:proportions-fixture-picker");
+  expect(app.enabled("id:proportions-export")).toBe(false);
+  expect(app.enabled("id:proportions-import")).toBe(false);
+  expect(app.enabled(`label:${message("calibration-proportions-export_format")}`)).toBe(false);
+  expect(app.shows("id:proportions-transfer-status")).toBe(false);
+  expect(app.shows("text:Saved files: 0")).toBe(true);
+
+  await app.host.send("pickerResult", path);
+  await app.waitFor(`text:${message("calibration-proportions-export_saved", { path })}`);
+  expect(app.shows("text:Last format: current")).toBe(true);
+  expect(app.shows("text:Saved files: 1")).toBe(true);
+});
+
+test("saved paths wrap inside a compact toolbar", async () => {
+  const app = await open(fixture, { ...editorOptions, width: 640 });
+  const path = `/home/calibration/${"long-export-folder".repeat(10)}/body-proportions.json`;
+  await app.host.send("exportPicker", { path });
+  await app.press("id:proportions-export");
+  await app.waitFor(`text:${message("calibration-proportions-export_saved", { path })}`);
+  const status = app.layout("id:proportions-transfer-status");
+  expect(status).not.toBeNull();
+  expect(status!.x).toBeGreaterThanOrEqual(0);
+  expect(status!.x + status!.width).toBeLessThanOrEqual(640);
+  expect(status!.height).toBeGreaterThan(32);
+  expect(status!.clipped).toBe(false);
+});
+
+test("manual toolbar selects v21 export and shows the geometry limitation", async () => {
+  const app = await open(fixture, editorOptions);
+  await app.press(`label:${message("calibration-proportions-export_format")}`);
+  await app.press(`role:option[${message("calibration-proportions-export_format_v21")}]`);
+  await app.waitFor(`text:${message("calibration-proportions-export_v21_note")}`);
+  await app.press("id:proportions-export");
+  await app.waitFor("text:Last format: v21");
+  await app.waitFor(`text:${message("calibration-proportions-export_saved", { path: "/tmp/body-proportions.json" })}`);
+});
+
+test("canceling export clears old success and never writes another file", async () => {
+  const app = await open(fixture, editorOptions);
+  await app.press("id:proportions-export");
+  await app.waitFor("id:proportions-transfer-status");
+  await app.host.send("exportPicker", { path: null });
+  await app.press("id:proportions-export");
+  await app.waitFor("id:proportions-transfer-status", { state: "gone" });
+  expect(app.shows("text:Saved files: 1")).toBe(true);
+  expect(app.texts().some((text) => text.startsWith(message("calibration-proportions-export_error")))).toBe(false);
+  expect(app.enabled("id:proportions-export")).toBe(true);
+});
+
+test("failed export replaces old success with a localized write error", async () => {
+  const app = await open(fixture, editorOptions);
+  await app.press("id:proportions-export");
+  await app.waitFor("id:proportions-transfer-status");
+  await app.host.send("writeFailure", true);
+  await app.press("id:proportions-export");
+  await app.waitFor(`text:${message("calibration-proportions-export_error")} Permission denied.`);
+  expect(app.shows("id:proportions-transfer-status")).toBe(false);
+  expect(app.shows("text:Saved files: 1")).toBe(true);
+});
+
+test("changing profiles while the export picker is open prevents writing or success", async () => {
+  const app = await open(fixture, editorOptions);
+  await app.host.send("exportPicker", { path: "/tmp/old-profile.json", hold: true });
+  await app.press("id:proportions-export");
+  await app.waitFor("id:proportions-fixture-picker");
+  await app.host.send("epoch", 4);
+  await app.host.send("pickerResult", "/tmp/old-profile.json");
+  await app.waitFor(`text:${message("calibration-proportions-export_error")} The active profile changed.`);
+  expect(app.shows("id:proportions-transfer-status")).toBe(false);
+  expect(app.shows("text:Saved files: 0")).toBe(true);
+});
+
+test("v21 import visibly discloses conversion and keeps the current hand geometry", async () => {
+  const app = await open(fixture, editorOptions);
+  await app.press("id:proportions-import");
+  await app.waitFor(`text:${message("calibration-proportions-import_converted")}`);
+  expect(app.shows("id:proportion-HAND >> text:10 cm")).toBe(true);
+  expect(app.shows("id:proportion-UPPER_ARM >> text:26 cm")).toBe(true);
+
+  await app.host.send("importPicker", { raw: JSON.stringify({ version: 2, bones: { HAND: 0.12 } }) });
+  await app.press("id:proportions-import");
+  await app.waitFor(`text:${message("calibration-proportions-import_applied")}`);
+  expect(app.shows("id:proportion-HAND >> text:12 cm")).toBe(true);
+});
+
+test("partial legacy import uses the current eye height after the picker closes", async () => {
+  const app = await open(fixture, editorOptions);
+  const raw = JSON.stringify({ version: 1, skeletonParts: [{ bone: "WAIST", value: 0.24 }, { bone: "LOWER_LEG", value: 0.45 }] });
+  await app.host.send("importPicker", { raw, hold: true });
+  await app.press("id:proportions-import");
+  await app.waitFor("id:proportions-fixture-picker");
+  await app.host.send("eyeHeight", 1.8);
+  await app.host.send("pickerResult", raw);
+  await app.waitFor(`text:${message("calibration-proportions-import_converted")}`);
+  expect(app.shows("id:proportion-FOOT_DISTANCE >> text:7.9 cm")).toBe(true);
+  expect(app.shows("id:proportion-LOWER_LEG >> text:37.1 cm")).toBe(true);
+});
+
+test("canceling import or changing profiles in its picker leaves measurements unchanged", async () => {
+  const app = await open(fixture, editorOptions);
+  await app.host.send("importPicker", { raw: null });
+  await app.press("id:proportions-import");
+  expect(app.shows("id:proportions-transfer-status")).toBe(false);
+  expect(app.shows("id:proportion-UPPER_ARM >> text:29 cm")).toBe(true);
+
+  await app.host.send("importPicker", { raw: JSON.stringify(legacyProportions), hold: true });
+  await app.press("id:proportions-import");
+  await app.waitFor("id:proportions-fixture-picker");
+  await app.host.send("epoch", 4);
+  await app.host.send("pickerResult", JSON.stringify(legacyProportions));
+  await app.waitFor(`text:${message("calibration-proportions-import_error")} The active profile changed.`);
+  expect(app.shows("id:proportions-transfer-status")).toBe(false);
+  expect(app.shows("id:proportion-UPPER_ARM >> text:29 cm")).toBe(true);
+});
