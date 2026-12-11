@@ -1,0 +1,79 @@
+import { computed, host, mount, View } from "nsh";
+import { Window } from "nsh/desktop";
+import { ChecklistSidebarWidget, createChecklistCollapseState, readChecklist } from "../../pages/checklist";
+import { MainLayout } from "../../pages/shell";
+import { createEngineStore, createRouter, type OverviewDelta, type RouteId, type SlimeNativeBridge } from "../../store";
+
+let deliverOverview: ((delta: OverviewDelta) => void) | null = null;
+let revision = 1;
+
+const bridge: SlimeNativeBridge = {
+  onOverview(listener) {
+    deliverOverview = listener;
+    listener({
+      initial: true,
+      revisions: { accepted: revision, applied: revision, durable: revision },
+      checklistBits: 0,
+      updatedTrackers: [],
+      removedTrackers: [],
+    });
+    return () => { deliverOverview = null; };
+  },
+  onUiState(listener) {
+    listener({ bvhRecording: false, themeId: "slime", locale: "en", fastMode: false });
+    return () => {};
+  },
+  async dispatchCommand() {
+    return { kind: "Applied", acceptedRev: ++revision };
+  },
+  format: (_locale, key) => key,
+  formatRich: (_locale, key) => [{ kind: "Text", text: key }],
+};
+
+function SidebarAutoCollapseFixture() {
+  const store = createEngineStore(bridge);
+  const router = createRouter("/", 1280);
+  const report = computed(() => readChecklist({ store, router }));
+  const checklistCollapse = createChecklistCollapseState(() => report().completion);
+
+  host.on<number>("checklistBits", (bits) => {
+    revision += 1;
+    deliverOverview?.({
+      initial: false,
+      revisions: { accepted: revision, applied: revision, durable: revision },
+      checklistBits: bits,
+      updatedTrackers: [],
+      removedTrackers: [],
+    });
+  });
+
+  host.on<RouteId>("navigate", (route) => {
+    router.navigate(route);
+  });
+
+  return (
+    <MainLayout
+      store={store}
+      router={router}
+      skeletonSlot={() => <View testID="mock-3d-view" class="flex-1" />}
+      checklistCollapsed={checklistCollapse.collapsed}
+      onChecklistCollapsedChange={checklistCollapse.setCollapsed}
+      checklistSlot={({ collapsed, onCollapsedChange }) => (
+        <ChecklistSidebarWidget
+          store={store}
+          router={router}
+          collapsed={collapsed()}
+          onCollapsedChange={onCollapsedChange}
+        />
+      )}
+    >
+      <View testID="fixture-content" class="flex-1" />
+    </MainLayout>
+  );
+}
+
+mount(() => (
+  <Window id="main" title="SidebarAutoCollapseFixture">
+    <SidebarAutoCollapseFixture />
+  </Window>
+));

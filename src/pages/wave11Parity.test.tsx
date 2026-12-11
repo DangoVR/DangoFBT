@@ -9,7 +9,8 @@ import {
 } from "../store";
 import { isWindowForeground, isWindowSurfaceVisible } from "../desktop";
 import { roundBoneOffset } from "./tracker/TrackerDetailPage";
-import { readChecklist, setSessionMute } from "./checklist/checklist";
+import { createChecklistCollapseState, readChecklist, setSessionMute, type ChecklistCompletion } from "./checklist/checklist";
+import { signal } from "nsh";
 import { formatTrackerVector } from "../lib/trackerDisplay";
 import { createTrackerVelocityTracker, trackerGlowStyle } from "../lib/trackerVelocity";
 import { createNativeSettingsBackend } from "./settings/liveSettingsBackend";
@@ -123,6 +124,52 @@ test("checklist visibility, SteamVR driver remedies, public adapters, and Home t
   store.dispose();
 });
 
+test("checklist collapse controller auto-collapses when complete and preserves manual overrides", () => {
+  const completion = signal<ChecklistCompletion>("checking");
+  const autoChanges: boolean[] = [];
+  const ctrl = createChecklistCollapseState(() => completion(), (next) => autoChanges.push(next));
+
+  // Stays expanded during initial checking so 3D viewport does not mount prematurely.
+  expect(ctrl.collapsed()).toBe(false);
+  expect(autoChanges).toEqual([]);
+
+  // Initial transition from checking -> complete collapses without a startup animation.
+  completion.set("complete");
+  expect(ctrl.collapsed()).toBe(true);
+  expect(autoChanges).toEqual([]);
+
+  // Manual expand while complete stays expanded.
+  ctrl.setCollapsed(false);
+  expect(ctrl.collapsed()).toBe(false);
+
+  // Complete -> partial does not disrupt current state; partial -> complete auto-collapses.
+  completion.set("partial");
+  expect(ctrl.collapsed()).toBe(false);
+  completion.set("complete");
+  expect(ctrl.collapsed()).toBe(true);
+  expect(autoChanges).toEqual([true]);
+
+  // Complete -> partial keeps 3D view open (upstream parity).
+  completion.set("partial");
+  expect(ctrl.collapsed()).toBe(true);
+
+  // New required step auto-expands checklist.
+  completion.set("incomplete");
+  expect(ctrl.collapsed()).toBe(false);
+  expect(autoChanges).toEqual([true, false]);
+
+  // Manual collapse while incomplete stays collapsed when completion remains incomplete.
+  ctrl.setCollapsed(true);
+  expect(ctrl.collapsed()).toBe(true);
+  completion.set("incomplete");
+  expect(ctrl.collapsed()).toBe(true);
+
+  // Clearing to complete updates state without firing a redundant animation (already collapsed).
+  completion.set("complete");
+  expect(ctrl.collapsed()).toBe(true);
+  expect(autoChanges).toEqual([true, false]);
+});
+
 test("vector formatting clamps negative zero and glow styles reuse quantized cached objects", () => {
   expect(formatTrackerVector([-0.001, 0.4, -1.6], 0)).toBe("0 / 0 / -2");
   expect(formatTrackerVector([-0.001, 1.25, -2.5], 2)).toBe("0.00 / 1.25 / -2.50");
@@ -229,6 +276,44 @@ test("desktop Sidebar unmounts and remounts 3D preview cleanly when eye toggle i
   // Reset Camera ref rebinds cleanly after <If when={windowVisible()}> remount.
   await app.press("id:sidebar-reset-camera");
   expect(app.shows("id:viewport-skeleton-sidebar")).toBe(true);
+});
+
+test("desktop Sidebar auto-collapses checklist to show 3D view when no checklist items remain", async () => {
+  const app = await open("../test/fixtures/sidebarAutoCollapse.tsx", {
+    width: 1280,
+    height: 800,
+    platform: "linux",
+    host: {},
+  });
+  // Starts with zero pending checklist items -> auto-collapsed with 3D view visible.
+  await app.waitFor("id:sidebar-skeleton-panel");
+  expect(app.shows("id:mock-3d-view")).toBe(true);
+
+  // Required step appearing (FULL_RESET = 1 << 4) auto-expands checklist and hides 3D view.
+  await app.host.send("checklistBits", 1 << 4);
+  await app.waitUntil(() => !app.shows("id:sidebar-skeleton-panel"));
+  expect(app.shows("id:mock-3d-view")).toBe(false);
+
+  // Clearing the step auto-collapses checklist and restores 3D view.
+  await app.host.send("checklistBits", 0);
+  await app.waitFor("id:sidebar-skeleton-panel");
+  expect(app.shows("id:mock-3d-view")).toBe(true);
+
+  // User can manually expand while complete and keep that toggle across route navigation.
+  await app.press("id:checklist-toggle");
+  await app.waitUntil(() => !app.shows("id:sidebar-skeleton-panel"));
+  await app.host.send("navigate", "/settings");
+  await app.waitUntil(() => !app.shows("id:sidebar"));
+  await app.host.send("navigate", "/");
+  await app.waitFor("id:sidebar");
+  expect(app.shows("id:sidebar-skeleton-panel")).toBe(false);
+
+  // Session-ignoring the last pending step (TRACKERS_REST_CALIBRATION = 1 << 3) auto-collapses to 3D view.
+  await app.host.send("checklistBits", 1 << 3);
+  await app.waitFor(`id:checklist-sidebar-ignore-${CHECKLIST_STEPS.TRACKERS_REST_CALIBRATION}`);
+  await app.press(`id:checklist-sidebar-ignore-${CHECKLIST_STEPS.TRACKERS_REST_CALIBRATION}`);
+  await app.waitFor("id:sidebar-skeleton-panel");
+  expect(app.shows("id:mock-3d-view")).toBe(true);
 });
 
 test("scaled and manual body proportions viewports unmount on background and rebind Reset Camera on restore", async () => {

@@ -1,4 +1,4 @@
-import { Clipboard, cleanup, computed, effect, lifecycle, mount, nativeComponent, openUrl, platform, signal, Text, View, windowSize, type NativeComponentRef } from "nsh";
+import { Clipboard, cleanup, computed, effect, LayoutAnimation, lifecycle, mount, nativeComponent, openUrl, platform, reduceMotion, signal, Text, View, windowSize, type NativeComponentRef } from "nsh";
 import { currentWindow, isAvailable as isDesktopAvailable, Window, type WindowRef } from "nsh/desktop";
 import { BackHandler } from "nsh/mobile";
 import { NativeI18n, SlimeEngineSession } from "slimevr-native";
@@ -25,7 +25,7 @@ import { CloseConfirmDialog, createAudioController, createResetFeedbackObserver,
 import { MainLayout } from "./src/pages/shell";
 import { HomePage, parseHomeTableColumnOrder, parseHomeTableColumnWidths, parseHomeTableSort, serializeHomeTableColumnOrder, serializeHomeTableColumnWidths, serializeHomeTableSort, type PendingWifiDevice, type TrackerDetailsLookup, type WifiDeviceDecision } from "./src/pages/home";
 import { VrModePage } from "./src/pages/vr-mode";
-import { ChecklistPage, ChecklistSidebarWidget, readChecklist } from "./src/pages/checklist";
+import { ChecklistPage, ChecklistSidebarWidget, createChecklistCollapseState, readChecklist } from "./src/pages/checklist";
 import { createLiveContinuousCalibrationAdapter, ContinuousCalibrationPage } from "./src/pages/continuous-calibration";
 import { createLiveWifiProvisioner, OnboardingRouter, type OnboardingHandoff, type OnboardingOutcome } from "./src/pages/onboarding";
 import { BodyAssignmentPage } from "./src/pages/assignment";
@@ -827,6 +827,14 @@ export function App(props: AppProps) {
     androidNotificationPermission: capabilities.isAndroid && !props.bridge ? androidNotificationPermission : undefined,
   }));
   const homeTrackerWarningFor = (key: TrackerKeyId) => liveChecklistReport().highlightedTrackers.get(key);
+  const checklistCollapse = createChecklistCollapseState(
+    () => liveChecklistReport().completion,
+    () => {
+      if (router.route() === "/" && !router.breakpoints().compactShell && !reduceMotion()) {
+        LayoutAnimation.configureNext(LayoutAnimation.create(160, "easeInEaseOut", "opacity"));
+      }
+    },
+  );
 
   const connectedImuCount = computed(() => {
     let count = 0;
@@ -1579,6 +1587,8 @@ export function App(props: AppProps) {
           : undefined}
         defaultBvhDirectory={() => settings?.values?.()?.bvhDirectory || undefined}
         skeletonSlot={() => renderSkeleton("sidebar", (ref) => { sidebarViewportRef = ref; })}
+        checklistCollapsed={checklistCollapse.collapsed}
+        onChecklistCollapsedChange={checklistCollapse.setCollapsed}
         checklistSlot={({ collapsed, onCollapsedChange }) => (
           <ChecklistSidebarWidget
             store={store}

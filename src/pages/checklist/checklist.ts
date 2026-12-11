@@ -1,4 +1,4 @@
-import { signal } from "nsh";
+import { computed, effect, signal } from "nsh";
 import { DOCS_LINKS } from "../../brand";
 import type { AndroidNotificationPermission } from "../../lib/androidNotifications";
 import { getPlatformCapabilities, type PlatformCapabilities } from "../../lib/platformCapabilities";
@@ -197,6 +197,7 @@ export function setSessionMute(store: EngineStore, step: ChecklistStepDefinition
 
 export type ChecklistMute = "session" | "persistent";
 export type ChecklistStatus = "checking" | "clear" | "required" | "blocked" | "warning";
+export type ChecklistCompletion = "checking" | "complete" | "partial" | "incomplete";
 
 export interface ChecklistStepView {
   step: ChecklistStepDefinition;
@@ -339,6 +340,14 @@ export function readChecklist(props: ChecklistProps) {
     }
   }
 
+  const completion: ChecklistCompletion = checking
+    ? "checking"
+    : required !== undefined
+      ? "incomplete"
+      : remaining > 0
+        ? "partial"
+        : "complete";
+
   return {
     active,
     muted,
@@ -346,7 +355,39 @@ export function readChecklist(props: ChecklistProps) {
     remaining,
     next: required ?? warning,
     required: required !== undefined,
+    completion,
     highlightedTrackers,
+  };
+}
+
+/** Tracks checklist collapsed state, auto-collapsing when complete and auto-expanding when required steps appear. */
+export function createChecklistCollapseState(
+  completion: () => ChecklistCompletion,
+  onAutoChange?: (next: boolean) => void,
+) {
+  const state = computed(completion);
+  const collapsed = signal(false);
+  let current = false;
+  let lastState: ChecklistCompletion | null = null;
+
+  effect(() => {
+    const nextState = state();
+    if (nextState === lastState) return;
+    const animate = lastState !== null && lastState !== "checking";
+    lastState = nextState;
+    const next = nextState === "complete" ? true : nextState === "incomplete" ? false : null;
+    if (next === null) return;
+    if (animate && current !== next) onAutoChange?.(next);
+    current = next;
+    collapsed.set(next);
+  });
+
+  return {
+    collapsed: () => collapsed(),
+    setCollapsed(next: boolean) {
+      current = next;
+      collapsed.set(next);
+    },
   };
 }
 

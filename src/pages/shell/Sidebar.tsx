@@ -1,5 +1,5 @@
 import { computed, LayoutAnimation, reduceMotion, signal, Text, View, type JSX } from "nsh";
-import { ChecklistSidebarWidget } from "../checklist";
+import { ChecklistSidebarWidget, createChecklistCollapseState, readChecklist } from "../checklist";
 import type { AppRouter, EngineStore } from "../../store";
 import { Button, Dialog, Icon, IconButton, Input, Tooltip } from "../../ui";
 
@@ -15,6 +15,9 @@ export interface SidebarProps {
   skeletonSlot?: Slot;
   /** Optional custom checklist widget; receives reactive collapsed getter when provided as a function. */
   checklistSlot?: JSX.Element | ((opts: { collapsed: () => boolean; onCollapsedChange: (next: boolean) => void }) => JSX.Element);
+  /** Optional controlled collapsed state for the checklist card; defaults to auto-collapsing when complete. */
+  checklistCollapsed?: () => boolean;
+  onChecklistCollapsedChange?: (collapsed: boolean) => void;
   /** Estimated user height, not skeleton height, in meters. */
   userHeightMeters?: number | null;
   /** Whether the 3D skeleton preview renders solid meshes (true) or lines (false). */
@@ -35,7 +38,16 @@ function renderSlot(slot: Slot | undefined) {
 }
 
 export function Sidebar(props: SidebarProps) {
-  const checklistCollapsed = signal(false);
+  function animateSidebar() {
+    if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(sidebarTransitionMs, "easeInEaseOut", "opacity"));
+  }
+  const localChecklistCollapse = props.checklistCollapsed
+    ? null
+    : createChecklistCollapseState(
+      () => readChecklist({ store: props.store, router: props.router }).completion,
+      animateSidebar,
+    );
+  const checklistCollapsed = () => (props.checklistCollapsed ? props.checklistCollapsed() : localChecklistCollapse!.collapsed());
   const localPreviewVisible = signal<boolean | null>(null);
   const action = signal<Action | null>(null);
   const error = signal<string | null>(null);
@@ -100,8 +112,9 @@ export function Sidebar(props: SidebarProps) {
   }
 
   function setCollapsed(next: boolean) {
-    if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(sidebarTransitionMs, "easeInEaseOut", "opacity"));
-    checklistCollapsed.set(next);
+    animateSidebar();
+    if (props.onChecklistCollapsedChange) props.onChecklistCollapsedChange(next);
+    else localChecklistCollapse?.setCollapsed(next);
   }
 
   const checklistNode = typeof props.checklistSlot === "function"

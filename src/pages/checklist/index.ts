@@ -1,3 +1,8 @@
 export { ChecklistPage } from "./ChecklistPage";
 export { ChecklistSidebarWidget } from "./ChecklistSidebarWidget";
-export { readChecklist, type ChecklistProps } from "./checklist";
+export {
+  createChecklistCollapseState,
+  readChecklist,
+  type ChecklistCompletion,
+  type ChecklistProps,
+} from "./checklist";
