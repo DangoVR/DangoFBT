@@ -22,6 +22,7 @@ use slimevr_openvr_driver::runtime::DriverRuntime;
 struct MockState {
     added: HashMap<Bone, (String, String)>,
     poses: HashMap<Bone, DriverPose>,
+    pose_update_counts: HashMap<Bone, usize>,
     batteries: HashMap<Bone, (f32, bool)>,
     feeder_poses: Vec<FeederPoseSample>,
     feeder_metas: HashMap<u32, FeederDeviceMeta>,
@@ -67,7 +68,9 @@ impl DriverHost for MockOpenVrHost {
     }
 
     fn update_virtual_pose(&self, bone: Bone, pose: &DriverPose) {
-        self.state.lock().unwrap().poses.insert(bone, *pose);
+        let mut state = self.state.lock().unwrap();
+        state.poses.insert(bone, *pose);
+        *state.pose_update_counts.entry(bone).or_default() += 1;
     }
 
     fn update_virtual_battery(&self, bone: Bone, battery_pct: f32, charging: bool) {
@@ -412,6 +415,184 @@ fn virtual_trackers_feeder_blacklist_and_reconnect_work_end_to_end() {
         "cleanup() must stop and join all workers promptly"
     );
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn virtual_poses_dispatch_without_run_frame_while_batteries_wait() {
+    let _guard = IPC_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = temp_test_dir("immediate-pose");
+    let server = start_test_server(dir.clone());
+    let ipc_path = server.ipc_path().expect("desktop IPC path").to_path_buf();
+    let host = MockOpenVrHost::new();
+    let mut runtime =
+        DriverRuntime::start(Arc::clone(&host) as Arc<dyn DriverHost>, Some(ipc_path));
+
+    assert!(
+        wait_until(Duration::from_secs(4), || {
+            runtime.run_frame(true);
+            server.handle().calibration_status().driver_connected
+        }),
+        "driver should complete SolarXR handshake"
+    );
+
+    let ingress = server.mint_ingress(TransportOrigin::Udp);
+    let channel = LiveChannel {
+        session: ingress.open_session().unwrap(),
+        channel: ChannelIndex(1),
+    };
+    let identity = TrackerIdentity::Persistent(HardwareTrackerId::Udp {
+        device_mac_or_host: "11:22:33:44:55:67".into(),
+        sensor_index: 0,
+    });
+    ingress
+        .push_lifecycle(IngressEvent::TrackerRegistered {
+            channel,
+            identity: identity.clone(),
+            meta: TrackerHardwareMeta {
+                intended_role: Some(Bone::Hip),
+                ..TrackerHardwareMeta::default()
+            },
+        })
+        .unwrap();
+    let mut tracker = None;
+    assert!(wait_until(Duration::from_secs(2), || {
+        tracker = server
+            .handle()
+            .overview_snapshot()
+            .trackers
+            .iter()
+            .find(|t| t.identity == identity)
+            .map(|t| t.key);
+        tracker.is_some()
+    }));
+    let epoch = server.handle().overview_snapshot().profile_epoch;
+    let _ = server
+        .handle()
+        .submit_command(Command::AssignTracker {
+            tracker: tracker.unwrap(),
+            bone: Some(Bone::Hip),
+            epoch,
+        })
+        .unwrap()
+        .wait_blocking();
+    let now = ingress.now();
+    ingress
+        .push_lifecycle(IngressEvent::Telemetry {
+            channel,
+            captured_at: now,
+            battery_pct: Some(0.75),
+            volts: Some(4.0),
+            temp_c: None,
+            rssi_dbm: None,
+        })
+        .unwrap();
+    ingress
+        .try_push_sample(
+            channel,
+            RawSample {
+                captured_at: now,
+                pose_time: PoseTime(now.0),
+                rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0])),
+                position: None,
+                accel_mps2: None,
+                mag_ut: None,
+            },
+        )
+        .unwrap();
+
+    assert!(
+        wait_until(Duration::from_secs(4), || {
+            runtime.run_frame(true);
+            host.drain_newly_added(&runtime);
+            let state = host.state.lock().unwrap();
+            state.added.contains_key(&Bone::Hip)
+                && state
+                    .poses
+                    .get(&Bone::Hip)
+                    .is_some_and(|pose| pose.device_is_connected && pose.pose_is_valid)
+                && state.batteries.get(&Bone::Hip) == Some(&(0.75, false))
+        }),
+        "Hip tracker should activate with an initial pose and battery"
+    );
+
+    let now = ingress.now();
+    ingress
+        .push_lifecycle(IngressEvent::Telemetry {
+            channel,
+            captured_at: now,
+            battery_pct: Some(0.5),
+            volts: Some(4.0),
+            temp_c: None,
+            rssi_dbm: None,
+        })
+        .unwrap();
+    assert!(wait_until(Duration::from_secs(2), || {
+        server
+            .handle()
+            .overview_snapshot()
+            .trackers
+            .iter()
+            .any(|t| t.identity == identity && t.battery_pct == Some(0.5))
+    }));
+    let previous_rotation = host.state.lock().unwrap().poses[&Bone::Hip].rot_wxyz;
+    let now = ingress.now();
+    ingress
+        .try_push_sample(
+            channel,
+            RawSample {
+                captured_at: now,
+                pose_time: PoseTime(now.0),
+                rotation: Some(RawRotation::from_wire_xyzw([
+                    0.0,
+                    std::f32::consts::FRAC_1_SQRT_2,
+                    0.0,
+                    std::f32::consts::FRAC_1_SQRT_2,
+                ])),
+                position: None,
+                accel_mps2: None,
+                mag_ut: None,
+            },
+        )
+        .unwrap();
+
+    assert!(
+        wait_until(Duration::from_secs(2), || {
+            host.state
+                .lock()
+                .unwrap()
+                .poses
+                .get(&Bone::Hip)
+                .is_some_and(|pose| {
+                    pose.rot_wxyz
+                        .iter()
+                        .zip(previous_rotation)
+                        .any(|(now, previous)| (now - previous).abs() > 0.1)
+                })
+        }),
+        "the changed Hip pose should reach the host without another RunFrame"
+    );
+    let count = host.state.lock().unwrap().pose_update_counts[&Bone::Hip];
+    assert!(
+        wait_until(Duration::from_secs(2), || {
+            host.state.lock().unwrap().pose_update_counts[&Bone::Hip] > count + 1
+        }),
+        "subsequent skeleton updates should also reach the host without RunFrame"
+    );
+    assert_eq!(
+        host.state.lock().unwrap().batteries.get(&Bone::Hip),
+        Some(&(0.75, false)),
+        "battery writes must wait for RunFrame"
+    );
+    runtime.run_frame(true);
+    assert_eq!(
+        host.state.lock().unwrap().batteries.get(&Bone::Hip),
+        Some(&(0.5, false)),
+        "RunFrame should flush the latest battery"
+    );
+
+    runtime.cleanup();
+    server.shutdown().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
 

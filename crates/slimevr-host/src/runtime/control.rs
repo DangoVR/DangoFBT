@@ -102,6 +102,7 @@ pub(crate) struct Control {
     pub(super) stop_mutex: Mutex<()>,
     pub(super) stop_cvar: Condvar,
     pub(super) observer_wake_gen: AtomicU64,
+    pub(super) desktop_ipc_waker: Option<bridges::DesktopIpcWaker>,
 }
 
 #[derive(Debug)]
@@ -167,6 +168,38 @@ impl Control {
 
     pub(crate) fn is_stopping(&self) -> bool {
         self.stopping.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn set_desktop_ipc_driver_active(&self, active: bool) {
+        if let Some(waker) = &self.desktop_ipc_waker {
+            waker.set_active(active);
+        }
+    }
+
+    pub(crate) fn wake_desktop_ipc_for_pose(&self) {
+        if let Some(waker) = &self.desktop_ipc_waker {
+            waker.wake_for_pose();
+        }
+    }
+
+    pub(crate) fn drain_desktop_ipc_wake(&self) {
+        if let Some(waker) = &self.desktop_ipc_waker {
+            waker.drain_and_rearm();
+        }
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn desktop_ipc_wake_fd(&self) -> Option<std::os::fd::RawFd> {
+        self.desktop_ipc_waker
+            .as_ref()
+            .map(bridges::DesktopIpcWaker::raw_fd)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn desktop_ipc_wake_socket(&self) -> Option<usize> {
+        self.desktop_ipc_waker
+            .as_ref()
+            .map(bridges::DesktopIpcWaker::raw_socket)
     }
 
     pub(crate) fn is_fast_overview(&self) -> bool {
@@ -346,6 +379,9 @@ impl Control {
         let _state = self.admission.lock().expect("admission lock poisoned");
         let _stop_guard = self.stop_mutex.lock().expect("stop lock poisoned");
         self.stopping.store(true, Ordering::Release);
+        if let Some(waker) = &self.desktop_ipc_waker {
+            waker.wake_force();
+        }
         self.ready.notify_one();
         self.capacity.notify_all();
         self.stop_cvar.notify_all();

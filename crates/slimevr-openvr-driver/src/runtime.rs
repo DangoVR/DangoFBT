@@ -45,16 +45,14 @@ struct FeederInbox {
     wake_seq: u64,
 }
 
-struct PendingVirtualUpdates {
-    poses: [Option<DriverPose>; BONE_COUNT],
+struct PendingVirtualBatteries {
     batteries: [Option<(f32, bool)>; BONE_COUNT],
     dirty: bool,
 }
 
-impl Default for PendingVirtualUpdates {
+impl Default for PendingVirtualBatteries {
     fn default() -> Self {
         Self {
-            poses: [None; BONE_COUNT],
             batteries: [None; BONE_COUNT],
             dirty: false,
         }
@@ -65,9 +63,8 @@ struct SharedState {
     host: Arc<dyn DriverHost>,
     logger: DriverLogger,
     core: Mutex<DriverCore>,
-    /// Coalesced virtual tracker pose & battery updates staged by background threads and flushed
-    /// exclusively on `vrserver.exe`'s main `RunFrame` thread once per SteamVR frame.
-    pending_virtual: Mutex<PendingVirtualUpdates>,
+    /// Coalesced battery updates are written on the main `RunFrame` thread.
+    pending_batteries: Mutex<PendingVirtualBatteries>,
     /// Leaf lock exclusively for C++ hook -> `RunFrame` native pose handoff.
     /// Never acquired while holding `core`, and never calls back into OpenVR.
     fallback_mailbox: Mutex<Vec<NativePoseSample>>,
@@ -140,7 +137,7 @@ impl SharedState {
         }
     }
 
-    fn stage_actions(&self, actions: CoreActions, writer: Option<&IpcWriter>) {
+    fn dispatch_actions(&self, actions: CoreActions, writer: Option<&IpcWriter>) {
         for bundle in actions.outbound_bundles {
             if let Some(w) = writer {
                 let _ = w.send_bundle(&bundle);
@@ -148,13 +145,12 @@ impl SharedState {
                 self.enqueue_outbound(bundle);
             }
         }
-        if (!actions.pose_updates.is_empty() || !actions.battery_updates.is_empty())
-            && let Ok(mut pending) = self.pending_virtual.lock()
+        for (bone, pose) in actions.pose_updates {
+            self.host.update_virtual_pose(bone, &pose);
+        }
+        if !actions.battery_updates.is_empty()
+            && let Ok(mut pending) = self.pending_batteries.lock()
         {
-            for (bone, pose) in actions.pose_updates {
-                pending.poses[bone.index()] = Some(pose);
-                pending.dirty = true;
-            }
             for (bone, pct, charging) in actions.battery_updates {
                 pending.batteries[bone.index()] = Some((pct, charging));
                 pending.dirty = true;
@@ -162,25 +158,17 @@ impl SharedState {
         }
     }
 
-    fn flush_pending_virtual_on_main_thread(&self) {
-        let (poses, batteries) = {
-            let Ok(mut pending) = self.pending_virtual.lock() else {
+    fn flush_pending_batteries_on_main_thread(&self) {
+        let batteries = {
+            let Ok(mut pending) = self.pending_batteries.lock() else {
                 return;
             };
             if !pending.dirty {
                 return;
             }
             pending.dirty = false;
-            (
-                std::mem::replace(&mut pending.poses, [None; BONE_COUNT]),
-                std::mem::replace(&mut pending.batteries, [None; BONE_COUNT]),
-            )
+            std::mem::replace(&mut pending.batteries, [None; BONE_COUNT])
         };
-        for (idx, pose) in poses.into_iter().enumerate() {
-            if let Some(pose) = pose {
-                self.host.update_virtual_pose(Bone::ALL[idx], &pose);
-            }
-        }
         for (idx, bat) in batteries.into_iter().enumerate() {
             if let Some((pct, charging)) = bat {
                 self.host
@@ -216,7 +204,7 @@ impl DriverRuntime {
             host,
             logger: DriverLogger::open_default(),
             core: Mutex::new(DriverCore::new()),
-            pending_virtual: Mutex::new(PendingVirtualUpdates::default()),
+            pending_batteries: Mutex::new(PendingVirtualBatteries::default()),
             fallback_mailbox: Mutex::new(Vec::with_capacity(16)),
             mailbox_has_samples: AtomicBool::new(false),
             feeder_inbox: Mutex::new(FeederInbox {
@@ -291,9 +279,9 @@ impl DriverRuntime {
     /// Nonblocking main-thread `IServerTrackedDeviceProvider::RunFrame` hook.
     ///
     /// Performs zero socket I/O and zero FlatBuffer serialization. Signals SteamVR readiness,
-    /// drains pending `TrackedDeviceAdded` registrations, flushes coalesced virtual tracker
-    /// updates, steps the controller fallback state machine, and snapshots raw feeder poses on
-    /// `vrserver.exe`'s main thread so background threads never hammer OpenVR APIs.
+    /// drains pending `TrackedDeviceAdded` registrations, flushes coalesced battery writes,
+    /// steps controller fallback, and snapshots feeder poses. IPC-received virtual poses are
+    /// dispatched immediately.
     pub fn run_frame(&self, hmd_ready: bool) {
         let drained_native = if self
             .shared
@@ -346,7 +334,7 @@ impl DriverRuntime {
             for (bone, serial, role) in pending_adds {
                 self.shared.host.add_virtual_tracker(bone, serial, role);
             }
-            self.shared.flush_pending_virtual_on_main_thread();
+            self.shared.flush_pending_batteries_on_main_thread();
             if let Some((known_uid, eligible_meta_mask)) = feed_meta {
                 self.capture_main_thread_feeder_if_due(now, known_uid, eligible_meta_mask);
             }
@@ -393,12 +381,12 @@ impl DriverRuntime {
         if let Some(bundle) = handshake_bundle {
             self.shared.enqueue_outbound(bundle);
         }
-        self.shared.stage_actions(fb_actions, None);
+        self.shared.dispatch_actions(fb_actions, None);
 
         for (bone, serial, role) in pending_adds {
             self.shared.host.add_virtual_tracker(bone, serial, role);
         }
-        self.shared.flush_pending_virtual_on_main_thread();
+        self.shared.flush_pending_batteries_on_main_thread();
 
         // Phase 1 handoff serialization: engage suppression (and drain in-flight native forwards)
         // for any side ENTERING override/recovery BEFORE submitting the first synthetic pose,
@@ -498,8 +486,7 @@ impl DriverRuntime {
             };
             core.on_device_activated(bone)
         };
-        if let Ok(mut pending) = self.shared.pending_virtual.lock() {
-            pending.poses[bone.index()] = None;
+        if let Ok(mut pending) = self.shared.pending_batteries.lock() {
             pending.batteries[bone.index()] = None;
         }
         if let Some(pose) = pose {
@@ -621,7 +608,7 @@ fn run_ipc_loop(shared: Arc<SharedState>) {
                     let now_ready = core.is_handshake_accepted();
                     (actions, !was_ready && now_ready)
                 };
-                shared.stage_actions(actions, Some(&writer));
+                shared.dispatch_actions(actions, Some(&writer));
                 if became_ready {
                     shared.wake_all();
                 }
@@ -654,7 +641,7 @@ fn run_ipc_loop(shared: Arc<SharedState>) {
             .lock()
             .map(|mut core| core.on_disconnected_with_hold(keep_output))
             .unwrap_or_default();
-        shared.stage_actions(disconnect_actions, None);
+        shared.dispatch_actions(disconnect_actions, None);
 
         if shared.wait_or_stop(RECONNECT_BACKOFF) {
             break;

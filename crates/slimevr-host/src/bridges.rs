@@ -13,6 +13,7 @@ pub use recording::BvhRecordingStatus;
 pub(super) use http::{HttpConnection, MAX_HTTP_REQUEST, bind_tcp, serve_tcp};
 #[cfg(any(windows, unix))]
 pub(super) use ipc::DesktopIpc;
+pub(super) use ipc::DesktopIpcWaker;
 #[allow(
     unused_imports,
     reason = "used by crate::windows_ipc on Windows; preserve original bridges pub(super) surface"

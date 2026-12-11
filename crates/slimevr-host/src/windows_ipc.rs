@@ -381,7 +381,15 @@ impl DesktopIpc {
             driver_ingress,
             driver_registry,
             || self.listener.accept(),
-            |clients, interests, timeout| poll_sockets(&self.listener, clients, interests, timeout),
+            |clients, interests, timeout| {
+                poll_sockets(
+                    &self.listener,
+                    clients,
+                    interests,
+                    control.desktop_ipc_wake_socket(),
+                    timeout,
+                )
+            },
         )
     }
 }
@@ -390,14 +398,22 @@ fn poll_sockets(
     listener: &Socket,
     clients: &[&WinUnixStream],
     interests: &[PollInterest],
+    wake_socket: Option<usize>,
     timeout: Option<Duration>,
 ) -> io::Result<()> {
-    let mut fds = Vec::with_capacity(1 + clients.len());
+    let mut fds = Vec::with_capacity(1 + clients.len() + usize::from(wake_socket.is_some()));
     fds.push(WsaPollFd {
         fd: listener.raw,
         events: POLLIN,
         revents: 0,
     });
+    if let Some(fd) = wake_socket {
+        fds.push(WsaPollFd {
+            fd,
+            events: POLLIN,
+            revents: 0,
+        });
+    }
     for (client, interest) in clients.iter().zip(interests) {
         let mut events = 0;
         if interest.read {
@@ -419,8 +435,7 @@ fn poll_sockets(
     };
     let nfds = u32::try_from(fds.len())
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "too many IPC clients"))?;
-    // SAFETY: listener and every WinUnixStream in clients own live Winsock sockets for the
-    // duration of this call, and fds points to nfds initialized WsaPollFd entries.
+    // SAFETY: all sockets remain live during WSAPoll, and fds has nfds initialized entries.
     let rc = unsafe { WSAPoll(fds.as_mut_ptr(), nfds, timeout_ms) };
     if rc < 0 {
         let error = socket_error();
@@ -434,19 +449,23 @@ fn poll_sockets(
 
 #[cfg(test)]
 mod tests {
-    use super::{DesktopIpc, Socket, SocketAddress, connect_desktop_ipc};
+    use super::{DesktopIpc, Socket, SocketAddress, connect_desktop_ipc, poll_sockets};
+    use crate::bridges::DesktopIpcWaker;
     use std::fs;
     use std::path::PathBuf;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    struct TempDir(PathBuf);
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
 
     #[test]
     fn reclaims_only_stale_socket_files() {
-        struct TempDir(PathBuf);
-        impl Drop for TempDir {
-            fn drop(&mut self) {
-                let _ = fs::remove_dir_all(&self.0);
-            }
-        }
-
         let directory = std::env::temp_dir().join(format!("svr-ipc-{}", std::process::id()));
         fs::create_dir(&directory).unwrap();
         let directory = TempDir(directory);
@@ -475,5 +494,38 @@ mod tests {
             !path.exists(),
             "dropping the listener must remove the socket"
         );
+    }
+
+    #[test]
+    fn pose_wakes_a_blocked_windows_ipc_poll() {
+        let directory = std::env::temp_dir().join(format!("svr-wake-{}", std::process::id()));
+        fs::create_dir(&directory).unwrap();
+        let directory = TempDir(directory);
+        let ipc = DesktopIpc::bind_path(directory.0.join("sock")).unwrap();
+        let waker = DesktopIpcWaker::new().unwrap();
+        waker.set_active(true);
+        std::thread::scope(|scope| {
+            let (ready_tx, ready_rx) = mpsc::channel();
+            let (done_tx, done_rx) = mpsc::channel();
+            let listener = &ipc.listener;
+            let poll_waker = &waker;
+            scope.spawn(move || {
+                ready_tx.send(()).unwrap();
+                let result = poll_sockets(
+                    listener,
+                    &[],
+                    &[],
+                    Some(poll_waker.raw_socket()),
+                    Some(Duration::from_secs(5)),
+                );
+                let _ = done_tx.send(result);
+            });
+            ready_rx.recv().unwrap();
+            waker.wake_for_pose();
+            done_rx
+                .recv_timeout(Duration::from_secs(2))
+                .expect("pose should wake IPC before its poll timeout")
+                .unwrap();
+        });
     }
 }

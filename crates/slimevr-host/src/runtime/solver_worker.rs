@@ -34,6 +34,37 @@ pub(super) const SESSION_HANDOFF_FILE: &str = "session_handoff.json";
 const TRACKER_RADIO_INTERVAL: Duration = Duration::from_millis(500);
 static NEXT_HANDOFF_TEMP: AtomicU64 = AtomicU64::new(1);
 
+#[cfg(windows)]
+#[link(name = "winmm")]
+#[allow(unsafe_code, reason = "Windows multimedia timer resolution FFI")]
+unsafe extern "system" {
+    fn timeBeginPeriod(period: u32) -> u32;
+    fn timeEndPeriod(period: u32) -> u32;
+}
+
+#[cfg(windows)]
+struct WindowsTimerPeriodGuard(bool);
+
+#[cfg(windows)]
+impl WindowsTimerPeriodGuard {
+    #[allow(unsafe_code, reason = "request 1 ms Windows timer resolution")]
+    fn new() -> Self {
+        // SAFETY: timeBeginPeriod accepts a timer period in milliseconds and takes no pointers.
+        Self(unsafe { timeBeginPeriod(1) } == 0)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for WindowsTimerPeriodGuard {
+    #[allow(unsafe_code, reason = "release the requested Windows timer resolution")]
+    fn drop(&mut self) {
+        if self.0 {
+            // SAFETY: a successful timeBeginPeriod(1) is balanced by this call.
+            unsafe { timeEndPeriod(1) };
+        }
+    }
+}
+
 pub(super) fn unix_now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -224,6 +255,7 @@ impl SolverSink {
 impl EngineSink for SolverSink {
     fn on_pose_solved(&mut self, frame: &PoseFrame) {
         self.pose.publish(frame);
+        self.inner.control.wake_desktop_ipc_for_pose();
     }
 
     fn on_pose_solved_with_fallback(
@@ -232,6 +264,7 @@ impl EngineSink for SolverSink {
         fallback: &slimevr_domain::FallbackFrameMeta,
     ) {
         self.pose.publish_with_fallback(frame, fallback);
+        self.inner.control.wake_desktop_ipc_for_pose();
     }
 
     fn on_bvh_start(
@@ -815,6 +848,8 @@ fn push_tracker_radio_samples(
 }
 
 pub(super) fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostResult<()> {
+    #[cfg(windows)]
+    let _timer_period = WindowsTimerPeriodGuard::new();
     let _exit = SolverExit(Arc::clone(&sink.inner));
     let inner = Arc::clone(&sink.inner);
     let control = &inner.control;

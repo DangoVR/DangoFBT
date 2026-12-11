@@ -218,6 +218,10 @@ fn build_control(
         stop_mutex: Mutex::new(()),
         stop_cvar: Condvar::new(),
         observer_wake_gen: AtomicU64::new(0),
+        desktop_ipc_waker: options
+            .enable_desktop_ipc
+            .then(bridges::DesktopIpcWaker::new)
+            .and_then(Result::ok),
     })
 }
 

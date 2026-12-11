@@ -1,5 +1,7 @@
 use std::io::{self, Read, Write};
+use std::net::{Ipv4Addr, UdpSocket};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::runtime::Control;
@@ -16,6 +18,68 @@ const IPC_IDLE_POLL: Duration = Duration::from_millis(50);
 const MAX_QUEUED_OUTPUT: usize = slimevr_protocol::ipc::DESKTOP_IPC_MAX_FRAME_BYTES * 2;
 const MAX_READS_PER_EXCHANGE: usize = 16;
 const WRITE_FAILED_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
+
+#[derive(Debug)]
+pub(crate) struct DesktopIpcWaker {
+    socket: UdpSocket,
+    active: AtomicBool,
+    pending: AtomicBool,
+}
+
+impl DesktopIpcWaker {
+    pub(crate) fn new() -> io::Result<Self> {
+        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
+        socket.connect(socket.local_addr()?)?;
+        socket.set_nonblocking(true)?;
+        Ok(Self {
+            socket,
+            active: AtomicBool::new(false),
+            pending: AtomicBool::new(false),
+        })
+    }
+
+    pub(crate) fn set_active(&self, active: bool) {
+        self.active.store(active, Ordering::Relaxed);
+    }
+
+    pub(crate) fn wake_for_pose(&self) {
+        if self.active.load(Ordering::Relaxed) {
+            self.wake_force();
+        }
+    }
+
+    pub(crate) fn wake_force(&self) {
+        if !self.pending.swap(true, Ordering::AcqRel) {
+            let _ = self.socket.send(&[1]);
+        }
+    }
+
+    pub(crate) fn drain_and_rearm(&self) {
+        let mut buf = [0; 1];
+        while self.socket.recv(&mut buf).is_ok() {}
+        self.pending.store(false, Ordering::SeqCst);
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn raw_fd(&self) -> std::os::fd::RawFd {
+        use std::os::fd::AsRawFd;
+        self.socket.as_raw_fd()
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn raw_socket(&self) -> usize {
+        use std::os::windows::io::AsRawSocket;
+        self.socket.as_raw_socket() as usize
+    }
+}
+
+struct DesktopIpcActiveGuard<'a>(&'a Control);
+
+impl Drop for DesktopIpcActiveGuard<'_> {
+    fn drop(&mut self) {
+        self.0.set_desktop_ipc_driver_active(false);
+    }
+}
 
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct PollInterest {
@@ -95,13 +159,17 @@ pub(crate) fn run_desktop_ipc<S: Read + Write>(
 ) -> io::Result<()> {
     use slimevr_protocol::ipc::{self, FrameDecoder};
 
+    let _active_guard = DesktopIpcActiveGuard(control);
+
     let mut clients: Vec<DesktopIpcClient<S>> = Vec::new();
     let mut active_names: Vec<String> = Vec::new();
     let mut interests: Vec<PollInterest> = Vec::new();
     let mut detached_reset: Option<crate::solarxr_rpc::PendingReset> = None;
     let mut scratch = [0; 8192];
     let mut last_keep_output: Option<bool> = None;
+    let mut driver_active = false;
     while !control.is_stopping() {
+        control.drain_desktop_ipc_wake();
         let keep_output = engine
             .persistent_snapshot()
             .settings()
@@ -198,6 +266,14 @@ pub(crate) fn run_desktop_ipc<S: Read + Write>(
         let has_driver = clients
             .iter()
             .any(|client| client.driver.driver_name().is_some());
+        if has_driver != driver_active {
+            control.set_desktop_ipc_driver_active(has_driver);
+            driver_active = has_driver;
+            // Recheck poses published before the first driver became active.
+            if has_driver {
+                continue;
+            }
+        }
         let has_routing_sub = clients
             .iter()
             .any(|client| client.session.has_routing_subscription());
@@ -436,14 +512,22 @@ mod desktop_ipc {
         listener: &UnixListener,
         clients: &[&UnixStream],
         interests: &[PollInterest],
+        wake_fd: Option<std::os::fd::RawFd>,
         timeout: Option<Duration>,
     ) -> io::Result<()> {
-        let mut fds = Vec::with_capacity(1 + clients.len());
+        let mut fds = Vec::with_capacity(1 + clients.len() + usize::from(wake_fd.is_some()));
         fds.push(PollFd {
             fd: listener.as_raw_fd(),
             events: POLLIN,
             revents: 0,
         });
+        if let Some(fd) = wake_fd {
+            fds.push(PollFd {
+                fd,
+                events: POLLIN,
+                revents: 0,
+            });
+        }
         for (client, interest) in clients.iter().zip(interests) {
             let mut events = 0;
             if interest.read {
@@ -465,8 +549,7 @@ mod desktop_ipc {
         };
         let nfds = c_ulong::try_from(fds.len())
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "too many IPC clients"))?;
-        // SAFETY: listener and each UnixStream in clients own live file descriptors for the
-        // duration of this call, and fds points to nfds initialized PollFd entries.
+        // SAFETY: all descriptors remain live during poll, and fds has nfds initialized entries.
         let rc = unsafe { poll(fds.as_mut_ptr(), nfds, timeout_ms) };
         if rc < 0 {
             let error = io::Error::last_os_error();
@@ -537,9 +620,60 @@ mod desktop_ipc {
                     Ok(stream)
                 },
                 |clients, interests, timeout| {
-                    wait_ready(&self.listener, clients, interests, timeout)
+                    wait_ready(
+                        &self.listener,
+                        clients,
+                        interests,
+                        control.desktop_ipc_wake_fd(),
+                        timeout,
+                    )
                 },
             )
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::bridges::DesktopIpcWaker;
+        use std::sync::mpsc;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        #[test]
+        fn pose_wakes_a_blocked_ipc_poll() {
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = SocketPath(
+                std::env::temp_dir().join(format!("svr-ipc-wake-{}-{nanos}", std::process::id())),
+            );
+            let listener = UnixListener::bind(&path.0).unwrap();
+            let waker = DesktopIpcWaker::new().unwrap();
+            waker.set_active(true);
+            std::thread::scope(|scope| {
+                let (ready_tx, ready_rx) = mpsc::channel();
+                let (done_tx, done_rx) = mpsc::channel();
+                let listener = &listener;
+                let poll_waker = &waker;
+                scope.spawn(move || {
+                    ready_tx.send(()).unwrap();
+                    let result = wait_ready(
+                        listener,
+                        &[],
+                        &[],
+                        Some(poll_waker.raw_fd()),
+                        Some(Duration::from_secs(5)),
+                    );
+                    let _ = done_tx.send(result);
+                });
+                ready_rx.recv().unwrap();
+                waker.wake_for_pose();
+                done_rx
+                    .recv_timeout(Duration::from_secs(2))
+                    .expect("pose should wake IPC before its poll timeout")
+                    .unwrap();
+            });
         }
     }
 }
@@ -620,6 +754,44 @@ mod tests {
         };
         let server = crate::RunningServer::start(options).unwrap();
         (dir, server)
+    }
+
+    #[test]
+    fn pose_wakes_coalesce_until_rearmed_and_stop_wakes_when_inactive() {
+        let waker = DesktopIpcWaker::new().unwrap();
+        let mut buf = [0; 1];
+        waker.wake_for_pose();
+        assert_eq!(
+            waker.socket.recv(&mut buf).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+
+        waker.set_active(true);
+        waker.wake_for_pose();
+        waker.wake_for_pose();
+        assert_eq!(waker.socket.recv(&mut buf).unwrap(), 1);
+        assert_eq!(
+            waker.socket.recv(&mut buf).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        waker.wake_for_pose();
+        assert_eq!(
+            waker.socket.recv(&mut buf).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+
+        waker.drain_and_rearm();
+        waker.wake_for_pose();
+        assert_eq!(waker.socket.recv(&mut buf).unwrap(), 1);
+        waker.drain_and_rearm();
+        waker.set_active(false);
+        waker.wake_for_pose();
+        assert_eq!(
+            waker.socket.recv(&mut buf).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        waker.wake_force();
+        assert_eq!(waker.socket.recv(&mut buf).unwrap(), 1);
     }
 
     #[test]
