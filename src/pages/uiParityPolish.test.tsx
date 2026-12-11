@@ -833,6 +833,10 @@ test("BodyAssignmentPage renders separate Controller and Fallback wrist occupant
   await app.host.send("fallbackActive", false);
   await app.waitFor("onboarding-assign_trackers-role-fallback");
 
+  // A tap-setup event fired before a body part is armed must NOT auto-assign when opening the modal;
+  // only a fresh tap after arming assigns the tracker.
+  await app.host.send("tapSetup", { seq: 1, key: { slot: 3, generation: 1 } });
+
   // Pressing LeftHand opens the tap modal with separate Controller and Fallback occupant rows;
   // unassigning Fallback keeps Controller assigned.
   await app.press("id:body-slot-LeftHand");
@@ -842,7 +846,13 @@ test("BodyAssignmentPage renders separate Controller and Fallback wrist occupant
   expect(app.shows("id:slot-occupant-LeftHand-controller")).toBe(true);
   expect(app.shows("id:slot-occupant-LeftHand-tracker")).toBe(false);
 
-  // Switch to Manual Proportions: countdown displays and cancels on second press, and dispatches when instant.
+  // Arming UpperChest with a stale seq=1 tap must stay unassigned until a fresh seq=2 tap arrives.
+  await app.press("id:body-slot-UpperChest");
+  await app.waitFor("onboarding-assign_trackers-tap_modal-title");
+  await new Promise<void>((resolve) => setTimeout(resolve, 140));
+  expect(app.shows("id:slot-occupant-UpperChest-tracker")).toBe(false);
+  await app.host.send("tapSetup", { seq: 2, key: { slot: 1, generation: 1 } });
+  await app.waitFor("id:slot-occupant-UpperChest-tracker");
   await app.press("id:tab-manual-props");
   await app.waitFor("id:manual-arms-from-controllers");
   await app.press("id:manual-arms-from-controllers");

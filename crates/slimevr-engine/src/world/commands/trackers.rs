@@ -1,8 +1,8 @@
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
 use slimevr_domain::{
-    Bone, CommandError, HardwareTrackerId, ProfileEpoch, Rotation, TrackerIdentity, TrackerKey,
-    Vector,
+    Bone, CommandError, HardwareTrackerId, MonoTime, ProfileEpoch, Rotation, TrackerIdentity,
+    TrackerKey, Vector,
 };
 use slimevr_solver::{AutoBoneFailure, SkeletonSolver};
 use slimevr_state::{HandSlotClass, MountingMethod, hand_side_for_bone};
@@ -57,6 +57,7 @@ fn default_manual_mounting(bone: Bone) -> Mounting {
 impl World {
     pub(super) fn cmd_assign_tracker(
         &mut self,
+        at: MonoTime,
         tracker: TrackerKey,
         epoch: ProfileEpoch,
         bone: Option<Bone>,
@@ -79,6 +80,9 @@ impl World {
             self.try_restore_head(solver);
         }
         if change != Change::None {
+            self.calibration
+                .tap_detector
+                .on_tracker_assigned(tracker, at);
             self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
         }
         Ok(change)
@@ -93,6 +97,7 @@ impl World {
         let change = self.reset_tracker_assignments(epoch, solver)?;
         self.manually_unassigned_head.clear();
         if change != Change::None {
+            self.calibration.tap_detector.clear_runtime_state();
             self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
         }
         Ok(change)

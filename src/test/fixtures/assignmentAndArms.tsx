@@ -1,6 +1,6 @@
 import { host, mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
-import { BodyAssignmentPage } from "../../pages/assignment/BodyAssignmentPage";
+import { BodyAssignmentPage, type TapSetupEvent } from "../../pages/assignment/BodyAssignmentPage";
 import { BodyProportionsManualPage, type ProportionsUpdate } from "../../pages/calibration/BodyProportionsManualPage";
 import { BodyProportionsScaledPage } from "../../pages/calibration/BodyProportionsScaledPage";
 import { createEngineStore, createRouter, type OverviewDelta, type SlimeNativeBridge, type TrackerSummary } from "../../store";
@@ -10,7 +10,7 @@ const overviewRef: { current: ((delta: OverviewDelta) => void) | null } = { curr
 const armUpdates = signal(0);
 const delayMs = signal(2_000);
 const armAvailable = signal(true);
-
+let latestTapSetup: TapSetupEvent | null = null;
 const initialTrackers: TrackerSummary[] = [
   {
     key: { slot: 0, generation: 1 },
@@ -106,6 +106,9 @@ host.on<boolean>("armAvailable", (next) => {
   armAvailable.set(next);
 });
 
+host.on<TapSetupEvent | null>("tapSetup", (event) => {
+  latestTapSetup = event;
+});
 function AssignmentAndArmsFixture() {
   const tab = signal<"assign" | "manual" | "scaled">("assign");
 
@@ -124,7 +127,7 @@ function AssignmentAndArmsFixture() {
         <Text testID="arm-updates-count">{`armUpdates:${armUpdates()}`}</Text>
       </View>
       <If when={tab() === "assign"}>
-        <BodyAssignmentPage store={store} router={router} />
+        <BodyAssignmentPage store={store} router={router} pollTapSetup={() => latestTapSetup} />
       </If>
       <If when={tab() === "manual"}>
         <BodyProportionsManualPage

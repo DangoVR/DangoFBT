@@ -6,20 +6,18 @@ use slimevr_domain::{
 };
 use slimevr_state::{TrackerActionConfig, TrackerActionEntry, TrackerActionMethod};
 
-// Minimum peak-to-peak 3D linear acceleration impulse (m/s^2) counted as a tap.
+// Upstream-aligned peak-to-peak linear acceleration magnitude threshold (m/s^2).
 const NEEDED_ACCEL_DELTA: f32 = 6.0;
-const NEEDED_ACCEL_DELTA_SQ: f32 = NEEDED_ACCEL_DELTA * NEEDED_ACCEL_DELTA;
-// Linear acceleration threshold (m/s^2) marking a tracker as actively moving for body-motion gating.
+// Linear acceleration threshold (m/s^2) for body-motion gating and post-tap settling.
 const ALLOWED_BODY_ACCEL: f32 = 2.5;
 const ALLOWED_BODY_ACCEL_SQ: f32 = ALLOWED_BODY_ACCEL * ALLOWED_BODY_ACCEL;
-// Settling magnitude threshold (m/s^2) required after a tap before arming the next tap.
-const SETTLE_ACCEL: f32 = 3.0;
-const SETTLE_ACCEL_SQ: f32 = SETTLE_ACCEL * SETTLE_ACCEL;
-const ACCEL_WINDOW: Duration = Duration::from_millis(80);
-const TAP_DEBOUNCE: Duration = Duration::from_millis(60);
-const SETTLE_QUIET_WINDOW: Duration = Duration::from_millis(35);
-const MAX_TAP_GAP: Duration = Duration::from_millis(500);
+// Lightweight HID trackers (SmolSlime / SlimeNRF) experience higher impulse from light bumps.
+const HID_MULTIPLIER: f32 = 1.3;
+const ACCEL_WINDOW: Duration = Duration::from_millis(60);
+const TAP_WINDOW_PER_TAP: Duration = Duration::from_millis(300);
 const BODY_ACCEL_STALE: Duration = Duration::from_millis(150);
+// Grace period after assigning a tracker or exiting tap-to-assign setup mode.
+const ASSIGN_COOLDOWN: Duration = Duration::from_millis(1000);
 // Orientation stability / handling guards to suppress false resets while adjusting straps
 // or putting on / taking off trackers (exempted in tap-to-assign setup mode).
 const HANDLING_ROTATION_WINDOW: Duration = Duration::from_millis(150);
@@ -56,10 +54,8 @@ struct PendingReset {
 
 #[derive(Debug, Default)]
 struct PerTrackerTap {
-    accel_window: VecDeque<([f32; 3], MonoTime)>,
+    accel_window: VecDeque<(f32, MonoTime)>,
     tap_times: VecDeque<MonoTime>,
-    last_tap_at: Option<MonoTime>,
-    last_high_accel_at: Option<MonoTime>,
     wait_for_low_accel: bool,
     rotation_window: VecDeque<(Rotation<SensorSpace, TrackingSpace>, MonoTime)>,
     handling_until: Option<MonoTime>,
@@ -83,10 +79,11 @@ pub(super) struct TapDetector {
     trackers: BTreeMap<TrackerKey, PerTrackerTap>,
     over_threshold: BTreeMap<TrackerKey, MonoTime>,
     pending_reset: Option<PendingReset>,
+    normal_cooldown_until: Option<MonoTime>,
 }
 
 impl TapDetector {
-    pub(super) fn set_setup_mode(&mut self, enabled: bool) {
+    pub(super) fn set_setup_mode(&mut self, enabled: bool, at: MonoTime) {
         if self.setup_mode == enabled {
             return;
         }
@@ -95,6 +92,11 @@ impl TapDetector {
         self.over_threshold.clear();
         if enabled {
             self.pending_reset = None;
+            self.normal_cooldown_until = None;
+        } else {
+            self.normal_cooldown_until = Some(MonoTime::from_elapsed(
+                at.as_duration().saturating_add(ASSIGN_COOLDOWN),
+            ));
         }
     }
 
@@ -105,6 +107,27 @@ impl TapDetector {
     pub(super) fn remove_tracker(&mut self, key: TrackerKey) {
         self.trackers.remove(&key);
         self.over_threshold.remove(&key);
+    }
+
+    pub(super) fn on_tracker_assigned(&mut self, key: TrackerKey, at: MonoTime) {
+        self.over_threshold.remove(&key);
+        if self.setup_mode {
+            self.trackers.remove(&key);
+            return;
+        }
+        let state = self.trackers.entry(key).or_default();
+        state.accel_window.clear();
+        state.tap_times.clear();
+        state.wait_for_low_accel = false;
+        state.sequence_anchor_rot = None;
+        state.handling_until = Some(MonoTime::from_elapsed(
+            at.as_duration().saturating_add(ASSIGN_COOLDOWN),
+        ));
+    }
+
+    pub(super) fn clear_runtime_state(&mut self) {
+        self.trackers.clear();
+        self.over_threshold.clear();
     }
 
     /// Evaluates one linear-acceleration sample against tap detection and false-positive rules.
@@ -145,7 +168,13 @@ impl TapDetector {
             return;
         }
 
+        let multiplier = if matches!(origin, TransportOrigin::HidLegacy | TransportOrigin::HidV3) {
+            HID_MULTIPLIER
+        } else {
+            1.0
+        };
         let len_sq = accel[0] * accel[0] + accel[1] * accel[1] + accel[2] * accel[2];
+        let mag = len_sq.sqrt();
         let is_over = if len_sq > ALLOWED_BODY_ACCEL_SQ {
             self.over_threshold.insert(key, at);
             true
@@ -172,10 +201,6 @@ impl TapDetector {
         let body_accelerating = others_over >= config.taps_trackers_over_threshold;
         let state = self.trackers.entry(key).or_default();
 
-        if len_sq > SETTLE_ACCEL_SQ {
-            state.last_high_accel_at = Some(at);
-        }
-
         if !self.setup_mode
             && let Some(rot) = rotation
         {
@@ -194,90 +219,76 @@ impl TapDetector {
                 state.handling_until = Some(MonoTime::from_elapsed(
                     at.as_duration().saturating_add(HANDLING_COOLDOWN),
                 ));
+                state.accel_window.clear();
                 state.tap_times.clear();
-                state.last_tap_at = None;
+                state.wait_for_low_accel = false;
                 state.sequence_anchor_rot = None;
             } else if state
                 .sequence_anchor_rot
                 .is_some_and(|anchor| anchor.angle_between(rot) > MAX_SEQUENCE_ROTATION_RAD)
             {
                 state.tap_times.clear();
-                state.last_tap_at = None;
                 state.sequence_anchor_rot = None;
             }
         }
-        let handling_active =
-            !self.setup_mode && state.handling_until.is_some_and(|until| at < until);
-
-        if state
-            .tap_times
-            .back()
-            .is_some_and(|&last| at.checked_since(last).is_some_and(|dt| dt > MAX_TAP_GAP))
-        {
+        let handling_active = !self.setup_mode
+            && (state.handling_until.is_some_and(|until| at < until)
+                || self.normal_cooldown_until.is_some_and(|until| at < until));
+        if handling_active {
+            state.accel_window.clear();
             state.tap_times.clear();
+            state.wait_for_low_accel = false;
             state.sequence_anchor_rot = None;
-        } else {
-            let max_span = MAX_TAP_GAP * (taps_needed.saturating_sub(1).max(1) as u32);
-            while state
-                .tap_times
-                .front()
-                .is_some_and(|&first| at.checked_since(first).is_some_and(|dt| dt > max_span))
-            {
-                state.tap_times.pop_front();
-            }
-            if state.tap_times.is_empty() {
-                state.sequence_anchor_rot = None;
-            }
+            return;
         }
 
-        if state.wait_for_low_accel {
-            let debounced = state
-                .last_tap_at
-                .is_none_or(|t| at.checked_since(t).is_some_and(|dt| dt >= TAP_DEBOUNCE));
-            let quiet_settled = state.last_high_accel_at.is_none_or(|t| {
-                at.checked_since(t)
-                    .is_some_and(|dt| dt >= SETTLE_QUIET_WINDOW)
-            });
-            if debounced && quiet_settled && len_sq <= SETTLE_ACCEL_SQ {
-                state.wait_for_low_accel = false;
-                state.accel_window.clear();
-                state.accel_window.push_back((accel, at));
+        while let Some(&first) = state.tap_times.front() {
+            let total_window = TAP_WINDOW_PER_TAP * (state.tap_times.len() as u32);
+            if at.checked_since(first).is_some_and(|dt| dt > total_window) {
+                state.tap_times.pop_front();
+            } else {
+                break;
             }
-        } else {
-            while state
-                .accel_window
-                .front()
-                .is_some_and(|&(_, t)| at.checked_since(t).is_some_and(|dt| dt > ACCEL_WINDOW))
-            {
-                state.accel_window.pop_front();
-            }
-            state.accel_window.push_back((accel, at));
+        }
+        if state.tap_times.is_empty() {
+            state.sequence_anchor_rot = None;
+        }
 
-            let mut max_delta_sq = 0.0_f32;
-            for &(prev, _) in &state.accel_window {
-                let dx = accel[0] - prev[0];
-                let dy = accel[1] - prev[1];
-                let dz = accel[2] - prev[2];
-                let d_sq = dx * dx + dy * dy + dz * dz;
-                if d_sq > max_delta_sq {
-                    max_delta_sq = d_sq;
-                }
-            }
+        while state
+            .accel_window
+            .front()
+            .is_some_and(|&(_, t)| at.checked_since(t).is_some_and(|dt| dt > ACCEL_WINDOW))
+        {
+            state.accel_window.pop_front();
+        }
+        state.accel_window.push_back((mag, at));
 
-            if !body_accelerating && !handling_active && max_delta_sq > NEEDED_ACCEL_DELTA_SQ {
-                if state.tap_times.is_empty() {
-                    state.sequence_anchor_rot = rotation;
-                }
-                state.tap_times.push_back(at);
-                state.last_tap_at = Some(at);
-                state.wait_for_low_accel = true;
+        let mut max_a = 0.0_f32;
+        let mut min_a = f32::INFINITY;
+        for &(sample_mag, _) in &state.accel_window {
+            max_a = max_a.max(sample_mag);
+            min_a = min_a.min(sample_mag);
+        }
+        let delta = mag - min_a;
+
+        if !body_accelerating
+            && !state.wait_for_low_accel
+            && delta > NEEDED_ACCEL_DELTA * multiplier
+        {
+            if state.tap_times.is_empty() {
+                state.sequence_anchor_rot = rotation;
             }
+            state.tap_times.push_back(at);
+            state.wait_for_low_accel = true;
+        }
+
+        if max_a < ALLOWED_BODY_ACCEL {
+            state.wait_for_low_accel = false;
         }
 
         if state.tap_times.len() >= taps_needed {
             state.accel_window.clear();
             state.tap_times.clear();
-            state.last_tap_at = None;
             state.wait_for_low_accel = false;
             state.sequence_anchor_rot = None;
             self.trigger(
@@ -464,13 +475,13 @@ mod tests {
     #[test]
     fn setup_mode_triggers_on_double_tap_and_button_press() {
         let mut detector = TapDetector::default();
-        detector.set_setup_mode(true);
+        let ms = |n: u64| MonoTime::from_elapsed(Duration::from_millis(n));
+        detector.set_setup_mode(true, ms(0));
         let key = TrackerKey {
             slot: 3,
             generation: std::num::NonZeroU64::new(1).unwrap(),
         };
         let cfg = default_config();
-        let ms = |n: u64| MonoTime::from_elapsed(Duration::from_millis(n));
 
         let ctx = TapContext {
             key,
@@ -546,7 +557,7 @@ mod tests {
     }
 
     #[test]
-    fn hid_double_tap_with_realistic_cadence_and_impulse_triggers() {
+    fn hid_requires_scaled_threshold_and_rejects_slow_gap_and_rebounds() {
         let mut detector = TapDetector::default();
         let chest_key = TrackerKey {
             slot: 2,
@@ -563,84 +574,80 @@ mod tests {
             rotation: None,
         };
 
-        // Normal 400ms double-tap cadence with a 6.5 m/s^2 impulse triggers on HID,
-        // while weaker 5.0 m/s^2 impulses remain below the 6.0 m/s^2 threshold.
+        // HID uses 6.0 * 1.3 = 7.8 m/s^2, so 7.0 m/s^2 bumps do not trigger.
         detector.on_accel(ctx, ms(0), [0.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(20), [5.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(90), [0.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(400), [0.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(420), [5.0, 0.0, 0.0], cfg);
-        assert_eq!(detector.take_due_reset(ms(700)), None);
+        detector.on_accel(ctx, ms(20), [7.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(100), [0.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(170), [0.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(190), [7.0, 0.0, 0.0], cfg);
+        assert_eq!(detector.take_due_reset(ms(500)), None);
 
-        detector.on_accel(ctx, ms(1000), [0.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(1020), [6.5, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(1090), [0.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(1400), [0.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(1420), [6.5, 0.0, 0.0], cfg);
+        // Opposite-sign strap bounce (+4.5 -> -4.5, vector delta 9.0) must not trigger
+        // because scalar magnitude stays at 4.5 m/s^2.
+        detector.on_accel(ctx, ms(600), [4.5, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(620), [-4.5, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(700), [0.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(770), [4.5, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(790), [-4.5, 0.0, 0.0], cfg);
+        assert_eq!(detector.take_due_reset(ms(1100)), None);
 
-        assert_eq!(detector.take_due_reset(ms(1619)), None);
-        assert_eq!(detector.take_due_reset(ms(1621)), Some(TapResetKind::Yaw));
+        // Two real HID taps spaced >300ms apart time out even across a packet gap.
+        detector.on_accel(ctx, ms(1200), [0.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(1220), [8.5, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(1300), [0.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(1600), [0.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(1620), [8.5, 0.0, 0.0], cfg);
+        assert_eq!(detector.take_due_reset(ms(1900)), None);
+
+        // Crisp double tap (>= 7.8 m/s^2 within 300ms) triggers cleanly.
+        detector.on_accel(ctx, ms(2000), [0.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(2020), [8.5, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(2100), [0.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(2180), [0.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(2200), [8.5, 0.0, 0.0], cfg);
+
+        assert_eq!(detector.take_due_reset(ms(2399)), None);
+        assert_eq!(detector.take_due_reset(ms(2401)), Some(TapResetKind::Yaw));
     }
 
     #[test]
-    fn fast_double_tap_triggers_after_brief_settle() {
+    fn falling_edge_after_body_motion_does_not_trigger_tap() {
         let mut detector = TapDetector::default();
         let chest_key = TrackerKey {
             slot: 4,
             generation: std::num::NonZeroU64::new(1).unwrap(),
         };
-        let active = 1 << Bone::UpperChest.index();
+        let hip_key = TrackerKey {
+            slot: 5,
+            generation: std::num::NonZeroU64::new(1).unwrap(),
+        };
+        let active = (1 << Bone::UpperChest.index()) | (1 << Bone::Hip.index());
         let cfg = default_config();
         let ms = |n: u64| MonoTime::from_elapsed(Duration::from_millis(n));
-        let ctx = TapContext {
+        let chest_ctx = TapContext {
             key: chest_key,
             origin: TransportOrigin::HidV3,
             bone: Some(Bone::UpperChest),
             active_bones: active,
             rotation: None,
         };
-
-        detector.on_accel(ctx, ms(0), [0.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(20), [6.5, 0.0, 0.0], cfg);
-        // Settle just after 60ms debounce with light residual linear accel.
-        detector.on_accel(ctx, ms(85), [2.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(140), [-4.5, 0.0, 0.0], cfg);
-
-        assert_eq!(detector.take_due_reset(ms(341)), Some(TapResetKind::Yaw));
-    }
-
-    #[test]
-    fn vector_delta_detects_tap_opposing_residual_accel_and_ignores_ringing() {
-        let mut detector = TapDetector::default();
-        let chest_key = TrackerKey {
-            slot: 5,
-            generation: std::num::NonZeroU64::new(1).unwrap(),
-        };
-        let active = 1 << Bone::UpperChest.index();
-        let cfg = default_config();
-        let ms = |n: u64| MonoTime::from_elapsed(Duration::from_millis(n));
-        let ctx = TapContext {
-            key: chest_key,
-            origin: TransportOrigin::Udp,
-            bone: Some(Bone::UpperChest),
+        let hip_ctx = TapContext {
+            key: hip_key,
+            origin: TransportOrigin::HidV3,
+            bone: Some(Bone::Hip),
             active_bones: active,
             rotation: None,
         };
 
-        // Tap opposing a 1.5 m/s^2 baseline: magnitude change is small (1.5 -> 4.8, delta 3.3),
-        // while 3D vector delta is 6.3 m/s^2 (> 6.0).
-        detector.on_accel(ctx, ms(0), [1.5, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(20), [-4.8, 0.0, 0.0], cfg);
-        // Ringing within the 60ms debounce must not count as a second tap.
-        detector.on_accel(ctx, ms(40), [0.5, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(55), [-4.8, 0.0, 0.0], cfg);
-        assert_eq!(detector.take_due_reset(ms(500)), None);
-
-        // Second tap after settling still completes the double tap within 500ms of first tap.
-        detector.on_accel(ctx, ms(120), [1.5, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(200), [1.5, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(220), [-4.8, 0.0, 0.0], cfg);
-        assert_eq!(detector.take_due_reset(ms(421)), Some(TapResetKind::Yaw));
+        // Spike occurs while hip is accelerating, then hip settles and chest drops back to 0.
+        for base in [0_u64, 180] {
+            detector.on_accel(hip_ctx, ms(base), [5.0, 0.0, 0.0], cfg);
+            detector.on_accel(chest_ctx, ms(base), [0.0, 0.0, 0.0], cfg);
+            detector.on_accel(chest_ctx, ms(base + 15), [10.0, 0.0, 0.0], cfg);
+            detector.on_accel(hip_ctx, ms(base + 30), [0.0, 0.0, 0.0], cfg);
+            detector.on_accel(chest_ctx, ms(base + 30), [0.0, 0.0, 0.0], cfg);
+        }
+        assert_eq!(detector.take_due_reset(ms(700)), None);
     }
 
     #[test]
@@ -682,10 +689,10 @@ mod tests {
         // after >150ms its stale state no longer blocks chest taps.
         detector.on_accel(hip_ctx, ms(0), [5.0, 0.0, 0.0], cfg);
         detector.on_accel(chest_ctx, ms(200), [0.0, 0.0, 0.0], cfg);
-        detector.on_accel(chest_ctx, ms(220), [6.5, 0.0, 0.0], cfg);
+        detector.on_accel(chest_ctx, ms(220), [8.5, 0.0, 0.0], cfg);
         detector.on_accel(chest_ctx, ms(300), [0.0, 0.0, 0.0], cfg);
         detector.on_accel(chest_ctx, ms(360), [0.0, 0.0, 0.0], cfg);
-        detector.on_accel(chest_ctx, ms(380), [6.5, 0.0, 0.0], cfg);
+        detector.on_accel(chest_ctx, ms(380), [8.5, 0.0, 0.0], cfg);
         assert_eq!(detector.take_due_reset(ms(581)), Some(TapResetKind::Yaw));
     }
 
@@ -714,15 +721,15 @@ mod tests {
 
         // Adjusting strap rotates tracker 35° within 100ms while producing snap-back spikes.
         detector.on_accel(ctx(0.0), ms(0), [0.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx(15.0), ms(40), [8.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx(15.0), ms(40), [9.0, 0.0, 0.0], cfg);
         detector.on_accel(ctx(35.0), ms(100), [0.0, 0.0, 0.0], cfg);
         // Spike during the 250ms handling cooldown must also be ignored.
         detector.on_accel(ctx(35.0), ms(200), [0.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx(35.0), ms(220), [8.5, 0.0, 0.0], cfg);
+        detector.on_accel(ctx(35.0), ms(220), [9.5, 0.0, 0.0], cfg);
         assert_eq!(detector.take_due_reset(ms(600)), None);
 
         // In setup mode (holding tracker in hand to tap-assign), rotation must NOT block taps.
-        detector.set_setup_mode(true);
+        detector.set_setup_mode(true, ms(900));
         detector.on_accel(ctx(0.0), ms(1000), [0.0, 0.0, 0.0], cfg);
         detector.on_accel(ctx(40.0), ms(1020), [9.0, 0.0, 0.0], cfg);
         detector.on_accel(ctx(70.0), ms(1100), [0.0, 0.0, 0.0], cfg);
@@ -751,18 +758,18 @@ mod tests {
 
         // Tap 1 at 0°, then gradual 30° reorientation before tap 2 -> cancels sequence.
         detector.on_accel(ctx(0.0), ms(0), [0.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx(0.0), ms(20), [8.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx(15.0), ms(180), [0.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx(30.0), ms(340), [0.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx(30.0), ms(360), [8.0, 0.0, 0.0], cfg);
-        assert_eq!(detector.take_due_reset(ms(700)), None);
+        detector.on_accel(ctx(0.0), ms(20), [9.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx(15.0), ms(120), [0.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx(30.0), ms(220), [0.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx(30.0), ms(240), [9.0, 0.0, 0.0], cfg);
+        assert_eq!(detector.take_due_reset(ms(600)), None);
 
         // Small 8° body sway between taps still triggers cleanly.
         detector.on_accel(ctx(30.0), ms(1000), [0.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx(32.0), ms(1020), [8.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx(32.0), ms(1020), [9.0, 0.0, 0.0], cfg);
         detector.on_accel(ctx(35.0), ms(1100), [0.0, 0.0, 0.0], cfg);
         detector.on_accel(ctx(38.0), ms(1180), [0.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx(38.0), ms(1200), [8.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx(38.0), ms(1200), [9.0, 0.0, 0.0], cfg);
         assert_eq!(detector.take_due_reset(ms(1401)), Some(TapResetKind::Yaw));
     }
 
@@ -784,16 +791,60 @@ mod tests {
             rotation: Some(yaw_deg(0.0)),
         };
 
-        // Initial spike, followed by continuous chatter with brief zero crossings (<35ms quiet).
+        // Initial spike, followed by continuous chatter with brief dips (<60ms quiet).
         detector.on_accel(ctx, ms(0), [0.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(20), [8.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(20), [9.0, 0.0, 0.0], cfg);
         detector.on_accel(ctx, ms(45), [5.0, 0.0, 0.0], cfg);
         detector.on_accel(ctx, ms(70), [4.5, 0.0, 0.0], cfg);
-        // Single-sample dip below 3.0 m/s^2 only 15ms after high accel must NOT re-arm.
         detector.on_accel(ctx, ms(85), [1.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(95), [8.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(95), [9.0, 0.0, 0.0], cfg);
         detector.on_accel(ctx, ms(115), [1.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(125), [8.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(125), [9.0, 0.0, 0.0], cfg);
         assert_eq!(detector.take_due_reset(ms(500)), None);
+    }
+
+    #[test]
+    fn post_assignment_and_setup_exit_cooldown_suppress_immediate_resets() {
+        let mut detector = TapDetector::default();
+        let chest_key = TrackerKey {
+            slot: 11,
+            generation: std::num::NonZeroU64::new(1).unwrap(),
+        };
+        let active = 1 << Bone::UpperChest.index();
+        let cfg = default_config();
+        let ms = |n: u64| MonoTime::from_elapsed(Duration::from_millis(n));
+        let ctx = TapContext {
+            key: chest_key,
+            origin: TransportOrigin::HidV3,
+            bone: Some(Bone::UpperChest),
+            active_bones: active,
+            rotation: Some(yaw_deg(0.0)),
+        };
+
+        // Assigning in normal mode (e.g. TrackerDetailPage) suppresses resets for 1s.
+        detector.on_tracker_assigned(chest_key, ms(0));
+        detector.on_accel(ctx, ms(100), [0.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(120), [10.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(200), [0.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(280), [0.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(300), [10.0, 0.0, 0.0], cfg);
+        assert_eq!(detector.take_due_reset(ms(600)), None);
+
+        // Exiting setup mode also holds off normal resets for 1s, then resumes normally.
+        detector.set_setup_mode(true, ms(1200));
+        detector.set_setup_mode(false, ms(1500));
+        detector.on_accel(ctx, ms(1600), [0.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(1620), [10.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(1700), [0.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(1780), [0.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(1800), [10.0, 0.0, 0.0], cfg);
+        assert_eq!(detector.take_due_reset(ms(2100)), None);
+
+        detector.on_accel(ctx, ms(2600), [0.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(2620), [10.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(2700), [0.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(2780), [0.0, 0.0, 0.0], cfg);
+        detector.on_accel(ctx, ms(2800), [10.0, 0.0, 0.0], cfg);
+        assert_eq!(detector.take_due_reset(ms(3001)), Some(TapResetKind::Yaw));
     }
 }

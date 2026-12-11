@@ -91,7 +91,7 @@ impl World {
                 tracker,
                 epoch,
                 bone,
-            } => self.cmd_assign_tracker(*tracker, *epoch, *bone, solver, sink),
+            } => self.cmd_assign_tracker(at, *tracker, *epoch, *bone, solver, sink),
             Command::ResetTrackerAssignments { epoch } => {
                 self.cmd_reset_tracker_assignments(*epoch, solver, sink)
             }
@@ -185,7 +185,7 @@ impl World {
                 self.cmd_set_continuous_calibration_bypass(*bypassed, solver, sink)
             }
             Command::SetTapSetupMode(enabled) => {
-                self.calibration.tap_detector.set_setup_mode(*enabled);
+                self.calibration.tap_detector.set_setup_mode(*enabled, at);
                 Ok(Change::Transient)
             }
             Command::SwitchSettingsProfile(id) => {

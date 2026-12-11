@@ -339,11 +339,14 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
     const poll = props.pollTapSetup;
     const part = pendingPart();
     if (!poll || !part) return;
+    // Discard taps that occurred before this body part was armed.
+    lastTapSeq = poll()?.seq ?? lastTapSeq;
     const timer = setInterval(() => {
-      if (!mounted || busy()) return;
+      if (!mounted) return;
       const event = poll();
       if (!event || event.seq <= lastTapSeq) return;
       lastTapSeq = event.seq;
+      if (busy()) return;
       const current = pending();
       if (current?.kind !== "part") return;
       const keyId = trackerKeyId(event.key);
