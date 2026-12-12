@@ -10,7 +10,7 @@ Rewrite of [`SlimeVR/SlimeVR-Server`](https://github.com/SlimeVR/SlimeVR-Server)
 - **Rust tracking and device I/O**: Wi-Fi UDP (`6969`), SlimeNRF USB HID (v2/v3), serial console, local `.bin` ESP OTA, a 500 Hz 61-bone FK/CCD-IK solver, Continuous Calibration, VRChat OSC/OSCQuery, VMC, and BVH recording. External interfaces include `SlimeVRRpc` (`AF_UNIX`) with a bundled Rust OpenVR tracker driver (`slimevr_rust`) and windowless SteamVR bindings provider, plus SolarXR over WebSocket (`:21110`).
 - **Native pose delivery**: The skeleton viewport reads the latest solved 61-bone pose from a preallocated three-slot Rust `PosePool`. Pose frames do not cross QuickJS.
 - **Native TSX UI**: Upstream React/Tailwind components (onboarding, settings, home cards/table, checklists, 10 palettes) map onto NSH TSX + Tailwind tokens (`src/ui/`, `src/pages/`).
-- **Headless CLI**: `cargo run -p slimevr-host --bin slimevr-server` starts the standalone server without NSH, QuickJS or GPU dependencies. Add `--features hid,serial` before `--bin` for USB HID and serial. The engine has a replay API; the binary has no replay command.
+- **Headless CLI**: `cargo run -p slimevr-host --bin slimevr-server` starts the standalone server without NSH, QuickJS or GPU dependencies. Add `--features hid,serial` before `--bin` for USB HID and serial. To replay a step calibration, use `cargo run -p slimevr-host --example replay_step -- <recording.tsv>`.
 
 ## Linux Flatpak
 
