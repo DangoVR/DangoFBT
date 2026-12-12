@@ -464,10 +464,9 @@ impl StepMounting {
     fn next_motion(&mut self, at: MonoTime) {
         while let Some(&motion) = ACTIONS.get(self.motion_index) {
             self.motion_index += 1;
-            if Bone::ALL
-                .into_iter()
-                .any(|b| self.needs_motion(b, motion) && self.movement[b.index()].pose_fresh(at))
-            {
+            if Bone::ALL.into_iter().any(|b| {
+                self.needs_motion(b, motion) && self.movement[b.index()].pose_available(at)
+            }) {
                 self.prepare_motion(at, motion, 0);
                 return;
             }
@@ -492,7 +491,9 @@ impl StepMounting {
                     continue;
                 }
                 let m = &self.movement[bone.index()];
-                if m.active(at, true) {
+                if m.active(at, true)
+                    || (!m.pose_fresh(at) && m.pose_available(at) && m.attempted())
+                {
                     return;
                 }
                 if m.pose_fresh(at) && m.attempted() {
@@ -532,7 +533,7 @@ impl StepMounting {
                 }
                 Err(issue) => {
                     self.progress.bones[i] = Some(issue);
-                    repeat |= m.pose_fresh(at);
+                    repeat |= m.pose_available(at);
                 }
             }
         }

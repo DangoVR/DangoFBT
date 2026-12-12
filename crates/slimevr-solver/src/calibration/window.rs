@@ -91,6 +91,14 @@ impl Movement {
         recent(at, self.poses.last().map(|p| p.at), MAX_GAP)
     }
 
+    pub(super) fn pose_available(&self, at: MonoTime) -> bool {
+        recent(
+            at,
+            self.poses.last().map(|p| p.at),
+            super::functional::MAX_REST_GAP,
+        )
+    }
+
     pub(super) fn active(&self, at: MonoTime, pose_only: bool) -> bool {
         (self.pose_fresh(at) && recent(at, self.pose_motion, HOLD))
             || (!pose_only && recent(at, self.last, MAX_GAP) && recent(at, self.accel_motion, HOLD))

@@ -4,7 +4,7 @@ use slimevr_domain::{
     Bone, MonoTime, PoseTime, RawRotation, RawSample, Rotation, SensorSpace, TrackerKey,
     TrackingSpace, TransportOrigin, Vector,
 };
-use slimevr_solver::{AccelerationSample, ResetLifecycle};
+use slimevr_solver::{AccelerationSample, ResetLifecycle, StepMotion};
 
 use super::tracker_input::TrackerInput;
 use super::{OK, World, tracker_key_id};
@@ -246,6 +246,11 @@ impl World {
             .calibration
             .step_head
             .is_some_and(|(head, _)| head == key);
+        let uses_accel = matches!(previous.1.motion, StepMotion::Stand | StepMotion::Step)
+            && previous.1.prepare_seconds == 0;
+        if !head && !uses_accel && sample.rotation.is_none() {
+            return;
+        }
         if row.status != OK
             || row.fallback_active
             || !fresh(at, sample.pose_time.0)
@@ -294,6 +299,11 @@ impl World {
                     input.calibration.calibrated(raw, 0.0),
                 );
                 cursor.pose = Some(sample.pose_time.0);
+            }
+            // Directed recovery consumes orientations only. An unpaired acceleration is not a pose gap.
+            if !uses_accel {
+                cursor.acceleration = Some(at);
+                return;
             }
             let first = input.accel_history.samples.partition_point(|(stamp, _)| {
                 cursor

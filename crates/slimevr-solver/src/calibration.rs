@@ -1641,6 +1641,112 @@ mod tests {
     }
 
     #[test]
+    fn eight_trackers_recover_from_a_stride_with_sparse_feet_and_shin_twist() {
+        use Bone::*;
+        let bones = [
+            UpperChest,
+            Hip,
+            LeftUpperLeg,
+            RightUpperLeg,
+            LeftLowerLeg,
+            RightLowerLeg,
+            LeftFoot,
+            RightFoot,
+        ];
+        let yaw = [0.1, -0.3, 2.0, -2.3, 1.36, -1.33, 3.0, -2.95];
+        let mut step = StepMounting::default();
+        step.start_with_trackers(
+            at(0),
+            StepMountingAlgorithm::Enhanced,
+            bones.into_iter().enumerate().map(|(i, b)| (b, i as u64)),
+        );
+        let mut bend = None;
+        let mut heels = None;
+        for ms in (0..=18_000).step_by(10) {
+            let t = ms as f32 / 1000.0;
+            let progress = step.progress();
+            assert_eq!(progress.retry, 0);
+            if progress.prepare_seconds == 0 {
+                match progress.motion {
+                    StepMotion::Bend => {
+                        bend.get_or_insert(t);
+                    }
+                    StepMotion::Heels => {
+                        heels.get_or_insert(t);
+                    }
+                    _ => {}
+                }
+            }
+            let action = |start: Option<f32>| {
+                start.map_or(0.0, |s| {
+                    let phase = ((t - s - 1.0) / 2.0).clamp(0.0, 1.0);
+                    (phase * std::f32::consts::PI).sin().powi(2)
+                })
+            };
+            let (z, a) = smooth_step_kinematics(t - 0.9, 1.2, -0.58);
+            let flex = action(bend);
+            let raise = action(heels);
+            step.observe_head_pose(
+                at(ms),
+                Point::new(0.0, 1.65 - 0.19 * flex + 0.1 * raise, z),
+                Rotation::IDENTITY,
+            );
+            for (i, angle) in yaw.into_iter().enumerate() {
+                let pitch = match i {
+                    0 | 1 => 0.0,
+                    2 | 3 => 0.65 * flex,
+                    4 | 5 => -0.32 * flex,
+                    6 => -39.0_f32.to_radians() * raise,
+                    _ => -41.0_f32.to_radians() * raise,
+                };
+                if i >= 6 && ms % 200 != 0 && !heels.is_some_and(|s| (0.85..3.3).contains(&(t - s)))
+                {
+                    continue;
+                }
+                let mut q = flexion(angle, pitch);
+                if i == 4 || i == 5 {
+                    q = q * Rotation::from_euler_yxz(
+                        0.0,
+                        if i == 4 { 0.14 } else { -0.14 } * flex,
+                        0.0,
+                    );
+                }
+                step.observe_tracker_pose(i as u64, at(ms), q);
+                if i < 2 {
+                    step.observe_tracker_acceleration(
+                        i as u64,
+                        AccelerationSample {
+                            at: at(ms),
+                            acceleration: crate::yaw_rotation(angle)
+                                .rotate_vector(Vector::Z.scale(a)),
+                        },
+                    );
+                }
+            }
+            step.advance(at(ms));
+            if step.status() == StepMountingStatus::Done {
+                break;
+            }
+        }
+        assert!(bend.is_some() && heels.is_some());
+        assert_eq!(
+            step.status(),
+            StepMountingStatus::Done,
+            "{:?}",
+            step.progress()
+        );
+        for (i, bone) in bones.into_iter().enumerate() {
+            let fit = step.result(bone).unwrap();
+            assert!(
+                fit.heading_alignment
+                    .angle_between(crate::yaw_rotation(yaw[i]))
+                    < 0.025,
+                "{bone:?}"
+            );
+        }
+    }
+
+    #[test]
     fn bend_retries_the_weak_side_once_without_accepting_transition_motion() {
         use Bone::{LeftLowerLeg, RightLowerLeg};
         for recover in [false, true] {

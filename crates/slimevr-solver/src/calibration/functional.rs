@@ -8,6 +8,7 @@ type Orientation = Rotation<BoneSpace, WorldSpace>;
 
 const HOLD: Duration = Duration::from_millis(240);
 const MAX_GAP: Duration = Duration::from_millis(120);
+pub(super) const MAX_REST_GAP: Duration = Duration::from_millis(400);
 pub(super) const MIN_RECORDING: Duration = Duration::from_millis(900);
 const MIN_SHIN_BEND: f32 = 8.0 * std::f32::consts::PI / 180.0;
 const MIN_EXCURSION: f32 = 12.0 * std::f32::consts::PI / 180.0;
@@ -31,13 +32,34 @@ pub(super) fn estimate(
     let direction = motion_direction(bone, motion).ok_or(StepIssue::Weak)?;
     let first = samples.first().ok_or(StepIssue::Missing)?;
     let last = samples.last().ok_or(StepIssue::Missing)?;
-    if samples.windows(2).any(|pair| {
-        pair[1]
-            .at
-            .checked_since(pair[0].at)
-            .is_none_or(|dt| dt.is_zero() || dt > MAX_GAP)
-    }) {
-        return Err(StepIssue::Gap);
+    let mut sparse = false;
+    for pair in samples.windows(2) {
+        let dt = pair[1].at.checked_since(pair[0].at).unwrap_or_default();
+        if dt.is_zero() || dt > MAX_REST_GAP {
+            return Err(StepIssue::Gap);
+        }
+        sparse |= dt > MAX_GAP;
+    }
+    if sparse {
+        if motion == StepMotion::Step {
+            return Err(StepIssue::Gap);
+        }
+        // A resting IMU can transmit at 3–8 Hz. Never bridge a hole inside an excursion.
+        let near = |p: &StepPose, anchor: &StepPose| {
+            p.rotation.angle_between(anchor.rotation) <= MAX_HOLD_DRIFT
+        };
+        let start = samples.iter().take_while(|p| near(p, first)).count();
+        let end = samples.iter().rev().take_while(|p| near(p, last)).count();
+        if start < 3 || end < 3 {
+            return Err(StepIssue::Gap);
+        }
+        if start + end < samples.len()
+            && samples[start - 1..=samples.len() - end]
+                .windows(2)
+                .any(|pair| pair[1].at.checked_since(pair[0].at).unwrap_or_default() > MAX_GAP)
+        {
+            return Err(StepIssue::Gap);
+        }
     }
     if last.at.checked_since(first.at).unwrap_or_default() < MIN_RECORDING {
         return Err(StepIssue::Weak);
@@ -52,11 +74,19 @@ pub(super) fn estimate(
         return Err(StepIssue::Moving);
     }
 
-    // World-space deltas remove the initial bone attitude without rotating axes into the sensor.
+    let shin_bend =
+        motion == StepMotion::Bend && matches!(bone, Bone::LeftLowerLeg | Bone::RightLowerLeg);
     let delta = |q: Orientation| {
-        reference_yaw
-            .inverse()
-            .rotate_vector(rotation_vector(q * neutral.inverse()))
+        let relative = q * neutral.inverse();
+        let v = if shin_bend {
+            // Tibial twist during flexion changes heading without changing the shin's inclination.
+            let (swing, twist) = relative.swing_twist_y();
+            let [x, _, z] = rotation_vector(swing).0;
+            Vector::new(x, rotation_vector(twist).0[1], z)
+        } else {
+            rotation_vector(relative)
+        };
+        reference_yaw.inverse().rotate_vector(v)
     };
     let mut xx = 0.0;
     let mut xz = 0.0;
@@ -84,15 +114,15 @@ pub(super) fn estimate(
     for sample in samples {
         let v = delta(sample.rotation);
         // Near a half turn the shortest quaternion logarithm cannot retain excursion direction.
-        if v.length() > 170.0_f32.to_radians() {
+        if v.length() > 170.0_f32.to_radians()
+            || (shin_bend && v.0[1].abs() > 12.0_f32.to_radians())
+        {
             return Err(StepIssue::Inconsistent);
         }
         peak = peak.max(v.dot(axis).abs());
     }
     // With planted heels, even a clear squat can rotate the shin much less than the thigh.
-    let shallow_shin = motion == StepMotion::Bend
-        && matches!(bone, Bone::LeftLowerLeg | Bone::RightLowerLeg)
-        && peak < MIN_EXCURSION;
+    let shallow_shin = shin_bend && peak < MIN_EXCURSION;
     let min_excursion = if shallow_shin {
         MIN_SHIN_BEND
     } else {
@@ -111,7 +141,12 @@ pub(super) fn estimate(
     } else {
         0.90
     };
-    if eigenvalue / total < min_purity || vertical / total > 0.10 {
+    let (axis_energy, max_vertical) = if shin_bend {
+        (xx + zz, 0.25 * (xx + zz))
+    } else {
+        (total, 0.10 * total)
+    };
+    if eigenvalue < min_purity * axis_energy || vertical > max_vertical {
         return Err(StepIssue::Inconsistent);
     }
 
@@ -444,6 +479,44 @@ mod tests {
         let mut missing = samples;
         missing.retain(|p| !(1.0..1.3).contains(&p.at.as_duration().as_secs_f32()));
         assert_eq!(fit(&missing), Err(StepIssue::Gap));
+    }
+
+    #[test]
+    fn shin_flexion_retains_its_direction_with_bounded_axial_twist() {
+        for (bone, residual) in [(Bone::LeftLowerLeg, 1.37), (Bone::RightLowerLeg, -1.28)] {
+            for twist in [-8.0_f32, 8.0, 18.0] {
+                let samples = pose_recording(0.7, residual, |t| {
+                    pitch(-18.0_f32.to_radians() * envelope(t))
+                        * crate::yaw_rotation(twist.to_radians() * envelope(t))
+                });
+                let fit = estimate(&samples, bone, StepMotion::Bend, crate::yaw_rotation(0.7));
+                if twist.abs() <= 8.0 {
+                    assert_yaw(fit, residual);
+                } else {
+                    assert_eq!(fit, Err(StepIssue::Inconsistent));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sparse_stance_is_distinct_from_losing_the_heel_raise() {
+        for (bone, peak) in [(Bone::LeftFoot, -39.0_f32), (Bone::RightFoot, -41.0)] {
+            let mut samples = pose_recording(-0.6, 2.8, |t| pitch(peak.to_radians() * envelope(t)));
+            let fit = |poses: &[StepPose]| {
+                estimate(poses, bone, StepMotion::Heels, crate::yaw_rotation(-0.6))
+            };
+            samples.retain(|p| {
+                let ms = p.at.as_duration().as_millis();
+                (400..=2600).contains(&ms) || ms % 200 == 0
+            });
+            assert_yaw(fit(&samples), 2.8);
+            let mut peak_gap = samples.clone();
+            peak_gap.retain(|p| !(1380..1620).contains(&p.at.as_duration().as_millis()));
+            assert_eq!(fit(&peak_gap), Err(StepIssue::Gap));
+            samples.retain(|p| !(700..920).contains(&p.at.as_duration().as_millis()));
+            assert_eq!(fit(&samples), Err(StepIssue::Gap));
+        }
     }
 
     #[test]

@@ -406,6 +406,59 @@ fn replay_lean(excursions_deg: &[f32]) {
 }
 
 #[test]
+fn directed_recovery_ignores_late_acceleration_but_not_a_pose_stream_break() {
+    for interrupt_pose in [false, true] {
+        let mut rig = Rig::new(0.6, 0.8, 0.2);
+        let mut start = None;
+        let mut injected = false;
+        for t in (20..=12_000).step_by(20) {
+            let progress = rig.core.calibration_status().step_progress;
+            if progress.motion != StepMotion::Lean || progress.prepare_seconds != 0 {
+                rig.lean_frame(t, 0.0);
+                continue;
+            }
+            let elapsed = t - *start.get_or_insert(t);
+            if elapsed == 1200 {
+                let ch = channel(2, 0);
+                let event = if interrupt_pose {
+                    WorldInput::Ingress(IngressEvent::ContinuityGap {
+                        session: ch.session,
+                        channel: Some(ch),
+                        dropped_packets: std::num::NonZeroU16::MIN,
+                    })
+                } else {
+                    input(ch, t, t - 260, None, Some(Vector::Y), None)
+                };
+                rig.advance(t, [event]);
+                injected = true;
+            }
+            let phase = ((elapsed as f32 - 500.0) / 1800.0).clamp(0.0, 1.0);
+            rig.lean_frame(t, -0.5 * (std::f32::consts::PI * phase).sin());
+            let state = rig.core.calibration_status();
+            if state.step_progress.retry != 0
+                || state.step_mounting_lifecycle != ResetLifecycle::Running
+            {
+                break;
+            }
+        }
+        assert!(injected);
+        let status = rig.core.calibration_status();
+        if interrupt_pose {
+            assert_eq!(status.step_progress.retry, 1);
+            assert_eq!(
+                status.step_progress.bones[Bone::UpperChest.index()],
+                Some(StepIssue::Gap)
+            );
+            assert!(rig.mounting().is_none());
+        } else {
+            assert_eq!(status.step_mounting_status, StepMountingStatus::Done);
+            assert_eq!(status.step_progress.retry, 0);
+            assert!(rig.mounting().is_some());
+        }
+    }
+}
+
+#[test]
 fn reliable_already_aligned_candidate_completes_mounting() {
     let mut rig = Rig::new(0.0, 0.0, 0.2);
     for t in (20..=10_000).step_by(20) {
