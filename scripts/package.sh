@@ -85,7 +85,12 @@ fi
 echo "build metadata: gitSha=${SLIMEVR_BUILD_GIT_SHA:-unknown} buildTime=${SLIMEVR_BUILD_TIME_UTC}"
 
 pkg_args=(. --target "$target" --out "$out_dir")
-if [ -n "$format" ] && [ "$format" != "tar" ]; then
+if [ "$format" = flatpak ]; then
+  flatpak_id=io.slimevr_rust.SlimeVR
+  command -v flatpak >/dev/null || { echo "flatpak is required for --format flatpak" >&2; exit 1; }
+  flatpak info org.gnome.Platform//51 >/dev/null
+  pkg_args+=(--id "$flatpak_id")
+elif [ -n "$format" ] && [ "$format" != "tar" ]; then
   pkg_args+=(--format "$format")
 fi
 step "nsh package ${pkg_args[*]}"
@@ -158,6 +163,46 @@ tar_path="$out_dir/$app_name.tar.gz"
 step "rebuild $tar_path with bundled slimevr-bindings-provider"
 tar -C "$out_dir" -czf "$tar_path" "$app_name"
 echo "packaged: $app_dir and $tar_path"
-if [ -n "$format" ] && [ "$format" != "tar" ]; then
+if [ "$format" = flatpak ]; then
+  step "bundle the complete Linux app for GNOME 51"
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  build="$work/build"
+  # NSH already built the binaries; staging needs only the runtime.
+  flatpak build-init "$build" "$flatpak_id" org.gnome.Platform org.gnome.Platform 51
+  files="$build/files"
+  mkdir -p "$files/bin" "$files/share"
+  cp -a "$app_dir"/{SlimeVRRust,nsh,drivers,slimevr-bindings-provider,steamvr-driver.sh} "$files/bin/"
+  if [ -f "$app_dir/libopenvr_api.so" ]; then
+    cp "$app_dir/libopenvr_api.so" "$files/bin/"
+  fi
+  cp -a "$app_dir/share/udev" "$files/share/"
+  install -Dm644 "$app_dir/$flatpak_id.desktop" "$files/share/applications/$flatpak_id.desktop"
+  install -Dm644 "$app_dir/$flatpak_id.png" "$files/share/icons/hicolor/256x256/apps/$flatpak_id.png"
+  install -Dm644 "$app_dir/$flatpak_id.metainfo.xml" "$files/share/metainfo/$flatpak_id.metainfo.xml"
+  install -Dm644 -t "$files/share/licenses/$flatpak_id" LICENSE-MIT LICENSE-APACHE "$app_dir/LICENSE-OPENVR.txt"
+
+  # Flatpak shares this per-app runtime directory with the host SteamVR process.
+  mv "$files/bin/SlimeVRRust" "$files/bin/SlimeVRRust.bin"
+  cat >"$files/bin/SlimeVRRust" <<'EOF'
+#!/bin/sh
+export SLIMEVR_SOCKET_DIR="${SLIMEVR_SOCKET_DIR:-$XDG_RUNTIME_DIR/app/$FLATPAK_ID}"
+exec /app/bin/SlimeVRRust.bin "$@"
+EOF
+  chmod 755 "$files/bin/SlimeVRRust"
+  # hidraw and serial devices are not accessible through the USB portal.
+  flatpak build-finish "$build" --command=SlimeVRRust --sdk="org.gnome.Sdk/$(flatpak --default-arch)/51" \
+    --socket=wayland --socket=fallback-x11 --share=ipc --socket=pulseaudio \
+    --share=network --device=all --filesystem=/run/udev:ro \
+    --talk-name=org.kde.StatusNotifierWatcher \
+    --filesystem=xdg-config/dev.slimevr.SlimeVR:ro \
+    --filesystem=xdg-data/dev.slimevr.SlimeVR:ro \
+    --filesystem=~/.var/app/dev.slimevr.SlimeVR/config/dev.slimevr.SlimeVR:ro \
+    --filesystem=~/.var/app/dev.slimevr.SlimeVR/data/dev.slimevr.SlimeVR:ro
+  flatpak build-export "$work/repo" "$build" stable
+  flatpak build-bundle --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo \
+    "$work/repo" "$out_dir/$app_name.flatpak" "$flatpak_id" stable
+  echo "packaged: $out_dir/$app_name.flatpak"
+elif [ -n "$format" ] && [ "$format" != "tar" ]; then
   echo "note: native $format package was written under $out_dir by nsh package (staged SteamVR helper/driver live in $app_dir and $tar_path)"
 fi

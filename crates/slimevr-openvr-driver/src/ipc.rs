@@ -25,7 +25,14 @@ pub fn candidate_socket_paths() -> Vec<PathBuf> {
     #[cfg(unix)]
     {
         if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
-            push_unique(PathBuf::from(dir).join(DESKTOP_IPC_SOCKET_NAME));
+            let runtime = PathBuf::from(dir);
+            push_unique(runtime.join(DESKTOP_IPC_SOCKET_NAME));
+            #[cfg(target_os = "linux")]
+            push_unique(
+                runtime
+                    .join("app/io.slimevr_rust.SlimeVR")
+                    .join(DESKTOP_IPC_SOCKET_NAME),
+            );
         }
         if let Some(dir) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
             push_unique(
