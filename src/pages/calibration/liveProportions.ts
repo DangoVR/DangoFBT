@@ -395,6 +395,8 @@ export function parseUserProportionsSnapshot(raw: unknown): UserProportionsSnaps
         status: sm.status as StepMountingState["status"],
         attemptId: typeof sm.attemptId === "number" && Number.isSafeInteger(sm.attemptId) ? sm.attemptId : undefined,
         motion: typeof sm.motion === "string" && VALID_STEP_MOTIONS.has(sm.motion as StepMotion) ? sm.motion as StepMotion : undefined,
+        retry: sm.retry === 1 ? 1 : 0,
+        prepareSeconds: sm.prepareSeconds === 2 || sm.prepareSeconds === 1 ? sm.prepareSeconds : 0,
         needsFullReset: typeof sm.needsFullReset === "boolean" ? sm.needsFullReset : undefined,
         availability: typeof sm.availability === "string" && VALID_MOUNTING_AVAILABILITY.has(sm.availability as MountingAvailability) ? sm.availability as MountingAvailability : undefined,
         bones,
@@ -509,7 +511,9 @@ async function defaultPickImportFile(): Promise<string | null> {
 function sameStepMounting(a: StepMountingState | null, b: StepMountingState | null): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
-  if (a.status !== b.status || a.attemptId !== b.attemptId || a.motion !== b.motion || a.needsFullReset !== b.needsFullReset || a.availability !== b.availability) return false;
+  if (a.status !== b.status || a.attemptId !== b.attemptId || a.motion !== b.motion
+    || a.retry !== b.retry || a.prepareSeconds !== b.prepareSeconds
+    || a.needsFullReset !== b.needsFullReset || a.availability !== b.availability) return false;
   const left = a.bones ?? [];
   const right = b.bones ?? [];
   return left.length === right.length && left.every((row, index) => row.bone === right[index].bone

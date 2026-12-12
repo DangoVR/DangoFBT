@@ -15,6 +15,8 @@ export interface StepMountingState {
   /** Stable across updates in one run and distinct for the next admitted run. */
   readonly attemptId?: number;
   readonly motion?: StepMotion;
+  readonly retry?: number;
+  readonly prepareSeconds?: number;
   readonly needsFullReset?: boolean;
   readonly availability?: MountingAvailability;
   readonly bones?: readonly { readonly bone: Bone; readonly issue: StepIssue; readonly mountingYawDeg?: number }[];
@@ -70,7 +72,13 @@ function StepMountingProgress(props: { state: StepMountingState | (() => StepMou
   const finished = () => !isRunning(current().status) && current().status !== "None";
   const applied = () => appliedCount(current());
   const ready = () => bones().filter((bone) => bone.issue === "Ready").length;
+  const preparing = () => (current().prepareSeconds ?? 0) > 0;
+  const repeating = () => current().retry === 1;
   const showGuide = () => isRunning(current().status) && current().status !== "Processing";
+  const cue = () => {
+    if (preparing()) return props.t(repeating() ? "step_mounting-prepare-repeat" : "step_mounting-prepare-next");
+    return props.t(repeating() ? "step_mounting-repeat-now" : "step_mounting-start-now");
+  };
   const motionDescription = () => props.t(current().status === "NeedMoreMovement" && motion() === "Step"
     ? "step_mounting-motion-Step-again"
     : `step_mounting-motion-${motion()}-description`);
@@ -98,24 +106,28 @@ function StepMountingProgress(props: { state: StepMountingState | (() => StepMou
 
   return (
     <View testID="step-mounting-progress" class="min-w-0 gap-4">
-      <Text testID="step-mounting-instruction" accessibilityLiveRegion="polite" class={current().status.startsWith("Error") ? "font-semibold text-destructive" : "font-semibold text-foreground"}>{message()}</Text>
-      <If when={showGuide()}>
+      <View class="min-w-0 gap-1">
+        <If when={showGuide() && (preparing() || (motion() !== "Stand" && current().status !== "Recording"))}>
+          <Text accessibilityLiveRegion="polite" class={repeating() ? "font-semibold text-warning-text" : "font-semibold text-foreground"}>{cue()}</Text>
+        </If>
+        <Text testID="step-mounting-instruction" accessibilityLiveRegion="polite" class={current().status.startsWith("Error") ? "font-semibold text-destructive" : "text-(length:--type-lg) font-semibold text-foreground"}>{message()}</Text>
+      </View>
+      <If when={showGuide() && preparing()}>
+        <View class="min-h-40 justify-center rounded-lg bg-muted p-4">
+          <Text accessibilityLiveRegion="polite" class="text-center text-(length:--type-xl) font-semibold tabular-nums text-foreground">
+            {props.t("step_mounting-countdown", { seconds: current().prepareSeconds ?? 0 })}
+          </Text>
+        </View>
+      </If>
+      <If when={showGuide() && !preparing()}>
         <View class="min-w-0 gap-3">
-          <If when={motion() === "Bend"}>
-            <Text testID="step-mounting-bend-cue" class="text-foreground">{motionDescription()}</Text>
-          </If>
+          <Text testID={motion() === "Bend" ? "step-mounting-bend-cue" : undefined} class="text-foreground">{motionDescription()}</Text>
           <If when={arms() && (motion() === "Stand" || motion() === "Step")}>
             <Text testID="step-mounting-arm-cue" class="text-foreground">{props.t("step_mounting-arm-stance")}</Text>
           </If>
-          <StepMotionGuide motion={motion()} label={motionDescription()} replayLabel={props.t("step_mounting-replay")} />
-          <If when={motion() !== "Bend"}>
-            <Text class="text-foreground">{motionDescription()}</Text>
-          </If>
+          <StepMotionGuide motion={motion()} retry={current().retry} label={motionDescription()} replayLabel={props.t("step_mounting-replay")} />
           <If when={current().status === "WaitingForMovement" && motion() === "Stand"}>
             <Text class="text-muted-foreground">{props.t("step_mounting-space")}</Text>
-          </If>
-          <If when={current().status === "NeedMoreMovement" && motion() !== "Bend"}>
-            <Text class="text-muted-foreground">{props.t("step_mounting-follow-next")}</Text>
           </If>
           <Text class="text-muted-foreground">{props.t("step_mounting-keep-facing")}</Text>
         </View>
@@ -343,7 +355,7 @@ export function StepMountingProgressModal(props: StepMountingProgressModalProps)
       closeOnBackdropPress={dismissible() && !action.busy()}
       onOpenChange={(event) => { if (!event.open && dismissible() && !action.busy()) dismissed.set(outcome()); }}
       accessibilityLabel={props.t("step_mounting-title")}
-      class="max-w-lg max-h-[90%]"
+      class="w-full max-w-lg max-h-[90%]"
     >
       <View class="gap-4">
         <Text role="header" class="text-(length:--type-lg) font-semibold text-foreground">{props.t("step_mounting-title")}</Text>

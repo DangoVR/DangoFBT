@@ -1,6 +1,6 @@
 use super::*;
 use slimevr_domain::{Point, TrackerKey};
-use slimevr_solver::{ResetLifecycle, StepIssue, StepMountingStatus};
+use slimevr_solver::{ResetLifecycle, StepIssue, StepMotion, StepMountingStatus};
 use slimevr_state::{DevicesConfig, GlobalConfig, PersistentSnapshot, UserProfile};
 
 type Basis = Rotation<WorldSpace, WorldSpace>;
@@ -196,6 +196,19 @@ impl Rig {
         self.advance(t, events)
     }
 
+    fn lean_frame(&mut self, t: u64, pitch: f32) {
+        let q =
+            Basis::from_euler_yxz(0.0, self.head_yaw, 0.0) * Basis::from_euler_yxz(pitch, 0.0, 0.0);
+        let (s, _) = smooth_step((t as f32 - 1500.0) / 1000.0);
+        self.advance(
+            t,
+            [
+                self.head(t, s),
+                input(channel(2, 0), t, t, Some(q), None, None),
+            ],
+        );
+    }
+
     fn mounting(&self) -> Option<[f32; 4]> {
         self.saved
             .as_ref()
@@ -316,39 +329,75 @@ fn step_mounting_angle_uses_final_alignment_without_saving() {
 
 #[test]
 fn low_acceleration_imu_can_finish_with_directed_lean_poses() {
+    replay_lean(&[25.0]);
+}
+
+#[test]
+fn weak_lean_restarts_countdown_in_same_attempt_and_applies_only_after_replay() {
+    replay_lean(&[8.0, 25.0]);
+}
+
+fn replay_lean(excursions_deg: &[f32]) {
     let mut rig = Rig::new(0.6, 0.8, 0.2);
-    let mut lean_started = None;
-    for t in (20..=25_000).step_by(20) {
-        let motion = rig.core.calibration_status().step_progress.motion;
-        if motion == slimevr_solver::StepMotion::Lean && lean_started.is_none() {
-            lean_started = Some(t);
-        }
-        let phase = lean_started.map_or(0.0, |start| (t - start) as f32 / 1000.0);
-        let angle = if (0.6..=2.6).contains(&phase) {
-            -25.0_f32.to_radians() * (std::f32::consts::PI * (phase - 0.6) / 2.0).sin().powi(2)
-        } else {
-            0.0
-        };
-        let q = Basis::from_euler_yxz(0.0, 0.8, 0.0) * Basis::from_euler_yxz(angle, 0.0, 0.0);
-        let (s, _) = smooth_step((t as f32 - 1500.0) / 1000.0);
-        rig.advance(
-            t,
-            [
-                rig.head(t, s),
-                input(channel(2, 0), t, t, Some(q), None, None),
-            ],
-        );
-        if rig.core.calibration_status().step_mounting_lifecycle != ResetLifecycle::Running {
-            break;
+    let attempt = rig.core.calibration_status().step_attempt_id;
+    let chest = Bone::UpperChest.index();
+    let mut t = 0;
+    while t < 10_000 && rig.core.calibration_status().step_progress.motion != StepMotion::Lean {
+        t += 20;
+        rig.lean_frame(t, 0.0);
+    }
+
+    for (retry, excursion) in excursions_deg.iter().enumerate() {
+        let start = t;
+        loop {
+            let status = rig.core.calibration_status();
+            let progress = status.step_progress;
+            assert_eq!(status.step_attempt_id, attempt);
+            assert_eq!(status.step_mounting_lifecycle, ResetLifecycle::Running);
+            assert_eq!(progress.motion, StepMotion::Lean);
+            assert_eq!(usize::from(progress.retry), retry);
+            if retry == 1 && t == start {
+                assert_eq!(progress.bones[chest], Some(StepIssue::Weak));
+            }
+            assert_ne!(progress.bones[chest], Some(StepIssue::Applied));
+            assert_eq!(status.step_applied_yaw_deg[chest], None);
+            assert_eq!(rig.mounting(), None);
+
+            let elapsed = t - start;
+            assert!(elapsed < 6_000, "lean did not resolve: {status:?}");
+            let countdown = match elapsed {
+                0..1000 => 2,
+                1000..2000 => 1,
+                _ => 0,
+            };
+            assert_eq!(progress.prepare_seconds, countdown);
+            let pitch = if (2600..=4600).contains(&elapsed) {
+                let phase = (elapsed - 2600) as f32 / 2000.0;
+                -excursion.to_radians() * (std::f32::consts::PI * phase).sin().powi(2)
+            } else {
+                0.0
+            };
+            t += 20;
+            rig.lean_frame(t, pitch);
+            let after = rig.core.calibration_status();
+            if after.step_mounting_lifecycle != ResetLifecycle::Running
+                || after.step_progress.retry != progress.retry
+            {
+                assert!(elapsed >= 3600, "lean ended before peak: {after:?}");
+                break;
+            }
         }
     }
-    assert!(lean_started.is_some(), "missing targeted recovery action");
     let status = rig.core.calibration_status();
+    assert_eq!(status.step_attempt_id, attempt);
     assert_eq!(
         status.step_mounting_lifecycle,
         ResetLifecycle::Done,
         "{status:?}"
     );
+    assert_eq!(status.step_mounting_status, StepMountingStatus::Done);
+    assert_eq!(status.step_progress.bones[chest], Some(StepIssue::Applied));
+    assert!(status.step_applied_yaw_deg[chest].unwrap().abs() < 2.0);
     let q = Basis::try_from_xyzw(rig.mounting().unwrap()).unwrap();
     assert!(
         q.angle_between(Basis::IDENTITY) < 2.0_f32.to_radians(),

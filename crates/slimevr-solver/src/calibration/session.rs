@@ -8,6 +8,7 @@ const ACTIONS: [StepMotion; 4] = [
 ];
 const HEAD_FRESH: Duration = Duration::from_millis(200);
 const STAND_TIME: Duration = Duration::from_millis(260);
+const PREPARE_SECONDS: u8 = 2;
 
 impl StepMounting {
     pub fn start(&mut self, at: MonoTime) {
@@ -81,6 +82,7 @@ impl StepMounting {
 
     pub fn invalidate_head(&mut self) {
         if self.running() {
+            self.progress.prepare_seconds = 0;
             self.status = StepMountingStatus::ErrorHeadTracking;
         }
     }
@@ -216,7 +218,7 @@ impl StepMounting {
                 });
             }
         }
-        if self.supplementing() {
+        if self.supplementing() || self.progress.prepare_seconds > 0 || at < self.phase_started {
             return;
         }
         if self.status == StepMountingStatus::Recording {
@@ -252,7 +254,12 @@ impl StepMounting {
 
     pub fn observe_acceleration(&mut self, bone: Bone, sample: AccelerationSample) {
         let i = bone.index();
-        if !self.running() || self.results[i].is_some() || self.supplementing() {
+        if !self.running()
+            || self.results[i].is_some()
+            || self.supplementing()
+            || self.progress.prepare_seconds > 0
+            || sample.at < self.phase_started
+        {
             return;
         }
         if self.selected_trackers.is_some() && self.selected_tracker(bone).is_none() {
@@ -319,6 +326,20 @@ impl StepMounting {
             .is_some_and(|p| at.checked_since(p.at).is_some_and(|dt| dt > HEAD_FRESH))
         {
             self.invalidate_head();
+            return;
+        }
+        if self.progress.prepare_seconds > 0 {
+            self.progress.prepare_seconds =
+                u64::from(PREPARE_SECONDS).saturating_sub(elapsed.as_secs()) as u8;
+            if self.progress.prepare_seconds == 0 {
+                self.phase_started = at;
+                if !self.supplementing() {
+                    self.recording_started = Some(at);
+                }
+                for m in &mut self.movement {
+                    m.begin_action(at);
+                }
+            }
             return;
         }
         if self.supplementing() {
@@ -393,10 +414,15 @@ impl StepMounting {
             samples.clear();
         }
         self.segment_started = Option::None;
-        if outcome == SegmentAccumulation::TooSmallHeadMotion && self.total_head_path_metres == 0.0
+        if outcome == SegmentAccumulation::TooSmallHeadMotion
+            && self.total_head_path_metres == 0.0
+            && self.reference_yaw.is_none()
         {
             self.recording_started = Option::None;
             self.status = WaitingForMovement;
+            for m in &mut self.movement {
+                m.clear_segment();
+            }
         } else if self
             .progress
             .bones
@@ -407,32 +433,42 @@ impl StepMounting {
             self.finish(ErrorNoData);
         } else {
             self.status = NeedMoreMovement;
-            if self.total_head_path_metres >= MIN_HEAD_PATH_METRES && self.reference_yaw.is_some() {
+            if (self.total_head_path_metres >= MIN_HEAD_PATH_METRES || self.progress.retry > 0)
+                && self.reference_yaw.is_some()
+            {
                 self.next_motion(at);
+            } else if self.progress.retry == 0 {
+                self.prepare_motion(at, StepMotion::Step, 1);
+            } else {
+                self.finish(ErrorThresholdExceeded);
             }
         }
-        if !self.supplementing() {
-            for m in &mut self.movement {
-                m.clear_segment();
-            }
+    }
+
+    fn prepare_motion(&mut self, at: MonoTime, motion: StepMotion, retry: u8) {
+        self.progress.motion = motion;
+        self.progress.retry = retry;
+        self.progress.prepare_seconds = PREPARE_SECONDS;
+        self.phase_started = at;
+        for m in &mut self.movement {
+            m.clear_segment();
         }
+    }
+
+    fn needs_motion(&self, bone: Bone, motion: StepMotion) -> bool {
+        self.progress.bones[bone.index()].is_some()
+            && self.results[bone.index()].is_none()
+            && functional::supports(bone, motion)
     }
 
     fn next_motion(&mut self, at: MonoTime) {
         while let Some(&motion) = ACTIONS.get(self.motion_index) {
             self.motion_index += 1;
-            if Bone::ALL.into_iter().any(|b| {
-                let i = b.index();
-                functional::supports(b, motion)
-                    && self.progress.bones[i].is_some()
-                    && self.results[i].is_none()
-                    && self.movement[i].pose_fresh(at)
-            }) {
-                self.progress.motion = motion;
-                self.phase_started = at;
-                for m in &mut self.movement {
-                    m.begin_action(at);
-                }
+            if Bone::ALL
+                .into_iter()
+                .any(|b| self.needs_motion(b, motion) && self.movement[b.index()].pose_fresh(at))
+            {
+                self.prepare_motion(at, motion, 0);
                 return;
             }
         }
@@ -440,44 +476,49 @@ impl StepMounting {
     }
 
     fn advance_motion(&mut self, at: MonoTime, elapsed: Duration) {
-        if elapsed >= RECORD_TIMEOUT {
-            self.next_motion(at);
-            return;
-        }
         let motion = self.progress.motion;
-        if !self.head_quiet(STAND_TIME) {
-            return;
-        }
         let Some(reference) = self.reference_yaw else {
             return;
         };
-        let mut waiting = false;
+        let expired = elapsed >= RECORD_TIMEOUT;
+        // Evaluate a bilateral movement together so one early return cannot restart the other leg.
+        if !expired {
+            if elapsed < functional::MIN_RECORDING || !self.head_quiet(STAND_TIME) {
+                return;
+            }
+            let mut attempted = false;
+            for bone in Bone::ALL {
+                if !self.needs_motion(bone, motion) {
+                    continue;
+                }
+                let m = &self.movement[bone.index()];
+                if m.active(at, true) {
+                    return;
+                }
+                if m.pose_fresh(at) && m.attempted() {
+                    if !m.returned() {
+                        self.progress.bones[bone.index()] = Some(StepIssue::Moving);
+                        return;
+                    }
+                    attempted = true;
+                }
+            }
+            if !attempted {
+                return;
+            }
+        }
+
+        let mut repeat = false;
         for bone in Bone::ALL {
             let i = bone.index();
-            if !functional::supports(bone, motion)
-                || self.progress.bones[i].is_none()
-                || self.results[i].is_some()
-            {
+            if !self.needs_motion(bone, motion) {
                 continue;
             }
-            let m = &mut self.movement[i];
-            if !m.pose_fresh(at) || m.active(at, true) || !m.attempted() {
-                waiting = true;
-                continue;
-            }
-            if !m.returned() {
-                self.progress.bones[i] = Some(StepIssue::Moving);
-                waiting = true;
-                continue;
-            }
-            if m.poses.first().zip(m.poses.last()).is_none_or(|(a, b)| {
-                b.at.checked_since(a.at).unwrap_or_default() < functional::MIN_RECORDING
-            }) {
-                waiting = true;
-                continue;
-            }
-            let estimate = if m.gap {
+            let m = &self.movement[i];
+            let estimate = if m.gap || !m.pose_fresh(at) {
                 Err(StepIssue::Gap)
+            } else if m.active(at, true) || !m.returned() || !self.head_quiet(STAND_TIME) {
+                Err(StepIssue::Moving)
             } else {
                 functional::estimate(&m.poses, bone, motion, reference)
             };
@@ -491,12 +532,13 @@ impl StepMounting {
                 }
                 Err(issue) => {
                     self.progress.bones[i] = Some(issue);
-                    waiting = true;
-                    m.begin_action(at);
+                    repeat |= m.pose_fresh(at);
                 }
             }
         }
-        if !waiting {
+        if repeat && self.progress.retry == 0 {
+            self.prepare_motion(at, motion, 1);
+        } else {
             self.next_motion(at);
         }
     }

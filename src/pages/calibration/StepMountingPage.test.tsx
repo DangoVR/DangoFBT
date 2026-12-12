@@ -19,6 +19,18 @@ test("Step progress refreshes the next motion and pending body parts without a p
   const first = live.stepMounting();
   live.refresh();
   expect(live.stepMounting()).toBe(first);
+  step = { ...step, retry: 1 };
+  live.refresh();
+  expect(live.stepMounting()?.retry).toBe(1);
+  for (const prepareSeconds of [2, 1, 0]) {
+    step = { ...step, prepareSeconds };
+    live.refresh();
+    expect(live.stepMounting()?.prepareSeconds).toBe(prepareSeconds);
+    expect(live.stepMounting()?.bones).toEqual(step.bones);
+  }
+  step = { ...step, retry: 0 };
+  live.refresh();
+  expect(live.stepMounting()?.retry).toBe(0);
   step = { ...step, motion: "Heels", bones: [{ bone: "LeftUpperLeg", issue: "Ready" }, { bone: "LeftFoot", issue: "Gap" }] };
   live.refresh();
   expect(live.stepMounting()?.motion).toBe("Heels");
@@ -50,10 +62,18 @@ test("Step page follows automatic supplementary motions and reports actual parti
   expect(app.shows("Ready; kept for this run")).toBe(true);
   expect(app.shows("Try again")).toBe(false);
   expect(app.shows("id:start-step-mounting")).toBe(false);
-  await app.host.send("state", { status: "NeedMoreMovement", attemptId: 1, motion: "Heels", bones: [
+  const heels = { status: "NeedMoreMovement", attemptId: 1, motion: "Heels", bones: [
     { bone: "LeftUpperLeg", issue: "Ready" }, { bone: "LeftFoot", issue: "Gap" },
-  ] });
-  await app.waitFor("Lift and lower your heels");
+  ] };
+  await app.host.send("state", { ...heels, prepareSeconds: 2 });
+  await app.waitFor("Next movement");
+  expect(app.shows("Lift and lower your heels")).toBe(true);
+  expect(app.shows("Hold still. Start in 2 s")).toBe(true);
+  expect(app.shows("id:step-motion-guide")).toBe(false);
+  expect(app.shows("Ready; kept for this run")).toBe(true);
+  await app.host.send("state", { ...heels, prepareSeconds: 0 });
+  await app.waitFor("Start now");
+  expect(app.shows("id:motion-guide-playback-Heels")).toBe(true);
   expect(app.shows("Data interrupted; reconnect and repeat this movement")).toBe(true);
   await app.host.send("state", { status: "Partial", attemptId: 1, bones: [
     { bone: "LeftUpperLeg", issue: "Applied" }, { bone: "LeftFoot", issue: "Gap" },
@@ -64,6 +84,20 @@ test("Step page follows automatic supplementary motions and reports actual parti
   expect(app.shows("Start new calibration")).toBe(true);
   await app.press("Next step");
   await app.waitFor("id:step-mounting-continued");
+});
+
+test("Same-motion retry resets manual playback even if polling skips preparation", async () => {
+  const app = await open(fixture, { width: 800, height: 720, platform: "linux", reducedMotion: true, host: {} });
+  const bend = { status: "NeedMoreMovement", attemptId: 1, motion: "Bend", prepareSeconds: 0 };
+  await app.host.send("state", { ...bend, retry: 0 });
+  await app.waitFor("id:motion-guide-keyframes-Bend");
+  await app.press("Replay movement");
+  await app.waitFor("id:motion-guide-playback-Bend");
+  await app.host.send("state", { ...bend, retry: 1 });
+  await app.waitFor("Repeat this movement now");
+  expect(app.shows("id:motion-guide-keyframes-Bend")).toBe(true);
+  await app.press("Replay movement");
+  await app.waitFor("id:motion-guide-playback-Bend");
 });
 
 test("Step readiness blocks missing trackers, positional head and stale full-reset baselines", async () => {
@@ -115,9 +149,9 @@ test("Step modal replaces knee bend instructions with next-run advice for two un
     { bone: "LeftLowerLeg", issue: "Weak" }, { bone: "RightLowerLeg", issue: "Weak" },
     { bone: "LeftFoot", issue: "Ready" }, { bone: "RightFoot", issue: "Ready" },
   ] });
-  await app.waitFor("双臂下垂，直立站稳片刻。轻轻屈膝，让膝盖朝脚尖方向前移，脚跟贴地。站直后再停稳片刻。若仍提示屈膝，就再做一次。");
+  await app.waitFor("双臂下垂，直立站稳片刻。轻轻屈膝，让膝盖朝脚尖方向前移，脚跟贴地。站直后再停稳片刻。");
   expect(app.shows("小腿方向尚不明确")).toBe(true);
-  expect(app.shows("方向尚不明确，请做下一个提示动作")).toBe(false);
+  expect(app.shows("方向尚不明确")).toBe(false);
   await app.host.send("state", { status: "Partial", attemptId: 1, bones: [
     { bone: "LeftUpperLeg", issue: "Applied", mountingYawDeg: 0 }, { bone: "RightUpperLeg", issue: "Applied", mountingYawDeg: -93.25 },
     { bone: "LeftLowerLeg", issue: "Inconsistent", mountingYawDeg: 72 }, { bone: "RightLowerLeg", issue: "Inconsistent" },
@@ -144,11 +178,28 @@ test("Step modal uses real localized components at narrow size and leaves succes
     { bone: "LeftHand", issue: "Pending" }, { bone: "RightLowerArm", issue: "Pending" },
   ] });
   await app.waitFor("id:step-mounting-arm-cue");
-  await app.host.send("state", { status: "NeedMoreMovement", attemptId: 1, motion: "Arms", bones: [
+  const arms = { status: "NeedMoreMovement", attemptId: 1, motion: "Arms", bones: [
     { bone: "LeftUpperArm", issue: "Weak" }, { bone: "RightUpperArm", issue: "Ready" },
-  ] });
-  await app.waitFor("双臂伸直向前抬起");
+  ] };
+  await app.host.send("state", { ...arms, prepareSeconds: 2 });
+  await app.waitFor("下一个动作");
+  expect(app.shows("双臂伸直向前抬起")).toBe(true);
+  expect(app.shows("id:step-motion-guide")).toBe(false);
+  await app.host.send("state", { ...arms, prepareSeconds: 0 });
+  await app.waitFor("id:motion-guide-playback-Arms");
   expect(app.shows("id:step-mounting-arm-cue")).toBe(false);
+  for (const prepareSeconds of [2, 1]) {
+    await app.host.send("state", { ...arms, retry: 1, prepareSeconds });
+    await app.waitFor(`保持静止，${prepareSeconds} 秒后开始`);
+    expect(app.shows("刚才的动作没识别清楚，请准备再做一次")).toBe(true);
+    expect(app.shows("双臂伸直向前抬起")).toBe(true);
+    expect(app.shows("已测好，本轮保留")).toBe(true);
+    expect(app.shows("id:motion-guide-playback-Arms")).toBe(false);
+    expect(app.shows("重播动作")).toBe(false);
+  }
+  await app.host.send("state", { ...arms, retry: 1, prepareSeconds: 0 });
+  await app.waitFor("现在请再做一次");
+  expect(app.shows("id:motion-guide-playback-Arms")).toBe(true);
   await app.press("重播动作");
   await app.host.send("state", { status: "Done", attemptId: 1, bones: [
     { bone: "LeftUpperArm", issue: "Applied" }, { bone: "RightUpperArm", issue: "Applied" },

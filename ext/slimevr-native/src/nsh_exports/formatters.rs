@@ -368,6 +368,8 @@ pub(super) fn step_mounting_json(
         ("attemptId", attempt_id.into()),
         ("needsFullReset", needs_full_reset.into()),
         ("motion", format!("{:?}", progress.motion).into()),
+        ("retry", progress.retry.into()),
+        ("prepareSeconds", progress.prepare_seconds.into()),
         ("bones", JsonValue::Array(bones)),
     ])
 }

@@ -255,6 +255,8 @@ pub enum StepIssue {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StepProgress {
     pub motion: StepMotion,
+    pub retry: u8,
+    pub prepare_seconds: u8,
     pub bones: [Option<StepIssue>; BONE_COUNT],
 }
 
@@ -262,6 +264,8 @@ impl Default for StepProgress {
     fn default() -> Self {
         Self {
             motion: StepMotion::Stand,
+            retry: 0,
+            prepare_seconds: 0,
             bones: [None; BONE_COUNT],
         }
     }
@@ -1398,7 +1402,7 @@ mod tests {
             step.start(at(0));
             feed_warmup(&mut step, &[bone], Point::ORIGIN);
             assert_eq!(step.status(), StepMountingStatus::WaitingForMovement);
-            for ms in (1400..=14_000).step_by(20) {
+            for ms in (1400..=18_000).step_by(20) {
                 let t = (ms - 1400) as f32 / 1000.0;
                 let (z, _) = smooth_step_kinematics(t, 1.0, head_distance);
                 let (_, accel) = smooth_step_kinematics(t, 1.0, 0.5);
@@ -1572,10 +1576,13 @@ mod tests {
                 .map(|(i, bone)| (bone, i as u64)),
         );
         let mut prompt = None;
-        for ms in (0..=6200).step_by(20) {
+        for ms in (0..=8200).step_by(20) {
             let t = ms as f32 / 1000.0;
             let (z, accel) = smooth_step_kinematics(t - 0.9, 1.2, -0.58);
-            if step.progress().motion == StepMotion::Bend && prompt.is_none() {
+            if step.progress().motion == StepMotion::Bend
+                && step.progress().prepare_seconds == 0
+                && prompt.is_none()
+            {
                 for bone in bones[..4].iter() {
                     assert_eq!(step.progress().bones[bone.index()], Some(StepIssue::Ready));
                 }
@@ -1634,6 +1641,72 @@ mod tests {
     }
 
     #[test]
+    fn bend_retries_the_weak_side_once_without_accepting_transition_motion() {
+        use Bone::{LeftLowerLeg, RightLowerLeg};
+        for recover in [false, true] {
+            let mut step = StepMounting::default();
+            step.start_with_trackers(
+                at(0),
+                StepMountingAlgorithm::Enhanced,
+                [(LeftLowerLeg, 1), (RightLowerLeg, 2)],
+            );
+            let mut starts = [None; 2];
+            for ms in (0..=15_000).step_by(20) {
+                let t = ms as f32 * 0.001;
+                let (z, _) = smooth_step_kinematics(t - 0.7, 1.0, -0.6);
+                step.observe_head_pose(at(ms), Point::new(0.0, 1.65, z), Rotation::IDENTITY);
+                let progress = step.progress();
+                let mut left = 0.0;
+                let mut right = 0.0;
+                if progress.motion == StepMotion::Bend {
+                    let retry = usize::from(progress.retry);
+                    if retry == 1 {
+                        assert_eq!(progress.bones[LeftLowerLeg.index()], Some(StepIssue::Ready));
+                        if progress.prepare_seconds > 0 {
+                            assert_eq!(
+                                progress.bones[RightLowerLeg.index()],
+                                Some(StepIssue::Weak)
+                            );
+                        }
+                    }
+                    let start = *starts[retry].get_or_insert(t);
+                    let pulse = |delay: f32| {
+                        (std::f32::consts::PI * ((t - start - delay) / 1.2).clamp(0.0, 1.0)).sin()
+                    };
+                    // The opposite-direction movement before the cue must never enter the fit.
+                    left = -0.3 * pulse(2.4);
+                    let amplitude = if recover && retry == 1 { 0.3 } else { 0.10 };
+                    right = 0.5 * pulse(0.1) - amplitude * pulse(2.4);
+                }
+                step.observe_tracker_pose(1, at(ms), flexion(0.3, left));
+                step.observe_tracker_pose(2, at(ms), flexion(-0.7, right));
+                step.advance(at(ms));
+                if matches!(
+                    step.status(),
+                    StepMountingStatus::Done | StepMountingStatus::Partial
+                ) {
+                    break;
+                }
+            }
+            assert!(starts[1].is_some());
+            assert!(step.result(LeftLowerLeg).is_some());
+            if recover {
+                assert_eq!(step.status(), StepMountingStatus::Done);
+                assert!(
+                    step.result(RightLowerLeg)
+                        .unwrap()
+                        .heading_alignment
+                        .angle_between(crate::yaw_rotation(-0.7))
+                        < 0.01
+                );
+            } else {
+                assert_eq!(step.status(), StepMountingStatus::Partial);
+                assert!(step.result(RightLowerLeg).is_none());
+            }
+        }
+    }
+
+    #[test]
     fn step_weak_and_missing_acceleration_recover_without_redoing_the_torso() {
         let mut step = StepMounting::default();
         let leg = Bone::RightLowerLeg;
@@ -1645,11 +1718,11 @@ mod tests {
             [(leg, 1), (chest, 2), (hand, 3)],
         );
         let yaw = -2.25;
-        for ms in (0..=8500).step_by(20) {
+        for ms in (0..=12_500).step_by(20) {
             let t = ms as f32 / 1000.0;
             let (z, a) = smooth_step_kinematics(t - 0.7, 1.0, -0.6);
-            let bend = (std::f32::consts::PI * ((t - 3.0) / 1.35).clamp(0.0, 1.0)).sin();
-            let lift = (std::f32::consts::PI * ((t - 5.8) / 1.4).clamp(0.0, 1.0)).sin();
+            let bend = (std::f32::consts::PI * ((t - 5.0) / 1.35).clamp(0.0, 1.0)).sin();
+            let lift = (std::f32::consts::PI * ((t - 9.8) / 1.4).clamp(0.0, 1.0)).sin();
             step.observe_head_pose(
                 at(ms),
                 Point::new(0.0, 1.65 - 0.2 * bend, z),
@@ -1678,8 +1751,10 @@ mod tests {
                 assert_eq!(step.progress().bones[chest.index()], Some(StepIssue::Ready));
                 assert!(step.result(chest).is_none());
             }
-            if ms == 5500 {
+            if ms == 7500 {
                 assert_eq!(step.progress().motion, StepMotion::Arms);
+                assert_eq!(step.progress().prepare_seconds, 2);
+                assert_eq!(step.progress().retry, 0);
             }
         }
         assert_eq!(step.status(), StepMountingStatus::Done);
@@ -1719,7 +1794,7 @@ mod tests {
         ];
         step.start(at(0));
         feed_warmup(&mut step, &bones, Point::ORIGIN);
-        for ms in (1400..=15_000).step_by(20) {
+        for ms in (1400..=18_000).step_by(20) {
             let (z, a) = smooth_step_kinematics((ms - 1400) as f32 / 1000.0, 1.0, -0.6);
             step.observe_head(at(ms), Point::new(0.0, 0.0, z));
             for (i, bone) in bones.into_iter().enumerate() {
@@ -1870,8 +1945,9 @@ mod tests {
         }
         assert_eq!(step.status(), StepMountingStatus::NeedMoreMovement);
 
-        // Pause 600 ms while reading prompt, then step back to origin (-0.28 m).
-        let pause_end = t_ms + 600;
+        assert_eq!(step.progress().retry, 1);
+        assert_eq!(step.progress().prepare_seconds, 2);
+        let pause_end = t_ms + 2600;
         while t_ms < pause_end {
             step.observe_head(at(t_ms), Point::new(0.0, 0.0, 0.28));
             step.observe_acceleration(
@@ -2267,7 +2343,7 @@ mod tests {
         assert_eq!(step.status(), StepMountingStatus::NeedMoreMovement);
 
         // Phase 3: Clean step back (+0.65 m) with arms held steady at sides -> Done with < 3 deg error.
-        let seg2_start = t_ms + 200;
+        let seg2_start = t_ms + 2400;
         while t_ms < seg2_start {
             step.observe_head(at(t_ms), Point::new(0.0, 0.0, -0.65));
             for bone in [chest, forearm, hand] {
@@ -2328,7 +2404,7 @@ mod tests {
         feed_warmup(&mut step, &[chest, hand], Point::ORIGIN);
 
         let mut t_ms = 1400_u64;
-        while t_ms <= 16_000 {
+        while t_ms <= 18_000 {
             let t = (t_ms - 1400) as f32 / 1000.0;
             let (sz, az) = smooth_step_kinematics(t, 1.0, -0.65);
             let (_, a_swing_x) = smooth_step_kinematics(t, 0.5, 0.50);
@@ -3239,7 +3315,7 @@ mod tests {
             );
 
             // Brief stationary hold in T-pose followed by one clean step completes `Done` with < 3 deg error.
-            let step2_start_ms = t_ms + 300;
+            let step2_start_ms = t_ms + 2300;
             while t_ms < step2_start_ms {
                 step.observe_head(at(t_ms), Point::new(0.0, 1.65, -1.20));
                 for &(bone, _) in &bones_and_yaws {
@@ -3363,7 +3439,7 @@ mod tests {
         );
 
         // Follow-up clean T-pose step completes `Done` with < 3 deg error on all bones.
-        let step2_start = t_ms + 300;
+        let step2_start = t_ms + 2300;
         while t_ms < step2_start {
             step.observe_head(at(t_ms), Point::new(0.0, 1.65, -1.20));
             for &(bone, _) in &bones_and_yaws {

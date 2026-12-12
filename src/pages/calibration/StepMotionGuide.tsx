@@ -4,6 +4,7 @@ import { Button } from "../../ui";
 
 export interface StepMotionGuideProps {
   motion: GuideMotion;
+  retry?: number;
   label: string;
   replayLabel: string;
 }
@@ -69,8 +70,8 @@ function MotionExample(props: StepMotionGuideProps) {
 export function StepMotionGuide(props: StepMotionGuideProps) {
   return (
     <View testID="step-motion-guide" class="min-w-0">
-      <Each of={[props.motion]} key={(motion) => motion}>
-        {(motion) => <MotionExample motion={motion()} label={props.label} replayLabel={props.replayLabel} />}
+      <Each of={[{ motion: props.motion, retry: props.retry ?? 0 }]} key={(run) => `${run.motion}:${run.retry}`}>
+        {(run) => <MotionExample motion={run().motion} label={props.label} replayLabel={props.replayLabel} />}
       </Each>
     </View>
   );

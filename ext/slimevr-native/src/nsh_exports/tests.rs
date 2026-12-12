@@ -37,6 +37,19 @@ fn step_mounting_wire_preserves_pending_and_applied_body_parts() {
         motion: StepMotion::Bend,
         ..StepProgress::default()
     };
+    progress.retry = 1;
+    progress.prepare_seconds = 2;
+    let preparing = step_mounting_json(
+        ResetLifecycle::Running,
+        StepMountingStatus::NeedMoreMovement,
+        4,
+        progress,
+        &[None; slimevr_domain::BONE_COUNT],
+        false,
+    );
+    assert_eq!(preparing["retry"], 1);
+    assert_eq!(preparing["prepareSeconds"], 2);
+    progress.prepare_seconds = 0;
     progress.bones[Bone::LeftUpperLeg.index()] = Some(StepIssue::Applied);
     progress.bones[Bone::RightUpperLeg.index()] = Some(StepIssue::Weak);
     let mut angles = [None; slimevr_domain::BONE_COUNT];
