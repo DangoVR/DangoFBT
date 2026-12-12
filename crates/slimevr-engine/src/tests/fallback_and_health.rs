@@ -1561,6 +1561,485 @@ fn fusion_rest_updates_firmware_state_without_emitting_log_effect() {
     assert_eq!(emitted, 3);
 }
 
+mod firmware_notices {
+    use super::*;
+    use slimevr_domain::{
+        FusionBackend, FusionRestState, TrackerCalibrationEvent, TrackerCalibrationKind,
+        TrackerCalibrationOutcome, TrackerEventSource, TrackerFirmwareEvent,
+        TrackerFirmwareEventKind, TrackerPowerPhase, TrackerRestDetail, TrackerRestState,
+    };
+
+    fn event(ch: LiveChannel, at: u64, seq: u16, kind: TrackerFirmwareEventKind) -> WorldInput {
+        WorldInput::Ingress(IngressEvent::TrackerEvent {
+            channel: ch,
+            captured_at: CaptureTime(ms(at)),
+            event: TrackerFirmwareEvent {
+                source: TrackerEventSource::Tracker,
+                boot_nonce: 0x1234_5678,
+                event_seq: seq,
+                kind,
+            },
+        })
+    }
+
+    fn calibration(
+        event: TrackerCalibrationEvent,
+        outcome: TrackerCalibrationOutcome,
+    ) -> TrackerFirmwareEventKind {
+        TrackerFirmwareEventKind::Calibration {
+            kind: TrackerCalibrationKind::ImuZro,
+            auto_origin: true,
+            event,
+            outcome,
+            operation_id: 7,
+            phase: 16,
+            detail: 0,
+        }
+    }
+
+    fn fixture(ch: LiveChannel) -> (TrackingCore, AdmissionRing, Collect) {
+        let mut core = engine();
+        let mut ring = AdmissionRing::new(64, 8);
+        let mut out = Collect::default();
+        admit(&mut ring, 0, open(ch, TransportOrigin::HidLegacy));
+        admit(
+            &mut ring,
+            0,
+            registered(
+                ch,
+                HardwareTrackerId::HidRadio {
+                    wireless_addr: [1, 2, 3, 4, 5, 6],
+                },
+                Some(Bone::Hip),
+            ),
+        );
+        admit(&mut ring, 0, sample(ch, 0, 0.0));
+        for (seq, kind) in [
+            (
+                1,
+                TrackerFirmwareEventKind::TrackerRest {
+                    state: TrackerRestState::NotRest,
+                    detail: TrackerRestDetail::Observed,
+                },
+            ),
+            (
+                2,
+                TrackerFirmwareEventKind::FusionRest {
+                    state: FusionRestState::NotRestDetected,
+                    backend: FusionBackend::Vqf,
+                },
+            ),
+        ] {
+            admit(&mut ring, 1, event(ch, 1, seq, kind));
+        }
+        core.advance(ring.seal(ms(1)), &mut out);
+        out.effects.clear();
+        (core, ring, out)
+    }
+
+    #[test]
+    fn power_and_finished_calibration_clear_on_rest_or_connection_changes() {
+        let ch = channel(2, 0);
+        for notice in [
+            TrackerFirmwareEventKind::Power(TrackerPowerPhase::Wake),
+            TrackerFirmwareEventKind::Power(TrackerPowerPhase::WillWom { forced: false }),
+            TrackerFirmwareEventKind::Power(TrackerPowerPhase::WillWom { forced: true }),
+            TrackerFirmwareEventKind::Power(TrackerPowerPhase::WillShutdown),
+            TrackerFirmwareEventKind::Power(TrackerPowerPhase::WillReboot),
+            calibration(
+                TrackerCalibrationEvent::End,
+                TrackerCalibrationOutcome::Success,
+            ),
+            calibration(
+                TrackerCalibrationEvent::Rejected,
+                TrackerCalibrationOutcome::Failed,
+            ),
+        ] {
+            for (transition, status) in [
+                (
+                    event(
+                        ch,
+                        200,
+                        4,
+                        TrackerFirmwareEventKind::TrackerRest {
+                            state: TrackerRestState::Rest,
+                            detail: TrackerRestDetail::Observed,
+                        },
+                    ),
+                    TrackerStatus::Active(ActiveStatus::Ok),
+                ),
+                (
+                    event(
+                        ch,
+                        200,
+                        4,
+                        TrackerFirmwareEventKind::FusionRest {
+                            state: FusionRestState::RestDetected,
+                            backend: FusionBackend::Vqf,
+                        },
+                    ),
+                    TrackerStatus::Active(ActiveStatus::Ok),
+                ),
+                (
+                    WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+                        channel: ch,
+                        status: TrackerStatus::Active(ActiveStatus::Sleeping),
+                        completed_rest_calibration: None,
+                    }),
+                    TrackerStatus::Active(ActiveStatus::Sleeping),
+                ),
+                (
+                    WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+                        channel: ch,
+                        status: TrackerStatus::Active(ActiveStatus::TimedOut),
+                        completed_rest_calibration: None,
+                    }),
+                    TrackerStatus::Active(ActiveStatus::TimedOut),
+                ),
+                (
+                    WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+                        channel: ch,
+                        status: TrackerStatus::Error,
+                        completed_rest_calibration: None,
+                    }),
+                    TrackerStatus::Error,
+                ),
+                (
+                    WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+                        channel: ch,
+                        status: TrackerStatus::Disconnected,
+                        completed_rest_calibration: None,
+                    }),
+                    TrackerStatus::Disconnected,
+                ),
+                (close(ch), TrackerStatus::Disconnected),
+            ] {
+                let (mut core, mut ring, mut out) = fixture(ch);
+                admit(&mut ring, 100, event(ch, 100, 3, notice));
+                core.advance(ring.seal(ms(100)), &mut out);
+                let before = core.project_overview().trackers[0].clone();
+                assert!(
+                    before.firmware_state.power_phase.is_some()
+                        || before.firmware_state.calibration.is_some(),
+                    "{notice:?} must be visible before the transition"
+                );
+
+                admit(&mut ring, 200, transition);
+                core.advance(ring.seal(ms(200)), &mut out);
+                let after = core.project_overview().trackers[0].clone();
+                assert_eq!(after.status, status);
+                assert_eq!(after.firmware_state.power_phase, None, "{notice:?}");
+                assert_eq!(after.firmware_state.calibration, None, "{notice:?}");
+                assert_ne!(after.row_revision, before.row_revision);
+                assert!(out.effects.iter().any(|effect| matches!(
+                    effect,
+                    EngineEffect::TrackerFirmwareEvent { event, .. } if event.kind == notice
+                )));
+            }
+        }
+    }
+
+    #[test]
+    fn repeated_rest_states_and_qualifier_changes_do_not_clear_or_extend_notices() {
+        let ch = channel(2, 0);
+        for notice in [
+            TrackerFirmwareEventKind::Power(TrackerPowerPhase::Wake),
+            calibration(
+                TrackerCalibrationEvent::End,
+                TrackerCalibrationOutcome::Success,
+            ),
+            calibration(
+                TrackerCalibrationEvent::Rejected,
+                TrackerCalibrationOutcome::Failed,
+            ),
+        ] {
+            let (mut core, mut ring, mut out) = fixture(ch);
+            admit(&mut ring, 100, event(ch, 100, 3, notice));
+            core.advance(ring.seal(ms(100)), &mut out);
+            let expected = core.project_overview().trackers[0].firmware_state;
+            for (index, kind) in [
+                TrackerFirmwareEventKind::TrackerRest {
+                    state: TrackerRestState::NotRest,
+                    detail: TrackerRestDetail::Observed,
+                },
+                TrackerFirmwareEventKind::TrackerRest {
+                    state: TrackerRestState::NotRest,
+                    detail: TrackerRestDetail::Reset,
+                },
+                TrackerFirmwareEventKind::FusionRest {
+                    state: FusionRestState::NotRestDetected,
+                    backend: FusionBackend::Vqf,
+                },
+                TrackerFirmwareEventKind::FusionRest {
+                    state: FusionRestState::NotRestDetected,
+                    backend: FusionBackend::Eqf,
+                },
+                TrackerFirmwareEventKind::FusionRest {
+                    state: FusionRestState::NotRestDetected,
+                    backend: FusionBackend::Unknown,
+                },
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let at = 200 + index as u64 * 100;
+                admit(&mut ring, at, event(ch, at, 4 + index as u16, kind));
+                core.advance(ring.seal(ms(at)), &mut out);
+                let state = core.project_overview().trackers[0].firmware_state;
+                assert_eq!(state.power_phase, expected.power_phase, "{kind:?}");
+                assert_eq!(state.calibration, expected.calibration, "{kind:?}");
+            }
+            for at in [1_000, 2_000, 3_099] {
+                admit(&mut ring, at, sample(ch, at, 0.0));
+                core.advance(ring.seal(ms(at)), &mut out);
+            }
+            let before = core.project_overview().trackers[0].firmware_state;
+            assert_eq!(before.power_phase, expected.power_phase);
+            assert_eq!(before.calibration, expected.calibration);
+            core.advance(ring.seal(ms(3_100)), &mut out);
+            let after = core.project_overview().trackers[0].firmware_state;
+            assert_eq!(after.power_phase, None);
+            assert_eq!(after.calibration, None);
+        }
+    }
+
+    #[test]
+    fn every_power_phase_expires_after_three_seconds_without_hiding_main_status() {
+        let ch = channel(2, 0);
+        for phase in [
+            TrackerPowerPhase::Boot,
+            TrackerPowerPhase::Wake,
+            TrackerPowerPhase::WatchdogReset,
+            TrackerPowerPhase::WomCancelled { forced: false },
+            TrackerPowerPhase::WomCancelled { forced: true },
+            TrackerPowerPhase::WillWom { forced: false },
+            TrackerPowerPhase::WillWom { forced: true },
+            TrackerPowerPhase::WillShutdown,
+            TrackerPowerPhase::WillReboot,
+        ] {
+            let (mut core, mut ring, mut out) = fixture(ch);
+            let notice = TrackerFirmwareEventKind::Power(phase);
+            admit(&mut ring, 100, event(ch, 100, 3, notice));
+            core.advance(ring.seal(ms(100)), &mut out);
+            for at in [1_000, 2_000, 3_099] {
+                admit(&mut ring, at, sample(ch, at, 0.0));
+                core.advance(ring.seal(ms(at)), &mut out);
+            }
+            let before = core.project_overview().trackers[0].clone();
+            assert_eq!(before.firmware_state.power_phase, Some(phase));
+
+            core.advance(ring.seal(ms(3_100)), &mut out);
+            let after = core.project_overview().trackers[0].clone();
+            assert_eq!(after.firmware_state.power_phase, None, "{phase:?}");
+            assert_eq!(after.status, TrackerStatus::Active(ActiveStatus::Ok));
+            assert_ne!(after.row_revision, before.row_revision);
+            assert!(out.effects.iter().any(|effect| matches!(
+                effect,
+                EngineEffect::TrackerFirmwareEvent { event, .. } if event.kind == notice
+            )));
+        }
+    }
+
+    #[test]
+    fn active_calibration_survives_three_seconds_and_rest_transitions() {
+        let ch = channel(2, 0);
+        for stage in [
+            TrackerCalibrationEvent::Accepted,
+            TrackerCalibrationEvent::Begin,
+            TrackerCalibrationEvent::Step,
+        ] {
+            let (mut core, mut ring, mut out) = fixture(ch);
+            admit(
+                &mut ring,
+                50,
+                event(
+                    ch,
+                    50,
+                    3,
+                    calibration(
+                        TrackerCalibrationEvent::End,
+                        TrackerCalibrationOutcome::Success,
+                    ),
+                ),
+            );
+            admit(
+                &mut ring,
+                100,
+                event(
+                    ch,
+                    100,
+                    4,
+                    calibration(stage, TrackerCalibrationOutcome::None),
+                ),
+            );
+            core.advance(ring.seal(ms(100)), &mut out);
+            let expected = core.project_overview().trackers[0]
+                .firmware_state
+                .calibration
+                .unwrap();
+            assert!(expected.is_active());
+            for (index, (at, rest)) in [
+                (
+                    1_000,
+                    Some(TrackerFirmwareEventKind::TrackerRest {
+                        state: TrackerRestState::Rest,
+                        detail: TrackerRestDetail::Observed,
+                    }),
+                ),
+                (
+                    2_000,
+                    Some(TrackerFirmwareEventKind::FusionRest {
+                        state: FusionRestState::RestDetected,
+                        backend: FusionBackend::Vqf,
+                    }),
+                ),
+                (3_100, None),
+                (4_100, None),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if let Some(kind) = rest {
+                    admit(&mut ring, at, event(ch, at, 5 + index as u16, kind));
+                }
+                admit(&mut ring, at, sample(ch, at, 0.0));
+                core.advance(ring.seal(ms(at)), &mut out);
+                assert_eq!(
+                    core.project_overview().trackers[0]
+                        .firmware_state
+                        .calibration,
+                    Some(expected),
+                    "{stage:?} at {at}ms"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn finished_calibration_expires_without_losing_result_facts_or_logs() {
+        let ch = channel(2, 0);
+        for (stage, outcome, completed) in [
+            (
+                TrackerCalibrationEvent::End,
+                TrackerCalibrationOutcome::Success,
+                true,
+            ),
+            (
+                TrackerCalibrationEvent::End,
+                TrackerCalibrationOutcome::Failed,
+                false,
+            ),
+            (
+                TrackerCalibrationEvent::Rejected,
+                TrackerCalibrationOutcome::Failed,
+                false,
+            ),
+        ] {
+            let (mut core, mut ring, mut out) = fixture(ch);
+            admit(
+                &mut ring,
+                40,
+                event(
+                    ch,
+                    40,
+                    3,
+                    TrackerFirmwareEventKind::Power(TrackerPowerPhase::Wake),
+                ),
+            );
+            admit(
+                &mut ring,
+                50,
+                event(
+                    ch,
+                    50,
+                    4,
+                    calibration(
+                        TrackerCalibrationEvent::Begin,
+                        TrackerCalibrationOutcome::None,
+                    ),
+                ),
+            );
+            let notice = calibration(stage, outcome);
+            admit(&mut ring, 100, event(ch, 100, 5, notice));
+            core.advance(ring.seal(ms(100)), &mut out);
+            let key = core.project_overview().trackers[0].key;
+            let expected = core.project_overview().trackers[0]
+                .firmware_state
+                .calibration
+                .unwrap();
+            assert!(!expected.is_active());
+            for at in [1_000, 2_000, 3_099] {
+                admit(&mut ring, at, sample(ch, at, 0.0));
+                core.advance(ring.seal(ms(at)), &mut out);
+            }
+            let before = core.project_overview().trackers[0].clone();
+            assert_eq!(before.firmware_state.calibration, Some(expected));
+            assert_eq!(before.firmware_state.power_phase, None);
+
+            core.advance(ring.seal(ms(3_100)), &mut out);
+            let after = core.project_overview().trackers[0].clone();
+            assert_eq!(after.firmware_state.calibration, None);
+            assert_ne!(after.row_revision, before.row_revision);
+            assert_eq!(
+                core.tracker_facts(key).unwrap().completed_rest_calibration,
+                Some(completed)
+            );
+            assert!(out.effects.iter().any(|effect| matches!(
+                effect,
+                EngineEffect::TrackerFirmwareEvent { event, .. } if event.kind == notice
+            )));
+        }
+    }
+
+    #[test]
+    fn expired_wom_notice_preserves_deadline_and_eventual_sleeping_status() {
+        let ch = channel(2, 0);
+        for forced in [false, true] {
+            let (mut core, mut ring, mut out) = fixture(ch);
+            admit(
+                &mut ring,
+                100,
+                WorldInput::Ingress(IngressEvent::WakeOnMotion {
+                    channel: ch,
+                    captured_at: CaptureTime(ms(100)),
+                    deadline: Some(ms(5_100)),
+                }),
+            );
+            admit(
+                &mut ring,
+                100,
+                event(
+                    ch,
+                    100,
+                    3,
+                    TrackerFirmwareEventKind::Power(TrackerPowerPhase::WillWom { forced }),
+                ),
+            );
+            core.advance(ring.seal(ms(100)), &mut out);
+            for at in [1_000, 2_000, 3_100, 4_000, 5_300] {
+                admit(&mut ring, at, sample(ch, at, 0.0));
+                core.advance(ring.seal(ms(at)), &mut out);
+                if at >= 3_100 {
+                    assert_eq!(
+                        core.project_overview().trackers[0]
+                            .firmware_state
+                            .power_phase,
+                        None
+                    );
+                }
+            }
+            core.advance(ring.seal(ms(7_400)), &mut out);
+            let after = core.project_overview().trackers[0].clone();
+            assert_eq!(
+                after.status,
+                TrackerStatus::Active(ActiveStatus::Sleeping),
+                "expiring WillWom must not cancel WOM (forced={forced})"
+            );
+            assert_eq!(after.firmware_state.power_phase, None);
+        }
+    }
+}
+
 #[test]
 fn radio_snapshots_preserve_raw_rssi_and_packet_loss_counters() {
     let mut core = engine();

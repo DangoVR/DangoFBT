@@ -7,6 +7,7 @@ use slimevr_domain::{
     TrackerStatus, TransportOrigin, Vector, WorldSpace,
 };
 use slimevr_solver::{JointSensorAxes, TrackerCalibration};
+use slimevr_state::{TrackerCalibrationSummary, TrackerFirmwareState};
 
 use super::telemetry::{PacketLossHistory, PacketRate, TempWarmupHistory};
 use super::timed_history::TimedHistory;
@@ -17,6 +18,7 @@ pub(super) const HID_TIMEOUT: Duration = Duration::from_secs(2);
 pub(super) const WOM_WINDOW: Duration = Duration::from_secs(3);
 pub(super) const WOM_ROLLOVER_GRACE: Duration = Duration::from_secs(15);
 pub(super) const UNANNOUNCED_WAKE_NONCE_WINDOW: Duration = Duration::from_secs(5);
+pub(super) const FIRMWARE_NOTICE_TTL: Duration = Duration::from_secs(3);
 
 #[derive(Debug)]
 pub(super) struct Session {
@@ -37,6 +39,9 @@ pub(super) struct TrackerInput {
     pub(super) shutdown_announced: bool,
     pub(super) silent_timeout_wake: bool,
     pub(super) pending_unannounced_nonce: Option<(u32, MonoTime)>,
+    pub(super) power_notice_expires_at: Option<MonoTime>,
+    pub(super) calibration_notice_expires_at: Option<MonoTime>,
+    pub(super) last_firmware_calibration: Option<TrackerCalibrationSummary>,
     pub(super) occluded: bool,
     pub(super) transport_status: TrackerStatus,
     pub(super) temp_history: TempWarmupHistory,
@@ -92,6 +97,9 @@ impl TrackerInput {
             shutdown_announced: false,
             silent_timeout_wake: false,
             pending_unannounced_nonce: None,
+            power_notice_expires_at: None,
+            calibration_notice_expires_at: None,
+            last_firmware_calibration: None,
             occluded: false,
             transport_status: OK,
             temp_history: TempWarmupHistory::default(),
@@ -146,6 +154,18 @@ impl TrackerInput {
         self.last_sent_rotation = None;
         self.last_sent_position = None;
         self.last_sent_acceleration = None;
+    }
+
+    pub(super) fn clear_firmware_notices(&mut self, state: &mut TrackerFirmwareState) {
+        self.power_notice_expires_at = None;
+        self.calibration_notice_expires_at = None;
+        state.power_phase = None;
+        if state
+            .calibration
+            .is_some_and(|calibration| !calibration.is_active())
+        {
+            state.calibration = None;
+        }
     }
 
     pub(super) fn effective_position(

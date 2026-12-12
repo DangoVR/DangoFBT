@@ -13,7 +13,7 @@ use slimevr_state::{
 };
 
 use super::tracker_input::{
-    Session, TrackerInput, effective_yaw_rate, opt_f32_changed, opt_i8_changed,
+    FIRMWARE_NOTICE_TTL, Session, TrackerInput, effective_yaw_rate, opt_f32_changed, opt_i8_changed,
 };
 use super::{Mounting, OK, World, is_output_transport};
 use crate::EngineSink;
@@ -469,8 +469,8 @@ impl World {
         let Some(key) = self.channel_key(channel) else {
             return;
         };
-        let (assigned_bone, prev_fw) = match self.trackers.get(key) {
-            Some(row) => (row.assigned_bone, row.firmware_state),
+        let (assigned_bone, prev_fw, prev_status) = match self.trackers.get(key) {
+            Some(row) => (row.assigned_bone, row.firmware_state, row.status),
             None => return,
         };
         let mut next_fw = prev_fw;
@@ -633,11 +633,23 @@ impl World {
                         self.sync_status(key, solver);
                     }
                 }
+                if let Some(input) = self.inputs.get_mut(&key) {
+                    input.power_notice_expires_at = Some(MonoTime::from_elapsed(
+                        self.last_engine_at
+                            .as_duration()
+                            .saturating_add(FIRMWARE_NOTICE_TTL),
+                    ));
+                }
             }
             TrackerFirmwareEventKind::TrackerRest { state, detail } => {
                 next_fw.tracker_rest = Some((state, detail));
                 should_log = prev_fw.tracker_rest != next_fw.tracker_rest;
                 if let Some(input) = self.inputs.get_mut(&key) {
+                    if event.source == TrackerEventSource::Tracker
+                        && prev_fw.tracker_rest.map(|(previous, _)| previous) != Some(state)
+                    {
+                        input.clear_firmware_notices(&mut next_fw);
+                    }
                     if detail == TrackerRestDetail::Observed
                         && matches!(state, TrackerRestState::Rest | TrackerRestState::NotRest)
                     {
@@ -658,10 +670,15 @@ impl World {
                         .unwrap_or(FusionBackend::Unknown)
                 };
                 next_fw.fusion_rest = Some((state, resolved_backend));
-                if backend != FusionBackend::Unknown
-                    && let Some(input) = self.inputs.get_mut(&key)
-                {
-                    input.fusion_backend = Some(backend);
+                if let Some(input) = self.inputs.get_mut(&key) {
+                    if event.source == TrackerEventSource::Tracker
+                        && prev_fw.fusion_rest.map(|(previous, _)| previous) != Some(state)
+                    {
+                        input.clear_firmware_notices(&mut next_fw);
+                    }
+                    if backend != FusionBackend::Unknown {
+                        input.fusion_backend = Some(backend);
+                    }
                 }
             }
             TrackerFirmwareEventKind::Calibration {
@@ -673,7 +690,7 @@ impl World {
                 phase,
                 detail,
             } => {
-                next_fw.calibration = Some(slimevr_state::TrackerCalibrationSummary {
+                let calibration = slimevr_state::TrackerCalibrationSummary {
                     kind,
                     auto_origin,
                     event: cal_event,
@@ -681,8 +698,19 @@ impl World {
                     operation_id,
                     phase,
                     detail,
-                });
-                should_log = prev_fw.calibration != next_fw.calibration;
+                };
+                next_fw.calibration = Some(calibration);
+                if let Some(input) = self.inputs.get_mut(&key) {
+                    should_log = input.last_firmware_calibration != Some(calibration);
+                    input.last_firmware_calibration = Some(calibration);
+                    input.calibration_notice_expires_at = (!calibration.is_active()).then(|| {
+                        MonoTime::from_elapsed(
+                            self.last_engine_at
+                                .as_duration()
+                                .saturating_add(FIRMWARE_NOTICE_TTL),
+                        )
+                    });
+                }
                 if event.source == TrackerEventSource::Tracker {
                     if matches!(
                         kind,
@@ -732,6 +760,11 @@ impl World {
         }
         if reboot_invalidated {
             self.invalidate_rebooted_tracker(key, had_unverified_restore, solver);
+        }
+        if let Some(row) = self.trackers.get(key)
+            && row.status != prev_status
+        {
+            next_fw.calibration = row.firmware_state.calibration;
         }
         if next_fw != prev_fw {
             let revision = self.telemetry_changed();
@@ -879,6 +912,7 @@ impl World {
             *row.mounting_mismatch_deg = None;
             *row.continuous_calibration_locked = false;
             *row.warmup_state = TrackerWarmupState::Unknown;
+            *row.firmware_state = slimevr_state::TrackerFirmwareState::default();
         }
         self.topology_dirty = true;
         self.recompute_fallback(solver);

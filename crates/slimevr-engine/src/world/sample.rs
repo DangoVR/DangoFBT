@@ -167,6 +167,36 @@ impl World {
         }
     }
 
+    pub(super) fn expire_firmware_notices(&mut self, at: MonoTime) {
+        for (&key, input) in &mut self.inputs {
+            let power_expired = input
+                .power_notice_expires_at
+                .is_some_and(|deadline| at >= deadline);
+            let calibration_expired = input
+                .calibration_notice_expires_at
+                .is_some_and(|deadline| at >= deadline);
+            if !power_expired && !calibration_expired {
+                continue;
+            }
+            let row = self
+                .trackers
+                .telemetry_mut(key)
+                .expect("registered firmware-notice tracker");
+            let mut changed = false;
+            if power_expired {
+                input.power_notice_expires_at = None;
+                changed |= row.firmware_state.power_phase.take().is_some();
+            }
+            if calibration_expired {
+                input.calibration_notice_expires_at = None;
+                changed |= row.firmware_state.calibration.take().is_some();
+            }
+            if changed {
+                *row.row_revision = self.revisions.advance_telemetry();
+            }
+        }
+    }
+
     pub(super) fn sync_status(&mut self, key: TrackerKey, solver: &mut SkeletonSolver) {
         let status = self.inputs[&key].status();
         let row = self
@@ -193,7 +223,13 @@ impl World {
             .expect("all active inputs have a tracker row");
         self.topology_dirty = true;
         if let Some(input) = self.inputs.get_mut(&key) {
+            let telemetry = self
+                .trackers
+                .telemetry_mut(key)
+                .expect("status-updated tracker");
+            input.clear_firmware_notices(telemetry.firmware_state);
             if !now_present {
+                input.last_firmware_calibration = None;
                 input.clear_last_sent();
                 input.temp_history.clear();
                 input.clear_heading_histories();
