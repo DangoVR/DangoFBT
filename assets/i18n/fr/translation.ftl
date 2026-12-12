@@ -300,7 +300,7 @@ tracker-mounting-angle = Mounting angle
 tracker-mounting-angle-value = Mounting { $angle }
 tracker-mounting-angle-reference = Back 0° · left +90° · right −90° · front ±180°
 tracker-heading-correction = Heading correction
-preview-tracker-mounts = Yellow arrows show direction. IMU positions are approximate.
+preview-tracker-mounts = Yellow: outward · Cyan: tracker top. Positions are approximate.
 
 ## Tracker information
 tracker-infos-manufacturer = Fabricant
@@ -1478,6 +1478,8 @@ step_mounting-status-ERROR_THRESHOLD_EXCEEDED = L'accélération du capteur éta
 step_mounting-status-ERROR_TIMEOUT = Délai d'attente de mouvement dépassé. Réessayez.
 step_mounting-cancel = Annuler
 step_mounting-close = Fermer
+step_mounting-recording = The last 8 sensor recordings stay on this device. Look for step-*.tsv in the logs folder.
+step_mounting-open-error = Couldn’t open the logs folder.
 step_mounting-next = Étape suivante
 step_mounting-retry = Réessayer
 step_mounting-intro = Calibrate tracker directions with one forward step. If more information is needed, follow one extra movement at a time.

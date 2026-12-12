@@ -27,6 +27,7 @@ export interface StepMountingPageProps extends CalibrationPageProps {
   /** Latest native status, including runs initiated outside this page. */
   stepMounting?: StepMountingState | null;
   onCancelStepMounting?: () => void | Promise<void>;
+  openLogsDirectory?: () => Promise<void>;
   fullResetDelayMs?: number | (() => number | undefined);
   audio?: ResetCountdownAudio;
   skeletonSlot?: JSX.Element | (() => JSX.Element);
@@ -62,7 +63,8 @@ function isShin(bone: Bone) {
 }
 
 /** Shared live instructions and per-body results for inline and quick-reset calibration. */
-function StepMountingProgress(props: { state: StepMountingState | (() => StepMountingState); t: Translate; locale: string }) {
+function StepMountingProgress(props: { state: StepMountingState | (() => StepMountingState); t: Translate; locale: string; openLogsDirectory?: () => Promise<void> }) {
+  const logs = createCalibrationAction();
   const current = () => (typeof props.state === "function" ? props.state() : props.state);
   const motion = () => current().motion ?? "Stand";
   const bones = () => current().bones ?? [];
@@ -170,6 +172,18 @@ function StepMountingProgress(props: { state: StepMountingState | (() => StepMou
             <Text class="text-foreground">{props.t("step_mounting-verify-arms")}</Text>
           </If>
         </View>
+      </If>
+      <If when={finished() ? props.openLogsDirectory : null}>
+        {(open) => (
+          <View class="min-w-0 gap-2">
+            <View class="min-w-0 items-start gap-2 sm:flex-row sm:items-center">
+              <Text class="min-w-0 text-(length:--type-sm) text-muted-foreground sm:flex-1">{props.t("step_mounting-recording")}</Text>
+              <Button class="shrink-0" size="sm" variant="secondary" label={props.t("settings-logs-open_folder")}
+                busy={logs.busy()} onPress={() => { void logs.run(open(), props.t("step_mounting-open-error")); }} />
+            </View>
+            <CalibrationError message={logs.error()} />
+          </View>
+        )}
       </If>
     </View>
   );
@@ -280,7 +294,7 @@ export function StepMountingPage(props: StepMountingPageProps) {
             <Text accessibilityLiveRegion="polite" class="text-foreground">{t("calibration-mounting-step_no_progress")}</Text>
           </If>
         }>
-          {(state) => <StepMountingProgress state={state} t={t} locale={props.store.locale()} />}
+          {(state) => <StepMountingProgress state={state} t={t} locale={props.store.locale()} openLogsDirectory={props.openLogsDirectory} />}
         </If>
         <CalibrationError message={action.error()} />
         <View class="flex-row flex-wrap gap-2">
@@ -306,6 +320,7 @@ export function StepMountingPage(props: StepMountingPageProps) {
 }
 
 export interface StepMountingProgressModalProps {
+  openLogsDirectory?: () => Promise<void>;
   t: Translate;
   locale: string;
   /** Mount at the app shell; set `suppressed` while the active route already shows this run inline. */
@@ -364,7 +379,7 @@ export function StepMountingProgressModal(props: StepMountingProgressModalProps)
       <Text role="header" class="shrink-0 text-(length:--type-lg) font-semibold text-foreground">{props.t("step_mounting-title")}</Text>
       <Scroll testID="step-mounting-scroll" class="min-h-0 shrink" contentClass="gap-3">
         <If when={props.state != null && requestedAfter() === null} else={<Text class="text-foreground">{props.t("calibration-mounting-step_no_progress")}</Text>}>
-          <StepMountingProgress state={() => props.state!} t={props.t} locale={props.locale} />
+          <StepMountingProgress state={() => props.state!} t={props.t} locale={props.locale} openLogsDirectory={props.openLogsDirectory} />
         </If>
         <CalibrationError message={action.error()} />
       </Scroll>

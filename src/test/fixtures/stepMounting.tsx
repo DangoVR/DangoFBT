@@ -11,6 +11,8 @@ function StepMountingFixture() {
   const availability = signal<MountingAvailability>("Available");
   const standalone = signal(false);
   const continued = signal(false);
+  const opened = signal(false);
+  const openLogsDirectory = async () => { opened.set(true); };
   let holdStart = false;
   let uiListener: ((state: UiState) => void) | undefined;
   let locale = "en";
@@ -52,10 +54,11 @@ function StepMountingFixture() {
     <View testID="step-mounting-real-fixture" class="flex-1 bg-background">
       <If when={surface() === "page"}>
         <StepMountingPage store={store} router={router} alonePage={standalone()} mountingAvailability={availability()}
-          stepMounting={state()} onCancelStepMounting={cancel} onNext={() => continued.set(true)} />
+          stepMounting={state()} onCancelStepMounting={cancel} openLogsDirectory={openLogsDirectory} onNext={() => continued.set(true)} />
       </If>
       <StepMountingProgressModal t={store.t} locale={store.locale()} state={state()} suppressed={surface() === "page"} onCancel={cancel}
-        onRetry={async () => { await store.requestReset({ kind: "MountingStep" }); }} />
+        openLogsDirectory={openLogsDirectory} onRetry={async () => { await store.requestReset({ kind: "MountingStep" }); }} />
+      <If when={opened()}><Text testID="step-logs-opened">Opened</Text></If>
       <If when={continued()}><Text testID="step-mounting-continued">Continued</Text></If>
     </View>
   );

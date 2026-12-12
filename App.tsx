@@ -1020,6 +1020,7 @@ export function App(props: AppProps) {
             alonePage={handoff.alonePage}
             stepMounting={proportions?.stepMounting() ?? null}
             onCancelStepMounting={proportions?.onCancelStepMounting}
+            openLogsDirectory={settings?.openLogsDirectory}
             fullResetDelayMs={() => resetDelaysMs().full}
             audio={audio}
             skeletonSlot={() => renderSkeleton("default")}
@@ -1596,6 +1597,7 @@ export function App(props: AppProps) {
         state={proportions?.stepMounting() ?? null}
         suppressed={currentRoute() === "/onboarding/mounting/step"}
         onCancel={proportions?.onCancelStepMounting}
+        openLogsDirectory={settings?.openLogsDirectory}
         onRetry={async () => {
           await store.requestReset({ kind: "MountingStep" });
           proportions?.refresh();

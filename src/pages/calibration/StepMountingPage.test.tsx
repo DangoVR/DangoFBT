@@ -82,6 +82,8 @@ test("Step page follows automatic supplementary motions and reports actual parti
   expect(app.shows("id:step-mounting-shin-next-run")).toBe(false);
   await app.waitFor("Check the result");
   expect(app.shows("Start new calibration")).toBe(true);
+  await app.press("Open logs folder");
+  await app.waitFor("id:step-logs-opened");
   await app.press("Next step");
   await app.waitFor("id:step-mounting-continued");
 });

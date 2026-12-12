@@ -300,7 +300,7 @@ tracker-mounting-angle = 佩戴角
 tracker-mounting-angle-value = 佩戴角 { $angle }
 tracker-mounting-angle-reference = 后方 0° · 左侧 +90° · 右侧 −90° · 前方 ±180°
 tracker-heading-correction = 航向修正
-preview-tracker-mounts = 黄箭头表示佩戴朝向，IMU 位置仅作示意
+preview-tracker-mounts = 黄色朝外，青色指向设备顶部。位置仅作示意。
 
 ## Tracker information
 tracker-infos-manufacturer = 制造商
@@ -1439,6 +1439,8 @@ step_mounting-status-ERROR_THRESHOLD_EXCEEDED = 动作测得的方向不一致�
 step_mounting-status-ERROR_TIMEOUT = 等待移动超时，请重试。
 step_mounting-cancel = 取消
 step_mounting-close = 关闭
+step_mounting-recording = 最近 8 次校准的传感器数据仅保存在本机。请在日志文件夹中查找 step-*.tsv。
+step_mounting-open-error = 无法打开日志文件夹。
 step_mounting-next = 下一步
 step_mounting-retry = 重试
 step_mounting-intro = 向前迈一步，校准追踪器的佩戴方向。若信息不足，系统会逐个提示需要补充的动作。
