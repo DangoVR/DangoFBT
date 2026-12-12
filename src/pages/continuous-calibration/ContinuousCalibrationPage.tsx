@@ -201,7 +201,7 @@ export function ContinuousCalibrationPage(props: ContinuousCalibrationPageProps)
 
   const content = (
     <View testID={props.embedded ? "continuous-calibration-page" : undefined} class="gap-4 pb-6 sm:gap-5">
-      <RichLocalizedText spans={props.store.tRich("settings-continuous_calibration-description")} class="max-w-3xl pt-0.5 text-(length:--type-xs) leading-relaxed text-muted-foreground" />
+      <RichLocalizedText spans={props.store.tRich("settings-continuous_calibration-description")} class="pt-0.5 text-(length:--type-xs) leading-relaxed text-muted-foreground" />
 
       <Card class="gap-3 p-3 sm:p-4">
         <View class="gap-2">
