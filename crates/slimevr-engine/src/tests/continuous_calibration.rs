@@ -718,6 +718,17 @@ fn observational_drift_measures_ema_rejects_one_off_slip_and_does_not_alter_cont
     );
     core.advance(ring.seal(ms(30)), &mut out);
 
+    admit(&mut ring, 1_000, sample(udp_ch, 1_000, 0.0));
+    admit(
+        &mut ring,
+        1_000,
+        sample_pose(
+            hmd,
+            1_000,
+            Some(Rotation::IDENTITY),
+            Some(slimevr_domain::Point::new(0.0, 1.6, 0.0)),
+        ),
+    );
     admit(
         &mut ring,
         1_000,

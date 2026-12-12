@@ -2686,3 +2686,115 @@ fn twenty_eight_tps_resting_upper_chest_and_shin_stay_locked_under_breathing_and
         "28 TPS resting UpperChest ({chest_yaw:.2} deg) and LeftLowerLeg ({shin_yaw:.2} deg) failed to absorb drift"
     );
 }
+
+#[test]
+fn seated_typing_corrects_not_rest_chest_drift_but_preserves_twist_and_turn() {
+    use slimevr_domain::{
+        TrackerEventSource, TrackerFirmwareEvent, TrackerFirmwareEventKind, TrackerRestDetail,
+        TrackerRestState,
+    };
+
+    let bones = [
+        Bone::UpperChest,
+        Bone::Hip,
+        Bone::LeftUpperLeg,
+        Bone::RightUpperLeg,
+    ];
+    let (mut core, mut ring, hmd, imus) = setup_rig(true, true, &bones);
+    let hmd = hmd.unwrap();
+    let mut sink = LastPoseSink::default();
+    let pose = |pitch: f32, yaw: f32, roll: f32| {
+        Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(
+            pitch.to_radians(),
+            yaw.to_radians(),
+            roll.to_radians(),
+        )
+    };
+    let head = pose(-11.0, 1.0, 0.0);
+    let hip = pose(33.0, 1.0, 7.0);
+    let thighs = [pose(63.0, -27.0, -22.0), pose(59.0, -10.0, -6.0)];
+    for (i, state) in [TrackerRestState::NotRest, TrackerRestState::Rest]
+        .into_iter()
+        .enumerate()
+    {
+        admit(
+            &mut ring,
+            40,
+            WorldInput::Ingress(IngressEvent::TrackerEvent {
+                channel: imus[i].1,
+                captured_at: CaptureTime(ms(40)),
+                event: TrackerFirmwareEvent {
+                    source: TrackerEventSource::Tracker,
+                    boot_nonce: 0x7100 + i as u32,
+                    event_seq: 1,
+                    kind: TrackerFirmwareEventKind::TrackerRest {
+                        state,
+                        detail: TrackerRestDetail::Observed,
+                    },
+                },
+            }),
+        );
+    }
+
+    let mut correction_before_turn = None;
+    for elapsed in (0..=189_000_u64).step_by(12) {
+        let at = 40 + elapsed;
+        admit(
+            &mut ring,
+            at,
+            sample_hmd(hmd, at, head, Point::new(0.0, 1.25, 0.0)),
+        );
+        if elapsed % 24 != 0 {
+            continue;
+        }
+        let t = elapsed as f32 * 0.001;
+        let (breath, sway) = (t * std::f32::consts::FRAC_PI_2).sin_cos();
+        let drift = -0.25 * (t - 6.0).clamp(0.0, 150.0);
+        let turn = 10.0 * (t - 156.0).clamp(0.0, 3.0);
+        let physical_yaw = -12.0 + turn;
+        let raw_yaw = physical_yaw + drift;
+        let chest = pose(-12.0 + 0.8 * breath, raw_yaw, -1.0 + 0.4 * sway);
+        let accel = Vector::new(0.04 * sway, 0.02 * breath, 0.03 * breath);
+        admit(&mut ring, at, sample_rot(imus[0].1, at, chest, Some(accel)));
+        if elapsed % 120 == 0 {
+            admit(
+                &mut ring,
+                at,
+                sample_rot(imus[1].1, at, hip, Some(Vector::ZERO)),
+            );
+        }
+        if elapsed % 96 == 0 {
+            for (i, thigh) in thighs.into_iter().enumerate() {
+                admit(
+                    &mut ring,
+                    at,
+                    sample_rot(imus[i + 2].1, at, thigh, Some(Vector::ZERO)),
+                );
+            }
+        }
+        core.advance(ring.seal(ms(at)), &mut sink);
+
+        if elapsed % 240 == 0 || elapsed >= 156_000 {
+            let overview = core.project_overview();
+            let row = overview
+                .trackers
+                .iter()
+                .find(|r| r.assigned_bone == Some(Bone::UpperChest))
+                .unwrap();
+            assert!(!row.continuous_calibration_locked, "NotRest locked at {t}s");
+            let correction = row.continuous_calibration_yaw_deg.unwrap();
+            let corrected = raw_yaw + correction;
+            assert!(
+                (corrected - physical_yaw).abs() < 3.0,
+                "at {t}s, corrected chest {corrected}°, expected {physical_yaw}°"
+            );
+            if elapsed >= 156_000 {
+                let before = *correction_before_turn.get_or_insert(correction);
+                assert!(
+                    (correction - before).abs() < 1.0,
+                    "turn or hold changed correction from {before}° to {correction}° at {t}s"
+                );
+            }
+        }
+    }
+}

@@ -534,7 +534,7 @@ fn common_rate_tolerance(rate: f32, slow: bool) -> f32 {
     (rate.abs() * COMMON_MODE_REL_RATE_TOL).max(floor)
 }
 
-fn world_yaw_delta(prev: Orientation, curr: Orientation) -> f32 {
+pub(super) fn world_yaw_delta(prev: Orientation, curr: Orientation) -> f32 {
     let [_, y, _, w] = (curr * prev.inverse()).xyzw();
     Angle::from_radians(0.0).signed_radians_to(Angle::from_radians(2.0 * y.atan2(w)))
 }
@@ -550,12 +550,12 @@ fn least_vertical_axis(rot: Orientation) -> usize {
     }
 }
 
-fn planar_angle(matrix: [[f32; 3]; 3], axis: usize) -> Angle {
+pub(super) fn planar_angle(matrix: [[f32; 3]; 3], axis: usize) -> Angle {
     // Right-handed rotation R_y(+theta) moves +Z toward +X, so atan2(x, z) increases with +yaw.
     Angle::from_radians(matrix[0][axis].atan2(matrix[2][axis]))
 }
 
-fn tilt_angle_between(a: Orientation, b: Orientation) -> f32 {
+pub(super) fn tilt_angle_between(a: Orientation, b: Orientation) -> f32 {
     // Express world +Y in each bone's local frame (`q^-1 * Y_world`); strictly invariant to any
     // left-multiplied world-Y yaw rotation and free of Euler/pole discontinuities during side-lying.
     let ga = a.inverse().rotate_vector(Vector::Y);
