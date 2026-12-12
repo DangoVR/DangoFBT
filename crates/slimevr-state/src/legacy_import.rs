@@ -217,14 +217,17 @@ pub fn parse_official_json_file(
     file_name: &str,
     raw: &str,
 ) -> Result<OfficialConfigBundle, OfficialImportError> {
-    let value = codec::parse_json(raw.trim_start_matches('\u{feff}')).map_err(ConfigError::from)?;
+    let raw = raw.trim_start_matches('\u{feff}');
+    let value = codec::parse_json(raw).map_err(ConfigError::from)?;
     let Some(obj) = value.as_object() else {
         return Err(OfficialImportError::InvalidDocument(
             "expected a JSON object",
         ));
     };
     let stem = profile_stem(file_name);
-    let lower_name = file_name.to_ascii_lowercase();
+    let lower_path = file_name.replace('\\', "/").to_ascii_lowercase();
+    let lower_name = lower_path.rsplit('/').next().unwrap_or(&lower_path);
+    let profile_dir = lower_path.rsplit('/').nth(1);
 
     let mut bundle = OfficialConfigBundle {
         kind: OfficialConfigKind::RewriteV22File,
@@ -261,6 +264,8 @@ pub fn parse_official_json_file(
     } else if obj.contains_key("userHeight")
         || obj.contains_key("proportions")
         || obj.contains_key("stayAlignedPoses")
+        || (matches!(profile_dir, Some("user" | "user-profiles"))
+            && obj.keys().all(|key| key == "version"))
     {
         bundle
             .user_profiles
@@ -284,6 +289,12 @@ pub fn parse_official_json_file(
         || obj.contains_key("boneRoutingConfig")
         || obj.contains_key("stayAlignedConfig")
         || obj.contains_key("continuousCalibrationConfig")
+        || obj.contains_key("driverConfig")
+        || obj.contains_key("hidConfig")
+        || obj.contains_key("keybinds")
+        || obj.contains_key("mutedVRCWarnings")
+        || obj.contains_key("mutedChecklistSteps")
+        || matches!(profile_dir, Some("settings" | "settings-profiles"))
     {
         bundle
             .settings_profiles
@@ -1138,16 +1149,8 @@ fn legacy_float(value: &Value) -> Option<f32> {
 }
 
 fn legacy_delay_seconds(value: &Value) -> Option<f32> {
-    let raw = legacy_float(value)?;
-    if raw <= 0.0 {
-        return Some(0.0);
-    }
-    // Classic `KeybindingsConfig` stores delays in milliseconds (`long`, e.g. 500, 1000, 3000).
-    if raw > 60.0 {
-        Some((raw / 1000.0).clamp(0.0, 60.0))
-    } else {
-        Some(raw)
-    }
+    // Classic KeybindingsConfig stores every delay in milliseconds, including values below 60.
+    Some((legacy_float(value)? / 1000.0).clamp(0.0, 60.0))
 }
 
 #[cfg(test)]
@@ -1376,6 +1379,66 @@ knownDevices:
         assert_eq!(
             bundle.settings_profiles["default"].vmc_vrm_json(),
             Some(r#"{"nodes":[{"translation":[0,1,0]}]}"#)
+        );
+    }
+
+    #[test]
+    fn imports_classic_v14_and_v21_delays_as_milliseconds() {
+        for version in [14, 15] {
+            let raw = format!(
+                "modelVersion: {version}\nkeybindings:\n  fullResetBinding: CTRL+Y\n  fullResetDelay: 50\n  yawResetDelay: 500\n"
+            );
+            let bundle = parse_classic_vrconfig_yaml(&raw).unwrap();
+            let bindings = bundle.settings_profiles["default"].keybinds();
+            let full = bindings
+                .iter()
+                .find(|binding| binding.id == "FULL_RESET")
+                .unwrap();
+            assert_eq!(full.binding, "CTRL+Y");
+            assert!((full.delay_secs - 0.05).abs() < 1e-6);
+            let yaw = bindings
+                .iter()
+                .find(|binding| binding.id == "YAW_RESET")
+                .unwrap();
+            assert!((yaw.delay_secs - 0.5).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn imports_bom_json_and_partial_profiles_using_official_paths() {
+        let bundle = parse_official_json_file(
+            r"C:\SlimeVR\settings\vrchat.JSON",
+            "\u{feff}{\"version\":2,\"driverConfig\":{\"enabled\":false}}",
+        )
+        .unwrap();
+        assert!(!bundle.settings_profiles["vrchat"].driver_enabled());
+        assert_eq!(
+            parse_official_json_file("settings/default.json", "{}")
+                .unwrap()
+                .settings_profiles["default"],
+            SettingsProfile::default(),
+        );
+        assert_eq!(
+            parse_official_json_file("user/default.json", "{}")
+                .unwrap()
+                .user_profiles["default"],
+            UserProfile::default(),
+        );
+        assert!(parse_official_json_file("unrelated.json", "{}").is_err());
+        let exported = parse_official_json_file(
+            "user/body-proportions.json",
+            r#"{"version":2,"eyeHeightMetres":1.65,"bones":{"NECK":0.12}}"#,
+        )
+        .unwrap();
+        assert!((exported.user_profiles["default"].proportions["NECK"] - 0.12).abs() < 1e-6);
+        assert!(
+            parse_official_json_file(
+                r"C:\SlimeVR\global.json",
+                "\u{feff}{\"selectedUserProfile\":\"tall\"}",
+            )
+            .unwrap()
+            .global
+            .is_some()
         );
     }
 

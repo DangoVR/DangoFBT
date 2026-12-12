@@ -758,6 +758,11 @@ impl SlimeEngineSession {
         .await
     }
 
+    /// Chooses an official configuration file, preserving its path to load sibling v22 profiles.
+    pub async fn pick_official_config_file_auto(title: String) -> Result<Option<String>, String> {
+        Self::pick_official_config_file_auto_impl(title).await
+    }
+
     /// Static helper scanning standard OS locations for SlimeVR configurations.
     pub async fn discover_official_configs_auto() -> Result<JsonValue, String> {
         Self::discover_official_configs_auto_impl().await

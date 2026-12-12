@@ -6,6 +6,7 @@ import type {
   OfficialImportResult,
   OfficialImportSummary,
 } from "../../store";
+import { getPlatformCapabilities } from "../../lib/platformCapabilities";
 import { Badge, Button, Icon, Input, Switch } from "../../ui";
 import { createAction, SettingsError, SettingsField, SettingsGroup } from "./SettingsControls";
 
@@ -19,7 +20,7 @@ export interface OfficialConfigImportCardProps {
 
 const EYE_HEIGHT_RATIO = 0.936;
 
-async function defaultPickOfficialConfigFile(): Promise<{ name: string; content: string } | null> {
+async function defaultPickOfficialConfigFile(t: EngineStore["t"]): Promise<{ name: string; content: string } | null> {
   const picked = await Picker.pickFiles({
     filters: [
       { name: "SlimeVR Configuration", extensions: [".yml", ".yaml", ".json"] },
@@ -27,7 +28,10 @@ async function defaultPickOfficialConfigFile(): Promise<{ name: string; content:
     multiple: false,
   });
   const first = picked[0];
-  if (!first || first.status !== "read" || !first.file) return null;
+  if (!first) return null;
+  if (first.status !== "read" || !first.file) {
+    throw new Error(t("official-import-file_too_large"));
+  }
   const content = await first.file.text();
   return { name: first.name || first.file.name || "vrconfig.yml", content };
 }
@@ -61,7 +65,7 @@ function formatSummaryLine(
   const features: string[] = [];
   if (summary.vrcOscEnabled) features.push("VRChat OSC");
   if (summary.vmcEnabled) features.push("VMC");
-  if (summary.continuousCalibrationEnabled) features.push("Continuous Calibration");
+  if (summary.continuousCalibrationEnabled) features.push(t("settings-sidebar-continuous_calibration"));
   if (features.length > 0) {
     parts.push(features.join(" · "));
   }
@@ -79,7 +83,7 @@ export function OfficialConfigImportCard(props: OfficialConfigImportCardProps) {
 
   const detected = signal<readonly DiscoveredOfficialConfig[]>([]);
   const scannedOnce = signal(false);
-  const createNewProfile = signal(false);
+  const createNewProfile = signal(true);
   const profileName = signal("imported");
   const manualPath = signal("");
   const lastResult = signal<OfficialImportResult | null>(null);
@@ -104,7 +108,6 @@ export function OfficialConfigImportCard(props: OfficialConfigImportCardProps) {
     });
   }
 
-  // Trigger initial auto-discovery once when mounted.
   refreshDetected();
 
   const currentOptions = () => ({
@@ -116,6 +119,7 @@ export function OfficialConfigImportCard(props: OfficialConfigImportCardProps) {
     const runPath = resolveImportPath();
     if (!runPath) return;
     void importerAction.run(async () => {
+      lastResult.set(null);
       const res = await runPath(path, currentOptions());
       lastResult.set(res);
       props.onImported?.(res);
@@ -127,6 +131,7 @@ export function OfficialConfigImportCard(props: OfficialConfigImportCardProps) {
     const runPath = resolveImportPath();
     if (!path || !runPath) return;
     void importerAction.run(async () => {
+      lastResult.set(null);
       const res = await runPath(path, currentOptions());
       lastResult.set(res);
       manualPath.set("");
@@ -134,13 +139,31 @@ export function OfficialConfigImportCard(props: OfficialConfigImportCardProps) {
     });
   }
 
+  const resolvePathPicker = () =>
+    !props.pickConfigFile && getPlatformCapabilities().desktopFileDialogs
+      ? props.importer?.pickOfficialConfigFile ?? props.store.pickOfficialConfigFile
+      : undefined;
+
   function pickAndImportFile() {
     const runContent = resolveImportContent();
-    if (!runContent) return;
+    const runPath = resolveImportPath();
+    const pickPath = resolvePathPicker();
+    if (pickPath ? !runPath : !runContent) return;
     void importerAction.run(async () => {
-      const picked = await (props.pickConfigFile ?? defaultPickOfficialConfigFile)();
-      if (!picked) return;
-      const res = await runContent(picked.name, picked.content, currentOptions());
+      lastResult.set(null);
+      const options = currentOptions();
+      let res: OfficialImportResult;
+      if (pickPath && runPath) {
+        const path = await pickPath(t("official-import-choose_file"));
+        if (!path) return;
+        res = await runPath(path, options);
+      } else {
+        const picked = props.pickConfigFile
+          ? await props.pickConfigFile()
+          : await defaultPickOfficialConfigFile(t);
+        if (!picked || !runContent) return;
+        res = await runContent(picked.name, picked.content, options);
+      }
       lastResult.set(res);
       props.onImported?.(res);
     });
@@ -153,10 +176,7 @@ export function OfficialConfigImportCard(props: OfficialConfigImportCardProps) {
       title={t("official-import-title")}
       description={t("official-import-description")}
     >
-      <SettingsField
-        label={t("official-import-choose_file")}
-        description={t("official-import-detected_heading")}
-      >
+      <SettingsField label={t("official-import-choose_file")}>
         <View class="flex-row flex-wrap items-center gap-2">
           <Button
             size="sm"
@@ -172,7 +192,8 @@ export function OfficialConfigImportCard(props: OfficialConfigImportCardProps) {
             icon="upload"
             label={t("official-import-choose_file")}
             busy={importerAction.pending()}
-            disabled={!resolveImportContent() || busy()}
+            testID="official-import-pick"
+            disabled={(resolvePathPicker() ? !resolveImportPath() : !resolveImportContent()) || busy()}
             onPress={pickAndImportFile}
           />
         </View>
@@ -268,6 +289,7 @@ export function OfficialConfigImportCard(props: OfficialConfigImportCardProps) {
           class="min-w-48 flex-1 font-mono"
           value={manualPath()}
           placeholder={t("official-import-path_placeholder")}
+          testID="official-import-path"
           accessibilityLabel={t("official-import-path_placeholder")}
           disabled={busy()}
           onChange={({ value }) => manualPath.set(value)}
@@ -275,6 +297,7 @@ export function OfficialConfigImportCard(props: OfficialConfigImportCardProps) {
         <Button
           size="sm"
           variant="secondary"
+          testID="official-import-path-action"
           label={t("official-import-import_path")}
           disabled={!resolveImportPath() || manualPath().trim().length === 0 || busy()}
           busy={importerAction.pending()}
@@ -284,7 +307,7 @@ export function OfficialConfigImportCard(props: OfficialConfigImportCardProps) {
 
       <If when={lastResult()}>
         {(res) => (
-          <View class="mx-5 mb-3.5 gap-1.5 rounded-(--radius) border border-ring bg-accent/40 p-3">
+          <View testID="official-import-result" class="mx-5 mb-3.5 gap-1.5 rounded-(--radius) border border-ring bg-accent/40 p-3">
             <View class="flex-row items-center justify-between gap-2">
               <View class="min-w-0 flex-1 flex-row items-center gap-2">
                 <Icon name="check" size={16} tone="success" />
@@ -309,9 +332,9 @@ export function OfficialConfigImportCard(props: OfficialConfigImportCardProps) {
         )}
       </If>
 
-      <If when={(discovery.error() ?? importerAction.error()) !== null}>
+      <If when={(importerAction.error() ?? discovery.error()) !== null}>
         <View class="px-5 pb-3.5">
-          <SettingsError message={discovery.error() ?? importerAction.error()} />
+          <SettingsError message={importerAction.error() ?? discovery.error()} />
         </View>
       </If>
     </SettingsGroup>

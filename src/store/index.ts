@@ -47,6 +47,7 @@ export interface OfficialImportResult {
 }
 
 export interface OfficialConfigImporter {
+  pickOfficialConfigFile?: (title: string) => Promise<string | null>;
   discoverOfficialConfigs: () => Promise<readonly DiscoveredOfficialConfig[]>;
   importOfficialConfigPath: (path: string, options: OfficialImportOptions) => Promise<OfficialImportResult>;
   importOfficialConfigContent: (
@@ -57,6 +58,7 @@ export interface OfficialConfigImporter {
 }
 
 export interface EngineStore extends BaseEngineStore {
+  readonly pickOfficialConfigFile?: (title: string) => Promise<string | null>;
   readonly discoverOfficialConfigs?: () => Promise<readonly DiscoveredOfficialConfig[]>;
   readonly importOfficialConfigPath?: (
     path: string,
@@ -131,6 +133,7 @@ function parseOfficialImportResult(raw: unknown): OfficialImportResult {
 
 /** Native-backed SlimeVR configuration discovery and migration entrypoints. */
 export const nativeOfficialConfigImporter: OfficialConfigImporter = {
+  pickOfficialConfigFile: (title) => SlimeEngineSession.pickOfficialConfigFileAuto(title),
   async discoverOfficialConfigs() {
     const raw = await SlimeEngineSession.discoverOfficialConfigsAuto();
     return parseDiscoveredConfigs(raw);
@@ -160,6 +163,8 @@ export function createEngineStore(
   const base = createBaseEngineStore(bridge);
   return {
     ...base,
+    pickOfficialConfigFile:
+      bridge.pickOfficialConfigFile ?? nativeOfficialConfigImporter.pickOfficialConfigFile,
     discoverOfficialConfigs:
       bridge.discoverOfficialConfigs ?? nativeOfficialConfigImporter.discoverOfficialConfigs,
     importOfficialConfigPath:

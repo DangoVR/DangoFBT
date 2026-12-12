@@ -153,6 +153,34 @@ fn standard_official_config_dirs() -> Vec<PathBuf> {
         for id in OFFICIAL_IDENTIFIERS {
             dirs.push(local_appdata.join(id));
         }
+        dirs.push(local_appdata.join("Programs/SlimeVR/config"));
+        dirs.push(local_appdata.join("Programs/SlimeVR"));
+    }
+    for key in ["ProgramFiles", "ProgramFiles(x86)"] {
+        if let Some(program_files) = env_path(key) {
+            for install in [
+                "SlimeVR Server",
+                "SlimeVR",
+                "Steam/steamapps/common/SlimeVR",
+            ] {
+                let root = program_files.join(install);
+                dirs.push(root.join("config"));
+                dirs.push(root.join("bin/win64"));
+                dirs.push(root);
+            }
+        }
+    }
+    for root in [
+        env::current_dir().ok(),
+        env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(Path::to_path_buf)),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        dirs.push(root.join("config"));
+        dirs.push(root);
     }
     if let Some(xdg_config) = env_path("XDG_CONFIG_HOME") {
         for id in OFFICIAL_IDENTIFIERS {
@@ -247,6 +275,14 @@ fn latest_v22_mtime(dir: &Path) -> Option<u64> {
 
 /// Loads an [`OfficialConfigBundle`] from either a file (`vrconfig.yml` / `.json`) or a `v22` directory.
 pub fn load_official_config_path(path: &Path) -> Result<OfficialConfigBundle, String> {
+    let unquoted = path.to_str().and_then(|text| {
+        text.strip_prefix('"')
+            .and_then(|text| text.strip_suffix('"'))
+    });
+    let path = unquoted.map_or(path, Path::new);
+    if let Some(root) = v22_installation_root(path) {
+        return load_v22_directory(root);
+    }
     if path.is_dir() {
         if has_v22_files(path) {
             return load_v22_directory(path);
@@ -258,8 +294,12 @@ pub fn load_official_config_path(path: &Path) -> Result<OfficialConfigBundle, St
             return parse_classic_vrconfig_yaml(&raw)
                 .map_err(|e| format!("{}: {e}", vrconfig.display()));
         }
+        let config = path.join("config");
+        if has_v22_files(&config) || config.join("vrconfig.yml").is_file() {
+            return load_official_config_path(&config);
+        }
         return Err(format!(
-            "{}: directory does not contain vrconfig.yml or SlimeVR v22 JSON files",
+            "{}: directory does not contain vrconfig.yml or SlimeVR v22 JSON files; choose the official configuration folder, not the application installation folder",
             path.display()
         ));
     }
@@ -269,6 +309,31 @@ pub fn load_official_config_path(path: &Path) -> Result<OfficialConfigBundle, St
         .and_then(|s| s.to_str())
         .unwrap_or("vrconfig.yml");
     parse_official_config_file(name, &raw).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn v22_installation_root(path: &Path) -> Option<&Path> {
+    if !path.is_file()
+        || !path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+    {
+        return None;
+    }
+    let parent = path.parent()?;
+    let root = if path.file_name().is_some_and(|name| {
+        name.eq_ignore_ascii_case("global.json") || name.eq_ignore_ascii_case("devices.json")
+    }) {
+        parent
+    } else if parent.file_name().is_some_and(|name| {
+        ["settings", "settings-profiles", "user", "user-profiles"]
+            .iter()
+            .any(|directory| name.eq_ignore_ascii_case(*directory))
+    }) {
+        parent.parent()?
+    } else {
+        return None;
+    };
+    root.join("global.json").is_file().then_some(root)
 }
 
 fn load_v22_directory(dir: &Path) -> Result<OfficialConfigBundle, String> {
@@ -289,15 +354,35 @@ fn load_v22_directory(dir: &Path) -> Result<OfficialConfigBundle, String> {
         read_profile_dir(&dir.join(sub), UserProfile::from_json, &mut user_profiles)?;
     }
 
-    if global.is_none()
-        && devices.is_none()
-        && settings_profiles.is_empty()
-        && user_profiles.is_empty()
-    {
+    if devices.is_none() && settings_profiles.is_empty() && user_profiles.is_empty() {
         return Err(format!(
             "{}: no valid SlimeVR v22 configuration documents found",
             dir.display()
         ));
+    }
+
+    if let Some(global) = &global {
+        for (kind, selected, present) in [
+            (
+                "settings",
+                &global.selected_settings_profile,
+                settings_profiles.is_empty()
+                    || settings_profiles.contains_key(&global.selected_settings_profile),
+            ),
+            (
+                "user",
+                &global.selected_user_profile,
+                user_profiles.is_empty()
+                    || user_profiles.contains_key(&global.selected_user_profile),
+            ),
+        ] {
+            if !present {
+                return Err(format!(
+                    "{}: selected {kind} profile {selected:?} is missing; choose the complete official configuration folder",
+                    dir.display()
+                ));
+            }
+        }
     }
 
     let mut bundle = OfficialConfigBundle {
@@ -329,7 +414,7 @@ fn read_optional_doc<T>(
     parse: fn(&str) -> Result<T, slimevr_state::ConfigError>,
 ) -> Result<Option<T>, String> {
     match fs::read_to_string(path) {
-        Ok(raw) => parse(&raw)
+        Ok(raw) => parse(raw.trim_start_matches('\u{feff}'))
             .map(Some)
             .map_err(|e| format!("{}: {e}", path.display())),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -342,10 +427,13 @@ fn read_profile_dir<T>(
     parse: fn(&str) -> Result<T, slimevr_state::ConfigError>,
     out: &mut BTreeMap<String, T>,
 ) -> Result<(), String> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Ok(());
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("{}: {error}", dir.display())),
     };
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("{}: {error}", dir.display()))?;
         let path = entry.path();
         if !path
             .extension()
@@ -362,19 +450,15 @@ fn read_profile_dir<T>(
             continue;
         };
         let raw = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let parsed = parse(&raw).map_err(|e| format!("{}: {e}", path.display()))?;
+        let parsed = parse(raw.trim_start_matches('\u{feff}'))
+            .map_err(|e| format!("{}: {e}", path.display()))?;
         out.entry(stem.to_owned()).or_insert(parsed);
     }
     Ok(())
 }
 
 fn valid_profile_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 64
-        && name == name.trim()
-        && name != "."
-        && name != ".."
-        && !name.contains(['/', '\\', '\0', ':'])
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\0', ':'])
 }
 
 fn sanitize_profile_base(raw: Option<&str>) -> String {
@@ -445,6 +529,15 @@ pub fn apply_official_config_bundle(
     engine: Option<&EngineHandle>,
     mode: OfficialImportMode,
 ) -> Result<OfficialImportResult, String> {
+    if bundle.settings_profiles.is_empty()
+        && bundle.user_profiles.is_empty()
+        && bundle.devices.is_none()
+    {
+        return Err(
+            "global.json only selects profiles; choose its configuration folder or a profile file from the official installation"
+                .to_owned(),
+        );
+    }
     let current = if let Some(engine) = engine {
         engine.persistent_snapshot()
     } else {
@@ -728,6 +821,236 @@ trackers:
 knownDevices:
 - "AA:BB:CC:DD:EE:11"
 "#;
+
+    const UPSTREAM_V22_GLOBAL: &str = r#"{
+        "version": 1,
+        "selectedSettingsProfile": "vrchat",
+        "selectedUserProfile": "tall",
+        "errorReporting": {"consent": "ALLOWED", "consentVersion": 2, "userId": "official-installation"}
+    }"#;
+    const UPSTREAM_V22_SETTINGS: &str = r#"{
+        "version": 2,
+        "driverConfig": {"enabled": false, "sendVelocity": true},
+        "resetsConfig": {"mountingMethod": "STEP"},
+        "vrcOscConfig": {"enabled": true, "useManualNetwork": true, "portIn": 9001, "portOut": 9000, "address": "127.0.0.1"},
+        "stayAlignedConfig": {"enabled": true}
+    }"#;
+    const UPSTREAM_V22_USER: &str = r#"{
+        "version": 1,
+        "userHeight": 1.82,
+        "proportions": {"NECK": 0.12, "UPPER_LEG": 0.48, "LOWER_LEG": 0.49, "FOOT_SHIFT": -0.03},
+        "stayAlignedPoses": {}
+    }"#;
+    const UPSTREAM_V22_DEVICES: &str = r#"{
+        "version": 2,
+        "allowedUdpDevices": ["11:22:33:44:55:66"],
+        "trackers": {
+            "udp:11:22:33:44:55:66:0": {
+                "bodyPart": "UPPER_CHEST",
+                "customName": "Chest",
+                "mountingOrientation": {"x": 0, "y": 1, "z": 0, "w": 0},
+                "mountingResetOrientation": {"x": 0, "y": 0, "z": 0, "w": 1},
+                "magEnabled": true,
+                "boneOffsets": {"UPPER_CHEST": {"x": 0.02, "y": 0, "z": 0}}
+            }
+        },
+        "dongles": {}
+    }"#;
+
+    fn write_upstream_v22(dir: &Path) {
+        fs::create_dir_all(dir.join("settings")).unwrap();
+        fs::create_dir_all(dir.join("user")).unwrap();
+        fs::write(dir.join("global.json"), UPSTREAM_V22_GLOBAL).unwrap();
+        fs::write(dir.join("devices.json"), UPSTREAM_V22_DEVICES).unwrap();
+        fs::write(dir.join("settings/vrchat.json"), UPSTREAM_V22_SETTINGS).unwrap();
+        fs::write(
+            dir.join("settings/default.json"),
+            r#"{"driverConfig":{"enabled":true}}"#,
+        )
+        .unwrap();
+        fs::write(dir.join("user/tall.json"), UPSTREAM_V22_USER).unwrap();
+    }
+
+    #[test]
+    fn selected_v22_files_load_the_whole_installation_and_preserve_destination_profiles() {
+        let source = TempDir::new("upstream-v22");
+        write_upstream_v22(&source.0);
+        let expected = load_official_config_path(&source.0).unwrap();
+        for file in [
+            "global.json",
+            "devices.json",
+            "settings/default.json",
+            "settings/vrchat.json",
+            "user/tall.json",
+        ] {
+            let bundle = load_official_config_path(&source.0.join(file)).unwrap();
+            assert_eq!(bundle, expected, "{file}");
+        }
+        let quoted = PathBuf::from(format!("\"{}\"", source.0.join("global.json").display()));
+        assert_eq!(load_official_config_path(&quoted).unwrap(), expected);
+        assert!(load_official_config_path(&source.0.join("settings/missing.json")).is_err());
+
+        let target = TempDir::new("upstream-v22-target");
+        let store = ConfigStore::new(&target.0);
+        let original = store.load().unwrap();
+        store
+            .save_settings_profile("imported", original.settings())
+            .unwrap();
+        store
+            .save_user_profile("imported", original.user())
+            .unwrap();
+        let result = import_official_config_from_path(
+            &source.0.join("settings/default.json"),
+            &store,
+            None,
+            OfficialImportMode::CreateImportedProfile {
+                profile_name: Some("imported".into()),
+            },
+        )
+        .unwrap();
+        assert_eq!(result.active_settings_profile, "imported-2");
+        assert_eq!(result.active_user_profile, "imported-2");
+        let loaded = store.load().unwrap();
+        assert!(!loaded.settings().driver_enabled());
+        assert!(loaded.settings().driver_send_velocity());
+        assert!(loaded.settings().vrchat_osc_enabled());
+        assert!(loaded.settings().continuous_calibration_enabled());
+        assert_eq!(
+            loaded.settings().mounting_method(),
+            slimevr_state::MountingMethod::Step
+        );
+        assert!((loaded.user().user_height - 1.82).abs() < 1e-5);
+        let proportions = loaded.user().skeleton_proportions();
+        assert!((proportions.lower_leg + proportions.foot_distance - 0.49).abs() < 1e-5);
+        let tracker = &loaded.devices().trackers["udp:11:22:33:44:55:66:0"];
+        assert_eq!(tracker.body_part, Some(Bone::UpperChest));
+        assert_eq!(tracker.mounting_orientation, [0.0, 1.0, 0.0, 0.0]);
+        assert_eq!(tracker.mag_enabled, Some(true));
+        assert_eq!(tracker.bone_offsets[&Bone::UpperChest], [0.02, 0.0, 0.0]);
+        assert_eq!(
+            store.load_settings_profiles().unwrap()["default"],
+            *original.settings()
+        );
+        assert_eq!(
+            store.load_user_profiles().unwrap()["default"],
+            *original.user()
+        );
+        assert_eq!(
+            store.load_settings_profiles().unwrap()["imported"],
+            *original.settings()
+        );
+        assert_eq!(
+            store.load_user_profiles().unwrap()["imported"],
+            *original.user()
+        );
+        assert_eq!(
+            loaded.global().error_reporting,
+            original.global().error_reporting
+        );
+        assert_eq!(
+            fs::read_to_string(source.0.join("global.json")).unwrap(),
+            UPSTREAM_V22_GLOBAL
+        );
+        assert_eq!(
+            fs::read_to_string(source.0.join("settings/vrchat.json")).unwrap(),
+            UPSTREAM_V22_SETTINGS
+        );
+        assert_eq!(
+            fs::read_to_string(source.0.join("user/tall.json")).unwrap(),
+            UPSTREAM_V22_USER
+        );
+        assert_eq!(
+            fs::read_to_string(source.0.join("devices.json")).unwrap(),
+            UPSTREAM_V22_DEVICES
+        );
+    }
+
+    #[test]
+    fn detached_json_stays_single_file_and_global_only_import_does_not_write_destination() {
+        let source = TempDir::new("detached-json");
+        fs::write(source.0.join("profile.json"), UPSTREAM_V22_SETTINGS).unwrap();
+        let settings = load_official_config_path(&source.0.join("profile.json")).unwrap();
+        assert_eq!(settings.kind, OfficialConfigKind::RewriteV22File);
+        assert!(!settings.settings_profiles["profile"].driver_enabled());
+        assert!(settings.user_profiles.is_empty());
+        fs::write(source.0.join("devices.json"), UPSTREAM_V22_DEVICES).unwrap();
+        assert!(
+            load_official_config_path(&source.0.join("devices.json"))
+                .unwrap()
+                .devices
+                .is_some()
+        );
+
+        let target = TempDir::new("global-only-target");
+        let store = ConfigStore::new(&target.0);
+        let error = import_official_config_from_str(
+            "global.json",
+            UPSTREAM_V22_GLOBAL,
+            &store,
+            None,
+            OfficialImportMode::MergeIntoActiveProfile,
+        )
+        .unwrap_err();
+        assert!(error.contains("only selects profiles"));
+        assert!(fs::read_dir(&target.0).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn invalid_v22_siblings_and_missing_selected_profiles_fail_before_importing() {
+        let source = TempDir::new("invalid-v22");
+        write_upstream_v22(&source.0);
+        let target = TempDir::new("invalid-v22-target");
+        let store = ConfigStore::new(&target.0);
+        fs::write(source.0.join("user/tall.json"), "{ invalid JSON").unwrap();
+        let error = import_official_config_from_path(
+            &source.0.join("global.json"),
+            &store,
+            None,
+            OfficialImportMode::MergeIntoActiveProfile,
+        )
+        .unwrap_err();
+        assert!(error.contains("tall.json"));
+        assert!(fs::read_dir(&target.0).unwrap().next().is_none());
+
+        fs::write(source.0.join("user/tall.json"), UPSTREAM_V22_USER).unwrap();
+        fs::remove_file(source.0.join("settings/vrchat.json")).unwrap();
+        let error = load_official_config_path(&source.0).unwrap_err();
+        assert!(error.contains("selected settings profile"));
+        assert!(error.contains("vrchat"));
+    }
+
+    #[test]
+    fn discovers_v21_appdata_and_portable_steam_configs_without_changing_yaml() {
+        let root = TempDir::new("v21-locations");
+        let appdata = root.0.join("AppData/Roaming/dev.slimevr.SlimeVR");
+        let steam = root.0.join("Steam/steamapps/common/SlimeVR");
+        let portable = root.0.join("SlimeVR/config");
+        for (dir, version) in [(&appdata, 15), (&steam, 15), (&portable, 14)] {
+            fs::create_dir_all(dir).unwrap();
+            let yaml = SAMPLE_VRCONFIG.replace("\"15\"", &format!("\"{version}\""));
+            fs::write(dir.join("vrconfig.yml"), &yaml).unwrap();
+            let bundle = load_official_config_path(dir).unwrap();
+            assert_eq!(
+                bundle.kind,
+                OfficialConfigKind::ClassicVrConfigYaml {
+                    model_version: version
+                }
+            );
+            assert_eq!(bundle.summary.assigned_tracker_count, 2);
+            assert!((bundle.user_profiles["default"].user_height - 1.72).abs() < 1e-5);
+            assert_eq!(fs::read_to_string(dir.join("vrconfig.yml")).unwrap(), yaml);
+        }
+        assert_eq!(
+            discover_official_configs_in_dirs(&[appdata, steam, portable], None).len(),
+            3
+        );
+        assert_eq!(
+            load_official_config_path(&root.0.join("SlimeVR"))
+                .unwrap()
+                .kind,
+            OfficialConfigKind::ClassicVrConfigYaml { model_version: 14 },
+        );
+    }
 
     #[test]
     fn discovers_both_v22_and_classic_vrconfig_while_excluding_own_dir() {
