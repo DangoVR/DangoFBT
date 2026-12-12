@@ -50,6 +50,10 @@ function appliedCount(state: StepMountingState | null | undefined) {
   return state?.bones?.filter((bone) => bone.issue === "Applied").length ?? 0;
 }
 
+function isShin(bone: Bone) {
+  return bone === "LeftLowerLeg" || bone === "RightLowerLeg";
+}
+
 /** Shared live instructions and per-body results for inline and quick-reset calibration. */
 function StepMountingProgress(props: { state: StepMountingState | (() => StepMountingState); t: Translate }) {
   const current = () => (typeof props.state === "function" ? props.state() : props.state);
@@ -63,6 +67,15 @@ function StepMountingProgress(props: { state: StepMountingState | (() => StepMou
   const motionDescription = () => props.t(current().status === "NeedMoreMovement" && motion() === "Step"
     ? "step_mounting-motion-Step-again"
     : `step_mounting-motion-${motion()}-description`);
+
+  const showShinAdvice = () => current().status === "Partial" && bones().some(({ bone, issue }) =>
+    isShin(bone) && (issue === "Weak" || issue === "Inconsistent" || issue === "Moving"));
+
+  function issueText(bone: Bone, issue: StepIssue) {
+    if (finished() && issue !== "Applied") return props.t(`step_mounting-unapplied-${issue}`);
+    if (motion() === "Bend" && issue === "Weak" && isShin(bone)) return props.t("step_mounting-shin-weak");
+    return props.t(`step_mounting-issue-${issue}`);
+  }
 
   function message() {
     const status = current().status;
@@ -81,16 +94,24 @@ function StepMountingProgress(props: { state: StepMountingState | (() => StepMou
       <Text testID="step-mounting-instruction" accessibilityLiveRegion="polite" class={current().status.startsWith("Error") ? "font-semibold text-destructive" : "font-semibold text-foreground"}>{message()}</Text>
       <If when={showGuide()}>
         <View class="min-w-0 gap-3">
+          <If when={motion() === "Bend"}>
+            <Text testID="step-mounting-bend-cue" class="text-foreground">{motionDescription()}</Text>
+          </If>
           <StepMotionGuide motion={motion()} label={motionDescription()} replayLabel={props.t("step_mounting-replay")} />
-          <Text class="text-foreground">{motionDescription()}</Text>
+          <If when={motion() !== "Bend"}>
+            <Text class="text-foreground">{motionDescription()}</Text>
+          </If>
           <If when={current().status === "WaitingForMovement" && motion() === "Stand"}>
             <Text class="text-muted-foreground">{props.t("step_mounting-space")}</Text>
           </If>
-          <If when={current().status === "NeedMoreMovement"}>
+          <If when={current().status === "NeedMoreMovement" && motion() !== "Bend"}>
             <Text class="text-muted-foreground">{props.t("step_mounting-follow-next")}</Text>
           </If>
           <Text class="text-muted-foreground">{props.t("step_mounting-keep-facing")}</Text>
         </View>
+      </If>
+      <If when={showShinAdvice()}>
+        <Text testID="step-mounting-shin-next-run" class="text-foreground">{props.t("step_mounting-shin-next-run")}</Text>
       </If>
       <If when={bones().length > 0}>
         <View class="gap-2">
@@ -99,7 +120,7 @@ function StepMountingProgress(props: { state: StepMountingState | (() => StepMou
             {(bone) => (
               <View testID={`step-body-${bone().bone}`} class="flex-row flex-wrap items-baseline gap-x-3 gap-y-1 border-t border-border pt-2">
                 <Text class="min-w-28 flex-1 text-foreground">{props.t(`body_part-${bone().bone.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase()}`)}</Text>
-                <Text class="min-w-0 shrink text-(length:--type-sm) text-muted-foreground">{props.t(finished() && bone().issue !== "Applied" ? `step_mounting-unapplied-${bone().issue}` : `step_mounting-issue-${bone().issue}`)}</Text>
+                <Text class="min-w-0 shrink text-(length:--type-sm) text-muted-foreground">{issueText(bone().bone, bone().issue)}</Text>
               </View>
             )}
           </Each>

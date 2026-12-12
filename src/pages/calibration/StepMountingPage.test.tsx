@@ -55,6 +55,7 @@ test("Step page follows automatic supplementary motions and reports actual parti
     { bone: "LeftUpperLeg", issue: "Applied" }, { bone: "LeftFoot", issue: "Gap" },
   ] });
   await app.waitFor("Mounting applied to 1 of 2 body parts. The others are unchanged.");
+  expect(app.shows("id:step-mounting-shin-next-run")).toBe(false);
   await app.waitFor("Check the result");
   expect(app.shows("Start new calibration")).toBe(true);
   await app.press("Next step");
@@ -99,6 +100,30 @@ test("Standalone Step completion returns through its own navigation action", asy
   expect(app.shows("Next step")).toBe(false);
   await app.press("Done");
   await app.waitFor("id:step-mounting-continued");
+});
+
+test("Step modal replaces knee bend instructions with next-run advice for two unchanged shins", async () => {
+  const app = await open(fixture, { width: 560, height: 720, platform: "linux", host: {} });
+  await app.host.send("locale", "zh-Hans");
+  await app.host.send("surface", "modal");
+  await app.host.send("state", { status: "NeedMoreMovement", attemptId: 1, motion: "Bend", bones: [
+    { bone: "LeftUpperLeg", issue: "Ready" }, { bone: "RightUpperLeg", issue: "Ready" },
+    { bone: "LeftLowerLeg", issue: "Weak" }, { bone: "RightLowerLeg", issue: "Weak" },
+    { bone: "LeftFoot", issue: "Ready" }, { bone: "RightFoot", issue: "Ready" },
+  ] });
+  await app.waitFor("双臂下垂，直立站稳片刻。轻轻屈膝，让膝盖朝脚尖方向前移，脚跟贴地。站直后再停稳片刻。若仍提示屈膝，就再做一次。");
+  expect(app.shows("小腿方向尚不明确")).toBe(true);
+  expect(app.shows("方向尚不明确，请做下一个提示动作")).toBe(false);
+  await app.host.send("state", { status: "Partial", attemptId: 1, bones: [
+    { bone: "LeftUpperLeg", issue: "Applied" }, { bone: "RightUpperLeg", issue: "Applied" },
+    { bone: "LeftLowerLeg", issue: "Inconsistent" }, { bone: "RightLowerLeg", issue: "Inconsistent" },
+    { bone: "LeftFoot", issue: "Applied" }, { bone: "RightFoot", issue: "Applied" },
+  ] });
+  await app.waitFor("已为 6 个部位中的 4 个应用佩戴校准，其余保持原样。");
+  expect(app.shows("下次校准时，始终面向前方。屈膝时让小腿随膝盖朝脚尖方向前倾，脚跟贴地，动作前后都要直立站稳片刻。")).toBe(true);
+  expect(app.shows("未改动，测得的方向不一致")).toBe(true);
+  expect(app.shows("id:step-mounting-bend-cue")).toBe(false);
+  expect(app.shows("重试")).toBe(false);
 });
 
 test("Step modal uses real localized components at narrow size and leaves success visible", async () => {

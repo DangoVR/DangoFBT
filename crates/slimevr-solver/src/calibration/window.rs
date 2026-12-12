@@ -96,19 +96,38 @@ impl Movement {
             || (!pose_only && recent(at, self.last, MAX_GAP) && recent(at, self.accel_motion, HOLD))
     }
 
+    pub(super) fn attempted(&self) -> bool {
+        self.excursion >= 4.0_f32.to_radians()
+    }
+
     pub(super) fn returned(&self) -> bool {
-        self.excursion >= 10.0_f32.to_radians()
-            && self
-                .poses
-                .first()
-                .zip(self.poses.last())
-                .is_some_and(|(a, b)| a.rotation.angle_between(b.rotation) < 6.0_f32.to_radians())
+        self.poses
+            .first()
+            .zip(self.poses.last())
+            .is_some_and(|(a, b)| a.rotation.angle_between(b.rotation) < 4.0_f32.to_radians())
+    }
+
+    pub(super) fn begin_action(&mut self, at: MonoTime) {
+        // A prompt can be followed immediately. Keep the preceding quiet stance as the baseline.
+        if !self.pose_fresh(at) || self.active(at, true) {
+            self.clear_segment();
+            return;
+        }
+        let start = self
+            .poses
+            .partition_point(|p| !recent(at, Some(p.at), HOLD));
+        self.poses.drain(..start);
+        self.reset_activity();
     }
 
     pub(super) fn clear_segment(&mut self) {
-        self.gap = false;
         self.poses.clear();
-        self.pose_anchor = None;
+        self.reset_activity();
+    }
+
+    fn reset_activity(&mut self) {
+        self.gap = false;
+        self.pose_anchor = self.poses.first().copied();
         self.excursion = 0.0;
         self.pose_motion = None;
         self.accel_motion = None;

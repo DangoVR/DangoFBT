@@ -1165,7 +1165,7 @@ impl StepMounting {
             }
 
             let axis = self.reference_yaw.and_then(|reference| {
-                functional::estimate(&m.poses, bone, StepMotion::Step, reference)
+                functional::estimate(&m.poses, bone, StepMotion::Step, reference).ok()
             });
             if functional::supports(bone, StepMotion::Step)
                 && self.reference_yaw.is_some()
@@ -1505,6 +1505,89 @@ mod tests {
                 assert!(step.result(leg).is_none());
             }
         }
+    }
+
+    #[test]
+    fn six_tracker_step_recovers_both_shins_from_one_shallow_bend() {
+        use Bone::*;
+        let bones = [
+            UpperChest,
+            Hip,
+            LeftUpperLeg,
+            RightUpperLeg,
+            LeftLowerLeg,
+            RightLowerLeg,
+        ];
+        let yaws = [0.32, -0.53, 1.3, -1.0, 2.5, -2.3];
+        let mut step = StepMounting::default();
+        step.start_with_trackers(
+            at(0),
+            StepMountingAlgorithm::Enhanced,
+            bones
+                .into_iter()
+                .enumerate()
+                .map(|(i, bone)| (bone, i as u64)),
+        );
+        let mut prompt = None;
+        for ms in (0..=6200).step_by(20) {
+            let t = ms as f32 / 1000.0;
+            let (z, accel) = smooth_step_kinematics(t - 0.9, 1.2, -0.58);
+            if step.progress().motion == StepMotion::Bend && prompt.is_none() {
+                for bone in bones[..4].iter() {
+                    assert_eq!(step.progress().bones[bone.index()], Some(StepIssue::Ready));
+                }
+                for bone in bones[4..].iter() {
+                    assert_eq!(
+                        step.progress().bones[bone.index()],
+                        Some(StepIssue::Inconsistent)
+                    );
+                }
+                prompt = Some(t);
+            }
+            let bend = prompt.map_or(0.0, |start| {
+                (std::f32::consts::PI * ((t - start) / 1.6).clamp(0.0, 1.0)).sin()
+            });
+            step.observe_head_pose(
+                at(ms),
+                Point::new(0.0, 1.56 - 0.13 * bend, z),
+                Rotation::IDENTITY,
+            );
+            for (i, yaw) in yaws.into_iter().enumerate() {
+                let shin = i >= 4;
+                let gait = (std::f32::consts::PI * ((t - 0.9) / 1.2).clamp(0.0, 1.0)).sin();
+                let pitch = match i {
+                    0 | 1 => 0.0,
+                    2 | 3 => 0.50 * gait + 0.55 * bend,
+                    4 => -0.37 * gait - 9_f32.to_radians() * bend,
+                    _ => -0.42 * gait - 11_f32.to_radians() * bend,
+                };
+                step.observe_tracker_pose(i as u64, at(ms), flexion(yaw, pitch));
+                let accel_yaw = if shin { yaw + 0.72 } else { yaw };
+                step.observe_tracker_acceleration(
+                    i as u64,
+                    AccelerationSample {
+                        at: at(ms),
+                        acceleration: crate::yaw_rotation(accel_yaw)
+                            .rotate_vector(Vector::Z.scale(accel)),
+                    },
+                );
+            }
+            step.advance(at(ms));
+        }
+        assert!(prompt.is_some());
+        assert_eq!(step.status(), StepMountingStatus::Done);
+        for (i, bone) in bones.into_iter().enumerate() {
+            let fit = step.result(bone).unwrap();
+            assert!(
+                fit.heading_alignment
+                    .angle_between(crate::yaw_rotation(yaws[i]))
+                    < 0.01
+            );
+            assert_eq!(fit.stride.is_some(), i < 4);
+            step.record_applied(i as u64, bone);
+        }
+        assert!(step.finish_application());
+        assert_eq!(step.status(), StepMountingStatus::Done);
     }
 
     #[test]

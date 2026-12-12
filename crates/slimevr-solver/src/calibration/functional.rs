@@ -2,13 +2,14 @@ use std::time::Duration;
 
 use slimevr_domain::{Bone, BoneRegion, BoneSpace, MonoTime, Rotation, Vector, WorldSpace};
 
-use super::{StepMotion, StepPose};
+use super::{StepIssue, StepMotion, StepPose};
 
 type Orientation = Rotation<BoneSpace, WorldSpace>;
 
 const HOLD: Duration = Duration::from_millis(240);
 const MAX_GAP: Duration = Duration::from_millis(120);
-const MIN_RECORDING: Duration = Duration::from_millis(900);
+pub(super) const MIN_RECORDING: Duration = Duration::from_millis(900);
+const MIN_SHIN_BEND: f32 = 8.0 * std::f32::consts::PI / 180.0;
 const MIN_EXCURSION: f32 = 12.0 * std::f32::consts::PI / 180.0;
 const MIN_ACTIVE_SECONDS: f32 = 0.28;
 const MAX_RETURN: f32 = 4.0 * std::f32::consts::PI / 180.0;
@@ -26,27 +27,29 @@ pub(super) fn estimate(
     bone: Bone,
     motion: StepMotion,
     reference_yaw: Rotation<WorldSpace, WorldSpace>,
-) -> Option<f32> {
-    let direction = motion_direction(bone, motion)?;
-    let first = samples.first()?;
-    let last = samples.last()?;
-    if last.at.checked_since(first.at)? < MIN_RECORDING
-        || samples.windows(2).any(|pair| {
-            pair[1]
-                .at
-                .checked_since(pair[0].at)
-                .is_none_or(|dt| dt.is_zero() || dt > MAX_GAP)
-        })
-    {
-        return None;
+) -> Result<f32, StepIssue> {
+    let direction = motion_direction(bone, motion).ok_or(StepIssue::Weak)?;
+    let first = samples.first().ok_or(StepIssue::Missing)?;
+    let last = samples.last().ok_or(StepIssue::Missing)?;
+    if samples.windows(2).any(|pair| {
+        pair[1]
+            .at
+            .checked_since(pair[0].at)
+            .is_none_or(|dt| dt.is_zero() || dt > MAX_GAP)
+    }) {
+        return Err(StepIssue::Gap);
+    }
+    if last.at.checked_since(first.at).unwrap_or_default() < MIN_RECORDING {
+        return Err(StepIssue::Weak);
     }
 
     let pre_end = MonoTime::from_elapsed(first.at.as_duration() + HOLD);
     let post_start = MonoTime::from_elapsed(last.at.as_duration().saturating_sub(HOLD));
-    let neutral = quiet_hold(samples, first.at, pre_end)?;
-    let returned = quiet_hold(samples, post_start, last.at)?;
-    if neutral.angle_between(returned) > MAX_RETURN {
-        return None;
+    let neutral = quiet_hold(samples, first.at, pre_end).ok_or(StepIssue::Moving)?;
+    let returned = quiet_hold(samples, post_start, last.at).ok_or(StepIssue::Moving)?;
+    let closure = neutral.angle_between(returned);
+    if closure > MAX_RETURN {
+        return Err(StepIssue::Moving);
     }
 
     // World-space deltas remove the initial bone attitude without rotating axes into the sensor.
@@ -72,17 +75,9 @@ pub(super) fn estimate(
         }
     }
     if !total.is_finite() || total <= f32::MIN_POSITIVE {
-        return None;
+        return Err(StepIssue::Weak);
     }
     let eigenvalue = 0.5 * (xx + zz + (xx - zz).hypot(2.0 * xz));
-    let min_purity = if motion == StepMotion::Step {
-        0.86
-    } else {
-        0.90
-    };
-    if eigenvalue / total < min_purity || vertical / total > 0.10 {
-        return None;
-    }
     let angle = 0.5 * (2.0 * xz).atan2(xx - zz);
     let mut axis = Vector::new(angle.cos(), 0.0, angle.sin());
     let mut peak = 0.0_f32;
@@ -90,12 +85,34 @@ pub(super) fn estimate(
         let v = delta(sample.rotation);
         // Near a half turn the shortest quaternion logarithm cannot retain excursion direction.
         if v.length() > 170.0_f32.to_radians() {
-            return None;
+            return Err(StepIssue::Inconsistent);
         }
         peak = peak.max(v.dot(axis).abs());
     }
-    if peak < MIN_EXCURSION {
-        return None;
+    // With planted heels, even a clear squat can rotate the shin much less than the thigh.
+    let shallow_shin = motion == StepMotion::Bend
+        && matches!(bone, Bone::LeftLowerLeg | Bone::RightLowerLeg)
+        && peak < MIN_EXCURSION;
+    let min_excursion = if shallow_shin {
+        MIN_SHIN_BEND
+    } else {
+        MIN_EXCURSION
+    };
+    if peak < min_excursion {
+        return Err(StepIssue::Weak);
+    }
+    if shallow_shin && closure > MAX_HOLD_DRIFT {
+        return Err(StepIssue::Moving);
+    }
+    let min_purity = if shallow_shin {
+        0.95
+    } else if motion == StepMotion::Step {
+        0.86
+    } else {
+        0.90
+    };
+    if eigenvalue / total < min_purity || vertical / total > 0.10 {
+        return Err(StepIssue::Inconsistent);
     }
 
     let support_threshold = (0.4 * peak).max(6.0_f32.to_radians());
@@ -115,7 +132,7 @@ pub(super) fn estimate(
             if p.abs() >= support_threshold {
                 active_seconds += weight;
             }
-            if p.abs() >= 0.85 * MIN_EXCURSION {
+            if p.abs() >= 0.85 * min_excursion {
                 excursion_seconds += weight;
             }
             axial_energy += p * p * weight;
@@ -125,15 +142,15 @@ pub(super) fn estimate(
         }
     }
     if active_seconds < MIN_ACTIVE_SECONDS || excursion_seconds < 0.12 {
-        return None;
+        return Err(StepIssue::Weak);
     }
     if let AxisDirection::Directed(expected_sign) = direction {
         if opposite_energy > 0.04 * axial_energy {
-            return None;
+            return Err(StepIssue::Inconsistent);
         }
-        axis = axis.scale(first_sign? * expected_sign);
+        axis = axis.scale(first_sign.ok_or(StepIssue::Weak)? * expected_sign);
     }
-    Some((-axis.0[2]).atan2(axis.0[0]))
+    Ok((-axis.0[2]).atan2(axis.0[0]))
 }
 
 pub(super) fn supports(bone: Bone, motion: StepMotion) -> bool {
@@ -293,7 +310,7 @@ mod tests {
         Rotation::from_axis_angle(Vector::X, angle)
     }
 
-    fn assert_yaw(actual: Option<f32>, expected: f32) {
+    fn assert_yaw(actual: Result<f32, StepIssue>, expected: f32) {
         let actual = actual.expect("supported rotation should yield mounting yaw");
         let error = (actual - expected).sin().atan2((actual - expected).cos());
         assert!(
@@ -363,7 +380,7 @@ mod tests {
             }
         }
         let samples = pose_recording(-1.7, 0.3, |t| pitch(0.5 * envelope(t)));
-        assert!(estimate(&samples, Bone::UpperChest, StepMotion::Step, reference).is_none());
+        assert!(estimate(&samples, Bone::UpperChest, StepMotion::Step, reference).is_err());
     }
 
     #[test]
@@ -393,6 +410,40 @@ mod tests {
     }
 
     #[test]
+    fn small_shin_bends_need_clean_sustained_direction_and_a_stable_return() {
+        let reference = Rotation::IDENTITY;
+        let fit = |samples: &[StepPose]| {
+            estimate(samples, Bone::RightLowerLeg, StepMotion::Bend, reference)
+        };
+        let samples = pose_recording(0.0, -1.2, |t| pitch(-0.17 * envelope(t)));
+        assert_yaw(fit(&samples), -1.2);
+        assert_eq!(
+            estimate(&samples, Bone::RightLowerLeg, StepMotion::Step, reference),
+            Err(StepIssue::Weak)
+        );
+        assert_eq!(
+            estimate(&samples, Bone::LeftUpperLeg, StepMotion::Bend, reference),
+            Err(StepIssue::Weak)
+        );
+        let weak = pose_recording(0.0, -1.2, |t| pitch(-0.1 * envelope(t)));
+        assert_eq!(fit(&weak), Err(StepIssue::Weak));
+        let brief = pose_recording(0.0, -1.2, |t| {
+            pitch(if (1.3..1.4).contains(&t) { -0.18 } else { 0.0 })
+        });
+        assert_eq!(fit(&brief), Err(StepIssue::Weak));
+        let drift = pose_recording(0.0, -1.2, |t| pitch(-0.17 * envelope(t) - 0.05 * (t / 3.2)));
+        assert_eq!(fit(&drift), Err(StepIssue::Moving));
+        let mixed = pose_recording(0.0, -1.2, |t| {
+            pitch(-0.17 * envelope(t))
+                * Rotation::from_axis_angle(Vector::Z, 0.09 * (7.0 * t).sin() * envelope(t))
+        });
+        assert_eq!(fit(&mixed), Err(StepIssue::Inconsistent));
+        let mut missing = samples;
+        missing.retain(|p| !(1.0..1.3).contains(&p.at.as_duration().as_secs_f32()));
+        assert_eq!(fit(&missing), Err(StepIssue::Gap));
+    }
+
+    #[test]
     fn weak_off_axis_and_incomplete_returns_are_rejected() {
         let reference = Rotation::IDENTITY;
         let weak = pose_recording(0.0, 0.4, |t| pitch(0.1 * envelope(t)));
@@ -412,7 +463,7 @@ mod tests {
         });
         let lever_arm_only = pose_recording(0.0, 0.4, |_| Rotation::IDENTITY);
         for samples in [weak, vertical, mixed, incomplete, lever_arm_only] {
-            assert!(estimate(&samples, Bone::LeftUpperLeg, StepMotion::Bend, reference).is_none());
+            assert!(estimate(&samples, Bone::LeftUpperLeg, StepMotion::Bend, reference).is_err());
         }
     }
 
@@ -444,7 +495,7 @@ mod tests {
             })
         });
         for samples in [no_pre_hold, no_post_hold, gap, burst, brief, mostly_weak] {
-            assert!(estimate(&samples, Bone::RightUpperLeg, StepMotion::Bend, reference).is_none());
+            assert!(estimate(&samples, Bone::RightUpperLeg, StepMotion::Bend, reference).is_err());
         }
     }
 
@@ -458,7 +509,10 @@ mod tests {
             })
         });
         let reference = Rotation::from_axis_angle(Vector::Y, 0.4);
-        assert!(estimate(&samples, Bone::UpperChest, StepMotion::Lean, reference).is_none());
+        assert_eq!(
+            estimate(&samples, Bone::UpperChest, StepMotion::Lean, reference),
+            Err(StepIssue::Inconsistent)
+        );
         assert_yaw(
             estimate(&samples, Bone::LeftFoot, StepMotion::Step, reference),
             0.8,

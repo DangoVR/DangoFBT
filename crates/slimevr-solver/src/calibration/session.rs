@@ -431,7 +431,7 @@ impl StepMounting {
                 self.progress.motion = motion;
                 self.phase_started = at;
                 for m in &mut self.movement {
-                    m.clear_segment();
+                    m.begin_action(at);
                 }
                 return;
             }
@@ -461,24 +461,40 @@ impl StepMounting {
                 continue;
             }
             let m = &mut self.movement[i];
-            if !m.pose_fresh(at) || m.active(at, true) || !m.returned() {
+            if !m.pose_fresh(at) || m.active(at, true) || !m.attempted() {
                 waiting = true;
                 continue;
             }
-            if m.gap {
-                self.progress.bones[i] = Some(StepIssue::Gap);
-            } else if let Some(yaw) = functional::estimate(&m.poses, bone, motion, reference) {
-                self.results[i] = Some(StepMountingResult {
-                    heading_alignment: crate::yaw_rotation(yaw),
-                    stride: None,
-                });
-                self.progress.bones[i] = Some(StepIssue::Ready);
+            if !m.returned() {
+                self.progress.bones[i] = Some(StepIssue::Moving);
+                waiting = true;
                 continue;
-            } else {
-                self.progress.bones[i] = Some(StepIssue::Inconsistent);
             }
-            waiting = true;
-            m.clear_segment();
+            if m.poses.first().zip(m.poses.last()).is_none_or(|(a, b)| {
+                b.at.checked_since(a.at).unwrap_or_default() < functional::MIN_RECORDING
+            }) {
+                waiting = true;
+                continue;
+            }
+            let estimate = if m.gap {
+                Err(StepIssue::Gap)
+            } else {
+                functional::estimate(&m.poses, bone, motion, reference)
+            };
+            match estimate {
+                Ok(yaw) => {
+                    self.results[i] = Some(StepMountingResult {
+                        heading_alignment: crate::yaw_rotation(yaw),
+                        stride: None,
+                    });
+                    self.progress.bones[i] = Some(StepIssue::Ready);
+                }
+                Err(issue) => {
+                    self.progress.bones[i] = Some(issue);
+                    waiting = true;
+                    m.begin_action(at);
+                }
+            }
         }
         if !waiting {
             self.next_motion(at);
