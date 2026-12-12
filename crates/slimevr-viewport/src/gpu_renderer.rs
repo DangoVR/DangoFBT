@@ -21,8 +21,8 @@ use crate::imu_scene::{
 use crate::math::{self, Mat4, Vec3};
 use crate::shaders::{LINE_SEGMENT_WGSL, RADIAL_GRID_WGSL, RIGID_MESH_WGSL};
 use crate::skeleton_scene::{
-    LineSegmentVertex, MOUNT_STROKES, RigidPartInstance, build_skeleton_instances_into,
-    build_skeleton_lines_into, mount_strokes,
+    LineSegmentVertex, MAX_MOUNT_PRIMITIVES, MountPrimitive, RigidPartInstance,
+    build_skeleton_instances_into, build_skeleton_lines_into, draw_mounts,
 };
 use crate::{ImuModelKind, SkeletonStyle, StagedSkeletonPose};
 
@@ -816,7 +816,7 @@ impl GpuViewportRenderer {
         );
         let grid_group = uniform_group(device, &shared.grid_layout, &grid);
         let mesh_size = MESH_INSTANCE_BYTES * shared.mesh_slots;
-        let line_size = LINE_INSTANCE_BYTES * BONE_COUNT * (1 + MOUNT_STROKES);
+        let line_size = LINE_INSTANCE_BYTES * BONE_COUNT * (1 + MAX_MOUNT_PRIMITIVES);
         let mesh_instances = buffer(
             device,
             "viewport mesh instances",
@@ -1043,11 +1043,19 @@ impl GpuViewportRenderer {
                 pack_lines(&mut self.line_bytes, &self.lines);
             }
         }
-        mount_strokes(pose, user_height_m, eye, |[start, end], color, radius| {
+        draw_mounts(pose, user_height_m, eye, |primitive, color| {
+            let (start, end, end_color, radius) = match primitive {
+                MountPrimitive::Stroke([a, b], radius) => (a, b, color.linear, radius),
+                MountPrimitive::Face {
+                    origin,
+                    u,
+                    v: [x, y, z],
+                } => (origin, u, [x, y, z, 0.0], -1.0),
+            };
             append_floats(&mut self.line_bytes, start);
             append_floats(&mut self.line_bytes, end);
             append_floats(&mut self.line_bytes, color.linear);
-            append_floats(&mut self.line_bytes, color.linear);
+            append_floats(&mut self.line_bytes, end_color);
             append_floats(&mut self.line_bytes, [radius]);
         });
     }
@@ -2100,7 +2108,7 @@ mod tests {
         };
         let assets = ViewportAssets::load_bundled().expect("decode viewport assets");
         let mut renderer = GpuViewportRenderer::from_adapter(&assets, &adapter).expect("renderer");
-        let mut pose = t_pose();
+        let mut pose = crate::guide::GuideMotion::Stand.sample(0.0);
         for (bone, yaw) in [
             (UpperChest, 180.0),
             (Hip, 0.0),
@@ -2122,7 +2130,33 @@ mod tests {
         };
         let mut camera = OrbitCamera::default();
         let mut frame = RgbaFrame::default();
-        for view in ["home", "reverse"] {
+        camera.on_pinch(0.9);
+        for view in ["home", "reverse", "instep", "lying"] {
+            if view == "instep" {
+                pose.mounts[RightFoot.index()] = Some(0.0);
+                camera = OrbitCamera::default();
+                camera.on_orbit(-0.04, -0.059, 1.0);
+                camera.on_pan(0.0, -0.4, 1.0);
+                camera.on_orbit(0.0, 0.045, 1.0);
+                camera.on_pinch(4.0);
+            }
+            if view == "lying" {
+                use slimevr_domain::{Rotation, Vector, WorldSpace};
+                let turn = Rotation::<WorldSpace, WorldSpace>::from_axis_angle(
+                    Vector::X,
+                    std::f32::consts::FRAC_PI_2,
+                );
+                for state in &mut pose.bones {
+                    for point in [&mut state.head, &mut state.tail] {
+                        let [x, y, z] = point.0;
+                        point.0 = [x, 0.8 - z, y - 0.8];
+                    }
+                    state.output_orientation = turn * state.output_orientation;
+                }
+                camera = OrbitCamera::default();
+                camera.on_pinch(0.9);
+                camera.on_orbit(0.08, 0.01, 1.0);
+            }
             for style in [SkeletonStyle::RigidMesh, SkeletonStyle::LineSegments] {
                 renderer
                     .render_skeleton_rgba_into(&pose, 0.0, style, &camera, target, &mut frame)
@@ -2132,8 +2166,16 @@ mod tests {
                     pixels.iter().any(|&[r, g, b, a]| {
                         (72..=76).contains(&r) && (229..=233).contains(&g) && b >= 253 && a == 255
                     }),
-                    "missing tracker case in {style:?}"
+                    "missing device up arrow in {style:?}"
                 );
+                for face in [[232, 240, 248, 255], [97, 123, 155, 255]] {
+                    assert!(
+                        pixels
+                            .iter()
+                            .any(|pixel| pixel.iter().zip(face).all(|(&a, b)| a.abs_diff(b) <= 2)),
+                        "missing tracker face {face:?} in {style:?}"
+                    );
+                }
                 assert!(
                     pixels.iter().any(|&[r, g, b, a]| {
                         r >= 253 && (207..=211).contains(&g) && (69..=73).contains(&b) && a == 255

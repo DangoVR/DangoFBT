@@ -3,7 +3,9 @@
 use crate::StagedSkeletonPose;
 use crate::camera::OrbitCamera;
 use crate::math::{self, Mat4, Vec3};
-use crate::skeleton_scene::{SKELETON_LINE_WIDTH, mount_strokes, skeleton_segments};
+use crate::skeleton_scene::{
+    MOUNT_OUTLINE_RADIUS, MountPrimitive, SKELETON_LINE_WIDTH, draw_mounts, skeleton_segments,
+};
 
 /// Physical framebuffer dimensions and the conversion from logical to physical pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -225,7 +227,8 @@ fn draw_skeleton_strokes(
     let radius = 0.5 * SKELETON_LINE_WIDTH * scale;
     let half_viewport = [width as f32 * 0.5, height as f32 * 0.5];
     let view_projection = camera.view_projection_matrix(half_viewport[0] / half_viewport[1]);
-    let limits = half_viewport.map(|half| 1.0 + (5.0 * scale + 0.5) / half);
+    let limits =
+        half_viewport.map(|half| 1.0 + (radius.max(MOUNT_OUTLINE_RADIUS * scale) + 0.5) / half);
     let mut raster = Raster {
         pixels: &mut frame.pixels,
         width,
@@ -239,12 +242,25 @@ fn draw_skeleton_strokes(
             }
         }
     }
-    mount_strokes(pose, 0.0, camera.position(), |points, color, radius| {
-        if let Some(endpoints) = project(points, &view_projection, half_viewport, limits) {
-            raster.radius = radius * scale;
-            raster.line(endpoints, color.srgb);
-        }
-    });
+    draw_mounts(
+        pose,
+        0.0,
+        camera.position(),
+        |primitive, color| match primitive {
+            MountPrimitive::Stroke(points, radius) => {
+                if let Some(endpoints) = project(points, &view_projection, half_viewport, limits) {
+                    raster.radius = radius * scale;
+                    raster.line(endpoints, color.srgb);
+                }
+            }
+            MountPrimitive::Face { origin, u, v } => {
+                let a = math::add(origin, u);
+                let b = math::add(origin, v);
+                let points = [origin, a, math::add(a, v), b];
+                raster.face(points, &view_projection, half_viewport, color.srgb);
+            }
+        },
+    );
 }
 
 fn project(
@@ -300,6 +316,54 @@ struct Raster<'a> {
 }
 
 impl Raster<'_> {
+    fn face(&mut self, points: [Vec3; 4], matrix: &Mat4, half: [f32; 2], rgb: [u8; 3]) {
+        // Clipping one convex quad against the near plane leaves at most five vertices.
+        let clip = points.map(|[x, y, z]| math::mul_vec4(matrix, [x, y, z, 1.0]));
+        let mut polygon = [[0.0; 2]; 5];
+        let mut count = 0;
+        let mut push = |[x, y, _, w]: [f32; 4]| {
+            polygon[count] = [(1.0 + x / w) * half[0], (1.0 - y / w) * half[1]];
+            count += 1;
+        };
+        let mut prev = clip[3];
+        for point in clip {
+            if (prev[2] < 0.0) != (point[2] < 0.0) {
+                let t = prev[2] / (prev[2] - point[2]);
+                push(std::array::from_fn(|i| prev[i] + t * (point[i] - prev[i])));
+            }
+            if point[2] >= 0.0 {
+                push(point);
+            }
+            prev = point;
+        }
+        if count < 3 {
+            return;
+        }
+        let polygon = &polygon[..count];
+        let rows = polygon.iter().map(|p| p[1]);
+        let top = rows.clone().fold(f32::INFINITY, f32::min);
+        let bottom = rows.fold(f32::NEG_INFINITY, f32::max);
+        let bound = |value: f32| (value - 0.5).ceil() as usize;
+        for y in bound(top)..bound(bottom).min(self.height) {
+            let scan = y as f32 + 0.5;
+            let mut left = self.width;
+            let mut right = 0;
+            let [mut ax, mut ay] = polygon[count - 1];
+            for &[bx, by] in polygon {
+                if (ay > scan) != (by > scan) {
+                    let x = bound(ax + (bx - ax) * (scan - ay) / (by - ay));
+                    left = left.min(x);
+                    right = right.max(x);
+                }
+                [ax, ay] = [bx, by];
+            }
+            for x in left..right.min(self.width) {
+                let i = (y * self.width + x) * 4;
+                self.pixels[i..i + 4].copy_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+            }
+        }
+    }
+
     fn line(&mut self, [[ax, ay], [bx, by]]: [[f32; 2]; 2], rgb: [u8; 3]) {
         let outer = self.radius + 0.5;
         let outer_sq = outer * outer;
@@ -395,7 +459,12 @@ mod tests {
         let mut overlay = plain.clone();
         overlay_tracker_mounts(&pose, &camera, target, &mut overlay);
         assert_eq!(wire.pixels, overlay.pixels);
-        for color in [[74, 231, 255, 255], [255, 209, 71, 255]] {
+        for color in [
+            [74, 231, 255, 255],
+            [255, 209, 71, 255],
+            [232, 240, 248, 255],
+            [97, 123, 155, 255],
+        ] {
             assert!(wire.pixels.as_chunks::<4>().0.contains(&color));
         }
         pose.mounts[hip] = None;
