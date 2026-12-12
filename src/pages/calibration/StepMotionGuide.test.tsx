@@ -1,0 +1,33 @@
+import { expect, open, test } from "nsh/test";
+
+const fixture = "./StepMotionGuide.harness.tsx";
+
+test("reduced motion keeps keyframes still until explicit replay and returns to keyframes", async () => {
+  const app = await open(fixture, { width: 320, height: 480, platform: "linux", reducedMotion: true });
+  await app.waitFor("id:motion-guide-keyframes-Step");
+  expect(app.shows("id:motion-guide-playback-Step")).toBe(false);
+  const guide = app.layout("id:step-motion-guide");
+  expect(guide).not.toBeNull();
+  expect(guide!.x).toBeGreaterThanOrEqual(0);
+  expect(guide!.x + guide!.width).toBeLessThanOrEqual(320);
+  expect(guide!.height).toBeGreaterThanOrEqual(160);
+  expect(guide!.height).toBeLessThanOrEqual(200);
+  expect(guide!.clipped).toBe(false);
+  await app.press("Replay example");
+  await app.waitFor("id:motion-guide-playback-Step");
+  await app.waitFor("id:motion-guide-keyframes-Step", { timeout: 7_000 });
+}, 12_000);
+
+test("changing movement cancels playback and does not carry explicit replay into the next example", async () => {
+  const app = await open(fixture, { width: 480, height: 480, platform: "linux", reducedMotion: true });
+  await app.waitFor("id:motion-guide-keyframes-Step");
+  await app.press("Replay example");
+  await app.waitFor("id:motion-guide-playback-Step");
+  await app.press("Lean");
+  await app.waitFor("id:motion-guide-keyframes-Lean");
+  expect(app.shows("id:motion-guide-playback-Step")).toBe(false);
+  expect(app.shows("id:motion-guide-playback-Lean")).toBe(false);
+  await app.press("Stand");
+  await app.waitFor("id:motion-guide-keyframes-Stand");
+  expect(app.shows("Replay example")).toBe(false);
+});

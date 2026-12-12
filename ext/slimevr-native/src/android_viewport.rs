@@ -254,8 +254,10 @@ extern "system" fn viewport_native_on_tick(
 
     let (view_ref, cx, uploaded, advertised) = {
         let mut entry = entry_arc.lock().unwrap_or_else(|e| e.into_inner());
-        let updated = entry.state.update_frame(target);
-        let frame_dims = if updated && entry.state.frame.width > 0 && entry.state.frame.height > 0 {
+        if !entry.state.update_frame(target) {
+            return;
+        }
+        let frame_dims = if entry.state.frame.width > 0 && entry.state.frame.height > 0 {
             Some((
                 entry.state.frame.width as i32,
                 entry.state.frame.height as i32,
@@ -484,6 +486,19 @@ impl AndroidViewportState {
         let text = value.and_then(Value::as_str);
         let mut preferences = self.presenter.preferences();
         match name {
+            "guideMotion" => {
+                if !self.presenter.set_guide_motion(text) {
+                    return false;
+                }
+                self.reset_camera();
+                return true;
+            }
+            "guidePlaying" => {
+                let playing = value.and_then(Value::as_bool).unwrap_or(false);
+                let changed = self.presenter.set_guide_playing(playing);
+                self.dirty |= changed;
+                return changed;
+            }
             "scene" => {
                 let scene = if text == Some("imu") {
                     Scene::Imu
@@ -608,6 +623,9 @@ impl AndroidViewportState {
 
     fn reset_camera(&mut self) {
         match self.scene {
+            Scene::Skeleton if self.presenter.guide_playing().is_some() => {
+                self.camera = OrbitCamera::new_guide();
+            }
             Scene::Skeleton => {
                 let preset = self.presenter.preferences().camera_preset;
                 if let Some(pose) = self.presenter.latest_staged_pose() {
@@ -663,7 +681,19 @@ impl AndroidViewportState {
             .last_tick
             .replace(now)
             .map_or(FRAME_INTERVAL, |last| now - last);
-        if !self.paused {
+        let guide = self.presenter.guide_playing();
+        if let Some(playing) = guide {
+            if !self.paused && (playing || self.dirty) {
+                self.dirty |= self.presenter.refresh_guide(now);
+            } else if !self.dirty
+                && !self
+                    .gpu
+                    .as_ref()
+                    .is_some_and(GpuViewportRenderer::has_pending_readback)
+            {
+                return false;
+            }
+        } else if !self.paused {
             if let Some(engine) = try_shared_engine_handle() {
                 if self.scene == Scene::Skeleton
                     && self
@@ -745,7 +775,11 @@ impl AndroidViewportState {
                             let pose = self.presenter.staged_pose(id).unwrap_or(&self.rest);
                             gpu.submit_skeleton_rgba(
                                 pose,
-                                self.standing_height,
+                                if guide.is_some() {
+                                    slimevr_viewport::guide::HEIGHT_M
+                                } else {
+                                    self.standing_height
+                                },
                                 preferences.skeleton_style,
                                 &self.camera,
                                 target,

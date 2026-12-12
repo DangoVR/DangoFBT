@@ -1,0 +1,122 @@
+import { expect, open, test } from "nsh/test";
+import { createLiveProportionsAdapter } from "./liveProportions";
+import type { StepMountingState } from "./StepMountingPage";
+
+const fixture = "../../test/fixtures/stepMounting.tsx";
+
+test("Step progress refreshes the next motion and pending body parts without a phase change", () => {
+  let step: StepMountingState = { status: "NeedMoreMovement", attemptId: 4, motion: "Bend", needsFullReset: false,
+    availability: "Available", bones: [{ bone: "LeftUpperLeg", issue: "Ready" }, { bone: "LeftFoot", issue: "Weak" }] };
+  const live = createLiveProportionsAdapter({
+    store: { profileEpoch: () => 1 },
+    getUserProportions: () => ({ stepMounting: step, measurements: [] }),
+    setUserHeight: () => null,
+    setBoneProportions: () => null,
+    cancelHeightCalibration: () => null,
+    cancelStepMounting: () => null,
+  });
+  live.refresh();
+  const first = live.stepMounting();
+  live.refresh();
+  expect(live.stepMounting()).toBe(first);
+  step = { ...step, motion: "Heels", bones: [{ bone: "LeftUpperLeg", issue: "Ready" }, { bone: "LeftFoot", issue: "Gap" }] };
+  live.refresh();
+  expect(live.stepMounting()?.motion).toBe("Heels");
+  expect(live.stepMounting()?.bones).toEqual(step.bones);
+  step = { ...step, status: "Partial", bones: [{ bone: "LeftUpperLeg", issue: "Applied" }, { bone: "LeftFoot", issue: "Gap" }] };
+  live.refresh();
+  expect(live.stepMounting()?.status).toBe("Partial");
+  expect(live.stepMounting()?.bones?.[0].issue).toBe("Applied");
+  step = { ...step, status: "None", needsFullReset: true, availability: "NeedsFullReset" };
+  live.refresh();
+  expect(live.stepMounting()?.needsFullReset).toBe(true);
+  expect(live.stepMounting()?.availability).toBe("NeedsFullReset");
+  live.dispose();
+});
+
+test("Step page follows automatic supplementary motions and reports actual partial application", async () => {
+  const app = await open(fixture, { width: 800, height: 720, platform: "linux", host: {} });
+  await app.waitFor("id:start-step-mounting");
+  await app.press("id:start-step-mounting");
+  await app.waitFor("Stand upright and hold still");
+  await app.host.send("state", { status: "NeedMoreMovement", attemptId: 1, motion: "Bend", bones: [
+    { bone: "LeftUpperLeg", issue: "Ready" }, { bone: "RightUpperLeg", issue: "Weak" },
+  ] });
+  await app.waitFor("Make a shallow knee bend");
+  expect(app.shows("Ready; kept for this run")).toBe(true);
+  expect(app.shows("Try again")).toBe(false);
+  expect(app.shows("id:start-step-mounting")).toBe(false);
+  await app.host.send("state", { status: "NeedMoreMovement", attemptId: 1, motion: "Heels", bones: [
+    { bone: "LeftUpperLeg", issue: "Ready" }, { bone: "LeftFoot", issue: "Gap" },
+  ] });
+  await app.waitFor("Lift and lower your heels");
+  expect(app.shows("Data interrupted; reconnect and repeat this movement")).toBe(true);
+  await app.host.send("state", { status: "Partial", attemptId: 1, bones: [
+    { bone: "LeftUpperLeg", issue: "Applied" }, { bone: "LeftFoot", issue: "Gap" },
+  ] });
+  await app.waitFor("Mounting applied to 1 of 2 body parts. The others are unchanged.");
+  await app.waitFor("Check the result");
+  expect(app.shows("Start new calibration")).toBe(true);
+  await app.press("Next step");
+  await app.waitFor("id:step-mounting-continued");
+});
+
+test("Step readiness blocks missing trackers, positional head and stale full-reset baselines", async () => {
+  const app = await open(fixture, { width: 800, height: 720, platform: "linux", host: {} });
+  await app.host.send("state", { status: "None", attemptId: 0, availability: "NoTrackers", needsFullReset: false });
+  expect(app.enabled("id:start-step-mounting")).toBe(false);
+  await app.waitFor("Connect and assign at least one active tracker before calibrating mounting.");
+  await app.host.send("state", { status: "None", attemptId: 0, availability: "NeedsPositionalHead", needsFullReset: false });
+  expect(app.enabled("id:start-step-mounting")).toBe(false);
+  await app.waitFor("Step mounting requires a headset or head tracker with position tracking.");
+  await app.host.send("state", { status: "None", attemptId: 0, availability: "NeedsFullReset", needsFullReset: true });
+  expect(app.enabled("id:start-step-mounting")).toBe(false);
+  expect(app.shows("id:mounting-prep-full-reset")).toBe(true);
+  await app.host.send("state", { status: "None", attemptId: 0, availability: "Available", needsFullReset: false });
+  expect(app.enabled("id:start-step-mounting")).toBe(true);
+});
+
+test("Starting a new run hides stale success until a new attempt actually applies results", async () => {
+  const app = await open(fixture, { width: 800, height: 720, platform: "linux", host: {} });
+  await app.press("id:start-step-mounting");
+  await app.host.send("state", { status: "Done", attemptId: 1, bones: [{ bone: "LeftUpperLeg", issue: "Applied" }] });
+  await app.waitFor("Mounting applied to 1 of 1 body parts.");
+  await app.host.send("holdStart", true);
+  await app.press("Start new calibration");
+  expect(app.shows("Mounting applied to 1 of 1 body parts.")).toBe(false);
+  expect(app.shows("Next step")).toBe(false);
+  await app.host.send("state", { status: "Done", attemptId: 2, bones: [{ bone: "LeftUpperLeg", issue: "Ready" }] });
+  await app.waitFor("No mounting changes were applied. Check the affected body parts and start again.");
+  expect(app.shows("Next step")).toBe(false);
+});
+
+test("Standalone Step completion returns through its own navigation action", async () => {
+  const app = await open(fixture, { width: 800, height: 720, platform: "linux", host: {} });
+  await app.host.send("standalone", true);
+  await app.press("id:start-step-mounting");
+  await app.host.send("state", { status: "Done", attemptId: 1, bones: [{ bone: "LeftUpperLeg", issue: "Applied" }] });
+  await app.waitFor("Mounting applied to 1 of 1 body parts.");
+  expect(app.shows("Next step")).toBe(false);
+  await app.press("Done");
+  await app.waitFor("id:step-mounting-continued");
+});
+
+test("Step modal uses real localized components at narrow size and leaves success visible", async () => {
+  const app = await open(fixture, { width: 560, height: 720, platform: "linux", host: {} });
+  await app.host.send("locale", "zh-Hans");
+  await app.host.send("surface", "modal");
+  await app.host.send("state", { status: "WaitingForMovement", attemptId: 1, motion: "Stand" });
+  await app.waitFor("直立站稳，保持静止");
+  await app.host.send("state", { status: "NeedMoreMovement", attemptId: 1, motion: "Arms", bones: [
+    { bone: "LeftUpperArm", issue: "Weak" }, { bone: "RightUpperArm", issue: "Ready" },
+  ] });
+  await app.waitFor("双臂伸直向前抬起");
+  await app.press("重播动作");
+  await app.host.send("state", { status: "Done", attemptId: 1, bones: [
+    { bone: "LeftUpperArm", issue: "Applied" }, { bone: "RightUpperArm", issue: "Applied" },
+  ] });
+  await app.waitFor("已为 2 个部位中的 2 个应用佩戴校准。");
+  expect(app.shows("检查校准结果")).toBe(true);
+  await app.press("关闭");
+  expect(app.shows("跨步佩戴校准")).toBe(false);
+});

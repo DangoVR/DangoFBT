@@ -1,0 +1,24 @@
+import { nativeComponent } from "nsh";
+
+export type GuideMotion = "Stand" | "Step" | "Bend" | "Heels" | "Arms" | "Lean" | "HingeShift";
+
+/** Both live and instructional poses stay on the Rust side of the viewport. */
+export const Viewport3D = nativeComponent<
+  {
+    scene: "skeleton" | "imu";
+    guideMotion?: GuideMotion;
+    guidePlaying?: boolean;
+    styleMode?: "mesh" | "lines";
+    cameraPreset?: "sidebar" | "vr-mode" | "manual" | "scaled" | "default";
+    trackerKey?: string;
+    imuModel?: "OfficialTracker" | "Extension" | "Butterfly" | "auto";
+    paused?: boolean;
+    throttled?: boolean;
+  },
+  {
+    availability: { backend: "gpu" | "projected-fallback" };
+  }
+>("slimevr.viewport3d", {
+  props: ["scene", "guideMotion", "guidePlaying", "styleMode", "cameraPreset", "trackerKey", "imuModel", "paused", "throttled"],
+  events: ["availability"],
+});

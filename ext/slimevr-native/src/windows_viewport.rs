@@ -84,6 +84,7 @@ pub fn register(components: &Components) {
 #[derive(Clone, Copy)]
 struct DrawnWatchState {
     scene: Scene,
+    guide_playing: Option<bool>,
     standing_height: f32,
     camera_settling: bool,
     skeleton_pose: Option<StagedSkeletonPose>,
@@ -96,6 +97,7 @@ impl Default for DrawnWatchState {
     fn default() -> Self {
         Self {
             scene: Scene::Skeleton,
+            guide_playing: None,
             standing_height: STANDING_HEIGHT,
             camera_settling: false,
             skeleton_pose: None,
@@ -202,7 +204,11 @@ impl WinPanTarget {
         if !self.alive.get() {
             return false;
         }
-        if self.state.try_borrow().is_ok_and(|st| st.paused) {
+        if self
+            .state
+            .try_borrow()
+            .is_ok_and(|st| st.paused || st.is_guide())
+        {
             return false;
         }
         let Some(rect) = self.drawn_rect_px.get() else {
@@ -406,6 +412,7 @@ struct WinViewportComponent {
     cx: ComponentContext,
     state: Rc<RefCell<WinViewportState>>,
     ticker: Arc<TickerShared>,
+    watcher: Option<std::thread::JoinHandle<()>>,
     drag: Option<(f32, f32)>,
     pan_target: Rc<WinPanTarget>,
 }
@@ -437,7 +444,7 @@ impl WinViewportComponent {
 
         let watch_shared = Arc::clone(&ticker);
         let ticker_cx = cx.clone();
-        let _ = std::thread::Builder::new()
+        let watcher = std::thread::Builder::new()
             .name("slimevr-viewport-watch".into())
             .spawn(move || {
                 loop {
@@ -457,21 +464,30 @@ impl WinViewportComponent {
                         true
                     } else if watch_shared.paused.load(Ordering::Relaxed) {
                         false
-                    } else if let Some(engine) = try_shared_engine_handle() {
-                        let guard = watch_shared.drawn.lock().expect("viewport watch poisoned");
-                        engine_has_visual_change(&engine, &guard)
                     } else {
-                        false
+                        let guard = watch_shared.drawn.lock().expect("viewport watch poisoned");
+                        match guard.guide_playing {
+                            Some(false) => {
+                                drop(guard);
+                                std::thread::park();
+                                continue;
+                            }
+                            Some(true) => true,
+                            None => try_shared_engine_handle()
+                                .is_some_and(|engine| engine_has_visual_change(&engine, &guard)),
+                        }
                     };
                     if changed && !watch_shared.redraw_in_flight.swap(true, Ordering::AcqRel) {
                         ticker_cx.redraw();
                     }
                 }
-            });
+            })
+            .ok();
         Self {
             cx,
             state,
             ticker,
+            watcher,
             drag: None,
             pan_target,
         }
@@ -495,6 +511,9 @@ impl Drop for WinViewportComponent {
             }
         });
         self.ticker.stop.store(true, Ordering::Relaxed);
+        if let Some(watcher) = &self.watcher {
+            watcher.thread().unpark();
+        }
     }
 }
 
@@ -543,6 +562,11 @@ impl NativeComponent for WinViewportComponent {
             let mut state = self.state.borrow_mut();
             state.draw_into_d2d(dc, &device, (dpi_x, dpi_y), (width, height), target)
         };
+        if self.ticker.pending_readback.load(Ordering::Acquire)
+            && let Some(watcher) = &self.watcher
+        {
+            watcher.thread().unpark();
+        }
         if let Some(backend) = backend {
             self.cx.emit("availability", json!({ "backend": backend }));
         }
@@ -550,6 +574,9 @@ impl NativeComponent for WinViewportComponent {
 
     fn set_prop(&mut self, name: &str, value: Option<&Value>) {
         if self.state.borrow_mut().set_prop(name, value) {
+            if let Some(watcher) = &self.watcher {
+                watcher.thread().unpark();
+            }
             self.cx.redraw();
         }
     }
@@ -561,10 +588,13 @@ impl NativeComponent for WinViewportComponent {
     }
 
     fn hit(&self, _x: f32, _y: f32, _size: (f32, f32)) -> bool {
-        true
+        !self.state.borrow().is_guide()
     }
 
     fn pointer(&mut self, event: &Pointer) -> bool {
+        if self.state.borrow().is_guide() {
+            return false;
+        }
         self.pan_target.pointer_seen.set(true);
         match event.kind {
             PointerKind::Down => {
@@ -608,6 +638,9 @@ impl NativeComponent for WinViewportComponent {
     }
 
     fn wheel(&mut self, event: &Wheel) -> bool {
+        if self.state.borrow().is_guide() {
+            return false;
+        }
         let delta = if event.precise {
             event.dy
         } else {
@@ -964,16 +997,9 @@ struct WinViewportState {
 
 impl WinViewportState {
     fn new(cx: ComponentContext, ticker: Arc<TickerShared>) -> Self {
-        let mut presenter = ViewportPresenter::default();
-        let mut standing_height = STANDING_HEIGHT;
-        if let Some(engine) = try_shared_engine_handle() {
-            standing_height = (engine.user_eye_height() / 0.936).clamp(0.5, 2.5);
-            presenter.seed_from_engine(&engine);
-        }
-        let mut camera = OrbitCamera::new(presenter.preferences().camera_preset, standing_height);
-        if let Some(pose) = presenter.latest_staged_pose() {
-            camera.follow_pose(pose, Duration::ZERO);
-        }
+        let presenter = ViewportPresenter::default();
+        let standing_height = STANDING_HEIGHT;
+        let camera = OrbitCamera::new(presenter.preferences().camera_preset, standing_height);
         Self {
             cx,
             ticker,
@@ -1048,6 +1074,10 @@ impl WinViewportState {
         self.dirty = true;
     }
 
+    fn is_guide(&self) -> bool {
+        self.scene == Scene::Skeleton && self.presenter.guide_playing().is_some()
+    }
+
     fn set_prop(&mut self, name: &str, value: Option<&Value>) -> bool {
         let text = value.and_then(Value::as_str);
         let mut preferences = self.presenter.preferences();
@@ -1063,6 +1093,26 @@ impl WinViewportState {
                 }
                 self.scene = scene;
                 self.reset_camera();
+                self.sync_watch_state();
+                return true;
+            }
+            "guideMotion" => {
+                if !self.presenter.set_guide_motion(text) {
+                    return false;
+                }
+                self.standing_height = STANDING_HEIGHT;
+                self.reset_camera();
+                self.sync_watch_state();
+                return true;
+            }
+            "guidePlaying" => {
+                if !self
+                    .presenter
+                    .set_guide_playing(value.and_then(Value::as_bool).unwrap_or(false))
+                {
+                    return false;
+                }
+                self.dirty = true;
                 self.sync_watch_state();
                 return true;
             }
@@ -1177,6 +1227,10 @@ impl WinViewportState {
 
     fn reset_camera(&mut self) {
         match self.scene {
+            Scene::Skeleton if self.is_guide() => {
+                self.standing_height = slimevr_viewport::guide::HEIGHT_M;
+                self.camera = OrbitCamera::new_guide();
+            }
             Scene::Skeleton => {
                 let preset = self.presenter.preferences().camera_preset;
                 if let Some(pose) = self.presenter.latest_staged_pose() {
@@ -1205,11 +1259,18 @@ impl WinViewportState {
         let mut guard = self.ticker.drawn.lock().expect("viewport watch poisoned");
         *guard = DrawnWatchState {
             scene: self.scene,
+            guide_playing: match self.scene {
+                Scene::Skeleton => self.presenter.guide_playing(),
+                Scene::Imu => None,
+            },
             standing_height: self.standing_height,
             camera_settling: self.camera_settling,
-            skeleton_pose: self
-                .generation
-                .and_then(|id| self.presenter.staged_pose(id).copied()),
+            skeleton_pose: if self.is_guide() {
+                None
+            } else {
+                self.generation
+                    .and_then(|id| self.presenter.staged_pose(id).copied())
+            },
             tracker: self.tracker,
             imu_sample: self.imu_sample,
             detected_imu_model: self.detected_imu_model,
@@ -1227,12 +1288,16 @@ impl WinViewportState {
             }
         };
         let now = Instant::now();
-        let elapsed = self
-            .last_tick
-            .replace(now)
-            .map_or(WATCH_INTERVAL, |last| now - last);
         self.camera_settling = false;
-        if !self.paused {
+        if self.is_guide() {
+            if !self.paused {
+                self.dirty |= self.presenter.refresh_guide(now);
+            }
+            return id;
+        }
+        let last_tick = self.last_tick.replace(now);
+        let elapsed = last_tick.map_or(WATCH_INTERVAL, |last| now - last);
+        if !self.paused || (last_tick.is_none() && self.scene == Scene::Skeleton) {
             if let Some(engine) = try_shared_engine_handle() {
                 if self.scene == Scene::Skeleton {
                     let height = (engine.user_eye_height() / 0.936).clamp(0.5, 2.5);

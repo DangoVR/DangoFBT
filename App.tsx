@@ -1,4 +1,5 @@
-import { Clipboard, cleanup, computed, effect, LayoutAnimation, lifecycle, mount, nativeComponent, openUrl, platform, reduceMotion, signal, Text, View, windowSize, type NativeComponentRef } from "nsh";
+import { Clipboard, cleanup, computed, effect, LayoutAnimation, lifecycle, mount, openUrl, platform, reduceMotion, signal, Text, View, windowSize, type NativeComponentRef } from "nsh";
+import { Viewport3D } from "./src/components/Viewport3D";
 import { currentWindow, isAvailable as isDesktopAvailable, Window, type WindowRef } from "nsh/desktop";
 import { BackHandler } from "nsh/mobile";
 import { NativeI18n, SlimeEngineSession } from "slimevr-native";
@@ -59,28 +60,6 @@ import {
 import { defaultHomeLayout, getPlatformCapabilities } from "./src/lib/platformCapabilities";
 import { APP_NAME, APP_VERSION } from "./src/brand";
 import "./src/themes/fonts";
-
-/**
- * Native 3D viewport backed directly in Rust (`ext/slimevr-native` + `crates/slimevr-viewport`).
- * High-rate 61-bone poses flow directly from `slimevr-host` to `wgpu` in Rust without crossing JS.
- */
-export const Viewport3D = nativeComponent<
-  {
-    scene: "skeleton" | "imu";
-    styleMode?: "mesh" | "lines";
-    cameraPreset?: "sidebar" | "vr-mode" | "manual" | "scaled" | "default";
-    trackerKey?: string;
-    imuModel?: "OfficialTracker" | "Extension" | "Butterfly" | "auto";
-    paused?: boolean;
-    throttled?: boolean;
-  },
-  {
-    availability: { backend: "gpu" | "projected-fallback" };
-  }
->("slimevr.viewport3d", {
-  props: ["scene", "styleMode", "cameraPreset", "trackerKey", "imuModel", "paused", "throttled"],
-  events: ["availability"],
-});
 
 function parseBuildInfo(raw: unknown): AppBuildInfo {
   const obj = raw !== null && typeof raw === "object" ? raw as Record<string, unknown> : {};
@@ -1038,6 +1017,7 @@ export function App(props: AppProps) {
           <StepMountingPage
             store={store}
             router={router}
+            alonePage={handoff.alonePage}
             stepMounting={proportions?.stepMounting() ?? null}
             onCancelStepMounting={proportions?.onCancelStepMounting}
             fullResetDelayMs={() => resetDelaysMs().full}
@@ -1064,6 +1044,7 @@ export function App(props: AppProps) {
           <BodyProportionsAutoPage
             store={store}
             router={router}
+            heightMetres={proportions?.standingHeightMetres() ?? null}
             autobone={proportions?.autobone() ?? null}
             onStartAutoBone={proportions?.onStartAutoBone}
             onFinishAutoBone={proportions?.onFinishAutoBone}

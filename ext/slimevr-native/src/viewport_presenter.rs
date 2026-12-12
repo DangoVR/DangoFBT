@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use slimevr_domain::PoseFrame;
 use slimevr_host::EngineHandle;
 pub use slimevr_viewport::frame::{ViewportMemoryBudget, ViewportRenderPath, ViewportTargetSpec};
+use slimevr_viewport::guide::GuideMotion;
 use slimevr_viewport::{CameraPreset, ImuModelKind, SkeletonStyle, StagedSkeletonPose};
 
 const POSE_INTERVAL: Duration = Duration::from_millis(25);
@@ -209,6 +210,9 @@ pub struct ViewportPresenter {
     generation: u64,
     last_refresh: Option<Instant>,
     staged: Option<StagedSkeletonPose>,
+    guide: Option<GuideMotion>,
+    guide_playing: bool,
+    guide_started: Option<Instant>,
 }
 
 impl ViewportPresenter {
@@ -230,6 +234,61 @@ impl ViewportPresenter {
     /// Updates renderer choices without invalidating the native surface.
     pub fn set_preferences(&mut self, preferences: ViewportPreferences) {
         self.preferences = preferences;
+    }
+
+    pub(crate) fn set_guide_motion(&mut self, name: Option<&str>) -> bool {
+        let motion = name.and_then(GuideMotion::parse);
+        if motion == self.guide {
+            return false;
+        }
+        self.guide = motion;
+        self.staged = None;
+        self.guide_started = None;
+        self.last_refresh = None;
+        true
+    }
+
+    pub(crate) fn set_guide_playing(&mut self, playing: bool) -> bool {
+        if self.guide_playing == playing {
+            return false;
+        }
+        self.guide_playing = playing;
+        self.guide_started = None;
+        self.last_refresh = None;
+        true
+    }
+
+    pub(crate) fn guide_playing(&self) -> Option<bool> {
+        self.guide.map(|_| self.guide_playing)
+    }
+
+    /// Sample on the native presentation clock; no engine or tracker stream is needed.
+    pub(crate) fn refresh_guide(&mut self, now: Instant) -> bool {
+        let Some(motion) = self.guide else {
+            return false;
+        };
+        if self.last_refresh.is_some_and(|last| {
+            !self.guide_playing || now.saturating_duration_since(last) < POSE_INTERVAL
+        }) {
+            return false;
+        }
+        self.last_refresh = Some(now);
+        let phase = if self.guide_playing {
+            let start = *self.guide_started.get_or_insert(now);
+            (now.saturating_duration_since(start).as_secs_f32() / 4.8).min(1.0)
+        } else {
+            motion.key_phase()
+        };
+        let next = motion.sample(phase);
+        if self
+            .staged
+            .as_ref()
+            .is_some_and(|pose| pose.visually_matches(&next))
+        {
+            return false;
+        }
+        self.staged = Some(next);
+        true
     }
 
     /// Returns whether a native surface is currently attached.
@@ -404,6 +463,38 @@ mod tests {
             height,
             scale_factor: 1.0,
         }
+    }
+
+    #[test]
+    fn guide_replays_on_its_own_clock_and_freezes_without_live_input() {
+        let now = Instant::now();
+        let mut presenter = ViewportPresenter::default();
+        let generation = presenter.attach_surface(target(300, 160));
+        assert!(presenter.set_guide_motion(Some("Step")));
+        assert!(presenter.refresh_guide(now));
+        let peak = *presenter.staged_pose(generation).unwrap();
+        assert!(!presenter.refresh_guide(now + Duration::from_secs(1)));
+        assert!(presenter.set_guide_playing(true));
+        assert!(presenter.refresh_guide(now + Duration::from_secs(2)));
+        let start = *presenter.staged_pose(generation).unwrap();
+        assert!(!start.visually_matches(&peak));
+        assert!(presenter.refresh_guide(now + Duration::from_secs(4)));
+        assert!(
+            !presenter
+                .staged_pose(generation)
+                .unwrap()
+                .visually_matches(&start)
+        );
+        assert!(presenter.set_guide_playing(false));
+        presenter.refresh_guide(now + Duration::from_secs(5));
+        assert!(
+            presenter
+                .staged_pose(generation)
+                .unwrap()
+                .visually_matches(&peak)
+        );
+        assert!(presenter.set_guide_motion(None));
+        assert!(presenter.staged_pose(generation).is_none());
     }
 
     fn pose(sequence: u64) -> PoseFrame {

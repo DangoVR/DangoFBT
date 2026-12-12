@@ -144,13 +144,29 @@ test("BodyProportionsAutoPage drives idle, recording, processing, ready, apply, 
   });
 
   await app.waitFor("id:autobone-start");
-  // Keep current height defaults to true; toggle it off before starting.
+  expect(app.texts().some((text) => text.includes("173.0"))).toBe(true);
+  await app.press("id:ab-set-missing");
+  await app.waitFor("id:autobone-assign");
+  expect(app.accessibility("id:autobone-start")?.disabled).toBe(true);
+  await app.press("id:ab-set-idle");
+  await app.press("id:autobone-full-reset");
+  expect(app.accessibility("id:autobone-start")?.disabled).toBe(true);
+  await app.press("id:autobone-full-reset");
+  expect(app.accessibility("id:autobone-start")?.disabled).toBe(false);
   await app.press("id:autobone-preserve-height");
   await app.press("id:autobone-start");
   await app.waitFor("id:autobone-finish");
   expect(app.accessibility("id:ab-log-probe")?.name).toBe("start:false:5");
 
-  // Finish Early stays disabled until coverage gate passes.
+  await app.waitFor("text:calibration-autobone-recording-phase-startNeutral");
+  await app.press("id:ab-set-knees");
+  await app.waitFor("text:calibration-autobone-recording-knees");
+  await app.press("id:ab-set-lower");
+  await app.waitFor("text:calibration-autobone-recording-lower");
+  await app.press("id:ab-set-lean");
+  await app.waitFor("text:calibration-autobone-recording-phase-moving");
+  await app.press("id:ab-set-return");
+  await app.waitFor("text:calibration-autobone-recording-return");
   expect(app.accessibility("id:autobone-finish")?.disabled).toBe(true);
   await app.press("id:ab-set-early");
   await app.wait(60);
@@ -162,6 +178,8 @@ test("BodyProportionsAutoPage drives idle, recording, processing, ready, apply, 
   // Transition to Ready -> apply -> Applied feedback.
   await app.press("id:ab-set-ready");
   await app.waitFor("id:autobone-apply");
+  await app.waitFor("text:calibration-autobone-review-weak");
+  expect(app.accessibility("id:ab-log-probe")?.name).toBe("finish:42");
   await app.press("id:autobone-apply");
   await app.waitFor("id:autobone-start");
   expect(app.accessibility("id:ab-log-probe")?.name).toBe("apply:42:5");

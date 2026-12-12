@@ -2,15 +2,18 @@ import { computed, Scroll, signal, Text, View, type JSX } from "nsh";
 import { createResetCountdown, type ResetCountdownAudio } from "../../lib/resetCountdown";
 import { Badge, Button, Card, Icon, Progress, Switch, type Status } from "../../ui";
 import type { ProfileEpoch } from "../../store";
+import { StepMotionGuide } from "./StepMotionGuide";
 import { CalibrationError, CalibrationLayout, createCalibrationAction, goBack, goNext, type CalibrationPageProps } from "./CalibrationLayout";
 import type {
   AutoBoneBoneEstimate,
   AutoBoneBoneSupport,
+  AutoBoneRecordingProgress,
   AutoBoneState,
 } from "./liveProportions";
 
 export interface BodyProportionsAutoPageProps extends CalibrationPageProps {
   autobone?: AutoBoneState | null;
+  heightMetres?: number | null;
   skeletonSlot?: JSX.Element | (() => JSX.Element);
   onStartAutoBone?: (event: { preserveUserHeight: boolean; epoch: ProfileEpoch | null }) => void | Promise<void>;
   onFinishAutoBone?: (jobId: number) => void | Promise<void>;
@@ -72,7 +75,24 @@ function EstimateRow(props: {
   );
 }
 
-/** Local AutoBone recording, optimization, and honest review flow. */
+function recordingCue(rec: AutoBoneRecordingProgress) {
+  if (rec.subPhase !== "moving") return rec.subPhase;
+  if (rec.totalSecs - rec.elapsedSecs <= 4) return "return";
+  if (rec.kneeExcursionDeg < 22) return "knees";
+  if (rec.hmdExcursionMetres < 0.16) return "lower";
+  if (rec.elapsedSecs < 6) return "knees";
+  return rec.elapsedSecs < 12 ? "moving" : "return";
+}
+
+const cueMotion = {
+  startNeutral: "Stand",
+  knees: "Bend",
+  lower: "Bend",
+  moving: "HingeShift",
+  return: "Stand",
+  endNeutral: "Stand",
+} as const;
+
 export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
   const preserveUserHeight = signal(true);
   const appliedFeedback = signal(false);
@@ -83,12 +103,26 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
   const ab = () => props.autobone ?? null;
   const phase = () => ab()?.phase ?? "idle";
   const unavailable = () => !props.onStartAutoBone || ab()?.availability === "unavailable";
-  const canStart = () => !unavailable() && (ab()?.readiness.isReady ?? false) && !action.busy();
+  const fullResetCountdown = createResetCountdown<"Full">();
+  const canStart = () => !unavailable() && (ab()?.readiness.isReady ?? false)
+    && !action.busy() && !fullResetCountdown.counting() && !fullResetPending();
 
   const recording = () => ab()?.recording ?? null;
   const processing = () => ab()?.processing ?? null;
   const readyResult = () => ab()?.result ?? null;
   const activeRecording = () => (phase() === "recording" ? recording() : null);
+  const cue = computed(() => {
+    const rec = activeRecording();
+    return rec ? recordingCue(rec) : "startNeutral";
+  });
+  const direction = () => {
+    switch (cue()) {
+      case "knees": return t("calibration-autobone-recording-knees");
+      case "lower": return t("calibration-autobone-recording-lower");
+      case "return": return t("calibration-autobone-recording-return");
+      default: return t(`calibration-autobone-recording-phase-${cue()}`);
+    }
+  };
   const activeResult = () => (phase() === "ready" ? readyResult() : null);
   const readyEstimates = () => readyResult()?.estimates ?? [];
   const activeJobId = () => ab()?.jobId ?? null;
@@ -101,7 +135,7 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
 
   function startRecording() {
     const start = props.onStartAutoBone;
-    if (!start) return;
+    if (!start || !canStart()) return;
     appliedFeedback.set(false);
     const epoch = props.store.profileEpoch();
     void action.run(
@@ -113,7 +147,7 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
   function finishEarly() {
     const finish = props.onFinishAutoBone;
     const jobId = activeJobId();
-    if (!finish || jobId === null) return;
+    if (!finish || jobId === null || !activeRecording()?.canFinishEarly) return;
     void action.run(() => finish(jobId), t("calibration-autobone-action_error"));
   }
 
@@ -137,10 +171,8 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
     if (ok) appliedFeedback.set(true);
   }
 
-  const fullResetCountdown = createResetCountdown<"Full">();
-
   async function executeFullReset() {
-    if (fullResetPending()) return;
+    if (fullResetPending() || action.busy() || phase() !== "idle" || ab()?.readiness.busyOtherCalibration) return;
     fullResetPending.set(true);
     try {
       await props.store.requestReset({ kind: "Full" });
@@ -197,7 +229,7 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
         </Card>
       </If>
 
-      <If when={!unavailable() && phase() === "idle"}>
+      <If when={!unavailable() && (phase() === "idle" || phase() === "failed" || (phase() === "ready" && !ab()?.readiness.isReady))}>
         <Card>
           <Text class="text-(length:--type-base) font-semibold text-card-foreground">
             {t("calibration-autobone-readiness-title")}
@@ -230,18 +262,47 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
               {t("calibration-autobone-readiness-busy")}
             </Text>
           </If>
-          <Text class="text-(length:--type-xs) text-muted-foreground">
-            {() => t(ab()?.readiness.isReady
-              ? "calibration-autobone-readiness-ready"
-              : "calibration-autobone-readiness-not_ready")}
-          </Text>
+          <If when={!ab()?.readiness.paused && !ab()?.readiness.busyOtherCalibration}>
+            <Text class="text-(length:--type-sm) text-muted-foreground">
+              {() => t(ab()?.readiness.isReady
+                ? "calibration-autobone-readiness-ready"
+                : "calibration-autobone-readiness-not_ready")}
+            </Text>
+          </If>
+          <View class="flex-row flex-wrap items-center gap-2">
+            <If when={!ab()?.readiness.hasTorso || !ab()?.readiness.hasLegs}>
+              <Button
+                testID="autobone-assign"
+                size="sm"
+                variant="secondary"
+                label={t("onboarding-assign_trackers-title")}
+                onPress={() => props.router.navigate("/onboarding/trackers-assign")}
+              />
+            </If>
+            <Button
+              size="sm"
+              variant="secondary"
+              label={t("mounting_method-step")}
+              onPress={() => props.router.navigate("/onboarding/mounting/step")}
+            />
+            <Button
+              size="sm"
+              variant="secondary"
+              label={t("calibration-autobone-scaled")}
+              onPress={() => props.router.navigate("/onboarding/body-proportions/scaled")}
+            />
+          </View>
         </Card>
+      </If>
 
+      <If when={!unavailable() && phase() === "idle"}>
         <Card>
           <Switch
             testID="autobone-preserve-height"
             checked={preserveUserHeight()}
-            label={t("calibration-autobone-preserve_height-label")}
+            label={props.heightMetres == null
+              ? t("calibration-autobone-preserve_height-label")
+              : `${t("calibration-autobone-preserve_height-label")} (${fmtCm(props.heightMetres)} ${t("unit-cm")})`}
             onChange={({ checked }) => preserveUserHeight.set(checked)}
           />
           <Text class="text-(length:--type-xs) text-muted-foreground">
@@ -274,7 +335,7 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
               accessibilityLabel={t("reset-full")}
               label={fullResetCountdown.counting() ? `${fullResetCountdown.counting()!.secondsLeft}s` : t("reset-full")}
               busy={fullResetPending()}
-              disabled={fullResetPending()}
+              disabled={fullResetPending() || action.busy() || (!fullResetCountdown.counting() && !!ab()?.readiness.busyOtherCalibration)}
               onPress={runFullReset}
             />
           </View>
@@ -287,10 +348,10 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
             <Text class="text-(length:--type-base) font-semibold text-card-foreground">
               {t("calibration-autobone-recording-title")}
             </Text>
-            <Badge
-              status="info"
-              label={t(`calibration-autobone-recording-phase-${rec().subPhase}`)}
-            />
+            <Text accessibilityLiveRegion="polite" class="text-(length:--type-lg) font-semibold text-foreground">
+              {direction()}
+            </Text>
+            <StepMotionGuide motion={cueMotion[cue()]} label={direction()} replayLabel={t("step_mounting-replay")} />
             <Progress
               value={Math.min(100, Math.max(0, rec().progressRatio * 100))}
               accessibilityLabel={t("calibration-autobone-recording-title")}
@@ -426,6 +487,11 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
               </Text>
             </If>
 
+            <If when={readyEstimates().some((est) => est.support === "priorGuided" || est.support === "clamped")}>
+              <Text class="text-(length:--type-sm) text-warning-text">
+                {t("calibration-autobone-review-weak")}
+              </Text>
+            </If>
             <View class="gap-1.5">
               <Each of={readyEstimates()} key={(est) => est.bone}>
                 {(est) => <EstimateRow estimate={est()} t={t} />}
@@ -465,28 +531,14 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
           <Text class="text-(length:--type-base) font-semibold text-card-foreground">
             {t("calibration-autobone-failure-title")}
           </Text>
-          <Badge
-            status="error"
-            label={t(`calibration-autobone-failure-${ab()?.failure ?? "WorkerFailed"}`)}
-          />
-          <View class="flex-row flex-wrap gap-2">
-            <ReadinessBadge
-              ready={ab()?.readiness.hasHeadPosition ?? false}
-              label={t("calibration-autobone-readiness-head_pos")}
-            />
-            <ReadinessBadge
-              ready={ab()?.readiness.hasHeadRotation ?? false}
-              label={t("calibration-autobone-readiness-head_rot")}
-            />
-            <ReadinessBadge
-              ready={ab()?.readiness.hasTorso ?? false}
-              label={t("calibration-autobone-readiness-torso")}
-            />
-            <ReadinessBadge
-              ready={ab()?.readiness.hasLegs ?? false}
-              label={t("calibration-autobone-readiness-legs")}
-            />
-          </View>
+          <Text accessibilityLiveRegion="polite" class="text-(length:--type-sm) text-destructive">
+            {t(`calibration-autobone-failure-${ab()?.failure ?? "WorkerFailed"}`)}
+          </Text>
+          <If when={ab()?.failure === "InsufficientMovement" || ab()?.failure === "ContactInconsistent"}>
+            <Text class="text-(length:--type-sm) text-foreground">{t("calibration-autobone-guide-step_1")}</Text>
+            <Text class="text-(length:--type-sm) text-foreground">{t("calibration-autobone-guide-step_2")}</Text>
+            <Text class="text-(length:--type-sm) text-foreground">{t("calibration-autobone-guide-step_3")}</Text>
+          </If>
           <View class="flex-row flex-wrap gap-2 pt-1">
             <Button
               testID="autobone-retry"
@@ -526,12 +578,14 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
             label={t("onboarding-user_height-manual-proportions")}
             onPress={() => props.router.navigate("/onboarding/body-proportions/manual")}
           />
-          <Button
-            size="sm"
-            variant="ghost"
-            label={t("calibration-autobone-scaled")}
-            onPress={() => props.router.navigate("/onboarding/body-proportions/scaled")}
-          />
+          <If when={phase() === "ready" && ab()?.readiness.isReady}>
+            <Button
+              size="sm"
+              variant="ghost"
+              label={t("calibration-autobone-scaled")}
+              onPress={() => props.router.navigate("/onboarding/body-proportions/scaled")}
+            />
+          </If>
         </View>
         <If when={props.onNext}>
           <Button
@@ -551,7 +605,7 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
       else={
         <CalibrationLayout
           title={t("onboarding-automatic_proportions-title")}
-          description={t("onboarding-automatic_proportions-description")}
+          description={phase() === "idle" || phase() === "failed" ? t("calibration-autobone-intro") : undefined}
         >
           {content}
         </CalibrationLayout>
@@ -563,7 +617,9 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
             <Text role="header" class="text-(length:--type-xl) font-semibold text-foreground">
               {t("onboarding-automatic_proportions-title")}
             </Text>
-            <Text class="text-muted-foreground">{t("onboarding-automatic_proportions-description")}</Text>
+            <If when={phase() === "idle" || phase() === "failed"}>
+              <Text class="text-muted-foreground">{t("calibration-autobone-intro")}</Text>
+            </If>
           </View>
           {content}
         </Scroll>

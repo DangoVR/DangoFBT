@@ -399,6 +399,9 @@ impl MacViewportState {
         if self.dirty || self.camera_settling {
             return true;
         }
+        if let Some(playing) = self.presenter.guide_playing() {
+            return playing;
+        }
         let Some(engine) = try_shared_engine_handle() else {
             return false;
         };
@@ -434,6 +437,19 @@ impl MacViewportState {
         let text = value.and_then(Value::as_str);
         let mut preferences = self.presenter.preferences();
         match name {
+            "guideMotion" => {
+                if !self.presenter.set_guide_motion(text) {
+                    return false;
+                }
+                self.reset_camera();
+                return true;
+            }
+            "guidePlaying" => {
+                let playing = value.and_then(Value::as_bool).unwrap_or(false);
+                let changed = self.presenter.set_guide_playing(playing);
+                self.dirty |= changed;
+                return changed;
+            }
             "scene" => {
                 let scene = if text == Some("imu") {
                     Scene::Imu
@@ -554,6 +570,9 @@ impl MacViewportState {
 
     fn reset_camera(&mut self) {
         match self.scene {
+            Scene::Skeleton if self.presenter.guide_playing().is_some() => {
+                self.camera = OrbitCamera::new_guide();
+            }
             Scene::Skeleton => {
                 let preset = self.presenter.preferences().camera_preset;
                 if let Some(pose) = self.presenter.latest_staged_pose() {
@@ -608,7 +627,12 @@ impl MacViewportState {
             .last_tick
             .replace(now)
             .map_or(FRAME_INTERVAL, |last| now - last);
-        if !self.paused {
+        let guide = self.presenter.guide_playing();
+        if let Some(playing) = guide {
+            if !self.paused && (playing || self.dirty) {
+                self.dirty |= self.presenter.refresh_guide(now);
+            }
+        } else if !self.paused {
             if let Some(engine) = try_shared_engine_handle() {
                 if self.scene == Scene::Skeleton
                     && self
@@ -689,7 +713,11 @@ impl MacViewportState {
                             let pose = self.presenter.staged_pose(id).unwrap_or(&self.rest);
                             gpu.submit_skeleton_rgba(
                                 pose,
-                                self.standing_height,
+                                if guide.is_some() {
+                                    slimevr_viewport::guide::HEIGHT_M
+                                } else {
+                                    self.standing_height
+                                },
                                 preferences.skeleton_style,
                                 &self.camera,
                                 target,

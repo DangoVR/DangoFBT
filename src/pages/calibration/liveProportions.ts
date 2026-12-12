@@ -1,6 +1,6 @@
 import { cleanup, computed, effect, Picker, signal } from "nsh";
 import { SlimeEngineSession } from "slimevr-native";
-import type { EngineStore, ProfileEpoch } from "../../store";
+import type { Bone, EngineStore, ProfileEpoch } from "../../store";
 import type {
   ProportionBone,
   ProportionGroup,
@@ -11,7 +11,8 @@ import type {
   ProportionsUpdate,
 } from "./BodyProportionsManualPage";
 import type { HeightCalibrationState } from "./BodyProportionsScaledPage";
-import type { StepMountingState } from "./StepMountingPage";
+import type { StepIssue, StepMotion, StepMountingState } from "./StepMountingPage";
+import type { MountingAvailability } from "./CalibrationLayout";
 
 export type AutoBoneAvailability = "available" | "unavailable";
 export type AutoBonePhase = "idle" | "recording" | "processing" | "ready" | "failed";
@@ -165,9 +166,12 @@ const VALID_HEIGHT_STATUSES = new Set<HeightCalibrationState["status"]>([
 ]);
 
 const VALID_STEP_STATUSES = new Set<StepMountingState["status"]>([
-  "None", "WaitingForMovement", "Recording", "NeedMoreMovement", "Processing", "Done", "Canceled",
-  "ErrorNoData", "ErrorThresholdExceeded", "ErrorTimeout",
+  "None", "WaitingForMovement", "Recording", "NeedMoreMovement", "Processing", "Done", "Partial", "Canceled",
+  "ErrorNoData", "ErrorThresholdExceeded", "ErrorTimeout", "ErrorHeadTracking",
 ]);
+const VALID_STEP_MOTIONS = new Set<StepMotion>(["Stand", "Step", "Bend", "Heels", "Arms", "Lean"]);
+const VALID_STEP_ISSUES = new Set<StepIssue>(["Pending", "Missing", "Gap", "Moving", "Weak", "Inconsistent", "Ready", "Applied", "Unavailable"]);
+const VALID_MOUNTING_AVAILABILITY = new Set<MountingAvailability>(["Available", "NeedsFullReset", "NoTrackers", "NeedsPositionalHead"]);
 
 const VALID_AUTOBONE_PHASES = new Set<AutoBonePhase>(["idle", "recording", "processing", "ready", "failed"]);
 const VALID_AUTOBONE_SUBPHASES = new Set<AutoBoneRecordingSubPhase>(["startNeutral", "moving", "endNeutral"]);
@@ -375,9 +379,23 @@ export function parseUserProportionsSnapshot(raw: unknown): UserProportionsSnaps
   if (obj.stepMounting && typeof obj.stepMounting === "object") {
     const sm = obj.stepMounting as Record<string, unknown>;
     if (typeof sm.status === "string" && VALID_STEP_STATUSES.has(sm.status as StepMountingState["status"])) {
+      const bones: { bone: Bone; issue: StepIssue }[] = [];
+      if (Array.isArray(sm.bones)) {
+        for (const entry of sm.bones) {
+          if (!entry || typeof entry !== "object") continue;
+          const row = entry as Record<string, unknown>;
+          if (typeof row.bone === "string" && typeof row.issue === "string" && VALID_STEP_ISSUES.has(row.issue as StepIssue)) {
+            bones.push({ bone: row.bone as Bone, issue: row.issue as StepIssue });
+          }
+        }
+      }
       stepMounting = {
         status: sm.status as StepMountingState["status"],
-        attemptId: typeof sm.attemptId === "number" ? sm.attemptId : undefined,
+        attemptId: typeof sm.attemptId === "number" && Number.isSafeInteger(sm.attemptId) ? sm.attemptId : undefined,
+        motion: typeof sm.motion === "string" && VALID_STEP_MOTIONS.has(sm.motion as StepMotion) ? sm.motion as StepMotion : undefined,
+        needsFullReset: typeof sm.needsFullReset === "boolean" ? sm.needsFullReset : undefined,
+        availability: typeof sm.availability === "string" && VALID_MOUNTING_AVAILABILITY.has(sm.availability as MountingAvailability) ? sm.availability as MountingAvailability : undefined,
+        bones,
       };
     }
   }
@@ -489,7 +507,10 @@ async function defaultPickImportFile(): Promise<string | null> {
 function sameStepMounting(a: StepMountingState | null, b: StepMountingState | null): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
-  return a.status === b.status && a.attemptId === b.attemptId;
+  if (a.status !== b.status || a.attemptId !== b.attemptId || a.motion !== b.motion || a.needsFullReset !== b.needsFullReset || a.availability !== b.availability) return false;
+  const left = a.bones ?? [];
+  const right = b.bones ?? [];
+  return left.length === right.length && left.every((row, index) => row.bone === right[index].bone && row.issue === right[index].issue);
 }
 
 function sameHeightCalibration(a: HeightCalibrationState | null, b: HeightCalibrationState | null): boolean {

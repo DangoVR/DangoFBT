@@ -52,11 +52,23 @@ impl OrbitCamera {
         }
     }
 
+    /// A fixed three-quarter view keeps the floor and the whole stride in frame.
+    #[must_use]
+    pub fn new_guide() -> Self {
+        let height = crate::guide::HEIGHT_M;
+        let mut camera = Self::new(CameraPreset::CompletionDefault, height);
+        camera.target = [0.0, height * 0.48, -0.15];
+        // From the trailing side, the planted foot never occludes the lead foot.
+        camera.eye = math::add(camera.target, [4.2, 1.25, -2.75]);
+        camera.follow_locked = false;
+        camera
+    }
+
     /// Starts at `[0, 0, 7]` facing the origin with the IMU visualizer's 60-degree vertical FOV.
     #[must_use]
     pub fn new_imu() -> Self {
-        let lens_zoom = (FOV_Y_DEGREES.to_radians() * 0.5).tan()
-            / (IMU_FOV_Y_DEGREES.to_radians() * 0.5).tan();
+        let lens_zoom =
+            (FOV_Y_DEGREES.to_radians() * 0.5).tan() / (IMU_FOV_Y_DEGREES.to_radians() * 0.5).tan();
         Self {
             preset: CameraPreset::CompletionDefault,
             eye: IMU_HOME_EYE,

@@ -11,6 +11,7 @@ pub mod camera;
 pub mod frame;
 #[cfg(feature = "gpu")]
 pub mod gpu_renderer;
+pub mod guide;
 pub mod imu_scene;
 pub mod shaders;
 pub mod skeleton_scene;

@@ -1,14 +1,22 @@
-import { computed, effect, signal, Text, View, type JSX } from "nsh";
+import { computed, effect, Scroll, signal, Text, View, type JSX } from "nsh";
 import { createResetCountdown, type ResetCountdownAudio } from "../../lib/resetCountdown";
-import type { Translate } from "../../store";
-import { Button, Card, Dialog, Progress } from "../../ui";
+import type { Bone, Translate } from "../../store";
+import { Button, Card, Dialog } from "../../ui";
 import { CalibrationError, CalibrationLayout, createCalibrationAction, goBack, goNext, MountingPreparation, mountingBlocker, type CalibrationPageProps, type MountingAvailability } from "./CalibrationLayout";
+import { StepMotionGuide } from './StepMotionGuide';
+
+export type StepMotion = "Stand" | "Step" | "Bend" | "Heels" | "Arms" | "Lean";
+export type StepIssue = "Pending" | "Missing" | "Gap" | "Moving" | "Weak" | "Inconsistent" | "Ready" | "Applied" | "Unavailable";
 
 export interface StepMountingState {
-  readonly status: "None" | "WaitingForMovement" | "Recording" | "NeedMoreMovement" | "Processing" | "Done" | "Canceled"
-    | "ErrorNoData" | "ErrorThresholdExceeded" | "ErrorTimeout";
-  /** Stable across updates in one run and distinct for the next run. */
+  readonly status: "None" | "WaitingForMovement" | "Recording" | "NeedMoreMovement" | "Processing" | "Done" | "Partial" | "Canceled"
+    | "ErrorNoData" | "ErrorThresholdExceeded" | "ErrorTimeout" | "ErrorHeadTracking";
+  /** Stable across updates in one run and distinct for the next admitted run. */
   readonly attemptId?: number;
+  readonly motion?: StepMotion;
+  readonly needsFullReset?: boolean;
+  readonly availability?: MountingAvailability;
+  readonly bones?: readonly { readonly bone: Bone; readonly issue: StepIssue }[];
 }
 
 export interface StepMountingPageProps extends CalibrationPageProps {
@@ -22,64 +30,134 @@ export interface StepMountingPageProps extends CalibrationPageProps {
 }
 
 const statusText = {
-  WaitingForMovement: "step_mounting-instructions-WAITING_FOR_MOVEMENT",
   Recording: "step_mounting-instructions-RECORDING",
-  NeedMoreMovement: "step_mounting-instructions-NEED_MORE_MOVEMENT",
   Processing: "step_mounting-instructions-PROCESSING",
-  Done: "onboarding-automatic_mounting-done-title",
   ErrorNoData: "step_mounting-status-ERROR_NO_DATA",
-  ErrorThresholdExceeded: "step_mounting-status-ERROR_THRESHOLD_EXCEEDED",
+  ErrorThresholdExceeded: "step_mounting-error-directions",
   ErrorTimeout: "step_mounting-status-ERROR_TIMEOUT",
+  ErrorHeadTracking: "step_mounting-status-ERROR_HEAD_TRACKING",
 } as const;
-
-const progressByStatus = { WaitingForMovement: 0, Recording: 100 / 3, NeedMoreMovement: 50, Processing: 200 / 3, Done: 100 } as const;
 
 function isRunning(status: StepMountingState["status"] | undefined) {
   return status === "WaitingForMovement" || status === "Recording" || status === "NeedMoreMovement" || status === "Processing";
 }
 
+function isTerminal(status: StepMountingState["status"] | undefined) {
+  return status === "Done" || status === "Partial";
+}
+
+function appliedCount(state: StepMountingState | null | undefined) {
+  return state?.bones?.filter((bone) => bone.issue === "Applied").length ?? 0;
+}
+
+/** Shared live instructions and per-body results for inline and quick-reset calibration. */
 function StepMountingProgress(props: { state: StepMountingState | (() => StepMountingState); t: Translate }) {
   const current = () => (typeof props.state === "function" ? props.state() : props.state);
-  const progress = () => {
-    const status = current().status;
-    return status in progressByStatus
-      ? progressByStatus[status as keyof typeof progressByStatus]
-      : null;
-  };
+  const motion = () => current().motion ?? "Stand";
+  const bones = () => current().bones ?? [];
+  const terminal = () => isTerminal(current().status);
+  const finished = () => !isRunning(current().status) && current().status !== "None";
+  const applied = () => appliedCount(current());
+  const ready = () => bones().filter((bone) => bone.issue === "Ready").length;
+  const showGuide = () => isRunning(current().status) && current().status !== "Processing";
+  const motionDescription = () => props.t(current().status === "NeedMoreMovement" && motion() === "Step"
+    ? "step_mounting-motion-Step-again"
+    : `step_mounting-motion-${motion()}-description`);
 
   function message() {
     const status = current().status;
     if (status === "None") return null;
     if (status === "Canceled") return props.t("calibration-mounting-step_canceled");
-    return props.t(statusText[status]);
+    if (terminal()) {
+      if (applied() === 0) return props.t("step_mounting-result-none");
+      return props.t(status === "Partial" ? "step_mounting-result-partial" : "step_mounting-result-applied", { applied: applied(), total: bones().length });
+    }
+    if (status === "WaitingForMovement" || status === "NeedMoreMovement") return props.t(`step_mounting-motion-${motion()}-title`);
+    return props.t(statusText[status as keyof typeof statusText]);
   }
 
   return (
-    <View class="min-h-14 gap-2">
-      <If when={progress() !== null}>
-        <Progress value={progress() ?? 0} accessibilityLabel={props.t("step_mounting-title")} />
+    <View testID="step-mounting-progress" class="min-w-0 gap-4">
+      <Text testID="step-mounting-instruction" accessibilityLiveRegion="polite" class={current().status.startsWith("Error") ? "font-semibold text-destructive" : "font-semibold text-foreground"}>{message()}</Text>
+      <If when={showGuide()}>
+        <View class="min-w-0 gap-3">
+          <StepMotionGuide motion={motion()} label={motionDescription()} replayLabel={props.t("step_mounting-replay")} />
+          <Text class="text-foreground">{motionDescription()}</Text>
+          <If when={current().status === "WaitingForMovement" && motion() === "Stand"}>
+            <Text class="text-muted-foreground">{props.t("step_mounting-space")}</Text>
+          </If>
+          <If when={current().status === "NeedMoreMovement"}>
+            <Text class="text-muted-foreground">{props.t("step_mounting-follow-next")}</Text>
+          </If>
+          <Text class="text-muted-foreground">{props.t("step_mounting-keep-facing")}</Text>
+        </View>
       </If>
-      <Text accessibilityLiveRegion="polite" class={current().status.startsWith("Error") ? "text-destructive" : "text-foreground"}>{message()}</Text>
+      <If when={bones().length > 0}>
+        <View class="gap-2">
+          <Text accessibilityLiveRegion="polite" class="text-muted-foreground">{props.t(finished() ? "step_mounting-body-results" : "step_mounting-body-progress", { ready: ready(), total: bones().length })}</Text>
+          <Each of={bones()} key={(bone) => bone.bone}>
+            {(bone) => (
+              <View testID={`step-body-${bone().bone}`} class="flex-row flex-wrap items-baseline gap-x-3 gap-y-1 border-t border-border pt-2">
+                <Text class="min-w-28 flex-1 text-foreground">{props.t(`body_part-${bone().bone.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase()}`)}</Text>
+                <Text class="min-w-0 shrink text-(length:--type-sm) text-muted-foreground">{props.t(finished() && bone().issue !== "Applied" ? `step_mounting-unapplied-${bone().issue}` : `step_mounting-issue-${bone().issue}`)}</Text>
+              </View>
+            )}
+          </Each>
+        </View>
+      </If>
+      <If when={terminal() && applied() > 0}>
+        <View testID="step-mounting-verification" class="gap-2">
+          <Text class="font-semibold text-foreground">{props.t("step_mounting-verify-title")}</Text>
+          <Text class="text-foreground">{props.t("step_mounting-verify-description")}</Text>
+        </View>
+      </If>
     </View>
   );
 }
 
-/** Start Step Mounting and follow the engine-reported movement, recording and processing phases. */
+/** Start upright, follow one motion at a time, and continue only after actual calibration writes. */
 export function StepMountingPage(props: StepMountingPageProps) {
   const action = createCalibrationAction();
-  const requested = signal(false);
-  const t = (key: string) => props.store.t(key);
-  const running = () => isRunning(props.stepMounting?.status);
-  const status = () => props.stepMounting?.status;
+  const requestedAfter = signal<number | null>(null);
+  const observedAttempt = signal<number | null>(null);
+  const t: Translate = (key, args) => props.store.t(key, args);
+  const availability = () => {
+    const shared = props.stepMounting?.availability ?? props.mountingAvailability;
+    if (shared === "NoTrackers" || shared === "NeedsPositionalHead") return shared;
+    if (props.stepMounting?.needsFullReset !== undefined) return props.stepMounting.needsFullReset ? "NeedsFullReset" : "Available";
+    return shared;
+  };
+  const current = () => {
+    const state = props.stepMounting;
+    if (!state) return null;
+    if (requestedAfter() !== null && (state.attemptId ?? 0) === requestedAfter()) return null;
+    if (!isRunning(state.status) && observedAttempt() !== (state.attemptId ?? 0)) return null;
+    return state;
+  };
+  const running = () => isRunning(props.stepMounting?.status) || requestedAfter() !== null;
+  const status = () => current()?.status;
+  const successful = () => isTerminal(status()) && appliedCount(current()) > 0;
+  const counting = () => fullResetCountdown.counting() !== null;
+
+  effect(() => {
+    const state = props.stepMounting;
+    if (!state) return;
+    const attempt = state.attemptId ?? 0;
+    if (isRunning(state.status) || (requestedAfter() !== null && attempt !== requestedAfter())) {
+      if (observedAttempt() !== attempt) observedAttempt.set(attempt);
+      if (requestedAfter() !== null) requestedAfter.set(null);
+    }
+  });
 
   async function start() {
-    if (running() || mountingBlocker(props.mountingAvailability)) return;
-    requested.set(await action.run(() => props.store.requestReset({ kind: "MountingStep" }), "Couldn't start step mounting."));
+    if (running() || counting() || availability() === undefined || mountingBlocker(availability())) return;
+    requestedAfter.set(props.stepMounting?.attemptId ?? 0);
+    if (!await action.run(() => props.store.requestReset({ kind: "MountingStep" }), t("step_mounting-error-start"))) requestedAfter.set(null);
   }
 
   async function cancel() {
     if (!props.onCancelStepMounting) return;
-    await action.run(props.onCancelStepMounting, "Couldn't cancel step mounting.");
+    if (await action.run(props.onCancelStepMounting, t("step_mounting-error-cancel"))) requestedAfter.set(null);
   }
 
   const fullResetCountdown = createResetCountdown<"Full">();
@@ -87,60 +165,76 @@ export function StepMountingPage(props: StepMountingPageProps) {
   function triggerFullReset() {
     if (running() || action.busy()) return;
     action.error.set(null);
+    observedAttempt.set(null);
     const delayMs = typeof props.fullResetDelayMs === "function"
       ? (props.fullResetDelayMs() ?? 3_000)
       : (props.fullResetDelayMs ?? 3_000);
     fullResetCountdown.start(
       "Full",
       delayMs,
-      () => { void action.run(() => props.store.requestReset({ kind: "Full" }), "Couldn't run a full reset."); },
+      () => { void action.run(() => props.store.requestReset({ kind: "Full" }), t("step_mounting-error-reset")); },
       { audio: props.audio, soundType: "full" },
     );
   }
 
   return (
-    <CalibrationLayout title={t("onboarding-step_mounting-title")} description={t("mounting_method-step-description")}>
+    <CalibrationLayout title={t("onboarding-step_mounting-title")} description={t("step_mounting-intro")}>
       <Card>
-        <MountingPreparation
-          store={props.store}
-          availability={props.mountingAvailability}
-          disabled={running() || action.busy()}
-          fullResetCountdownSeconds={fullResetCountdown.counting()?.secondsLeft ?? null}
-          onFullReset={triggerFullReset}
-        />
-        <If when={status() !== undefined && status() !== "None" ? props.stepMounting : null} else={
-          <View class="gap-2">
-            <Text class="text-foreground">{t("calibration-mounting-step_hint")}</Text>
-            <If when={requested()}>
-              <Text accessibilityLiveRegion="polite" class="text-muted-foreground">{t("calibration-mounting-step_no_progress")}</Text>
-            </If>
+        <If when={!running() && !current()}>
+          <Text class="text-foreground">{t("step_mounting-space")}</Text>
+          <View class="min-w-0 gap-4 sm:flex-row sm:items-center">
+            <View class="w-full sm:w-56 sm:shrink-0">
+              <StepMotionGuide motion="Step" label={t("step_mounting-motion-Step-description")} replayLabel={t("step_mounting-replay")} />
+            </View>
+            <View class="min-w-0 flex-1 gap-2">
+              <Text class="text-foreground">{t("step_mounting-motion-Step-description")}</Text>
+              <Text class="text-muted-foreground">{t("step_mounting-stance")}</Text>
+            </View>
           </View>
+        </If>
+        <If when={!running()}>
+          <If when={availability() !== undefined} else={<Text class="text-muted-foreground">{t("step_mounting-checking")}</Text>}>
+            <MountingPreparation
+              store={props.store}
+              availability={availability()}
+              disabled={action.busy()}
+              fullResetCountdownSeconds={fullResetCountdown.counting()?.secondsLeft ?? null}
+              onFullReset={triggerFullReset}
+            />
+          </If>
+          <If when={availability() === "Available" && !successful()}>
+            <Text testID="step-mounting-ready" class="text-muted-foreground">{t("step_mounting-ready")}</Text>
+          </If>
+        </If>
+        <If when={running() && props.onCancelStepMounting}>
+          <Button class="self-start" label={t("step_mounting-cancel")} busy={action.busy()} onPress={() => { void cancel(); }} />
+        </If>
+        <If when={current()} else={
+          <If when={requestedAfter() !== null}>
+            <Text accessibilityLiveRegion="polite" class="text-foreground">{t("calibration-mounting-step_no_progress")}</Text>
+          </If>
         }>
-          {(state) => <StepMountingProgress state={state()} t={t} />}
+          {(state) => <StepMountingProgress state={state} t={t} />}
         </If>
         <CalibrationError message={action.error()} />
         <View class="flex-row flex-wrap gap-2">
-          <If when={running()} else={
+          <If when={!running()}>
             <Button
               testID="start-step-mounting"
-              variant={status() === "Done" ? "secondary" : "primary"}
-              label={status() === "Done" || status()?.startsWith("Error") ? t("step_mounting-retry") : t("calibration-mounting-step_start")}
+              variant={successful() ? "secondary" : "primary"}
+              label={successful() ? t("step_mounting-start-new") : status()?.startsWith("Error") ? t("step_mounting-retry") : t("calibration-mounting-step_start")}
               busy={action.busy()}
-              disabled={mountingBlocker(props.mountingAvailability) !== null}
+              disabled={counting() || availability() === undefined || mountingBlocker(availability()) !== null}
               onPress={() => { void start(); }}
             />
-          }>
-            <If when={props.onCancelStepMounting}>
-              <Button label={t("step_mounting-cancel")} busy={action.busy()} onPress={() => { void cancel(); }} />
-            </If>
           </If>
-          <If when={status() === "Done"}>
+          <If when={successful()}>
             <Button variant="primary" label={t(props.alonePage ? "onboarding-automatic_mounting-return-home" : "step_mounting-next")} onPress={() => goNext(props, "/onboarding/body-proportions/scaled")} />
           </If>
         </View>
       </Card>
       {typeof props.skeletonSlot === "function" ? props.skeletonSlot() : props.skeletonSlot}
-      <Button class="self-start" icon="arrow-left" label={t("onboarding-previous_step")} onPress={() => goBack(props, "/onboarding/mounting/choose")} />
+      <Button class="self-start" disabled={running()} icon="arrow-left" label={t("onboarding-previous_step")} onPress={() => goBack(props, "/onboarding/mounting/choose")} />
     </CalibrationLayout>
   );
 }
@@ -154,34 +248,41 @@ export interface StepMountingProgressModalProps {
   onRetry?: () => void | Promise<void>;
 }
 
-/** Shows the same authoritative Step Mounting status for resets started elsewhere in the app. */
+/** Quick-reset guidance remains open for applied results and never reopens a dismissed run. */
 export function StepMountingProgressModal(props: StepMountingProgressModalProps) {
   const action = createCalibrationAction();
   const dismissed = signal<string | null>(null);
-  let lastRunKey: string | null = null;
-  const running = computed(() => isRunning(props.state?.status));
-  const dismissible = () => !running() || !props.onCancel;
-  const outcome = () => props.state ? `${props.state.attemptId ?? ""}:${running() ? "running" : props.state.status}` : null;
-  const open = () =>
-    !props.suppressed
+  const observedAttempt = signal<number | null>(null);
+  const requestedAfter = signal<number | null>(null);
+  let wasRunning = false;
+  const running = computed(() => isRunning(props.state?.status) || requestedAfter() !== null);
+  const outcome = () => props.state ? `${props.state.attemptId ?? 0}:${isRunning(props.state.status) ? "running" : props.state.status}` : null;
+  const open = () => !props.suppressed
     && props.state != null
     && props.state.status !== "None"
     && props.state.status !== "Canceled"
-    && props.state.status !== "Done"
+    && (isRunning(props.state.status) || observedAttempt() === (props.state.attemptId ?? 0))
     && outcome() !== dismissed();
+  const dismissible = () => !running();
 
   effect(() => {
     const state = props.state;
-    const currentOutcome = outcome();
-    const runKey = state && isRunning(state.status) ? `${state.attemptId ?? ""}` : null;
+    const active = isRunning(state?.status);
     if (props.suppressed) {
-      if (currentOutcome !== null) dismissed.set(currentOutcome);
-    } else if (runKey !== null && runKey !== lastRunKey) {
-      dismissed.set(null);
+      dismissed.set(outcome());
+    } else if (state && active) {
+      if (!wasRunning || observedAttempt() !== (state.attemptId ?? 0)) dismissed.set(null);
+      if (observedAttempt() !== (state.attemptId ?? 0)) observedAttempt.set(state.attemptId ?? 0);
     }
-    lastRunKey = runKey;
-    action.error.set(null);
+    if (state && requestedAfter() !== null && (state.attemptId ?? 0) !== requestedAfter()) requestedAfter.set(null);
+    wasRunning = active;
   });
+
+  async function retry() {
+    if (!props.onRetry || running()) return;
+    requestedAfter.set(props.state?.attemptId ?? 0);
+    if (!await action.run(props.onRetry, props.t("step_mounting-error-start"))) requestedAfter.set(null);
+  }
 
   return (
     <Dialog
@@ -191,23 +292,25 @@ export function StepMountingProgressModal(props: StepMountingProgressModalProps)
       closeOnBackdropPress={dismissible() && !action.busy()}
       onOpenChange={(event) => { if (!event.open && dismissible() && !action.busy()) dismissed.set(outcome()); }}
       accessibilityLabel={props.t("step_mounting-title")}
-      class="max-w-md"
+      class="max-w-lg max-h-[90%]"
     >
       <View class="gap-4">
         <Text role="header" class="text-(length:--type-lg) font-semibold text-foreground">{props.t("step_mounting-title")}</Text>
-        <If when={props.state != null}>
-          <StepMountingProgress state={() => props.state!} t={props.t} />
-        </If>
-        <CalibrationError message={action.error()} />
+        <Scroll class="min-h-0 max-h-96 shrink" contentClass="gap-4">
+          <If when={props.state != null && requestedAfter() === null} else={<Text class="text-foreground">{props.t("calibration-mounting-step_no_progress")}</Text>}>
+            <StepMountingProgress state={() => props.state!} t={props.t} />
+          </If>
+          <CalibrationError message={action.error()} />
+        </Scroll>
         <View class="flex-row flex-wrap justify-end gap-2">
           <If when={dismissible()}>
             <Button label={props.t("step_mounting-close")} disabled={action.busy()} onPress={() => dismissed.set(outcome())} />
           </If>
           <If when={running() ? props.onCancel : null}>
-            {(cancel) => <Button label={props.t("step_mounting-cancel")} busy={action.busy()} onPress={() => { void action.run(cancel(), "Couldn't cancel step mounting."); }} />}
+            {(cancel) => <Button label={props.t("step_mounting-cancel")} busy={action.busy()} onPress={() => { void action.run(cancel(), props.t("step_mounting-error-cancel")).then((canceled) => { if (canceled) requestedAfter.set(null); }); }} />}
           </If>
-          <If when={props.state?.status.startsWith("Error") ? props.onRetry : null}>
-            {(retry) => <Button variant="primary" label={props.t("step_mounting-retry")} busy={action.busy()} onPress={() => { void action.run(retry(), "Couldn't retry step mounting."); }} />}
+          <If when={props.state?.status.startsWith("Error") && !running() ? props.onRetry : null}>
+            <Button variant="primary" label={props.t("step_mounting-retry")} busy={action.busy()} onPress={() => { void retry(); }} />
           </If>
         </View>
       </View>

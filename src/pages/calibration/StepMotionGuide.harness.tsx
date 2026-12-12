@@ -1,0 +1,35 @@
+import { colorScheme, host, mount, setColorScheme, signal, Text, View } from "nsh";
+import { Window } from "nsh/desktop";
+import { Button } from "../../ui";
+import { StepMotionGuide, type StepMotionGuideProps } from "./StepMotionGuide";
+
+const motions: StepMotionGuideProps["motion"][] = ["Stand", "Step", "Bend", "Heels", "Arms", "Lean", "HingeShift"];
+const motion = signal<StepMotionGuideProps["motion"]>("Step");
+const labels = {
+  Stand: "Stand upright with both feet flat and arms down. Stay still.",
+  Step: "Step forward, bring your trailing foot alongside, then stand upright with your arms down. Stay still.",
+  HingeShift: "Hinge at the hips, straighten up and shift your weight without stepping.",
+  Bend: "Make a shallow knee bend with your hips back, knees forward and feet flat, then stand upright. Stay still.",
+  Heels: "Lift both heels, keeping your toes on the floor, then lower your heels. Stay still.",
+  Arms: "Raise both straight arms forward and up, then lower them to your sides. Stay still.",
+  Lean: "Tip your torso forward at your hips, keeping your feet flat, then stand upright with your arms down. Stay still.",
+};
+
+host.on<StepMotionGuideProps["motion"]>("motion", (next) => motion.set(next));
+
+mount(() => (
+  <Window id="main" title="Movement examples">
+    <View class="flex-1 gap-4 bg-background p-4">
+      <View class="flex-row flex-wrap gap-2">
+        <Each of={motions} key={(name) => name}>
+          {(name) => <Button label={name()} onPress={() => motion.set(name())} />}
+        </Each>
+        <Button label="Light / dark" onPress={() => setColorScheme(colorScheme() === "dark" ? "light" : "dark")} />
+      </View>
+      <View class="w-full max-w-96 self-center gap-2">
+        <Text class="text-(length:--type-base) text-foreground">{labels[motion()]}</Text>
+        <StepMotionGuide motion={motion()} label={labels[motion()]} replayLabel="Replay example" />
+      </View>
+    </View>
+  </Window>
+));

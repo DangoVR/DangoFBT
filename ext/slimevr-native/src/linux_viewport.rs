@@ -200,6 +200,19 @@ impl NativeComponent for SlimeViewportComponent {
                     state.reset_camera();
                 }
             }
+            "guideMotion" => {
+                if state.presenter.set_guide_motion(text) {
+                    state.reset_camera();
+                }
+            }
+            "guidePlaying" => {
+                if state
+                    .presenter
+                    .set_guide_playing(value.and_then(Value::as_bool).unwrap_or(false))
+                {
+                    state.dirty = true;
+                }
+            }
             "preset" | "cameraPreset" => {
                 state.set_preset(parse_preset(text).unwrap_or(CameraPreset::DesktopSidebar))
             }
@@ -548,6 +561,10 @@ impl ViewportState {
 
     fn reset_camera(&mut self) {
         match self.scene {
+            Scene::Skeleton if self.presenter.guide_playing().is_some() => {
+                self.camera = OrbitCamera::new_guide();
+                self.standing_height = slimevr_viewport::guide::HEIGHT_M;
+            }
             Scene::Skeleton => {
                 let preset = self.presenter.preferences().camera_preset;
                 if let Some(pose) = self.presenter.latest_staged_pose() {
@@ -645,7 +662,11 @@ impl ViewportState {
             .last_tick
             .replace(now)
             .map_or(FRAME_INTERVAL, |last| now - last);
-        if !self.paused {
+        if self.presenter.guide_playing().is_some() {
+            if !self.paused {
+                self.dirty |= self.presenter.refresh_guide(now);
+            }
+        } else if !self.paused {
             if let Some(engine) = try_shared_engine_handle() {
                 if self.scene == Scene::Skeleton
                     && self

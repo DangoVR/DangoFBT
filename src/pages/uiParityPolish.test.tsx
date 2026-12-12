@@ -731,7 +731,7 @@ test("Setup Wizard hides shell chrome and occupies the full window width", async
   expect(stepper!.width).toBe(1280);
 });
 
-test("StepMountingProgressModal auto-closes on Done and suppresses stale errors from the step page", async () => {
+test("StepMountingProgressModal keeps applied results visible and suppresses stale outcomes from the step page", async () => {
   const app = await open("../test/fixtures/stepMountingModal.tsx", {
     width: 960,
     height: 640,
@@ -741,32 +741,30 @@ test("StepMountingProgressModal auto-closes on Done and suppresses stale errors 
   await app.waitFor("id:step-mounting-fixture");
   expect(app.shows("step_mounting-title")).toBe(false);
 
-  // Running phases (including NeedMoreMovement) keep the modal open and show progress instructions.
-  await app.host.send("state", { status: "WaitingForMovement" });
-  await app.waitFor("step_mounting-instructions-WAITING_FOR_MOVEMENT");
+  await app.host.send("state", { status: "WaitingForMovement", motion: "Step" });
+  await app.waitFor("step_mounting-motion-Step-title");
   await app.host.send("state", { status: "Recording" });
   await app.waitFor("step_mounting-instructions-RECORDING");
-  await app.host.send("state", { status: "NeedMoreMovement" });
-  await app.waitFor("step_mounting-instructions-NEED_MORE_MOVEMENT");
+  await app.host.send("state", { status: "NeedMoreMovement", motion: "Bend" });
+  await app.waitFor("step_mounting-motion-Bend-title");
   await app.host.send("state", { status: "Processing" });
   await app.waitFor("step_mounting-instructions-PROCESSING");
 
-  // Completing step mounting automatically closes the modal without manual dismissal.
-  await app.host.send("state", { status: "Done" });
-  expect(app.shows("step_mounting-title")).toBe(false);
+  await app.host.send("state", { status: "Done", bones: [{ bone: "LeftUpperLeg", issue: "Applied" }] });
+  await app.waitFor("step_mounting-result-applied");
+  expect(app.shows("step_mounting-verify-title")).toBe(true);
+  await app.press("step_mounting-close");
 
-  // Errors keep the modal open with Close and Retry; closing dismisses until a new run starts.
-  await app.host.send("state", { status: "WaitingForMovement" });
-  await app.waitFor("step_mounting-instructions-WAITING_FOR_MOVEMENT");
+  await app.host.send("state", { status: "WaitingForMovement", motion: "Stand" });
+  await app.waitFor("step_mounting-motion-Stand-title");
   await app.host.send("state", { status: "ErrorTimeout" });
   await app.waitFor("step_mounting-status-ERROR_TIMEOUT");
   expect(app.shows("step_mounting-retry")).toBe(true);
   await app.press("step_mounting-close");
   expect(app.shows("step_mounting-title")).toBe(false);
 
-  // Starting a fresh run after dismissal opens the modal again; Cancel closes it.
-  await app.host.send("state", { status: "WaitingForMovement" });
-  await app.waitFor("step_mounting-instructions-WAITING_FOR_MOVEMENT");
+  await app.host.send("state", { status: "WaitingForMovement", motion: "Stand" });
+  await app.waitFor("step_mounting-motion-Stand-title");
   await app.press("step_mounting-cancel");
   expect(app.shows("step_mounting-title")).toBe(false);
 
@@ -777,9 +775,8 @@ test("StepMountingProgressModal auto-closes on Done and suppresses stale errors 
   await app.host.send("suppressed", false);
   expect(app.shows("step_mounting-title")).toBe(false);
 
-  // A subsequent run after unsuppressing still opens normally.
-  await app.host.send("state", { status: "WaitingForMovement" });
-  await app.waitFor("step_mounting-instructions-WAITING_FOR_MOVEMENT");
+  await app.host.send("state", { status: "WaitingForMovement", motion: "Stand" });
+  await app.waitFor("step_mounting-motion-Stand-title");
 });
 
 test("BodyAssignmentPage renders separate Controller and Fallback wrist occupants and BodyProportionsManualPage calibrates arms from controllers", async () => {

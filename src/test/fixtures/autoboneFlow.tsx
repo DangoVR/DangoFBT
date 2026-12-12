@@ -1,7 +1,7 @@
 import { mount, signal, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { BodyProportionsAutoPage } from "../../pages/calibration/BodyProportionsAutoPage";
-import type { AutoBoneState } from "../../pages/calibration/liveProportions";
+import type { AutoBoneRecordingProgress, AutoBoneState } from "../../pages/calibration/liveProportions";
 import { createRouter, type EngineStore } from "../../store";
 import { Button } from "../../ui";
 
@@ -58,7 +58,8 @@ const readyFlags = {
   isReady: true,
 };
 
-function makeState(phase: AutoBoneState["phase"], opts?: { canFinishEarly?: boolean; failure?: AutoBoneState["failure"] }): AutoBoneState {
+function makeState(phase: AutoBoneState["phase"], opts?: { recording?: Partial<AutoBoneRecordingProgress>; failure?: AutoBoneState["failure"] }): AutoBoneState {
+  const elapsedSecs = opts?.recording?.elapsedSecs ?? 1;
   return {
     availability: "available",
     phase,
@@ -67,15 +68,16 @@ function makeState(phase: AutoBoneState["phase"], opts?: { canFinishEarly?: bool
     readiness: readyFlags,
     recording: phase === "recording"
       ? {
-          subPhase: opts?.canFinishEarly ? "moving" : "startNeutral",
-          elapsedSecs: opts?.canFinishEarly ? 8.2 : 1.0,
+          subPhase: elapsedSecs < 2 ? "startNeutral" : "moving",
+          elapsedSecs,
           totalSecs: 20,
-          progressRatio: opts?.canFinishEarly ? 0.41 : 0.05,
-          usableFrames: opts?.canFinishEarly ? 380 : 40,
-          hmdExcursionMetres: opts?.canFinishEarly ? 0.23 : 0.01,
-          kneeExcursionDeg: opts?.canFinishEarly ? 32 : 2,
-          canFinishEarly: Boolean(opts?.canFinishEarly),
-          preserveUserHeight: true,
+          progressRatio: elapsedSecs / 20,
+          usableFrames: elapsedSecs * 40,
+          hmdExcursionMetres: 0.01,
+          kneeExcursionDeg: 2,
+          canFinishEarly: false,
+          preserveUserHeight: false,
+          ...opts?.recording,
         }
       : null,
     processing: phase === "processing"
@@ -116,16 +118,24 @@ function AutoBoneFlowFixture() {
   return (
     <View class="flex-1 gap-2 p-2">
       <View class="flex-row flex-wrap gap-1.5">
-        <Button testID="ab-set-processing" label="proc" onPress={() => state.set(makeState("processing"))} />
+        <Button testID="ab-set-missing" label="missing" onPress={() => state.set({
+          ...makeState("idle"), readiness: { ...readyFlags, hasLegs: false, isReady: false },
+        })} />
+        <Button testID="ab-set-idle" label="idle" onPress={() => state.set(makeState("idle"))} />
         <Button testID="ab-set-ready" label="ready" onPress={() => state.set(makeState("ready"))} />
         <Button testID="ab-set-failed" label="failed" onPress={() => state.set(makeState("failed", { failure: "HmdTrackingUnstable" }))} />
-        <Button testID="ab-set-early" label="early" onPress={() => state.set(makeState("recording", { canFinishEarly: true }))} />
+        <Button testID="ab-set-knees" label="knees" onPress={() => state.set(makeState("recording", { recording: { elapsedSecs: 3 } }))} />
+        <Button testID="ab-set-lower" label="lower" onPress={() => state.set(makeState("recording", { recording: { elapsedSecs: 5, kneeExcursionDeg: 25 } }))} />
+        <Button testID="ab-set-lean" label="lean" onPress={() => state.set(makeState("recording", { recording: { elapsedSecs: 8, kneeExcursionDeg: 32, hmdExcursionMetres: 0.23 } }))} />
+        <Button testID="ab-set-return" label="return" onPress={() => state.set(makeState("recording", { recording: { elapsedSecs: 16, kneeExcursionDeg: 32, hmdExcursionMetres: 0.23 } }))} />
+        <Button testID="ab-set-early" label="early" onPress={() => state.set(makeState("recording", { recording: { elapsedSecs: 17, kneeExcursionDeg: 32, hmdExcursionMetres: 0.23, canFinishEarly: true } }))} />
       </View>
-      <View testID="ab-last-action">
+      <View testID="ab-last-action" class="min-h-0 flex-1">
         <BodyProportionsAutoPage
           store={store}
           router={router}
           autobone={state()}
+          heightMetres={1.73}
           onStartAutoBone={async ({ preserveUserHeight, epoch }) => {
             lastLog.set(`start:${preserveUserHeight}:${epoch}`);
             state.set(makeState("recording"));
