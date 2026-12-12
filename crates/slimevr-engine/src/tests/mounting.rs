@@ -1014,41 +1014,214 @@ fn keep_output_on_exit_handoff_restores_hid_calibration_and_invalidates_on_reboo
     assert!(!handoff.is_fresh(1_700_000_300_001));
     let handoff_rt = crate::SessionHandoff::from_json(&handoff.to_json()).unwrap();
 
-    // Restart within TTL with saveMountingReset=false and keepOutputOnExit=true.
-    let mut restarted = TrackingCore::with_snapshot(
-        SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]),
-        &saved_snapshot,
-    );
-    restarted.install_pending_handoff(handoff_rt, ms(0));
-    let mut out2 = Collect::default();
-    let mut ring2 = AdmissionRing::new(64, 8);
     let ch_head2 = channel(3, 0);
     let ch_hip2 = channel(4, 0);
-    admit(&mut ring2, 0, open(ch_head2, TransportOrigin::Driver));
-    admit(&mut ring2, 0, open(ch_hip2, TransportOrigin::HidLegacy));
-    admit(
-        &mut ring2,
-        0,
-        registered(
-            ch_head2,
-            HardwareTrackerId::Driver {
-                hardware_id: "hmd".into(),
+    let restart = |handoff: Option<crate::SessionHandoff>, connected_at: u64| {
+        let mut restarted = TrackingCore::with_snapshot(
+            SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]),
+            &saved_snapshot,
+        );
+        if let Some(handoff) = handoff {
+            restarted.install_pending_handoff(handoff, ms(0));
+        }
+        let mut out2 = Collect::default();
+        let mut ring2 = AdmissionRing::new(64, 8);
+        admit(&mut ring2, 0, open(ch_head2, TransportOrigin::Driver));
+        admit(
+            &mut ring2,
+            0,
+            registered(
+                ch_head2,
+                HardwareTrackerId::Driver {
+                    hardware_id: "hmd".into(),
+                },
+                Some(Bone::Head),
+            ),
+        );
+        admit(
+            &mut ring2,
+            connected_at,
+            open(ch_hip2, TransportOrigin::HidLegacy),
+        );
+        admit(
+            &mut ring2,
+            connected_at,
+            registered(ch_hip2, hip_id.clone(), None),
+        );
+        let sampled_at = connected_at + 10;
+        admit(
+            &mut ring2,
+            sampled_at,
+            raw_sample(
+                ch_head2,
+                sampled_at,
+                [0.0, 0.0, 0.0, 1.0],
+                Some([0.0, 1.7, 0.0]),
+            ),
+        );
+        admit(
+            &mut ring2,
+            sampled_at,
+            raw_sample(ch_hip2, sampled_at, hip_ski.xyzw(), None),
+        );
+        restarted.advance(ring2.seal(ms(sampled_at)), &mut out2);
+        (restarted, out2, ring2)
+    };
+    let hip_rotation = |core: &TrackingCore| {
+        core.project_overview()
+            .trackers
+            .iter()
+            .find(|row| row.identity == TrackerIdentity::Persistent(hip_id.clone()))
+            .unwrap()
+            .rotation_deg
+    };
+    let startup_event = |at_ms, seq, kind| {
+        WorldInput::Ingress(IngressEvent::TrackerEvent {
+            channel: ch_hip2,
+            captured_at: CaptureTime(ms(at_ms)),
+            event: TrackerFirmwareEvent {
+                source: TrackerEventSource::Tracker,
+                boot_nonce: 0xCAFE_BABE,
+                event_seq: seq,
+                kind,
             },
-            Some(Bone::Head),
+        })
+    };
+    let rest_kind = TrackerFirmwareEventKind::TrackerRest {
+        state: TrackerRestState::Rest,
+        detail: TrackerRestDetail::Observed,
+    };
+    let full_reset = slimevr_state::ChecklistStep::FullReset.bit();
+    let (without_handoff, _, _) = restart(None, 24_000);
+    let uncalibrated_rotation = hip_rotation(&without_handoff);
+    assert_ne!(uncalibrated_rotation, pre_restart_rot);
+
+    for (first_kind, wake_delay) in [
+        (
+            TrackerFirmwareEventKind::Power(TrackerPowerPhase::Wake),
+            None,
         ),
-    );
-    admit(&mut ring2, 0, registered(ch_hip2, hip_id.clone(), None));
-    admit(
-        &mut ring2,
-        10,
-        raw_sample(ch_head2, 10, [0.0, 0.0, 0.0, 1.0], Some([0.0, 1.7, 0.0])),
-    );
-    admit(
-        &mut ring2,
-        10,
-        raw_sample(ch_hip2, 10, hip_ski.xyzw(), None),
-    );
-    restarted.advance(ring2.seal(ms(10)), &mut out2);
+        (rest_kind, Some(2_700)),
+        (rest_kind, None),
+        (
+            TrackerFirmwareEventKind::Power(TrackerPowerPhase::Boot),
+            None,
+        ),
+        (
+            TrackerFirmwareEventKind::Power(TrackerPowerPhase::WatchdogReset),
+            None,
+        ),
+    ] {
+        let (mut startup, mut startup_out, mut startup_ring) =
+            restart(Some(handoff_rt.clone()), 24_000);
+        assert_eq!(hip_rotation(&startup), pre_restart_rot);
+        admit(
+            &mut startup_ring,
+            24_020,
+            startup_event(24_020, 1, first_kind),
+        );
+        startup.advance(startup_ring.seal(ms(24_020)), &mut startup_out);
+        let mut resolved_at = 24_020;
+        if first_kind == rest_kind {
+            assert_eq!(startup.checklist_snapshot().pending_bits & full_reset, 0);
+            assert!(startup.export_session_handoff(1_700_000_024_020).is_none());
+            admit(
+                &mut startup_ring,
+                25_020,
+                startup_event(25_020, 2, rest_kind),
+            );
+            startup.advance(startup_ring.seal(ms(25_020)), &mut startup_out);
+            assert_eq!(startup.checklist_snapshot().pending_bits & full_reset, 0);
+            if let Some(delay) = wake_delay {
+                resolved_at = 24_020 + delay;
+                admit(
+                    &mut startup_ring,
+                    resolved_at,
+                    startup_event(
+                        resolved_at,
+                        3,
+                        TrackerFirmwareEventKind::Power(TrackerPowerPhase::Wake),
+                    ),
+                );
+            } else {
+                resolved_at = 29_021;
+            }
+            startup.advance(startup_ring.seal(ms(resolved_at)), &mut startup_out);
+        }
+        let preserved = first_kind == TrackerFirmwareEventKind::Power(TrackerPowerPhase::Wake)
+            || wake_delay.is_some();
+        assert_eq!(
+            startup.checklist_snapshot().pending_bits & full_reset == 0,
+            preserved,
+            "{first_kind:?}, wake_delay={wake_delay:?}"
+        );
+        let sampled_at = resolved_at + 10;
+        admit(
+            &mut startup_ring,
+            sampled_at,
+            raw_sample(ch_hip2, sampled_at, hip_ski.xyzw(), None),
+        );
+        startup.advance(startup_ring.seal(ms(sampled_at)), &mut startup_out);
+        assert_eq!(
+            hip_rotation(&startup),
+            if preserved {
+                pre_restart_rot
+            } else {
+                uncalibrated_rotation
+            },
+            "{first_kind:?}, wake_delay={wake_delay:?}"
+        );
+        if !preserved {
+            assert!(startup.export_session_handoff(1_700_000_030_000).is_none());
+            continue;
+        }
+        let confirmed = startup.export_session_handoff(1_700_000_029_000).unwrap();
+        assert_eq!(
+            confirmed
+                .trackers
+                .get(&hip_id.to_string())
+                .and_then(|entry| entry.last_boot_nonce),
+            Some(0xCAFE_BABE)
+        );
+        let yaw_at = sampled_at + 10;
+        admit(
+            &mut startup_ring,
+            yaw_at,
+            startup_event(yaw_at, 4, rest_kind),
+        );
+        admit(
+            &mut startup_ring,
+            yaw_at,
+            raw_sample(
+                ch_head2,
+                yaw_at,
+                [0.0, 0.0, 0.0, 1.0],
+                Some([0.0, 1.7, 0.0]),
+            ),
+        );
+        admit(
+            &mut startup_ring,
+            yaw_at,
+            command(100, Command::Reset(ResetKind::Yaw)),
+        );
+        startup.advance(startup_ring.seal(ms(yaw_at)), &mut startup_out);
+        assert_eq!(startup.checklist_snapshot().pending_bits & full_reset, 0);
+        assert!(startup_out.effects.iter().any(|effect| matches!(
+            effect,
+            EngineEffect::CommandReply { ticket_id, result: Ok(_) } if ticket_id.get() == 100
+        )));
+        let exported = startup
+            .export_session_handoff(1_700_000_030_000)
+            .expect("confirmed startup WOM wake must remain exportable after later events and yaw");
+        let entry = exported.trackers.get(&hip_id.to_string()).unwrap();
+        let original = handoff_rt.trackers.get(&hip_id.to_string()).unwrap();
+        assert_eq!(entry.last_boot_nonce, Some(0xCAFE_BABE));
+        assert_eq!(entry.attitude_alignment, original.attitude_alignment);
+        assert_eq!(entry.heading_alignment, original.heading_alignment);
+    }
+
+    // Restart within TTL with saveMountingReset=false and keepOutputOnExit=true.
+    let (mut restarted, mut out2, mut ring2) = restart(Some(handoff_rt), 0);
 
     let same_row = restarted
         .project_overview()

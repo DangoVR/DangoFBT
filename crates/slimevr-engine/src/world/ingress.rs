@@ -487,7 +487,6 @@ impl World {
                         input.wom_slept = false;
                         input.shutdown_announced = false;
                         input.silent_timeout_wake = false;
-                        input.pending_unannounced_nonce = None;
                     }
                     let _ = self.handoff_observe_boot_nonce(key, event.boot_nonce);
                 }
@@ -499,7 +498,6 @@ impl World {
                         input.wom_slept = false;
                         input.shutdown_announced = true;
                         input.silent_timeout_wake = false;
-                        input.pending_unannounced_nonce = None;
                     }
                     if self.handoff_observe_boot_nonce(key, event.boot_nonce) {
                         reboot_invalidated = true;
@@ -509,29 +507,30 @@ impl World {
                     if let Some(input) = self.inputs.get_mut(&key) {
                         input.shutdown_announced = false;
                     }
-                    if self.handoff_observe_boot_nonce(key, event.boot_nonce) {
+                    if event.boot_nonce != 0
+                        && self.handoff_observe_boot_nonce(key, event.boot_nonce)
+                    {
                         reboot_invalidated = true;
                     }
                 }
                 TrackerFirmwareEventKind::Power(TrackerPowerPhase::Wake) => {
-                    let shutdown_announced = self
-                        .inputs
-                        .get(&key)
-                        .is_some_and(|input| input.shutdown_announced);
+                    let (shutdown_announced, pending_nonce) =
+                        self.inputs.get(&key).map_or((false, None), |input| {
+                            (input.shutdown_announced, input.pending_unannounced_nonce)
+                        });
                     if let Some(input) = self.inputs.get_mut(&key) {
                         input.wom_rollover_until = None;
                         input.wom_slept = false;
                         input.shutdown_announced = false;
                         input.silent_timeout_wake = false;
-                        input.pending_unannounced_nonce = None;
                     }
-                    if shutdown_announced {
+                    if shutdown_announced
+                        || pending_nonce.is_some_and(|(nonce, deadline)| {
+                            nonce != event.boot_nonce || captured_at.0 >= deadline
+                        })
+                    {
                         let _ = self.handoff_observe_boot_nonce(key, event.boot_nonce);
                         reboot_invalidated = true;
-                    } else if had_unverified_restore {
-                        if self.handoff_observe_boot_nonce(key, event.boot_nonce) {
-                            reboot_invalidated = true;
-                        }
                     } else if event.boot_nonce != 0 {
                         self.handoff_adopt_wom_boot_nonce(key, event.boot_nonce);
                     }
@@ -558,7 +557,6 @@ impl World {
                             if let Some(input) = self.inputs.get_mut(&key) {
                                 input.wom_slept = false;
                                 input.silent_timeout_wake = false;
-                                input.pending_unannounced_nonce = None;
                             }
                             if self.handoff_observe_boot_nonce(key, event.boot_nonce) {
                                 reboot_invalidated = true;
@@ -568,35 +566,21 @@ impl World {
                                 input.wom_rollover_until = None;
                                 input.wom_slept = false;
                                 input.silent_timeout_wake = false;
-                                input.pending_unannounced_nonce = None;
                                 input.heading_gap_pending = true;
                             }
                             if let Some(bone) = assigned_bone {
                                 self.heading.on_continuity_gap(bone);
                             }
                             self.handoff_adopt_wom_boot_nonce(key, event.boot_nonce);
-                        } else if !had_unverified_restore
-                            && !shutdown_announced
-                            && pending_nonce == Some(event.boot_nonce)
-                        {
+                        } else if !shutdown_announced && pending_nonce == Some(event.boot_nonce) {
                             // Awaiting Power(Wake) within the unannounced wake window.
-                        } else if !had_unverified_restore
-                            && !shutdown_announced
-                            && silent_timeout
+                        } else if !shutdown_announced
+                            && (had_unverified_restore || silent_timeout)
                             && pending_nonce.is_none()
                         {
-                            let deadline = MonoTime::from_elapsed(
-                                captured_at.0.as_duration()
-                                    + super::tracker_input::UNANNOUNCED_WAKE_NONCE_WINDOW,
-                            );
-                            if let Some(input) = self.inputs.get_mut(&key) {
-                                input.silent_timeout_wake = false;
-                                input.pending_unannounced_nonce =
-                                    Some((event.boot_nonce, deadline));
-                            }
+                            self.handoff_defer_boot_nonce(key, event.boot_nonce, captured_at.0);
                         } else {
                             if let Some(input) = self.inputs.get_mut(&key) {
-                                input.pending_unannounced_nonce = None;
                                 input.silent_timeout_wake = false;
                             }
                             if self.handoff_observe_boot_nonce(key, event.boot_nonce) {

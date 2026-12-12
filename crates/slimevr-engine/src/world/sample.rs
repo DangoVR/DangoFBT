@@ -161,8 +161,9 @@ impl World {
             })
             .collect();
         for (key, nonce) in expired {
+            let rejected_startup_handoff = self.handoff_has_unverified_restore(key);
             let _ = self.handoff_observe_boot_nonce(key, nonce);
-            self.invalidate_rebooted_tracker(key, false, solver);
+            self.invalidate_rebooted_tracker(key, rejected_startup_handoff, solver);
         }
     }
 

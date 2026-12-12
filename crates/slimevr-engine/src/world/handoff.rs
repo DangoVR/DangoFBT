@@ -221,7 +221,7 @@ impl World {
         }
     }
 
-    /// Monotonic counter incremented whenever the live restart-handoff map changes.
+    /// Monotonic counter incremented whenever the exported restart-handoff snapshot changes.
     #[must_use]
     pub(crate) const fn session_handoff_revision(&self) -> u64 {
         self.handoff.revision
@@ -427,7 +427,13 @@ impl World {
         if boot_nonce == 0 {
             return;
         }
+        self.handoff.restored_boot_nonces.remove(&key);
         self.handoff.observed_boot_nonces.insert(key, boot_nonce);
+        let mut changed = self
+            .inputs
+            .get_mut(&key)
+            .and_then(|input| input.pending_unannounced_nonce.take())
+            .is_some();
         if let Some(row) = self.trackers.get(key)
             && let TrackerIdentity::Persistent(id) = &row.identity
             && self
@@ -438,6 +444,26 @@ impl World {
             && entry.last_boot_nonce != Some(boot_nonce)
         {
             entry.last_boot_nonce = Some(boot_nonce);
+            changed = true;
+        }
+        if changed {
+            self.handoff.revision = self.handoff.revision.wrapping_add(1);
+        }
+    }
+
+    /// Withholds restart export until Power(Wake) confirms a changed nonce.
+    pub(super) fn handoff_defer_boot_nonce(
+        &mut self,
+        key: TrackerKey,
+        boot_nonce: u32,
+        at: MonoTime,
+    ) {
+        let deadline = MonoTime::from_elapsed(
+            at.as_duration() + super::tracker_input::UNANNOUNCED_WAKE_NONCE_WINDOW,
+        );
+        if let Some(input) = self.inputs.get_mut(&key) {
+            input.silent_timeout_wake = false;
+            input.pending_unannounced_nonce = Some((boot_nonce, deadline));
             self.handoff.revision = self.handoff.revision.wrapping_add(1);
         }
     }
@@ -448,6 +474,14 @@ impl World {
     /// calibrated entry) with a different non-zero `boot_nonce`, indicating the tracker rebooted
     /// and its calibration must be invalidated.
     pub(super) fn handoff_observe_boot_nonce(&mut self, key: TrackerKey, boot_nonce: u32) -> bool {
+        if self
+            .inputs
+            .get_mut(&key)
+            .and_then(|input| input.pending_unannounced_nonce.take())
+            .is_some()
+        {
+            self.handoff.revision = self.handoff.revision.wrapping_add(1);
+        }
         if boot_nonce == 0 {
             return false;
         }
