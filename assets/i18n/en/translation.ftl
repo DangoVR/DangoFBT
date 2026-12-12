@@ -682,7 +682,7 @@ settings-general-tracker_mechanics-trackers_over_usb-description =
 settings-general-tracker_mechanics-timeout_delay = Timeout delay
 settings-general-tracker_mechanics-timeout_delay-description = How long until a tracker is marked as '{ tracker-status-disconnected }' when the connection is lost.
 
-settings-continuous_calibration-description = Continuous Calibration automatically stabilizes 6-axis IMU yaw drift using stationary rest locking with chair-spin detection, 2-DoF knee and elbow kinematics, HMD closed-chain anchoring, and anatomical joint limits. No pose recording is required. Trackers using a magnetometer or optical reference bypass correction automatically.
+settings-continuous_calibration-description = Each 6-axis tracker corrects its own yaw drift at rest. During motion, calibration uses joint movement and torso translation. Fast turns and impacts pause leg corrections. Trackers using a magnetometer or optical reference keep their own heading.
 settings-continuous_calibration-enabled-label = Enable Continuous Calibration
 settings-continuous_calibration-enabled-label-description = Turn automatic 6-axis yaw drift stabilization on or off for all free IMU trackers. Turning this off clears learned heading corrections.
 settings-continuous_calibration-status_group = Status
@@ -698,7 +698,7 @@ settings-continuous_calibration-status-badge-disabled = Off
 settings-continuous_calibration-status-badge-correcting = Active
 settings-continuous_calibration-status-badge-not_correcting = Not correcting
 settings-continuous_calibration-status-text-disabled = Enable Continuous Calibration to automatically stabilize 6-axis IMU yaw drift.
-settings-continuous_calibration-status-text-correcting = Automatically stabilizing 6-axis IMU yaw drift across rest locks, 2-DoF joints, and optical anchors.
+settings-continuous_calibration-status-text-correcting = Calibration keeps the last correction when motion makes drift hard to measure.
 settings-continuous_calibration-trackers_group = Active trackers
 settings-continuous_calibration-tracker-tracking = Tracking
 settings-continuous_calibration-tracker-bypass-mag = Magnetometer

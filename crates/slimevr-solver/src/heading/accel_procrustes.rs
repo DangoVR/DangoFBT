@@ -27,7 +27,10 @@ const MIN_HMD_ENERGY: f64 = 1.1;
 const MIN_CORRELATION: f64 = 0.82;
 const MIN_AMP_RATIO: f64 = 0.60;
 const MAX_AMP_RATIO: f64 = 1.65;
-const STALE_ACCUM_S: f64 = 0.6;
+// Let the 0.5 Hz filters settle before interpreting startup motion as heading evidence.
+const FILTER_WARMUP_S: f64 = 1.0;
+// Retain at least 4% of yaw information after allowing an unknown timing offset.
+const MIN_YAW_TIME_INFORMATION: f64 = 0.04;
 const HUBER_C: f64 = 2.0;
 
 /// 2nd-order Butterworth low-pass filter (`fc = 3.0 Hz` at `fs = 50 Hz`), Direct Form II Transposed.
@@ -74,14 +77,18 @@ impl BiquadVec2 {
 #[derive(Debug, Clone, Copy, Default)]
 struct TorsoState {
     prev_a_xz: Option<[f64; 2]>,
+    prev_v_hmd_bp: Option<[f64; 2]>,
     v_hp: [f64; 2],
     lpf: BiquadVec2,
+    warmup_s: f64,
     s_acc: f64,
     c_acc: f64,
     eu_acc: f64,
     ew_acc: f64,
+    yaw_energy: f64,
+    time_energy: f64,
+    yaw_time_acc: f64,
     count: u32,
-    stale_s: f64,
 }
 
 impl TorsoState {
@@ -94,8 +101,10 @@ impl TorsoState {
         self.c_acc = 0.0;
         self.eu_acc = 0.0;
         self.ew_acc = 0.0;
+        self.yaw_energy = 0.0;
+        self.time_energy = 0.0;
+        self.yaw_time_acc = 0.0;
         self.count = 0;
-        self.stale_s = 0.0;
     }
 }
 
@@ -139,7 +148,7 @@ impl AccelProcrustesManager {
         snap_by_bone: &[Option<&HeadingTrackerSnapshot>; BONE_COUNT],
         base_rots: &[Option<Orientation>; BONE_COUNT],
         bone_slots: &[Option<usize>; BONE_COUNT],
-        obs_fresh: &[bool; BONE_COUNT],
+        kinematics_fresh: &[bool; BONE_COUNT],
         resting_bones: &[bool; BONE_COUNT],
         filter: &mut HeadingFilter,
     ) {
@@ -147,7 +156,7 @@ impl AccelProcrustesManager {
             self.reset_all();
             return;
         };
-        if !obs_fresh[Bone::Head.index()] {
+        if !kinematics_fresh[Bone::Head.index()] {
             self.reset_all();
             return;
         }
@@ -173,6 +182,12 @@ impl AccelProcrustesManager {
         }
 
         let head_omega = quat_angle(prev_q, head_q) / dt_s;
+        if head_omega >= MAX_HEAD_OMEGA_RAD_S {
+            self.reset_all();
+            self.prev_p_ref = Some(p_ref);
+            self.prev_head_q = Some(head_q);
+            return;
+        }
         let v_hmd_raw = [(p_ref[0] - prev_p[0]) / dt_s, (p_ref[2] - prev_p[2]) / dt_s];
         self.prev_p_ref = Some(p_ref);
         self.prev_head_q = Some(head_q);
@@ -186,7 +201,6 @@ impl AccelProcrustesManager {
         self.prev_v_hmd_raw = v_hmd_raw;
         let v_hmd_bp = self.hmd_lpf.filter(self.v_hmd_hp);
         let hmd_speed = v_hmd_bp[0].hypot(v_hmd_bp[1]);
-        let head_calm = head_omega < MAX_HEAD_OMEGA_RAD_S;
 
         for (t_idx, bone) in TORSO_BONES.into_iter().enumerate() {
             let b_idx = bone.index();
@@ -200,7 +214,13 @@ impl AccelProcrustesManager {
                 self.torso[t_idx].reset_all();
                 continue;
             };
-            if snap.status != ActiveStatus::Ok || !obs_fresh[b_idx] {
+            let upright = base_rot.rotate_vector(Vector::Y).0[1] > MIN_UPRIGHT_Y;
+            if snap.status != ActiveStatus::Ok
+                || !kinematics_fresh[b_idx]
+                || !snap.kinematics_fresh
+                || !upright
+                || resting_bones[b_idx]
+            {
                 self.torso[t_idx].reset_all();
                 continue;
             }
@@ -213,7 +233,9 @@ impl AccelProcrustesManager {
                 .world_acceleration(snap.raw, 0.0, accel_sensor);
             let a_xz = [f64::from(a_world.0[0]), f64::from(a_world.0[2])];
             let st = &mut self.torso[t_idx];
-            let Some(prev_a) = st.prev_a_xz.replace(a_xz) else {
+            let prev_a = st.prev_a_xz.replace(a_xz);
+            let prev_w = st.prev_v_hmd_bp.replace(v_hmd_bp);
+            let (Some(prev_a), Some(prev_w)) = (prev_a, prev_w) else {
                 continue;
             };
             st.v_hp = [
@@ -223,28 +245,28 @@ impl AccelProcrustesManager {
             let v_imu_bp = st.lpf.filter(st.v_hp);
             let imu_speed = v_imu_bp[0].hypot(v_imu_bp[1]);
 
-            let upright = base_rot.rotate_vector(Vector::Y).0[1] > MIN_UPRIGHT_Y;
-            let active_sample = head_calm
-                && upright
-                && !resting_bones[b_idx]
-                && hmd_speed >= MIN_HMD_SPEED_MPS
-                && imu_speed >= MIN_IMU_SPEED_MPS;
-
-            if !active_sample {
-                st.stale_s += dt_s;
-                if st.stale_s > STALE_ACCUM_S {
-                    st.reset_window();
-                }
+            st.warmup_s += dt_s;
+            if st.warmup_s < FILTER_WARMUP_S
+                || hmd_speed < MIN_HMD_SPEED_MPS
+                || imu_speed < MIN_IMU_SPEED_MPS
+            {
+                st.reset_window();
                 continue;
             }
 
-            st.stale_s = 0.0;
             let (ux, uz) = (v_imu_bp[0], v_imu_bp[1]);
             let (wx, wz) = (v_hmd_bp[0], v_hmd_bp[1]);
             st.c_acc += ux * wx + uz * wz;
             st.s_acc += uz * wx - ux * wz;
             st.eu_acc += ux * ux + uz * uz;
             st.ew_acc += wx * wx + wz * wz;
+
+            // Midpoint differencing keeps a circle's timing derivative exactly tangent.
+            let mid_w = [0.5 * (wx + prev_w[0]), 0.5 * (wz + prev_w[1])];
+            let dw = [(wx - prev_w[0]) / dt_s, (wz - prev_w[1]) / dt_s];
+            st.yaw_energy += mid_w[0] * mid_w[0] + mid_w[1] * mid_w[1];
+            st.time_energy += dw[0] * dw[0] + dw[1] * dw[1];
+            st.yaw_time_acc += mid_w[0] * dw[1] - mid_w[1] * dw[0];
             st.count += 1;
 
             if st.count < MIN_WINDOW_SAMPLES || st.ew_acc < MIN_HMD_ENERGY {
@@ -258,7 +280,13 @@ impl AccelProcrustesManager {
             }
             let rho = st.s_acc.hypot(st.c_acc) / denom;
             let amp_ratio = (st.eu_acc / st.ew_acc).sqrt();
-            if rho >= MIN_CORRELATION && (MIN_AMP_RATIO..=MAX_AMP_RATIO).contains(&amp_ratio) {
+            let timing_distinct = st.time_energy <= 1e-9
+                || st.yaw_time_acc * st.yaw_time_acc
+                    < (1.0 - MIN_YAW_TIME_INFORMATION) * st.yaw_energy * st.time_energy;
+            if timing_distinct
+                && rho >= MIN_CORRELATION
+                && (MIN_AMP_RATIO..=MAX_AMP_RATIO).contains(&amp_ratio)
+            {
                 let theta_obs = st.s_acc.atan2(st.c_acc);
                 let cur_delta = f64::from(filter.delta_rad(slot));
                 let residual = wrap_pi(cur_delta - theta_obs);
@@ -311,72 +339,111 @@ mod tests {
     use super::*;
     use crate::TrackerCalibration;
 
-    #[test]
-    fn factor_d_recovers_drifted_torso_yaw_during_translation() {
-        let mut mgr = AccelProcrustesManager::default();
-        let mut filter = HeadingFilter::default();
-        filter.ensure_slot(0, true);
+    const DT_S: f64 = 0.02;
 
-        let proportions = SkeletonProportions::DEFAULT;
-        let drift_rad = 20.0_f32.to_radians();
-        let raw_drifted = RawRotation::from_wire_xyzw(
-            Rotation::<slimevr_domain::BoneSpace, WorldSpace>::from_euler_yxz(0.0, drift_rad, 0.0)
-                .xyzw(),
-        );
-        let dt_s = 0.02_f64;
+    struct Rig {
+        manager: AccelProcrustesManager,
+        filter: HeadingFilter,
+        torso: HeadingTrackerSnapshot,
+        head_rot: Orientation,
+        head_fresh: bool,
+        resting: bool,
+    }
 
-        for tick in 0..700 {
-            let t = tick as f64 * dt_s;
-            let omega = 2.0 * PI * 0.8;
-            let px = (0.35 * (omega * t).sin()) as f32;
-            let pz = (0.25 * (omega * t).cos()) as f32;
-            let ax = (-0.35 * omega * omega * (omega * t).sin()) as f32;
-            let az = (-0.25 * omega * omega * (omega * t).cos()) as f32;
+    impl Rig {
+        fn new(drift_rad: f32) -> Self {
+            let mut filter = HeadingFilter::default();
+            filter.ensure_slot(0, true);
+            Self {
+                manager: AccelProcrustesManager::default(),
+                filter,
+                torso: HeadingTrackerSnapshot {
+                    bone: Bone::UpperChest,
+                    status: ActiveStatus::Ok,
+                    raw: RawRotation::from_wire_xyzw(
+                        Rotation::<slimevr_domain::BoneSpace, WorldSpace>::from_euler_yxz(
+                            0.0, drift_rad, 0.0,
+                        )
+                        .xyzw(),
+                    ),
+                    calibration: TrackerCalibration::default(),
+                    accel_mps2: None,
+                    position: None,
+                    prior_rate_rad_s: 0.2_f32.to_radians(),
+                    enabled: true,
+                    rotation_fresh: true,
+                    kinematics_fresh: true,
+                    impact: false,
+                    observed_at: None,
+                    firmware_moving: false,
+                    firmware_resting: false,
+                    joint_axes: Default::default(),
+                },
+                head_rot: Orientation::IDENTITY,
+                head_fresh: true,
+                resting: false,
+            }
+        }
 
-            let head_pos = Point::new(px, 1.6, pz);
-            let snap = HeadingTrackerSnapshot {
-                bone: Bone::UpperChest,
-                status: ActiveStatus::Ok,
-                raw: raw_drifted,
-                calibration: TrackerCalibration::default(),
-                accel_mps2: Some(Vector::<SensorSpace>::new(ax, 0.0, az)),
-                position: None,
-                prior_rate_rad_s: 0.2_f32.to_radians(),
-                enabled: true,
-                rotation_fresh: true,
-                kinematics_fresh: true,
-                observed_at: None,
-                firmware_moving: false,
-                firmware_resting: false,
-                joint_axes: Default::default(),
-            };
-            let mut snap_by_bone: [Option<&HeadingTrackerSnapshot>; BONE_COUNT] =
-                [None; BONE_COUNT];
-            let mut base_rots: [Option<Orientation>; BONE_COUNT] = [None; BONE_COUNT];
-            let mut bone_slots: [Option<usize>; BONE_COUNT] = [None; BONE_COUNT];
-            let mut obs_fresh = [false; BONE_COUNT];
-            let resting = [false; BONE_COUNT];
-            snap_by_bone[Bone::UpperChest.index()] = Some(&snap);
-            base_rots[Bone::UpperChest.index()] = Some(snap.calibration.calibrated(snap.raw, 0.0));
-            bone_slots[Bone::UpperChest.index()] = Some(0);
-            obs_fresh[Bone::Head.index()] = true;
-            obs_fresh[Bone::UpperChest.index()] = true;
-
-            mgr.step(
-                dt_s,
-                Some(head_pos),
-                Some(Orientation::IDENTITY),
-                proportions,
+        fn step(
+            &mut self,
+            head_pos: Option<Point<WorldSpace>>,
+            accel: Option<Vector<SensorSpace>>,
+        ) {
+            self.torso.accel_mps2 = accel;
+            let mut snap_by_bone = [None; BONE_COUNT];
+            let mut base_rots = [None; BONE_COUNT];
+            let mut bone_slots = [None; BONE_COUNT];
+            let mut kinematics_fresh = [false; BONE_COUNT];
+            let mut resting = [false; BONE_COUNT];
+            let chest = Bone::UpperChest.index();
+            snap_by_bone[chest] = Some(&self.torso);
+            base_rots[chest] = Some(self.torso.calibration.calibrated(self.torso.raw, 0.0));
+            bone_slots[chest] = Some(0);
+            kinematics_fresh[Bone::Head.index()] = self.head_fresh;
+            kinematics_fresh[chest] = true;
+            resting[chest] = self.resting;
+            self.manager.step(
+                DT_S,
+                head_pos,
+                Some(self.head_rot),
+                SkeletonProportions::DEFAULT,
                 &snap_by_bone,
                 &base_rots,
                 &bone_slots,
-                &obs_fresh,
+                &kinematics_fresh,
                 &resting,
-                &mut filter,
+                &mut self.filter,
             );
         }
+    }
 
-        let err_deg = (filter.delta_rad(0) + drift_rad).to_degrees().abs();
+    fn walking_sample(t: f64) -> (Point<WorldSpace>, Vector<SensorSpace>) {
+        let omega = 2.0 * PI * 0.8;
+        (
+            Point::new(
+                (0.35 * (omega * t).sin()) as f32,
+                1.6,
+                (0.25 * (omega * t).cos()) as f32,
+            ),
+            Vector::new(
+                (-0.35 * omega * omega * (omega * t).sin()) as f32,
+                0.0,
+                (-0.25 * omega * omega * (omega * t).cos()) as f32,
+            ),
+        )
+    }
+
+    #[test]
+    fn factor_d_recovers_drifted_torso_yaw_during_translation() {
+        let drift_rad = 20.0_f32.to_radians();
+        let mut rig = Rig::new(drift_rad);
+        for tick in 0..700 {
+            let (position, accel) = walking_sample(f64::from(tick) * DT_S);
+            rig.step(Some(position), Some(accel));
+        }
+
+        let err_deg = (rig.filter.delta_rad(0) + drift_rad).to_degrees().abs();
         assert!(
             err_deg < 3.0,
             "expected Factor D to recover 20 deg torso drift, residual={err_deg:.2} deg"
@@ -384,70 +451,143 @@ mod tests {
     }
 
     #[test]
-    fn factor_d_rejects_stationary_head_whip_with_neck_lever_arm() {
-        let mut mgr = AccelProcrustesManager::default();
-        let mut filter = HeadingFilter::default();
-        filter.ensure_slot(0, true);
-
-        let proportions = SkeletonProportions::DEFAULT;
-        let neck_base = Point::<WorldSpace>::new(0.0, 1.48, 0.0);
-        let dt_s = 0.02_f64;
-
-        for tick in 0..150 {
-            let t = tick as f64 * dt_s;
-            let pitch = (0.65 * (2.0 * PI * 0.9 * t).sin()) as f32;
-            let yaw = (0.75 * (2.0 * PI * 0.7 * t).cos()) as f32;
-            let head_rot = Orientation::from_euler_yxz(pitch, yaw, 0.0);
-            let neck_vec = head_rot.rotate_vector(Vector::new(0.0, -proportions.neck, 0.0));
-            let head_pos = Point::new(
-                neck_base.0[0] - neck_vec.0[0],
-                neck_base.0[1] - neck_vec.0[1],
-                neck_base.0[2] - neck_vec.0[2],
-            );
-
-            let snap = HeadingTrackerSnapshot {
-                bone: Bone::UpperChest,
-                status: ActiveStatus::Ok,
-                raw: RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0]),
-                calibration: TrackerCalibration::default(),
-                accel_mps2: Some(Vector::ZERO),
-                position: None,
-                prior_rate_rad_s: 0.2_f32.to_radians(),
-                enabled: true,
-                rotation_fresh: true,
-                kinematics_fresh: true,
-                observed_at: None,
-                firmware_moving: false,
-                firmware_resting: false,
-                joint_axes: Default::default(),
-            };
-            let mut snap_by_bone: [Option<&HeadingTrackerSnapshot>; BONE_COUNT] =
-                [None; BONE_COUNT];
-            let mut base_rots: [Option<Orientation>; BONE_COUNT] = [None; BONE_COUNT];
-            let mut bone_slots: [Option<usize>; BONE_COUNT] = [None; BONE_COUNT];
-            let mut obs_fresh = [false; BONE_COUNT];
-            let resting = [false; BONE_COUNT];
-            snap_by_bone[Bone::UpperChest.index()] = Some(&snap);
-            base_rots[Bone::UpperChest.index()] = Some(Orientation::IDENTITY);
-            bone_slots[Bone::UpperChest.index()] = Some(0);
-            obs_fresh[Bone::Head.index()] = true;
-            obs_fresh[Bone::UpperChest.index()] = true;
-
-            mgr.step(
-                dt_s,
-                Some(head_pos),
-                Some(head_rot),
-                proportions,
-                &snap_by_bone,
-                &base_rots,
-                &bone_slots,
-                &obs_fresh,
-                &resting,
-                &mut filter,
+    fn factor_d_recovers_drift_during_straight_walking_with_speed_zero_crossings() {
+        let drift_rad = 20.0_f32.to_radians();
+        let mut rig = Rig::new(drift_rad);
+        let omega = 2.0 * PI * 0.8;
+        for tick in 0..1_000 {
+            let phase = omega * f64::from(tick) * DT_S;
+            rig.step(
+                Some(Point::new((0.35 * phase.sin()) as f32, 1.6, 0.0)),
+                Some(Vector::new(
+                    (-0.35 * omega * omega * phase.sin()) as f32,
+                    0.0,
+                    0.0,
+                )),
             );
         }
 
-        let err_deg = filter.delta_rad(0).to_degrees().abs();
+        let err_deg = (rig.filter.delta_rad(0) + drift_rad).to_degrees().abs();
+        assert!(
+            err_deg < 3.0,
+            "straight walking did not recover torso drift: {err_deg:.2} deg"
+        );
+    }
+
+    #[test]
+    fn factor_d_rejects_circular_motion_with_ambiguous_timing() {
+        for delay_s in [0.0, 0.08, -0.12] {
+            let mut rig = Rig::new(0.0);
+            let initial_cov = rig.filter.cov;
+            let omega = 2.0 * PI * 0.8;
+            for tick in 0..700 {
+                let t = f64::from(tick) * DT_S;
+                let phase = omega * t;
+                let accel_phase = omega * (t - delay_s);
+                rig.step(
+                    Some(Point::new(
+                        (0.35 * phase.sin()) as f32,
+                        1.6,
+                        (0.35 * phase.cos()) as f32,
+                    )),
+                    Some(Vector::new(
+                        (-0.35 * omega * omega * accel_phase.sin()) as f32,
+                        0.0,
+                        (-0.35 * omega * omega * accel_phase.cos()) as f32,
+                    )),
+                );
+                assert!(
+                    rig.filter.delta_rad(0).abs() < 1e-6,
+                    "circular motion with {delay_s}s timing offset changed heading at tick {tick}"
+                );
+            }
+            assert_eq!(
+                rig.filter.cov, initial_cov,
+                "ambiguous circular motion must not reduce heading uncertainty"
+            );
+        }
+    }
+
+    #[test]
+    fn factor_d_discards_partial_windows_on_dropout_and_recovers_from_fresh_samples() {
+        for dropout in 0..5 {
+            let drift_rad = 20.0_f32.to_radians();
+            let mut rig = Rig::new(drift_rad);
+            let mut tick = 0;
+            while rig.manager.torso[0].count < MIN_WINDOW_SAMPLES - 1 {
+                assert!(tick < 200, "walking did not start a window");
+                let (position, accel) = walking_sample(f64::from(tick) * DT_S);
+                rig.step(Some(position), Some(accel));
+                tick += 1;
+            }
+            let initial_cov = rig.filter.cov;
+            let (position, accel) = walking_sample(f64::from(tick) * DT_S);
+            rig.head_fresh = dropout != 2;
+            rig.torso.kinematics_fresh = dropout != 3;
+            rig.resting = dropout == 4;
+            rig.step(
+                (dropout != 0).then_some(position),
+                (dropout != 1).then_some(accel),
+            );
+            rig.head_fresh = true;
+            rig.torso.kinematics_fresh = true;
+            rig.resting = false;
+            tick += 1;
+
+            // A new location after loss must seed a derivative, not connect to the old position.
+            for fresh_tick in 0..MIN_WINDOW_SAMPLES - 1 {
+                let (mut position, accel) = walking_sample(f64::from(tick) * DT_S);
+                position.0[0] += 2.0;
+                rig.step(Some(position), Some(accel));
+                assert!(
+                    rig.filter.delta_rad(0).abs() < 1e-6,
+                    "dropout {dropout} reused a partial window after {fresh_tick} fresh samples"
+                );
+                tick += 1;
+            }
+            assert_eq!(
+                rig.filter.cov, initial_cov,
+                "dropout {dropout} reduced uncertainty before a complete fresh window"
+            );
+
+            for _ in 0..700 {
+                let (mut position, accel) = walking_sample(f64::from(tick) * DT_S);
+                position.0[0] += 2.0;
+                rig.step(Some(position), Some(accel));
+                tick += 1;
+            }
+            let err_deg = (rig.filter.delta_rad(0) + drift_rad).to_degrees().abs();
+            assert!(
+                err_deg < 3.0,
+                "dropout {dropout} did not recover from fresh translation: {err_deg:.2} deg"
+            );
+        }
+    }
+
+    #[test]
+    fn factor_d_rejects_stationary_head_whip_with_neck_lever_arm() {
+        let mut rig = Rig::new(0.0);
+        let proportions = SkeletonProportions::DEFAULT;
+        let neck_base = Point::<WorldSpace>::new(0.0, 1.48, 0.0);
+        for tick in 0..150 {
+            let t = f64::from(tick) * DT_S;
+            let pitch = (0.65 * (2.0 * PI * 0.9 * t).sin()) as f32;
+            let yaw = (0.75 * (2.0 * PI * 0.7 * t).cos()) as f32;
+            rig.head_rot = Orientation::from_euler_yxz(pitch, yaw, 0.0);
+            let neck_vec = rig
+                .head_rot
+                .rotate_vector(Vector::new(0.0, -proportions.neck, 0.0));
+            rig.step(
+                Some(Point::new(
+                    neck_base.0[0] - neck_vec.0[0],
+                    neck_base.0[1] - neck_vec.0[1],
+                    neck_base.0[2] - neck_vec.0[2],
+                )),
+                Some(Vector::ZERO),
+            );
+        }
+
+        let err_deg = rig.filter.delta_rad(0).to_degrees().abs();
         assert!(
             err_deg < 0.5,
             "stationary head whip should not induce torso yaw error, got {err_deg:.2} deg"

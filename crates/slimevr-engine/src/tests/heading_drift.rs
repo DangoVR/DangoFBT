@@ -473,7 +473,40 @@ fn bench_04_clean_screw_home_self_induced_error_p95_under_1_5_deg() {
 }
 
 #[test]
-fn bench_05_standing_squat_closed_chain_p95_under_four_deg() {
+fn one_impact_is_not_replayed_by_rotation_only_reports() {
+    let (mut core, mut ring, _, imus) =
+        setup_rig(true, false, &[Bone::LeftFoot, Bone::RightUpperLeg]);
+    let mut sink = LastPoseSink::default();
+    for tick in 2..=210 {
+        let at = tick * 20;
+        for (bone, ch, _) in &imus {
+            let accel =
+                (tick == 90 && *bone == Bone::LeftFoot).then_some(Vector::new(4.0, 0.0, 0.0));
+            admit(
+                &mut ring,
+                at,
+                sample_rot(*ch, at, Rotation::IDENTITY, accel),
+            );
+        }
+        core.advance(ring.seal(ms(at)), &mut sink);
+        if matches!(tick, 80 | 100 | 155 | 205) {
+            let overview = core.project_overview();
+            let leg = overview
+                .trackers
+                .iter()
+                .find(|r| r.assigned_bone == Some(Bone::RightUpperLeg))
+                .unwrap();
+            assert_eq!(
+                leg.continuous_calibration_locked,
+                tick == 80 || tick == 205,
+                "tick {tick}"
+            );
+        }
+    }
+}
+
+#[test]
+fn bench_05_displaced_support_does_not_steer_the_thigh() {
     let bones = [
         Bone::Hip,
         Bone::LeftUpperLeg,
@@ -484,7 +517,7 @@ fn bench_05_standing_squat_closed_chain_p95_under_four_deg() {
     let hmd = hmd.unwrap();
     let mut sink = LastPoseSink::default();
     let props = SkeletonProportions::DEFAULT;
-    let err_rad = 10.0_f32.to_radians();
+    let slide = yaw_rot(10.0_f32.to_radians());
     let ch_for = |target: Bone| imus.iter().find(|&&(b, _, _)| b == target).unwrap().1;
 
     let p_head_0: Point<WorldSpace> = Point::new(0.0, 1.55, 0.0);
@@ -501,8 +534,7 @@ fn bench_05_standing_squat_closed_chain_p95_under_four_deg() {
         };
         let q_thigh_true: Rotation<WorldSpace, WorldSpace> =
             Rotation::from_euler_yxz(pitch, 0.0, 0.0);
-        let q_thigh_drifted = yaw_rot(err_rad) * q_thigh_true;
-        let leg_v = q_thigh_true
+        let leg_v = (slide * q_thigh_true)
             .into_space::<slimevr_domain::BoneSpace, WorldSpace>()
             .rotate_vector(leg_0);
         let hmd_pos = Point::new(
@@ -529,7 +561,7 @@ fn bench_05_standing_squat_closed_chain_p95_under_four_deg() {
         admit(
             &mut ring,
             t_ms,
-            sample_rot(ch_for(Bone::LeftUpperLeg), t_ms, q_thigh_drifted, None),
+            sample_rot(ch_for(Bone::LeftUpperLeg), t_ms, q_thigh_true, None),
         );
         admit(
             &mut ring,
@@ -560,16 +592,13 @@ fn bench_05_standing_squat_closed_chain_p95_under_four_deg() {
                 .iter()
                 .find(|t| t.assigned_bone == Some(Bone::LeftUpperLeg))
                 .and_then(|t| t.continuous_calibration_yaw_deg)
-                .unwrap_or(0.0);
-            tail_errs.push((yaw + 10.0).abs());
+                .expect("active thigh");
+            tail_errs.push(yaw.abs());
         }
     }
 
     let p95 = percentile_95(&mut tail_errs);
-    assert!(
-        p95 <= 4.0,
-        "standing squat closed-chain yaw error p95 was {p95:.3} deg (> 4.0 deg)"
-    );
+    assert!(p95 < 0.1, "support mismatch induced {p95:.3} deg of yaw");
 }
 
 #[test]
@@ -2359,6 +2388,69 @@ fn low_tps_staggered_supine_legs_and_feet_do_not_splay_outward() {
             yaw_deg.abs() < 1.5,
             "{bone:?} must not accumulate spurious outward yaw splay under low-TPS supine motion, got {yaw_deg:.2} deg"
         );
+    }
+}
+
+#[test]
+fn side_lying_breathing_preserves_chest_and_thigh_drift_compensation_until_rollover() {
+    let bones = [Bone::UpperChest, Bone::LeftUpperLeg];
+    for period_ms in [40, 1_000] {
+        let (mut core, mut ring, _, imus) = setup_rig(true, false, &bones);
+        let mut sink = LastPoseSink::default();
+        let mut before_roll = [0.0; 2];
+        for tick in 2..=3_300 {
+            let at = tick * 20;
+            if at % period_ms == 0 {
+                let t = ((at as f32 * 0.001) - 4.0).clamp(0.0, 60.0);
+                let breath = (t * std::f32::consts::FRAC_PI_2).sin();
+                let roll = if at < 65_000 { 90.0_f32 } else { -90.0 };
+                for (i, (rate, ripple, tilt)) in [(0.12, 1.3, 1.8), (-0.12, 0.65, 1.3)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let turn = if at < 65_000 { 0.0 } else { 25.0 };
+                    let q = Rotation::from_euler_yxz(
+                        (tilt * breath).to_radians(),
+                        (rate * t + ripple * breath + turn).to_radians(),
+                        roll.to_radians(),
+                    );
+                    admit(
+                        &mut ring,
+                        at,
+                        sample_rot(imus[i].1, at, q, Some(Vector::ZERO)),
+                    );
+                }
+            }
+            core.advance(ring.seal(ms(at)), &mut sink);
+            if at == 64_500 || at == 66_000 {
+                let ov = core.project_overview();
+                for (i, bone) in bones.into_iter().enumerate() {
+                    let row = ov
+                        .trackers
+                        .iter()
+                        .find(|r| r.assigned_bone == Some(bone))
+                        .unwrap();
+                    let yaw = row.continuous_calibration_yaw_deg.unwrap();
+                    if at == 64_500 {
+                        assert!(
+                            row.continuous_calibration_locked,
+                            "{bone:?} at {period_ms} ms"
+                        );
+                        let expected = [-7.2, 7.2][i];
+                        assert!(
+                            (yaw - expected).abs() < 1.0,
+                            "{bone:?} at {period_ms} ms: {yaw} deg"
+                        );
+                        before_roll[i] = yaw;
+                    } else {
+                        assert!(
+                            (yaw - before_roll[i]).abs() < 0.5,
+                            "absorbed rollover: {bone:?} {yaw} deg"
+                        );
+                    }
+                }
+            }
+        }
     }
 }
 

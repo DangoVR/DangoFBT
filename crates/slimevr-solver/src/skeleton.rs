@@ -10,7 +10,6 @@ use slimevr_domain::{
     Vector, WorldSpace,
 };
 
-pub(crate) use self::input::knee_alignment_delta_deg;
 use self::input::{Input, InputSample};
 use self::kinematics::{Geometry, HandVelocityHistory, VelocityHistory};
 use self::leg_tweaks::{Localizer, SkatingCorrection, SkatingFrame};

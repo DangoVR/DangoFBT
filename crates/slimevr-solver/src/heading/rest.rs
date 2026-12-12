@@ -18,19 +18,36 @@ const REST_TORSO_FW_EXIT_TILT_RAD: f32 = 5.2_f32.to_radians();
 const REST_RATE_WINDOW_MIN_S: f32 = 0.16;
 const REST_MIN_EXIT_RATE_RAD_S: f32 = 1.5_f32.to_radians();
 const REST_MAX_ABSORB_RATE_RAD_S: f32 = 1.5_f32.to_radians();
+const LYING_MAX_RESIDUAL_RAD: f32 = 3.5_f32.to_radians();
+const LYING_SMOOTH_S: f32 = 4.0;
+const LYING_COMMON_DWELL: Duration = Duration::from_millis(2250);
+const HEAD_MOTION_WINDOW: Duration = Duration::from_secs(1);
+const HEAD_MOTION_MIN_RAD: f32 = 0.25_f32.to_radians();
 const RELOCK_MAX_TILT_RAD: f32 = 5.0_f32.to_radians();
 const RELOCK_BRIEF_WINDOW: Duration = Duration::from_secs(3);
-const KEYFRAME_COUNT: usize = 8;
 const COMMON_MODE_MIN_RATE_RAD_S: f32 = 1.5_f32.to_radians();
+const COMMON_MODE_SLOW_RATE_RAD_S: f32 = 0.2_f32.to_radians();
 const COMMON_MODE_MIN_RATE_TOL_RAD_S: f32 = 1.0_f32.to_radians();
 const COMMON_MODE_REL_RATE_TOL: f32 = 0.45;
 
 #[derive(Debug, Clone, Copy)]
-struct RestKeyframe {
+struct RestReference {
     at: MonoTime,
     tilt_ref: Orientation,
-    raw_heading_rad: f32,
+    corrected_heading_rad: f32,
     axis: usize,
+}
+
+impl RestReference {
+    fn new(at: MonoTime, corrected: Orientation) -> Self {
+        let axis = least_vertical_axis(corrected);
+        Self {
+            at,
+            tilt_ref: corrected,
+            corrected_heading_rad: planar_angle(corrected.to_mat3(), axis).radians(),
+            axis,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -40,8 +57,7 @@ pub(super) enum RestMotion {
     Resting,
 }
 
-/// Hardened Factor A rest detector with common-mode spin guard, drift-envelope keyframe
-/// relock, and incremental raw-heading absorption (`delta_i -= wrap(h_k - h_{k-1})`).
+/// Factor A drift absorption with a one-shot corrected rest reference and motion vetoes.
 #[derive(Debug, Clone)]
 pub(super) struct RestDetector {
     anchor: Option<(MonoTime, RawRotation)>,
@@ -53,11 +69,12 @@ pub(super) struct RestDetector {
     pending_absorb_rad: f32,
     last_absorb_at: Option<MonoTime>,
     rest_tilt_ref: Option<Orientation>,
-    last_resting_frame: Option<(MonoTime, Orientation, Orientation)>,
+    recent_reference: Option<RestReference>,
     rate_window_anchor: Option<(MonoTime, f32)>,
     move_started_at: Option<MonoTime>,
-    keyframes: [Option<RestKeyframe>; KEYFRAME_COUNT],
-    keyframe_cursor: usize,
+    common_motion: Option<(MonoTime, f32)>,
+    head_motion_anchor: Option<(MonoTime, Orientation, Orientation)>,
+    head_motion: bool,
 }
 
 impl Default for RestDetector {
@@ -72,11 +89,12 @@ impl Default for RestDetector {
             pending_absorb_rad: 0.0,
             last_absorb_at: None,
             rest_tilt_ref: None,
-            last_resting_frame: None,
+            recent_reference: None,
             rate_window_anchor: None,
             move_started_at: None,
-            keyframes: [None; KEYFRAME_COUNT],
-            keyframe_cursor: 0,
+            common_motion: None,
+            head_motion_anchor: None,
+            head_motion: false,
         }
     }
 }
@@ -87,16 +105,18 @@ impl RestDetector {
     }
 
     pub(super) fn on_continuity_gap(&mut self) {
-        // Keep Resting classification and tilt ref across brief continuity gaps/WOM,
-        // but drop timing/keyframe anchors so resumed samples never absorb or relock across a gap.
+        // WOM preserves the displayed lock, but no observation may bridge the gap.
         self.last_absorb_at = None;
         self.pending_absorb_rad = 0.0;
         self.rate_window_anchor = None;
         self.anchor = None;
         self.prev_step_base = None;
         self.last_obs_at = None;
-        self.last_resting_frame = None;
+        self.recent_reference = None;
         self.move_started_at = None;
+        self.common_motion = None;
+        self.head_motion_anchor = None;
+        self.head_motion = false;
     }
 
     #[inline]
@@ -122,18 +142,15 @@ impl RestDetector {
         rotation_fresh: bool,
         firmware_moving: bool,
         firmware_resting: bool,
+        lying: bool,
         prior_rate_rad_s: f32,
         common_mode_yaw_rate_rad_s: Option<f32>,
+        reliable_head: Option<(MonoTime, Orientation)>,
         step_dt_s: f32,
         current_delta_rad: f32,
     ) -> f32 {
-        // HID WOM Sleeping keeps the tracker locked without advancing absorption.
         if status == ActiveStatus::Sleeping {
-            self.last_absorb_at = None;
-            self.pending_absorb_rad = 0.0;
-            self.rate_window_anchor = None;
-            self.prev_step_base = None;
-            self.last_obs_at = None;
+            self.on_continuity_gap();
             return 0.0;
         }
         // Explicit hardware NotRest must unlock immediately even if no new rotation arrived on
@@ -142,19 +159,21 @@ impl RestDetector {
             && firmware_moving
             && (!rotation_fresh || self.last_obs_at.is_some_and(|prev| at <= prev))
         {
+            self.on_continuity_gap();
             self.motion = RestMotion::Moving;
-            self.last_absorb_at = None;
-            self.pending_absorb_rad = 0.0;
             self.rest_tilt_ref = None;
-            self.rate_window_anchor = None;
-            self.anchor = None;
-            self.prev_step_base = None;
-            self.last_resting_frame = None;
+            self.move_started_at = Some(at);
             return 0.0;
         }
         if status == ActiveStatus::TimedOut || !rotation_fresh {
             self.on_continuity_gap();
             return 0.0;
+        }
+        if self.last_obs_at.is_some_and(|prev| {
+            at.checked_since(prev)
+                .is_some_and(|elapsed| elapsed > MAX_ABSORB_DT)
+        }) {
+            self.on_continuity_gap();
         }
         let low_accel =
             !firmware_moving && accel_mps2.is_none_or(|a| a.length() <= ENTRY_MAX_ACCEL_MPS2);
@@ -182,8 +201,8 @@ impl RestDetector {
         if self.last_obs_at.is_some_and(|prev| at <= prev) {
             return 0.0;
         }
-        let obs_dt_s = self
-            .last_obs_at
+        let previous_observed_at = self.last_obs_at;
+        let obs_dt_s = previous_observed_at
             .and_then(|prev| at.checked_since(prev))
             .map_or(step_dt_s, |d| d.as_secs_f32())
             .max(1e-3);
@@ -192,30 +211,55 @@ impl RestDetector {
         let base_world = calibration.calibrated(raw, 0.0);
         let calibrated = calibration.calibrated(raw, current_delta_rad);
         let prev_base = self.prev_step_base.replace(base_world);
-        let is_breathing_torso = matches!(
+        let torso = matches!(
             bone,
             Bone::UpperChest | Bone::LowerChest | Bone::UpperWaist | Bone::LowerWaist
         );
+        let lying_rest =
+            lying && (torso || matches!(bone, Bone::LeftUpperLeg | Bone::RightUpperLeg));
+        let breathing = torso || lying_rest;
 
-        // Common-mode chair-spin guard: if multiple fresh devices rotate cohesively in yaw
-        // angular velocity, treat matching yaw motion as genuine body/chair rotation rather than drift.
-        if let Some(cm_rate) = common_mode_yaw_rate_rad_s
-            && obs_dt_s > 0.0
-            && cm_rate.abs() >= COMMON_MODE_MIN_RATE_RAD_S
-            && let Some(prev_base) = prev_base
-            && let Some(self_dyaw) = planar_yaw_delta(prev_base, base_world)
-        {
-            let self_rate = self_dyaw / obs_dt_s;
-            let rate_tol =
-                (cm_rate.abs() * COMMON_MODE_REL_RATE_TOL).max(COMMON_MODE_MIN_RATE_TOL_RAD_S);
-            if (self_rate - cm_rate).abs() <= rate_tol {
-                if self.is_resting() {
-                    self.exit_resting(at, raw, base_world, calibrated);
+        let head_turn = if lying_rest {
+            self.head_turn(at, base_world, reliable_head)
+        } else {
+            self.head_motion_anchor = None;
+            self.head_motion = false;
+            false
+        };
+        let matching_common = common_mode_yaw_rate_rad_s.filter(|&rate| {
+            prev_base.is_some_and(|prev| {
+                let self_rate = world_yaw_delta(prev, base_world) / obs_dt_s;
+                (self_rate - rate).abs() <= common_rate_tolerance(rate, lying_rest)
+            })
+        });
+        let common_turn = if lying_rest {
+            if let Some(rate) = matching_common
+                && rate.abs() >= COMMON_MODE_SLOW_RATE_RAD_S
+            {
+                // A 0.25 Hz breath reverses within two seconds, including at 1 Hz reporting.
+                let interval_start = previous_observed_at.unwrap_or(at);
+                let (since, _) = *self.common_motion.get_or_insert((interval_start, rate));
+                if self
+                    .common_motion
+                    .is_some_and(|(_, prev_rate)| prev_rate.signum() != rate.signum())
+                {
+                    self.common_motion = Some((interval_start, rate));
+                    false
                 } else {
-                    self.anchor = Some((at, raw));
+                    at.checked_since(since)
+                        .is_some_and(|elapsed| elapsed >= LYING_COMMON_DWELL)
                 }
-                return 0.0;
+            } else {
+                self.common_motion = None;
+                false
             }
+        } else {
+            self.common_motion = None;
+            matching_common.is_some_and(|rate| rate.abs() >= COMMON_MODE_MIN_RATE_RAD_S)
+        };
+        if firmware_moving || head_turn || common_turn {
+            self.exit_resting(at, raw, false);
+            return 0.0;
         }
 
         if !self.is_resting() {
@@ -223,13 +267,14 @@ impl RestDetector {
                 self.anchor = Some((at, raw));
                 return 0.0;
             };
-            let max_entry_delta = if is_breathing_torso {
+            let max_entry_delta = if torso || (lying_rest && firmware_resting) {
                 ENTRY_TORSO_ATTITUDE_DELTA_RAD
             } else {
                 ENTRY_ATTITUDE_DELTA_RAD
             };
             let delta_angle = anchor_raw.attitude().angle_between(raw.attitude());
             if delta_angle > max_entry_delta || !low_accel {
+                self.recent_reference = None;
                 self.anchor = Some((at, raw));
                 return 0.0;
             }
@@ -247,7 +292,7 @@ impl RestDetector {
 
         // Resting exit checks: never slide the tilt reference or absorb genuine human motion.
         let high_accel = accel_mps2.is_some_and(|a| a.length() > REST_EXIT_ACCEL_MPS2);
-        let max_exit_tilt = if is_breathing_torso {
+        let max_exit_tilt = if breathing {
             if firmware_resting {
                 REST_TORSO_FW_EXIT_TILT_RAD
             } else {
@@ -259,8 +304,8 @@ impl RestDetector {
         let tilted = self
             .rest_tilt_ref
             .is_some_and(|tref| tilt_angle_between(tref, calibrated) > max_exit_tilt);
-        if firmware_moving || high_accel || tilted {
-            self.exit_resting(at, raw, base_world, calibrated);
+        if high_accel || tilted {
+            self.exit_resting(at, raw, !high_accel);
             return 0.0;
         }
 
@@ -271,7 +316,7 @@ impl RestDetector {
 
         let Some(prev_at) = self.last_absorb_at.replace(at) else {
             self.rate_window_anchor = Some((at, heading.radians()));
-            self.last_resting_frame = Some((at, base_world, calibrated));
+            self.recent_reference = Some(RestReference::new(at, calibrated));
             return 0.0;
         };
         let dt = at
@@ -288,13 +333,13 @@ impl RestDetector {
         // `160 ms` windowed jitter floor (`0.35°` limb / `0.75°` breathing torso) so 50 Hz (`dt = 20 ms`)
         // interpolated packets at 9..50 TPS never falsely unlock on `< 0.15°` heartbeat, breathing,
         // or quantization ripple while immediately exiting on real `> 10°/s` motion.
-        let (step_jitter_tol, win_jitter_tol) = if is_breathing_torso {
+        let (step_jitter_tol, win_jitter_tol) = if breathing {
             (0.45_f32.to_radians(), 0.75_f32.to_radians())
         } else {
             (0.15_f32.to_radians(), 0.35_f32.to_radians())
         };
         if d_raw.abs() > exit_rate * 1.5 * dt_s + step_jitter_tol {
-            self.exit_resting(at, raw, base_world, calibrated);
+            self.exit_resting(at, raw, false);
             return 0.0;
         }
 
@@ -306,7 +351,7 @@ impl RestDetector {
                         .signed_radians_to(heading)
                         .abs();
                     if win_dyaw > exit_rate * win_dt + win_jitter_tol {
-                        self.exit_resting(at, raw, base_world, calibrated);
+                        self.exit_resting(at, raw, false);
                         return 0.0;
                     }
                     self.rate_window_anchor = Some((at, heading.radians()));
@@ -316,30 +361,35 @@ impl RestDetector {
             self.rate_window_anchor = Some((at, heading.radians()));
         }
 
-        self.last_resting_frame = Some((at, base_world, calibrated));
         let max_absorb =
             (3.0 * prior_rate_rad_s).clamp(0.4_f32.to_radians(), REST_MAX_ABSORB_RATE_RAD_S) * dt_s;
-        // Buffer zero-mean respiratory/pulse yaw micro-ripple without asymmetric per-tick
-        // rectification loss so steady drift is absorbed completely while sudden turns discard
-        // any unabsorbed residual on `exit_resting`.
-        self.pending_absorb_rad =
-            (self.pending_absorb_rad - d_raw).clamp(-win_jitter_tol, win_jitter_tol);
-        let step = self.pending_absorb_rad.clamp(-max_absorb, max_absorb);
+        self.pending_absorb_rad -= d_raw;
+        // Clipping half a breathing cycle discards real drift. Keep the full residual
+        // while lying down, but abandon the reference on sustained rotation.
+        if lying_rest && self.pending_absorb_rad.abs() > LYING_MAX_RESIDUAL_RAD {
+            self.exit_resting(at, raw, false);
+            return 0.0;
+        }
+        let requested = if lying_rest {
+            self.pending_absorb_rad * dt_s / (LYING_SMOOTH_S + dt_s)
+        } else {
+            self.pending_absorb_rad = self
+                .pending_absorb_rad
+                .clamp(-win_jitter_tol, win_jitter_tol);
+            self.pending_absorb_rad
+        };
+        let step = requested.clamp(-max_absorb, max_absorb);
         self.pending_absorb_rad -= step;
+        self.recent_reference = Some(RestReference::new(
+            at,
+            calibration.calibrated(raw, current_delta_rad + step),
+        ));
         step
     }
 
-    fn exit_resting(
-        &mut self,
-        at: MonoTime,
-        raw: RawRotation,
-        base_world: Orientation,
-        calibrated: Orientation,
-    ) {
-        if let Some((kf_at, kf_base, kf_cal)) = self.last_resting_frame.take() {
-            self.push_keyframe(kf_at, kf_base, kf_cal);
-        } else {
-            self.push_keyframe(at, base_world, calibrated);
+    fn exit_resting(&mut self, at: MonoTime, raw: RawRotation, retain_reference: bool) {
+        if !retain_reference {
+            self.recent_reference = None;
         }
         self.motion = RestMotion::Moving;
         self.move_started_at = Some(at);
@@ -348,6 +398,41 @@ impl RestDetector {
         self.rest_tilt_ref = None;
         self.rate_window_anchor = None;
         self.anchor = Some((at, raw));
+    }
+
+    fn head_turn(
+        &mut self,
+        at: MonoTime,
+        base: Orientation,
+        head: Option<(MonoTime, Orientation)>,
+    ) -> bool {
+        let Some((head_at, head)) = head.filter(|(head_at, _)| {
+            at.checked_since(*head_at)
+                .is_some_and(|age| age <= MAX_ABSORB_DT)
+        }) else {
+            self.head_motion_anchor = None;
+            self.head_motion = false;
+            return false;
+        };
+        let Some((since, prev_head, prev_base)) = self.head_motion_anchor else {
+            self.head_motion_anchor = Some((head_at, head, base));
+            return false;
+        };
+        let Some(elapsed) = head_at.checked_since(since) else {
+            self.head_motion_anchor = None;
+            self.head_motion = false;
+            return false;
+        };
+        if elapsed < HEAD_MOTION_WINDOW {
+            return self.head_motion;
+        }
+        self.head_motion_anchor = Some((head_at, head, base));
+        let head_yaw = world_yaw_delta(prev_head, head);
+        let self_yaw = world_yaw_delta(prev_base, base);
+        self.head_motion = head_yaw.abs() >= HEAD_MOTION_MIN_RAD
+            && (self_yaw - head_yaw).abs()
+                <= (head_yaw.abs() * COMMON_MODE_REL_RATE_TOL).max(HEAD_MOTION_MIN_RAD);
+        self.head_motion
     }
 
     fn enter_resting(
@@ -362,36 +447,24 @@ impl RestDetector {
         let current_heading = planar_angle(base_world.to_mat3(), axis);
         let mut relock_d_delta = 0.0_f32;
 
-        // Drift-envelope relock: only snap back to a recent stationary keyframe when the brief
-        // excursion (< 3s) stayed within tilt tolerance and the yaw change falls inside the
-        // tracker's drift envelope.
-        if self
-            .move_started_at
-            .and_then(|start| at.checked_since(start))
-            .is_some_and(|dur| dur <= RELOCK_BRIEF_WINDOW)
+        // Consume the corrected reference once; raw yaw would count prior absorption again.
+        if let Some(reference) = self.recent_reference.take()
+            && self
+                .move_started_at
+                .and_then(|start| at.checked_since(start))
+                .is_some_and(|dur| dur <= RELOCK_BRIEF_WINDOW)
+            && reference.axis == axis
+            && let Some(elapsed) = at.checked_since(reference.at)
+            && elapsed <= RELOCK_BRIEF_WINDOW
+            && tilt_angle_between(reference.tilt_ref, calibrated) <= RELOCK_MAX_TILT_RAD
         {
-            for kf in self.keyframes.iter().flatten() {
-                if kf.axis != axis {
-                    continue;
-                }
-                let Some(elapsed) = at.checked_since(kf.at) else {
-                    continue;
-                };
-                if elapsed > RELOCK_BRIEF_WINDOW {
-                    continue;
-                }
-                if tilt_angle_between(kf.tilt_ref, calibrated) > RELOCK_MAX_TILT_RAD {
-                    continue;
-                }
-                let signed_dyaw =
-                    Angle::from_radians(kf.raw_heading_rad).signed_radians_to(current_heading);
-                let envelope =
-                    2.5 * prior_rate_rad_s.max(0.10_f32.to_radians()) * elapsed.as_secs_f32()
-                        + 0.5_f32.to_radians();
-                if signed_dyaw.abs() <= envelope {
-                    relock_d_delta = -signed_dyaw;
-                    break;
-                }
+            let signed_dyaw = Angle::from_radians(reference.corrected_heading_rad)
+                .signed_radians_to(planar_angle(calibrated.to_mat3(), axis));
+            let envelope =
+                2.5 * prior_rate_rad_s.max(0.10_f32.to_radians()) * elapsed.as_secs_f32()
+                    + 0.5_f32.to_radians();
+            if signed_dyaw.abs() <= envelope {
+                relock_d_delta = -signed_dyaw;
             }
         }
 
@@ -401,84 +474,69 @@ impl RestDetector {
         self.last_raw_heading_rad = current_heading.radians();
         self.last_absorb_at = Some(at);
         self.rest_tilt_ref = Some(calibrated);
-        self.last_resting_frame = Some((at, base_world, calibrated));
+        self.recent_reference = Some(RestReference::new(
+            at,
+            (super::yaw_rotation(relock_d_delta) * calibrated).into_space(),
+        ));
         self.rate_window_anchor = Some((at, current_heading.radians()));
         self.move_started_at = None;
         relock_d_delta
     }
-
-    fn push_keyframe(&mut self, at: MonoTime, base_world: Orientation, calibrated: Orientation) {
-        let axis = least_vertical_axis(base_world);
-        let raw_heading_rad = planar_angle(base_world.to_mat3(), axis).radians();
-        self.keyframes[self.keyframe_cursor] = Some(RestKeyframe {
-            at,
-            tilt_ref: calibrated,
-            raw_heading_rad,
-            axis,
-        });
-        self.keyframe_cursor = (self.keyframe_cursor + 1) % KEYFRAME_COUNT;
-    }
 }
 
-/// Estimates cohesive common-mode world yaw angular velocity (`rad/s`) across fresh active
-/// devices (`Head` + free trackers) using uncorrected base orientations, requiring at least two
-/// distinct devices to agree within velocity tolerance.
-pub(super) fn detect_common_mode_yaw_rate(
-    samples: &[(Bone, Orientation, Orientation)],
-    dt_s: f32,
-) -> Option<f32> {
-    if samples.len() < 2 || dt_s <= 0.0 {
-        return None;
-    }
+/// Finds a consensus among distinct devices' timed world-Y yaw rates in radians per second.
+pub(super) fn detect_common_mode_yaw_rate(samples: &[(Bone, f32)]) -> Option<f32> {
+    let mut seen = [false; slimevr_domain::BONE_COUNT];
     let mut device_rates = [0.0_f32; 24];
     let mut device_count = 0_usize;
     let mut votes = [0.0_f32; 25];
     let mut vote_count = 0_usize;
-    for &(bone, prev, curr) in samples {
-        if device_count >= device_rates.len() {
-            break;
+    for &(bone, rate) in samples {
+        if seen[bone.index()] || device_count == device_rates.len() {
+            continue;
         }
-        if let Some(d) = planar_yaw_delta(prev, curr) {
-            let rate = d / dt_s;
-            device_rates[device_count] = rate;
-            device_count += 1;
+        seen[bone.index()] = true;
+        device_rates[device_count] = rate;
+        device_count += 1;
+        votes[vote_count] = rate;
+        vote_count += 1;
+        if bone == Bone::Head {
             votes[vote_count] = rate;
             vote_count += 1;
-            // Give Head slightly stronger vote without unbounded allocation.
-            if bone == Bone::Head && vote_count < votes.len() {
-                votes[vote_count] = rate;
-                vote_count += 1;
-            }
         }
     }
     if device_count < 2 {
         return None;
     }
     votes[..vote_count].sort_by(f32::total_cmp);
-    let median = votes[vote_count / 2];
-    if median.abs() < COMMON_MODE_MIN_RATE_RAD_S {
+    let median = if vote_count.is_multiple_of(2) {
+        (votes[vote_count / 2 - 1] + votes[vote_count / 2]) * 0.5
+    } else {
+        votes[vote_count / 2]
+    };
+    if median.abs() < COMMON_MODE_SLOW_RATE_RAD_S {
         return None;
     }
-    let rate_tol = (median.abs() * COMMON_MODE_REL_RATE_TOL).max(COMMON_MODE_MIN_RATE_TOL_RAD_S);
+    let rate_tol = common_rate_tolerance(median, median.abs() < COMMON_MODE_MIN_RATE_RAD_S);
     let agreeing = device_rates[..device_count]
         .iter()
-        .filter(|&&r| (r - median).abs() <= rate_tol)
+        .filter(|&&rate| (rate - median).abs() <= rate_tol)
         .count();
     (agreeing >= 2).then_some(median)
 }
 
-fn planar_yaw_delta(prev: Orientation, curr: Orientation) -> Option<f32> {
-    let axis = least_vertical_axis(prev);
-    let m_prev = prev.to_mat3();
-    let m_curr = curr.to_mat3();
-    let horiz_prev = m_prev[0][axis].hypot(m_prev[2][axis]);
-    let horiz_curr = m_curr[0][axis].hypot(m_curr[2][axis]);
-    if horiz_prev < 0.25 || horiz_curr < 0.25 {
-        return None;
-    }
-    let a = planar_angle(m_prev, axis);
-    let b = planar_angle(m_curr, axis);
-    Some(a.signed_radians_to(b))
+fn common_rate_tolerance(rate: f32, slow: bool) -> f32 {
+    let floor = if slow {
+        0.10_f32.to_radians()
+    } else {
+        COMMON_MODE_MIN_RATE_TOL_RAD_S
+    };
+    (rate.abs() * COMMON_MODE_REL_RATE_TOL).max(floor)
+}
+
+fn world_yaw_delta(prev: Orientation, curr: Orientation) -> f32 {
+    let [_, y, _, w] = (curr * prev.inverse()).xyzw();
+    Angle::from_radians(0.0).signed_radians_to(Angle::from_radians(2.0 * y.atan2(w)))
 }
 
 fn least_vertical_axis(rot: Orientation) -> usize {
@@ -503,4 +561,338 @@ fn tilt_angle_between(a: Orientation, b: Orientation) -> f32 {
     let ga = a.inverse().rotate_vector(Vector::Y);
     let gb = b.inverse().rotate_vector(Vector::Y);
     ga.cross(gb).length().atan2(ga.dot(gb))
+}
+
+#[cfg(test)]
+mod tests {
+    use slimevr_domain::{Rotation, WorldSpace};
+
+    use super::*;
+
+    struct Rig {
+        detector: RestDetector,
+        bone: Bone,
+        lying: bool,
+        delta: f32,
+        status: ActiveStatus,
+        rotation_fresh: bool,
+        firmware_moving: bool,
+        firmware_resting: bool,
+        observed_ms: Option<u64>,
+        accel: Vector<SensorSpace>,
+    }
+
+    impl Rig {
+        fn new(bone: Bone, lying: bool) -> Self {
+            Self {
+                detector: RestDetector::default(),
+                bone,
+                lying,
+                delta: 0.0,
+                status: ActiveStatus::Ok,
+                rotation_fresh: true,
+                firmware_moving: false,
+                firmware_resting: false,
+                observed_ms: None,
+                accel: Vector::ZERO,
+            }
+        }
+
+        fn observe(
+            &mut self,
+            ms: u64,
+            yaw_deg: f32,
+            tilt_deg: f32,
+            common_rate_deg_s: Option<f32>,
+            head_yaw_deg: Option<f32>,
+        ) -> f32 {
+            let at = time(ms);
+            let observed_at = time(self.observed_ms.unwrap_or(ms));
+            let pitch_deg = if self.lying { 85.0 } else { 0.0 };
+            let pose = pose(yaw_deg, pitch_deg + tilt_deg);
+            let step = self.detector.update(
+                self.bone,
+                at,
+                observed_at,
+                RawRotation::from_wire_xyzw(pose.xyzw()),
+                TrackerCalibration::default(),
+                Some(self.accel),
+                self.status,
+                self.rotation_fresh,
+                self.firmware_moving,
+                self.firmware_resting,
+                self.lying,
+                0.12_f32.to_radians(),
+                common_rate_deg_s.map(f32::to_radians),
+                head_yaw_deg.map(|yaw| (observed_at, pose_head(yaw))),
+                0.02,
+                self.delta,
+            );
+            self.delta += step;
+            step
+        }
+
+        fn warm(&mut self, period_ms: u64, head: bool) {
+            for tick in 0..=2000 / period_ms {
+                self.observe(tick * period_ms, 0.0, 0.0, None, head.then_some(0.0));
+            }
+            assert!(self.detector.is_resting(), "warmup did not establish rest");
+        }
+    }
+
+    fn time(ms: u64) -> MonoTime {
+        MonoTime::from_elapsed(Duration::from_millis(ms))
+    }
+
+    fn pose(yaw_deg: f32, pitch_deg: f32) -> Orientation {
+        Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(
+            pitch_deg.to_radians(),
+            yaw_deg.to_radians(),
+            0.0,
+        )
+        .into_space()
+    }
+
+    fn pose_head(yaw_deg: f32) -> Orientation {
+        pose(yaw_deg, 0.0)
+    }
+
+    #[test]
+    fn opposite_sleep_drift_survives_synchronous_breathing_at_sparse_and_normal_rates() {
+        for period_ms in [20_u64, 1000] {
+            for head in [false, true] {
+                let mut chest = Rig::new(Bone::UpperChest, true);
+                let mut thigh = Rig::new(Bone::LeftUpperLeg, true);
+                chest.warm(period_ms, head);
+                thigh.warm(period_ms, head);
+                let mut previous = [0.0_f32; 2];
+                for tick in 1..=180_000 / period_ms {
+                    let t = (tick * period_ms) as f32 / 1000.0;
+                    let breath = (std::f32::consts::TAU * 0.25 * t).sin();
+                    let yaw = [0.12 * t + 1.3 * breath, -0.12 * t + 0.65 * breath];
+                    let dt = period_ms as f32 / 1000.0;
+                    let rates = [
+                        (Bone::UpperChest, ((yaw[0] - previous[0]) / dt).to_radians()),
+                        (
+                            Bone::LeftUpperLeg,
+                            ((yaw[1] - previous[1]) / dt).to_radians(),
+                        ),
+                        (Bone::Head, 0.0),
+                    ];
+                    let common =
+                        detect_common_mode_yaw_rate(if head { &rates } else { &rates[..2] })
+                            .map(f32::to_degrees);
+                    let at = 2000 + tick * period_ms;
+                    chest.observe(at, yaw[0], 0.0, common, head.then_some(0.0));
+                    thigh.observe(at, yaw[1], 0.0, common, head.then_some(0.0));
+                    assert!(
+                        chest.detector.is_resting() && thigh.detector.is_resting(),
+                        "breathing unlocked rest: period={period_ms} head={head} t={t}"
+                    );
+                    previous = yaw;
+                }
+                for (name, correction, drift) in [
+                    ("chest", chest.delta.to_degrees(), 21.6),
+                    ("thigh", thigh.delta.to_degrees(), -21.6),
+                ] {
+                    assert!(
+                        (correction + drift).abs() < 0.85,
+                        "{name} drift not recovered: period={period_ms} head={head} correction={correction}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sustained_coherent_lying_turns_stop_absorption_and_resume_after_settling() {
+        for period_ms in [20_u64, 1000] {
+            for rate in [0.5_f32, 1.0, 3.0] {
+                let mut rig = Rig::new(Bone::UpperChest, true);
+                rig.warm(period_ms, false);
+                let common = detect_common_mode_yaw_rate(&[
+                    (Bone::UpperChest, rate.to_radians()),
+                    (Bone::LeftUpperLeg, rate.to_radians()),
+                ])
+                .map(f32::to_degrees);
+                for tick in 1..=20_000 / period_ms {
+                    let t = (tick * period_ms) as f32 / 1000.0;
+                    rig.observe(2000 + tick * period_ms, rate * t, 0.0, common, None);
+                    assert!(
+                        rig.delta.to_degrees().abs() < 0.85,
+                        "lying turn was absorbed: period={period_ms} rate={rate} t={t} delta={}",
+                        rig.delta.to_degrees()
+                    );
+                }
+                assert!(!rig.detector.is_resting(), "sustained turn stayed locked");
+                let turn = rate * 20.0;
+                for tick in 1..=2000 / period_ms {
+                    rig.observe(22_000 + tick * period_ms, turn, 0.0, None, None);
+                }
+                assert!(rig.detector.is_resting(), "settled turn did not relock");
+                let settled_delta = rig.delta;
+                for tick in 1..=30_000 / period_ms {
+                    let t = (tick * period_ms) as f32 / 1000.0;
+                    rig.observe(24_000 + tick * period_ms, turn + 0.12 * t, 0.0, None, None);
+                }
+                assert!(
+                    ((rig.delta - settled_delta).to_degrees() + 3.6).abs() < 0.65,
+                    "drift after settling was not recovered: period={period_ms} rate={rate}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn reliable_head_preserves_slow_lying_turn_without_other_free_devices() {
+        for period_ms in [20_u64, 1000] {
+            let mut rig = Rig::new(Bone::LeftUpperLeg, true);
+            rig.warm(period_ms, true);
+            for tick in 1..=20_000 / period_ms {
+                let yaw = (tick * period_ms) as f32 / 1000.0 * 0.5;
+                rig.observe(2000 + tick * period_ms, yaw, 0.0, None, Some(yaw));
+                assert!(
+                    rig.delta.to_degrees().abs() < 0.15,
+                    "head-supported turn was absorbed: period={period_ms} yaw={yaw} delta={}",
+                    rig.delta.to_degrees()
+                );
+            }
+            assert!(
+                !rig.detector.is_resting(),
+                "head-supported turn stayed locked"
+            );
+        }
+    }
+
+    #[test]
+    fn repeated_short_tilt_exits_do_not_reapply_absorbed_yaw() {
+        let mut rig = Rig::new(Bone::UpperChest, false);
+        rig.warm(20, false);
+        for tick in 1_u64..=1500 {
+            let t = tick as f32 * 0.02;
+            let tilt = if (tick / 60).is_multiple_of(2) {
+                0.0
+            } else {
+                4.8
+            };
+            rig.observe(2000 + tick * 20, 0.12 * t, tilt, None, None);
+            assert!(
+                (rig.delta.to_degrees() + 0.12 * t).abs() < 0.3,
+                "a rest interval was counted twice: t={t} correction={}",
+                rig.delta.to_degrees()
+            );
+        }
+    }
+
+    #[test]
+    fn sleep_stale_and_observation_gaps_never_relock_to_an_old_reference() {
+        for interruption in 0..4 {
+            let mut rig = Rig::new(Bone::UpperChest, false);
+            rig.warm(20, false);
+            for tick in 1..=100 {
+                rig.observe(2000 + tick * 20, 0.12 * tick as f32 * 0.02, 0.0, None, None);
+            }
+            let before = rig.delta;
+            match interruption {
+                0 => {
+                    rig.status = ActiveStatus::Sleeping;
+                    rig.observe(4020, 10.0, 0.0, None, None);
+                    rig.status = ActiveStatus::Ok;
+                }
+                1 => {
+                    rig.rotation_fresh = false;
+                    rig.observe(4020, 10.0, 0.0, None, None);
+                    rig.rotation_fresh = true;
+                }
+                2 => rig.detector.on_continuity_gap(),
+                _ => {}
+            }
+            for tick in 0..=100 {
+                rig.observe(6000 + tick * 20, 10.0, 0.0, None, None);
+            }
+            assert!(
+                (rig.delta - before).abs() < 1e-5,
+                "old reference crossed interruption {interruption}: before={} after={}",
+                before.to_degrees(),
+                rig.delta.to_degrees()
+            );
+        }
+    }
+
+    #[test]
+    fn firmware_motion_vetoes_held_and_new_samples_without_relock() {
+        for held in [false, true] {
+            let mut rig = Rig::new(Bone::UpperChest, false);
+            rig.warm(20, false);
+            rig.firmware_moving = true;
+            rig.observed_ms = held.then_some(2000);
+            rig.observe(2020, 0.25, 0.0, None, None);
+            assert!(!rig.detector.is_resting(), "firmware motion did not unlock");
+            rig.firmware_moving = false;
+            rig.observed_ms = None;
+            for tick in 0..=60 {
+                rig.observe(2040 + tick * 20, 0.25, 0.0, None, None);
+            }
+            assert!(
+                rig.detector.is_resting(),
+                "stationary tracker did not relock"
+            );
+            assert!(
+                rig.delta.abs() < 1e-5,
+                "firmware motion was absorbed on reentry"
+            );
+        }
+    }
+
+    #[test]
+    fn individual_acceleration_and_rotation_veto_rest() {
+        for acceleration in [false, true] {
+            let mut rig = Rig::new(Bone::LeftUpperLeg, true);
+            rig.warm(20, false);
+            if acceleration {
+                rig.accel = Vector::new(0.6, 0.0, 0.0);
+            }
+            let yaw = if acceleration { 0.0 } else { 8.0 };
+            rig.observe(2020, yaw, 0.0, None, None);
+            assert!(
+                !rig.detector.is_resting(),
+                "individual movement stayed locked"
+            );
+            assert!(rig.delta.abs() < 1e-5, "individual movement was absorbed");
+        }
+    }
+
+    #[test]
+    fn standing_small_common_rates_and_duplicate_devices_do_not_veto_drift() {
+        assert!(
+            detect_common_mode_yaw_rate(&[
+                (Bone::UpperChest, 2.0_f32.to_radians()),
+                (Bone::UpperChest, 2.0_f32.to_radians()),
+            ])
+            .is_none(),
+            "one device supplied multiple consensus votes"
+        );
+        assert!(
+            detect_common_mode_yaw_rate(&[
+                (Bone::UpperChest, 0.12_f32.to_radians()),
+                (Bone::LeftUpperLeg, -0.12_f32.to_radians()),
+            ])
+            .is_none(),
+            "opposite drift became common motion"
+        );
+        let mut rig = Rig::new(Bone::UpperChest, false);
+        rig.warm(20, false);
+        for tick in 1..=500 {
+            let t = tick as f32 * 0.02;
+            rig.observe(2000 + tick * 20, 0.12 * t, 0.0, Some(0.4), None);
+        }
+        assert!(
+            rig.detector.is_resting(),
+            "tiny common rate blocked standing rest"
+        );
+        assert!(
+            (rig.delta.to_degrees() + 1.2).abs() < 0.05,
+            "standing drift was not absorbed"
+        );
+    }
 }

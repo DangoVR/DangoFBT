@@ -14,10 +14,9 @@ use super::{World, is_output_transport};
 use crate::EngineSink;
 
 const HEADING_SLOT_INTERVAL: Duration = Duration::from_millis(20);
-const HISTORY_HOLD_MAX: Duration = Duration::from_millis(500);
+const IMPACT_MPS2: f32 = 3.0;
 const ROTATION_FRESH_HOLD_MAX: Duration = Duration::from_millis(250);
 const ROTATION_FRESH_LEAD_MAX: Duration = Duration::from_millis(150);
-const MIN_PRIOR_RATE_RAD_S: f32 = 0.05_f32.to_radians();
 
 impl World {
     /// Steps the synchronized 50 Hz (`PoseTime`) 6-axis heading estimator across all active
@@ -38,7 +37,11 @@ impl World {
         }) {
             return;
         }
-        self.last_heading_slot_at = Some(at);
+        let previous_target = self.last_heading_slot_at.replace(at).map(|prev| {
+            PoseTime(MonoTime::from_elapsed(
+                prev.as_duration().saturating_sub(ALIGN_LAG),
+            ))
+        });
 
         let target = PoseTime(MonoTime::from_elapsed(
             at.as_duration().saturating_sub(ALIGN_LAG),
@@ -71,36 +74,21 @@ impl World {
             if is_output_transport(input.origin) && !input.calibration.reliable_reference {
                 continue;
             }
-            let accel_mps2 = input.accel_history.sample_vector(target).or_else(|| {
-                input
-                    .accel_history
-                    .latest()
-                    .filter(|(ts, _)| {
-                        target
-                            .0
-                            .checked_since(ts.0)
-                            .is_none_or(|age| age <= HISTORY_HOLD_MAX)
-                    })
-                    .map(|(_, value)| value)
-            });
+            let accel_mps2 = input.accel_history.sample_vector(target);
             let Some(sample) = sampled_raw_for_heading(bone, input, target, accel_mps2) else {
                 continue;
             };
             let rotation_fresh = sample.rotation_fresh && !input.heading_gap_pending;
             let kinematics_fresh = sample.kinematics_fresh && !input.heading_gap_pending;
-            let position = input.pos_history.sample_point(target).or_else(|| {
-                input
-                    .pos_history
-                    .latest()
-                    .filter(|(ts, _)| {
-                        target
-                            .0
-                            .checked_since(ts.0)
-                            .is_none_or(|age| age <= HISTORY_HOLD_MAX)
-                    })
-                    .map(|(_, point)| point)
-            });
-            let prior_rate_rad_s = self.effective_heading_prior_rate(row.key, input);
+            let position = input.pos_history.sample_point(target);
+            let impact = input
+                .accel_history
+                .samples
+                .iter()
+                .rev()
+                .take_while(|(ts, _)| previous_target.is_none_or(|prev| *ts > prev))
+                .any(|(ts, a)| *ts <= target && a.length() > IMPACT_MPS2);
+            let prior_rate_rad_s = input.yaw_rate;
             let tracker_enabled =
                 global_enabled && !input.calibration.reliable_reference && prior_rate_rad_s > 0.0;
 
@@ -110,6 +98,7 @@ impl World {
                 raw: sample.raw,
                 calibration: input.calibration,
                 accel_mps2,
+                impact,
                 position,
                 prior_rate_rad_s,
                 enabled: tracker_enabled,
@@ -124,14 +113,9 @@ impl World {
         }
 
         let props = self.profiles.user.skeleton_proportions();
-        let outputs = self.heading.step(
-            at,
-            &self.heading_scratch,
-            props,
-            solver.options.knee_valgus_standing_deg,
-            solver.options.knee_valgus_bent_deg,
-            global_enabled,
-        );
+        let outputs = self
+            .heading
+            .step(at, &self.heading_scratch, props, global_enabled);
 
         let mut any_telemetry_changed = false;
         let mut any_joint_axes_saved = false;
@@ -492,21 +476,6 @@ impl World {
             }
         }
     }
-
-    fn effective_heading_prior_rate(&self, key: TrackerKey, input: &TrackerInput) -> f32 {
-        if input.calibration.reliable_reference
-            || is_output_transport(input.origin)
-            || input.yaw_rate == 0.0
-        {
-            return 0.0;
-        }
-        self.telemetry
-            .drift_estimators
-            .get(&key)
-            .and_then(|drift| drift.rate_deg_per_min())
-            .map(|deg_per_min| (deg_per_min / 60.0).to_radians().max(MIN_PRIOR_RATE_RAD_S))
-            .unwrap_or(input.yaw_rate)
-    }
 }
 
 fn axis_opt_changed(a: Option<[f32; 3]>, b: Option<[f32; 3]>) -> bool {
@@ -551,7 +520,7 @@ fn sampled_raw_for_heading(
             kinematics_fresh: true,
         });
     }
-    // Long stationary bracket (<= 1500 ms, <= 2.0/4.5 deg): smooth attitude for Rest/Guards, never 50 Hz B.
+    // A long stationary bracket supports rest lock, not angular-velocity estimation.
     if let Some(raw) = input
         .raw_rot_history
         .sample_raw(target, false, max_stationary_deg)
@@ -617,9 +586,7 @@ mod tests {
         fn on_effect(&mut self, _effect: crate::EngineEffect) {}
     }
 
-    #[test]
-    fn bypass_toggle_with_zero_new_packets_updates_solver_world_acceleration_and_keeps_raw_row_accel()
-     {
+    fn active_hip() -> (World, SkeletonSolver, TrackerKey, LiveChannel) {
         let mut settings = SettingsProfile::default();
         settings.set_continuous_calibration_enabled(true);
         let mut snapshot = PersistentSnapshot::new(Revision(0));
@@ -696,6 +663,58 @@ mod tests {
             &mut sink,
         );
 
+        (world, solver, key, channel)
+    }
+
+    #[test]
+    fn reset_statistics_do_not_change_the_heading_response() {
+        let (mut world, mut solver, key, channel) = active_hip();
+        let mut sink = NoopSink;
+        let mut replay = |with_history: bool| {
+            if with_history {
+                let drift = world.telemetry.drift_estimators.get_mut(&key).unwrap();
+                drift.record(MonoTime::from_elapsed(Duration::ZERO), 0.0);
+                assert!(drift.record(MonoTime::from_elapsed(Duration::from_secs(60)), 30.0));
+            }
+            world.heading.reset_all();
+            let start = if with_history { 70_000 } else { 65_000 };
+            for tick in 0..=160 {
+                let at = MonoTime::from_elapsed(Duration::from_millis(start + tick * 20));
+                let yaw = ((tick as f32 - 65.0).max(0.0) * 0.012).to_radians();
+                let q = slimevr_solver::yaw_rotation(yaw);
+                world.ingress(
+                    at,
+                    &IngressEvent::Sample {
+                        channel,
+                        sample: RawSample {
+                            captured_at: CaptureTime(at),
+                            pose_time: PoseTime(at),
+                            rotation: Some(RawRotation::from_wire_xyzw(q.xyzw())),
+                            position: None,
+                            accel_mps2: None,
+                            mag_ut: None,
+                        },
+                    },
+                    &mut solver,
+                    &mut sink,
+                );
+                world.step_heading_slot(at, &mut solver, &mut sink);
+            }
+            world.inputs[&key].heading_yaw_rad.to_degrees()
+        };
+        let before = replay(false);
+        let after = replay(true);
+        assert!(
+            before < -0.5 && (after - before).abs() < 0.01,
+            "{before} vs {after}"
+        );
+    }
+
+    #[test]
+    fn bypass_toggle_with_zero_new_packets_updates_solver_world_acceleration_and_keeps_raw_row_accel()
+     {
+        let (mut world, mut solver, key, _) = active_hip();
+        let mut sink = NoopSink;
         // Simulate a learned 90 deg yaw correction and project with Continuous Calibration active.
         let yaw_rad = std::f32::consts::FRAC_PI_2;
         world.inputs.get_mut(&key).unwrap().heading_yaw_rad = yaw_rad;

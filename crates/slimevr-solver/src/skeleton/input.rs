@@ -444,7 +444,7 @@ pub(super) fn impute(inputs: &mut [InputSample; BONE_COUNT], options: &SkeletonO
     }
 }
 
-pub(crate) fn knee_alignment_delta_deg(
+fn knee_alignment_delta_deg(
     upper_rot: super::Orientation,
     lower_rot: super::Orientation,
     standing_deg: f32,

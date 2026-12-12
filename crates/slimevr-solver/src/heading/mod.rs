@@ -1,7 +1,6 @@
 mod accel_procrustes;
 mod closed_chain;
 mod filter;
-mod guards;
 mod joint_2dof;
 mod rest;
 
@@ -19,15 +18,20 @@ use crate::TrackerCalibration;
 
 pub(crate) type Orientation = Rotation<slimevr_domain::BoneSpace, WorldSpace>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(super) enum BoneMotionState {
-    #[default]
-    Unknown,
-    Resting,
-    Moving,
-}
-
 const NOMINAL_STEP_DT_S: f64 = 0.02;
+const LEG_BONES: [Bone; 6] = [
+    Bone::LeftUpperLeg,
+    Bone::LeftLowerLeg,
+    Bone::LeftFoot,
+    Bone::RightUpperLeg,
+    Bone::RightLowerLeg,
+    Bone::RightFoot,
+];
+const LEG_SETTLE_S: f64 = 1.0;
+const PIVOT_RATE_RAD_S: f32 = 1.0;
+// Tibial twist during flexion adds to world yaw even without a change of support.
+const SHIN_PIVOT_RATE_RAD_S: f32 = 1.5;
+const SWING_RATE_RAD_S: f32 = 4.0;
 
 /// Calibrated 2-DoF functional joint axes in a tracker's sensor PCB frame.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -53,6 +57,8 @@ pub struct HeadingTrackerSnapshot {
     pub raw: RawRotation,
     pub calibration: TrackerCalibration,
     pub accel_mps2: Option<Vector<SensorSpace>>,
+    /// A new impact in this observation interval, independent of interpolation.
+    pub impact: bool,
     pub position: Option<Point<WorldSpace>>,
     pub prior_rate_rad_s: f32,
     pub enabled: bool,
@@ -78,17 +84,15 @@ pub struct HeadingOutput {
     pub sigma_deg: Option<f32>,
     pub resting: bool,
     pub mounting_mismatch_deg: Option<f32>,
+    /// Horizontal mismatch at a stationary endpoint, only when a displacement was measured.
+    pub closed_chain_error_m: Option<f32>,
     pub calibrated_joint_axes: JointSensorAxes,
     pub cleared_stale_proximal: bool,
     pub cleared_stale_distal: bool,
 }
 
-/// Synchronized 6-axis magnetometer-free heading estimator combining:
-/// - Factor A: hardened relative rest lock with common-mode spin guard & drift-envelope relock
-/// - Factor B: Laidig 2022 2-DoF kinematic constraint (knee, elbow, ankle) with 50 Hz LPF + 25 Hz update & 5D axis diagnostic
-/// - Factor D: neck-compensated `[0.5 Hz, 3.0 Hz]` velocity-domain 2D Procrustes for torso translation
-/// - Factor E: stationary-endpoint closed-chain anchoring against 6DoF optical HMD position
-/// - Factor C: hard-ROM & upright leg anti-crossing inequality guards
+/// Estimates heading from rest, observable joint motion and synchronized torso translation.
+/// Stationary-endpoint displacement is diagnostic only: a foot can slide without rotating.
 #[derive(Debug, Clone)]
 pub struct HeadingEstimator {
     filter: HeadingFilter,
@@ -98,9 +102,9 @@ pub struct HeadingEstimator {
     accel_procrustes: AccelProcrustesManager,
     bone_slot: [Option<usize>; BONE_COUNT],
     prev_raw_yaw: [Option<f32>; BONE_COUNT],
-    prev_base_world: [Option<Orientation>; BONE_COUNT],
+    prev_base_world: [Option<(MonoTime, Orientation)>; BONE_COUNT],
     last_step_at: Option<MonoTime>,
-    guard_tick: u8,
+    leg_settle_s: f64,
 }
 
 impl Default for HeadingEstimator {
@@ -115,7 +119,7 @@ impl Default for HeadingEstimator {
             prev_raw_yaw: [None; BONE_COUNT],
             prev_base_world: [None; BONE_COUNT],
             last_step_at: None,
-            guard_tick: 0,
+            leg_settle_s: 0.0,
         }
     }
 }
@@ -138,7 +142,7 @@ impl HeadingEstimator {
         self.prev_raw_yaw = [None; BONE_COUNT];
         self.prev_base_world = [None; BONE_COUNT];
         self.last_step_at = None;
-        self.guard_tick = 0;
+        self.leg_settle_s = 0.0;
     }
 
     /// Resets transient drift state across all bones while preserving calibrated sensor-frame joint axes.
@@ -154,7 +158,7 @@ impl HeadingEstimator {
         self.prev_raw_yaw = [None; BONE_COUNT];
         self.prev_base_world = [None; BONE_COUNT];
         self.last_step_at = None;
-        self.guard_tick = 0;
+        self.leg_settle_s = 0.0;
     }
 
     /// Resets transient drift state on Full Reset while keeping calibrated sensor-frame joint axes
@@ -237,8 +241,6 @@ impl HeadingEstimator {
         at: MonoTime,
         snapshots: &[HeadingTrackerSnapshot],
         proportions: SkeletonProportions,
-        knee_valgus_standing_deg: [f32; 2],
-        knee_valgus_bent_deg: [f32; 2],
         global_enabled: bool,
     ) -> [HeadingOutput; BONE_COUNT] {
         let mut out = [HeadingOutput::default(); BONE_COUNT];
@@ -253,8 +255,9 @@ impl HeadingEstimator {
         let mut kinematics_fresh = [false; BONE_COUNT];
         let mut base_rots: [Option<Orientation>; BONE_COUNT] = [None; BONE_COUNT];
         let mut snap_by_bone: [Option<&HeadingTrackerSnapshot>; BONE_COUNT] = [None; BONE_COUNT];
-        let mut cm_samples = [(Bone::Head, Orientation::IDENTITY, Orientation::IDENTITY); 24];
+        let mut cm_samples = [(Bone::Head, 0.0); BONE_COUNT];
         let mut cm_len = 0_usize;
+        self.leg_settle_s = (self.leg_settle_s - dt_s).max(0.0);
 
         for snap in snapshots {
             let idx = snap.bone.index();
@@ -267,43 +270,52 @@ impl HeadingEstimator {
             obs_fresh[idx] = fresh;
             kinematics_fresh[idx] = k_fresh;
 
+            // A reference leg can pivot even though it never receives a yaw correction.
+            if global_enabled && fresh {
+                let observed_at = snap.observed_at.unwrap_or(at);
+                let previous = self.prev_base_world[idx];
+                let mut fast = snap.impact;
+                if let Some((prev_at, prev)) = previous
+                    && let Some(span) = observed_at.checked_since(prev_at)
+                    && !span.is_zero()
+                {
+                    let [x, y, z, w] = (base * prev.inverse()).xyzw();
+                    let half_dt = 0.5 * span.as_secs_f32();
+                    let twist = (y * w.signum()).atan2(w.abs()) / half_dt;
+                    cm_samples[cm_len] = (snap.bone, twist);
+                    cm_len += 1;
+                    let pivot_rate =
+                        if matches!(snap.bone, Bone::LeftLowerLeg | Bone::RightLowerLeg) {
+                            SHIN_PIVOT_RATE_RAD_S
+                        } else {
+                            PIVOT_RATE_RAD_S
+                        };
+                    fast |= twist.abs() > pivot_rate
+                        || x * x + y * y + z * z > (SWING_RATE_RAD_S * half_dt).powi(2);
+                }
+                if previous.is_none_or(|(prev_at, _)| observed_at > prev_at) {
+                    self.prev_base_world[idx] = Some((observed_at, base));
+                }
+                if fast && LEG_BONES.contains(&snap.bone) {
+                    self.leg_settle_s = LEG_SETTLE_S;
+                }
+            } else {
+                self.prev_base_world[idx] = None;
+            }
+
             let is_free = global_enabled
                 && snap.enabled
                 && !snap.calibration.reliable_reference
                 && snap.prior_rate_rad_s > 0.0;
             if is_free {
-                let _ = self.allocate_slot_for(snap.bone);
-                if k_fresh {
-                    if let Some(prev_base) = self.prev_base_world[idx]
-                        && cm_len < cm_samples.len()
-                    {
-                        cm_samples[cm_len] = (snap.bone, prev_base, base);
-                        cm_len += 1;
-                    }
-                    self.prev_base_world[idx] = Some(base);
-                } else {
-                    self.prev_base_world[idx] = None;
-                    if !fresh {
-                        self.prev_raw_yaw[idx] = None;
-                    }
+                if self.allocate_slot_for(snap.bone).is_none() {
+                    // A tracker without a free slot is not a fixed reference.
+                    kinematics_fresh[idx] = false;
                 }
-            } else {
-                if let Some(slot) = self.bone_slot[idx].take() {
-                    self.filter.clear_slot(slot);
-                }
+            } else if let Some(slot) = self.bone_slot[idx].take() {
+                self.filter.clear_slot(slot);
                 self.rest[idx].reset();
                 self.prev_raw_yaw[idx] = None;
-                if snap.bone == Bone::Head && k_fresh {
-                    if let Some(prev_base) = self.prev_base_world[idx]
-                        && cm_len < cm_samples.len()
-                    {
-                        cm_samples[cm_len] = (snap.bone, prev_base, base);
-                        cm_len += 1;
-                    }
-                    self.prev_base_world[idx] = Some(base);
-                } else {
-                    self.prev_base_world[idx] = None;
-                }
             }
         }
 
@@ -325,20 +337,46 @@ impl HeadingEstimator {
             return out;
         }
 
-        let common_mode_yaw_rate = detect_common_mode_yaw_rate(&cm_samples[..cm_len], dt_s as f32);
+        let common_mode_yaw_rate = detect_common_mode_yaw_rate(&cm_samples[..cm_len]);
+        let head = Bone::Head.index();
+        let head_snap =
+            snap_by_bone[head].filter(|s| s.calibration.reliable_reference && obs_fresh[head]);
+        let reliable_head = head_snap
+            .zip(base_rots[head])
+            .map(|(s, q)| (s.observed_at.unwrap_or(at), q));
+        let lying = closed_chain::is_torso_lying(&base_rots, &obs_fresh);
+        let hold_legs = lying || self.leg_settle_s > 0.0;
         let mut resting_bones = [false; BONE_COUNT];
-        let mut motion_states = [BoneMotionState::Unknown; BONE_COUNT];
 
-        // 1. Factor A (RestDetector) + EKF Predict per free tracker.
+        // Fixed endpoints can establish rest for diagnostics without a heading state.
         for bone in Bone::ALL {
             let idx = bone.index();
             let Some(snap) = snap_by_bone[idx] else {
                 continue;
             };
-            let Some(slot) = self.bone_slot[idx] else {
+            let leg = LEG_BONES.contains(&bone);
+            let slot = self.bone_slot[idx];
+            if leg && self.leg_settle_s > 0.0 {
+                self.rest[idx].reset();
+                self.prev_raw_yaw[idx] = None;
+                if let Some(slot) = slot {
+                    self.filter.held[slot] = true;
+                }
                 continue;
-            };
-            let cur_delta = self.filter.delta_rad(slot);
+            }
+            if slot.is_none()
+                && !matches!(
+                    bone,
+                    Bone::LeftFoot
+                        | Bone::RightFoot
+                        | Bone::LeftLowerLeg
+                        | Bone::RightLowerLeg
+                        | Bone::Hip
+                )
+            {
+                continue;
+            }
+            let cur_delta = slot.map_or(0.0, |s| self.filter.delta_rad(s));
             let obs_at = snap.observed_at.unwrap_or(at);
             let d_rest = self.rest[idx].update(
                 bone,
@@ -351,26 +389,24 @@ impl HeadingEstimator {
                 snap.rotation_fresh,
                 snap.firmware_moving,
                 snap.firmware_resting,
+                lying,
                 snap.prior_rate_rad_s,
                 common_mode_yaw_rate,
+                reliable_head,
                 dt_s as f32,
                 cur_delta,
             );
+            let is_resting = self.rest[idx].is_resting();
+            resting_bones[idx] = is_resting;
+            let Some(slot) = slot else { continue };
             if d_rest != 0.0 {
                 self.filter.apply_rest_absorption(slot, f64::from(d_rest));
             }
-            let is_resting = self.rest[idx].is_resting();
-            resting_bones[idx] = is_resting;
+            self.filter.held[slot] = is_resting || !obs_fresh[idx] || (lying && leg);
             if !obs_fresh[idx] {
-                motion_states[idx] = BoneMotionState::Unknown;
                 self.prev_raw_yaw[idx] = None;
                 continue;
             }
-            motion_states[idx] = if is_resting {
-                BoneMotionState::Resting
-            } else {
-                BoneMotionState::Moving
-            };
 
             let abs_turn_rad = if let Some(base) = base_rots[idx]
                 && has_yaw(base)
@@ -397,15 +433,21 @@ impl HeadingEstimator {
             );
         }
 
-        // 2. Factor B: 2-DoF Laidig kinematic constraints (knee, elbow, ankle).
+        if hold_legs {
+            for bone in LEG_BONES {
+                obs_fresh[bone.index()] = false;
+                kinematics_fresh[bone.index()] = false;
+            }
+        }
+
+        // Suppress both axis learning and corrections until the legs settle.
         self.step_joints(dt_s, &snap_by_bone, &base_rots, &kinematics_fresh, true);
 
-        // 3. Factor E: Stationary-endpoint closed-chain anchoring against 6DoF HMD.
-        let head_snap = snap_by_bone[Bone::Head.index()]
-            .filter(|s| s.calibration.reliable_reference && obs_fresh[Bone::Head.index()]);
-        let head_pos = head_snap.and_then(|s| s.position);
-        let head_rot = head_snap.and_then(|_| base_rots[Bone::Head.index()]);
-        self.closed_chain.step(
+        let head_pos = head_snap
+            .filter(|_| kinematics_fresh[head])
+            .and_then(|s| s.position);
+        let head_rot = reliable_head.map(|(_, q)| q);
+        let endpoint_errors = self.closed_chain.step(
             dt_s,
             head_pos,
             head_rot,
@@ -414,10 +456,10 @@ impl HeadingEstimator {
             &self.bone_slot,
             &obs_fresh,
             &resting_bones,
-            &mut self.filter,
+            &self.filter,
         );
 
-        // 4. Factor D: Velocity-domain 2D Procrustes alignment for translating torso trackers.
+        // Factor D needs a continuous trajectory, not held rest samples.
         self.accel_procrustes.step(
             dt_s,
             head_pos,
@@ -426,27 +468,11 @@ impl HeadingEstimator {
             &snap_by_bone,
             &base_rots,
             &self.bone_slot,
-            &obs_fresh,
+            &kinematics_fresh,
             &resting_bones,
             &mut self.filter,
         );
 
-        // 5. Factor C: Hard-ROM & leg anti-crossing inequality guards (decimated to 2 Hz).
-        let run_guards = self.guard_tick == 0;
-        self.guard_tick = (self.guard_tick + 1) % 25;
-        if run_guards {
-            guards::apply_guards(
-                &base_rots,
-                &self.bone_slot,
-                &obs_fresh,
-                &motion_states,
-                knee_valgus_standing_deg,
-                knee_valgus_bent_deg,
-                &mut self.filter,
-            );
-        }
-
-        // 6. Collect outputs.
         for bone in Bone::ALL {
             let idx = bone.index();
             if let Some(slot) = self.bone_slot[idx] {
@@ -458,6 +484,7 @@ impl HeadingEstimator {
                     ..HeadingOutput::default()
                 };
             }
+            out[idx].closed_chain_error_m = endpoint_errors[idx];
         }
         self.populate_joint_outputs(&mut out);
         out
@@ -594,6 +621,7 @@ mod tests {
                 ..TrackerCalibration::default()
             },
             accel_mps2: Some(Vector::ZERO),
+            impact: false,
             position: None,
             prior_rate_rad_s: prior_rate_deg_s.to_radians(),
             enabled: true,
@@ -621,7 +649,7 @@ mod tests {
                 snap(Bone::LeftUpperLeg, q0, 0.2, false),
                 snap(Bone::RightUpperLeg, q0, 0.2, false),
             ];
-            let out = est.step(t, &snaps, props, [0.0; 2], [0.0; 2], true);
+            let out = est.step(t, &snaps, props, true);
             if tick == 75 {
                 assert!(out[Bone::Hip.index()].resting);
             }
@@ -638,7 +666,7 @@ mod tests {
                 snap(Bone::LeftUpperLeg, q0, 0.2, false),
                 snap(Bone::RightUpperLeg, q0, 0.2, false),
             ];
-            let out = est.step(t, &snaps, props, [0.0; 2], [0.0; 2], true);
+            let out = est.step(t, &snaps, props, true);
             if tick == 575 {
                 let err = (out[Bone::Hip.index()].yaw_rad + drift_rad)
                     .to_degrees()
@@ -655,7 +683,7 @@ mod tests {
                 snap(Bone::Hip, q0, 0.2, false),
                 snap(Bone::LeftUpperLeg, q0, 0.2, false),
             ];
-            est.step(ms(tick * 20), &snaps, props, [0.0; 2], [0.0; 2], true);
+            est.step(ms(tick * 20), &snaps, props, true);
         }
         let before = est.step(
             ms(75 * 20),
@@ -665,8 +693,6 @@ mod tests {
                 snap(Bone::LeftUpperLeg, q0, 0.2, false),
             ],
             props,
-            [0.0; 2],
-            [0.0; 2],
             true,
         )[Bone::Hip.index()]
         .yaw_rad;
@@ -684,8 +710,6 @@ mod tests {
                     snap(Bone::LeftUpperLeg, q_spin, 0.2, false),
                 ],
                 props,
-                [0.0; 2],
-                [0.0; 2],
                 true,
             );
             if step_i == 1500 {
@@ -711,7 +735,7 @@ mod tests {
                 snap(Bone::Hip, q0, 0.2, false),
                 snap(Bone::LeftUpperLeg, q0, 0.2, false),
             ];
-            let out = est.step(ms(tick * 20), &snaps, props, [0.0; 2], [0.0; 2], true);
+            let out = est.step(ms(tick * 20), &snaps, props, true);
             if tick == 75 {
                 assert!(out[Bone::LeftUpperLeg.index()].resting);
             }
@@ -730,7 +754,7 @@ mod tests {
                 snap(Bone::Hip, q0, 0.2, false),
                 snap(Bone::LeftUpperLeg, q_leg, 0.2, false),
             ];
-            let out = est.step(t, &snaps, props, [0.0; 2], [0.0; 2], true);
+            let out = est.step(t, &snaps, props, true);
             if step_i == 15 {
                 unlocked_by_300ms = !out[Bone::LeftUpperLeg.index()].resting;
             }
@@ -744,6 +768,78 @@ mod tests {
             final_corr_deg < 1.5,
             "slow single-limb turn must not be eaten into yaw correction, got {final_corr_deg:.2} deg"
         );
+    }
+
+    #[test]
+    fn drift_free_pivots_preserve_leg_and_foot_yaw_with_calibrated_axes() {
+        type Q = Rotation<WorldSpace, WorldSpace>;
+        let pitch = |a| Q::from_euler_yxz(a, 0.0, 0.0);
+        let roll = |a| Q::from_euler_yxz(0.0, 0.0, a);
+        let bones = [Bone::LeftUpperLeg, Bone::LeftLowerLeg, Bone::LeftFoot];
+        for speed in [3.0, 8.0] {
+            let mut est = HeadingEstimator::new();
+            let mut peak = [0.0_f32; 3];
+            for tick in 0..=1_250 {
+                let t = tick as f32 * 0.02;
+                let [thigh, shin, foot] = if tick <= 250 {
+                    // Verify persisted axes with clean flexion before introducing pivots.
+                    [
+                        pitch(0.3 * (2.0 * t).sin()),
+                        pitch(-0.5 * (3.0 * t).sin()),
+                        pitch(0.4 * (4.0 * t).sin()) * roll(0.25 * (3.0 * t).sin()),
+                    ]
+                } else {
+                    let (x, y) = ((t - 5.0) * speed).sin_cos();
+                    let thigh = yaw_rotation(-0.45 + 0.38 * x) * pitch(0.35 + 0.3 * y);
+                    let shin = thigh * pitch(-0.55 - 0.45 * y) * roll(0.13 * y);
+                    let foot = shin * pitch(0.4 * y) * yaw_rotation(0.23 * x) * roll(0.25 * x);
+                    [thigh, shin, foot]
+                };
+                let mut snaps = [
+                    snap(bones[0], thigh.into_space(), 0.2, false),
+                    snap(bones[1], shin.into_space(), 0.2, false),
+                    snap(bones[2], foot.into_space(), 0.2, false),
+                    snap(Bone::RightUpperLeg, Orientation::IDENTITY, 0.2, false),
+                    snap(Bone::RightLowerLeg, Orientation::IDENTITY, 0.2, false),
+                ];
+                snaps[0].joint_axes.distal = Some(Vector::<SensorSpace>::X.0);
+                snaps[1].joint_axes.proximal = Some(Vector::<SensorSpace>::Y.0);
+                snaps[1].joint_axes.distal = Some(Vector::<SensorSpace>::X.0);
+                snaps[2].joint_axes.proximal = Some(Vector::<SensorSpace>::Z.0);
+                let out = est.step(ms(tick * 20), &snaps, SkeletonProportions::DEFAULT, true);
+                for (i, bone) in bones.into_iter().enumerate() {
+                    peak[i] = peak[i].max(out[bone.index()].yaw_rad.to_degrees().abs());
+                }
+            }
+            assert!(peak.iter().all(|v| *v < 1.5), "{speed}: {peak:?} deg");
+        }
+    }
+
+    #[test]
+    fn turnout_and_compound_ankle_flexion_do_not_induce_yaw() {
+        let mut est = HeadingEstimator::new();
+        for tick in 0..=1_500 {
+            let wave = (tick as f32 * 0.18).sin();
+            let q = |x: f32, y: f32, z: f32| {
+                Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(
+                    x.to_radians(),
+                    y.to_radians(),
+                    z.to_radians(),
+                )
+                .into_space()
+            };
+            let snaps = [
+                snap(Bone::LeftLowerLeg, q(-85.0, 0.0, 0.0), 0.0, true),
+                snap(Bone::LeftFoot, q(0.0, 0.0, -47.5 + 2.5 * wave), 0.2, false),
+                snap(Bone::LeftUpperLeg, q(5.0 * wave, -25.0, 0.0), 0.2, false),
+                snap(Bone::RightUpperLeg, q(0.0, 25.0, 0.0), 0.2, false),
+            ];
+            let out = est.step(ms(tick * 20), &snaps, SkeletonProportions::DEFAULT, true);
+            for bone in [Bone::LeftFoot, Bone::LeftUpperLeg, Bone::RightUpperLeg] {
+                let yaw = out[bone.index()].yaw_rad.to_degrees();
+                assert!(yaw.abs() < 0.1, "{bone:?}: {yaw} deg at {tick}");
+            }
+        }
     }
 
     #[test]
@@ -774,7 +870,7 @@ mod tests {
                 snap(Bone::LeftUpperLeg, q_left, 0.2, false),
                 snap(Bone::RightUpperLeg, q_right, 0.2, false),
             ];
-            let out = est.step(ms(tick * 20), &snaps, props, [0.0; 2], [0.0; 2], true);
+            let out = est.step(ms(tick * 20), &snaps, props, true);
             max_left_deg =
                 max_left_deg.max(out[Bone::LeftUpperLeg.index()].yaw_rad.to_degrees().abs());
             max_right_deg =
@@ -787,11 +883,58 @@ mod tests {
     }
 
     #[test]
+    fn sparse_reference_pivot_holds_the_other_leg_then_allows_absolute_recovery() {
+        let mut est = HeadingEstimator::new();
+        let mut last = 0.0;
+        for tick in 0..=1000 {
+            let t = tick as f32 * 0.02;
+            let sample = tick / 10;
+            let mut pivot = snap(
+                Bone::RightFoot,
+                yaw_rotation((sample.min(25) as f32 * 20.0).to_radians()).into_space(),
+                0.0,
+                false,
+            );
+            pivot.enabled = false;
+            pivot.kinematics_fresh = false;
+            pivot.observed_at = Some(ms(sample * 200));
+            let mut thigh = snap(Bone::LeftUpperLeg, Rotation::IDENTITY, 0.0, true);
+            let drift = (t - 1.0).clamp(0.0, 4.0) * 2.0_f32.to_radians();
+            let flex = -0.8 * (2.5 * t).sin();
+            let mut shin = snap(
+                Bone::LeftLowerLeg,
+                (yaw_rotation(drift)
+                    * Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(flex, 0.0, 0.0))
+                .into_space(),
+                0.2,
+                false,
+            );
+            thigh.joint_axes.distal = Some(Vector::<SensorSpace>::X.0);
+            shin.joint_axes.proximal = Some(Vector::<SensorSpace>::Y.0);
+            let out = est.step(
+                ms(tick * 20),
+                &[thigh, shin, pivot],
+                SkeletonProportions::DEFAULT,
+                true,
+            );
+            let yaw = out[Bone::LeftLowerLeg.index()].yaw_rad;
+            if tick < 300 {
+                assert!(
+                    yaw.to_degrees().abs() < 0.05,
+                    "unexpected correction during pivot: {yaw}"
+                );
+            }
+            last = (yaw + drift).to_degrees().abs();
+        }
+        assert!(last < 1.0, "shin error after settling: {last} deg");
+    }
+
+    #[test]
     fn knee_2dof_recovers_injected_heading_error_without_screw_home_bias() {
         let mut est = HeadingEstimator::new();
         let props = SkeletonProportions::DEFAULT;
 
-        // Phase 1 (0..4 s): clean post-reset flexion calibrates joint axes at delta = 0.
+        // Phase 1 (0..4 s): verify the nominal hinge with clean post-reset flexion.
         // Phase 2 (4..24 s): inject +12 deg heading error on LeftLowerLeg and verify recovery.
         let injected_err_rad = 12.0_f32.to_radians();
         let mut last_rel_err_deg = 12.0_f32;
@@ -834,10 +977,13 @@ mod tests {
                 snap(Bone::LeftUpperLeg, q_thigh, 0.2, false),
                 snap(Bone::LeftLowerLeg, q_shin, 0.2, false),
             ];
-            let out = est.step(ms(k * 20), &snaps, props, [0.0; 2], [0.0; 2], true);
+            let out = est.step(ms(k * 20), &snaps, props, true);
             let est_rel =
                 out[Bone::LeftLowerLeg.index()].yaw_rad - out[Bone::LeftUpperLeg.index()].yaw_rad;
             last_rel_err_deg = (est_rel + injected_err_rad).abs().to_degrees();
+            for bone in [Bone::LeftUpperLeg, Bone::LeftLowerLeg] {
+                assert!(out[bone.index()].yaw_rad.to_degrees().abs() <= 5.001);
+            }
         }
         assert!(
             last_rel_err_deg < 2.5,
@@ -846,10 +992,10 @@ mod tests {
     }
 
     #[test]
-    fn factor_e_anchors_pelvis_during_standing_squat() {
+    fn squat_reports_foot_mismatch_without_steering_the_thigh() {
         let mut est = HeadingEstimator::new();
         let props = SkeletonProportions::DEFAULT;
-        let injected_thigh_err = 10.0_f32.to_radians();
+        let slide = yaw_rotation(10.0_f32.to_radians());
 
         // Warm up feet into Resting for 1.2 s while standing still.
         let q_id: Orientation = Rotation::IDENTITY;
@@ -860,32 +1006,22 @@ mod tests {
             let snaps = [
                 hmd,
                 snap(Bone::Hip, q_id, 0.2, false),
-                snap(
-                    Bone::LeftUpperLeg,
-                    yaw_rotation(injected_thigh_err).into_space(),
-                    0.2,
-                    false,
-                ),
+                snap(Bone::LeftUpperLeg, q_id, 0.2, false),
                 snap(Bone::LeftLowerLeg, q_id, 0.2, false),
-                snap(Bone::LeftFoot, q_id, 0.2, false),
+                snap(Bone::LeftFoot, q_id, 0.0, false),
             ];
-            est.step(ms(k * 20), &snaps, props, [0.0; 2], [0.0; 2], true);
+            est.step(ms(k * 20), &snaps, props, true);
         }
 
-        // Now feet remain planted/resting while user leans/squats forward and back, producing
-        // HMD horizontal excursion consistent with TRUE thigh orientation (without the 10 deg error).
-        let mut final_err = 10.0_f32;
+        // Sliding without rotating the foot mimics a heading offset.
+        let mut peak_error_m = 0.0_f32;
         for k in 61..=1_400 {
             let t_s = (k - 60) as f32 * 0.02;
             let pitch = 0.55 * (1.0 - (1.8 * t_s).cos()) * 0.5;
             let q_thigh_true: Orientation =
                 Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(pitch, 0.0, 0.0).into_space();
-            let q_thigh_drifted: Orientation = (yaw_rotation(injected_thigh_err)
-                * q_thigh_true.into_space::<WorldSpace, WorldSpace>())
-            .into_space();
-
-            // True head position keeping LeftFoot tail fixed in world space:
-            let leg_vec_true = q_thigh_true.rotate_vector(props.tail_offset(Bone::LeftUpperLeg));
+            let leg_vec_true = slide
+                .rotate_vector(q_thigh_true.rotate_vector(props.tail_offset(Bone::LeftUpperLeg)));
             let leg_vec_0 = q_id.rotate_vector(props.tail_offset(Bone::LeftUpperLeg));
             let hmd_pos = Point::new(
                 p_head_0.0[0] - (leg_vec_true.0[0] - leg_vec_0.0[0]),
@@ -898,19 +1034,19 @@ mod tests {
             let snaps = [
                 hmd,
                 snap(Bone::Hip, q_id, 0.2, false),
-                snap(Bone::LeftUpperLeg, q_thigh_drifted, 0.2, false),
+                snap(Bone::LeftUpperLeg, q_thigh_true, 0.2, false),
                 snap(Bone::LeftLowerLeg, q_id, 0.2, false),
-                snap(Bone::LeftFoot, q_id, 0.2, false),
+                snap(Bone::LeftFoot, q_id, 0.0, false),
             ];
-            let out = est.step(ms(k * 20), &snaps, props, [0.0; 2], [0.0; 2], true);
-            final_err = (out[Bone::LeftUpperLeg.index()].yaw_rad + injected_thigh_err)
-                .abs()
-                .to_degrees();
+            let out = est.step(ms(k * 20), &snaps, props, true);
+            peak_error_m = peak_error_m.max(
+                out[Bone::LeftFoot.index()]
+                    .closed_chain_error_m
+                    .unwrap_or_default(),
+            );
+            assert!(out[Bone::LeftUpperLeg.index()].yaw_rad.abs().to_degrees() < 0.1);
         }
-        assert!(
-            final_err < 3.5,
-            "expected Factor E squat recovery < 3.5 deg, got {final_err} deg"
-        );
+        assert!(peak_error_m > 0.02, "foot mismatch {peak_error_m} m");
     }
 
     #[test]
@@ -955,12 +1091,12 @@ mod tests {
 
         // Warmup
         for k in 0..20 {
-            est.step(ms(k * 20), &snaps, props, [0.0; 2], [0.0; 2], true);
+            est.step(ms(k * 20), &snaps, props, true);
         }
         let start = std::time::Instant::now();
         let iters = 1000_u64;
         for k in 20..(20 + iters) {
-            est.step(ms(k * 20), &snaps, props, [0.0; 2], [0.0; 2], true);
+            est.step(ms(k * 20), &snaps, props, true);
         }
         let per_step_us = start.elapsed().as_secs_f64() * 1e6 / iters as f64;
         assert!(
@@ -990,7 +1126,7 @@ mod tests {
 
         for tick in 0..=75 {
             let snaps = [snap(Bone::LeftUpperLeg, q_before, 0.2, false)];
-            let out = est.step(ms(tick * 20), &snaps, props, [0.0; 2], [0.0; 2], true);
+            let out = est.step(ms(tick * 20), &snaps, props, true);
             if tick == 75 {
                 assert!(out[Bone::LeftUpperLeg.index()].resting);
             }
@@ -1004,7 +1140,7 @@ mod tests {
 
         for tick in 76..=100 {
             let snaps = [snap(Bone::LeftUpperLeg, q_after, 0.2, false)];
-            let out = est.step(ms(tick * 20), &snaps, props, [0.0; 2], [0.0; 2], true);
+            let out = est.step(ms(tick * 20), &snaps, props, true);
             assert!(
                 out[Bone::LeftUpperLeg.index()].resting,
                 "crossing 60 deg side-lying roll boundary by 1 deg must not falsely exit Resting (tick={tick})"
@@ -1013,7 +1149,7 @@ mod tests {
     }
 
     #[test]
-    fn guards_skip_resting_free_thigh_with_fixed_shin_and_allow_deep_side_lying_hip_flexion() {
+    fn extreme_joint_angles_do_not_steer_a_free_thigh_or_shins() {
         let mut est = HeadingEstimator::new();
         let props = SkeletonProportions::DEFAULT;
         let q_supine: Orientation =
@@ -1024,25 +1160,15 @@ mod tests {
         .into_space();
 
         // 1. Free resting thigh + fixed-reference (prior=0) shin with 50 deg measured varus.
-        //    Once LeftUpperLeg locks into Resting, Factor C must stop pulling it completely.
-        let mut yaw_at_lock = None;
         for tick in 0..=250 {
             let snaps = [
                 snap(Bone::LeftUpperLeg, q_supine, 0.2, false),
                 snap(Bone::LeftLowerLeg, q_shin_varus, 0.0, false),
             ];
-            let out = est.step(ms(tick * 20), &snaps, props, [0.0; 2], [0.0; 2], true);
+            let out = est.step(ms(tick * 20), &snaps, props, true);
+            assert!(out[Bone::LeftUpperLeg.index()].yaw_rad.abs() < 1e-4);
             if tick >= 75 {
                 assert!(out[Bone::LeftUpperLeg.index()].resting);
-                let locked_yaw =
-                    *yaw_at_lock.get_or_insert(out[Bone::LeftUpperLeg.index()].yaw_rad);
-                assert!(
-                    (out[Bone::LeftUpperLeg.index()].yaw_rad - locked_yaw)
-                        .to_degrees()
-                        .abs()
-                        < 1e-4,
-                    "resting free thigh must not be pulled by fixed-reference shin after lock"
-                );
             }
         }
 
@@ -1065,7 +1191,7 @@ mod tests {
                 snap(Bone::Hip, q_hip_side, 0.2, false),
                 snap(Bone::LeftUpperLeg, q_thigh_curl, 0.2, false),
             ];
-            let out = est.step(ms(tick * 20), &snaps, props, [0.0; 2], [0.0; 2], true);
+            let out = est.step(ms(tick * 20), &snaps, props, true);
             assert!(
                 out[Bone::LeftUpperLeg.index()].yaw_rad.to_degrees().abs() < 0.05,
                 "150 deg side-lying hip flexion must not trigger Hard-ROM yaw drift, got {} deg",
@@ -1073,8 +1199,7 @@ mod tests {
             );
         }
 
-        // 3. Lying supine torso with shins bent upright and inward (sep = -35°):
-        //    anti-crossing guard must stay off when torso is horizontal.
+        // Lying with knees raised and shins turned toward each other.
         est.reset_all();
         for tick in 0..=200 {
             let jitter = 3.0 * ((tick as f32) * 0.2).sin();
@@ -1095,11 +1220,11 @@ mod tests {
                 snap(Bone::LeftLowerLeg, q_left_shin, 0.2, false),
                 snap(Bone::RightLowerLeg, q_right_shin, 0.2, false),
             ];
-            let out = est.step(ms(tick * 20), &snaps, props, [0.0; 2], [0.0; 2], true);
+            let out = est.step(ms(tick * 20), &snaps, props, true);
             assert!(
                 out[Bone::LeftLowerLeg.index()].yaw_rad.to_degrees().abs() < 0.05
                     && out[Bone::RightLowerLeg.index()].yaw_rad.to_degrees().abs() < 0.05,
-                "anti-crossing must not fire when torso is lying horizontal"
+                "lying down must preserve shin turnout"
             );
         }
     }
@@ -1131,7 +1256,7 @@ mod tests {
                 snap(Bone::LeftLowerLeg, q_supine, 0.2, false),
                 snap(Bone::LeftFoot, q_supine, 0.2, false),
             ];
-            est.step(ms(k * 20), &snaps, props, [0.0; 2], [0.0; 2], true);
+            est.step(ms(k * 20), &snaps, props, true);
         }
 
         // Shift HMD horizontally by 25 cm while thigh moves on bed (staying within knee ROM
@@ -1155,7 +1280,7 @@ mod tests {
                 snap(Bone::LeftLowerLeg, q_supine, 0.2, false),
                 snap(Bone::LeftFoot, q_supine, 0.2, false),
             ];
-            let out = est.step(ms(k * 20), &snaps, props, [0.0; 2], [0.0; 2], true);
+            let out = est.step(ms(k * 20), &snaps, props, true);
             assert!(
                 out[Bone::LeftUpperLeg.index()].yaw_rad.to_degrees().abs() < 0.05,
                 "Factor E must not update while torso is lying horizontal, got {} deg",
@@ -1175,8 +1300,6 @@ mod tests {
             ms(0),
             &[snap(Bone::LeftUpperLeg, q0, 0.4, false)],
             props,
-            [0.0; 2],
-            [0.0; 2],
             true,
         );
         let sigma0 = out0[Bone::LeftUpperLeg.index()].sigma_deg.unwrap();
@@ -1186,7 +1309,7 @@ mod tests {
         stale.rotation_fresh = false;
         let mut last_out = out0;
         for tick in 1..=3_000 {
-            last_out = est.step(ms(tick * 20), &[stale], props, [0.0; 2], [0.0; 2], true);
+            last_out = est.step(ms(tick * 20), &[stale], props, true);
             assert!(!last_out[Bone::LeftUpperLeg.index()].resting);
         }
         let sigma_stale = last_out[Bone::LeftUpperLeg.index()].sigma_deg.unwrap();
@@ -1199,7 +1322,7 @@ mod tests {
         let mut sleeping = snap(Bone::LeftUpperLeg, q0, 0.4, false);
         sleeping.status = ActiveStatus::Sleeping;
         for tick in 3_001..=4_500 {
-            last_out = est.step(ms(tick * 20), &[sleeping], props, [0.0; 2], [0.0; 2], true);
+            last_out = est.step(ms(tick * 20), &[sleeping], props, true);
         }
         let sigma_sleep = last_out[Bone::LeftUpperLeg.index()].sigma_deg.unwrap();
         assert!(
@@ -1246,14 +1369,7 @@ mod tests {
             rl.firmware_moving = true;
             rl.observed_at = Some(ms(tick * 20));
 
-            let out = est.step(
-                ms(tick * 20),
-                &[lu, ru, ll, rl],
-                props,
-                [0.0; 2],
-                [0.0; 2],
-                true,
-            );
+            let out = est.step(ms(tick * 20), &[lu, ru, ll, rl], props, true);
             let l_deg = out[Bone::LeftLowerArm.index()].yaw_rad.to_degrees().abs();
             let r_deg = out[Bone::RightLowerArm.index()].yaw_rad.to_degrees().abs();
             assert!(
@@ -1295,14 +1411,7 @@ mod tests {
             f_snap.firmware_moving = true;
             f_snap.observed_at = Some(ms(tick * 20));
 
-            let out = est2.step(
-                ms(tick * 20),
-                &[u_snap, f_snap],
-                props,
-                [0.0; 2],
-                [0.0; 2],
-                true,
-            );
+            let out = est2.step(ms(tick * 20), &[u_snap, f_snap], props, true);
             final_err_deg = (out[Bone::LeftLowerArm.index()].yaw_rad + drift)
                 .to_degrees()
                 .abs();

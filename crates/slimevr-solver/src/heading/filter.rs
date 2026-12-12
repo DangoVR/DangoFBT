@@ -12,22 +12,27 @@ const DRIFT_CORR_SQRT_S: f64 = 6.0;
 const SCALE_FACTOR_SIGMA: f64 = 0.005;
 pub(super) const CONTINUOUS_MAX_STEP_RAD: f64 = 0.08_f64.to_radians();
 pub(super) const SPARSE_MAX_STEP_RAD: f64 = 1.2_f64.to_radians();
-pub(super) const GUARD_MAX_STEP_RAD: f64 = 0.15_f64.to_radians();
+// A relative joint error cannot identify which of two free sensors drifted.
+const MAX_UNANCHORED_RAD: f64 = 5.0_f64.to_radians();
 
 /// Fixed-capacity (`MAX_SLOTS = 16`) 1-state recursive EKF / Joseph-form SPD heading filter.
 #[derive(Debug, Clone)]
 pub(super) struct HeadingFilter {
     pub(super) delta: [f64; MAX_SLOTS],
+    unanchored: [f64; MAX_SLOTS],
     pub(super) cov: [[f64; MAX_SLOTS]; MAX_SLOTS],
     active: [bool; MAX_SLOTS],
+    pub(super) held: [bool; MAX_SLOTS],
 }
 
 impl Default for HeadingFilter {
     fn default() -> Self {
         let mut filter = Self {
             delta: [0.0; MAX_SLOTS],
+            unanchored: [0.0; MAX_SLOTS],
             cov: [[0.0; MAX_SLOTS]; MAX_SLOTS],
             active: [false; MAX_SLOTS],
+            held: [false; MAX_SLOTS],
         };
         for (i, row) in filter.cov.iter_mut().enumerate().take(MAX_SLOTS) {
             row[i] = INIT_SIGMA_RAD * INIT_SIGMA_RAD;
@@ -48,6 +53,7 @@ impl HeadingFilter {
         if !self.active[slot] || reset_cov {
             self.active[slot] = true;
             self.delta[slot] = 0.0;
+            self.unanchored[slot] = 0.0;
             for j in 0..MAX_SLOTS {
                 self.cov[slot][j] = 0.0;
                 self.cov[j][slot] = 0.0;
@@ -147,56 +153,37 @@ impl HeadingFilter {
 
         let mut k = [0.0_f64; MAX_SLOTS];
         let innov = -residual;
-        let mut max_raw_step = 0.0_f64;
+        // A fixed reference has no state, so its joint observation has just one nonzero term.
+        let relative = h.iter().filter(|&&v| v != 0.0).nth(1).is_some();
+        let mut scale = 1.0_f64;
         for i in 0..MAX_SLOTS {
-            if self.active[i] {
-                let ki = ph[i] / denom;
-                k[i] = ki;
-                max_raw_step = max_raw_step.max((ki * innov).abs());
+            if !self.active[i] || self.held[i] || h[i] == 0.0 {
+                continue;
+            }
+            k[i] = ph[i] / denom;
+            let step = k[i] * innov;
+            let mut limit = max_step_rad;
+            if relative {
+                limit = limit.min(MAX_UNANCHORED_RAD - self.unanchored[i] * step.signum());
+            }
+            if step.abs() > limit {
+                scale = scale.min(limit / step.abs());
             }
         }
-        let (k_scale, r_eff) = if max_raw_step > max_step_rad {
-            let gamma = max_step_rad / max_raw_step;
-            let scaled_r = (denom / gamma - hph).max(r_eff);
-            (gamma, scaled_r)
-        } else {
-            (1.0, r_eff)
-        };
-        for i in 0..MAX_SLOTS {
-            if self.active[i] {
-                k[i] *= k_scale;
-                self.delta[i] = wrap_pi(self.delta[i] + k[i] * innov);
+        if scale <= 0.0 {
+            return false;
+        }
+        let r_eff = denom / scale - hph;
+        for (i, gain) in k.iter_mut().enumerate() {
+            *gain *= scale;
+            let step = *gain * innov;
+            if relative {
+                self.unanchored[i] += step;
             }
+            self.delta[i] = wrap_pi(self.delta[i] + step);
         }
 
         // Joseph-form covariance update: P' = (I - K h^T) P (I - K h^T)^T + R_eff K K^T.
-        // Compute M = (I - K h^T) P = P - K (P h)^T first, then P' = M - (M h) K^T + R_eff K K^T.
-        let mut m = [[0.0_f64; MAX_SLOTS]; MAX_SLOTS];
-        for i in 0..MAX_SLOTS {
-            if !self.active[i] {
-                continue;
-            }
-            let ki = k[i];
-            for j in 0..MAX_SLOTS {
-                if self.active[j] {
-                    m[i][j] = self.cov[i][j] - ki * ph[j];
-                }
-            }
-        }
-        let mut mh = [0.0_f64; MAX_SLOTS];
-        for i in 0..MAX_SLOTS {
-            if !self.active[i] {
-                continue;
-            }
-            let mut sum = 0.0_f64;
-            for j in 0..MAX_SLOTS {
-                if self.active[j] && h[j] != 0.0 {
-                    sum += m[i][j] * h[j];
-                }
-            }
-            mh[i] = sum;
-        }
-
         let min_var = MIN_SIGMA_RAD * MIN_SIGMA_RAD;
         let max_var = MAX_SIGMA_RAD * MAX_SIGMA_RAD;
         for i in 0..MAX_SLOTS {
@@ -207,8 +194,8 @@ impl HeadingFilter {
                 if !self.active[j] {
                     continue;
                 }
-                let p_ij = 0.5 * ((m[i][j] - mh[i] * k[j]) + (m[j][i] - mh[j] * k[i]))
-                    + r_eff * k[i] * k[j];
+                let p_ij =
+                    self.cov[i][j] - k[i] * ph[j] - ph[i] * k[j] + (hph + r_eff) * k[i] * k[j];
                 let clamped = if i == j {
                     p_ij.clamp(min_var, max_var)
                 } else {
@@ -235,6 +222,40 @@ impl HeadingFilter {
         (slot < MAX_SLOTS && self.active[slot])
             .then(|| (self.cov[slot][slot].max(0.0).sqrt().to_degrees()) as f32)
     }
+}
+
+#[test]
+fn a_correlated_leg_cannot_pull_a_locked_foot() {
+    let mut filter = HeadingFilter::default();
+    filter.ensure_slot(0, true);
+    filter.ensure_slot(1, true);
+    let mut h = [0.0; MAX_SLOTS];
+    h[0] = 1.0;
+    h[1] = -1.0;
+    filter.update_scalar(&h, 0.0, 0.01, 1.5, SPARSE_MAX_STEP_RAD);
+    filter.held[1] = true;
+    h[1] = 0.0;
+    filter.update_scalar(&h, 0.1, 0.01, 1.5, SPARSE_MAX_STEP_RAD);
+    assert!(filter.delta_rad(0) < -0.01);
+    assert!(filter.delta_rad(1).abs() < 1e-6);
+}
+
+#[test]
+fn an_unanchored_joint_cannot_accumulate_unbounded_yaw_or_consume_rest_correction() {
+    let mut filter = HeadingFilter::default();
+    filter.ensure_slot(0, true);
+    filter.ensure_slot(1, true);
+    filter.apply_rest_absorption(0, 14_f64.to_radians());
+    let mut h = [0.0; MAX_SLOTS];
+    h[0] = 1.0;
+    h[1] = -1.0;
+    for _ in 0..500 {
+        filter.update_scalar(&h, -0.5, 0.01, 1.5, CONTINUOUS_MAX_STEP_RAD);
+    }
+    assert!((filter.delta_rad(0).to_degrees() - 19.0).abs() < 0.01);
+    assert!((filter.delta_rad(1).to_degrees() + 5.0).abs() < 0.01);
+    filter.update_scalar(&h, 0.5, 0.01, 1.5, CONTINUOUS_MAX_STEP_RAD);
+    assert!(filter.delta_rad(1).to_degrees() > -4.99);
 }
 
 fn wrap_pi(mut rad: f64) -> f64 {

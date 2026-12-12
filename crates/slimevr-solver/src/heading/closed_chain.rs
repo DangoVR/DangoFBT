@@ -1,13 +1,13 @@
 use slimevr_domain::{Bone, Point, SkeletonProportions, Vector, WorldSpace};
 
 use super::Orientation;
-use super::filter::{HeadingFilter, MAX_SLOTS, SPARSE_MAX_STEP_RAD};
+use super::filter::HeadingFilter;
 
 const MIN_HEAD_DISPLACEMENT_M: f64 = 0.12;
 const PEAK_EMIT_DISPLACEMENT_M: f64 = 0.20;
 const MAX_HEAD_OMEGA_RAD_S: f64 = 1.5;
-const MIN_H_NORM_M_PER_RAD: f64 = 0.05;
-const HUBER_C: f64 = 2.0;
+// Match the maximum supported rotation interpolation span.
+const MAX_BASELINE_DT_S: f64 = 0.12;
 const TORSO_LYING_MAX_UP_Y: f32 = 0.50;
 
 const CHAIN_MAX: usize = 9;
@@ -20,7 +20,6 @@ enum EndpointKind {
 }
 
 impl EndpointKind {
-    // Visit Pelvis first so pelvis_updated accurately gates foot endpoints on the same tick.
     const ALL: [Self; 3] = [Self::Pelvis, Self::LeftFoot, Self::RightFoot];
 
     const fn index(self) -> usize {
@@ -38,7 +37,7 @@ struct EndpointAnchor {
     max_dp_norm: f64,
 }
 
-/// Factor E: Stationary-endpoint closed-chain anchoring against 6DoF optical HMD position.
+/// Horizontal displacement diagnostics for stationary endpoints against the optical HMD.
 #[derive(Debug, Clone, Default)]
 pub(super) struct ClosedChainManager {
     anchors: [Option<EndpointAnchor>; 3],
@@ -78,9 +77,10 @@ impl ClosedChainManager {
         }
     }
 
+    /// Emits endpoint-indexed horizontal mismatch magnitudes in metres, then rebases emitted anchors.
     #[allow(
         clippy::too_many_arguments,
-        reason = "closed-chain update reads read-only solver snapshots without intermediate heap state"
+        reason = "closed-chain diagnostics read solver snapshots without intermediate heap state"
     )]
     pub(super) fn step(
         &mut self,
@@ -92,15 +92,20 @@ impl ClosedChainManager {
         bone_slots: &[Option<usize>; slimevr_domain::BONE_COUNT],
         obs_fresh: &[bool; slimevr_domain::BONE_COUNT],
         resting_bones: &[bool; slimevr_domain::BONE_COUNT],
-        filter: &mut HeadingFilter,
-    ) {
+        filter: &HeadingFilter,
+    ) -> [Option<f32>; slimevr_domain::BONE_COUNT] {
+        let mut errors_m = [None; slimevr_domain::BONE_COUNT];
+        if !(dt_s > 0.0 && dt_s <= MAX_BASELINE_DT_S) {
+            self.reset_all();
+            return errors_m;
+        }
         let (Some(head_pos), Some(head_rot)) = (head_pos, head_rot) else {
             self.reset_all();
-            return;
+            return errors_m;
         };
-        if !obs_fresh[Bone::Head.index()] || is_torso_lying(base_rots, obs_fresh) {
+        if is_torso_lying(base_rots, obs_fresh) {
             self.reset_all();
-            return;
+            return errors_m;
         }
 
         let head_q = head_rot.xyzw().map(f64::from);
@@ -126,29 +131,13 @@ impl ClosedChainManager {
             resting_bones,
         );
 
-        // When pelvis endpoint actually emits a torso-to-HMD update on this tick, suppress
-        // leg endpoints to avoid double-counting torso segments.
-        let active_foot_count = usize::from(left_ep.is_some()) + usize::from(right_ep.is_some());
-        let mut pelvis_updated = false;
-
         for kind in EndpointKind::ALL {
             let endpoint_bone = match kind {
                 EndpointKind::Pelvis => pelvis_resting
                     .then_some(Bone::Hip)
                     .filter(|b| base_rots[b.index()].is_some()),
-                EndpointKind::LeftFoot
-                    if !pelvis_updated
-                        && !(pelvis_resting && resting_bones[Bone::LeftUpperLeg.index()]) =>
-                {
-                    left_ep
-                }
-                EndpointKind::RightFoot
-                    if !pelvis_updated
-                        && !(pelvis_resting && resting_bones[Bone::RightUpperLeg.index()]) =>
-                {
-                    right_ep
-                }
-                _ => None,
+                EndpointKind::LeftFoot => left_ep,
+                EndpointKind::RightFoot => right_ep,
             };
 
             let Some(ep_bone) = endpoint_bone else {
@@ -203,16 +192,9 @@ impl ClosedChainManager {
                 continue;
             }
 
-            let (rx, rz, hx, hz) = eval_chain_xz(dp_x, dp_z, anchor, &current, filter);
+            let (rx, rz) = eval_chain_xz(dp_x, dp_z, anchor, &current, filter);
 
-            let h_frob_sq: f64 = hx.iter().zip(hz.iter()).map(|(a, b)| a * a + b * b).sum();
-            if h_frob_sq.sqrt() < MIN_H_NORM_M_PER_RAD {
-                continue;
-            }
-
-            // Length & direction consistency gate: a pure yaw rotation preserves horizontal
-            // chain displacement length (`||dv_chain|| ≈ ||dp_hmd||`). Reject proportion mismatch,
-            // untracked spine slouch, or chair-support artifacts instead of converting them into yaw.
+            // Compare only baselines with compatible horizontal lengths and opposing directions.
             let dv_sum_x = rx - dp_x;
             let dv_sum_z = rz - dp_z;
             let dv_norm = dv_sum_x.hypot(dv_sum_z);
@@ -227,31 +209,12 @@ impl ClosedChainManager {
                 continue;
             }
 
-            let sigma_pos = 0.05 + 0.14 * dp_norm;
-            let foot_scale = if kind == EndpointKind::Pelvis || active_foot_count <= 1 {
-                1.0
-            } else {
-                active_foot_count as f64
-            };
-            let meas_var = sigma_pos * sigma_pos * foot_scale;
-
-            let ux = filter.update_scalar(&hx, rx, meas_var, HUBER_C, SPARSE_MAX_STEP_RAD);
-            // Re-linearize Z residual & Jacobian after the X scalar update so sequential 2D
-            // updates stay consistent across correlated slots.
-            let (_, rz_post, _, hz_post) = if ux {
-                eval_chain_xz(dp_x, dp_z, anchor, &current, filter)
-            } else {
-                (rx, rz, hx, hz)
-            };
-            let uz =
-                filter.update_scalar(&hz_post, rz_post, meas_var, HUBER_C, SPARSE_MAX_STEP_RAD);
-            if kind == EndpointKind::Pelvis && (ux || uz) {
-                pelvis_updated = true;
-            }
+            errors_m[ep_bone.index()] = Some(rx.hypot(rz) as f32);
 
             // Reset baseline immediately after emission so displacement is counted strictly once.
             self.anchors[kind.index()] = Some(current);
         }
+        errors_m
     }
 }
 
@@ -261,11 +224,9 @@ fn eval_chain_xz(
     anchor: &EndpointAnchor,
     current: &EndpointAnchor,
     filter: &HeadingFilter,
-) -> (f64, f64, [f64; MAX_SLOTS], [f64; MAX_SLOTS]) {
+) -> (f64, f64) {
     let mut rx = dp_x;
     let mut rz = dp_z;
-    let mut hx = [0.0_f64; MAX_SLOTS];
-    let mut hz = [0.0_f64; MAX_SLOTS];
 
     for i in 0..current.len {
         let dv = [
@@ -278,16 +239,11 @@ fn eval_chain_xz(
         let u = rotate_y(delta, dv);
         rx += u[0];
         rz += u[2];
-        if let Some(s) = slot {
-            // d(R_y(delta) * dv) / d(delta) = y_hat x u = [u_z, 0, -u_x]
-            hx[s] += u[2];
-            hz[s] -= u[0];
-        }
     }
-    (rx, rz, hx, hz)
+    (rx, rz)
 }
 
-fn is_torso_lying(
+pub(super) fn is_torso_lying(
     base_rots: &[Option<Orientation>; slimevr_domain::BONE_COUNT],
     obs_fresh: &[bool; slimevr_domain::BONE_COUNT],
 ) -> bool {
@@ -320,8 +276,8 @@ fn resolve_leg_endpoint(
     obs_fresh: &[bool; slimevr_domain::BONE_COUNT],
     resting_bones: &[bool; slimevr_domain::BONE_COUNT],
 ) -> Option<Bone> {
-    if obs_fresh[foot.index()] && base_rots[foot.index()].is_some() && resting_bones[foot.index()] {
-        Some(foot)
+    if base_rots[foot.index()].is_some() {
+        (obs_fresh[foot.index()] && resting_bones[foot.index()]).then_some(foot)
     } else if obs_fresh[shin.index()]
         && base_rots[shin.index()].is_some()
         && resting_bones[shin.index()]
@@ -482,4 +438,181 @@ fn quat_angle(a: [f64; 4], b: [f64; 4]) -> f64 {
         .abs()
         .clamp(0.0, 1.0);
     2.0 * dot.acos()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Fixture {
+        manager: ClosedChainManager,
+        dt_s: f64,
+        filter: HeadingFilter,
+        rotations: [Option<Orientation>; slimevr_domain::BONE_COUNT],
+        slots: [Option<usize>; slimevr_domain::BONE_COUNT],
+        fresh: [bool; slimevr_domain::BONE_COUNT],
+        resting: [bool; slimevr_domain::BONE_COUNT],
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let mut filter = HeadingFilter::default();
+            filter.ensure_slot(0, true);
+            filter.apply_rest_absorption(0, 30.0_f64.to_radians());
+            let mut slots = [None; slimevr_domain::BONE_COUNT];
+            slots[Bone::Hip.index()] = Some(0);
+            let mut resting = [false; slimevr_domain::BONE_COUNT];
+            resting[Bone::Hip.index()] = true;
+            Self {
+                manager: ClosedChainManager::default(),
+                dt_s: 0.02,
+                filter,
+                rotations: [None; slimevr_domain::BONE_COUNT],
+                slots,
+                fresh: [true; slimevr_domain::BONE_COUNT],
+                resting,
+            }
+        }
+
+        fn step(
+            &mut self,
+            head_pos: Option<Point<WorldSpace>>,
+            hip_rot: Orientation,
+        ) -> [Option<f32>; slimevr_domain::BONE_COUNT] {
+            self.rotations[Bone::Hip.index()] = Some(hip_rot);
+            let proportions = SkeletonProportions {
+                neck: 0.0,
+                upper_chest: 0.5,
+                lower_chest: 0.0,
+                upper_waist: 0.0,
+                lower_waist: 0.0,
+                hip: 0.0,
+                ..SkeletonProportions::DEFAULT
+            };
+            self.manager.step(
+                self.dt_s,
+                head_pos,
+                Some(Orientation::IDENTITY),
+                proportions,
+                &self.rotations,
+                &self.slots,
+                &self.fresh,
+                &self.resting,
+                &self.filter,
+            )
+        }
+    }
+
+    #[test]
+    fn horizontal_mismatch_is_read_only_and_emitted_once_at_the_endpoint() {
+        let mut fixture = Fixture::new();
+        let delta_before = fixture.filter.delta;
+        let cov_before = fixture.filter.cov;
+        let baseline = fixture.step(Some(Point::ORIGIN), Orientation::IDENTITY);
+        assert!(baseline.iter().all(Option::is_none));
+
+        let tilted = Orientation::from_euler_yxz(0.0, 0.0, -30.0_f32.to_radians());
+        let head = Some(Point::new(0.25, 2.0, 0.0));
+        let errors = fixture.step(head, tilted);
+        // A 25 cm chain displacement rotated 30 degrees leaves a 12.94 cm horizontal mismatch.
+        let error = errors[Bone::Hip.index()].expect("the pelvis displacement must emit");
+        assert!((error - 0.129_409_52).abs() < 1e-6, "error was {error} m");
+        assert!(
+            Bone::ALL
+                .iter()
+                .filter(|&&bone| bone != Bone::Hip)
+                .all(|bone| errors[bone.index()].is_none())
+        );
+        assert_eq!(fixture.filter.delta, delta_before);
+        assert_eq!(fixture.filter.cov, cov_before);
+        assert!(
+            fixture.step(head, tilted).iter().all(Option::is_none),
+            "an emitted displacement must not be reused"
+        );
+    }
+
+    #[test]
+    fn gaps_and_suppressed_supports_rebuild_the_baseline() {
+        for interruption in ["missing head", "step gap", "moving support", "lying torso"] {
+            let mut fixture = Fixture::new();
+            fixture.step(Some(Point::ORIGIN), Orientation::IDENTITY);
+            let head = Some(Point::new(0.25, 0.0, 0.0));
+            let tilted = Orientation::from_euler_yxz(0.0, 0.0, -30.0_f32.to_radians());
+            let errors = match interruption {
+                "missing head" => fixture.step(None, tilted),
+                "step gap" => {
+                    fixture.dt_s = 0.25;
+                    fixture.step(head, tilted)
+                }
+                "moving support" => {
+                    fixture.resting[Bone::Hip.index()] = false;
+                    fixture.step(head, tilted)
+                }
+                _ => fixture.step(
+                    head,
+                    Orientation::from_euler_yxz(90.0_f32.to_radians(), 0.0, 0.0),
+                ),
+            };
+            assert!(
+                errors.iter().all(Option::is_none),
+                "{interruption} must suppress diagnostics"
+            );
+            fixture.resting[Bone::Hip.index()] = true;
+            fixture.dt_s = 0.02;
+            assert!(
+                fixture.step(head, tilted).iter().all(Option::is_none),
+                "{interruption} must discard the old displacement baseline"
+            );
+            let errors = fixture.step(Some(Point::ORIGIN), Orientation::IDENTITY);
+            let error = errors[Bone::Hip.index()].expect("fresh displacement must emit");
+            assert!(
+                (error - 0.129_409_52).abs() < 1e-6,
+                "{interruption}: fresh error was {error} m"
+            );
+        }
+    }
+
+    #[test]
+    fn short_and_inconsistent_displacements_do_not_emit() {
+        let mut fixture = Fixture::new();
+        fixture.step(Some(Point::ORIGIN), Orientation::IDENTITY);
+        let short_tilt = Orientation::from_euler_yxz(0.0, 0.0, -0.2_f32.asin());
+        assert!(
+            fixture
+                .step(Some(Point::new(0.1, 0.0, 0.0)), short_tilt)
+                .iter()
+                .all(Option::is_none)
+        );
+        assert!(
+            fixture
+                .step(Some(Point::new(0.25, 0.0, 0.0)), Orientation::IDENTITY)
+                .iter()
+                .all(Option::is_none),
+            "head translation without a matching chain displacement must rebase"
+        );
+        let tilted = Orientation::from_euler_yxz(0.0, 0.0, -30.0_f32.to_radians());
+        let errors = fixture.step(Some(Point::new(0.5, 0.0, 0.0)), tilted);
+        let error = errors[Bone::Hip.index()].expect("the rebased displacement must emit");
+        assert!((error - 0.129_409_52).abs() < 1e-6, "error was {error} m");
+    }
+
+    #[test]
+    fn a_moving_foot_rules_out_a_shin_anchor() {
+        let mut rotations = [None; slimevr_domain::BONE_COUNT];
+        let mut resting = [false; slimevr_domain::BONE_COUNT];
+        let fresh = [true; slimevr_domain::BONE_COUNT];
+        let shin = Bone::LeftLowerLeg;
+        let foot = Bone::LeftFoot;
+        rotations[shin.index()] = Some(Orientation::IDENTITY);
+        resting[shin.index()] = true;
+        assert_eq!(
+            resolve_leg_endpoint(foot, shin, &rotations, &fresh, &resting),
+            Some(shin)
+        );
+        rotations[foot.index()] = Some(Orientation::IDENTITY);
+        assert_eq!(
+            resolve_leg_endpoint(foot, shin, &rotations, &fresh, &resting),
+            None
+        );
+    }
 }
