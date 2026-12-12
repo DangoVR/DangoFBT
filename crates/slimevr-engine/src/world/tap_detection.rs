@@ -11,8 +11,6 @@ const NEEDED_ACCEL_DELTA: f32 = 6.0;
 // Linear acceleration threshold (m/s^2) for body-motion gating and post-tap settling.
 const ALLOWED_BODY_ACCEL: f32 = 2.5;
 const ALLOWED_BODY_ACCEL_SQ: f32 = ALLOWED_BODY_ACCEL * ALLOWED_BODY_ACCEL;
-// Lightweight HID trackers (SmolSlime / SlimeNRF) experience higher impulse from light bumps.
-const HID_MULTIPLIER: f32 = 1.3;
 const ACCEL_WINDOW: Duration = Duration::from_millis(60);
 const TAP_WINDOW_PER_TAP: Duration = Duration::from_millis(300);
 const BODY_ACCEL_STALE: Duration = Duration::from_millis(150);
@@ -168,11 +166,6 @@ impl TapDetector {
             return;
         }
 
-        let multiplier = if matches!(origin, TransportOrigin::HidLegacy | TransportOrigin::HidV3) {
-            HID_MULTIPLIER
-        } else {
-            1.0
-        };
         let len_sq = accel[0] * accel[0] + accel[1] * accel[1] + accel[2] * accel[2];
         let mag = len_sq.sqrt();
         let is_over = if len_sq > ALLOWED_BODY_ACCEL_SQ {
@@ -271,10 +264,7 @@ impl TapDetector {
         }
         let delta = mag - min_a;
 
-        if !body_accelerating
-            && !state.wait_for_low_accel
-            && delta > NEEDED_ACCEL_DELTA * multiplier
-        {
+        if !body_accelerating && !state.wait_for_low_accel && delta > NEEDED_ACCEL_DELTA {
             if state.tap_times.is_empty() {
                 state.sequence_anchor_rot = rotation;
             }
@@ -557,8 +547,7 @@ mod tests {
     }
 
     #[test]
-    fn hid_requires_scaled_threshold_and_rejects_slow_gap_and_rebounds() {
-        let mut detector = TapDetector::default();
+    fn hid_uses_base_threshold_and_rejects_slow_gap_and_rebounds() {
         let chest_key = TrackerKey {
             slot: 2,
             generation: std::num::NonZeroU64::new(1).unwrap(),
@@ -566,48 +555,69 @@ mod tests {
         let active = 1 << Bone::UpperChest.index();
         let cfg = default_config();
         let ms = |n: u64| MonoTime::from_elapsed(Duration::from_millis(n));
-        let ctx = TapContext {
-            key: chest_key,
-            origin: TransportOrigin::HidV3,
-            bone: Some(Bone::UpperChest),
-            active_bones: active,
-            rotation: None,
-        };
 
-        // HID uses 6.0 * 1.3 = 7.8 m/s^2, so 7.0 m/s^2 bumps do not trigger.
-        detector.on_accel(ctx, ms(0), [0.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(20), [7.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(100), [0.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(170), [0.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(190), [7.0, 0.0, 0.0], cfg);
-        assert_eq!(detector.take_due_reset(ms(500)), None);
+        for origin in [TransportOrigin::HidLegacy, TransportOrigin::HidV3] {
+            let ctx = TapContext {
+                key: chest_key,
+                origin,
+                bone: Some(Bone::UpperChest),
+                active_bones: active,
+                rotation: None,
+            };
 
-        // Opposite-sign strap bounce (+4.5 -> -4.5, vector delta 9.0) must not trigger
-        // because scalar magnitude stays at 4.5 m/s^2.
-        detector.on_accel(ctx, ms(600), [4.5, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(620), [-4.5, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(700), [0.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(770), [4.5, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(790), [-4.5, 0.0, 0.0], cfg);
-        assert_eq!(detector.take_due_reset(ms(1100)), None);
+            for peak in [5.5, 6.0] {
+                let mut detector = TapDetector::default();
+                detector.on_accel(ctx, ms(0), [0.0, 0.0, 0.0], cfg);
+                detector.on_accel(ctx, ms(20), [peak, 0.0, 0.0], cfg);
+                detector.on_accel(ctx, ms(100), [0.0, 0.0, 0.0], cfg);
+                detector.on_accel(ctx, ms(170), [0.0, 0.0, 0.0], cfg);
+                detector.on_accel(ctx, ms(190), [peak, 0.0, 0.0], cfg);
+                assert_eq!(
+                    detector.take_due_reset(ms(500)),
+                    None,
+                    "{origin:?} peak {peak}"
+                );
+            }
 
-        // Two real HID taps spaced >300ms apart time out even across a packet gap.
-        detector.on_accel(ctx, ms(1200), [0.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(1220), [8.5, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(1300), [0.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(1600), [0.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(1620), [8.5, 0.0, 0.0], cfg);
-        assert_eq!(detector.take_due_reset(ms(1900)), None);
+            let mut detector = TapDetector::default();
+            // Opposite-sign strap bounce has no scalar magnitude delta despite vector delta 9.0.
+            detector.on_accel(ctx, ms(600), [4.5, 0.0, 0.0], cfg);
+            detector.on_accel(ctx, ms(620), [-4.5, 0.0, 0.0], cfg);
+            detector.on_accel(ctx, ms(700), [0.0, 0.0, 0.0], cfg);
+            detector.on_accel(ctx, ms(770), [4.5, 0.0, 0.0], cfg);
+            detector.on_accel(ctx, ms(790), [-4.5, 0.0, 0.0], cfg);
+            assert_eq!(
+                detector.take_due_reset(ms(1100)),
+                None,
+                "{origin:?} rebound"
+            );
 
-        // Crisp double tap (>= 7.8 m/s^2 within 300ms) triggers cleanly.
-        detector.on_accel(ctx, ms(2000), [0.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(2020), [8.5, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(2100), [0.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(2180), [0.0, 0.0, 0.0], cfg);
-        detector.on_accel(ctx, ms(2200), [8.5, 0.0, 0.0], cfg);
+            // Two real HID taps spaced >300ms apart time out even across a packet gap.
+            detector.on_accel(ctx, ms(1200), [0.0, 0.0, 0.0], cfg);
+            detector.on_accel(ctx, ms(1220), [8.5, 0.0, 0.0], cfg);
+            detector.on_accel(ctx, ms(1300), [0.0, 0.0, 0.0], cfg);
+            detector.on_accel(ctx, ms(1600), [0.0, 0.0, 0.0], cfg);
+            detector.on_accel(ctx, ms(1620), [8.5, 0.0, 0.0], cfg);
+            assert_eq!(
+                detector.take_due_reset(ms(1900)),
+                None,
+                "{origin:?} slow gap"
+            );
 
-        assert_eq!(detector.take_due_reset(ms(2399)), None);
-        assert_eq!(detector.take_due_reset(ms(2401)), Some(TapResetKind::Yaw));
+            // Double taps above 6.0 m/s^2 trigger after the configured delay.
+            detector.on_accel(ctx, ms(2000), [0.0, 0.0, 0.0], cfg);
+            detector.on_accel(ctx, ms(2020), [7.0, 0.0, 0.0], cfg);
+            detector.on_accel(ctx, ms(2100), [0.0, 0.0, 0.0], cfg);
+            detector.on_accel(ctx, ms(2180), [0.0, 0.0, 0.0], cfg);
+            detector.on_accel(ctx, ms(2200), [7.0, 0.0, 0.0], cfg);
+
+            assert_eq!(detector.take_due_reset(ms(2399)), None, "{origin:?} delay");
+            assert_eq!(
+                detector.take_due_reset(ms(2401)),
+                Some(TapResetKind::Yaw),
+                "{origin:?} double tap"
+            );
+        }
     }
 
     #[test]
