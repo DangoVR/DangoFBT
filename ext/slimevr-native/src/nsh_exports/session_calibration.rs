@@ -13,7 +13,7 @@ use slimevr_state::{BodyProportionsFormat, export_body_proportions};
 use super::SlimeEngineSession;
 use super::formatters::{
     EYE_HEIGHT_RATIO, autobone_status_json, height_status_str, proportion_entries,
-    step_mounting_status_str,
+    step_mounting_json,
 };
 use super::wire::wire_object;
 
@@ -197,10 +197,24 @@ impl SlimeEngineSession {
             ])
         });
         let step_mounting = cal.as_ref().map(|c| {
-            wire_object([(
-                "status",
-                step_mounting_status_str(c.step_mounting_lifecycle, c.step_mounting_status).into(),
-            )])
+            let mut step = step_mounting_json(
+                c.step_mounting_lifecycle,
+                c.step_mounting_status,
+                c.step_attempt_id,
+                c.step_progress,
+                c.step_mounting_needs_full,
+            );
+            let availability = if !c.step_has_trackers {
+                "NoTrackers"
+            } else if !c.step_has_positional_head {
+                "NeedsPositionalHead"
+            } else if c.step_mounting_needs_full {
+                "NeedsFullReset"
+            } else {
+                "Available"
+            };
+            step["availability"] = availability.into();
+            step
         });
         let autobone = cal.as_ref().map(|c| autobone_status_json(&c.autobone));
         wire_object([

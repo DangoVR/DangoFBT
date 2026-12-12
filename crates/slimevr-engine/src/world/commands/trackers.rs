@@ -230,6 +230,9 @@ impl World {
             changed = true;
         }
         if changed {
+            if assigned_bone == Some(bone) {
+                self.invalidate_step_for_edit(tracker);
+            }
             let revision = self.changed();
             if let Some(telemetry) = self.trackers.telemetry_mut(tracker) {
                 *telemetry.position_m = updated_pos;
@@ -280,6 +283,7 @@ impl World {
         if prev == bone {
             return Ok(Change::None);
         }
+        self.invalidate_step_for_edit(tracker);
         let class = self
             .trackers
             .hand_slot_class(tracker)
@@ -316,6 +320,9 @@ impl World {
         let mut durable = false;
         for (key, role) in std::iter::once((tracker, bone)).chain(displaced.map(|key| (key, None)))
         {
+            self.calibration
+                .resets
+                .invalidate_step_baseline(super::super::tracker_key_id(key));
             let default_mounting = role.and_then(|bone| {
                 self.trackers
                     .calibration(key)
@@ -474,6 +481,9 @@ impl World {
             {
                 return Ok(Change::None);
             }
+            self.calibration
+                .resets
+                .invalidate_step_baseline(super::super::tracker_key_id(tracker));
             input.manual_mounting = mounting;
             input.calibration.heading_alignment = alignment;
             if input.position.is_some() {

@@ -399,12 +399,42 @@ fn height_status_tracks_cancel_and_a_fresh_measurement_from_floor_to_headset() {
 fn step_mounting_can_be_cancelled_during_the_wait_for_movement() {
     let mut rig = Rig::new();
     let head = channel(1, 0);
+    let chest = channel(2, 0);
     rig.advance(
         0,
         [
             open(head, TransportOrigin::Driver),
+            open(chest, TransportOrigin::Udp),
             driver_tracker(head, "HMD", Bone::Head),
+            driver_tracker(chest, "imu-chest", Bone::UpperChest),
+            sample(chest, 0, 0.0),
             positioned(head, 0, 1.7, Rotation::IDENTITY),
+        ],
+    );
+    let chest_key = rig
+        .core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|row| {
+            row.identity
+                == TrackerIdentity::Persistent(HardwareTrackerId::Driver {
+                    hardware_id: "imu-chest".into(),
+                })
+        })
+        .unwrap()
+        .key;
+    rig.advance(
+        1,
+        [
+            command(
+                10,
+                Command::AssignTracker {
+                    tracker: chest_key,
+                    bone: Some(Bone::UpperChest),
+                    epoch: ProfileEpoch(0),
+                },
+            ),
             command(1, Command::Reset(ResetKind::Full)),
         ],
     );
@@ -827,8 +857,33 @@ fn step_mounting_look_down_to_upright_head_pitch_does_not_false_trigger_recordin
             open(forearm, TransportOrigin::Udp),
             driver_tracker(head, "HMD", Bone::Head),
             driver_tracker(forearm, "imu-forearm", Bone::LeftLowerArm),
+            sample(forearm, 0, 0.0),
             positioned_xyz(head, 0, eye_down, rot_down),
         ],
+    );
+    let forearm_key = rig
+        .core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|row| {
+            row.identity
+                == TrackerIdentity::Persistent(HardwareTrackerId::Driver {
+                    hardware_id: "imu-forearm".into(),
+                })
+        })
+        .unwrap()
+        .key;
+    rig.advance(
+        1,
+        [command(
+            10,
+            Command::AssignTracker {
+                tracker: forearm_key,
+                bone: Some(Bone::LeftLowerArm),
+                epoch: ProfileEpoch(0),
+            },
+        )],
     );
     let _ = rig.advance(2, [command(1, Command::Reset(ResetKind::Full))]);
     let _ = rig.advance(4, [command(2, Command::Reset(ResetKind::MountingStep))]);

@@ -1,0 +1,467 @@
+use std::time::Duration;
+
+use slimevr_domain::{Bone, BoneRegion, BoneSpace, MonoTime, Rotation, Vector, WorldSpace};
+
+use super::{StepMotion, StepPose};
+
+type Orientation = Rotation<BoneSpace, WorldSpace>;
+
+const HOLD: Duration = Duration::from_millis(240);
+const MAX_GAP: Duration = Duration::from_millis(120);
+const MIN_RECORDING: Duration = Duration::from_millis(900);
+const MIN_EXCURSION: f32 = 12.0 * std::f32::consts::PI / 180.0;
+const MIN_ACTIVE_SECONDS: f32 = 0.28;
+const MAX_RETURN: f32 = 4.0 * std::f32::consts::PI / 180.0;
+const MAX_HOLD_RMS: f32 = 1.5 * std::f32::consts::PI / 180.0;
+const MAX_HOLD_DRIFT: f32 = 2.0 * std::f32::consts::PI / 180.0;
+
+enum AxisDirection {
+    Unsigned,
+    Directed(f32),
+}
+
+/// Returns the residual mounting yaw; gait retains its unavoidable half-turn ambiguity.
+pub(super) fn estimate(
+    samples: &[StepPose],
+    bone: Bone,
+    motion: StepMotion,
+    reference_yaw: Rotation<WorldSpace, WorldSpace>,
+) -> Option<f32> {
+    let direction = motion_direction(bone, motion)?;
+    let first = samples.first()?;
+    let last = samples.last()?;
+    if last.at.checked_since(first.at)? < MIN_RECORDING
+        || samples.windows(2).any(|pair| {
+            pair[1]
+                .at
+                .checked_since(pair[0].at)
+                .is_none_or(|dt| dt.is_zero() || dt > MAX_GAP)
+        })
+    {
+        return None;
+    }
+
+    let pre_end = MonoTime::from_elapsed(first.at.as_duration() + HOLD);
+    let post_start = MonoTime::from_elapsed(last.at.as_duration().saturating_sub(HOLD));
+    let neutral = quiet_hold(samples, first.at, pre_end)?;
+    let returned = quiet_hold(samples, post_start, last.at)?;
+    if neutral.angle_between(returned) > MAX_RETURN {
+        return None;
+    }
+
+    // World-space deltas remove the initial bone attitude without rotating axes into the sensor.
+    let delta = |q: Orientation| {
+        reference_yaw
+            .inverse()
+            .rotate_vector(rotation_vector(q * neutral.inverse()))
+    };
+    let mut xx = 0.0;
+    let mut xz = 0.0;
+    let mut zz = 0.0;
+    let mut total = 0.0;
+    let mut vertical = 0.0;
+    for (a, b, dt) in clipped_segments(samples, pre_end, post_start) {
+        for q in [a, b] {
+            let v = delta(q);
+            let weight = 0.5 * dt;
+            xx += v.0[0] * v.0[0] * weight;
+            xz += v.0[0] * v.0[2] * weight;
+            zz += v.0[2] * v.0[2] * weight;
+            vertical += v.0[1] * v.0[1] * weight;
+            total += v.length_sq() * weight;
+        }
+    }
+    if !total.is_finite() || total <= f32::MIN_POSITIVE {
+        return None;
+    }
+    let eigenvalue = 0.5 * (xx + zz + (xx - zz).hypot(2.0 * xz));
+    let min_purity = if motion == StepMotion::Step {
+        0.86
+    } else {
+        0.90
+    };
+    if eigenvalue / total < min_purity || vertical / total > 0.10 {
+        return None;
+    }
+    let angle = 0.5 * (2.0 * xz).atan2(xx - zz);
+    let mut axis = Vector::new(angle.cos(), 0.0, angle.sin());
+    let mut peak = 0.0_f32;
+    for sample in samples {
+        let v = delta(sample.rotation);
+        // Near a half turn the shortest quaternion logarithm cannot retain excursion direction.
+        if v.length() > 170.0_f32.to_radians() {
+            return None;
+        }
+        peak = peak.max(v.dot(axis).abs());
+    }
+    if peak < MIN_EXCURSION {
+        return None;
+    }
+
+    let support_threshold = (0.4 * peak).max(6.0_f32.to_radians());
+    let sign_threshold = (0.25 * peak).max(6.0_f32.to_radians());
+    let mut first_sign = None;
+    let mut active_seconds = 0.0;
+    let mut excursion_seconds = 0.0;
+    let mut opposite_energy = 0.0;
+    let mut axial_energy = 0.0;
+    for (a, b, dt) in clipped_segments(samples, pre_end, post_start) {
+        for q in [a, b] {
+            let p = delta(q).dot(axis);
+            if p.abs() >= sign_threshold && first_sign.is_none() {
+                first_sign = Some(p.signum());
+            }
+            let weight = 0.5 * dt;
+            if p.abs() >= support_threshold {
+                active_seconds += weight;
+            }
+            if p.abs() >= 0.85 * MIN_EXCURSION {
+                excursion_seconds += weight;
+            }
+            axial_energy += p * p * weight;
+            if first_sign.is_some_and(|sign| p * sign < -sign_threshold) {
+                opposite_energy += p * p * weight;
+            }
+        }
+    }
+    if active_seconds < MIN_ACTIVE_SECONDS || excursion_seconds < 0.12 {
+        return None;
+    }
+    if let AxisDirection::Directed(expected_sign) = direction {
+        if opposite_energy > 0.04 * axial_energy {
+            return None;
+        }
+        axis = axis.scale(first_sign? * expected_sign);
+    }
+    Some((-axis.0[2]).atan2(axis.0[0]))
+}
+
+pub(super) fn supports(bone: Bone, motion: StepMotion) -> bool {
+    motion_direction(bone, motion).is_some()
+}
+
+fn motion_direction(bone: Bone, motion: StepMotion) -> Option<AxisDirection> {
+    use Bone::*;
+    match motion {
+        StepMotion::Step
+            if matches!(
+                bone,
+                LeftUpperLeg | RightUpperLeg | LeftLowerLeg | RightLowerLeg | LeftFoot | RightFoot
+            ) =>
+        {
+            Some(AxisDirection::Unsigned)
+        }
+        StepMotion::Bend => match bone {
+            LeftUpperLeg | RightUpperLeg => Some(AxisDirection::Directed(1.0)),
+            LeftLowerLeg | RightLowerLeg => Some(AxisDirection::Directed(-1.0)),
+            _ => None,
+        },
+        StepMotion::Heels if matches!(bone, LeftFoot | RightFoot) => {
+            Some(AxisDirection::Directed(-1.0))
+        }
+        StepMotion::Arms
+            if matches!(
+                bone,
+                LeftUpperArm | RightUpperArm | LeftLowerArm | RightLowerArm | LeftHand | RightHand
+            ) =>
+        {
+            Some(AxisDirection::Directed(1.0))
+        }
+        StepMotion::Lean if bone.region() == BoneRegion::Torso => {
+            Some(AxisDirection::Directed(-1.0))
+        }
+        _ => None,
+    }
+}
+
+fn rotation_vector(q: Rotation<WorldSpace, WorldSpace>) -> Vector<WorldSpace> {
+    let [mut x, mut y, mut z, mut w] = q.xyzw();
+    if w < 0.0 {
+        [x, y, z, w] = [-x, -y, -z, -w];
+    }
+    let sine = x.hypot(y).hypot(z);
+    let scale = if sine < 1e-6 {
+        2.0
+    } else {
+        2.0 * sine.atan2(w) / sine
+    };
+    Vector::new(x * scale, y * scale, z * scale)
+}
+
+fn clipped_segments(
+    samples: &[StepPose],
+    start: MonoTime,
+    end: MonoTime,
+) -> impl Iterator<Item = (Orientation, Orientation, f32)> + '_ {
+    samples.windows(2).filter_map(move |pair| {
+        let a = pair[0];
+        let b = pair[1];
+        let lo = start.max(a.at);
+        let hi = end.min(b.at);
+        let dt = hi.checked_since(lo)?.as_secs_f32();
+        if dt <= 0.0 {
+            return None;
+        }
+        let span = b.at.checked_since(a.at)?.as_secs_f32();
+        let t0 = lo.checked_since(a.at)?.as_secs_f32() / span;
+        let t1 = hi.checked_since(a.at)?.as_secs_f32() / span;
+        Some((
+            a.rotation.slerp(b.rotation, t0),
+            a.rotation.slerp(b.rotation, t1),
+            dt,
+        ))
+    })
+}
+
+fn mean_rotation(samples: &[StepPose], start: MonoTime, end: MonoTime) -> Option<Orientation> {
+    let reference = samples.first()?.rotation.xyzw();
+    let mut sum = [0.0; 4];
+    for (a, b, dt) in clipped_segments(samples, start, end) {
+        for q in [a, b] {
+            let xyzw = q.xyzw();
+            let dot: f32 = reference.iter().zip(xyzw).map(|(a, b)| a * b).sum();
+            let weight = if dot < 0.0 { -dt } else { dt };
+            for (sum, value) in sum.iter_mut().zip(xyzw) {
+                *sum += value * weight;
+            }
+        }
+    }
+    Rotation::try_from_xyzw(sum).ok()
+}
+
+fn quiet_hold(samples: &[StepPose], start: MonoTime, end: MonoTime) -> Option<Orientation> {
+    let mean = mean_rotation(samples, start, end)?;
+    let mut energy = 0.0;
+    let mut seconds = 0.0;
+    for (a, b, dt) in clipped_segments(samples, start, end) {
+        for q in [a, b] {
+            let error = mean.angle_between(q);
+            if error > MAX_RETURN {
+                return None;
+            }
+            energy += error * error * (0.5 * dt);
+        }
+        seconds += dt;
+    }
+    if energy > MAX_HOLD_RMS * MAX_HOLD_RMS * seconds {
+        return None;
+    }
+    let midpoint = MonoTime::from_elapsed(start.as_duration() + HOLD / 2);
+    let begin = mean_rotation(samples, start, midpoint)?;
+    let end = mean_rotation(samples, midpoint, end)?;
+    (begin.angle_between(end) <= MAX_HOLD_DRIFT).then_some(mean)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pose_recording(
+        world_yaw: f32,
+        residual: f32,
+        mut excursion: impl FnMut(f32) -> Rotation<WorldSpace, WorldSpace>,
+    ) -> Vec<StepPose> {
+        let heading = crate::yaw_rotation(world_yaw);
+        let error = crate::yaw_rotation(residual);
+        let neutral = heading * Orientation::from_euler_yxz(-0.13, 0.0, 0.08);
+        (0..=160)
+            .map(|i| {
+                let t = i as f32 * 0.02;
+                StepPose {
+                    at: MonoTime::from_elapsed(Duration::from_millis(i * 20)),
+                    rotation: (error
+                        * heading
+                        * excursion(t)
+                        * heading.inverse()
+                        * error.inverse()
+                        * neutral)
+                        .into_space(),
+                }
+            })
+            .collect()
+    }
+
+    fn envelope(t: f32) -> f32 {
+        if !(0.5..=2.5).contains(&t) {
+            0.0
+        } else {
+            ((t - 0.5) * std::f32::consts::FRAC_PI_2).sin()
+        }
+    }
+
+    fn pitch(angle: f32) -> Rotation<WorldSpace, WorldSpace> {
+        Rotation::from_axis_angle(Vector::X, angle)
+    }
+
+    fn assert_yaw(actual: Option<f32>, expected: f32) {
+        let actual = actual.expect("supported rotation should yield mounting yaw");
+        let error = (actual - expected).sin().atan2((actual - expected).cos());
+        assert!(
+            error.abs() < 1.5_f32.to_radians(),
+            "yaw {actual}, expected {expected}"
+        );
+    }
+
+    #[test]
+    fn directed_actions_resolve_yaw_with_nontrivial_initial_world_heading() {
+        for (bone, motion, sign) in [
+            (Bone::LeftUpperLeg, StepMotion::Bend, 1.0),
+            (Bone::RightLowerLeg, StepMotion::Bend, -1.0),
+            (Bone::LeftFoot, StepMotion::Heels, -1.0),
+            (Bone::RightUpperArm, StepMotion::Arms, 1.0),
+            (Bone::LeftLowerArm, StepMotion::Arms, 1.0),
+            (Bone::RightHand, StepMotion::Arms, 1.0),
+            (Bone::UpperChest, StepMotion::Lean, -1.0),
+            (Bone::Hip, StepMotion::Lean, -1.0),
+        ] {
+            for world_yaw in [-2.1, 0.73, 2.8] {
+                for residual in [-2.5, -0.63, 0.45, 2.4] {
+                    let samples =
+                        pose_recording(world_yaw, residual, |t| pitch(sign * 0.65 * envelope(t)));
+                    assert_yaw(
+                        estimate(
+                            &samples,
+                            bone,
+                            motion,
+                            Rotation::from_axis_angle(Vector::Y, world_yaw),
+                        ),
+                        residual,
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn reversing_initial_motion_changes_directed_yaw_by_half_a_turn() {
+        let samples = pose_recording(1.3, -0.4, |t| pitch(-0.6 * envelope(t)));
+        let reference = Rotation::from_axis_angle(Vector::Y, 1.3);
+        assert_yaw(
+            estimate(&samples, Bone::LeftUpperLeg, StepMotion::Bend, reference),
+            std::f32::consts::PI - 0.4,
+        );
+        assert_yaw(
+            estimate(&samples, Bone::LeftLowerLeg, StepMotion::Bend, reference),
+            -0.4,
+        );
+    }
+
+    #[test]
+    fn gait_uses_unsigned_primary_axis_for_both_legs_and_feet() {
+        let reference = Rotation::from_axis_angle(Vector::Y, -1.7);
+        for bone in [
+            Bone::LeftUpperLeg,
+            Bone::RightLowerLeg,
+            Bone::LeftFoot,
+            Bone::RightFoot,
+        ] {
+            for sign in [-1.0, 1.0] {
+                let samples = pose_recording(-1.7, 2.5, |t| pitch(sign * 0.5 * envelope(t)));
+                let yaw = estimate(&samples, bone, StepMotion::Step, reference)
+                    .expect("leg axis should be observable");
+                assert!((2.0 * (yaw - 2.5)).cos() > 0.9999, "axis yaw {yaw}");
+            }
+        }
+        let samples = pose_recording(-1.7, 0.3, |t| pitch(0.5 * envelope(t)));
+        assert!(estimate(&samples, Bone::UpperChest, StepMotion::Step, reference).is_none());
+    }
+
+    #[test]
+    fn noisy_partial_range_rotation_keeps_yaw_without_acceleration_or_gyro() {
+        let mut samples = pose_recording(2.2, -1.2, |t| pitch(-0.32 * envelope(t)));
+        for (i, sample) in samples.iter_mut().enumerate() {
+            let noise = Rotation::from_euler_yxz(
+                (i as f32 * 1.7).sin() * 0.008,
+                (i as f32 * 2.3).cos() * 0.006,
+                (i as f32 * 0.9).sin() * 0.009,
+            );
+            sample.rotation = noise * sample.rotation;
+            if i % 3 == 0 {
+                sample.rotation = Rotation::try_from_xyzw(sample.rotation.xyzw().map(|x| -x))
+                    .expect("quaternion twin remains valid");
+            }
+        }
+        assert_yaw(
+            estimate(
+                &samples,
+                Bone::RightFoot,
+                StepMotion::Heels,
+                Rotation::from_axis_angle(Vector::Y, 2.2),
+            ),
+            -1.2,
+        );
+    }
+
+    #[test]
+    fn weak_off_axis_and_incomplete_returns_are_rejected() {
+        let reference = Rotation::IDENTITY;
+        let weak = pose_recording(0.0, 0.4, |t| pitch(0.1 * envelope(t)));
+        let vertical = pose_recording(0.0, 0.4, |t| {
+            Rotation::from_axis_angle(Vector::Y, 0.5 * envelope(t))
+        });
+        let mixed = pose_recording(0.0, 0.4, |t| {
+            pitch(0.5 * envelope(t))
+                * Rotation::from_axis_angle(Vector::Z, 0.4 * (t * 7.0).sin() * envelope(t))
+        });
+        let incomplete = pose_recording(0.0, 0.4, |t| {
+            pitch(if t > 2.5 {
+                0.16
+            } else {
+                (0.6 * envelope(t)).max(0.16 * (t / 2.5).min(1.0))
+            })
+        });
+        let lever_arm_only = pose_recording(0.0, 0.4, |_| Rotation::IDENTITY);
+        for samples in [weak, vertical, mixed, incomplete, lever_arm_only] {
+            assert!(estimate(&samples, Bone::LeftUpperLeg, StepMotion::Bend, reference).is_none());
+        }
+    }
+
+    #[test]
+    fn missing_holds_gaps_and_packet_bursts_cannot_supply_time_support() {
+        let reference = Rotation::IDENTITY;
+        let no_pre_hold = pose_recording(0.0, 0.0, |t| pitch(0.6 * (t * 1.2).sin()));
+        let no_post_hold = pose_recording(0.0, 0.0, |t| {
+            pitch(if t < 2.6 {
+                0.6 * envelope(t)
+            } else {
+                (t - 2.6) * 0.6
+            })
+        });
+        let mut gap = pose_recording(0.0, 0.0, |t| pitch(0.6 * envelope(t)));
+        gap.retain(|sample| !(1.0..1.3).contains(&sample.at.as_duration().as_secs_f32()));
+        let mut burst = pose_recording(0.0, 0.0, |t| pitch(0.6 * envelope(t)));
+        for sample in &mut burst {
+            sample.at = MonoTime::from_elapsed(sample.at.as_duration() / 20);
+        }
+        let brief = pose_recording(0.0, 0.0, |t| {
+            pitch(if (1.5..1.6).contains(&t) { 0.6 } else { 0.0 })
+        });
+        let mostly_weak = pose_recording(0.0, 0.0, |t| {
+            pitch(if (1.5..1.54).contains(&t) {
+                0.24
+            } else {
+                0.14 * envelope(t)
+            })
+        });
+        for samples in [no_pre_hold, no_post_hold, gap, burst, brief, mostly_weak] {
+            assert!(estimate(&samples, Bone::RightUpperLeg, StepMotion::Bend, reference).is_none());
+        }
+    }
+
+    #[test]
+    fn direction_changing_supplement_is_not_treated_as_one_outward_action() {
+        let samples = pose_recording(0.4, 0.8, |t| {
+            pitch(if (0.5..=2.5).contains(&t) {
+                0.5 * ((t - 0.5) * std::f32::consts::PI).sin()
+            } else {
+                0.0
+            })
+        });
+        let reference = Rotation::from_axis_angle(Vector::Y, 0.4);
+        assert!(estimate(&samples, Bone::UpperChest, StepMotion::Lean, reference).is_none());
+        assert_yaw(
+            estimate(&samples, Bone::LeftFoot, StepMotion::Step, reference),
+            0.8,
+        );
+    }
+}

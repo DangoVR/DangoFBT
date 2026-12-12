@@ -17,7 +17,7 @@ use super::tracker_input::{
     opt_array_changed, opt_f32_changed, opt_quat_changed, orientation_to_deg,
     quat_moved_past_euler_deadband,
 };
-use super::{Orientation, World, is_output_transport, tap_detection, tracker_key_id};
+use super::{Orientation, World, is_output_transport, tap_detection};
 use crate::{EngineEffect, EngineSink};
 
 struct ObservedSample {
@@ -34,7 +34,6 @@ struct ObservedSample {
     mounting_mismatch_deg: Option<f32>,
     origin: TransportOrigin,
     linear_accel: Option<Vector<WorldSpace>>,
-    step_accel: Option<Vector<WorldSpace>>,
 }
 
 struct SampleDisplayFields {
@@ -734,43 +733,10 @@ impl World {
         if obs.status != old_status {
             self.sync_status(key, solver);
         }
-        let has_position = obs.resolved_position.is_some();
         if let Some(bone) = active_bone {
-            self.apply_sample_to_bone(
-                at,
-                key,
-                bone,
-                was_active,
-                has_position,
-                sample,
-                &obs,
-                solver,
-            );
-        } else if !has_position
-            && obs.status.active().is_some()
-            && self
-                .calibration
-                .resets
-                .step_mounting
-                .has_selected_trackers()
-            && let Some(raw_accel) = sample.accel_mps2
-        {
-            let accel = self.inputs[&key].world_acceleration(raw_accel, false);
-            let prev_step = self.calibration.resets.step_mounting.status();
-            self.calibration
-                .resets
-                .step_mounting
-                .observe_tracker_acceleration(
-                    tracker_key_id(key),
-                    slimevr_solver::AccelerationSample {
-                        at: sample.captured_at.0,
-                        acceleration: accel,
-                    },
-                );
-            if self.calibration.resets.step_mounting.status() != prev_step {
-                self.bump_calibration_status();
-            }
+            self.apply_sample_to_bone(at, key, bone, was_active, sample, &obs, solver);
         }
+        self.observe_step_sample(at, key, sample);
         self.update_sample_telemetry(key, sample, &obs, &display);
     }
 
@@ -864,9 +830,6 @@ impl World {
         let linear_accel = sample
             .accel_mps2
             .map(|value| tracker.world_acceleration(value, applying));
-        let step_accel = sample
-            .accel_mps2
-            .map(|value| tracker.world_acceleration(value, false));
         let obs = ObservedSample {
             position_updated,
             tps,
@@ -881,7 +844,6 @@ impl World {
             mounting_mismatch_deg,
             origin: tracker.origin,
             linear_accel,
-            step_accel,
         };
         if position_presence_changed
             && matches!(
@@ -1014,13 +976,12 @@ impl World {
         key: TrackerKey,
         bone: Bone,
         was_active: bool,
-        has_position: bool,
         sample: &RawSample,
         obs: &ObservedSample,
         solver: &mut SkeletonSolver,
     ) {
         if let Some(side) = hand_side_for_bone(bone) {
-            self.apply_wrist_sample_to_bone(at, key, bone, side, has_position, sample, obs, solver);
+            self.apply_wrist_sample_to_bone(at, key, bone, side, sample, obs, solver);
             return;
         }
         if sample.rotation.is_some() {
@@ -1069,8 +1030,6 @@ impl World {
             sample,
             obs.resolved_position.map(|(_, position)| position),
             obs.calibrated,
-            obs.step_accel,
-            has_position,
         );
         let ab_raw_pos = sample.position.map(|pos| (sample.pose_time, pos));
         let ab_rot = obs
@@ -1094,7 +1053,6 @@ impl World {
         key: TrackerKey,
         bone: Bone,
         side: usize,
-        has_position: bool,
         sample: &RawSample,
         obs: &ObservedSample,
         solver: &mut SkeletonSolver,
@@ -1181,8 +1139,6 @@ impl World {
             sample,
             obs.resolved_position.map(|(_, position)| position),
             obs.calibrated,
-            obs.step_accel,
-            has_position,
         );
         let ab_raw_pos = sample.position.map(|pos| (sample.pose_time, pos));
         let ab_rot = obs
@@ -1307,6 +1263,11 @@ impl World {
             height_result_metres: self.calibration.height.result().map(|height| height.0),
             step_mounting_lifecycle: self.calibration.resets.lifecycle(),
             step_mounting_status: self.calibration.resets.step_mounting.status(),
+            step_progress: self.calibration.resets.step_mounting.progress(),
+            step_attempt_id: self.calibration.step_attempt_id,
+            step_mounting_needs_full: !self.step_mounting_available(self.last_engine_at),
+            step_has_positional_head: self.step_has_positional_head(self.last_engine_at),
+            step_has_trackers: self.step_has_trackers(self.last_engine_at),
             driver_connected: self.connected(TransportOrigin::Driver),
             tracked_physical_bones: self.telemetry.tracked_physical_bones,
             last_tap_setup: self.calibration.tap_detector.last_setup_tap(),
@@ -1491,27 +1452,14 @@ impl World {
         sample: &RawSample,
         adjusted_position: Option<Point<WorldSpace>>,
         rotation: Option<Orientation>,
-        acceleration: Option<Vector<WorldSpace>>,
-        has_position: bool,
     ) {
         let prev_height = self.calibration.height.status();
-        let prev_step = self.calibration.resets.step_mounting.status();
         if bone == Bone::Head {
             if let (Some(position), Some(rotation)) = (adjusted_position, rotation) {
                 let observation = HeightObservation { position, rotation };
                 self.calibration
                     .height
                     .observe_head(sample.captured_at.0, observation);
-                let neck_offset = rotation.rotate_vector(
-                    self.profiles
-                        .user
-                        .skeleton_proportions()
-                        .tail_offset(Bone::Neck),
-                );
-                self.calibration
-                    .resets
-                    .step_mounting
-                    .observe_head(sample.captured_at.0, position + neck_offset);
             }
         } else if matches!(bone, Bone::LeftHand | Bone::RightHand)
             && (sample.position.is_some() || sample.rotation.is_some())
@@ -1522,31 +1470,7 @@ impl World {
                 .height
                 .observe_controller(sample.captured_at.0, observation);
         }
-        if !has_position && let Some(acceleration) = acceleration {
-            let accel_sample = slimevr_solver::AccelerationSample {
-                at: sample.captured_at.0,
-                acceleration,
-            };
-            if self
-                .calibration
-                .resets
-                .step_mounting
-                .has_selected_trackers()
-            {
-                self.calibration
-                    .resets
-                    .step_mounting
-                    .observe_tracker_acceleration(tracker_key_id(key), accel_sample);
-            } else {
-                self.calibration
-                    .resets
-                    .step_mounting
-                    .observe_acceleration(bone, accel_sample);
-            }
-        }
-        if self.calibration.height.status() != prev_height
-            || self.calibration.resets.step_mounting.status() != prev_step
-        {
+        if self.calibration.height.status() != prev_height {
             self.bump_calibration_status();
         }
     }

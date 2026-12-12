@@ -3,7 +3,8 @@ use std::collections::BTreeMap;
 use nsh_core::JsonValue;
 use serde_json::{Map, json};
 use slimevr_domain::{
-    DongleHardwareMeta, HardwareTrackerId, RoutingOutput, SkeletonProportions, TrackerHardwareMeta,
+    Bone, DongleHardwareMeta, HardwareTrackerId, RoutingOutput, SkeletonProportions,
+    TrackerHardwareMeta,
 };
 #[cfg(not(target_os = "android"))]
 use slimevr_host::serial_console::{SerialConsoleSnapshot, SerialPortInfo};
@@ -14,7 +15,7 @@ use slimevr_host::{
 };
 use slimevr_solver::{
     AutoBoneAvailability, AutoBoneFailure, AutoBoneRecordingSubPhase, AutoBoneResult, BoneSupport,
-    HeightCalibrationStatus, ResetLifecycle, StepMountingStatus,
+    HeightCalibrationStatus, ResetLifecycle, StepMountingStatus, StepProgress,
 };
 use slimevr_state::{
     DongleConfig, OfficialConfigKind, OfficialImportSummary, RoutingCell, TrackerConfig,
@@ -331,10 +332,39 @@ pub(super) fn step_mounting_status_str(
         StepMountingStatus::NeedMoreMovement => "NeedMoreMovement",
         StepMountingStatus::Processing => "Processing",
         StepMountingStatus::Done => "Done",
+        StepMountingStatus::Partial => "Partial",
+        StepMountingStatus::ErrorHeadTracking => "ErrorHeadTracking",
         StepMountingStatus::ErrorNoData => "ErrorNoData",
         StepMountingStatus::ErrorThresholdExceeded => "ErrorThresholdExceeded",
         StepMountingStatus::ErrorTimeout => "ErrorTimeout",
     }
+}
+
+pub(super) fn step_mounting_json(
+    lifecycle: ResetLifecycle,
+    status: StepMountingStatus,
+    attempt_id: u64,
+    progress: StepProgress,
+    needs_full_reset: bool,
+) -> JsonValue {
+    let bones = Bone::ALL
+        .into_iter()
+        .filter_map(|bone| {
+            progress.bones[bone.index()].map(|issue| {
+                wire_object([
+                    ("bone", format!("{bone:?}").into()),
+                    ("issue", format!("{issue:?}").into()),
+                ])
+            })
+        })
+        .collect();
+    wire_object([
+        ("status", step_mounting_status_str(lifecycle, status).into()),
+        ("attemptId", attempt_id.into()),
+        ("needsFullReset", needs_full_reset.into()),
+        ("motion", format!("{:?}", progress.motion).into()),
+        ("bones", JsonValue::Array(bones)),
+    ])
 }
 
 fn autobone_availability_str(availability: AutoBoneAvailability) -> &'static str {

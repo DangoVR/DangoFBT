@@ -117,7 +117,10 @@ impl World {
             self.calibration.resets.apply(at, kind, &mut []);
             return Ok(self.clear_mounting(solver));
         }
-        self.prepare_resets();
+        self.prepare_resets_for(at, Some(kind));
+        if matches!(kind, ResetKind::MountingStep) && !self.step_has_trackers(at) {
+            return Err(CommandError::Precondition("no active trackers"));
+        }
         let head_reset_orientation = self
             .calibration
             .reset_scratch
@@ -135,6 +138,16 @@ impl World {
                     t.calibration.calibrated(t.raw, 0.0)
                 }
             });
+        if matches!(kind, ResetKind::MountingStep)
+            && self
+                .calibration
+                .resets
+                .availability(at, kind, &self.calibration.reset_scratch)
+                == ResetAvailability::Available
+            && !self.step_mounting_available(at)
+        {
+            return Err(CommandError::Precondition("full reset required"));
+        }
         match self
             .calibration
             .resets
@@ -154,6 +167,7 @@ impl World {
             }
         }
         if matches!(kind, ResetKind::MountingStep) {
+            self.begin_step_inputs(at);
             return Ok(Change::Transient);
         }
         solver.reset_filters();
@@ -232,17 +246,33 @@ impl World {
     }
 
     pub(super) fn prepare_resets(&mut self) {
+        self.prepare_resets_for(self.last_engine_at, Some(&ResetKind::MountingStep));
+    }
+
+    fn prepare_resets_for(&mut self, at: MonoTime, kind: Option<&ResetKind>) {
         self.calibration.reset_keys.clear();
         self.calibration.reset_scratch.clear();
         for row in self.trackers.iter() {
             let Some(input) = self.inputs.get(&row.key) else {
                 continue;
             };
-            let Some((_, raw)) = input.raw else {
+            let Some((_, mut raw)) = input.raw else {
                 continue;
             };
-            if row.assigned_bone.is_none() || row.status.active().is_none() {
+            if row.assigned_bone.is_none() || row.status.active().is_none() || row.fallback_active {
                 continue;
+            }
+            if matches!(kind, Some(ResetKind::Full | ResetKind::MountingStep)) {
+                if row.status != super::super::OK
+                    || !super::super::step_mounting::fresh_rotation(input, at)
+                    || (input.position.is_some()
+                        && !super::super::step_mounting::fresh_position(input, at))
+                {
+                    continue;
+                }
+                if matches!(kind, Some(ResetKind::Full)) {
+                    raw = super::super::step_mounting::neutral_raw(input, at).unwrap_or(raw);
+                }
             }
             self.calibration.reset_keys.push(row.key);
             self.calibration.reset_scratch.push(ResetTracker {
@@ -275,6 +305,9 @@ impl World {
         for index in 0..self.calibration.reset_keys.len() {
             let key = self.calibration.reset_keys[index];
             let reset = self.calibration.reset_scratch[index];
+            if kind.is_none() && !reset.mounting_applied {
+                continue;
+            }
             if reset.bone == Some(Bone::Head) && reset.position.is_some() {
                 had_positional_head_in_reset = true;
             }
@@ -469,6 +502,7 @@ impl World {
             self.invalidate_fallback_from_mounting(modified_mounting_bones);
         }
         if any_mounting_applied {
+            solver.reset_filters();
             let mut cals: [Option<TrackerCalibration>; BONE_COUNT] = [None; BONE_COUNT];
             let mut keys_by_bone: [Option<slimevr_domain::TrackerKey>; BONE_COUNT] =
                 [None; BONE_COUNT];
@@ -481,13 +515,30 @@ impl World {
                         continue;
                     }
                     cals[bone.index()] = Some(input.calibration);
-                    keys_by_bone[bone.index()] = Some(row.key);
+                    if kind.is_some()
+                        || self.calibration.reset_scratch.iter().any(|reset| {
+                            reset.mounting_applied
+                                && reset.tracker_id == Some(super::super::tracker_key_id(row.key))
+                                && reset.bone == Some(bone)
+                        })
+                    {
+                        keys_by_bone[bone.index()] = Some(row.key);
+                    }
                 }
             }
             let calibrated_axes = self.heading.calibrate_joints_from_raw_history(&cals);
             let save_mounting = self.profiles.settings.save_mounting_reset();
             for bone in Bone::ALL {
                 let axes = calibrated_axes[bone.index()];
+                if kind.is_none()
+                    && !self
+                        .calibration
+                        .reset_scratch
+                        .iter()
+                        .any(|reset| reset.mounting_applied && reset.bone == Some(bone))
+                {
+                    continue;
+                }
                 if axes.is_empty() {
                     continue;
                 }

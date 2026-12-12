@@ -1,0 +1,577 @@
+use super::*;
+
+const ACTIONS: [StepMotion; 4] = [
+    StepMotion::Bend,
+    StepMotion::Heels,
+    StepMotion::Arms,
+    StepMotion::Lean,
+];
+const HEAD_FRESH: Duration = Duration::from_millis(200);
+const STAND_TIME: Duration = Duration::from_millis(260);
+
+impl StepMounting {
+    pub fn start(&mut self, at: MonoTime) {
+        self.start_with_algorithm(at, StepMountingAlgorithm::Enhanced);
+    }
+
+    pub fn start_with_algorithm(&mut self, at: MonoTime, algorithm: StepMountingAlgorithm) {
+        *self = Self {
+            algorithm,
+            status: StepMountingStatus::WaitingForMovement,
+            phase_started: at,
+            ..Self::default()
+        };
+        if algorithm == StepMountingAlgorithm::Classic {
+            self.progress.motion = StepMotion::Step;
+        }
+    }
+
+    pub fn start_with_trackers(
+        &mut self,
+        at: MonoTime,
+        algorithm: StepMountingAlgorithm,
+        selected: impl IntoIterator<Item = (Bone, u64)>,
+    ) {
+        self.start_with_algorithm(at, algorithm);
+        let mut slots = [None; BONE_COUNT];
+        for (bone, id) in selected {
+            slots[bone.index()] = Some(id);
+            self.progress.bones[bone.index()] = Some(StepIssue::Pending);
+        }
+        self.selected_trackers = Some(slots);
+    }
+
+    #[must_use]
+    pub const fn has_selected_trackers(&self) -> bool {
+        self.selected_trackers.is_some()
+    }
+
+    #[must_use]
+    pub fn selected_tracker(&self, bone: Bone) -> Option<u64> {
+        self.selected_trackers.as_ref()?[bone.index()]
+    }
+
+    fn slot(&self, id: u64) -> Option<usize> {
+        self.selected_trackers
+            .as_ref()?
+            .iter()
+            .position(|&slot| slot == Some(id))
+    }
+
+    pub fn cancel(&mut self) {
+        *self = Self::default();
+    }
+
+    pub const fn status(&self) -> StepMountingStatus {
+        self.status
+    }
+
+    pub const fn progress(&self) -> StepProgress {
+        self.progress
+    }
+
+    fn running(&self) -> bool {
+        matches!(
+            self.status,
+            StepMountingStatus::WaitingForMovement
+                | StepMountingStatus::NeedMoreMovement
+                | StepMountingStatus::Recording
+        )
+    }
+
+    pub fn invalidate_head(&mut self) {
+        if self.running() {
+            self.status = StepMountingStatus::ErrorHeadTracking;
+        }
+    }
+
+    pub fn tracker_gap(&mut self, tracker_id: u64) {
+        if self.running()
+            && let Some(i) = self.slot(tracker_id)
+        {
+            if self.status == StepMountingStatus::Recording || self.supplementing() {
+                self.movement[i].gap = true;
+            } else {
+                self.accel_preroll[i].clear();
+                self.movement[i].clear_segment();
+            }
+        }
+    }
+
+    pub fn observe_tracker_pose(
+        &mut self,
+        tracker_id: u64,
+        at: MonoTime,
+        rotation: Rotation<BoneSpace, WorldSpace>,
+    ) {
+        if !self.running()
+            || self.algorithm == StepMountingAlgorithm::Classic
+            || at < self.phase_started
+        {
+            return;
+        }
+        let Some(i) = self.slot(tracker_id) else {
+            return;
+        };
+        if self.results[i].is_some() {
+            return;
+        }
+        let movement = &mut self.movement[i];
+        movement.observe_pose(StepPose { at, rotation });
+        if self.status != StepMountingStatus::Recording
+            && self.progress.motion == StepMotion::Step
+            && movement.poses.first().is_some_and(|p| {
+                at.as_duration().saturating_sub(p.at.as_duration()) > Duration::from_secs(3)
+            })
+        {
+            let n = movement.poses.partition_point(|p| {
+                at.as_duration().saturating_sub(p.at.as_duration()) > ACCEL_PRE_ROLL
+            });
+            movement.poses.drain(..n);
+        }
+    }
+
+    pub fn observe_head_pose(
+        &mut self,
+        at: MonoTime,
+        position: Point<WorldSpace>,
+        rotation: Rotation<BoneSpace, WorldSpace>,
+    ) {
+        if !self.running() || self.head_pose.is_some_and(|p| at < p.at) {
+            return;
+        }
+        if let Some(prev) = self.head_pose {
+            let dt = at.checked_since(prev.at).unwrap_or_default();
+            let turn = prev.rotation.angle_between(rotation);
+            if dt > HEAD_FRESH || turn > 0.15 + 5.0 * dt.as_secs_f32() {
+                self.invalidate_head();
+                return;
+            }
+            if let Some(reference) = self.reference_yaw {
+                let yaw = rotation.euler_heading().into_space();
+                if reference.angle_between(yaw) > 20_f32.to_radians() {
+                    self.invalidate_head();
+                    return;
+                }
+            }
+        }
+        self.head_pose = Some(StepPose { at, rotation });
+        if self
+            .head_facing
+            .is_none_or(|p| p.rotation.angle_between(rotation) > 3_f32.to_radians())
+        {
+            self.head_facing = self.head_pose;
+            self.head_rest = None;
+        }
+        if self.algorithm == StepMountingAlgorithm::Enhanced && !self.supplementing() {
+            // Looking up from a menu translates the headset by an unknown neck lever arm.
+            let tilt = rotation.rotate_vector(Vector::Y).0[1];
+            if tilt < 18_f32.to_radians().cos() {
+                if self.status == StepMountingStatus::Recording {
+                    self.invalidate_head();
+                } else {
+                    self.progress.motion = StepMotion::Stand;
+                    self.head_preroll.clear();
+                    self.head_rest = None;
+                    self.last_head = None;
+                }
+                return;
+            }
+        }
+        self.observe_head(at, position);
+    }
+
+    pub fn observe_head(&mut self, at: MonoTime, position: Point<WorldSpace>) {
+        if !self.running() {
+            return;
+        }
+        let sample = HeadSample { at, position };
+        if let Some(last) = self.last_head {
+            let Some(dt) = at.checked_since(last.at) else {
+                return;
+            };
+            if self.head_pose.is_some()
+                && (position - last.position).length() > 0.08 + 4.0 * dt.as_secs_f32()
+            {
+                self.invalidate_head();
+                return;
+            }
+        }
+        self.last_head = Some(sample);
+        if self
+            .head_rest
+            .is_none_or(|anchor| (position - anchor.position).length() > 0.018)
+        {
+            self.head_rest = Some(sample);
+        }
+        if self.progress.motion == StepMotion::Stand && self.head_quiet(STAND_TIME) {
+            self.progress.motion = StepMotion::Step;
+            if self.reference_yaw.is_none() {
+                self.reference_yaw = self.head_facing.zip(self.head_pose).map(|(start, end)| {
+                    start
+                        .rotation
+                        .slerp(end.rotation, 0.5)
+                        .euler_heading()
+                        .into_space()
+                });
+            }
+        }
+        if self.supplementing() {
+            return;
+        }
+        if self.status == StepMountingStatus::Recording {
+            if let Some(s) = self.head_samples.last_mut()
+                && at == s.at
+            {
+                *s = sample;
+            } else {
+                self.head_samples.push(sample);
+            }
+        } else if let Some(s) = self.head_preroll.back_mut()
+            && at == s.at
+        {
+            *s = sample;
+        } else {
+            self.head_preroll.push_back(sample);
+            trim_head_preroll(&mut self.head_preroll, at);
+        }
+    }
+
+    fn head_quiet(&self, duration: Duration) -> bool {
+        self.head_rest
+            .zip(self.last_head)
+            .and_then(|(a, b)| b.at.checked_since(a.at))
+            .is_some_and(|d| d >= duration)
+    }
+
+    pub fn observe_tracker_acceleration(&mut self, tracker_id: u64, sample: AccelerationSample) {
+        if let Some(i) = self.slot(tracker_id) {
+            self.observe_acceleration(Bone::ALL[i], sample);
+        }
+    }
+
+    pub fn observe_acceleration(&mut self, bone: Bone, sample: AccelerationSample) {
+        let i = bone.index();
+        if !self.running() || self.results[i].is_some() || self.supplementing() {
+            return;
+        }
+        if self.selected_trackers.is_some() && self.selected_tracker(bone).is_none() {
+            return;
+        }
+        self.progress.bones[i].get_or_insert(StepIssue::Pending);
+        if !sample.acceleration.0.iter().all(|v| v.is_finite()) {
+            self.movement[i].gap = true;
+            return;
+        }
+        let recording = self.status == StepMountingStatus::Recording;
+        let last = if recording {
+            self.tracker_samples[i].last_mut()
+        } else {
+            self.accel_preroll[i].back_mut()
+        };
+        if let Some(last) = last
+            && sample.at <= last.at
+        {
+            if sample.at == last.at {
+                *last = sample;
+            }
+            return;
+        }
+        self.movement[i].observe(sample, self.progress.motion == StepMotion::Stand);
+        if self.algorithm == StepMountingAlgorithm::Classic
+            && !recording
+            && self.movement[i].intensity >= START_MOTION_THRESHOLD
+        {
+            self.begin_segment(sample.at);
+        }
+        if self.status == StepMountingStatus::Recording {
+            self.tracker_samples[i].push(sample);
+        } else {
+            self.accel_preroll[i].push_back(sample);
+            trim_accel_preroll(&mut self.accel_preroll[i], sample.at);
+        }
+    }
+
+    fn begin_segment(&mut self, at: MonoTime) {
+        self.status = StepMountingStatus::Recording;
+        self.recording_started.get_or_insert(at);
+        self.segment_started = Some(at);
+        if self.algorithm == StepMountingAlgorithm::Enhanced {
+            self.head_samples.extend(self.head_preroll.drain(..));
+            for (dst, src) in self.tracker_samples.iter_mut().zip(&mut self.accel_preroll) {
+                dst.extend(src.drain(..));
+            }
+        }
+    }
+
+    fn supplementing(&self) -> bool {
+        !matches!(self.progress.motion, StepMotion::Step | StepMotion::Stand)
+    }
+
+    pub fn advance(&mut self, at: MonoTime) {
+        use StepMountingStatus::*;
+        if !self.running() {
+            return;
+        }
+        let elapsed = at.checked_since(self.phase_started).unwrap_or_default();
+        if self
+            .head_pose
+            .is_some_and(|p| at.checked_since(p.at).is_some_and(|dt| dt > HEAD_FRESH))
+        {
+            self.invalidate_head();
+            return;
+        }
+        if self.supplementing() {
+            self.advance_motion(at, elapsed);
+            return;
+        }
+        let total = self
+            .recording_started
+            .and_then(|start| at.checked_since(start))
+            .unwrap_or_default();
+        if self.status == WaitingForMovement && elapsed >= WAIT_TIMEOUT {
+            self.status = if self.head_pose.is_some() && self.progress.motion == StepMotion::Stand {
+                ErrorHeadTracking
+            } else {
+                ErrorTimeout
+            };
+            return;
+        }
+        if self.algorithm == StepMountingAlgorithm::Classic {
+            if total >= CLASSIC_RECORD_TIMEOUT {
+                self.status = ErrorTimeout;
+            } else if total >= CLASSIC_MIN_DURATION
+                && !self.movement.iter().any(|m| m.active(at, false))
+            {
+                self.finish_classic();
+            }
+            return;
+        }
+        if total >= RECORD_TIMEOUT {
+            // Never use an unfinished stride as a zero-velocity observation.
+            self.finish(if self.status == Recording {
+                ErrorTimeout
+            } else {
+                ErrorThresholdExceeded
+            });
+            return;
+        }
+        if self.status != Recording {
+            if self.progress.motion == StepMotion::Step
+                && head_preroll_has_horizontal_motion(&self.head_preroll)
+                && self
+                    .movement
+                    .iter()
+                    .any(|m| m.active(at, false) || m.pose_fresh(at))
+            {
+                self.begin_segment(at);
+            }
+            return;
+        }
+        if !self.head_quiet(REST_SETTLE_DURATION)
+            || self
+                .segment_started
+                .and_then(|start| at.checked_since(start))
+                .is_none_or(|dt| dt < MIN_SEGMENT_DURATION)
+        {
+            return;
+        }
+        // Allow the trailing foot to land, but don't let a single noisy unit hold the group forever.
+        if !self.head_quiet(Duration::from_millis(1100))
+            && self.movement.iter().any(|m| m.active(at, false))
+        {
+            return;
+        }
+        self.evaluate_segment(at);
+    }
+
+    fn evaluate_segment(&mut self, at: MonoTime) {
+        use StepMountingStatus::*;
+        let outcome = self.accumulate_active_segment();
+        self.head_samples.clear();
+        for samples in &mut self.tracker_samples {
+            samples.clear();
+        }
+        self.segment_started = Option::None;
+        if outcome == SegmentAccumulation::TooSmallHeadMotion && self.total_head_path_metres == 0.0
+        {
+            self.recording_started = Option::None;
+            self.status = WaitingForMovement;
+        } else if self
+            .progress
+            .bones
+            .iter()
+            .flatten()
+            .all(|&issue| issue == StepIssue::Ready)
+        {
+            self.finish(ErrorNoData);
+        } else {
+            self.status = NeedMoreMovement;
+            if self.total_head_path_metres >= MIN_HEAD_PATH_METRES && self.reference_yaw.is_some() {
+                self.next_motion(at);
+            }
+        }
+        if !self.supplementing() {
+            for m in &mut self.movement {
+                m.clear_segment();
+            }
+        }
+    }
+
+    fn next_motion(&mut self, at: MonoTime) {
+        while let Some(&motion) = ACTIONS.get(self.motion_index) {
+            self.motion_index += 1;
+            if Bone::ALL.into_iter().any(|b| {
+                let i = b.index();
+                functional::supports(b, motion)
+                    && self.progress.bones[i].is_some()
+                    && self.results[i].is_none()
+                    && self.movement[i].pose_fresh(at)
+            }) {
+                self.progress.motion = motion;
+                self.phase_started = at;
+                for m in &mut self.movement {
+                    m.clear_segment();
+                }
+                return;
+            }
+        }
+        self.finish(StepMountingStatus::ErrorThresholdExceeded);
+    }
+
+    fn advance_motion(&mut self, at: MonoTime, elapsed: Duration) {
+        if elapsed >= RECORD_TIMEOUT {
+            self.next_motion(at);
+            return;
+        }
+        let motion = self.progress.motion;
+        if !self.head_quiet(STAND_TIME) {
+            return;
+        }
+        let Some(reference) = self.reference_yaw else {
+            return;
+        };
+        let mut waiting = false;
+        for bone in Bone::ALL {
+            let i = bone.index();
+            if !functional::supports(bone, motion)
+                || self.progress.bones[i].is_none()
+                || self.results[i].is_some()
+            {
+                continue;
+            }
+            let m = &mut self.movement[i];
+            if !m.pose_fresh(at) || m.active(at, true) || !m.returned() {
+                waiting = true;
+                continue;
+            }
+            if m.gap {
+                self.progress.bones[i] = Some(StepIssue::Gap);
+            } else if let Some(yaw) = functional::estimate(&m.poses, bone, motion, reference) {
+                self.results[i] = Some(StepMountingResult {
+                    heading_alignment: crate::yaw_rotation(yaw),
+                    stride: None,
+                });
+                self.progress.bones[i] = Some(StepIssue::Ready);
+                continue;
+            } else {
+                self.progress.bones[i] = Some(StepIssue::Inconsistent);
+            }
+            waiting = true;
+            m.clear_segment();
+        }
+        if !waiting {
+            self.next_motion(at);
+        }
+    }
+
+    fn finish_classic(&mut self) {
+        let (Some(first), Some(last)) = (self.head_samples.first(), self.head_samples.last())
+        else {
+            self.status = StepMountingStatus::ErrorNoData;
+            return;
+        };
+        let head = last.position - first.position;
+        let threshold = MAX_SEGMENT_ERROR_METRES;
+        for (i, samples) in self.tracker_samples.iter().enumerate() {
+            if self.progress.bones[i].is_none() {
+                continue;
+            }
+            if self.movement[i].gap
+                || samples.windows(2).any(|s| {
+                    s[1].at
+                        .checked_since(s[0].at)
+                        .is_none_or(|dt| dt > Duration::from_millis(120))
+                })
+            {
+                self.progress.bones[i] = Some(StepIssue::Gap);
+            } else if let Some(candidate) = estimate_step_mounting(samples, head)
+                .filter(|v| v.stride.is_some_and(|fit| fit.error_metres < threshold))
+            {
+                self.results[i] = Some(candidate);
+                self.progress.bones[i] = Some(StepIssue::Ready);
+            } else {
+                self.progress.bones[i] = Some(if samples.is_empty() {
+                    StepIssue::Missing
+                } else {
+                    StepIssue::Weak
+                });
+            }
+        }
+        self.finish(StepMountingStatus::ErrorThresholdExceeded);
+    }
+
+    fn finish(&mut self, failure: StepMountingStatus) {
+        let accepted = self.results.iter().flatten().count();
+        self.status = if accepted == 0 {
+            failure
+        } else if accepted < self.progress.bones.iter().flatten().count() {
+            StepMountingStatus::Partial
+        } else {
+            StepMountingStatus::Done
+        };
+    }
+
+    pub fn record_applied(&mut self, tracker_id: u64, bone: Bone) {
+        if self.selected_tracker(bone) == Some(tracker_id) && self.result(bone).is_some() {
+            self.progress.bones[bone.index()] = Some(StepIssue::Applied);
+        }
+    }
+
+    pub fn finish_application(&mut self) -> bool {
+        if !matches!(
+            self.status,
+            StepMountingStatus::Done | StepMountingStatus::Partial
+        ) {
+            return false;
+        }
+        if self.has_selected_trackers() {
+            for (result, issue) in self.results.iter_mut().zip(&mut self.progress.bones) {
+                if *issue == Some(StepIssue::Ready) {
+                    *issue = Some(StepIssue::Unavailable);
+                    *result = None;
+                }
+            }
+            self.finish(StepMountingStatus::ErrorNoData);
+        }
+        matches!(
+            self.status,
+            StepMountingStatus::Done | StepMountingStatus::Partial
+        )
+    }
+
+    pub fn result(&self, bone: Bone) -> Option<StepMountingResult> {
+        if matches!(
+            self.status,
+            StepMountingStatus::Done | StepMountingStatus::Partial
+        ) {
+            self.results[bone.index()]
+        } else {
+            None
+        }
+    }
+
+    pub fn result_for_tracker(&self, tracker_id: u64) -> Option<StepMountingResult> {
+        self.result(Bone::ALL[self.slot(tracker_id)?])
+    }
+}

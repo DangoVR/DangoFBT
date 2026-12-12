@@ -8,6 +8,7 @@ mod mounting;
 mod profile_controls;
 mod profiles_and_config;
 mod resets;
+mod step_mounting;
 mod watchdog_and_replay;
 pub(crate) use std::num::NonZeroU64;
 pub(crate) use std::time::Duration;

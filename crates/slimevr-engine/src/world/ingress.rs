@@ -216,6 +216,9 @@ impl World {
             self.changed();
         }
         self.sync_status(key, solver);
+        if self.trackers.get(key).is_some_and(|row| row.status != OK) {
+            self.step_source_gap(key);
+        }
         if self
             .trackers
             .calibration(key)
@@ -251,6 +254,9 @@ impl World {
         }
         self.touch(key, captured_at);
         self.sync_status(key, solver);
+        if self.trackers.get(key).is_some_and(|row| row.status != OK) {
+            self.step_source_gap(key);
+        }
         if self
             .trackers
             .calibration(key)
@@ -274,6 +280,9 @@ impl World {
             .expect("bound occlusion tracker")
             .occluded = occluded;
         self.sync_status(key, solver);
+        if self.trackers.get(key).is_some_and(|row| row.status != OK) {
+            self.step_source_gap(key);
+        }
         if self
             .trackers
             .calibration(key)
@@ -812,6 +821,7 @@ impl World {
         let mut session_keys = Vec::new();
         if let Some(channel) = channel {
             if let Some(key) = self.channel_key(channel) {
+                self.step_source_gap(key);
                 if let Some(input) = self.inputs.get_mut(&key) {
                     input.heading_gap_pending = true;
                 }
@@ -829,6 +839,9 @@ impl World {
                     self.heading.on_continuity_gap(bone);
                 }
             }
+        }
+        for &key in &session_keys {
+            self.step_source_gap(key);
         }
         self.on_autobone_continuity_gap(channel, &session_keys);
     }
@@ -856,6 +869,7 @@ impl World {
     }
 
     pub(super) fn detach(&mut self, key: TrackerKey, remove: bool, solver: &mut SkeletonSolver) {
+        self.step_source_gap(key);
         self.calibration.tap_detector.remove_tracker(key);
         if let Some(input) = self.inputs.remove(&key)
             && let Some(session) = self.sessions.get_mut(&input.channel.session)

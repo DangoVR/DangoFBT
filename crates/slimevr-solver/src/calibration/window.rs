@@ -1,0 +1,193 @@
+use super::{
+    AccelerationSample, BoneSpace, Duration, END_MOTION_THRESHOLD, MonoTime, Rotation, StepIssue,
+    Vector, WorldSpace,
+};
+
+const MAX_GAP: Duration = Duration::from_millis(120);
+const QUIET: Duration = Duration::from_millis(120);
+const HOLD: Duration = Duration::from_millis(300);
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct StepPose {
+    pub(super) at: MonoTime,
+    pub(super) rotation: Rotation<BoneSpace, WorldSpace>,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Movement {
+    pub(super) poses: Vec<StepPose>,
+    pub(super) gap: bool,
+    pose_anchor: Option<StepPose>,
+    pose_motion: Option<MonoTime>,
+    excursion: f32,
+    accel_motion: Option<MonoTime>,
+    last: Option<MonoTime>,
+    mean: Option<Vector<WorldSpace>>,
+    scatter: f32,
+    weight: f32,
+    pub(super) intensity: f32,
+}
+
+fn recent(now: MonoTime, then: Option<MonoTime>, age: Duration) -> bool {
+    then.is_some_and(|at| now.as_duration().saturating_sub(at.as_duration()) <= age)
+}
+
+impl Movement {
+    pub(super) fn observe_pose(&mut self, pose: StepPose) {
+        if let Some(last) = self.poses.last_mut()
+            && pose.at <= last.at
+        {
+            if pose.at == last.at {
+                *last = pose;
+            }
+            return;
+        }
+        let anchor = self.pose_anchor.get_or_insert(pose);
+        if anchor.rotation.angle_between(pose.rotation) > 2.0_f32.to_radians() {
+            self.pose_motion = Some(pose.at);
+            *anchor = pose;
+        }
+        if let Some(start) = self.poses.first() {
+            self.excursion = self
+                .excursion
+                .max(start.rotation.angle_between(pose.rotation));
+        }
+        self.poses.push(pose);
+    }
+
+    pub(super) fn observe(&mut self, sample: AccelerationSample, learn: bool) {
+        let dt = match self.last {
+            Some(last) if sample.at <= last => return,
+            Some(last) => sample
+                .at
+                .checked_since(last)
+                .unwrap_or_default()
+                .min(MAX_GAP)
+                .as_secs_f32(),
+            None => 0.01,
+        };
+        self.last = Some(sample.at);
+        let mean = self.mean.get_or_insert(sample.acceleration);
+        let delta = sample.acceleration - *mean;
+        if learn {
+            self.weight += dt;
+            *mean = *mean + delta.scale(dt / self.weight);
+            self.scatter += dt * delta.dot(sample.acceleration - *mean);
+        } else {
+            *mean = *mean + delta.scale(dt / (1.3 + dt));
+        }
+        self.intensity = (sample.acceleration - *mean).length();
+        if self.intensity > self.threshold() {
+            self.accel_motion = Some(sample.at);
+        }
+    }
+
+    fn threshold(&self) -> f32 {
+        let rms = (self.scatter / self.weight.max(0.001)).max(0.0).sqrt();
+        (3.0 * rms).clamp(END_MOTION_THRESHOLD, 0.75)
+    }
+
+    pub(super) fn pose_fresh(&self, at: MonoTime) -> bool {
+        recent(at, self.poses.last().map(|p| p.at), MAX_GAP)
+    }
+
+    pub(super) fn active(&self, at: MonoTime, pose_only: bool) -> bool {
+        (self.pose_fresh(at) && recent(at, self.pose_motion, HOLD))
+            || (!pose_only && recent(at, self.last, MAX_GAP) && recent(at, self.accel_motion, HOLD))
+    }
+
+    pub(super) fn returned(&self) -> bool {
+        self.excursion >= 10.0_f32.to_radians()
+            && self
+                .poses
+                .first()
+                .zip(self.poses.last())
+                .is_some_and(|(a, b)| a.rotation.angle_between(b.rotation) < 6.0_f32.to_radians())
+    }
+
+    pub(super) fn clear_segment(&mut self) {
+        self.gap = false;
+        self.poses.clear();
+        self.pose_anchor = None;
+        self.excursion = 0.0;
+        self.pose_motion = None;
+        self.accel_motion = None;
+    }
+
+    /// Keep a leading foot's full acceleration pulse even if it precedes head translation.
+    pub(super) fn window<'a>(
+        &self,
+        all: &'a [AccelerationSample],
+        onset: MonoTime,
+        end: MonoTime,
+        limb: bool,
+    ) -> Result<&'a [AccelerationSample], StepIssue> {
+        let last = all.last().ok_or(StepIssue::Missing)?;
+        if self.gap || !recent(end, Some(last.at), MAX_GAP) {
+            return Err(StepIssue::Gap);
+        }
+        if self.active(end, false) {
+            return Err(StepIssue::Moving);
+        }
+        let threshold = self.threshold();
+        let tail = all.partition_point(|s| !recent(last.at, Some(s.at), QUIET));
+        if all.len() - tail < 2 {
+            return Err(StepIssue::Gap);
+        }
+        let rest = all[tail..]
+            .iter()
+            .fold(Vector::ZERO, |v, s| v + s.acceleration)
+            .scale(1.0 / (all.len() - tail) as f32);
+        let moving = |s: &AccelerationSample| (s.acceleration - rest).length() > threshold;
+        if all[tail..].iter().any(moving) {
+            return Err(StepIssue::Moving);
+        }
+        let start = if limb {
+            let earliest = onset
+                .as_duration()
+                .saturating_sub(Duration::from_millis(800));
+            let lo = all.partition_point(|s| s.at.as_duration() < earliest);
+            let first = all[lo..]
+                .iter()
+                .position(moving)
+                .map(|i| all[lo + i].at)
+                .ok_or(StepIssue::Weak)?;
+            first
+                .min(onset)
+                .as_duration()
+                .saturating_sub(Duration::from_millis(180))
+        } else {
+            onset.as_duration().saturating_sub(QUIET)
+        };
+        let lo = all.partition_point(|s| s.at.as_duration() < start);
+        let Some(first) = all.get(lo) else {
+            return Err(StepIssue::Missing);
+        };
+        if first.at > onset
+            || all[lo..]
+                .windows(2)
+                .any(|p| p[1].at.checked_since(p[0].at).is_none_or(|dt| dt > MAX_GAP))
+        {
+            return Err(StepIssue::Gap);
+        }
+        if limb
+            && all[lo..]
+                .iter()
+                .take_while(|s| recent(s.at, Some(first.at), QUIET))
+                .any(moving)
+        {
+            return Err(StepIssue::Moving);
+        }
+        // Once a limb has planted, extra time waiting for the other foot only integrates noise.
+        let hi = if limb {
+            let final_motion = all.iter().rfind(|s| moving(s)).ok_or(StepIssue::Weak)?.at;
+            all.partition_point(|s| s.at.as_duration() <= final_motion.as_duration() + HOLD)
+        } else {
+            all.len()
+        };
+        if hi < lo + 6 {
+            return Err(StepIssue::Weak);
+        }
+        Ok(&all[lo..hi])
+    }
+}

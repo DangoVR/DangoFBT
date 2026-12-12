@@ -2,8 +2,8 @@ use std::f32::consts::{FRAC_PI_2, PI};
 use std::time::Duration;
 
 use slimevr_domain::{
-    Bone, BoneRegion, BoneSide, BoneSpace, MonoTime, Point, RawRotation, ResetKind, Rotation,
-    SensorSpace, TrackerStatus, Vector, WorldSpace,
+    ActiveStatus, Bone, BoneRegion, BoneSide, BoneSpace, MonoTime, Point, RawRotation, ResetKind,
+    Rotation, SensorSpace, TrackerStatus, Vector, WorldSpace,
 };
 
 use crate::{StepMounting, StepMountingAlgorithm, StepMountingStatus};
@@ -182,6 +182,8 @@ pub struct ResetsManager {
     pending: Option<(ResetKind, MonoTime, Duration)>,
     lifecycle: ResetLifecycle,
     step_pending: bool,
+    full_baselines: Vec<ResetTracker>,
+    step_bases: Vec<ResetTracker>,
 }
 
 impl ResetsManager {
@@ -190,6 +192,27 @@ impl ResetsManager {
     /// before mounting calibration.
     pub fn mark_restored_full_reset(&mut self) {
         self.restored_full = true;
+    }
+
+    /// Invalidates a wearable's neutral reference after an assignment or mounting edit.
+    pub fn invalidate_step_baseline(&mut self, tracker_id: u64) {
+        self.full_baselines
+            .retain(|tracker| tracker.tracker_id != Some(tracker_id));
+        self.cancel();
+    }
+
+    /// Whether the wearable still has the neutral reference captured by Full Reset.
+    pub fn has_step_baseline(
+        &self,
+        tracker_id: u64,
+        bone: Bone,
+        calibration: TrackerCalibration,
+    ) -> bool {
+        self.full_baselines.iter().any(|baseline| {
+            baseline.tracker_id == Some(tracker_id)
+                && baseline.bone == Some(bone)
+                && baseline.calibration == calibration
+        })
     }
 
     /// Full reset enables yaw indefinitely and mounting for 120 seconds.
@@ -216,15 +239,36 @@ impl ResetsManager {
         if matches!(kind, ResetKind::Yaw) {
             return Available;
         }
-        if at.checked_since(last_full) >= Some(Duration::from_secs(120)) {
+        if at
+            .checked_since(last_full)
+            .is_none_or(|age| age >= Duration::from_secs(120))
+        {
             return NeedsFullReset;
         }
-        if matches!(kind, ResetKind::MountingStep)
-            && !trackers
+        if matches!(kind, ResetKind::MountingStep) {
+            if !trackers.iter().any(|t| {
+                t.bone == Some(Bone::Head)
+                    && t.position.is_some()
+                    && t.status == TrackerStatus::Active(ActiveStatus::Ok)
+            }) {
+                return NeedsPositionalHead;
+            }
+            if trackers
                 .iter()
-                .any(|t| t.bone == Some(Bone::Head) && t.position.is_some())
-        {
-            return NeedsPositionalHead;
+                .filter(|t| {
+                    t.position.is_none() && t.status == TrackerStatus::Active(ActiveStatus::Ok)
+                })
+                .any(|tracker| {
+                    tracker.tracker_id.is_some()
+                        && !self.full_baselines.iter().any(|baseline| {
+                            baseline.tracker_id == tracker.tracker_id
+                                && baseline.bone == tracker.bone
+                                && baseline.calibration == tracker.calibration
+                        })
+                })
+            {
+                return NeedsFullReset;
+            }
         }
         Available
     }
@@ -289,32 +333,79 @@ impl ResetsManager {
         if !self.step_pending {
             return;
         }
+        if self
+            .step_bases
+            .iter()
+            .filter(|baseline| baseline.tracker_id.is_some())
+            .any(|baseline| {
+                trackers.iter().any(|tracker| {
+                    tracker.tracker_id == baseline.tracker_id
+                        && (tracker.bone != baseline.bone
+                            || tracker.calibration != baseline.calibration)
+                }) || (trackers
+                    .iter()
+                    .all(|tracker| tracker.tracker_id != baseline.tracker_id)
+                    && trackers.iter().any(|tracker| {
+                        tracker.bone == baseline.bone && tracker.tracker_id != baseline.tracker_id
+                    }))
+            })
+        {
+            self.cancel();
+            return;
+        }
         self.step_mounting.advance(at);
         match self.step_mounting.status() {
-            StepMountingStatus::Done => {
+            StepMountingStatus::Done | StepMountingStatus::Partial => {
                 let by_tracker = self.step_mounting.has_selected_trackers();
-                for tracker in trackers.iter_mut().filter(|t| t.position.is_none()) {
+                for tracker in trackers.iter_mut().filter(|t| {
+                    t.position.is_none() && t.status == TrackerStatus::Active(ActiveStatus::Ok)
+                }) {
                     let result = if by_tracker {
-                        tracker
-                            .tracker_id
-                            .and_then(|id| self.step_mounting.result_for_tracker(id))
+                        tracker.bone.and_then(|bone| {
+                            tracker
+                                .tracker_id
+                                .filter(|id| {
+                                    self.step_mounting.selected_tracker(bone) == Some(*id)
+                                        && self.step_bases.iter().any(|base| {
+                                            base.tracker_id == Some(*id)
+                                                && base.bone == Some(bone)
+                                                && base.calibration == tracker.calibration
+                                        })
+                                })
+                                .and_then(|id| self.step_mounting.result_for_tracker(id))
+                        })
                     } else {
                         tracker
                             .bone
                             .and_then(|bone| self.step_mounting.result(bone))
                     };
                     if let Some(result) = result {
-                        tracker.calibration.heading_alignment =
+                        let alignment =
                             tracker.calibration.heading_alignment * result.heading_alignment;
+                        tracker.calibration.heading_alignment = alignment;
                         tracker.mounting_applied = true;
+                        if let Some(baseline) = self.full_baselines.iter_mut().find(|baseline| {
+                            baseline.tracker_id == tracker.tracker_id
+                                && baseline.bone == tracker.bone
+                        }) {
+                            baseline.calibration = tracker.calibration;
+                        }
+                        if let (Some(id), Some(bone)) = (tracker.tracker_id, tracker.bone) {
+                            self.step_mounting.record_applied(id, bone);
+                        }
                     }
                 }
                 self.step_pending = false;
-                self.lifecycle = ResetLifecycle::Done;
+                self.lifecycle = if self.step_mounting.finish_application() {
+                    ResetLifecycle::Done
+                } else {
+                    ResetLifecycle::Failed
+                };
             }
             StepMountingStatus::ErrorNoData
             | StepMountingStatus::ErrorThresholdExceeded
-            | StepMountingStatus::ErrorTimeout => {
+            | StepMountingStatus::ErrorTimeout
+            | StepMountingStatus::ErrorHeadTracking => {
                 self.step_pending = false;
                 self.lifecycle = ResetLifecycle::Failed;
             }
@@ -332,7 +423,9 @@ impl ResetsManager {
             ResetKind::MountingStep => {
                 let selected: Vec<(Bone, u64)> = trackers
                     .iter()
-                    .filter(|t| t.position.is_none() && t.status.active().is_some())
+                    .filter(|t| {
+                        t.position.is_none() && t.status == TrackerStatus::Active(ActiveStatus::Ok)
+                    })
                     .filter_map(|t| Some((t.bone?, t.tracker_id?)))
                     .collect();
                 if selected.is_empty() {
@@ -345,6 +438,13 @@ impl ResetsManager {
                         selected,
                     );
                 }
+                self.step_bases.clear();
+                self.step_bases.extend(
+                    trackers
+                        .iter()
+                        .filter(|t| t.status == TrackerStatus::Active(ActiveStatus::Ok))
+                        .copied(),
+                );
                 self.step_pending = true;
                 self.lifecycle = ResetLifecycle::Running;
                 return;
@@ -353,6 +453,13 @@ impl ResetsManager {
                 self.apply_pose_reset(at, kind, trackers);
                 if matches!(kind, ResetKind::Full) {
                     self.last_full = Some(at);
+                    self.full_baselines.clear();
+                    self.full_baselines.extend(
+                        trackers
+                            .iter()
+                            .filter(|t| t.status == TrackerStatus::Active(ActiveStatus::Ok))
+                            .copied(),
+                    );
                 }
             }
         }
@@ -364,7 +471,11 @@ impl ResetsManager {
             .iter()
             .enumerate()
             .filter(|(_, t)| {
-                t.position.is_some() && t.bone.is_some() && t.status.active().is_some()
+                t.position.is_some()
+                    && t.bone.is_some()
+                    && t.status.active().is_some()
+                    && (!matches!(kind, ResetKind::Full)
+                        || t.status == TrackerStatus::Active(ActiveStatus::Ok))
             })
             .max_by_key(|(_, t)| (t.calibration.reliable_reference, reference_priority(t.bone)))
             .map(|(index, _)| index);
@@ -409,6 +520,8 @@ impl ResetsManager {
             };
             for (index, tracker) in trackers.iter_mut().enumerate() {
                 if Some(index) != reference
+                    && (!matches!(kind, ResetKind::Full)
+                        || tracker.status == TrackerStatus::Active(ActiveStatus::Ok))
                     && included(tracker.bone, kind, self.options.mounting_feet)
                 {
                     reset_tracker(

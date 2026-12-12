@@ -46,7 +46,21 @@ impl World {
         solver: &mut SkeletonSolver,
         sink: &mut impl EngineSink,
     ) {
+        let previous = (
+            self.calibration.resets.lifecycle(),
+            self.calibration.resets.step_mounting.status(),
+            self.calibration.resets.step_mounting.progress(),
+        );
         let change = self.execute_command(at, ticket_id, command, solver, sink);
+        if previous
+            != (
+                self.calibration.resets.lifecycle(),
+                self.calibration.resets.step_mounting.status(),
+                self.calibration.resets.step_mounting.progress(),
+            )
+        {
+            self.bump_calibration_status();
+        }
         if change == Ok(Change::AwaitingProfileIo) {
             return;
         }
@@ -235,6 +249,7 @@ impl World {
         let mut save = false;
         let prev_reset_lifecycle = self.calibration.resets.lifecycle();
         let prev_step_status = self.calibration.resets.step_mounting.status();
+        let prev_step_progress = self.calibration.resets.step_mounting.progress();
         let prev_height_status = self.calibration.height.status();
         if let Some(kind) = self.calibration.tap_detector.take_due_reset(at) {
             let reset = match kind {
@@ -257,6 +272,7 @@ impl World {
             }
         }
         if self.calibration.resets.lifecycle() == ResetLifecycle::Running {
+            self.verify_step_head(at);
             self.prepare_resets();
             self.calibration
                 .resets
@@ -287,6 +303,7 @@ impl World {
         }
         if self.calibration.resets.lifecycle() != prev_reset_lifecycle
             || self.calibration.resets.step_mounting.status() != prev_step_status
+            || self.calibration.resets.step_mounting.progress() != prev_step_progress
             || self.calibration.height.status() != prev_height_status
         {
             self.bump_calibration_status();
@@ -294,6 +311,15 @@ impl World {
         if save {
             self.revisions.accepted_revision = self.changed();
             self.schedule_save(self.revisions.accepted_revision, sink);
+        }
+        let step_readiness = (
+            self.step_has_positional_head(at),
+            self.step_has_trackers(at),
+            !self.step_mounting_available(at),
+        );
+        if self.calibration.step_readiness != step_readiness {
+            self.calibration.step_readiness = step_readiness;
+            self.bump_calibration_status();
         }
         let mounting_available = self.calibration.last_full_reset.is_some_and(|reset| {
             at.checked_since(reset)

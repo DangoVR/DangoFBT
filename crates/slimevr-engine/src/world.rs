@@ -7,6 +7,7 @@ mod handoff;
 mod heading;
 mod ingress;
 mod sample;
+mod step_mounting;
 mod tap_detection;
 mod telemetry;
 mod timed_history;
@@ -134,6 +135,10 @@ struct CalibrationState {
     height_in_progress: bool,
     tap_detector: tap_detection::TapDetector,
     calibration_status_rev: u64,
+    step_attempt_id: u64,
+    step_readiness: (bool, bool, bool),
+    step_head: Option<(TrackerKey, slimevr_domain::LiveChannel)>,
+    step_cursors: BTreeMap<TrackerKey, step_mounting::StepCursor>,
 }
 
 impl CalibrationState {
@@ -149,6 +154,10 @@ impl CalibrationState {
             height_in_progress: false,
             tap_detector: tap_detection::TapDetector::default(),
             calibration_status_rev: 0,
+            step_attempt_id: 0,
+            step_readiness: (false, false, true),
+            step_head: None,
+            step_cursors: BTreeMap::new(),
         }
     }
 }

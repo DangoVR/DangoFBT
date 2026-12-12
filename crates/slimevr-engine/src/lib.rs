@@ -181,6 +181,11 @@ pub struct CalibrationStatusSnapshot {
     pub height_result_metres: Option<f32>,
     pub step_mounting_lifecycle: slimevr_solver::ResetLifecycle,
     pub step_mounting_status: slimevr_solver::StepMountingStatus,
+    pub step_progress: slimevr_solver::StepProgress,
+    pub step_attempt_id: u64,
+    pub step_mounting_needs_full: bool,
+    pub step_has_positional_head: bool,
+    pub step_has_trackers: bool,
     pub driver_connected: bool,
     /// Active, assigned UDP/HID trackers, indexed by `Bone::index()`.
     pub tracked_physical_bones: u64,

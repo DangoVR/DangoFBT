@@ -1,0 +1,663 @@
+use super::*;
+use slimevr_domain::{Point, TrackerKey};
+use slimevr_solver::{ResetLifecycle, StepIssue, StepMountingStatus};
+use slimevr_state::{DevicesConfig, GlobalConfig, PersistentSnapshot, UserProfile};
+
+type Basis = Rotation<WorldSpace, WorldSpace>;
+
+struct Rig {
+    core: TrackingCore,
+    ring: AdmissionRing,
+    saved: Option<PersistentSnapshot>,
+    chest: TrackerKey,
+    head_yaw: f32,
+}
+
+fn chest_id() -> HardwareTrackerId {
+    HardwareTrackerId::HidRadioV3 {
+        hardware_id: [81; 8],
+    }
+}
+
+fn input(
+    ch: LiveChannel,
+    captured: u64,
+    pose: u64,
+    q: Option<Basis>,
+    a: Option<Vector<WorldSpace>>,
+    p: Option<[f32; 3]>,
+) -> WorldInput {
+    WorldInput::Ingress(IngressEvent::Sample {
+        channel: ch,
+        sample: RawSample {
+            captured_at: CaptureTime(ms(captured)),
+            pose_time: PoseTime(ms(pose)),
+            rotation: q.map(|q| RawRotation::from_wire_xyzw(q.xyzw())),
+            accel_mps2: a.map(Vector::into_space),
+            position: p.map(|p| Point::new(p[0], p[1], p[2])),
+            mag_ut: None,
+        },
+    })
+}
+
+fn smooth_step(t: f32) -> (f32, f32) {
+    if t <= 0.0 {
+        return (0.0, 0.0);
+    }
+    if t >= 1.2 {
+        return (0.6, 0.0);
+    }
+    let u = t / 1.2;
+    (
+        0.6 * (10.0 * u.powi(3) - 15.0 * u.powi(4) + 6.0 * u.powi(5)),
+        0.6 / 1.2_f32.powi(2) * (60.0 * u - 180.0 * u.powi(2) + 120.0 * u.powi(3)),
+    )
+}
+
+impl Rig {
+    fn new(mounting_yaw: f32, head_yaw: f32, neck: f32) -> Self {
+        let mut user = UserProfile::default();
+        user.proportions.insert("NECK".into(), neck);
+        let initial = PersistentSnapshot::from_profiles(
+            slimevr_domain::Revision(0),
+            GlobalConfig::default(),
+            SettingsProfile::from_json(r#"{"resetsConfig":{"saveMountingReset":true}}"#).unwrap(),
+            user,
+            DevicesConfig::default(),
+        );
+        let mut rig = Self {
+            core: TrackingCore::with_snapshot(
+                SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]),
+                &initial,
+            ),
+            ring: AdmissionRing::new(64, 8),
+            saved: None,
+            chest: TrackerKey {
+                slot: 0,
+                generation: NonZeroU64::MIN,
+            },
+            head_yaw,
+        };
+        rig.advance(
+            0,
+            [
+                open(channel(1, 0), TransportOrigin::Driver),
+                open(channel(2, 0), TransportOrigin::HidV3),
+                WorldInput::Ingress(IngressEvent::TrackerRegistered {
+                    channel: channel(1, 0),
+                    identity: TrackerIdentity::Persistent(HardwareTrackerId::Driver {
+                        hardware_id: "step-head".into(),
+                    }),
+                    meta: TrackerHardwareMeta {
+                        intended_role: Some(Bone::Head),
+                        reliable_reference: true,
+                        ..Default::default()
+                    },
+                }),
+                registered(channel(2, 0), chest_id(), None),
+            ],
+        );
+        rig.chest = rig
+            .core
+            .project_overview()
+            .trackers
+            .iter()
+            .find(|row| row.identity == TrackerIdentity::Persistent(chest_id()))
+            .unwrap()
+            .key;
+        rig.advance(
+            1,
+            [
+                command(
+                    1,
+                    Command::AssignTracker {
+                        tracker: rig.chest,
+                        bone: Some(Bone::UpperChest),
+                        epoch: ProfileEpoch(0),
+                    },
+                ),
+                command(
+                    2,
+                    Command::ManualMounting {
+                        tracker: rig.chest,
+                        mounting: Basis::from_euler_yxz(0.0, mounting_yaw, 0.0).into_space(),
+                    },
+                ),
+                rig.head(1, 0.0),
+                input(
+                    channel(2, 0),
+                    1,
+                    1,
+                    Some(Basis::from_euler_yxz(0.0, head_yaw, 0.0)),
+                    Some(Vector::new(0.0, 9.81, 0.0)),
+                    None,
+                ),
+                command(3, Command::Reset(ResetKind::Full)),
+            ],
+        );
+        rig.advance(2, [command(4, Command::Reset(ResetKind::MountingStep))]);
+        assert_eq!(
+            rig.core.calibration_status().step_mounting_lifecycle,
+            ResetLifecycle::Running
+        );
+        rig
+    }
+
+    fn advance(&mut self, at: u64, inputs: impl IntoIterator<Item = WorldInput>) -> Collect {
+        for event in inputs {
+            admit(&mut self.ring, at, event);
+        }
+        let mut out = Collect::default();
+        self.core.advance(self.ring.seal(ms(at)), &mut out);
+        for effect in &out.effects {
+            if let EngineEffect::ScheduleSave { snapshot, .. } = effect {
+                self.saved = Some(snapshot.clone());
+            }
+        }
+        out
+    }
+
+    fn head(&self, t: u64, displacement: f32) -> WorldInput {
+        let q = Basis::from_euler_yxz(0.0, self.head_yaw, 0.0);
+        let d = q.rotate_vector(Vector::new(0.0, 0.0, -displacement));
+        input(
+            channel(1, 0),
+            t,
+            t,
+            Some(q),
+            None,
+            Some([d.0[0], 1.65, d.0[2]]),
+        )
+    }
+
+    fn frame(&mut self, t: u64, split: bool, weak: Option<LiveChannel>) -> Collect {
+        let (s, a) = smooth_step((t as f32 - 1500.0) / 1000.0);
+        let q = Basis::from_euler_yxz(0.0, self.head_yaw, 0.0);
+        let noise = 0.015 * (t as f32 * 0.031).sin();
+        let sensor_a = Vector::new(noise, 9.81, -a + noise);
+        let mut events = vec![self.head(t, s)];
+        if split {
+            let accel = input(channel(2, 0), t, t, None, Some(sensor_a), None);
+            let rotation = input(channel(2, 0), t, t.saturating_sub(20), Some(q), None, None);
+            events.extend([accel.clone(), accel, rotation.clone(), rotation]);
+        } else {
+            events.push(input(channel(2, 0), t, t, Some(q), Some(sensor_a), None));
+        }
+        if let Some(ch) = weak {
+            events.push(input(
+                ch,
+                t,
+                t,
+                Some(q),
+                Some(Vector::new(0.0, 9.81, 0.0)),
+                None,
+            ));
+        }
+        self.advance(t, events)
+    }
+
+    fn mounting(&self) -> Option<[f32; 4]> {
+        self.saved
+            .as_ref()
+            .unwrap()
+            .devices()
+            .tracker(&chest_id())
+            .unwrap()
+            .mounting_reset_orientation
+    }
+}
+
+#[test]
+fn enhanced_step_applies_correct_direction_with_noise_split_events_and_body_length_changes() {
+    let mut answers = Vec::new();
+    for (split, neck) in [(false, 0.02), (true, 0.02), (true, 0.9)] {
+        let mut rig = Rig::new(0.65, 0.8, neck);
+        let mut saw_same_status_progress = false;
+        for t in (20..=10_000).step_by(20) {
+            let before = rig.core.calibration_status();
+            let rev = rig.core.calibration_status_revision();
+            rig.frame(t, split, None);
+            let after = rig.core.calibration_status();
+            if before.step_progress != after.step_progress
+                && before.step_mounting_status == after.step_mounting_status
+            {
+                saw_same_status_progress = true;
+                assert_ne!(rev, rig.core.calibration_status_revision());
+            }
+            if after.step_mounting_lifecycle != ResetLifecycle::Running {
+                break;
+            }
+        }
+        let status = rig.core.calibration_status();
+        assert_eq!(
+            status.step_mounting_lifecycle,
+            ResetLifecycle::Done,
+            "{status:?}"
+        );
+        assert_eq!(status.step_mounting_status, StepMountingStatus::Done);
+        assert_eq!(
+            status.step_progress.bones[Bone::UpperChest.index()],
+            Some(StepIssue::Applied)
+        );
+        assert!(
+            saw_same_status_progress,
+            "Stand -> Step must notify without a status change"
+        );
+        let q = Basis::try_from_xyzw(rig.mounting().unwrap()).unwrap();
+        assert!(
+            q.angle_between(Basis::IDENTITY) < 2.0_f32.to_radians(),
+            "wrong correction direction: {q:?}"
+        );
+        answers.push(q);
+    }
+    assert!(answers[0].angle_between(answers[1]) < 0.1_f32.to_radians());
+    assert_eq!(answers[1].xyzw(), answers[2].xyzw());
+}
+
+#[test]
+fn low_acceleration_imu_can_finish_with_directed_lean_poses() {
+    let mut rig = Rig::new(0.6, 0.8, 0.2);
+    let mut lean_started = None;
+    for t in (20..=25_000).step_by(20) {
+        let motion = rig.core.calibration_status().step_progress.motion;
+        if motion == slimevr_solver::StepMotion::Lean && lean_started.is_none() {
+            lean_started = Some(t);
+        }
+        let phase = lean_started.map_or(0.0, |start| (t - start) as f32 / 1000.0);
+        let angle = if (0.6..=2.6).contains(&phase) {
+            -25.0_f32.to_radians() * (std::f32::consts::PI * (phase - 0.6) / 2.0).sin().powi(2)
+        } else {
+            0.0
+        };
+        let q = Basis::from_euler_yxz(0.0, 0.8, 0.0) * Basis::from_euler_yxz(angle, 0.0, 0.0);
+        let (s, _) = smooth_step((t as f32 - 1500.0) / 1000.0);
+        rig.advance(
+            t,
+            [
+                rig.head(t, s),
+                input(channel(2, 0), t, t, Some(q), None, None),
+            ],
+        );
+        if rig.core.calibration_status().step_mounting_lifecycle != ResetLifecycle::Running {
+            break;
+        }
+    }
+    assert!(lean_started.is_some(), "missing targeted recovery action");
+    let status = rig.core.calibration_status();
+    assert_eq!(
+        status.step_mounting_lifecycle,
+        ResetLifecycle::Done,
+        "{status:?}"
+    );
+    let q = Basis::try_from_xyzw(rig.mounting().unwrap()).unwrap();
+    assert!(
+        q.angle_between(Basis::IDENTITY) < 2.0_f32.to_radians(),
+        "wrong lean direction: {q:?}"
+    );
+}
+
+#[test]
+fn reliable_already_aligned_candidate_completes_mounting() {
+    let mut rig = Rig::new(0.0, 0.0, 0.2);
+    for t in (20..=10_000).step_by(20) {
+        let (s, a) = smooth_step((t as f32 - 1500.0) / 1000.0);
+        rig.advance(
+            t,
+            [
+                rig.head(t, s),
+                input(
+                    channel(2, 0),
+                    t,
+                    t,
+                    Some(Basis::IDENTITY),
+                    Some(Vector::new(0.0, 9.81, -a)),
+                    None,
+                ),
+            ],
+        );
+        if rig.core.calibration_status().step_mounting_lifecycle != ResetLifecycle::Running {
+            break;
+        }
+    }
+    let status = rig.core.calibration_status();
+    assert_eq!(
+        status.step_mounting_lifecycle,
+        ResetLifecycle::Done,
+        "{status:?}"
+    );
+    assert_eq!(
+        status.step_progress.bones[Bone::UpperChest.index()],
+        Some(StepIssue::Applied)
+    );
+    let q = Basis::try_from_xyzw(rig.mounting().unwrap()).unwrap();
+    assert!(q.angle_between(Basis::IDENTITY) < 1e-4);
+}
+
+#[test]
+fn partial_step_commits_only_reliable_wearables_and_preserves_the_other_mounting() {
+    let mut rig = Rig::new(-0.55, 0.0, 0.2);
+    let weak = channel(3, 0);
+    let id = HardwareTrackerId::HidRadioV3 {
+        hardware_id: [82; 8],
+    };
+    rig.advance(
+        4,
+        [
+            open(weak, TransportOrigin::HidV3),
+            registered(weak, id.clone(), None),
+        ],
+    );
+    let key = rig
+        .core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|row| row.identity == TrackerIdentity::Persistent(id.clone()))
+        .unwrap()
+        .key;
+    rig.advance(
+        5,
+        [
+            command(
+                5,
+                Command::AssignTracker {
+                    tracker: key,
+                    bone: Some(Bone::Hip),
+                    epoch: ProfileEpoch(0),
+                },
+            ),
+            input(
+                weak,
+                5,
+                5,
+                Some(Basis::IDENTITY),
+                Some(Vector::new(0.0, 9.81, 0.0)),
+                None,
+            ),
+            rig.head(5, 0.0),
+            input(
+                channel(2, 0),
+                5,
+                5,
+                Some(Basis::IDENTITY),
+                Some(Vector::new(0.0, 9.81, 0.0)),
+                None,
+            ),
+            command(6, Command::Reset(ResetKind::Full)),
+            command(7, Command::Reset(ResetKind::MountingStep)),
+        ],
+    );
+    for t in (20..=40_000).step_by(20) {
+        rig.frame(t, false, Some(weak));
+        if rig.core.calibration_status().step_mounting_lifecycle != ResetLifecycle::Running {
+            break;
+        }
+    }
+    let status = rig.core.calibration_status();
+    assert_eq!(
+        status.step_mounting_lifecycle,
+        ResetLifecycle::Done,
+        "{status:?}"
+    );
+    assert_eq!(status.step_mounting_status, StepMountingStatus::Partial);
+    assert_eq!(
+        status.step_progress.bones[Bone::UpperChest.index()],
+        Some(StepIssue::Applied)
+    );
+    assert_ne!(
+        status.step_progress.bones[Bone::Hip.index()],
+        Some(StepIssue::Applied)
+    );
+    assert!(
+        rig.saved
+            .as_ref()
+            .unwrap()
+            .devices()
+            .tracker(&id)
+            .unwrap()
+            .mounting_reset_orientation
+            .is_none()
+    );
+}
+
+#[test]
+fn weak_motion_does_not_write_or_emit_mounting_feedback() {
+    let mut rig = Rig::new(0.4, 0.0, 0.2);
+    let before = rig.mounting();
+    let feedback = rig.core.project_overview().last_reset;
+    for t in (20..=16_000).step_by(20) {
+        rig.advance(
+            t,
+            [
+                rig.head(t, 0.0),
+                input(
+                    channel(2, 0),
+                    t,
+                    t,
+                    Some(Basis::IDENTITY),
+                    Some(Vector::new(0.0, 9.81, 0.0)),
+                    None,
+                ),
+            ],
+        );
+    }
+    assert_eq!(
+        rig.core.calibration_status().step_mounting_lifecycle,
+        ResetLifecycle::Failed
+    );
+    assert_eq!(rig.mounting(), before);
+    assert_eq!(rig.core.project_overview().last_reset, feedback);
+}
+
+#[test]
+fn cancellation_manual_assignment_and_base_reset_never_commit_step_candidates() {
+    for edit in 0..4 {
+        let mut rig = Rig::new(0.4, 0.0, 0.2);
+        for t in (20..=2000).step_by(20) {
+            rig.frame(t, false, None);
+        }
+        let feedback = rig.core.project_overview().last_reset;
+        let cmd = match edit {
+            0 => Command::CancelStepMounting,
+            1 => Command::ManualMounting {
+                tracker: rig.chest,
+                mounting: Basis::from_euler_yxz(0.0, -0.3, 0.0).into_space(),
+            },
+            2 => Command::AssignTracker {
+                tracker: rig.chest,
+                bone: Some(Bone::Hip),
+                epoch: ProfileEpoch(0),
+            },
+            _ => Command::Reset(ResetKind::Yaw),
+        };
+        rig.advance(2001, [command(88, cmd)]);
+        assert_ne!(
+            rig.core.calibration_status().step_mounting_lifecycle,
+            ResetLifecycle::Running
+        );
+        for t in (2020..=5000).step_by(20) {
+            rig.frame(t, false, None);
+        }
+        assert!(rig.mounting().is_none());
+        if edit != 3 {
+            assert_eq!(rig.core.project_overview().last_reset, feedback);
+        }
+    }
+}
+
+#[test]
+fn step_requires_a_fresh_full_baseline_for_newly_assigned_or_stale_wearables() {
+    for stale in [false, true] {
+        let mut rig = Rig::new(0.4, 0.0, 0.2);
+        rig.advance(4, [command(40, Command::CancelStepMounting)]);
+        let ch = channel(3, 0);
+        let id = HardwareTrackerId::HidRadioV3 {
+            hardware_id: [83; 8],
+        };
+        rig.advance(
+            5,
+            [
+                open(ch, TransportOrigin::HidV3),
+                registered(ch, id.clone(), None),
+                sample(ch, 5, 0.0),
+            ],
+        );
+        let key = rig
+            .core
+            .project_overview()
+            .trackers
+            .iter()
+            .find(|row| row.identity == TrackerIdentity::Persistent(id.clone()))
+            .unwrap()
+            .key;
+        rig.advance(
+            6,
+            [command(
+                41,
+                Command::AssignTracker {
+                    tracker: key,
+                    bone: Some(Bone::Hip),
+                    epoch: ProfileEpoch(0),
+                },
+            )],
+        );
+        if stale {
+            rig.advance(
+                300,
+                [
+                    rig.head(300, 0.0),
+                    sample(channel(2, 0), 300, 0.0),
+                    command(42, Command::Reset(ResetKind::Full)),
+                ],
+            );
+        }
+        let t = if stale { 320 } else { 20 };
+        let out = rig.advance(
+            t,
+            [
+                rig.head(t, 0.0),
+                sample(channel(2, 0), t, 0.0),
+                sample(ch, t, 0.0),
+                command(43, Command::Reset(ResetKind::MountingStep)),
+            ],
+        );
+        assert!(out.effects.iter().any(|effect| matches!(effect, EngineEffect::CommandReply { ticket_id, result: Err(CommandError::Precondition("full reset required")) } if ticket_id.get() == 43)));
+        assert!(rig.core.calibration_status().step_mounting_needs_full);
+    }
+}
+
+#[test]
+fn head_occlusion_gap_stale_and_reversed_timestamps_fail_without_writes() {
+    for fault in 0..4 {
+        let mut rig = Rig::new(0.4, 0.0, 0.2);
+        for t in (20..=2000).step_by(20) {
+            rig.frame(t, false, None);
+        }
+        let feedback = rig.core.project_overview().last_reset;
+        let event = match fault {
+            0 => WorldInput::Ingress(IngressEvent::OcclusionChanged {
+                channel: channel(1, 0),
+                occluded: true,
+            }),
+            1 => WorldInput::Ingress(IngressEvent::ContinuityGap {
+                session: channel(1, 0).session,
+                channel: Some(channel(1, 0)),
+                dropped_packets: std::num::NonZeroU16::MIN,
+            }),
+            2 => input(
+                channel(1, 0),
+                2300,
+                2000,
+                Some(Basis::IDENTITY),
+                None,
+                Some([0.0, 1.65, -0.3]),
+            ),
+            _ => input(
+                channel(1, 0),
+                2020,
+                1980,
+                Some(Basis::IDENTITY),
+                None,
+                Some([0.0, 1.65, -0.3]),
+            ),
+        };
+        rig.advance(if fault == 2 { 2300 } else { 2020 }, [event]);
+        let status = rig.core.calibration_status();
+        assert_eq!(
+            status.step_mounting_lifecycle,
+            ResetLifecycle::Failed,
+            "{fault}: {status:?}"
+        );
+        assert_eq!(
+            status.step_mounting_status,
+            StepMountingStatus::ErrorHeadTracking
+        );
+        assert!(rig.mounting().is_none());
+        assert_eq!(rig.core.project_overview().last_reset, feedback);
+    }
+}
+
+#[test]
+fn stale_quaternion_cannot_be_reused_by_acceleration_only_packets() {
+    let mut rig = Rig::new(0.4, 0.0, 0.2);
+    for t in (20..=16_000).step_by(20) {
+        let (s, a) = smooth_step((t as f32 - 1500.0) / 1000.0);
+        rig.advance(
+            t,
+            [
+                rig.head(t, s),
+                input(
+                    channel(2, 0),
+                    t,
+                    t,
+                    None,
+                    Some(Vector::new(0.0, 9.81, -a)),
+                    None,
+                ),
+            ],
+        );
+    }
+    assert_eq!(
+        rig.core.calibration_status().step_mounting_lifecycle,
+        ResetLifecycle::Failed
+    );
+    assert!(rig.mounting().is_none());
+}
+
+#[test]
+fn full_neutral_reference_averages_recent_raw_rotations() {
+    let mut rig = Rig::new(0.0, 0.0, 0.2);
+    rig.advance(3, [command(90, Command::CancelStepMounting)]);
+    for t in (20..=320).step_by(20) {
+        let pitch: f32 = if t % 40 == 0 { 1.5 } else { -1.5 };
+        rig.advance(
+            t,
+            [
+                rig.head(t, 0.0),
+                input(
+                    channel(2, 0),
+                    t,
+                    t,
+                    Some(Basis::from_euler_yxz(pitch.to_radians(), 0.0, 0.0)),
+                    None,
+                    None,
+                ),
+            ],
+        );
+    }
+    rig.advance(321, [command(91, Command::Reset(ResetKind::Full))]);
+    let attitude = rig
+        .saved
+        .as_ref()
+        .unwrap()
+        .devices()
+        .tracker(&chest_id())
+        .unwrap()
+        .full_reset_attitude
+        .unwrap();
+    let q = Basis::try_from_xyzw(attitude).unwrap();
+    assert!(
+        q.angle_between(Basis::IDENTITY) < 0.3_f32.to_radians(),
+        "neutral reference followed the final packet: {q:?}"
+    );
+}

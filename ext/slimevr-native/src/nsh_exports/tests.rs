@@ -23,11 +23,51 @@ use crate::engine_bridge::{EngineBridge, OverviewDelta, OverviewRate, OverviewRe
 use crate::runtime_singleton::StartupFailure;
 
 use super::SlimeEngineSession;
-use super::formatters::{autobone_status_json, tracker_metadata};
+use super::formatters::{autobone_status_json, step_mounting_json, tracker_metadata};
 use super::i18n_glue::{I18N_STORE, default_locale, supported_locale};
 use super::media_storage::{MAX_VRM_LIBRARY_ENTRIES, is_valid_slot_sound_filename};
 use super::ui_state::{UiState, decimate_imu_samples, load_preferences};
 use super::wire::{WireIdentity, WireStatus, overview_json, parse_command, receipt_json};
+
+#[test]
+fn step_mounting_wire_preserves_pending_and_applied_body_parts() {
+    use slimevr_solver::{ResetLifecycle, StepIssue, StepMotion, StepMountingStatus, StepProgress};
+
+    let mut progress = StepProgress {
+        motion: StepMotion::Bend,
+        ..StepProgress::default()
+    };
+    progress.bones[Bone::LeftUpperLeg.index()] = Some(StepIssue::Applied);
+    progress.bones[Bone::RightUpperLeg.index()] = Some(StepIssue::Weak);
+    let value = step_mounting_json(
+        ResetLifecycle::Done,
+        StepMountingStatus::Partial,
+        4,
+        progress,
+        true,
+    );
+    assert_eq!(value["status"], "Partial");
+    assert_eq!(value["attemptId"], 4);
+    assert_eq!(value["needsFullReset"], true);
+    assert_eq!(value["motion"], "Bend");
+    assert_eq!(
+        value["bones"],
+        json!([
+            {"bone": "LeftUpperLeg", "issue": "Applied"},
+            {"bone": "RightUpperLeg", "issue": "Weak"},
+        ])
+    );
+    assert_eq!(
+        step_mounting_json(
+            ResetLifecycle::Failed,
+            StepMountingStatus::ErrorHeadTracking,
+            5,
+            StepProgress::default(),
+            false,
+        )["status"],
+        "ErrorHeadTracking"
+    );
+}
 
 #[test]
 fn device_metadata_distinguishes_unknown_codes_from_unreported_fields() {
