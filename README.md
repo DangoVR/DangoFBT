@@ -18,7 +18,7 @@ Install the local bundle with `flatpak install --user ./SlimeVR-Rust.flatpak`, t
 
 To build the bundle, install `org.gnome.Platform//51` from Flathub and run `scripts/package.sh --target linux --format flatpak`. Both the `.flatpak` and `.tar.gz` are written to `.nsh/out/`.
 
-For native SteamVR, register the driver **on the host** using the [Flatpak instructions](docs/STEAMVR.md#flatpak-on-linux). USB access also requires the [udev rules](packaging/linux/99-slimevr-rust.rules) on the host.
+Run SteamVR once, then launch SlimeVR-Rust. It registers the driver for [native and Flatpak Steam](docs/STEAMVR.md#flatpak-on-linux). Use **Settings → Maintenance → Unregister** to stop automatic registration. USB access also requires the [udev rules](packaging/linux/99-slimevr-rust.rules) on the host.
 
 ## Navigation
 

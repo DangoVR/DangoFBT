@@ -4,15 +4,16 @@ Windows and Linux releases that support SteamVR will ship our Rust bindings prov
 
 ## Flatpak on Linux
 
-Close SteamVR. After a per-user install, run these commands in a host terminal. The `active` link keeps the registered path valid across Flatpak updates.
+Start SteamVR once to create `openvrpaths.vrpath`. Close SteamVR, launch SlimeVR-Rust, then start SteamVR again. If you use Steam in both environments, run SteamVR once in each. SlimeVR-Rust checks each existing registry on startup and installs or repairs the driver in a `slimevr_rust` directory beside it.
 
-```sh
-deployment=$(flatpak info --user --show-location io.slimevr_rust.SlimeVR)
-bin="${deployment%/*}/active/files/bin"
-"$bin/steamvr-driver.sh" register
-```
+| Steam installation | OpenVR directory |
+|---|---|
+| Native | `$XDG_CONFIG_HOME/openvr` on the host, normally `~/.config/openvr` |
+| Flatpak | `~/.var/app/com.valvesoftware.Steam/.config/openvr` or `~/.var/app/com.valvesoftware.Steam/config/openvr` |
 
-Restart SteamVR. Before removing the app, use `"$bin/steamvr-driver.sh" unregister` from the same shell. The host driver looks for `SlimeVRRpc` in the app's shared runtime directory. The sandbox does not have permission to register drivers or edit the host's SteamVR configuration.
+**Settings → Maintenance** distinguishes registration from the enabled state reported by a running SteamVR instance. If both drivers are registered, enable only one in SteamVR. Automatic registration leaves the SlimeVR driver unchanged.
+
+Choose **Unregister** before uninstalling or to stop automatic registration for both installations. **Register** restores it. Restart SteamVR after changing registrations. The Flatpak needs write access to the OpenVR directories, not the full Steam library or host command execution.
 
 ## Reference implementations
 
