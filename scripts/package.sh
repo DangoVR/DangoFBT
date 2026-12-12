@@ -182,11 +182,19 @@ if [ "$format" = flatpak ]; then
   install -Dm644 "$app_dir/$flatpak_id.metainfo.xml" "$files/share/metainfo/$flatpak_id.metainfo.xml"
   install -Dm644 -t "$files/share/licenses/$flatpak_id" LICENSE-MIT LICENSE-APACHE "$app_dir/LICENSE-OPENVR.txt"
 
-  # Flatpak shares this per-app runtime directory with the host SteamVR process.
+  # Flatpak Steam can reach its own OpenVR directory, but not our private runtime directory.
   mv "$files/bin/SlimeVRRust" "$files/bin/SlimeVRRust.bin"
   cat >"$files/bin/SlimeVRRust" <<'EOF'
 #!/bin/sh
-export SLIMEVR_SOCKET_DIR="${SLIMEVR_SOCKET_DIR:-$XDG_RUNTIME_DIR/app/$FLATPAK_ID}"
+socket_dir="$XDG_RUNTIME_DIR/app/$FLATPAK_ID"
+steam="$HOME/.var/app/com.valvesoftware.Steam"
+for dir in "$steam/.config/openvr" "$steam/config/openvr"; do
+  if [ -f "$dir/openvrpaths.vrpath" ] && [ -w "$dir" ]; then
+    socket_dir=$dir
+    break
+  fi
+done
+export SLIMEVR_SOCKET_DIR="${SLIMEVR_SOCKET_DIR:-$socket_dir}"
 exec /app/bin/SlimeVRRust.bin "$@"
 EOF
   chmod 755 "$files/bin/SlimeVRRust"
@@ -195,6 +203,9 @@ EOF
     --socket=wayland --socket=fallback-x11 --share=ipc --socket=pulseaudio \
     --share=network --device=all --filesystem=/run/udev:ro \
     --talk-name=org.kde.StatusNotifierWatcher \
+    --filesystem=xdg-config/openvr \
+    --filesystem=~/.var/app/com.valvesoftware.Steam/.config/openvr \
+    --filesystem=~/.var/app/com.valvesoftware.Steam/config/openvr \
     --filesystem=xdg-config/dev.slimevr.SlimeVR:ro \
     --filesystem=xdg-data/dev.slimevr.SlimeVR:ro \
     --filesystem=~/.var/app/dev.slimevr.SlimeVR/config/dev.slimevr.SlimeVR:ro \

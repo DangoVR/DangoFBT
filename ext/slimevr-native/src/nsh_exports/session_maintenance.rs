@@ -43,9 +43,15 @@ fn steamvr_maintenance_json(engine: Option<&slimevr_host::EngineHandle>) -> Json
         BUNDLED_DRIVER_ID, UPSTREAM_DRIVER_ID, fetch_steamvr_drivers, is_steamvr_process_running,
     };
 
-    let paths = inspect_steamvr_driver_paths();
-    let steamvr_running = is_steamvr_process_running();
-    let live_report = if steamvr_running {
+    #[cfg(target_os = "linux")]
+    let sandbox = crate::flatpak_driver::Installation::detect().map(|app| app.inspect());
+    #[cfg(not(target_os = "linux"))]
+    let sandbox = None;
+    let (paths, flatpak) =
+        sandbox.unwrap_or_else(|| (inspect_steamvr_driver_paths(), JsonValue::Null));
+    // Flatpak cannot enumerate vrserver in another PID namespace.
+    let process_visible = is_steamvr_process_running();
+    let live_report = if process_visible || !flatpak.is_null() {
         fetch_steamvr_drivers().ok()
     } else {
         None
@@ -62,13 +68,19 @@ fn steamvr_maintenance_json(engine: Option<&slimevr_host::EngineHandle>) -> Json
         .unwrap_or((None, false));
 
     let bundled_registered = !paths.bundled_registered_paths.is_empty()
-        || live_report.is_some_and(|r| r.bundled_installed);
+        || (flatpak.is_null() && live_report.is_some_and(|r| r.bundled_installed));
     let official_detected = !paths.official_detected_paths.is_empty()
         || live_report.is_some_and(|r| r.upstream_installed);
-    let bundled_enabled = live_report.map(|r| r.bundled_enabled).or(bundled_disk_en);
+    let bundled_enabled = live_report
+        .filter(|r| r.bundled_installed)
+        .map(|r| r.bundled_enabled)
+        .or(bundled_disk_en);
     let bundled_blocked =
         live_report.map_or(bundled_disk_blocked, |r| r.bundled_blocked_by_safe_mode);
-    let official_enabled = live_report.map(|r| r.upstream_enabled).or(official_disk_en);
+    let official_enabled = live_report
+        .filter(|r| r.upstream_installed)
+        .map(|r| r.upstream_enabled)
+        .or(official_disk_en);
     let official_blocked =
         live_report.map_or(official_disk_blocked, |r| r.upstream_blocked_by_safe_mode);
     let conflict_both_enabled = live_report.map_or(
@@ -81,7 +93,8 @@ fn steamvr_maintenance_json(engine: Option<&slimevr_host::EngineHandle>) -> Json
     let driver_connected = engine.is_some_and(|e| e.calibration_status().driver_connected);
 
     json!({
-        "running": steamvr_running,
+        "running": process_visible || live_report.is_some(),
+        "flatpak": flatpak,
         "openvrFound": paths.openvr_paths_file.is_some(),
         "bundledDirFound": paths.bundled_dir.is_some(),
         "bundledRegistered": bundled_registered,
@@ -93,7 +106,7 @@ fn steamvr_maintenance_json(engine: Option<&slimevr_host::EngineHandle>) -> Json
         "officialEnabled": official_enabled,
         "officialBlocked": official_blocked,
         "driverConnected": driver_connected,
-        "conflictBothEnabled": conflict_both_enabled,
+        "conflictBothEnabled": conflict_both_enabled && (flatpak.is_null() || live_report.is_some()),
     })
 }
 

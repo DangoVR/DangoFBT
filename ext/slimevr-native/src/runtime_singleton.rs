@@ -78,6 +78,10 @@ static SERVER: Mutex<Option<ServerState>> = Mutex::new(None);
 fn start_state() -> ServerState {
     match start() {
         Ok(server) => {
+            #[cfg(target_os = "linux")]
+            if let Some(installation) = crate::flatpak_driver::Installation::detect() {
+                installation.startup();
+            }
             #[cfg(target_os = "android")]
             crate::android_platform::start_foreground_service();
             #[cfg(target_os = "android")]

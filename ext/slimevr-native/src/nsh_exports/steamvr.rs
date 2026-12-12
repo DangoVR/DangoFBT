@@ -109,6 +109,26 @@ pub(super) fn run_steamvr_driver_action(action: &str) -> Result<String, String> 
     };
     use slimevr_host::steamvr_status::{BUNDLED_DRIVER_ID, UPSTREAM_DRIVER_ID};
 
+    #[cfg(target_os = "linux")]
+    if let Some(installation) = crate::flatpak_driver::Installation::detect() {
+        use slimevr_host::steamvr_status::{
+            STEAMVR_WEB_ADDR, SteamVrDriverProvider, select_steamvr_driver_at,
+        };
+        match action {
+            "register" | "unregister" => installation.set_registered(action == "register")?,
+            "switch_rust" | "switch_official" => {
+                let provider = if action == "switch_rust" {
+                    installation.set_registered(true)?;
+                    SteamVrDriverProvider::Bundled
+                } else {
+                    SteamVrDriverProvider::Upstream
+                };
+                select_steamvr_driver_at(STEAMVR_WEB_ADDR, provider)?;
+            }
+            other => return Err(format!("unknown SteamVR driver action: {other}")),
+        }
+        return Ok(String::new());
+    }
     let paths = inspect_steamvr_driver_paths();
     let settings = paths.steamvr_settings_file.as_deref();
     match action {

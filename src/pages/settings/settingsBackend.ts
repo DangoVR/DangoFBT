@@ -417,6 +417,10 @@ export interface MaintenanceStatus {
     readonly officialBlocked: boolean;
     readonly driverConnected: boolean;
     readonly conflictBothEnabled: boolean;
+    readonly flatpak?: {
+      readonly possibleConflict: boolean;
+      readonly error: string | null;
+    } | null;
   };
   readonly bindingsProvider: {
     readonly state: BindingsProviderLifecycleState;

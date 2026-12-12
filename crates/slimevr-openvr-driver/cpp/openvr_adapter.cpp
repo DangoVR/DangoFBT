@@ -22,6 +22,7 @@
 #endif
 #include <windows.h>
 #elif defined(__linux__) && defined(__x86_64__)
+#include <charconv>
 #include <cstdio>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -248,19 +249,22 @@ bool query_linux_page_prot(uintptr_t addr, int* out_prot) {
     char line[512];
     bool found = false;
     while (std::fgets(line, sizeof(line), fp) != nullptr) {
-        unsigned long long start = 0;
-        unsigned long long end = 0;
-        char perms[8] = {};
-        if (std::sscanf(line, "%llx-%llx %4s", &start, &end, perms) == 3) {
-            if (addr >= static_cast<uintptr_t>(start) && addr < static_cast<uintptr_t>(end)) {
-                int prot = 0;
-                if (perms[0] == 'r') prot |= PROT_READ;
-                if (perms[1] == 'w') prot |= PROT_WRITE;
-                if (perms[2] == 'x') prot |= PROT_EXEC;
-                *out_prot = prot;
-                found = true;
-                break;
-            }
+        // glibc 2.38 redirects sscanf to a symbol absent from older Steam runtimes.
+        const char* limit = line + std::strlen(line);
+        uintptr_t start = 0, end = 0;
+        auto first = std::from_chars(line, limit, start, 16);
+        if (first.ec != std::errc{} || first.ptr == limit || *first.ptr != '-') continue;
+        auto last = std::from_chars(first.ptr + 1, limit, end, 16);
+        if (last.ec != std::errc{} || limit - last.ptr < 5 || *last.ptr != ' ') continue;
+        if (addr >= start && addr < end) {
+            const char* perms = last.ptr + 1;
+            int prot = 0;
+            if (perms[0] == 'r') prot |= PROT_READ;
+            if (perms[1] == 'w') prot |= PROT_WRITE;
+            if (perms[2] == 'x') prot |= PROT_EXEC;
+            *out_prot = prot;
+            found = true;
+            break;
         }
     }
     std::fclose(fp);

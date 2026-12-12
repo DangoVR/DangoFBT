@@ -34,6 +34,13 @@ pub fn candidate_socket_paths() -> Vec<PathBuf> {
                     .join(DESKTOP_IPC_SOCKET_NAME),
             );
         }
+        #[cfg(target_os = "linux")]
+        if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+            let steam = PathBuf::from(home).join(".var/app/com.valvesoftware.Steam");
+            for config in [".config/openvr", "config/openvr"] {
+                push_unique(steam.join(config).join(DESKTOP_IPC_SOCKET_NAME));
+            }
+        }
         if let Some(dir) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
             push_unique(
                 PathBuf::from(dir)

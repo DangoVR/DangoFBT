@@ -17,10 +17,12 @@ function driverStateLabel(
   installed: boolean,
   enabled: boolean | null,
   blocked: boolean,
+  registrationOnly: boolean,
 ): { label: string; tone: StatusPillTone } {
   if (!installed) return { label: t("settings-maintenance-state-not_installed"), tone: "neutral" };
   if (blocked) return { label: t("settings-maintenance-state-blocked"), tone: "destructive" };
   if (enabled === false) return { label: t("settings-maintenance-state-disabled"), tone: "neutral" };
+  if (registrationOnly && enabled === null) return { label: t("settings-maintenance-driver-registered"), tone: "neutral" };
   return { label: t("settings-maintenance-state-enabled"), tone: "success" };
 }
 
@@ -118,11 +120,11 @@ export function MaintenanceSettings(props: SettingsFormProps) {
   const snap = () => status();
   const rustState = () => {
     const s = snap()?.steamvr;
-    return driverStateLabel(t, Boolean(s?.bundledRegistered), s?.bundledEnabled ?? null, Boolean(s?.bundledBlocked));
+    return driverStateLabel(t, Boolean(s?.bundledRegistered), s?.bundledEnabled ?? null, Boolean(s?.bundledBlocked), !!s?.flatpak);
   };
   const officialState = () => {
     const s = snap()?.steamvr;
-    return driverStateLabel(t, Boolean(s?.officialDetected), s?.officialEnabled ?? null, Boolean(s?.officialBlocked));
+    return driverStateLabel(t, Boolean(s?.officialDetected), s?.officialEnabled ?? null, Boolean(s?.officialBlocked), !!s?.flatpak);
   };
   const bpState = (): BindingsProviderLifecycleState => snap()?.bindingsProvider.state ?? "disabled";
   const bpLabel = () => {
@@ -152,7 +154,7 @@ export function MaintenanceSettings(props: SettingsFormProps) {
 
       <SettingsGroup
         title={t("settings-maintenance-driver-title")}
-        description={t("settings-maintenance-driver-description")}
+        description={t(snap()?.steamvr.flatpak ? "settings-maintenance-driver-flatpak" : "settings-maintenance-driver-description")}
       >
         <View class="gap-2 px-4 py-3">
           <View class="flex-row flex-wrap items-center justify-between gap-2">
@@ -170,6 +172,12 @@ export function MaintenanceSettings(props: SettingsFormProps) {
             <Text class="text-(length:--type-sm) font-medium text-foreground">{t("settings-maintenance-driver-official")}</Text>
             <SettingsStatusPill label={officialState().label} tone={officialState().tone} />
           </View>
+          <If when={snap()?.steamvr.flatpak?.possibleConflict && !snap()?.steamvr.running}>
+            <Text class="text-(length:--type-xs) text-warning">
+              {t("settings-maintenance-driver-possible_conflict")}
+            </Text>
+          </If>
+          <SettingsError message={snap()?.steamvr.flatpak?.error ?? null} />
           <If when={snap()?.steamvr.conflictBothEnabled}>
             <Text class="text-(length:--type-xs) text-warning">
               {t("settings-maintenance-driver-conflict")}
@@ -185,7 +193,7 @@ export function MaintenanceSettings(props: SettingsFormProps) {
               testID="maintenance-driver-register"
               variant="secondary"
               size="sm"
-              label={t("settings-maintenance-driver-register")}
+              label={t(snap()?.steamvr.flatpak ? "settings-maintenance-driver-register_only" : "settings-maintenance-driver-register")}
               disabled={busy.pending() || !props.settings?.steamvrDriverAction}
               onPress={() => runDriver("register")}
             />
@@ -194,7 +202,7 @@ export function MaintenanceSettings(props: SettingsFormProps) {
               variant="secondary"
               size="sm"
               label={t("settings-maintenance-driver-switch_rust")}
-              disabled={busy.pending() || !props.settings?.steamvrDriverAction}
+              disabled={busy.pending() || !props.settings?.steamvrDriverAction || (!!snap()?.steamvr.flatpak && !snap()?.steamvr.running)}
               onPress={() => runDriver("switch_rust")}
             />
             <Button
@@ -202,7 +210,7 @@ export function MaintenanceSettings(props: SettingsFormProps) {
               variant="secondary"
               size="sm"
               label={t("settings-maintenance-driver-switch_official")}
-              disabled={busy.pending() || !props.settings?.steamvrDriverAction}
+              disabled={busy.pending() || !props.settings?.steamvrDriverAction || (!!snap()?.steamvr.flatpak && !snap()?.steamvr.running)}
               onPress={() => runDriver("switch_official")}
             />
             <Button

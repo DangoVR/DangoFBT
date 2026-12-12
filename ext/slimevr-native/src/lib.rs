@@ -8,6 +8,8 @@ pub mod android_platform;
 #[cfg(target_os = "android")]
 pub mod android_viewport;
 pub mod engine_bridge;
+#[cfg(target_os = "linux")]
+mod flatpak_driver;
 pub mod i18n;
 #[cfg(target_os = "linux")]
 pub mod linux_viewport;
