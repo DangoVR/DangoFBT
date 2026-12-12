@@ -339,6 +339,11 @@ fn autobone_ab_interleaving_ignores_late_a_completion() {
         if t % 20 == 0 {
             core.advance(ring.seal(ms(t)), &mut out);
         }
+        if t == 4000 {
+            let status = core.calibration_status().autobone.recording.unwrap();
+            assert!(status.hmd_excursion_m > 0.16 && status.knee_excursion_deg > 22.0);
+            assert!(!status.can_finish_early, "still squatting");
+        }
     }
     assert!(
         core.calibration_status()

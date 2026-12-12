@@ -1,7 +1,7 @@
 //! Deterministic batch AutoBone optimizer over synchronized pure-FK trajectories.
 //!
-//! Uses fixed anthropometric ankle pivot height `h_ankle = 0.044 * H_baseline` and optimizes
-//! effective tibia length `q = lower_leg - h_ankle` alongside affine-linear spine/leg geometry,
+//! Fits the lower-leg tail (including shin-local foot shift). The profile's foot distance
+//! contributes to standing height only. The fit includes affine-linear spine/leg geometry,
 //! residual HMD Z parallax, and foot anchors under 200 ms time-window + 4D posture-bin weighting,
 //! 3D-norm Huber IRLS, and a scaled active-set convex QP solver.
 
@@ -123,6 +123,7 @@ pub struct AutoBoneRecording {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AutoBoneOptions {
     pub preserve_user_height: bool,
+    /// Legacy option. The recorded profile's `foot_distance` sets the ankle height.
     pub ankle_height_ratio: f64,
 }
 
@@ -135,7 +136,7 @@ impl Default for AutoBoneOptions {
     }
 }
 
-/// Fixed 9-bone output produced by AutoBone; all other 7 proportions stay unchanged.
+/// Fixed 9-bone output produced by AutoBone; all other 8 proportions stay unchanged.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AutoBoneAppliedValues {
     pub neck: f32,
@@ -242,7 +243,6 @@ struct SpineBand {
     len: usize,
     weights: [f64; 5],
     init_sum: f64,
-    prior_sum: f64,
     lower_sum: f64,
     upper_sum: f64,
 }
@@ -279,8 +279,6 @@ struct ParamSpec {
     band_count: usize,
     dim: usize,
     h_baseline: f64,
-    h_ankle: f64,
-    mu: SkeletonProportions,
     lower: Vec<f64>,
     upper: Vec<f64>,
     init: Vec<f64>,
@@ -310,6 +308,25 @@ impl ParamSpec {
     }
     const fn idx_anchor(&self, side: usize) -> usize {
         5 + self.band_count + side * 3
+    }
+
+    fn height_target(&self) -> f64 {
+        height_indices(self).map(|idx| self.init[idx]).sum()
+    }
+
+    fn prior_sigma(&self, idx: usize) -> f64 {
+        self.h_baseline
+            * if idx == self.idx_neck() {
+                0.020
+            } else if idx <= self.band_count {
+                if self.band_count == 1 {
+                    0.075
+                } else {
+                    (0.25 * self.init[idx] / self.h_baseline).clamp(0.015, 0.075)
+                }
+            } else {
+                0.045
+            }
     }
 }
 
@@ -344,7 +361,7 @@ pub fn run_autobone(
     let mut kinematics = build_kinematics(&recording.frames, &valid_indices, recording)?;
     assign_base_weights(&recording.frames, &valid_indices, &mut kinematics)?;
 
-    let spec = build_param_spec(recording, &valid_indices, &kinematics, options)?;
+    let mut spec = build_param_spec(recording, &valid_indices, &kinematics)?;
     if cancel.load(Ordering::Relaxed) {
         return Err(AutoBoneFailure::Cancelled);
     }
@@ -365,6 +382,17 @@ pub fn run_autobone(
             height_estimation_fallback = true;
             solution = solve_irls(&kinematics, &spec, true, cancel, &mut on_progress)?;
         }
+    }
+
+    let final_enforces_height = options.preserve_user_height || height_estimation_fallback;
+    if fix_weak_parameters(&kinematics, &mut spec, &solution, final_enforces_height)? {
+        solution = solve_irls(
+            &kinematics,
+            &spec,
+            final_enforces_height,
+            cancel,
+            &mut on_progress,
+        )?;
     }
 
     let applied_values = extract_applied_values(&spec, &solution.x);
@@ -396,15 +424,12 @@ pub fn run_autobone(
         return Err(AutoBoneFailure::FkRegression);
     }
 
-    let final_enforces_height = options.preserve_user_height || height_estimation_fallback;
     let estimates = classify_bone_supports(
-        &kinematics,
         &spec,
         &solution,
         recording.initial_proportions,
         applied_values,
-        final_enforces_height,
-    )?;
+    );
 
     Ok(AutoBoneResult {
         initial_proportions: recording.initial_proportions,
@@ -446,6 +471,12 @@ fn filter_valid_frames(frames: &[AutoBoneFrame]) -> Result<Vec<usize>, AutoBoneF
             return Err(AutoBoneFailure::NumericalFailure);
         }
         prev_time = Some(t_ns);
+        const REQUIRED: u16 =
+            (1 << IDX_HEAD) | (1 << IDX_L_UL) | (1 << IDX_L_LL) | (1 << IDX_R_UL) | (1 << IDX_R_LL);
+        const TORSO: u16 = (1 << (IDX_HIP + 1)) - (1 << IDX_UC);
+        if frame.fresh_sensor_mask & REQUIRED != REQUIRED || frame.fresh_sensor_mask & TORSO == 0 {
+            continue;
+        }
         match frame.sub_phase {
             AutoBoneRecordingSubPhase::StartNeutral => start_neutral_count += 1,
             AutoBoneRecordingSubPhase::Moving => {}
@@ -745,10 +776,7 @@ fn assign_base_weights(
     let hmd_exc = weighted_p90_minus_p10(&win_obs_hmd);
     let kl_exc = weighted_p90_minus_p10(&win_obs_kl);
     let kr_exc = weighted_p90_minus_p10(&win_obs_kr);
-    if hmd_exc < MIN_HMD_EXCURSION_M
-        || kl_exc < MIN_KNEE_EXCURSION_DEG
-        || kr_exc < MIN_KNEE_EXCURSION_DEG
-    {
+    if hmd_exc < MIN_HMD_EXCURSION_M || kl_exc.min(kr_exc) < MIN_KNEE_EXCURSION_DEG {
         return Err(AutoBoneFailure::InsufficientMovement);
     }
 
@@ -759,11 +787,9 @@ fn build_param_spec(
     recording: &AutoBoneRecording,
     valid_indices: &[usize],
     kinematics: &[FrameKinematics],
-    _options: AutoBoneOptions,
 ) -> Result<ParamSpec, AutoBoneFailure> {
     let init = recording.initial_proportions;
     let h_baseline = f64::from(init.eye_height().0);
-    let h_ankle = f64::from(init.foot_distance);
     let mu = SkeletonProportions::for_eye_height(Metres(h_baseline as f32));
 
     let raw_init = [
@@ -788,35 +814,35 @@ fn build_param_spec(
         f64::from(mu.upper_leg),
         f64::from(mu.lower_leg),
     ];
+    if raw_init.iter().any(|v| !v.is_finite() || *v < 0.0)
+        || init.foot_distance < 0.0
+        || !init.foot_shift.is_finite()
+    {
+        return Err(AutoBoneFailure::NumericalFailure);
+    }
     let abs_mins = [0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.08, 0.15, 0.15];
     let mut raw_lower = [0.0; 9];
     let mut raw_upper = [0.0; 9];
     for i in 0..9 {
-        raw_lower[i] = (0.45 * raw_mu[i]).max(abs_mins[i]);
-        raw_upper[i] = (1.75 * raw_mu[i]).min(2.5);
-        if raw_lower[i] > raw_upper[i] {
-            return Err(AutoBoneFailure::InfeasibleBounds);
-        }
+        raw_lower[i] = (0.45 * raw_mu[i]).max(abs_mins[i]).min(raw_init[i]);
+        raw_upper[i] = (1.75 * raw_mu[i]).min(2.5).max(raw_init[i]);
     }
 
     // Partition UC..Hip (raw indices 1..=5, frame sensor bits 2..=6) into contiguous spine bands.
-    let mut spine_tracked = [false; 5];
-    let n_valid = valid_indices.len() as f64;
-    for (s_idx, slot) in spine_tracked.iter_mut().enumerate() {
-        let mask_bit = 1_u16 << (IDX_UC + s_idx);
-        let tracked_count = valid_indices
+    let tracked = |idx: usize| {
+        let count = valid_indices
             .iter()
-            .filter(|&&f_idx| (recording.frames[f_idx].fresh_sensor_mask & mask_bit) != 0)
-            .count() as f64;
-        *slot = (tracked_count / n_valid) >= SPINE_TRACKED_MIN_RATIO;
-    }
+            .filter(|&&i| recording.frames[i].fresh_sensor_mask & (1 << idx) != 0)
+            .count();
+        count as f64 >= SPINE_TRACKED_MIN_RATIO * valid_indices.len() as f64
+    };
+    let spine_tracked: [bool; 5] = std::array::from_fn(|s| tracked(IDX_UC + s));
 
     let mut bands = [SpineBand {
         bone_indices: [0; 5],
         len: 0,
         weights: [0.0; 5],
         init_sum: 0.0,
-        prior_sum: 0.0,
         lower_sum: 0.0,
         upper_sum: 0.0,
     }; 5];
@@ -836,40 +862,20 @@ fn build_param_spec(
     band_count += 1;
 
     for b in &mut bands[..band_count] {
-        let init_sum: f64 = b.as_slice().iter().map(|&idx| raw_init[idx].max(0.0)).sum();
-        let prior_sum: f64 = b.as_slice().iter().map(|&idx| raw_mu[idx]).sum();
-        let mut weights = [0.0; 5];
-        if init_sum > 1e-5 {
-            for i in 0..b.len {
-                weights[i] = raw_init[b.bone_indices[i]].max(0.0) / init_sum;
-            }
-        } else {
-            let mu_denom = prior_sum.max(1e-6);
-            for i in 0..b.len {
-                weights[i] = raw_mu[b.bone_indices[i]] / mu_denom;
-            }
+        b.init_sum = b.as_slice().iter().map(|&idx| raw_init[idx]).sum();
+        if b.init_sum == 0.0 {
+            continue;
         }
-        let mut low = 0.0_f64;
-        let mut high = f64::INFINITY;
+        b.upper_sum = f64::INFINITY;
         for i in 0..b.len {
-            let w = weights[i];
-            if w > 1e-9 {
-                let raw_i = b.bone_indices[i];
-                // Allow initial custom proportion slightly outside population box without infeasibility
-                let l_i = raw_lower[raw_i].min(raw_init[raw_i].max(0.005));
-                let u_i = raw_upper[raw_i].max(raw_init[raw_i]);
-                low = low.max(l_i / w);
-                high = high.min(u_i / w);
+            let raw = b.bone_indices[i];
+            let weight = raw_init[raw] / b.init_sum;
+            b.weights[i] = weight;
+            if weight > 0.0 {
+                b.lower_sum = b.lower_sum.max(raw_lower[raw] / weight);
+                b.upper_sum = b.upper_sum.min(raw_upper[raw] / weight);
             }
         }
-        if low > high || !low.is_finite() || !high.is_finite() {
-            return Err(AutoBoneFailure::InfeasibleBounds);
-        }
-        b.weights = weights;
-        b.init_sum = if init_sum > 1e-5 { init_sum } else { prior_sum }.clamp(low, high);
-        b.prior_sum = prior_sum;
-        b.lower_sum = low;
-        b.upper_sum = high;
     }
 
     let dim = band_count + 11;
@@ -877,10 +883,16 @@ fn build_param_spec(
     let mut upper = vec![0.0; dim];
     let mut x_init = vec![0.0; dim];
 
-    // Neck (0)
-    lower[0] = raw_lower[0].min(raw_init[0].max(0.02));
-    upper[0] = raw_upper[0].max(raw_init[0]);
-    x_init[0] = raw_init[0].clamp(lower[0], upper[0]);
+    for (idx, raw) in [
+        (0, 0),
+        (1 + band_count, 6),
+        (2 + band_count, 7),
+        (3 + band_count, 8),
+    ] {
+        lower[idx] = raw_lower[raw];
+        upper[idx] = raw_upper[raw];
+        x_init[idx] = raw_init[raw];
+    }
 
     // Spine bands (1..1+B)
     for (b_idx, band) in bands[..band_count].iter().enumerate() {
@@ -888,29 +900,6 @@ fn build_param_spec(
         upper[1 + b_idx] = band.upper_sum;
         x_init[1 + b_idx] = band.init_sum;
     }
-
-    // Hips width (1+B)
-    let hw_idx = 1 + band_count;
-    lower[hw_idx] = raw_lower[6].min(raw_init[6].max(0.08));
-    upper[hw_idx] = raw_upper[6].max(raw_init[6]);
-    x_init[hw_idx] = raw_init[6].clamp(lower[hw_idx], upper[hw_idx]);
-
-    // Upper leg (2+B)
-    let ul_idx = 2 + band_count;
-    lower[ul_idx] = raw_lower[7].min(raw_init[7].max(0.15));
-    upper[ul_idx] = raw_upper[7].max(raw_init[7]);
-    x_init[ul_idx] = raw_init[7].clamp(lower[ul_idx], upper[ul_idx]);
-
-    // Effective tibia q = lower_leg (ankle height h_ankle is modeled in foot_distance) (3+B)
-    let q_idx = 3 + band_count;
-    let l_q = raw_lower[8].min(raw_init[8].max(0.10)).max(0.10);
-    let u_q = raw_upper[8].max(raw_init[8]);
-    if l_q > u_q {
-        return Err(AutoBoneFailure::InfeasibleBounds);
-    }
-    lower[q_idx] = l_q;
-    upper[q_idx] = u_q;
-    x_init[q_idx] = raw_init[8].clamp(l_q, u_q);
 
     // Remaining z_hmd parallax (4+B)
     let z_idx = 4 + band_count;
@@ -925,13 +914,11 @@ fn build_param_spec(
         upper[idx] = f64::INFINITY;
     }
 
-    let spec = ParamSpec {
+    let mut spec = ParamSpec {
         bands,
         band_count,
         dim,
         h_baseline,
-        h_ankle,
-        mu,
         lower,
         upper,
         init: x_init,
@@ -940,25 +927,23 @@ fn build_param_spec(
         z_prior_mean,
     };
 
+    // Imputed neck tilt and hip yaw cannot independently measure these lengths.
+    for (idx, measured) in [
+        (spec.idx_neck(), tracked(IDX_NECK)),
+        (spec.idx_hips_width(), spine_tracked[IDX_HIP - IDX_UC]),
+    ] {
+        if !measured {
+            spec.lower[idx] = spec.init[idx];
+            spec.upper[idx] = spec.init[idx];
+        }
+    }
+
     // Populate initial anchors from weighted initial FK ankle centroids.
-    let mut init_with_anchors = spec.init.clone();
-    init_with_anchors[spec.idx_z()] = z_prior_mean;
     for side in 0..2 {
-        let c = weighted_ankle_centroid(kinematics, &spec, &init_with_anchors, side);
+        let c = weighted_ankle_centroid(kinematics, &spec, &spec.init, side);
         let a = spec.idx_anchor(side);
-        init_with_anchors[a..a + 3].copy_from_slice(&c);
+        spec.init[a..a + 3].copy_from_slice(&c);
     }
-    let mut spec = spec;
-    spec.init = init_with_anchors;
-
-    // Verify height equality feasibility on the 8 height-contributing parameters.
-    let h_min: f64 = height_indices(&spec).map(|idx| spec.lower[idx]).sum();
-    let h_max: f64 = height_indices(&spec).map(|idx| spec.upper[idx]).sum();
-    let h_target_q = spec.h_baseline - spec.h_ankle;
-    if h_target_q < h_min - 1e-7 || h_target_q > h_max + 1e-7 {
-        return Err(AutoBoneFailure::InfeasibleBounds);
-    }
-
     Ok(spec)
 }
 
@@ -988,7 +973,7 @@ fn solve_irls(
         for idx in height_indices(spec) {
             a[idx] = 1.0;
         }
-        (a, spec.h_baseline - spec.h_ankle)
+        (a, spec.height_target())
     });
 
     if enforce_height_eq {
@@ -1142,7 +1127,6 @@ fn accumulate_priors_with_const(
     g: &mut [f64],
 ) -> f64 {
     let d = spec.dim;
-    let hb = spec.h_baseline;
     let mut row = vec![0.0_f64; d];
     let mut const_term = 0.0_f64;
 
@@ -1152,52 +1136,12 @@ fn accumulate_priors_with_const(
         const_term += 0.5 * w * target * target;
     };
 
-    // Total torso prior
-    row.fill(0.0);
-    let mut mu_torso = 0.0;
-    for b in 0..spec.band_count {
-        row[spec.idx_band(b)] = 1.0;
-        mu_torso += spec.bands[b].prior_sum;
+    // Population curves set bounds, not targets for a user's unmeasured dimensions.
+    for idx in 0..spec.idx_z() {
+        row.fill(0.0);
+        row[idx] = 1.0;
+        add_prior(&row, spec.init[idx], spec.prior_sigma(idx));
     }
-    add_prior(&row, mu_torso, 0.075 * hb);
-
-    // Cross-band split priors when multiple spine bands are tracked
-    if spec.band_count > 1 {
-        let denom = mu_torso.max(1e-6);
-        for b in 0..spec.band_count {
-            row.fill(0.0);
-            let frac = spec.bands[b].prior_sum / denom;
-            for k in 0..spec.band_count {
-                row[spec.idx_band(k)] = if k == b { 1.0 - frac } else { -frac };
-            }
-            add_prior(&row, 0.0, 0.035 * hb);
-        }
-    }
-
-    // Total leg length (tibia + thigh): UL + q ~ mu_UL + mu_q
-    row.fill(0.0);
-    row[spec.idx_upper_leg()] = 1.0;
-    row[spec.idx_q()] = 1.0;
-    let mu_q_leg = f64::from(spec.mu.upper_leg) + f64::from(spec.mu.lower_leg);
-    add_prior(&row, mu_q_leg, 0.075 * hb);
-
-    // Thigh-to-leg ratio: UL - r_UL * (UL + q + h_ankle) ~ 0
-    let mu_leg = mu_q_leg + spec.h_ankle;
-    let r_ul = f64::from(spec.mu.upper_leg) / mu_leg.max(1e-6);
-    row.fill(0.0);
-    row[spec.idx_upper_leg()] = 1.0 - r_ul;
-    row[spec.idx_q()] = -r_ul;
-    add_prior(&row, r_ul * spec.h_ankle, 0.045 * hb);
-
-    // Hips width
-    row.fill(0.0);
-    row[spec.idx_hips_width()] = 1.0;
-    add_prior(&row, f64::from(spec.mu.hips_width), 0.045 * hb);
-
-    // Neck
-    row.fill(0.0);
-    row[spec.idx_neck()] = 1.0;
-    add_prior(&row, f64::from(spec.mu.neck), 0.020 * hb);
 
     // HMD Z parallax residual
     row.fill(0.0);
@@ -1216,7 +1160,7 @@ fn accumulate_priors_with_const(
         for idx in height_indices(spec) {
             row[idx] = 1.0;
         }
-        add_prior(&row, hb - spec.h_ankle, 0.15);
+        add_prior(&row, spec.height_target(), 0.15);
     }
 
     const_term
@@ -1637,14 +1581,12 @@ fn pure_fk_lower_leg_tails_f64(
     })
 }
 
-fn classify_bone_supports(
+fn fix_weak_parameters(
     kinematics: &[FrameKinematics],
-    spec: &ParamSpec,
+    spec: &mut ParamSpec,
     solution: &IrlsSolution,
-    initial_proportions: SkeletonProportions,
-    applied: AutoBoneAppliedValues,
     enforces_height_eq: bool,
-) -> Result<[AutoBoneBoneEstimate; 9], AutoBoneFailure> {
+) -> Result<bool, AutoBoneFailure> {
     let d = spec.dim;
     let p_dim = spec.idx_anchor(0);
     let c_dim = d - p_dim;
@@ -1677,84 +1619,105 @@ fn classify_bone_supports(
         1.0 / (0.015 * 0.015),
     );
 
-    let i_data = schur_eliminate_anchors(&h_data, p_dim, c_dim)?;
-    let mut eq_sub = vec![0.0_f64; p_dim];
+    let mut info = schur_eliminate_anchors(&h_data, p_dim, c_dim)?;
+    let mut eq = vec![0.0_f64; p_dim];
     for idx in height_indices(spec) {
-        eq_sub[idx] = 1.0;
+        eq[idx] = 1.0;
     }
-    let eq_opt = enforces_height_eq.then_some(eq_sub.as_slice());
-
-    let mut band_supports = [BoneSupport::PriorGuided; 5];
-    for (b_idx, slot) in band_supports.iter_mut().take(spec.band_count).enumerate() {
-        let param_idx = spec.idx_band(b_idx);
-        let val = solution.x[param_idx];
-        if is_at_bound(val, spec.lower[param_idx], spec.upper[param_idx]) {
-            *slot = BoneSupport::Clamped;
-            continue;
+    let exclude = |idx: usize, info: &mut [f64], eq: &mut [f64]| {
+        eq[idx] = 0.0;
+        for col in 0..p_dim {
+            info[idx * p_dim + col] = 0.0;
+            info[col * p_dim + idx] = 0.0;
         }
-        let mut g = vec![0.0_f64; p_dim];
-        g[param_idx] = 1.0;
-        let j_g = min_quad_cost_for_unit_direction(&i_data, p_dim, &g, eq_opt)?;
-        let prior_prec = if spec.band_count == 1 {
-            (0.075 * spec.h_baseline).powi(2).recip()
-        } else {
-            (0.035 * spec.h_baseline).powi(2).recip()
-        };
-        *slot = if j_g >= 2.0 * prior_prec {
-            BoneSupport::DataDriven
-        } else {
-            BoneSupport::PriorGuided
-        };
+    };
+    for idx in 0..spec.idx_z() {
+        if spec.lower[idx] == spec.upper[idx] {
+            exclude(idx, &mut info, &mut eq);
+        }
     }
 
-    let scalar_support =
-        |param_idx: usize, sigma_prior: f64| -> Result<BoneSupport, AutoBoneFailure> {
-            let val = solution.x[param_idx];
-            if is_at_bound(val, spec.lower[param_idx], spec.upper[param_idx]) {
-                return Ok(BoneSupport::Clamped);
+    // Resolve ambiguous splits one at a time. Fixing the least supported dimension
+    // can expose a measurable total in the remaining columns.
+    let mut changed = false;
+    let mut g = vec![0.0; p_dim];
+    loop {
+        let mut weakest = None;
+        let mut min_ratio = 2.0;
+        for idx in 0..spec.idx_z() {
+            if spec.lower[idx] == spec.upper[idx] {
+                continue;
             }
-            let mut g = vec![0.0_f64; p_dim];
-            g[param_idx] = 1.0;
-            let j_g = min_quad_cost_for_unit_direction(&i_data, p_dim, &g, eq_opt)?;
-            let prior_prec = (sigma_prior * sigma_prior).recip();
-            Ok(if j_g >= 2.0 * prior_prec {
-                BoneSupport::DataDriven
-            } else {
-                BoneSupport::PriorGuided
-            })
-        };
+            g[idx] = 1.0;
+            let j = min_quad_cost_for_unit_direction(
+                &info,
+                p_dim,
+                &g,
+                enforces_height_eq.then_some(eq.as_slice()),
+            )?;
+            g[idx] = 0.0;
+            let ratio = j * spec.prior_sigma(idx).powi(2);
+            if ratio < min_ratio {
+                weakest = Some(idx);
+                min_ratio = ratio;
+            }
+        }
+        let Some(idx) = weakest else { break };
+        spec.lower[idx] = spec.init[idx];
+        spec.upper[idx] = spec.init[idx];
+        exclude(idx, &mut info, &mut eq);
+        changed = true;
+    }
+    if [spec.idx_upper_leg(), spec.idx_q()]
+        .into_iter()
+        .all(|idx| spec.lower[idx] == spec.upper[idx])
+    {
+        return Err(AutoBoneFailure::InsufficientMovement);
+    }
+    Ok(changed)
+}
 
-    let neck_sup = scalar_support(spec.idx_neck(), 0.020 * spec.h_baseline)?;
-    let hw_sup = scalar_support(spec.idx_hips_width(), 0.045 * spec.h_baseline)?;
-    let ul_sup = scalar_support(spec.idx_upper_leg(), 0.045 * spec.h_baseline)?;
-    let q_sup = scalar_support(spec.idx_q(), 0.045 * spec.h_baseline)?;
-
+fn classify_bone_supports(
+    spec: &ParamSpec,
+    solution: &IrlsSolution,
+    initial_proportions: SkeletonProportions,
+    applied: AutoBoneAppliedValues,
+) -> [AutoBoneBoneEstimate; 9] {
+    let support = |idx: usize| {
+        if spec.lower[idx] == spec.upper[idx] {
+            BoneSupport::PriorGuided
+        } else if is_at_bound(solution.x[idx], spec.lower[idx], spec.upper[idx]) {
+            BoneSupport::Clamped
+        } else {
+            BoneSupport::DataDriven
+        }
+    };
     let mut spine_sup = [BoneSupport::PriorGuided; 5];
     for (b_idx, band) in spec.bands[..spec.band_count].iter().enumerate() {
         for i in 0..band.len {
             let s_i = band.bone_indices[i] - 1;
             let raw_i = band.bone_indices[i];
             let est_len = solution.x[spec.idx_band(b_idx)] * band.weights[i];
-            spine_sup[s_i] = if band.len > 1 {
-                if band_supports[b_idx] == BoneSupport::Clamped
-                    && is_at_bound(est_len, spec.raw_lower[raw_i], spec.raw_upper[raw_i])
+            spine_sup[s_i] = match support(spec.idx_band(b_idx)) {
+                _ if band.weights[i] == 0.0 => BoneSupport::PriorGuided,
+                BoneSupport::PriorGuided => BoneSupport::PriorGuided,
+                BoneSupport::Clamped
+                    if is_at_bound(est_len, spec.raw_lower[raw_i], spec.raw_upper[raw_i]) =>
                 {
                     BoneSupport::Clamped
-                } else {
-                    BoneSupport::BandCoupled
                 }
-            } else {
-                band_supports[b_idx]
+                _ if band.weights[i] < 1.0 => BoneSupport::BandCoupled,
+                single => single,
             };
         }
     }
 
-    Ok([
+    [
         AutoBoneBoneEstimate {
             bone_key: "NECK",
             previous_metres: initial_proportions.neck,
             estimated_metres: applied.neck,
-            support: neck_sup,
+            support: support(spec.idx_neck()),
         },
         AutoBoneBoneEstimate {
             bone_key: "UPPER_CHEST",
@@ -1790,21 +1753,21 @@ fn classify_bone_supports(
             bone_key: "HIPS_WIDTH",
             previous_metres: initial_proportions.hips_width,
             estimated_metres: applied.hips_width,
-            support: hw_sup,
+            support: support(spec.idx_hips_width()),
         },
         AutoBoneBoneEstimate {
             bone_key: "UPPER_LEG",
             previous_metres: initial_proportions.upper_leg,
             estimated_metres: applied.upper_leg,
-            support: ul_sup,
+            support: support(spec.idx_upper_leg()),
         },
         AutoBoneBoneEstimate {
             bone_key: "LOWER_LEG",
             previous_metres: initial_proportions.lower_leg,
             estimated_metres: applied.lower_leg,
-            support: q_sup,
+            support: support(spec.idx_q()),
         },
-    ])
+    ]
 }
 
 fn is_at_bound(val: f64, lower: f64, upper: f64) -> bool {
@@ -1859,7 +1822,8 @@ fn min_quad_cost_for_unit_direction(
 ) -> Result<f64, AutoBoneFailure> {
     // Solve regularized saddle system on SPD `I_reg = I + eps*I_identity`:
     // min 0.5 d^T I_reg d s.t. C d = rhs where row 0 is g (rhs=1) and optional row 1 is a_eq (rhs=0).
-    let eps = 1e-12_f64;
+    // Anchor elimination subtracts terms of order sum(weights) / sigma².
+    let eps = 1e-9 * i_data.iter().copied().fold(1.0_f64, f64::max);
     let mut i_reg = i_data.to_vec();
     for k in 0..p_dim {
         i_reg[k * p_dim + k] += eps;
@@ -2448,7 +2412,7 @@ mod tests {
     fn synth_planted_two_foot_recording(
         truth: SkeletonProportions,
         initial: SkeletonProportions,
-        ankle_ratio: f64,
+        rotate_hips: bool,
         z_hmd: f64,
         head_offset_z: f32,
         tracker_mask: u16,
@@ -2456,8 +2420,6 @@ mod tests {
         // Exact two-foot planted kinematics: put pelvis moving in 3D (squat + lean + lateral sway + yaw)
         // and analytically solve BOTH left and right knee flexion (planar 2-link IK in sagittal plane)
         // plus right hip/ankle angles so BOTH feet stay pinned at exact world anchors!
-        let _ = ankle_ratio;
-        let _h_ankle = f64::from(truth.foot_distance);
         let q_true = f64::from(truth.lower_leg);
         let ul_true = f64::from(truth.upper_leg);
         let hw_half = 0.5 * f64::from(truth.hips_width);
@@ -2511,7 +2473,11 @@ mod tests {
             let lc_rot = rot_yxz(-0.7 * torso_pitch_deg, yaw_deg * 0.6, 0.0);
             let uw_rot = rot_yxz(-0.9 * torso_pitch_deg, yaw_deg * 0.7, 0.0);
             let lw_rot = rot_yxz(-torso_pitch_deg, yaw_deg * 0.8, 0.0);
-            let hip_rot = rot_yxz(-1.1 * torso_pitch_deg, yaw_deg, (sway_x * 90.0) as f32);
+            let hip_rot = if rotate_hips {
+                rot_yxz(-1.1 * torso_pitch_deg, yaw_deg, (sway_x * 90.0) as f32)
+            } else {
+                rot_yxz(-1.1 * torso_pitch_deg, 0.0, 0.0)
+            };
 
             // Compute desired hip_tail position in world: at depth=0, hip_tail is at height (ul + q + 0.005? wait slightly flexed so reachable!).
             let stand_leg_h = ul_true + q_true - 0.01;
@@ -2695,71 +2661,15 @@ mod tests {
             foot_shift: -0.035,
             ..SkeletonProportions::DEFAULT
         };
-        let rec = synth_planted_two_foot_recording(props, props, 0.0, 0.0, 0.1, 0x1FFF);
-        for frame in &rec.frames {
+        let rec = synth_planted_two_foot_recording(props, props, true, 0.0, 0.1, 0x1FFF);
+        let indices = filter_valid_frames(&rec.frames).unwrap();
+        let mut kin = build_kinematics(&rec.frames, &indices, &rec).unwrap();
+        assign_base_weights(&rec.frames, &indices, &mut kin).unwrap();
+        let spec = build_param_spec(&rec, &indices, &kin).unwrap();
+        for (frame, k) in rec.frames.iter().zip(&kin) {
             let fk = pure_fk_lower_leg_tails(props, frame.head_position, &frame.rotations);
-            let spec = ParamSpec {
-                bands: [SpineBand {
-                    bone_indices: [1, 2, 3, 4, 5],
-                    len: 5,
-                    weights: [
-                        f64::from(props.upper_chest),
-                        f64::from(props.lower_chest),
-                        f64::from(props.upper_waist),
-                        f64::from(props.lower_waist),
-                        f64::from(props.hip),
-                    ]
-                    .map(|v| {
-                        let s = f64::from(
-                            props.upper_chest
-                                + props.lower_chest
-                                + props.upper_waist
-                                + props.lower_waist
-                                + props.hip,
-                        );
-                        v / s
-                    }),
-                    init_sum: 0.0,
-                    prior_sum: 0.0,
-                    lower_sum: 0.0,
-                    upper_sum: 0.0,
-                }; 5],
-                band_count: 1,
-                dim: 12,
-                h_baseline: f64::from(props.eye_height().0),
-                h_ankle: 0.0,
-                mu: props,
-                lower: vec![0.0; 12],
-                upper: vec![1.0; 12],
-                init: vec![0.0; 12],
-                raw_lower: [0.0; 9],
-                raw_upper: [1.0; 9],
-                z_prior_mean: 0.0,
-            };
-            let kin = build_kinematics(&[*frame], &[0], &rec).unwrap();
-            let torso_sum = f64::from(
-                props.upper_chest
-                    + props.lower_chest
-                    + props.upper_waist
-                    + props.lower_waist
-                    + props.hip,
-            );
-            let x = vec![
-                f64::from(props.neck),
-                torso_sum,
-                f64::from(props.hips_width),
-                f64::from(props.upper_leg),
-                f64::from(props.lower_leg),
-                0.0, // z_hmd = 0
-                0.0,
-                0.0,
-                0.0,
-                0.0,
-                0.0,
-                0.0,
-            ];
             for (side, expected) in fk.iter().enumerate() {
-                let p = eval_ankle_pos(&kin[0], &spec, &x, side);
+                let p = eval_ankle_pos(k, &spec, &spec.init, side);
                 let p_f32 = Point::new(p[0] as f32, p[1] as f32, p[2] as f32);
                 assert!(
                     p_f32.distance(*expected) < 1e-5,
@@ -2768,6 +2678,60 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn wrong_leg_split_is_recovered_without_guessing_unobservable_hip_width() {
+        let truth = SkeletonProportions {
+            foot_distance: 0.114,
+            foot_shift: -0.035,
+            ..SkeletonProportions::DEFAULT
+        };
+        let initial = SkeletonProportions {
+            hips_width: 0.34,
+            upper_leg: truth.upper_leg + 0.09,
+            lower_leg: truth.lower_leg - 0.09,
+            ..truth
+        };
+        let rec = synth_planted_two_foot_recording(truth, initial, false, 0.0, 0.1, 0x1FFF);
+        let cancel = AtomicBool::new(false);
+        let result = run_autobone(&rec, AutoBoneOptions::default(), &cancel, |_| {})
+            .expect("planted squat with fixed hip axis");
+        let proposed = result.proposed_proportions;
+        assert_eq!(proposed.hips_width, initial.hips_width);
+        assert_eq!(result.estimates[6].support, BoneSupport::PriorGuided);
+        assert_eq!(proposed.foot_distance, initial.foot_distance);
+        assert_eq!(proposed.foot_shift, initial.foot_shift);
+        assert!((proposed.eye_height().0 - initial.eye_height().0).abs() < 1e-6);
+        assert!((proposed.upper_leg - truth.upper_leg).abs() < 0.01);
+        assert!((proposed.lower_leg - truth.lower_leg).abs() < 0.01);
+        assert!(result.fk_slide_rms_after_m < 0.2 * result.fk_slide_rms_before_m);
+        for estimate in result.estimates {
+            if estimate.support == BoneSupport::PriorGuided {
+                assert_eq!(estimate.estimated_metres, estimate.previous_metres);
+            }
+        }
+    }
+
+    #[test]
+    fn one_moving_knee_or_imputed_shin_does_not_qualify_as_two_leg_motion() {
+        let props = SkeletonProportions::DEFAULT;
+        let mut rec = synth_planted_two_foot_recording(props, props, true, 0.0, 0.1, 0x1FFF);
+        let cancel = AtomicBool::new(false);
+        for f in &mut rec.frames {
+            f.rotations[IDX_R_LL] = f.rotations[IDX_R_UL];
+        }
+        assert_eq!(
+            run_autobone(&rec, AutoBoneOptions::default(), &cancel, |_| {}).unwrap_err(),
+            AutoBoneFailure::InsufficientMovement
+        );
+        for f in &mut rec.frames {
+            f.fresh_sensor_mask &= !(1 << IDX_R_LL);
+        }
+        assert_eq!(
+            run_autobone(&rec, AutoBoneOptions::default(), &cancel, |_| {}).unwrap_err(),
+            AutoBoneFailure::InsufficientData
+        );
     }
 
     #[test]
@@ -2783,11 +2747,8 @@ mod tests {
         truth.lower_leg = 0.49;
         // Scale init to same eye_height as truth, with wrong leg/torso split (default ratios) + zero lower_waist
         let mut init = SkeletonProportions::for_eye_height(truth.eye_height());
-        let init_torso =
-            init.upper_chest + init.lower_chest + init.upper_waist + init.lower_waist + init.hip;
-        // Preserve init proportions with custom 0.0 lower_waist
+        init.upper_waist += init.lower_waist;
         init.lower_waist = 0.0;
-        let _ = init_torso;
 
         // 5-tracker mask: Head(0), UC(2), LUL(7), LLL(8), RUL(10), RLL(11)
         let mask_5t = (1 << IDX_HEAD)
@@ -2796,14 +2757,7 @@ mod tests {
             | (1 << IDX_L_LL)
             | (1 << IDX_R_UL)
             | (1 << IDX_R_LL);
-        let rec = synth_planted_two_foot_recording(
-            truth,
-            init,
-            DEFAULT_ANKLE_HEIGHT_RATIO,
-            0.0,
-            0.10,
-            mask_5t,
-        );
+        let rec = synth_planted_two_foot_recording(truth, init, true, 0.0, 0.10, mask_5t);
         let cancel = AtomicBool::new(false);
         let result = run_autobone(
             &rec,
@@ -2817,7 +2771,13 @@ mod tests {
         .expect("autobone succeeds");
 
         assert_eq!(result.spine_band_count, 1);
+        assert_eq!(result.applied_values.neck, init.neck);
+        assert_eq!(result.applied_values.hips_width, init.hips_width);
+        assert_eq!(result.estimates[0].support, BoneSupport::PriorGuided);
+        assert_eq!(result.estimates[6].support, BoneSupport::PriorGuided);
         assert_eq!(result.applied_values.lower_waist, 0.0);
+        assert_eq!(result.estimates[4].support, BoneSupport::PriorGuided);
+        assert!((result.proposed_proportions.eye_height().0 - init.eye_height().0).abs() < 1e-6);
         let truth_leg = truth.upper_leg + truth.lower_leg;
         let est_leg = result.applied_values.upper_leg + result.applied_values.lower_leg;
         let init_leg = init.upper_leg + init.lower_leg;
@@ -2844,14 +2804,7 @@ mod tests {
         let mask_8t = 0x1FFF;
 
         // 1) Transient heel lift (20 frames with tilted pre-impute foot + shifted head)
-        let mut transient = synth_planted_two_foot_recording(
-            truth,
-            init,
-            DEFAULT_ANKLE_HEIGHT_RATIO,
-            0.0,
-            0.10,
-            mask_8t,
-        );
+        let mut transient = synth_planted_two_foot_recording(truth, init, true, 0.0, 0.10, mask_8t);
         for frame in &mut transient.frames[200..220] {
             frame.head_position.0[0] += 0.09;
             frame.pre_impute_foot_rotations[0] = Some(rot_yxz(35.0, 0.0, 0.0));
@@ -2865,14 +2818,7 @@ mod tests {
         );
 
         // 2) Permanent foot shift at end (EndNeutral frames shifted 10 cm laterally)
-        let mut shifted = synth_planted_two_foot_recording(
-            truth,
-            init,
-            DEFAULT_ANKLE_HEIGHT_RATIO,
-            0.0,
-            0.10,
-            mask_8t,
-        );
+        let mut shifted = synth_planted_two_foot_recording(truth, init, true, 0.0, 0.10, mask_8t);
         for frame in &mut shifted.frames[450..] {
             frame.head_position.0[0] += 0.10;
         }
@@ -2892,14 +2838,7 @@ mod tests {
             | (1 << IDX_L_LL)
             | (1 << IDX_R_UL)
             | (1 << IDX_R_LL);
-        let base = synth_planted_two_foot_recording(
-            truth,
-            truth,
-            DEFAULT_ANKLE_HEIGHT_RATIO,
-            0.0,
-            0.10,
-            mask_5t,
-        );
+        let base = synth_planted_two_foot_recording(truth, truth, true, 0.0, 0.10, mask_5t);
         // Keep only neutral frames + tiny jitter (zero real movement) even with 500 static frames:
         let mut still_frames = Vec::new();
         for i in 0..500 {
@@ -2978,14 +2917,7 @@ mod tests {
             | (1 << IDX_R_UL)
             | (1 << IDX_R_LL);
         // With pure planted feet and deep squats + leaning, uncoupled HMD displacements still give strong height signal or fallback consistently.
-        let rec = synth_planted_two_foot_recording(
-            truth,
-            init,
-            DEFAULT_ANKLE_HEIGHT_RATIO,
-            0.0,
-            0.10,
-            mask_5t,
-        );
+        let rec = synth_planted_two_foot_recording(truth, init, true, 0.0, 0.10, mask_5t);
         let cancel = AtomicBool::new(false);
         let res = run_autobone(
             &rec,
@@ -3031,23 +2963,9 @@ mod tests {
             | (1 << IDX_R_UL)
             | (1 << IDX_R_LL);
 
-        let train_base = synth_planted_two_foot_recording(
-            truth,
-            init,
-            DEFAULT_ANKLE_HEIGHT_RATIO,
-            0.0,
-            0.10,
-            mask_5t,
-        );
+        let train_base = synth_planted_two_foot_recording(truth, init, true, 0.0, 0.10, mask_5t);
         // Second independent hold-out cycle with shifted phase + 20 ms HMD-IMU latency skew
-        let holdout_base = synth_planted_two_foot_recording(
-            truth,
-            init,
-            DEFAULT_ANKLE_HEIGHT_RATIO,
-            0.0,
-            0.10,
-            mask_5t,
-        );
+        let holdout_base = synth_planted_two_foot_recording(truth, init, true, 0.0, 0.10, mask_5t);
         let skew = |rec: AutoBoneRecording| -> AutoBoneRecording {
             let mut skewed = rec.frames.clone();
             for i in 0..skewed.len() {
@@ -3190,14 +3108,7 @@ mod tests {
             | (1 << IDX_L_LL)
             | (1 << IDX_R_UL)
             | (1 << IDX_R_LL);
-        let rec_6t = synth_planted_two_foot_recording(
-            truth,
-            init,
-            DEFAULT_ANKLE_HEIGHT_RATIO,
-            0.0,
-            0.10,
-            mask_6t,
-        );
+        let rec_6t = synth_planted_two_foot_recording(truth, init, true, 0.0, 0.10, mask_6t);
         let cancel = AtomicBool::new(false);
         let res_6t = run_autobone(&rec_6t, AutoBoneOptions::default(), &cancel, |_| {})
             .expect("6-tracker succeeds");

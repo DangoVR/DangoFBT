@@ -91,8 +91,8 @@ pub(super) struct ActiveRecording {
     freeze_streak: u32,
     min_hmd_y: Option<f32>,
     max_hmd_y: Option<f32>,
-    min_knee_deg: Option<f32>,
-    max_knee_deg: Option<f32>,
+    knee_range: [(f32, f32); 2],
+    neutral_since: Option<MonoTime>,
     last_snapshot: Option<AutoBoneRecordingProgressSnapshot>,
 }
 
@@ -817,9 +817,32 @@ impl World {
         let r_knee = rotations[IDX_R_UL]
             .angle_between(rotations[IDX_R_LL])
             .to_degrees();
-        let avg_knee = 0.5 * (l_knee + r_knee);
-        rec.min_knee_deg = Some(rec.min_knee_deg.map_or(avg_knee, |m| m.min(avg_knee)));
-        rec.max_knee_deg = Some(rec.max_knee_deg.map_or(avg_knee, |m| m.max(avg_knee)));
+        for ((lo, hi), angle) in rec.knee_range.iter_mut().zip([l_knee, r_knee]) {
+            *lo = lo.min(angle);
+            *hi = hi.max(angle);
+        }
+        // Returning to the initial stance is independent of the user's configured bone lengths.
+        let neutral = rec.frames.first().is_some_and(|start| {
+            start.sub_phase == AutoBoneRecordingSubPhase::StartNeutral
+                && start.head_position.distance(head_position) <= 0.05
+                && [IDX_L_UL, IDX_L_LL, IDX_R_UL, IDX_R_LL]
+                    .into_iter()
+                    .all(|idx| {
+                        start.rotations[idx].angle_between(rotations[idx]) <= 8.0_f32.to_radians()
+                    })
+        });
+        if neutral
+            && rec.frames.last().is_some_and(|last| {
+                t_align
+                    .0
+                    .checked_since(last.pose_time.0)
+                    .is_some_and(|dt| dt <= MAX_BRACKET_SPAN)
+            })
+        {
+            rec.neutral_since.get_or_insert(t_align.0);
+        } else {
+            rec.neutral_since = None;
+        }
 
         rec.frames.push(AutoBoneFrame {
             pose_time: t_align,
@@ -1062,8 +1085,8 @@ impl World {
             freeze_streak: 0,
             min_hmd_y: None,
             max_hmd_y: None,
-            min_knee_deg: None,
-            max_knee_deg: None,
+            knee_range: [(f32::INFINITY, 0.0); 2],
+            neutral_since: None,
             last_snapshot: None,
         };
         rec.refresh_snapshot(at);
@@ -1119,15 +1142,24 @@ impl ActiveRecording {
             (Some(lo), Some(hi)) => (hi - lo).max(0.0),
             _ => 0.0,
         };
-        let knee_excursion_deg = match (self.min_knee_deg, self.max_knee_deg) {
-            (Some(lo), Some(hi)) => (hi - lo).max(0.0),
-            _ => 0.0,
-        };
+        let knee_excursion_deg = self
+            .knee_range
+            .into_iter()
+            .map(|(lo, hi)| (hi - lo).max(0.0))
+            .fold(f32::INFINITY, f32::min);
         let can_finish_early = sub_phase == AutoBoneRecordingSubPhase::Moving
             && self.manual_end_neutral_at.is_none()
             && self.frames.len() >= EARLY_FINISH_MIN_FRAMES
             && hmd_excursion_m >= EARLY_FINISH_HMD_EXCURSION_M
-            && knee_excursion_deg >= EARLY_FINISH_KNEE_EXCURSION_DEG;
+            && knee_excursion_deg >= EARLY_FINISH_KNEE_EXCURSION_DEG
+            && self.neutral_since.is_some_and(|since| {
+                self.frames.last().is_some_and(|frame| {
+                    frame.pose_time.0.checked_since(since) >= Some(Duration::from_millis(300))
+                        && t_align
+                            .checked_since(frame.pose_time.0)
+                            .is_some_and(|dt| dt <= MAX_BRACKET_SPAN)
+                })
+            });
         self.last_snapshot = Some(AutoBoneRecordingProgressSnapshot {
             sub_phase,
             elapsed_secs,
