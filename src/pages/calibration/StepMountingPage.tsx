@@ -105,7 +105,7 @@ function StepMountingProgress(props: { state: StepMountingState | (() => StepMou
   }
 
   return (
-    <View testID="step-mounting-progress" class="min-w-0 gap-4">
+    <View testID="step-mounting-progress" class="min-w-0 gap-3">
       <View class="min-w-0 gap-1">
         <If when={showGuide() && (preparing() || (motion() !== "Stand" && current().status !== "Recording"))}>
           <Text accessibilityLiveRegion="polite" class={repeating() ? "font-semibold text-warning-text" : "font-semibold text-foreground"}>{cue()}</Text>
@@ -120,27 +120,31 @@ function StepMountingProgress(props: { state: StepMountingState | (() => StepMou
         </View>
       </If>
       <If when={showGuide() && !preparing()}>
-        <View class="min-w-0 gap-3">
-          <Text testID={motion() === "Bend" ? "step-mounting-bend-cue" : undefined} class="text-foreground">{motionDescription()}</Text>
-          <If when={arms() && (motion() === "Stand" || motion() === "Step")}>
-            <Text testID="step-mounting-arm-cue" class="text-foreground">{props.t("step_mounting-arm-stance")}</Text>
-          </If>
-          <StepMotionGuide motion={motion()} retry={current().retry} label={motionDescription()} replayLabel={props.t("step_mounting-replay")} />
-          <If when={current().status === "WaitingForMovement" && motion() === "Stand"}>
-            <Text class="text-muted-foreground">{props.t("step_mounting-space")}</Text>
-          </If>
-          <Text class="text-muted-foreground">{props.t("step_mounting-keep-facing")}</Text>
+        <View class="min-w-0 gap-3 sm:flex-row sm:items-center">
+          <View class="min-w-0 gap-2 sm:flex-1">
+            <Text testID={motion() === "Bend" ? "step-mounting-bend-cue" : undefined} class="text-foreground">{motionDescription()}</Text>
+            <If when={arms() && (motion() === "Stand" || motion() === "Step")}>
+              <Text testID="step-mounting-arm-cue" class="text-foreground">{props.t("step_mounting-arm-stance")}</Text>
+            </If>
+            <If when={current().status === "WaitingForMovement" && motion() === "Stand"}>
+              <Text class="text-muted-foreground">{props.t("step_mounting-space")}</Text>
+            </If>
+            <Text class="text-muted-foreground">{props.t("step_mounting-keep-facing")}</Text>
+          </View>
+          <View class="w-full sm:w-64 sm:shrink-0">
+            <StepMotionGuide motion={motion()} retry={current().retry} label={motionDescription()} replayLabel={props.t("step_mounting-replay")} />
+          </View>
         </View>
       </If>
       <If when={showShinAdvice()}>
         <Text testID="step-mounting-shin-next-run" class="text-foreground">{props.t("step_mounting-shin-next-run")}</Text>
       </If>
       <If when={bones().length > 0}>
-        <View class="gap-2">
+        <View class="gap-1">
           <Text accessibilityLiveRegion="polite" class="text-muted-foreground">{props.t(finished() ? "step_mounting-body-results" : "step_mounting-body-progress", { ready: ready(), total: bones().length })}</Text>
           <Each of={bones()} key={(bone) => bone.bone}>
             {(bone) => (
-              <View testID={`step-body-${bone().bone}`} class="flex-row flex-wrap items-baseline gap-x-3 gap-y-1 border-t border-border pt-2">
+              <View testID={`step-body-${bone().bone}`} class="flex-row flex-wrap items-baseline gap-x-3 gap-y-1 border-t border-border pt-1">
                 <Text class="min-w-28 flex-1 text-foreground">{props.t(`body_part-${bone().bone.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase()}`)}</Text>
                 <If when={terminal() && bone().issue === "Applied" && bone().mountingYawDeg != null}>
                   <Text class="text-(length:--type-sm) font-semibold tabular-nums text-foreground">
@@ -355,27 +359,25 @@ export function StepMountingProgressModal(props: StepMountingProgressModalProps)
       closeOnBackdropPress={dismissible() && !action.busy()}
       onOpenChange={(event) => { if (!event.open && dismissible() && !action.busy()) dismissed.set(outcome()); }}
       accessibilityLabel={props.t("step_mounting-title")}
-      class="w-full max-w-lg max-h-[90%]"
+      class="w-[94%] max-w-[736px] max-h-[90%]"
     >
-      <View class="gap-4">
-        <Text role="header" class="text-(length:--type-lg) font-semibold text-foreground">{props.t("step_mounting-title")}</Text>
-        <Scroll class="min-h-0 max-h-[520px] shrink" contentClass="gap-4">
-          <If when={props.state != null && requestedAfter() === null} else={<Text class="text-foreground">{props.t("calibration-mounting-step_no_progress")}</Text>}>
-            <StepMountingProgress state={() => props.state!} t={props.t} locale={props.locale} />
-          </If>
-          <CalibrationError message={action.error()} />
-        </Scroll>
-        <View class="flex-row flex-wrap justify-end gap-2">
-          <If when={dismissible()}>
-            <Button label={props.t("step_mounting-close")} disabled={action.busy()} onPress={() => dismissed.set(outcome())} />
-          </If>
-          <If when={running() ? props.onCancel : null}>
-            {(cancel) => <Button label={props.t("step_mounting-cancel")} busy={action.busy()} onPress={() => { void action.run(cancel(), props.t("step_mounting-error-cancel")).then((canceled) => { if (canceled) requestedAfter.set(null); }); }} />}
-          </If>
-          <If when={props.state?.status.startsWith("Error") && !running() ? props.onRetry : null}>
-            <Button variant="primary" label={props.t("step_mounting-retry")} busy={action.busy()} onPress={() => { void retry(); }} />
-          </If>
-        </View>
+      <Text role="header" class="shrink-0 text-(length:--type-lg) font-semibold text-foreground">{props.t("step_mounting-title")}</Text>
+      <Scroll testID="step-mounting-scroll" class="min-h-0 shrink" contentClass="gap-3">
+        <If when={props.state != null && requestedAfter() === null} else={<Text class="text-foreground">{props.t("calibration-mounting-step_no_progress")}</Text>}>
+          <StepMountingProgress state={() => props.state!} t={props.t} locale={props.locale} />
+        </If>
+        <CalibrationError message={action.error()} />
+      </Scroll>
+      <View testID="step-mounting-actions" class="shrink-0 flex-row flex-wrap justify-end gap-2">
+        <If when={dismissible()}>
+          <Button label={props.t("step_mounting-close")} disabled={action.busy()} onPress={() => dismissed.set(outcome())} />
+        </If>
+        <If when={running() ? props.onCancel : null}>
+          {(cancel) => <Button label={props.t("step_mounting-cancel")} busy={action.busy()} onPress={() => { void action.run(cancel(), props.t("step_mounting-error-cancel")).then((canceled) => { if (canceled) requestedAfter.set(null); }); }} />}
+        </If>
+        <If when={props.state?.status.startsWith("Error") && !running() ? props.onRetry : null}>
+          <Button variant="primary" label={props.t("step_mounting-retry")} busy={action.busy()} onPress={() => { void retry(); }} />
+        </If>
       </View>
     </Dialog>
   );

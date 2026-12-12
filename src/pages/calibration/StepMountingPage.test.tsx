@@ -74,7 +74,7 @@ test("Step page follows automatic supplementary motions and reports actual parti
   await app.host.send("state", { ...heels, prepareSeconds: 0 });
   await app.waitFor("Start now");
   expect(app.shows("id:motion-guide-playback-Heels")).toBe(true);
-  expect(app.shows("Data interrupted; reconnect and repeat this movement")).toBe(true);
+  expect(app.shows("Too few continuous samples")).toBe(true);
   await app.host.send("state", { status: "Partial", attemptId: 1, bones: [
     { bone: "LeftUpperLeg", issue: "Applied" }, { bone: "LeftFoot", issue: "Gap" },
   ] });
@@ -138,6 +138,48 @@ test("Standalone Step completion returns through its own navigation action", asy
   expect(app.shows("Next step")).toBe(false);
   await app.press("Done");
   await app.waitFor("id:step-mounting-continued");
+});
+
+test("Step modal fits eight trackers during countdown, motion and verification on desktop", async () => {
+  const app = await open(fixture, { width: 1604, height: 1004, platform: "linux", host: {} });
+  await app.host.send("surface", "modal");
+  const parts = ["UpperChest", "Hip", "LeftUpperLeg", "LeftLowerLeg", "LeftFoot", "RightUpperLeg", "RightLowerLeg", "RightFoot"];
+  const step = { status: "NeedMoreMovement", attemptId: 1, motion: "Bend", bones: parts.map((bone) => ({ bone, issue: "Weak" })) };
+  await app.host.send("state", { ...step, prepareSeconds: 2 });
+  await app.waitFor("id:step-body-RightFoot");
+  const width = app.layout("id:step-mounting-scroll")!.width;
+  function expectProgressFits() {
+    const body = app.layout("id:step-mounting-scroll")!;
+    const progress = app.layout("id:step-mounting-progress")!;
+    expect(body.width).toBe(width);
+    expect(progress.height).toBeLessThanOrEqual(body.height);
+    const actions = app.layout("id:step-mounting-actions")!;
+    expect(actions.y + actions.height).toBeLessThanOrEqual(1004);
+  }
+  expectProgressFits();
+  await app.host.send("state", step);
+  await app.waitFor("id:step-motion-guide");
+  expectProgressFits();
+  await app.host.send("state", { status: "Partial", attemptId: 1, bones: parts.map((bone) =>
+    bone.endsWith("LowerLeg") ? { bone, issue: "Inconsistent" } : { bone, issue: "Applied", mountingYawDeg: -93.25 }) });
+  await app.waitFor("id:step-mounting-verification");
+  expectProgressFits();
+});
+
+test("Step modal keeps actions reachable when the guidance needs scrolling", async () => {
+  const app = await open(fixture, { width: 360, height: 480, platform: "linux", host: {} });
+  await app.host.send("surface", "modal");
+  await app.host.send("state", { status: "NeedMoreMovement", attemptId: 1, motion: "Step", bones: [
+    { bone: "LeftUpperArm", issue: "Weak" }, { bone: "LeftLowerLeg", issue: "Ready" }, { bone: "RightFoot", issue: "Pending" },
+  ] });
+  await app.waitFor("id:step-mounting-arm-cue");
+  const body = app.layout("id:step-mounting-scroll")!;
+  const actions = app.layout("id:step-mounting-actions")!;
+  expect(body.height).toBeGreaterThan(0);
+  expect(body.height).toBeLessThan(app.layout("id:step-mounting-progress")!.height);
+  expect(actions.y).toBeGreaterThanOrEqual(body.y + body.height);
+  expect(actions.y + actions.height).toBeLessThanOrEqual(480);
+  expect(actions.x + actions.width).toBeLessThanOrEqual(360);
 });
 
 test("Step modal replaces knee bend instructions with next-run advice for two unchanged shins", async () => {
