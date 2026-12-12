@@ -155,6 +155,7 @@ export function TrackerDetailPage<T>(props: TrackerDetailPageProps<T>) {
 
 function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
   const tracker = computed(() => props.store.tracker(props.trackerKey));
+  const angle = (value: number | null | undefined) => value == null ? "--" : formatHeadingDegrees(value, props.store.locale());
   const present = computed(() => tracker() !== undefined);
   const details = observeDetail((publish: (snapshot: TrackerDetailSnapshot) => void) => {
     if (present()) return props.source?.onDetails?.(props.trackerKey, publish);
@@ -418,8 +419,9 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                         label={t("tracker-table-column-linear-acceleration")}
                         value={formatTrackerVector(entry().accelMps2, 1) ?? "--"}
                       />
+                      <DetailMetric label={t("tracker-mounting-angle")} value={angle(entry().mountingYawDeg)} />
                       <DetailMetric
-                        label={t("tracker-table-column-continuous_calibration")}
+                        label={t("tracker-heading-correction")}
                         icon={props.store.continuousCalibrationBypassed?.() ? (
                           <View
                             class="size-2 shrink-0 rounded-full bg-warning"
@@ -428,11 +430,9 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                         ) : entry().continuousCalibrationLocked ? (
                           <Icon name="lock" size={13} tone="lock" accessibilityLabel={t("tracker-continuous_calibration-locked")} />
                         ) : undefined}
-                        value={entry().continuousCalibrationYawDeg != null || entry().continuousCalibrationLocked || entry().status.kind === "Active"
-                          ? entry().continuousCalibrationSigmaDeg != null
-                            ? `${formatHeadingDegrees(entry().continuousCalibrationYawDeg ?? 0, props.store.locale())} (±${formatHeadingDegrees(entry().continuousCalibrationSigmaDeg ?? 0, props.store.locale())})`
-                            : formatHeadingDegrees(entry().continuousCalibrationYawDeg ?? 0, props.store.locale())
-                          : "--"}
+                        value={entry().continuousCalibrationSigmaDeg != null
+                          ? `${angle(entry().continuousCalibrationYawDeg)} (±${angle(entry().continuousCalibrationSigmaDeg)})`
+                          : angle(entry().continuousCalibrationYawDeg)}
                       />
                       <DetailMetric
                         label={t("tracker-detail-drift_rate")}
@@ -440,9 +440,7 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                       />
                       <DetailMetric
                         label={t("tracker-detail-mounting_axis_offset")}
-                        value={entry().mountingMismatchDeg != null
-                          ? formatHeadingDegrees(entry().mountingMismatchDeg ?? 0, props.store.locale())
-                          : "--"}
+                        value={angle(entry().mountingMismatchDeg)}
                       />
                     </View>
                     <If when={props.imuViewportSlot}>

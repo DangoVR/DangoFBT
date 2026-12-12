@@ -980,7 +980,11 @@ fn t_pose() -> StagedSkeletonPose {
         let orientation = Rotation::from_two_vectors(Vector::new(0.0, -1.0, 0.0), direction);
         bones[bone.index()] = BoneState::new(head, head + direction, orientation);
     }
-    StagedSkeletonPose { sequence: 0, bones }
+    StagedSkeletonPose {
+        sequence: 0,
+        bones,
+        mounts: [None; BONE_COUNT],
+    }
 }
 
 fn render_imu_preview(

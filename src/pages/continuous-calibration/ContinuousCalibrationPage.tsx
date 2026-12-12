@@ -46,7 +46,8 @@ interface TrackerRowView {
   label: string;
   bone: string;
   locked: boolean;
-  yaw: number;
+  yaw: number | null;
+  mountingYawDeg: number | null;
   sigmaDeg: number | null;
   mountingMismatchDeg: number | null;
   magEnabled: boolean;
@@ -87,7 +88,8 @@ export function ContinuousCalibrationPage(props: ContinuousCalibrationPageProps)
         label: meta?.name ?? trackerName(tracker),
         bone: boneLabel(props.store, tracker.assignedBone),
         locked: tracker.continuousCalibrationLocked === true,
-        yaw: tracker.continuousCalibrationYawDeg ?? meta?.yawCorrectionDeg ?? 0,
+        yaw: tracker.continuousCalibrationYawDeg ?? meta?.yawCorrectionDeg ?? null,
+        mountingYawDeg: tracker.mountingYawDeg ?? null,
         sigmaDeg: tracker.continuousCalibrationSigmaDeg ?? meta?.sigmaDeg ?? null,
         mountingMismatchDeg: tracker.mountingMismatchDeg ?? meta?.mountingMismatchDeg ?? null,
         magEnabled: meta?.magEnabled === true,
@@ -99,7 +101,7 @@ export function ContinuousCalibrationPage(props: ContinuousCalibrationPageProps)
 
   const largest = computed(() =>
     trackers().reduce<TrackerRowView | null>(
-      (highest, row) => (!highest || Math.abs(row.yaw) > Math.abs(highest.yaw) ? row : highest),
+      (highest, row) => row.yaw != null && (highest?.yaw == null || Math.abs(row.yaw) > Math.abs(highest.yaw)) ? row : highest,
       null,
     ),
   );
@@ -130,7 +132,7 @@ export function ContinuousCalibrationPage(props: ContinuousCalibrationPageProps)
   const largestDescription = computed(() => {
     if (!state()?.enabled) return props.store.t("settings-continuous_calibration-status-largest_correction-off");
     const top = largest();
-    if (!top || Math.abs(top.yaw) < 0.05) {
+    if (top?.yaw == null || Math.abs(top.yaw) < 0.05) {
       return props.store.t("settings-continuous_calibration-status-largest_correction-none");
     }
     return props.store.t("settings-continuous_calibration-status-largest_correction-part", {
@@ -168,13 +170,19 @@ export function ContinuousCalibrationPage(props: ContinuousCalibrationPageProps)
     }
   }
 
+  function angle(value: number | null | undefined) {
+    return value == null ? "—" : formatHeadingDegrees(value, props.store.locale());
+  }
+
   function formatReport() {
     const current = state();
     const corrections = trackers().map((row) => {
-      const sigma = row.sigmaDeg == null ? "n/a" : `${row.sigmaDeg.toFixed(1)}°`;
+      const mounting = row.mountingYawDeg == null ? "n/a" : `${row.mountingYawDeg.toFixed(1)}°`;
+      const correction = row.yaw == null ? "n/a" : `${row.yaw.toFixed(1)}°`;
+      const sigma = row.sigmaDeg == null ? "n/a" : `±${row.sigmaDeg.toFixed(1)}°`;
       const mountErr = row.mountingMismatchDeg == null ? "" : ` mountErr=${row.mountingMismatchDeg.toFixed(1)}°`;
       const bypass = row.reliableReference ? " ref" : row.magEnabled ? " mag" : isBypassed() ? " bypassed" : "";
-      return `${row.bone} (${row.label}): correction=${row.yaw.toFixed(1)}° sigma=±${sigma}${mountErr} locked=${row.locked}${bypass}`;
+      return `${row.bone} (${row.label}): mountingYaw=${mounting} correction=${correction} sigma=${sigma}${mountErr} locked=${row.locked}${bypass}`;
     });
     return [
       "Continuous Calibration 6-axis heading estimator debug info:", "", "GENERAL",
@@ -287,7 +295,7 @@ export function ContinuousCalibrationPage(props: ContinuousCalibrationPageProps)
               <Text class="text-(length:--type-xs) text-muted-foreground">{largestDescription()}</Text>
             </View>
             <Text class={`shrink-0 px-2 text-(length:--type-sm) font-bold tabular-nums ${isBypassed() ? "text-muted-foreground" : "text-foreground"}`}>
-              {formatHeadingDegrees(largest()?.yaw ?? 0, props.store.locale())}
+              {angle(largest()?.yaw)}
             </Text>
           </View>
         </Card>
@@ -300,6 +308,9 @@ export function ContinuousCalibrationPage(props: ContinuousCalibrationPageProps)
           </Text>
           <View class="h-px flex-1 bg-border" />
         </View>
+        <If when={trackers().some((row) => row.mountingYawDeg != null)}>
+          <Text class="text-(length:--type-xs) text-muted-foreground">{props.store.t("tracker-mounting-angle-reference")}</Text>
+        </If>
         <Card testID="continuous-calibration-trackers" class="gap-0 py-1">
           <If
             when={trackers().length > 0}
@@ -309,32 +320,35 @@ export function ContinuousCalibrationPage(props: ContinuousCalibrationPageProps)
               </Text>
             }
           >
-            <Each of={trackers()}>
+            <Each of={trackers()} key={(row) => row.key}>
               {(row, idx) => (
-                <View class={`flex-row flex-wrap items-center justify-between gap-3 py-2.5 ${idx() > 0 ? "border-t border-border" : ""}`}>
-                  <View class="min-w-0 flex-1 gap-0.5">
+                <View class={`flex-row flex-wrap items-center gap-3 py-2.5 ${idx() > 0 ? "border-t border-border" : ""}`}>
+                  <View class="min-w-28 flex-1 gap-0.5">
                     <Text class="truncate text-(length:--type-sm) font-semibold text-foreground">{row().bone}</Text>
                     <Text class="truncate text-(length:--type-xs) text-muted-foreground">{row().label}</Text>
                   </View>
-                  <View class="shrink-0 flex-row items-center gap-3">
-                    <If when={row().mountingMismatchDeg != null && (row().mountingMismatchDeg ?? 0) >= 8.0}>
-                      <StatusPill
-                        tone="warning"
-                        label={props.store.t("settings-continuous_calibration-tracker-mount_warn", {
-                          deg: formatHeadingDegrees(row().mountingMismatchDeg ?? 0, props.store.locale()),
-                        })}
-                      />
-                    </If>
-                    <StatusPill label={rowStatusBadge(row()).label} tone={rowStatusBadge(row()).tone} />
-                    <View class="items-end gap-0.5">
+                  <If when={(row().mountingMismatchDeg ?? 0) >= 8.0}>
+                    <StatusPill
+                      tone="warning"
+                      label={props.store.t("settings-continuous_calibration-tracker-mount_warn", {
+                        deg: angle(row().mountingMismatchDeg),
+                      })}
+                    />
+                  </If>
+                  <StatusPill label={rowStatusBadge(row()).label} tone={rowStatusBadge(row()).tone} />
+                  <View class="flex-1 basis-64 flex-row flex-wrap items-start gap-3">
+                    <View class="min-w-28 flex-1 items-end gap-0.5">
+                      <Text class="text-(length:--type-xs) text-muted-foreground">{props.store.t("tracker-mounting-angle")}</Text>
+                      <Text class="text-(length:--type-sm) font-semibold tabular-nums text-foreground">{angle(row().mountingYawDeg)}</Text>
+                    </View>
+                    <View class="min-w-32 flex-1 items-end gap-0.5">
+                      <Text class="text-(length:--type-xs) text-muted-foreground">{props.store.t("tracker-heading-correction")}</Text>
                       <Text class={`text-(length:--type-sm) font-semibold tabular-nums ${isBypassed() && !row().reliableReference && !row().magEnabled ? "text-muted-foreground" : "text-foreground"}`}>
-                        {formatHeadingDegrees(row().yaw, props.store.locale())}
+                        {angle(row().yaw)}
                       </Text>
                       <If when={row().sigmaDeg != null}>
                         <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">
-                          {props.store.t("settings-continuous_calibration-tracker-sigma", {
-                            sigma: formatHeadingDegrees(row().sigmaDeg ?? 0, props.store.locale()),
-                          })}
+                          {props.store.t("settings-continuous_calibration-tracker-sigma", { sigma: angle(row().sigmaDeg) })}
                         </Text>
                       </If>
                     </View>

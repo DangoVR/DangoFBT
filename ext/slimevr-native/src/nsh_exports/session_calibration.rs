@@ -202,6 +202,7 @@ impl SlimeEngineSession {
                 c.step_mounting_status,
                 c.step_attempt_id,
                 c.step_progress,
+                &c.step_applied_yaw_deg,
                 c.step_mounting_needs_full,
             );
             let availability = if !c.step_has_trackers {

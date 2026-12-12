@@ -140,11 +140,7 @@ fn engine_has_visual_change(engine: &EngineHandle, watch: &DrawnWatchState) -> b
             if (height - watch.standing_height).abs() > 1e-3 {
                 return true;
             }
-            engine.with_latest_pose(|frame| match (&watch.skeleton_pose, frame) {
-                (None, None) | (Some(_), None) => false,
-                (Some(prev), Some(next)) => !prev.visually_matches_bones(&next.bones),
-                (None, Some(_)) => true,
-            })
+            crate::viewport_presenter::skeleton_changed(engine, watch.skeleton_pose.as_ref())
         }
         Scene::Imu => {
             let Some(key) = watch.tracker else {
@@ -1830,7 +1826,11 @@ fn t_pose() -> StagedSkeletonPose {
         let orientation = Rotation::from_two_vectors(Vector::new(0.0, -1.0, 0.0), direction);
         bones[bone.index()] = BoneState::new(head, head + direction, orientation);
     }
-    StagedSkeletonPose { sequence: 0, bones }
+    StagedSkeletonPose {
+        sequence: 0,
+        bones,
+        mounts: [None; BONE_COUNT],
+    }
 }
 
 fn imu_camera() -> OrbitCamera {
@@ -2253,6 +2253,10 @@ mod tests {
             ..settling
         };
         assert!(!engine_has_visual_change(&engine, &settled));
+        let mut stale = settled;
+        let pose = stale.skeleton_pose.get_or_insert_with(t_pose);
+        pose.mounts[Bone::Hip.index()] = Some(90.0);
+        assert!(engine_has_visual_change(&engine, &stale));
         server.shutdown().unwrap();
         let _ = std::fs::remove_dir_all(&temp);
     }

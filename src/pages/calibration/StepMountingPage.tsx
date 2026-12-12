@@ -1,5 +1,6 @@
 import { computed, effect, Scroll, signal, Text, View, type JSX } from "nsh";
 import { createResetCountdown, type ResetCountdownAudio } from "../../lib/resetCountdown";
+import { formatHeadingDegrees } from "../../lib/trackerDisplay";
 import type { Bone, Translate } from "../../store";
 import { Button, Card, Dialog } from "../../ui";
 import { CalibrationError, CalibrationLayout, createCalibrationAction, goBack, goNext, MountingPreparation, mountingBlocker, type CalibrationPageProps, type MountingAvailability } from "./CalibrationLayout";
@@ -16,7 +17,7 @@ export interface StepMountingState {
   readonly motion?: StepMotion;
   readonly needsFullReset?: boolean;
   readonly availability?: MountingAvailability;
-  readonly bones?: readonly { readonly bone: Bone; readonly issue: StepIssue }[];
+  readonly bones?: readonly { readonly bone: Bone; readonly issue: StepIssue; readonly mountingYawDeg?: number }[];
 }
 
 export interface StepMountingPageProps extends CalibrationPageProps {
@@ -50,15 +51,21 @@ function appliedCount(state: StepMountingState | null | undefined) {
   return state?.bones?.filter((bone) => bone.issue === "Applied").length ?? 0;
 }
 
+function isArm(bone: Bone) {
+  return bone.endsWith("UpperArm") || bone.endsWith("LowerArm") || bone === "LeftHand" || bone === "RightHand";
+}
+
 function isShin(bone: Bone) {
   return bone === "LeftLowerLeg" || bone === "RightLowerLeg";
 }
 
 /** Shared live instructions and per-body results for inline and quick-reset calibration. */
-function StepMountingProgress(props: { state: StepMountingState | (() => StepMountingState); t: Translate }) {
+function StepMountingProgress(props: { state: StepMountingState | (() => StepMountingState); t: Translate; locale: string }) {
   const current = () => (typeof props.state === "function" ? props.state() : props.state);
   const motion = () => current().motion ?? "Stand";
   const bones = () => current().bones ?? [];
+  const arms = () => bones().some(({ bone }) => isArm(bone));
+  const legs = () => bones().some(({ bone }) => isShin(bone) || bone.endsWith("UpperLeg") || bone.endsWith("Foot"));
   const terminal = () => isTerminal(current().status);
   const finished = () => !isRunning(current().status) && current().status !== "None";
   const applied = () => appliedCount(current());
@@ -97,6 +104,9 @@ function StepMountingProgress(props: { state: StepMountingState | (() => StepMou
           <If when={motion() === "Bend"}>
             <Text testID="step-mounting-bend-cue" class="text-foreground">{motionDescription()}</Text>
           </If>
+          <If when={arms() && (motion() === "Stand" || motion() === "Step")}>
+            <Text testID="step-mounting-arm-cue" class="text-foreground">{props.t("step_mounting-arm-stance")}</Text>
+          </If>
           <StepMotionGuide motion={motion()} label={motionDescription()} replayLabel={props.t("step_mounting-replay")} />
           <If when={motion() !== "Bend"}>
             <Text class="text-foreground">{motionDescription()}</Text>
@@ -120,16 +130,29 @@ function StepMountingProgress(props: { state: StepMountingState | (() => StepMou
             {(bone) => (
               <View testID={`step-body-${bone().bone}`} class="flex-row flex-wrap items-baseline gap-x-3 gap-y-1 border-t border-border pt-2">
                 <Text class="min-w-28 flex-1 text-foreground">{props.t(`body_part-${bone().bone.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase()}`)}</Text>
+                <If when={terminal() && bone().issue === "Applied" && bone().mountingYawDeg != null}>
+                  <Text class="text-(length:--type-sm) font-semibold tabular-nums text-foreground">
+                    {props.t("tracker-mounting-angle-value", { angle: formatHeadingDegrees(bone().mountingYawDeg!, props.locale) })}
+                  </Text>
+                </If>
                 <Text class="min-w-0 shrink text-(length:--type-sm) text-muted-foreground">{issueText(bone().bone, bone().issue)}</Text>
               </View>
             )}
           </Each>
+          <If when={terminal() && bones().some((row) => row.issue === "Applied" && row.mountingYawDeg != null)}>
+            <Text class="text-(length:--type-xs) text-muted-foreground">{props.t("tracker-mounting-angle-reference")}</Text>
+          </If>
         </View>
       </If>
       <If when={terminal() && applied() > 0}>
         <View testID="step-mounting-verification" class="gap-2">
           <Text class="font-semibold text-foreground">{props.t("step_mounting-verify-title")}</Text>
-          <Text class="text-foreground">{props.t("step_mounting-verify-description")}</Text>
+          <If when={legs() || !arms()}>
+            <Text class="text-foreground">{props.t("step_mounting-verify-description")}</Text>
+          </If>
+          <If when={arms()}>
+            <Text class="text-foreground">{props.t("step_mounting-verify-arms")}</Text>
+          </If>
         </View>
       </If>
     </View>
@@ -210,6 +233,12 @@ export function StepMountingPage(props: StepMountingPageProps) {
             <View class="min-w-0 flex-1 gap-2">
               <Text class="text-foreground">{t("step_mounting-motion-Step-description")}</Text>
               <Text class="text-muted-foreground">{t("step_mounting-stance")}</Text>
+              <If when={props.store.trackerKeys().some((key) => {
+                const row = props.store.tracker(key);
+                return row?.assignedBone && isArm(row.assignedBone) && row.positionM == null && row.status.kind === "Active";
+              })}>
+                <Text class="text-foreground">{t("step_mounting-arm-stance")}</Text>
+              </If>
             </View>
           </View>
         </If>
@@ -235,7 +264,7 @@ export function StepMountingPage(props: StepMountingPageProps) {
             <Text accessibilityLiveRegion="polite" class="text-foreground">{t("calibration-mounting-step_no_progress")}</Text>
           </If>
         }>
-          {(state) => <StepMountingProgress state={state} t={t} />}
+          {(state) => <StepMountingProgress state={state} t={t} locale={props.store.locale()} />}
         </If>
         <CalibrationError message={action.error()} />
         <View class="flex-row flex-wrap gap-2">
@@ -262,6 +291,7 @@ export function StepMountingPage(props: StepMountingPageProps) {
 
 export interface StepMountingProgressModalProps {
   t: Translate;
+  locale: string;
   /** Mount at the app shell; set `suppressed` while the active route already shows this run inline. */
   state?: StepMountingState | null;
   suppressed?: boolean;
@@ -317,9 +347,9 @@ export function StepMountingProgressModal(props: StepMountingProgressModalProps)
     >
       <View class="gap-4">
         <Text role="header" class="text-(length:--type-lg) font-semibold text-foreground">{props.t("step_mounting-title")}</Text>
-        <Scroll class="min-h-0 max-h-96 shrink" contentClass="gap-4">
+        <Scroll class="min-h-0 max-h-[520px] shrink" contentClass="gap-4">
           <If when={props.state != null && requestedAfter() === null} else={<Text class="text-foreground">{props.t("calibration-mounting-step_no_progress")}</Text>}>
-            <StepMountingProgress state={() => props.state!} t={props.t} />
+            <StepMountingProgress state={() => props.state!} t={props.t} locale={props.locale} />
           </If>
           <CalibrationError message={action.error()} />
         </Scroll>

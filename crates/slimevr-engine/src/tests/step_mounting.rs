@@ -248,10 +248,70 @@ fn enhanced_step_applies_correct_direction_with_noise_split_events_and_body_leng
             q.angle_between(Basis::IDENTITY) < 2.0_f32.to_radians(),
             "wrong correction direction: {q:?}"
         );
+        let applied = status.step_applied_yaw_deg[Bone::UpperChest.index()].unwrap();
+        assert!(
+            applied.abs() < 2.0,
+            "expected the composed mount, got {applied}°"
+        );
         answers.push(q);
     }
     assert!(answers[0].angle_between(answers[1]) < 0.1_f32.to_radians());
     assert_eq!(answers[1].xyzw(), answers[2].xyzw());
+}
+
+#[test]
+fn step_mounting_angle_uses_final_alignment_without_saving() {
+    let mut rig = Rig::new(0.65, 0.8, 0.2);
+    let initial = rig.core.project_overview();
+    let chest = initial
+        .trackers
+        .iter()
+        .find(|row| row.key == rig.chest)
+        .unwrap();
+    assert!((chest.mounting_yaw_deg.unwrap() - 0.65_f32.to_degrees()).abs() < 0.001);
+    assert!(
+        initial
+            .trackers
+            .iter()
+            .filter(|row| row.key != rig.chest)
+            .all(|row| row.mounting_yaw_deg.is_none())
+    );
+    rig.core.register_settings_profile(
+        "no-save".into(),
+        SettingsProfile::from_json(r#"{"resetsConfig":{"saveMountingReset":false}}"#).unwrap(),
+    );
+    rig.advance(
+        3,
+        [command(5, Command::SwitchSettingsProfile("no-save".into()))],
+    );
+    let mut before = chest.row_revision;
+    for t in (20..=10_000).step_by(20) {
+        rig.frame(t, false, None);
+        if rig.core.calibration_status().step_mounting_lifecycle != ResetLifecycle::Running {
+            break;
+        }
+        before = rig
+            .core
+            .project_overview()
+            .trackers
+            .iter()
+            .find(|row| row.key == rig.chest)
+            .unwrap()
+            .row_revision;
+    }
+    assert_eq!(
+        rig.core.calibration_status().step_progress.bones[Bone::UpperChest.index()],
+        Some(StepIssue::Applied)
+    );
+    assert_eq!(rig.mounting(), None);
+    let overview = rig.core.project_overview();
+    let applied = overview
+        .trackers
+        .iter()
+        .find(|row| row.key == rig.chest)
+        .unwrap();
+    assert!(applied.row_revision > before);
+    assert!(applied.mounting_yaw_deg.unwrap().abs() < 2.0);
 }
 
 #[test]
@@ -408,6 +468,8 @@ fn partial_step_commits_only_reliable_wearables_and_preserves_the_other_mounting
         status.step_progress.bones[Bone::Hip.index()],
         Some(StepIssue::Applied)
     );
+    assert!(status.step_applied_yaw_deg[Bone::UpperChest.index()].is_some());
+    assert_eq!(status.step_applied_yaw_deg[Bone::Hip.index()], None);
     assert!(
         rig.saved
             .as_ref()

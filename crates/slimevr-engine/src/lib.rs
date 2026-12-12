@@ -182,6 +182,7 @@ pub struct CalibrationStatusSnapshot {
     pub step_mounting_lifecycle: slimevr_solver::ResetLifecycle,
     pub step_mounting_status: slimevr_solver::StepMountingStatus,
     pub step_progress: slimevr_solver::StepProgress,
+    pub step_applied_yaw_deg: [Option<f32>; slimevr_domain::BONE_COUNT],
     pub step_attempt_id: u64,
     pub step_mounting_needs_full: bool,
     pub step_has_positional_head: bool,

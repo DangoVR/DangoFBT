@@ -379,13 +379,15 @@ export function parseUserProportionsSnapshot(raw: unknown): UserProportionsSnaps
   if (obj.stepMounting && typeof obj.stepMounting === "object") {
     const sm = obj.stepMounting as Record<string, unknown>;
     if (typeof sm.status === "string" && VALID_STEP_STATUSES.has(sm.status as StepMountingState["status"])) {
-      const bones: { bone: Bone; issue: StepIssue }[] = [];
+      const bones: NonNullable<StepMountingState["bones"]>[number][] = [];
       if (Array.isArray(sm.bones)) {
         for (const entry of sm.bones) {
           if (!entry || typeof entry !== "object") continue;
           const row = entry as Record<string, unknown>;
           if (typeof row.bone === "string" && typeof row.issue === "string" && VALID_STEP_ISSUES.has(row.issue as StepIssue)) {
-            bones.push({ bone: row.bone as Bone, issue: row.issue as StepIssue });
+            const entry = { bone: row.bone as Bone, issue: row.issue as StepIssue };
+            bones.push(row.issue === "Applied" && typeof row.mountingYawDeg === "number" && Number.isFinite(row.mountingYawDeg)
+              ? { ...entry, mountingYawDeg: row.mountingYawDeg } : entry);
           }
         }
       }
@@ -510,7 +512,8 @@ function sameStepMounting(a: StepMountingState | null, b: StepMountingState | nu
   if (a.status !== b.status || a.attemptId !== b.attemptId || a.motion !== b.motion || a.needsFullReset !== b.needsFullReset || a.availability !== b.availability) return false;
   const left = a.bones ?? [];
   const right = b.bones ?? [];
-  return left.length === right.length && left.every((row, index) => row.bone === right[index].bone && row.issue === right[index].issue);
+  return left.length === right.length && left.every((row, index) => row.bone === right[index].bone
+    && row.issue === right[index].issue && row.mountingYawDeg === right[index].mountingYawDeg);
 }
 
 function sameHeightCalibration(a: HeightCalibrationState | null, b: HeightCalibrationState | null): boolean {

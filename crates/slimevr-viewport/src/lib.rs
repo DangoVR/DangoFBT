@@ -56,6 +56,8 @@ pub enum CameraPreset {
 pub struct StagedSkeletonPose {
     pub sequence: u64,
     pub bones: [BoneState; BONE_COUNT],
+    /// Wearable yaw at rest: back 0°, wearer's left +90°, front ±180°.
+    pub mounts: [Option<f32>; BONE_COUNT],
 }
 
 impl StagedSkeletonPose {
@@ -64,6 +66,7 @@ impl StagedSkeletonPose {
         Self {
             sequence: frame.sequence,
             bones: frame.bones,
+            mounts: [None; BONE_COUNT],
         }
     }
 
@@ -100,6 +103,7 @@ impl StagedSkeletonPose {
     /// Returns true when two staged poses produce visually indistinguishable frames.
     #[must_use]
     pub fn visually_matches(&self, other: &Self) -> bool {
-        self.sequence == other.sequence || self.visually_matches_bones(&other.bones)
+        self.mounts == other.mounts
+            && (self.sequence == other.sequence || self.visually_matches_bones(&other.bones))
     }
 }

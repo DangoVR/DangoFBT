@@ -65,5 +65,9 @@ pub(crate) fn t_pose() -> StagedSkeletonPose {
         state.geometric_orientation = orientation;
         state.output_orientation = orientation;
     }
-    StagedSkeletonPose { sequence: 1, bones }
+    StagedSkeletonPose {
+        sequence: 1,
+        bones,
+        mounts: [None; BONE_COUNT],
+    }
 }

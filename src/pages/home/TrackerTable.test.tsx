@@ -265,6 +265,19 @@ test("home table sort helpers, boneSortRank hierarchy, and homeTableSort/dateFor
   store.dispose();
 });
 
+test("Home shows the calibrated mount in rows and cards without the continuous calibration column", async () => {
+  const app = await open("./TrackerTableSort.harness.tsx", { width: 960, height: 800, platform: "linux" });
+  await app.waitFor("id:tracker-row-0:1 >> text:Mounting -179.9 deg");
+  expect(app.shows("text:Mounting 0.0 deg")).toBe(false);
+  await app.press("id:home-layout-toggle");
+  await app.waitFor("id:tracker-card-0:1 >> text:Mounting -179.9 deg");
+  await app.press("id:mount-back");
+  await app.waitFor("id:tracker-card-0:1 >> text:Mounting 0.0 deg");
+  expect(app.shows("id:tracker-card-1:1 >> text:Mounting 0.0 deg")).toBe(false);
+  await app.press("id:home-layout-toggle");
+  await app.waitFor("id:tracker-row-0:1 >> text:Mounting 0.0 deg");
+});
+
 test("TrackerTable renders flat body-order sorting across groups and reverses cleanly", async () => {
   const app = await open("./TrackerTableSort.harness.tsx", { width: 1280, height: 800, platform: "linux" });
   await app.waitFor("text:90%");

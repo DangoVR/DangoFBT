@@ -1098,7 +1098,11 @@ fn t_pose() -> StagedSkeletonPose {
         }
         bones[bone.index()] = state;
     }
-    StagedSkeletonPose { sequence: 0, bones }
+    StagedSkeletonPose {
+        sequence: 0,
+        bones,
+        mounts: [None; BONE_COUNT],
+    }
 }
 
 fn imu_camera() -> OrbitCamera {
@@ -1143,6 +1147,7 @@ impl FrameScratch {
             let color = [r, g, b].map(|value| srgb(value).round() as u8);
             raster.prism(&model_to_clip, &contour, [low[1], high[1]], color);
         }
+        slimevr_viewport::frame::overlay_tracker_mounts(pose, camera, target, frame);
     }
 
     fn imu(

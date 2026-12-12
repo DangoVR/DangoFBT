@@ -76,10 +76,17 @@ export function TrackerIdentityCell(props: {
   warning?: TrackerChecklistWarning;
   developerMode?: boolean;
   t: Translate;
+  locale: string;
 }) {
   const name = computed(() => props.details?.name || (props.tracker.assignedBone
     ? trackerBoneLabel(props.t, props.tracker.assignedBone) : trackerName(props.tracker, props.details)));
   const status = computed(() => trackerPrimaryStatusInfo(props.tracker));
+  const mounting = computed(() => {
+    const angle = props.tracker.mountingYawDeg;
+    return angle == null ? null : props.t("tracker-mounting-angle-value", {
+      angle: formatHeadingDegrees(angle, props.locale),
+    });
+  });
   const devSummary = computed(() =>
     props.developerMode ? formatDeveloperFirmwareSummary(props.tracker.firmwareState, props.t, props.tracker.status) : null
   );
@@ -105,17 +112,24 @@ export function TrackerIdentityCell(props: {
       </View>
       <View class="min-w-0 flex-1 gap-0.5">
         <Text style={{ numberOfLines: 1 }} class="truncate text-(length:--type-sm) font-semibold text-foreground">{name()}</Text>
-        <View class="flex-row items-center gap-1.5">
-          <View class={`size-1.5 shrink-0 rounded-full ${status().dot}`} />
-          <Text style={{ numberOfLines: 1 }} class="min-w-0 shrink truncate text-(length:--type-xs) text-muted-foreground">
-            {devSummary() ? `${props.t(status().labelKey)} · ${devSummary()}` : props.t(status().labelKey)}
-          </Text>
+        <View class="flex-row flex-wrap items-center gap-x-1.5 gap-y-0.5">
+          <View class="min-w-0 shrink flex-row items-center gap-1.5">
+            <View class={`size-1.5 shrink-0 rounded-full ${status().dot}`} />
+            <Text style={{ numberOfLines: 1 }} class="min-w-0 shrink truncate text-(length:--type-xs) text-muted-foreground">
+              {devSummary() ? `${props.t(status().labelKey)} · ${devSummary()}` : props.t(status().labelKey)}
+            </Text>
+          </View>
           <If when={props.tracker.fallbackActive} else={(
             <If when={isWristBone(props.tracker.assignedBone) && handSlotClass(props.tracker) === "physical"}>
               <Badge label={props.t("onboarding-assign_trackers-role-fallback")} class="min-h-5 shrink-0 px-1.5 py-0" />
             </If>
           )}>
             <Badge status="warning" label={props.t("tracker-status-fallback")} class="min-h-5 shrink-0 px-1.5 py-0" />
+          </If>
+          <If when={mounting()}>
+            {(label) => (
+              <Text class="min-w-0 shrink text-(length:--type-xs) tabular-nums text-muted-foreground">{label()}</Text>
+            )}
           </If>
         </View>
       </View>
@@ -154,7 +168,7 @@ export function TrackerCard(props: TrackerCardProps) {
           onPress={() => props.router.navigate(trackerRoute(row().key))}
         >
           <View class="flex-row items-center gap-2">
-            <TrackerIdentityCell tracker={row()} details={details()} warning={warning()} developerMode={props.developerMode} t={props.store.t} />
+            <TrackerIdentityCell tracker={row()} details={details()} warning={warning()} developerMode={props.developerMode} t={props.store.t} locale={props.store.locale()} />
             <Icon name="chevron-right" tone="muted-foreground" />
           </View>
           <If when={row().batteryPct != null || row().batteryVolts != null || row().rssiDbm != null || row().pingMs != null || row().continuousCalibrationYawDeg != null || row().continuousCalibrationLocked || warmup() !== null || (props.showPairingId && details()?.pairingId != null)}>

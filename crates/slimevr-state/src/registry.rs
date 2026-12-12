@@ -363,6 +363,7 @@ impl TrackerRegistry {
                 total_packets_lost: None,
                 continuous_calibration_yaw_deg: None,
                 continuous_calibration_sigma_deg: None,
+                mounting_yaw_deg: None,
                 mounting_mismatch_deg: None,
                 continuous_calibration_locked: false,
                 drift_rate_deg_per_min: None,
@@ -502,6 +503,20 @@ impl TrackerRegistry {
 
     pub fn calibration(&self, key: TrackerKey) -> Option<CalibrationState> {
         self.arena.get(key).map(|entry| entry.calibration)
+    }
+
+    pub fn has_active_mounting(&self, key: TrackerKey) -> bool {
+        self.arena.get(key).is_some_and(|entry| {
+            entry.summary.assigned_bone.is_some()
+                && entry.summary.status.is_present()
+                && !entry.calibration.needs_mounting_reset
+                && matches!(
+                    entry.facts.origin,
+                    TransportOrigin::Udp | TransportOrigin::HidLegacy | TransportOrigin::HidV3
+                )
+                && entry.facts.imu_type.is_some()
+                && !entry.facts.has_position
+        })
     }
 
     pub fn telemetry_mut(&mut self, key: TrackerKey) -> Option<TrackerTelemetryMut<'_>> {

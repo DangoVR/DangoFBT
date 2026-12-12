@@ -345,6 +345,7 @@ pub(super) fn step_mounting_json(
     status: StepMountingStatus,
     attempt_id: u64,
     progress: StepProgress,
+    applied_yaw_deg: &[Option<f32>; slimevr_domain::BONE_COUNT],
     needs_full_reset: bool,
 ) -> JsonValue {
     let bones = Bone::ALL
@@ -354,6 +355,10 @@ pub(super) fn step_mounting_json(
                 wire_object([
                     ("bone", format!("{bone:?}").into()),
                     ("issue", format!("{issue:?}").into()),
+                    (
+                        "mountingYawDeg",
+                        applied_yaw_deg[bone.index()].map_or(JsonValue::Null, |v| json!(v)),
+                    ),
                 ])
             })
         })

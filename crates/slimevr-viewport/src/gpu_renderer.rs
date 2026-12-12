@@ -21,7 +21,8 @@ use crate::imu_scene::{
 use crate::math::{self, Mat4, Vec3};
 use crate::shaders::{LINE_SEGMENT_WGSL, RADIAL_GRID_WGSL, RIGID_MESH_WGSL};
 use crate::skeleton_scene::{
-    LineSegmentVertex, RigidPartInstance, build_skeleton_instances_into, build_skeleton_lines_into,
+    LineSegmentVertex, MOUNT_STROKES, RigidPartInstance, build_skeleton_instances_into,
+    build_skeleton_lines_into, mount_strokes,
 };
 use crate::{ImuModelKind, SkeletonStyle, StagedSkeletonPose};
 
@@ -33,15 +34,16 @@ const CAMERA_BYTES: usize = 80;
 const GRID_BYTES: usize = 8;
 const MESH_VERTEX_BYTES: usize = 32;
 const MESH_INSTANCE_BYTES: usize = 132;
-const LINE_INSTANCE_BYTES: usize = 56;
+const LINE_INSTANCE_BYTES: usize = 60;
 const MESH_VERTEX_ATTRS: [wgpu::VertexAttribute; 3] =
     wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2];
 const MESH_INSTANCE_ATTRS: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
     3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4,
     7 => Float32x3, 8 => Float32x3, 9 => Float32x3, 10 => Float32x4, 11 => Float32x4
 ];
-const LINE_INSTANCE_ATTRS: [wgpu::VertexAttribute; 4] =
-    wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32x4];
+const LINE_INSTANCE_ATTRS: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
+    0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32x4, 4 => Float32
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Winding {
@@ -814,7 +816,7 @@ impl GpuViewportRenderer {
         );
         let grid_group = uniform_group(device, &shared.grid_layout, &grid);
         let mesh_size = MESH_INSTANCE_BYTES * shared.mesh_slots;
-        let line_size = LINE_INSTANCE_BYTES * BONE_COUNT;
+        let line_size = LINE_INSTANCE_BYTES * BONE_COUNT * (1 + MOUNT_STROKES);
         let mesh_instances = buffer(
             device,
             "viewport mesh instances",
@@ -947,7 +949,7 @@ impl GpuViewportRenderer {
         if self.pending_readback.is_some() || !self.prepare_offscreen(target)? {
             return Ok(false);
         }
-        self.encode_skeleton_scene(pose, user_height_m, style);
+        self.encode_skeleton_scene(pose, user_height_m, style, camera.position());
         let projection = camera.view_projection_matrix(target.width as f32 / target.height as f32);
         let [x, _, z] = camera.follow_center();
         self.submit_readback(projection, target, Floor::Radial([x, z]), generation)?;
@@ -971,7 +973,7 @@ impl GpuViewportRenderer {
         if !self.prepare(target, frame)? {
             return Ok(());
         }
-        self.encode_skeleton_scene(pose, user_height_m, style);
+        self.encode_skeleton_scene(pose, user_height_m, style, camera.position());
         let projection = camera.view_projection_matrix(target.width as f32 / target.height as f32);
         let [x, _, z] = camera.follow_center();
         self.render(projection, target, Floor::Radial([x, z]), frame)
@@ -994,7 +996,7 @@ impl GpuViewportRenderer {
         if !self.prepare_view(target)? {
             return Ok(());
         }
-        self.encode_skeleton_scene(pose, user_height_m, style);
+        self.encode_skeleton_scene(pose, user_height_m, style, camera.position());
         let projection = camera.view_projection_matrix(target.width as f32 / target.height as f32);
         let [x, _, z] = camera.follow_center();
         self.render_to_bgra_view(projection, target, Floor::Radial([x, z]), color_output)
@@ -1005,6 +1007,7 @@ impl GpuViewportRenderer {
         pose: &StagedSkeletonPose,
         user_height_m: f32,
         style: SkeletonStyle,
+        eye: Vec3,
     ) {
         match style {
             SkeletonStyle::RigidMesh => {
@@ -1040,6 +1043,13 @@ impl GpuViewportRenderer {
                 pack_lines(&mut self.line_bytes, &self.lines);
             }
         }
+        mount_strokes(pose, user_height_m, eye, |[start, end], color, radius| {
+            append_floats(&mut self.line_bytes, start);
+            append_floats(&mut self.line_bytes, end);
+            append_floats(&mut self.line_bytes, color.linear);
+            append_floats(&mut self.line_bytes, color.linear);
+            append_floats(&mut self.line_bytes, [radius]);
+        });
     }
 
     /// Submits an IMU render and asynchronous readback without blocking on GPU completion.
@@ -1976,6 +1986,7 @@ fn pack_lines(bytes: &mut Vec<u8>, lines: &[LineSegmentVertex]) {
         append_floats(bytes, end.position);
         append_floats(bytes, start.color);
         append_floats(bytes, end.color);
+        append_floats(bytes, [0.0]);
     }
 }
 
@@ -2077,6 +2088,90 @@ fn unpack_rows(mapped: &[u8], row_bytes: usize, padded_row: usize, pixels: &mut 
 mod tests {
     use super::*;
     use crate::test_pose::t_pose;
+
+    #[test]
+    fn tracker_mounts_render_in_both_styles() {
+        use slimevr_domain::Bone::*;
+
+        let export = std::env::var_os("SLIMEVR_MOUNT_PREVIEW_DIR");
+        let Ok(adapter) = request_adapter() else {
+            assert!(export.is_none(), "preview export requires a GPU adapter");
+            return;
+        };
+        let assets = ViewportAssets::load_bundled().expect("decode viewport assets");
+        let mut renderer = GpuViewportRenderer::from_adapter(&assets, &adapter).expect("renderer");
+        let mut pose = t_pose();
+        for (bone, yaw) in [
+            (UpperChest, 180.0),
+            (Hip, 0.0),
+            (LeftUpperArm, 90.0),
+            (RightUpperArm, -90.0),
+            (LeftUpperLeg, 120.0),
+            (RightUpperLeg, -120.0),
+            (LeftLowerLeg, 90.0),
+            (RightLowerLeg, -90.0),
+            (LeftFoot, 180.0),
+            (RightFoot, 180.0),
+        ] {
+            pose.mounts[bone.index()] = Some(yaw);
+        }
+        let target = ViewportTargetSpec {
+            width: 480,
+            height: 540,
+            scale_factor: 1.0,
+        };
+        let mut camera = OrbitCamera::default();
+        let mut frame = RgbaFrame::default();
+        for view in ["home", "reverse"] {
+            for style in [SkeletonStyle::RigidMesh, SkeletonStyle::LineSegments] {
+                renderer
+                    .render_skeleton_rgba_into(&pose, 0.0, style, &camera, target, &mut frame)
+                    .expect("draw mounted trackers");
+                let pixels = frame.pixels.as_chunks::<4>().0;
+                assert!(
+                    pixels.iter().any(|&[r, g, b, a]| {
+                        (72..=76).contains(&r) && (229..=233).contains(&g) && b >= 253 && a == 255
+                    }),
+                    "missing tracker case in {style:?}"
+                );
+                assert!(
+                    pixels.iter().any(|&[r, g, b, a]| {
+                        r >= 253 && (207..=211).contains(&g) && (69..=73).contains(&b) && a == 255
+                    }),
+                    "missing direction in {style:?}"
+                );
+                if let Some(dir) = &export {
+                    let path = std::path::Path::new(dir).join(format!("{view}-{style:?}.png"));
+                    let file = std::fs::File::create(path).expect("preview output");
+                    let mut encoder = png::Encoder::new(file, frame.width, frame.height);
+                    encoder.set_color(png::ColorType::Rgba);
+                    encoder
+                        .write_header()
+                        .unwrap()
+                        .write_image_data(&frame.pixels)
+                        .unwrap();
+                }
+            }
+            if export.is_none() {
+                break;
+            }
+            camera.on_orbit(0.5, 0.0, 1.0);
+        }
+
+        pose.mounts.fill(Some(45.0));
+        let capacity = renderer.line_bytes.capacity();
+        renderer
+            .render_skeleton_rgba_into(
+                &pose,
+                0.0,
+                SkeletonStyle::LineSegments,
+                &camera,
+                target,
+                &mut frame,
+            )
+            .expect("draw all bones with mounts");
+        assert_eq!(renderer.line_bytes.capacity(), capacity);
+    }
 
     #[test]
     fn pipelines_draw_both_scenes_to_unaligned_targets() {

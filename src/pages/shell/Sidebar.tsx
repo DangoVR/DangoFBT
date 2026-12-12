@@ -55,6 +55,10 @@ export function Sidebar(props: SidebarProps) {
   const bvhPath = signal("");
 
   const previewVisible = () => localPreviewVisible() ?? props.skeletonPreviewVisible ?? true;
+  const hasMounts = computed(() => props.store.trackerKeys().some((key) => {
+    const tracker = props.store.tracker(key);
+    return tracker?.mountingYawDeg != null && !tracker.fallbackActive && tracker.status.kind === "Active" && tracker.status.status === "Ok";
+  }));
   const height = computed(() => {
     const meters = props.userHeightMeters;
     return meters == null ? "—" : `${(meters * 100).toFixed(1)} cm`;
@@ -199,6 +203,11 @@ export function Sidebar(props: SidebarProps) {
             </View>
           </View>
           <View class="absolute bottom-3 left-0 right-0 items-center gap-1 px-2">
+            <If when={previewVisible() && hasMounts()}>
+              <Text testID="sidebar-mounts-legend" class="rounded-md bg-background/90 px-2 py-1 text-center text-(length:--type-xs) text-muted-foreground">
+                {props.store.t("preview-tracker-mounts")}
+              </Text>
+            </If>
             <If when={!pathDialog() && (error() ?? props.store.bvhError?.() ?? null)}>
               {(message) => (
                 <View class="rounded-md bg-background/90 px-2 py-1">

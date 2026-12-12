@@ -297,7 +297,8 @@ impl World {
         let next_yaw_deg = input.continuous_calibration_yaw_deg(enabled);
         let next_mismatch = input.continuous_calibration_mounting_mismatch_deg(enabled);
         if let Some(row) = self.trackers.get(key)
-            && (row.continuous_calibration_yaw_deg != next_yaw_deg
+            && (clear_joint_axes
+                || row.continuous_calibration_yaw_deg != next_yaw_deg
                 || row.continuous_calibration_sigma_deg.is_some()
                 || row.mounting_mismatch_deg != next_mismatch
                 || row.continuous_calibration_locked)

@@ -704,6 +704,7 @@ pub struct StepMounting {
     total_head_path_metres: f32,
     selected_trackers: Option<[Option<u64>; BONE_COUNT]>,
     results: [Option<StepMountingResult>; BONE_COUNT],
+    applied_yaw_deg: [Option<f32>; BONE_COUNT],
 }
 
 impl Default for StepMounting {
@@ -730,6 +731,7 @@ impl Default for StepMounting {
             total_head_path_metres: 0.0,
             selected_trackers: None,
             results: [None; BONE_COUNT],
+            applied_yaw_deg: [None; BONE_COUNT],
         }
     }
 }
@@ -1460,6 +1462,47 @@ mod tests {
     }
 
     #[test]
+    fn step_recovers_the_same_heading_at_different_offsets_on_one_rigid_shin() {
+        let yaw = -1.1;
+        let basis = crate::yaw_rotation(yaw);
+        let leg = Bone::LeftLowerLeg;
+        for distance in [0.0, 0.2, 0.36] {
+            let mut step = StepMounting::default();
+            step.start_with_trackers(at(0), StepMountingAlgorithm::Enhanced, [(leg, 42)]);
+            for ms in (0..=3300).step_by(10) {
+                let t = ms as f32 / 1000.0 - 0.8;
+                let (z, a) = smooth_step_kinematics(t, 1.0, -0.61);
+                let (angle, omega, alpha) = if (0.0..=1.0).contains(&t) {
+                    let k = std::f32::consts::TAU;
+                    let (s, c) = (k * t).sin_cos();
+                    (0.25 * (1.0 - c), 0.25 * k * s, 0.25 * k * k * c)
+                } else {
+                    (0.0, 0.0, 0.0)
+                };
+                // The offset rotates with the shin: a_sensor = a_knee + α × r + ω × (ω × r).
+                let r = Rotation::<WorldSpace, WorldSpace>::from_axis_angle(Vector::X, angle)
+                    .rotate_vector(Vector::new(0.04, -distance, 0.025));
+                let w = Vector::X.scale(omega);
+                let acceleration =
+                    Vector::Z.scale(a) + Vector::X.scale(alpha).cross(r) + w.cross(w.cross(r));
+                step.observe_head_pose(at(ms), Point::new(0.0, 1.55, z), Rotation::IDENTITY);
+                step.observe_tracker_pose(42, at(ms), flexion(yaw, angle));
+                step.observe_tracker_acceleration(
+                    42,
+                    AccelerationSample {
+                        at: at(ms),
+                        acceleration: basis.rotate_vector(acceleration),
+                    },
+                );
+                step.advance(at(ms));
+            }
+            let result = step.result(leg).expect("closed stride with shin rotation");
+            assert!(result.heading_alignment.angle_between(basis) < 0.01);
+            assert!(result.stride.unwrap().error_metres < 0.015);
+        }
+    }
+
+    #[test]
     fn step_leading_limb_uses_rotation_and_displacement_and_rejects_disagreement() {
         let leg = Bone::LeftUpperLeg;
         let yaw = 135_f32.to_radians();
@@ -1584,7 +1627,7 @@ mod tests {
                     < 0.01
             );
             assert_eq!(fit.stride.is_some(), i < 4);
-            step.record_applied(i as u64, bone);
+            step.record_applied(i as u64, bone, Some(yaws[i].to_degrees()));
         }
         assert!(step.finish_application());
         assert_eq!(step.status(), StepMountingStatus::Done);
@@ -1650,9 +1693,12 @@ mod tests {
             );
             assert_eq!(step.result(bone).unwrap().stride.is_some(), bone == chest);
         }
-        step.record_applied(1, leg);
-        step.record_applied(2, chest);
-        step.record_applied(99, hand);
+        step.record_applied(1, leg, Some(-65.0));
+        step.record_applied(2, chest, Some(0.0));
+        step.record_applied(99, hand, Some(42.0));
+        assert_eq!(step.applied_yaw_deg()[leg.index()], Some(-65.0));
+        assert_eq!(step.applied_yaw_deg()[chest.index()], Some(0.0));
+        assert_eq!(step.applied_yaw_deg()[hand.index()], None);
         assert!(step.finish_application());
         assert_eq!(step.status(), StepMountingStatus::Partial);
         assert_eq!(

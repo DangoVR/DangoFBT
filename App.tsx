@@ -1592,6 +1592,7 @@ export function App(props: AppProps) {
       </MainLayout>
       <StepMountingProgressModal
         t={store.t}
+        locale={store.locale()}
         state={proportions?.stepMounting() ?? null}
         suppressed={currentRoute() === "/onboarding/mounting/step"}
         onCancel={proportions?.onCancelStepMounting}

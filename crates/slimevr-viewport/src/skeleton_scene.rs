@@ -129,13 +129,119 @@ pub(crate) fn skeleton_segments(
 #[derive(Clone, Copy)]
 pub(crate) struct LineColor {
     pub(crate) srgb: [u8; 3],
-    linear: [f32; 4],
+    pub(crate) linear: [f32; 4],
 }
 
 const fn color(srgb: [u8; 3], [r, g, b]: [f32; 3]) -> LineColor {
     LineColor {
         srgb,
         linear: [r, g, b, 1.0],
+    }
+}
+
+pub(crate) const MOUNT_STROKES: usize = 9;
+
+struct MountPlacement {
+    center: Vec3,
+    outward: Vec3,
+    axis: Vec3,
+}
+
+fn place_mount(
+    pose: &StagedSkeletonPose,
+    bone: Bone,
+    yaw_deg: f32,
+    p: &Proportions,
+) -> MountPlacement {
+    use Bone::*;
+    use math::{add, scale};
+
+    let state = &pose.bones[bone.index()];
+    let [right, axis, back] = math::rotation_columns(state.output_orientation.xyzw());
+    let foot = matches!(bone, LeftFoot | RightFoot);
+    // The foot mesh points along -Y. Its local +Y is heelward and -Z is the instep.
+    let (up, rear) = if foot {
+        (scale(back, -1.0), axis)
+    } else {
+        (axis, back)
+    };
+    let (sin, cos) = yaw_deg.to_radians().sin_cos();
+    let outward = add(scale(right, -sin), scale(rear, cos));
+    let mid = scale(add(state.head.0, state.tail.0), 0.5);
+    let radius = match bone {
+        Head => 0.15 * p.stature,
+        UpperChest | LowerChest => 0.17 * p.shoulders,
+        UpperWaist | LowerWaist => 0.15 * p.hips,
+        Hip => 0.18 * p.hips,
+        LeftUpperLeg | RightUpperLeg => 0.115 * p.hips,
+        LeftLowerLeg | RightLowerLeg => 0.08 * p.hips,
+        LeftShoulder | RightShoulder => 0.1 * p.stature,
+        LeftUpperArm | RightUpperArm => 0.07 * p.stature,
+        LeftFoot | RightFoot => 0.045 * p.stature,
+        _ => 0.06 * p.stature,
+    };
+    let anchor = if foot {
+        add(mid, scale(up, 0.075 * p.stature))
+    } else {
+        mid
+    };
+    let center = add(anchor, scale(outward, radius));
+    MountPlacement {
+        center,
+        outward,
+        axis,
+    }
+}
+
+pub(crate) fn mount_strokes(
+    pose: &StagedSkeletonPose,
+    height: f32,
+    eye: Vec3,
+    mut draw: impl FnMut([Vec3; 2], LineColor, f32),
+) {
+    use math::{add, scale, sub};
+
+    const INK: LineColor = color([12, 24, 40], [0.003_677, 0.009_134, 0.021_219]);
+    const CASE: LineColor = color([74, 231, 255], [0.068_478, 0.799_103, 1.0]);
+    const POINTER: LineColor = color([255, 209, 71], [1.0, 0.637_597, 0.063_01]);
+    let mut proportions = None;
+    for (bone, mount) in Bone::ALL.into_iter().zip(&pose.mounts) {
+        let Some(mount) = *mount else { continue };
+        let p = proportions.get_or_insert_with(|| Proportions::new(pose, height));
+        let MountPlacement {
+            center,
+            outward,
+            axis,
+        } = place_mount(pose, bone, mount, p);
+        let view = sub(eye, center);
+        let tip = add(center, scale(outward, 0.105));
+        let base = add(center, scale(outward, 0.073));
+        // Keep the chevron broadside to the camera, shrinking it for end-on arrows.
+        let wing = scale(
+            math::cross(view, outward),
+            0.023 / math::length(view).max(0.001),
+        );
+        let half = scale(axis, 0.014);
+        let case = [sub(center, half), add(center, half)];
+        let face = if math::dot(view, outward) >= 0.0 {
+            POINTER
+        } else {
+            INK
+        };
+        let strokes: [_; MOUNT_STROKES] = [
+            ([center, tip], INK, 2.4),
+            ([sub(base, wing), tip], INK, 2.4),
+            ([add(base, wing), tip], INK, 2.4),
+            ([center, tip], POINTER, 1.15),
+            ([sub(base, wing), tip], POINTER, 1.15),
+            ([add(base, wing), tip], POINTER, 1.15),
+            (case, INK, 5.0),
+            (case, CASE, 3.5),
+            ([center, center], face, 1.8),
+        ];
+        for (points, color, radius) in strokes {
+            draw(points, color, radius);
+        }
     }
 }
 
@@ -433,6 +539,42 @@ mod tests {
     use super::*;
     use crate::math::{assert_near, mul_vec4};
     use crate::test_pose::t_pose;
+
+    #[test]
+    fn mount_heading_tracks_the_bone_in_the_wearers_frame() {
+        use Bone::*;
+        let mut pose = t_pose();
+        let p = Proportions::new(&pose, REFERENCE_HEIGHT_M);
+        for (bone, yaw, expected) in [
+            (Hip, 0.0, [0.0, 0.0, 1.0]),
+            (Hip, 90.0, [-1.0, 0.0, 0.0]),
+            (Hip, -90.0, [1.0, 0.0, 0.0]),
+            (Hip, 180.0, [0.0, 0.0, -1.0]),
+            (LeftUpperArm, 90.0, [0.0, 1.0, 0.0]),
+            (RightLowerArm, -90.0, [0.0, 1.0, 0.0]),
+            (LeftFoot, 180.0, [0.0, 0.0, -1.0]),
+            (RightFoot, 0.0, [0.0, 0.0, 1.0]),
+        ] {
+            let placement = place_mount(&pose, bone, yaw, &p);
+            assert_near(math::dot(placement.outward, expected), 1.0);
+            let state = pose.bones[bone.index()];
+            let mid = math::scale(math::add(state.head.0, state.tail.0), 0.5);
+            let offset = math::sub(placement.center, mid);
+            assert!(math::dot(offset, expected) > 0.04);
+            if matches!(bone, LeftFoot | RightFoot) {
+                assert!(offset[1] > 0.06);
+            }
+        }
+
+        let arm = LeftUpperArm.index();
+        let before = pose;
+        pose.mounts[arm] = Some(90.0);
+        assert!(!before.visually_matches(&pose));
+        pose.bones[arm] = pose.bones[LeftUpperLeg.index()];
+        let lowered = place_mount(&pose, LeftUpperArm, 90.0, &p);
+        assert_near(lowered.outward[0], -1.0);
+        assert_near(lowered.center[0], pose.bones[arm].head.0[0] - 0.07);
+    }
 
     #[test]
     fn t_pose_meshes_are_finite_with_correct_winding() {

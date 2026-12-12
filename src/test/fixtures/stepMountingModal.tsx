@@ -18,6 +18,7 @@ function StepMountingModalFixture() {
     <View testID="step-mounting-fixture" class="flex-1 p-2">
       <StepMountingProgressModal
         t={t}
+        locale="en"
         state={state()}
         suppressed={suppressed()}
         onCancel={() => state.set({ status: "Canceled" })}

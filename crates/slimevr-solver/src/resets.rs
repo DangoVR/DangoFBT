@@ -32,6 +32,13 @@ impl Default for TrackerCalibration {
 }
 
 impl TrackerCalibration {
+    /// Signed mounting twist, independent of heading resets and live drift correction.
+    #[must_use]
+    pub fn mounting_yaw_deg(self) -> Option<f32> {
+        let [_, y, _, w] = self.heading_alignment.xyzw();
+        (y * y + w * w > f32::EPSILON).then(|| wrap_signed_pi(2.0 * y.atan2(w)).to_degrees())
+    }
+
     /// Applies session calibration and an optional world-space `+Y` heading correction `yaw_rad`.
     pub fn calibrated(self, raw: RawRotation, yaw_rad: f32) -> Orientation {
         let raw = raw.attitude().into_space();
@@ -391,7 +398,11 @@ impl ResetsManager {
                             baseline.calibration = tracker.calibration;
                         }
                         if let (Some(id), Some(bone)) = (tracker.tracker_id, tracker.bone) {
-                            self.step_mounting.record_applied(id, bone);
+                            self.step_mounting.record_applied(
+                                id,
+                                bone,
+                                tracker.calibration.mounting_yaw_deg(),
+                            );
                         }
                     }
                 }
@@ -1287,6 +1298,26 @@ mod tests {
             yaw_smoothing: None,
             mounting_applied: false,
         }
+    }
+
+    #[test]
+    fn mounting_twist_ignores_heading_correction_and_quaternion_sign() {
+        for deg in [-150.0_f32, -90.0, 0.0, 90.0, 171.0] {
+            let q = crate::yaw_rotation(deg.to_radians()).xyzw();
+            for xyzw in [q, q.map(|c| -c)] {
+                let calibration = TrackerCalibration {
+                    heading_alignment: Basis::try_from_xyzw(xyzw).unwrap(),
+                    heading_correction: crate::yaw_rotation(0.8),
+                    ..TrackerCalibration::default()
+                };
+                assert!((calibration.mounting_yaw_deg().unwrap() - deg).abs() < 0.0001);
+            }
+        }
+        let undefined = TrackerCalibration {
+            heading_alignment: Basis::from_axis_angle(Vector::X, PI),
+            ..TrackerCalibration::default()
+        };
+        assert_eq!(undefined.mounting_yaw_deg(), None);
     }
 
     #[test]

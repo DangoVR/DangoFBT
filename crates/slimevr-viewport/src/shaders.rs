@@ -91,9 +91,10 @@ fn fs_main_srgb_premul(input: VertexOut) -> @location(0) vec4<f32> {
 }
 ";
 
-/// Four-logical-pixel line segments with round antialiased ends.
+/// Line segments with round antialiased ends.
 ///
-/// Each instance supplies two positions and two linear RGBA colors, in that order.
+/// Each instance supplies two positions, two linear RGBA colors and an overlay radius.
+/// A zero radius selects scene depth and the camera's default stroke width.
 /// Draw six procedural vertices as a triangle list per instance, with alpha blending.
 pub const LINE_SEGMENT_WGSL: &str = r"
 struct Camera {
@@ -110,6 +111,7 @@ struct Line {
     @location(1) end: vec3<f32>,
     @location(2) start_color: vec4<f32>,
     @location(3) end_color: vec4<f32>,
+    @location(4) overlay_radius: f32,
 };
 
 struct VertexOut {
@@ -118,6 +120,7 @@ struct VertexOut {
     @location(1) @interpolate(flat) length_px: f32,
     @location(2) @interpolate(flat) start_color: vec4<f32>,
     @location(3) @interpolate(flat) end_color: vec4<f32>,
+    @location(4) @interpolate(flat) half_w: f32,
 };
 
 @vertex
@@ -154,12 +157,14 @@ fn vs_main(line: Line, @builtin(vertex_index) vertex: u32) -> VertexOut {
         vec2<f32>(-1.0, 1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0)
     );
     let corner = corners[vertex];
-    let half_w = max(camera.line_half_width, 0.5) * camera.scale_factor;
-    let cap_extent = half_w + 0.5;
+    let overlay = line.overlay_radius > 0.0;
+    out.half_w = select(max(camera.line_half_width, 0.5), line.overlay_radius, overlay) * camera.scale_factor;
+    let cap_extent = out.half_w + 0.5;
     let xy_offset = (corner.x * tangent + corner.y * perpendicular) * cap_extent;
     let is_end = corner.x > 0.0;
     let end_clip = select(a, b, is_end);
     out.clip = vec4<f32>(end_clip.xy + xy_offset / half_viewport * end_clip.w, end_clip.zw);
+    if overlay { out.clip.z = 0.0; }
     out.local_px = vec2<f32>(select(0.0, extent, is_end), 0.0) + corner * cap_extent;
     out.length_px = extent;
     out.start_color = mix(line.start_color, line.end_color, lo);
@@ -177,8 +182,7 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
 fn shade_line(input: VertexOut) -> vec4<f32> {
     let x = clamp(input.local_px.x, 0.0, input.length_px);
     let distance_px = length(vec2<f32>(input.local_px.x - x, input.local_px.y));
-    let half_w = max(camera.line_half_width, 0.5) * camera.scale_factor;
-    let coverage = clamp(half_w + 0.5 - distance_px, 0.0, 1.0);
+    let coverage = clamp(input.half_w + 0.5 - distance_px, 0.0, 1.0);
     if coverage == 0.0 { discard; }
     let weight = x / max(input.length_px, 0.0001);
     let color = mix(input.start_color, input.end_color, weight);

@@ -54,7 +54,7 @@ function StepMountingFixture() {
         <StepMountingPage store={store} router={router} alonePage={standalone()} mountingAvailability={availability()}
           stepMounting={state()} onCancelStepMounting={cancel} onNext={() => continued.set(true)} />
       </If>
-      <StepMountingProgressModal t={store.t} state={state()} suppressed={surface() === "page"} onCancel={cancel}
+      <StepMountingProgressModal t={store.t} locale={store.locale()} state={state()} suppressed={surface() === "page"} onCancel={cancel}
         onRetry={async () => { await store.requestReset({ kind: "MountingStep" }); }} />
       <If when={continued()}><Text testID="step-mounting-continued">Continued</Text></If>
     </View>

@@ -2,8 +2,9 @@
 
 use std::time::{Duration, Instant};
 
-use slimevr_domain::PoseFrame;
+use slimevr_domain::{BONE_COUNT, PoseFrame};
 use slimevr_host::EngineHandle;
+use slimevr_state::TrackerSummary;
 pub use slimevr_viewport::frame::{ViewportMemoryBudget, ViewportRenderPath, ViewportTargetSpec};
 use slimevr_viewport::guide::GuideMotion;
 use slimevr_viewport::{CameraPreset, ImuModelKind, SkeletonStyle, StagedSkeletonPose};
@@ -363,27 +364,24 @@ impl ViewportPresenter {
     /// Synchronously seeds the initial pose from the running host on mount so Frame 1 renders
     /// the live skeleton immediately without jumping from a default rest pose on Frame 2.
     pub fn seed_from_engine(&mut self, engine: &EngineHandle) -> bool {
-        engine.with_latest_pose(|frame| self.seed_pose(frame))
+        stage_live_pose(&mut self.staged, engine)
     }
 
     /// Synchronously seeds an initial pose without arming the 40 Hz refresh throttle.
     pub fn seed_pose(&mut self, pose: Option<&PoseFrame>) -> bool {
-        stage_pose_if_visually_changed(&mut self.staged, pose)
+        stage_pose_if_visually_changed(&mut self.staged, pose, [None; BONE_COUNT])
     }
 
     /// Stages directly from the running host, dropping the engine borrow before returning.
     ///
-    /// Returns `false` (while updating `sequence`) if all 61 rendered bones remain visually
-    /// indistinguishable from the previously staged pose, avoiding redundant GPU passes at rest.
+    /// Updates `sequence` without redrawing if neither bones nor tracker mounts changed visually.
     pub fn refresh_from_engine(
         &mut self,
         generation: Generation,
         now: Instant,
         engine: &EngineHandle,
     ) -> bool {
-        self.refresh(generation, now, |staged| {
-            engine.with_latest_pose(|frame| stage_pose_if_visually_changed(staged, frame))
-        })
+        self.refresh(generation, now, |staged| stage_live_pose(staged, engine))
     }
 
     /// Stages a frame from a caller-owned source using the same 40 Hz surface clock.
@@ -422,28 +420,61 @@ fn stage_pose(staged: &mut Option<StagedSkeletonPose>, pose: Option<&PoseFrame>)
     true
 }
 
+type Mounts = [Option<f32>; BONE_COUNT];
+
+fn tracker_mounts(trackers: &[TrackerSummary]) -> Mounts {
+    let mut mounts = [None; BONE_COUNT];
+    for row in trackers {
+        if let (Some(bone), Some(yaw_deg)) = (row.assigned_bone, row.mounting_yaw_deg)
+            && row.status.active() == Some(slimevr_domain::ActiveStatus::Ok)
+            && !row.fallback_active
+        {
+            mounts[bone.index()] = Some(yaw_deg);
+        }
+    }
+    mounts
+}
+
+fn stage_live_pose(staged: &mut Option<StagedSkeletonPose>, engine: &EngineHandle) -> bool {
+    let mounts = tracker_mounts(&engine.overview_snapshot().trackers);
+    engine.with_latest_pose(|frame| stage_pose_if_visually_changed(staged, frame, mounts))
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+pub(crate) fn skeleton_changed(engine: &EngineHandle, prev: Option<&StagedSkeletonPose>) -> bool {
+    engine.with_latest_pose(|frame| {
+        frame.is_some_and(|next| prev.is_none_or(|p| !p.visually_matches_bones(&next.bones)))
+    }) || prev.is_some_and(|p| p.mounts != tracker_mounts(&engine.overview_snapshot().trackers))
+}
+
 fn stage_pose_if_visually_changed(
     staged: &mut Option<StagedSkeletonPose>,
     pose: Option<&PoseFrame>,
+    mounts: Mounts,
 ) -> bool {
-    match (staged.as_mut(), pose) {
-        (None, None) | (Some(_), None) => false,
-        (Some(prev), Some(next)) => {
-            if prev.sequence == next.sequence {
-                return false;
-            }
-            if prev.visually_matches_bones(&next.bones) {
-                prev.sequence = next.sequence;
-                return false;
-            }
-            *prev = StagedSkeletonPose::from_pose_frame(next);
-            true
-        }
-        (_, next) => {
-            *staged = next.map(StagedSkeletonPose::from_pose_frame);
-            true
+    let Some(prev) = staged else {
+        *staged = pose.map(|frame| StagedSkeletonPose {
+            sequence: frame.sequence,
+            bones: frame.bones,
+            mounts,
+        });
+        return staged.is_some();
+    };
+    // A missed pose pin keeps the last skeleton, but its trackers can still disconnect.
+    let mut changed = prev.mounts != mounts;
+    if changed {
+        prev.mounts = mounts;
+    }
+    if let Some(next) = pose
+        && prev.sequence != next.sequence
+    {
+        prev.sequence = next.sequence;
+        if !prev.visually_matches_bones(&next.bones) {
+            prev.bones = next.bones;
+            changed = true;
         }
     }
+    changed
 }
 
 #[cfg(test)]
@@ -515,6 +546,57 @@ mod tests {
             }; BONE_COUNT],
             head_position: None,
         }
+    }
+
+    #[test]
+    fn stationary_skeleton_tracks_mount_changes_and_removal() {
+        use slimevr_domain::{
+            ActiveStatus, Bone, HardwareTrackerId, TrackerIdentity, TrackerStatus,
+        };
+        use slimevr_state::TrackerRegistry;
+
+        let mut registry = TrackerRegistry::default();
+        let key = registry.register(
+            TrackerIdentity::Persistent(HardwareTrackerId::Udp {
+                device_mac_or_host: "imu".into(),
+                sensor_index: 0,
+            }),
+            Revision(1),
+        );
+        let mut row = registry.remove(key).unwrap();
+        row.assigned_bone = Some(Bone::LeftLowerLeg);
+        row.status = TrackerStatus::Active(ActiveStatus::Ok);
+        row.mounting_yaw_deg = Some(90.0);
+        let mounts = |row: &TrackerSummary| tracker_mounts(std::slice::from_ref(row));
+        let mut staged = None;
+        let frame = pose(1);
+        let mut update = |frame, row: &TrackerSummary| {
+            stage_pose_if_visually_changed(&mut staged, frame, mounts(row))
+        };
+        assert!(!update(None, &row));
+        assert!(update(Some(&frame), &row));
+        assert!(!update(Some(&frame), &row));
+        row.mounting_yaw_deg = Some(0.0);
+        assert!(update(Some(&frame), &row));
+        let mut expected = [None; BONE_COUNT];
+        expected[Bone::LeftLowerLeg.index()] = Some(0.0);
+        assert_eq!(staged.as_ref().unwrap().mounts, expected);
+
+        row.fallback_active = true;
+        assert_eq!(mounts(&row), tracker_mounts(&[]));
+        row.fallback_active = false;
+        row.status = TrackerStatus::Active(ActiveStatus::TimedOut);
+        assert_eq!(mounts(&row), [None; BONE_COUNT]);
+        row.status = TrackerStatus::Disconnected;
+        assert!(stage_pose_if_visually_changed(
+            &mut staged,
+            None,
+            mounts(&row)
+        ));
+        assert_eq!(staged.unwrap().mounts, [None; BONE_COUNT]);
+        row.status = TrackerStatus::Active(ActiveStatus::Ok);
+        row.mounting_yaw_deg = None;
+        assert_eq!(mounts(&row), [None; BONE_COUNT]);
     }
 
     #[test]

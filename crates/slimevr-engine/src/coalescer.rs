@@ -268,6 +268,7 @@ mod tests {
             total_packets_lost: None,
             continuous_calibration_yaw_deg: None,
             continuous_calibration_sigma_deg: None,
+            mounting_yaw_deg: None,
             mounting_mismatch_deg: None,
             continuous_calibration_locked: false,
             drift_rate_deg_per_min: None,

@@ -83,6 +83,76 @@ fn assignment_and_mounting_persist_without_accepting_stale_profile_epoch() {
 }
 
 #[test]
+fn mounting_angle_updates_without_samples_and_expires_on_clear_or_reassignment() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    let ch = channel(1, 0);
+    let id = HardwareTrackerId::HidRadioV3 {
+        hardware_id: [5; 8],
+    };
+    core.register_settings_profile("other".into(), SettingsProfile::default());
+    admit(&mut ring, 0, open(ch, TransportOrigin::HidV3));
+    admit(&mut ring, 0, registered(ch, id, None));
+    core.advance(ring.seal(ms(0)), &mut out);
+    let initial = &core.project_overview().trackers[0];
+    assert_eq!(initial.mounting_yaw_deg, None);
+    let tracker = initial.key;
+    let mut revision = initial.row_revision;
+    let mut apply = |at, cmd, expected: Option<f32>| {
+        admit(&mut ring, at, command(at, cmd));
+        core.advance(ring.seal(ms(at)), &mut out);
+        let row = &core.project_overview().trackers[0];
+        assert!(row.row_revision > revision);
+        revision = row.row_revision;
+        match expected {
+            Some(deg) => assert!((row.mounting_yaw_deg.unwrap() - deg).abs() < 0.001),
+            None => assert_eq!(row.mounting_yaw_deg, None),
+        }
+    };
+    let manual = |deg: f32| Command::ManualMounting {
+        tracker,
+        mounting: Rotation::from_euler_yxz(0.0, deg.to_radians(), 0.0),
+    };
+    apply(
+        1,
+        Command::AssignTracker {
+            tracker,
+            epoch: ProfileEpoch(0),
+            bone: Some(Bone::Hip),
+        },
+        None,
+    );
+    apply(2, manual(-76.0), Some(-76.0));
+    apply(
+        3,
+        Command::SwitchSettingsProfile("other".into()),
+        Some(-76.0),
+    );
+    apply(4, Command::Reset(ResetKind::ClearMounting), None);
+    apply(5, manual(0.0), Some(0.0));
+    apply(
+        6,
+        Command::AssignTracker {
+            tracker,
+            epoch: ProfileEpoch(1),
+            bone: Some(Bone::UpperChest),
+        },
+        None,
+    );
+    apply(7, manual(42.0), Some(42.0));
+    admit(
+        &mut ring,
+        8,
+        sample_pose(ch, 8, None, Some(slimevr_domain::Point::new(0.0, 1.0, 0.0))),
+    );
+    core.advance(ring.seal(ms(8)), &mut out);
+    let positional = &core.project_overview().trackers[0];
+    assert_eq!(positional.mounting_yaw_deg, None);
+    assert!(positional.row_revision > revision);
+}
+
+#[test]
 fn driver_hmd_applies_rotated_intended_bone_offset_and_persists_edits() {
     let mut ring = AdmissionRing::new(16, 4);
     let mut core = engine();
@@ -673,6 +743,14 @@ fn save_mounting_reset_persists_per_tracker_id_across_restart() {
         .unwrap();
     assert_eq!(same_row.assigned_bone, Some(Bone::Hip));
     assert_eq!(other_row.assigned_bone, None);
+    let before_restart = core.project_overview();
+    let hip = before_restart
+        .trackers
+        .iter()
+        .find(|row| row.key == hip_key)
+        .unwrap();
+    assert!((same_row.mounting_yaw_deg.unwrap() - hip.mounting_yaw_deg.unwrap()).abs() < 0.001);
+    assert_eq!(other_row.mounting_yaw_deg, None);
     assert_ne!(saved_rot, [0.0, 0.0, 0.0, 1.0]);
     assert_ne!(
         same_row.rotation_deg, other_row.rotation_deg,

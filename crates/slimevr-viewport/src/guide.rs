@@ -65,7 +65,7 @@ impl GuideMotion {
             Point::<WorldSpace>::new(0.0, RIG.upper_leg + RIG.lower_leg + RIG.foot_distance, 0.0);
         let mut torso = Turn::IDENTITY;
         let mut foot = Turn::IDENTITY;
-        let mut arms = [0.0; 2];
+        let mut arm_pitch = 0.0;
         match self {
             Self::Stand => {}
             Self::Step => {
@@ -80,13 +80,11 @@ impl GuideMotion {
                 hip.0[1] -= 0.045 * split;
                 hip.0[0] =
                     0.075 * (ease(t, 0.02, 0.22) - 2.0 * ease(t, 0.32, 0.68) + ease(t, 0.78, 0.98));
-                arms = [-0.25 * split, 0.32 * split];
             }
             Self::Bend => {
                 hip.0[1] -= 0.19 * amount;
                 hip.0[2] += 0.115 * amount;
                 torso = pitch(-0.25 * amount);
-                arms = [0.52 * amount; 2];
             }
             Self::Heels => {
                 foot = pitch(-0.58 * amount);
@@ -96,7 +94,7 @@ impl GuideMotion {
                 hip = hip + lift;
                 ankles = [ankles[0] + lift; 2];
             }
-            Self::Arms => arms = [FRAC_PI_2 * amount; 2],
+            Self::Arms => arm_pitch = FRAC_PI_2 * amount,
             Self::Lean | Self::HingeShift => {
                 let angle = if self == Self::Lean {
                     0.47 * amount
@@ -121,8 +119,8 @@ impl GuideMotion {
             Turn::from_axis_angle(Vector::Z, side * 0.12)
                 * pitch(angle).into_space::<BoneSpace, BoneSpace>()
         };
-        let left = arm(arms[0], -1.0);
-        let right = arm(arms[1], 1.0);
+        let left = arm(arm_pitch, -1.0);
+        let right = arm(arm_pitch, 1.0);
         let mut bones = [BoneState::DEFAULT; BONE_COUNT];
         for bone in Bone::ALL {
             let origin = bone.parent().map_or(head, |parent| {
@@ -157,7 +155,11 @@ impl GuideMotion {
         }
         // Unlike a live engine frame, a clip has a stable identity at each sample time.
         let sequence = ((self as u64 + 1) << 32) | u64::from(t.to_bits());
-        StagedSkeletonPose { sequence, bones }
+        StagedSkeletonPose {
+            sequence,
+            bones,
+            mounts: [None; BONE_COUNT],
+        }
     }
 }
 
@@ -236,6 +238,10 @@ mod tests {
         assert!(flat.output_orientation.rotate_vector(forward).0[2] < -0.99);
         assert!(raised.output_orientation.rotate_vector(forward).0[1] < -0.5);
         for (hand, shoulder) in [(LeftHand, LeftShoulder), (RightHand, RightShoulder)] {
+            for motion in [Stand, Step, Bend] {
+                let down = peak(motion, hand).tail - peak(motion, shoulder).tail;
+                assert!(down.0[1] < -0.58 && down.0[2].abs() < 1e-5);
+            }
             let reach = peak(Arms, hand).tail - peak(Arms, shoulder).tail;
             assert!(reach.0[1].abs() < 1e-5 && reach.0[2] < -0.6);
         }

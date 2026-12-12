@@ -671,7 +671,7 @@ function TrackerTableRow(props: TableRowProps) {
             onPress={() => props.router.navigate(trackerRoute(row().key))}
           >
             <View style={colStyle("name")}>
-              <TrackerIdentityCell tracker={row()} details={details()} warning={warning()} developerMode={props.developerMode} t={props.store.t} />
+              <TrackerIdentityCell tracker={row()} details={details()} warning={warning()} developerMode={props.developerMode} t={props.store.t} locale={props.store.locale()} />
             </View>
             <Each of={props.orderedColumns} key={(colId) => colId}>
               {(colId) => renderDataCell(colId())}

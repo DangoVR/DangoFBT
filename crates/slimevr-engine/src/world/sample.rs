@@ -1169,7 +1169,12 @@ impl World {
                 self.trackers
                     .set_facts(key, facts)
                     .expect("registered positional tracker");
-                self.changed();
+                let revision = self.changed();
+                let row = self
+                    .trackers
+                    .telemetry_mut(key)
+                    .expect("registered positional tracker");
+                *row.row_revision = revision;
             }
         }
         let row = self.trackers.get(key).expect("registered sample tracker");
@@ -1264,6 +1269,7 @@ impl World {
             step_mounting_lifecycle: self.calibration.resets.lifecycle(),
             step_mounting_status: self.calibration.resets.step_mounting.status(),
             step_progress: self.calibration.resets.step_mounting.progress(),
+            step_applied_yaw_deg: *self.calibration.resets.step_mounting.applied_yaw_deg(),
             step_attempt_id: self.calibration.step_attempt_id,
             step_mounting_needs_full: !self.step_mounting_available(self.last_engine_at),
             step_has_positional_head: self.step_has_positional_head(self.last_engine_at),
@@ -1409,7 +1415,7 @@ impl World {
 
     pub(crate) fn project_overview(&self) -> (OverviewSnapshot, crate::ChecklistSnapshot) {
         let checklist = self.evaluate_checklist();
-        let overview = OverviewBuilder {
+        let mut overview = OverviewBuilder {
             accepted_revision: self.revisions.accepted_revision,
             applied_revision: self.revisions.accepted_revision,
             durable_revision: self.revisions.durable_revision,
@@ -1422,6 +1428,13 @@ impl World {
             last_reset: self.calibration.last_reset,
         }
         .build(&self.trackers, &self.dongles);
+        for row in &mut overview.trackers {
+            if self.trackers.has_active_mounting(row.key)
+                && let Some(input) = self.inputs.get(&row.key)
+            {
+                row.mounting_yaw_deg = input.calibration.mounting_yaw_deg();
+            }
+        }
         (overview, checklist)
     }
 

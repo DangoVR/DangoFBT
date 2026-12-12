@@ -51,6 +51,7 @@ impl World {
             self.calibration.resets.step_mounting.status(),
             self.calibration.resets.step_mounting.progress(),
         );
+        let previous_epoch = self.profiles.epoch;
         let change = self.execute_command(at, ticket_id, command, solver, sink);
         if previous
             != (
@@ -71,6 +72,15 @@ impl World {
                 };
             }
             self.revisions.accepted_revision = self.changed();
+            if self.profiles.epoch != previous_epoch {
+                for &key in self.inputs.keys() {
+                    if self.trackers.has_active_mounting(key)
+                        && let Some(row) = self.trackers.telemetry_mut(key)
+                    {
+                        *row.row_revision = self.revisions.accepted_revision;
+                    }
+                }
+            }
             if change == Change::Persistent {
                 self.schedule_save(self.revisions.accepted_revision, sink);
             }

@@ -3,7 +3,7 @@
 use crate::StagedSkeletonPose;
 use crate::camera::OrbitCamera;
 use crate::math::{self, Mat4, Vec3};
-use crate::skeleton_scene::{SKELETON_LINE_WIDTH, skeleton_segments};
+use crate::skeleton_scene::{SKELETON_LINE_WIDTH, mount_strokes, skeleton_segments};
 
 /// Physical framebuffer dimensions and the conversion from logical to physical pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -192,10 +192,31 @@ pub fn render_skeleton_preview_rgba_into(
     frame.pixels.truncate(bytes);
     frame.pixels.fill(0);
     frame.pixels.resize(bytes, 0);
-    if bytes == 0 {
+    draw_skeleton_strokes(pose, camera, target, frame, true);
+}
+
+/// Composites the same mount glyphs onto a software-rendered solid skeleton.
+pub fn overlay_tracker_mounts(
+    pose: &StagedSkeletonPose,
+    camera: &OrbitCamera,
+    target: ViewportTargetSpec,
+    frame: &mut RgbaFrame,
+) {
+    draw_skeleton_strokes(pose, camera, target, frame, false);
+}
+
+fn draw_skeleton_strokes(
+    pose: &StagedSkeletonPose,
+    camera: &OrbitCamera,
+    target: ViewportTargetSpec,
+    frame: &mut RgbaFrame,
+    wireframe: bool,
+) {
+    let width = frame.width as usize;
+    let height = frame.height as usize;
+    if width == 0 || height == 0 {
         return;
     }
-
     let scale = if target.scale_factor.is_finite() && target.scale_factor > 0.0 {
         target.scale_factor
     } else {
@@ -204,18 +225,26 @@ pub fn render_skeleton_preview_rgba_into(
     let radius = 0.5 * SKELETON_LINE_WIDTH * scale;
     let half_viewport = [width as f32 * 0.5, height as f32 * 0.5];
     let view_projection = camera.view_projection_matrix(half_viewport[0] / half_viewport[1]);
-    let limits = half_viewport.map(|half| 1.0 + (radius + 0.5) / half);
+    let limits = half_viewport.map(|half| 1.0 + (5.0 * scale + 0.5) / half);
     let mut raster = Raster {
         pixels: &mut frame.pixels,
         width,
         height,
         radius,
     };
-    for (points, color) in skeleton_segments(pose) {
-        if let Some(endpoints) = project(points, &view_projection, half_viewport, limits) {
-            raster.line(endpoints, color.srgb);
+    if wireframe {
+        for (points, color) in skeleton_segments(pose) {
+            if let Some(endpoints) = project(points, &view_projection, half_viewport, limits) {
+                raster.line(endpoints, color.srgb);
+            }
         }
     }
+    mount_strokes(pose, 0.0, camera.position(), |points, color, radius| {
+        if let Some(endpoints) = project(points, &view_projection, half_viewport, limits) {
+            raster.radius = radius * scale;
+            raster.line(endpoints, color.srgb);
+        }
+    });
 }
 
 fn project(
@@ -349,6 +378,30 @@ fn blend(pixel: &mut [u8], rgb: [u8; 3], alpha: u8) {
 mod tests {
     use super::*;
     use crate::test_pose::t_pose;
+
+    #[test]
+    fn software_preview_draws_mounts_over_bones_and_clears_removed_trackers() {
+        let mut pose = t_pose();
+        let camera = OrbitCamera::default();
+        let target = ViewportTargetSpec {
+            width: 320,
+            height: 400,
+            scale_factor: 1.0,
+        };
+        let plain = render_skeleton_preview_rgba(&pose, &camera, target);
+        let hip = slimevr_domain::Bone::Hip.index();
+        pose.mounts[hip] = Some(90.0);
+        let mut wire = render_skeleton_preview_rgba(&pose, &camera, target);
+        let mut overlay = plain.clone();
+        overlay_tracker_mounts(&pose, &camera, target, &mut overlay);
+        assert_eq!(wire.pixels, overlay.pixels);
+        for color in [[74, 231, 255, 255], [255, 209, 71, 255]] {
+            assert!(wire.pixels.as_chunks::<4>().0.contains(&color));
+        }
+        pose.mounts[hip] = None;
+        render_skeleton_preview_rgba_into(&pose, &camera, target, &mut wire);
+        assert_eq!(wire.pixels, plain.pixels);
+    }
 
     #[test]
     fn software_preview_projects_the_default_and_orbited_t_pose() {

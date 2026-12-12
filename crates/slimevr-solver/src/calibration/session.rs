@@ -548,10 +548,17 @@ impl StepMounting {
         };
     }
 
-    pub fn record_applied(&mut self, tracker_id: u64, bone: Bone) {
+    pub fn record_applied(&mut self, tracker_id: u64, bone: Bone, yaw_deg: Option<f32>) {
         if self.selected_tracker(bone) == Some(tracker_id) && self.result(bone).is_some() {
             self.progress.bones[bone.index()] = Some(StepIssue::Applied);
+            self.applied_yaw_deg[bone.index()] = yaw_deg;
         }
+    }
+
+    /// The total alignment at write time, not the incremental fit or a later manual edit.
+    #[must_use]
+    pub const fn applied_yaw_deg(&self) -> &[Option<f32>; BONE_COUNT] {
+        &self.applied_yaw_deg
     }
 
     pub fn finish_application(&mut self) -> bool {

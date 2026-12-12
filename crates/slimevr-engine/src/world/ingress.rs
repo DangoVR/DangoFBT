@@ -812,7 +812,10 @@ impl World {
         }
         self.invalidate_continuous_calibration_drift(key);
         if self.trackers.mark_needs_full_reset(key) || rollback_mounting {
-            self.changed();
+            let revision = self.changed();
+            if rollback_mounting && let Some(row) = self.trackers.telemetry_mut(key) {
+                *row.row_revision = revision;
+            }
         }
         self.sync_bone(assigned_bone, solver);
     }

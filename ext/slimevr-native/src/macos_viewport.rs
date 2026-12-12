@@ -414,11 +414,7 @@ impl MacViewportState {
                 let prev = self
                     .generation
                     .and_then(|id| self.presenter.staged_pose(id));
-                engine.with_latest_pose(|frame| match (prev, frame) {
-                    (None, None) | (Some(_), None) => false,
-                    (Some(p), Some(n)) => !p.visually_matches_bones(&n.bones),
-                    (None, Some(_)) => true,
-                })
+                crate::viewport_presenter::skeleton_changed(&engine, prev)
             }
             Scene::Imu => self.refresh_imu(&engine),
         }
@@ -958,7 +954,11 @@ fn t_pose() -> StagedSkeletonPose {
         let orientation = Rotation::from_two_vectors(Vector::new(0.0, -1.0, 0.0), direction);
         bones[bone.index()] = BoneState::new(head, head + direction, orientation);
     }
-    StagedSkeletonPose { sequence: 0, bones }
+    StagedSkeletonPose {
+        sequence: 0,
+        bones,
+        mounts: [None; BONE_COUNT],
+    }
 }
 
 fn imu_camera() -> OrbitCamera {

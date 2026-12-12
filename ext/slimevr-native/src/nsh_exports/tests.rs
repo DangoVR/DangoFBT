@@ -39,11 +39,14 @@ fn step_mounting_wire_preserves_pending_and_applied_body_parts() {
     };
     progress.bones[Bone::LeftUpperLeg.index()] = Some(StepIssue::Applied);
     progress.bones[Bone::RightUpperLeg.index()] = Some(StepIssue::Weak);
+    let mut angles = [None; slimevr_domain::BONE_COUNT];
+    angles[Bone::LeftUpperLeg.index()] = Some(-71.25);
     let value = step_mounting_json(
         ResetLifecycle::Done,
         StepMountingStatus::Partial,
         4,
         progress,
+        &angles,
         true,
     );
     assert_eq!(value["status"], "Partial");
@@ -53,8 +56,8 @@ fn step_mounting_wire_preserves_pending_and_applied_body_parts() {
     assert_eq!(
         value["bones"],
         json!([
-            {"bone": "LeftUpperLeg", "issue": "Applied"},
-            {"bone": "RightUpperLeg", "issue": "Weak"},
+            {"bone": "LeftUpperLeg", "issue": "Applied", "mountingYawDeg": -71.25},
+            {"bone": "RightUpperLeg", "issue": "Weak", "mountingYawDeg": null},
         ])
     );
     assert_eq!(
@@ -63,6 +66,7 @@ fn step_mounting_wire_preserves_pending_and_applied_body_parts() {
             StepMountingStatus::ErrorHeadTracking,
             5,
             StepProgress::default(),
+            &[None; slimevr_domain::BONE_COUNT],
             false,
         )["status"],
         "ErrorHeadTracking"
@@ -135,6 +139,7 @@ fn overview_json_round_trip() {
         total_packets_lost: Some(4),
         continuous_calibration_yaw_deg: Some(6.25),
         continuous_calibration_sigma_deg: Some(1.75),
+        mounting_yaw_deg: Some(-73.5),
         mounting_mismatch_deg: Some(11.5),
         continuous_calibration_locked: true,
         warmup_state: slimevr_state::TrackerWarmupState::Unknown,
@@ -186,6 +191,7 @@ fn overview_json_round_trip() {
         "status": { "kind": "Active", "status": "TimedOut" },
         "tps": 61, "batteryPct": 0.75, "batteryVolts": 3.75, "batteryRuntimeUs": 91_560_000_000_i64, "tempC": null,
         "rssiDbm": -44, "pingMs": 8, "continuousCalibrationYawDeg": 6.25, "continuousCalibrationSigmaDeg": 1.75, "mountingMismatchDeg": 11.5,
+        "mountingYawDeg": -73.5,
         "rotationDeg": [1.0, -2.5, 3.25], "rawRotationDeg": [1.5, -2.0, 3.0],
         "rotationXyzw": [0.0, 0.0, 0.0, 1.0],
         "accelMps2": [0.25, 1.0, -4.0], "positionM": [0.5, 1.25, -0.75],

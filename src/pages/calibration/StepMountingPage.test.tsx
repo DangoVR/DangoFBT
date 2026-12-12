@@ -27,6 +27,10 @@ test("Step progress refreshes the next motion and pending body parts without a p
   live.refresh();
   expect(live.stepMounting()?.status).toBe("Partial");
   expect(live.stepMounting()?.bones?.[0].issue).toBe("Applied");
+  step = { ...step, bones: [{ bone: "LeftUpperLeg", issue: "Applied", mountingYawDeg: 0 }, { bone: "LeftFoot", issue: "Gap", mountingYawDeg: 66 }] };
+  live.refresh();
+  expect(live.stepMounting()?.bones?.[0].mountingYawDeg).toBe(0);
+  expect(live.stepMounting()?.bones?.[1].mountingYawDeg).toBeUndefined();
   step = { ...step, status: "None", needsFullReset: true, availability: "NeedsFullReset" };
   live.refresh();
   expect(live.stepMounting()?.needsFullReset).toBe(true);
@@ -115,11 +119,14 @@ test("Step modal replaces knee bend instructions with next-run advice for two un
   expect(app.shows("小腿方向尚不明确")).toBe(true);
   expect(app.shows("方向尚不明确，请做下一个提示动作")).toBe(false);
   await app.host.send("state", { status: "Partial", attemptId: 1, bones: [
-    { bone: "LeftUpperLeg", issue: "Applied" }, { bone: "RightUpperLeg", issue: "Applied" },
-    { bone: "LeftLowerLeg", issue: "Inconsistent" }, { bone: "RightLowerLeg", issue: "Inconsistent" },
-    { bone: "LeftFoot", issue: "Applied" }, { bone: "RightFoot", issue: "Applied" },
+    { bone: "LeftUpperLeg", issue: "Applied", mountingYawDeg: 0 }, { bone: "RightUpperLeg", issue: "Applied", mountingYawDeg: -93.25 },
+    { bone: "LeftLowerLeg", issue: "Inconsistent", mountingYawDeg: 72 }, { bone: "RightLowerLeg", issue: "Inconsistent" },
+    { bone: "LeftFoot", issue: "Applied", mountingYawDeg: 89.5 }, { bone: "RightFoot", issue: "Applied", mountingYawDeg: 179.9 },
   ] });
   await app.waitFor("已为 6 个部位中的 4 个应用佩戴校准，其余保持原样。");
+  expect(app.shows("佩戴角 0.0°")).toBe(true);
+  expect(app.shows("佩戴角 -93.3°")).toBe(true);
+  expect(app.shows("佩戴角 72.0°")).toBe(false);
   expect(app.shows("下次校准时，始终面向前方。屈膝时让小腿随膝盖朝脚尖方向前倾，脚跟贴地，动作前后都要直立站稳片刻。")).toBe(true);
   expect(app.shows("未改动，测得的方向不一致")).toBe(true);
   expect(app.shows("id:step-mounting-bend-cue")).toBe(false);
@@ -132,10 +139,16 @@ test("Step modal uses real localized components at narrow size and leaves succes
   await app.host.send("surface", "modal");
   await app.host.send("state", { status: "WaitingForMovement", attemptId: 1, motion: "Stand" });
   await app.waitFor("直立站稳，保持静止");
+  expect(app.shows("id:step-mounting-arm-cue")).toBe(false);
+  await app.host.send("state", { status: "WaitingForMovement", attemptId: 1, motion: "Step", bones: [
+    { bone: "LeftHand", issue: "Pending" }, { bone: "RightLowerArm", issue: "Pending" },
+  ] });
+  await app.waitFor("id:step-mounting-arm-cue");
   await app.host.send("state", { status: "NeedMoreMovement", attemptId: 1, motion: "Arms", bones: [
     { bone: "LeftUpperArm", issue: "Weak" }, { bone: "RightUpperArm", issue: "Ready" },
   ] });
   await app.waitFor("双臂伸直向前抬起");
+  expect(app.shows("id:step-mounting-arm-cue")).toBe(false);
   await app.press("重播动作");
   await app.host.send("state", { status: "Done", attemptId: 1, bones: [
     { bone: "LeftUpperArm", issue: "Applied" }, { bone: "RightUpperArm", issue: "Applied" },
