@@ -177,6 +177,8 @@ fn virtual_trackers_feeder_blacklist_and_reconnect_work_end_to_end() {
                 matrix_3x4: identity_matrix_at(0.0, 1.7, 0.0),
                 velocity: [0.0; 3],
                 angular_velocity: [0.0; 3],
+                retrieved_at_ns: 0,
+                reference_generation: 0,
             },
             FeederPoseSample {
                 device_index: 1,
@@ -190,6 +192,8 @@ fn virtual_trackers_feeder_blacklist_and_reconnect_work_end_to_end() {
                 matrix_3x4: identity_matrix_at(-0.3, 1.1, -0.4),
                 velocity: [0.0; 3],
                 angular_velocity: [0.0; 3],
+                retrieved_at_ns: 0,
+                reference_generation: 0,
             },
             FeederPoseSample {
                 device_index: 2,
@@ -203,6 +207,8 @@ fn virtual_trackers_feeder_blacklist_and_reconnect_work_end_to_end() {
                 matrix_3x4: identity_matrix_at(0.0, 0.9, 0.0),
                 velocity: [0.0; 3],
                 angular_velocity: [0.0; 3],
+                retrieved_at_ns: 0,
+                reference_generation: 0,
             },
         ];
         st.feeder_metas.insert(
@@ -662,6 +668,8 @@ fn add_tracker_error_retries_after_backoff_and_disconnected_skips_battery() {
         matrix_3x4: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.7, 0.0, 0.0, 1.0, 0.0],
         velocity: [0.0; 3],
         angular_velocity: [0.0; 3],
+        retrieved_at_ns: 0,
+        reference_generation: 0,
     };
     let meta = FeederDeviceMeta {
         device_index: 0,
@@ -895,6 +903,8 @@ fn fallback_negotiation_status_and_virtual_hand_suppression_work_end_to_end() {
                         matrix_3x4: identity_matrix_at(0.0, 1.7, 0.0),
                         velocity: [0.0; 3],
                         angular_velocity: [0.0; 3],
+                        retrieved_at_ns: 0,
+                        reference_generation: 0,
                     },
                     FeederPoseSample {
                         device_index: 1,
@@ -908,6 +918,8 @@ fn fallback_negotiation_status_and_virtual_hand_suppression_work_end_to_end() {
                         matrix_3x4: identity_matrix_at(-0.3, 1.1, -0.4),
                         velocity: [0.0; 3],
                         angular_velocity: [0.0; 3],
+                        retrieved_at_ns: 0,
+                        reference_generation: 0,
                     },
                 ],
                 feeder_metas: HashMap::from([
@@ -1067,6 +1079,8 @@ fn disabled_fallback_captures_feeder_on_run_frame_without_background_500hz_storm
             matrix_3x4: identity_matrix_at(0.0, 1.65, 0.0),
             velocity: [0.0; 3],
             angular_velocity: [0.0; 3],
+            retrieved_at_ns: 0,
+            reference_generation: 0,
         }];
         st.feeder_metas.insert(
             0,
@@ -1174,6 +1188,8 @@ fn unresolved_nonzero_universe_id_throttles_chaperone_queries_and_resolves_immed
             matrix_3x4: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.6, 0.0, 0.0, 1.0, 0.0],
             velocity: [0.0; 3],
             angular_velocity: [0.0; 3],
+            retrieved_at_ns: 0,
+            reference_generation: 0,
         }];
         st.feeder_metas.insert(
             0,

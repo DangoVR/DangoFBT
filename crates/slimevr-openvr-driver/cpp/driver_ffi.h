@@ -35,6 +35,8 @@ typedef struct CFeederPoseSample {
     float matrix_3x4[12];
     float velocity[3];
     float angular_velocity[3];
+    uint64_t retrieved_at_ns;
+    uint64_t reference_generation;
 } CFeederPoseSample;
 
 typedef struct CFeederDeviceMeta {

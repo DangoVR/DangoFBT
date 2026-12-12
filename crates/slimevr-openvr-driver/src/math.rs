@@ -531,10 +531,21 @@ pub fn matrix34_to_rotation_xyzw(m: &[f32; 12]) -> [f32; 4] {
     let m21 = f64::from(m[9]);
     let m22 = f64::from(m[10]);
 
-    let w = (1.0 + m00 + m11 + m22).max(0.0).sqrt() * 0.5;
-    let x = ((1.0 + m00 - m11 - m22).max(0.0).sqrt() * 0.5).copysign(m21 - m12);
-    let y = ((1.0 - m00 + m11 - m22).max(0.0).sqrt() * 0.5).copysign(m02 - m20);
-    let z = ((1.0 - m00 - m11 + m22).max(0.0).sqrt() * 0.5).copysign(m10 - m01);
+    // The dominant component retains the relative axis signs even at an exact half turn.
+    let trace = m00 + m11 + m22;
+    let (x, y, z, w) = if trace > 0.0 {
+        let s = (1.0 + trace).sqrt() * 2.0;
+        ((m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, s * 0.25)
+    } else if m00 >= m11 && m00 >= m22 {
+        let s = (1.0 + m00 - m11 - m22).max(0.0).sqrt() * 2.0;
+        (s * 0.25, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s)
+    } else if m11 >= m22 {
+        let s = (1.0 - m00 + m11 - m22).max(0.0).sqrt() * 2.0;
+        ((m01 + m10) / s, s * 0.25, (m12 + m21) / s, (m02 - m20) / s)
+    } else {
+        let s = (1.0 - m00 - m11 + m22).max(0.0).sqrt() * 2.0;
+        ((m02 + m20) / s, (m12 + m21) / s, s * 0.25, (m10 - m01) / s)
+    };
 
     let norm = (w * w + x * x + y * y + z * z).sqrt();
     if norm > 1e-12 {
@@ -586,6 +597,25 @@ mod tests {
         assert!((q[1] - expected_s).abs() < 1e-5);
         assert!((q[2]).abs() < 1e-5);
         assert!((q[3] - expected_c).abs() < 1e-5);
+    }
+
+    #[test]
+    fn matrix34_preserves_mixed_axis_half_turns() {
+        for axis in [[1.0f64, -1.0, 0.0], [1.0, 2.0, -3.0], [1.0, -3.0, 2.0]] {
+            let norm = axis.iter().map(|v| v * v).sum::<f64>().sqrt();
+            let n = axis.map(|v| v / norm);
+            let mut m = [0.0; 12];
+            for row in 0..3 {
+                for col in 0..3 {
+                    m[row * 4 + col] =
+                        (2.0 * n[row] * n[col] - if row == col { 1.0 } else { 0.0 }) as f32;
+                }
+            }
+            let q = matrix34_to_rotation_xyzw(&m);
+            let dot = f64::from(q[0]) * n[0] + f64::from(q[1]) * n[1] + f64::from(q[2]) * n[2];
+            assert!((dot.abs() - 1.0).abs() < 1e-6, "axis {axis:?}: {q:?}");
+            assert!(q[3].abs() < 1e-6, "axis {axis:?}: {q:?}");
+        }
     }
 
     #[test]

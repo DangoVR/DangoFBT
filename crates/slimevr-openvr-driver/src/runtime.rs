@@ -456,7 +456,6 @@ impl DriverRuntime {
         let mut snap = capture_feeder_snapshot(
             self.shared.host.as_ref(),
             &mut poses,
-            now,
             known_uid,
             in_flight_uid,
             eligible_meta_mask,
@@ -652,13 +651,14 @@ fn run_ipc_loop(shared: Arc<SharedState>) {
 fn capture_feeder_snapshot(
     host: &dyn DriverHost,
     poses_buf: &mut Vec<FeederPoseSample>,
-    now: Instant,
     known_uid: Option<u64>,
     in_flight_uid: Option<u64>,
     eligible_meta_mask: u64,
 ) -> FeederSnapshot {
     poses_buf.clear();
     let universe_id = host.get_raw_poses(poses_buf);
+    let captured_at = Instant::now();
+    let captured_ns = os_monotonic_ns();
     let chaperone_sources = universe_id
         .filter(|&uid| Some(uid) != known_uid && Some(uid) != in_flight_uid)
         .map(|_| host.get_chaperone_sources());
@@ -679,12 +679,17 @@ fn capture_feeder_snapshot(
         universe_id,
         chaperone_sources,
         fetched_metas,
-        captured_at: now,
-        captured_ns: os_monotonic_ns(),
+        captured_at,
+        captured_ns,
     }
 }
 
 fn process_feeder_snapshot(shared: &SharedState, mut snap: FeederSnapshot) {
+    if let Some(sample) = snap.poses.first()
+        && let Ok(mut core) = shared.core.lock()
+    {
+        core.observe_feeder_reference(sample.reference_generation);
+    }
     if let Some(uid) = snap.universe_id {
         let needs_lookup = shared
             .core
@@ -805,7 +810,6 @@ fn run_feeder_loop(shared: Arc<SharedState>) {
                 let snap = capture_feeder_snapshot(
                     shared.host.as_ref(),
                     &mut standby_poses,
-                    now,
                     known_uid,
                     None,
                     eligible_meta_mask,

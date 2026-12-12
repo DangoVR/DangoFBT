@@ -6,9 +6,10 @@ use std::time::{Duration, Instant};
 
 use slimevr_domain::Bone;
 use slimevr_protocol::solarxr::{
-    self, AddTrackerStatus, BoneMask, DRIVER_EXT_FALLBACK_V1, DecodedBoneRouting,
-    DecodedDriverMessage, DecodedDriverOutgoing, DriverExtensions, DriverIncoming, DriverRequest,
-    FallbackHookStatus, HandshakeStatus, RoutingOutput,
+    self, AddTrackerStatus, BoneMask, DRIVER_EXT_FALLBACK_V1, DRIVER_EXT_POSE_TIME_V1,
+    DecodedBoneRouting, DecodedDriverMessage, DecodedDriverOutgoing, DriverExtensions,
+    DriverIncoming, DriverPoseMeta, DriverRequest, FallbackHookStatus, HandshakeStatus,
+    RoutingOutput,
 };
 
 use crate::fallback::{
@@ -96,6 +97,8 @@ pub struct FeederPoseSample {
     pub matrix_3x4: [f32; 12],
     pub velocity: [f32; 3],
     pub angular_velocity: [f32; 3],
+    pub retrieved_at_ns: u64,
+    pub reference_generation: u64,
 }
 
 /// Metadata queried once when a physical OpenVR device first appears.
@@ -170,6 +173,7 @@ struct PreparedFeederPose {
     position: [f32; 3],
     angular_velocity: [f32; 3],
     linear_velocity: [f32; 3],
+    sample: Option<DriverPoseMeta>,
 }
 
 impl PreparedFeederBatch {
@@ -218,6 +222,7 @@ impl PreparedFeederBatch {
                     position: Some(p.position),
                     angular_velocity: Some(p.angular_velocity),
                     linear_velocity: Some(p.linear_velocity),
+                    sample: p.sample,
                 },
             });
         }
@@ -294,6 +299,9 @@ pub struct DriverCore {
     feeder_devices: [FeederDeviceSlot; MAX_TRACKED_DEVICES],
     current_universe: Option<(u64, UniverseTranslation)>,
     unresolved_universe: Option<(u64, Instant)>,
+    source_reference_generation: Option<u64>,
+    reference_generation: u64,
+    pose_time_negotiated: bool,
     fallback: FallbackEngine,
 }
 
@@ -317,6 +325,9 @@ impl DriverCore {
             feeder_devices: std::array::from_fn(|_| FeederDeviceSlot::default()),
             current_universe: None,
             unresolved_universe: None,
+            source_reference_generation: None,
+            reference_generation: 0,
+            pose_time_negotiated: false,
             fallback: FallbackEngine::new(),
         }
     }
@@ -388,6 +399,9 @@ impl DriverCore {
     }
 
     pub fn set_current_universe(&mut self, id: u64, translation: UniverseTranslation) {
+        if self.current_universe != Some((id, translation)) {
+            self.reference_generation = self.reference_generation.wrapping_add(1);
+        }
         self.current_universe = Some((id, translation));
         self.unresolved_universe = None;
         self.fallback.update_universe(Some(translation));
@@ -396,9 +410,22 @@ impl DriverCore {
     /// Clears the cached universe transform (for example when HMD reports an unknown non-zero
     /// universe ID) and invalidates controller fallback calibration.
     pub fn clear_current_universe(&mut self) {
-        self.current_universe = None;
+        if self.current_universe.take().is_some() {
+            self.reference_generation = self.reference_generation.wrapping_add(1);
+        }
         self.unresolved_universe = None;
         self.fallback.update_universe(None);
+    }
+
+    pub(crate) fn observe_feeder_reference(&mut self, generation: u64) {
+        if self
+            .source_reference_generation
+            .replace(generation)
+            .is_some_and(|old| old != generation)
+        {
+            self.reference_generation = self.reference_generation.wrapping_add(1);
+            self.clear_current_universe();
+        }
     }
 
     /// Records a failed chaperone lookup for non-zero `uid`, clearing any resolved transform
@@ -563,6 +590,7 @@ impl DriverCore {
     /// not drop FBT calibration across an app restart.
     pub fn on_disconnected_with_hold(&mut self, keep_output: bool) -> CoreActions {
         self.handshake_accepted = false;
+        self.pose_time_negotiated = false;
         self.pending_handshake_available = false;
         self.body_part_mask = 0;
         self.unresolved_universe = None;
@@ -672,6 +700,7 @@ impl DriverCore {
                 DecodedDriverMessage::HandshakeResponse { status, extensions } => {
                     if status == HandshakeStatus::Accepted {
                         self.handshake_accepted = true;
+                        self.pose_time_negotiated = extensions.has_pose_time_v1();
                         let ext_ok = (extensions
                             .negotiate(DriverExtensions::slimevr_rust(DRIVER_EXT_FALLBACK_V1))
                             .flags
@@ -683,6 +712,7 @@ impl DriverCore {
                             .push(solarxr::encode_bone_routing_request(None));
                     } else {
                         self.handshake_accepted = false;
+                        self.pose_time_negotiated = false;
                         self.fallback.set_negotiated(false);
                         self.fallback.on_disconnected();
                         for slot in &mut self.feeder_devices {
@@ -930,7 +960,12 @@ impl DriverCore {
             return PreparedFeederBatch::default();
         }
 
+        if let Some(sample) = samples.first() {
+            self.observe_feeder_reference(sample.reference_generation);
+        }
         let universe = self.current_universe.map(|(_, u)| u);
+        let reference_generation = self.reference_generation;
+        let pose_time_negotiated = self.pose_time_negotiated;
         let mut batch = PreparedFeederBatch::default();
         let mut seen_mask = 0u64;
 
@@ -1037,6 +1072,10 @@ impl DriverCore {
                             position: pos,
                             angular_velocity: ang_vel,
                             linear_velocity: lin_vel,
+                            sample: pose_time_negotiated.then_some(DriverPoseMeta {
+                                retrieved_at_ns: ov.retrieved_at_ns,
+                                reference_generation,
+                            }),
                         });
                     }
                 } else if slot.status != TrackerStatus::Occluded {
@@ -1049,10 +1088,12 @@ impl DriverCore {
                 && (sample.pose_is_valid
                     || sample.tracking_result == TRACKING_RESULT_FALLBACK_ROTATION_ONLY)
             {
-                let status = if sample.tracking_result == TRACKING_RESULT_FALLBACK_ROTATION_ONLY {
-                    TrackerStatus::Occluded
-                } else {
+                let status = if sample.pose_is_valid
+                    && sample.tracking_result == TRACKING_RESULT_RUNNING_OK
+                {
                     TrackerStatus::Ok
+                } else {
+                    TrackerStatus::Occluded
                 };
                 if slot.status != status {
                     slot.status = status;
@@ -1073,6 +1114,12 @@ impl DriverCore {
                     position: pos,
                     angular_velocity: ang_vel,
                     linear_velocity: lin_vel,
+                    sample: (pose_time_negotiated && sample.retrieved_at_ns != 0).then_some(
+                        DriverPoseMeta {
+                            retrieved_at_ns: sample.retrieved_at_ns,
+                            reference_generation,
+                        },
+                    ),
                 });
             } else if sample.device_is_connected {
                 let status = if sample.tracking_result == TRACKING_RESULT_CALIBRATING_OUT_OF_RANGE {
@@ -1187,7 +1234,9 @@ fn build_handshake_request() -> Vec<u8> {
                 linear_velocity: true,
                 angular_velocity: true,
             }),
-            extensions: DriverExtensions::slimevr_rust(DRIVER_EXT_FALLBACK_V1),
+            extensions: DriverExtensions::slimevr_rust(
+                DRIVER_EXT_FALLBACK_V1 | DRIVER_EXT_POSE_TIME_V1,
+            ),
         },
     }])
 }
@@ -1267,6 +1316,95 @@ mod tests {
         assert_eq!(off.pose_updates.len(), 1);
         assert!(!off.pose_updates[0].1.device_is_connected);
         assert!(!off.pose_updates[0].1.pose_is_valid);
+    }
+
+    #[test]
+    fn feeder_retrieval_time_is_negotiated_and_reference_changes_break_continuity() {
+        let mut core = DriverCore::new();
+        core.handshake_accepted = true;
+        core.feeder_devices[0].sent_add_message = true;
+        core.feeder_devices[0].tracker_id = 7;
+        let now = Instant::now();
+        let mut sample = FeederPoseSample {
+            device_index: 0,
+            device_class: crate::roles::DEVICE_CLASS_HMD,
+            tracking_result: TRACKING_RESULT_RUNNING_OK,
+            device_is_connected: true,
+            pose_is_valid: true,
+            has_battery: false,
+            is_charging: false,
+            battery_percentage: 0.0,
+            matrix_3x4: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.7, 0.0, 0.0, 1.0, 0.0],
+            velocity: [0.0; 3],
+            angular_velocity: [0.0; 3],
+            retrieved_at_ns: 100_000_000,
+            reference_generation: 4,
+        };
+        let legacy = core.prepare_feeder_batch_at(&[sample], now, 180_000_000, |_| None);
+        assert!(legacy.pose_updates[0].sample.is_none());
+
+        let handshake = solarxr::encode_driver_messages(&[solarxr::DriverOutgoing {
+            reply_to: None,
+            message: solarxr::DriverMessage::HandshakeResponse {
+                status: HandshakeStatus::Accepted,
+                extensions: DriverExtensions::slimevr_rust(DRIVER_EXT_POSE_TIME_V1),
+            },
+        }]);
+        core.handle_server_bundle(&handshake);
+        let timed = core.prepare_feeder_batch_at(&[sample], now, 200_000_000, |_| None);
+        let first = timed.pose_updates[0].sample.unwrap();
+        assert_eq!(
+            first.retrieved_at_ns, 100_000_000,
+            "serialization must not retime a snapshot"
+        );
+
+        core.set_current_universe(42, UniverseTranslation::default());
+        let changed = core.prepare_feeder_batch_at(&[sample], now, 210_000_000, |_| None);
+        let universe_generation = changed.pose_updates[0].sample.unwrap().reference_generation;
+        assert_ne!(first.reference_generation, universe_generation);
+        sample.reference_generation += 1;
+        let recentered = core.prepare_feeder_batch_at(&[sample], now, 220_000_000, |_| None);
+        assert_ne!(
+            recentered.pose_updates[0]
+                .sample
+                .unwrap()
+                .reference_generation,
+            universe_generation
+        );
+    }
+
+    #[test]
+    fn valid_but_out_of_range_head_keeps_realtime_pose_without_ok_status() {
+        let mut core = DriverCore::new();
+        core.handshake_accepted = true;
+        core.feeder_devices[0].sent_add_message = true;
+        core.feeder_devices[0].tracker_id = 7;
+        let mut sample = FeederPoseSample {
+            device_index: 0,
+            device_class: crate::roles::DEVICE_CLASS_HMD,
+            tracking_result: TRACKING_RESULT_RUNNING_OUT_OF_RANGE,
+            device_is_connected: true,
+            pose_is_valid: true,
+            has_battery: false,
+            is_charging: false,
+            battery_percentage: 0.0,
+            matrix_3x4: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.7, 0.0, 0.0, 1.0, 0.0],
+            velocity: [0.0; 3],
+            angular_velocity: [0.0; 3],
+            retrieved_at_ns: 100_000_000,
+            reference_generation: 0,
+        };
+        let now = Instant::now();
+        let occluded = core.prepare_feeder_batch_at(&[sample], now, 100_000_000, |_| None);
+        assert_eq!(
+            occluded.status_updates,
+            vec![(7, TrackerStatus::Occluded as u8)]
+        );
+        assert_eq!(occluded.pose_updates[0].position, [0.0, 1.7, 0.0]);
+
+        sample.tracking_result = TRACKING_RESULT_RUNNING_OK;
+        let recovered = core.prepare_feeder_batch_at(&[sample], now, 110_000_000, |_| None);
+        assert_eq!(recovered.status_updates, vec![(7, TrackerStatus::Ok as u8)]);
     }
 
     #[test]

@@ -944,6 +944,7 @@ fn desktop_ipc_dispatches_solarxr_and_closes_oversized_streams() {
                 position: Some([0.0, 1.65, 0.0]),
                 angular_velocity: None,
                 linear_velocity: None,
+                sample: None,
             },
         },
     ]);
@@ -1547,6 +1548,7 @@ fn driver_ipc_filters_inactive_phantom_handl_suppresses_burst_accel_spikes_and_o
                 position: Some([-0.25, 1.1, -0.3]),
                 angular_velocity: Some([0.0, 0.0, 0.0]),
                 linear_velocity: Some([0.0, 0.0, 0.0]),
+                sample: None,
             },
         },
     ];
@@ -1560,6 +1562,7 @@ fn driver_ipc_filters_inactive_phantom_handl_suppresses_burst_accel_spikes_and_o
                 position: Some([0.0, 1.65, 0.0]),
                 angular_velocity: Some([0.0, 0.0, 0.0]),
                 linear_velocity: Some([jitter, -jitter, jitter * 0.5]),
+                sample: None,
             },
         });
     }

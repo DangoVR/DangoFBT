@@ -1,26 +1,27 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::num::NonZeroU16;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use slimevr_domain::{
-    ActiveStatus, AutoBoneCommand, BONE_COUNT, Bone, BoneSpace, ChannelIndex, Command,
+    ActiveStatus, AutoBoneCommand, BONE_COUNT, Bone, BoneSpace, CaptureTime, ChannelIndex, Command,
     DriverSettingsPatch, FallbackHandAvailability, HardwareTrackerId, IngressEvent, JobId,
-    LiveChannel, Point, PoseTime, ROUTE_DRIVER, ROUTE_VMC, ROUTE_VRCHAT, RawRotation, RawSample,
-    ResetKind, Rotation, RoutingOutput as StateRoutingOutput, SensorSpace, SessionId,
+    LiveChannel, MonoTime, Point, PoseTime, ROUTE_DRIVER, ROUTE_VMC, ROUTE_VRCHAT, RawRotation,
+    RawSample, ResetKind, Rotation, RoutingOutput as StateRoutingOutput, SensorSpace, SessionId,
     TrackerHardwareMeta, TrackerIdentity, TrackerStatus, Vector, WorldSpace,
 };
 use slimevr_engine::{AutoBonePhase, AutoBoneStatusSnapshot};
 use slimevr_protocol::solarxr::{
     self, AddTrackerStatus, AutoBoneProcessType, BoneMask, BoneRouteData, BoneRoutingSettingsData,
-    ChangeDriverSettingsFallback, DRIVER_EXT_FALLBACK_V1, DataFeedConfig, DriverExtensions,
-    DriverIncoming, DriverMessage, DriverOutgoing, DriverRequest, DriverSettingsData,
-    FallbackAvailability, FallbackCalibrationTicket, FallbackEligibilityUpdateData,
-    FallbackHandReason, FallbackHandState, FallbackHookStatus, FeedRequest,
-    HandFallbackEligibility, HandshakeStatus, Request, Requests, ResetStatus, ResetType, Response,
-    RoutingOutput, RoutingOutputState, RoutingOutputStatusData, RpcResponse, SkeletonPartData,
-    SkeletonSyncMeta, TrackerData, WireVersion,
+    ChangeDriverSettingsFallback, DRIVER_EXT_FALLBACK_V1, DRIVER_EXT_POSE_TIME_V1, DataFeedConfig,
+    DriverExtensions, DriverIncoming, DriverMessage, DriverOutgoing, DriverPoseMeta, DriverRequest,
+    DriverSettingsData, FallbackAvailability, FallbackCalibrationTicket,
+    FallbackEligibilityUpdateData, FallbackHandReason, FallbackHandState, FallbackHookStatus,
+    FeedRequest, HandFallbackEligibility, HandshakeStatus, Request, Requests, ResetStatus,
+    ResetType, Response, RoutingOutput, RoutingOutputState, RoutingOutputStatusData, RpcResponse,
+    SkeletonPartData, SkeletonSyncMeta, TrackerData, WireVersion,
 };
 use slimevr_state::{
     DRIVER_SUPPORTED_BONES, MountingMethod, OVERRIDABLE_BONES, VMC_SUPPORTED_BONES,
@@ -656,6 +657,63 @@ impl DriverVelocityTracker {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+struct DriverPoseClock {
+    last: Option<DriverPoseMeta>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DriverPoseTiming {
+    Pose { at: PoseTime, gap: bool },
+    Stale,
+    Invalid,
+}
+
+impl DriverPoseClock {
+    fn observe(
+        &mut self,
+        sample: Option<DriverPoseMeta>,
+        captured_at: CaptureTime,
+        epoch_os_ns: u64,
+    ) -> DriverPoseTiming {
+        let Some(sample) = sample else {
+            return DriverPoseTiming::Pose {
+                at: PoseTime(captured_at.0),
+                gap: self.last.take().is_some(),
+            };
+        };
+        let Some(elapsed) = sample.retrieved_at_ns.checked_sub(epoch_os_ns) else {
+            self.last = None;
+            return DriverPoseTiming::Invalid;
+        };
+        let at = PoseTime(MonoTime::from_elapsed(Duration::from_nanos(elapsed)));
+        if epoch_os_ns == 0 || sample.retrieved_at_ns == 0 || at.0 > captured_at.0 {
+            self.last = None;
+            return DriverPoseTiming::Invalid;
+        }
+        let gap = self
+            .last
+            .is_some_and(|old| old.reference_generation != sample.reference_generation);
+        if !gap
+            && self
+                .last
+                .is_some_and(|old| sample.retrieved_at_ns <= old.retrieved_at_ns)
+        {
+            return DriverPoseTiming::Stale;
+        }
+        self.last = Some(sample);
+        DriverPoseTiming::Pose { at, gap }
+    }
+}
+
+fn push_driver_gap(ingress: &IngressPort, channel: LiveChannel) {
+    let _ = ingress.push_lifecycle(IngressEvent::ContinuityGap {
+        session: channel.session,
+        channel: Some(channel),
+        dropped_packets: NonZeroU16::MIN,
+    });
+}
+
 #[derive(Debug, Clone)]
 struct DriverTrackerState {
     channel: LiveChannel,
@@ -669,6 +727,7 @@ struct DriverTrackerState {
     online: bool,
     pending_battery_level: Option<u8>,
     velocity: DriverVelocityTracker,
+    clock: DriverPoseClock,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -805,6 +864,7 @@ impl DriverPeer {
         now: Instant,
         other_driver_names: impl Fn(&str) -> bool,
     ) -> Vec<u8> {
+        let captured_at = self.ingress.now();
         if self.engine_cleanup.is_none() {
             self.engine_cleanup = Some(engine.clone());
         }
@@ -856,8 +916,9 @@ impl DriverPeer {
                         self.registry.register_driver(self.peer_id, name.to_owned());
                         self.bone_mask = bone_mask;
                         if self.allow_extensions {
-                            negotiated = extensions
-                                .negotiate(DriverExtensions::slimevr_rust(DRIVER_EXT_FALLBACK_V1));
+                            negotiated = extensions.negotiate(DriverExtensions::slimevr_rust(
+                                DRIVER_EXT_FALLBACK_V1 | DRIVER_EXT_POSE_TIME_V1,
+                            ));
                         }
                         self.negotiated_extensions = negotiated;
                         self.last_pose_seq = 0;
@@ -953,6 +1014,7 @@ impl DriverPeer {
                         online: false,
                         pending_battery_level: None,
                         velocity: DriverVelocityTracker::default(),
+                        clock: DriverPoseClock::default(),
                     };
                     self.tracker_by_hw
                         .insert(state.hardware_id.clone(), tracker_id);
@@ -1058,6 +1120,7 @@ impl DriverPeer {
                     rotation,
                     position,
                     linear_velocity,
+                    sample,
                     ..
                 } => {
                     if self.driver_name.is_none() || tracker_id == 0 {
@@ -1082,9 +1145,34 @@ impl DriverPeer {
                     } else if !state.online {
                         continue;
                     }
-                    let captured_at = self.ingress.now();
-                    let accel_mps2 =
-                        linear_velocity.and_then(|velocity| state.velocity.observe(now, velocity));
+                    let sample = sample.filter(|_| self.negotiated_extensions.has_pose_time_v1());
+                    let pose_time = match state.clock.observe(
+                        sample,
+                        captured_at,
+                        engine.mono_to_os_ns(MonoTime::ZERO),
+                    ) {
+                        DriverPoseTiming::Pose { at, gap } => {
+                            if gap {
+                                state.velocity.reset();
+                                push_driver_gap(&self.ingress, state.channel);
+                            }
+                            at
+                        }
+                        DriverPoseTiming::Stale => continue,
+                        DriverPoseTiming::Invalid => {
+                            state.velocity.reset();
+                            push_driver_gap(&self.ingress, state.channel);
+                            continue;
+                        }
+                    };
+                    let age = captured_at
+                        .0
+                        .as_duration()
+                        .saturating_sub(pose_time.0.as_duration());
+                    let accel_mps2 = now.checked_sub(age).and_then(|sample_at| {
+                        linear_velocity
+                            .and_then(|velocity| state.velocity.observe(sample_at, velocity))
+                    });
                     let rot = rotation.and_then(|q| {
                         let base = Rotation::<WorldSpace, WorldSpace>::try_from_xyzw(q).ok()?;
                         let adjusted = base * state.rotation_offset;
@@ -1095,7 +1183,7 @@ impl DriverPeer {
                         state.channel,
                         RawSample {
                             captured_at,
-                            pose_time: PoseTime(captured_at.0),
+                            pose_time,
                             rotation: rot,
                             position: pos,
                             accel_mps2,
@@ -2283,6 +2371,110 @@ mod tests {
     use super::*;
 
     #[test]
+    fn driver_pose_clock_preserves_snapshot_spacing_in_one_receive_burst() {
+        let epoch = 10_000_000_000;
+        let captured_at = CaptureTime(MonoTime::from_elapsed(Duration::from_secs(2)));
+        let received_at = Instant::now();
+        let mut clock = DriverPoseClock::default();
+        let mut velocity = DriverVelocityTracker::default();
+        let mut accel = Vector::ZERO;
+        for tick in 0..=6u64 {
+            let elapsed = Duration::from_millis(500 + tick * 25);
+            let sample = DriverPoseMeta {
+                retrieved_at_ns: epoch + elapsed.as_nanos() as u64,
+                reference_generation: 4,
+            };
+            let DriverPoseTiming::Pose { at, gap } =
+                clock.observe(Some(sample), captured_at, epoch)
+            else {
+                panic!("fresh snapshot {tick} was rejected");
+            };
+            assert_eq!(at.0.as_duration(), elapsed);
+            assert!(!gap);
+            let age = captured_at.0.as_duration() - at.0.as_duration();
+            accel = velocity
+                .observe(received_at - age, [0.0, 0.0, 0.15 * tick as f32])
+                .unwrap();
+        }
+        assert!(accel.0[0] > 3.5 && accel.0[0] <= 6.0, "{accel:?}");
+    }
+
+    #[test]
+    fn driver_pose_clock_rejects_skew_and_duplicates_and_signals_reference_gaps() {
+        let epoch = 10_000_000_000;
+        let captured_at = CaptureTime(MonoTime::from_elapsed(Duration::from_secs(2)));
+        let mut clock = DriverPoseClock::default();
+        let sample = DriverPoseMeta {
+            retrieved_at_ns: epoch + 1_000_000_000,
+            reference_generation: 3,
+        };
+        let expected = PoseTime(MonoTime::from_elapsed(Duration::from_secs(1)));
+        assert_eq!(
+            clock.observe(Some(sample), captured_at, epoch),
+            DriverPoseTiming::Pose {
+                at: expected,
+                gap: false
+            }
+        );
+        assert_eq!(
+            clock.observe(Some(sample), captured_at, epoch),
+            DriverPoseTiming::Stale
+        );
+        assert_eq!(
+            clock.observe(
+                Some(DriverPoseMeta {
+                    retrieved_at_ns: sample.retrieved_at_ns - 1,
+                    ..sample
+                }),
+                captured_at,
+                epoch
+            ),
+            DriverPoseTiming::Stale
+        );
+        assert_eq!(
+            clock.observe(
+                Some(DriverPoseMeta {
+                    reference_generation: 4,
+                    ..sample
+                }),
+                captured_at,
+                epoch
+            ),
+            DriverPoseTiming::Pose {
+                at: expected,
+                gap: true
+            }
+        );
+        assert_eq!(
+            clock.observe(None, captured_at, epoch),
+            DriverPoseTiming::Pose {
+                at: PoseTime(captured_at.0),
+                gap: true
+            }
+        );
+        assert_eq!(
+            clock.observe(None, captured_at, epoch),
+            DriverPoseTiming::Pose {
+                at: PoseTime(captured_at.0),
+                gap: false
+            }
+        );
+        for retrieved_at_ns in [0, epoch - 1, epoch + 2_000_000_001] {
+            assert_eq!(
+                clock.observe(
+                    Some(DriverPoseMeta {
+                        retrieved_at_ns,
+                        ..sample
+                    }),
+                    captured_at,
+                    epoch
+                ),
+                DriverPoseTiming::Invalid
+            );
+        }
+    }
+
+    #[test]
     fn velocity_tracker_rejects_microsecond_ipc_bursts_and_settles_to_zero() {
         let mut tracker = DriverVelocityTracker::default();
         let t0 = Instant::now();
@@ -2661,6 +2853,7 @@ mod tests {
                     position: Some([0.0, 1.7, 0.0]),
                     linear_velocity: None,
                     angular_velocity: None,
+                    sample: None,
                 },
             },
         ]);
@@ -2710,6 +2903,7 @@ mod tests {
                 position: None,
                 linear_velocity: Some([0.1, 0.0, 0.0]),
                 angular_velocity: None,
+                sample: None,
             },
         }]);
         let _ = peer.handle_incoming(&velocity_only, &engine, |_| false);

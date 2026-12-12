@@ -64,6 +64,8 @@ pub struct CFeederPoseSample {
     pub matrix_3x4: [f32; 12],
     pub velocity: [f32; 3],
     pub angular_velocity: [f32; 3],
+    pub retrieved_at_ns: u64,
+    pub reference_generation: u64,
 }
 
 impl Default for CFeederPoseSample {
@@ -80,6 +82,8 @@ impl Default for CFeederPoseSample {
             matrix_3x4: [0.0; 12],
             velocity: [0.0; 3],
             angular_velocity: [0.0; 3],
+            retrieved_at_ns: 0,
+            reference_generation: 0,
         }
     }
 }
@@ -314,6 +318,8 @@ impl DriverHost for FfiHost {
                 matrix_3x4: sample.matrix_3x4,
                 velocity: sample.velocity,
                 angular_velocity: sample.angular_velocity,
+                retrieved_at_ns: sample.retrieved_at_ns,
+                reference_generation: sample.reference_generation,
             });
         }
         (has_universe != 0).then_some(universe_id)

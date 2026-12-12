@@ -692,6 +692,9 @@ pub const SLIMEVR_RUST_EXTENSION_NAMESPACE: u32 = 0x534C_5253;
 /// Negotiated driver extension bit for Controller Tracking Fallback v1.
 pub const DRIVER_EXT_FALLBACK_V1: u32 = 1 << 0;
 
+/// Negotiated same-host OpenVR retrieval timestamps and reference generations.
+pub const DRIVER_EXT_POSE_TIME_V1: u32 = 1 << 1;
+
 /// Private high-ID `DriverMessage` kind for Server -> Driver fallback eligibility updates.
 pub const DRIVER_MSG_FALLBACK_ELIGIBILITY_UPDATE: u8 = 240;
 
@@ -741,6 +744,12 @@ impl DriverExtensions {
     pub const fn has_fallback_v1(self) -> bool {
         self.namespace == SLIMEVR_RUST_EXTENSION_NAMESPACE
             && (self.flags & DRIVER_EXT_FALLBACK_V1) != 0
+    }
+
+    #[must_use]
+    pub const fn has_pose_time_v1(self) -> bool {
+        self.namespace == SLIMEVR_RUST_EXTENSION_NAMESPACE
+            && (self.flags & DRIVER_EXT_POSE_TIME_V1) != 0
     }
 }
 
@@ -970,6 +979,14 @@ pub struct FallbackStatusUpdateData<'a> {
     pub right: HandRuntimeStatus<'a>,
 }
 
+/// Local pose retrieval time, not the device's physical measurement time.
+/// Nanoseconds use the shared OS monotonic clock; reference changes break calibration continuity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DriverPoseMeta {
+    pub retrieved_at_ns: u64,
+    pub reference_generation: u64,
+}
+
 /// Incoming driver-protocol messages sent by a VR runtime driver (e.g. SteamVR).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum DriverRequest<'a> {
@@ -999,6 +1016,7 @@ pub enum DriverRequest<'a> {
         position: Option<[f32; 3]>,
         angular_velocity: Option<[f32; 3]>,
         linear_velocity: Option<[f32; 3]>,
+        sample: Option<DriverPoseMeta>,
     },
     FallbackStatusUpdate(FallbackStatusUpdateData<'a>),
 }
@@ -1366,6 +1384,15 @@ pub fn decode_requests(payload: &[u8]) -> Result<Requests<'_>, DecodeError> {
                 position: table.floats(2)?,
                 angular_velocity: table.floats(3)?,
                 linear_velocity: table.floats(4)?,
+                sample: table
+                    .u64(5)?
+                    .map(|retrieved_at_ns| -> Result<DriverPoseMeta, DecodeError> {
+                        Ok(DriverPoseMeta {
+                            retrieved_at_ns,
+                            reference_generation: table.u64(6)?.ok_or(INVALID)?,
+                        })
+                    })
+                    .transpose()?,
             },
             DRIVER_MSG_FALLBACK_STATUS_UPDATE => {
                 fn decode_hand<'a>(t: Table<'a>) -> Result<HandRuntimeStatus<'a>, DecodeError> {
@@ -2616,16 +2643,30 @@ pub fn encode_driver_requests(messages: &[DriverIncoming<'_>]) -> Vec<u8> {
                     position,
                     angular_velocity,
                     linear_velocity,
-                } => (
-                    8u8,
-                    b.table([
+                    sample,
+                } => {
+                    let fields = [
                         Short(tracker_id),
                         rotation.map_or(Absent, Quat),
                         position.map_or(Absent, Vec3),
                         angular_velocity.map_or(Absent, Vec3),
                         linear_velocity.map_or(Absent, Vec3),
-                    ]),
-                ),
+                    ];
+                    let table = if let Some(sample) = sample {
+                        b.table([
+                            fields[0],
+                            fields[1],
+                            fields[2],
+                            fields[3],
+                            fields[4],
+                            Quad(sample.retrieved_at_ns),
+                            Quad(sample.reference_generation),
+                        ])
+                    } else {
+                        b.table(fields)
+                    };
+                    (8u8, table)
+                }
                 DriverRequest::FallbackStatusUpdate(data) => {
                     let encode_hand = |b: &mut FbBuilder, hand: HandRuntimeStatus<'_>| {
                         let hw = hand
@@ -3264,6 +3305,7 @@ mod tests {
                     position: Some([0.1, 1.6, -0.2]),
                     angular_velocity: None,
                     linear_velocity: Some([1.0, 2.0, 3.0]),
+                    sample: None,
                 },
             },
         ];
@@ -3563,6 +3605,7 @@ mod tests {
                         position: Some([1.25, 1.62, -0.45]),
                         angular_velocity: Some([-0.5, 0.25, 1.5]),
                         linear_velocity: Some([0.01, -0.02, 0.03]),
+                        sample: None,
                     },
                 },
             ]
@@ -4221,6 +4264,53 @@ mod tests {
                 }),
             }]
         );
+    }
+
+    #[test]
+    fn driver_pose_time_extension_keeps_legacy_fields_and_eight_byte_alignment() {
+        let ext = DriverExtensions::slimevr_rust(DRIVER_EXT_POSE_TIME_V1);
+        assert!(ext.has_pose_time_v1());
+        assert_eq!(
+            ext.negotiate(DriverExtensions::NONE),
+            DriverExtensions::NONE
+        );
+        let meta = DriverPoseMeta {
+            retrieved_at_ns: 0x0123_4567_89AB_CDEF,
+            reference_generation: 0xFEDC_BA98_7654_3210,
+        };
+        for sample in [None, Some(meta)] {
+            let incoming = [DriverIncoming {
+                tx_id: None,
+                message: DriverRequest::UpdateTrackerPosition {
+                    tracker_id: 7,
+                    rotation: Some([0.0, 0.0, 0.0, 1.0]),
+                    position: Some([0.1, 1.7, -0.2]),
+                    angular_velocity: None,
+                    linear_velocity: Some([0.0, 0.0, 0.5]),
+                    sample,
+                },
+            }];
+            let encoded = encode_driver_requests(&incoming);
+            assert_eq!(decode_requests(&encoded).unwrap().driver, incoming);
+            let header = Table::root(&encoded)
+                .unwrap()
+                .tables(2)
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap();
+            let table = header.table(3).unwrap().unwrap();
+            assert_eq!(table.u16(0).unwrap(), Some(7));
+            assert_eq!(table.floats::<3>(2).unwrap(), Some([0.1, 1.7, -0.2]));
+            if sample.is_some() {
+                for slot in [5, 6] {
+                    assert!(table.field(slot, 8, 8).unwrap().unwrap().is_multiple_of(8));
+                }
+            } else {
+                assert_eq!(table.u64(5).unwrap(), None);
+                assert_eq!(table.u64(6).unwrap(), None);
+            }
+        }
     }
 
     #[test]

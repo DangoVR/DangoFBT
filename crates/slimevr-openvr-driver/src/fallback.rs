@@ -163,6 +163,7 @@ pub struct ControllerPoseSubmission {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FeederNativeOverride {
     pub seq: u64,
+    pub retrieved_at_ns: u64,
     pub device_is_connected: bool,
     pub pose_is_valid: bool,
     pub tracking_result: i32,
@@ -1491,6 +1492,7 @@ impl FallbackEngine {
         let Some(native) = hand.last_native else {
             return Some(FeederNativeOverride {
                 seq: 0,
+                retrieved_at_ns: 0,
                 device_is_connected: hand.candidate_connected,
                 pose_is_valid: false,
                 tracking_result: TRACKING_RESULT_RUNNING_OUT_OF_RANGE,
@@ -1503,6 +1505,7 @@ impl FallbackEngine {
         if !hand.candidate_connected || !native.pose.device_is_connected {
             return Some(FeederNativeOverride {
                 seq: native.seq,
+                retrieved_at_ns: native.rx_ns,
                 device_is_connected: false,
                 pose_is_valid: false,
                 tracking_result: TRACKING_RESULT_RUNNING_OUT_OF_RANGE,
@@ -1520,6 +1523,7 @@ impl FallbackEngine {
         let Some(decoded) = hand.last_native_decoded else {
             return Some(FeederNativeOverride {
                 seq: native.seq,
+                retrieved_at_ns: native.rx_ns,
                 device_is_connected: true,
                 pose_is_valid: false,
                 tracking_result: TRACKING_RESULT_RUNNING_OUT_OF_RANGE,
@@ -1536,6 +1540,7 @@ impl FallbackEngine {
         {
             return Some(FeederNativeOverride {
                 seq: native.seq,
+                retrieved_at_ns: native.rx_ns,
                 device_is_connected: true,
                 pose_is_valid: false,
                 tracking_result: TRACKING_RESULT_FALLBACK_ROTATION_ONLY,
@@ -1552,6 +1557,7 @@ impl FallbackEngine {
         }
         Some(FeederNativeOverride {
             seq: native.seq,
+            retrieved_at_ns: native.rx_ns,
             device_is_connected: true,
             pose_is_valid: true,
             tracking_result: TRACKING_RESULT_RUNNING_OK,

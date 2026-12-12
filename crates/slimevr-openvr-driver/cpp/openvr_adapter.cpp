@@ -13,6 +13,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <time.h>
 #include <unordered_map>
 #include <vector>
 
@@ -69,9 +70,22 @@ std::atomic<SlimeVrDriverRuntime*> g_runtime_ptr{nullptr};
 std::mutex g_hook_install_mutex;
 
 uint64_t monotonic_now_ns() {
-    const auto now = std::chrono::steady_clock::now().time_since_epoch();
-    return static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(now).count());
+#if defined(_WIN32)
+    LARGE_INTEGER counter{}, frequency{};
+    if (QueryPerformanceCounter(&counter) && QueryPerformanceFrequency(&frequency) &&
+        counter.QuadPart >= 0 && frequency.QuadPart > 0) {
+        const uint64_t ticks = static_cast<uint64_t>(counter.QuadPart);
+        const uint64_t hz = static_cast<uint64_t>(frequency.QuadPart);
+        return (ticks / hz) * 1000000000ULL + (ticks % hz) * 1000000000ULL / hz;
+    }
+#else
+    timespec now{};
+    if (clock_gettime(CLOCK_MONOTONIC, &now) == 0) {
+        return static_cast<uint64_t>(now.tv_sec) * 1000000000ULL +
+               static_cast<uint64_t>(now.tv_nsec);
+    }
+#endif
+    return 0;
 }
 
 vr::DriverPose_t to_openvr_full_pose(const CFullDriverPose& src) {
@@ -634,6 +648,17 @@ public:
         if (host != nullptr) {
             vr::VREvent_t event{};
             while (host->PollNextEvent(&event, sizeof(event))) {
+                if (event.eventType == vr::VREvent_ChaperoneDataHasChanged ||
+                    event.eventType == vr::VREvent_ChaperoneUniverseHasChanged ||
+                    event.eventType == vr::VREvent_SeatedZeroPoseReset ||
+                    event.eventType == vr::VREvent_StandingZeroPoseReset ||
+                    ((event.eventType == vr::VREvent_TrackedDeviceActivated ||
+                      event.eventType == vr::VREvent_TrackedDeviceDeactivated) &&
+                     event.trackedDeviceIndex == vr::k_unTrackedDeviceIndex_Hmd)) {
+                    std::lock_guard<std::mutex> cache_lock(feeder_prop_mutex_);
+                    ++reference_generation_;
+                    universe_cached_ = false;
+                }
                 if (event.eventType == vr::VREvent_TrackedDeviceActivated ||
                     event.eventType == vr::VREvent_TrackedDeviceDeactivated ||
                     event.eventType == vr::VREvent_TrackedDeviceRoleChanged) {
@@ -1118,8 +1143,8 @@ private:
 
         std::array<vr::TrackedDevicePose_t, vr::k_unMaxTrackedDeviceCount> poses{};
         host->GetRawTrackedDevicePoses(0.0f, poses.data(), static_cast<uint32_t>(poses.size()));
-        const uint64_t own_mask = g_own_virtual_mask.load(std::memory_order_acquire);
         const uint64_t now_ns = monotonic_now_ns();
+        const uint64_t own_mask = g_own_virtual_mask.load(std::memory_order_acquire);
         constexpr uint64_t kBatteryPollIntervalNs = 1000ULL * 1000ULL * 1000ULL;
         constexpr uint64_t kUniversePollIntervalNs = 250ULL * 1000ULL * 1000ULL;
 
@@ -1172,6 +1197,8 @@ private:
             sample.device_index = index;
             sample.device_class = slot_cache.device_class;
             sample.tracking_result = static_cast<int32_t>(p.eTrackingResult);
+            sample.retrieved_at_ns = now_ns;
+            sample.reference_generation = self->reference_generation_;
             sample.device_is_connected = p.bDeviceIsConnected ? 1 : 0;
             sample.pose_is_valid = p.bPoseIsValid ? 1 : 0;
             if (p.bDeviceIsConnected) {
@@ -1453,6 +1480,7 @@ private:
     bool universe_cached_ = false;
     uint64_t cached_universe_id_ = 0;
     uint64_t last_universe_poll_ns_ = 0;
+    uint64_t reference_generation_ = 0;
     std::mutex devices_mutex_;
     std::unordered_map<uint8_t, std::unique_ptr<VirtualTrackerDevice>> devices_;
 };
