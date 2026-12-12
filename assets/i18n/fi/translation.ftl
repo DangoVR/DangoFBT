@@ -637,7 +637,7 @@ settings-general-tracker_mechanics-save_mounting_reset-description = Tallentaa j
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Automaattinen vaakasuunnan nollaus makuulla
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Kohdistaa vaakasuunnan kierron automaattisesti pään ja luiden pituusakseleiden avulla maatessasi selälläsi tai kyljelläsi.
     Pidä jalat suorina ja leuka neutraalina kyljellä nollattaessa.
-settings-general-tracker_mechanics-magnetometer_group = Magnetometri
+settings-general-tracker_mechanics-magnetometer_group = Magnetometri · Wi-Fi-jäljittimet
 settings-general-tracker_mechanics-connection_group = Yhteys
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Käytä magnetometria kaikissa sitä tukevissa IMU-jäljittimissä
 settings-general-tracker_mechanics-use_mag_on_all_trackers-description = Käyttää magnetometria kaikissa jäljittimissä, joiden laiteohjelmisto tukee sitä, mikä vähentää ajautumista vakaassa magneettikentässä.
@@ -1047,10 +1047,7 @@ settings-logs-jump_latest = Siirry uusimpiin
 ## OSC VRChat settings
 settings-osc-vrchat = VRChat OSC
 
-# This cares about multilines
-settings-osc-vrchat-description-v1 = Muuta VRChat OSC:hen ja OSC Trackers -standardiin liittyviä asetuksia, joilla
-    seurantatietoja lähetetään sovelluksiin ilman SteamVR:ää (esim. itsenäinen Quest).
-    Varmista, että OSC on käytössä VRChatissa toimintovalikon kohdasta OSC > Enabled.
+settings-osc-vrchat-description-v1 = Muuta VRChat OSC:hen ja OSC Trackers -standardiin liittyviä asetuksia, joilla seurantatietoja lähetetään sovelluksiin ilman SteamVR:ää (esim. itsenäinen Quest). Varmista, että OSC on käytössä VRChatissa toimintovalikon kohdasta OSC > Enabled.
 settings-osc-vrchat-output_group = Lähtö
 settings-osc-vrchat-network_group = Verkko
 settings-osc-vrchat-enable = Käytä
@@ -1114,9 +1111,7 @@ settings-osc-vrchat-status-badge-unknown = Tuntematon
 ## VMC OSC settings
 settings-osc-vmc = Virtuaalinen liikkeenkaappaus (VMC)
 
-# This cares about multilines
-settings-osc-vmc-description = Muuta VMC (Virtual Motion Capture) -protokollan asetuksia
-    lähettääksesi ja vastaanottaaksesi { -app-name }:n luutietoja muihin sovelluksiin.
+settings-osc-vmc-description = Muuta VMC (Virtual Motion Capture) -protokollan asetuksia lähettääksesi ja vastaanottaaksesi { -app-name }:n luutietoja muihin sovelluksiin.
 settings-osc-vmc-output_group = Lähtö
 settings-osc-vmc-network_group = Verkko
 settings-osc-vmc-enable = Käytä
@@ -2346,9 +2341,10 @@ onboarding-assign_trackers-reset_undone = Aiemmat määritykset palautettu.
 
 # Official Config Import & Serial Console Controls
 official-import-title = Tuo SlimeVR:stä
-official-import-description = Tuo kehon mittasuhteet, seurantalaitteiden määritykset, kiinnityssuunnat, Stay Aligned -asennot sekä OSC/VMC-lähdöt Classic SlimeVR:stä (vrconfig.yml) tai SlimeVR v22:sta.
+official-import-description = Tuo kehon mittasuhteet, jäljittimien määritykset ja kiinnityssuunnat, jatkuvan kalibroinnin asetus ja OSC/VMC-lähdöt. Valitse SlimeVR v21:lle (erillisversio tai Steam) vrconfig.yml ja v22:n erillisversiolle asetuskansio, jossa on global.json.
 official-import-rescan = Skannaa uudelleen
 official-import-choose_file = Valitse tiedosto…
+official-import-file_too_large = Valittu asetustiedosto on liian suuri luettavaksi.…
 official-import-mode-new_profile = Tuo uuteen profiiliin
 official-import-mode-new_profile_desc = Luo erillinen tuotu profiili ja ota se käyttöön nykyisen profiilin korvaamisen sijaan.
 official-import-profile_name = Uuden profiilin nimi
@@ -2356,7 +2352,7 @@ official-import-profile_name_placeholder = tuotu
 official-import-detected_heading = Havaitut SlimeVR-asennukset
 official-import-detected_scanning = Skannataan SlimeVR:n asetuskansioita vakiosijainneista…
 official-import-detected_empty = SlimeVR-asetuskansioita ei havaittu vakiosijainneissa. Valitse vrconfig.yml- tai v22 JSON -tiedosto tai syötä kansion polku alle.
-official-import-badge-classic = Classic vrconfig.yml (v{ $version })
+official-import-badge-classic = vrconfig.yml (muoto { $version })
 official-import-badge-v22 = SlimeVR v22
 official-import-action = Tuo
 official-import-path_placeholder = Polku vrconfig.yml-tiedostoon tai SlimeVR v22 -asetuskansioon…

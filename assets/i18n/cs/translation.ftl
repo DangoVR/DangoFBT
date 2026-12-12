@@ -645,7 +645,7 @@ settings-general-tracker_mechanics-save_mounting_reset-description = Uloží aut
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Automatický horizontální reset vleže
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Automaticky zarovná horizontální vybočení podle podélných os hlavy a kostí, když ležíte na zádech nebo na boku.
     Při resetu na boku mějte nohy natažené a bradu v neutrální poloze.
-settings-general-tracker_mechanics-magnetometer_group = Magnetometr
+settings-general-tracker_mechanics-magnetometer_group = Magnetometr · Wi-Fi trackery
 settings-general-tracker_mechanics-connection_group = Připojení
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Použít magnetometr na všech IMU trackerech, které jej podporují
 settings-general-tracker_mechanics-use_mag_on_all_trackers-description = Použije magnetometr u všech trackerů s kompatibilním firmwarem, což snižuje drift ve stabilním magnetickém prostředí.
@@ -1068,10 +1068,7 @@ settings-logs-jump_latest = Přejít na nejnovější
 ## OSC VRChat settings
 settings-osc-vrchat = VRChat OSC
 
-# This cares about multilines
-settings-osc-vrchat-description-v1 = Pro změnu nastavení specifických pro standart OSC pro odesílání
-    sledovacích dat aplikacím bez SteamVR (např. Quest standalone).
-    Ujistěte se že jste povolili OSC ve VRChat přes nabídku v menu Akcí pod OSC > Povoleno.
+settings-osc-vrchat-description-v1 = Pro změnu nastavení specifických pro standart OSC pro odesílání sledovacích dat aplikacím bez SteamVR (např. Quest standalone). Ujistěte se že jste povolili OSC ve VRChat přes nabídku v menu Akcí pod OSC > Povoleno.
 settings-osc-vrchat-output_group = Výstup
 settings-osc-vrchat-network_group = Síť
 settings-osc-vrchat-enable = Zapnout
@@ -1135,9 +1132,7 @@ settings-osc-vrchat-status-badge-unknown = Neznýmý
 ## VMC OSC settings
 settings-osc-vmc = Virtuální snímání pohybu (VMC)
 
-# This cares about multilines
-settings-osc-vmc-description = Změna nastavení specificky pro VCM (Virtual Motion Capture) protokol
-    odesílat data o kostech { -app-name } a přijímat data o kostech z jiných aplikací.
+settings-osc-vmc-description = Změna nastavení specificky pro VCM (Virtual Motion Capture) protokol odesílat data o kostech { -app-name } a přijímat data o kostech z jiných aplikací.
 settings-osc-vmc-output_group = Výstup
 settings-osc-vmc-network_group = Síť
 settings-osc-vmc-enable = Zapnout
@@ -2392,9 +2387,10 @@ onboarding-assign_trackers-reset_undone = Předchozí přiřazení byla obnovena
 
 # Official Config Import & Serial Console Controls
 official-import-title = Importovat ze SlimeVR
-official-import-description = Přeneste tělesné proporce, přiřazení trackerů, orientace upevnění, pózy Stay Aligned a výstupy OSC/VMC z klasického SlimeVR (vrconfig.yml) nebo SlimeVR v22.
+official-import-description = Importujte tělesné proporce, přiřazení a orientaci trackerů, nastavení průběžné kalibrace a výstupy OSC/VMC. Pro SlimeVR v21 (samostatně nebo na Steamu) vyberte vrconfig.yml, pro samostatnou v22 složku nastavení obsahující global.json.
 official-import-rescan = Znovu prohledat
 official-import-choose_file = Vybrat soubor…
+official-import-file_too_large = Vybraný konfigurační soubor je příliš velký pro načtení.…
 official-import-mode-new_profile = Importovat do nového profilu
 official-import-mode-new_profile_desc = Vytvoří samostatný importovaný profil a přepne na něj, místo aby přepsal váš aktivní profil.
 official-import-profile_name = Název nového profilu
@@ -2402,7 +2398,7 @@ official-import-profile_name_placeholder = importovaný
 official-import-detected_heading = Zjištěné instalace SlimeVR
 official-import-detected_scanning = Prohledávání standardních konfiguračních složek SlimeVR…
 official-import-detected_empty = Ve standardních umístěních nebyly nalezeny žádné konfigurační složky SlimeVR. Vyberte soubor vrconfig.yml nebo v22 JSON, případně zadejte cestu ke složce níže.
-official-import-badge-classic = Klasický vrconfig.yml (v{ $version })
+official-import-badge-classic = vrconfig.yml (formát { $version })
 official-import-badge-v22 = SlimeVR v22
 official-import-action = Importovat
 official-import-path_placeholder = Cesta k vrconfig.yml nebo konfigurační složce SlimeVR v22…

@@ -634,11 +634,10 @@ settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = 躺姿自动�
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = 检测到平躺或侧躺时，自动改用头顶与骨骼纵轴的水平方向执行航向重置。侧躺重置时请保持腿部伸直、头部平直不低头。
 settings-general-tracker_mechanics-magnetometer_group = 磁力计
 settings-general-tracker_mechanics-connection_group = 连接
-settings-general-tracker_mechanics-use_mag_on_all_trackers = 在支持的 IMU 追踪器上启用磁力计
-settings-general-tracker_mechanics-use_mag_on_all_trackers-description = 在所有固件支持的追踪器上启用磁力计，在磁场稳定的环境中可减少漂移。
-    也可在单个追踪器的设置中单独关闭。<b>切换此选项时请勿关闭任何追踪器电源！</b>
+settings-general-tracker_mechanics-use_mag_on_all_trackers = 在支持的 Wi-Fi 追踪器上启用磁力计
+settings-general-tracker_mechanics-use_mag_on_all_trackers-description = 磁场稳定时，使用磁力计可减少漂移。可在单个追踪器的设置中关闭。HID 追踪器的磁力计状态由固件上报，不受此开关影响。<b>切换时请勿关闭追踪器电源！</b>
 settings-general-tracker_mechanics-trackers_over_usb = 通过USB连接的追踪器
-settings-general-tracker_mechanics-trackers_over_usb-description = 通过USB接收HID追踪器数据。清确保连接的追踪器启用了 <b>通过HID连接</b> 功能！
+settings-general-tracker_mechanics-trackers_over_usb-description = 通过 USB 接收 HID 追踪器数据。请确保追踪器已启用<b>通过 HID 连接</b>。
 settings-general-tracker_mechanics-timeout_delay = 断开连接超时
 settings-general-tracker_mechanics-timeout_delay-description = 连接丢失后，等待多久将追踪器标记为“{ tracker-status-disconnected }”。
 settings-continuous_calibration-description = 6 轴追踪器静止时独立补偿航向漂移，运动时参考关节活动和躯干平移。快速转身或受冲击时暂停腿部校准。启用磁力计或用作光学参考的追踪器保留自身航向。
@@ -1020,11 +1019,7 @@ settings-logs-jump_latest = 跳到最新
 ## OSC VRChat settings
 settings-osc-vrchat = VRChat OSC
 
-# This cares about multilines
-settings-osc-vrchat-description-v1 = 修改与OSC追踪器相关的设置，可用于在不使用SteamVR时传输追踪数据（如一体机模式）。
-    在使用OSC追踪器时，请确保在VRChat的圆盘菜单中开启OSC功能（选项 > OSC > 开启）。
-    为了从VRChat中接收到头显和控制器的数据，还需要在VRChat主菜单中设置的“动捕与IK”下，
-    打开“通过OSC共享头显和手柄信息”。
+settings-osc-vrchat-description-v1 = 无需 SteamVR 即可通过 OSC 向 VRChat 发送追踪数据。请在 VRChat 的圆盘菜单中打开“选项 > OSC > 启用”。如需接收头显和手柄数据，请在主菜单的“动捕与 IK”设置中打开“通过 OSC 共享头显和手柄信息”。
 settings-osc-vrchat-output_group = 输出
 settings-osc-vrchat-network_group = 网络
 settings-osc-vrchat-enable = 启用
@@ -1088,9 +1083,7 @@ settings-osc-vrchat-status-badge-unknown = 未知
 ## VMC OSC settings
 settings-osc-vmc = 虚拟动作捕捉（VMC）
 
-# This cares about multilines
-settings-osc-vmc-description = 修改 VMC (Virtual Motion Capture) 协定的相关设置
-    以发送 { -app-name } 的骨骼数据，并接收来自其他应用程序的骨骼数据
+settings-osc-vmc-description = 通过 VMC（Virtual Motion Capture）协议向其他应用发送 { -app-name } 的骨骼数据，也可接收其他应用发来的骨骼数据。
 settings-osc-vmc-output_group = 输出
 settings-osc-vmc-network_group = 网络
 settings-osc-vmc-enable = 启用
@@ -1752,7 +1745,7 @@ tray_or_exit_modal-cancel = 取消
 
 # VRChat config warnings
 vrc_config-page-title = VRChat设置警告
-vrc_config-page-desc = 本页会显示当前VRChat设置的状态，并显示哪些设置与{ -app-name }存在冲突。为获得最好的体验，建议修复此处显示的所有警告后再进行使用。
+vrc_config-page-desc = 这里列出了与 { -app-name } 不兼容的 VRChat 设置。请根据警告在 VRChat 中调整相应选项。
 vrc_config-page-help = 找不到设置信息？
 vrc_config-page-help-desc = 请查阅 <a>此处的说明文档</a>
 vrc_config-page-big_menu = 追踪与IK（大菜单）
@@ -2277,9 +2270,10 @@ onboarding-assign_trackers-reset_undone = 已恢复上一次分配。
 
 # Official Config Import & Serial Console Controls
 official-import-title = 从 SlimeVR 导入配置
-official-import-description = 从经典版 SlimeVR（vrconfig.yml）或 SlimeVR v22 导入身体比例、追踪器分配、佩戴朝向、持续校准开关以及 OSC/VMC 输出设置。
+official-import-description = 导入身体比例、追踪器分配、佩戴朝向、持续校准开关和 OSC/VMC 输出设置。SlimeVR v21 独立版和 Steam 版请选择 vrconfig.yml，v22 独立版请使用包含 global.json 的配置目录。
 official-import-rescan = 重新扫描
 official-import-choose_file = 选择文件…
+official-import-file_too_large = 所选配置文件过大，无法读取。…
 official-import-mode-new_profile = 导入为新配置文件
 official-import-mode-new_profile_desc = 新建并切换到独立的导入配置文件，而不覆盖当前正在使用的配置文件。
 official-import-profile_name = 新配置文件名称
@@ -2287,7 +2281,7 @@ official-import-profile_name_placeholder = 已导入
 official-import-detected_heading = 检测到的 SlimeVR 配置
 official-import-detected_scanning = 正在扫描标准 SlimeVR 配置目录…
 official-import-detected_empty = 未在标准目录检测到 SlimeVR 配置。请选择 vrconfig.yml 或 v22 JSON 文件，或在下方输入配置目录路径。
-official-import-badge-classic = 经典版 vrconfig.yml (v{ $version })
+official-import-badge-classic = vrconfig.yml (格式 { $version })
 official-import-badge-v22 = SlimeVR v22
 official-import-action = 导入
 official-import-path_placeholder = 输入 vrconfig.yml 或 SlimeVR v22 配置文件夹路径…

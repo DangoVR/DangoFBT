@@ -186,7 +186,7 @@ export function SettingResetButton(props: {
 
 export function SettingsField(props: {
   label: string;
-  description?: string;
+  description?: JSX.Element;
   descriptionRef?: (node: ViewRef | undefined) => void;
   details?: JSX.Element;
   below?: JSX.Element;
@@ -251,7 +251,7 @@ export function SettingSwitch(props: {
   form: SettingsForm;
   name: SettingKey<boolean>;
   label: string;
-  description?: string;
+  description?: JSX.Element;
   defaultValue?: boolean;
   disabled?: boolean;
 }) {

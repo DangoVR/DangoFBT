@@ -640,7 +640,7 @@ settings-general-tracker_mechanics-save_mounting_reset-description = يحفظ م
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = إعادة تعيين الانعراج التلقائية أثناء الاستلقاء
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = محاذاة الانعراج الأفقي تلقائيًا باستخدام المحاور الطولية للرأس والعظام عند الاستلقاء على الظهر أو الجنب.
     أبقِ ساقيك مستقيمتين وذقنك محايدًا عند إعادة التعيين على الجنب.
-settings-general-tracker_mechanics-magnetometer_group = مقياس المغناطيسية
+settings-general-tracker_mechanics-magnetometer_group = مقياس المغناطيسية · أجهزة تتبع Wi-Fi
 settings-general-tracker_mechanics-connection_group = الاتصال
 settings-general-tracker_mechanics-use_mag_on_all_trackers = استخدم المقياس المغناطيسي على جميع أجهزة تتبع IMU التي تدعمه
 settings-general-tracker_mechanics-use_mag_on_all_trackers-description = يستخدم مقياس المغناطيسية على جميع أجهزة التتبع التي تحتوي على برنامج ثابت متوافق معه، مما يقلل الانجراف في البيئات المغناطيسية المستقرة.
@@ -1078,10 +1078,7 @@ settings-logs-jump_latest = الانتقال إلى الأحدث
 ## OSC VRChat settings
 settings-osc-vrchat = VRChat OSC
 
-# This cares about multilines
-settings-osc-vrchat-description-v1 = تغيير الإعدادات الخاصة بمعيار أجهزة تعقب OSC  المستخدم لإرسال
-    بيانات التعقب  إلى التطبيقات التي لا تحتوي على SteamVR (مثل Quest المستقل).
-    تأكد من تمكين OSC في VRChat عبر قائمة الإجراءات ضمن OSC > ممكن.
+settings-osc-vrchat-description-v1 = تغيير الإعدادات الخاصة بمعيار أجهزة تعقب OSC  المستخدم لإرسال بيانات التعقب  إلى التطبيقات التي لا تحتوي على SteamVR (مثل Quest المستقل). تأكد من تمكين OSC في VRChat عبر قائمة الإجراءات ضمن OSC > ممكن.
 settings-osc-vrchat-output_group = الإخراج
 settings-osc-vrchat-network_group = الشبكة
 settings-osc-vrchat-enable = تمكين
@@ -1145,9 +1142,7 @@ settings-osc-vrchat-status-badge-unknown = مجهول
 ## VMC OSC settings
 settings-osc-vmc = التقاط الحركة الافتراضي
 
-# This cares about multilines
-settings-osc-vmc-description = قم بتغيير الإعدادات الخاصة ببروتوكول VMC (التقاط الحركة الافتراضي)
-    لإرسال بيانات عظام { -app-name } وتلقي بيانات العظام من تطبيقات أخرى.
+settings-osc-vmc-description = قم بتغيير الإعدادات الخاصة ببروتوكول VMC (التقاط الحركة الافتراضي) لإرسال بيانات عظام { -app-name } وتلقي بيانات العظام من تطبيقات أخرى.
 settings-osc-vmc-output_group = الإخراج
 settings-osc-vmc-network_group = الشبكة
 settings-osc-vmc-enable = تمكين
@@ -2437,9 +2432,10 @@ onboarding-assign_trackers-reset_undone = تمت استعادة التعيينا
 
 # Official Config Import & Serial Console Controls
 official-import-title = الاستيراد من SlimeVR
-official-import-description = انقل نسب الجسم، وتعيينات أجهزة التتبّع، واتجاهات التثبيت، ووضعيات Stay Aligned، ومخرجات OSC/VMC من SlimeVR الكلاسيكي (vrconfig.yml) أو SlimeVR v22.
+official-import-description = استورد نسب الجسم وتعيينات أجهزة التتبع واتجاهات تثبيتها وإعداد المعايرة المستمرة ومخرجات OSC/VMC. اختر vrconfig.yml لإصدار SlimeVR v21 المستقل أو إصدار Steam، ومجلد الإعدادات الذي يحتوي على global.json لإصدار v22 المستقل.
 official-import-rescan = إعادة الفحص
 official-import-choose_file = اختر ملفًا…
+official-import-file_too_large = ملف الإعدادات المحدد كبير جدًا ولا يمكن قراءته.…
 official-import-mode-new_profile = الاستيراد إلى ملف تعريف جديد
 official-import-mode-new_profile_desc = أنشئ ملف تعريف مستوردًا منفصلًا وانتقل إليه بدلًا من استبدال ملف التعريف النشط.
 official-import-profile_name = اسم ملف التعريف الجديد
@@ -2447,7 +2443,7 @@ official-import-profile_name_placeholder = مستورد
 official-import-detected_heading = تثبيتات SlimeVR المكتشفة
 official-import-detected_scanning = جارٍ فحص مجلدات تكوين SlimeVR القياسية…
 official-import-detected_empty = لم يُعثر على مجلدات تكوين SlimeVR في المواقع القياسية. اختر ملف vrconfig.yml أو ملف JSON للإصدار v22، أو أدخل مسار المجلد أدناه.
-official-import-badge-classic = vrconfig.yml الكلاسيكي (v{ $version })
+official-import-badge-classic = vrconfig.yml (تنسيق { $version })
 official-import-badge-v22 = SlimeVR v22
 official-import-action = استيراد
 official-import-path_placeholder = مسار ملف vrconfig.yml أو مجلد تكوين SlimeVR v22…

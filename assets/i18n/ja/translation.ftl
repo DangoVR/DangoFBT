@@ -614,7 +614,7 @@ settings-general-tracker_mechanics-save_mounting_reset-description = 再起動�
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = 横臥時の自動ヨーリセット
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = 仰向けや横向きに寝ている際、頭部とボーンの長軸を使って水平方向のヨーを自動的に揃えます。
     横向きでリセットする際は脚をまっすぐ伸ばし、顎を水平に保ってください。
-settings-general-tracker_mechanics-magnetometer_group = 地磁気センサー
+settings-general-tracker_mechanics-magnetometer_group = 地磁気センサー · Wi-Fi トラッカー
 settings-general-tracker_mechanics-connection_group = 接続
 settings-general-tracker_mechanics-use_mag_on_all_trackers = 対応するすべての IMU トラッカーで地磁気センサーを使用
 settings-general-tracker_mechanics-use_mag_on_all_trackers-description = 対応ファームウェアを搭載したすべてのトラッカーで地磁気センサーを使用し、安定した磁気環境でのドリフトを軽減します。
@@ -1003,10 +1003,7 @@ settings-logs-jump_latest = 最新へ移動
 ## OSC VRChat settings
 settings-osc-vrchat = VRChat OSC
 
-# This cares about multilines
-settings-osc-vrchat-description-v1 = VRChat OSC および SteamVR を使用しないアプリ（Quest スタンドアロン版など）へ
-    トラッキングデータを送信するための OSC Trackers 規格に関する設定を変更します。
-    VRChat のアクションメニュー「OSC > 有効（Enabled）」から OSC を有効にしてください。
+settings-osc-vrchat-description-v1 = VRChat OSC および SteamVR を使用しないアプリ（Quest スタンドアロン版など）へトラッキングデータを送信するための OSC Trackers 規格に関する設定を変更します。VRChat のアクションメニュー「OSC > 有効（Enabled）」から OSC を有効にしてください。
 settings-osc-vrchat-output_group = 出力
 settings-osc-vrchat-network_group = ネットワーク
 settings-osc-vrchat-enable = 有効
@@ -1070,10 +1067,7 @@ settings-osc-vrchat-status-badge-unknown = 不明
 ## VMC OSC settings
 settings-osc-vmc = Virtual Motion Capture (VMC)
 
-# This cares about multilines
-settings-osc-vmc-description =
-    { -app-name } のボーンデータを送信し、他のアプリからボーンデータを受信するための
-    VMC（Virtual Motion Capture）プロトコル固有の設定を変更します。
+settings-osc-vmc-description = { -app-name } のボーンデータを送信し、他のアプリからボーンデータを受信するためのVMC（Virtual Motion Capture）プロトコル固有の設定を変更します。
 settings-osc-vmc-output_group = 出力
 settings-osc-vmc-network_group = ネットワーク
 settings-osc-vmc-enable = 有効
@@ -2267,9 +2261,10 @@ onboarding-assign_trackers-reset_undone = 以前の割り当てを復元しま�
 
 # Official Config Import & Serial Console Controls
 official-import-title = SlimeVR からインポート
-official-import-description = クラシック版 SlimeVR (vrconfig.yml) または SlimeVR v22 から、体格比率、トラッカー割り当て、装着向き、Stay Aligned ポーズ、OSC/VMC 出力設定を取り込みます。
+official-import-description = 体格比率、トラッカーの割り当てと装着方向、継続キャリブレーションのオン・オフ、OSC/VMC 出力設定を取り込みます。SlimeVR v21（単体版・Steam 版）では vrconfig.yml、v22 単体版では global.json が入った設定フォルダーを指定してください。
 official-import-rescan = 再スキャン
 official-import-choose_file = ファイルを選択…
+official-import-file_too_large = 選択した設定ファイルは大きすぎて読み込めません。…
 official-import-mode-new_profile = 新しいプロファイルにインポート
 official-import-mode-new_profile_desc = 現在使用中のプロファイルを上書きせず、インポート用の新しいプロファイルを作成して切り替えます。
 official-import-profile_name = 新しいプロファイル名
@@ -2277,7 +2272,7 @@ official-import-profile_name_placeholder = インポート済み
 official-import-detected_heading = 検出された SlimeVR の設定
 official-import-detected_scanning = 標準の SlimeVR 設定フォルダーをスキャン中…
 official-import-detected_empty = 標準の場所で SlimeVR 設定フォルダーが検出されませんでした。vrconfig.yml または v22 JSON ファイルを選択するか、下の欄にフォルダーパスを入力してください。
-official-import-badge-classic = クラシック vrconfig.yml (v{ $version })
+official-import-badge-classic = vrconfig.yml (形式 { $version })
 official-import-badge-v22 = SlimeVR v22
 official-import-action = インポート
 official-import-path_placeholder = vrconfig.yml または SlimeVR v22 設定フォルダーのパス…

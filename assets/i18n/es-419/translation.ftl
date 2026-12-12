@@ -637,7 +637,7 @@ settings-general-tracker_mechanics-save_mounting_reset-description = Guarda las 
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Reinicio horizontal automático acostado
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Alinea automáticamente la guiñada horizontal usando los ejes longitudinales de la cabeza y los huesos al estar boca arriba o de lado.
     Mantén las piernas rectas y la barbilla neutral al reiniciar de lado.
-settings-general-tracker_mechanics-magnetometer_group = Magnetómetro
+settings-general-tracker_mechanics-magnetometer_group = Magnetómetro · Rastreadores Wi-Fi
 settings-general-tracker_mechanics-connection_group = Conexión
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Usar el magnetómetro en todos los trackers IMU que lo admitan
 settings-general-tracker_mechanics-use_mag_on_all_trackers-description = Usa el magnetómetro en todos los rastreadores con firmware compatible para reducir la deriva en entornos magnéticos estables.
@@ -1048,12 +1048,7 @@ settings-logs-jump_latest = Ir al más reciente
 ## OSC VRChat settings
 settings-osc-vrchat = Sensores OSC de VRChat
 
-# This cares about multilines
-settings-osc-vrchat-description-v1 = Cambia los ajustes específicos de los trackers OSC utilizados para enviar
-    datos de seguimiento a aplicaciones sin SteamVR (ej. VRChat en Quest).
-    Asegúrate de activar OSC en VRChat a través del menú Acción en OSC > Activado.
-    Para permitir la recepción de datos del HMD y de los mandos desde VRChat, ve a los ajustes de tu menú principal
-    en Tracking & IK > Permitir el envío de datos OSC de seguimiento de RV de cabeza y muñeca.
+settings-osc-vrchat-description-v1 = Cambia los ajustes específicos de los trackers OSC utilizados para enviar datos de seguimiento a aplicaciones sin SteamVR (ej. VRChat en Quest). Asegúrate de activar OSC en VRChat a través del menú Acción en OSC > Activado. Para permitir la recepción de datos del HMD y de los mandos desde VRChat, ve a los ajustes de tu menú principal en Tracking & IK > Permitir el envío de datos OSC de seguimiento de RV de cabeza y muñeca.
 settings-osc-vrchat-output_group = Salida
 settings-osc-vrchat-network_group = Red
 settings-osc-vrchat-enable = Habilitar
@@ -1117,9 +1112,7 @@ settings-osc-vrchat-status-badge-unknown = Desconocido
 ## VMC OSC settings
 settings-osc-vmc = Captura de movimiento virtual (VMC)
 
-# This cares about multilines
-settings-osc-vmc-description = Cambia la configuracion especifica al protocolo VMC (Virtual Motion Capture)
-    para enviar datos de los huesos de { -app-name } y recibir data de los huesos de otras aplicaciones.
+settings-osc-vmc-description = Cambia la configuracion especifica al protocolo VMC (Virtual Motion Capture) para enviar datos de los huesos de { -app-name } y recibir data de los huesos de otras aplicaciones.
 settings-osc-vmc-output_group = Salida
 settings-osc-vmc-network_group = Red
 settings-osc-vmc-enable = Habilitar
@@ -2348,9 +2341,10 @@ onboarding-assign_trackers-reset_undone = Se restauraron las asignaciones anteri
 
 # Official Config Import & Serial Console Controls
 official-import-title = Importar desde SlimeVR
-official-import-description = Importa proporciones corporales, asignaciones de rastreadores, orientaciones de montaje, poses de Stay Aligned y salidas OSC/VMC desde SlimeVR clásico (vrconfig.yml) o SlimeVR v22.
+official-import-description = Importa las proporciones corporales, la asignación y orientación de los rastreadores, la opción de calibración continua y las salidas OSC/VMC. Para SlimeVR v21 (independiente o Steam), elige vrconfig.yml. Para la versión independiente v22, usa la carpeta de configuración que contiene global.json.
 official-import-rescan = Volver a escanear
 official-import-choose_file = Elegir archivo…
+official-import-file_too_large = El archivo de configuración seleccionado es demasiado grande para leerlo.…
 official-import-mode-new_profile = Importar en un perfil nuevo
 official-import-mode-new_profile_desc = Crea un perfil importado independiente y cambia a él en lugar de sobrescribir tu perfil activo.
 official-import-profile_name = Nombre del perfil nuevo
@@ -2358,7 +2352,7 @@ official-import-profile_name_placeholder = importado
 official-import-detected_heading = Instalaciones de SlimeVR detectadas
 official-import-detected_scanning = Escaneando las carpetas estándar de configuración de SlimeVR…
 official-import-detected_empty = No se detectaron carpetas de configuración de SlimeVR en las ubicaciones estándar. Elige un archivo vrconfig.yml o JSON de v22, o ingresa la ruta de una carpeta abajo.
-official-import-badge-classic = vrconfig.yml clásico (v{ $version })
+official-import-badge-classic = vrconfig.yml (formato { $version })
 official-import-badge-v22 = SlimeVR v22
 official-import-action = Importar
 official-import-path_placeholder = Ruta a vrconfig.yml o carpeta de configuración de SlimeVR v22…

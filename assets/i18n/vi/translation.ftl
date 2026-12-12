@@ -633,7 +633,7 @@ settings-general-tracker_mechanics-save_mounting_reset-description = Lưu thiế
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Tự động đặt lại hướng ngang khi nằm
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Tự động căn chỉnh góc xoay ngang bằng trục dọc của đầu và xương khi nằm ngửa hoặc nằm nghiêng.
     Giữ chân duỗi thẳng và cằm tự nhiên khi đặt lại ở tư thế nằm nghiêng.
-settings-general-tracker_mechanics-magnetometer_group = Từ kế
+settings-general-tracker_mechanics-magnetometer_group = Từ kế · Bộ theo dõi Wi-Fi
 settings-general-tracker_mechanics-connection_group = Kết nối
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Dùng từ kế trên tất cả bộ theo dõi IMU hỗ trợ
 settings-general-tracker_mechanics-use_mag_on_all_trackers-description = Sử dụng từ kế trên tất cả các bộ theo dõi có firmware tương thích, giúp giảm trôi hướng trong môi trường từ trường ổn định.
@@ -1025,12 +1025,7 @@ settings-logs-jump_latest = Tới mới nhất
 ## OSC VRChat settings
 settings-osc-vrchat = VRChat OSC
 
-# This cares about multilines
-settings-osc-vrchat-description-v1 = Thay đổi cài đặt cụ thể cho OSC Trackers được sử dụng để gửi
-    dữ liệu đo đến các ứng dụng không có SteamVR (ví dụ: Quest Standalone).
-    Hãy đảm bảo bật OSC trong VRChat thông qua Menu hành động trong OSC > Enabled.
-    Để cho phép nhận kính thực tế ảo HMD và dữ liệu bộ điều khiển từ VRChat, hãy vào menu chính của bạn
-    cài đặt trong Tracking & IK > Allow Sending Head and Wrist VR Tracking OSC Data.
+settings-osc-vrchat-description-v1 = Thay đổi cài đặt cụ thể cho OSC Trackers được sử dụng để gửi dữ liệu đo đến các ứng dụng không có SteamVR (ví dụ: Quest Standalone). Hãy đảm bảo bật OSC trong VRChat thông qua Menu hành động trong OSC > Enabled. Để cho phép nhận kính thực tế ảo HMD và dữ liệu bộ điều khiển từ VRChat, hãy vào menu chính của bạn cài đặt trong Tracking & IK > Allow Sending Head and Wrist VR Tracking OSC Data.
 settings-osc-vrchat-output_group = Đầu ra
 settings-osc-vrchat-network_group = Mạng
 settings-osc-vrchat-enable = Dữ liệu OSC
@@ -1094,9 +1089,7 @@ settings-osc-vrchat-status-badge-unknown = Không rõ
 ## VMC OSC settings
 settings-osc-vmc = Bắt chuyển động ảo (VMC)
 
-# This cares about multilines
-settings-osc-vmc-description = Thay đổi cài đặt cụ thể cho giao thức VMC (Virtual Motion Capture)
-    để gửi dữ liệu thân của { -app-name } và nhận dữ liệu thân từ các ứng dụng khác.
+settings-osc-vmc-description = Thay đổi cài đặt cụ thể cho giao thức VMC (Virtual Motion Capture) để gửi dữ liệu thân của { -app-name } và nhận dữ liệu thân từ các ứng dụng khác.
 settings-osc-vmc-output_group = Đầu ra
 settings-osc-vmc-network_group = Mạng
 settings-osc-vmc-enable = Bật
@@ -2294,9 +2287,10 @@ onboarding-assign_trackers-reset_undone = Đã khôi phục các vị trí gán 
 
 # Official Config Import & Serial Console Controls
 official-import-title = Nhập từ SlimeVR
-official-import-description = Nhập tỷ lệ cơ thể, vị trí gán bộ theo dõi, hướng đeo, các tư thế Stay Aligned và đầu ra OSC/VMC từ SlimeVR Classic (vrconfig.yml) hoặc SlimeVR v22.
+official-import-description = Nhập tỷ lệ cơ thể, vị trí và hướng đeo bộ theo dõi, tùy chọn hiệu chỉnh liên tục và đầu ra OSC/VMC. Với SlimeVR v21 (bản độc lập hoặc Steam), chọn vrconfig.yml. Với v22 bản độc lập, dùng thư mục cấu hình chứa global.json.
 official-import-rescan = Quét lại
 official-import-choose_file = Chọn tệp…
+official-import-file_too_large = Tệp cấu hình đã chọn quá lớn để đọc.…
 official-import-mode-new_profile = Nhập vào hồ sơ mới
 official-import-mode-new_profile_desc = Tạo và chuyển sang một hồ sơ nhập riêng biệt thay vì ghi đè lên hồ sơ đang hoạt động của bạn.
 official-import-profile_name = Tên hồ sơ mới
@@ -2304,7 +2298,7 @@ official-import-profile_name_placeholder = đã nhập
 official-import-detected_heading = Bản cài đặt SlimeVR đã phát hiện
 official-import-detected_scanning = Đang quét các thư mục cấu hình SlimeVR tiêu chuẩn…
 official-import-detected_empty = Không phát hiện thư mục cấu hình SlimeVR nào ở các vị trí tiêu chuẩn. Hãy chọn tệp vrconfig.yml hoặc tệp JSON v22, hoặc nhập đường dẫn thư mục bên dưới.
-official-import-badge-classic = vrconfig.yml Classic (v{ $version })
+official-import-badge-classic = vrconfig.yml (định dạng { $version })
 official-import-badge-v22 = SlimeVR v22
 official-import-action = Nhập
 official-import-path_placeholder = Đường dẫn tới vrconfig.yml hoặc thư mục cấu hình SlimeVR v22…

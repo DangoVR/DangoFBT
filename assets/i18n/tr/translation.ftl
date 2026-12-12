@@ -636,7 +636,7 @@ settings-general-tracker_mechanics-save_mounting_reset-description = Yeniden ba�
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Yatarken otomatik yaw sıfırlama
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Sırtüstü veya yan yatarken baş ve kemik uzunlamasına eksenlerini kullanarak yatay sapmayı otomatik hizalar.
     Yan yatarken sıfırlama yaparken bacaklarınızı düz ve çenenizi nötr tutun.
-settings-general-tracker_mechanics-magnetometer_group = Manyetometre
+settings-general-tracker_mechanics-magnetometer_group = Manyetometre · Wi-Fi takipçileri
 settings-general-tracker_mechanics-connection_group = Bağlantı
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Destekleyen tüm IMU takipçilerinde manyetometreyi kullan
 settings-general-tracker_mechanics-use_mag_on_all_trackers-description = Uyumlu yazılıma sahip tüm takipçilerde manyetometreyi kullanarak kararlı manyetik ortamlarda kaymayı azaltır.
@@ -1046,10 +1046,7 @@ settings-logs-jump_latest = En yeniye git
 ## OSC VRChat settings
 settings-osc-vrchat = VRChat OSC
 
-# This cares about multilines
-settings-osc-vrchat-description-v1 = VRChat OSC'ye ve SteamVR olmadan uygulamalara (ör. tek başına Quest) takip verisi
-    göndermek için kullanılan OSC Trackers standardına özgü ayarları değiştirin.
-    VRChat içindeki Eylem Menüsünden OSC > Etkin yoluyla OSC'yi etkinleştirdiğinizden emin olun.
+settings-osc-vrchat-description-v1 = VRChat OSC'ye ve SteamVR olmadan uygulamalara (ör. tek başına Quest) takip verisi göndermek için kullanılan OSC Trackers standardına özgü ayarları değiştirin. VRChat içindeki Eylem Menüsünden OSC > Etkin yoluyla OSC'yi etkinleştirdiğinizden emin olun.
 settings-osc-vrchat-output_group = Çıkış
 settings-osc-vrchat-network_group = Ağ
 settings-osc-vrchat-enable = Etkinleştir
@@ -1113,10 +1110,7 @@ settings-osc-vrchat-status-badge-unknown = Bilinmeyen
 ## VMC OSC settings
 settings-osc-vmc = Sanal Hareket Yakalama (VMC)
 
-# This cares about multilines
-settings-osc-vmc-description =
-    { -app-name } kemik verilerini göndermek ve diğer uygulamalardan kemik verisi almak için
-    VMC (Virtual Motion Capture) protokolüne özgü ayarları değiştirin.
+settings-osc-vmc-description = { -app-name } kemik verilerini göndermek ve diğer uygulamalardan kemik verisi almak için VMC (Virtual Motion Capture) protokolüne özgü ayarları değiştirin.
 settings-osc-vmc-output_group = Çıkış
 settings-osc-vmc-network_group = Ağ
 settings-osc-vmc-enable = Etkinleştir
@@ -2346,9 +2340,10 @@ onboarding-assign_trackers-reset_undone = Önceki atamalar geri yüklendi.
 
 # Official Config Import & Serial Console Controls
 official-import-title = SlimeVR'dan İçe Aktar
-official-import-description = Klasik SlimeVR (vrconfig.yml) veya SlimeVR v22 üzerinden vücut oranlarını, takipçi atamalarını, takma yönlerini, Stay Aligned pozlarını ve OSC/VMC çıktılarını aktarın.
+official-import-description = Vücut oranlarını, takipçi atamalarını, montaj yönlerini, sürekli kalibrasyon ayarını ve OSC/VMC çıkışlarını içe aktarın. SlimeVR v21 (bağımsız veya Steam) için vrconfig.yml dosyasını, bağımsız v22 için global.json içeren ayar klasörünü seçin.
 official-import-rescan = Yeniden tara
 official-import-choose_file = Dosya Seç…
+official-import-file_too_large = Seçilen yapılandırma dosyası okunamayacak kadar büyük.…
 official-import-mode-new_profile = Yeni bir profile içe aktar
 official-import-mode-new_profile_desc = Etkin profilinizin üzerine yazmak yerine içe aktarılan ayrı bir profil oluşturun ve ona geçin.
 official-import-profile_name = Yeni profil adı
@@ -2356,7 +2351,7 @@ official-import-profile_name_placeholder = içe aktarılan
 official-import-detected_heading = Algılanan SlimeVR Kurulumları
 official-import-detected_scanning = Standart SlimeVR yapılandırma klasörleri taranıyor…
 official-import-detected_empty = Standart konumlarda SlimeVR yapılandırma klasörü algılanmadı. Bir vrconfig.yml veya v22 JSON dosyası seçin ya da aşağıya bir klasör yolu girin.
-official-import-badge-classic = Klasik vrconfig.yml (v{ $version })
+official-import-badge-classic = vrconfig.yml (biçim { $version })
 official-import-badge-v22 = SlimeVR v22
 official-import-action = İçe aktar
 official-import-path_placeholder = vrconfig.yml dosyası veya SlimeVR v22 yapılandırma klasörü yolu…

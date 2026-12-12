@@ -672,10 +672,8 @@ settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description =
     Keep your legs straight and chin neutral when resetting on your side.
 settings-general-tracker_mechanics-magnetometer_group = Magnetometer
 settings-general-tracker_mechanics-connection_group = Connection
-settings-general-tracker_mechanics-use_mag_on_all_trackers = Use magnetometer on all IMU trackers that support it
-settings-general-tracker_mechanics-use_mag_on_all_trackers-description =
-    Uses the magnetometer on all trackers that have a compatible firmware for it, reducing drift in stable magnetic environments.
-    Can be disabled per tracker in the tracker's settings. <b>Please don't shut down any of the trackers while toggling this!</b>
+settings-general-tracker_mechanics-use_mag_on_all_trackers = Enable magnetometers on supported Wi-Fi trackers
+settings-general-tracker_mechanics-use_mag_on_all_trackers-description = Magnetometers reduce drift in stable magnetic fields. You can disable them per tracker. HID trackers report their own setting independently. <b>Keep trackers powered on while switching this setting.</b>
 settings-general-tracker_mechanics-trackers_over_usb = Trackers over USB
 settings-general-tracker_mechanics-trackers_over_usb-description =
     Enables receiving HID tracker data over USB. Make sure connected trackers have <b>connection over HID</b> enabled!
@@ -1077,11 +1075,7 @@ settings-logs-jump_latest = Jump to latest
 
 ## OSC VRChat settings
 settings-osc-vrchat = VRChat OSC
-# This cares about multilines
-settings-osc-vrchat-description-v1 =
-    Change settings specific to VRChat OSC and the OSC Trackers standard used to send
-    tracking data to applications without SteamVR (ex. Quest standalone).
-    Make sure to enable OSC in VRChat via the Action Menu under OSC > Enabled.
+settings-osc-vrchat-description-v1 = Use OSC to send tracking data to VRChat without SteamVR, including on a standalone Quest. In the VRChat Action Menu, turn on OSC > Enabled.
 settings-osc-vrchat-output_group = Output
 settings-osc-vrchat-network_group = Network
 settings-osc-vrchat-enable = Enable
@@ -1145,10 +1139,7 @@ settings-osc-vrchat-status-badge-unknown = Unknown
 
 ## VMC OSC settings
 settings-osc-vmc = Virtual Motion Capture
-# This cares about multilines
-settings-osc-vmc-description =
-    Change settings specific to the VMC (Virtual Motion Capture) protocol
-    to send { -app-name }'s bone data and receive bone data from other apps.
+settings-osc-vmc-description = Use VMC (Virtual Motion Capture) to send bone data from { -app-name } to other apps and receive their bone data.
 settings-osc-vmc-output_group = Output
 settings-osc-vmc-network_group = Network
 settings-osc-vmc-enable = Enable
@@ -1862,7 +1853,7 @@ tray_or_exit_modal-cancel = Cancel
 
 # VRChat config warnings
 vrc_config-page-title = VRChat configuration warnings
-vrc_config-page-desc = This page shows the state of your VRChat settings and shows what settings are incompatible with { -app-name }. It is highly recommended that you fix any warnings showing up here for the best user experience with { -app-name }.
+vrc_config-page-desc = Review the VRChat settings that conflict with { -app-name }. Follow the warnings below to change those settings in VRChat.
 vrc_config-page-help = Can't find the settings?
 vrc_config-page-help-desc = Check out our <a>documentation on this topic!</a>
 vrc_config-page-big_menu = Tracking & IK (Big Menu)
@@ -2418,9 +2409,10 @@ onboarding-assign_trackers-reset_undone = Previous assignments restored.
 
 # Official Config Import & Serial Console Controls
 official-import-title = Import from SlimeVR
-official-import-description = Bring over body proportions, tracker assignments, mounting orientations, Continuous Calibration toggle, and OSC/VMC outputs from Classic SlimeVR (vrconfig.yml) or SlimeVR v22.
+official-import-description = Import body proportions, tracker assignments, mounting orientations, the Continuous Calibration setting and OSC/VMC outputs. For SlimeVR v21 (standalone or Steam), choose vrconfig.yml. For standalone v22, use the configuration folder containing global.json.
 official-import-rescan = Rescan
 official-import-choose_file = Choose File…
+official-import-file_too_large = The selected configuration file is too large to read.…
 official-import-mode-new_profile = Import into a new profile
 official-import-mode-new_profile_desc = Create and switch to a separate imported profile instead of overwriting your active profile.
 official-import-profile_name = New profile name
@@ -2428,7 +2420,7 @@ official-import-profile_name_placeholder = imported
 official-import-detected_heading = Detected SlimeVR Installations
 official-import-detected_scanning = Scanning standard SlimeVR configuration folders…
 official-import-detected_empty = No SlimeVR configuration folders were detected in standard locations. Choose a vrconfig.yml or v22 JSON file, or enter a folder path below.
-official-import-badge-classic = Classic vrconfig.yml (v{ $version })
+official-import-badge-classic = vrconfig.yml (format { $version })
 official-import-badge-v22 = SlimeVR v22
 official-import-action = Import
 official-import-path_placeholder = Path to vrconfig.yml or SlimeVR v22 config folder…

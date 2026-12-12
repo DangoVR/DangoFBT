@@ -1138,7 +1138,7 @@ export function VrchatOscSettings(props: IntegrationProps) {
 
   return (
     <View class="gap-5 pb-6">
-      <Text class="max-w-3xl text-(length:--type-sm) leading-relaxed text-muted-foreground">{t("settings-osc-vrchat-description-v1")}</Text>
+      <Text testID="settings-vrchat-osc-description" class="text-(length:--type-sm) leading-relaxed text-muted-foreground">{t("settings-osc-vrchat-description-v1")}</Text>
 
       <SettingsGroup title={t("settings-osc-vrchat-output_group")}>
         <SettingSwitch
@@ -1280,7 +1280,7 @@ export function VmcSettings(props: IntegrationProps) {
   }
   return (
     <View class="gap-5 pb-6">
-      <Text class="max-w-3xl text-(length:--type-sm) leading-relaxed text-muted-foreground">{t("settings-osc-vmc-description")}</Text>
+      <Text testID="settings-vmc-description" class="text-(length:--type-sm) leading-relaxed text-muted-foreground">{t("settings-osc-vmc-description")}</Text>
 
       <SettingsGroup title={t("settings-osc-vmc-output_group")}>
         <SettingSwitch
@@ -1525,7 +1525,7 @@ export function VrcWarningsSettings(props: SettingsFormProps) {
 
   return (
     <View class="gap-5 pb-6">
-      <Text class="max-w-3xl text-(length:--type-sm) leading-relaxed text-muted-foreground">{t("vrc_config-page-desc")}</Text>
+      <Text testID="settings-vrc-warnings-description" class="text-(length:--type-sm) leading-relaxed text-muted-foreground">{t("vrc_config-page-desc")}</Text>
 
       <If when={warnings()} else={(
         <Card>

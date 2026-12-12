@@ -637,7 +637,7 @@ settings-general-tracker_mechanics-save_mounting_reset-description = Αποθη�
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Αυτόματη επαναφορά εκτροπής σε κατάκλιση
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Ευθυγραμμίζει αυτόματα την οριζόντια εκτροπή χρησιμοποιώντας τους διαμήκεις άξονες του κεφαλιού και των οστών όταν είστε ξαπλωμένοι ανάσκελα ή στο πλάι.
     Κρατήστε τα πόδια ίσια και το πηγούνι ουδέτερο κατά την επαναφορά στο πλάι.
-settings-general-tracker_mechanics-magnetometer_group = Μαγνητόμετρο
+settings-general-tracker_mechanics-magnetometer_group = Μαγνητόμετρο · Ανιχνευτές Wi-Fi
 settings-general-tracker_mechanics-connection_group = Σύνδεση
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Χρήση μαγνητομέτρου σε όλους τους ανιχνευτές IMU που το υποστηρίζουν
 settings-general-tracker_mechanics-use_mag_on_all_trackers-description = Χρησιμοποιεί το μαγνητόμετρο σε όλους τους ανιχνευτές που διαθέτουν συμβατό υλικολογισμικό, μειώνοντας την απόκλιση σε σταθερά μαγνητικά περιβάλλοντα.
@@ -1047,10 +1047,7 @@ settings-logs-jump_latest = Μετάβαση στα νεότερα
 ## OSC VRChat settings
 settings-osc-vrchat = VRChat OSC
 
-# This cares about multilines
-settings-osc-vrchat-description-v1 = Αλλάξτε τις ρυθμίσεις για το VRChat OSC και το πρότυπο OSC Trackers που χρησιμοποιείται για την αποστολή
-    δεδομένων ανίχνευσης σε εφαρμογές χωρίς SteamVR (π.χ. αυτόνομο Quest).
-    Βεβαιωθείτε ότι έχετε ενεργοποιήσει το OSC στο VRChat από το Action Menu, στην ενότητα OSC > Enabled.
+settings-osc-vrchat-description-v1 = Αλλάξτε τις ρυθμίσεις για το VRChat OSC και το πρότυπο OSC Trackers που χρησιμοποιείται για την αποστολή δεδομένων ανίχνευσης σε εφαρμογές χωρίς SteamVR (π.χ. αυτόνομο Quest). Βεβαιωθείτε ότι έχετε ενεργοποιήσει το OSC στο VRChat από το Action Menu, στην ενότητα OSC > Enabled.
 settings-osc-vrchat-output_group = Έξοδος
 settings-osc-vrchat-network_group = Δίκτυο
 settings-osc-vrchat-enable = Ενεργοποίηση
@@ -1114,9 +1111,7 @@ settings-osc-vrchat-status-badge-unknown = Άγνωστο
 ## VMC OSC settings
 settings-osc-vmc = Εικονική καταγραφή κίνησης (VMC)
 
-# This cares about multilines
-settings-osc-vmc-description = Αλλάξτε τις ρυθμίσεις για το πρωτόκολλο VMC (Virtual Motion Capture)
-    ώστε να στέλνετε δεδομένα οστών του { -app-name } και να λαμβάνετε δεδομένα οστών από άλλες εφαρμογές.
+settings-osc-vmc-description = Αλλάξτε τις ρυθμίσεις για το πρωτόκολλο VMC (Virtual Motion Capture) ώστε να στέλνετε δεδομένα οστών του { -app-name } και να λαμβάνετε δεδομένα οστών από άλλες εφαρμογές.
 settings-osc-vmc-output_group = Έξοδος
 settings-osc-vmc-network_group = Δίκτυο
 settings-osc-vmc-enable = Ενεργοποίηση
@@ -2353,9 +2348,10 @@ onboarding-assign_trackers-reset_undone = Επαναφέρθηκαν οι προ
 
 # Official Config Import & Serial Console Controls
 official-import-title = Εισαγωγή από το SlimeVR
-official-import-description = Μεταφέρετε αναλογίες σώματος, αντιστοιχίσεις ιχνηλατών, προσανατολισμούς τοποθέτησης, στάσεις Stay Aligned και εξόδους OSC/VMC από το κλασικό SlimeVR (vrconfig.yml) ή το SlimeVR v22.
+official-import-description = Εισαγωγή αναλογιών σώματος, αντιστοιχίσεων και προσανατολισμών ανιχνευτών, ρύθμισης συνεχούς βαθμονόμησης και εξόδων OSC/VMC. Για το SlimeVR v21 (αυτόνομο ή Steam) επιλέξτε το vrconfig.yml. Για την αυτόνομη έκδοση v22 χρησιμοποιήστε τον φάκελο ρυθμίσεων που περιέχει το global.json.
 official-import-rescan = Επανάληψη σάρωσης
 official-import-choose_file = Επιλογή αρχείου…
+official-import-file_too_large = Το επιλεγμένο αρχείο ρυθμίσεων είναι πολύ μεγάλο για ανάγνωση.…
 official-import-mode-new_profile = Εισαγωγή σε νέο προφίλ
 official-import-mode-new_profile_desc = Δημιουργία και εναλλαγή σε ξεχωριστό εισαγόμενο προφίλ αντί να αντικατασταθεί το ενεργό σας προφίλ.
 official-import-profile_name = Όνομα νέου προφίλ
@@ -2363,7 +2359,7 @@ official-import-profile_name_placeholder = εισαγόμενο
 official-import-detected_heading = Εγκαταστάσεις SlimeVR που εντοπίστηκαν
 official-import-detected_scanning = Σάρωση τυπικών φακέλων ρυθμίσεων του SlimeVR…
 official-import-detected_empty = Δεν εντοπίστηκαν φάκελοι ρυθμίσεων του SlimeVR στις τυπικές τοποθεσίες. Επιλέξτε ένα αρχείο vrconfig.yml ή JSON του v22, ή εισαγάγετε μια διαδρομή φακέλου παρακάτω.
-official-import-badge-classic = Κλασικό vrconfig.yml (v{ $version })
+official-import-badge-classic = vrconfig.yml (μορφή { $version })
 official-import-badge-v22 = SlimeVR v22
 official-import-action = Εισαγωγή
 official-import-path_placeholder = Διαδρομή προς το vrconfig.yml ή τον φάκελο ρυθμίσεων του SlimeVR v22…

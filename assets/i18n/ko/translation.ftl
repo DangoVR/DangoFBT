@@ -633,7 +633,7 @@ settings-general-tracker_mechanics-save_mounting_reset-description = 트래커�
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = 누운 자세 자동 Yaw 정렬
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = 반듯하게 눕거나 옆으로 누웠을 때 머리와 뼈대 장축을 사용해 수평 방향을 자동으로 맞춥니다.
     옆으로 누워 정렬할 때는 다리를 곧게 펴고 턱을 수평으로 유지하세요.
-settings-general-tracker_mechanics-magnetometer_group = 지자기 센서
+settings-general-tracker_mechanics-magnetometer_group = 지자기 센서 · Wi-Fi 트래커
 settings-general-tracker_mechanics-connection_group = 연결
 settings-general-tracker_mechanics-use_mag_on_all_trackers = 자력계를 지원하는 모든 IMU 트래커에서 자력계 활성화
 settings-general-tracker_mechanics-use_mag_on_all_trackers-description = 호환되는 펌웨어가 설치된 모든 트래커에서 지자기 센서를 사용하여 자기장이 안정적인 환경에서 드리프트를 줄입니다.
@@ -1021,10 +1021,7 @@ settings-logs-jump_latest = 최신으로 이동
 ## OSC VRChat settings
 settings-osc-vrchat = VRChat OSC
 
-# This cares about multilines
-settings-osc-vrchat-description-v1 = SteamVR이 없는 애플리케이션(예: Quest 단독 실행)에 추적 데이터를 전송하는 데 사용되는 OSC 트래커 표준에 관한 설정.
-    VRChat에서 OSC를 사용하려면 액션 메뉴에서 '옵션' > 'OSC' > '활성화됨' 토글 스위치를 켜 주세요.
-    그리고 HMD 및 컨트롤러 데이터를 수신하려면 '트래킹 및 IK' > 'OSC를 통한 머리와 손목 트래킹 데이터 전송'을 활성화 해주세요.
+settings-osc-vrchat-description-v1 = SteamVR이 없는 애플리케이션(예: Quest 단독 실행)에 추적 데이터를 전송하는 데 사용되는 OSC 트래커 표준에 관한 설정. VRChat에서 OSC를 사용하려면 액션 메뉴에서 '옵션' > 'OSC' > '활성화됨' 토글 스위치를 켜 주세요. 그리고 HMD 및 컨트롤러 데이터를 수신하려면 '트래킹 및 IK' > 'OSC를 통한 머리와 손목 트래킹 데이터 전송'을 활성화 해주세요.
 settings-osc-vrchat-output_group = 출력
 settings-osc-vrchat-network_group = 네트워크
 settings-osc-vrchat-enable = 활성화
@@ -1088,10 +1085,7 @@ settings-osc-vrchat-status-badge-unknown = 알 수 없음
 ## VMC OSC settings
 settings-osc-vmc = 가상 모션 캡처 (VMC)
 
-# This cares about multilines
-settings-osc-vmc-description =
-    { -app-name }의 골격 데이터를 보내고 다른 앱에서 이 데이터를 수신하기 위해
-    VMC(Virtual Motion Capture) 프로토콜 설정을 변경합니다.
+settings-osc-vmc-description = { -app-name }의 골격 데이터를 보내고 다른 앱에서 이 데이터를 수신하기 위해 VMC(Virtual Motion Capture) 프로토콜 설정을 변경합니다.
 settings-osc-vmc-output_group = 출력
 settings-osc-vmc-network_group = 네트워크
 settings-osc-vmc-enable = 활성화
@@ -2282,9 +2276,10 @@ onboarding-assign_trackers-reset_undone = 이전 할당이 복원되었습니다
 
 # Official Config Import & Serial Console Controls
 official-import-title = SlimeVR에서 가져오기
-official-import-description = Classic SlimeVR(vrconfig.yml) 또는 SlimeVR v22에서 신체 비율, 트래커 할당, 장착 방향, Stay Aligned 포즈, OSC/VMC 출력 설정을 가져옵니다.
+official-import-description = 신체 비율, 트래커 할당과 장착 방향, 연속 보정 사용 여부, OSC/VMC 출력 설정을 가져옵니다. SlimeVR v21(독립 실행형 또는 Steam 버전)은 vrconfig.yml을, v22 독립 실행형은 global.json이 있는 설정 폴더를 지정하세요.
 official-import-rescan = 다시 스캔
 official-import-choose_file = 파일 선택…
+official-import-file_too_large = 선택한 설정 파일이 너무 커서 읽을 수 없습니다.…
 official-import-mode-new_profile = 새 프로필로 가져오기
 official-import-mode-new_profile_desc = 현재 사용 중인 프로필을 덮어쓰지 않고 별도의 가져온 프로필을 만들어 전환합니다.
 official-import-profile_name = 새 프로필 이름
@@ -2292,7 +2287,7 @@ official-import-profile_name_placeholder = 가져옴
 official-import-detected_heading = 감지된 SlimeVR 설정
 official-import-detected_scanning = 표준 SlimeVR 설정 폴더를 스캔하는 중…
 official-import-detected_empty = 표준 위치에서 SlimeVR 설정 폴더를 찾지 못했습니다. vrconfig.yml 또는 v22 JSON 파일을 선택하거나 아래에 폴더 경로를 입력하세요.
-official-import-badge-classic = Classic vrconfig.yml (v{ $version })
+official-import-badge-classic = vrconfig.yml (형식 { $version })
 official-import-badge-v22 = SlimeVR v22
 official-import-action = 가져오기
 official-import-path_placeholder = vrconfig.yml 또는 SlimeVR v22 설정 폴더 경로…

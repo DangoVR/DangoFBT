@@ -639,7 +639,7 @@ settings-general-tracker_mechanics-save_mounting_reset-description = saves the a
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Auto wying yaw weset
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Automaticawwy awign howizontaw yaw using head and bone wongitudinaw axes when wying supine ow on youw side.
     Keep youw wegs stwaight and chin neutwaw when wesetting on youw side~
-settings-general-tracker_mechanics-magnetometer_group = Magnetometew
+settings-general-tracker_mechanics-magnetometer_group = Magnetometew · Wi-Fi twackews
 settings-general-tracker_mechanics-connection_group = Connection
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Use magnetometew on aww IMU twackews that suppowt it
 settings-general-tracker_mechanics-use_mag_on_all_trackers-description = Uses the magnetometew on aww twackews that have a compatibwe fiwmwawe fow it, weducing dwift in stabwe magnetic enviwonments.
@@ -1049,10 +1049,7 @@ settings-logs-jump_latest = Jump to watest
 ## OSC VRChat settings
 settings-osc-vrchat = VRChat OSC
 
-# This cares about multilines
-settings-osc-vrchat-description-v1 = Change settings specific to VRChat OSC and the OSC Twackews standawd used to send
-    twacking data to appwications without SteamVR (ex. Quest standawone).
-    Make suwe to enabwe OSC in VRChat via the Action Menu undew OSC > Enabwed.
+settings-osc-vrchat-description-v1 = Change settings specific to VRChat OSC and the OSC Twackews standawd used to send twacking data to appwications without SteamVR (ex. Quest standawone). Make suwe to enabwe OSC in VRChat via the Action Menu undew OSC > Enabwed.
 settings-osc-vrchat-output_group = Output
 settings-osc-vrchat-network_group = Netwowk
 settings-osc-vrchat-enable = enaybwe
@@ -1116,9 +1113,7 @@ settings-osc-vrchat-status-badge-unknown = unnown
 ## VMC OSC settings
 settings-osc-vmc = Viwtuaw Motion Captuwe
 
-# This cares about multilines
-settings-osc-vmc-description = change settings specific to the vmc (viwtuaw motion captuwe) pwotocow
-    to send { -app-name }'s bone data and weceive bone data fwom othew apps.
+settings-osc-vmc-description = change settings specific to the vmc (viwtuaw motion captuwe) pwotocow to send { -app-name }'s bone data and weceive bone data fwom othew apps.
 settings-osc-vmc-output_group = Output
 settings-osc-vmc-network_group = Nyetwowk
 settings-osc-vmc-enable = enaybwe
@@ -2348,9 +2343,10 @@ onboarding-assign_trackers-reset_undone = Pwevious assignments westowed~
 
 # Official Config Import & Serial Console Controls
 official-import-title = Impowt fwom SlimeVR
-official-import-description = Bwing ovew body pwopowtions, twackew assignments, mounting owientations, Stay Aligned poses, and OSC/VMC outputs fwom Classic SlimeVR (vrconfig.yml) ow SlimeVR v22~
+official-import-description = Impowt body pwopowtions, twackew assignments, mounting owientations, continuous cawibwation and OSC/VMC outputs. Choose vrconfig.yml fow SlimeVR v21 (standawone ow Steam) ow the fowdew containing global.json fow standawone v22~
 official-import-rescan = Wescan
 official-import-choose_file = Choose Fiwe…
+official-import-file_too_large = The sewected configuwation fiwe is too wawge to wead~…
 official-import-mode-new_profile = Impowt into a nyew pwofiwe
 official-import-mode-new_profile_desc = Cweate and switch to a sepawate impowted pwofiwe instead of ovewwwiting youw active pwofiwe~
 official-import-profile_name = Nyew pwofiwe nyame
@@ -2358,7 +2354,7 @@ official-import-profile_name_placeholder = impowted
 official-import-detected_heading = Detected SlimeVR Instawwations
 official-import-detected_scanning = Scanning standawd SlimeVR configuwation fowdews…
 official-import-detected_empty = Nyo SlimeVR configuwation fowdews wewe detected in standawd wocations. Choose a vrconfig.yml ow v22 JSON fiwe, ow entew a fowdew path bewow~
-official-import-badge-classic = Classic vrconfig.yml (v{ $version })
+official-import-badge-classic = vrconfig.yml (fowmat { $version })
 official-import-badge-v22 = SlimeVR v22
 official-import-action = Impowt
 official-import-path_placeholder = Path to vrconfig.yml ow SlimeVR v22 config fowdew…

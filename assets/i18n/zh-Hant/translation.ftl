@@ -636,9 +636,8 @@ settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = �
     側躺重置時請保持腿部伸直、頭部保持中立。
 settings-general-tracker_mechanics-magnetometer_group = 磁力計
 settings-general-tracker_mechanics-connection_group = 連線
-settings-general-tracker_mechanics-use_mag_on_all_trackers = 在有磁力計支援的 IMU 追蹤器上啟用磁力計
-settings-general-tracker_mechanics-use_mag_on_all_trackers-description = 在所有韌體支援的追蹤器上啟用磁力計，在磁場穩定的環境中可減少漂移。
-    也可在單一追蹤器的設定中單獨關閉。<b>切換此選項時請勿關閉任何追蹤器電源！</b>
+settings-general-tracker_mechanics-use_mag_on_all_trackers = 在支援的 Wi-Fi 追蹤器上啟用磁力計
+settings-general-tracker_mechanics-use_mag_on_all_trackers-description = 磁場穩定時，使用磁力計可減少漂移。可在個別追蹤器的設定中關閉。HID 追蹤器的磁力計狀態由韌體回報，不受此開關影響。<b>切換時請勿關閉追蹤器電源！</b>
 settings-general-tracker_mechanics-trackers_over_usb = 透過 USB 連接的追蹤器
 settings-general-tracker_mechanics-trackers_over_usb-description = 透過 USB 接收 HID 追蹤器的資料，請確保連接的追蹤器已啟用<b>「透過 HID 連接」</b>的功能。
 settings-general-tracker_mechanics-timeout_delay = 逾時延遲
@@ -1021,9 +1020,7 @@ settings-logs-jump_latest = 跳至最新
 ## OSC VRChat settings
 settings-osc-vrchat = VRChat OSC
 
-# This cares about multilines
-settings-osc-vrchat-description-v1 = 變更 OSC 追蹤器標準的設定，該標準可用於傳送追蹤器資料到不使用 SteamVR 的應用程式（例如 Quest 單機版）。
-    請確保 VRChat 中的動作選單內，OSC 設定「選項→OSC→已啟用」已經開啟。
+settings-osc-vrchat-description-v1 = 不使用 SteamVR 也能透過 OSC 向 VRChat 傳送追蹤資料。請在 VRChat 的動作選單中開啟「選項 > OSC > 已啟用」。
 settings-osc-vrchat-output_group = 輸出
 settings-osc-vrchat-network_group = 網路
 settings-osc-vrchat-enable = 啟用
@@ -1088,9 +1085,7 @@ settings-osc-vrchat-status-badge-unknown = 不明
 ## VMC OSC settings
 settings-osc-vmc = 虛擬動作捕捉 (VMC)
 
-# This cares about multilines
-settings-osc-vmc-description = 修改 VMC (Virtual Motion Capture) 協定的相關設定，
-    以傳送 { -app-name } 的骨骼資料，並接收來自其他應用程式的骨骼資料。
+settings-osc-vmc-description = 透過 VMC（Virtual Motion Capture）協定將 { -app-name } 的骨骼資料傳送給其他應用程式，也可接收其他應用程式傳來的骨骼資料。
 settings-osc-vmc-output_group = 輸出
 settings-osc-vmc-network_group = 網路
 settings-osc-vmc-enable = 啟用
@@ -1757,7 +1752,7 @@ tray_or_exit_modal-cancel = 取消
 
 # VRChat config warnings
 vrc_config-page-title = VRChat 設定警告
-vrc_config-page-desc = 本頁會顯示 VRChat 的設定並顯示哪些設定與 { -app-name } 不相容。非常建議您根據這裡顯示的警告來修改設定，以獲得最佳的 { -app-name } 使用體驗。
+vrc_config-page-desc = 這裡列出與 { -app-name } 不相容的 VRChat 設定。請依照警告在 VRChat 中調整相關選項。
 vrc_config-page-help = 找不到設定在哪裡嗎？
 vrc_config-page-help-desc = 請查閱<a>本主題的相關文件</a>
 vrc_config-page-big_menu = 追蹤 & IK（主選單）
@@ -2284,9 +2279,10 @@ onboarding-assign_trackers-reset_undone = 已恢復先前的追蹤器指派。
 
 # Official Config Import & Serial Console Controls
 official-import-title = 從 SlimeVR 匯入
-official-import-description = 從經典版 SlimeVR（vrconfig.yml）或 SlimeVR v22 匯入身體比例、追蹤器分配、配戴朝向、持續校正開關以及 OSC/VMC 輸出設定。
+official-import-description = 匯入身體比例、追蹤器分配、配戴方向、持續校正開關和 OSC/VMC 輸出設定。SlimeVR v21 獨立版和 Steam 版請選擇 vrconfig.yml，v22 獨立版請使用包含 global.json 的設定資料夾。
 official-import-rescan = 重新掃描
 official-import-choose_file = 選擇檔案…
+official-import-file_too_large = 所選的設定檔過大，無法讀取。…
 official-import-mode-new_profile = 匯入至新設定檔
 official-import-mode-new_profile_desc = 建立並切換至獨立的匯入設定檔，而非覆蓋您目前使用中的設定檔。
 official-import-profile_name = 新設定檔名稱
@@ -2294,7 +2290,7 @@ official-import-profile_name_placeholder = 已匯入
 official-import-detected_heading = 偵測到的 SlimeVR 設定
 official-import-detected_scanning = 正在掃描標準 SlimeVR 設定資料夾…
 official-import-detected_empty = 在標準位置未偵測到 SlimeVR 設定資料夾。請選擇 vrconfig.yml 或 v22 JSON 檔案，或在下方輸入資料夾路徑。
-official-import-badge-classic = 經典版 vrconfig.yml (v{ $version })
+official-import-badge-classic = vrconfig.yml (格式 { $version })
 official-import-badge-v22 = SlimeVR v22
 official-import-action = 匯入
 official-import-path_placeholder = 輸入 vrconfig.yml 或 SlimeVR v22 設定資料夾路徑…

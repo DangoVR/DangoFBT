@@ -637,7 +637,7 @@ settings-general-tracker_mechanics-save_mounting_reset-description = שומר א
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = איפוס Yaw אוטומטי בשכיבה
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = מיישר אוטומטית את הסבסוב האופקי באמצעות הצירים האורכיים של הראש והעצמות בשכיבה על הגב או על הצד.
     שמור על רגליים ישרות ועל סנטר ניטרלי בעת איפוס על הצד.
-settings-general-tracker_mechanics-magnetometer_group = מגנטומטר
+settings-general-tracker_mechanics-magnetometer_group = מגנטומטר · גששי Wi-Fi
 settings-general-tracker_mechanics-connection_group = חיבור
 settings-general-tracker_mechanics-use_mag_on_all_trackers = השתמש במגנטומטר בכל גששי ה-IMU התומכים בכך
 settings-general-tracker_mechanics-use_mag_on_all_trackers-description = משתמש במגנטומטר בכל הגששים שברשותם קושחה תואמת, ומפחית סחיפה בסביבות מגנטיות יציבות.
@@ -1047,10 +1047,7 @@ settings-logs-jump_latest = קפיצה לאחרונים
 ## OSC VRChat settings
 settings-osc-vrchat = VRChat OSC
 
-# This cares about multilines
-settings-osc-vrchat-description-v1 = שנו הגדרות הייחודיות ל-VRChat OSC ולתקן OSC Trackers המשמש לשליחת
-    נתוני מעקב ליישומים ללא SteamVR (לדוגמה, Quest עצמאי).
-    ודאו שהפעלתם את OSC בתוך VRChat דרך תפריט הפעולות תחת OSC > Enabled.
+settings-osc-vrchat-description-v1 = שנו הגדרות הייחודיות ל-VRChat OSC ולתקן OSC Trackers המשמש לשליחת נתוני מעקב ליישומים ללא SteamVR (לדוגמה, Quest עצמאי). ודאו שהפעלתם את OSC בתוך VRChat דרך תפריט הפעולות תחת OSC > Enabled.
 settings-osc-vrchat-output_group = פלט
 settings-osc-vrchat-network_group = רשת
 settings-osc-vrchat-enable = הפעל
@@ -1114,9 +1111,7 @@ settings-osc-vrchat-status-badge-unknown = לא ידוע
 ## VMC OSC settings
 settings-osc-vmc = לכידת תנועה וירטואלית (VMC)
 
-# This cares about multilines
-settings-osc-vmc-description = שנו הגדרות הייחודיות לפרוטוקול VMC (Virtual Motion Capture)
-    כדי לשלוח נתוני עצמות מ-{ -app-name } ולקבל נתוני עצמות מיישומים אחרים.
+settings-osc-vmc-description = שנו הגדרות הייחודיות לפרוטוקול VMC (Virtual Motion Capture) כדי לשלוח נתוני עצמות מ-{ -app-name } ולקבל נתוני עצמות מיישומים אחרים.
 settings-osc-vmc-output_group = פלט
 settings-osc-vmc-network_group = רשת
 settings-osc-vmc-enable = הפעל
@@ -2345,9 +2340,10 @@ onboarding-assign_trackers-reset_undone = ההקצאות הקודמות שוחז
 
 # Official Config Import & Serial Console Controls
 official-import-title = ייבוא מ-SlimeVR
-official-import-description = העבר פרופורציות גוף, הקצאות גששים, כיווני הרכבה, תנוחות Stay Aligned ופלטי OSC/VMC מתוך SlimeVR קלאסי (vrconfig.yml) או SlimeVR v22.
+official-import-description = ייבוא פרופורציות הגוף, שיוכי הגששים וכיווני ההרכבה, הגדרת הכיול הרציף ופלטי OSC/VMC. עבור SlimeVR v21 בגרסה העצמאית או ב־Steam בחרו בקובץ vrconfig.yml. עבור v22 העצמאית השתמשו בתיקיית ההגדרות שמכילה את global.json.
 official-import-rescan = סרוק מחדש
 official-import-choose_file = בחר קובץ…
+official-import-file_too_large = קובץ ההגדרות שנבחר גדול מדי לקריאה.…
 official-import-mode-new_profile = ייבא לפרופיל חדש
 official-import-mode-new_profile_desc = צור פרופיל מיובא נפרד ועבור אליו במקום לדרוס את הפרופיל הפעיל שלך.
 official-import-profile_name = שם הפרופיל החדש
@@ -2355,7 +2351,7 @@ official-import-profile_name_placeholder = מיובא
 official-import-detected_heading = התקנות SlimeVR שזוהו
 official-import-detected_scanning = סורק תיקיות תצורה תקניות של SlimeVR…
 official-import-detected_empty = לא זוהו תיקיות תצורה של SlimeVR במיקומים התקניים. בחר קובץ vrconfig.yml או JSON של v22, או הזן נתיב תיקייה למטה.
-official-import-badge-classic = vrconfig.yml קלאסי (v{ $version })
+official-import-badge-classic = vrconfig.yml (פורמט { $version })
 official-import-badge-v22 = SlimeVR v22
 official-import-action = ייבוא
 official-import-path_placeholder = נתיב ל-vrconfig.yml או לתיקיית התצורה של SlimeVR v22…

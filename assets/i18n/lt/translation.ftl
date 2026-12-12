@@ -640,7 +640,7 @@ settings-general-tracker_mechanics-save_mounting_reset-description = Išsaugo se
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Automatinis horizontalus atstatymas gulint
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Automatiškai sulygiuoja horizontalų posūkį pagal galvos ir kaulų išilgines ašis gulint ant nugaros arba ant šono.
     Atstatydami ant šono laikykite kojas tiesias, o smakrą neutralioje padėtyje.
-settings-general-tracker_mechanics-magnetometer_group = Magnetometras
+settings-general-tracker_mechanics-magnetometer_group = Magnetometras · „Wi-Fi“ sekikliai
 settings-general-tracker_mechanics-connection_group = Ryšys
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Naudoti magnetometrą visuose IMU jutikliuose, kurie jį turi
 settings-general-tracker_mechanics-use_mag_on_all_trackers-description = Naudoja magnetometrą visuose sekikliuose su suderinama programine įranga, taip sumažindamas dreifą stabilioje magnetinėje aplinkoje.
@@ -1064,10 +1064,7 @@ settings-logs-jump_latest = Pereiti prie naujausių
 ## OSC VRChat settings
 settings-osc-vrchat = VRChat OSC
 
-# This cares about multilines
-settings-osc-vrchat-description-v1 = Keiskite nustatymus, skirtus „VRChat OSC“ ir „OSC Trackers“ standartui, naudojamam siųsti
-    sekimo duomenis į programas be „SteamVR“ (pvz., autonominiam „Quest“).
-    Nepamirškite įjungti OSC „VRChat“ programoje per veiksmų meniu: OSC > Enabled.
+settings-osc-vrchat-description-v1 = Keiskite nustatymus, skirtus „VRChat OSC“ ir „OSC Trackers“ standartui, naudojamam siųsti sekimo duomenis į programas be „SteamVR“ (pvz., autonominiam „Quest“). Nepamirškite įjungti OSC „VRChat“ programoje per veiksmų meniu: OSC > Enabled.
 settings-osc-vrchat-output_group = Išvestis
 settings-osc-vrchat-network_group = Tinklas
 settings-osc-vrchat-enable = Įjungti
@@ -1131,9 +1128,7 @@ settings-osc-vrchat-status-badge-unknown = Nežinoma
 ## VMC OSC settings
 settings-osc-vmc = Virtualus judesio fiksavimas (VMC)
 
-# This cares about multilines
-settings-osc-vmc-description = Keiskite VMC (Virtual Motion Capture) protokolo nustatymus,
-    kad galėtumėte siųsti { -app-name } kaulų duomenis ir gauti juos iš kitų programų.
+settings-osc-vmc-description = Keiskite VMC (Virtual Motion Capture) protokolo nustatymus, kad galėtumėte siųsti { -app-name } kaulų duomenis ir gauti juos iš kitų programų.
 settings-osc-vmc-output_group = Išvestis
 settings-osc-vmc-network_group = Tinklas
 settings-osc-vmc-enable = Įjungti
@@ -2396,9 +2391,10 @@ onboarding-assign_trackers-reset_undone = Ankstesni priskyrimai atkurti.
 
 # Official Config Import & Serial Console Controls
 official-import-title = Importuoti iš SlimeVR
-official-import-description = Perkelkite kūno proporcijas, sekiklių priskyrimus, tvirtinimo kryptis, „Stay Aligned“ pozas ir OSC/VMC išvestis iš klasikinės SlimeVR (vrconfig.yml) arba SlimeVR v22.
+official-import-description = Importuokite kūno proporcijas, sekiklių priskyrimus ir tvirtinimo kryptis, nuolatinio kalibravimo nuostatą ir OSC/VMC išvestis. Naudodami „SlimeVR v21“ (atskirai arba per „Steam“) pasirinkite vrconfig.yml, o atskirai v22 versijai – nustatymų aplanką su global.json.
 official-import-rescan = Nuskaityti iš naujo
 official-import-choose_file = Pasirinkti failą…
+official-import-file_too_large = Pasirinktas konfigūracijos failas per didelis nuskaityti.…
 official-import-mode-new_profile = Importuoti į naują profilį
 official-import-mode-new_profile_desc = Sukurti ir perjungti į atskirą importuotą profilį, užuot perrašius aktyvų profilį.
 official-import-profile_name = Naujo profilio pavadinimas
@@ -2406,7 +2402,7 @@ official-import-profile_name_placeholder = importuotas
 official-import-detected_heading = Aptikti SlimeVR diegimai
 official-import-detected_scanning = Nuskaitomi standartiniai SlimeVR konfigūracijos aplankai…
 official-import-detected_empty = Standartinėse vietose neaptikta SlimeVR konfigūracijos aplankų. Pasirinkite vrconfig.yml arba v22 JSON failą arba žemiau įveskite aplanko kelią.
-official-import-badge-classic = Klasikinis vrconfig.yml (v{ $version })
+official-import-badge-classic = vrconfig.yml (formatas { $version })
 official-import-badge-v22 = SlimeVR v22
 official-import-action = Importuoti
 official-import-path_placeholder = Kelias iki vrconfig.yml arba SlimeVR v22 konfigūracijos aplanko…

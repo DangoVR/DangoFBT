@@ -1,5 +1,5 @@
 import { computed, Text, View } from "nsh";
-import { Button, Card, Icon, IconButton, Select, Switch, Tooltip, type IconName } from "../../ui";
+import { Button, Card, Icon, IconButton, RichLocalizedText, Select, Switch, Tooltip, type IconName } from "../../ui";
 import {
   createSettingsForm,
   SettingNumber,
@@ -187,7 +187,12 @@ export function TrackersSettings(props: SettingsFormProps) {
           name="magnetometer"
           defaultValue={false}
           label={t("settings-general-tracker_mechanics-use_mag_on_all_trackers")}
-          description={t("settings-general-tracker_mechanics-use_mag_on_all_trackers-description")}
+          description={(
+            <RichLocalizedText
+              class="text-muted-foreground"
+              spans={props.store.tRich("settings-general-tracker_mechanics-use_mag_on_all_trackers-description")}
+            />
+          )}
         />
       </SettingsGroup>
       <SettingsAdvancedBox title={t("settings-advanced_section")}>
@@ -203,7 +208,12 @@ export function TrackersSettings(props: SettingsFormProps) {
             name="trackersOverUsb"
             defaultValue={false}
             label={t("settings-general-tracker_mechanics-trackers_over_usb")}
-            description={t("settings-general-tracker_mechanics-trackers_over_usb-description")}
+            description={(
+              <RichLocalizedText
+                class="text-muted-foreground"
+                spans={props.store.tRich("settings-general-tracker_mechanics-trackers_over_usb-description")}
+              />
+            )}
           />
         </SettingsGroup>
       </SettingsAdvancedBox>

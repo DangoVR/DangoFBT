@@ -632,7 +632,7 @@ settings-general-tracker_mechanics-save_mounting_reset-description = บัน�
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = รีเซ็ตแกนตั้งอัตโนมัติขณะนอน
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = ปรับแนวแกนตั้งในแนวนอนอัตโนมัติโดยใช้แกนยาวของศีรษะและกระดูกเมื่อนอนหงายหรือนอนตะแคง
     กรุณาเหยียดขาตรงและตั้งคางให้อยู่ในแนวปกติขณะรีเซ็ตในท่านอนตะแคง
-settings-general-tracker_mechanics-magnetometer_group = แมกนีโตมิเตอร์
+settings-general-tracker_mechanics-magnetometer_group = แมกนีโตมิเตอร์ · แทร็กเกอร์ Wi-Fi
 settings-general-tracker_mechanics-connection_group = การเชื่อมต่อ
 settings-general-tracker_mechanics-use_mag_on_all_trackers = ใช้เซ็นเซอร์สนามแม่เหล็กบนแทร็กเกอร์ที่ IMU รองรับ
 settings-general-tracker_mechanics-use_mag_on_all_trackers-description = ใช้แมกนีโตมิเตอร์บนแทร็กเกอร์ทั้งหมดที่มีเฟิร์มแวร์รองรับ เพื่อช่วยลดการคลาดเคลื่อนในสภาพแวดล้อมที่มีสนามแม่เหล็กเสถียร
@@ -1017,10 +1017,7 @@ settings-logs-jump_latest = ไปยังล่าสุด
 ## OSC VRChat settings
 settings-osc-vrchat = VRChat OSC
 
-# This cares about multilines
-settings-osc-vrchat-description-v1 = เปลี่ยนการตั้งค่าเฉพาะสำหรับมาตรฐานแทร็กเกอร์ OSC ที่ใช้ในการส่งข้อมูลการติดตาม
-    ไปยังแอปพลิเคชันที่ไม่ได้ใช้ SteamVR (เช่น เฮดเซ็ท VR แบบ Standalone )
-    ตรวจสอบให้แน่ใจว่าได้เปิดใช้งาน OSC ใน VRChat ผ่านเมนู Action Menu แล้วไปที่ ตัวเลือก>OSC > เปิดใช้งาน
+settings-osc-vrchat-description-v1 = เปลี่ยนการตั้งค่าเฉพาะสำหรับมาตรฐานแทร็กเกอร์ OSC ที่ใช้ในการส่งข้อมูลการติดตาม ไปยังแอปพลิเคชันที่ไม่ได้ใช้ SteamVR (เช่น เฮดเซ็ท VR แบบ Standalone ) ตรวจสอบให้แน่ใจว่าได้เปิดใช้งาน OSC ใน VRChat ผ่านเมนู Action Menu แล้วไปที่ ตัวเลือก>OSC > เปิดใช้งาน
 settings-osc-vrchat-output_group = เอาต์พุต
 settings-osc-vrchat-network_group = เครือข่าย
 settings-osc-vrchat-enable = เปิดใช้งาน
@@ -1084,9 +1081,7 @@ settings-osc-vrchat-status-badge-unknown = ไม่ทราบ
 ## VMC OSC settings
 settings-osc-vmc = การจับการเคลื่อนไหวเสมือน (VMC)
 
-# This cares about multilines
-settings-osc-vmc-description = เปลี่ยนการตั้งค่าเฉพาะสำหรับโปรโตคอล VMC (Virtual Motion Capture)
-    เพื่อส่งข้อมูลกระดูกของ { -app-name } และรับข้อมูลกระดูกจากแอปพลิเคชันอื่น
+settings-osc-vmc-description = เปลี่ยนการตั้งค่าเฉพาะสำหรับโปรโตคอล VMC (Virtual Motion Capture) เพื่อส่งข้อมูลกระดูกของ { -app-name } และรับข้อมูลกระดูกจากแอปพลิเคชันอื่น
 settings-osc-vmc-output_group = เอาต์พุต
 settings-osc-vmc-network_group = เครือข่าย
 settings-osc-vmc-enable = เปิดใช้งาน
@@ -2275,9 +2270,10 @@ onboarding-assign_trackers-reset_undone = กู้คืนการกำห�
 
 # Official Config Import & Serial Console Controls
 official-import-title = นำเข้าจาก SlimeVR
-official-import-description = นำเข้าสัดส่วนร่างกาย การกำหนดตำแหน่งแทร็กเกอร์ ทิศทางการติดตั้ง ท่าทาง Stay Aligned และการส่งออก OSC/VMC จาก SlimeVR รุ่นคลาสสิก (vrconfig.yml) หรือ SlimeVR v22
+official-import-description = นำเข้าสัดส่วนร่างกาย การกำหนดตำแหน่งและทิศทางติดตั้งแทร็กเกอร์ การตั้งค่าการปรับเทียบต่อเนื่อง และเอาต์พุต OSC/VMC สำหรับ SlimeVR v21 (รุ่นแยกหรือ Steam) ให้เลือก vrconfig.yml ส่วน v22 รุ่นแยก ให้ใช้โฟลเดอร์การตั้งค่าที่มี global.json
 official-import-rescan = สแกนอีกครั้ง
 official-import-choose_file = เลือกไฟล์…
+official-import-file_too_large = ไฟล์การตั้งค่าที่เลือกมีขนาดใหญ่เกินกว่าจะอ่านได้…
 official-import-mode-new_profile = นำเข้าเป็นโปรไฟล์ใหม่
 official-import-mode-new_profile_desc = สร้างและสลับไปยังโปรไฟล์ที่นำเข้าแยกต่างหาก แทนที่จะเขียนทับโปรไฟล์ที่ใช้งานอยู่
 official-import-profile_name = ชื่อโปรไฟล์ใหม่
@@ -2285,7 +2281,7 @@ official-import-profile_name_placeholder = นำเข้าแล้ว
 official-import-detected_heading = การติดตั้ง SlimeVR ที่ตรวจพบ
 official-import-detected_scanning = กำลังสแกนโฟลเดอร์การตั้งค่ามาตรฐานของ SlimeVR…
 official-import-detected_empty = ไม่พบโฟลเดอร์การตั้งค่า SlimeVR ในตำแหน่งมาตรฐาน โปรดเลือกไฟล์ vrconfig.yml หรือไฟล์ JSON ของ v22 หรือป้อนเส้นทางโฟลเดอร์ด้านล่าง
-official-import-badge-classic = vrconfig.yml รุ่นคลาสสิก (v{ $version })
+official-import-badge-classic = vrconfig.yml (รูปแบบ { $version })
 official-import-badge-v22 = SlimeVR v22
 official-import-action = นำเข้า
 official-import-path_placeholder = เส้นทางไปยัง vrconfig.yml หรือโฟลเดอร์ตั้งค่า SlimeVR v22…

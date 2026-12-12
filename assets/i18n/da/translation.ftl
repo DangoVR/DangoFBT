@@ -637,7 +637,7 @@ settings-general-tracker_mechanics-save_mounting_reset-description = Gemmer den 
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Automatisk liggende yaw-nulstilling
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Justerer automatisk vandret yaw ved hjælp af hovedets og knoglernes længdeakser, når du ligger på ryggen eller på siden.
     Hold benene strakte og hagen neutral, når du nulstiller på siden.
-settings-general-tracker_mechanics-magnetometer_group = Magnetometer
+settings-general-tracker_mechanics-magnetometer_group = Magnetometer · Wi-Fi-trackere
 settings-general-tracker_mechanics-connection_group = Forbindelse
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Brug magnetometer på alle IMU-trackere, der understøtter det
 settings-general-tracker_mechanics-use_mag_on_all_trackers-description = Bruger magnetometeret på alle trackere med kompatibel firmware, hvilket reducerer drift i stabile magnetiske miljøer.
@@ -1047,10 +1047,7 @@ settings-logs-jump_latest = Gå til seneste
 ## OSC VRChat settings
 settings-osc-vrchat = VRChat OSC
 
-# This cares about multilines
-settings-osc-vrchat-description-v1 = Rediger indstillinger specifikt for VRChat OSC og OSC Trackers-standarden, som bruges til at sende
-    sporingsdata til programmer uden SteamVR (f.eks. Quest standalone).
-    Sørg for at aktivere OSC i VRChat via handlingsmenuen under OSC > Enabled.
+settings-osc-vrchat-description-v1 = Rediger indstillinger specifikt for VRChat OSC og OSC Trackers-standarden, som bruges til at sende sporingsdata til programmer uden SteamVR (f.eks. Quest standalone). Sørg for at aktivere OSC i VRChat via handlingsmenuen under OSC > Enabled.
 settings-osc-vrchat-output_group = Output
 settings-osc-vrchat-network_group = Netværk
 settings-osc-vrchat-enable = Aktiver
@@ -1114,9 +1111,7 @@ settings-osc-vrchat-status-badge-unknown = Ukendt
 ## VMC OSC settings
 settings-osc-vmc = Virtuel motion capture (VMC)
 
-# This cares about multilines
-settings-osc-vmc-description = Skift indstillinger, der er specifikke for VMC-protokollen (Virtual Motion Capture)
-    for at sende { -app-name }s data og modtage data fra andre apps.
+settings-osc-vmc-description = Skift indstillinger, der er specifikke for VMC-protokollen (Virtual Motion Capture) for at sende { -app-name }s data og modtage data fra andre apps.
 settings-osc-vmc-output_group = Output
 settings-osc-vmc-network_group = Netværk
 settings-osc-vmc-enable = Aktiver
@@ -2346,9 +2341,10 @@ onboarding-assign_trackers-reset_undone = Tidligere tildelinger gendannet.
 
 # Official Config Import & Serial Console Controls
 official-import-title = Importer fra SlimeVR
-official-import-description = Overfør kropsproportioner, trackertildelinger, monteringsretninger, Stay Aligned-positurer og OSC/VMC-outputs fra Classic SlimeVR (vrconfig.yml) eller SlimeVR v22.
+official-import-description = Importér kropsproportioner, trackertildelinger, monteringsretninger, indstillingen for løbende kalibrering og OSC/VMC-udgange. Vælg vrconfig.yml til SlimeVR v21 (selvstændig eller Steam) eller mappen med global.json til den selvstændige v22.
 official-import-rescan = Scan igen
 official-import-choose_file = Vælg fil…
+official-import-file_too_large = Den valgte konfigurationsfil er for stor til at blive læst.…
 official-import-mode-new_profile = Importer til en ny profil
 official-import-mode-new_profile_desc = Opret og skift til en separat importeret profil i stedet for at overskrive din aktive profil.
 official-import-profile_name = Nyt profilnavn
@@ -2356,7 +2352,7 @@ official-import-profile_name_placeholder = importeret
 official-import-detected_heading = Fundne SlimeVR-installationer
 official-import-detected_scanning = Scanner standardkonfigurationsmapper til SlimeVR…
 official-import-detected_empty = Der blev ikke fundet nogen SlimeVR-konfigurationsmapper på standardplaceringerne. Vælg en vrconfig.yml- eller v22 JSON-fil, eller indtast en mappesti nedenfor.
-official-import-badge-classic = Classic vrconfig.yml (v{ $version })
+official-import-badge-classic = vrconfig.yml (format { $version })
 official-import-badge-v22 = SlimeVR v22
 official-import-action = Importer
 official-import-path_placeholder = Sti til vrconfig.yml eller SlimeVR v22-konfigurationsmappe…
