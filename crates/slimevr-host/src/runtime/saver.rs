@@ -14,6 +14,7 @@ const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
 const MAX_SAVE_DELAY: Duration = Duration::from_secs(2);
 
 pub(super) enum SaveJob {
+    StepRecording(Box<slimevr_engine::StepRecording>),
     Snapshot(PersistentSnapshot),
     EditProfile {
         ticket_id: NonZeroU64,
@@ -389,6 +390,9 @@ pub(super) fn run_saver(
     let mut carried = None;
     while let Some(job) = carried.take().or_else(|| jobs.recv()) {
         match job {
+            SaveJob::StepRecording(recording) => {
+                crate::step_recording::save(store.directory(), &recording, control.logs());
+            }
             SaveJob::Snapshot(snapshot) => {
                 let outcome = coalesce_and_save_snapshot(
                     &store,

@@ -889,6 +889,17 @@ pub(super) fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostRe
             },
             &mut sink,
         );
+        while let Some(recording) = core.take_step_recording() {
+            if !sink.saves.as_ref().is_some_and(|saves| {
+                saves
+                    .send(SaveJob::StepRecording(Box::new(recording)))
+                    .is_ok()
+            }) {
+                inner
+                    .logs
+                    .warn("calibration", "Step recording could not be queued");
+            }
+        }
         sync_solver_snapshots(&core, &inner, &mut last_cal_rev, &mut last_health_rev);
         let keep_output = core.keep_output_on_exit_enabled();
         let handoff_rev = core.session_handoff_revision();

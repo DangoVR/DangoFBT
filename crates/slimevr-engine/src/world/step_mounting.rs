@@ -1,10 +1,14 @@
+use std::collections::VecDeque;
 use std::time::Duration;
 
 use slimevr_domain::{
-    Bone, MonoTime, PoseTime, RawRotation, RawSample, Rotation, SensorSpace, TrackerKey,
-    TrackingSpace, TransportOrigin, Vector,
+    BONE_COUNT, Bone, BoneSpace, MonoTime, Point, PoseTime, RawRotation, RawSample, Rotation,
+    SensorSpace, TrackerKey, TrackingSpace, TransportOrigin, Vector, WorldSpace,
 };
-use slimevr_solver::{AccelerationSample, ResetLifecycle, StepMotion};
+use slimevr_solver::{
+    AccelerationSample, ResetLifecycle, StepMotion, StepMountingAlgorithm, StepMountingStatus,
+    StepProgress,
+};
 
 use super::tracker_input::TrackerInput;
 use super::{OK, World, tracker_key_id};
@@ -12,8 +16,79 @@ use super::{OK, World, tracker_key_id};
 const MAX_SENSOR_AGE: Duration = Duration::from_millis(200);
 const NEUTRAL_WINDOW: Duration = Duration::from_millis(300);
 
+/// Engine observation that triggered a solver discontinuity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepGap {
+    Source,
+    Stale,
+    Inactive,
+    ReversedHead,
+    UnpairedAccel,
+    NonfiniteAccel,
+    HeadUnavailable,
+}
+
+/// Raw ingress and solver observations in call order, not sorted by sensor time.
+#[derive(Debug)]
+pub enum StepEvent {
+    Raw(MonoTime, Bone, RawSample),
+    Head(MonoTime, Point<WorldSpace>, Rotation<BoneSpace, WorldSpace>),
+    Pose(MonoTime, Bone, Rotation<BoneSpace, WorldSpace>),
+    Accel(MonoTime, Bone, Vector<WorldSpace>),
+    Gap(MonoTime, Bone, StepGap),
+    InvalidHead(MonoTime, StepGap),
+    Advance(MonoTime),
+    Progress(MonoTime, StepMountingStatus, Box<StepProgress>),
+}
+
+/// One accepted mounting attempt. Cancellation resets the solver status to `None`.
+#[derive(Debug)]
+pub struct StepRecording {
+    pub started: MonoTime,
+    pub attempt: u64,
+    pub algorithm: StepMountingAlgorithm,
+    pub selected: Vec<Bone>,
+    pub events: Vec<StepEvent>,
+    pub truncated: bool,
+    pub status: StepMountingStatus,
+    pub progress: StepProgress,
+    pub applied_yaw_deg: [Option<f32>; BONE_COUNT],
+}
+
+#[derive(Debug, Default)]
+pub(super) struct StepRecorder {
+    current: Option<StepRecording>,
+    finished: VecDeque<StepRecording>,
+}
+
+impl StepRecorder {
+    fn progress(&mut self, at: MonoTime, status: StepMountingStatus, progress: StepProgress) {
+        if let Some(recording) = &mut self.current
+            && (recording.status != status || recording.progress != progress)
+        {
+            recording.status = status;
+            recording.progress = progress;
+            if !recording.truncated {
+                self.push(StepEvent::Progress(at, status, Box::new(progress)));
+            }
+        }
+    }
+
+    pub(super) fn push(&mut self, event: StepEvent) {
+        const MAX_EVENTS: usize = 1 << 19;
+        if let Some(recording) = &mut self.current {
+            if recording.events.len() < MAX_EVENTS {
+                recording.events.push(event);
+            } else {
+                recording.truncated = true;
+            }
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub(super) struct StepCursor {
+    recorded_bone: Option<Bone>,
     pose: Option<MonoTime>,
     acceleration: Option<MonoTime>,
     position: Option<MonoTime>,
@@ -154,10 +229,33 @@ impl World {
             .trackers
             .assigned_to(Bone::Head)
             .and_then(|key| self.inputs.get(&key).map(|input| (key, input.channel)));
-        for &key in &self.calibration.reset_keys {
+        let recorder = &mut self.calibration.step_recorder;
+        // A replacement reset has already cleared the previous solver session.
+        recorder.progress(at, StepMountingStatus::None, StepProgress::default());
+        if let Some(canceled) = recorder.current.take() {
+            recorder.finished.push_back(canceled);
+        }
+        let mut selected = Vec::new();
+        for (&key, tracker) in self
+            .calibration
+            .reset_keys
+            .iter()
+            .zip(&self.calibration.reset_scratch)
+        {
+            let recorded_bone = tracker.bone.filter(|&bone| {
+                tracker.is_hmd
+                    || self.calibration.resets.step_mounting.selected_tracker(bone)
+                        == Some(tracker_key_id(key))
+            });
+            if let Some(bone) = recorded_bone
+                && !tracker.is_hmd
+            {
+                selected.push(bone);
+            }
             self.calibration.step_cursors.insert(
                 key,
                 StepCursor {
+                    recorded_bone,
                     pose: Some(at),
                     acceleration: Some(at),
                     position: Some(at),
@@ -165,7 +263,52 @@ impl World {
                 },
             );
         }
+        recorder.current = Some(StepRecording {
+            started: at,
+            attempt: self.calibration.step_attempt_id,
+            algorithm: self.calibration.resets.options.step_mounting_algorithm,
+            selected,
+            events: Vec::new(),
+            truncated: false,
+            status: StepMountingStatus::None,
+            progress: StepProgress::default(),
+            applied_yaw_deg: [None; BONE_COUNT],
+        });
+        let step = &self.calibration.resets.step_mounting;
+        recorder.progress(at, step.status(), step.progress());
         self.bump_calibration_status();
+    }
+
+    pub(super) fn record_step_raw(&mut self, at: MonoTime, key: TrackerKey, sample: &RawSample) {
+        let recorder = &mut self.calibration.step_recorder;
+        if recorder.current.as_ref().is_some_and(|r| !r.truncated)
+            && let Some(bone) = self
+                .calibration
+                .step_cursors
+                .get(&key)
+                .and_then(|cursor| cursor.recorded_bone)
+        {
+            recorder.push(StepEvent::Raw(at, bone, sample.clone()));
+        }
+    }
+
+    pub(super) fn update_step_recording(&mut self, at: MonoTime) {
+        let recorder = &mut self.calibration.step_recorder;
+        if recorder.current.is_none() {
+            return;
+        }
+        let step = &self.calibration.resets.step_mounting;
+        recorder.progress(at, step.status(), step.progress());
+        if self.calibration.resets.lifecycle() != ResetLifecycle::Running
+            && let Some(mut recording) = recorder.current.take()
+        {
+            recording.applied_yaw_deg = *step.applied_yaw_deg();
+            recorder.finished.push_back(recording);
+        }
+    }
+
+    pub(crate) fn take_step_recording(&mut self) -> Option<StepRecording> {
+        self.calibration.step_recorder.finished.pop_front()
     }
 
     pub(super) fn invalidate_step_for_edit(&mut self, key: TrackerKey) {
@@ -175,7 +318,7 @@ impl World {
         self.bump_calibration_status();
     }
 
-    pub(super) fn step_source_gap(&mut self, key: TrackerKey) {
+    pub(super) fn step_source_gap(&mut self, key: TrackerKey, reason: StepGap) {
         let prev = self.calibration.resets.step_mounting.progress();
         let status = self.calibration.resets.step_mounting.status();
         if self
@@ -183,8 +326,23 @@ impl World {
             .step_head
             .is_some_and(|(head, _)| key == head)
         {
+            self.calibration
+                .step_recorder
+                .push(StepEvent::InvalidHead(self.last_engine_at, reason));
             self.calibration.resets.step_mounting.invalidate_head();
         } else {
+            if let Some(bone) = self
+                .calibration
+                .step_cursors
+                .get(&key)
+                .and_then(|cursor| cursor.recorded_bone)
+            {
+                self.calibration.step_recorder.push(StepEvent::Gap(
+                    self.last_engine_at,
+                    bone,
+                    reason,
+                ));
+            }
             self.calibration
                 .resets
                 .step_mounting
@@ -220,7 +378,11 @@ impl World {
                 })
         });
         if !ready {
+            self.calibration
+                .step_recorder
+                .push(StepEvent::InvalidHead(at, StepGap::HeadUnavailable));
             self.calibration.resets.step_mounting.invalidate_head();
+            self.update_step_recording(at);
         }
     }
 
@@ -241,6 +403,7 @@ impl World {
         };
         let input = &self.inputs[&key];
         let step = &mut self.calibration.resets.step_mounting;
+        let recorder = &mut self.calibration.step_recorder;
         let previous = (step.status(), step.progress());
         let head = self
             .calibration
@@ -251,14 +414,21 @@ impl World {
         if !head && !uses_accel && sample.rotation.is_none() {
             return;
         }
-        if row.status != OK
-            || row.fallback_active
-            || !fresh(at, sample.pose_time.0)
-            || !fresh(at, sample.captured_at.0)
-        {
+        let gap = if row.status != OK || row.fallback_active {
+            Some(StepGap::Inactive)
+        } else if !fresh(at, sample.pose_time.0) || !fresh(at, sample.captured_at.0) {
+            Some(StepGap::Stale)
+        } else {
+            None
+        };
+        if let Some(reason) = gap {
             if head {
+                recorder.push(StepEvent::InvalidHead(at, reason));
                 step.invalidate_head();
             } else {
+                if let Some(bone) = cursor.recorded_bone {
+                    recorder.push(StepEvent::Gap(at, bone, reason));
+                }
                 step.tracker_gap(tracker_key_id(key));
             }
         } else if head {
@@ -267,6 +437,7 @@ impl World {
                     .position
                     .is_some_and(|previous| sample.pose_time.0 < previous)
             {
+                recorder.push(StepEvent::InvalidHead(at, StepGap::ReversedHead));
                 step.invalidate_head();
             } else if let Some((stamp, position)) = input.raw_position
                 && cursor.position.is_none_or(|previous| stamp.0 > previous)
@@ -280,7 +451,9 @@ impl World {
                     .copied()
                     .unwrap_or([0.0; 3]);
                 let local = Vector::new(offset[0], offset[1], offset[2]);
-                step.observe_head_pose(stamp.0, position + rotation.rotate_vector(local), rotation);
+                let position = position + rotation.rotate_vector(local);
+                recorder.push(StepEvent::Head(stamp.0, position, rotation));
+                step.observe_head_pose(stamp.0, position, rotation);
                 cursor.position = Some(stamp.0);
             }
         } else if let Some(bone) = row.assigned_bone
@@ -293,11 +466,9 @@ impl World {
                     .is_none_or(|previous| sample.pose_time.0 > previous)
                 && raw.attitude().xyzw().iter().all(|v| v.is_finite())
             {
-                step.observe_tracker_pose(
-                    tracker_key_id(key),
-                    sample.pose_time.0,
-                    input.calibration.calibrated(raw, 0.0),
-                );
+                let rotation = input.calibration.calibrated(raw, 0.0);
+                recorder.push(StepEvent::Pose(sample.pose_time.0, bone, rotation));
+                step.observe_tracker_pose(tracker_key_id(key), sample.pose_time.0, rotation);
                 cursor.pose = Some(sample.pose_time.0);
             }
             // Directed recovery consumes orientations only. An unpaired acceleration is not a pose gap.
@@ -312,6 +483,7 @@ impl World {
             });
             for &(stamp, acceleration) in input.accel_history.samples.range(first..) {
                 if !fresh(at, stamp.0) {
+                    recorder.push(StepEvent::Gap(at, bone, StepGap::Stale));
                     step.tracker_gap(tracker_key_id(key));
                     cursor.acceleration = Some(stamp.0);
                     continue;
@@ -322,30 +494,32 @@ impl World {
                         .latest()
                         .is_some_and(|(latest, _)| latest >= stamp)
                     {
+                        recorder.push(StepEvent::Gap(at, bone, StepGap::UnpairedAccel));
                         step.tracker_gap(tracker_key_id(key));
                         cursor.acceleration = Some(stamp.0);
                     }
                     continue;
                 };
                 if !acceleration.0.iter().all(|v| v.is_finite()) {
+                    recorder.push(StepEvent::Gap(at, bone, StepGap::NonfiniteAccel));
                     step.tracker_gap(tracker_key_id(key));
                     cursor.acceleration = Some(stamp.0);
                     continue;
                 }
+                let acceleration = if matches!(
+                    input.origin,
+                    TransportOrigin::Udp | TransportOrigin::HidLegacy | TransportOrigin::HidV3
+                ) {
+                    input.calibration.world_acceleration(raw, 0.0, acceleration)
+                } else {
+                    acceleration.into_space()
+                };
+                recorder.push(StepEvent::Accel(stamp.0, bone, acceleration));
                 step.observe_tracker_acceleration(
                     tracker_key_id(key),
                     AccelerationSample {
                         at: stamp.0,
-                        acceleration: if matches!(
-                            input.origin,
-                            TransportOrigin::Udp
-                                | TransportOrigin::HidLegacy
-                                | TransportOrigin::HidV3
-                        ) {
-                            input.calibration.world_acceleration(raw, 0.0, acceleration)
-                        } else {
-                            acceleration.into_space()
-                        },
+                        acceleration,
                     },
                 );
                 cursor.acceleration = Some(stamp.0);

@@ -15,7 +15,7 @@ use slimevr_state::{
 use super::tracker_input::{
     FIRMWARE_NOTICE_TTL, Session, TrackerInput, effective_yaw_rate, opt_f32_changed, opt_i8_changed,
 };
-use super::{Mounting, OK, World, is_output_transport};
+use super::{Mounting, OK, StepGap, World, is_output_transport};
 use crate::EngineSink;
 
 impl World {
@@ -54,6 +54,7 @@ impl World {
             } => self.on_status_updated(at, *channel, *status, *completed_rest_calibration, solver),
             IngressEvent::Sample { channel, sample } => {
                 if let Some(key) = self.channel_key(*channel) {
+                    self.record_step_raw(at, key, sample);
                     self.sample(at, key, sample, solver, sink);
                 }
             }
@@ -217,7 +218,7 @@ impl World {
         }
         self.sync_status(key, solver);
         if self.trackers.get(key).is_some_and(|row| row.status != OK) {
-            self.step_source_gap(key);
+            self.step_source_gap(key, StepGap::Inactive);
         }
         if self
             .trackers
@@ -255,7 +256,7 @@ impl World {
         self.touch(key, captured_at);
         self.sync_status(key, solver);
         if self.trackers.get(key).is_some_and(|row| row.status != OK) {
-            self.step_source_gap(key);
+            self.step_source_gap(key, StepGap::Inactive);
         }
         if self
             .trackers
@@ -281,7 +282,7 @@ impl World {
             .occluded = occluded;
         self.sync_status(key, solver);
         if self.trackers.get(key).is_some_and(|row| row.status != OK) {
-            self.step_source_gap(key);
+            self.step_source_gap(key, StepGap::Inactive);
         }
         if self
             .trackers
@@ -824,7 +825,7 @@ impl World {
         let mut session_keys = Vec::new();
         if let Some(channel) = channel {
             if let Some(key) = self.channel_key(channel) {
-                self.step_source_gap(key);
+                self.step_source_gap(key, StepGap::Source);
                 if let Some(input) = self.inputs.get_mut(&key) {
                     input.heading_gap_pending = true;
                 }
@@ -844,7 +845,7 @@ impl World {
             }
         }
         for &key in &session_keys {
-            self.step_source_gap(key);
+            self.step_source_gap(key, StepGap::Source);
         }
         self.on_autobone_continuity_gap(channel, &session_keys);
     }
@@ -872,7 +873,7 @@ impl World {
     }
 
     pub(super) fn detach(&mut self, key: TrackerKey, remove: bool, solver: &mut SkeletonSolver) {
-        self.step_source_gap(key);
+        self.step_source_gap(key, StepGap::Source);
         self.calibration.tap_detector.remove_tracker(key);
         if let Some(input) = self.inputs.remove(&key)
             && let Some(session) = self.sessions.get_mut(&input.channel.session)

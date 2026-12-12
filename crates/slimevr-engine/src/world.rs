@@ -35,6 +35,7 @@ pub use self::handoff::{
     SESSION_HANDOFF_CONNECT_WINDOW, SESSION_HANDOFF_TTL_MS, SESSION_HANDOFF_VERSION,
     SessionHandoff, SessionHandoffTracker,
 };
+pub use self::step_mounting::{StepEvent, StepGap, StepRecording};
 pub use self::telemetry::TrackerRadioSnapshot;
 use self::telemetry::{ConnectionHealthTracker, DriftEstimator};
 use self::tracker_input::{Session, TrackerInput, UDP_TIMEOUT};
@@ -136,6 +137,7 @@ struct CalibrationState {
     tap_detector: tap_detection::TapDetector,
     calibration_status_rev: u64,
     step_attempt_id: u64,
+    step_recorder: step_mounting::StepRecorder,
     step_readiness: (bool, bool, bool),
     step_head: Option<(TrackerKey, slimevr_domain::LiveChannel)>,
     step_cursors: BTreeMap<TrackerKey, step_mounting::StepCursor>,
@@ -155,6 +157,7 @@ impl CalibrationState {
             tap_detector: tap_detection::TapDetector::default(),
             calibration_status_rev: 0,
             step_attempt_id: 0,
+            step_recorder: step_mounting::StepRecorder::default(),
             step_readiness: (false, false, true),
             step_head: None,
             step_cursors: BTreeMap::new(),
@@ -330,6 +333,7 @@ impl World {
                 self.handle_config_imported(at, *ticket_id, *ok, solver, sink);
             }
         }
+        self.update_step_recording(at);
     }
 
     fn changed(&mut self) -> Revision {

@@ -287,11 +287,17 @@ impl World {
             self.calibration
                 .resets
                 .advance(at, &mut self.calibration.reset_scratch);
+            if self.calibration.resets.lifecycle() != ResetLifecycle::Canceled {
+                self.calibration
+                    .step_recorder
+                    .push(crate::StepEvent::Advance(at));
+            }
             if self.calibration.resets.lifecycle() == ResetLifecycle::Done {
                 save |= self.commit_resets(at, None, solver);
                 self.record_reset_feedback(slimevr_state::ResetFeedbackKind::Mounting);
             }
         }
+        self.update_step_recording(at);
         self.step_yaw_smoothing(at, solver);
         self.check_pending_wake_nonces(at, solver);
         self.expire_firmware_notices(at);

@@ -757,6 +757,13 @@ impl RawRotation {
         self.attitude
     }
 
+    /// Wire components before normalization or fallback to identity.
+    #[inline]
+    #[must_use]
+    pub const fn observed_xyzw(self) -> [f32; 4] {
+        self.observed_xyzw
+    }
+
     #[inline]
     #[must_use]
     pub fn is_distinct_from(self, prev: Self) -> bool {

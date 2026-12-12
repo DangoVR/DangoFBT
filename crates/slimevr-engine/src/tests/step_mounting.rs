@@ -1,4 +1,5 @@
 use super::*;
+use crate::{StepEvent, StepGap};
 use slimevr_domain::{Point, TrackerKey};
 use slimevr_solver::{ResetLifecycle, StepIssue, StepMotion, StepMountingStatus};
 use slimevr_state::{DevicesConfig, GlobalConfig, PersistentSnapshot, UserProfile};
@@ -221,6 +222,147 @@ impl Rig {
 }
 
 #[test]
+fn recording_keeps_wire_samples_and_solver_clocks_through_a_failed_gap() {
+    let mut rig = Rig::new(0.4, 0.0, 0.2);
+    let wire = [0.0, 0.0, 0.0, -2.0];
+    let sample = RawSample {
+        captured_at: CaptureTime(ms(19)),
+        pose_time: PoseTime(ms(17)),
+        rotation: Some(RawRotation::from_wire_xyzw(wire)),
+        accel_mps2: Some(Vector::new(0.0, 9.81, 0.0)),
+        mag_ut: Some(Vector::new(1.0, 2.0, 3.0)),
+        position: None,
+    };
+    let chest = WorldInput::Ingress(IngressEvent::Sample {
+        channel: channel(2, 0),
+        sample,
+    });
+    rig.advance(20, [rig.head(18, 0.0), chest.clone(), chest]);
+    assert!(rig.core.take_step_recording().is_none());
+
+    let gap = |ch: LiveChannel| {
+        WorldInput::Ingress(IngressEvent::ContinuityGap {
+            session: ch.session,
+            channel: Some(ch),
+            dropped_packets: std::num::NonZeroU16::MIN,
+        })
+    };
+    rig.advance(22, [gap(channel(2, 0)), gap(channel(1, 0))]);
+    let recording = rig.core.take_step_recording().unwrap();
+    let status = rig.core.calibration_status();
+    assert_eq!(recording.started, ms(2));
+    assert_eq!(recording.attempt, status.step_attempt_id);
+    assert_eq!(recording.selected, [Bone::UpperChest]);
+    assert_eq!(recording.status, StepMountingStatus::ErrorHeadTracking);
+    assert_eq!(recording.progress, status.step_progress);
+    assert!(!recording.truncated);
+    let mut events = recording
+        .events
+        .iter()
+        .filter(|e| !matches!(e, StepEvent::Progress(..)))
+        .skip_while(|e| matches!(e, StepEvent::Advance(_)));
+    assert!(matches!(events.next(), Some(StepEvent::Raw(t, Bone::Head, _)) if *t == ms(20)));
+    assert!(matches!(events.next(), Some(StepEvent::Head(t, ..)) if *t == ms(18)));
+    let Some(StepEvent::Raw(at, Bone::UpperChest, raw)) = events.next() else {
+        panic!("missing chest sample");
+    };
+    assert_eq!(*at, ms(20));
+    assert_eq!(raw.captured_at.0, ms(19));
+    assert_eq!(raw.pose_time.0, ms(17));
+    assert_eq!(raw.rotation.unwrap().observed_xyzw(), wire);
+    assert_eq!(raw.mag_ut.unwrap().0, [1.0, 2.0, 3.0]);
+    assert!(matches!(events.next(), Some(StepEvent::Pose(t, Bone::UpperChest, _)) if *t == ms(17)));
+    assert!(
+        matches!(events.next(), Some(StepEvent::Accel(t, Bone::UpperChest, _)) if *t == ms(17))
+    );
+    assert!(matches!(events.next(), Some(StepEvent::Raw(t, Bone::UpperChest, _)) if *t == ms(20)));
+    assert!(matches!(events.next(), Some(StepEvent::Advance(t)) if *t == ms(20)));
+    assert!(
+        matches!(events.next(), Some(StepEvent::Gap(t, Bone::UpperChest, StepGap::Source)) if *t == ms(22))
+    );
+    assert!(
+        matches!(events.next(), Some(StepEvent::InvalidHead(t, StepGap::Source)) if *t == ms(22))
+    );
+    assert!(matches!(events.next(), Some(StepEvent::Advance(t)) if *t == ms(22)));
+    assert!(events.next().is_none());
+    assert!(rig.core.take_step_recording().is_none());
+}
+
+#[test]
+fn recording_distinguishes_late_pose_from_transport_gap() {
+    let mut rig = Rig::new(0.4, 0.0, 0.2);
+    for t in (20..=220).step_by(20) {
+        rig.frame(t, false, None);
+    }
+    rig.advance(
+        222,
+        [
+            input(channel(2, 0), 222, 19, Some(Basis::IDENTITY), None, None),
+            input(
+                channel(1, 0),
+                222,
+                19,
+                Some(Basis::IDENTITY),
+                None,
+                Some([0.0, 1.65, 0.0]),
+            ),
+        ],
+    );
+    let recording = rig.core.take_step_recording().unwrap();
+    let mut late = recording
+        .events
+        .iter()
+        .skip_while(|e| !matches!(e, StepEvent::Raw(t, ..) if *t == ms(222)));
+    assert!(
+        matches!(late.next(), Some(StepEvent::Raw(_, Bone::UpperChest, raw)) if raw.pose_time.0 == ms(19))
+    );
+    assert!(
+        matches!(late.next(), Some(StepEvent::Gap(t, Bone::UpperChest, StepGap::Stale)) if *t == ms(222))
+    );
+    assert!(matches!(
+        late.next(),
+        Some(StepEvent::Raw(_, Bone::Head, _))
+    ));
+    assert!(
+        matches!(late.next(), Some(StepEvent::InvalidHead(t, StepGap::Stale)) if *t == ms(222))
+    );
+    assert_eq!(recording.status, StepMountingStatus::ErrorHeadTracking);
+}
+
+#[test]
+fn recording_drains_replaced_and_canceled_attempts_in_batch_order() {
+    let mut rig = Rig::new(0.4, 0.0, 0.2);
+    rig.advance(
+        4,
+        [
+            command(5, Command::Reset(ResetKind::MountingStep)),
+            rig.head(4, 0.0),
+            command(6, Command::CancelStepMounting),
+            rig.head(4, 0.0),
+        ],
+    );
+    let replaced = rig.core.take_step_recording().unwrap();
+    let canceled = rig.core.take_step_recording().unwrap();
+    assert_eq!((replaced.started, canceled.started), (ms(2), ms(4)));
+    assert_eq!(replaced.attempt + 1, canceled.attempt);
+    assert_eq!(replaced.status, StepMountingStatus::None);
+    assert_eq!(canceled.status, StepMountingStatus::None);
+    assert_eq!(
+        canceled.progress,
+        rig.core.calibration_status().step_progress
+    );
+    assert_eq!(
+        canceled
+            .events
+            .iter()
+            .filter(|e| matches!(e, StepEvent::Raw(..)))
+            .count(),
+        1
+    );
+    assert!(rig.core.take_step_recording().is_none());
+}
+
+#[test]
 fn enhanced_step_applies_correct_direction_with_noise_split_events_and_body_length_changes() {
     let mut answers = Vec::new();
     for (split, neck) in [(false, 0.02), (true, 0.02), (true, 0.9)] {
@@ -248,6 +390,21 @@ fn enhanced_step_applies_correct_direction_with_noise_split_events_and_body_leng
             "{status:?}"
         );
         assert_eq!(status.step_mounting_status, StepMountingStatus::Done);
+        let recording = rig.core.take_step_recording().unwrap();
+        assert_eq!(recording.applied_yaw_deg, status.step_applied_yaw_deg);
+        assert_eq!(recording.progress, status.step_progress);
+        let mut previous = None;
+        for event in &recording.events {
+            if let StepEvent::Progress(_, state, progress) = event {
+                let transition = (*state, **progress);
+                assert_ne!(previous, Some(transition));
+                previous = Some(transition);
+            }
+        }
+        assert_eq!(
+            previous,
+            Some((status.step_mounting_status, status.step_progress))
+        );
         assert_eq!(
             status.step_progress.bones[Bone::UpperChest.index()],
             Some(StepIssue::Applied)
