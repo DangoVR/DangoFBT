@@ -2,6 +2,18 @@
 
 Windows and Linux releases that support SteamVR will ship our Rust bindings provider and our OpenVR tracker driver together. Users need SteamVR, but do not need to install SlimeVR Server, the SlimeVR installer, or either upstream component. Installing and enabling SteamVR integration is optional; VRChat OSC, VMC and BVH do not need it. Implement the bindings provider first. It can be tested independently of the driver rewrite.
 
+## Flatpak on Linux
+
+Close SteamVR. After a per-user install, run these commands in a host terminal. The `active` link keeps the registered path valid across Flatpak updates.
+
+```sh
+deployment=$(flatpak info --user --show-location io.slimevr_rust.SlimeVR)
+bin="${deployment%/*}/active/files/bin"
+"$bin/steamvr-driver.sh" register
+```
+
+Restart SteamVR. Before removing the app, use `"$bin/steamvr-driver.sh" unregister` from the same shell. The host driver looks for `SlimeVRRpc` in the app's shared runtime directory. The sandbox does not have permission to register drivers or edit the host's SteamVR configuration.
+
 ## Reference implementations
 
 - **Bindings provider:** [`SlimeVR-Server` `server-rewrite` at `476d8158`](https://github.com/SlimeVR/SlimeVR-Server/tree/476d8158/bindings-provider). `src/main.cpp` defines the five actions and their press-edge behavior; `src/resources/` defines the SteamVR action manifest and controller profiles.

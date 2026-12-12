@@ -6,11 +6,19 @@ Rewrite of [`SlimeVR/SlimeVR-Server`](https://github.com/SlimeVR/SlimeVR-Server)
 
 ## Key Properties
 
-- **Single-process desktop app**: NSH views talk in-process to `slimevr-host` through `ext/slimevr-native`. Windows and Linux are the primary targets; macOS builds, tests, and packages on Apple silicon, and Android is planned.
+- **Single-process desktop app**: NSH views talk in-process to `slimevr-host` through `ext/slimevr-native`. Windows and Linux are the primary targets. macOS builds, tests, and packages on Apple silicon. `scripts/package-android.ps1` builds an Android APK for arm64-v8a and x86_64.
 - **Rust tracking and device I/O**: Wi-Fi UDP (`6969`), SlimeNRF USB HID (v2/v3), serial console, local `.bin` ESP OTA, a 500 Hz 61-bone FK/CCD-IK solver, Continuous Calibration, VRChat OSC/OSCQuery, VMC, and BVH recording. External interfaces include `SlimeVRRpc` (`AF_UNIX`) with a bundled Rust OpenVR tracker driver (`slimevr_rust`) and windowless SteamVR bindings provider, plus SolarXR over WebSocket (`:21110`).
 - **Native pose delivery**: The skeleton viewport reads the latest solved 61-bone pose from a preallocated three-slot Rust `PosePool`. Pose frames do not cross QuickJS.
 - **Native TSX UI**: Upstream React/Tailwind components (onboarding, settings, home cards/table, checklists, 10 palettes) map onto NSH TSX + Tailwind tokens (`src/ui/`, `src/pages/`).
 - **Headless CLI**: `cargo run -p slimevr-host --bin slimevr-server` starts the standalone server without NSH, QuickJS or GPU dependencies. Add `--features hid,serial` before `--bin` for USB HID and serial. The engine has a replay API; the binary has no replay command.
+
+## Linux Flatpak
+
+Install the local bundle with `flatpak install --user ./SlimeVR-Rust.flatpak`, then run `flatpak run io.slimevr_rust.SlimeVR`. The app uses GNOME 51, stores settings under `~/.var/app/io.slimevr_rust.SlimeVR/config/slimevr-rust`, and requests device access for HID receivers and serial trackers.
+
+To build the bundle, install `org.gnome.Platform//51` from Flathub and run `scripts/package.sh --target linux --format flatpak`. Both the `.flatpak` and `.tar.gz` are written to `.nsh/out/`.
+
+For native SteamVR, register the driver **on the host** using the [Flatpak instructions](docs/STEAMVR.md#flatpak-on-linux). USB access also requires the [udev rules](packaging/linux/99-slimevr-rust.rules) on the host.
 
 ## Navigation
 
