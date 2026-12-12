@@ -661,6 +661,7 @@ pub(super) fn tracker_metadata(
         "customName": config.and_then(|c| c.custom_name.as_deref()),
         "allowMag": config.and_then(|c| c.mag_enabled),
         "hasMag": hw.map(|h| h.has_mag),
+        "magEnabled": hw.map(|h| h.mag_enabled),
         "mountingOrientation": config.map(|c| c.mounting_orientation),
         "boneOffsets": bone_offsets,
         "board": hw.and_then(|h| hardware_label(h.board_type, BOARDS, "BOARD", "Board")),

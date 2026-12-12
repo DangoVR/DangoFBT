@@ -52,7 +52,7 @@ export interface TrackerDetailSnapshot {
   readonly magnetometer?: {
     readonly supported?: boolean | null;
     readonly enabled: boolean;
-    readonly allowedGlobally: boolean;
+    readonly control: "firmware" | "allowed" | "blocked";
   };
   /** Only positional trackers report a bone offset. Values are in meters. */
   readonly offset?: TrackerOffset;
@@ -285,11 +285,20 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
       if (isMounted() && present()) await props.store.assignTracker(key, bone, epoch);
     });
   };
+  const magnetometerStatus = () => {
+    const mag = details.value()?.magnetometer;
+    if (!mag) return undefined;
+    const status = mag.supported === false ? "NOT_SUPPORTED"
+      : mag.enabled && mag.control !== "blocked" ? "ENABLED" : "DISABLED";
+    return t("tracker-infos-magnetometer-status-v1", { status });
+  };
+  const magnetometerLabel = () => t(details.value()?.magnetometer?.control === "firmware"
+    ? "tracker-infos-magnetometer" : "tracker-settings-use_mag-label");
   const setMagnetometer = (enabled: boolean) => {
     const source = props.source;
     const change = source?.setMagnetometer;
     const mag = details.value()?.magnetometer;
-    if (!change || !mag?.allowedGlobally || mag.supported === false) return;
+    if (!change || mag?.control !== "allowed" || mag.supported === false) return;
     void action.run(t("tracker-detail-mag_error"), () => change.call(source, props.trackerKey, enabled));
   };
   const editOffset = (axis: OffsetAxis, value: number | null) => {
@@ -360,18 +369,7 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                       <DetailMetric label={t("tracker-infos-imu")} value={details.value()?.imu} />
                       <DetailMetric label={t("tracker-infos-board_type")} value={details.value()?.board} />
                       <DetailMetric label={t("tracker-detail-mcu")} value={details.value()?.mcu} />
-                      <DetailMetric
-                        label={t("tracker-infos-magnetometer")}
-                        value={details.value()?.magnetometer
-                          ? t("tracker-infos-magnetometer-status-v1", {
-                              status: details.value()?.magnetometer?.supported === false
-                                ? "NOT_SUPPORTED"
-                                : (details.value()?.magnetometer?.enabled && details.value()?.magnetometer?.allowedGlobally)
-                                  ? "ENABLED"
-                                  : "DISABLED",
-                            })
-                          : undefined}
-                      />
+                      <DetailMetric label={t("tracker-infos-magnetometer")} value={magnetometerStatus()} />
                       <DetailMetric label={t("tracker-settings-update-title")} value={details.value()?.firmwareVersion} />
                       <DetailMetric
                         label={t("tracker-settings-build-date")}
@@ -553,9 +551,9 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                       {(mag) => (
                         <View class="flex-row items-center justify-between gap-3 border-t border-border pt-3">
                           <View class="min-w-0 flex-1 gap-0.5">
-                            <Text class="text-(length:--type-sm) font-medium text-card-foreground">{t("tracker-settings-use_mag-label")}</Text>
+                            <Text class="text-(length:--type-sm) font-medium text-card-foreground">{magnetometerLabel()}</Text>
                             <If when={mag().supported === false} else={(
-                              <If when={!mag().allowedGlobally}>
+                              <If when={mag().control === "blocked"}>
                                 <CardDescription class="text-(length:--type-xs)">{t("tracker-detail-enable_mag_first")}</CardDescription>
                               </If>
                             )}>
@@ -563,9 +561,10 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                             </If>
                           </View>
                           <Switch
-                            accessibilityLabel={t("tracker-settings-use_mag-label")}
+                            testID="tracker-magnetometer"
+                            accessibilityLabel={magnetometerLabel()}
                             checked={mag().supported !== false && mag().enabled}
-                            disabled={mag().supported === false || !mag().allowedGlobally || !props.source?.setMagnetometer || action.busy()}
+                            disabled={mag().supported === false || mag().control !== "allowed" || !props.source?.setMagnetometer || action.busy()}
                             onChange={(event) => setMagnetometer(event.checked)}
                           />
                         </View>

@@ -156,7 +156,16 @@ export function createLiveTrackerDetailSource(adapter: LiveDetailAdapter): Track
     if (!row) return {};
     const id = persistentTrackerId(row);
     const saved = id === undefined ? undefined : metadata.trackers[id];
-    const allowedGlobally = adapter.magnetometerAllowed?.() ?? false;
+    const protocol = row.identity.kind === "Persistent" ? row.identity.hardwareId.kind : undefined;
+    let magnetometer: TrackerDetailSnapshot["magnetometer"];
+    if (protocol === "HidRadio" || protocol === "HidRadioV3") {
+      if (saved?.magEnabled != null) {
+        magnetometer = { supported: saved.hasMag, enabled: saved.magEnabled, control: "firmware" };
+      }
+    } else if (protocol === "Udp") {
+      const allowed = adapter.magnetometerAllowed?.() ?? false;
+      magnetometer = { supported: saved?.hasMag, enabled: saved?.allowMag ?? allowed, control: allowed ? "allowed" : "blocked" };
+    }
     const isDriver = row.identity.kind === "Persistent" && row.identity.hardwareId.kind === "Driver";
     const isVrcHead = row.identity.kind === "Ephemeral" && row.identity.origin === "VrChatOsc" && row.assignedBone === "Head";
     const isPositional = row.positionM != null
@@ -184,13 +193,7 @@ export function createLiveTrackerDetailSource(adapter: LiveDetailAdapter): Track
       packetsLost: row.packetsLost ?? undefined,
       packetsReceived: row.packetsReceived ?? undefined,
       manualMountingAvailable: row.identity.kind === "Persistent" && row.identity.hardwareId.kind !== "Driver",
-      magnetometer: id === undefined
-        ? undefined
-        : {
-            supported: saved?.hasMag ?? null,
-            enabled: saved?.allowMag ?? allowedGlobally,
-            allowedGlobally,
-          },
+      magnetometer,
       offset: savedOffset,
     };
   });

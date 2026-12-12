@@ -69,6 +69,7 @@ export interface DeviceMetadata {
   readonly trackers: Readonly<Record<string, DeviceInfo & {
     readonly allowMag?: boolean | null;
     readonly hasMag?: boolean | null;
+    readonly magEnabled?: boolean | null;
     readonly customBoard?: string | null;
     readonly mountingOrientation?: QuaternionXyzw | null;
     readonly boneOffsets?: Readonly<Record<string, { readonly x: number; readonly y: number; readonly z: number }>>;

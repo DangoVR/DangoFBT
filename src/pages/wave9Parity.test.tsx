@@ -228,6 +228,40 @@ test("home table columns, display preferences, and device detail sources propaga
   store.dispose();
 });
 
+test("HID magnetometer follows the device report even when server preferences disagree", () => {
+  const { store, pushOverview } = createTestStore();
+  const key = { slot: 3, generation: 1 };
+  const ids = [
+    { kind: "HidRadio", wirelessAddr: [1, 2, 3, 4, 5, 6] },
+    { kind: "HidRadioV3", hardwareId: [1, 2, 3, 4, 5, 6, 7, 8] },
+  ] as const;
+  for (const hardwareId of ids) {
+    const row: TrackerSummary = {
+      key, rowRevision: 1, identity: { kind: "Persistent", hardwareId },
+      status: { kind: "Active", status: "Ok" }, tps: 100,
+    };
+    pushOverview({ initial: true, profileEpoch: 1, updatedTrackers: [row], removedTrackers: [] });
+    const id = hardwareId.kind === "HidRadio" ? "hid:010203040506" : "hid:0102030405060708";
+    for (const enabled of [true, false]) {
+      const source = createLiveTrackerDetailSource({
+        store,
+        getDeviceMetadata: () => ({
+          trackers: { [id]: { hasMag: true, magEnabled: enabled, allowMag: !enabled } },
+          dongles: {},
+        }),
+        magnetometerAllowed: () => !enabled,
+        renameDongle: () => {},
+        setTrackerMagnetometer: () => {},
+      });
+      let state: unknown;
+      const stop = source.onDetails!(key, (snap) => { state = snap.magnetometer; });
+      stop();
+      expect(state).toEqual({ supported: true, enabled, control: "firmware" });
+    }
+  }
+  store.dispose();
+});
+
 test("Wave 10 HID naming, address omission, battery runtime, and gap severity colors", () => {
   const { store, pushOverview } = createTestStore();
   const hidTracker: TrackerSummary = {

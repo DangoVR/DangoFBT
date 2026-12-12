@@ -495,36 +495,39 @@ fn active_engine_settings_profiles_and_devices_round_trip() {
             },
         })
         .unwrap();
-    ingress
-        .push_lifecycle(slimevr_domain::IngressEvent::TrackerRegistered {
-            channel: slimevr_domain::LiveChannel {
-                session: session_id,
-                channel: slimevr_domain::ChannelIndex(0),
-            },
-            identity: slimevr_domain::TrackerIdentity::Persistent(
-                slimevr_domain::HardwareTrackerId::HidRadioV3 {
-                    hardware_id: [0, 1, 2, 3, 4, 5, 6, 7],
+    let report_magnetometer = |mag_enabled| {
+        ingress
+            .push_lifecycle(slimevr_domain::IngressEvent::TrackerRegistered {
+                channel: slimevr_domain::LiveChannel {
+                    session: session_id,
+                    channel: slimevr_domain::ChannelIndex(0),
                 },
-            ),
-            meta: slimevr_domain::TrackerHardwareMeta {
-                imu_type: 16,
-                board_type: 24,
-                mcu_type: 9,
-                firmware: "1.0.0".into(),
-                firmware_date: Some("2026-11-27".into()),
-                protocol_version: Some(3),
-                pairing_id: Some(0),
-                custom_board: None,
-                manufacturer: Some("SlimeNRF".into()),
-                model: Some("SlimeNRF Tracker".into()),
-                intended_role: None,
-                intended_bone_offset: None,
-                reliable_reference: false,
-                has_mag: true,
-                mag_enabled: false,
-            },
-        })
-        .unwrap();
+                identity: slimevr_domain::TrackerIdentity::Persistent(
+                    slimevr_domain::HardwareTrackerId::HidRadioV3 {
+                        hardware_id: [0, 1, 2, 3, 4, 5, 6, 7],
+                    },
+                ),
+                meta: slimevr_domain::TrackerHardwareMeta {
+                    imu_type: 16,
+                    board_type: 24,
+                    mcu_type: 9,
+                    firmware: "1.0.0".into(),
+                    firmware_date: Some("2026-11-27".into()),
+                    protocol_version: Some(3),
+                    pairing_id: Some(0),
+                    custom_board: None,
+                    manufacturer: Some("SlimeNRF".into()),
+                    model: Some("SlimeNRF Tracker".into()),
+                    intended_role: None,
+                    intended_bone_offset: None,
+                    reliable_reference: false,
+                    has_mag: true,
+                    mag_enabled,
+                },
+            })
+            .unwrap();
+    };
+    report_magnetometer(false);
     let mut session = SlimeEngineSession::with_bridge(
         EngineBridge::new(server.handle()),
         None,
@@ -683,10 +686,26 @@ fn active_engine_settings_profiles_and_devices_round_trip() {
     assert_eq!(tracker["firmwareVersion"], "1.0.0");
     assert_eq!(tracker["firmwareDate"], "2026-11-27");
     assert_eq!(tracker["protocolVersion"], 3);
-    assert_eq!(
-        metadata["trackers"]["hid:0001020304050607"]["allowMag"],
-        false
-    );
+    assert_eq!(tracker["allowMag"], false);
+    assert_eq!(tracker["magEnabled"], false);
+    for enabled in [true, false] {
+        report_magnetometer(enabled);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        loop {
+            let metadata = session.get_device_metadata();
+            let tracker = &metadata["trackers"]["hid:0001020304050607"];
+            if tracker["magEnabled"] == enabled {
+                assert_eq!(tracker["allowMag"], false);
+                assert_eq!(tracker["hasMag"], true);
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "magnetometer report not published"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
     assert!(
         (metadata["trackers"]["driver:hmd-1"]["boneOffsets"]["Head"]["z"]
             .as_f64()
