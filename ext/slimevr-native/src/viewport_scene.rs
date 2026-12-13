@@ -1,0 +1,872 @@
+use std::cell::RefCell;
+use std::sync::LazyLock;
+use std::time::{Duration, Instant};
+
+use serde::Deserialize;
+use slimevr_domain::{
+    BONE_COUNT, Bone, BoneRegion, BoneState, HardwareTrackerId, Point, Rotation, SensorSpace,
+    SkeletonProportions, TrackerIdentity, TrackerKey, Vector, WorldSpace,
+};
+use slimevr_host::{EngineHandle, TelemetrySample, TelemetryTopic};
+use slimevr_viewport::camera::OrbitCamera;
+use slimevr_viewport::frame::{RgbaFrame, ViewportTargetSpec, render_skeleton_preview_rgba_into};
+use slimevr_viewport::imu_scene::{
+    ImuTelemetryView, build_imu_grid_into, build_imu_lines_into, imu_view_projection_matrix,
+};
+use slimevr_viewport::skeleton_scene::{
+    LineSegmentVertex, RigidPartInstance, build_skeleton_instances_into,
+};
+use slimevr_viewport::{CameraPreset, ImuModelKind, SkeletonStyle, StagedSkeletonPose};
+
+use crate::runtime_singleton::try_shared_engine_handle;
+use crate::viewport_presenter::{Generation, ImuSample, ViewportPresenter, preview_target_spec};
+
+const FRAME_INTERVAL: Duration = Duration::from_millis(25);
+const THROTTLED_INTERVAL: Duration = Duration::from_millis(66);
+const STANDING_HEIGHT: f32 = SkeletonProportions::DEFAULT_HEIGHT.0 / 0.936;
+
+type Matrix = [[f32; 4]; 4];
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase", bound(deserialize = "'de: 'a"))]
+struct Config<'a> {
+    scene: Option<&'a str>,
+    guide_motion: Option<&'a str>,
+    guide_view: Option<&'a str>,
+    guide_run: Option<f64>,
+    guide_playing: bool,
+    style_mode: Option<&'a str>,
+    camera_preset: Option<&'a str>,
+    tracker_key: Option<&'a str>,
+    imu_model: Option<&'a str>,
+    paused: bool,
+    throttled: bool,
+    width: f32,
+    height: f32,
+    reset_camera: u64,
+    camera: CameraInput,
+}
+
+#[derive(Clone, Copy, Default, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+struct CameraInput {
+    orbit_x: f32,
+    orbit_y: f32,
+    pan_x: f32,
+    pan_y: f32,
+    zoom: f32,
+}
+
+impl CameraInput {
+    fn apply(self, prev: Self, camera: &mut OrbitCamera, height: f32) {
+        if self.orbit_x != prev.orbit_x || self.orbit_y != prev.orbit_y {
+            camera.on_orbit(
+                self.orbit_x - prev.orbit_x,
+                self.orbit_y - prev.orbit_y,
+                height,
+            );
+        }
+        if self.zoom != prev.zoom {
+            camera.on_pinch((self.zoom - prev.zoom).exp());
+        }
+        camera.on_pan(self.pan_x - prev.pan_x, self.pan_y - prev.pan_y, height);
+    }
+}
+
+pub(crate) struct Scene {
+    presenter: ViewportPresenter,
+    generation: Option<Generation>,
+    size: [f32; 2],
+    camera: OrbitCamera,
+    reset_camera: u64,
+    input: CameraInput,
+    applied: CameraInput,
+    standing_height: f32,
+    last_tick: Option<Instant>,
+    dirty: bool,
+    paused: bool,
+    throttled: bool,
+    is_imu: bool,
+    tracker: Option<TrackerKey>,
+    imu_model_override: Option<ImuModelKind>,
+    detected_imu_model: ImuModelKind,
+    imu_cursor: u64,
+    imu_batch: Vec<TelemetrySample>,
+    imu_sample: Option<ImuSample>,
+    scratch: RefCell<FrameScratch>,
+}
+
+impl Default for Scene {
+    fn default() -> Self {
+        Self {
+            presenter: ViewportPresenter::default(),
+            generation: None,
+            size: [0.0; 2],
+            camera: OrbitCamera::new(CameraPreset::DesktopSidebar, STANDING_HEIGHT),
+            reset_camera: 0,
+            input: CameraInput::default(),
+            applied: CameraInput::default(),
+            standing_height: STANDING_HEIGHT,
+            last_tick: None,
+            dirty: true,
+            paused: false,
+            throttled: false,
+            is_imu: false,
+            tracker: None,
+            imu_model_override: None,
+            detected_imu_model: ImuModelKind::OfficialTracker,
+            imu_cursor: 0,
+            imu_batch: Vec::new(),
+            imu_sample: None,
+            scratch: RefCell::default(),
+        }
+    }
+}
+
+impl Scene {
+    pub(crate) fn configure(&mut self, config: &str) {
+        let Ok(next) = serde_json::from_str::<Config<'_>>(config) else {
+            return;
+        };
+        let is_imu = next.scene == Some("imu");
+        let tracker = next.tracker_key.and_then(parse_tracker_key);
+        let model = match next.imu_model {
+            Some("Extension") => Some(ImuModelKind::Extension),
+            Some("Butterfly") => Some(ImuModelKind::Butterfly),
+            Some("OfficialTracker") => Some(ImuModelKind::OfficialTracker),
+            _ => None,
+        };
+        if tracker != self.tracker {
+            self.tracker = tracker;
+            self.detected_imu_model = ImuModelKind::OfficialTracker;
+            self.imu_cursor = 0;
+            self.imu_sample = None;
+            self.last_tick = None;
+            self.dirty = true;
+        }
+        let mut prefs = self.presenter.preferences();
+        prefs.camera_preset = match next.camera_preset {
+            Some("vr-mode") => CameraPreset::NarrowVrMode,
+            Some("manual") => CameraPreset::ManualProportions,
+            Some("scaled") => CameraPreset::ScaledProportions,
+            Some("default") => CameraPreset::CompletionDefault,
+            _ => CameraPreset::DesktopSidebar,
+        };
+        prefs.skeleton_style = match next.style_mode {
+            Some("lines") => SkeletonStyle::LineSegments,
+            _ => SkeletonStyle::RigidMesh,
+        };
+        let mut reset = self.reset_camera != next.reset_camera
+            || prefs.camera_preset != self.presenter.preferences().camera_preset;
+        let motion = if is_imu { None } else { next.guide_motion };
+        if self.presenter.set_guide_motion(motion) || self.is_imu != is_imu {
+            self.last_tick = None;
+            reset = true;
+        }
+        reset |= self.presenter.set_guide_view(next.guide_view);
+        self.dirty |= self.presenter.set_guide_run(next.guide_run);
+        self.dirty |= self.presenter.set_guide_playing(next.guide_playing);
+        self.dirty |= reset
+            || self.size != [next.width, next.height]
+            || prefs != self.presenter.preferences()
+            || self.imu_model_override != model
+            || self.input != next.camera
+            || self.paused != next.paused
+            || self.throttled != next.throttled;
+        self.presenter.set_preferences(prefs);
+        self.is_imu = is_imu;
+        self.imu_model_override = model;
+        self.size = [next.width, next.height];
+        self.input = next.camera;
+        self.reset_camera = next.reset_camera;
+        self.paused = next.paused;
+        self.throttled = next.throttled;
+        if reset {
+            self.applied = CameraInput::default();
+            self.camera = if is_imu {
+                OrbitCamera::new_imu()
+            } else if self.presenter.guide_playing().is_some() {
+                self.presenter.guide_camera()
+            } else {
+                let mut camera = OrbitCamera::new(prefs.camera_preset, self.standing_height);
+                if let Some(pose) = self.presenter.latest_staged_pose() {
+                    camera.follow_pose(pose, Duration::ZERO);
+                }
+                camera
+            };
+        }
+    }
+
+    pub(crate) fn cadence(&self) -> Option<Duration> {
+        if self.paused || self.presenter.guide_playing() == Some(false) {
+            None
+        } else if self.throttled {
+            Some(THROTTLED_INTERVAL)
+        } else {
+            Some(FRAME_INTERVAL)
+        }
+    }
+
+    pub(crate) fn refresh(&mut self, now: Instant, target: ViewportTargetSpec) -> bool {
+        let id = match self.generation {
+            Some(id) if self.presenter.target(id) == Some(&target) => id,
+            _ => {
+                let id = self.presenter.attach_surface(target);
+                self.generation = Some(id);
+                self.dirty = true;
+                id
+            }
+        };
+        let mut changed = std::mem::take(&mut self.dirty);
+        if !self.paused || self.last_tick.is_none() {
+            let last = self.last_tick.replace(now);
+            if self.presenter.guide_playing().is_some() {
+                changed |= self.presenter.refresh_guide(now);
+            } else {
+                if let Some(engine) = try_shared_engine_handle() {
+                    if self.is_imu {
+                        changed |= self.refresh_imu(&engine);
+                    } else {
+                        let height = (engine.user_eye_height() / 0.936).clamp(0.5, 2.5);
+                        if (height - self.standing_height).abs() > 1e-3 {
+                            self.standing_height = height;
+                            changed = true;
+                        }
+                        changed |= self.presenter.refresh_from_engine(id, now, &engine);
+                    }
+                }
+                if !self.is_imu {
+                    let before = self.camera.clone();
+                    if let Some(pose) = self.presenter.latest_staged_pose() {
+                        let elapsed =
+                            last.map_or(Duration::ZERO, |t| now.saturating_duration_since(t));
+                        self.camera.follow_pose(pose, elapsed);
+                    } else {
+                        self.camera.set_framing_height(self.standing_height);
+                    }
+                    changed |= self.camera != before;
+                }
+            }
+        }
+        if self.input != self.applied && self.size[1] > 0.0 {
+            self.input
+                .apply(self.applied, &mut self.camera, self.size[1]);
+            self.applied = self.input;
+            changed = true;
+        }
+        changed
+    }
+
+    pub(crate) fn software_target(&self) -> Option<ViewportTargetSpec> {
+        preview_target_spec(self.size[0], self.size[1], 1.0)
+    }
+
+    pub(crate) fn pose(&self) -> &StagedSkeletonPose {
+        static REST: LazyLock<StagedSkeletonPose> = LazyLock::new(t_pose);
+        match self.presenter.latest_staged_pose() {
+            Some(pose) => pose,
+            None => &REST,
+        }
+    }
+
+    pub(crate) fn camera(&self) -> &OrbitCamera {
+        &self.camera
+    }
+
+    pub(crate) fn style(&self) -> SkeletonStyle {
+        self.presenter.preferences().skeleton_style
+    }
+
+    pub(crate) fn height(&self) -> f32 {
+        if self.presenter.guide_playing().is_some() {
+            slimevr_viewport::guide::HEIGHT_M
+        } else {
+            self.standing_height
+        }
+    }
+
+    pub(crate) fn imu(&self) -> Option<ImuTelemetryView> {
+        if !self.is_imu {
+            return None;
+        }
+        let sample = self.imu_sample;
+        Some(ImuTelemetryView {
+            rotation_xyzw: sample.map_or([0.0, 0.0, 0.0, 1.0], |s| s.rotation_xyzw),
+            accel_mps2: sample.map_or([0.0; 3], |s| s.accel_mps2),
+            mag_ut: sample.and_then(|s| s.mag_ut).unwrap_or([0.0; 3]),
+            model_kind: self.imu_model_override.unwrap_or(self.detected_imu_model),
+            show_accel: sample.is_some(),
+            show_mag: sample.and_then(|s| s.mag_ut).is_some(),
+        })
+    }
+
+    pub(crate) fn draw_software(&self, target: ViewportTargetSpec) -> RgbaFrame {
+        let mut frame = RgbaFrame::default();
+        if let Some(imu) = self.imu() {
+            self.scratch
+                .borrow_mut()
+                .imu(&imu, &self.camera, target, &mut frame);
+        } else if self.style() == SkeletonStyle::LineSegments {
+            render_skeleton_preview_rgba_into(self.pose(), &self.camera, target, &mut frame);
+        } else {
+            self.scratch.borrow_mut().skeleton(
+                self.pose(),
+                self.height(),
+                &self.camera,
+                target,
+                &mut frame,
+            );
+        }
+        frame
+    }
+
+    fn refresh_imu(&mut self, engine: &EngineHandle) -> bool {
+        let Some(key) = self.tracker else {
+            return false;
+        };
+        let mut changed = false;
+        let overview = engine.overview_snapshot();
+        if let Some(row) = overview.trackers.iter().find(|row| row.key == key) {
+            let detected = detect_imu_model(
+                row.hardware.as_deref().map(|hw| hw.board_type),
+                &row.identity,
+            );
+            changed = self.imu_model_override.is_none() && self.detected_imu_model != detected;
+            self.detected_imu_model = detected;
+            if let Some(rotation_xyzw) = row.rotation_xyzw.or_else(|| row.rotation_deg.map(xyzw)) {
+                changed |= self.stage_imu(ImuSample {
+                    rotation_xyzw,
+                    accel_mps2: row.accel_mps2.unwrap_or([0.0; 3]),
+                    mag_ut: row.mag_ut,
+                });
+                return changed;
+            }
+        }
+        self.imu_batch.clear();
+        engine.read_telemetry_ring(
+            &TelemetryTopic::TrackerImu(key),
+            &mut self.imu_cursor,
+            &mut self.imu_batch,
+        );
+        if let Some(TelemetrySample::Imu {
+            accel, euler_deg, ..
+        }) = self.imu_batch.last()
+        {
+            changed |= self.stage_imu(ImuSample {
+                rotation_xyzw: xyzw(*euler_deg),
+                accel_mps2: *accel,
+                mag_ut: None,
+            });
+        }
+        changed
+    }
+
+    fn stage_imu(&mut self, next: ImuSample) -> bool {
+        if self
+            .imu_sample
+            .is_some_and(|prev| prev.visually_matches(next))
+        {
+            return false;
+        }
+        self.imu_sample = Some(next);
+        true
+    }
+}
+
+fn xyzw(euler_deg: [f32; 3]) -> [f32; 4] {
+    let [x, y, z] = euler_deg.map(f32::to_radians);
+    Rotation::<SensorSpace, WorldSpace>::from_euler_yxz(x, y, z).xyzw()
+}
+
+fn parse_tracker_key(value: &str) -> Option<TrackerKey> {
+    let (slot, generation) = value.split_once(':')?;
+    Some(TrackerKey {
+        slot: slot.parse().ok()?,
+        generation: generation.parse().ok()?,
+    })
+}
+
+fn detect_imu_model(board_type: Option<u16>, identity: &TrackerIdentity) -> ImuModelKind {
+    if matches!(board_type, Some(25 | 26)) {
+        return ImuModelKind::Butterfly;
+    }
+    if matches!(
+        identity,
+        TrackerIdentity::Persistent(HardwareTrackerId::Udp { sensor_index, .. }) if *sensor_index > 0
+    ) {
+        return ImuModelKind::Extension;
+    }
+    ImuModelKind::OfficialTracker
+}
+
+fn t_pose() -> StagedSkeletonPose {
+    let proportions = SkeletonProportions::DEFAULT;
+    let mut bones = [BoneState::DEFAULT; BONE_COUNT];
+    let left = Rotation::<WorldSpace, WorldSpace>::from_axis_angle(
+        Vector::new(0.0, 0.0, 1.0),
+        -std::f32::consts::FRAC_PI_2,
+    );
+    let right = left.inverse();
+    let arm_turn = |bone: Bone| match bone.region() {
+        BoneRegion::LeftArm | BoneRegion::LeftHand if bone != Bone::LeftShoulder => left,
+        BoneRegion::RightArm | BoneRegion::RightHand if bone != Bone::RightShoulder => right,
+        _ => Rotation::IDENTITY,
+    };
+    for bone in Bone::ALL {
+        let head =
+            bone.parent()
+                .map_or(Point::new(0.0, proportions.eye_height().0, 0.0), |parent| {
+                    bones[parent.index()].tail
+                        + arm_turn(parent).rotate_vector(proportions.head_offset(bone).into_space())
+                });
+        let direction = arm_turn(bone).rotate_vector(proportions.tail_offset(bone).into_space());
+        let orientation = Rotation::from_two_vectors(Vector::new(0.0, -1.0, 0.0), direction);
+        let mut state = BoneState::new(head, head + direction, orientation);
+        if matches!(bone, Bone::LeftFoot | Bone::RightFoot) {
+            state.output_orientation = Rotation::from_two_vectors(
+                Vector::new(0.0, -1.0, 0.0),
+                Vector::new(0.0, 0.0, -1.0),
+            );
+        }
+        bones[bone.index()] = state;
+    }
+    StagedSkeletonPose {
+        sequence: 0,
+        bones,
+        mounts: [None; BONE_COUNT],
+    }
+}
+
+#[derive(Default)]
+struct FrameScratch {
+    depth: Vec<f32>,
+    parts: Vec<RigidPartInstance>,
+    imu_lines: Vec<LineSegmentVertex>,
+    imu_grid: Vec<LineSegmentVertex>,
+}
+
+impl FrameScratch {
+    fn skeleton(
+        &mut self,
+        pose: &StagedSkeletonPose,
+        height: f32,
+        camera: &OrbitCamera,
+        target: ViewportTargetSpec,
+        frame: &mut RgbaFrame,
+    ) {
+        let projection = camera.view_projection_matrix(target.width as f32 / target.height as f32);
+        build_skeleton_instances_into(pose, height, &mut self.parts);
+        let mut raster = Raster::clear(target, frame, &mut self.depth);
+        for part in &self.parts {
+            let [low, high] =
+                part_bounds(part.bone).map(|corner| corner.map(|mm| f32::from(mm) * 0.001));
+            let [x, _, z] = low;
+            let [u, _, v] = high;
+            let contour = bevel(x, u, z, v);
+            let model_to_clip = compose(&projection, &part.model_matrix);
+            let [r, g, b, _] = part.base_rgba;
+            let color = [r, g, b].map(|value| srgb(value).round() as u8);
+            raster.prism(&model_to_clip, &contour, [low[1], high[1]], color);
+        }
+        slimevr_viewport::frame::overlay_tracker_mounts(pose, camera, target, frame);
+    }
+
+    fn imu(
+        &mut self,
+        telemetry: &ImuTelemetryView,
+        camera: &OrbitCamera,
+        target: ViewportTargetSpec,
+        frame: &mut RgbaFrame,
+    ) {
+        let aspect = target.width as f32 / target.height as f32;
+        let mut lens = camera.projection_matrix(aspect);
+        let fixed = imu_view_projection_matrix(aspect);
+        lens[0][0] = fixed[0][0];
+        lens[1][1] = fixed[1][1];
+        let projection = compose(&lens, &camera.view_matrix());
+        if self.imu_grid.is_empty() {
+            build_imu_grid_into(&mut self.imu_grid);
+        }
+        build_imu_lines_into(telemetry, &mut self.imu_lines);
+        let mut raster = Raster::clear(target, frame, &mut self.depth);
+        raster.lines(&projection, &self.imu_grid);
+        let model_to_clip = compose(&projection, &telemetry.model_instance().model_matrix);
+        let (contour, thickness, color) = imu_case(telemetry.model_kind);
+        raster.prism(&model_to_clip, &contour, thickness, color);
+        raster.lines(&projection, &self.imu_lines);
+    }
+}
+
+// Asset-local bounds in millimetres. The projected preview uses bevelled silhouettes
+// in the same rigid transforms as the painted body model.
+fn part_bounds(bone: Bone) -> [[i16; 3]; 2] {
+    use Bone::*;
+    match bone {
+        Head => [[-80, -96, -135], [80, 139, 92]],
+        Neck => [[-42, -98, -50], [42, 55, 47]],
+        UpperChest => [[-163, -157, -150], [163, 70, 122]],
+        LowerChest => [[-157, -147, -158], [157, 54, 98]],
+        UpperWaist => [[-134, -103, -149], [134, 92, 79]],
+        LowerWaist => [[-120, -104, -124], [120, 136, 74]],
+        Hip => [[-183, -40, -152], [183, 157, 105]],
+        LeftShoulder | RightShoulder => [[-90, -178, -97], [33, -64, 66]],
+        LeftUpperArm | RightUpperArm => [[-60, -256, -53], [61, 52, 53]],
+        LeftLowerArm | RightLowerArm => [[-44, -256, -55], [37, 15, 50]],
+        LeftHand | RightHand => [[-24, -71, -40], [29, 22, 40]],
+        LeftUpperLeg | RightUpperLeg => [[-95, -413, -115], [95, 77, 108]],
+        LeftLowerLeg | RightLowerLeg => [[-70, -404, -68], [71, 52, 73]],
+        LeftFoot | RightFoot => [[-53, -145, -19], [50, 46, 100]],
+        LeftBigToe | RightBigToe => [[-13, -39, -22], [12, 11, 9]],
+        LeftIndexToe | RightIndexToe => [[-11, -27, -20], [11, 15, 9]],
+        LeftMiddleToe | RightMiddleToe => [[-11, -24, -16], [10, 11, 10]],
+        LeftRingToe | RightRingToe => [[-10, -21, -11], [10, 8, 9]],
+        LeftLittleToe | RightLittleToe => [[-9, -13, -11], [9, 8, 8]],
+        LeftThumbMetacarpal | RightThumbMetacarpal => [[-14, -29, -15], [16, 22, 16]],
+        LeftThumbProximal | RightThumbProximal => [[-10, -16, -11], [11, 6, 10]],
+        LeftThumbDistal | RightThumbDistal => [[-9, -18, -10], [10, 13, 10]],
+        LeftIndexProximal | RightIndexProximal | LeftRingProximal | RightRingProximal => {
+            [[-9, -32, -9], [10, 5, 9]]
+        }
+        LeftMiddleProximal | RightMiddleProximal => [[-9, -36, -10], [10, 8, 8]],
+        LeftLittleProximal | RightLittleProximal => [[-9, -27, -9], [10, 4, 9]],
+        LeftMiddleIntermediate | RightMiddleIntermediate => [[-9, -21, -9], [9, 5, 9]],
+        LeftLittleIntermediate | RightLittleIntermediate => [[-9, -15, -9], [9, 6, 9]],
+        _ => [[-9, -18, -9], [9, 6, 9]],
+    }
+}
+
+fn imu_case(kind: ImuModelKind) -> ([[f32; 2]; 8], [f32; 2], [u8; 3]) {
+    match kind {
+        ImuModelKind::OfficialTracker => (
+            bevel(-0.37, 0.37, -0.26, 0.23),
+            [-0.11, 0.13],
+            [154, 32, 255],
+        ),
+        ImuModelKind::Extension => (
+            bevel(-0.16, 0.16, -0.18, 0.18),
+            [-0.045, 0.043],
+            [154, 32, 255],
+        ),
+        ImuModelKind::Butterfly => (
+            bevel(-0.086, 0.344, -0.137, 0.137),
+            [-0.022, 0.022],
+            [217, 1, 231],
+        ),
+    }
+}
+
+fn bevel(x0: f32, x1: f32, z0: f32, z1: f32) -> [[f32; 2]; 8] {
+    let b = (x1 - x0).min(z1 - z0) * 0.24;
+    [
+        [x0 + b, z0],
+        [x1 - b, z0],
+        [x1, z0 + b],
+        [x1, z1 - b],
+        [x1 - b, z1],
+        [x0 + b, z1],
+        [x0, z1 - b],
+        [x0, z0 + b],
+    ]
+}
+
+struct Raster<'a> {
+    pixels: &'a mut [[u8; 4]],
+    depth: &'a mut [f32],
+    width: usize,
+    height: usize,
+}
+
+impl<'a> Raster<'a> {
+    fn clear(
+        target: ViewportTargetSpec,
+        frame: &'a mut RgbaFrame,
+        depth: &'a mut Vec<f32>,
+    ) -> Self {
+        frame.width = target.width;
+        frame.height = target.height;
+        let (width, height) = (target.width as usize, target.height as usize);
+        let count = width * height;
+        frame.pixels.resize(count * 4, 0);
+        depth.clear();
+        depth.resize(count, f32::INFINITY);
+        Self {
+            pixels: frame.pixels.as_chunks_mut().0,
+            depth,
+            width,
+            height,
+        }
+    }
+
+    fn prism(
+        &mut self,
+        model_to_clip: &Matrix,
+        contour: &[[f32; 2]; 8],
+        [bottom, top]: [f32; 2],
+        color: [u8; 3],
+    ) {
+        let [lower, upper] =
+            [bottom, top].map(|y| contour.map(|[x, z]| transform(model_to_clip, [x, y, z, 1.0])));
+        let underside = shade(color, 0.82);
+        for i in 1..7 {
+            self.triangle([lower[0], lower[i], lower[i + 1]], underside);
+            self.triangle([upper[0], upper[i], upper[i + 1]], color);
+        }
+        const SIDE_SHADE: [f32; 8] = [0.93, 0.82, 0.73, 0.68, 0.71, 0.76, 0.82, 0.97];
+        for (i, light) in SIDE_SHADE.into_iter().enumerate() {
+            let j = (i + 1) % 8;
+            let shaded = shade(color, light);
+            self.triangle([lower[i], upper[j], lower[j]], shaded);
+            self.triangle([lower[i], upper[i], upper[j]], shaded);
+        }
+    }
+
+    fn triangle(&mut self, vertices: [[f32; 4]; 3], color: [u8; 3]) {
+        // Clip only against the near plane here. Bounding boxes and the depth
+        // test handle the four viewport sides and the far plane.
+        let mut clipped = [[0.0; 4]; 4];
+        let mut count = 0;
+        for (a, b) in vertices
+            .into_iter()
+            .zip(vertices.into_iter().cycle().skip(1))
+        {
+            if a[2] >= 0.0 {
+                clipped[count] = a;
+                count += 1;
+            }
+            if (a[2] >= 0.0) != (b[2] >= 0.0) {
+                clipped[count] = mix(a, b, a[2] / (a[2] - b[2]));
+                count += 1;
+            }
+        }
+        if count >= 3 {
+            let [a, b, c, d] = clipped;
+            let [a, b, c] = [a, b, c].map(|p| self.project(p));
+            self.fill_triangle([a, b, c], color);
+            if count == 4 {
+                self.fill_triangle([a, c, self.project(d)], color);
+            }
+        }
+    }
+
+    fn project(&self, [x, y, z, w]: [f32; 4]) -> [f32; 3] {
+        let inv = w.recip();
+        [
+            (1.0 + x * inv) * self.width as f32 * 0.5,
+            (1.0 - y * inv) * self.height as f32 * 0.5,
+            z * inv,
+        ]
+    }
+
+    fn fill_triangle(&mut self, [a, b, c]: [[f32; 3]; 3], [r, g, b_color]: [u8; 3]) {
+        let area = edge(a, b, c[0], c[1]);
+        if !area.is_finite() || area.abs() < 0.25 {
+            return;
+        }
+        let left = a[0].min(b[0]).min(c[0]).floor().max(0.0) as usize;
+        let right = (a[0].max(b[0]).max(c[0]).ceil() as usize).min(self.width);
+        let top = a[1].min(b[1]).min(c[1]).floor().max(0.0) as usize;
+        let bottom = (a[1].max(b[1]).max(c[1]).ceil() as usize).min(self.height);
+        let inv_area = area.recip();
+        let dw = [
+            (b[1] - c[1]) * inv_area,
+            (c[1] - a[1]) * inv_area,
+            (a[1] - b[1]) * inv_area,
+        ];
+        let x = left as f32 + 0.5;
+        for y in top..bottom {
+            let py = y as f32 + 0.5;
+            let [mut u, mut v, mut w] =
+                [edge(b, c, x, py), edge(c, a, x, py), edge(a, b, x, py)].map(|e| e * inv_area);
+            for px in left..right {
+                if u >= 0.0 && v >= 0.0 && w >= 0.0 {
+                    let z = u * a[2] + v * b[2] + w * c[2];
+                    let index = y * self.width + px;
+                    if z <= 1.0 && z < self.depth[index] {
+                        self.depth[index] = z;
+                        self.pixels[index] = [r, g, b_color, 255];
+                    }
+                }
+                u += dw[0];
+                v += dw[1];
+                w += dw[2];
+            }
+        }
+    }
+
+    fn lines(&mut self, matrix: &Matrix, lines: &[LineSegmentVertex]) {
+        for [start, end] in lines.as_chunks::<2>().0 {
+            let [a, b] = [start, end].map(|vertex| {
+                let [x, y, z] = vertex.position;
+                transform(matrix, [x, y, z, 1.0])
+            });
+            let Some([lo, hi]) = visible_segment(a, b) else {
+                continue;
+            };
+            let [start_px, end_px] = [lo, hi].map(|t| self.project(mix(a, b, t)));
+            let [dx, dy, dz] = std::array::from_fn(|i| end_px[i] - start_px[i]);
+            let steps = dx.abs().max(dy.abs()).ceil().max(1.0) as usize;
+            let dt = 1.0 / steps as f32;
+            let convert = |[r, g, b, a]: [f32; 4]| [srgb(r), srgb(g), srgb(b), a * 255.0];
+            let [first, last] = [lo, hi].map(|t| convert(mix(start.color, end.color, t)));
+            for step in 0..=steps {
+                let t = step as f32 * dt;
+                let x = (start_px[0] + t * dx) as usize;
+                let y = (start_px[1] + t * dy) as usize;
+                if x < self.width && y < self.height {
+                    let z = start_px[2] + t * dz;
+                    let index = y * self.width + x;
+                    if z <= self.depth[index] {
+                        self.pixels[index] =
+                            mix(first, last, t).map(|channel| channel.round() as u8);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn visible_segment(a: [f32; 4], b: [f32; 4]) -> Option<[f32; 2]> {
+    let planes = |[x, y, z, w]: [f32; 4]| [w + x, w - x, w + y, w - y, z, w - z];
+    let (mut lo, mut hi) = (0.0_f32, 1.0_f32);
+    for (a, b) in planes(a).into_iter().zip(planes(b)) {
+        if a < 0.0 && b < 0.0 {
+            return None;
+        }
+        if a < 0.0 {
+            lo = lo.max(a / (a - b));
+        }
+        if b < 0.0 {
+            hi = hi.min(a / (a - b));
+        }
+    }
+    (lo <= hi).then_some([lo, hi])
+}
+
+fn edge(a: [f32; 3], b: [f32; 3], x: f32, y: f32) -> f32 {
+    (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])
+}
+
+fn transform(matrix: &Matrix, [x, y, z, w]: [f32; 4]) -> [f32; 4] {
+    std::array::from_fn(|i| {
+        matrix[0][i] * x + matrix[1][i] * y + matrix[2][i] * z + matrix[3][i] * w
+    })
+}
+
+fn compose(a: &Matrix, b: &Matrix) -> Matrix {
+    b.map(|column| transform(a, column))
+}
+
+fn mix(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+}
+
+fn srgb(linear: f32) -> f32 {
+    let srgb = if linear <= 0.003_130_8 {
+        12.92 * linear
+    } else {
+        1.055 * linear.powf(1.0 / 2.4) - 0.055
+    };
+    srgb * 255.0
+}
+
+fn shade(color: [u8; 3], light: f32) -> [u8; 3] {
+    color.map(|value| (f32::from(value) * light).round() as u8)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn t_pose_has_both_arms_extended_and_feet_on_the_floor() {
+        let pose = t_pose();
+        let left = pose.bones[Bone::LeftHand.index()];
+        let right = pose.bones[Bone::RightHand.index()];
+        assert!(left.tail.0[0] < -0.75 && right.tail.0[0] > 0.75);
+        assert!((left.tail.0[1] - right.tail.0[1]).abs() < 1e-5);
+        assert!(pose.bones[Bone::LeftFoot.index()].tail.0[1].abs() < 1e-5);
+        assert!(
+            (pose.bones[Bone::LeftFoot.index()].head.0[1]
+                - SkeletonProportions::DEFAULT.foot_distance)
+                .abs()
+                < 1e-5
+        );
+    }
+
+    #[test]
+    fn guide_repaints_on_configuration_and_replay_but_not_while_idle() {
+        let mut scene = Scene::default();
+        let now = Instant::now();
+        let still = r#"{"guideMotion":"Step","guideView":"side","width":240,"height":160}"#;
+        scene.configure(still);
+        let target = scene.software_target().unwrap();
+        assert_eq!((target.width, target.height), (240, 160));
+        assert_eq!(scene.cadence(), None);
+        assert!(scene.refresh(now, target));
+        let peak = *scene.pose();
+        assert!(!scene.refresh(now, target));
+        assert!(scene.pose().visually_matches(&peak));
+        scene.configure(still);
+        assert!(!scene.refresh(now + FRAME_INTERVAL, target));
+        scene.configure(r#"{"guideMotion":"Step","guideView":"side","guidePlaying":true}"#);
+        assert_eq!(scene.cadence(), Some(FRAME_INTERVAL));
+        assert!(scene.refresh(now + 2 * FRAME_INTERVAL, target));
+        assert!(!peak.visually_matches(scene.pose()));
+        scene.configure(r#"{"guideMotion":"Step","guidePlaying":true,"paused":true}"#);
+        assert_eq!(scene.cadence(), None);
+        scene.refresh(now + 3 * FRAME_INTERVAL, target);
+        assert!(!scene.refresh(now + Duration::from_secs(2), target));
+    }
+
+    #[test]
+    fn cumulative_input_survives_remount_and_resets_without_inverse_drag() {
+        let mut scene = Scene::default();
+        let now = Instant::now();
+        let input = r#"{"scene":"imu","width":300,"height":200,"camera":{"orbitX":20,"panY":8,"zoom":0.25}}"#;
+        scene.configure(input);
+        let target = scene.software_target().unwrap();
+        assert!(scene.refresh(now, target));
+        let mut expected = OrbitCamera::new_imu();
+        expected.on_orbit(20.0, 0.0, 200.0);
+        expected.on_pinch(0.25_f32.exp());
+        expected.on_pan(0.0, 8.0, 200.0);
+        assert_eq!(scene.camera(), &expected);
+        scene.configure(input);
+        assert!(!scene.refresh(now, target));
+        scene.configure(
+            r#"{"scene":"imu","height":200,"camera":{"orbitX":25,"panY":8,"zoom":0.25}}"#,
+        );
+        assert!(scene.refresh(now, target));
+        expected.on_orbit(5.0, 0.0, 200.0);
+        assert_eq!(scene.camera(), &expected);
+        scene.configure(r#"{"scene":"imu","height":200,"resetCamera":1}"#);
+        assert!(scene.refresh(now, target));
+        assert_eq!(scene.camera(), &OrbitCamera::new_imu());
+    }
+
+    #[test]
+    fn software_draws_both_styles_and_clears_sensor_vectors_when_switching_tracker() {
+        let mut scene = Scene::default();
+        let target = preview_target_spec(192.0, 192.0, 1.0).unwrap();
+        assert!(scene.imu().is_none());
+        let mesh = scene.draw_software(target);
+        assert!(mesh.pixels.as_chunks::<4>().0.iter().any(|p| p[3] == 255));
+        scene.configure(r#"{"styleMode":"lines"}"#);
+        assert_ne!(mesh.pixels, scene.draw_software(target).pixels);
+        scene.configure(r#"{"scene":"imu","trackerKey":"1:1","imuModel":"Extension"}"#);
+        let extension = scene.draw_software(target);
+        let sample = ImuSample {
+            rotation_xyzw: [0.0, 0.0, 0.0, 1.0],
+            accel_mps2: [9.8, 0.0, 0.0],
+            mag_ut: Some([0.0, 45.0, 0.0]),
+        };
+        assert!(scene.stage_imu(sample));
+        assert!(!scene.stage_imu(sample));
+        assert_ne!(extension.pixels, scene.draw_software(target).pixels);
+        scene.configure(r#"{"scene":"imu","trackerKey":"1:2","imuModel":"Butterfly"}"#);
+        let imu = scene.imu().unwrap();
+        assert!(!imu.show_accel && !imu.show_mag);
+        assert_eq!(imu.model_kind, ImuModelKind::Butterfly);
+        assert_ne!(extension.pixels, scene.draw_software(target).pixels);
+    }
+}

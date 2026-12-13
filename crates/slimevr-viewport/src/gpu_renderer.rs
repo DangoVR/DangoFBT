@@ -1,16 +1,15 @@
-//! Headless WebGPU rendering and tightly packed RGBA readback for native presenters.
+//! WebGPU viewport passes for host encoders and headless RGBA readback.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::pin::pin;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, Weak};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread;
-use std::time::{Duration, Instant};
 
 use slimevr_domain::BONE_COUNT;
-use wgpu::util::{DeviceExt, StagingBelt};
+use wgpu::util::{DeviceExt, StagingBelt, TextureBlitter};
 
 use crate::assets::{MeshPrimitive, TextureAsset, ViewportAssets, imu_index};
 use crate::camera::OrbitCamera;
@@ -27,9 +26,7 @@ use crate::skeleton_scene::{
 use crate::{ImuModelKind, SkeletonStyle, StagedSkeletonPose};
 
 const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
-const BGRA_VIEW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
-const IDLE_GPU_RELEASE_GRACE: Duration = Duration::from_secs(3);
 const CAMERA_BYTES: usize = 80;
 const GRID_BYTES: usize = 8;
 const MESH_VERTEX_BYTES: usize = 32;
@@ -255,23 +252,42 @@ struct ViewTarget {
     sample_count: u32,
     msaa_color_view: Option<wgpu::TextureView>,
     depth_view: wgpu::TextureView,
+    srgb_resolve: Option<(wgpu::TextureView, wgpu::TextureView)>,
 }
 
 impl ViewTarget {
-    fn new(device: &wgpu::Device, size: wgpu::Extent3d, sample_count: u32) -> Result<Self, String> {
-        let limits = device.limits();
-        if size.width > limits.max_texture_dimension_2d
-            || size.height > limits.max_texture_dimension_2d
-        {
-            return Err("viewport size exceeds GPU texture limits".into());
-        }
+    fn new(shared: &SharedGpuState, size: wgpu::Extent3d, sample_count: u32) -> Self {
+        let device = &shared.device;
+        // Blend and resolve premultiplied sRGB bytes in UNORM. Sampling the same bytes
+        // through an sRGB view cancels the sRGB surface's automatic encoding on blit.
+        let srgb_resolve = shared.blitter.as_ref().map(|_| {
+            let srgb = shared.scene_format.add_srgb_suffix();
+            let color = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("viewport sRGB resolve"),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: shared.scene_format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[srgb],
+            });
+            (
+                color.create_view(&Default::default()),
+                color.create_view(&wgpu::TextureViewDescriptor {
+                    format: Some(srgb),
+                    ..Default::default()
+                }),
+            )
+        });
         let msaa_color_view = (sample_count > 1).then(|| {
             texture(
                 device,
                 "viewport shared msaa color",
                 size,
                 sample_count,
-                BGRA_VIEW_FORMAT,
+                shared.scene_format,
                 wgpu::TextureUsages::RENDER_ATTACHMENT,
             )
             .create_view(&Default::default())
@@ -285,33 +301,26 @@ impl ViewTarget {
             wgpu::TextureUsages::RENDER_ATTACHMENT,
         )
         .create_view(&Default::default());
-        Ok(Self {
+        Self {
             size,
             sample_count,
             msaa_color_view,
             depth_view,
-        })
+            srgb_resolve,
+        }
     }
 }
 
-/// Process-shared GPU device, pipelines, and static mesh/texture assets.
-///
-/// Initialized on demand when a 3D viewport mounts and released after [`IDLE_GPU_RELEASE_GRACE`]
-/// once all active viewport renderers have been dropped.
-static NEXT_SHARED_GPU_ID: AtomicU64 = AtomicU64::new(1);
-
 #[derive(Debug)]
 struct SharedGpuState {
-    id: u64,
     device: wgpu::Device,
     queue: wgpu::Queue,
-    adapter_info: String,
+    host_format: Option<wgpu::TextureFormat>,
+    scene_format: wgpu::TextureFormat,
+    blitter: Option<TextureBlitter>,
     sample_count: u32,
-    bgra_sample_count: u32,
     pipelines: Pipelines,
     pipelines_1x: OnceLock<Pipelines>,
-    bgra_pipelines: OnceLock<Pipelines>,
-    bgra_pipelines_1x: OnceLock<Pipelines>,
     camera_layout: wgpu::BindGroupLayout,
     grid_layout: wgpu::BindGroupLayout,
     material_layout: wgpu::BindGroupLayout,
@@ -322,166 +331,10 @@ struct SharedGpuState {
     mesh_slots: usize,
 }
 
-#[derive(Default)]
-struct GpuPool {
-    weak: Weak<SharedGpuState>,
-    keepalive: Option<(Arc<SharedGpuState>, Instant)>,
-    initializing: bool,
-    failed: Option<String>,
-    waiters: Vec<Box<dyn FnOnce() + Send>>,
-    reaper_running: bool,
-}
-
-static GPU_POOL: OnceLock<Mutex<GpuPool>> = OnceLock::new();
-
-fn gpu_pool() -> &'static Mutex<GpuPool> {
-    GPU_POOL.get_or_init(Mutex::default)
-}
-
-fn build_shared_gpu() -> Result<Arc<SharedGpuState>, String> {
-    let assets = ViewportAssets::load_bundled()?;
-    let adapter = request_adapter()?;
-    SharedGpuState::from_adapter(&assets, &adapter).map(Arc::new)
-}
-
-fn ensure_reaper_locked(pool: &mut GpuPool) {
-    if pool.reaper_running || pool.keepalive.is_none() {
-        return;
-    }
-    pool.reaper_running = true;
-    let _ = thread::Builder::new()
-        .name("slimevr-gpu-reaper".into())
-        .spawn(|| {
-            loop {
-                let sleep_for = {
-                    let mut pool = gpu_pool().lock().expect("viewport GPU pool poisoned");
-                    let Some((arc, deadline)) = &pool.keepalive else {
-                        pool.reaper_running = false;
-                        break;
-                    };
-                    if Arc::strong_count(arc) > 1 {
-                        pool.keepalive = None;
-                        pool.reaper_running = false;
-                        break;
-                    }
-                    let now = Instant::now();
-                    if now >= *deadline {
-                        let expired = pool.keepalive.take();
-                        pool.reaper_running = false;
-                        drop(pool);
-                        if let Some((shared, _)) = expired {
-                            let _ = shared.device.poll(wgpu::PollType::wait_indefinitely());
-                            drop(shared);
-                        }
-                        break;
-                    }
-                    deadline.saturating_duration_since(now)
-                };
-                thread::sleep(sleep_for);
-            }
-        });
-}
-
-fn start_async_gpu_init_locked(pool: &mut GpuPool) {
-    if pool.initializing {
-        return;
-    }
-    pool.initializing = true;
-    let spawned = thread::Builder::new()
-        .name("slimevr-gpu-init".into())
-        .spawn(|| {
-            let result = build_shared_gpu();
-            let waiters = {
-                let mut pool = gpu_pool().lock().expect("viewport GPU pool poisoned");
-                pool.initializing = false;
-                match result {
-                    Ok(shared) => {
-                        pool.failed = None;
-                        pool.weak = Arc::downgrade(&shared);
-                        pool.keepalive = Some((shared, Instant::now() + IDLE_GPU_RELEASE_GRACE));
-                        ensure_reaper_locked(&mut pool);
-                    }
-                    Err(error) => {
-                        pool.failed = Some(error);
-                    }
-                }
-                std::mem::take(&mut pool.waiters)
-            };
-            for waiter in waiters {
-                waiter();
-            }
-        });
-    if let Err(error) = spawned {
-        pool.initializing = false;
-        pool.failed = Some(format!("spawn viewport GPU init thread: {error}"));
-    }
-}
-
-/// Starts asynchronous initialization of the shared GPU device on demand.
-///
-/// Safe to call repeatedly; once all viewport renderers drop, the shared device is released
-/// after [`IDLE_GPU_RELEASE_GRACE`].
-pub fn prewarm_gpu_background() {
-    let mut pool = gpu_pool().lock().expect("viewport GPU pool poisoned");
-    if pool.weak.upgrade().is_none() && pool.failed.is_none() {
-        start_async_gpu_init_locked(&mut pool);
-    }
-}
-
-fn shared_gpu_state_blocking() -> Result<Arc<SharedGpuState>, String> {
-    {
-        let mut pool = gpu_pool().lock().expect("viewport GPU pool poisoned");
-        if let Some(shared) = pool.weak.upgrade() {
-            pool.keepalive = None;
-            return Ok(shared);
-        }
-        if let Some(error) = &pool.failed {
-            return Err(error.clone());
-        }
-    }
-    let created = build_shared_gpu();
-    let mut pool = gpu_pool().lock().expect("viewport GPU pool poisoned");
-    if let Some(existing) = pool.weak.upgrade() {
-        pool.keepalive = None;
-        return Ok(existing);
-    }
-    match created {
-        Ok(shared) => {
-            pool.failed = None;
-            pool.weak = Arc::downgrade(&shared);
-            Ok(shared)
-        }
-        Err(error) => {
-            pool.failed = Some(error.clone());
-            Err(error)
-        }
-    }
-}
-
 impl SharedGpuState {
     fn from_adapter(assets: &ViewportAssets, adapter: &wgpu::Adapter) -> Result<Self, String> {
         let info = adapter.get_info();
         let adapter_info = format!("{} ({:?}, {:?})", info.name, info.backend, info.device_type);
-        let color_msaa4 = adapter
-            .get_texture_format_features(COLOR_FORMAT)
-            .flags
-            .contains(
-                wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4
-                    | wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE,
-            );
-        let depth_msaa4 = adapter
-            .get_texture_format_features(DEPTH_FORMAT)
-            .flags
-            .contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4);
-        let bgra_msaa4 = adapter
-            .get_texture_format_features(BGRA_VIEW_FORMAT)
-            .flags
-            .contains(
-                wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4
-                    | wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE,
-            );
-        let sample_count = if color_msaa4 && depth_msaa4 { 4 } else { 1 };
-        let bgra_sample_count = if bgra_msaa4 && depth_msaa4 { 4 } else { 1 };
         let adapter_limits = adapter.limits();
         // Direct3D 12 preallocates a shader-visible descriptor heap sized to
         // `max_non_sampler_bindings` (default 1,000,000 = ~32-64 MiB VRAM).
@@ -501,18 +354,38 @@ impl SharedGpuState {
             ..Default::default()
         }))
         .map_err(|error| format!("request viewport device from {adapter_info}: {error}"))?;
+        Self::new(assets, device, queue, None)
+    }
+
+    fn new(
+        assets: &ViewportAssets,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        host_format: Option<wgpu::TextureFormat>,
+    ) -> Result<Self, String> {
+        let scene_format = host_format.map_or(COLOR_FORMAT, |format| format.remove_srgb_suffix());
         let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let camera_layout = uniform_layout(&device, CAMERA_BYTES);
         let grid_layout = uniform_layout(&device, GRID_BYTES);
         let material_layout = material_layout(&device);
-        let pipelines = build_pipelines(
-            &device,
-            [&camera_layout, &grid_layout, &material_layout],
-            COLOR_FORMAT,
-            "fs_main",
-            wgpu::BlendState::ALPHA_BLENDING,
-            sample_count,
-        );
+        let blitter = host_format
+            .filter(wgpu::TextureFormat::is_srgb)
+            .map(|format| TextureBlitter::new(&device, format));
+        let make_pipelines = |samples| {
+            build_pipelines(
+                &device,
+                [&camera_layout, &grid_layout, &material_layout],
+                scene_format,
+                samples,
+            )
+        };
+        let msaa = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let pipelines = make_pipelines(4);
+        let (sample_count, pipelines) = if block_on(msaa.pop()).is_some() {
+            (1, make_pipelines(1))
+        } else {
+            (4, pipelines)
+        };
         let geometry = Geometry::upload(&device, assets);
         let mut materials = Vec::with_capacity(1 + assets.textures.len());
         materials.push(upload_material(&device, &queue, &material_layout, None));
@@ -523,7 +396,8 @@ impl SharedGpuState {
                 .map(|asset| upload_material(&device, &queue, &material_layout, Some(asset))),
         );
         let mesh_slots = BONE_COUNT * assets.body.values().map(Vec::len).max().unwrap_or(1).max(1);
-        let mesh_slots = mesh_slots.max(assets.imu.iter().map(Vec::len).max().unwrap_or_default());
+        let mesh_slots =
+            mesh_slots.max(assets.imu.iter().map(Vec::len).max().unwrap_or_default() + 2);
         let mut lines = Vec::with_capacity(2 * BONE_COUNT);
         build_imu_grid_into(&mut lines);
         let imu_floor_segments = (lines.len() / 2) as u32;
@@ -535,31 +409,18 @@ impl SharedGpuState {
             wgpu::BufferUsages::VERTEX,
             &line_bytes,
         );
-        let bgra_pipelines = OnceLock::new();
-        if cfg!(target_os = "windows") {
-            let _ = bgra_pipelines.set(build_pipelines(
-                &device,
-                [&camera_layout, &grid_layout, &material_layout],
-                BGRA_VIEW_FORMAT,
-                "fs_main_srgb_premul",
-                wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
-                bgra_sample_count,
-            ));
-        }
         if let Some(error) = block_on(validation.pop()) {
             return Err(format!("initialize viewport pipelines: {error}"));
         }
         Ok(Self {
-            id: NEXT_SHARED_GPU_ID.fetch_add(1, Ordering::Relaxed),
             device,
             queue,
-            adapter_info,
+            host_format,
+            scene_format,
+            blitter,
             sample_count,
-            bgra_sample_count,
             pipelines,
             pipelines_1x: OnceLock::new(),
-            bgra_pipelines,
-            bgra_pipelines_1x: OnceLock::new(),
             camera_layout,
             grid_layout,
             material_layout,
@@ -583,42 +444,7 @@ impl SharedGpuState {
                     &self.grid_layout,
                     &self.material_layout,
                 ],
-                COLOR_FORMAT,
-                "fs_main",
-                wgpu::BlendState::ALPHA_BLENDING,
-                1,
-            )
-        })
-    }
-
-    fn bgra_pipelines_for(&self, sample_count: u32) -> &Pipelines {
-        if sample_count == self.bgra_sample_count {
-            return self.bgra_pipelines.get_or_init(|| {
-                build_pipelines(
-                    &self.device,
-                    [
-                        &self.camera_layout,
-                        &self.grid_layout,
-                        &self.material_layout,
-                    ],
-                    BGRA_VIEW_FORMAT,
-                    "fs_main_srgb_premul",
-                    wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
-                    self.bgra_sample_count,
-                )
-            });
-        }
-        self.bgra_pipelines_1x.get_or_init(|| {
-            build_pipelines(
-                &self.device,
-                [
-                    &self.camera_layout,
-                    &self.grid_layout,
-                    &self.material_layout,
-                ],
-                BGRA_VIEW_FORMAT,
-                "fs_main_srgb_premul",
-                wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+                self.scene_format,
                 1,
             )
         })
@@ -629,10 +455,16 @@ fn build_pipelines(
     device: &wgpu::Device,
     [camera_layout, grid_layout, material_layout]: [&wgpu::BindGroupLayout; 3],
     target_format: wgpu::TextureFormat,
-    fs_entry: &str,
-    alpha_blend: wgpu::BlendState,
     sample_count: u32,
 ) -> Pipelines {
+    let (fs_entry, alpha_blend) = if target_format.is_srgb() {
+        ("fs_main", wgpu::BlendState::ALPHA_BLENDING)
+    } else {
+        (
+            "fs_main_srgb_premul",
+            wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+        )
+    };
     let mesh_layout = pipeline_layout(device, &[Some(camera_layout), Some(material_layout)]);
     let line_layout = pipeline_layout(device, &[Some(camera_layout)]);
     let floor_layout = pipeline_layout(device, &[Some(camera_layout), Some(grid_layout)]);
@@ -710,7 +542,6 @@ fn build_pipelines(
 #[derive(Debug)]
 pub struct GpuViewportRenderer {
     shared: Arc<SharedGpuState>,
-    from_pool: bool,
     camera: wgpu::Buffer,
     camera_group: wgpu::BindGroup,
     grid: wgpu::Buffer,
@@ -729,60 +560,48 @@ pub struct GpuViewportRenderer {
     draws: Vec<Draw>,
 }
 
-impl Drop for GpuViewportRenderer {
-    fn drop(&mut self) {
-        if !self.from_pool {
-            return;
-        }
-        let mut pool = gpu_pool().lock().expect("viewport GPU pool poisoned");
-        // Keep a 3-second grace reference when the last renderer drops so back-to-back
-        // onboarding step transitions reuse the warm device, while closing the preview
-        // releases all GPU/VRAM allocations once idle.
-        let keepalive_ref = usize::from(
-            pool.keepalive
-                .as_ref()
-                .is_some_and(|(ka, _)| Arc::ptr_eq(ka, &self.shared)),
-        );
-        if Arc::strong_count(&self.shared) <= 1 + keepalive_ref {
-            pool.keepalive = Some((
-                Arc::clone(&self.shared),
-                Instant::now() + IDLE_GPU_RELEASE_GRACE,
-            ));
-            ensure_reaper_locked(&mut pool);
-        }
-    }
-}
-
 impl GpuViewportRenderer {
-    /// Creates a lightweight renderer backed by the process-shared GPU device and uploaded meshes.
+    /// Shares immutable scene resources between views on the same host device and format.
     ///
     /// # Errors
-    /// Returns an error if no native adapter is available or device setup fails.
-    pub fn new_shared() -> Result<Self, String> {
-        let shared = shared_gpu_state_blocking()?;
-        Ok(Self::from_shared(shared, true))
-    }
-
-    /// Acquires a shared GPU renderer without blocking the UI thread.
-    ///
-    /// Returns `Some(Ok(renderer))` immediately when the shared device is warm, `Some(Err(..))`
-    /// if GPU initialization permanently failed, or `None` while initializing asynchronously on
-    /// a background thread (invoking `on_ready` once finished).
-    pub fn try_new_shared_nonblocking(
-        on_ready: impl FnOnce() + Send + 'static,
-    ) -> Option<Result<Self, String>> {
-        let mut pool = gpu_pool().lock().expect("viewport GPU pool poisoned");
-        if let Some(shared) = pool.weak.upgrade() {
-            pool.keepalive = None;
-            drop(pool);
-            return Some(Ok(Self::from_shared(shared, true)));
+    /// Returns an error for unsupported formats, invalid assets, or pipeline setup failures.
+    pub fn from_host(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+    ) -> Result<Self, String> {
+        if !matches!(
+            format.remove_srgb_suffix(),
+            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm
+        ) {
+            return Err(format!("unsupported viewport format: {format:?}"));
         }
-        if let Some(error) = &pool.failed {
-            return Some(Err(error.clone()));
+        // wgpu device IDs are instance-local. NSH lends the same device reference
+        // to all views of a surface on its dedicated render thread.
+        thread_local! {
+            static CACHE: RefCell<Vec<(usize, Weak<SharedGpuState>)>> = const { RefCell::new(Vec::new()) };
         }
-        pool.waiters.push(Box::new(on_ready));
-        start_async_gpu_init_locked(&mut pool);
-        None
+        let key = std::ptr::from_ref(device).addr();
+        CACHE.with_borrow_mut(|cache| {
+            cache.retain(|(_, entry)| entry.strong_count() != 0);
+            for (address, entry) in cache.iter() {
+                if *address == key
+                    && let Some(shared) = entry.upgrade()
+                    && shared.host_format == Some(format)
+                    && shared.device == *device
+                {
+                    return Ok(Self::from_shared(shared));
+                }
+            }
+            let shared = Arc::new(SharedGpuState::new(
+                &ViewportAssets::load_bundled()?,
+                device.clone(),
+                queue.clone(),
+                Some(format),
+            )?);
+            cache.push((key, Arc::downgrade(&shared)));
+            Ok(Self::from_shared(shared))
+        })
     }
 
     /// Initializes dedicated pipelines and uploads meshes and textures from `assets`.
@@ -796,10 +615,10 @@ impl GpuViewportRenderer {
 
     fn from_adapter(assets: &ViewportAssets, adapter: &wgpu::Adapter) -> Result<Self, String> {
         let shared = Arc::new(SharedGpuState::from_adapter(assets, adapter)?);
-        Ok(Self::from_shared(shared, false))
+        Ok(Self::from_shared(shared))
     }
 
-    fn from_shared(shared: Arc<SharedGpuState>, from_pool: bool) -> Self {
+    fn from_shared(shared: Arc<SharedGpuState>) -> Self {
         let device = &shared.device;
         let camera = buffer(
             device,
@@ -834,7 +653,6 @@ impl GpuViewportRenderer {
         let uploads = StagingBelt::new(device.clone(), upload_chunk as u64);
         Self {
             shared,
-            from_pool,
             camera,
             camera_group,
             grid,
@@ -866,23 +684,11 @@ impl GpuViewportRenderer {
         &self.shared.queue
     }
 
-    /// Monotonic identity of the underlying shared GPU state, used by interop surfaces to detect
-    /// when [`SharedGpuState`] was released and recreated on a new `wgpu::Device` without risking
-    /// heap allocator ABA address reuse.
-    #[must_use]
-    pub fn shared_device_id(&self) -> u64 {
-        self.shared.id
-    }
-
-    /// Drops transient per-viewport MSAA, depth, resolve, and readback GPU allocations and polls
-    /// `wgpu` non-blockingly to reclaim completed blocks while keeping pipelines live.
+    /// Releases transient attachments and any in-flight headless readback.
     pub fn release_targets(&mut self) {
-        let had_pending = self.clear_pending_readback();
-        let had_targets =
-            self.target.take().is_some() | self.view_target.take().is_some() | had_pending;
-        if had_targets {
-            let _ = self.shared.device.poll(wgpu::PollType::Poll);
-        }
+        self.clear_pending_readback();
+        self.target = None;
+        self.view_target = None;
     }
 
     /// Returns whether an asynchronous GPU readback is currently in flight.
@@ -979,27 +785,32 @@ impl GpuViewportRenderer {
         self.render(projection, target, Floor::Radial([x, z]), frame)
     }
 
-    /// Renders skeleton scene directly into a `Bgra8Unorm` texture view with premultiplied sRGB
-    /// output, avoiding all GPU-to-CPU readback and CPU pixel conversions.
+    /// Encodes a skeleton into the host's single-sample output. The host submits and polls.
     ///
     /// # Errors
-    /// Returns an error if auxiliary MSAA/depth attachments cannot be created.
-    pub fn render_skeleton_to_bgra_view(
+    /// Returns an error if the output does not match the host format or target size.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "scene inputs and host frame are borrowed separately"
+    )]
+    pub fn encode_skeleton_to_view(
         &mut self,
         pose: &StagedSkeletonPose,
         user_height_m: f32,
         style: SkeletonStyle,
         camera: &OrbitCamera,
         target: ViewportTargetSpec,
-        color_output: &wgpu::TextureView,
+        output: &wgpu::TextureView,
+        encoder: &mut wgpu::CommandEncoder,
     ) -> Result<(), String> {
-        if !self.prepare_view(target)? {
+        if !self.prepare_view(target, output)? {
             return Ok(());
         }
         self.encode_skeleton_scene(pose, user_height_m, style, camera.position());
         let projection = camera.view_projection_matrix(target.width as f32 / target.height as f32);
         let [x, _, z] = camera.follow_center();
-        self.render_to_bgra_view(projection, target, Floor::Radial([x, z]), color_output)
+        self.encode_view(projection, target, Floor::Radial([x, z]), output, encoder);
+        Ok(())
     }
 
     fn encode_skeleton_scene(
@@ -1098,24 +909,25 @@ impl GpuViewportRenderer {
         self.render(projection, target, Floor::Imu, frame)
     }
 
-    /// Renders the IMU scene directly into a `Bgra8Unorm` texture view with premultiplied sRGB
-    /// output, avoiding all GPU-to-CPU readback and CPU pixel conversions.
+    /// Encodes the IMU into the host's single-sample output. The host submits and polls.
     ///
     /// # Errors
-    /// Returns an error if auxiliary MSAA/depth attachments cannot be created.
-    pub fn render_imu_to_bgra_view(
+    /// Returns an error if the output does not match the host format or target size.
+    pub fn encode_imu_to_view(
         &mut self,
         telemetry: &ImuTelemetryView,
         model: ImuModelKind,
         camera: &OrbitCamera,
         target: ViewportTargetSpec,
-        color_output: &wgpu::TextureView,
+        output: &wgpu::TextureView,
+        encoder: &mut wgpu::CommandEncoder,
     ) -> Result<(), String> {
-        if !self.prepare_view(target)? {
+        if !self.prepare_view(target, output)? {
             return Ok(());
         }
         let projection = self.encode_imu_scene(telemetry, model, camera, target);
-        self.render_to_bgra_view(projection, target, Floor::Imu, color_output)
+        self.encode_view(projection, target, Floor::Imu, output, encoder);
+        Ok(())
     }
 
     fn encode_imu_scene(
@@ -1182,7 +994,8 @@ impl GpuViewportRenderer {
     /// Returns the adapter name, backend, and device type for diagnostics.
     #[must_use]
     pub fn adapter_info(&self) -> String {
-        self.shared.adapter_info.clone()
+        let info = self.shared.device.adapter_info();
+        format!("{} ({:?}, {:?})", info.name, info.backend, info.device_type)
     }
 
     /// Returns the active MSAA sample count (4 when supported by the adapter, otherwise 1).
@@ -1210,15 +1023,12 @@ impl GpuViewportRenderer {
                 .is_some_and(|target| target.readback.is_some())
     }
 
-    fn clear_pending_readback(&mut self) -> bool {
-        let Some(pending) = self.pending_readback.take() else {
-            return false;
-        };
-        if pending_is_mapped(&pending) {
+    fn clear_pending_readback(&mut self) {
+        if let Some(pending) = self.pending_readback.take()
+            && pending_is_mapped(&pending)
+        {
             pending.buffer.unmap();
         }
-        drop(pending);
-        true
     }
 
     fn recycle_readback_buffer(&mut self, pending: PendingReadback, mapped: bool) {
@@ -1275,7 +1085,9 @@ impl GpuViewportRenderer {
         if spec.width == 0 || spec.height == 0 {
             return Ok(false);
         }
-        self.view_target = None;
+        if self.shared.host_format.is_some() {
+            return Err("RGBA readback requires a headless renderer".into());
+        }
         let size = extent(spec.width, spec.height);
         let sample_count = ViewportMemoryBudget::default().sample_count_for(
             spec.width,
@@ -1314,25 +1126,46 @@ impl GpuViewportRenderer {
         Ok(true)
     }
 
-    fn prepare_view(&mut self, spec: ViewportTargetSpec) -> Result<bool, String> {
+    fn prepare_view(
+        &mut self,
+        spec: ViewportTargetSpec,
+        output: &wgpu::TextureView,
+    ) -> Result<bool, String> {
         if spec.width == 0 || spec.height == 0 {
             return Ok(false);
         }
-        self.clear_pending_readback();
-        self.target = None;
+        let budget = ViewportMemoryBudget::default();
+        if spec.width.max(spec.height) as f32 > budget.max_edge_px
+            || u64::from(spec.width) * u64::from(spec.height) > budget.max_area_px as u64
+        {
+            self.view_target = None;
+            return Err("host frame exceeds the viewport pixel budget".into());
+        }
         let size = extent(spec.width, spec.height);
-        let sample_count = ViewportMemoryBudget::default().sample_count_for(
+        let texture = output.texture();
+        if Some(texture.format()) != self.shared.host_format
+            || texture.size() != size
+            || texture.sample_count() != 1
+            || !texture
+                .usage()
+                .contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+        {
+            return Err("viewport output does not match the host frame".into());
+        }
+        let sample_count = budget.sample_count_for(
             spec.width,
             spec.height,
-            self.shared.bgra_sample_count,
-            ViewportRenderPath::SharedOutput { slots: 3 },
+            self.shared.sample_count,
+            ViewportRenderPath::SharedOutput {
+                slots: 3 + u32::from(self.shared.blitter.is_some()),
+            },
         );
         if self
             .view_target
             .as_ref()
             .is_none_or(|target| target.size != size || target.sample_count != sample_count)
         {
-            self.view_target = Some(ViewTarget::new(&self.shared.device, size, sample_count)?);
+            self.view_target = Some(ViewTarget::new(&self.shared, size, sample_count));
         }
         self.mesh_bytes.clear();
         self.line_bytes.clear();
@@ -1505,9 +1338,8 @@ impl GpuViewportRenderer {
             },
             size,
         );
-        self.uploads.finish();
+        self.uploads.finish_and_recall_on_submit(&encoder);
         self.shared.queue.submit([encoder.finish()]);
-        self.uploads.recall();
         let status: Arc<Mutex<Option<Result<(), wgpu::BufferAsyncError>>>> = Arc::default();
         let status_cb = Arc::clone(&status);
         readback
@@ -1553,42 +1385,39 @@ impl GpuViewportRenderer {
         self.unpack_completed_readback(pending, result, frame)
     }
 
-    fn render_to_bgra_view(
+    fn encode_view(
         &mut self,
         projection: Mat4,
         spec: ViewportTargetSpec,
         floor: Floor,
-        color_output: &wgpu::TextureView,
-    ) -> Result<(), String> {
-        let mut encoder =
-            self.shared
-                .device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("SlimeVR viewport shared frame"),
-                });
-        self.upload_scene_buffers(&mut encoder, projection, spec, floor);
+        output: &wgpu::TextureView,
+        encoder: &mut wgpu::CommandEncoder,
+    ) {
+        self.upload_scene_buffers(encoder, projection, spec, floor);
         let target = self
             .view_target
             .as_ref()
-            .expect("nonempty shared viewport target was prepared");
-        let pipelines = self.shared.bgra_pipelines_for(target.sample_count);
+            .expect("nonempty viewport target was prepared");
+        let resolved = target
+            .srgb_resolve
+            .as_ref()
+            .map_or(output, |(view, _)| view);
         let (color_view, resolve_target) = match &target.msaa_color_view {
-            Some(msaa_view) => (msaa_view, Some(color_output)),
-            None => (color_output, None),
+            Some(msaa_view) => (msaa_view, Some(resolved)),
+            None => (resolved, None),
         };
         self.record_pass(
-            &mut encoder,
-            pipelines,
+            encoder,
+            self.shared.pipelines_for(target.sample_count),
             color_view,
             resolve_target,
             &target.depth_view,
             floor,
         );
-        self.uploads.finish();
-        self.shared.queue.submit([encoder.finish()]);
-        self.uploads.recall();
-        let _ = self.shared.device.poll(wgpu::PollType::Poll);
-        Ok(())
+        if let (Some(blitter), Some((_, source))) = (&self.shared.blitter, &target.srgb_resolve) {
+            blitter.copy(&self.shared.device, encoder, source, output);
+        }
+        self.uploads.finish_and_recall_on_submit(encoder);
     }
 
     fn draw_meshes(&self, pass: &mut wgpu::RenderPass<'_>, pipelines: &Pipelines) {
@@ -1641,8 +1470,6 @@ fn request_adapter() -> Result<wgpu::Adapter, String> {
         info.driver.eq_ignore_ascii_case("Dozen")
             || info.driver_info.to_ascii_lowercase().contains("dzn")
     };
-    // On Windows, prefer Direct3D 12 alone first so wgpu does not load Vulkan ICDs
-    // alongside NSH's Direct3D 11 device and so DX12 <-> D3D11 shared textures match.
     let candidates: &[wgpu::Backends] = if let Some(env_backends) = wgpu::Backends::from_env() {
         return request_from_backends(&[env_backends], &options, is_unstable_dzn);
     } else if cfg!(target_os = "windows") {
@@ -2096,8 +1923,20 @@ fn unpack_rows(mapped: &[u8], row_bytes: usize, padded_row: usize, pixels: &mut 
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
     use crate::test_pose::t_pose;
+
+    fn headless() -> GpuViewportRenderer {
+        static GPU: LazyLock<Arc<SharedGpuState>> = LazyLock::new(|| {
+            let assets = ViewportAssets::load_bundled().expect("bundled assets");
+            GpuViewportRenderer::new_headless(&assets)
+                .expect("headless GPU")
+                .shared
+        });
+        GpuViewportRenderer::from_shared(Arc::clone(&GPU))
+    }
 
     #[test]
     fn tracker_mounts_render_in_both_styles() {
@@ -2337,18 +2176,24 @@ mod tests {
     }
 
     #[test]
-    fn shared_gpu_renderer_reuses_device_and_renders_with_msaa() {
-        let mut first = GpuViewportRenderer::new_shared().expect("shared gpu renderer");
-        let mut second = GpuViewportRenderer::new_shared().expect("second shared gpu renderer");
-        assert!(matches!(first.sample_count(), 1 | 4));
-        assert_eq!(first.sample_count(), second.sample_count());
-        assert_eq!(first.adapter_info(), second.adapter_info());
+    fn host_views_share_assets_until_the_last_renderer_drops() {
+        let assets = ViewportAssets::load_bundled().expect("bundled assets");
+        let host = GpuViewportRenderer::new_headless(&assets).expect("headless GPU");
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let make = || GpuViewportRenderer::from_host(host.device(), host.queue(), format).unwrap();
+        let mut first = make();
+        let mut second = make();
+        assert!(Arc::ptr_eq(&first.shared, &second.shared));
+        let other = headless();
+        let independent =
+            GpuViewportRenderer::from_host(other.device(), other.queue(), format).unwrap();
+        assert!(!Arc::ptr_eq(&first.shared, &independent.shared));
+        let weak = Arc::downgrade(&first.shared);
         let target = ViewportTargetSpec {
             width: 120,
             height: 90,
             scale_factor: 2.0,
         };
-        let mut frame = RgbaFrame::default();
         let telemetry = ImuTelemetryView {
             rotation_xyzw: [0.0, 0.382_683_43, 0.0, 0.923_879_5],
             accel_mps2: [0.2, 9.81, -0.3],
@@ -2357,26 +2202,44 @@ mod tests {
             show_accel: true,
             show_mag: true,
         };
-        first
-            .render_imu_rgba_into(
-                &telemetry,
-                ImuModelKind::Butterfly,
-                &OrbitCamera::default(),
-                target,
-                &mut frame,
-            )
-            .expect("first shared renderer draws imu");
-        let first_pixels = frame.pixels.clone();
-        second
-            .render_imu_rgba_into(
-                &telemetry,
-                ImuModelKind::Butterfly,
-                &OrbitCamera::default(),
-                target,
-                &mut frame,
-            )
-            .expect("second shared renderer draws imu");
-        assert_eq!(frame.pixels, first_pixels);
+        let draw = |renderer: &mut GpuViewportRenderer| {
+            let output = texture(
+                host.device(),
+                "test IMU output",
+                extent(target.width, target.height),
+                1,
+                format,
+                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            );
+            let mut encoder = host.device().create_command_encoder(&Default::default());
+            renderer
+                .encode_imu_to_view(
+                    &telemetry,
+                    telemetry.model_kind,
+                    &OrbitCamera::default(),
+                    target,
+                    &output.create_view(&Default::default()),
+                    &mut encoder,
+                )
+                .unwrap();
+            assert_eq!(
+                renderer.active_sample_count(),
+                Some(renderer.sample_count())
+            );
+            read_host_pixels(&host, encoder, &output)
+        };
+        let pixels = draw(&mut first);
+        assert!(
+            pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[3] == 255)
+        );
+        drop(first);
+        assert_eq!(draw(&mut second), pixels);
+        drop(second);
+        assert!(weak.upgrade().is_none());
     }
 
     #[test]
@@ -2390,48 +2253,73 @@ mod tests {
     }
 
     #[test]
-    fn bgra_view_pipeline_renders_premultiplied_skeleton_and_imu_without_readback_target() {
-        let mut renderer = GpuViewportRenderer::new_shared().expect("shared gpu renderer");
+    fn host_formats_preserve_premultiplied_srgb_without_readback_targets() {
+        use wgpu::TextureFormat::*;
+        let host = headless();
         let target = ViewportTargetSpec {
             width: 80,
             height: 64,
             scale_factor: 1.5,
         };
-        let out_tex = texture(
-            renderer.device(),
-            "test bgra output",
-            extent(target.width, target.height),
-            1,
-            BGRA_VIEW_FORMAT,
-            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        );
-        let out_view = out_tex.create_view(&Default::default());
         let pose = t_pose();
-        renderer
-            .render_skeleton_to_bgra_view(
-                &pose,
-                1.7,
-                SkeletonStyle::RigidMesh,
-                &OrbitCamera::default(),
-                target,
-                &out_view,
-            )
-            .expect("render skeleton to bgra view");
-        assert!(
-            renderer.target.is_none(),
-            "readback target must not be allocated"
-        );
+        for (unorm, srgb) in [(Bgra8Unorm, Bgra8UnormSrgb), (Rgba8Unorm, Rgba8UnormSrgb)] {
+            let draw = |format| {
+                let mut renderer =
+                    GpuViewportRenderer::from_host(host.device(), host.queue(), format).unwrap();
+                let output = texture(
+                    host.device(),
+                    "test skeleton output",
+                    extent(target.width, target.height),
+                    1,
+                    format,
+                    wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                );
+                let mut encoder = host.device().create_command_encoder(&Default::default());
+                renderer
+                    .encode_skeleton_to_view(
+                        &pose,
+                        1.7,
+                        SkeletonStyle::RigidMesh,
+                        &OrbitCamera::default(),
+                        target,
+                        &output.create_view(&Default::default()),
+                        &mut encoder,
+                    )
+                    .unwrap();
+                assert!(!renderer.has_readback_buffer());
+                read_host_pixels(&host, encoder, &output)
+            };
+            let pixels = draw(unorm);
+            let encoded = draw(srgb);
+            assert!(
+                pixels
+                    .iter()
+                    .zip(&encoded)
+                    .all(|(&x, &y)| x.abs_diff(y) <= 1)
+            );
+            let rgba = pixels.as_chunks::<4>().0;
+            assert!(rgba.iter().filter(|p| p[3] == 255).count() > 20);
+            assert!(rgba.iter().any(|p| (1..255).contains(&p[3])));
+            assert!(
+                rgba.iter()
+                    .all(|p| p[..3].iter().all(|&v| v <= p[3].saturating_add(1)))
+            );
+        }
+    }
 
+    fn read_host_pixels(
+        renderer: &GpuViewportRenderer,
+        mut encoder: wgpu::CommandEncoder,
+        out_tex: &wgpu::Texture,
+    ) -> Vec<u8> {
+        let target = out_tex.size();
         let padded_row = (target.width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let readback = buffer(
             renderer.device(),
-            "test bgra verify",
+            "verify host output",
             u64::from(padded_row) * u64::from(target.height),
             wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         );
-        let mut encoder = renderer
-            .device()
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         encoder.copy_texture_to_buffer(
             out_tex.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
@@ -2462,31 +2350,18 @@ mod tests {
             .unwrap()
             .expect("map test readback");
         let mapped = slice.get_mapped_range().expect("access test readback");
-        let mut opaque_count = 0;
-        let mut premul_valid = true;
+        let mut pixels = Vec::with_capacity((target.width * target.height * 4) as usize);
         for row in mapped.chunks_exact(padded_row as usize) {
-            for &[b, g, r, a] in row[..(target.width * 4) as usize].as_chunks::<4>().0 {
-                if a == 255 {
-                    opaque_count += 1;
-                }
-                // Premultiplied invariant: each channel <= alpha + 1 rounding ulp.
-                if b > a.saturating_add(1) || g > a.saturating_add(1) || r > a.saturating_add(1) {
-                    premul_valid = false;
-                }
-            }
+            pixels.extend_from_slice(&row[..(target.width * 4) as usize]);
         }
         drop(mapped);
         readback.unmap();
-        assert!(
-            opaque_count > 20,
-            "expected opaque painted mesh pixels in bgra view"
-        );
-        assert!(
-            premul_valid,
-            "expected premultiplied BGRA channels <= alpha"
-        );
+        pixels
+    }
 
-        // Verify pose visual diff suppresses sub-pixel noise and detects real bone motion.
+    #[test]
+    fn visual_match_suppresses_noise_but_detects_bone_motion() {
+        let pose = t_pose();
         let mut noisy = pose;
         noisy.sequence += 100;
         noisy.bones[0].head.0[1] += 1e-5;
@@ -2498,14 +2373,8 @@ mod tests {
     }
 
     #[test]
-    fn release_targets_frees_scratch_attachments_and_tracks_device_identity() {
-        let mut shared_a = GpuViewportRenderer::new_shared().expect("shared gpu a");
-        let shared_b = GpuViewportRenderer::new_shared().expect("shared gpu b");
-        assert_eq!(shared_a.shared_device_id(), shared_b.shared_device_id());
-
-        let assets = ViewportAssets::load_bundled().expect("bundled assets");
-        let separate = GpuViewportRenderer::new_headless(&assets).expect("headless gpu");
-        assert_ne!(shared_a.shared_device_id(), separate.shared_device_id());
+    fn release_targets_frees_scratch_attachments_before_resize() {
+        let mut shared_a = headless();
 
         let pose = t_pose();
         let mut frame = RgbaFrame::default();
@@ -2548,46 +2417,8 @@ mod tests {
     }
 
     #[test]
-    fn warm_pool_acquires_nonblocking_on_first_frame_and_retains_grace_window() {
-        let warm = GpuViewportRenderer::new_shared().expect("initial shared gpu");
-        let warm_id = warm.shared_device_id();
-        drop(warm);
-
-        // Within the 3s grace window (e.g. Home -> Body Proportions tab switch),
-        // try_new_shared_nonblocking must succeed synchronously on Frame 1 with zero async wait.
-        let callback_fired = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let cb_flag = Arc::clone(&callback_fired);
-        let immediate = GpuViewportRenderer::try_new_shared_nonblocking(move || {
-            cb_flag.store(true, Ordering::SeqCst);
-        });
-        let mut renderer = immediate
-            .expect("warm GpuPool must return Some immediately without spawning async init")
-            .expect("warm GpuPool renderer must be Ok");
-        assert!(!callback_fired.load(Ordering::SeqCst));
-        assert_eq!(renderer.shared_device_id(), warm_id);
-
-        let pose = t_pose();
-        let mut frame = RgbaFrame::default();
-        renderer
-            .render_skeleton_rgba_into(
-                &pose,
-                1.72,
-                SkeletonStyle::RigidMesh,
-                &OrbitCamera::new(crate::CameraPreset::ScaledProportions, 1.72),
-                ViewportTargetSpec {
-                    width: 96,
-                    height: 96,
-                    scale_factor: 1.0,
-                },
-                &mut frame,
-            )
-            .expect("first frame renders shaded RigidMesh directly");
-        assert_eq!((frame.width, frame.height), (96, 96));
-    }
-
-    #[test]
     fn nonblocking_readback_enforces_single_in_flight_and_discards_stale_generation() {
-        let mut renderer = GpuViewportRenderer::new_shared().expect("shared gpu renderer");
+        let mut renderer = headless();
         let target = ViewportTargetSpec {
             width: 84,
             height: 72,
@@ -2701,7 +2532,7 @@ mod tests {
 
     #[test]
     fn memory_budget_adapts_msaa_skips_readback_on_shared_view_and_resumes_cleanly() {
-        let mut renderer = GpuViewportRenderer::new_shared().expect("shared GPU renderer");
+        let mut renderer = headless();
         let pose = t_pose();
         let camera = OrbitCamera::new(crate::CameraPreset::DesktopSidebar, 1.7);
 
@@ -2748,34 +2579,63 @@ mod tests {
         assert_eq!(renderer.active_sample_count(), Some(1));
         assert!(renderer.has_readback_buffer());
 
-        // Shared BGRA view path must not allocate any readback staging buffer, and also adapts MSAA.
-        let shared_tex = renderer.device().create_texture(&wgpu::TextureDescriptor {
-            label: Some("test shared bgra"),
-            size: wgpu::Extent3d {
-                width: large.width,
-                height: large.height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: BGRA_VIEW_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        });
+        let format = wgpu::TextureFormat::Bgra8Unorm;
+        let mut hosted =
+            GpuViewportRenderer::from_host(renderer.device(), renderer.queue(), format).unwrap();
+        let shared_tex = texture(
+            renderer.device(),
+            "test large host output",
+            extent(large.width, large.height),
+            1,
+            format,
+            wgpu::TextureUsages::RENDER_ATTACHMENT,
+        );
         let shared_view = shared_tex.create_view(&Default::default());
-        renderer
-            .render_skeleton_to_bgra_view(
+        let mut encoder = renderer
+            .device()
+            .create_command_encoder(&Default::default());
+        let oversized = ViewportTargetSpec {
+            height: 1025,
+            ..large
+        };
+        let oversized_tex = texture(
+            renderer.device(),
+            "test oversized output",
+            extent(oversized.width, oversized.height),
+            1,
+            format,
+            wgpu::TextureUsages::RENDER_ATTACHMENT,
+        );
+        assert!(
+            hosted
+                .encode_skeleton_to_view(
+                    &pose,
+                    1.7,
+                    SkeletonStyle::RigidMesh,
+                    &camera,
+                    oversized,
+                    &oversized_tex.create_view(&Default::default()),
+                    &mut encoder,
+                )
+                .is_err()
+        );
+        assert_eq!(hosted.active_sample_count(), None);
+        hosted
+            .encode_skeleton_to_view(
                 &pose,
                 1.7,
                 SkeletonStyle::RigidMesh,
                 &camera,
                 large,
                 &shared_view,
+                &mut encoder,
             )
-            .expect("render large shared bgra view at 1x");
-        assert_eq!(renderer.active_sample_count(), Some(1));
-        assert!(!renderer.has_readback_buffer());
+            .expect("encode large host output at 1x");
+        renderer.queue().submit([encoder.finish()]);
+        assert_eq!(hosted.active_sample_count(), Some(1));
+        assert!(!hosted.has_readback_buffer());
+        hosted.release_targets();
+        assert_eq!(hosted.active_sample_count(), None);
 
         // Suspend (`release_targets`) drops all targets and readback buffers; resume recreates cleanly.
         renderer.release_targets();

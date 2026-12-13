@@ -273,7 +273,6 @@ test("desktop Sidebar unmounts and remounts 3D preview cleanly when eye toggle i
   await app.setLifecycle("active");
   await app.waitFor("id:viewport-skeleton-sidebar");
   expect(app.shows("id:viewport-skeleton-sidebar")).toBe(true);
-  // Reset Camera ref rebinds cleanly after <If when={windowVisible()}> remount.
   await app.press("id:sidebar-reset-camera");
   expect(app.shows("id:viewport-skeleton-sidebar")).toBe(true);
 });

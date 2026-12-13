@@ -1,0 +1,193 @@
+import { cleanup, computed, effect, gpuView, signal, View, type KeyEvent, type MouseEvent, type TouchPoint, type ViewProps } from "nsh";
+import { SoftwareViewport } from "slimevr-native";
+
+export type GuideMotion =
+  | "Stand" | "Step" | "Bend" | "Heels" | "Arms" | "Lean" | "HingeShift"
+  | "PoseFeet" | `Pose${"Back" | "Forward" | "Side"}${"" | "Tiptoe"}`;
+
+type Availability = { backend: "gpu" | "projected-fallback" };
+
+interface ViewportProps extends Pick<ViewProps, "class" | "testID" | "style"> {
+  scene: "skeleton" | "imu";
+  guideMotion?: GuideMotion;
+  guideView?: "front" | "side" | "feet";
+  guideRun?: number;
+  guidePlaying?: boolean;
+  styleMode?: "mesh" | "lines";
+  cameraPreset?: "sidebar" | "vr-mode" | "manual" | "scaled" | "default";
+  trackerKey?: string;
+  imuModel?: "OfficialTracker" | "Extension" | "Butterfly" | "auto";
+  paused?: boolean;
+  throttled?: boolean;
+  resetCamera?: number;
+  onAvailability?: (event: Availability) => void;
+}
+
+const GpuViewport = gpuView<{ config: string }, { availability: Availability }>("slimevr.viewport3d", {
+  props: ["config"],
+  events: ["availability"],
+});
+
+const wheelStep = Math.log(0.95);
+const home = () => ({ orbitX: 0, orbitY: 0, panX: 0, panY: 0, zoom: 0 });
+type Finger = Pick<TouchPoint, "pageX" | "pageY">;
+
+export function createViewportCamera(resetCamera = 0) {
+  const state = signal({ resetCamera, camera: home() });
+  let x = 0, y = 0, span = 0;
+  let dragging = false, pinching = false, multiple = false;
+  let lastTap: { x: number; y: number; time: number } | undefined;
+  let mouse: MouseEvent["pagePosition"] | undefined;
+
+  function reset() {
+    lastTap = undefined;
+    state.set({ resetCamera: ++resetCamera, camera: home() });
+  }
+
+  function change(dx: number, dy: number, pan: boolean, zoom = 0) {
+    if (!dx && !dy && !zoom) return;
+    const camera = { ...state().camera };
+    if (pan) {
+      camera.panX += dx;
+      camera.panY += dy;
+    } else {
+      camera.orbitX += dx;
+      camera.orbitY += dy;
+    }
+    camera.zoom += zoom;
+    state.set({ resetCamera, camera });
+  }
+
+  function start([a, b]: Finger[]) {
+    multiple = !!b;
+    dragging = pinching = false;
+    x = b ? (a.pageX + b.pageX) / 2 : a.pageX;
+    y = b ? (a.pageY + b.pageY) / 2 : a.pageY;
+    span = b ? Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY) : 0;
+    if (multiple) lastTap = undefined;
+  }
+
+  function move([a, b]: Finger[], shift: boolean, touch: boolean) {
+    if (!a || multiple !== !!b) return;
+    const nextX = b ? (a.pageX + b.pageX) / 2 : a.pageX;
+    const nextY = b ? (a.pageY + b.pageY) / 2 : a.pageY;
+    const dx = nextX - x, dy = nextY - y;
+    let zoom = 0;
+    if (b) {
+      const distance = Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY);
+      if (distance < 16 || span < 16) {
+        pinching = false;
+        span = distance;
+      } else if (pinching || Math.abs(distance - span) >= 3) {
+        pinching = true;
+        zoom = Math.log(Math.max(0.5, Math.min(2, distance / span)));
+        span = distance;
+      }
+    }
+    if (!dragging && (!touch || Math.hypot(dx, dy) >= (b ? 8 : 3))) dragging = true;
+    if (dragging) {
+      x = nextX;
+      y = nextY;
+      lastTap = undefined;
+    }
+    change(dragging ? dx : 0, dragging ? dy : 0, multiple || shift, zoom);
+  }
+
+  function end(remaining: Finger[], time: number) {
+    if (remaining.length >= 2) start(remaining);
+    if (remaining.length || multiple || dragging) return;
+    if (lastTap && time - lastTap.time <= 300 && Math.hypot(x - lastTap.x, y - lastTap.y) <= 16) reset();
+    else lastTap = { x, y, time };
+  }
+
+  function mouseMove(event: Pick<MouseEvent, "pressedButton" | "pagePosition">) {
+    const point = event.pagePosition;
+    if (mouse && (event.pressedButton === "middle" || event.pressedButton === "right")) {
+      change(point.x - mouse.x, point.y - mouse.y, true);
+    }
+    mouse = point;
+  }
+
+  function keyDown({ key, modifiers }: KeyEvent) {
+    if (modifiers.control || modifiers.alt || modifiers.platform) return;
+    switch (key) {
+      case "ArrowLeft": change(-12, 0, modifiers.shift); break;
+      case "ArrowRight": change(12, 0, modifiers.shift); break;
+      case "ArrowUp": change(0, -12, modifiers.shift); break;
+      case "ArrowDown": change(0, 12, modifiers.shift); break;
+      case "+": case "=": change(0, 0, false, -wheelStep); break;
+      case "-": change(0, 0, false, wheelStep); break;
+      case "Home": reset(); break;
+    }
+  }
+
+  return {
+    state, reset, start, move, end, mouseMove, keyDown,
+    cancel: () => { lastTap = undefined; },
+    mouseLeave: () => { mouse = undefined; },
+    wheel: (dy: number, lines: boolean) => change(0, 0, false, dy * wheelStep * (lines ? 1 : 0.01)),
+    pinch: (delta: number) => { if (delta > -1) change(0, 0, false, Math.log1p(delta)); },
+  };
+}
+
+export function Viewport3D(props: ViewportProps) {
+  const size = signal({ width: 0, height: 0 });
+  let requested = props.resetCamera ?? 0;
+  const camera = createViewportCamera(requested);
+  effect(() => {
+    const next = props.resetCamera ?? 0;
+    if (requested !== next) {
+      requested = next;
+      camera.reset();
+    }
+  });
+  const config = computed(() => JSON.stringify({
+    scene: props.scene, guideMotion: props.guideMotion, guideView: props.guideView,
+    guideRun: props.guideRun, guidePlaying: props.guidePlaying, styleMode: props.styleMode,
+    cameraPreset: props.cameraPreset, trackerKey: props.trackerKey, imuModel: props.imuModel,
+    paused: props.paused, throttled: props.throttled, ...size(), ...camera.state(),
+  }));
+
+  const software = signal(false);
+  const deadline = setTimeout(() => software.set(true), 200);
+  cleanup(() => clearTimeout(deadline));
+  function availability(event: Availability) {
+    clearTimeout(deadline);
+    software.set(event.backend !== "gpu");
+    props.onAvailability?.(event);
+  }
+
+  return (
+    <GpuViewport
+      testID={props.testID}
+      class={props.class}
+      style={props.style}
+      config={config()}
+      onAvailability={availability}
+      onLayout={({ bounds }) => size.set(bounds.size)}
+      accessibilityLabel="3D tracking preview"
+      accessibilityDescription="Arrow keys orbit, Shift and arrows pan, plus and minus zoom, Home resets the camera."
+      focusable
+      captureKeys={["left", "right", "up", "down", "shift+left", "shift+right", "shift+up", "shift+down", "home", "=", "-", "shift+="]}
+      onKeyDown={camera.keyDown}
+      onStartShouldSetResponder={() => true}
+      onResponderGrant={() => true}
+      onResponderTerminationRequest={() => false}
+      onResponderStart={(event) => camera.start(event.touches)}
+      onResponderMove={(event) => camera.move(event.touches, event.modifiers.shift, event.pointerType === "touch")}
+      onResponderEnd={(event) => camera.end(event.touches, event.timestamp)}
+      onResponderTerminate={camera.cancel}
+      onMouseEnter={camera.mouseMove}
+      onMouseMove={camera.mouseMove}
+      onMouseLeave={camera.mouseLeave}
+      onWheel={(event) => camera.wheel(event.delta.y, event.deltaMode === "lines")}
+      onPinch={(event) => camera.pinch(event.delta)}
+    >
+      <If when={software()}>
+        <View class="absolute inset-0 pointer-events-none" testID={props.testID && `${props.testID}-software`}>
+          <SoftwareViewport config={config()} />
+        </View>
+      </If>
+    </GpuViewport>
+  );
+}

@@ -1,4 +1,4 @@
-import { Clipboard, cleanup, computed, effect, LayoutAnimation, lifecycle, mount, openUrl, platform, reduceMotion, signal, Text, View, windowSize, type NativeComponentRef } from "nsh";
+import { Clipboard, cleanup, computed, effect, LayoutAnimation, lifecycle, mount, openUrl, platform, reduceMotion, signal, Text, View, windowSize } from "nsh";
 import { Viewport3D } from "./src/components/Viewport3D";
 import { currentWindow, isAvailable as isDesktopAvailable, Window, type WindowRef } from "nsh/desktop";
 import { BackHandler } from "nsh/mobile";
@@ -855,9 +855,9 @@ export function App(props: AppProps) {
     });
   }
 
-  let sidebarViewportRef: NativeComponentRef | undefined;
-  let scaledViewportRef: NativeComponentRef | undefined;
-  let manualViewportRef: NativeComponentRef | undefined;
+  const sidebarCameraReset = signal(0);
+  const scaledCameraReset = signal(0);
+  const manualCameraReset = signal(0);
 
   const udevBannerDismissed = signal(false);
   const udevDetailsExpanded = signal(false);
@@ -948,23 +948,20 @@ export function App(props: AppProps) {
 
   const renderSkeleton = (
     preset: "sidebar" | "vr-mode" | "manual" | "scaled" | "default",
-    onRef?: (ref: NativeComponentRef | undefined) => void,
+    reset?: () => number,
   ) => (
     <If when={windowVisible()}>
-      {() => {
-        cleanup(() => onRef?.(undefined));
-        return (
-          <Viewport3D
-            testID={`viewport-skeleton-${preset}`}
-            ref={onRef ? (ref) => onRef(ref) : undefined}
-            class="min-h-0 flex-1 w-full"
-            scene="skeleton"
-            styleMode={settings?.values?.()?.skeletonMesh === false ? "lines" : "mesh"}
-            cameraPreset={preset}
-            throttled={!windowForeground()}
-          />
-        );
-      }}
+      {() => (
+        <Viewport3D
+          testID={`viewport-skeleton-${preset}`}
+          resetCamera={reset?.()}
+          class="min-h-0 flex-1 w-full"
+          scene="skeleton"
+          styleMode={settings?.values?.()?.skeletonMesh === false ? "lines" : "mesh"}
+          cameraPreset={preset}
+          throttled={!windowForeground()}
+        />
+      )}
     </If>
   );
 
@@ -1082,9 +1079,9 @@ export function App(props: AppProps) {
             proportions={proportions?.measurements() ?? null}
             heightMetres={proportions?.standingHeightMetres() ?? null}
             armFromControllersAvailable={proportions?.armFromControllersAvailable() ?? false}
-            skeletonSlot={() => renderSkeleton("manual", (ref) => { manualViewportRef = ref; })}
+            skeletonSlot={() => renderSkeleton("manual", manualCameraReset)}
             skeletonMesh={settings?.values?.()?.skeletonMesh !== false}
-            onResetCamera={() => manualViewportRef?.command("resetCamera")}
+            onResetCamera={() => manualCameraReset.set(manualCameraReset() + 1)}
             onToggleSkeletonMesh={toggleSkeletonMesh}
             onChangeProportions={proportions?.onChangeProportions}
             onResetDefaults={proportions?.onResetDefaults}
@@ -1108,9 +1105,9 @@ export function App(props: AppProps) {
             onApplyHeight={proportions?.onApplyHeight}
             onCancelHeightCalibration={proportions?.onCancelHeightCalibration}
             onChangeProportions={proportions?.onChangeProportions}
-            skeletonSlot={() => renderSkeleton("scaled", (ref) => { scaledViewportRef = ref; })}
+            skeletonSlot={() => renderSkeleton("scaled", scaledCameraReset)}
             skeletonMesh={settings?.values?.()?.skeletonMesh !== false}
-            onResetCamera={() => scaledViewportRef?.command("resetCamera")}
+            onResetCamera={() => scaledCameraReset.set(scaledCameraReset() + 1)}
             onToggleSkeletonMesh={toggleSkeletonMesh}
             fullResetDelayMs={() => resetDelaysMs().full}
             audio={audio}
@@ -1578,14 +1575,14 @@ export function App(props: AppProps) {
         userHeightMeters={proportions?.standingHeightMetres() ?? null}
         skeletonMesh={settings?.values?.()?.skeletonMesh !== false}
         skeletonPreviewVisible={settings?.values?.()?.skeletonPreviewVisible !== false}
-        onResetCamera={() => sidebarViewportRef?.command("resetCamera")}
+        onResetCamera={() => sidebarCameraReset.set(sidebarCameraReset() + 1)}
         onToggleSkeletonMesh={toggleSkeletonMesh}
         onToggleSkeletonPreview={toggleSkeletonPreview}
         chooseBvhPath={capabilities.desktopFileDialogs && nativeHandle?.session && typeof nativeHandle.session.pickSaveFile === "function"
           ? () => nativeHandle.session.pickSaveFile(store.t("bvh-save_title"), "slimevr-recording.bvh", "bvh")
           : undefined}
         defaultBvhDirectory={() => settings?.values?.()?.bvhDirectory || undefined}
-        skeletonSlot={() => renderSkeleton("sidebar", (ref) => { sidebarViewportRef = ref; })}
+        skeletonSlot={() => renderSkeleton("sidebar", sidebarCameraReset)}
         checklistCollapsed={checklistCollapse.collapsed}
         onChecklistCollapsedChange={checklistCollapse.setCollapsed}
         checklistSlot={({ collapsed, onCollapsedChange }) => (
