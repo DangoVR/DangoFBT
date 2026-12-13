@@ -2412,6 +2412,7 @@ settings-reset_default = אפס לברירת מחדל
 preview-enable_render = הפעל רינדור
 preview-hidden_click_to_enable = לחץ כדי להפעיל מחדש תצוגה מקדימה בתלת-ממד
 tracker-rotation-raw = סיבוב גולמי
+tracker-rotation-output = סיבוב פלט
 tracker-settings-model_preview-hide = הסתר
 tracker-settings-model_preview-show = הצג תצוגה מקדימה בתלת-ממד
 widget-skeleton_visualizer-pause = השהה

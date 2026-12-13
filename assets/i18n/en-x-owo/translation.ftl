@@ -2415,6 +2415,7 @@ settings-reset_default = Weset to defauwt
 preview-enable_render = Enabwe wendewing
 preview-hidden_click_to_enable = Cwick to we-enabwe 3D pweview~
 tracker-rotation-raw = Waw wotation
+tracker-rotation-output = Output wotation
 tracker-settings-model_preview-hide = Hide
 tracker-settings-model_preview-show = Show 3D pweview
 widget-skeleton_visualizer-pause = Pause

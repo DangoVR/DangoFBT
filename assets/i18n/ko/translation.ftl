@@ -2348,6 +2348,7 @@ settings-reset_default = 기본값으로 초기화
 preview-enable_render = 렌더링 활성화
 preview-hidden_click_to_enable = 클릭하여 3D 미리보기 다시 켜기
 tracker-rotation-raw = 원본 회전
+tracker-rotation-output = 출력 회전
 tracker-settings-model_preview-hide = 숨기기
 tracker-settings-model_preview-show = 3D 미리보기 표시
 widget-skeleton_visualizer-pause = 일시 정지

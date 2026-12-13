@@ -2504,6 +2504,7 @@ settings-reset_default = إعادة التعيين إلى الافتراضي
 preview-enable_render = تفعيل العرض
 preview-hidden_click_to_enable = انقر لإعادة تفعيل المعاينة ثلاثية الأبعاد
 tracker-rotation-raw = الدوران الخام
+tracker-rotation-output = دوران الخرج
 tracker-settings-model_preview-hide = إخفاء
 tracker-settings-model_preview-show = إظهار المعاينة ثلاثية الأبعاد
 widget-skeleton_visualizer-pause = إيقاف مؤقت

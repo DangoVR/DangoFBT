@@ -2413,6 +2413,7 @@ settings-reset_default = Tilbakestill til standard
 preview-enable_render = Aktiver gjengivelse
 preview-hidden_click_to_enable = Klikk for å aktivere 3D-forhåndsvisning på nytt
 tracker-rotation-raw = Rå rotasjon
+tracker-rotation-output = Utgående rotasjon
 tracker-settings-model_preview-hide = Skjul
 tracker-settings-model_preview-show = Vis 3D-forhåndsvisning
 widget-skeleton_visualizer-pause = Pause

@@ -2413,6 +2413,7 @@ settings-reset_default = Palauta oletus
 preview-enable_render = Ota renderöinti käyttöön
 preview-hidden_click_to_enable = Ota 3D-esikatselu uudelleen käyttöön napsauttamalla
 tracker-rotation-raw = Raaka rotaatio
+tracker-rotation-output = Lähtörotaatio
 tracker-settings-model_preview-hide = Piilota
 tracker-settings-model_preview-show = Näytä 3D-esikatselu
 widget-skeleton_visualizer-pause = Keskeytä

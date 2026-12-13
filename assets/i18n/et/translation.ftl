@@ -2417,6 +2417,7 @@ settings-reset_default = Taasta vaikeväärtused
 preview-enable_render = Luba renderdamine
 preview-hidden_click_to_enable = Klõpsa 3D-eelvaate uuesti lubamiseks
 tracker-rotation-raw = Töötlemata pööre
+tracker-rotation-output = Väljundpööre
 tracker-settings-model_preview-hide = Peida
 tracker-settings-model_preview-show = Kuva 3D-eelvaade
 widget-skeleton_visualizer-pause = Peata

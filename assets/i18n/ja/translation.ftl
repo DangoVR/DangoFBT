@@ -2333,6 +2333,7 @@ settings-reset_default = デフォルトにリセット
 preview-enable_render = レンダリングを有効にする
 preview-hidden_click_to_enable = クリックして 3D プレビューを再有効化
 tracker-rotation-raw = 生の回転
+tracker-rotation-output = 出力回転
 tracker-settings-model_preview-hide = 非表示
 tracker-settings-model_preview-show = 3D プレビューを表示
 widget-skeleton_visualizer-pause = 一時停止

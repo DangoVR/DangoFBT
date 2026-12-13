@@ -2453,6 +2453,7 @@ settings-reset_default = Obnovit výchozí
 preview-enable_render = Zapnout vykreslování
 preview-hidden_click_to_enable = Kliknutím znovu zapnete 3D náhled
 tracker-rotation-raw = Nezpracovaná rotace
+tracker-rotation-output = Výstupní rotace
 tracker-settings-model_preview-hide = Skrýt
 tracker-settings-model_preview-show = Zobrazit 3D náhled
 widget-skeleton_visualizer-pause = Pozastavit

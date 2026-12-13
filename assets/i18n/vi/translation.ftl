@@ -2359,6 +2359,7 @@ settings-reset_default = Đặt lại về mặc định
 preview-enable_render = Bật hiển thị 3D
 preview-hidden_click_to_enable = Nhấp để bật lại xem trước 3D
 tracker-rotation-raw = Góc xoay thô
+tracker-rotation-output = Góc xoay đầu ra
 tracker-settings-model_preview-hide = Ẩn
 tracker-settings-model_preview-show = Hiện xem trước 3D
 widget-skeleton_visualizer-pause = Tạm dừng

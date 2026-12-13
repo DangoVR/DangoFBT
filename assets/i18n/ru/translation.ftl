@@ -2475,6 +2475,7 @@ settings-reset_default = Сбросить по умолчанию
 preview-enable_render = Включить рендеринг
 preview-hidden_click_to_enable = Нажмите, чтобы снова включить 3D-предпросмотр
 tracker-rotation-raw = Исходное вращение
+tracker-rotation-output = Выходное вращение
 tracker-settings-model_preview-hide = Скрыть
 tracker-settings-model_preview-show = Показать 3D-предпросмотр
 widget-skeleton_visualizer-pause = Пауза

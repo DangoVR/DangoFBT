@@ -2344,6 +2344,7 @@ settings-reset_default = 恢复默认值
 preview-enable_render = 启用 3D 预览
 preview-hidden_click_to_enable = 点击重新开启 3D 预览
 tracker-rotation-raw = 原始旋转
+tracker-rotation-output = 输出旋转
 tracker-settings-model_preview-hide = 隐藏
 tracker-settings-model_preview-show = 显示 3D 预览
 widget-skeleton_visualizer-pause = 暂停

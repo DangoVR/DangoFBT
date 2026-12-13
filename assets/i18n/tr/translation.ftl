@@ -2412,6 +2412,7 @@ settings-reset_default = Varsayılana sıfırla
 preview-enable_render = 3B görüntülemeyi etkinleştir
 preview-hidden_click_to_enable = 3B önizlemeyi yeniden etkinleştirmek için tıklayın
 tracker-rotation-raw = Ham dönüş
+tracker-rotation-output = Çıkış dönüşü
 tracker-settings-model_preview-hide = Gizle
 tracker-settings-model_preview-show = 3B önizlemeyi göster
 widget-skeleton_visualizer-pause = Duraklat

@@ -2342,6 +2342,7 @@ settings-reset_default = รีเซ็ตเป็นค่าเริ่ม�
 preview-enable_render = เปิดการแสดงตัวอย่าง 3D
 preview-hidden_click_to_enable = คลิกเพื่อเปิดการแสดงตัวอย่าง 3D อีกครั้ง
 tracker-rotation-raw = ค่าการหมุนดิบ
+tracker-rotation-output = ค่าการหมุนขาออก
 tracker-settings-model_preview-hide = ซ่อน
 tracker-settings-model_preview-show = แสดงตัวอย่าง 3D
 widget-skeleton_visualizer-pause = หยุดชั่วคราว

@@ -2416,6 +2416,7 @@ settings-reset_default = Επαναφορά προεπιλογής
 preview-enable_render = Ενεργοποίηση απόδοσης
 preview-hidden_click_to_enable = Κάντε κλικ για εκ νέου ενεργοποίηση της τρισδιάστατης προεπισκόπησης
 tracker-rotation-raw = Ακατέργαστη περιστροφή
+tracker-rotation-output = Περιστροφή εξόδου
 tracker-settings-model_preview-hide = Απόκρυψη
 tracker-settings-model_preview-show = Εμφάνιση τρισδιάστατης προεπισκόπησης
 widget-skeleton_visualizer-pause = Παύση

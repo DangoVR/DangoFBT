@@ -2439,6 +2439,7 @@ settings-reset_default = Vrati na zadano
 preview-enable_render = Omogući renderiranje
 preview-hidden_click_to_enable = Kliknite za ponovno omogućavanje 3D pregleda
 tracker-rotation-raw = Sirova rotacija
+tracker-rotation-output = Izlazna rotacija
 tracker-settings-model_preview-hide = Sakrij
 tracker-settings-model_preview-show = Prikaži 3D pregled
 widget-skeleton_visualizer-pause = Pauziraj

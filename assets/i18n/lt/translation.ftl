@@ -2463,6 +2463,7 @@ settings-reset_default = Atkurti numatytuosius
 preview-enable_render = Įjungti atvaizdavimą
 preview-hidden_click_to_enable = Spustelėkite, kad vėl įjungtumėte 3D peržiūrą
 tracker-rotation-raw = Neapdorotas sukimas
+tracker-rotation-output = Išvesties sukimasis
 tracker-settings-model_preview-hide = Slėpti
 tracker-settings-model_preview-show = Rodyti 3D peržiūrą
 widget-skeleton_visualizer-pause = Pristabdyti

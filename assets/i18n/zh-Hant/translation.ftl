@@ -2353,6 +2353,7 @@ settings-reset_default = 重設為預設值
 preview-enable_render = 啟用 3D 預覽
 preview-hidden_click_to_enable = 點擊以重新啟用 3D 預覽
 tracker-rotation-raw = 原始旋轉
+tracker-rotation-output = 輸出旋轉
 tracker-settings-model_preview-hide = 隱藏
 tracker-settings-model_preview-show = 顯示 3D 預覽
 widget-skeleton_visualizer-pause = 暫停

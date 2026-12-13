@@ -2407,6 +2407,7 @@ settings-reset_default = Reset naar standaard
 preview-enable_render = Renderen inschakelen
 preview-hidden_click_to_enable = Klik om de 3D-voorvertoning opnieuw in te schakelen
 tracker-rotation-raw = Ruwe rotatie
+tracker-rotation-output = Uitvoerrotatie
 tracker-settings-model_preview-hide = Verbergen
 tracker-settings-model_preview-show = 3D-voorvertoning tonen
 widget-skeleton_visualizer-pause = Pauzeren

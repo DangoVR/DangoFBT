@@ -2411,6 +2411,7 @@ settings-reset_default = Rétablir par défaut
 preview-enable_render = Activer le rendu
 preview-hidden_click_to_enable = Cliquez pour réactiver l'aperçu 3D
 tracker-rotation-raw = Rotation brute
+tracker-rotation-output = Rotation de sortie
 tracker-settings-model_preview-hide = Masquer
 tracker-settings-model_preview-show = Afficher l'aperçu 3D
 widget-skeleton_visualizer-pause = Pause

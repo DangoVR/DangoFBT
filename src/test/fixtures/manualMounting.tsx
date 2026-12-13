@@ -34,6 +34,11 @@ function ManualFixture() {
       store.applyDelta({ initial: false, profileEpoch: epoch, updatedTrackers: [foot], removedTrackers: [] });
     },
   };
+  host.on("pose", (data) => {
+    const pose = data as Pick<TrackerSummary, "rawRotationDeg" | "rotationDeg" | "positionM">;
+    foot = { ...foot, ...pose, rowRevision: foot.rowRevision + 1 };
+    store.applyDelta({ initial: false, profileEpoch: 7, updatedTrackers: [foot], removedTrackers: [] });
+  });
   host.on("wizard", () => wizard.set(true));
   return (
     <View class="flex-1 bg-background">

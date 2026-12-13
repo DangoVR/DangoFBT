@@ -419,8 +419,16 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                     <CardTitle class="text-(length:--type-sm) font-semibold">{t("tracker-table-column-rotation")}</CardTitle>
                     <View class="gap-1">
                       <DetailMetric
-                        label={t("tracker-rotation-raw")}
-                        value={formatTrackerVector(entry().rotationDeg, 2) ?? "--"}
+                        label={`${t("tracker-rotation-raw")} (°)`}
+                        value={formatTrackerVector(entry().rawRotationDeg, 2)}
+                      />
+                      <DetailMetric
+                        label={`${t("tracker-rotation-output")} (°)`}
+                        value={formatTrackerVector(entry().rotationDeg, 2)}
+                      />
+                      <DetailMetric
+                        label={`${t("tracker-table-column-position")} (m)`}
+                        value={formatTrackerVector(entry().positionM, 3)}
                       />
                       <DetailMetric
                         label={t("tracker-table-column-linear-acceleration")}
