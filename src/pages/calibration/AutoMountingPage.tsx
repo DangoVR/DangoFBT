@@ -22,7 +22,7 @@ const armInstruction = { Back: "back", Forward: "forward", Side: "tpose_up" } as
 export function AutoMountingPage(props: AutoMountingPageProps) {
   const action = createCalibrationAction();
   const fullResetCountdown = createResetCountdown<"Full">();
-  const clock = signal<{ remaining: number; duration: number } | null>(null);
+  const clock = signal<{ pose: GuideMotion; remaining: number; duration: number } | null>(null);
   const separateFeet = computed(() => !props.mountingFeet && hasFeetTrackers(props.store));
   const feetOnly = signal(false);
   const target = computed<GuideMotion>(() => feetOnly() ? "PoseFeet"
@@ -92,7 +92,7 @@ export function AutoMountingPage(props: AutoMountingPageProps) {
           lastTickSecond = elapsedSec;
           props.audio?.playResetTick("mounting", elapsedSec);
         }
-        clock.set({ remaining, duration });
+        clock.set({ pose, remaining, duration });
         timer = setTimeout(tick, Math.min(100, remaining));
       }
     }
@@ -145,7 +145,7 @@ export function AutoMountingPage(props: AutoMountingPageProps) {
         <View class="gap-3 sm:flex-row">
           <View class="min-w-0 gap-1 sm:flex-1">
             <Text class="self-center font-medium text-foreground">{t("calibration-mounting-example")}</Text>
-            <StepMotionGuide motion={fullReset() ? "Stand" : target()} large hold={locked()}
+            <StepMotionGuide motion={fullReset() ? "Stand" : target()} large hold={clock()?.pose === target()}
               label={instruction()} replayLabel={t("step_mounting-replay")} />
           </View>
           <If when={props.skeletonSlot}>
