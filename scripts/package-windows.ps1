@@ -41,9 +41,14 @@ if ([string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_GIT_SHA)) {
 $displaySha = if ([string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_GIT_SHA)) { "unknown" } else { $env:SLIMEVR_BUILD_GIT_SHA }
 Write-Host "build metadata: gitSha=$displaySha buildTime=$($env:SLIMEVR_BUILD_TIME_UTC)" -ForegroundColor DarkGray
 
+& "$PSScriptRoot\prepare-nsh-gpu.ps1" -CargoExe $CargoExe
 Write-Host "`n== $NshExe package . --target windows --out $OutDir" -ForegroundColor Cyan
-& $NshExe package . --target windows --out $OutDir
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+try {
+    & $NshExe package . --target windows --out $OutDir
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+} finally {
+    Remove-Item target/nsh-gpu.toml
+}
 
 Write-Host "`n== $CargoExe build --release -p slimevr-bindings-provider -p slimevr-openvr-driver" -ForegroundColor Cyan
 & $CargoExe build --release -p slimevr-bindings-provider -p slimevr-openvr-driver
