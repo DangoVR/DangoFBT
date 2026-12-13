@@ -135,6 +135,7 @@ enum WireCommand {
     SetManualMounting {
         tracker: WireTrackerKey,
         epoch: u64,
+        fixed: bool,
         #[serde(rename = "rotationXyzw")]
         rotation_xyzw: [f32; 4],
     },
@@ -178,10 +179,12 @@ pub(super) fn parse_command(value: JsonValue) -> Result<Command, String> {
         WireCommand::SetManualMounting {
             tracker,
             epoch,
+            fixed,
             rotation_xyzw,
         } => Command::ManualMountingAtEpoch {
             tracker: tracker.0,
             epoch: ProfileEpoch(epoch),
+            fixed,
             mounting: slimevr_domain::Rotation::try_from_xyzw(rotation_xyzw)
                 .map_err(|err| err.to_string())?,
         },
@@ -355,6 +358,7 @@ struct WireTrackerSummary<'a> {
     continuous_calibration_yaw_deg: Option<f32>,
     continuous_calibration_sigma_deg: Option<f32>,
     mounting_yaw_deg: Option<f32>,
+    mounting_fixed: bool,
     mounting_mismatch_deg: Option<f32>,
     continuous_calibration_locked: bool,
     warmup_state: WireWarmupState,
@@ -517,6 +521,7 @@ impl<'a> From<&'a TrackerSummary> for WireTrackerSummary<'a> {
             continuous_calibration_yaw_deg: row.continuous_calibration_yaw_deg,
             continuous_calibration_sigma_deg: row.continuous_calibration_sigma_deg,
             mounting_yaw_deg: row.mounting_yaw_deg,
+            mounting_fixed: row.mounting_fixed,
             mounting_mismatch_deg: row.mounting_mismatch_deg,
             continuous_calibration_locked: row.continuous_calibration_locked,
             warmup_state: row.warmup_state.into(),

@@ -8,7 +8,7 @@ interface MountingAdapterOptions {
   dispatchCommand(command: Extract<EngineCommand, { kind: "SetManualMounting" }>): Promise<unknown>;
 }
 
-/** Reads the selected tracker's saved yaw and applies edits against the editor's original profile epoch. */
+/** Prefer the active calibration over an older manual preset when fixing a tracker. */
 export function createLiveMountingAdapter(adapter: MountingAdapterOptions) {
   return {
     mountingYawDeg(tracker: TrackerKey): number | null {
@@ -16,6 +16,7 @@ export function createLiveMountingAdapter(adapter: MountingAdapterOptions) {
       const row = untracked(() => adapter.store.tracker(tracker));
       const id = row && persistentTrackerId(row);
       if (id === undefined) return null;
+      if (row?.mountingYawDeg != null) return row.mountingYawDeg;
       const metadata = adapter.getDeviceMetadata() as DeviceMetadata;
       const q = metadata.trackers[id]?.mountingOrientation;
       if (!q || (q[1] === 0 && q[3] === 0)) return null;
@@ -25,10 +26,10 @@ export function createLiveMountingAdapter(adapter: MountingAdapterOptions) {
       const preset = Math.round(yaw / 45) * 45;
       return Math.abs(yaw - preset) < 0.00001 ? preset : yaw;
     },
-    async onSetMountingYaw({ tracker, epoch, yawDeg }: ManualMountingUpdate): Promise<void> {
+    async onSetMountingYaw({ tracker, epoch, yawDeg, fixed }: ManualMountingUpdate): Promise<void> {
       if (epoch === null) throw new Error("No active profile for mounting calibration.");
       const halfAngle = yawDeg * Math.PI / 360;
-      await adapter.dispatchCommand({ kind: "SetManualMounting", tracker, epoch, rotationXyzw: [0, Math.sin(halfAngle), 0, Math.cos(halfAngle)] });
+      await adapter.dispatchCommand({ kind: "SetManualMounting", tracker, epoch, fixed, rotationXyzw: [0, Math.sin(halfAngle), 0, Math.cos(halfAngle)] });
     },
   };
 }

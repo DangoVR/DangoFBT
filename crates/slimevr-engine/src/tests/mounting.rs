@@ -29,7 +29,15 @@ fn assignment_and_mounting_persist_without_accepting_stale_profile_epoch() {
     admit(
         &mut ring,
         1,
-        command(2, Command::ManualMounting { tracker, mounting }),
+        command(
+            2,
+            Command::ManualMountingAtEpoch {
+                tracker,
+                epoch: ProfileEpoch(0),
+                mounting,
+                fixed: true,
+            },
+        ),
     );
     admit(
         &mut ring,
@@ -52,6 +60,7 @@ fn assignment_and_mounting_persist_without_accepting_stale_profile_epoch() {
                 tracker,
                 epoch: ProfileEpoch(1),
                 mounting: Rotation::IDENTITY,
+                fixed: false,
             },
         ),
     );
@@ -72,6 +81,8 @@ fn assignment_and_mounting_persist_without_accepting_stale_profile_epoch() {
     let saved = latest_save.devices().tracker(&id).unwrap();
     assert_eq!(saved.body_part, Some(Bone::Hip));
     assert_eq!(saved.mounting_orientation, mounting.xyzw());
+    assert!(saved.mounting_fixed);
+    assert!(core.project_overview().trackers[0].mounting_fixed);
     assert!(out.effects.iter().any(|effect| matches!(
         effect,
         EngineEffect::CommandReply { ticket_id, result: Err(CommandError::StaleEpoch) } if ticket_id.get() == 3
@@ -80,6 +91,31 @@ fn assignment_and_mounting_persist_without_accepting_stale_profile_epoch() {
         effect,
         EngineEffect::CommandReply { ticket_id, result: Err(CommandError::StaleEpoch) } if ticket_id.get() == 4
     )));
+
+    let mut restored = TrackingCore::with_snapshot(
+        SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]),
+        latest_save,
+    );
+    admit(&mut ring, 2, open(channel, TransportOrigin::HidV3));
+    admit(&mut ring, 2, registered(channel, id, None));
+    restored.advance(ring.seal(ms(2)), &mut out);
+    let row = &restored.project_overview().trackers[0];
+    assert!(row.mounting_fixed);
+    assert!((row.mounting_yaw_deg.unwrap() - 0.8_f32.to_degrees()).abs() < 0.001);
+    admit(
+        &mut ring,
+        3,
+        command(
+            5,
+            Command::AssignTracker {
+                tracker: row.key,
+                epoch: restored.project_overview().profile_epoch,
+                bone: Some(Bone::LeftUpperLeg),
+            },
+        ),
+    );
+    restored.advance(ring.seal(ms(3)), &mut out);
+    assert!(!restored.project_overview().trackers[0].mounting_fixed);
 }
 
 #[test]
@@ -150,6 +186,220 @@ fn mounting_angle_updates_without_samples_and_expires_on_clear_or_reassignment()
     let positional = &core.project_overview().trackers[0];
     assert_eq!(positional.mounting_yaw_deg, None);
     assert!(positional.row_revision > revision);
+}
+
+#[test]
+fn fixed_foot_keeps_manual_mounting_across_mixed_resets() {
+    use crate::StepEvent;
+    use slimevr_solver::ResetLifecycle;
+    use slimevr_state::{ChecklistStep, MountingMethod, PersistentSnapshot};
+
+    let settings = SettingsProfile::from_json(
+        r#"{"driverConfig":{"keepOutputOnExit":true},"resetsConfig":{"mountingMethod":"POSE","resetMountingFeet":false}}"#,
+    ).unwrap();
+    let initial = PersistentSnapshot::from_profiles(
+        slimevr_domain::Revision(0),
+        Default::default(),
+        settings,
+        Default::default(),
+        Default::default(),
+    );
+    let mut core = TrackingCore::with_snapshot(
+        SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]),
+        &initial,
+    );
+    let mut ring = AdmissionRing::new(32, 8);
+    let mut out = Collect::default();
+    let head = channel(1, 0);
+    let chest = channel(2, 0);
+    let foot = channel(3, 0);
+    let chest_id = HardwareTrackerId::HidRadioV3 {
+        hardware_id: [21; 8],
+    };
+    let foot_id = HardwareTrackerId::HidRadioV3 {
+        hardware_id: [22; 8],
+    };
+    for event in [
+        open(head, TransportOrigin::Driver),
+        registered(
+            head,
+            HardwareTrackerId::Driver {
+                hardware_id: "head".into(),
+            },
+            Some(Bone::Head),
+        ),
+        open(chest, TransportOrigin::HidV3),
+        registered(chest, chest_id.clone(), None),
+        open(foot, TransportOrigin::HidV3),
+        registered(foot, foot_id.clone(), None),
+    ] {
+        admit(&mut ring, 0, event);
+    }
+    core.advance(ring.seal(ms(0)), &mut out);
+    let overview = core.project_overview();
+    let key = |id| {
+        let identity = TrackerIdentity::Persistent(id);
+        overview
+            .trackers
+            .iter()
+            .find(|row| row.identity == identity)
+            .unwrap()
+            .key
+    };
+    let chest_key = key(chest_id.clone());
+    let foot_key = key(foot_id.clone());
+    let epoch = overview.profile_epoch;
+    let manual = |tracker, fixed| Command::ManualMountingAtEpoch {
+        tracker,
+        epoch,
+        fixed,
+        mounting: Rotation::from_euler_yxz(0.0, 37.0_f32.to_radians(), 0.0),
+    };
+    for event in [
+        command(
+            1,
+            Command::AssignTracker {
+                tracker: chest_key,
+                epoch,
+                bone: Some(Bone::UpperChest),
+            },
+        ),
+        command(
+            2,
+            Command::AssignTracker {
+                tracker: foot_key,
+                epoch,
+                bone: Some(Bone::LeftFoot),
+            },
+        ),
+        sample_pose(
+            head,
+            1,
+            Some(Rotation::IDENTITY),
+            Some(slimevr_domain::Point::new(0.0, 1.7, 0.0)),
+        ),
+        sample(chest, 1, 0.0),
+        sample(foot, 1, 0.0),
+        command(3, Command::Reset(ResetKind::Full)),
+        command(4, manual(foot_key, true)),
+    ] {
+        admit(&mut ring, 1, event);
+    }
+    core.advance(ring.seal(ms(1)), &mut out);
+    let checklist = core.checklist_snapshot();
+    assert_eq!(
+        checklist.enabled_bits & ChecklistStep::FeetMountingCalibration.bit(),
+        0
+    );
+    assert_ne!(
+        checklist.enabled_bits & ChecklistStep::MountingCalibration.bit(),
+        0
+    );
+    assert!(!core.calibration_status().step_mounting_needs_full);
+
+    admit(
+        &mut ring,
+        2,
+        command(5, Command::Reset(ResetKind::MountingStep)),
+    );
+    core.advance(ring.seal(ms(2)), &mut out);
+    assert_eq!(
+        core.calibration_status().step_mounting_lifecycle,
+        ResetLifecycle::Running
+    );
+    assert_eq!(
+        core.calibration_status().step_progress.bones[Bone::LeftFoot.index()],
+        None
+    );
+    admit(&mut ring, 3, sample(foot, 3, 0.2));
+    admit(&mut ring, 3, sample(chest, 3, 0.2));
+    admit(&mut ring, 3, command(6, manual(chest_key, true)));
+    admit(&mut ring, 3, sample(chest, 3, 0.3));
+    core.advance(ring.seal(ms(3)), &mut out);
+    let recording = core.take_step_recording().unwrap();
+    assert_eq!(recording.selected, [Bone::UpperChest]);
+    assert_eq!(
+        recording
+            .events
+            .iter()
+            .filter(|e| matches!(e, StepEvent::Raw(_, Bone::UpperChest, _)))
+            .count(),
+        1
+    );
+    assert!(
+        !recording
+            .events
+            .iter()
+            .any(|e| matches!(e, StepEvent::Raw(_, Bone::LeftFoot, _)))
+    );
+    assert_eq!(
+        core.calibration_status().step_mounting_lifecycle,
+        ResetLifecycle::Canceled
+    );
+    assert!(!core.calibration_status().step_has_trackers);
+
+    admit(&mut ring, 4, command(7, manual(chest_key, false)));
+    core.advance(ring.seal(ms(4)), &mut out);
+    assert!(core.calibration_status().step_has_trackers);
+    assert!(core.calibration_status().step_mounting_needs_full);
+    admit(&mut ring, 5, command(8, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(5)), &mut out);
+    let before = core.export_session_handoff(5).unwrap();
+    let foot_id = foot_id.to_string();
+    let chest_id = chest_id.to_string();
+    assert_eq!(
+        before.trackers[&foot_id].mounting_method,
+        Some(MountingMethod::Manual)
+    );
+    admit(&mut ring, 6, sample(foot, 6, 0.9));
+    admit(&mut ring, 6, command(9, Command::Reset(ResetKind::Yaw)));
+    core.advance(ring.seal(ms(6)), &mut out);
+    let yaw = core.export_session_handoff(6).unwrap();
+    assert_ne!(
+        yaw.trackers[&foot_id].heading_correction,
+        before.trackers[&foot_id].heading_correction
+    );
+
+    admit(
+        &mut ring,
+        7,
+        command(10, Command::Reset(ResetKind::MountingPose { parts: None })),
+    );
+    admit(
+        &mut ring,
+        7,
+        command(
+            11,
+            Command::Reset(ResetKind::MountingPose {
+                parts: Some(Box::new([Bone::LeftFoot])),
+            }),
+        ),
+    );
+    core.advance(ring.seal(ms(7)), &mut out);
+    let pose = core.export_session_handoff(7).unwrap();
+    assert_eq!(
+        pose.trackers[&chest_id].mounting_method,
+        Some(MountingMethod::Pose)
+    );
+    assert_eq!(pose.trackers[&foot_id], yaw.trackers[&foot_id]);
+
+    admit(
+        &mut ring,
+        8,
+        command(12, Command::Reset(ResetKind::ClearMounting)),
+    );
+    core.advance(ring.seal(ms(8)), &mut out);
+    let cleared = core.export_session_handoff(8).unwrap();
+    assert_eq!(cleared.trackers[&foot_id], yaw.trackers[&foot_id]);
+    assert!(!cleared.trackers.contains_key(&chest_id));
+    let overview = core.project_overview();
+    let foot = overview
+        .trackers
+        .iter()
+        .find(|row| row.key == foot_key)
+        .unwrap();
+    assert!(foot.mounting_fixed);
+    assert!((foot.mounting_yaw_deg.unwrap() - 37.0).abs() < 0.001);
 }
 
 #[test]

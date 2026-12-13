@@ -32,6 +32,7 @@ pub struct TrackerConfig {
     pub body_part: Option<Bone>,
     pub custom_name: Option<String>,
     pub mounting_orientation: [f32; 4],
+    pub mounting_fixed: bool,
     pub mounting_reset_orientation: Option<[f32; 4]>,
     pub full_reset_attitude: Option<[f32; 4]>,
     pub heading_correction: Option<[f32; 4]>,
@@ -46,6 +47,7 @@ impl Default for TrackerConfig {
             body_part: None,
             custom_name: None,
             mounting_orientation: [0.0, 0.0, 0.0, 1.0],
+            mounting_fixed: false,
             mounting_reset_orientation: None,
             full_reset_attitude: None,
             heading_correction: None,
@@ -119,6 +121,7 @@ impl DevicesConfig {
         let tracker = self.trackers.entry(id.to_string()).or_default();
         if tracker.body_part != bone {
             tracker.body_part = bone;
+            tracker.mounting_fixed = false;
             tracker.mounting_reset_orientation = None;
             tracker.full_reset_attitude = None;
             tracker.heading_correction = None;
@@ -130,9 +133,11 @@ impl DevicesConfig {
         &mut self,
         id: &HardwareTrackerId,
         mounting: Rotation<SensorSpace, BoneSpace>,
+        fixed: bool,
     ) {
         let tracker = self.trackers.entry(id.to_string()).or_default();
         tracker.mounting_orientation = mounting.xyzw();
+        tracker.mounting_fixed = fixed;
         tracker.mounting_reset_orientation = None;
         tracker.full_reset_attitude = None;
         tracker.heading_correction = None;
@@ -222,16 +227,22 @@ fn merge_tracker(
         trackers.insert(id.to_owned(), imp_tracker.clone());
         return;
     };
-    if imp_tracker.body_part.is_some() {
+    if imp_tracker.body_part.is_some() && imp_tracker.body_part != existing.body_part {
         existing.body_part = imp_tracker.body_part;
+        existing.mounting_fixed = false;
     }
     if imp_tracker.custom_name.is_some() {
         existing.custom_name = imp_tracker.custom_name.clone();
     }
-    if imp_tracker.mounting_orientation != [0.0, 0.0, 0.0, 1.0] {
+    if imp_tracker.mounting_fixed
+        || (!existing.mounting_fixed && imp_tracker.mounting_orientation != [0.0, 0.0, 0.0, 1.0])
+    {
         existing.mounting_orientation = imp_tracker.mounting_orientation;
+        existing.mounting_fixed = imp_tracker.mounting_fixed;
     }
-    if imp_tracker.mounting_reset_orientation.is_some() {
+    if existing.mounting_fixed {
+        existing.mounting_reset_orientation = None;
+    } else if imp_tracker.mounting_reset_orientation.is_some() {
         existing.mounting_reset_orientation = imp_tracker.mounting_reset_orientation;
     }
     if imp_tracker.full_reset_attitude.is_some() {
@@ -325,6 +336,7 @@ fn parse_tracker_entry(value: &Value) -> Result<TrackerConfig, ConfigError> {
     Ok(TrackerConfig {
         body_part,
         mounting_orientation,
+        mounting_fixed: get_opt(fields, "mountingFixed", Value::as_bool)?.unwrap_or(false),
         mounting_reset_orientation,
         full_reset_attitude,
         heading_correction,
@@ -406,6 +418,9 @@ fn encode_tracker(tracker: &TrackerConfig) -> Result<Value, ConfigError> {
         ),
         ("boneOffsets", Value::Object(bone_offsets)),
     ]);
+    if tracker.mounting_fixed {
+        encoded.insert("mountingFixed".to_owned(), Value::from(true));
+    }
     if let Some(attitude) = tracker.full_reset_attitude {
         encoded.insert(
             "fullResetAttitude".to_owned(),

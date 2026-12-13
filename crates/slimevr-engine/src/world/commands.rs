@@ -120,13 +120,21 @@ impl World {
                 self.cmd_reset_tracker_assignments(*epoch, solver, sink)
             }
             Command::ManualMounting { tracker, mounting } => {
-                self.cmd_manual_mounting(*tracker, *mounting, solver, sink)
+                let fixed = self
+                    .trackers
+                    .get(*tracker)
+                    .is_some_and(|row| row.mounting_fixed);
+                self.cmd_manual_mounting(*tracker, *mounting, fixed, solver, sink)
             }
             Command::ManualMountingAtEpoch {
                 tracker,
                 epoch,
                 mounting,
-            } => self.cmd_manual_mounting_at_epoch(*tracker, *epoch, *mounting, solver, sink),
+                fixed,
+            } => {
+                self.check_epoch(*epoch)?;
+                self.cmd_manual_mounting(*tracker, *mounting, *fixed, solver, sink)
+            }
             Command::RecenterMocap => {
                 solver.recenter_mocap();
                 Ok(Change::Transient)

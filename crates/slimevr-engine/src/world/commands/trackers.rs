@@ -107,26 +107,15 @@ impl World {
         &mut self,
         tracker: TrackerKey,
         mounting: Mounting,
+        fixed: bool,
         solver: &mut SkeletonSolver,
         sink: &mut impl EngineSink,
     ) -> Result<Change, CommandError> {
-        let change = self.mount_manually(tracker, mounting, solver)?;
+        let change = self.mount_manually(tracker, mounting, fixed, solver)?;
         if change != Change::None {
             self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
         }
         Ok(change)
-    }
-
-    pub(super) fn cmd_manual_mounting_at_epoch(
-        &mut self,
-        tracker: TrackerKey,
-        epoch: ProfileEpoch,
-        mounting: Mounting,
-        solver: &mut SkeletonSolver,
-        sink: &mut impl EngineSink,
-    ) -> Result<Change, CommandError> {
-        self.check_epoch(epoch)?;
-        self.cmd_manual_mounting(tracker, mounting, solver, sink)
     }
 
     pub(super) fn cmd_rename_dongle(
@@ -359,7 +348,7 @@ impl World {
                 self.handoff_invalidate_hardware_id(&id);
                 self.profiles.devices.set_assignment(&id, role);
                 if let Some(mounting) = default_mounting {
-                    self.profiles.devices.set_mounting(&id, mounting);
+                    self.profiles.devices.set_mounting(&id, mounting, false);
                 }
                 durable = true;
             } else {
@@ -463,10 +452,16 @@ impl World {
         &mut self,
         tracker: TrackerKey,
         mounting: Mounting,
+        fixed: bool,
         solver: &mut SkeletonSolver,
     ) -> Result<Change, CommandError> {
         let row = self.trackers.get(tracker).ok_or(CommandError::NotFound)?;
         let bone = row.assigned_bone;
+        if fixed && bone.is_none() {
+            return Err(CommandError::Precondition(
+                "assign a body part before fixing its mounting",
+            ));
+        }
         let identity = row.identity.clone();
         let cal = self
             .trackers
@@ -474,7 +469,8 @@ impl World {
             .ok_or(CommandError::NotFound)?;
         let alignment = mounting.into_space();
         if let Some(input) = self.inputs.get_mut(&tracker) {
-            if input.manual_mounting == mounting
+            if row.mounting_fixed == fixed
+                && input.manual_mounting == mounting
                 && input.calibration.heading_alignment == alignment
                 && !cal.needs_mounting_reset
                 && cal.last_mounting_method == MountingMethod::Manual
@@ -499,7 +495,7 @@ impl World {
         }
         let change = if let TrackerIdentity::Persistent(id) = &identity {
             self.handoff_invalidate_hardware_id(id);
-            self.profiles.devices.set_mounting(id, mounting);
+            self.profiles.devices.set_mounting(id, mounting, fixed);
             Change::Persistent
         } else {
             self.handoff_clear_tracker(tracker);
@@ -507,6 +503,10 @@ impl World {
         };
         self.trackers
             .complete_mounting_reset(tracker, MountingMethod::Manual)
+            .expect("mounting target is registered");
+        let revision = self.changed();
+        self.trackers
+            .set_mounting_fixed(tracker, fixed, revision)
             .expect("mounting target is registered");
         self.sync_bone(bone, solver);
         Ok(change)

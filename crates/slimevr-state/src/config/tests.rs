@@ -72,6 +72,7 @@ fn desktop_settings_round_trip_preserves_unedited_fields() {
     let baseline = ui_fields(&profile);
     assert_eq!(baseline.len(), UI_FIELDS.len());
     assert_eq!(baseline["vrcOscQuery"].as_bool(), Some(true));
+    assert_eq!(baseline["stepMountingAlgorithm"].as_str(), Some("quick"));
     for &(key, _, rule) in UI_FIELDS {
         let mut value = match rule {
             UiField::Flag | UiField::InvertedFlag => Value::Bool(!baseline[key].as_bool().unwrap()),
@@ -895,6 +896,28 @@ fn knee_alignment_and_mounting_foot_yaw_persist_and_validate_bounds() {
 }
 
 #[test]
+fn fixed_mounting_survives_reload_and_same_role_import_until_reassignment() {
+    let hw: slimevr_domain::HardwareTrackerId = "hid:01AA10BB02CC".parse().unwrap();
+    let mut devices = DevicesConfig::default();
+    devices.set_assignment(&hw, Some(Bone::Hip));
+    devices.set_mounting(&hw, slimevr_domain::Rotation::IDENTITY, true);
+    let mut devices = DevicesConfig::from_json(&devices.to_json().unwrap()).unwrap();
+    let mut imported = DevicesConfig::default();
+    imported.set_assignment(&hw, Some(Bone::Hip));
+    imported.set_mounting(
+        &hw,
+        slimevr_domain::Rotation::from_euler_yxz(0.0, 0.8, 0.0),
+        false,
+    );
+    devices.merge_from(&imported);
+    let tracker = devices.tracker(&hw).unwrap();
+    assert!(tracker.mounting_fixed);
+    assert_eq!(tracker.mounting_orientation, [0.0, 0.0, 0.0, 1.0]);
+    devices.set_assignment(&hw, Some(Bone::LeftUpperLeg));
+    assert!(!devices.tracker(&hw).unwrap().mounting_fixed);
+}
+
+#[test]
 fn joint_axes_persist_merge_and_clear_on_mounting_or_assignment_change() {
     let hw: slimevr_domain::HardwareTrackerId = "hid:01AA10BB02CC".parse().unwrap();
     let mut devices = DevicesConfig::default();
@@ -923,7 +946,7 @@ fn joint_axes_persist_merge_and_clear_on_mounting_or_assignment_change() {
 
     // Changing manual mounting or bone assignment clears joint_axes alongside mounting_reset_orientation.
     let mut cleared_mount = reloaded.clone();
-    cleared_mount.set_mounting(&hw, slimevr_domain::Rotation::IDENTITY);
+    cleared_mount.set_mounting(&hw, slimevr_domain::Rotation::IDENTITY, false);
     assert!(cleared_mount.tracker(&hw).unwrap().joint_axes.is_empty());
     assert!(!cleared_mount.to_json().unwrap().contains("\"jointAxes\""));
 

@@ -1,5 +1,6 @@
 import { computed, effect, Scroll, signal, Text, View, type JSX } from "nsh";
 import { TrackerStatusBadge } from "../../components";
+import { MountingEditor, type ManualMountingPageProps } from "../calibration";
 import { formatCalendarDate, type DateFormatPreference } from "../../lib/dateFormat";
 import { trackerKeyId, type AppRouter, type Bone, type EngineStore, type ProfileEpoch, type Stop, type TrackerKey, type Translate } from "../../store";
 import { AlertDialog, Badge, Button, Card, CardDescription, CardTitle, Icon, Input, NumberInput, Select, Switch } from "../../ui";
@@ -85,7 +86,7 @@ export interface TrackerDetailPageProps<T> {
   source?: TrackerDetailSource<T>;
   charts: TrackerDiagnosticSlot<T>;
   imuViewportSlot?: JSX.Element | (() => JSX.Element);
-  onManualMounting?: (key: TrackerKey) => void;
+  mounting?: Pick<ManualMountingPageProps, "mountingYawDeg" | "onSetMountingYaw">;
   dateFormat?: () => DateFormatPreference | undefined;
   developerMode?: () => boolean | undefined;
   radioWindowSec?: () => number | undefined;
@@ -142,7 +143,7 @@ export function TrackerDetailPage<T>(props: TrackerDetailPageProps<T>) {
         <TrackerDetails
           trackerKey={props.trackerKey} store={props.store} router={props.router}
           source={props.source} charts={props.charts} imuViewportSlot={props.imuViewportSlot}
-          onManualMounting={props.onManualMounting}
+          mounting={props.mounting}
           dateFormat={props.dateFormat}
           developerMode={props.developerMode}
           radioWindowSec={props.radioWindowSec}
@@ -197,6 +198,12 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
   const wifiId = computed(() => {
     const identity = tracker()?.identity;
     return identity?.kind === "Persistent" && identity.hardwareId.kind === "Udp" ? identity.hardwareId.deviceMacOrHost : null;
+  });
+  const mountingEpoch = signal<ProfileEpoch | null>(null);
+  effect(() => {
+    if (mountingEpoch() !== null && (mountingEpoch() !== props.store.profileEpoch() || !tracker()?.assignedBone)) {
+      mountingEpoch.set(null);
+    }
   });
   const mountable = computed(() => {
     const explicit = details.value()?.manualMountingAvailable;
@@ -516,15 +523,30 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                         />
                       </View>
                       <If when={mountable()}>
-                        <Button
-                          variant="secondary"
-                          label={t("tracker-settings-mounting_section-edit")}
-                          disabled={action.busy() || !entry().assignedBone}
-                          onPress={() => {
-                            if (props.onManualMounting) props.onManualMounting(props.trackerKey);
-                            else props.router.navigate("/onboarding/mounting/manual");
-                          }}
-                        />
+                        <View class="gap-1.5">
+                          <If when={entry().mountingFixed}>
+                            <Badge label={t("calibration-mounting-manual-fixed")} />
+                          </If>
+                          <Button
+                            testID="edit-tracker-mounting"
+                            variant="secondary"
+                            label={t("tracker-settings-mounting_section-edit")}
+                            disabled={action.busy() || !entry().assignedBone || !props.mounting?.onSetMountingYaw || props.store.profileEpoch() === null}
+                            onPress={() => mountingEpoch.set(props.store.profileEpoch())}
+                          />
+                        </View>
+                        <If when={mountingEpoch() !== null}>
+                          <MountingEditor
+                            individual
+                            target={{ tracker: props.trackerKey, epoch: mountingEpoch() }}
+                            label={details.value()?.customName || details.value()?.displayName || trackerDisplayName(entry(), t)}
+                            yaw={props.mounting?.mountingYawDeg?.(props.trackerKey)}
+                            fixed={entry().mountingFixed === true}
+                            t={t}
+                            onApply={props.mounting?.onSetMountingYaw}
+                            onClose={() => mountingEpoch.set(null)}
+                          />
+                        </If>
                       </If>
                     </View>
                     <If when={entry().identity.kind === "Persistent" && !!props.source?.rename}>

@@ -750,7 +750,7 @@ test("StepMountingProgressModal keeps applied results visible and suppresses sta
   await app.host.send("state", { status: "Processing" });
   await app.waitFor("step_mounting-instructions-PROCESSING");
 
-  await app.host.send("state", { status: "Done", bones: [{ bone: "LeftUpperLeg", issue: "Applied" }] });
+  await app.host.send("state", { algorithm: "Enhanced", status: "Done", bones: [{ bone: "LeftUpperLeg", issue: "Applied" }] });
   await app.waitFor("step_mounting-result-applied");
   expect(app.shows("step_mounting-verify-title")).toBe(true);
   await app.press("step_mounting-close");

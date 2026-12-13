@@ -156,6 +156,7 @@ fn overview_json_round_trip() {
         continuous_calibration_yaw_deg: Some(6.25),
         continuous_calibration_sigma_deg: Some(1.75),
         mounting_yaw_deg: Some(-73.5),
+        mounting_fixed: true,
         mounting_mismatch_deg: Some(11.5),
         continuous_calibration_locked: true,
         warmup_state: slimevr_state::TrackerWarmupState::Unknown,
@@ -208,6 +209,7 @@ fn overview_json_round_trip() {
         "tps": 61, "batteryPct": 0.75, "batteryVolts": 3.75, "batteryRuntimeUs": 91_560_000_000_i64, "tempC": null,
         "rssiDbm": -44, "pingMs": 8, "continuousCalibrationYawDeg": 6.25, "continuousCalibrationSigmaDeg": 1.75, "mountingMismatchDeg": 11.5,
         "mountingYawDeg": -73.5,
+        "mountingFixed": true,
         "rotationDeg": [1.0, -2.5, 3.25], "rawRotationDeg": [1.5, -2.0, 3.0],
         "rotationXyzw": [0.0, 0.0, 0.0, 1.0],
         "accelMps2": [0.25, 1.0, -4.0], "positionM": [0.5, 1.25, -0.75],
@@ -333,10 +335,10 @@ fn parses_all_engine_commands() {
     }
     let mounting = parse(json!({
         "kind":"SetManualMounting", "tracker":{"slot":4,"generation":2},
-        "epoch":9, "rotationXyzw":[0.0,1.0,0.0,0.0],
+        "epoch":9, "fixed":true, "rotationXyzw":[0.0,1.0,0.0,0.0],
     }));
     assert!(
-        matches!(mounting, Command::ManualMountingAtEpoch { tracker, epoch: ProfileEpoch(9), mounting }
+        matches!(mounting, Command::ManualMountingAtEpoch { tracker, epoch: ProfileEpoch(9), fixed: true, mounting }
         if tracker.slot == 4 && tracker.generation.get() == 2 && mounting.xyzw() == [0.0, 1.0, 0.0, 0.0])
     );
     assert!(matches!(

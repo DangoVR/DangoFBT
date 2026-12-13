@@ -73,7 +73,7 @@ function StepMountingProgress(props: { state: StepMountingState | (() => StepMou
   const logs = createCalibrationAction();
   const current = () => (typeof props.state === "function" ? props.state() : props.state);
   const motion = () => current().motion ?? "Stand";
-  const quick = () => current().algorithm === "Quick";
+  const quick = () => (current().algorithm ?? "Quick") === "Quick";
   const bones = () => current().bones ?? [];
   const arms = () => bones().some(({ bone }) => isArm(bone));
   const legs = () => bones().some(({ bone }) => isShin(bone) || bone.endsWith("UpperLeg") || bone.endsWith("Foot"));
@@ -268,7 +268,7 @@ export function StepMountingPage(props: StepMountingPageProps) {
 
   return (
     <CalibrationLayout title={t("onboarding-step_mounting-title")}
-      description={props.quick ? t("settings-general-step_mounting_algorithm-quick") : t("step_mounting-intro")}>
+      description={props.quick !== false ? t("settings-general-step_mounting_algorithm-quick") : t("step_mounting-intro")}>
       <Card>
         <If when={!running() && !current()}>
           <Text class="text-foreground">{t("step_mounting-space")}</Text>
@@ -277,7 +277,7 @@ export function StepMountingPage(props: StepMountingPageProps) {
               <StepMotionGuide motion="Step" label={t("step_mounting-motion-Step-description")} replayLabel={t("step_mounting-replay")} />
             </View>
             <View class="min-w-0 flex-1 gap-2">
-              <If when={props.quick} else={
+              <If when={props.quick !== false} else={
                 <View class="gap-2">
                   <Text class="text-foreground">{t("step_mounting-motion-Step-description")}</Text>
                   <Text class="text-muted-foreground">{t("step_mounting-stance")}</Text>

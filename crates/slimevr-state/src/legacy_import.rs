@@ -986,6 +986,7 @@ fn migrate_devices(root: &Object) -> DevicesConfig {
                     body_part,
                     custom_name,
                     mounting_orientation,
+                    mounting_fixed: false,
                     mounting_reset_orientation,
                     full_reset_attitude: None,
                     heading_correction: None,

@@ -5,7 +5,7 @@ import type { StepMountingState } from "./StepMountingPage";
 const fixture = "../../test/fixtures/stepMounting.tsx";
 
 test("Step progress refreshes the next motion and pending body parts without a phase change", () => {
-  let step: StepMountingState = { status: "NeedMoreMovement", attemptId: 4, motion: "Bend", needsFullReset: false,
+  let step: StepMountingState = { algorithm: "Enhanced", status: "NeedMoreMovement", attemptId: 4, motion: "Bend", needsFullReset: false,
     availability: "Available", bones: [{ bone: "LeftUpperLeg", issue: "Ready" }, { bone: "LeftFoot", issue: "Weak" }] };
   const live = createLiveProportionsAdapter({
     store: { profileEpoch: () => 1 },
@@ -52,7 +52,7 @@ test("Step progress refreshes the next motion and pending body parts without a p
 
 test("Quick cues follow actual readiness and failure, not polling or old results", () => {
   const cues: string[] = [];
-  let step: StepMountingState = { algorithm: "Quick", attemptId: 4, status: "ErrorTimeout" };
+  let step: StepMountingState = { attemptId: 4, status: "ErrorTimeout" };
   const live = createLiveProportionsAdapter({
     store: { profileEpoch: () => 1 },
     getUserProportions: () => ({ stepMounting: step, measurements: [] }),
@@ -75,7 +75,7 @@ test("Quick cues follow actual readiness and failure, not polling or old results
   update({ status: "ErrorHeadTracking" });
   update({ needsFullReset: true });
   expect(cues).toEqual(["ready", "failed"]);
-  update({ attemptId: 6, status: "WaitingForMovement", motion: "Step" });
+  update({ attemptId: 6, status: "WaitingForMovement", motion: "Step", algorithm: "Quick" });
   update({ status: "Partial", bones: [
     { bone: "Hip", issue: "Applied", mountingYawDeg: 0 },
     { bone: "LeftLowerLeg", issue: "AppliedEstimate", mountingYawDeg: -82.5 },
@@ -91,7 +91,7 @@ test("Quick cues follow actual readiness and failure, not polling or old results
 test("Quick counts estimated angles and leaves only missing data unchanged after an external reset", async () => {
   const app = await open(fixture, { width: 800, height: 720, platform: "linux", host: {} });
   await app.host.send("surface", "modal");
-  const run = { algorithm: "Quick", attemptId: 2, motion: "Stand", status: "WaitingForMovement" };
+  const run = { attemptId: 2, motion: "Stand", status: "WaitingForMovement" };
   await app.host.send("state", run);
   await app.waitFor("Stand upright and hold still");
   await app.host.send("state", { ...run, status: "Partial", motion: "Step", bones: [
@@ -115,14 +115,14 @@ test("Step page follows automatic supplementary motions and reports actual parti
   await app.waitFor("id:start-step-mounting");
   await app.press("id:start-step-mounting");
   await app.waitFor("Stand upright and hold still");
-  await app.host.send("state", { status: "NeedMoreMovement", attemptId: 1, motion: "Bend", bones: [
+  await app.host.send("state", { algorithm: "Enhanced", status: "NeedMoreMovement", attemptId: 1, motion: "Bend", bones: [
     { bone: "LeftUpperLeg", issue: "Ready" }, { bone: "RightUpperLeg", issue: "Weak" },
   ] });
   await app.waitFor("Make a shallow knee bend");
   expect(app.shows("Ready; kept for this run")).toBe(true);
   expect(app.shows("Try again")).toBe(false);
   expect(app.shows("id:start-step-mounting")).toBe(false);
-  const heels = { status: "NeedMoreMovement", attemptId: 1, motion: "Heels", bones: [
+  const heels = { algorithm: "Enhanced", status: "NeedMoreMovement", attemptId: 1, motion: "Heels", bones: [
     { bone: "LeftUpperLeg", issue: "Ready" }, { bone: "LeftFoot", issue: "Gap" },
   ] };
   await app.host.send("state", { ...heels, prepareSeconds: 2 });
@@ -135,7 +135,7 @@ test("Step page follows automatic supplementary motions and reports actual parti
   await app.waitFor("Start now");
   expect(app.shows("id:motion-guide-playback-Heels")).toBe(true);
   expect(app.shows("Too few continuous samples")).toBe(true);
-  await app.host.send("state", { status: "Partial", attemptId: 1, bones: [
+  await app.host.send("state", { algorithm: "Enhanced", status: "Partial", attemptId: 1, bones: [
     { bone: "LeftUpperLeg", issue: "Applied" }, { bone: "LeftFoot", issue: "Gap" },
   ] });
   await app.waitFor("Mounting applied to 1 of 2 body parts. The others are unchanged.");
@@ -150,7 +150,7 @@ test("Step page follows automatic supplementary motions and reports actual parti
 
 test("Same-motion retry resets manual playback even if polling skips preparation", async () => {
   const app = await open(fixture, { width: 800, height: 720, platform: "linux", reducedMotion: true, host: {} });
-  const bend = { status: "NeedMoreMovement", attemptId: 1, motion: "Bend", prepareSeconds: 0 };
+  const bend = { algorithm: "Enhanced", status: "NeedMoreMovement", attemptId: 1, motion: "Bend", prepareSeconds: 0 };
   await app.host.send("state", { ...bend, retry: 0 });
   await app.waitFor("id:motion-guide-keyframes-Bend");
   await app.press("Replay movement");
@@ -208,7 +208,7 @@ test("Step modal fits eight trackers during countdown, motion and verification o
   const app = await open(fixture, { width: 1604, height: 1004, platform: "linux", host: {} });
   await app.host.send("surface", "modal");
   const parts = ["UpperChest", "Hip", "LeftUpperLeg", "LeftLowerLeg", "LeftFoot", "RightUpperLeg", "RightLowerLeg", "RightFoot"];
-  const step = { status: "NeedMoreMovement", attemptId: 1, motion: "Bend", bones: parts.map((bone) => ({ bone, issue: "Weak" })) };
+  const step = { algorithm: "Enhanced", status: "NeedMoreMovement", attemptId: 1, motion: "Bend", bones: parts.map((bone) => ({ bone, issue: "Weak" })) };
   await app.host.send("state", { ...step, prepareSeconds: 2 });
   await app.waitFor("id:step-body-RightFoot");
   const width = app.layout("id:step-mounting-scroll")!.width;
@@ -224,7 +224,7 @@ test("Step modal fits eight trackers during countdown, motion and verification o
   await app.host.send("state", step);
   await app.waitFor("id:step-motion-guide");
   expectProgressFits();
-  await app.host.send("state", { status: "Partial", attemptId: 1, bones: parts.map((bone) =>
+  await app.host.send("state", { ...step, status: "Partial", bones: parts.map((bone) =>
     bone.endsWith("LowerLeg") ? { bone, issue: "Inconsistent" } : { bone, issue: "Applied", mountingYawDeg: -93.25 }) });
   await app.waitFor("id:step-mounting-verification");
   expectProgressFits();
@@ -233,7 +233,7 @@ test("Step modal fits eight trackers during countdown, motion and verification o
 test("Step modal keeps actions reachable when the guidance needs scrolling", async () => {
   const app = await open(fixture, { width: 360, height: 480, platform: "linux", host: {} });
   await app.host.send("surface", "modal");
-  await app.host.send("state", { status: "NeedMoreMovement", attemptId: 1, motion: "Step", bones: [
+  await app.host.send("state", { algorithm: "Enhanced", status: "NeedMoreMovement", attemptId: 1, motion: "Step", bones: [
     { bone: "LeftUpperArm", issue: "Weak" }, { bone: "LeftLowerLeg", issue: "Ready" }, { bone: "RightFoot", issue: "Pending" },
   ] });
   await app.waitFor("id:step-mounting-arm-cue");
@@ -250,7 +250,7 @@ test("Step modal replaces knee bend instructions with next-run advice for two un
   const app = await open(fixture, { width: 560, height: 720, platform: "linux", host: {} });
   await app.host.send("locale", "zh-Hans");
   await app.host.send("surface", "modal");
-  await app.host.send("state", { status: "NeedMoreMovement", attemptId: 1, motion: "Bend", bones: [
+  await app.host.send("state", { algorithm: "Enhanced", status: "NeedMoreMovement", attemptId: 1, motion: "Bend", bones: [
     { bone: "LeftUpperLeg", issue: "Ready" }, { bone: "RightUpperLeg", issue: "Ready" },
     { bone: "LeftLowerLeg", issue: "Weak" }, { bone: "RightLowerLeg", issue: "Weak" },
     { bone: "LeftFoot", issue: "Ready" }, { bone: "RightFoot", issue: "Ready" },
@@ -258,7 +258,7 @@ test("Step modal replaces knee bend instructions with next-run advice for two un
   await app.waitFor("双臂下垂，直立站稳片刻。轻轻屈膝，让膝盖朝脚尖方向前移，脚跟贴地。站直后再停稳片刻。");
   expect(app.shows("小腿方向尚不明确")).toBe(true);
   expect(app.shows("方向尚不明确")).toBe(false);
-  await app.host.send("state", { status: "Partial", attemptId: 1, bones: [
+  await app.host.send("state", { algorithm: "Enhanced", status: "Partial", attemptId: 1, bones: [
     { bone: "LeftUpperLeg", issue: "Applied", mountingYawDeg: 0 }, { bone: "RightUpperLeg", issue: "Applied", mountingYawDeg: -93.25 },
     { bone: "LeftLowerLeg", issue: "Inconsistent", mountingYawDeg: 72 }, { bone: "RightLowerLeg", issue: "Inconsistent" },
     { bone: "LeftFoot", issue: "Applied", mountingYawDeg: 89.5 }, { bone: "RightFoot", issue: "Applied", mountingYawDeg: 179.9 },
@@ -284,7 +284,7 @@ test("Step modal uses real localized components at narrow size and leaves succes
     { bone: "LeftHand", issue: "Pending" }, { bone: "RightLowerArm", issue: "Pending" },
   ] });
   await app.waitFor("id:step-mounting-arm-cue");
-  const arms = { status: "NeedMoreMovement", attemptId: 1, motion: "Arms", bones: [
+  const arms = { algorithm: "Enhanced", status: "NeedMoreMovement", attemptId: 1, motion: "Arms", bones: [
     { bone: "LeftUpperArm", issue: "Weak" }, { bone: "RightUpperArm", issue: "Ready" },
   ] };
   await app.host.send("state", { ...arms, prepareSeconds: 2 });
@@ -307,7 +307,7 @@ test("Step modal uses real localized components at narrow size and leaves succes
   await app.waitFor("现在请再做一次");
   expect(app.shows("id:motion-guide-playback-Arms")).toBe(true);
   await app.press("重播动作");
-  await app.host.send("state", { status: "Done", attemptId: 1, bones: [
+  await app.host.send("state", { ...arms, status: "Done", bones: [
     { bone: "LeftUpperArm", issue: "Applied" }, { bone: "RightUpperArm", issue: "Applied" },
   ] });
   await app.waitFor("已为 2 个部位中的 2 个应用佩戴校准。");

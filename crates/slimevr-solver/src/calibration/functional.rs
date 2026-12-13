@@ -19,6 +19,7 @@ const MAX_HOLD_DRIFT: f32 = 2.0 * std::f32::consts::PI / 180.0;
 
 pub(super) fn return_limit(motion: StepMotion, peak: f32) -> f32 {
     match motion {
+        _ if motion != StepMotion::Step && peak < MIN_EXCURSION => MAX_HOLD_DRIFT,
         StepMotion::Heels | StepMotion::Lean => (0.18 * peak).clamp(MAX_RETURN, 7_f32.to_radians()),
         _ => MAX_RETURN,
     }
@@ -52,6 +53,24 @@ pub(super) fn estimate_axis(
     reference_yaw: Rotation<WorldSpace, WorldSpace>,
     algorithm: StepMountingAlgorithm,
 ) -> Result<f32, StepIssue> {
+    match fit_axis(samples, bone, motion, reference_yaw, algorithm)? {
+        AxisFit::Ready(yaw) => Ok(yaw),
+        AxisFit::Estimate(_) => Err(StepIssue::Weak),
+    }
+}
+
+pub(super) enum AxisFit {
+    Ready(f32),
+    Estimate(f32),
+}
+
+pub(super) fn fit_axis(
+    samples: &[StepPose],
+    bone: Bone,
+    motion: StepMotion,
+    reference_yaw: Rotation<WorldSpace, WorldSpace>,
+    algorithm: StepMountingAlgorithm,
+) -> Result<AxisFit, StepIssue> {
     let quick_gait = motion == StepMotion::Step && algorithm == StepMountingAlgorithm::Quick;
     let torso_bend = motion == StepMotion::Bend && bone.region() == BoneRegion::Torso;
     let direction = if torso_bend {
@@ -188,12 +207,20 @@ pub(super) fn estimate_axis(
     } else {
         MIN_EXCURSION
     };
-    if peak < min_excursion {
-        return Err(StepIssue::Weak);
-    }
-    if shallow_shin && closure > MAX_HOLD_DRIFT {
-        return Err(StepIssue::Moving);
-    }
+    // A small directed movement still supplies a sign if it follows one axis and returns cleanly.
+    let estimate = peak < min_excursion;
+    let support_floor = if estimate {
+        if motion == StepMotion::Step
+            || torso_bend
+            || peak < 4_f32.to_radians()
+            || eigenvalue < 0.95 * total
+        {
+            return Err(StepIssue::Weak);
+        }
+        4_f32.to_radians()
+    } else {
+        6_f32.to_radians()
+    };
     let min_purity = if shallow_shin || torso_bend {
         0.95
     } else if motion == StepMotion::Step {
@@ -230,8 +257,9 @@ pub(super) fn estimate_axis(
         return Err(StepIssue::Inconsistent);
     }
 
-    let support_threshold = (0.4 * peak).max(6.0_f32.to_radians());
-    let sign_threshold = (0.25 * peak).max(6.0_f32.to_radians());
+    let support_threshold = (0.4 * peak).max(support_floor);
+    let sign_threshold = (0.25 * peak).max(support_floor);
+    let excursion_threshold = 0.85 * if estimate { peak } else { min_excursion };
     let mut first_sign = None;
     let mut active_seconds = 0.0;
     let mut excursion_seconds = 0.0;
@@ -247,7 +275,7 @@ pub(super) fn estimate_axis(
             if p.abs() >= support_threshold {
                 active_seconds += weight;
             }
-            if p.abs() >= 0.85 * min_excursion {
+            if p.abs() >= excursion_threshold {
                 excursion_seconds += weight;
             }
             axial_energy += p * p * weight;
@@ -266,7 +294,12 @@ pub(super) fn estimate_axis(
         }
         axis = axis.scale(first_sign.ok_or(StepIssue::Weak)? * expected_sign);
     }
-    Ok((-axis.0[2]).atan2(axis.0[0]))
+    let yaw = (-axis.0[2]).atan2(axis.0[0]);
+    Ok(if estimate {
+        AxisFit::Estimate(yaw)
+    } else {
+        AxisFit::Ready(yaw)
+    })
 }
 
 pub(super) fn supports(bone: Bone, motion: StepMotion) -> bool {

@@ -62,7 +62,10 @@ impl Rig {
         let initial = PersistentSnapshot::from_profiles(
             slimevr_domain::Revision(0),
             GlobalConfig::default(),
-            SettingsProfile::from_json(r#"{"resetsConfig":{"saveMountingReset":true}}"#).unwrap(),
+            SettingsProfile::from_json(
+                r#"{"resetsConfig":{"saveMountingReset":true,"stepMountingAlgorithm":"ENHANCED"}}"#,
+            )
+            .unwrap(),
             user,
             DevicesConfig::default(),
         );

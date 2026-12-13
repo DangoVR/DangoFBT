@@ -808,7 +808,7 @@ impl World {
             }
             input.recalibrate(applying);
         }
-        if rollback_mounting {
+        if rollback_mounting && !self.trackers.get(key).is_some_and(|row| row.mounting_fixed) {
             let _ = self.trackers.clear_mounting_reset(key);
         }
         self.invalidate_continuous_calibration_drift(key);
@@ -966,9 +966,10 @@ impl World {
             .and_then(|config| Mounting::try_from_xyzw(config.mounting_orientation).ok())
             .unwrap_or(Mounting::IDENTITY);
         let save_mounting = self.profiles.settings.save_mounting_reset();
+        let fixed = config.is_some_and(|config| config.mounting_fixed);
         let cfg_alignment = config
             .and_then(|config| config.mounting_reset_orientation)
-            .filter(|_| save_mounting)
+            .filter(|_| save_mounting && !fixed)
             .and_then(|xyzw| Rotation::try_from_xyzw(xyzw).ok());
         let cfg_full_attitude = config
             .and_then(|config| config.full_reset_attitude)
@@ -1021,8 +1022,10 @@ impl World {
         } else {
             None
         };
+        let fixed = fixed && accepted_bone.is_some() && accepted_bone == saved_body_part;
         let saved_alignment = restored_handoff
             .as_ref()
+            .filter(|_| !fixed)
             .and_then(|entry| entry.heading_alignment)
             .and_then(|xyzw| Rotation::try_from_xyzw(xyzw).ok())
             .or(cfg_alignment);
@@ -1039,6 +1042,7 @@ impl World {
         };
         let restored_mounting_method = restored_handoff
             .as_ref()
+            .filter(|_| !fixed)
             .and_then(|entry| entry.mounting_method);
         let mut tracker = self.build_registered_tracker_input(
             channel,
@@ -1065,6 +1069,9 @@ impl World {
             }
         }
         self.finalize_tracker_registration(at, channel, key, origin, meta, tracker, solver);
+        self.trackers
+            .set_mounting_fixed(key, fixed, revision)
+            .expect("newly registered tracker");
         // Complete restored full reset *after* `finalize_tracker_registration` so `sync_status`
         // (`Disconnected -> Active(Ok)`) does not clobber `needs_full_reset` back to `true`.
         if saved_full_attitude.is_some() {

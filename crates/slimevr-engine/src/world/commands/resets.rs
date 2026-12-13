@@ -198,9 +198,12 @@ impl World {
 
     fn clear_mounting(&mut self, solver: &mut SkeletonSolver) -> Change {
         self.calibration.reset_keys.clear();
-        self.calibration
-            .reset_keys
-            .extend(self.trackers.iter().map(|row| row.key));
+        self.calibration.reset_keys.extend(
+            self.trackers
+                .iter()
+                .filter(|row| !row.mounting_fixed)
+                .map(|row| row.key),
+        );
         let mut saved = false;
         for index in 0..self.calibration.reset_keys.len() {
             let key = self.calibration.reset_keys[index];
@@ -237,7 +240,7 @@ impl World {
         }
         solver.reset_filters();
         self.fallback.invalidate_both();
-        self.handoff_clear_all();
+        self.handoff_clear_automatic_mounting();
         if saved {
             Change::Persistent
         } else {
@@ -262,6 +265,16 @@ impl World {
             if row.assigned_bone.is_none() || row.status.active().is_none() || row.fallback_active {
                 continue;
             }
+            let is_hmd = row.assigned_bone == Some(Bone::Head) && input.position.is_some();
+            if row.mounting_fixed
+                && !is_hmd
+                && matches!(
+                    kind,
+                    Some(ResetKind::MountingPose { .. } | ResetKind::MountingStep)
+                )
+            {
+                continue;
+            }
             if matches!(kind, Some(ResetKind::Full | ResetKind::MountingStep)) {
                 if row.status != super::super::OK
                     || !super::super::step_mounting::fresh_rotation(input, at)
@@ -283,7 +296,7 @@ impl World {
                 status: row.status,
                 calibration: input.calibration,
                 manual_mounting: input.manual_mounting.into_space(),
-                is_hmd: row.assigned_bone == Some(Bone::Head) && input.position.is_some(),
+                is_hmd,
                 yaw_smoothing: input.yaw_smoothing,
                 mounting_applied: false,
             });
@@ -306,6 +319,12 @@ impl World {
             let key = self.calibration.reset_keys[index];
             let reset = self.calibration.reset_scratch[index];
             if kind.is_none() && !reset.mounting_applied {
+                continue;
+            }
+            if reset.is_hmd
+                && matches!(kind, Some(ResetKind::MountingPose { .. }))
+                && self.trackers.get(key).is_some_and(|row| row.mounting_fixed)
+            {
                 continue;
             }
             if reset.bone == Some(Bone::Head) && reset.position.is_some() {
@@ -508,6 +527,7 @@ impl World {
                 [None; BONE_COUNT];
             for row in self.trackers.iter() {
                 if let Some(bone) = row.assigned_bone
+                    && !row.mounting_fixed
                     && row.status.active().is_some()
                     && let Some(input) = self.inputs.get(&row.key)
                 {

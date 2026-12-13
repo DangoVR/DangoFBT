@@ -219,9 +219,15 @@ impl World {
             if let Some(config) = config {
                 let mounting = Mounting::try_from_xyzw(config.mounting_orientation)
                     .unwrap_or(Mounting::IDENTITY);
+                let assigned = self.trackers.get(key).and_then(|row| row.assigned_bone);
+                let fixed =
+                    config.mounting_fixed && assigned.is_some() && assigned == config.body_part;
+                self.trackers
+                    .set_mounting_fixed(key, fixed, self.revisions.accepted_revision)
+                    .expect("imported tracker remains registered");
                 let saved_alignment = config
                     .mounting_reset_orientation
-                    .filter(|_| save_mounting)
+                    .filter(|_| save_mounting && !fixed)
                     .and_then(|xyzw| Rotation::try_from_xyzw(xyzw).ok());
                 let saved_full_attitude = config
                     .full_reset_attitude
@@ -231,7 +237,6 @@ impl World {
                     .heading_correction
                     .filter(|_| save_mounting)
                     .and_then(|xyzw| Rotation::try_from_xyzw(xyzw).ok());
-                let assigned = self.trackers.get(key).and_then(|row| row.assigned_bone);
                 if let Some(input) = self.inputs.get_mut(&key) {
                     input.sync_reliable_reference(assigned);
                     input.manual_mounting = mounting;

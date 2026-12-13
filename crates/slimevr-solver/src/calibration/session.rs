@@ -12,7 +12,7 @@ const PREPARE_SECONDS: u8 = 2;
 
 impl StepMounting {
     pub fn start(&mut self, at: MonoTime) {
-        self.start_with_algorithm(at, StepMountingAlgorithm::Enhanced);
+        self.start_with_algorithm(at, StepMountingAlgorithm::default());
     }
 
     pub fn start_with_algorithm(&mut self, at: MonoTime, algorithm: StepMountingAlgorithm) {
@@ -91,6 +91,7 @@ impl StepMounting {
         if self.running()
             && let Some(i) = self.slot(tracker_id)
         {
+            self.estimates[i] = None;
             if self.status == StepMountingStatus::Recording || self.supplementing() {
                 self.movement[i].gap = true;
             } else {
@@ -191,7 +192,7 @@ impl StepMounting {
         if !self.running() {
             return;
         }
-        if self.progress.algorithm == StepMountingAlgorithm::Quick
+        if self.progress.algorithm != StepMountingAlgorithm::Classic
             && !position.0.iter().all(|v| v.is_finite())
         {
             self.invalidate_head();
@@ -419,6 +420,13 @@ impl StepMounting {
     fn evaluate_segment(&mut self, at: MonoTime) {
         use StepMountingStatus::*;
         let outcome = self.accumulate_active_segment();
+        if self.progress.retry > 0 {
+            for (candidate, issue) in self.estimates.iter_mut().zip(&self.progress.bones) {
+                if matches!(issue, Some(StepIssue::Gap | StepIssue::Missing)) {
+                    *candidate = Option::None;
+                }
+            }
+        }
         self.head_samples.clear();
         for samples in &mut self.tracker_samples {
             samples.clear();
@@ -498,6 +506,27 @@ impl StepMounting {
                 return;
             }
         }
+        // Keep estimates out of results until every directed action has had its retry.
+        let settled = self.head_quiet(STAND_TIME);
+        for (i, estimate) in self.estimates.iter_mut().enumerate() {
+            if self.results[i].is_none()
+                && let Some(candidate) = estimate.take()
+            {
+                let m = &self.movement[i];
+                if m.gap || !m.pose_fresh(at) {
+                    self.progress.bones[i] = Some(StepIssue::Gap);
+                } else if settled
+                    && !m.active(at, true)
+                    && matches!(
+                        self.progress.bones[i],
+                        Some(StepIssue::Weak | StepIssue::Inconsistent)
+                    )
+                {
+                    self.results[i] = Some(candidate);
+                    self.progress.bones[i] = Some(StepIssue::ReadyEstimate);
+                }
+            }
+        }
         self.finish(StepMountingStatus::ErrorThresholdExceeded);
     }
 
@@ -574,10 +603,10 @@ impl StepMounting {
             } else if m.active(at, true) || !m.returned(motion) || !self.head_quiet(STAND_TIME) {
                 Err(StepIssue::Moving)
             } else {
-                functional::estimate(&m.poses, bone, motion, reference)
+                functional::fit_axis(&m.poses, bone, motion, reference, self.progress.algorithm)
             };
             match estimate {
-                Ok(yaw) => {
+                Ok(functional::AxisFit::Ready(yaw)) => {
                     accepted_motion = true;
                     self.results[i] = Some(StepMountingResult {
                         heading_alignment: crate::yaw_rotation(yaw),
@@ -585,7 +614,18 @@ impl StepMounting {
                     });
                     self.progress.bones[i] = Some(StepIssue::Ready);
                 }
+                Ok(functional::AxisFit::Estimate(yaw)) => {
+                    self.estimates[i] = Some(StepMountingResult {
+                        heading_alignment: crate::yaw_rotation(yaw),
+                        stride: None,
+                    });
+                    self.progress.bones[i] = Some(StepIssue::Weak);
+                    repeat = true;
+                }
                 Err(issue) => {
+                    if issue == StepIssue::Gap {
+                        self.estimates[i] = None;
+                    }
                     self.progress.bones[i] = Some(issue);
                     repeat |= m.pose_available(at);
                 }
@@ -601,7 +641,7 @@ impl StepMounting {
         }
     }
 
-    pub(super) fn complete_quick_stride(
+    pub(super) fn estimate_stride_fallbacks(
         &mut self,
         head: Vector<WorldSpace>,
         onset: MonoTime,
@@ -614,6 +654,16 @@ impl StepMounting {
             let i = bone.index();
             let movement = &self.movement[i];
             if self.progress.bones[i].is_none() || self.results[i].is_some() || movement.gap {
+                continue;
+            }
+            let guided = self.progress.algorithm == StepMountingAlgorithm::Enhanced;
+            if guided
+                && (!matches!(
+                    self.progress.bones[i],
+                    Some(StepIssue::Weak | StepIssue::Inconsistent)
+                ) || !movement.pose_fresh(end)
+                    || movement.active(end, false))
+            {
                 continue;
             }
             let mut estimate = movement.endpoint(&self.tracker_samples[i], onset, end, head);
@@ -642,8 +692,12 @@ impl StepMounting {
                 }
             }
             if let Some(estimate) = estimate {
-                self.results[i] = Some(estimate);
-                self.progress.bones[i] = Some(StepIssue::ReadyEstimate);
+                if guided {
+                    self.estimates[i] = Some(estimate);
+                } else {
+                    self.results[i] = Some(estimate);
+                    self.progress.bones[i] = Some(StepIssue::ReadyEstimate);
+                }
             }
         }
     }

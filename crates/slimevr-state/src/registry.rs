@@ -178,8 +178,9 @@ struct TrackerEntry {
 impl TrackerEntry {
     fn mark_in_use(&mut self, moved: bool) {
         self.calibration.needs_full_reset = true;
-        self.calibration.needs_mounting_reset |=
-            moved || self.calibration.last_mounting_method == MountingMethod::Manual;
+        self.calibration.needs_mounting_reset |= moved
+            || (!self.summary.mounting_fixed
+                && self.calibration.last_mounting_method == MountingMethod::Manual);
     }
 }
 
@@ -364,6 +365,7 @@ impl TrackerRegistry {
                 continuous_calibration_yaw_deg: None,
                 continuous_calibration_sigma_deg: None,
                 mounting_yaw_deg: None,
+                mounting_fixed: false,
                 mounting_mismatch_deg: None,
                 continuous_calibration_locked: false,
                 drift_rate_deg_per_min: None,
@@ -588,6 +590,7 @@ impl TrackerRegistry {
                 .get_mut(old)
                 .expect("assignment index contains a live key");
             old.summary.assigned_bone = None;
+            old.summary.mounting_fixed = false;
             old.summary.row_revision = revision;
         }
         let entry = self
@@ -595,6 +598,7 @@ impl TrackerRegistry {
             .get_mut(key)
             .expect("the assigned tracker remains registered");
         entry.summary.assigned_bone = bone;
+        entry.summary.mounting_fixed = false;
         entry.summary.row_revision = revision;
         if bone.is_some() {
             if entry.summary.status.is_present() {
@@ -638,6 +642,7 @@ impl TrackerRegistry {
             }
             if let Some(occupant) = self.arena.get_mut(occupant_key) {
                 occupant.summary.assigned_bone = None;
+                occupant.summary.mounting_fixed = false;
                 occupant.summary.row_revision = revision;
             }
             displaced = Some(occupant_key);
@@ -708,6 +713,22 @@ impl TrackerRegistry {
         let changed = !entry.calibration.needs_full_reset;
         entry.calibration.needs_full_reset = true;
         changed
+    }
+
+    pub fn set_mounting_fixed(
+        &mut self,
+        key: TrackerKey,
+        fixed: bool,
+        revision: Revision,
+    ) -> Result<(), UnknownTracker> {
+        let entry = self.arena.get_mut(key).ok_or(UnknownTracker(key))?;
+        if entry.summary.mounting_fixed != fixed {
+            entry.summary.mounting_fixed = fixed;
+            entry.summary.row_revision = revision;
+            entry.calibration.needs_mounting_reset = !fixed;
+            entry.calibration.last_mounting_method = MountingMethod::Manual;
+        }
+        Ok(())
     }
 
     pub fn complete_mounting_reset(

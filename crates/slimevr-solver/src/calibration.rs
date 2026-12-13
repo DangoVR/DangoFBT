@@ -204,9 +204,9 @@ impl HeightCalibration {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum StepMountingAlgorithm {
     /// Rest-to-rest translation with functional rotation axes and directed recovery.
-    #[default]
     Enhanced,
     /// One settled forward stride, without retries or directed recovery.
+    #[default]
     Quick,
     /// Upstream endpoint double-integrated displacement over a fixed >= 3 s recording window.
     Classic,
@@ -724,6 +724,7 @@ pub struct StepMounting {
     total_head_path_metres: f32,
     selected_trackers: Option<[Option<u64>; BONE_COUNT]>,
     results: [Option<StepMountingResult>; BONE_COUNT],
+    estimates: [Option<StepMountingResult>; BONE_COUNT],
     applied_yaw_deg: [Option<f32>; BONE_COUNT],
 }
 
@@ -750,6 +751,7 @@ impl Default for StepMounting {
             total_head_path_metres: 0.0,
             selected_trackers: None,
             results: [None; BONE_COUNT],
+            estimates: [None; BONE_COUNT],
             applied_yaw_deg: [None; BONE_COUNT],
         }
     }
@@ -789,20 +791,21 @@ impl StepMounting {
             return SegmentAccumulation::TooSmallHeadMotion;
         }
         let quick = self.progress.algorithm == StepMountingAlgorithm::Quick;
-        let mut oblique = false;
-        if quick {
-            let Some(reference) = self.reference_yaw else {
-                return SegmentAccumulation::NoData;
+        let forward = self
+            .reference_yaw
+            .map(|reference| -reference.inverse().rotate_vector(head_disp_xz).0[2]);
+        let forward_stride = dense_head
+            && head_disp_len.is_finite()
+            && forward.is_some_and(|d| d >= head_disp_len * std::f32::consts::FRAC_1_SQRT_2);
+        if quick && !forward_stride {
+            return if forward.is_some() {
+                SegmentAccumulation::TooSmallHeadMotion
+            } else {
+                SegmentAccumulation::NoData
             };
-            let forward = -reference.inverse().rotate_vector(head_disp_xz).0[2];
-            oblique = forward < head_disp_len * 20_f32.to_radians().cos();
-            if !dense_head
-                || !head_disp_len.is_finite()
-                || forward < head_disp_len * std::f32::consts::FRAC_1_SQRT_2
-            {
-                return SegmentAccumulation::TooSmallHeadMotion;
-            }
         }
+        let oblique =
+            quick && forward.is_some_and(|d| d < head_disp_len * 20_f32.to_radians().cos());
         self.total_head_path_metres += seg_head_path;
 
         let mut any_bone = false;
@@ -1126,7 +1129,8 @@ impl StepMounting {
 
             let max_seg_err = max_segment_error_for(bone, bone_head_disp_len);
             let max_swing_err = max_arm_swing_error_for(bone_head_disp_len);
-            if (quick && (!tracker_disp_len.is_finite() || !bias.length().is_finite()))
+            if !tracker_disp_len.is_finite()
+                || !bias.length().is_finite()
                 || tracker_disp_len < 0.35 * bone_head_disp_len
                 || (seg_error >= max_seg_err && !is_arm_or_hand_bone(bone))
                 || (seg_disp_cos.hypot(seg_disp_sin) <= ENERGY_EPS)
@@ -1268,8 +1272,8 @@ impl StepMounting {
             }
             any_bone = true;
         }
-        if quick {
-            self.complete_quick_stride(
+        if forward_stride {
+            self.estimate_stride_fallbacks(
                 head_disp_xz,
                 walk_start.unwrap_or(first_head.at),
                 last_head.at,
@@ -1418,10 +1422,11 @@ mod tests {
         height.cancel();
         assert_eq!(height.status(), HeightCalibrationStatus::None);
         let mut step = StepMounting::default();
-        step.start(at(0));
+        step.start_with_algorithm(at(0), StepMountingAlgorithm::Enhanced);
         step.advance(at(10_000));
         assert_eq!(step.status(), StepMountingStatus::ErrorTimeout);
         step.start(at(11_000));
+        assert_eq!(step.progress().algorithm, StepMountingAlgorithm::Quick);
         assert_eq!(step.status(), StepMountingStatus::WaitingForMovement);
     }
 
@@ -1452,7 +1457,7 @@ mod tests {
             (0.5, StepMountingStatus::Done),
             (2.0, StepMountingStatus::ErrorThresholdExceeded),
         ] {
-            step.start(at(0));
+            step.start_with_algorithm(at(0), StepMountingAlgorithm::Enhanced);
             feed_warmup(&mut step, &[bone], Point::ORIGIN);
             assert_eq!(step.status(), StepMountingStatus::WaitingForMovement);
             for ms in (1400..=18_000).step_by(20) {
@@ -1605,6 +1610,81 @@ mod tests {
                 assert!(step.result(leg).is_none());
             }
         }
+    }
+
+    #[test]
+    fn guided_stride_estimates_wait_for_retries_and_require_live_matching_trackers() {
+        use Bone::{LeftLowerLeg, LeftUpperLeg, RightLowerLeg, RightUpperLeg};
+        let mut step = StepMounting::default();
+        step.start_with_trackers(
+            at(0),
+            StepMountingAlgorithm::Enhanced,
+            [
+                (LeftUpperLeg, 1),
+                (RightUpperLeg, 2),
+                (LeftLowerLeg, 3),
+                (RightLowerLeg, 4),
+            ],
+        );
+        let mut retried = false;
+        for ms in (0..=32_000).step_by(20) {
+            let t = ms as f32 * 0.001 - 0.8;
+            let (z, a) = smooth_step_kinematics(t, 1.0, -0.6);
+            let swing = (std::f32::consts::PI * t.clamp(0.0, 1.0)).sin();
+            step.observe_head_pose(at(ms), Point::new(0.0, 1.6, z), Rotation::IDENTITY);
+            for (id, pitch, gain) in [(1, 0.6, 1.0), (2, 0.0, 0.22), (3, 0.0, 0.22)] {
+                step.observe_tracker_pose(id, at(ms), flexion(0.9, pitch * swing));
+                step.observe_tracker_acceleration(
+                    id,
+                    AccelerationSample {
+                        at: at(ms),
+                        acceleration: crate::yaw_rotation(-0.3)
+                            .rotate_vector(Vector::Z.scale(gain * a)),
+                    },
+                );
+            }
+            if ms == 6000 {
+                step.tracker_gap(3);
+            }
+            step.advance(at(ms));
+            if step.status() == StepMountingStatus::Partial {
+                break;
+            }
+            if step.progress().motion == StepMotion::Bend {
+                retried |= step.progress().retry == 1;
+                assert!(step.result(LeftUpperLeg).is_none());
+                assert!(step.result(RightUpperLeg).is_none());
+            }
+        }
+        assert!(retried);
+        assert_eq!(step.status(), StepMountingStatus::Partial);
+        assert!(step.result(LeftLowerLeg).is_none());
+        assert!(step.result(RightLowerLeg).is_none());
+        for bone in [LeftUpperLeg, RightUpperLeg] {
+            assert_eq!(
+                step.progress().bones[bone.index()],
+                Some(StepIssue::ReadyEstimate)
+            );
+            assert!(
+                step.result(bone)
+                    .unwrap()
+                    .heading_alignment
+                    .angle_between(crate::yaw_rotation(-0.3))
+                    < 0.01
+            );
+        }
+        step.record_applied(1, LeftUpperLeg, Some(-17.2));
+        step.record_applied(3, RightUpperLeg, Some(45.0));
+        assert!(step.finish_application());
+        assert_eq!(
+            step.progress().bones[LeftUpperLeg.index()],
+            Some(StepIssue::AppliedEstimate)
+        );
+        assert_eq!(
+            step.progress().bones[RightUpperLeg.index()],
+            Some(StepIssue::Unavailable)
+        );
+        assert!(step.result(RightUpperLeg).is_none());
     }
 
     fn quick_stride(
@@ -2152,19 +2232,22 @@ mod tests {
             }
             assert!(starts[1].is_some());
             assert!(step.result(LeftLowerLeg).is_some());
-            if recover {
-                assert_eq!(step.status(), StepMountingStatus::Done);
-                assert!(
-                    step.result(RightLowerLeg)
-                        .unwrap()
-                        .heading_alignment
-                        .angle_between(crate::yaw_rotation(-0.7))
-                        < 0.01
-                );
-            } else {
-                assert_eq!(step.status(), StepMountingStatus::Partial);
-                assert!(step.result(RightLowerLeg).is_none());
-            }
+            assert_eq!(step.status(), StepMountingStatus::Done);
+            assert!(
+                step.result(RightLowerLeg)
+                    .unwrap()
+                    .heading_alignment
+                    .angle_between(crate::yaw_rotation(-0.7))
+                    < 0.01
+            );
+            assert_eq!(
+                step.progress().bones[RightLowerLeg.index()],
+                Some(if recover {
+                    StepIssue::Ready
+                } else {
+                    StepIssue::ReadyEstimate
+                })
+            );
         }
     }
 
@@ -2254,7 +2337,7 @@ mod tests {
             Bone::LowerChest,
             Bone::UpperWaist,
         ];
-        step.start(at(0));
+        step.start_with_algorithm(at(0), StepMountingAlgorithm::Enhanced);
         feed_warmup(&mut step, &bones, Point::ORIGIN);
         for ms in (1400..=18_000).step_by(20) {
             let (z, a) = smooth_step_kinematics((ms - 1400) as f32 / 1000.0, 1.0, -0.6);
@@ -2335,7 +2418,7 @@ mod tests {
     fn torso_integrates_weight_transfer_before_the_head_recording_window() {
         let mut step = StepMounting::default();
         let bones = [(Bone::UpperChest, 0.47), (Bone::Hip, -0.68)];
-        step.start(at(0));
+        step.start_with_algorithm(at(0), StepMountingAlgorithm::Enhanced);
         for ms in (0..=5200).step_by(10) {
             let t = ms as f32 / 1000.0 - 1.3;
             let (x1, a1) = smooth_step_kinematics(t, 1.0, 0.075);
@@ -2448,7 +2531,7 @@ mod tests {
         let mount_rot: Rotation<WorldSpace, WorldSpace> =
             Rotation::from_euler_yxz(0.0, true_yaw, 0.0);
         let mut step = StepMounting::default();
-        step.start(at(0));
+        step.start_with_algorithm(at(0), StepMountingAlgorithm::Enhanced);
         feed_warmup(&mut step, &[bone], Point::ORIGIN);
 
         // 0.0..0.4s: lateral sway of 0.15 m in X (corded HMD tug),
@@ -2491,7 +2574,7 @@ mod tests {
         let mount_rot: Rotation<WorldSpace, WorldSpace> =
             Rotation::from_euler_yxz(0.0, true_yaw, 0.0);
         let mut step = StepMounting::default();
-        step.start(at(0));
+        step.start_with_algorithm(at(0), StepMountingAlgorithm::Enhanced);
         feed_warmup(&mut step, &[bone], Point::ORIGIN);
 
         // Segment 1: short hesitant step (0.28 m < 0.40 m threshold) -> NeedMoreMovement.
@@ -2574,7 +2657,7 @@ mod tests {
         let mount_rot: Rotation<WorldSpace, WorldSpace> =
             Rotation::from_euler_yxz(0.0, true_yaw, 0.0);
         let mut step = StepMounting::default();
-        step.start(at(0));
+        step.start_with_algorithm(at(0), StepMountingAlgorithm::Enhanced);
         feed_warmup(&mut step, &[chest, foot], Point::ORIGIN);
 
         // Head & chest move 0.70 m over [0.0, 1.2s]; trailing foot moves 0.70 m over [0.6, 1.3s].
@@ -2768,7 +2851,7 @@ mod tests {
         ];
         let bones: Vec<Bone> = bones_and_yaws.iter().map(|&(b, _)| b).collect();
         let mut step = StepMounting::default();
-        step.start(at(0));
+        step.start_with_algorithm(at(0), StepMountingAlgorithm::Enhanced);
         feed_warmup(&mut step, &bones, Point::ORIGIN);
 
         // Simulate a 0.65 m forward (-Z) bipedal step over 1.2 s with +/-0.12 m lateral weight shift:
@@ -2839,7 +2922,7 @@ mod tests {
             Rotation::from_euler_yxz(0.0, hand_yaw, 0.0);
 
         let mut step = StepMounting::default();
-        step.start(at(0));
+        step.start_with_algorithm(at(0), StepMountingAlgorithm::Enhanced);
         feed_warmup(&mut step, &[chest, forearm, hand], Point::ORIGIN);
 
         // Phase 1: User lowers controller hand after clicking Start while head stays still.
@@ -2972,7 +3055,7 @@ mod tests {
         let chest = Bone::UpperChest;
         let hand = Bone::RightHand;
         let mut step = StepMounting::default();
-        step.start(at(0));
+        step.start_with_algorithm(at(0), StepMountingAlgorithm::Enhanced);
         feed_warmup(&mut step, &[chest, hand], Point::ORIGIN);
 
         let mut t_ms = 1400_u64;
@@ -3022,7 +3105,7 @@ mod tests {
         // 1. Vigorous opposite-phase forward/backward gait arm swing (±0.35 m with 8° inward arc)
         //    on a 0.65 m forward step, returning to neutral at rest: must finish cleanly in 1 step.
         let mut step = StepMounting::default();
-        step.start(at(0));
+        step.start_with_algorithm(at(0), StepMountingAlgorithm::Enhanced);
         feed_warmup(&mut step, &[chest, left_hand, right_hand], Point::ORIGIN);
         let inward = 8.0_f32.to_radians().sin();
         for ms in (1400..=5000).step_by(20) {
@@ -3080,7 +3163,7 @@ mod tests {
         // 2. Dropping a raised controller straight backward (+0.35 m) while stepping forward (-0.55 m)
         //    leaves a 0.35 m net displacement mismatch (> 0.18 m) and must still prompt NeedMoreMovement.
         let mut drop_step = StepMounting::default();
-        drop_step.start(at(0));
+        drop_step.start_with_algorithm(at(0), StepMountingAlgorithm::Enhanced);
         feed_warmup(&mut drop_step, &[chest, right_hand], Point::ORIGIN);
         for ms in (1400..=5000).step_by(20) {
             let t = (ms - 1400) as f32 / 1000.0;
@@ -3173,9 +3256,11 @@ mod tests {
 
         for i in 0..70 {
             let t = at(20 + i * 20);
-            manager
-                .step_mounting
-                .observe_head(t, Point::new(0.0, 1.65, 0.0));
+            manager.step_mounting.observe_head_pose(
+                t,
+                Point::new(0.0, 1.65, 0.0),
+                Rotation::IDENTITY,
+            );
             manager.step_mounting.observe_tracker_acceleration(
                 2,
                 AccelerationSample {
@@ -3196,9 +3281,11 @@ mod tests {
             let a_cal = trackers[1]
                 .calibration
                 .world_acceleration(trackers[1].raw, 0.0, a_sensor);
-            manager
-                .step_mounting
-                .observe_head(at(ms), Point::new(0.0, 1.65, sz));
+            manager.step_mounting.observe_head_pose(
+                at(ms),
+                Point::new(0.0, 1.65, sz),
+                Rotation::IDENTITY,
+            );
             manager.step_mounting.observe_tracker_acceleration(
                 2,
                 AccelerationSample {
@@ -3234,7 +3321,7 @@ mod tests {
             Rotation::from_euler_yxz(0.0, 110.0_f32.to_radians(), 0.0);
 
         let mut step = StepMounting::default();
-        step.start(at(0));
+        step.start_with_algorithm(at(0), StepMountingAlgorithm::Enhanced);
         feed_warmup(
             &mut step,
             &[chest, left_arm, right_arm],
@@ -3357,7 +3444,7 @@ mod tests {
         ];
 
         let mut step = StepMounting::default();
-        step.start(at(0));
+        step.start_with_algorithm(at(0), StepMountingAlgorithm::Enhanced);
 
         // 1. First 3 HMD frames right after clicking Start (`preroll.len() < 4`) with immediate
         //    controller-click / arm-lift acceleration must NOT prematurely trigger Recording.
@@ -3508,7 +3595,7 @@ mod tests {
         ];
 
         let mut step = StepMounting::default();
-        step.start(at(0));
+        step.start_with_algorithm(at(0), StepMountingAlgorithm::Enhanced);
 
         // 1. Coalesced startup burst of 20 HMD frames all stamped within 20 ms (< 40 ms minimum
         //    preroll span) right after clicking Start must NOT prematurely trigger Recording.
@@ -3680,7 +3767,7 @@ mod tests {
         // while rocking HMD `-0.11 m` forward and `+0.06 m` back (`net = 0.05 m`, `path = 0.17 m`),
         // triggering `Recording` (33.3% progress bar), pauses 500 ms in T-pose, and then walks 0.75 m.
         let mut paused = StepMounting::default();
-        paused.start(at(0));
+        paused.start_with_algorithm(at(0), StepMountingAlgorithm::Enhanced);
         for ms in (0..600).step_by(20) {
             paused.observe_head(at(ms), Point::new(0.0, 1.65, 0.0));
             for &(bone, _) in &bones_and_yaws {
@@ -3757,7 +3844,7 @@ mod tests {
         // (`t = 0.6..1.35 s`) and begins walking `-0.95 m` forward at `t = 0.95..2.35 s` inside
         // a single continuous `Recording` segment.
         let mut cont = StepMounting::default();
-        cont.start(at(0));
+        cont.start_with_algorithm(at(0), StepMountingAlgorithm::Enhanced);
         for ms in (0..600).step_by(20) {
             cont.observe_head(at(ms), Point::new(0.0, 1.65, 0.0));
             for &(bone, _) in &bones_and_yaws {
@@ -3836,7 +3923,7 @@ mod tests {
         // simultaneous arm-raises spanning the ENTIRE `1.20 m` forward walk (`< 0.30 m` remaining after lift).
         for stride_secs in [1.30_f32, 2.20_f32] {
             let mut step = StepMounting::default();
-            step.start(at(0));
+            step.start_with_algorithm(at(0), StepMountingAlgorithm::Enhanced);
             for ms in (0..600).step_by(20) {
                 step.observe_head(at(ms), Point::new(0.0, 1.65, 0.0));
                 for &(bone, _) in &bones_and_yaws {
@@ -3960,7 +4047,7 @@ mod tests {
         // Must reject the unseparated arm segment (`NeedMoreMovement`) rather than slicing at `w0`
         // and accepting ~20 deg corrupted arm mounting!
         let mut step = StepMounting::default();
-        step.start(at(0));
+        step.start_with_algorithm(at(0), StepMountingAlgorithm::Enhanced);
         for ms in (0..800).step_by(20) {
             step.observe_head(at(ms), Point::new(0.0, 1.65, 0.0));
             for &(bone, _) in &bones_and_yaws {

@@ -394,7 +394,7 @@ export function parseUserProportionsSnapshot(raw: unknown): UserProportionsSnaps
       }
       stepMounting = {
         status: sm.status as StepMountingState["status"],
-        algorithm: sm.algorithm === "Quick" || sm.algorithm === "Classic" ? sm.algorithm : "Enhanced",
+        algorithm: sm.algorithm === "Enhanced" || sm.algorithm === "Classic" ? sm.algorithm : "Quick",
         attemptId: typeof sm.attemptId === "number" && Number.isSafeInteger(sm.attemptId) ? sm.attemptId : undefined,
         motion: typeof sm.motion === "string" && VALID_STEP_MOTIONS.has(sm.motion as StepMotion) ? sm.motion as StepMotion : undefined,
         retry: sm.retry === 1 ? 1 : 0,

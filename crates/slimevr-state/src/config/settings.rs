@@ -54,7 +54,7 @@ const SETTINGS_DEFAULTS: &str = r#"{
         "mountingResetAction":{"enabled":true,"delay":1.0,"bodyPart":"RIGHT_UPPER_LEG","method":"BOTH","taps":3},
         "tapsTrackersOverThreshold":1
     },
-    "resetsConfig": {"resetMountingFeet":false,"mountingFootYawDeg":15.0,"armsMountingResetMode":"BACK","yawResetSmoothTime":0.0,"saveMountingReset":false,"resetHmdAttitude":false,"autoLyingYawReset":true,"mountingMethod":"UNKNOWN","stepMountingAlgorithm":"ENHANCED"},
+    "resetsConfig": {"resetMountingFeet":false,"mountingFootYawDeg":15.0,"armsMountingResetMode":"BACK","yawResetSmoothTime":0.0,"saveMountingReset":false,"resetHmdAttitude":false,"autoLyingYawReset":true,"mountingMethod":"UNKNOWN","stepMountingAlgorithm":"QUICK"},
     "keybinds": [
         {"id":"FULL_RESET","binding":"CTRL+ALT+SHIFT+Y","delay":0.0},
         {"id":"YAW_RESET","binding":"CTRL+ALT+SHIFT+U","delay":0.0},
@@ -297,7 +297,7 @@ impl SettingsProfile {
     pub fn step_mounting_algorithm(&self) -> &str {
         self.field("resetsConfig", "stepMountingAlgorithm")
             .as_str()
-            .unwrap_or("ENHANCED")
+            .unwrap_or("QUICK")
     }
 
     pub fn constraint_mode(&self) -> &str {

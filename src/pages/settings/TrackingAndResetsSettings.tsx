@@ -462,7 +462,7 @@ export function ResetsSettings(props: SettingsFormProps) {
   const form = createSettingsForm(props);
   const t = props.store.t;
   const mountingMethod = () => form.value("mountingMethod") ?? "unknown";
-  const stepAlgorithm = () => form.value("stepMountingAlgorithm") ?? "enhanced";
+  const stepAlgorithm = () => form.value("stepMountingAlgorithm") ?? "quick";
   const stepMounting = () => mountingMethod() === "step";
   const armsMode = () => form.value("armsMountingResetMode") ?? "back";
   const poseMounting = () => mountingMethod() === "pose";
@@ -523,10 +523,10 @@ export function ResetsSettings(props: SettingsFormProps) {
             <View class="flex-row items-center justify-between gap-2 sm:justify-start">
               <Text class="min-w-0 flex-1 sm:flex-initial text-(length:--type-sm) font-semibold text-foreground">{t("settings-general-step_mounting_algorithm")}</Text>
               <SettingResetButton
-                modified={stepMounting() && stepAlgorithm() !== "enhanced"}
+                modified={stepMounting() && stepAlgorithm() !== "quick"}
                 disabled={!stepMounting() || form.disabled("stepMountingAlgorithm")}
                 label={form.resetLabel()}
-                onReset={() => form.set("stepMountingAlgorithm", "enhanced")}
+                onReset={() => form.set("stepMountingAlgorithm", "quick")}
               />
             </View>
             <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">{t("settings-general-step_mounting_algorithm-description")}</Text>

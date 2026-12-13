@@ -383,6 +383,7 @@ pub enum Command {
         tracker: TrackerKey,
         epoch: ProfileEpoch,
         mounting: Rotation<SensorSpace, BoneSpace>,
+        fixed: bool,
     },
     ForgetDevice {
         hardware_id: HardwareTrackerId,

@@ -119,8 +119,13 @@ impl Movement {
             .first()
             .zip(self.poses.last())
             .is_some_and(|(a, b)| {
-                a.rotation.angle_between(b.rotation)
-                    <= super::functional::return_limit(motion, self.excursion)
+                let limit = super::functional::return_limit(motion, self.excursion);
+                // A slow return can stay below the motion detector's 2° threshold.
+                self.poses
+                    .iter()
+                    .rev()
+                    .take_while(|p| recent(b.at, Some(p.at), HOLD))
+                    .all(|p| a.rotation.angle_between(p.rotation) <= limit)
             })
     }
 

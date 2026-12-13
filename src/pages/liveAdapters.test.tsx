@@ -11,7 +11,7 @@ function udpRow(slot: number, address: string, status: TrackerSummary["status"])
 }
 
 test("mounting uses the selected persistent ID, captured epoch and signed Y-axis quaternion", async () => {
-  const row = udpRow(6, "sensor", { kind: "Active", status: "Ok" });
+  let row = udpRow(6, "sensor", { kind: "Active", status: "Ok" });
   const commands: Extract<EngineCommand, { kind: "SetManualMounting" }>[] = [];
   let saved: number[] | null = null;
   const mounting = createLiveMountingAdapter({
@@ -21,11 +21,12 @@ test("mounting uses the selected persistent ID, captured epoch and signed Y-axis
   });
   expect(mounting.mountingYawDeg(row.key)).toBeNull();
   for (const yaw of [0, 90, -90, 135, -37.25]) {
-    await mounting.onSetMountingYaw({ tracker: row.key, epoch: 7, yawDeg: yaw });
+    const fixed = yaw > 0;
+    await mounting.onSetMountingYaw({ tracker: row.key, epoch: 7, yawDeg: yaw, fixed });
     const command = commands[commands.length - 1]!;
     const halfYaw = yaw * Math.PI / 360;
     expect(command).toEqual({
-      kind: "SetManualMounting", tracker: row.key, epoch: 7,
+      kind: "SetManualMounting", tracker: row.key, epoch: 7, fixed,
       rotationXyzw: [0, Math.sin(halfYaw), 0, Math.cos(halfYaw)],
     });
     // q and -q describe the same orientation, including after native f32 storage.
@@ -34,7 +35,9 @@ test("mounting uses the selected persistent ID, captured epoch and signed Y-axis
     expect(actual).not.toBeNull();
     expect(Math.abs(actual! - yaw)).toBeLessThan(0.00001);
   }
-  await expect(mounting.onSetMountingYaw({ tracker: row.key, epoch: null, yawDeg: 0 })).rejects.toThrow();
+  row = { ...row, mountingYawDeg: 0 };
+  expect(mounting.mountingYawDeg(row.key)).toBe(0);
+  await expect(mounting.onSetMountingYaw({ tracker: row.key, epoch: null, yawDeg: 0, fixed: true })).rejects.toThrow();
   expect(commands).toHaveLength(5);
 });
 

@@ -262,6 +262,9 @@ impl TrackingChecklist {
             if calibration.needs_full_reset {
                 steps[FullReset.index()].affected_trackers.push(tracker.key);
             }
+            if tracker.mounting_fixed {
+                continue;
+            }
             let is_foot = matches!(bone, Bone::LeftFoot | Bone::RightFoot);
             if is_foot {
                 has_foot_imu = true;

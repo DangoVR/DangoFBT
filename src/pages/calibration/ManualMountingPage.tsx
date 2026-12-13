@@ -1,6 +1,6 @@
 import { cleanup, computed, effect, Image, Scroll, signal, Text, token, View, type ViewRef } from "nsh";
 import { trackerKeyId, type ProfileEpoch, type TrackerKey, type TrackerKeyId, type Translate } from "../../store";
-import { Button, Card, Dialog, NumberInput } from "../../ui";
+import { Button, Card, Checkbox, Dialog, NumberInput } from "../../ui";
 import { controlMotion } from "../../ui/styles";
 import { CalibrationError, CalibrationLayout, createCalibrationAction, goBack, goNext, type CalibrationPageProps } from "./CalibrationLayout";
 
@@ -12,10 +12,10 @@ export interface ManualMountingUpdate {
   epoch: ProfileEpoch | null;
   /** SlimeVR's mounting yaw: back = 0°, left = +90°, right = −90°. */
   yawDeg: number;
+  fixed: boolean;
 }
 
 export interface ManualMountingPageProps extends CalibrationPageProps {
-  initialTracker?: TrackerKey;
   mountingYawDeg?: (tracker: TrackerKey) => number | null | undefined;
   onSetMountingYaw?: (event: ManualMountingUpdate) => void | Promise<void>;
   /** The shell's scoped controller input, with a release function for the picker. */
@@ -137,30 +137,35 @@ function OrientationWheel(props: {
 
 type EditTarget = { readonly tracker: TrackerKey; readonly epoch: ProfileEpoch | null };
 
-function MountingEditor(props: {
+export function MountingEditor(props: {
   target: EditTarget;
   label: string;
   yaw: number | null | undefined;
+  fixed: boolean;
+  individual?: boolean;
   t: Translate;
   bindGamepad?: MountingGamepadInput;
   onApply?: ManualMountingPageProps["onSetMountingYaw"];
   onClose: () => void;
 }) {
-  const draft = signal<number | null | undefined>(undefined);
+  const originalYaw = props.yaw ?? null;
+  const originalFixed = props.fixed;
+  const yaw = signal<number | null>(originalYaw);
+  const fixed = signal(originalFixed || props.individual === true);
   const action = createCalibrationAction();
-  const yaw = () => draft() === undefined ? props.yaw ?? null : draft() ?? null;
   const direction = computed(() => matchingDirection(yaw()));
   const valid = () => {
     const angle = yaw();
     return angle !== null && Number.isFinite(angle) && Math.abs(angle) <= 180;
   };
   const enabled = () => !!props.onApply && !action.busy();
+  const canApply = computed(() => enabled() && valid() && (yaw() !== originalYaw || fixed() !== originalFixed));
 
   async function apply() {
     const angle = yaw();
     const onApply = props.onApply;
-    if (!onApply || !valid() || angle === null || draft() === undefined) return;
-    if (await action.run(() => onApply({ tracker: props.target.tracker, epoch: props.target.epoch, yawDeg: angle }), props.t("calibration-mounting-manual-save_error"))) {
+    if (!onApply || !canApply() || angle === null) return;
+    if (await action.run(() => onApply({ ...props.target, yawDeg: angle, fixed: fixed() }), props.t("calibration-mounting-manual-save_error"))) {
       props.onClose();
     }
   }
@@ -173,7 +178,7 @@ function MountingEditor(props: {
       else if (enabled()) {
         const angle = yaw();
         const index = angle === null || !valid() ? 0 : orientationIndex(angle);
-        draft.set(wedges[(index + moves[input] + wedges.length) % wedges.length]!.yaw);
+        yaw.set(wedges[(index + moves[input] + wedges.length) % wedges.length]!.yaw);
       }
     });
     if (unbind) cleanup(unbind);
@@ -192,13 +197,21 @@ function MountingEditor(props: {
         <View class="gap-3 p-1">
           <Text role="header" class="font-semibold text-foreground">{props.t("mounting_selection_menu")}</Text>
           <Text class="text-muted-foreground">{props.label}</Text>
-          <OrientationWheel yaw={yaw()} disabled={!enabled()} t={props.t} onChange={(angle) => draft.set(angle)} />
+          <OrientationWheel yaw={yaw()} disabled={!enabled()} t={props.t} onChange={(angle) => yaw.set(angle)} />
           <Text class="self-center font-medium text-foreground" accessibilityLiveRegion="polite">
             {direction() ? props.t(`tracker-rotation-${direction()?.id}`) : yaw() === null ? props.t("calibration-mounting-manual-no_orientation") : props.t("tracker-rotation-custom")}
           </Text>
           <Text class="text-(length:--type-sm) text-muted-foreground">{props.t(props.bindGamepad ? "calibration-mounting-manual-gamepad_hint" : "calibration-mounting-manual-hint")}</Text>
           <Text class="font-medium text-foreground">{props.t("calibration-mounting-manual-custom_yaw")}</Text>
-          <NumberInput value={yaw()} min={-180} max={180} step={1} disabled={!enabled()} accessibilityLabel={props.t("calibration-mounting-manual-custom_yaw")} onChange={(event) => draft.set(event.value)} />
+          <NumberInput value={yaw()} min={-180} max={180} step={1} disabled={!enabled()} accessibilityLabel={props.t("calibration-mounting-manual-custom_yaw")} onChange={(event) => yaw.set(event.value)} />
+          <Checkbox
+            testID="mounting-fixed"
+            class="self-stretch"
+            label={props.t("calibration-mounting-manual-keep")}
+            checked={fixed()}
+            disabled={!enabled()}
+            onChange={(event) => fixed.set(event.checked)}
+          />
           <CalibrationError message={action.error()} />
           <View class="flex-row flex-wrap justify-end gap-2">
             <Button label={props.t("step_mounting-cancel")} disabled={action.busy()} onPress={props.onClose} />
@@ -207,7 +220,7 @@ function MountingEditor(props: {
               label={props.t("calibration-mounting-manual-apply")}
               variant="primary"
               busy={action.busy()}
-              disabled={!props.onApply || !valid() || draft() === undefined}
+              disabled={!canApply()}
               onPress={() => { void apply(); }}
             />
           </View>
@@ -222,7 +235,6 @@ export function ManualMountingPage(props: ManualMountingPageProps) {
   const target = signal<EditTarget | null>(null);
   const t = (key: string) => props.store.t(key);
   const keys = computed(() => props.store.trackerKeys().filter((key) => props.store.tracker(key)?.assignedBone != null));
-  let openInitial = true;
 
   function trackerLabel(key: TrackerKey | TrackerKeyId) {
     const tracker = props.store.tracker(key);
@@ -237,14 +249,6 @@ export function ManualMountingPage(props: ManualMountingPageProps) {
       : device?.hardwareId;
     return `${t(`body_part-${part}`)} · ${name ?? `Tracker ${tracker?.key.slot}`}`;
   }
-
-  effect(() => {
-    const initial = props.initialTracker;
-    if (openInitial && initial && props.store.tracker(initial)?.assignedBone && props.onSetMountingYaw) {
-      openInitial = false;
-      target.set({ tracker: initial, epoch: props.store.profileEpoch() });
-    }
-  });
 
   effect(() => {
     const active = target();
@@ -289,6 +293,7 @@ export function ManualMountingPage(props: ManualMountingPageProps) {
             target={active()}
             label={trackerLabel(active().tracker)}
             yaw={props.mountingYawDeg?.(active().tracker)}
+            fixed={props.store.tracker(active().tracker)?.mountingFixed === true}
             t={t}
             bindGamepad={props.bindGamepad}
             onApply={props.onSetMountingYaw}

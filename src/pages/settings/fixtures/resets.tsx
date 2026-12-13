@@ -14,7 +14,7 @@ mount(() => {
     formatRich: (_, key, args) => [{ kind: "Text", text: NativeI18n.format("en", key, args) }],
   });
   cleanup(() => store.dispose());
-  const values = signal<Partial<SettingValues>>({ mountingMethod: "pose", stepMountingAlgorithm: "enhanced" });
+  const values = signal<Partial<SettingValues>>({ mountingMethod: "pose", stepMountingAlgorithm: "quick" });
   const settings: SettingsBackend = {
     values,
     async set(key, value) {

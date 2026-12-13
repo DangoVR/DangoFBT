@@ -380,7 +380,36 @@ impl World {
         self.handoff.observed_boot_nonces.remove(&key);
     }
 
-    /// Clears all restart handoff entries (e.g. on `ClearMounting` or config import).
+    pub(super) fn handoff_clear_automatic_mounting(&mut self) {
+        let fixed = |id: &str| {
+            self.profiles
+                .devices
+                .trackers
+                .get(id)
+                .is_some_and(|config| config.mounting_fixed)
+        };
+        let handoff = &mut self.handoff;
+        handoff.pending_restore.retain(|id, _| fixed(id));
+        handoff.restored_boot_nonces.retain(|key, _| {
+            self.trackers
+                .get(*key)
+                .is_some_and(|row| row.mounting_fixed)
+        });
+        handoff.reboot_invalidated_ids.retain(|id| fixed(id));
+        let before = handoff.active_entries.len();
+        handoff.active_entries.retain(|id, _| fixed(id));
+        if handoff.active_entries.len() != before {
+            handoff.revision = handoff.revision.wrapping_add(1);
+        }
+        if handoff.active_entries.is_empty() {
+            handoff.floor_level_m = None;
+        }
+        if handoff.pending_restore.is_empty() {
+            self.handoff_clear_pending();
+        }
+    }
+
+    /// Clears all restart handoff entries on config import.
     pub(super) fn handoff_clear_all(&mut self) {
         self.handoff_clear_pending();
         self.handoff.restored_boot_nonces.clear();

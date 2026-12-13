@@ -1263,6 +1263,7 @@ knownDevices:
                 body_part: Some(Bone::Hip),
                 custom_name: None,
                 mounting_orientation: [0.0, 0.0, 0.0, 1.0],
+                mounting_fixed: false,
                 mounting_reset_orientation: Some([0.0, 1.0, 0.0, 0.0]),
                 full_reset_attitude: None,
                 heading_correction: None,

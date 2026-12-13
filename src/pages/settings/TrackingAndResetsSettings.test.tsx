@@ -9,6 +9,10 @@ test("Quick is available only for step mounting and replaces the previous algori
   expect(app.enabled(quick)).toBe(false);
   await app.press("id:mounting-method-step");
   expect(app.enabled(quick)).toBe(true);
+  expect(app.accessibility(quick)!.selected).toBe(true);
+  await app.press(guided);
+  expect(app.accessibility(guided)!.selected).toBe(true);
+  expect(app.accessibility(quick)!.selected).toBe(false);
   await app.press(quick);
   expect(app.accessibility(quick)!.selected).toBe(true);
   expect(app.accessibility(guided)!.selected).toBe(false);

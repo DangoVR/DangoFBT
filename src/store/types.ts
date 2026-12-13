@@ -161,6 +161,7 @@ export interface TrackerSummary {
   readonly continuousCalibrationYawDeg?: number | null;
   readonly continuousCalibrationSigmaDeg?: number | null;
   readonly mountingYawDeg?: number | null;
+  readonly mountingFixed?: boolean;
   readonly mountingMismatchDeg?: number | null;
   readonly dongleId?: string | null;
   readonly rotationDeg?: readonly [number, number, number] | null;
@@ -285,7 +286,7 @@ export type EngineCommand =
   | { readonly kind: "Reset"; readonly reset: ResetKind }
   | { readonly kind: "AssignTracker"; readonly tracker: TrackerKey; readonly epoch: ProfileEpoch; readonly bone: Bone | null }
   | { readonly kind: "ResetTrackerAssignments"; readonly epoch: ProfileEpoch }
-  | { readonly kind: "SetManualMounting"; readonly tracker: TrackerKey; readonly epoch: ProfileEpoch; readonly rotationXyzw: QuaternionXyzw }
+  | { readonly kind: "SetManualMounting"; readonly tracker: TrackerKey; readonly epoch: ProfileEpoch; readonly rotationXyzw: QuaternionXyzw; readonly fixed: boolean }
   | { readonly kind: "SetPauseTracking"; readonly paused: boolean }
   | { readonly kind: "SwitchSettingsProfile"; readonly profile: string }
   | { readonly kind: "SwitchUserProfile"; readonly profile: string }

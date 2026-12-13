@@ -273,6 +273,7 @@ fn import_config_applies_atomically_and_survives_save_and_profile_switch() {
         TrackerConfig {
             body_part: Some(Bone::Hip),
             custom_name: Some("Hip Puck".to_owned()),
+            mounting_fixed: false,
             mounting_orientation: [0.0, 0.0, 0.0, 1.0],
             mounting_reset_orientation: Some([0.0, 1.0, 0.0, 0.0]),
             full_reset_attitude: None,

@@ -191,6 +191,7 @@ impl World {
     pub(super) fn step_has_trackers(&self, at: MonoTime) -> bool {
         self.trackers.iter().any(|row| {
             row.assigned_bone.is_some()
+                && !row.mounting_fixed
                 && row.status == OK
                 && !row.fallback_active
                 && self
@@ -211,7 +212,8 @@ impl World {
             let Some(input) = self.inputs.get(&row.key) else {
                 return true;
             };
-            input.position.is_some()
+            row.mounting_fixed
+                || input.position.is_some()
                 || row.status != OK
                 || !fresh_rotation(input, at)
                 || self.calibration.resets.has_step_baseline(
@@ -282,6 +284,7 @@ impl World {
     pub(super) fn record_step_raw(&mut self, at: MonoTime, key: TrackerKey, sample: &RawSample) {
         let recorder = &mut self.calibration.step_recorder;
         if recorder.current.as_ref().is_some_and(|r| !r.truncated)
+            && self.calibration.resets.lifecycle() == ResetLifecycle::Running
             && let Some(bone) = self
                 .calibration
                 .step_cursors

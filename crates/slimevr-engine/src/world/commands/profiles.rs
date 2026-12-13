@@ -136,9 +136,9 @@ impl World {
             )
             .unwrap_or(std::time::Duration::ZERO),
             step_mounting_algorithm: match settings.step_mounting_algorithm() {
-                s if s.eq_ignore_ascii_case("quick") => StepMountingAlgorithm::Quick,
+                s if s.eq_ignore_ascii_case("enhanced") => StepMountingAlgorithm::Enhanced,
                 s if s.eq_ignore_ascii_case("classic") => StepMountingAlgorithm::Classic,
-                _ => StepMountingAlgorithm::Enhanced,
+                _ => StepMountingAlgorithm::default(),
             },
             auto_lying_yaw_reset: settings.auto_lying_yaw_reset(),
         };

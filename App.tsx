@@ -855,7 +855,6 @@ export function App(props: AppProps) {
     });
   }
 
-  const manualMountingTracker = signal<TrackerKey | undefined>(undefined);
   let sidebarViewportRef: NativeComponentRef | undefined;
   let scaledViewportRef: NativeComponentRef | undefined;
   let manualViewportRef: NativeComponentRef | undefined;
@@ -1035,7 +1034,7 @@ export function App(props: AppProps) {
             store={store}
             router={router}
             alonePage={handoff.alonePage}
-            quick={settings?.values?.()?.stepMountingAlgorithm === "quick"}
+            quick={(settings?.values?.()?.stepMountingAlgorithm ?? "quick") === "quick"}
             stepMounting={proportions?.stepMounting() ?? null}
             onCancelStepMounting={proportions?.onCancelStepMounting}
             openLogsDirectory={settings?.openLogsDirectory}
@@ -1051,7 +1050,6 @@ export function App(props: AppProps) {
           <ManualMountingPage
             store={store}
             router={router}
-            initialTracker={manualMountingTracker()}
             mountingYawDeg={mountingAdapter?.mountingYawDeg}
             onSetMountingYaw={mountingAdapter?.onSetMountingYaw}
             onBack={handoff.back}
@@ -1391,10 +1389,7 @@ export function App(props: AppProps) {
               />
             </If>
           )}
-          onManualMounting={(key) => {
-            manualMountingTracker.set(key);
-            router.navigate("/onboarding/mounting/manual");
-          }}
+          mounting={mountingAdapter}
         />
       );
     }

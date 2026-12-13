@@ -1026,14 +1026,14 @@ fn check_short_stride_revision(quick: bool) {
         )],
     );
     let _ = rig.advance(2, [command(2, Command::Reset(ResetKind::Full))]);
-    if quick {
+    if !quick {
         rig.advance(
             3,
             [command(
                 4,
                 Command::SetEngineSetting {
                     key: "stepMountingAlgorithm".into(),
-                    json: r#""quick""#.into(),
+                    json: r#""enhanced""#.into(),
                 },
             )],
         );
