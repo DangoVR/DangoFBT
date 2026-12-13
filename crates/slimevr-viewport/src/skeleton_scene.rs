@@ -149,7 +149,9 @@ pub(crate) enum MountPrimitive {
 }
 
 pub(crate) const MOUNT_OUTLINE_RADIUS: f32 = 2.15;
-const CASE_HALF_DEPTH: f32 = 0.009;
+const CASE_HALF_WIDTH: f32 = 0.0155;
+const CASE_HALF_HEIGHT: f32 = 0.020;
+const CASE_HALF_DEPTH: f32 = 0.0055;
 
 struct MountPlacement {
     center: Vec3,
@@ -241,8 +243,8 @@ pub(crate) fn draw_mounts(
             up,
         } = place_mount(pose, bone, mount, p);
         let view = sub(eye, center);
-        let width = scale(math::cross(up, outward), 0.031);
-        let height = scale(up, 0.024);
+        let width = scale(math::cross(up, outward), CASE_HALF_WIDTH);
+        let height = scale(up, CASE_HALF_HEIGHT);
         let depth = scale(outward, CASE_HALF_DEPTH);
         for (normal, a, b, paint) in [
             (width, height, depth, SIDE),
@@ -607,7 +609,8 @@ mod tests {
         pose.bones[arm] = pose.bones[LeftUpperLeg.index()];
         let lowered = place_mount(&pose, LeftUpperArm, 90.0, &p);
         assert_near(lowered.outward[0], -1.0);
-        assert_near(lowered.center[0], pose.bones[arm].head.0[0] - 0.053);
+        let contact = lowered.center[0] + CASE_HALF_DEPTH;
+        assert_near(contact, pose.bones[arm].head.0[0] - 0.044);
     }
 
     #[test]

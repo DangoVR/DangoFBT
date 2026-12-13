@@ -459,13 +459,18 @@ mod tests {
         let mut overlay = plain.clone();
         overlay_tracker_mounts(&pose, &camera, target, &mut overlay);
         assert_eq!(wire.pixels, overlay.pixels);
-        for color in [
-            [74, 231, 255, 255],
-            [255, 209, 71, 255],
-            [232, 240, 248, 255],
-            [97, 123, 155, 255],
-        ] {
+        for color in [[74, 231, 255, 255], [255, 209, 71, 255]] {
             assert!(wire.pixels.as_chunks::<4>().0.contains(&color));
+        }
+        // At full-body scale the outline can cover the entire 11 mm side face.
+        let mut close = OrbitCamera::default();
+        close.on_pinch(3.0);
+        let detail = render_skeleton_preview_rgba(&pose, &close, target);
+        for color in [[232, 240, 248, 255], [97, 123, 155, 255]] {
+            assert!(
+                detail.pixels.as_chunks::<4>().0.contains(&color),
+                "{color:?}"
+            );
         }
         pose.mounts[hip] = None;
         render_skeleton_preview_rgba_into(&pose, &camera, target, &mut wire);
