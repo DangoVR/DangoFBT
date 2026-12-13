@@ -104,15 +104,24 @@ impl Movement {
             || (!pose_only && recent(at, self.last, MAX_GAP) && recent(at, self.accel_motion, HOLD))
     }
 
-    pub(super) fn attempted(&self) -> bool {
-        self.excursion >= 4.0_f32.to_radians()
+    pub(super) fn attempted(&self, motion: super::StepMotion) -> bool {
+        // Repositioning a foot after the countdown must not consume the heel raise.
+        let threshold = if motion == super::StepMotion::Heels {
+            super::functional::MIN_EXCURSION
+        } else {
+            4.0_f32.to_radians()
+        };
+        self.excursion >= threshold
     }
 
-    pub(super) fn returned(&self) -> bool {
+    pub(super) fn returned(&self, motion: super::StepMotion) -> bool {
         self.poses
             .first()
             .zip(self.poses.last())
-            .is_some_and(|(a, b)| a.rotation.angle_between(b.rotation) < 4.0_f32.to_radians())
+            .is_some_and(|(a, b)| {
+                a.rotation.angle_between(b.rotation)
+                    <= super::functional::return_limit(motion, self.excursion)
+            })
     }
 
     pub(super) fn begin_action(&mut self, at: MonoTime) {

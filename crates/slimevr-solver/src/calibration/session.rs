@@ -492,12 +492,12 @@ impl StepMounting {
                 }
                 let m = &self.movement[bone.index()];
                 if m.active(at, true)
-                    || (!m.pose_fresh(at) && m.pose_available(at) && m.attempted())
+                    || (!m.pose_fresh(at) && m.pose_available(at) && m.attempted(motion))
                 {
                     return;
                 }
-                if m.pose_fresh(at) && m.attempted() {
-                    if !m.returned() {
+                if m.pose_fresh(at) && m.attempted(motion) {
+                    if !m.returned(motion) {
                         self.progress.bones[bone.index()] = Some(StepIssue::Moving);
                         return;
                     }
@@ -518,7 +518,7 @@ impl StepMounting {
             let m = &self.movement[i];
             let estimate = if m.gap || !m.pose_fresh(at) {
                 Err(StepIssue::Gap)
-            } else if m.active(at, true) || !m.returned() || !self.head_quiet(STAND_TIME) {
+            } else if m.active(at, true) || !m.returned(motion) || !self.head_quiet(STAND_TIME) {
                 Err(StepIssue::Moving)
             } else {
                 functional::estimate(&m.poses, bone, motion, reference)

@@ -11,11 +11,18 @@ const MAX_GAP: Duration = Duration::from_millis(120);
 pub(super) const MAX_REST_GAP: Duration = Duration::from_millis(400);
 pub(super) const MIN_RECORDING: Duration = Duration::from_millis(900);
 const MIN_SHIN_BEND: f32 = 8.0 * std::f32::consts::PI / 180.0;
-const MIN_EXCURSION: f32 = 12.0 * std::f32::consts::PI / 180.0;
+pub(super) const MIN_EXCURSION: f32 = 12.0 * std::f32::consts::PI / 180.0;
 const MIN_ACTIVE_SECONDS: f32 = 0.28;
 const MAX_RETURN: f32 = 4.0 * std::f32::consts::PI / 180.0;
 const MAX_HOLD_RMS: f32 = 1.5 * std::f32::consts::PI / 180.0;
 const MAX_HOLD_DRIFT: f32 = 2.0 * std::f32::consts::PI / 180.0;
+
+pub(super) fn return_limit(motion: StepMotion, peak: f32) -> f32 {
+    match motion {
+        StepMotion::Heels | StepMotion::Lean => (0.18 * peak).clamp(MAX_RETURN, 7_f32.to_radians()),
+        _ => MAX_RETURN,
+    }
+}
 
 enum AxisDirection {
     Unsigned,
@@ -30,16 +37,32 @@ pub(super) fn estimate(
     reference_yaw: Rotation<WorldSpace, WorldSpace>,
 ) -> Result<f32, StepIssue> {
     let direction = motion_direction(bone, motion).ok_or(StepIssue::Weak)?;
-    let first = samples.first().ok_or(StepIssue::Missing)?;
+    let initial = samples.first().ok_or(StepIssue::Missing)?;
     let last = samples.last().ok_or(StepIssue::Missing)?;
     let mut sparse = false;
-    for pair in samples.windows(2) {
+    let mut start_index = 0;
+    let mut resting = motion != StepMotion::Step;
+    for (i, pair) in samples.windows(2).enumerate() {
         let dt = pair[1].at.checked_since(pair[0].at).unwrap_or_default();
-        if dt.is_zero() || dt > MAX_REST_GAP {
+        if dt.is_zero() {
             return Err(StepIssue::Gap);
         }
-        sparse |= dt > MAX_GAP;
+        if resting && initial.rotation.angle_between(pair[1].rotation) > MAX_HOLD_DRIFT {
+            resting = false;
+        }
+        if dt > MAX_REST_GAP {
+            if !resting {
+                return Err(StepIssue::Gap);
+            }
+            // Rebuild the starting hold after a sleeping tracker wakes; never interpolate the gap.
+            start_index = i + 1;
+            sparse = false;
+        } else {
+            sparse |= dt > MAX_GAP;
+        }
     }
+    let samples = &samples[start_index..];
+    let first = &samples[0];
     if sparse {
         if motion == StepMotion::Step {
             return Err(StepIssue::Gap);
@@ -70,9 +93,6 @@ pub(super) fn estimate(
     let neutral = quiet_hold(samples, first.at, pre_end).ok_or(StepIssue::Moving)?;
     let returned = quiet_hold(samples, post_start, last.at).ok_or(StepIssue::Moving)?;
     let closure = neutral.angle_between(returned);
-    if closure > MAX_RETURN {
-        return Err(StepIssue::Moving);
-    }
 
     let shin_bend =
         motion == StepMotion::Bend && matches!(bone, Bone::LeftLowerLeg | Bone::RightLowerLeg);
@@ -93,6 +113,8 @@ pub(super) fn estimate(
     let mut zz = 0.0;
     let mut total = 0.0;
     let mut vertical = 0.0;
+    let mut twist_x = 0.0;
+    let mut twist_z = 0.0;
     for (a, b, dt) in clipped_segments(samples, pre_end, post_start) {
         for q in [a, b] {
             let v = delta(q);
@@ -101,6 +123,10 @@ pub(super) fn estimate(
             xz += v.0[0] * v.0[2] * weight;
             zz += v.0[2] * v.0[2] * weight;
             vertical += v.0[1] * v.0[1] * weight;
+            if shin_bend {
+                twist_x += v.0[0] * v.0[1] * weight;
+                twist_z += v.0[2] * v.0[1] * weight;
+            }
             total += v.length_sq() * weight;
         }
     }
@@ -111,15 +137,18 @@ pub(super) fn estimate(
     let angle = 0.5 * (2.0 * xz).atan2(xx - zz);
     let mut axis = Vector::new(angle.cos(), 0.0, angle.sin());
     let mut peak = 0.0_f32;
+    let mut peak_twist = 0.0_f32;
     for sample in samples {
         let v = delta(sample.rotation);
         // Near a half turn the shortest quaternion logarithm cannot retain excursion direction.
-        if v.length() > 170.0_f32.to_radians()
-            || (shin_bend && v.0[1].abs() > 12.0_f32.to_radians())
-        {
+        if v.length() > 170.0_f32.to_radians() {
             return Err(StepIssue::Inconsistent);
         }
+        peak_twist = peak_twist.max(v.0[1].abs());
         peak = peak.max(v.dot(axis).abs());
+    }
+    if closure > return_limit(motion, peak) || (closure > MAX_RETURN && eigenvalue < 0.95 * total) {
+        return Err(StepIssue::Moving);
     }
     // With planted heels, even a clear squat can rotate the shin much less than the thigh.
     let shallow_shin = shin_bend && peak < MIN_EXCURSION;
@@ -141,12 +170,24 @@ pub(super) fn estimate(
     } else {
         0.90
     };
-    let (axis_energy, max_vertical) = if shin_bend {
-        (xx + zz, 0.25 * (xx + zz))
-    } else {
-        (total, 0.10 * total)
-    };
-    if eigenvalue < min_purity * axis_energy || vertical > max_vertical {
+    if shin_bend {
+        let swing = xx + zz;
+        if eigenvalue < min_purity * swing {
+            return Err(StepIssue::Inconsistent);
+        }
+        if peak_twist > 12_f32.to_radians() || vertical > 0.25 * swing {
+            // A deep bend can drive axial twist. An independent pivot must not supply that evidence.
+            let coupling = twist_x * axis.0[0] + twist_z * axis.0[2];
+            if peak < 20_f32.to_radians()
+                || peak_twist > 18_f32.to_radians()
+                || eigenvalue < 0.95 * swing
+                || vertical > 0.36 * swing
+                || coupling * coupling < 0.95 * 0.95 * eigenvalue * vertical
+            {
+                return Err(StepIssue::Inconsistent);
+            }
+        }
+    } else if eigenvalue < min_purity * total || vertical > 0.10 * total {
         return Err(StepIssue::Inconsistent);
     }
 
@@ -497,6 +538,56 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn deep_bends_distinguish_coupled_twist_from_an_independent_pivot() {
+        for (bone, sign) in [(Bone::LeftLowerLeg, -1.0), (Bone::RightLowerLeg, 1.0)] {
+            let fit = |twist: f32, delay: f32| {
+                let samples = pose_recording(-1.1, 2.3, |t| {
+                    pitch(-26_f32.to_radians() * envelope(t))
+                        * crate::yaw_rotation(sign * twist.to_radians() * envelope(t - delay))
+                });
+                estimate(&samples, bone, StepMotion::Bend, crate::yaw_rotation(-1.1))
+            };
+            assert_yaw(fit(14.0, 0.0), 2.3);
+            assert_eq!(fit(14.0, 0.4), Err(StepIssue::Inconsistent));
+            assert_eq!(fit(17.0, 0.0), Err(StepIssue::Inconsistent));
+        }
+    }
+
+    #[test]
+    fn settled_return_scales_with_clear_heel_raises_and_hip_hinges_only() {
+        let fit = |bone, motion, peak: f32, end: f32| {
+            let samples = pose_recording(0.7, -0.6, |t| {
+                let offset = end * ((t - 1.5) / 1.0).clamp(0.0, 1.0);
+                pitch((-peak * envelope(t) + offset).to_radians())
+            });
+            estimate(&samples, bone, motion, crate::yaw_rotation(0.7))
+        };
+        for (bone, motion) in [
+            (Bone::RightFoot, StepMotion::Heels),
+            (Bone::Hip, StepMotion::Lean),
+        ] {
+            assert_yaw(fit(bone, motion, 44.0, 5.5), -0.6);
+            assert_eq!(fit(bone, motion, 20.0, 5.5), Err(StepIssue::Moving));
+            assert_eq!(fit(bone, motion, 52.0, -9.0), Err(StepIssue::Moving));
+        }
+        assert_eq!(
+            fit(Bone::LeftFoot, StepMotion::Step, 45.0, 5.5),
+            Err(StepIssue::Moving)
+        );
+    }
+
+    #[test]
+    fn a_long_idle_gap_requires_a_new_baseline_before_liftoff() {
+        let mut samples = pose_recording(0.0, 1.0, |t| pitch(-0.75 * envelope(t - 0.4)));
+        let fit =
+            |s: &[StepPose]| estimate(s, Bone::LeftFoot, StepMotion::Heels, Rotation::IDENTITY);
+        samples.retain(|p| !(20..500).contains(&p.at.as_duration().as_millis()));
+        assert_yaw(fit(&samples), 1.0);
+        samples.retain(|p| !(1200..1800).contains(&p.at.as_duration().as_millis()));
+        assert_eq!(fit(&samples), Err(StepIssue::Gap));
     }
 
     #[test]

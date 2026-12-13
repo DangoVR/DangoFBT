@@ -1747,6 +1747,47 @@ mod tests {
     }
 
     #[test]
+    fn adjusting_a_foot_does_not_spend_the_heel_raise_retry() {
+        let mut step = StepMounting::default();
+        step.start_with_trackers(
+            at(0),
+            StepMountingAlgorithm::Enhanced,
+            [(Bone::RightFoot, 1)],
+        );
+        let mut cue = None;
+        for ms in (0..=12_000).step_by(10) {
+            let t = ms as f32 * 0.001;
+            let (z, _) = smooth_step_kinematics(t - 0.7, 1.0, -0.6);
+            let p = step.progress();
+            assert_eq!(p.retry, 0);
+            if p.motion == StepMotion::Heels && p.prepare_seconds == 0 {
+                cue.get_or_insert(t);
+            }
+            let pitch = cue.map_or(0.0, |start| {
+                let dt = t - start;
+                let pulse = |d: f32| (std::f32::consts::PI * d.clamp(0.0, 1.0)).sin();
+                0.09 * pulse((dt - 0.3) / 0.3)
+                    - 0.75 * pulse((dt - 2.0) / 1.8)
+                    - 0.095 * (dt - 2.8).clamp(0.0, 1.0)
+            });
+            step.observe_head_pose(at(ms), Point::new(0.0, 1.65, z), Rotation::IDENTITY);
+            step.observe_tracker_pose(1, at(ms), flexion(-1.2, pitch));
+            step.advance(at(ms));
+            if step.status() == StepMountingStatus::Done {
+                break;
+            }
+        }
+        assert_eq!(step.status(), StepMountingStatus::Done);
+        let result = step.result(Bone::RightFoot).unwrap();
+        assert!(
+            result
+                .heading_alignment
+                .angle_between(crate::yaw_rotation(-1.2))
+                < 0.01
+        );
+    }
+
+    #[test]
     fn bend_retries_the_weak_side_once_without_accepting_transition_motion() {
         use Bone::{LeftLowerLeg, RightLowerLeg};
         for recover in [false, true] {
