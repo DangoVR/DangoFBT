@@ -437,17 +437,109 @@ struct LockedFootContact {
     world_anchor: Position,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct SkateContact {
     locked: Option<LockedFootContact>,
     locking_since: Option<MonoTime>,
     unlocking_since: Option<MonoTime>,
-    release: Option<(MonoTime, Displacement)>,
+    drift_since: Option<MonoTime>,
+    offset: Displacement,
+    motion_origin: Option<(MonoTime, Position, Orientation)>,
+    velocity: Displacement,
+    sliding: bool,
+}
+
+impl Default for SkateContact {
+    fn default() -> Self {
+        Self {
+            locked: None,
+            locking_since: None,
+            unlocking_since: None,
+            drift_since: None,
+            offset: Vector::ZERO,
+            motion_origin: None,
+            velocity: Vector::ZERO,
+            sliding: false,
+        }
+    }
 }
 
 const ANKLE_MULTIPLIER: f32 = 1.25;
 const ANGULAR_VEL_LOCK_THRESHOLD: f32 = 2.2;
 const ANGULAR_VEL_FAST_RELEASE: f32 = 4.5;
+const SOLE_LOCK_HEIGHT: f32 = 0.025;
+const SOLE_UNLOCK_HEIGHT: f32 = 0.040;
+const HOLD_RADIUS: f32 = 0.015;
+const MAX_DRAG: f32 = 0.080;
+const SLIDE_SPEED: f32 = 0.060;
+
+impl SkateContact {
+    fn observe_motion(
+        &mut self,
+        now: MonoTime,
+        ankle: Position,
+        rotation: Orientation,
+        local: Vector<BoneSpace>,
+    ) {
+        let (start, origin, initial_rotation) =
+            *self.motion_origin.get_or_insert((now, ankle, rotation));
+        let span = elapsed(now, start);
+        if span < 0.032 {
+            return;
+        }
+
+        // Compare the same sole point even when the lowest corner changes mid-stride.
+        let travel = (ankle - origin)
+            + (rotation.rotate_vector(local) - initial_rotation.rotate_vector(local));
+        let velocity = travel.project_xz().scale(span.recip());
+        self.sliding = self.velocity.length_sq() > SLIDE_SPEED * SLIDE_SPEED
+            && velocity.dot(self.velocity.normalize_or_zero()) > SLIDE_SPEED;
+        self.velocity = velocity;
+        self.motion_origin = Some((now, ankle, rotation));
+    }
+
+    fn update_offset(
+        &mut self,
+        now: MonoTime,
+        dt: f32,
+        ankle: Position,
+        rotation: Orientation,
+        strength: f32,
+    ) -> f32 {
+        let Some(lock) = &mut self.locked else {
+            if self.offset != Vector::ZERO {
+                self.offset = self.offset.scale((-dt / 0.055).exp());
+                if self.offset.length_sq() < 0.001 * 0.001 {
+                    self.offset = Vector::ZERO;
+                }
+            }
+            return 0.0;
+        };
+        let current = ankle + rotation.rotate_vector(lock.local_contact);
+        let error = (lock.world_anchor - current).project_xz();
+        let distance = error.length();
+        self.offset = error;
+        // Settle just inside the hold radius so noise cannot repeatedly restart recovery.
+        const SETTLED: f32 = 0.011;
+        if distance <= SETTLED || (distance <= HOLD_RADIUS && self.drift_since.is_none()) {
+            self.drift_since = None;
+            return distance;
+        }
+
+        let mut remaining = distance.min(MAX_DRAG);
+        if elapsed(now, *self.drift_since.get_or_insert(now)) >= 0.040 {
+            let rate =
+                remap(distance, HOLD_RADIUS, 0.040, 4.0, 7.0) * remap(strength, 0.0, 1.0, 1.2, 0.8);
+            remaining = (remaining * (-rate * dt).exp()).max(SETTLED);
+            if remaining <= SETTLED {
+                self.drift_since = None;
+            }
+        }
+        self.offset = error.scale(remaining / distance);
+        lock.world_anchor = current + self.offset;
+        distance
+    }
+}
 
 #[derive(Debug, Default)]
 pub(super) struct SkatingCorrection([SkateContact; 2]);
@@ -476,7 +568,6 @@ impl SkatingCorrection {
             strength,
         } = frame;
         let time = at.0;
-        let offset_limit = remap(strength, 0.0, 1.0, 0.12, 0.20);
         let accel_threshold = remap(strength, 0.0, 1.0, 0.5, 1.5);
         let lock_warmup = remap(strength, 0.0, 1.0, 0.150, 0.080);
         let release_warmup = remap(strength, 0.0, 1.0, 0.030, 0.050);
@@ -492,11 +583,8 @@ impl SkatingCorrection {
             let shin_bone = &bones[shin.index()];
             let thigh_y = (thigh.tail - thigh.head).normalize_or_zero().0[1];
             let shin_y = (shin_bone.tail - shin_bone.head).normalize_or_zero().0[1];
-            if thigh_y > -0.4 && shin_y > -0.4 {
-                contact.locked = None;
-                contact.locking_since = None;
-                contact.unlocking_since = None;
-                contact.release = None;
+            if targets[shin.index()].is_some() || (thigh_y > -0.4 && shin_y > -0.4) {
+                *contact = SkateContact::default();
                 continue;
             }
             let foot_index = foot.index();
@@ -525,36 +613,40 @@ impl SkatingCorrection {
             } else {
                 shin_bone.angular_velocity.length()
             };
-            let should_lock = sole_height <= 0.065 * hysteresis
+            contact.observe_motion(
+                time,
+                position,
+                foot_bone.rotation,
+                foot_contact.local_contact,
+            );
+            let distance = contact.update_offset(time, dt, position, foot_bone.rotation, strength);
+            let sliding_distance = if contact.sliding { distance } else { 0.0 };
+            let grounded = if contact.locked.is_some() {
+                sole_height <= SOLE_UNLOCK_HEIGHT && sliding_distance < HOLD_RADIUS
+            } else {
+                sole_height <= SOLE_LOCK_HEIGHT
+                    && contact.velocity.length_sq() <= SLIDE_SPEED * SLIDE_SPEED
+            };
+            let should_lock = grounded
                 && inputs[foot_index].acceleration.length() <= threshold * hysteresis
                 && ang_speed <= ANGULAR_VEL_LOCK_THRESHOLD * hysteresis;
 
-            if let Some(lock) = &mut contact.locked {
-                let current_anchor =
-                    position + foot_bone.rotation.rotate_vector(lock.local_contact);
-                let delta = (current_anchor - lock.world_anchor).project_xz();
-                let d = delta.length();
-                if d > offset_limit {
-                    lock.world_anchor = lock.world_anchor + delta.scale((d - offset_limit) / d);
-                }
-            }
-
-            let old_lock = contact.locked;
-            if should_lock != old_lock.is_some() {
+            if should_lock != contact.locked.is_some() {
                 if should_lock {
                     let started = *contact.locking_since.get_or_insert(time);
                     contact.unlocking_since = None;
                     if elapsed(time, started) > lock_warmup {
                         contact.locked = Some(LockedFootContact {
                             local_contact: foot_contact.local_contact,
-                            world_anchor: current_world_contact,
+                            world_anchor: current_world_contact + contact.offset,
                         });
                         contact.locking_since = None;
                     }
                 } else {
                     let started = *contact.unlocking_since.get_or_insert(time);
                     contact.locking_since = None;
-                    let fast_release = sole_height > 0.09
+                    let fast_release = sole_height > 0.060
+                        || sliding_distance >= MAX_DRAG
                         || inputs[foot_index].acceleration.length() > threshold * 2.5
                         || ang_speed > ANGULAR_VEL_FAST_RELEASE;
                     let effective_warmup = if fast_release {
@@ -564,6 +656,7 @@ impl SkatingCorrection {
                     };
                     if elapsed(time, started) > effective_warmup {
                         contact.locked = None;
+                        contact.drift_since = None;
                         contact.unlocking_since = None;
                     }
                 }
@@ -572,35 +665,8 @@ impl SkatingCorrection {
                 contact.unlocking_since = None;
             }
 
-            if let Some((start, offset)) = &mut contact.release {
-                let length = offset.length();
-                let distance = remap(length, 0.01, 0.1, 0.05, 1.0);
-                let speed = foot_bone.linear_velocity.project_xz().length();
-                let duration_speed = 2.0 * (elapsed(time, *start) / 0.7).min(1.0);
-                let remaining = length - (speed + duration_speed) * distance * dt.min(1.0);
-                if remaining > 0.001 {
-                    *offset = offset.scale(remaining / length);
-                } else {
-                    contact.release = None;
-                }
-            }
-            if let Some(locked) = old_lock.filter(|_| contact.locked.is_none()) {
-                let current_anchor =
-                    position + foot_bone.rotation.rotate_vector(locked.local_contact);
-                let lock_shift = (locked.world_anchor - current_anchor).project_xz();
-                let existing_offset = contact.release.map_or(Vector::ZERO, |(_, offset)| offset);
-                contact.release = Some((time, lock_shift + existing_offset));
-            }
-            let offset = contact.release.map(|(_, offset)| offset);
-            if contact.locked.is_some() || offset.is_some() {
-                let base_pos = if let Some(lock) = contact.locked {
-                    let current_anchor =
-                        position + foot_bone.rotation.rotate_vector(lock.local_contact);
-                    position + (lock.world_anchor - current_anchor).project_xz()
-                } else {
-                    position
-                };
-                targets[shin.index()] = Some(base_pos + offset.unwrap_or(Vector::ZERO));
+            if contact.locked.is_some() || contact.offset != Vector::ZERO {
+                targets[shin.index()] = Some(position + contact.offset);
             }
         }
     }
@@ -727,10 +793,157 @@ mod tests {
         targets[i] = None;
         skating.apply(&mut targets, &geometry, &inputs, &pose, frame(162));
         assert!(skating.0[0].locked.is_none());
-        assert!((targets[i].expect("release starts from last lock").0[0]).abs() < 1e-6);
+        let released = targets[i].expect("release starts near the last lock").0[0];
+        assert!(released.abs() < 0.002);
         targets[i] = None;
         skating.apply(&mut targets, &geometry, &inputs, &pose, frame(224));
-        assert!(targets[i].expect("release still smoothing").0[0] > 0.0);
+        assert!(targets[i].expect("release still smoothing").0[0] > released);
+    }
+
+    fn skate_step(
+        skating: &mut SkatingCorrection,
+        frame: SkatingFrame,
+        x: f32,
+        height: f32,
+        target: Option<Position>,
+    ) -> Option<Position> {
+        let [thigh, shin, foot] = LEGS[0];
+        let mut pose = [BoneState::DEFAULT; BONE_COUNT];
+        let ankle = Point::new(x, SkeletonProportions::DEFAULT.foot_distance + height, 0.0);
+        pose[thigh.index()].head = Point::new(0.0, 1.0, 0.0);
+        pose[thigh.index()].tail = Point::new(0.0, 0.5, 0.0);
+        pose[shin.index()].head = pose[thigh.index()].tail;
+        pose[shin.index()].tail = ankle;
+        pose[foot.index()].head = ankle;
+        let mut targets = [None; BONE_COUNT];
+        targets[shin.index()] = target;
+        skating.apply(
+            &mut targets,
+            &default_geometry(),
+            &[InputSample::default(); BONE_COUNT],
+            &pose,
+            frame,
+        );
+        targets[shin.index()]
+    }
+
+    #[test]
+    fn skating_holds_small_drift_and_settles_without_an_acceleration_spike() {
+        for step in [2, 4, 10, 20] {
+            for shift in [0.012, 0.030, 0.050, 0.080, 0.120] {
+                let mut skating = SkatingCorrection::default();
+                let mut last = 0.0;
+                let mut settled = None;
+                for ms in (0..=700).step_by(step) {
+                    let mut tick = frame(ms);
+                    tick.dt = step as f32 / 1000.0;
+                    let raw = if ms < 200 { 0.0 } else { shift };
+                    let target = skate_step(&mut skating, tick, raw, 0.0, None);
+                    if ms < 200 {
+                        continue;
+                    }
+                    let x = target.expect("foot remains planted").0[0];
+                    assert!(x >= last - 1e-6 && x <= raw + 1e-6);
+                    assert!(raw - x <= 0.08001);
+                    if shift < 0.015 {
+                        assert!(x.abs() < 1e-6);
+                    } else if ms == 200 {
+                        assert!(raw - x > 0.015);
+                    }
+                    if raw - x <= 0.015 {
+                        settled.get_or_insert(ms - 200);
+                    }
+                    last = x;
+                }
+                assert!(
+                    shift - last <= 0.015,
+                    "step={step} ms shift={shift} residual={}",
+                    shift - last
+                );
+                eprintln!(
+                    "step={step} ms shift={shift} m settled={} ms residual={} m",
+                    settled.unwrap(),
+                    shift - last
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn skating_follows_a_slow_slide_and_relocks_only_after_stopping() {
+        for start in [0_u64, 200] {
+            let mut skating = SkatingCorrection::default();
+            for ms in (0..=start + 800).step_by(4) {
+                let mut tick = frame(ms);
+                tick.dt = 0.004;
+                let x = ms.saturating_sub(start).min(600) as f32 * 0.0001;
+                let target = skate_step(&mut skating, tick, x, 0.0, None);
+                if ms == 196 && start > 0 {
+                    assert!(target.is_some());
+                }
+                if (start + 400..=start + 600).contains(&ms) {
+                    assert!(skating.0[0].locked.is_none());
+                    assert!(target.is_none_or(|p| (p.0[0] - x).abs() < 0.002));
+                }
+            }
+            assert!(skating.0[0].locked.is_some());
+        }
+    }
+
+    #[test]
+    fn skating_uses_sole_clearance_and_does_not_stack_releases() {
+        let mut skating = SkatingCorrection::default();
+        for ms in (0..=600).step_by(2) {
+            let height = match ms {
+                0..=160 | 300..=350 => 0.035,
+                352..=400 => 0.050,
+                _ => 0.020,
+            };
+            let x = if ms < 350 { 0.0 } else { 0.05 };
+            let target = skate_step(&mut skating, frame(ms), x, height, None);
+            if ms <= 160 {
+                assert!(target.is_none());
+            } else if ms == 350 {
+                assert!(target.unwrap().0[0].abs() < 1e-6);
+            } else if ms == 400 || ms == 516 {
+                assert!(skating.0[0].locked.is_none());
+            } else if ms >= 518 {
+                let remaining = x - target.unwrap().0[0];
+                assert!(skating.0[0].locked.is_some());
+                assert!((0.002..0.007).contains(&remaining), "remaining={remaining}");
+            }
+        }
+    }
+
+    #[test]
+    fn skating_yields_to_positional_ankles_without_losing_floor_clip() {
+        let mut skating = SkatingCorrection::default();
+        for ms in [0, 120, 122] {
+            skate_step(
+                &mut skating,
+                frame(ms),
+                if ms == 122 { 0.06 } else { 0.0 },
+                0.0,
+                None,
+            );
+        }
+        let measured = Point::new(0.3, 0.01, -0.1);
+        let mut targets = [None; BONE_COUNT];
+        let shin = LEGS[0][1].index();
+        targets[shin] = skate_step(&mut skating, frame(124), 0.06, 0.0, Some(measured));
+        assert_eq!(targets[shin], Some(measured));
+        floor_clip(
+            &mut targets,
+            &default_geometry(),
+            &[InputSample::default(); BONE_COUNT],
+            &[BoneState::DEFAULT; BONE_COUNT],
+            0.0,
+            0.0,
+        );
+        let clipped = targets[shin].unwrap();
+        assert!((clipped - measured).project_xz().length() < 1e-6);
+        assert!(clipped.0[1] > measured.0[1]);
+        assert!(skate_step(&mut skating, frame(126), 0.06, 0.0, None).is_none());
     }
 
     #[test]
@@ -816,11 +1029,14 @@ mod tests {
 
         // Single accel spike at t=700ms followed by rest must clear unlocking_since.
         inputs[foot.index()].acceleration = Vector::X.scale(10.0);
+        targets = [None; BONE_COUNT];
         skating.apply(&mut targets, &geometry, &inputs, &pose, frame(700));
         inputs[foot.index()].acceleration = Vector::ZERO;
+        targets = [None; BONE_COUNT];
         skating.apply(&mut targets, &geometry, &inputs, &pose, frame(710));
         // Another single-frame spike at t=1000ms must NOT instantly unlock.
         inputs[foot.index()].acceleration = Vector::X.scale(10.0);
+        targets = [None; BONE_COUNT];
         skating.apply(&mut targets, &geometry, &inputs, &pose, frame(1000));
         assert!(skating.0[0].locked.is_some());
     }
@@ -849,7 +1065,10 @@ mod tests {
 
         // A 5.0 m/s^2 lift must unlock the support foot instead of being pinned by an unbounded multiplier.
         inputs[LEGS[0][2].index()].acceleration = Vector::X.scale(5.0);
+        targets = [None; BONE_COUNT];
         skating.apply(&mut targets, &geometry, &inputs, &pose, frame(130));
+        assert!(skating.0[0].locked.is_some());
+        targets = [None; BONE_COUNT];
         skating.apply(&mut targets, &geometry, &inputs, &pose, frame(180));
         assert!(skating.0[0].locked.is_none());
     }
@@ -882,7 +1101,10 @@ mod tests {
         assert!(skating.0[0].locked.is_some());
 
         pose[foot.index()].angular_velocity = Vector::Y.scale(5.0);
+        targets = [None; BONE_COUNT];
         skating.apply(&mut targets, &geometry, &inputs, &pose, frame(340));
+        assert!(skating.0[0].locked.is_some());
+        targets = [None; BONE_COUNT];
         skating.apply(&mut targets, &geometry, &inputs, &pose, frame(365));
         assert!(skating.0[0].locked.is_none());
     }

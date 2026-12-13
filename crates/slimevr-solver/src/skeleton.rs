@@ -960,6 +960,47 @@ mod tests {
     }
 
     #[test]
+    fn skating_lock_releases_knees_and_ankles_after_a_lateral_head_shift() {
+        let mut corrected = solver();
+        let mut baseline = solver();
+        corrected.options.skating_correction = true;
+        let dt = Duration::from_millis(4);
+        let standing = Point::new(0.0, corrected.eye_height, 0.0);
+        for solver in [&mut corrected, &mut baseline] {
+            for bone in LEGS.into_iter().flatten() {
+                solver.set_rotation(bone, pose_time(0), Orientation::IDENTITY);
+            }
+            for ms in (0..200).step_by(4) {
+                solver.set_position(Bone::Head, standing);
+                solver.step(pose_time(ms), dt);
+            }
+            solver.set_position(Bone::Head, standing + Vector::X.scale(0.07));
+        }
+
+        let expected = baseline.step(pose_time(200), dt);
+        let initial = corrected.step(pose_time(200), dt);
+        for [_, shin, _] in LEGS {
+            let lag = expected[shin.index()].tail.0[0] - initial[shin.index()].tail.0[0];
+            assert!(lag > 0.015, "{shin:?} initial ankle lag: {lag} m");
+        }
+
+        for ms in (204..=700).step_by(4) {
+            corrected.step(pose_time(ms), dt);
+        }
+        for [thigh, shin, _] in LEGS {
+            for bone in [thigh, shin] {
+                let error = corrected.latest()[bone.index()]
+                    .tail
+                    .distance(expected[bone.index()].tail);
+                assert!(
+                    error <= 0.015,
+                    "{bone:?} tail error after 500 ms: {error} m"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn upper_legs_twist_preserves_fk_ik_geometry() {
         let mut baseline = solver();
         let mut twisted = solver();
