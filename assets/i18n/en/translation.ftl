@@ -1608,17 +1608,17 @@ onboarding-automatic_mounting-done-restart = Try again
 onboarding-automatic_mounting-mounting_reset-title = Mounting Calibration
 onboarding-automatic_mounting-mounting_reset-step-0 =
     Bend your knees and lean slightly forward like a skier. { $feet ->
-        [tiptoe] Raise both heels, keeping your toes on the floor.
-       *[flat] Keep both heels on the floor.
+        [tiptoe] Lift both heels, toes on the floor.
+       *[flat] Keep both heels down.
     } { $arms ->
-        [forward] Extend both arms straight forward at shoulder height.
-        [tpose_up] Extend both arms out to the sides at shoulder height.
-        [tpose_down] Let your arms hang down at your sides.
-       *[back] Draw your upper arms behind you and bend your elbows so your forearms point forward.
+        [forward] Reach straight ahead at shoulder height.
+        [tpose_up] Stretch your arms out to the sides at shoulder height.
+        [tpose_down] Let your arms hang at your sides.
+       *[back] Pull your elbows back and point your forearms forward.
     }
 onboarding-automatic_mounting-mounting_reset-step-1 = 2. Press the "Mounting calibration" button and wait for 3 seconds before the trackers' mounting orientations will reset.
 
-onboarding-automatic_mounting-mounting_reset-feet-step-0 = Point both feet forward. Lift your heels and keep your toes on the floor. You can also do this seated in a chair.
+onboarding-automatic_mounting-mounting_reset-feet-step-0 = Look straight ahead. Place your feet hip-width apart, toes forward. Lift both heels, keeping your toes on the floor. You can also sit in a chair.
 onboarding-automatic_mounting-mounting_reset-feet-step-1 = 2. Press the "Feet calibration" button and wait for 3 seconds before the trackers' mounting orientations will reset.
 
 onboarding-automatic_mounting-preparation-title = Preparation
@@ -2332,7 +2332,10 @@ calibration-mounting-blocker-full_reset = Stand upright, look straight ahead, an
 calibration-mounting-blocker-no_trackers = Connect and assign at least one active tracker before calibrating mounting.
 calibration-mounting-blocker-positional_head = Step mounting requires a headset or head tracker with position tracking.
 calibration-mounting-auto_hint = Start the countdown and hold the pose until it ends.
-calibration-mounting-example = Example
+calibration-mounting-front = Front
+calibration-mounting-side = Side
+calibration-mounting-feet_detail = Foot close-up
+calibration-mounting-alignment = Look straight ahead. Keep your feet hip-width apart and your knees the same distance apart, pointing in the direction of your toes.
 calibration-mounting-live = Your pose
 calibration-mounting-step_hint = Stand still and face forward before starting. Take one step straight ahead, stop, and hold still while your tracker orientations are calculated.
 calibration-mounting-step_start = Start step mounting

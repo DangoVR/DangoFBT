@@ -21,10 +21,10 @@ export function goNext(props: CalibrationPageProps, fallback: RouteId) {
   else props.router.navigate(props.alonePage ? "/" : fallback);
 }
 
-export function CalibrationLayout(props: { title: string; description?: string; children?: JSX.Element }) {
+export function CalibrationLayout(props: { title: string; description?: string; wide?: boolean; children?: JSX.Element }) {
   return (
     <Scroll class="flex-1">
-      <View class="w-full max-w-3xl self-center gap-5 p-4">
+      <View class={`w-full ${props.wide ? "max-w-6xl" : "max-w-3xl"} self-center gap-5 p-4`}>
         <View class="gap-2">
           <Text role="header" class="text-(length:--type-xl) font-semibold text-foreground">{props.title}</Text>
           <If when={props.description}>

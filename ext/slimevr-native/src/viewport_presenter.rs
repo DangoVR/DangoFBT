@@ -1,10 +1,12 @@
 //! Viewport state shared by the platform presenters, with no NSH or QuickJS dependency.
 
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use slimevr_domain::{BONE_COUNT, PoseFrame};
 use slimevr_host::EngineHandle;
 use slimevr_state::TrackerSummary;
+use slimevr_viewport::camera::{GuideView, OrbitCamera};
 pub use slimevr_viewport::frame::{ViewportMemoryBudget, ViewportRenderPath, ViewportTargetSpec};
 use slimevr_viewport::guide::GuideMotion;
 use slimevr_viewport::{CameraPreset, ImuModelKind, SkeletonStyle, StagedSkeletonPose};
@@ -203,6 +205,36 @@ impl Default for ViewportPreferences {
     }
 }
 
+#[derive(Debug)]
+struct GuideRun {
+    id: u64,
+    motion: GuideMotion,
+    start: Instant,
+}
+
+impl GuideRun {
+    fn join(id: u64, motion: GuideMotion, now: Instant) -> Arc<Self> {
+        // Surfaces may render their first frames on different ticks of the same replay.
+        static RUNS: Mutex<Vec<Weak<GuideRun>>> = Mutex::new(Vec::new());
+        let mut runs = RUNS.lock().unwrap_or_else(|err| err.into_inner());
+        runs.retain(|run| run.strong_count() != 0);
+        if let Some(run) = runs
+            .iter()
+            .filter_map(Weak::upgrade)
+            .find(|run| run.id == id && run.motion == motion)
+        {
+            return run;
+        }
+        let run = Arc::new(Self {
+            id,
+            motion,
+            start: now,
+        });
+        runs.push(Arc::downgrade(&run));
+        run
+    }
+}
+
 /// Owns presenter-local pose staging and fences obsolete surface work.
 #[derive(Debug, Default)]
 pub struct ViewportPresenter {
@@ -212,6 +244,9 @@ pub struct ViewportPresenter {
     last_refresh: Option<Instant>,
     staged: Option<StagedSkeletonPose>,
     guide: Option<GuideMotion>,
+    guide_view: GuideView,
+    guide_run: Option<u64>,
+    shared_run: Option<Arc<GuideRun>>,
     guide_playing: bool,
     guide_started: Option<Instant>,
 }
@@ -244,9 +279,42 @@ impl ViewportPresenter {
         }
         self.guide = motion;
         self.staged = None;
+        self.reset_guide_clock();
+        true
+    }
+
+    pub(crate) fn set_guide_view(&mut self, name: Option<&str>) -> bool {
+        let view = match name {
+            Some("front") => GuideView::Front,
+            Some("side") => GuideView::Side,
+            Some("feet") => GuideView::Feet,
+            _ => GuideView::ThreeQuarter,
+        };
+        if self.guide_view == view {
+            return false;
+        }
+        self.guide_view = view;
+        self.guide.is_some()
+    }
+
+    pub(crate) fn guide_camera(&self) -> OrbitCamera {
+        OrbitCamera::new_guide(self.guide_view)
+    }
+
+    pub(crate) fn set_guide_run(&mut self, id: Option<f64>) -> bool {
+        let run = id.map(|id| id as u64).filter(|&id| id > 0);
+        if self.guide_run == run {
+            return false;
+        }
+        self.guide_run = run;
+        self.reset_guide_clock();
+        self.guide.is_some()
+    }
+
+    fn reset_guide_clock(&mut self) {
+        self.shared_run = None;
         self.guide_started = None;
         self.last_refresh = None;
-        true
     }
 
     pub(crate) fn set_guide_playing(&mut self, playing: bool) -> bool {
@@ -254,8 +322,7 @@ impl ViewportPresenter {
             return false;
         }
         self.guide_playing = playing;
-        self.guide_started = None;
-        self.last_refresh = None;
+        self.reset_guide_clock();
         true
     }
 
@@ -275,7 +342,14 @@ impl ViewportPresenter {
         }
         self.last_refresh = Some(now);
         let phase = if self.guide_playing {
-            let start = *self.guide_started.get_or_insert(now);
+            let start = match self.guide_run {
+                Some(id) => {
+                    self.shared_run
+                        .get_or_insert_with(|| GuideRun::join(id, motion, now))
+                        .start
+                }
+                None => *self.guide_started.get_or_insert(now),
+            };
             (now.saturating_duration_since(start).as_secs_f32() / 4.8).min(1.0)
         } else {
             motion.key_phase()
@@ -526,6 +600,55 @@ mod tests {
         );
         assert!(presenter.set_guide_motion(None));
         assert!(presenter.staged_pose(generation).is_none());
+    }
+
+    #[test]
+    fn sibling_guides_join_the_same_replay_without_linking_other_runs() {
+        let now = Instant::now();
+        let mut front = ViewportPresenter::default();
+        front.set_guide_view(Some("front"));
+        front.set_guide_run(Some(1.0));
+        front.set_guide_motion(Some("PoseSideTiptoe"));
+        front.set_guide_playing(true);
+        assert_eq!(
+            front.guide_camera(),
+            OrbitCamera::new_guide(GuideView::Front)
+        );
+        front.refresh_guide(now);
+
+        let mut side = ViewportPresenter::default();
+        side.set_guide_playing(true);
+        side.set_guide_motion(Some("PoseSideTiptoe"));
+        assert!(side.set_guide_view(Some("side")));
+        side.set_guide_run(Some(1.0));
+        let later = now + Duration::from_secs(1);
+        side.refresh_guide(later);
+        assert!(
+            !side
+                .staged
+                .unwrap()
+                .visually_matches(&front.staged.unwrap())
+        );
+        front.refresh_guide(later);
+        assert!(
+            side.staged
+                .unwrap()
+                .visually_matches(&front.staged.unwrap())
+        );
+
+        assert!(side.set_guide_run(Some(2.0)));
+        side.refresh_guide(later);
+        assert!(
+            !side
+                .staged
+                .unwrap()
+                .visually_matches(&front.staged.unwrap())
+        );
+        assert!(side.set_guide_view(None));
+        assert_eq!(
+            side.guide_camera(),
+            OrbitCamera::new_guide(GuideView::ThreeQuarter)
+        );
     }
 
     fn pose(sequence: u64) -> PoseFrame {

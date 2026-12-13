@@ -82,6 +82,7 @@ impl GuideMotion {
         let mut hip =
             Point::<WorldSpace>::new(0.0, RIG.upper_leg + RIG.lower_leg + RIG.foot_distance, 0.0);
         let mut torso = Turn::IDENTITY;
+        let mut level_gaze = false;
         let mut foot = Turn::IDENTITY;
         match self {
             Self::Stand | Self::Arms | Self::Heels | Self::PoseFeet => {}
@@ -108,6 +109,7 @@ impl GuideMotion {
                 hip.0[1] -= 0.19 * amount;
                 hip.0[2] += 0.115 * amount;
                 torso = pitch(-0.25 * amount);
+                level_gaze = self != Self::Bend;
             }
             Self::Lean | Self::HingeShift => {
                 let angle = if self == Self::Lean {
@@ -180,6 +182,7 @@ impl GuideMotion {
                         .rotate_vector(RIG.head_offset(bone).into_space())
             });
             let rotation = match bone {
+                Bone::Head if level_gaze => Turn::IDENTITY,
                 Bone::LeftUpperLeg => legs[0][0],
                 Bone::LeftLowerLeg => legs[0][1],
                 Bone::RightUpperLeg => legs[1][0],
@@ -267,6 +270,20 @@ mod tests {
                 assert!(toes[0].min(toes[1]).abs() < 1e-5);
                 if clip != Step {
                     assert!(toes[0].max(toes[1]).abs() < 1e-5);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mounting_keeps_the_gaze_level_and_knees_in_line_with_the_feet() {
+        for clip in MOUNTING {
+            for phase in [0.0, 0.25, 0.5, 1.0] {
+                let bones = clip.sample(phase).bones;
+                assert_eq!(bones[Head.index()].rotation, Turn::IDENTITY);
+                for bone in [LeftLowerLeg, RightLowerLeg, LeftFoot, RightFoot] {
+                    let joint = bones[bone.index()].head.0;
+                    assert!((joint[0].abs() - RIG.hips_width * 0.5).abs() < 1e-5);
                 }
             }
         }

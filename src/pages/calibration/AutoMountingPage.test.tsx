@@ -5,15 +5,19 @@ const fixture = "../../test/fixtures/poseMounting.tsx";
 test("The skier follows the configured arms and heels and holds still during mounting", async () => {
   const app = await open(fixture, { width: 900, height: 800, platform: "linux", reducedMotion: true, host: {} });
   await app.waitFor("id:motion-guide-keyframes-PoseBack");
-  const example = app.layout("id:step-motion-guide")!;
+  const front = app.layout("id:guide-view-front")!;
+  const side = app.layout("id:guide-view-side")!;
   const live = app.layout("id:pose-live")!;
-  expect(example.x + example.width).toBeLessThanOrEqual(live.x);
-  expect(example.clipped).toBe(false);
+  expect(front.x + front.width).toBeLessThanOrEqual(side.x);
+  expect(side.x + side.width).toBeLessThanOrEqual(live.x);
+  expect(front.width / front.height).toBeGreaterThanOrEqual(1.1);
+  expect(side.clipped).toBe(false);
   for (const armsPose of ["Back", "Forward", "Side"]) {
     for (const mountingFeet of [false, true]) {
       await app.host.send("settings", { armsPose, mountingFeet });
       await app.waitFor(`id:motion-guide-keyframes-Pose${armsPose}${mountingFeet ? "Tiptoe" : ""}`);
       expect(app.shows("id:pose-feet")).toBe(!mountingFeet);
+      expect(app.shows("id:guide-view-feet")).toBe(mountingFeet);
     }
   }
   await app.press("id:replay-motion-guide-PoseSideTiptoe");
@@ -23,6 +27,7 @@ test("The skier follows the configured arms and heels and holds still during mou
   await app.press("id:start-pose-mounting-countdown");
   await app.press("id:mounting-prep-full-reset");
   await app.waitFor("id:motion-guide-keyframes-Stand");
+  expect(app.shows("id:guide-view-feet")).toBe(false);
   await app.press("id:mounting-prep-full-reset");
   await app.waitFor("id:motion-guide-keyframes-PoseSideTiptoe");
   expect(app.shows("id:reset-target")).toBe(false);
@@ -33,6 +38,9 @@ test("Separate heel raise resets only feet and changing the target cancels a pen
   await app.waitFor("id:motion-guide-playback-PoseBack");
   await app.press("id:pose-feet");
   await app.waitFor("id:motion-guide-playback-PoseFeet");
+  const detail = app.layout("id:guide-view-feet")!;
+  expect(detail.width).toBeGreaterThanOrEqual(detail.height);
+  expect(detail.clipped).toBe(false);
   await app.press("id:start-pose-mounting");
   await app.waitFor("id:motion-guide-keyframes-PoseFeet");
   await app.host.send("settings", { mountingFeet: true, countdownMs: 0 });

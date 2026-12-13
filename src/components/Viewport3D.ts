@@ -9,6 +9,8 @@ export const Viewport3D = nativeComponent<
   {
     scene: "skeleton" | "imu";
     guideMotion?: GuideMotion;
+    guideView?: "front" | "side" | "feet";
+    guideRun?: number;
     guidePlaying?: boolean;
     styleMode?: "mesh" | "lines";
     cameraPreset?: "sidebar" | "vr-mode" | "manual" | "scaled" | "default";
@@ -21,6 +23,6 @@ export const Viewport3D = nativeComponent<
     availability: { backend: "gpu" | "projected-fallback" };
   }
 >("slimevr.viewport3d", {
-  props: ["scene", "guideMotion", "guidePlaying", "styleMode", "cameraPreset", "trackerKey", "imuModel", "paused", "throttled"],
+  props: ["scene", "guideMotion", "guideView", "guideRun", "guidePlaying", "styleMode", "cameraPreset", "trackerKey", "imuModel", "paused", "throttled"],
   events: ["availability"],
 });

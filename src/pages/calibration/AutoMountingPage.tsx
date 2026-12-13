@@ -116,8 +116,19 @@ export function AutoMountingPage(props: AutoMountingPageProps) {
   }
 
   const t = (key: string) => props.store.t(key);
+  const views = computed(() => {
+    const front = { angle: "front", label: t("calibration-mounting-front") } as const;
+    const side = { angle: "side", label: t("calibration-mounting-side") } as const;
+    const feet = { angle: "feet", label: t("calibration-mounting-feet_detail") } as const;
+    if (fullReset() || (!feetOnly() && !props.mountingFeet)) return [front, side];
+    return [front, side, feet];
+  });
+  const width = signal(0);
+  const stacked = () => width() < 600;
+  const panelWidth = () => Math.floor((width() + 8) / (views().length + (props.skeletonSlot && !stacked() ? 1 : 0))) - 8;
+  const panelHeight = () => Math.min(280, Math.max(72, Math.floor(panelWidth() / 1.1)));
   return (
-    <CalibrationLayout title={t("mounting_method-pose")} description={t("onboarding-automatic_mounting-description")}>
+    <CalibrationLayout wide title={t("mounting_method-pose")} description={t("onboarding-automatic_mounting-description")}>
       <Card>
         <View class="flex-row flex-wrap items-center justify-between gap-2">
           <MountingPreparation
@@ -136,22 +147,24 @@ export function AutoMountingPage(props: AutoMountingPageProps) {
             </View>
           </If>
         </View>
-        <View class="gap-2">
+        <View class="gap-1">
+          <If when={!fullReset() && !feetOnly()}>
+            <Text class="font-medium text-foreground">{t("calibration-mounting-alignment")}</Text>
+          </If>
           <Text class="text-foreground" accessibilityLiveRegion="polite">{instruction()}</Text>
           <If when={!fullReset()}>
             <Text class="text-muted-foreground">{t("calibration-mounting-auto_hint")}</Text>
           </If>
         </View>
-        <View class="gap-3 sm:flex-row">
-          <View class="min-w-0 gap-1 sm:flex-1">
-            <Text class="self-center font-medium text-foreground">{t("calibration-mounting-example")}</Text>
-            <StepMotionGuide motion={fullReset() ? "Stand" : target()} large hold={clock()?.pose === target()}
-              label={instruction()} replayLabel={t("step_mounting-replay")} />
+        <View class={stacked() ? "gap-2" : "flex-row gap-2"} onLayout={({ bounds }) => width.set(bounds.size.width)}>
+          <View class={stacked() ? "w-full" : "min-w-0 flex-1"}>
+            <StepMotionGuide motion={fullReset() ? "Stand" : target()} hold={clock()?.pose === target()}
+              views={views()} viewHeight={panelHeight()} label={instruction()} replayLabel={t("step_mounting-replay")} />
           </View>
           <If when={props.skeletonSlot}>
-            <View class="min-w-0 gap-1 sm:flex-1">
+            <View class="min-w-0 gap-1" style={stacked() ? undefined : { width: panelWidth() }}>
               <Text class="self-center font-medium text-foreground">{t("calibration-mounting-live")}</Text>
-              <View class="h-64 w-full" testID="pose-live">
+              <View class="w-full" style={{ height: stacked() ? 180 : panelHeight() }} testID="pose-live">
                 {typeof props.skeletonSlot === "function" ? props.skeletonSlot() : props.skeletonSlot}
               </View>
             </View>

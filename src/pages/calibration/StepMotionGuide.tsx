@@ -1,4 +1,4 @@
-import { cleanup, effect, reduceMotion, signal, View } from "nsh";
+import { cleanup, effect, reduceMotion, signal, Text, View } from "nsh";
 import { Viewport3D, type GuideMotion } from "../../components/Viewport3D";
 import { Button } from "../../ui";
 
@@ -6,15 +6,18 @@ export interface StepMotionGuideProps {
   motion: GuideMotion;
   retry?: number;
   hold?: boolean;
-  large?: boolean;
+  views?: readonly { angle: "front" | "side" | "feet"; label: string }[];
+  viewHeight?: number;
   label: string;
   replayLabel: string;
 }
 
 const playbackMs = 4_800;
+let nextGuideRun = 0;
 
 function MotionPlayback(props: StepMotionGuideProps & { explicitReplay: boolean }) {
   const playing = signal(!props.hold && props.motion !== "Stand" && (!reduceMotion() || props.explicitReplay));
+  const run = props.views ? ++nextGuideRun : undefined;
   let finish = playing() ? setTimeout(stop, playbackMs) : undefined;
 
   function stop() {
@@ -32,18 +35,29 @@ function MotionPlayback(props: StepMotionGuideProps & { explicitReplay: boolean 
 
   return (
     <View
-      class={`${props.large ? "h-64" : "h-40"} w-full min-w-0 max-w-96 self-center`}
+      class={props.views ? "w-full min-w-0 flex-row gap-2" : "h-40 w-full min-w-0 max-w-96 self-center"}
       accessible
       role="image"
       accessibilityLabel={props.label}
       testID={`motion-guide-${playing() ? "playback" : "keyframes"}-${props.motion}`}
     >
-      <Viewport3D
-        class="w-full h-full"
-        scene="skeleton"
-        guideMotion={props.motion}
-        guidePlaying={playing()}
-      />
+      <If when={props.views} else={
+        <Viewport3D class="w-full h-full" scene="skeleton" guideMotion={props.motion} guidePlaying={playing()} />
+      }>
+        {(views) => (
+          <Each of={views()} key={(view) => view.angle}>
+            {(view) => (
+              <View class="min-w-0 flex-1 gap-1">
+                <Text class="self-center font-medium text-foreground">{view().label}</Text>
+                <View class="w-full" style={{ height: props.viewHeight }} testID={`guide-view-${view().angle}`}>
+                  <Viewport3D class="w-full h-full" scene="skeleton" guideMotion={props.motion}
+                    guideRun={run} guideView={view().angle} guidePlaying={playing()} />
+                </View>
+              </View>
+            )}
+          </Each>
+        )}
+      </If>
     </View>
   );
 }

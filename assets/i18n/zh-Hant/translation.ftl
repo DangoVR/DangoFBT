@@ -1541,16 +1541,16 @@ onboarding-automatic_mounting-done-description = 你的配戴方向校準完成�
 onboarding-automatic_mounting-done-restart = 再試一次
 onboarding-automatic_mounting-mounting_reset-title = 配戴重置
 onboarding-automatic_mounting-mounting_reset-step-0 = 像滑雪一樣屈膝半蹲，上身微微前傾。{ $feet ->
-    [tiptoe] 腳尖著地，抬起兩腳的腳跟。
-    *[flat] 兩腳的腳跟都要貼地。
+    [tiptoe] 前腳掌貼地，抬起腳跟。
+    *[flat] 雙腳跟貼地。
     }{ $arms ->
-    [forward] 雙臂向前伸直，與肩同高。
-    [tpose_up] 雙臂向兩側伸直，與肩同高。
+    [forward] 雙臂向前平舉，與肩同高。
+    [tpose_up] 雙臂向兩側平舉，與肩同高。
     [tpose_down] 雙臂自然垂在身體兩側。
-    *[back] 上臂伸到身後，彎曲手肘讓前臂朝前。
+    *[back] 雙肘後收，前臂朝前。
     }
 onboarding-automatic_mounting-mounting_reset-step-1 = 2. 按下「配戴重置」按鈕並等待 3 秒鐘，追蹤器的配戴方向將被重置。
-onboarding-automatic_mounting-mounting_reset-feet-step-0 = 雙腳朝前，腳尖保持著地，抬起腳跟。也可以坐在椅子上做這個動作。
+onboarding-automatic_mounting-mounting_reset-feet-step-0 = 平視前方，雙腳與髖同寬，腳尖朝前。前腳掌貼地，抬起腳跟。也可以坐在椅子上做。
 onboarding-automatic_mounting-mounting_reset-feet-step-1 = 2. 按下「腳部校正」按鈕並等待 3 秒鐘，追蹤器的配戴方向將被重置。
 onboarding-automatic_mounting-preparation-title = 準備
 onboarding-automatic_mounting-preparation-v2-step-0 = 1. 請按下「完整重置」按鈕。
@@ -2212,7 +2212,10 @@ calibration-mounting-blocker-full_reset = 在開始穿戴方向校準前，請�
 calibration-mounting-blocker-no_trackers = 在進行穿戴方向校準前，請先連接並指派至少一個作用中的追蹤器。
 calibration-mounting-blocker-positional_head = 跨步穿戴校準需要支援位置追蹤的頭戴式裝置或頭部追蹤器。
 calibration-mounting-auto_hint = 開始倒數計時並保持姿勢，直到倒數結束。
-calibration-mounting-example = 動作示範
+calibration-mounting-front = 正面
+calibration-mounting-side = 側面
+calibration-mounting-feet_detail = 腳部特寫
+calibration-mounting-alignment = 平視前方，不要低頭看腳。雙腳與髖同寬，兩膝間距與雙腳一致，膝蓋朝向腳尖。
 calibration-mounting-live = 我的姿勢
 calibration-mounting-step_hint = 開始前請面朝前方站立不動。接著筆直向前邁出一步並停下保持靜止，系統將會計算您的追蹤器穿戴方向。
 calibration-mounting-step_start = 開始跨步穿戴校準

@@ -21,6 +21,16 @@ const MAX_DISTANCE: f32 = 20.0;
 const EYE_HEIGHT_RATIO: f32 = 0.936;
 pub(crate) const REFERENCE_HEIGHT_M: f32 = 1.691;
 
+/// Fixed framing for calibration demonstrations.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum GuideView {
+    #[default]
+    ThreeQuarter,
+    Front,
+    Side,
+    Feet,
+}
+
 /// Right-handed orbit camera; panning freezes the HMD follow center until re-enabled.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OrbitCamera {
@@ -52,14 +62,20 @@ impl OrbitCamera {
         }
     }
 
-    /// A fixed three-quarter view keeps the floor and the whole stride in frame.
+    /// Keeps the framing fixed as the demonstrator moves.
     #[must_use]
-    pub fn new_guide() -> Self {
+    pub fn new_guide(view: GuideView) -> Self {
         let height = crate::guide::HEIGHT_M;
         let mut camera = Self::new(CameraPreset::CompletionDefault, height);
-        camera.target = [0.0, height * 0.48, -0.15];
-        // From the trailing side, the planted foot never occludes the lead foot.
-        camera.eye = math::add(camera.target, [4.2, 1.25, -2.75]);
+        let (target, offset) = match view {
+            GuideView::ThreeQuarter => ([0.0, height * 0.48, -0.15], [4.2, 1.25, -2.75]),
+            GuideView::Front => ([0.0, 0.89, 0.0], [0.0, 0.0, -5.2]),
+            GuideView::Side => ([0.0, 0.89, -0.12], [5.05, 0.32, -1.25]),
+            // Look from behind the ankles so the toes don't hide heel lift.
+            GuideView::Feet => ([0.0, 0.15, -0.05], [1.02, 0.42, 0.94]),
+        };
+        camera.target = target;
+        camera.eye = math::add(target, offset);
         camera.follow_locked = false;
         camera
     }
@@ -331,6 +347,58 @@ fn framing(preset: CameraPreset, height_m: f32) -> (Vec3, f32) {
 mod tests {
     use super::*;
     use crate::math::{Mat4, assert_near, mul_vec4};
+
+    #[test]
+    fn mounting_views_keep_the_pose_and_heel_lift_in_frame() {
+        use crate::guide::GuideMotion::*;
+        use slimevr_domain::BoneRegion;
+
+        for (view, aspect) in [
+            (GuideView::Front, 1.1),
+            (GuideView::Side, 1.0),
+            (GuideView::Feet, 1.0),
+        ] {
+            let camera = OrbitCamera::new_guide(view);
+            let clip = camera.view_projection_matrix(aspect);
+            for motion in [
+                PoseBack,
+                PoseForward,
+                PoseSide,
+                PoseBackTiptoe,
+                PoseForwardTiptoe,
+                PoseSideTiptoe,
+                PoseFeet,
+            ] {
+                for phase in [0.0, 0.2, 0.3, 0.5] {
+                    let pose = motion.sample(phase);
+                    let check = |[x, y, z]: Vec3| {
+                        let [cx, cy, cz, w] = mul_vec4(&clip, [x, y, z, 1.0]);
+                        assert!(
+                            (0.0..w).contains(&cz) && cx.abs().max(cy.abs()) < 0.96 * w,
+                            "{view:?} {motion:?} at {phase}: {x}, {y}, {z}"
+                        );
+                    };
+                    for bone in Bone::ALL {
+                        let state = pose.bones[bone.index()];
+                        if view == GuideView::Feet
+                            && !matches!(bone.region(), BoneRegion::Feet | BoneRegion::Toes)
+                        {
+                            continue;
+                        }
+                        check(state.head.0);
+                        check(state.tail.0);
+                        if bone == Bone::Head {
+                            check(math::add(state.head.0, [0.0, 0.14, 0.0]));
+                        }
+                        if bone.region() == BoneRegion::Feet {
+                            let [x, _, z] = state.head.0;
+                            check([x, 0.0, z + 0.05]);
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     fn determinant(mut cols: Mat4) -> f32 {
         let mut determinant = 1.0;

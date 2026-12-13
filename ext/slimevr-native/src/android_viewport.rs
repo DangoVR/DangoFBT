@@ -493,6 +493,18 @@ impl AndroidViewportState {
                 self.reset_camera();
                 return true;
             }
+            "guideView" => {
+                if !self.presenter.set_guide_view(text) || self.scene != Scene::Skeleton {
+                    return false;
+                }
+                self.reset_camera();
+                return true;
+            }
+            "guideRun" => {
+                let changed = self.presenter.set_guide_run(value.and_then(Value::as_f64));
+                self.dirty |= changed;
+                return changed;
+            }
             "guidePlaying" => {
                 let playing = value.and_then(Value::as_bool).unwrap_or(false);
                 let changed = self.presenter.set_guide_playing(playing);
@@ -624,7 +636,7 @@ impl AndroidViewportState {
     fn reset_camera(&mut self) {
         match self.scene {
             Scene::Skeleton if self.presenter.guide_playing().is_some() => {
-                self.camera = OrbitCamera::new_guide();
+                self.camera = self.presenter.guide_camera();
             }
             Scene::Skeleton => {
                 let preset = self.presenter.preferences().camera_preset;

@@ -1101,6 +1101,18 @@ impl WinViewportState {
                 self.sync_watch_state();
                 return true;
             }
+            "guideView" => {
+                if !self.presenter.set_guide_view(text) || self.scene != Scene::Skeleton {
+                    return false;
+                }
+                self.reset_camera();
+                return true;
+            }
+            "guideRun" => {
+                let changed = self.presenter.set_guide_run(value.and_then(Value::as_f64));
+                self.dirty |= changed;
+                return changed;
+            }
             "guidePlaying" => {
                 if !self
                     .presenter
@@ -1225,7 +1237,7 @@ impl WinViewportState {
         match self.scene {
             Scene::Skeleton if self.is_guide() => {
                 self.standing_height = slimevr_viewport::guide::HEIGHT_M;
-                self.camera = OrbitCamera::new_guide();
+                self.camera = self.presenter.guide_camera();
             }
             Scene::Skeleton => {
                 let preset = self.presenter.preferences().camera_preset;
