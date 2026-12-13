@@ -34,6 +34,50 @@ fn reliable_admission_preserves_pending_commands_at_capacity() {
 }
 
 #[test]
+fn driver_tps_counts_pose_changes_while_repeated_polls_keep_the_tracker_online() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(512, 4);
+    let ch = channel(1, 0);
+    start_driver(&mut ring, 0, ch);
+
+    // At 500 polls/s each position occurs twice, then the final pose holds for a second.
+    for i in 0..1000 {
+        let at = (i + 1) * 2;
+        let x = (i.min(499) / 2) as f32 * 0.001;
+        let w = if i % 2 == 0 { 1.0 } else { -1.0 };
+        admit(
+            &mut ring,
+            at,
+            WorldInput::Ingress(IngressEvent::Sample {
+                channel: ch,
+                sample: RawSample {
+                    captured_at: CaptureTime(ms(at)),
+                    pose_time: PoseTime(ms(at)),
+                    rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, w])),
+                    position: Some(slimevr_domain::Point::new(x, 1.0, 0.0)),
+                    accel_mps2: None,
+                    mag_ut: None,
+                },
+            }),
+        );
+        if at % 1000 == 0 {
+            core.advance(ring.seal(ms(at)), &mut out);
+            let overview = core.project_overview();
+            let row = &overview.trackers[0];
+            assert_eq!(row.status, TrackerStatus::Active(ActiveStatus::Ok));
+            assert_eq!(row.tps, if at == 1000 { 250 } else { 0 });
+        }
+    }
+
+    for at in [2100, 2200, 3000] {
+        admit(&mut ring, at, sample(ch, at, 0.01));
+    }
+    core.advance(ring.seal(ms(3000)), &mut out);
+    assert_eq!(core.project_overview().trackers[0].tps, 1);
+}
+
+#[test]
 fn replay_matches_live_frames_skips_and_ordered_bvh_tap() {
     let mut core = engine();
     let mut live = Collect::default();

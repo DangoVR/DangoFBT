@@ -562,8 +562,8 @@ pub(super) struct PacketRate {
 }
 
 impl PacketRate {
-    pub(super) fn sample(&mut self, at: MonoTime) -> Option<u16> {
-        self.count += 1;
+    pub(super) fn sample(&mut self, at: MonoTime, count_sample: bool) -> Option<u16> {
+        self.count += u32::from(count_sample);
         let dt = at.checked_since(self.since)?;
         if dt < Duration::from_secs(1) {
             return None;

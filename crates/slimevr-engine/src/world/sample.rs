@@ -789,6 +789,19 @@ impl World {
                 .as_duration()
                 .saturating_sub(Duration::from_millis(500)),
         ));
+        // Repeated OpenVR snapshots still refresh pose timestamps and advance the TPS window.
+        let count_for_tps = tracker.origin != TransportOrigin::Driver
+            || sample
+                .position
+                .is_some_and(|pos| tracker.raw_position.is_none_or(|(_, prev)| pos != prev))
+            || sample.rotation.is_some_and(|rot| {
+                tracker.raw.is_none_or(|(_, prev)| {
+                    let q = rot.attitude().xyzw();
+                    let p = prev.attitude().xyzw();
+                    q != p && q != p.map(|v| -v)
+                })
+            });
+        let tps = tracker.tps.sample(sample.captured_at.0, count_for_tps);
         if let Some(position) = sample.position {
             tracker.raw_position = Some((sample.pose_time, position));
             tracker.last_raw_position_at = Some(sample.captured_at);
@@ -818,7 +831,6 @@ impl World {
             }
         }
         let position_presence_changed = had_position != tracker.position.is_some();
-        let tps = tracker.tps.sample(sample.captured_at.0);
         let status = tracker.status();
         let continuous_calibration_locked = tracker.continuous_calibration_locked(applying);
         let continuous_calibration_yaw_deg =
