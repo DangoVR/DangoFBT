@@ -50,6 +50,55 @@ test("Step progress refreshes the next motion and pending body parts without a p
   live.dispose();
 });
 
+test("Quick cues follow actual readiness and failure, not polling or old results", () => {
+  const cues: string[] = [];
+  let step: StepMountingState = { algorithm: "Quick", attemptId: 4, status: "ErrorTimeout" };
+  const live = createLiveProportionsAdapter({
+    store: { profileEpoch: () => 1 },
+    getUserProportions: () => ({ stepMounting: step, measurements: [] }),
+    onQuickStepCue: (cue) => cues.push(cue),
+    setUserHeight: () => null,
+    setBoneProportions: () => null,
+    cancelHeightCalibration: () => null,
+    cancelStepMounting: () => null,
+  });
+  function update(patch: Partial<StepMountingState>) {
+    step = { ...step, ...patch };
+    live.refresh();
+  }
+  live.refresh();
+  update({ status: "WaitingForMovement", motion: "Stand", attemptId: 5 });
+  expect(cues).toEqual([]);
+  update({ motion: "Step" });
+  update({ needsFullReset: false });
+  update({ status: "Recording" });
+  update({ status: "ErrorHeadTracking" });
+  update({ needsFullReset: true });
+  expect(cues).toEqual(["ready", "failed"]);
+  update({ attemptId: 6, status: "WaitingForMovement", motion: "Step" });
+  update({ status: "Partial" });
+  update({ attemptId: 7, status: "WaitingForMovement", algorithm: "Enhanced" });
+  update({ status: "ErrorTimeout" });
+  expect(cues).toEqual(["ready", "failed", "ready"]);
+  live.dispose();
+});
+
+test("Quick from an external reset ends with unchanged parts and no extra movements", async () => {
+  const app = await open(fixture, { width: 800, height: 720, platform: "linux", host: {} });
+  await app.host.send("surface", "modal");
+  const run = { algorithm: "Quick", attemptId: 2, motion: "Stand", status: "WaitingForMovement" };
+  await app.host.send("state", run);
+  await app.waitFor("Stand upright and hold still");
+  await app.host.send("state", { ...run, status: "Partial", motion: "Step", bones: [
+    { bone: "Hip", issue: "Applied" }, { bone: "LeftLowerLeg", issue: "Weak" },
+  ] });
+  await app.waitFor("id:step-quick-advice");
+  expect(app.shows("id:step-mounting-shin-next-run")).toBe(false);
+  expect(app.shows("id:step-mounting-verification")).toBe(false);
+  expect(app.shows("id:step-motion-guide")).toBe(false);
+  expect(app.shows("Mounting applied to 1 of 2 body parts. The others are unchanged.")).toBe(true);
+});
+
 test("Step page follows automatic supplementary motions and reports actual partial application", async () => {
   const app = await open(fixture, { width: 800, height: 720, platform: "linux", host: {} });
   await app.waitFor("id:start-step-mounting");

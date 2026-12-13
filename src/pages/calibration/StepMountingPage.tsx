@@ -14,6 +14,7 @@ export interface StepMountingState {
     | "ErrorNoData" | "ErrorThresholdExceeded" | "ErrorTimeout" | "ErrorHeadTracking";
   /** Stable across updates in one run and distinct for the next admitted run. */
   readonly attemptId?: number;
+  readonly algorithm?: "Enhanced" | "Quick" | "Classic";
   readonly motion?: StepMotion;
   readonly retry?: number;
   readonly prepareSeconds?: number;
@@ -23,6 +24,7 @@ export interface StepMountingState {
 }
 
 export interface StepMountingPageProps extends CalibrationPageProps {
+  quick?: boolean;
   mountingAvailability?: MountingAvailability;
   /** Latest native status, including runs initiated outside this page. */
   stepMounting?: StepMountingState | null;
@@ -67,6 +69,7 @@ function StepMountingProgress(props: { state: StepMountingState | (() => StepMou
   const logs = createCalibrationAction();
   const current = () => (typeof props.state === "function" ? props.state() : props.state);
   const motion = () => current().motion ?? "Stand";
+  const quick = () => current().algorithm === "Quick";
   const bones = () => current().bones ?? [];
   const arms = () => bones().some(({ bone }) => isArm(bone));
   const legs = () => bones().some(({ bone }) => isShin(bone) || bone.endsWith("UpperLeg") || bone.endsWith("Foot"));
@@ -98,6 +101,7 @@ function StepMountingProgress(props: { state: StepMountingState | (() => StepMou
     const status = current().status;
     if (status === "None") return null;
     if (status === "Canceled") return props.t("calibration-mounting-step_canceled");
+    if (quick() && status === "ErrorThresholdExceeded") return props.t("step_mounting-result-none");
     if (terminal()) {
       if (applied() === 0) return props.t("step_mounting-result-none");
       return props.t(status === "Partial" ? "step_mounting-result-partial" : "step_mounting-result-applied", { applied: applied(), total: bones().length });
@@ -124,7 +128,9 @@ function StepMountingProgress(props: { state: StepMountingState | (() => StepMou
       <If when={showGuide() && !preparing()}>
         <View class="min-w-0 gap-3 sm:flex-row sm:items-center">
           <View class="min-w-0 gap-2 sm:flex-1">
-            <Text testID={motion() === "Bend" ? "step-mounting-bend-cue" : undefined} class="text-foreground">{motionDescription()}</Text>
+            <Text testID={motion() === "Bend" ? "step-mounting-bend-cue" : undefined} class="text-foreground">
+              {quick() && motion() === "Stand" ? props.t("step_mounting-quick-intro") : motionDescription()}
+            </Text>
             <If when={arms() && (motion() === "Stand" || motion() === "Step")}>
               <Text testID="step-mounting-arm-cue" class="text-foreground">{props.t("step_mounting-arm-stance")}</Text>
             </If>
@@ -138,7 +144,10 @@ function StepMountingProgress(props: { state: StepMountingState | (() => StepMou
           </View>
         </View>
       </If>
-      <If when={showShinAdvice()}>
+      <If when={quick() && (current().status === "Partial" || current().status === "ErrorThresholdExceeded")}>
+        <Text testID="step-quick-advice" class="text-foreground">{props.t("step_mounting-quick-partial")}</Text>
+      </If>
+      <If when={!quick() && showShinAdvice()}>
         <Text testID="step-mounting-shin-next-run" class="text-foreground">{props.t("step_mounting-shin-next-run")}</Text>
       </If>
       <If when={bones().length > 0}>
@@ -162,7 +171,7 @@ function StepMountingProgress(props: { state: StepMountingState | (() => StepMou
           </If>
         </View>
       </If>
-      <If when={terminal() && applied() > 0}>
+      <If when={!quick() && terminal() && applied() > 0}>
         <View testID="step-mounting-verification" class="gap-2">
           <Text class="font-semibold text-foreground">{props.t("step_mounting-verify-title")}</Text>
           <If when={legs() || !arms()}>
@@ -252,7 +261,8 @@ export function StepMountingPage(props: StepMountingPageProps) {
   }
 
   return (
-    <CalibrationLayout title={t("onboarding-step_mounting-title")} description={t("step_mounting-intro")}>
+    <CalibrationLayout title={t("onboarding-step_mounting-title")}
+      description={props.quick ? t("settings-general-step_mounting_algorithm-quick") : t("step_mounting-intro")}>
       <Card>
         <If when={!running() && !current()}>
           <Text class="text-foreground">{t("step_mounting-space")}</Text>
@@ -261,8 +271,14 @@ export function StepMountingPage(props: StepMountingPageProps) {
               <StepMotionGuide motion="Step" label={t("step_mounting-motion-Step-description")} replayLabel={t("step_mounting-replay")} />
             </View>
             <View class="min-w-0 flex-1 gap-2">
-              <Text class="text-foreground">{t("step_mounting-motion-Step-description")}</Text>
-              <Text class="text-muted-foreground">{t("step_mounting-stance")}</Text>
+              <If when={props.quick} else={
+                <View class="gap-2">
+                  <Text class="text-foreground">{t("step_mounting-motion-Step-description")}</Text>
+                  <Text class="text-muted-foreground">{t("step_mounting-stance")}</Text>
+                </View>
+              }>
+                <Text class="text-foreground">{t("step_mounting-quick-intro")}</Text>
+              </If>
               <If when={props.store.trackerKeys().some((key) => {
                 const row = props.store.tracker(key);
                 return row?.assignedBone && isArm(row.assignedBone) && row.positionM == null && row.status.kind === "Active";

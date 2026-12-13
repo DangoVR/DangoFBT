@@ -102,6 +102,7 @@ export interface DesktopIntegrationOptions {
   connectedTrackersWarning: () => boolean;
   shortcuts: () => readonly Shortcut[];
   shortcutRecording: () => boolean;
+  mountingKind?: () => "MountingStep" | "MountingPose";
   onShortcutStatus?: (status: Record<string, "registered" | "failed">) => void;
   resetDelaysMs: () => { full: number; yaw: number; mounting: number };
   beforeQuit?: () => Promise<void>;
@@ -180,14 +181,14 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
       : soundType === "mounting" ? configured.mounting
       : 0;
     const delayMs = Math.max(0, overrideDelayMs ?? defaultDelay);
-    if (soundType && delayMs > 0) {
-      audio.playResetInit(soundType);
-      await new Promise<void>((resolve) => {
+    if (delayMs > 0) {
+      if (soundType) {
+        audio.playResetInit(soundType);
         for (let sec = 1; sec * 1000 < delayMs; sec++) {
           schedule(() => audio.playResetTick(soundType, sec), sec * 1000);
         }
-        schedule(resolve, delayMs);
-      });
+      }
+      await new Promise<void>((resolve) => schedule(resolve, delayMs));
       if (disposed) return;
     }
     await store.requestReset(reset);
@@ -328,7 +329,7 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
         void triggerReset({ kind: "Yaw" }, shortcut.delayMs).catch(() => {});
         break;
       case "MOUNTING_RESET":
-        void triggerReset({ kind: "MountingPose" }, shortcut.delayMs).catch(() => {});
+        void triggerReset({ kind: options.mountingKind?.() ?? "MountingPose" }, shortcut.delayMs).catch(() => {});
         break;
       case "FEET_MOUNTING_RESET":
         void triggerReset({ kind: "MountingPose", parts: ["LeftFoot", "RightFoot"] }, shortcut.delayMs).catch(() => {});
@@ -397,7 +398,7 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
         { type: "separator" },
         { label: store.t("reset-full"), onSelect: () => { void triggerReset({ kind: "Full" }).catch(() => {}); } },
         { label: store.t("reset-yaw"), onSelect: () => { void triggerReset({ kind: "Yaw" }).catch(() => {}); } },
-        { label: store.t("reset-mounting"), onSelect: () => { void triggerReset({ kind: "MountingPose" }).catch(() => {}); } },
+        { label: store.t("reset-mounting"), onSelect: () => { void triggerReset({ kind: options.mountingKind?.() ?? "MountingPose" }).catch(() => {}); } },
         {
           label: store.t(paused ? "tracking-paused" : "tracking-unpaused"),
           checked: paused,

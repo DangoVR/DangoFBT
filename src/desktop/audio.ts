@@ -136,6 +136,7 @@ export interface SlimeAudioController {
   playResetInit(kind: ResetSoundType): void;
   playResetTick(kind: ResetSoundType, second: number): void;
   playResetEnd(kind: ResetSoundType): void;
+  playStepFailure(): void;
   playTrackingPause(paused: boolean): void;
   playTapSetupCue(): void;
   previewSlot(slot: CustomSoundSlot): void;
@@ -343,6 +344,9 @@ export function createAudioController(settings: AudioFeedbackSettings): SlimeAud
         playAsset("mountEnd");
         playAsset("mew");
       }
+    },
+    playStepFailure() {
+      playSource("step-failed", () => synthesizeXylophoneWav([440, 330, 220], 0.45));
     },
     playTrackingPause(paused) {
       playAsset(paused ? "trackingPause" : "trackingPlay");

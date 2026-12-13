@@ -227,7 +227,7 @@ pub(super) const UI_FIELDS: &[(&str, &str, UiField)] = {
         (
             "stepMountingAlgorithm",
             "resetsConfig.stepMountingAlgorithm",
-            Choice(&["enhanced", "classic"]),
+            Choice(&["enhanced", "quick", "classic"]),
         ),
         (
             "armsMountingResetMode",

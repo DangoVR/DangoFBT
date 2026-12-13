@@ -263,10 +263,11 @@ impl World {
                 },
             );
         }
+        let step = &self.calibration.resets.step_mounting;
         recorder.current = Some(StepRecording {
             started: at,
             attempt: self.calibration.step_attempt_id,
-            algorithm: self.calibration.resets.options.step_mounting_algorithm,
+            algorithm: step.progress().algorithm,
             selected,
             events: Vec::new(),
             truncated: false,
@@ -274,7 +275,6 @@ impl World {
             progress: StepProgress::default(),
             applied_yaw_deg: [None; BONE_COUNT],
         });
-        let step = &self.calibration.resets.step_mounting;
         recorder.progress(at, step.status(), step.progress());
         self.bump_calibration_status();
     }

@@ -33,7 +33,7 @@ export interface SettingValues {
   mountingResetDelaySeconds: number;
   yawResetSmoothSeconds: number;
   mountingMethod: "unknown" | "manual" | "pose" | "step";
-  stepMountingAlgorithm: "enhanced" | "classic";
+  stepMountingAlgorithm: "enhanced" | "quick" | "classic";
   armsMountingResetMode: "back" | "forward" | "side";
   resetMountingFeet: boolean;
   mountingFootYawDeg: number;

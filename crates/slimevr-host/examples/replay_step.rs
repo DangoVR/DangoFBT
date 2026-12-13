@@ -45,6 +45,7 @@ fn replay(mut input: impl BufRead, mut out: impl Write) -> Result<()> {
     let start: u64 = columns.next().ok_or("missing start")?.parse()?;
     let algorithm = match columns.next() {
         Some("Enhanced") => StepMountingAlgorithm::Enhanced,
+        Some("Quick") => StepMountingAlgorithm::Quick,
         Some("Classic") => StepMountingAlgorithm::Classic,
         _ => return Err("unknown step algorithm".into()),
     };
@@ -334,6 +335,14 @@ fn rejected_head_stream_replays_from_the_host_file() {
             .wait_blocking()
             .unwrap();
     };
+    handle
+        .submit_command(Command::SetEngineSetting {
+            key: "stepMountingAlgorithm".into(),
+            json: r#""quick""#.into(),
+        })
+        .unwrap()
+        .wait_blocking()
+        .unwrap();
     reset(ResetKind::Full);
     reset(ResetKind::MountingStep);
     frame();
@@ -350,6 +359,7 @@ fn rejected_head_stream_replays_from_the_host_file() {
         assert!(std::time::Instant::now() < deadline);
         std::thread::yield_now();
     }
+    assert_eq!(handle.step_attempt_id(), 1);
     server.shutdown().unwrap();
     let path = fs::read_dir(dir.join("logs"))
         .unwrap()
@@ -364,6 +374,7 @@ fn rejected_head_stream_replays_from_the_host_file() {
     let mut report = Vec::new();
     replay(data.as_bytes(), &mut report).unwrap();
     let report = String::from_utf8(report).unwrap();
+    assert!(report.contains("· Quick ·"), "{report}");
     assert!(report.contains("head invalid: Source"), "{report}");
     assert!(
         report.contains("Live result: ErrorHeadTracking"),

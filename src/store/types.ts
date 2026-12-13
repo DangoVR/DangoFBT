@@ -222,6 +222,7 @@ export interface UiState {
   readonly bvhError?: string | null;
   readonly steamvrRunning?: boolean;
   readonly steamvrExitSeq?: number;
+  readonly stepAttemptId?: number;
   readonly linuxUdevRulesMissing?: boolean;
   readonly themeId: ThemeId;
   readonly locale: string;

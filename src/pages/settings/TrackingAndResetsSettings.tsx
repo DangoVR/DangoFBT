@@ -239,6 +239,7 @@ const TAP_BODY_PARTS = [
 const TAP_METHODS = ["BOTH", "TAP", "BUTTON"] as const;
 
 function RadioCard(props: {
+  testID?: string;
   title: string;
   description: string;
   selected: boolean;
@@ -247,6 +248,7 @@ function RadioCard(props: {
 }) {
   return (
     <Button
+      testID={props.testID}
       variant="ghost"
       size="sm"
       disabled={props.disabled}
@@ -492,6 +494,7 @@ export function ResetsSettings(props: SettingsFormProps) {
           </View>
           <View class="flex-col gap-2 sm:flex-row sm:gap-3">
             <RadioCard
+              testID="mounting-method-step"
               title={t("mounting_method-step")}
               description={t("mounting_method-step-description")}
               selected={mountingMethod() === "step"}
@@ -530,6 +533,7 @@ export function ResetsSettings(props: SettingsFormProps) {
           </View>
           <View class="flex-col gap-2 sm:flex-row sm:gap-3">
             <RadioCard
+              testID="step-mounting-enhanced"
               title={t("settings-general-step_mounting_algorithm-enhanced")}
               description={t("settings-general-step_mounting_algorithm-enhanced-description")}
               selected={stepAlgorithm() === "enhanced"}
@@ -537,6 +541,15 @@ export function ResetsSettings(props: SettingsFormProps) {
               onSelect={() => form.set("stepMountingAlgorithm", "enhanced")}
             />
             <RadioCard
+              testID="step-mounting-quick"
+              title={t("settings-general-step_mounting_algorithm-quick")}
+              description={t("settings-general-step_mounting_algorithm-quick-description")}
+              selected={stepAlgorithm() === "quick"}
+              disabled={!stepMounting() || form.disabled("stepMountingAlgorithm")}
+              onSelect={() => form.set("stepMountingAlgorithm", "quick")}
+            />
+            <RadioCard
+              testID="step-mounting-classic"
               title={t("settings-general-step_mounting_algorithm-classic")}
               description={t("settings-general-step_mounting_algorithm-classic-description")}
               selected={stepAlgorithm() === "classic"}

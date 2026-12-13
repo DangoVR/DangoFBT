@@ -225,6 +225,16 @@ export function App(props: AppProps) {
   const baseBridge = props.bridge ?? nativeHandle!.bridge;
   const activeBridge: SlimeNativeBridge = {
     ...baseBridge,
+    onUiState(listener) {
+      let lastAttempt = 0;
+      return baseBridge.onUiState((state) => {
+        listener(state);
+        if (state.stepAttemptId && state.stepAttemptId !== lastAttempt) {
+          lastAttempt = state.stepAttemptId;
+          proportionsRef?.refresh();
+        }
+      });
+    },
     onOverview(listener) {
       return baseBridge.onOverview((delta) => {
         observeResetFeedback(delta);
@@ -549,6 +559,7 @@ export function App(props: AppProps) {
     },
   };
 
+  const mountingKind = () => settings?.values?.()?.mountingMethod === "step" ? "MountingStep" : "MountingPose";
   const desktop = !props.bridge
     ? setupDesktopIntegrations({
         store: desktopStore,
@@ -568,6 +579,7 @@ export function App(props: AppProps) {
         connectedTrackersWarning: () => settings?.values?.()?.connectedTrackersWarning !== false,
         shortcuts: () => settings?.shortcuts?.() ?? [],
         shortcutRecording,
+        mountingKind,
         resetDelaysMs,
         beforeQuit: nativeHandle ? () => SlimeEngineSession.shutdownServer() : undefined,
       })
@@ -595,6 +607,10 @@ export function App(props: AppProps) {
           && (currentRoute().startsWith("/onboarding/body-proportions")
             || currentRoute() === "/onboarding/mounting/step"),
         getUserProportions: () => nativeHandle.session.getUserProportions(),
+        onQuickStepCue: (cue) => {
+          if (cue === "ready") audio.playResetInit("mounting");
+          else audio.playStepFailure();
+        },
         setUserHeight: (standingHeightMetres, epoch) =>
           nativeHandle.session.setUserHeight(standingHeightMetres, epoch),
         setBoneProportions: (updates, resetToDefaults, epoch) =>
@@ -1019,6 +1035,7 @@ export function App(props: AppProps) {
             store={store}
             router={router}
             alonePage={handoff.alonePage}
+            quick={settings?.values?.()?.stepMountingAlgorithm === "quick"}
             stepMounting={proportions?.stepMounting() ?? null}
             onCancelStepMounting={proportions?.onCancelStepMounting}
             openLogsDirectory={settings?.openLogsDirectory}
@@ -1472,6 +1489,7 @@ export function App(props: AppProps) {
         return (
           <VrModePage
             store={store}
+            mountingKind={mountingKind()}
             router={router}
             chooseBvhPath={capabilities.desktopFileDialogs && nativeHandle?.session && typeof nativeHandle.session.pickSaveFile === "function"
               ? () => nativeHandle.session.pickSaveFile(store.t("bvh-save_title"), "slimevr-recording.bvh", "bvh")

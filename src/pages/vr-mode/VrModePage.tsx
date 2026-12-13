@@ -17,6 +17,7 @@ export interface VrModePageProps {
   resetDelaysMs?: () => ResetDelaysMs;
   /** Desktop audio cue player for reset countdowns. */
   audio?: ResetCountdownAudio;
+  mountingKind?: "MountingStep" | "MountingPose";
 }
 
 type Action = "reset" | "pause" | "bvh" | "recenter" | "height";
@@ -176,6 +177,7 @@ export function VrModePage(props: VrModePageProps) {
         </View>
         <ResetActionBar
           t={props.store.t}
+          mountingKind={props.mountingKind}
           largeTargets
           countdown={barCountdown()}
           disabled={activeAction() != null}

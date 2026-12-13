@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use slimevr_domain::{Bone, BoneRegion, BoneSpace, MonoTime, Rotation, Vector, WorldSpace};
 
-use super::{StepIssue, StepMotion, StepPose};
+use super::{StepIssue, StepMotion, StepMountingAlgorithm, StepPose};
 
 type Orientation = Rotation<BoneSpace, WorldSpace>;
 
@@ -36,6 +36,23 @@ pub(super) fn estimate(
     motion: StepMotion,
     reference_yaw: Rotation<WorldSpace, WorldSpace>,
 ) -> Result<f32, StepIssue> {
+    estimate_axis(
+        samples,
+        bone,
+        motion,
+        reference_yaw,
+        StepMountingAlgorithm::Enhanced,
+    )
+}
+
+pub(super) fn estimate_axis(
+    samples: &[StepPose],
+    bone: Bone,
+    motion: StepMotion,
+    reference_yaw: Rotation<WorldSpace, WorldSpace>,
+    algorithm: StepMountingAlgorithm,
+) -> Result<f32, StepIssue> {
+    let quick_gait = motion == StepMotion::Step && algorithm == StepMountingAlgorithm::Quick;
     let torso_bend = motion == StepMotion::Bend && bone.region() == BoneRegion::Torso;
     let direction = if torso_bend {
         AxisDirection::Directed(-1.0)
@@ -46,7 +63,8 @@ pub(super) fn estimate(
     let last = samples.last().ok_or(StepIssue::Missing)?;
     let mut sparse = false;
     let mut start_index = 0;
-    let mut resting = motion != StepMotion::Step;
+    let allow_sparse_holds = motion != StepMotion::Step || quick_gait;
+    let mut resting = allow_sparse_holds;
     for (i, pair) in samples.windows(2).enumerate() {
         let dt = pair[1].at.checked_since(pair[0].at).unwrap_or_default();
         if dt.is_zero() {
@@ -69,7 +87,7 @@ pub(super) fn estimate(
     let samples = &samples[start_index..];
     let first = &samples[0];
     if sparse {
-        if motion == StepMotion::Step {
+        if !allow_sparse_holds {
             return Err(StepIssue::Gap);
         }
         // A resting IMU can transmit at 3–8 Hz. Never bridge a hole inside an excursion.
@@ -103,7 +121,7 @@ pub(super) fn estimate(
         motion == StepMotion::Bend && matches!(bone, Bone::LeftLowerLeg | Bone::RightLowerLeg);
     let delta = |q: Orientation| {
         let relative = q * neutral.inverse();
-        let v = if shin_bend || torso_bend {
+        let v = if shin_bend || torso_bend || quick_gait {
             // Axial twist changes heading without changing the segment's inclination.
             let (swing, twist) = relative.swing_twist_y();
             let [x, _, z] = rotation_vector(swing).0;
@@ -152,7 +170,13 @@ pub(super) fn estimate(
         peak_twist = peak_twist.max(v.0[1].abs());
         peak = peak.max(v.dot(axis).abs());
     }
-    if closure > return_limit(motion, peak) || (closure > MAX_RETURN && eigenvalue < 0.95 * total) {
+    let closed = if quick_gait {
+        closure <= 6_f32.to_radians()
+    } else {
+        closure <= return_limit(motion, peak)
+            && (closure <= MAX_RETURN || eigenvalue >= 0.95 * total)
+    };
+    if !closed {
         return Err(StepIssue::Moving);
     }
     // With planted heels, even a clear squat can rotate the shin much less than the thigh.
@@ -177,7 +201,15 @@ pub(super) fn estimate(
     } else {
         0.90
     };
-    if shin_bend {
+    if quick_gait {
+        let swing = xx + zz;
+        if eigenvalue < min_purity * swing
+            || vertical > 0.5 * swing
+            || peak_twist > 20_f32.to_radians()
+        {
+            return Err(StepIssue::Inconsistent);
+        }
+    } else if shin_bend {
         let swing = xx + zz;
         if eigenvalue < min_purity * swing {
             return Err(StepIssue::Inconsistent);
@@ -224,7 +256,8 @@ pub(super) fn estimate(
             }
         }
     }
-    if active_seconds < MIN_ACTIVE_SECONDS || excursion_seconds < 0.12 {
+    let min_active = if quick_gait { 0.15 } else { MIN_ACTIVE_SECONDS };
+    if active_seconds < min_active || excursion_seconds < 0.12 {
         return Err(StepIssue::Weak);
     }
     if let AxisDirection::Directed(expected_sign) = direction {
@@ -594,6 +627,27 @@ mod tests {
         samples.retain(|p| !(20..500).contains(&p.at.as_duration().as_millis()));
         assert_yaw(fit(&samples), 1.0);
         samples.retain(|p| !(1200..1800).contains(&p.at.as_duration().as_millis()));
+        assert_eq!(fit(&samples), Err(StepIssue::Gap));
+    }
+
+    #[test]
+    fn quick_stride_accepts_idle_throttling_but_not_a_gap_during_swing() {
+        let mut samples = pose_recording(0.0, 1.0, |t| pitch(-0.75 * envelope(t)));
+        let fit = |poses: &[StepPose]| {
+            estimate_axis(
+                poses,
+                Bone::LeftFoot,
+                StepMotion::Step,
+                Rotation::IDENTITY,
+                StepMountingAlgorithm::Quick,
+            )
+        };
+        samples.retain(|p| {
+            let ms = p.at.as_duration().as_millis();
+            (400..=2600).contains(&ms) || ms % 200 == 0
+        });
+        assert!(fit(&samples).is_ok());
+        samples.retain(|p| !(1380..1620).contains(&p.at.as_duration().as_millis()));
         assert_eq!(fit(&samples), Err(StepIssue::Gap));
     }
 

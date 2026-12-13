@@ -135,13 +135,10 @@ impl World {
                 settings.yaw_reset_smooth_time(),
             )
             .unwrap_or(std::time::Duration::ZERO),
-            step_mounting_algorithm: if settings
-                .step_mounting_algorithm()
-                .eq_ignore_ascii_case("classic")
-            {
-                StepMountingAlgorithm::Classic
-            } else {
-                StepMountingAlgorithm::Enhanced
+            step_mounting_algorithm: match settings.step_mounting_algorithm() {
+                s if s.eq_ignore_ascii_case("quick") => StepMountingAlgorithm::Quick,
+                s if s.eq_ignore_ascii_case("classic") => StepMountingAlgorithm::Classic,
+                _ => StepMountingAlgorithm::Enhanced,
             },
             auto_lying_yaw_reset: settings.auto_lying_yaw_reset(),
         };

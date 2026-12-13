@@ -17,11 +17,11 @@ impl StepMounting {
 
     pub fn start_with_algorithm(&mut self, at: MonoTime, algorithm: StepMountingAlgorithm) {
         *self = Self {
-            algorithm,
             status: StepMountingStatus::WaitingForMovement,
             phase_started: at,
             ..Self::default()
         };
+        self.progress.algorithm = algorithm;
         if algorithm == StepMountingAlgorithm::Classic {
             self.progress.motion = StepMotion::Step;
         }
@@ -107,7 +107,7 @@ impl StepMounting {
         rotation: Rotation<BoneSpace, WorldSpace>,
     ) {
         if !self.running()
-            || self.algorithm == StepMountingAlgorithm::Classic
+            || self.progress.algorithm == StepMountingAlgorithm::Classic
             || at < self.phase_started
         {
             return;
@@ -169,7 +169,7 @@ impl StepMounting {
             self.head_facing = self.head_pose;
             self.head_rest = None;
         }
-        if self.algorithm == StepMountingAlgorithm::Enhanced && !self.supplementing() {
+        if self.progress.algorithm != StepMountingAlgorithm::Classic && !self.supplementing() {
             // Looking up from a menu translates the headset by an unknown neck lever arm.
             let tilt = rotation.rotate_vector(Vector::Y).0[1];
             if tilt < 18_f32.to_radians().cos() {
@@ -189,6 +189,12 @@ impl StepMounting {
 
     pub fn observe_head(&mut self, at: MonoTime, position: Point<WorldSpace>) {
         if !self.running() {
+            return;
+        }
+        if self.progress.algorithm == StepMountingAlgorithm::Quick
+            && !position.0.iter().all(|v| v.is_finite())
+        {
+            self.invalidate_head();
             return;
         }
         let sample = HeadSample { at, position };
@@ -289,7 +295,7 @@ impl StepMounting {
             return;
         }
         self.movement[i].observe(sample, self.progress.motion == StepMotion::Stand);
-        if self.algorithm == StepMountingAlgorithm::Classic
+        if self.progress.algorithm == StepMountingAlgorithm::Classic
             && !recording
             && self.movement[i].intensity >= START_MOTION_THRESHOLD
         {
@@ -307,7 +313,7 @@ impl StepMounting {
         self.status = StepMountingStatus::Recording;
         self.recording_started.get_or_insert(at);
         self.segment_started = Some(at);
-        if self.algorithm == StepMountingAlgorithm::Enhanced {
+        if self.progress.algorithm != StepMountingAlgorithm::Classic {
             self.head_samples.extend(self.head_preroll.drain(..));
             for (dst, src) in self.tracker_samples.iter_mut().zip(&mut self.accel_preroll) {
                 dst.extend(src.drain(..));
@@ -362,7 +368,7 @@ impl StepMounting {
             };
             return;
         }
-        if self.algorithm == StepMountingAlgorithm::Classic {
+        if self.progress.algorithm == StepMountingAlgorithm::Classic {
             if total >= CLASSIC_RECORD_TIMEOUT {
                 self.status = ErrorTimeout;
             } else if total >= CLASSIC_MIN_DURATION
@@ -418,7 +424,24 @@ impl StepMounting {
             samples.clear();
         }
         self.segment_started = Option::None;
-        if outcome == SegmentAccumulation::TooSmallHeadMotion
+        if self.progress.algorithm == StepMountingAlgorithm::Quick {
+            for issue in self.progress.bones.iter_mut().flatten() {
+                if *issue == StepIssue::Pending {
+                    *issue = StepIssue::Weak;
+                }
+            }
+            let missing = self
+                .progress
+                .bones
+                .iter()
+                .flatten()
+                .all(|&i| i == StepIssue::Missing);
+            self.finish(if missing || self.reference_yaw.is_none() {
+                ErrorNoData
+            } else {
+                ErrorThresholdExceeded
+            });
+        } else if outcome == SegmentAccumulation::TooSmallHeadMotion
             && self.total_head_path_metres == 0.0
             && self.reference_yaw.is_none()
         {

@@ -643,6 +643,16 @@ impl EngineHandle {
         Ok(())
     }
 
+    /// Lets background listeners detect an external reset without cloning AutoBone results.
+    #[must_use]
+    pub fn step_attempt_id(&self) -> u64 {
+        self.inner
+            .calibration_status
+            .lock()
+            .expect("calibration status lock poisoned")
+            .step_attempt_id
+    }
+
     /// Returns the latest calibration jobs and tracked physical bone mask.
     #[must_use]
     pub fn calibration_status(&self) -> CalibrationStatusSnapshot {

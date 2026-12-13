@@ -206,6 +206,8 @@ pub enum StepMountingAlgorithm {
     /// Rest-to-rest translation with functional rotation axes and directed recovery.
     #[default]
     Enhanced,
+    /// One settled forward stride, without retries or directed recovery.
+    Quick,
     /// Upstream endpoint double-integrated displacement over a fixed >= 3 s recording window.
     Classic,
 }
@@ -254,6 +256,7 @@ pub enum StepIssue {
 /// `Ready` is provisional. Only `Applied` bones have changed their live alignment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StepProgress {
+    pub algorithm: StepMountingAlgorithm,
     pub motion: StepMotion,
     pub retry: u8,
     pub prepare_seconds: u8,
@@ -263,6 +266,7 @@ pub struct StepProgress {
 impl Default for StepProgress {
     fn default() -> Self {
         Self {
+            algorithm: StepMountingAlgorithm::default(),
             motion: StepMotion::Stand,
             retry: 0,
             prepare_seconds: 0,
@@ -687,7 +691,6 @@ fn active_head_walk_onset(samples: &[HeadSample]) -> Option<MonoTime> {
 /// Sans-I/O Step Mounting session with fixed per-bone storage.
 #[derive(Debug)]
 pub struct StepMounting {
-    algorithm: StepMountingAlgorithm,
     status: StepMountingStatus,
     phase_started: MonoTime,
     recording_started: Option<MonoTime>,
@@ -714,7 +717,6 @@ pub struct StepMounting {
 impl Default for StepMounting {
     fn default() -> Self {
         Self {
-            algorithm: StepMountingAlgorithm::Enhanced,
             status: StepMountingStatus::None,
             phase_started: MonoTime::ZERO,
             recording_started: None,
@@ -772,6 +774,20 @@ impl StepMounting {
             || head_disp_len < MIN_STEP_TRIGGER_HEAD_PATH_METRES
         {
             return SegmentAccumulation::TooSmallHeadMotion;
+        }
+        let quick = self.progress.algorithm == StepMountingAlgorithm::Quick;
+        if quick {
+            let Some(reference) = self.reference_yaw else {
+                return SegmentAccumulation::NoData;
+            };
+            let forward = -reference.inverse().rotate_vector(head_disp_xz).0[2];
+            if !dense_head
+                || !head_disp_len.is_finite()
+                || head_disp_len < MIN_HEAD_PATH_METRES
+                || forward < head_disp_len * 20_f32.to_radians().cos()
+            {
+                return SegmentAccumulation::TooSmallHeadMotion;
+            }
         }
         self.total_head_path_metres += seg_head_path;
 
@@ -1096,7 +1112,8 @@ impl StepMounting {
 
             let max_seg_err = max_segment_error_for(bone, bone_head_disp_len);
             let max_swing_err = max_arm_swing_error_for(bone_head_disp_len);
-            if tracker_disp_len < 0.35 * bone_head_disp_len
+            if (quick && (!tracker_disp_len.is_finite() || !bias.length().is_finite()))
+                || tracker_disp_len < 0.35 * bone_head_disp_len
                 || (seg_error >= max_seg_err && !is_arm_or_hand_bone(bone))
                 || (seg_disp_cos.hypot(seg_disp_sin) <= ENERGY_EPS)
             {
@@ -1170,24 +1187,37 @@ impl StepMounting {
                 yaw = seg_vel_sin.atan2(seg_vel_cos);
             }
 
-            let axis = self.reference_yaw.and_then(|reference| {
-                functional::estimate(&m.poses, bone, StepMotion::Step, reference).ok()
-            });
             if functional::supports(bone, StepMotion::Step)
-                && self.reference_yaw.is_some()
-                && axis.is_none()
+                && let Some(reference) = self.reference_yaw
             {
-                // A plausible distance alone cannot distinguish a biased IMU from true travel.
-                continue;
-            }
-            if let Some(axis) = axis {
-                // The stride supplies the sign of an otherwise undirected flexion axis.
-                let delta = 0.5 * (2.0 * (axis - yaw)).sin().atan2((2.0 * (axis - yaw)).cos());
-                if delta.abs() > 22_f32.to_radians() {
-                    self.progress.bones[index] = Some(StepIssue::Inconsistent);
+                if quick && !m.pose_fresh(last_head.at) {
+                    self.progress.bones[index] = Some(StepIssue::Gap);
                     continue;
                 }
-                yaw += 0.8 * delta;
+                match functional::estimate_axis(
+                    &m.poses,
+                    bone,
+                    StepMotion::Step,
+                    reference,
+                    self.progress.algorithm,
+                ) {
+                    Ok(axis) => {
+                        // The stride supplies the sign of an otherwise undirected flexion axis.
+                        let diff = 2.0 * (axis - yaw);
+                        let delta = 0.5 * diff.sin().atan2(diff.cos());
+                        if delta.abs() > 22_f32.to_radians() {
+                            self.progress.bones[index] = Some(StepIssue::Inconsistent);
+                            continue;
+                        }
+                        yaw += 0.8 * delta;
+                    }
+                    Err(issue) => {
+                        if quick {
+                            self.progress.bones[index] = Some(issue);
+                        }
+                        continue;
+                    }
+                }
             }
             let acc = &mut self.accumulated[index];
             if acc.segment_count > 0 {
@@ -1552,6 +1582,174 @@ mod tests {
                 assert!(step.result(leg).is_none());
             }
         }
+    }
+
+    fn quick_stride(
+        bones: &[Bone],
+        distance: f32,
+        sway: f32,
+        mut feed: impl FnMut(&mut StepMounting, u64, f32, f32),
+    ) -> StepMounting {
+        let mut step = StepMounting::default();
+        step.start_with_trackers(
+            at(0),
+            StepMountingAlgorithm::Quick,
+            bones.iter().enumerate().map(|(i, &bone)| (bone, i as u64)),
+        );
+        for ms in (0..=3200).step_by(20) {
+            let t = ms as f32 / 1000.0 - 0.8;
+            let (z, a) = smooth_step_kinematics(t, 1.0, distance);
+            let x = sway * (std::f32::consts::PI * t.clamp(0.0, 1.0)).sin().powi(2);
+            step.observe_head_pose(at(ms), Point::new(x, 1.55, z), Rotation::IDENTITY);
+            feed(&mut step, ms, t, a);
+            step.advance(at(ms));
+            assert_ne!(step.status(), StepMountingStatus::NeedMoreMovement);
+        }
+        let progress = step.progress();
+        assert_eq!(progress.algorithm, StepMountingAlgorithm::Quick);
+        assert_eq!(progress.motion, StepMotion::Step);
+        assert_eq!((progress.retry, progress.prepare_seconds), (0, 0));
+        step
+    }
+
+    #[test]
+    fn quick_stride_fuses_short_flexion_with_natural_twist_and_settled_toe_out() {
+        use Bone::{LeftLowerLeg, RightFoot};
+        let yaw = 1.3;
+        let step = quick_stride(&[LeftLowerLeg, RightFoot], -0.61, 0.16, |step, ms, t, a| {
+            let pitch = 0.6 * (std::f32::consts::PI * t.clamp(0.0, 1.0)).sin();
+            step.observe_tracker_pose(0, at(ms), flexion(yaw, pitch));
+            let phase = ((t - 0.25) / 0.28).clamp(0.0, 1.0);
+            let pulse = (std::f32::consts::PI * phase).sin();
+            let swing = flexion(yaw, 28_f32.to_radians() * pulse);
+            let twist = Rotation::<BoneSpace, BoneSpace>::from_axis_angle(
+                Vector::Y,
+                (9.0 * pulse + 5.2 * phase).to_radians(),
+            );
+            step.observe_tracker_pose(1, at(ms), swing * twist);
+            for id in [0, 1] {
+                step.observe_tracker_acceleration(
+                    id,
+                    AccelerationSample {
+                        at: at(ms),
+                        acceleration: crate::yaw_rotation(yaw + 0.1)
+                            .rotate_vector(Vector::Z.scale(a)),
+                    },
+                );
+            }
+        });
+        assert_eq!(step.status(), StepMountingStatus::Done);
+        for bone in [LeftLowerLeg, RightFoot] {
+            let expected = yaw + 0.02;
+            let fit = step.result(bone).unwrap();
+            assert!(
+                fit.heading_alignment
+                    .angle_between(crate::yaw_rotation(expected))
+                    < 0.005
+            );
+            assert!(fit.stride.unwrap().error_metres < 0.015);
+        }
+    }
+
+    #[test]
+    fn quick_stride_keeps_torso_and_rejects_weak_missing_and_conflicting_limbs() {
+        use Bone::{Hip, LeftFoot, LeftUpperLeg, RightLowerLeg};
+        let bones = [Hip, LeftFoot, LeftUpperLeg, RightLowerLeg];
+        let step = quick_stride(&bones, -0.6, 0.0, |step, ms, t, a| {
+            let swing = (std::f32::consts::PI * t.clamp(0.0, 1.0)).sin();
+            for (id, peak) in [(0, 0.0), (1, 0.12), (2, 0.6)] {
+                step.observe_tracker_pose(id, at(ms), flexion(0.9, peak * swing));
+                step.observe_tracker_acceleration(
+                    id,
+                    AccelerationSample {
+                        at: at(ms),
+                        acceleration: Vector::Z.scale(a),
+                    },
+                );
+            }
+        });
+        assert_eq!(step.status(), StepMountingStatus::Partial);
+        assert!(step.result(Hip).is_some());
+        for (bone, issue) in [
+            (LeftFoot, StepIssue::Weak),
+            (LeftUpperLeg, StepIssue::Inconsistent),
+            (RightLowerLeg, StepIssue::Missing),
+        ] {
+            assert_eq!(step.progress().bones[bone.index()], Some(issue));
+            assert!(step.result(bone).is_none());
+        }
+    }
+
+    #[test]
+    fn quick_stride_rejects_short_backward_and_invalid_translation_without_retry() {
+        use Bone::LeftFoot;
+        for distance in [-0.28, 0.6] {
+            let step = quick_stride(&[LeftFoot], distance, 0.0, |step, ms, t, a| {
+                let pitch = 0.5 * (std::f32::consts::PI * t.clamp(0.0, 1.0)).sin();
+                step.observe_tracker_pose(0, at(ms), flexion(0.0, pitch));
+                step.observe_tracker_acceleration(
+                    0,
+                    AccelerationSample {
+                        at: at(ms),
+                        acceleration: Vector::Z.scale(a),
+                    },
+                );
+            });
+            assert_eq!(step.status(), StepMountingStatus::ErrorThresholdExceeded);
+            assert!(step.result(LeftFoot).is_none());
+        }
+
+        let bones = [
+            LeftFoot,
+            Bone::RightFoot,
+            Bone::LeftLowerLeg,
+            Bone::RightLowerLeg,
+        ];
+        let step = quick_stride(&bones, -0.6, 0.0, |step, ms, t, a| {
+            let pulse = (std::f32::consts::PI * t.clamp(0.0, 1.0)).sin();
+            for id in 0..4 {
+                let pose = match id {
+                    2 => Rotation::IDENTITY,
+                    3 => {
+                        flexion(0.0, 0.3 * pulse)
+                            * Rotation::<BoneSpace, BoneSpace>::from_axis_angle(
+                                Vector::Y,
+                                0.5 * pulse,
+                            )
+                    }
+                    _ => flexion(0.0, 0.5 * pulse),
+                };
+                if id != 0 || !(1200..=1400).contains(&ms) {
+                    step.observe_tracker_pose(id, at(ms), pose);
+                }
+                let invalid = id == 1 && ms == 1300;
+                step.observe_tracker_acceleration(
+                    id,
+                    AccelerationSample {
+                        at: at(ms),
+                        acceleration: Vector::Z.scale(if invalid { f32::NAN } else { a }),
+                    },
+                );
+            }
+        });
+        assert_eq!(step.status(), StepMountingStatus::ErrorThresholdExceeded);
+        assert_eq!(
+            step.progress().bones[LeftFoot.index()],
+            Some(StepIssue::Gap)
+        );
+        assert_eq!(
+            step.progress().bones[Bone::RightFoot.index()],
+            Some(StepIssue::Gap)
+        );
+        assert_eq!(
+            step.progress().bones[Bone::LeftLowerLeg.index()],
+            Some(StepIssue::Weak)
+        );
+        assert_eq!(
+            step.progress().bones[Bone::RightLowerLeg.index()],
+            Some(StepIssue::Inconsistent)
+        );
+        assert!(bones.iter().all(|&bone| step.result(bone).is_none()));
     }
 
     #[test]

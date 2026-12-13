@@ -485,6 +485,51 @@ fn step_mounting_angle_uses_final_alignment_without_saving() {
 }
 
 #[test]
+fn quick_setting_is_latched_and_a_weak_stride_finishes_without_writing() {
+    use slimevr_solver::StepMountingAlgorithm;
+    let mut rig = Rig::new(0.6, 0.8, 0.2);
+    let algorithm = |value: &str| Command::SetEngineSetting {
+        key: "stepMountingAlgorithm".into(),
+        json: format!("\"{value}\"").into(),
+    };
+    rig.advance(
+        3,
+        [
+            command(5, Command::CancelStepMounting),
+            command(6, algorithm("quick")),
+            command(7, Command::Reset(ResetKind::MountingStep)),
+        ],
+    );
+    let _ = rig.core.take_step_recording();
+    let saved = rig.saved.as_ref().unwrap().settings().to_json();
+    assert_eq!(
+        SettingsProfile::from_json(&saved)
+            .unwrap()
+            .step_mounting_algorithm(),
+        "QUICK"
+    );
+    rig.advance(4, [command(8, algorithm("enhanced"))]);
+    let before = rig.core.project_overview().last_reset;
+    for t in (20..=5000).step_by(20) {
+        rig.lean_frame(t, 0.0);
+        let status = rig.core.calibration_status();
+        assert_eq!(status.step_progress.algorithm, StepMountingAlgorithm::Quick);
+        assert_ne!(
+            status.step_mounting_status,
+            StepMountingStatus::NeedMoreMovement
+        );
+        if status.step_mounting_lifecycle != ResetLifecycle::Running {
+            break;
+        }
+    }
+    let recording = rig.core.take_step_recording().unwrap();
+    assert_eq!(recording.algorithm, StepMountingAlgorithm::Quick);
+    assert_eq!(recording.status, StepMountingStatus::ErrorThresholdExceeded);
+    assert_eq!(rig.mounting(), None);
+    assert_eq!(rig.core.project_overview().last_reset, before);
+}
+
+#[test]
 fn low_acceleration_imu_can_finish_with_directed_lean_poses() {
     replay_lean(&[25.0]);
 }

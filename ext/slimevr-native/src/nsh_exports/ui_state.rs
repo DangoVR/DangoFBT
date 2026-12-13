@@ -171,6 +171,7 @@ pub(crate) struct UiState {
     pub(super) bvh_error: Option<String>,
     pub(super) steamvr_running: bool,
     pub(super) steamvr_exit_seq: u64,
+    pub(super) step_attempt_id: u64,
     pub(super) linux_udev_rules_missing: bool,
     pub(super) theme_id: String,
     pub(super) locale: String,
@@ -228,6 +229,7 @@ impl UiState {
             bvh_error: None,
             steamvr_running: false,
             steamvr_exit_seq: 0,
+            step_attempt_id: 0,
             linux_udev_rules_missing: linux_udev_rules_missing(),
             theme_id: preferences["themeId"]
                 .as_str()
@@ -403,6 +405,13 @@ impl OverviewListeners {
     pub(super) fn poll(&mut self, immediate: bool) {
         self.sync_bvh_status();
         self.sync_steamvr_lifecycle();
+        if let Some(engine) = self.bridge.engine() {
+            let attempt = engine.step_attempt_id();
+            if self.ui.borrow().step_attempt_id != attempt {
+                self.ui.borrow_mut().step_attempt_id = attempt;
+                broadcast_ui_state(&self.ui.borrow(), &self.ui_listeners);
+            }
+        }
         let now = Instant::now();
         let delivered = if immediate {
             self.bridge.poll_now(now)

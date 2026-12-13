@@ -953,6 +953,11 @@ fn step_mounting_look_down_to_upright_head_pitch_does_not_false_trigger_recordin
 
 #[test]
 fn step_mounting_bumps_calibration_status_revision_across_live_phases_at_100_tps() {
+    check_short_stride_revision(false);
+    check_short_stride_revision(true);
+}
+
+fn check_short_stride_revision(quick: bool) {
     use slimevr_domain::{ResetKind, Vector};
 
     let smooth_step = |t: f32, duration: f32, distance: f32| -> (f32, f32) {
@@ -1021,6 +1026,18 @@ fn step_mounting_bumps_calibration_status_revision_across_live_phases_at_100_tps
         )],
     );
     let _ = rig.advance(2, [command(2, Command::Reset(ResetKind::Full))]);
+    if quick {
+        rig.advance(
+            3,
+            [command(
+                4,
+                Command::SetEngineSetting {
+                    key: "stepMountingAlgorithm".into(),
+                    json: r#""quick""#.into(),
+                },
+            )],
+        );
+    }
     let _ = rig.advance(4, [command(3, Command::Reset(ResetKind::MountingStep))]);
 
     let mut last_rev = rig.core.calibration_status_revision();
@@ -1031,9 +1048,9 @@ fn step_mounting_bumps_calibration_status_revision_across_live_phases_at_100_tps
     let mut saw_need_more = false;
     let mut saw_error = false;
 
-    // Stream 100 TPS (10 ms) headset + tracker samples: warmup, short 0.25 m step (< 0.40 m ->
-    // NeedMoreMovement), then stand still until RECORD_TIMEOUT -> ErrorThresholdExceeded.
-    for t in (10..=16_500).step_by(10) {
+    // Only Guided opens another recording window after the two-second retry countdown.
+    let deadline = if quick { 5_000 } else { 18_000 };
+    for t in (10..=deadline).step_by(10) {
         let (sz, az) = smooth_step((t as f32 - 1_500.0) / 1000.0, 0.9, -0.25);
         let a_sensor = chest_rot
             .inverse()
@@ -1078,8 +1095,11 @@ fn step_mounting_bumps_calibration_status_revision_across_live_phases_at_100_tps
     }
 
     assert!(saw_recording, "expected Recording transition");
-    assert!(saw_need_more, "expected NeedMoreMovement transition");
-    assert!(saw_error, "expected ErrorThresholdExceeded on timeout");
+    assert_eq!(saw_need_more, !quick);
+    assert!(
+        saw_error,
+        "expected ErrorThresholdExceeded after a short step"
+    );
     assert_eq!(
         rig.core.calibration_status().step_mounting_lifecycle,
         ResetLifecycle::Failed

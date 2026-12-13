@@ -118,6 +118,7 @@ export interface NativeProportionsAdapter {
   /** Reactive predicate; when true (or while a calibration job runs), polls status. */
   active?: () => boolean;
   getUserProportions(): unknown;
+  onQuickStepCue?: (cue: "ready" | "failed") => void;
   setUserHeight(standingHeightMetres: number, epoch: number): unknown;
   setBoneProportions(updates: Readonly<Record<string, number>>, resetToDefaults: boolean, epoch: number): unknown;
   cancelHeightCalibration(): unknown;
@@ -393,6 +394,7 @@ export function parseUserProportionsSnapshot(raw: unknown): UserProportionsSnaps
       }
       stepMounting = {
         status: sm.status as StepMountingState["status"],
+        algorithm: sm.algorithm === "Quick" || sm.algorithm === "Classic" ? sm.algorithm : "Enhanced",
         attemptId: typeof sm.attemptId === "number" && Number.isSafeInteger(sm.attemptId) ? sm.attemptId : undefined,
         motion: typeof sm.motion === "string" && VALID_STEP_MOTIONS.has(sm.motion as StepMotion) ? sm.motion as StepMotion : undefined,
         retry: sm.retry === 1 ? 1 : 0,
@@ -511,7 +513,7 @@ async function defaultPickImportFile(): Promise<string | null> {
 function sameStepMounting(a: StepMountingState | null, b: StepMountingState | null): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
-  if (a.status !== b.status || a.attemptId !== b.attemptId || a.motion !== b.motion
+  if (a.status !== b.status || a.attemptId !== b.attemptId || a.motion !== b.motion || a.algorithm !== b.algorithm
     || a.retry !== b.retry || a.prepareSeconds !== b.prepareSeconds
     || a.needsFullReset !== b.needsFullReset || a.availability !== b.availability) return false;
   const left = a.bones ?? [];
@@ -651,6 +653,16 @@ export function createLiveProportionsAdapter(adapter: NativeProportionsAdapter):
     const current = cached();
     if (current && current.epoch === epoch && sameSnapshot(current.snapshot, next)) return;
     cached.set({ epoch, snapshot: next });
+    const step = next?.stepMounting;
+    if (step?.algorithm !== "Quick") return;
+    const prev = current?.epoch === epoch ? current.snapshot?.stepMounting : null;
+    const sameAttempt = prev && prev.attemptId === step.attemptId;
+    if (step.status === "WaitingForMovement" && step.motion === "Step"
+      && (!sameAttempt || prev.motion !== "Step")) {
+      adapter.onQuickStepCue?.("ready");
+    } else if (sameAttempt && isStepRunning(prev) && step.status.startsWith("Error")) {
+      adapter.onQuickStepCue?.("failed");
+    }
   };
 
   const refresh = () => {

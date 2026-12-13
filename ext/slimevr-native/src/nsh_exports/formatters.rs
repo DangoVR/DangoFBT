@@ -366,6 +366,7 @@ pub(super) fn step_mounting_json(
     wire_object([
         ("status", step_mounting_status_str(lifecycle, status).into()),
         ("attemptId", attempt_id.into()),
+        ("algorithm", format!("{:?}", progress.algorithm).into()),
         ("needsFullReset", needs_full_reset.into()),
         ("motion", format!("{:?}", progress.motion).into()),
         ("retry", progress.retry.into()),
