@@ -640,16 +640,16 @@ fn build_pipelines(
     let line = shader(device, "line segment", LINE_SEGMENT_WGSL);
     let floor = shader(device, "radial grid", RADIAL_GRID_WGSL);
     let mesh_inputs = [
-        wgpu::VertexBufferLayout {
+        Some(wgpu::VertexBufferLayout {
             array_stride: MESH_VERTEX_BYTES as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &MESH_VERTEX_ATTRS,
-        },
-        wgpu::VertexBufferLayout {
+        }),
+        Some(wgpu::VertexBufferLayout {
             array_stride: MESH_INSTANCE_BYTES as u64,
             step_mode: wgpu::VertexStepMode::Instance,
             attributes: &MESH_INSTANCE_ATTRS,
-        },
+        }),
     ];
     Pipelines {
         mesh: [
@@ -682,11 +682,11 @@ fn build_pipelines(
             fs_entry,
             target_format,
             &line_layout,
-            &[wgpu::VertexBufferLayout {
+            &[Some(wgpu::VertexBufferLayout {
                 array_stride: LINE_INSTANCE_BYTES as u64,
                 step_mode: wgpu::VertexStepMode::Instance,
                 attributes: &LINE_INSTANCE_ATTRS,
-            }],
+            })],
             Default::default(),
             Some(alpha_blend),
             sample_count,
@@ -1251,7 +1251,13 @@ impl GpuViewportRenderer {
             return Err(error.to_string());
         }
         {
-            let rgba = pending.buffer.slice(..).get_mapped_range();
+            let rgba = match pending.buffer.slice(..).get_mapped_range() {
+                Ok(view) => view,
+                Err(error) => {
+                    self.recycle_readback_buffer(pending, true);
+                    return Err(format!("access viewport readback: {error}"));
+                }
+            };
             unpack_rows(
                 &rgba,
                 (pending.size.width * 4) as usize,
@@ -1789,7 +1795,7 @@ fn pipeline(
     fs_entry: &str,
     target_format: wgpu::TextureFormat,
     layout: &wgpu::PipelineLayout,
-    vertex_buffers: &[wgpu::VertexBufferLayout<'_>],
+    vertex_buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
     primitive: wgpu::PrimitiveState,
     blend: Option<wgpu::BlendState>,
     sample_count: u32,
@@ -2455,7 +2461,7 @@ mod tests {
             .take()
             .unwrap()
             .expect("map test readback");
-        let mapped = slice.get_mapped_range();
+        let mapped = slice.get_mapped_range().expect("access test readback");
         let mut opaque_count = 0;
         let mut premul_valid = true;
         for row in mapped.chunks_exact(padded_row as usize) {

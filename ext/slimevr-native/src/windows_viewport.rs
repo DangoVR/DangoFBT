@@ -890,6 +890,7 @@ impl SharedDxgiTarget {
                     usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
                     view_formats: &[],
                 },
+                wgpu::TextureUses::UNINITIALIZED,
             )
         };
         let wgpu_view = wgpu_texture.create_view(&Default::default());
