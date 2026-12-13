@@ -139,19 +139,44 @@ const fn color(srgb: [u8; 3], [r, g, b]: [f32; 3]) -> LineColor {
     }
 }
 
-// Three visible faces, four edges each, two outlined three-stroke arrows.
+// One lid, at most half of the side panels, both rims, two silhouette edges and two arrows.
 #[cfg(feature = "gpu")]
-pub(crate) const MAX_MOUNT_PRIMITIVES: usize = 3 * 5 + 2 * 6;
+pub(crate) const MAX_MOUNT_PRIMITIVES: usize = 4 * RIM_EDGES + 2 + 2 * 6;
 
 pub(crate) enum MountPrimitive {
-    Face { origin: Vec3, u: Vec3, v: Vec3 },
+    Triangle([Vec3; 3]),
     Stroke([Vec3; 2], f32),
 }
 
 pub(crate) const MOUNT_OUTLINE_RADIUS: f32 = 2.15;
-const CASE_HALF_WIDTH: f32 = 0.0155;
-const CASE_HALF_HEIGHT: f32 = 0.020;
+const CASE_HALF_WIDTH: f32 = 0.020;
+const CASE_HALF_HEIGHT: f32 = 0.0155;
 const CASE_HALF_DEPTH: f32 = 0.0055;
+const CORNER_RADIUS: f32 = 0.005;
+const QUARTER_ARC: [[f32; 2]; 4] = [
+    [1.0, 0.0],
+    [0.866_025_4, 0.5],
+    [0.5, 0.866_025_4],
+    [0.0, 1.0],
+];
+const RIM_EDGES: usize = 4 * QUARTER_ARC.len();
+
+fn case_rim(right: Vec3, up: Vec3) -> [Vec3; RIM_EDGES] {
+    std::array::from_fn(|i| {
+        let corner = i / QUARTER_ARC.len();
+        let [x, y] = QUARTER_ARC[i % QUARTER_ARC.len()];
+        let [x, y] = if corner.is_multiple_of(2) {
+            [x, y]
+        } else {
+            [y, x]
+        };
+        let dx = CASE_HALF_WIDTH - CORNER_RADIUS * (1.0 - x);
+        let dy = CASE_HALF_HEIGHT - CORNER_RADIUS * (1.0 - y);
+        let dx = if matches!(corner, 1 | 2) { -dx } else { dx };
+        let dy = if corner >= 2 { -dy } else { dy };
+        math::add(math::scale(right, dx), math::scale(up, dy))
+    })
+}
 
 struct MountPlacement {
     center: Vec3,
@@ -224,7 +249,7 @@ pub(crate) fn draw_mounts(
     eye: Vec3,
     mut draw: impl FnMut(MountPrimitive, LineColor),
 ) {
-    use MountPrimitive::{Face, Stroke};
+    use MountPrimitive::{Stroke, Triangle};
     use math::{add, scale, sub};
 
     const INK: LineColor = color([12, 24, 40], [0.003_677, 0.009_134, 0.021_219]);
@@ -243,27 +268,50 @@ pub(crate) fn draw_mounts(
             up,
         } = place_mount(pose, bone, mount, p);
         let view = sub(eye, center);
-        let width = scale(math::cross(up, outward), CASE_HALF_WIDTH);
+        let rim = case_rim(math::cross(up, outward), up);
         let height = scale(up, CASE_HALF_HEIGHT);
         let depth = scale(outward, CASE_HALF_DEPTH);
-        for (normal, a, b, paint) in [
-            (width, height, depth, SIDE),
-            (height, depth, width, END),
-            (depth, width, height, LID),
-        ] {
-            let facing = math::dot(view, normal);
-            if facing.abs() <= math::dot(normal, normal) {
-                continue;
+        let facing = math::dot(view, outward);
+        let lid_visible = facing.abs() > CASE_HALF_DEPTH;
+        let near = add(center, scale(depth, facing.signum()));
+        let far = sub(center, scale(depth, facing.signum()));
+        let sides: [bool; RIM_EDGES] = std::array::from_fn(|i| {
+            let edge = sub(rim[(i + 1) % RIM_EDGES], rim[i]);
+            math::dot(math::cross(edge, outward), sub(view, rim[i])) > 0.0
+        });
+        for i in 0..RIM_EDGES {
+            let j = (i + 1) % RIM_EDGES;
+            let a = add(near, rim[i]);
+            let b = add(near, rim[j]);
+            if lid_visible {
+                draw(Triangle([near, a, b]), LID);
             }
-            let face = add(center, scale(normal, facing.signum()));
-            let origin = sub(sub(face, a), b);
-            let u = scale(a, 2.0);
-            let v = scale(b, 2.0);
-            draw(Face { origin, u, v }, paint);
-            let corner = add(add(origin, u), v);
-            for edge in [add(origin, u), add(origin, v)] {
-                draw(Stroke([origin, edge], 0.8), INK);
-                draw(Stroke([corner, edge], 0.8), INK);
+            if sides[i] {
+                let edge = sub(rim[j], rim[i]);
+                let paint = if math::dot(edge, up).abs() > 0.5 * math::length(edge) {
+                    SIDE
+                } else {
+                    END
+                };
+                let c = add(far, rim[i]);
+                let d = add(far, rim[j]);
+                draw(Triangle([a, b, c]), paint);
+                draw(Triangle([c, b, d]), paint);
+            }
+        }
+        // Outline the silhouette, not the seams between curved side panels.
+        for i in 0..RIM_EDGES {
+            let j = (i + 1) % RIM_EDGES;
+            let a = add(near, rim[i]);
+            let c = add(far, rim[i]);
+            if lid_visible || sides[i] {
+                draw(Stroke([a, add(near, rim[j])], 0.8), INK);
+            }
+            if sides[i] {
+                draw(Stroke([c, add(far, rim[j])], 0.8), INK);
+            }
+            if sides[i] != sides[(i + RIM_EDGES - 1) % RIM_EDGES] {
+                draw(Stroke([a, c], 0.8), INK);
             }
         }
 
@@ -579,6 +627,55 @@ mod tests {
     use super::*;
     use crate::math::{assert_near, mul_vec4};
     use crate::test_pose::t_pose;
+
+    #[test]
+    fn rounded_case_keeps_the_short_axis_along_the_top_arrow() {
+        use math::{add, cross, dot, scale, sub};
+        let mut pose = t_pose();
+        let bone = Bone::LeftFoot;
+        pose.mounts[bone.index()] = Some(135.0);
+        let p = Proportions::new(&pose, REFERENCE_HEIGHT_M);
+        let case = place_mount(&pose, bone, 135.0, &p);
+        let right = cross(case.up, case.outward);
+        let mut corners = [false; 4];
+        let mut half_width = 0.0_f32;
+        let mut half_height = 0.0_f32;
+        let mut arrow = None;
+        let eye = add(case.center, case.outward);
+        draw_mounts(
+            &pose,
+            REFERENCE_HEIGHT_M,
+            eye,
+            |primitive, paint| match primitive {
+                MountPrimitive::Triangle(points) => {
+                    for point in points {
+                        let delta = sub(point, case.center);
+                        let x = dot(delta, right);
+                        let y = dot(delta, case.up);
+                        half_width = half_width.max(x.abs());
+                        half_height = half_height.max(y.abs());
+                        if x.abs() > 0.0151 && y.abs() > 0.0106 {
+                            assert_near((x.abs() - 0.015).hypot(y.abs() - 0.0105), 0.005);
+                            corners[2 * usize::from(x > 0.0) + usize::from(y > 0.0)] = true;
+                        }
+                    }
+                }
+                MountPrimitive::Stroke(points, _) if paint.srgb == [74, 231, 255] => {
+                    arrow.get_or_insert(points);
+                }
+                _ => {}
+            },
+        );
+        assert!(corners.into_iter().all(|rounded| rounded));
+        assert_near(half_width, 0.020);
+        assert_near(half_height, 0.0155);
+        let [base, tip] = arrow.unwrap();
+        assert_near(
+            math::length(sub(base, add(case.center, scale(case.up, half_height)))),
+            0.0,
+        );
+        assert_near(dot(math::unit(sub(tip, base)), case.up), 1.0);
+    }
 
     #[test]
     fn mount_heading_tracks_the_bone_in_the_wearers_frame() {

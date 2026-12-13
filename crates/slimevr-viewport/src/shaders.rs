@@ -95,7 +95,7 @@ fn fs_main_srgb_premul(input: VertexOut) -> @location(0) vec4<f32> {
 ///
 /// Each instance supplies two positions, two linear RGBA colors and an overlay radius.
 /// A zero radius selects scene depth and the camera's default stroke width.
-/// A negative radius packs a solid overlay parallelogram as origin, U, color, V.
+/// A negative radius packs a solid overlay triangle as A, B, color, C.
 /// Draw six procedural vertices as a triangle list per instance, with alpha blending.
 pub const LINE_SEGMENT_WGSL: &str = r"
 struct Camera {
@@ -133,8 +133,8 @@ fn vs_main(line: Line, @builtin(vertex_index) vertex: u32) -> VertexOut {
     );
     let corner = corners[vertex];
     if line.overlay_radius < 0.0 {
-        let uv = corner * 0.5 + vec2<f32>(0.5);
-        let point = line.start + uv.x * line.end + uv.y * line.end_color.xyz;
+        let points = array<vec3<f32>, 3>(line.start, line.end, line.end_color.xyz);
+        let point = points[min(vertex, 2u)];
         out.clip = camera.view_projection * vec4<f32>(point, 1.0);
         // Keep near-plane intersections intact, just behind the outlines.
         out.clip.z *= 0.000001;

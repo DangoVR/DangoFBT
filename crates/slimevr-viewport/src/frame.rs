@@ -253,10 +253,7 @@ fn draw_skeleton_strokes(
                     raster.line(endpoints, color.srgb);
                 }
             }
-            MountPrimitive::Face { origin, u, v } => {
-                let a = math::add(origin, u);
-                let b = math::add(origin, v);
-                let points = [origin, a, math::add(a, v), b];
+            MountPrimitive::Triangle(points) => {
                 raster.face(points, &view_projection, half_viewport, color.srgb);
             }
         },
@@ -316,16 +313,16 @@ struct Raster<'a> {
 }
 
 impl Raster<'_> {
-    fn face(&mut self, points: [Vec3; 4], matrix: &Mat4, half: [f32; 2], rgb: [u8; 3]) {
-        // Clipping one convex quad against the near plane leaves at most five vertices.
+    fn face(&mut self, points: [Vec3; 3], matrix: &Mat4, half: [f32; 2], rgb: [u8; 3]) {
+        // Clipping a triangle against the near plane leaves at most four vertices.
         let clip = points.map(|[x, y, z]| math::mul_vec4(matrix, [x, y, z, 1.0]));
-        let mut polygon = [[0.0; 2]; 5];
+        let mut polygon = [[0.0; 2]; 4];
         let mut count = 0;
         let mut push = |[x, y, _, w]: [f32; 4]| {
             polygon[count] = [(1.0 + x / w) * half[0], (1.0 - y / w) * half[1]];
             count += 1;
         };
-        let mut prev = clip[3];
+        let mut prev = clip[2];
         for point in clip {
             if (prev[2] < 0.0) != (point[2] < 0.0) {
                 let t = prev[2] / (prev[2] - point[2]);
