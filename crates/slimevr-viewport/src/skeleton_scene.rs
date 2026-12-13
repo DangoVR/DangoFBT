@@ -230,7 +230,11 @@ fn place_mount(
         LowerWaist => (0.5, torso(0.118, 0.068, 0.119) * p.hips),
         Hip => (-0.55, torso(0.17, 0.072, 0.134) * p.hips),
         LeftUpperLeg | RightUpperLeg => (0.78, 0.072 * p.hips),
-        LeftLowerLeg | RightLowerLeg => (0.5, 0.05 * p.hips),
+        LeftLowerLeg | RightLowerLeg => {
+            // The mesh narrows above the ankle and is centered 8 mm toward the outside.
+            let lateral = if bone == LeftLowerLeg { sin } else { -sin };
+            (0.75, (0.041 + 0.008 * lateral) * p.hips)
+        }
         LeftShoulder | RightShoulder => (0.5, 0.09 * p.stature),
         LeftUpperArm | RightUpperArm => (0.5, 0.044 * p.shoulders),
         _ => (0.5, 0.051 * p.stature),
@@ -727,6 +731,22 @@ mod tests {
             assert!((0.75..=0.80).contains(&fraction));
             assert_near(thigh.outward[2], -0.5);
             assert!(thigh.outward[0] * state.head.0[0] > 0.0);
+        }
+    }
+
+    #[test]
+    fn shin_straps_sit_above_both_ankles_on_the_tapered_mesh() {
+        use Bone::*;
+        let pose = t_pose();
+        let p = Proportions::new(&pose, REFERENCE_HEIGHT_M);
+        for (bone, yaw) in [(LeftLowerLeg, 90.0), (RightLowerLeg, -90.0)] {
+            let shin = pose.bones[bone.index()];
+            let strap = place_mount(&pose, bone, yaw, &p);
+            let above_ankle = strap.center[1] - shin.tail.0[1];
+            assert!((0.09..0.11).contains(&above_ankle));
+            let contact = math::sub(strap.center, math::scale(strap.outward, CASE_HALF_DEPTH));
+            let outside = contact[0].abs() - shin.tail.0[0].abs();
+            assert!((0.047..0.051).contains(&outside));
         }
     }
 
