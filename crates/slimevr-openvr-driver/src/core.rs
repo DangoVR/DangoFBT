@@ -33,6 +33,8 @@ pub const TRACKING_RESULT_RUNNING_OK: i32 = 200;
 /// Retry interval before re-probing chaperone sources for the same unresolved non-zero
 /// `Prop_CurrentUniverseId_Uint64` so streaming HMDs do not trigger disk reads on every poll.
 const UNRESOLVED_UNIVERSE_RETRY_INTERVAL: Duration = Duration::from_secs(3);
+// Keep stationary poses fresh for calibration and the host's 20 ms velocity estimator.
+const POSE_KEEPALIVE: Duration = Duration::from_millis(20);
 pub const TRACKING_RESULT_RUNNING_OUT_OF_RANGE: i32 = 201;
 pub const TRACKING_RESULT_FALLBACK_ROTATION_ONLY: i32 = 300;
 
@@ -257,6 +259,17 @@ struct VirtualTrackerState {
     pending_battery: Option<(f32, bool)>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct RawMotion {
+    matrix: [f32; 12],
+    velocity: [f32; 3],
+    angular_velocity: [f32; 3],
+    reference_generation: u64,
+    tracking_result: i32,
+    valid: bool,
+    timed: bool,
+}
+
 #[derive(Debug, Clone)]
 struct FeederDeviceSlot {
     blacklisted: bool,
@@ -268,6 +281,7 @@ struct FeederDeviceSlot {
     last_battery_pct: Option<f32>,
     battery_sent_at: Option<Instant>,
     last_native_feeder_seq: u64,
+    last_raw_motion: Option<(Instant, RawMotion)>,
 }
 
 impl Default for FeederDeviceSlot {
@@ -282,6 +296,7 @@ impl Default for FeederDeviceSlot {
             last_battery_pct: None,
             battery_sent_at: None,
             last_native_feeder_seq: 0,
+            last_raw_motion: None,
         }
     }
 }
@@ -723,6 +738,7 @@ impl DriverCore {
                     if let Some(reply_to) = msg.reply_to
                         && let Some(slot) = self.feeder_devices.get_mut(reply_to as usize)
                     {
+                        slot.last_raw_motion = None;
                         if status != AddTrackerStatus::Error && tracker_id != 0 {
                             slot.tracker_id = tracker_id;
                             slot.needs_retry_backoff = false;
@@ -1030,6 +1046,7 @@ impl DriverCore {
                 .fallback
                 .feeder_native_override(sample.device_index, now_ns)
             {
+                slot.last_raw_motion = None;
                 if !ov.device_is_connected {
                     if slot.status != TrackerStatus::Disconnected {
                         slot.status = TrackerStatus::Disconnected;
@@ -1088,29 +1105,44 @@ impl DriverCore {
                     batch.status_updates.push((tracker_id, status as u8));
                 }
 
-                let mut pos = matrix34_to_position(&sample.matrix_3x4);
-                let mut rot = matrix34_to_rotation_xyzw(&sample.matrix_3x4);
-                let mut lin_vel = sample.velocity;
-                let mut ang_vel = sample.angular_velocity;
-                if let Some(uni) = universe {
-                    uni.apply_to_feeder(&mut pos, &mut rot);
-                    uni.apply_velocity_to_feeder(&mut lin_vel, &mut ang_vel);
-                }
-                batch.pose_updates.push(PreparedFeederPose {
-                    tracker_id,
-                    rotation: rot,
-                    position: pos,
-                    angular_velocity: ang_vel,
-                    linear_velocity: lin_vel,
-                    sample: (pose_time_negotiated && sample.retrieved_at_ns != 0).then_some(
-                        DriverPoseMeta {
+                let motion = RawMotion {
+                    matrix: sample.matrix_3x4,
+                    velocity: sample.velocity,
+                    angular_velocity: sample.angular_velocity,
+                    reference_generation,
+                    tracking_result: sample.tracking_result,
+                    valid: sample.pose_is_valid,
+                    timed: pose_time_negotiated && sample.retrieved_at_ns != 0,
+                };
+                if slot.last_raw_motion.as_ref().is_none_or(|(sent, last)| {
+                    motion != *last || now.saturating_duration_since(*sent) >= POSE_KEEPALIVE
+                }) {
+                    slot.last_raw_motion = Some((now, motion));
+                    let mut pos = matrix34_to_position(&motion.matrix);
+                    let mut rot = matrix34_to_rotation_xyzw(&motion.matrix);
+                    let mut lin_vel = motion.velocity;
+                    let mut ang_vel = motion.angular_velocity;
+                    if let Some(uni) = universe {
+                        uni.apply_to_feeder(&mut pos, &mut rot);
+                        uni.apply_velocity_to_feeder(&mut lin_vel, &mut ang_vel);
+                    }
+                    batch.pose_updates.push(PreparedFeederPose {
+                        tracker_id,
+                        rotation: rot,
+                        position: pos,
+                        angular_velocity: ang_vel,
+                        linear_velocity: lin_vel,
+                        sample: motion.timed.then_some(DriverPoseMeta {
                             retrieved_at_ns: sample.retrieved_at_ns,
                             reference_generation,
-                        },
-                    ),
-                });
-            } else if sample.device_is_connected {
-                let status = if sample.tracking_result == TRACKING_RESULT_CALIBRATING_OUT_OF_RANGE {
+                        }),
+                    });
+                }
+            } else {
+                slot.last_raw_motion = None;
+                let status = if sample.device_is_connected
+                    && sample.tracking_result == TRACKING_RESULT_CALIBRATING_OUT_OF_RANGE
+                {
                     TrackerStatus::Occluded
                 } else {
                     TrackerStatus::Disconnected
@@ -1119,11 +1151,6 @@ impl DriverCore {
                     slot.status = status;
                     batch.status_updates.push((tracker_id, status as u8));
                 }
-            } else if slot.status != TrackerStatus::Disconnected {
-                slot.status = TrackerStatus::Disconnected;
-                batch
-                    .status_updates
-                    .push((tracker_id, TrackerStatus::Disconnected as u8));
             }
 
             let battery_due = slot.status != TrackerStatus::Disconnected
@@ -1161,6 +1188,7 @@ impl DriverCore {
                 .fallback
                 .feeder_native_override(idx as u32, now_ns)
                 .is_some_and(|ov| ov.device_is_connected);
+            slot.last_raw_motion = None;
             if !still_connected_in_override {
                 slot.status = TrackerStatus::Disconnected;
                 batch
@@ -1306,14 +1334,8 @@ mod tests {
         assert!(!off.pose_updates[0].1.pose_is_valid);
     }
 
-    #[test]
-    fn feeder_retrieval_time_is_negotiated_and_reference_changes_break_continuity() {
-        let mut core = DriverCore::new();
-        core.handshake_accepted = true;
-        core.feeder_devices[0].sent_add_message = true;
-        core.feeder_devices[0].tracker_id = 7;
-        let now = Instant::now();
-        let mut sample = FeederPoseSample {
+    fn tracked_pose() -> FeederPoseSample {
+        FeederPoseSample {
             device_index: 0,
             device_class: crate::roles::DEVICE_CLASS_HMD,
             tracking_result: TRACKING_RESULT_RUNNING_OK,
@@ -1327,7 +1349,101 @@ mod tests {
             angular_velocity: [0.0; 3],
             retrieved_at_ns: 100_000_000,
             reference_generation: 4,
+        }
+    }
+
+    #[test]
+    fn repeated_polls_send_only_changed_devices_and_timed_keepalives() {
+        let mut core = DriverCore::new();
+        core.handshake_accepted = true;
+        core.pose_time_negotiated = true;
+        for (idx, slot) in core.feeder_devices[..2].iter_mut().enumerate() {
+            slot.sent_add_message = true;
+            slot.tracker_id = idx as u16 + 1;
+        }
+        let start = Instant::now();
+        let mut head = tracked_pose();
+        let mut tracker = FeederPoseSample {
+            device_index: 1,
+            device_class: DEVICE_CLASS_GENERIC_TRACKER,
+            ..head
         };
+        let mut sent = [0; 2];
+        for poll in 0..500 {
+            let elapsed = Duration::from_millis(poll * 2);
+            head.retrieved_at_ns += 2_000_000;
+            tracker.retrieved_at_ns = head.retrieved_at_ns;
+            tracker.matrix_3x4[3] = (poll / 2) as f32 * 0.001;
+            let batch = core.prepare_feeder_batch_at(
+                &[head, tracker],
+                start + elapsed,
+                head.retrieved_at_ns,
+                |_| None,
+            );
+            for pose in &batch.pose_updates {
+                sent[usize::from(pose.tracker_id - 1)] += 1;
+                assert_eq!(pose.sample.unwrap().retrieved_at_ns, head.retrieved_at_ns);
+            }
+            if poll % 2 == 1 {
+                assert!(batch.encode().is_empty());
+            }
+        }
+        assert_eq!(sent, [50, 250]);
+    }
+
+    #[test]
+    fn duplicate_filter_preserves_velocity_battery_and_recovery() {
+        let mut core = DriverCore::new();
+        core.handshake_accepted = true;
+        core.feeder_devices[0].sent_add_message = true;
+        core.feeder_devices[0].tracker_id = 7;
+        let start = Instant::now();
+        let mut poll = |ms, samples: &[FeederPoseSample]| {
+            core.prepare_feeder_batch_at(samples, start + Duration::from_millis(ms), 0, |_| None)
+        };
+        let mut pose = tracked_pose();
+        pose.has_battery = true;
+        pose.battery_percentage = 0.5;
+        assert_eq!(poll(0, &[pose]).pose_updates.len(), 1);
+        pose.velocity[0] = 0.1;
+        assert_eq!(
+            poll(2, &[pose]).pose_updates[0].linear_velocity,
+            pose.velocity
+        );
+        pose.angular_velocity[2] = 0.2;
+        assert_eq!(
+            poll(4, &[pose]).pose_updates[0].angular_velocity,
+            pose.angular_velocity
+        );
+        assert_eq!(poll(100, &[pose]).pose_updates.len(), 1);
+        pose.battery_percentage = 0.75;
+        let battery = poll(102, &[pose]);
+        assert!(battery.pose_updates.is_empty());
+        assert_eq!(battery.battery_updates, [(7, 75, false)]);
+        assert_eq!(
+            poll(104, &[]).status_updates,
+            [(7, TrackerStatus::Disconnected as u8)]
+        );
+        assert_eq!(poll(106, &[pose]).pose_updates.len(), 1);
+        pose.pose_is_valid = false;
+        pose.tracking_result = TRACKING_RESULT_CALIBRATING_OUT_OF_RANGE;
+        assert_eq!(
+            poll(108, &[pose]).status_updates,
+            [(7, TrackerStatus::Occluded as u8)]
+        );
+        pose.pose_is_valid = true;
+        pose.tracking_result = TRACKING_RESULT_RUNNING_OK;
+        assert_eq!(poll(110, &[pose]).pose_updates.len(), 1);
+    }
+
+    #[test]
+    fn feeder_retrieval_time_is_negotiated_and_reference_changes_break_continuity() {
+        let mut core = DriverCore::new();
+        core.handshake_accepted = true;
+        core.feeder_devices[0].sent_add_message = true;
+        core.feeder_devices[0].tracker_id = 7;
+        let now = Instant::now();
+        let mut sample = tracked_pose();
         let legacy = core.prepare_feeder_batch_at(&[sample], now, 180_000_000, |_| None);
         assert!(legacy.pose_updates[0].sample.is_none());
 
@@ -1393,6 +1509,7 @@ mod tests {
         sample.tracking_result = TRACKING_RESULT_RUNNING_OK;
         let recovered = core.prepare_feeder_batch_at(&[sample], now, 110_000_000, |_| None);
         assert_eq!(recovered.status_updates, vec![(7, TrackerStatus::Ok as u8)]);
+        assert_eq!(recovered.pose_updates[0].position, [0.0, 1.7, 0.0]);
     }
 
     #[test]
