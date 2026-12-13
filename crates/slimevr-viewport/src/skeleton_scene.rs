@@ -270,12 +270,12 @@ pub(crate) fn draw_mounts(
         // Only the chevron width faces the viewer. Both vectors start on the case.
         let view = scale(view, math::length(view).max(0.001).recip());
         for (offset, direction, length, paint) in
-            [(height, up, 0.067, UP), (depth, outward, 0.098, POINTER)]
+            [(height, up, 0.045, UP), (depth, outward, 0.065, POINTER)]
         {
             let start = add(center, offset);
             let tip = add(start, scale(direction, length));
-            let base = sub(tip, scale(direction, 0.026));
-            let wing = scale(math::cross(view, direction), 0.017);
+            let base = sub(tip, scale(direction, 0.019));
+            let wing = scale(math::cross(view, direction), 0.0125);
             for (color, radius) in [(INK, MOUNT_OUTLINE_RADIUS), (paint, 1.05)] {
                 for from in [start, sub(base, wing), add(base, wing)] {
                     draw(Stroke([from, tip], radius), color);
