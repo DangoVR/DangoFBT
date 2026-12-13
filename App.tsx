@@ -1002,6 +1002,7 @@ export function App(props: AppProps) {
           <AutoMountingPage
             store={store}
             router={router}
+            alonePage={handoff.alonePage}
             armsPose={mapArmsPose(settings?.values?.()?.armsMountingResetMode)}
             mountingFeet={settings?.values?.()?.resetMountingFeet === true}
             countdownMs={(settings?.values?.()?.mountingResetDelaySeconds ?? 3) * 1000}

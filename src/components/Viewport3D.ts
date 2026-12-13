@@ -1,6 +1,8 @@
 import { nativeComponent } from "nsh";
 
-export type GuideMotion = "Stand" | "Step" | "Bend" | "Heels" | "Arms" | "Lean" | "HingeShift";
+export type GuideMotion =
+  | "Stand" | "Step" | "Bend" | "Heels" | "Arms" | "Lean" | "HingeShift"
+  | "PoseFeet" | `Pose${"Back" | "Forward" | "Side"}${"" | "Tiptoe"}`;
 
 /** Both live and instructional poses stay on the Rust side of the viewport. */
 export const Viewport3D = nativeComponent<

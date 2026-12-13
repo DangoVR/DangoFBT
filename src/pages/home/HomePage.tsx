@@ -1,6 +1,7 @@
 import { cleanup, computed, LayoutAnimation, reduceMotion, Scroll, signal, Text, View, type JSX } from "nsh";
 import type { ResetSoundType } from "../../desktop/audio";
-import type { AppRouter, Bone, EngineStore, TrackerKeyId, TrackerSummary } from "../../store";
+import type { AppRouter, EngineStore, TrackerKeyId, TrackerSummary } from "../../store";
+import { FEET_BONES, hasFeetTrackers } from "../../lib/trackerDisplay";
 import { Badge, Button, Card, CardTitle, Dialog, Icon, IconButton, Select, Tooltip, type IconName } from "../../ui";
 import type { TrackerDetailsLookup } from "./TrackerCard";
 import { TrackerTable, type HomeTableColumns, type HomeTableColumnWidths, type HomeTableDataColumnId, type SortKey, type SortState, type TrackerGroup, type TrackerLayout } from "./TrackerTable";
@@ -168,7 +169,6 @@ const resetActions = [
   { id: "full", kind: "Full", label: "reset-full", icon: "reset" },
   { id: "yaw", kind: "Yaw", label: "reset-yaw", icon: "reset" },
 ] as const;
-const FEET_BONES: readonly Bone[] = ["LeftFoot", "RightFoot"];
 type HomeReset = typeof resetActions[number]["kind"] | "MountingPose" | "MountingFeet" | "MountingStep";
 type MountingChoice = "step" | "pose" | "manual";
 
@@ -208,14 +208,7 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
     }
     return false;
   });
-  const hasFeetTrackers = computed(() => {
-    for (const key of props.store.trackerKeys()) {
-      const bone = props.store.tracker(key)?.assignedBone;
-      if (bone === "LeftFoot" || bone === "RightFoot") return true;
-    }
-    return false;
-  });
-  const showFeetButton = () => activeMethod() === "pose" && !readProp(props.resetMountingFeet) && hasFeetTrackers();
+  const showFeetButton = computed(() => activeMethod() === "pose" && !readProp(props.resetMountingFeet) && hasFeetTrackers(props.store));
 
   function markFinished(kind: HomeReset) {
     if (finishTimer !== null) clearTimeout(finishTimer);

@@ -1,5 +1,6 @@
 import type {
   Bone,
+  EngineStore,
   TrackerFirmwareState,
   TrackerKeyId,
   TrackerStatus,
@@ -42,6 +43,15 @@ export function handSlotClass(tracker: Pick<TrackerSummary, "identity">): HandSl
     return id.hardwareId.kind === "Driver" ? "external" : "physical";
   }
   return id.origin === "VrChatOsc" || id.origin === "Vmc" ? "external" : "physical";
+}
+
+export const FEET_BONES: readonly Bone[] = ["LeftFoot", "RightFoot"];
+
+export function hasFeetTrackers(store: EngineStore) {
+  return store.trackerKeys().some((key) => {
+    const bone = store.tracker(key)?.assignedBone;
+    return bone != null && FEET_BONES.includes(bone);
+  });
 }
 
 export function isWristBone(bone: Bone | null | undefined): boolean {

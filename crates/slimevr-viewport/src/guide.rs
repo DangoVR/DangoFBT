@@ -22,6 +22,13 @@ pub enum GuideMotion {
     Arms,
     Lean,
     HingeShift,
+    PoseBack,
+    PoseForward,
+    PoseSide,
+    PoseBackTiptoe,
+    PoseForwardTiptoe,
+    PoseSideTiptoe,
+    PoseFeet,
 }
 
 fn ease(t: f32, start: f32, end: f32) -> f32 {
@@ -44,6 +51,13 @@ impl GuideMotion {
             "Arms" => Self::Arms,
             "Lean" => Self::Lean,
             "HingeShift" => Self::HingeShift,
+            "PoseBack" => Self::PoseBack,
+            "PoseForward" => Self::PoseForward,
+            "PoseSide" => Self::PoseSide,
+            "PoseBackTiptoe" => Self::PoseBackTiptoe,
+            "PoseForwardTiptoe" => Self::PoseForwardTiptoe,
+            "PoseSideTiptoe" => Self::PoseSideTiptoe,
+            "PoseFeet" => Self::PoseFeet,
             _ => return None,
         })
     }
@@ -59,15 +73,18 @@ impl GuideMotion {
     #[must_use]
     pub fn sample(self, phase: f32) -> StagedSkeletonPose {
         let t = phase.clamp(0.0, 1.0);
-        let amount = ease(t, 0.08, 0.42) - ease(t, 0.58, 0.92);
+        let enter = ease(t, 0.08, 0.42);
+        let amount = match self {
+            Self::Bend | Self::Heels | Self::Arms | Self::Lean => enter - ease(t, 0.58, 0.92),
+            _ => enter,
+        };
         let mut ankles = [Vector::<WorldSpace>::new(0.0, RIG.foot_distance, -RIG.foot_shift); 2];
         let mut hip =
             Point::<WorldSpace>::new(0.0, RIG.upper_leg + RIG.lower_leg + RIG.foot_distance, 0.0);
         let mut torso = Turn::IDENTITY;
         let mut foot = Turn::IDENTITY;
-        let mut arm_pitch = 0.0;
         match self {
-            Self::Stand => {}
+            Self::Stand | Self::Arms | Self::Heels | Self::PoseFeet => {}
             Self::Step => {
                 let lead = ease(t, 0.12, 0.42);
                 let follow = ease(t, 0.58, 0.88);
@@ -81,20 +98,17 @@ impl GuideMotion {
                 hip.0[0] =
                     0.075 * (ease(t, 0.02, 0.22) - 2.0 * ease(t, 0.32, 0.68) + ease(t, 0.78, 0.98));
             }
-            Self::Bend => {
+            Self::Bend
+            | Self::PoseBack
+            | Self::PoseForward
+            | Self::PoseSide
+            | Self::PoseBackTiptoe
+            | Self::PoseForwardTiptoe
+            | Self::PoseSideTiptoe => {
                 hip.0[1] -= 0.19 * amount;
                 hip.0[2] += 0.115 * amount;
                 torso = pitch(-0.25 * amount);
             }
-            Self::Heels => {
-                foot = pitch(-0.58 * amount);
-                // The toes stay flat while the ankle arcs around the ball of the foot.
-                let span = RIG.tail_offset(Bone::LeftFoot);
-                let lift = span.into_space() - foot.rotate_vector(span);
-                hip = hip + lift;
-                ankles = [ankles[0] + lift; 2];
-            }
-            Self::Arms => arm_pitch = FRAC_PI_2 * amount,
             Self::Lean | Self::HingeShift => {
                 let angle = if self == Self::Lean {
                     0.47 * amount
@@ -109,18 +123,53 @@ impl GuideMotion {
             }
         }
 
+        if matches!(
+            self,
+            Self::Heels
+                | Self::PoseFeet
+                | Self::PoseBackTiptoe
+                | Self::PoseForwardTiptoe
+                | Self::PoseSideTiptoe
+        ) {
+            foot = pitch(-0.58 * amount);
+            // The toes stay flat while the ankle arcs around the ball of the foot.
+            let span = RIG.tail_offset(Bone::LeftFoot);
+            let lift = span.into_space() - foot.rotate_vector(span);
+            hip = hip + lift;
+            ankles = [ankles[0] + lift; 2];
+        }
         // Preserve leg reach when transferring weight laterally.
         let reach = RIG.upper_leg + RIG.lower_leg;
         hip.0[1] -= reach - (reach * reach - hip.0[0] * hip.0[0]).sqrt();
         let legs = ankles.map(|ankle| leg(ankle - (hip - Point::ORIGIN)));
         let head = hip
             + torso.rotate_vector(Vector::Y.scale(RIG.eye_height().0 - reach - RIG.foot_distance));
-        let arm = |angle: f32, side: f32| {
-            Turn::from_axis_angle(Vector::Z, side * 0.12)
-                * pitch(angle).into_space::<BoneSpace, BoneSpace>()
-        };
-        let left = arm(arm_pitch, -1.0);
-        let right = arm(arm_pitch, 1.0);
+        let mut arm_spread = 0.12;
+        let mut upper = Turn::IDENTITY;
+        let mut forearm = None;
+        match self {
+            Self::PoseBack | Self::PoseBackTiptoe => {
+                upper = pitch(-0.65 * amount);
+                forearm = Some(pitch(1.15 * amount));
+            }
+            Self::Arms | Self::PoseForward | Self::PoseForwardTiptoe => {
+                upper = pitch(FRAC_PI_2 * amount);
+            }
+            Self::PoseSide | Self::PoseSideTiptoe => {
+                arm_spread += (FRAC_PI_2 - arm_spread) * amount;
+            }
+            _ => {}
+        }
+        let [left, right] = [-arm_spread, arm_spread].map(|angle| {
+            let spread = Turn::from_axis_angle(Vector::Z, angle);
+            let arm = spread * upper.into_space::<BoneSpace, BoneSpace>();
+            [
+                arm,
+                forearm.map_or(arm, |bend| {
+                    spread * bend.into_space::<BoneSpace, BoneSpace>()
+                }),
+            ]
+        });
         let mut bones = [BoneState::DEFAULT; BONE_COUNT];
         for bone in Bone::ALL {
             let origin = bone.parent().map_or(head, |parent| {
@@ -136,9 +185,11 @@ impl GuideMotion {
                 Bone::RightUpperLeg => legs[1][0],
                 Bone::RightLowerLeg => legs[1][1],
                 Bone::LeftShoulder | Bone::RightShoulder => torso,
+                Bone::LeftUpperArm => left[0],
+                Bone::RightUpperArm => right[0],
                 _ => match bone.region() {
-                    BoneRegion::LeftArm | BoneRegion::LeftHand => left,
-                    BoneRegion::RightArm | BoneRegion::RightHand => right,
+                    BoneRegion::LeftArm | BoneRegion::LeftHand => left[1],
+                    BoneRegion::RightArm | BoneRegion::RightHand => right[1],
                     BoneRegion::Feet => foot,
                     BoneRegion::Toes => Turn::IDENTITY,
                     _ => torso,
@@ -186,9 +237,22 @@ mod tests {
     use super::*;
     use Bone::*;
 
+    const MOUNTING: [GuideMotion; 7] = [
+        PoseBack,
+        PoseForward,
+        PoseSide,
+        PoseBackTiptoe,
+        PoseForwardTiptoe,
+        PoseSideTiptoe,
+        PoseFeet,
+    ];
+
     #[test]
     fn clips_keep_rig_lengths_and_ground_contact() {
-        for clip in [Stand, Step, Bend, Heels, Arms, Lean, HingeShift] {
+        for clip in [Stand, Step, Bend, Heels, Arms, Lean, HingeShift]
+            .into_iter()
+            .chain(MOUNTING)
+        {
             for frame in 0..=100 {
                 let pose = clip.sample(frame as f32 / 100.0);
                 for bone in Bone::ALL {
@@ -203,6 +267,68 @@ mod tests {
                 assert!(toes[0].min(toes[1]).abs() < 1e-5);
                 if clip != Step {
                     assert!(toes[0].max(toes[1]).abs() < 1e-5);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mounting_holds_the_target_with_both_toes_planted() {
+        let standing = Stand.sample(0.0).bones;
+        assert_eq!(Heels.sample(1.0).bones, standing);
+        for clip in MOUNTING {
+            assert_eq!(GuideMotion::parse(&format!("{clip:?}")), Some(clip));
+            assert_eq!(clip.sample(0.0).bones, standing);
+            let target = clip.sample(clip.key_phase()).bones;
+            for t in [0.65, 0.85, 1.0] {
+                assert_eq!(clip.sample(t).bones, target);
+            }
+            let halfway = clip.sample(0.25).bones;
+            for (foot, toe) in [(LeftFoot, LeftBigToe), (RightFoot, RightBigToe)] {
+                let lift = |bones: &[BoneState; BONE_COUNT]| {
+                    bones[foot.index()].head.0[1] - standing[foot.index()].head.0[1]
+                };
+                for frame in [&halfway, &target] {
+                    assert!(frame[toe.index()].tail.distance(standing[toe.index()].tail) < 1e-5);
+                }
+                if matches!(clip, PoseBack | PoseForward | PoseSide) {
+                    assert!(lift(&target).abs() < 1e-5);
+                } else {
+                    assert!(lift(&target) > 0.04);
+                    assert!(lift(&halfway) > 0.0 && lift(&halfway) < lift(&target));
+                }
+            }
+            if clip == PoseFeet {
+                assert_eq!(target, Heels.sample(Heels.key_phase()).bones);
+                assert!(target[Head.index()].head.0[1] > RIG.eye_height().0 + 0.04);
+                continue;
+            }
+            let hip = target[Hip.index()].tail;
+            assert!(hip.0[1] < standing[Hip.index()].tail.0[1] - 0.12);
+            assert!(target[Head.index()].head.0[2] < hip.0[2] - 0.15);
+            for (leg, upper, lower, side) in [
+                (LeftUpperLeg, LeftUpperArm, LeftLowerArm, -1.0),
+                (RightUpperLeg, RightUpperArm, RightLowerArm, 1.0),
+            ] {
+                assert!(target[leg.index()].tail.0[2] < hip.0[2] - 0.2);
+                let arm = target[upper.index()];
+                let forearm = target[lower.index()];
+                let elbow = arm.tail - arm.head;
+                let wrist = forearm.tail - forearm.head;
+                match clip {
+                    PoseBack | PoseBackTiptoe => {
+                        assert!(elbow.0[2] > 0.15 && wrist.0[2] < -0.2);
+                        assert!(elbow.dot(wrist) < 0.0);
+                    }
+                    PoseForward | PoseForwardTiptoe => {
+                        assert!(elbow.0[2] < -0.28 && wrist.0[2] < -0.26);
+                        assert!(elbow.0[1].abs() < 1e-5 && wrist.0[1].abs() < 1e-5);
+                    }
+                    PoseSide | PoseSideTiptoe => {
+                        assert!(side * elbow.0[0] > 0.28 && side * wrist.0[0] > 0.26);
+                        assert!(elbow.0[1].abs() < 1e-5 && wrist.0[1].abs() < 1e-5);
+                    }
+                    _ => unreachable!(),
                 }
             }
         }

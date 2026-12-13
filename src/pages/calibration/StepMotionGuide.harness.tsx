@@ -1,10 +1,11 @@
 import { colorScheme, host, mount, setColorScheme, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Button } from "../../ui";
-import { StepMotionGuide, type StepMotionGuideProps } from "./StepMotionGuide";
+import { StepMotionGuide } from "./StepMotionGuide";
 
-const motions: StepMotionGuideProps["motion"][] = ["Stand", "Step", "Bend", "Heels", "Arms", "Lean", "HingeShift"];
-const motion = signal<StepMotionGuideProps["motion"]>("Step");
+const motions = ["Stand", "Step", "Bend", "Heels", "Arms", "Lean", "HingeShift"] as const;
+type Motion = typeof motions[number];
+const motion = signal<Motion>("Step");
 const labels = {
   Stand: "Stand upright with both feet flat and arms down. Stay still.",
   Step: "Step forward, bring your trailing foot alongside, then stand upright with your arms down. Stay still.",
@@ -15,7 +16,7 @@ const labels = {
   Lean: "Tip your torso forward at your hips, keeping your feet flat, then stand upright with your arms down. Stay still.",
 };
 
-host.on<StepMotionGuideProps["motion"]>("motion", (next) => motion.set(next));
+host.on<Motion>("motion", (next) => motion.set(next));
 
 mount(() => (
   <Window id="main" title="Movement examples">

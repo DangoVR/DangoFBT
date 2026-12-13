@@ -1535,17 +1535,17 @@ onboarding-automatic_mounting-done-title = 佩戴方向已校准。
 onboarding-automatic_mounting-done-description = 你的佩戴方向校准完成！
 onboarding-automatic_mounting-done-restart = 再试一次
 onboarding-automatic_mounting-mounting_reset-title = 佩戴重置
-onboarding-automatic_mounting-mounting_reset-step-0 = 1. 做出“滑雪”蹲姿，弯曲双腿并将上身微微前倾{ $feet ->
-    [tiptoe] ，同时踮起脚尖
-    *[flat] { "" }
-    }。{ $arms ->
-    [forward] 双臂向前伸直。
-    [tpose_up] 双臂向两侧平举成 90 度。
+onboarding-automatic_mounting-mounting_reset-step-0 = 像滑雪一样屈膝半蹲，上身微微前倾。{ $feet ->
+    [tiptoe] 脚尖着地，抬起两脚的脚跟。
+    *[flat] 两脚的脚跟都要贴地。
+    }{ $arms ->
+    [forward] 双臂向前伸直，与肩同高。
+    [tpose_up] 双臂向两侧伸直，与肩同高。
     [tpose_down] 双臂自然垂于身体两侧。
-    *[back] 保持双臂弯曲。
+    *[back] 上臂伸到身后，屈肘让前臂朝前。
     }
 onboarding-automatic_mounting-mounting_reset-step-1 = 按下佩戴重置按钮并等待 3 秒钟，然后追踪器的佩戴方向将被重置。
-onboarding-automatic_mounting-mounting_reset-feet-step-0 = 1. 双脚朝前，踮起脚尖站立。或者，您也可以坐在椅子上完成这个动作。
+onboarding-automatic_mounting-mounting_reset-feet-step-0 = 双脚朝前，脚尖保持着地，抬起脚跟。也可以坐在椅子上做这个动作。
 onboarding-automatic_mounting-mounting_reset-feet-step-1 = 2. 点击“脚部校准”按钮并等待 3 秒，追踪器的佩戴方向将会重置。
 onboarding-automatic_mounting-preparation-title = 准备
 onboarding-automatic_mounting-preparation-v2-step-0 = 1. 按下“完全重置”按钮。
@@ -2203,6 +2203,8 @@ calibration-mounting-blocker-full_reset = 请站直并目视前方，在开始�
 calibration-mounting-blocker-no_trackers = 在开始佩戴校准前，请先连接并分配至少一个活跃追踪器。
 calibration-mounting-blocker-positional_head = 跨步校准需要支持位置追踪的头显或头部追踪器。
 calibration-mounting-auto_hint = 开始倒计时并保持姿势直到倒计时结束。
+calibration-mounting-example = 动作示范
+calibration-mounting-live = 我的姿势
 calibration-mounting-step_hint = 开始前请面朝前方站立不动。随后笔直向前迈出一步并停下保持静止，等待系统计算追踪器朝向。
 calibration-mounting-step_start = 开始跨步校准
 calibration-mounting-step_canceled = 跨步校准已取消。
