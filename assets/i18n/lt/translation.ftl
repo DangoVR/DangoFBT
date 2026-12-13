@@ -1229,6 +1229,7 @@ settings-home-tracker_display-desc = Pasirinkite, kokia papildoma informacija ro
 settings-home-tracker_display-battery_runtime_estimate = Numatomas baterijos veikimo laikas
 settings-home-tracker_display-battery_voltage = Baterijos įtampa
 settings-home-tracker_display-numeric_signal = Skaitinis signalo stiprumas
+settings-home-tracker_display-status_details = Išsami sekiklio būsenos informacija
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Aktyvūs veiksmai

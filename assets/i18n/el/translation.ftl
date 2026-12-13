@@ -1212,6 +1212,7 @@ settings-home-tracker_display-desc = Επιλέξτε ποιες επιπλέο�
 settings-home-tracker_display-battery_runtime_estimate = Εκτιμώμενη διάρκεια μπαταρίας
 settings-home-tracker_display-battery_voltage = Τάση μπαταρίας
 settings-home-tracker_display-numeric_signal = Αριθμητική ισχύς σήματος
+settings-home-tracker_display-status_details = Λεπτομέρειες κατάστασης ανιχνευτή
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Ενεργά βήματα

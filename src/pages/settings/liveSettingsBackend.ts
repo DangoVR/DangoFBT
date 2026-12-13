@@ -158,6 +158,8 @@ const defaults = {
   radioChartWindowSec: 60,
   showBatteryVoltage: true,
   showNumericSignal: true,
+  showMountingAngle: true,
+  showTrackerStatusDetails: false,
   developerMode: false,
   highContrast: false,
   preciseRotation: false,

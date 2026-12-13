@@ -1190,6 +1190,7 @@ settings-home-tracker_display-desc = Chọn các thông tin chi tiết bổ sung
 settings-home-tracker_display-battery_runtime_estimate = Thời lượng pin ước tính
 settings-home-tracker_display-battery_voltage = Điện áp pin
 settings-home-tracker_display-numeric_signal = Cường độ tín hiệu dạng số
+settings-home-tracker_display-status_details = Chi tiết trạng thái bộ theo dõi
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Các bước đang bật

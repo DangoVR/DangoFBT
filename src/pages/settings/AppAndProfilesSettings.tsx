@@ -1035,6 +1035,12 @@ export function BehaviorSettings(
 }
 
 const trackerDisplays = [{ value: "assigned", label: "settings-home-trackers-assigned" }, { value: "all", label: "settings-home-trackers-all" }] as const;
+const TRACKER_INFO_SETTINGS = [
+  { key: "showBatteryVoltage", label: "settings-home-tracker_display-battery_voltage", defaultValue: true },
+  { key: "showNumericSignal", label: "settings-home-tracker_display-numeric_signal", defaultValue: true },
+  { key: "showMountingAngle", label: "tracker-mounting-angle", defaultValue: true },
+  { key: "showTrackerStatusDetails", label: "settings-home-tracker_display-status_details", defaultValue: false },
+] as const;
 const TABLE_COLUMN_SETTINGS: readonly {
   readonly columnId: HomeTableDataColumnId;
   readonly key: SettingKey<boolean>;
@@ -1079,7 +1085,7 @@ export function HomeSettings(props: SettingsFormProps) {
     }),
   );
   const trackerInfoModified = computed(() =>
-    form.value("showBatteryVoltage") === false || form.value("showNumericSignal") === false,
+    TRACKER_INFO_SETTINGS.some(({ key, defaultValue }) => (form.value(key) ?? defaultValue) !== defaultValue),
   );
 
   function moveColumn(id: HomeTableDataColumnId, delta: -1 | 1) {
@@ -1113,8 +1119,9 @@ export function HomeSettings(props: SettingsFormProps) {
     if (!save) return;
     const epoch = props.store.profileEpoch();
     void form.run(async () => {
-      if (form.value("showBatteryVoltage") !== true) await save("showBatteryVoltage", true, epoch);
-      if (form.value("showNumericSignal") !== true) await save("showNumericSignal", true, epoch);
+      for (const { key, defaultValue } of TRACKER_INFO_SETTINGS) {
+        if (form.value(key) !== defaultValue) await save(key, defaultValue, epoch);
+      }
     });
   }
 
@@ -1267,26 +1274,21 @@ export function HomeSettings(props: SettingsFormProps) {
           )}
           below={(
             <View class="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2">
-              <View class="flex-row items-center justify-between gap-2 rounded-lg bg-secondary/45 px-3 py-1.5">
-                <Text class="min-w-0 flex-1 text-(length:--type-xs) font-medium text-foreground">{t("settings-home-tracker_display-battery_voltage")}</Text>
-                <Switch
-                  size="sm"
-                  accessibilityLabel={t("settings-home-tracker_display-battery_voltage")}
-                  checked={form.value("showBatteryVoltage") !== false}
-                  disabled={form.disabled("showBatteryVoltage")}
-                  onChange={({ checked }) => form.set("showBatteryVoltage", checked)}
-                />
-              </View>
-              <View class="flex-row items-center justify-between gap-2 rounded-lg bg-secondary/45 px-3 py-1.5">
-                <Text class="min-w-0 flex-1 text-(length:--type-xs) font-medium text-foreground">{t("settings-home-tracker_display-numeric_signal")}</Text>
-                <Switch
-                  size="sm"
-                  accessibilityLabel={t("settings-home-tracker_display-numeric_signal")}
-                  checked={form.value("showNumericSignal") !== false}
-                  disabled={form.disabled("showNumericSignal")}
-                  onChange={({ checked }) => form.set("showNumericSignal", checked)}
-                />
-              </View>
+              <Each of={TRACKER_INFO_SETTINGS}>
+                {(item) => (
+                  <View class="flex-row items-center justify-between gap-2 rounded-lg bg-secondary/45 px-3 py-1.5">
+                    <Text class="min-w-0 flex-1 text-(length:--type-xs) font-medium text-foreground">{t(item().label)}</Text>
+                    <Switch
+                      testID={`home-info-${item().key}`}
+                      size="sm"
+                      accessibilityLabel={t(item().label)}
+                      checked={form.value(item().key) ?? item().defaultValue}
+                      disabled={form.disabled(item().key)}
+                      onChange={({ checked }) => form.set(item().key, checked)}
+                    />
+                  </View>
+                )}
+              </Each>
             </View>
           )}
         />

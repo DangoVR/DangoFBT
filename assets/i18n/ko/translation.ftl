@@ -1186,6 +1186,7 @@ settings-home-tracker_display-desc = 트래커에 표시할 추가 정보를 선
 settings-home-tracker_display-battery_runtime_estimate = 예상 배터리 사용 시간
 settings-home-tracker_display-battery_voltage = 배터리 전압
 settings-home-tracker_display-numeric_signal = 신호 강도 수치
+settings-home-tracker_display-status_details = 트래커 상태 세부 정보
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = 활성화된 단계

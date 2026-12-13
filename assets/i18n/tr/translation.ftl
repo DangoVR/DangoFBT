@@ -1211,6 +1211,7 @@ settings-home-tracker_display-desc = Takipçilerde hangi ek bilgilerin gösteril
 settings-home-tracker_display-battery_runtime_estimate = Tahmini pil süresi
 settings-home-tracker_display-battery_voltage = Pil voltajı
 settings-home-tracker_display-numeric_signal = Sayısal sinyal gücü
+settings-home-tracker_display-status_details = Takipçi durumu ayrıntıları
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Etkin adımlar

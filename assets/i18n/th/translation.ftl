@@ -1182,6 +1182,7 @@ settings-home-tracker_display-desc = เลือกรายละเอีย�
 settings-home-tracker_display-battery_runtime_estimate = ระยะเวลาใช้งานแบตเตอรี่โดยประมาณ
 settings-home-tracker_display-battery_voltage = แรงดันไฟฟ้าแบตเตอรี่
 settings-home-tracker_display-numeric_signal = ความแรงสัญญาณแบบตัวเลข
+settings-home-tracker_display-status_details = รายละเอียดสถานะของแทร็กเกอร์
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = ขั้นตอนที่เปิดใช้งาน

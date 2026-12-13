@@ -95,6 +95,8 @@ export interface SettingValues {
   radioChartWindowSec: number;
   showBatteryVoltage: boolean;
   showNumericSignal: boolean;
+  showMountingAngle: boolean;
+  showTrackerStatusDetails: boolean;
   automaticRouting: boolean;
   fallbackTracking: boolean;
   driverEnabled: boolean;

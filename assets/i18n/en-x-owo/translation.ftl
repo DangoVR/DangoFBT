@@ -1214,6 +1214,7 @@ settings-home-tracker_display-desc = Choose which extwa detaiws awe shown on twa
 settings-home-tracker_display-battery_runtime_estimate = Battewy wuntime estimate
 settings-home-tracker_display-battery_voltage = Battewy vowtage
 settings-home-tracker_display-numeric_signal = Nyumewic signyaw stwength
+settings-home-tracker_display-status_details = Twackew status detaiws
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Active steps

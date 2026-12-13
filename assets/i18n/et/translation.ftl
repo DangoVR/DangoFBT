@@ -1212,6 +1212,7 @@ settings-home-tracker_display-desc = Vali, milliseid lisaandmeid jälgijatel kuv
 settings-home-tracker_display-battery_runtime_estimate = Hinnanguline aku kestus
 settings-home-tracker_display-battery_voltage = Aku pinge
 settings-home-tracker_display-numeric_signal = Signaalitugevus numbriliselt
+settings-home-tracker_display-status_details = Jälgija oleku üksikasjad
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Aktiivsed sammud

@@ -1248,6 +1248,7 @@ settings-home-tracker_display-desc = Choose which extra details are shown on tra
 settings-home-tracker_display-battery_runtime_estimate = Battery runtime estimate
 settings-home-tracker_display-battery_voltage = Battery voltage
 settings-home-tracker_display-numeric_signal = Numeric signal strength
+settings-home-tracker_display-status_details = Tracker status details
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Active steps

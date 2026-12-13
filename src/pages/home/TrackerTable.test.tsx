@@ -256,6 +256,15 @@ test("home table sort helpers, boneSortRank hierarchy, and homeTableSort/dateFor
     readRawConfig: () => "",
   });
 
+  await backend.set?.("showMountingAngle", false, 1);
+  await backend.set?.("showTrackerStatusDetails", true, 1);
+  expect(savedPrefs.showMountingAngle).toBe(false);
+  expect(savedPrefs.showTrackerStatusDetails).toBe(true);
+  await backend.set?.("developerMode", true, 1);
+  await backend.set?.("developerMode", false, 1);
+  expect(backend.values?.()?.showTrackerStatusDetails).toBe(true);
+  expect(backend.values?.()?.showMountingAngle).toBe(false);
+
   await backend.set?.("homeTableSort", serialized, 1);
   expect(backend.values?.()?.homeTableSort).toBe(serialized);
   expect(parseHomeTableSort(backend.values?.()?.homeTableSort)).toEqual(sort);
@@ -267,15 +276,41 @@ test("home table sort helpers, boneSortRank hierarchy, and homeTableSort/dateFor
 
 test("Home shows the calibrated mount in rows and cards without the continuous calibration column", async () => {
   const app = await open("./TrackerTableSort.harness.tsx", { width: 960, height: 800, platform: "linux" });
-  await app.waitFor("id:tracker-row-0:1 >> text:Mounting -179.9 deg");
-  expect(app.shows("text:Mounting 0.0 deg")).toBe(false);
+  await app.waitFor("id:tracker-row-0:1 >> text:-179.9 deg");
+  expect(app.shows("text:0.0 deg")).toBe(false);
   await app.press("id:home-layout-toggle");
-  await app.waitFor("id:tracker-card-0:1 >> text:Mounting -179.9 deg");
+  await app.waitFor("id:tracker-card-0:1 >> text:-179.9 deg");
   await app.press("id:mount-back");
-  await app.waitFor("id:tracker-card-0:1 >> text:Mounting 0.0 deg");
-  expect(app.shows("id:tracker-card-1:1 >> text:Mounting 0.0 deg")).toBe(false);
+  await app.waitFor("id:tracker-card-0:1 >> text:0.0 deg");
+  expect(app.shows("id:tracker-card-1:1 >> text:0.0 deg")).toBe(false);
   await app.press("id:home-layout-toggle");
-  await app.waitFor("id:tracker-row-0:1 >> text:Mounting 0.0 deg");
+  await app.waitFor("id:tracker-row-0:1 >> text:0.0 deg");
+});
+
+test("Home toggles mounting and firmware details independently without hiding connection state", async () => {
+  const app = await open("./TrackerTableSort.harness.tsx", { width: 960, height: 800, platform: "linux" });
+  for (const layout of ["row", "card"]) {
+    const cell = `id:tracker-${layout}-0:1 >> text:`;
+    await app.waitFor(`${cell}-179.9 deg`);
+    const height = app.layout(`id:tracker-${layout}-0:1`)!.height;
+    await app.press("id:toggle-details");
+    await app.waitFor(`${cell}OK · Moving · VQF Rest`);
+    const name = app.layout(`${cell}Right foot`)!;
+    const angle = app.layout(`${cell}-179.9 deg`)!;
+    expect(angle.x).toBeGreaterThan(name.x + name.width);
+    expect(angle.y).toBeLessThan(name.y + name.height);
+    expect(app.layout(`id:tracker-${layout}-0:1`)!.height).toBe(height);
+    expect(app.shows(`${cell}-179.9 deg`)).toBe(true);
+    await app.press("id:toggle-angle");
+    await app.waitUntil(() => !app.shows(`${cell}-179.9 deg`));
+    expect(app.shows(`${cell}OK · Moving · VQF Rest`)).toBe(true);
+    await app.press("id:toggle-details");
+    await app.waitUntil(() => !app.shows(`${cell}OK · Moving · VQF Rest`));
+    expect(app.shows(`${cell}OK`)).toBe(true);
+    expect(app.shows(`${cell}-179.9 deg`)).toBe(false);
+    await app.press("id:toggle-angle");
+    if (layout === "row") await app.press("id:home-layout-toggle");
+  }
 });
 
 test("TrackerTable renders flat body-order sorting across groups and reverses cleanly", async () => {

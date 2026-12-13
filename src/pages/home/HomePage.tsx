@@ -66,8 +66,8 @@ export interface HomePageProps {
   showBatteryVoltage?: MaybeAccessor<boolean | undefined>;
   /** Whether to display numeric RSSI/ping alongside packet loss. */
   showNumericSignal?: MaybeAccessor<boolean | undefined>;
-  /** Whether Developer Mode is enabled (surfaces raw firmware rest/fusion/calibration telemetry). */
-  developerMode?: MaybeAccessor<boolean | undefined>;
+  showMountingAngle?: MaybeAccessor<boolean | undefined>;
+  showTrackerStatusDetails?: MaybeAccessor<boolean | undefined>;
   /** Whether to render secondary tracker table text in high-contrast foreground color (developer mode). */
   highContrast?: MaybeAccessor<boolean | undefined>;
   /** Whether to show fractional degrees in the rotation column (developer mode). */
@@ -732,7 +732,8 @@ export function HomePage(props: HomePageProps) {
             sort={activeSort()}
             onSortChange={setSort}
             showBatteryVoltage={readProp(props.showBatteryVoltage)} showNumericSignal={readProp(props.showNumericSignal)}
-            developerMode={readProp(props.developerMode)}
+            showMountingAngle={readProp(props.showMountingAngle)}
+            showTrackerStatusDetails={readProp(props.showTrackerStatusDetails)}
             highContrast={readProp(props.highContrast)}
             preciseRotation={readProp(props.preciseRotation)}
             rawSlimeRotation={readProp(props.rawSlimeRotation)}

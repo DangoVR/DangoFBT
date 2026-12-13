@@ -1211,6 +1211,7 @@ settings-home-tracker_display-desc = Escolha quais detalhes extras são exibidos
 settings-home-tracker_display-battery_runtime_estimate = Estimativa de duração da bateria
 settings-home-tracker_display-battery_voltage = Tensão da bateria
 settings-home-tracker_display-numeric_signal = Intensidade numérica do sinal
+settings-home-tracker_display-status_details = Detalhes do status do rastreador
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Etapas ativas

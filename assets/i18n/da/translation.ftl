@@ -1212,6 +1212,7 @@ settings-home-tracker_display-desc = Vælg, hvilke ekstra detaljer der vises på
 settings-home-tracker_display-battery_runtime_estimate = Estimeret batteritid
 settings-home-tracker_display-battery_voltage = Batterispænding
 settings-home-tracker_display-numeric_signal = Numerisk signalstyrke
+settings-home-tracker_display-status_details = Detaljer om trackerens status
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Aktive trin

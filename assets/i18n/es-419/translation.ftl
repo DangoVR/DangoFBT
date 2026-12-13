@@ -1213,6 +1213,7 @@ settings-home-tracker_display-desc = Elige qué detalles adicionales se muestran
 settings-home-tracker_display-battery_runtime_estimate = Autonomía estimada de la batería
 settings-home-tracker_display-battery_voltage = Voltaje de la batería
 settings-home-tracker_display-numeric_signal = Intensidad numérica de la señal
+settings-home-tracker_display-status_details = Detalles del estado del tracker
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Pasos activos

@@ -1220,6 +1220,7 @@ settings-home-tracker_display-desc = Odaberite koje se dodatne pojedinosti prika
 settings-home-tracker_display-battery_runtime_estimate = Procjena trajanja baterije
 settings-home-tracker_display-battery_voltage = Napon baterije
 settings-home-tracker_display-numeric_signal = Numerička jačina signala
+settings-home-tracker_display-status_details = Pojedinosti o stanju trackera
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Aktivni koraci

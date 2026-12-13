@@ -1212,6 +1212,7 @@ settings-home-tracker_display-desc = בחר אילו פרטים נוספים י�
 settings-home-tracker_display-battery_runtime_estimate = הערכת זמן פעולת סוללה
 settings-home-tracker_display-battery_voltage = מתח סוללה
 settings-home-tracker_display-numeric_signal = עוצמת אות מספרית
+settings-home-tracker_display-status_details = פרטי מצב הגשש
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = שלבים פעילים

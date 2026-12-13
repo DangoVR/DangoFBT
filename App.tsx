@@ -1444,7 +1444,8 @@ export function App(props: AppProps) {
               : undefined}
             showBatteryVoltage={() => settings?.values?.()?.showBatteryVoltage !== false}
             showNumericSignal={() => settings?.values?.()?.showNumericSignal !== false}
-            developerMode={() => settings?.values?.()?.developerMode === true}
+            showMountingAngle={() => settings?.values?.()?.showMountingAngle !== false}
+            showTrackerStatusDetails={() => settings?.values?.()?.showTrackerStatusDetails === true}
             highContrast={() => settings?.values?.()?.developerMode === true && settings?.values?.()?.highContrast === true}
             preciseRotation={() => settings?.values?.()?.developerMode === true && settings?.values?.()?.preciseRotation === true}
             rawSlimeRotation={() => settings?.values?.()?.developerMode === true && settings?.values?.()?.rawSlimeRotation === true}

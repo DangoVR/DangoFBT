@@ -1210,6 +1210,7 @@ settings-home-tracker_display-desc = Kies welke extra details op trackers worden
 settings-home-tracker_display-battery_runtime_estimate = Geschatte batterijduur
 settings-home-tracker_display-battery_voltage = Batterijspanning
 settings-home-tracker_display-numeric_signal = Numerieke signaalsterkte
+settings-home-tracker_display-status_details = Details over de trackerstatus
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Actieve stappen

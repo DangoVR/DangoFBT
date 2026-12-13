@@ -1212,6 +1212,7 @@ settings-home-tracker_display-desc = Valitse, mitkä lisätiedot näytetään se
 settings-home-tracker_display-battery_runtime_estimate = Arvioitu akunkesto
 settings-home-tracker_display-battery_voltage = Akun jännite
 settings-home-tracker_display-numeric_signal = Numeerinen signaalinvoimakkuus
+settings-home-tracker_display-status_details = Seurantalaitteen tilatiedot
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Käytössä olevat vaiheet

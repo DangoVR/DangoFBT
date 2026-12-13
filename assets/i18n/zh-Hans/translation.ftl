@@ -1186,6 +1186,7 @@ settings-home-tracker_display-desc = 选择追踪器上显示的额外详情
 settings-home-tracker_display-battery_runtime_estimate = 预计剩余续航
 settings-home-tracker_display-battery_voltage = 电池电压
 settings-home-tracker_display-numeric_signal = 数值化信号强度
+settings-home-tracker_display-status_details = 追踪器状态详情
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = 启用的检查项

@@ -1228,6 +1228,7 @@ settings-home-tracker_display-desc = Wybierz, które dodatkowe szczegóły mają
 settings-home-tracker_display-battery_runtime_estimate = Szacowany czas pracy na baterii
 settings-home-tracker_display-battery_voltage = Napięcie baterii
 settings-home-tracker_display-numeric_signal = Liczbowa siła sygnału
+settings-home-tracker_display-status_details = Szczegóły stanu trackera
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Aktywne kroki

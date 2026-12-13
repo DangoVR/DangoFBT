@@ -1188,6 +1188,7 @@ settings-home-tracker_display-desc = 選擇哪些額外資訊要顯示在追蹤�
 settings-home-tracker_display-battery_runtime_estimate = 預估電池續航時間
 settings-home-tracker_display-battery_voltage = 電池電壓
 settings-home-tracker_display-numeric_signal = 訊號強度數值
+settings-home-tracker_display-status_details = 追蹤器狀態詳情
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = 啟用的檢查項目

@@ -1168,6 +1168,7 @@ settings-home-tracker_display-desc = トラッカーに表示する詳細情報�
 settings-home-tracker_display-battery_runtime_estimate = 推定バッテリー駆動時間
 settings-home-tracker_display-battery_voltage = バッテリー電圧
 settings-home-tracker_display-numeric_signal = 信号強度の数値表示
+settings-home-tracker_display-status_details = トラッカーの状態の詳細
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = 有効なステップ

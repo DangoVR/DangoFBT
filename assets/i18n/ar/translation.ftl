@@ -1243,6 +1243,7 @@ settings-home-tracker_display-desc = اختر التفاصيل الإضافية 
 settings-home-tracker_display-battery_runtime_estimate = تقدير مدة تشغيل البطارية
 settings-home-tracker_display-battery_voltage = جهد البطارية
 settings-home-tracker_display-numeric_signal = قوة الإشارة الرقمية
+settings-home-tracker_display-status_details = تفاصيل حالة جهاز التعقب
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = الخطوات النشطة

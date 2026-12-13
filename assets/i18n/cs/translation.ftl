@@ -1233,6 +1233,7 @@ settings-home-tracker_display-desc = Vyberte, které další podrobnosti se maj�
 settings-home-tracker_display-battery_runtime_estimate = Odhadovaná výdrž baterie
 settings-home-tracker_display-battery_voltage = Napětí baterie
 settings-home-tracker_display-numeric_signal = Číselná síla signálu
+settings-home-tracker_display-status_details = Podrobnosti o stavu trackeru
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Aktivní kroky

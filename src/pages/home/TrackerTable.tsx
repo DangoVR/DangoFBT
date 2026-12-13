@@ -96,7 +96,8 @@ export interface TrackerTableProps {
   onSortChange?: (sort: SortState) => void;
   showBatteryVoltage?: boolean;
   showNumericSignal?: boolean;
-  developerMode?: boolean;
+  showMountingAngle?: boolean;
+  showTrackerStatusDetails?: boolean;
   highContrast?: boolean;
   preciseRotation?: boolean;
   rawSlimeRotation?: boolean;
@@ -671,7 +672,10 @@ function TrackerTableRow(props: TableRowProps) {
             onPress={() => props.router.navigate(trackerRoute(row().key))}
           >
             <View style={colStyle("name")}>
-              <TrackerIdentityCell tracker={row()} details={details()} warning={warning()} developerMode={props.developerMode} t={props.store.t} locale={props.store.locale()} />
+              <TrackerIdentityCell
+                tracker={row()} details={details()} warning={warning()} t={props.store.t} locale={props.store.locale()}
+                showMountingAngle={props.showMountingAngle} showTrackerStatusDetails={props.showTrackerStatusDetails}
+              />
             </View>
             <Each of={props.orderedColumns} key={(colId) => colId}>
               {(colId) => renderDataCell(colId())}
@@ -690,7 +694,8 @@ type GroupProps = Pick<
   | "trackerDetails"
   | "showBatteryVoltage"
   | "showNumericSignal"
-  | "developerMode"
+  | "showMountingAngle"
+  | "showTrackerStatusDetails"
   | "highContrast"
   | "preciseRotation"
   | "rawSlimeRotation"
@@ -856,7 +861,8 @@ function TrackerRows(
     | "columnWidths"
     | "showBatteryVoltage"
     | "showNumericSignal"
-    | "developerMode"
+    | "showMountingAngle"
+    | "showTrackerStatusDetails"
     | "highContrast"
     | "preciseRotation"
     | "rawSlimeRotation"
@@ -879,14 +885,14 @@ function TrackerRows(
                   store={props.store} router={props.router} trackerKey={key()} trackerDetails={props.trackerDetails}
                   velocity={velocity} warning={warning}
                   showBatteryVoltage={props.showBatteryVoltage} showNumericSignal={props.showNumericSignal}
-                  showPairingId={props.showPairingId} developerMode={props.developerMode}
+                  showPairingId={props.showPairingId} showMountingAngle={props.showMountingAngle} showTrackerStatusDetails={props.showTrackerStatusDetails}
                 />
               </View>
             )}>
               <TrackerTableRow
                 store={props.store} router={props.router} trackerKey={key()} trackerDetails={props.trackerDetails}
                 orderedColumns={props.orderedColumns} columnWidths={props.columnWidths} compact={props.compact} velocity={velocity} warning={warning}
-                developerMode={props.developerMode}
+                showMountingAngle={props.showMountingAngle} showTrackerStatusDetails={props.showTrackerStatusDetails}
                 highContrast={props.highContrast}
                 preciseRotation={props.preciseRotation}
                 rawSlimeRotation={props.rawSlimeRotation}
@@ -973,7 +979,7 @@ function TrackerGroupSection(props: GroupProps) {
               store={props.store} router={props.router} trackerDetails={props.trackerDetails}
               table={props.table} compact={props.compact} orderedColumns={props.orderedColumns} showPairingId={props.showPairingId} columnWidths={props.columnWidths}
               showBatteryVoltage={props.showBatteryVoltage} showNumericSignal={props.showNumericSignal}
-              developerMode={props.developerMode}
+              showMountingAngle={props.showMountingAngle} showTrackerStatusDetails={props.showTrackerStatusDetails}
               highContrast={props.highContrast} preciseRotation={props.preciseRotation} rawSlimeRotation={props.rawSlimeRotation}
               velocityFor={props.velocityFor} warningFor={props.warningFor}
               keys={sections().assigned}
@@ -994,7 +1000,7 @@ function TrackerGroupSection(props: GroupProps) {
               store={props.store} router={props.router} trackerDetails={props.trackerDetails}
               table={props.table} compact={props.compact} orderedColumns={props.orderedColumns} showPairingId={props.showPairingId} columnWidths={props.columnWidths}
               showBatteryVoltage={props.showBatteryVoltage} showNumericSignal={props.showNumericSignal}
-              developerMode={props.developerMode}
+              showMountingAngle={props.showMountingAngle} showTrackerStatusDetails={props.showTrackerStatusDetails}
               highContrast={props.highContrast} preciseRotation={props.preciseRotation} rawSlimeRotation={props.rawSlimeRotation}
               velocityFor={props.velocityFor} warningFor={props.warningFor}
               keys={sections().unassigned}
@@ -1361,7 +1367,7 @@ export function TrackerTable(props: TrackerTableProps) {
             group={group()} store={props.store} router={props.router} trackerDetails={props.trackerDetails}
             table={props.layout === "table"} compact={compact()} orderedColumns={activeDataColumns()} showPairingId={visibleColumns().pairingId} columnWidths={effectiveWidths()} sort={activeSort()}
             showBatteryVoltage={props.showBatteryVoltage} showNumericSignal={props.showNumericSignal}
-            developerMode={props.developerMode}
+            showMountingAngle={props.showMountingAngle} showTrackerStatusDetails={props.showTrackerStatusDetails}
             highContrast={props.highContrast} preciseRotation={props.preciseRotation} rawSlimeRotation={props.rawSlimeRotation}
             velocityFor={props.velocityFor} warningFor={props.warningFor}
             active={props.active}
