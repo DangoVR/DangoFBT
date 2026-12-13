@@ -807,6 +807,9 @@ skeleton:
 stayAlignedConfig:
   enabled: true
 trackers:
+  ? ""
+  : customName: null
+    designation: "body:right_hand"
   udp://AA:BB:CC:DD:EE:11/0:
     customName: "Live Chest"
     designation: "body:chest"

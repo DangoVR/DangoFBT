@@ -394,6 +394,7 @@ fn write_string(out: &mut String, value: &str) {
     out.push('"');
 }
 
+#[derive(Clone, Copy)]
 struct YamlLine<'a> {
     number: usize,
     indent: usize,
@@ -451,17 +452,17 @@ pub(crate) fn parse_yaml(text: &str) -> Result<Object, ParseError> {
         return Err(lines[0].error("root must not be indented"));
     }
     let mut at = 0;
-    yaml_mapping(&lines, &mut at, 0, 0)
+    yaml_mapping(&mut lines, &mut at, 0, 0)
 }
 
 fn yaml_mapping(
-    lines: &[YamlLine<'_>],
+    lines: &mut [YamlLine<'_>],
     at: &mut usize,
     indent: usize,
     depth: usize,
 ) -> Result<Object, ParseError> {
     let mut map = Object::new();
-    while let Some(line) = lines.get(*at) {
+    while let Some(&line) = lines.get(*at) {
         if line.indent < indent
             || (depth > 0 && line.indent == indent && sequence_item(line.text).is_some())
         {
@@ -473,11 +474,34 @@ fn yaml_mapping(
         if line.indent != indent {
             return Err(line.error("unexpected indentation"));
         }
-        let (key, text) = yaml_pair(line, line.text)?;
         *at += 1;
+        let (key, text) = if let Some(key) = line.text.strip_prefix("? ") {
+            // SnakeYAML writes an empty tracker ID as `? ""` followed by `: customName: ...`.
+            let Value::String(key) = yaml_scalar(&line, key.trim_start(), depth)? else {
+                return Err(line.error("expected a string mapping key"));
+            };
+            let next = lines
+                .get_mut(*at)
+                .filter(|next| next.indent == indent)
+                .ok_or_else(|| line.error("missing explicit mapping value"))?;
+            if next.text == ":" {
+                *at += 1;
+            } else {
+                let field = next
+                    .text
+                    .strip_prefix(": ")
+                    .ok_or_else(|| next.error("expected ':' before mapping value"))?
+                    .trim_start();
+                next.indent += next.text.len() - field.len();
+                next.text = field;
+            }
+            (key, "")
+        } else {
+            yaml_pair(&line, line.text)?
+        };
         let value = if !text.is_empty() {
-            yaml_scalar(line, text, depth)?
-        } else if let Some(next) = lines.get(*at) {
+            yaml_scalar(&line, text, depth)?
+        } else if let Some(&next) = lines.get(*at) {
             if next.indent >= indent && sequence_item(next.text).is_some() {
                 Value::Array(yaml_list(lines, at, next.indent, depth + 1)?)
             } else if next.indent > indent {
@@ -724,6 +748,20 @@ mod tests {
     }
 
     #[test]
+    fn yaml_explicit_keys_keep_compact_mapping_fields_and_siblings_separate() {
+        let parsed = parse_yaml(
+            "trackers:\n  ? \"\"\n  : customName: null\n    hide: false\n  ? 'other'\n  :\n    hide: true\n",
+        )
+        .unwrap();
+        let trackers = parsed["trackers"].as_object().unwrap();
+        let unnamed = trackers[""].as_object().unwrap();
+        assert_eq!(unnamed["customName"], Value::Null);
+        assert_eq!(unnamed["hide"], Value::Bool(false));
+        let other = trackers["other"].as_object().unwrap();
+        assert_eq!(other["hide"], Value::Bool(true));
+    }
+
+    #[test]
     fn yaml_supports_legacy_mac_keys_quotes_and_lists() {
         let parsed = parse_yaml("---\ntrackers:\n  udp://AA:BB:CC:DD:EE:01/0: # chest\n    'x': 'user''s # tracker'\n    name: O'Brien # remove\nknownDevices:\n- \"AA:BB:CC:DD:EE:01\"\n- 'dd:bb:cc:dd:ee:02'\nprobe: [12, true, {x: .5, y: -2}]\n...").unwrap();
         assert_eq!(parsed["knownDevices"].as_array().unwrap().len(), 2);
@@ -740,6 +778,9 @@ mod tests {
             "a: 'unterminated",
             "a: 'x' trailing",
             "a: 1\n  b: 2",
+            "? \"\"\nother: true",
+            "? \"\"\n: x: 1\n  x: 2",
+            "? \"\"\n: x: 1\n\"\": {}",
         ] {
             assert!(parse_yaml(invalid).is_err(), "{invalid}");
         }
