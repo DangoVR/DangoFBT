@@ -149,8 +149,8 @@ pub(crate) enum MountPrimitive {
 }
 
 pub(crate) const MOUNT_OUTLINE_RADIUS: f32 = 2.15;
-const CASE_HALF_WIDTH: f32 = 0.020;
-const CASE_HALF_HEIGHT: f32 = 0.0155;
+const CASE_HALF_WIDTH: f32 = 0.0155;
+const CASE_HALF_HEIGHT: f32 = 0.020;
 const CASE_HALF_DEPTH: f32 = 0.0055;
 const CORNER_RADIUS: f32 = 0.005;
 const QUARTER_ARC: [[f32; 2]; 4] = [
@@ -629,7 +629,7 @@ mod tests {
     use crate::test_pose::t_pose;
 
     #[test]
-    fn rounded_case_keeps_the_short_axis_along_the_top_arrow() {
+    fn top_arrow_starts_at_the_midpoint_of_the_short_label_edge() {
         use math::{add, cross, dot, scale, sub};
         let mut pose = t_pose();
         let bone = Bone::LeftFoot;
@@ -654,8 +654,8 @@ mod tests {
                         let y = dot(delta, case.up);
                         half_width = half_width.max(x.abs());
                         half_height = half_height.max(y.abs());
-                        if x.abs() > 0.0151 && y.abs() > 0.0106 {
-                            assert_near((x.abs() - 0.015).hypot(y.abs() - 0.0105), 0.005);
+                        if x.abs() > 0.0106 && y.abs() > 0.0151 {
+                            assert_near((x.abs() - 0.0105).hypot(y.abs() - 0.015), 0.005);
                             corners[2 * usize::from(x > 0.0) + usize::from(y > 0.0)] = true;
                         }
                     }
@@ -667,8 +667,8 @@ mod tests {
             },
         );
         assert!(corners.into_iter().all(|rounded| rounded));
-        assert_near(half_width, 0.020);
-        assert_near(half_height, 0.0155);
+        assert_near(half_width * 2.0, 0.031);
+        assert_near(half_height * 2.0, 0.040);
         let [base, tip] = arrow.unwrap();
         assert_near(
             math::length(sub(base, add(case.center, scale(case.up, half_height)))),
