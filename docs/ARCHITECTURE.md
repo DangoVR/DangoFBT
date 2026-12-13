@@ -31,8 +31,8 @@ slimevr-rust/
 │   ├── store/                     # `signal()` mirrors over `slimevr-native` + Fluent rich-text helper
 │   └── pages/                     # Disjoint page slices: home, onboarding, calibration, tracker, settings, checklist
 ├── ext/
-│   └── slimevr-native/            # `#[native_module("slimevr-native")]` + `#[native_components(...)]`
-├── android/                       # Android Java runtime glue (`TrackingForegroundService`, `UsbOtgBridge`, `ViewportCanvasView`) + JAR
+│   └── slimevr-native/            # `#[native_module("slimevr-native")]` + `GpuRegistry`
+├── android/                       # Android Java runtime glue (`TrackingForegroundService`, `UsbOtgBridge`) + JAR
 └── crates/
     ├── slimevr-domain/            # Leaf: 61-bone topology, typed spaces, IDs, clocks, commands (`#![forbid(unsafe_code)]`)
     ├── slimevr-solver/            # HeadingEstimator (6-axis drift stabilization), Filtering, 61-bone FK/CCD-IK, StepMounting, HeightCal (`#![forbid(unsafe_code)]`)
@@ -68,23 +68,18 @@ slimevr-rust/
    - **Synchronized 6-Axis Heading Pass (`50 Hz`, `ALIGN_LAG = 60 ms`)**: Every 10 solver ticks, `step_heading_slot` samples raw tracker orientations, accelerations, and positions from `TimedHistory` at `PoseTime - 60 ms` (admitting reliable 6DoF `Driver` HMD trackers into scratch as an optical reference) and runs `HeadingEstimator` (Factors A/B/D/E/C) after `solver.step`, updating `TrackerCalibration::accumulated_yaw_rad`, `continuous_calibration_sigma_deg`, `mounting_mismatch_deg`, and persisted sensor-frame `jointAxes` (`devices.json`, captured during mounting calibration and preserved across Continuous Calibration toggles, Yaw/Full resets, and brief disconnects).
 3. **3D Viewport Clock (Demand Rendering / Up to 40 Hz Pose Staging)**:
    - A skeleton presenter briefly borrows the latest pose through `EngineHandle::with_latest_pose` and copies the bones into `StagedSkeletonPose` only if they changed visually. A 25 ms minimum interval limits staging; it does not guarantee a frame rate. [`PosePool`](../crates/slimevr-engine/src/pose_pool.rs#L22) uses three `RwLock<PoseFrame>` slots with atomic reservations and permits at most two reader pins.
-   - Mounted previews check for visual changes about every 33 ms, with direct redraw requests for interactions. The desktop unmounts previews when the window is hidden or minimized. Debug fast mode changes overview cadence, not viewport cadence.
+   - Active views sample at 25 ms intervals (66 ms when throttled). A changed scene requests one frame through `GpuWaker` and waits for NSH to consume it. Camera input and layout changes invalidate the view directly. A paused view or held guide stops sampling. Hiding or minimizing the desktop window unmounts the previews. Debug fast mode changes overview cadence, not viewport cadence.
 4. **UI & External Bridge Clocks**:
    - TSX overview deltas use a 10 Hz normal cadence, plus immediate polls for selected transitions such as command refresh. Fast mode requests 90 Hz host projection, with periodic NSH polling on a 16 ms timer per listener. Background mode gates bridge checks to 1 Hz, though the NSH timer wakes every 250 ms.
    - OSC/VMC use a topology subscription with lag resync and read the latest solved pose. `SlimeVRRpc` uses Unix/Winsock `AF_UNIX` and a little-endian `u32` total length up to 256 KiB. The WebSocket on `:21110` sends periodic data feeds; `SlimeVRRpc` handles driver sessions. See [SOLARXR_RPC.md](SOLARXR_RPC.md) for the wire contract.
    - The seekable BVH recorder queues solved frames in order rather than polling the latest pose. It patches the frame count and mean interval on close.
 
 ### 3.2 3D Rendering and Platform Presentation
-- **Why custom `wgpu = "30"` + `gltf` instead of `threers`**:
-  - SlimeVR only draws two simple rigid scenes (`body.glb` 61 unskinned rigid parts / 4px colored lines + radial fade grid; `tracker.gltf` / `extension.gltf` / `butterfly_slime.gltf` + axes + 2 arrows).
-  - `threers` `v0.1.2` uses vendored wgpu patches and owns command submission. The viewport uses stock wgpu and can target a shared bitmap or a readback buffer.
-  - NSH nightly `ca5e3ec` also uses wgpu 30. The GPU view evaluation covers rendering into NSH-owned targets. Production viewports still use the native component below.
-- **Unified Native Component (`"slimevr.viewport3d"`)**:
-  - **Windows (Tier 1)**: Offscreen `wgpu` renders into shared DXGI textures on the DX12 path synchronized by dual `render_ready`/`present_release` fences (`DxgiRingSync`), with readback when sharing is unavailable. Direct2D presents without a child `HWND`, so popovers and dialogs can overlay the viewport.
-  - **Linux (Tier 1)**: GTK4 `NativeComponent` presents `GdkMemoryTexture` from offscreen `wgpu`. Device initialization is asynchronous; each rendered frame is read back synchronously and moved into a GTK texture using a bounded three-buffer CPU pool.
-  - **macOS (Apple silicon verified)**: An AppKit `NSView` draws from an `NSBitmapImageRep` after offscreen `wgpu` readback; builds, tests, ad hoc packaging, and on-screen checks pass on Apple silicon (signing/notarization and gesture polish is pending).
-  - **Android (emulator-verified)**: `TrackingForegroundService` (`dataSync`) runs in-process alongside `RunningServer` with a partial `WakeLock` and `MulticastLock`, `AndroidUsbOtgSupervisor` + `UsbOtgBridge` feed USB OTG SlimeNRF HID receivers into `HidReceiverLoop`, and `ViewportCanvasView` presents `slimevr.viewport3d` via `Bitmap` (`ARGB_8888`) backed by offscreen `wgpu` readback with software projection fallback and multi-touch camera gestures. Physical-device OTG verification is pending.
-- GPU initialization starts on the first preview request, which can occur during desktop startup. After the last renderer drops, the pool holds the shared device, pipelines and assets for a three-second reuse window. Driver memory reclamation has no fixed deadline.
+[Viewport3D](../src/components/Viewport3D.tsx) uses NSH `gpuView` on Windows, Linux, macOS and Android. Build with the NSH CLI at `ca5e3ec5a5375f62b813e8cdd7d6c81964353b03`, matching the [extension](../ext/slimevr-native/Cargo.toml). The stable `0.9.0` tag lacks `GpuWaker`.
+- [Scene](../ext/slimevr-native/src/viewport_scene.rs) owns the camera and samples a live skeleton, a selected tracker or a procedural calibration example. Multiple guide cameras share a run clock. TSX sends settings and cumulative input so coalescing intermediate pointer events does not discard motion.
+- [Viewport](../ext/slimevr-native/src/gpu_viewport.rs) encodes into the host's target. NSH owns device creation, submission, polling, clipping and presentation. Windows uses Direct2D without a child window; NSH chooses shared textures or readback.
+- [The renderer](../crates/slimevr-viewport/src/gpu_renderer.rs) shares glTF geometry, textures and pipelines between views on the same host device and output format. Each view owns its camera, instance buffers and depth/MSAA attachments. The last view releases shared scene resources. NSH controls the lifetime of the device.
+- The attachment budget selects 4× or 1× MSAA. A target over 2048 pixels on either edge or 1,572,864 pixels in area falls back to a bounded software projection. The same projection covers GPU initialization delays and unavailable devices. It uses the same input, pose and IMU data and disappears when GPU rendering succeeds.
 
 ### 3.3 Localization & Persistence Compatibility
 - **Fluent `.ftl` in Rust**: `ext/slimevr-native` embeds `fluent-bundle` + `unic-langid` over upstream `gui/app/public/i18n/*/translation.ftl` (25+ locales + optional `override.ftl`), returning structured `UiLocaleSpan[]` so plural rules, selectors, `.label`/`.placeholder` attributes, and `<docs>`/`<discord>` rich links work identically without duplicating FTL parsers in QuickJS.
