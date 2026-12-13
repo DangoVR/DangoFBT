@@ -1024,11 +1024,14 @@ fn fallback_negotiation_status_and_virtual_hand_suppression_work_end_to_end() {
 }
 
 #[test]
-fn disabled_fallback_captures_feeder_on_run_frame_without_background_500hz_storm() {
+fn generic_tracker_reaches_engine_without_run_frame_after_readiness() {
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use slimevr_openvr_driver::fallback::os_monotonic_ns;
 
     struct CountingHost {
         inner: Arc<MockOpenVrHost>,
+        frame_thread: thread::ThreadId,
         raw_pose_calls: AtomicUsize,
     }
 
@@ -1044,8 +1047,12 @@ fn disabled_fallback_captures_feeder_on_run_frame_without_background_500hz_storm
                 .update_virtual_battery(bone, battery_pct, charging);
         }
         fn get_raw_poses(&self, out: &mut Vec<FeederPoseSample>) -> Option<u64> {
-            self.raw_pose_calls.fetch_add(1, Ordering::Relaxed);
-            self.inner.get_raw_poses(out)
+            assert_ne!(thread::current().id(), self.frame_thread);
+            let poll = self.raw_pose_calls.fetch_add(1, Ordering::Relaxed);
+            let universe = self.inner.get_raw_poses(out);
+            out[0].matrix_3x4[3] = poll as f32 * 0.001;
+            out[0].retrieved_at_ns = os_monotonic_ns();
+            universe
         }
         fn get_device_meta(&self, device_index: u32) -> Option<FeederDeviceMeta> {
             self.inner.get_device_meta(device_index)
@@ -1059,7 +1066,7 @@ fn disabled_fallback_captures_feeder_on_run_frame_without_background_500hz_storm
     }
 
     let _guard = IPC_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let dir = temp_test_dir("no-500hz-storm");
+    let dir = temp_test_dir("tracker-feed");
     let server = start_test_server(dir.clone());
     let ipc_path = server.ipc_path().expect("desktop IPC path").to_path_buf();
 
@@ -1068,8 +1075,8 @@ fn disabled_fallback_captures_feeder_on_run_frame_without_background_500hz_storm
         let mut st = base_host.state.lock().unwrap();
         st.universe_id = Some(0);
         st.feeder_poses = vec![FeederPoseSample {
-            device_index: 0,
-            device_class: DEVICE_CLASS_HMD,
+            device_index: 1,
+            device_class: DEVICE_CLASS_GENERIC_TRACKER,
             tracking_result: TRACKING_RESULT_RUNNING_OK,
             device_is_connected: true,
             pose_is_valid: true,
@@ -1083,47 +1090,73 @@ fn disabled_fallback_captures_feeder_on_run_frame_without_background_500hz_storm
             reference_generation: 0,
         }];
         st.feeder_metas.insert(
-            0,
+            1,
             FeederDeviceMeta {
-                device_index: 0,
-                device_class: DEVICE_CLASS_HMD,
+                device_index: 1,
+                device_class: DEVICE_CLASS_GENERIC_TRACKER,
                 controller_role_hint: 0,
                 tracking_system: "lighthouse".to_owned(),
-                serial: "LHR-HMD-PACING".to_owned(),
-                model: "Index HMD".to_owned(),
-                manufacturer: "Valve".to_owned(),
+                serial: "LHR-VIVE-PACING".to_owned(),
+                model: "VIVE Tracker".to_owned(),
+                manufacturer: "HTC".to_owned(),
                 controller_type: String::new(),
             },
         );
     }
     let counting = Arc::new(CountingHost {
         inner: base_host,
+        frame_thread: thread::current().id(),
         raw_pose_calls: AtomicUsize::new(0),
     });
 
     let mut runtime =
         DriverRuntime::start(Arc::clone(&counting) as Arc<dyn DriverHost>, Some(ipc_path));
-    let connected = wait_until(Duration::from_secs(4), || {
-        runtime.run_frame(true);
-        server.handle().calibration_status().driver_connected
-    });
-    assert!(connected);
+    let polls = || counting.raw_pose_calls.load(Ordering::Relaxed);
+    runtime.run_frame(false);
+    thread::sleep(Duration::from_millis(40));
+    assert_eq!(polls(), 0, "polled before HMD readiness");
 
-    // Run 10 frames at ~90 Hz (11 ms apart = ~110 ms total) with fallback disabled.
-    // `get_raw_poses` must pace 1:1 with `RunFrame` (<= 12 calls) rather than 500 Hz (~55 calls)!
-    counting.raw_pose_calls.store(0, Ordering::SeqCst);
-    for _ in 0..10 {
-        runtime.run_frame(true);
-        thread::sleep(Duration::from_millis(11));
-    }
-    let calls = counting.raw_pose_calls.load(Ordering::SeqCst);
+    let tracker = || {
+        let overview = server.handle().overview_snapshot();
+        overview.trackers.iter().find_map(|t| match &t.identity {
+            TrackerIdentity::Persistent(HardwareTrackerId::Driver { hardware_id })
+                if hardware_id.contains("LHR-VIVE-PACING") =>
+            {
+                t.position_m.map(|p| (p[0], t.tps))
+            }
+            _ => None,
+        })
+    };
+    runtime.run_frame(true);
     assert!(
-        (8..=13).contains(&calls),
-        "expected ~10 main-thread get_raw_poses calls across 10 90Hz RunFrames (no 500Hz background storm), got {calls}"
+        wait_until(Duration::from_secs(4), || tracker().is_some()),
+        "expected a physical tracker pose after a single ready frame"
     );
+    runtime.run_frame(true);
+    let (first_x, _) = tracker().unwrap();
+    let first_poll = polls();
+    let start = Instant::now();
+    let delivered = wait_until(Duration::from_secs(3), || {
+        tracker().is_some_and(|(x, tps)| x > first_x + 0.02 && tps > 250)
+    });
+    let elapsed = start.elapsed();
+    let calls = polls() - first_poll;
+    let (last_x, tps) = tracker().unwrap();
+    eprintln!(
+        "VIVE mock without RunFrame: {calls} polls in {elapsed:.3?} ({:.1} Hz), engine {tps} TPS, x={first_x:.3} -> {last_x:.3} m",
+        calls as f64 / elapsed.as_secs_f64()
+    );
+    assert!(
+        delivered,
+        "expected tracker motion above the old 250 Hz cap"
+    );
+    assert!(calls as f64 / elapsed.as_secs_f64() > 250.0);
 
-    server.shutdown().unwrap();
     runtime.cleanup();
+    let stopped = polls();
+    thread::sleep(Duration::from_millis(40));
+    assert_eq!(polls(), stopped, "polled after cleanup");
+    server.shutdown().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1219,47 +1252,29 @@ fn unresolved_nonzero_universe_id_throttles_chaperone_queries_and_resolves_immed
     });
     assert!(connected);
 
-    // Run 25 feeder frames (~250 ms at 100 Hz) with fallback OFF and unresolved universe 999999.
-    // Must NOT hammer `get_chaperone_sources` on every frame.
-    runtime.run_frame(true);
-    thread::sleep(Duration::from_millis(20));
-    counting.chaperone_calls.store(0, Ordering::SeqCst);
-    for _ in 0..25 {
-        runtime.run_frame(true);
-        thread::sleep(Duration::from_millis(10));
-    }
-    let unresolved_calls = counting.chaperone_calls.load(Ordering::SeqCst);
+    let probes = || counting.chaperone_calls.load(Ordering::SeqCst);
+    assert!(
+        wait_until(Duration::from_secs(2), || probes() > 0),
+        "feeder never queried the initial universe"
+    );
+    thread::sleep(Duration::from_millis(250));
     assert_eq!(
-        unresolved_calls, 0,
-        "unresolved non-zero universe_id must stay throttled instead of polling VRProperties/disk at frame rate, got {unresolved_calls}"
+        probes(),
+        1,
+        "unresolved universe must throttle repeat probes"
     );
 
-    // Switching to a DIFFERENT universe_id (`777777`, which IS in chaperone_json) must resolve immediately!
-    base_host.state.lock().unwrap().universe_id = Some(777_777);
-    for _ in 0..8 {
-        runtime.run_frame(true);
-        thread::sleep(Duration::from_millis(10));
+    // A new universe bypasses the previous ID's retry delay, even without RunFrame.
+    for id in [777_777, 888_888] {
+        counting.chaperone_calls.store(0, Ordering::SeqCst);
+        base_host.state.lock().unwrap().universe_id = Some(id);
+        assert!(
+            wait_until(Duration::from_millis(250), || probes() > 0),
+            "feeder did not promptly query universe {id}"
+        );
+        thread::sleep(Duration::from_millis(80));
+        assert_eq!(probes(), 1, "feeder repeated the lookup for universe {id}");
     }
-    let switch_calls = counting.chaperone_calls.load(Ordering::SeqCst);
-    assert_eq!(
-        switch_calls, 1,
-        "switching to a new universe_id must trigger exactly one immediate chaperone lookup, got {switch_calls}"
-    );
-
-    // Switching FROM a resolved universe (`777777`) to a NEW unresolved universe (`888888`) across
-    // back-to-back 5 ms RunFrames must NOT shadow `in_flight_universe_probe` behind `known_uid`!
-    counting.chaperone_calls.store(0, Ordering::SeqCst);
-    base_host.state.lock().unwrap().universe_id = Some(888_888);
-    runtime.run_frame(true);
-    thread::sleep(Duration::from_millis(5));
-    runtime.run_frame(true);
-    thread::sleep(Duration::from_millis(5));
-    runtime.run_frame(true);
-    let burst_switch_calls = counting.chaperone_calls.load(Ordering::SeqCst);
-    assert_eq!(
-        burst_switch_calls, 1,
-        "resolved -> unresolved universe transition must deduplicate in-flight main-thread probes, got {burst_switch_calls}"
-    );
 
     server.shutdown().unwrap();
     runtime.cleanup();

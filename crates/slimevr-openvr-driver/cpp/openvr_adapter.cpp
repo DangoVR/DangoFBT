@@ -634,6 +634,8 @@ public:
         g_own_virtual_mask.store(0, std::memory_order_release);
         cached_candidates_.clear();
         feeder_prop_cache_ = {};
+        pending_slot_events_ = {};
+        reference_dirty_ = true;
         hmd_ready_ = false;
         VR_CLEANUP_SERVER_DRIVER_CONTEXT();
     }
@@ -655,18 +657,19 @@ public:
                     ((event.eventType == vr::VREvent_TrackedDeviceActivated ||
                       event.eventType == vr::VREvent_TrackedDeviceDeactivated) &&
                      event.trackedDeviceIndex == vr::k_unTrackedDeviceIndex_Hmd)) {
-                    std::lock_guard<std::mutex> cache_lock(feeder_prop_mutex_);
-                    ++reference_generation_;
-                    universe_cached_ = false;
+                    std::lock_guard<std::mutex> lock(feeder_event_mutex_);
+                    reference_dirty_ = true;
                 }
                 if (event.eventType == vr::VREvent_TrackedDeviceActivated ||
                     event.eventType == vr::VREvent_TrackedDeviceDeactivated ||
                     event.eventType == vr::VREvent_TrackedDeviceRoleChanged) {
                     candidate_scan_dirty_ = true;
                     if (event.trackedDeviceIndex < vr::k_unMaxTrackedDeviceCount) {
-                        std::lock_guard<std::mutex> cache_lock(feeder_prop_mutex_);
-                        invalidate_feeder_slot_on_event(
-                            feeder_prop_cache_[event.trackedDeviceIndex], event.eventType);
+                        std::lock_guard<std::mutex> lock(feeder_event_mutex_);
+                        auto& pending = pending_slot_events_[event.trackedDeviceIndex];
+                        if (pending != vr::VREvent_TrackedDeviceActivated) {
+                            pending = event.eventType;
+                        }
                     }
                     if (event.eventType == vr::VREvent_TrackedDeviceActivated &&
                         event.trackedDeviceIndex < vr::k_unMaxTrackedDeviceCount) {
@@ -1141,6 +1144,23 @@ private:
             return 0;
         }
 
+        // Apply events before taking the snapshot. RunFrame never waits for OpenVR property I/O.
+        {
+            std::lock_guard<std::mutex> lock(self->feeder_event_mutex_);
+            if (self->reference_dirty_) {
+                self->reference_dirty_ = false;
+                ++self->reference_generation_;
+                self->universe_cached_ = false;
+                self->last_universe_poll_ns_ = 0;
+            }
+            for (uint32_t i = 0; i < vr::k_unMaxTrackedDeviceCount; ++i) {
+                auto& event = self->pending_slot_events_[i];
+                if (event != 0) {
+                    invalidate_feeder_slot_on_event(self->feeder_prop_cache_[i], event);
+                    event = 0;
+                }
+            }
+        }
         std::array<vr::TrackedDevicePose_t, vr::k_unMaxTrackedDeviceCount> poses{};
         host->GetRawTrackedDevicePoses(0.0f, poses.data(), static_cast<uint32_t>(poses.size()));
         const uint64_t now_ns = monotonic_now_ns();
@@ -1148,34 +1168,29 @@ private:
         constexpr uint64_t kBatteryPollIntervalNs = 1000ULL * 1000ULL * 1000ULL;
         constexpr uint64_t kUniversePollIntervalNs = 250ULL * 1000ULL * 1000ULL;
 
-        {
-            std::lock_guard<std::mutex> cache_lock(self->feeder_prop_mutex_);
-            if (!self->universe_cached_ ||
-                now_ns - self->last_universe_poll_ns_ >= kUniversePollIntervalNs) {
-                self->last_universe_poll_ns_ = now_ns;
-                const auto hmd_container =
-                    props->TrackedDeviceToPropertyContainer(vr::k_unTrackedDeviceIndex_Hmd);
-                if (hmd_container != vr::k_ulInvalidPropertyContainer) {
-                    vr::ETrackedPropertyError err = vr::TrackedProp_Success;
-                    const uint64_t uni = props->GetUint64Property(
-                        hmd_container, vr::Prop_CurrentUniverseId_Uint64, &err);
-                    if (err == vr::TrackedProp_Success) {
-                        self->cached_universe_id_ = uni;
-                        self->universe_cached_ = true;
-                    }
+        if (self->last_universe_poll_ns_ == 0 ||
+            now_ns - self->last_universe_poll_ns_ >= kUniversePollIntervalNs) {
+            self->last_universe_poll_ns_ = now_ns;
+            const auto hmd_container =
+                props->TrackedDeviceToPropertyContainer(vr::k_unTrackedDeviceIndex_Hmd);
+            if (hmd_container != vr::k_ulInvalidPropertyContainer) {
+                vr::ETrackedPropertyError err = vr::TrackedProp_Success;
+                const uint64_t uni = props->GetUint64Property(
+                    hmd_container, vr::Prop_CurrentUniverseId_Uint64, &err);
+                if (err == vr::TrackedProp_Success) {
+                    self->cached_universe_id_ = uni;
+                    self->universe_cached_ = true;
                 }
             }
-            if (self->universe_cached_ && out_universe_id != nullptr &&
-                out_has_universe != nullptr) {
-                *out_universe_id = self->cached_universe_id_;
-                *out_has_universe = 1;
-            }
+        }
+        if (self->universe_cached_ && out_universe_id != nullptr && out_has_universe != nullptr) {
+            *out_universe_id = self->cached_universe_id_;
+            *out_has_universe = 1;
         }
 
         uint32_t written = 0;
         const uint32_t limit =
             max_count < vr::k_unMaxTrackedDeviceCount ? max_count : vr::k_unMaxTrackedDeviceCount;
-        std::lock_guard<std::mutex> cache_lock(self->feeder_prop_mutex_);
         for (uint32_t index = 0; index < limit; ++index) {
             if ((own_mask & (1ULL << index)) != 0) {
                 continue;
@@ -1475,7 +1490,9 @@ private:
     bool candidate_scan_dirty_ = true;
     uint32_t candidate_scan_countdown_ = 0;
     std::vector<CachedCandidate> cached_candidates_;
-    std::mutex feeder_prop_mutex_;
+    std::mutex feeder_event_mutex_;
+    std::array<uint32_t, vr::k_unMaxTrackedDeviceCount> pending_slot_events_{};
+    bool reference_dirty_ = true;
     std::array<FeederSlotPropCache, vr::k_unMaxTrackedDeviceCount> feeder_prop_cache_{};
     bool universe_cached_ = false;
     uint64_t cached_universe_id_ = 0;

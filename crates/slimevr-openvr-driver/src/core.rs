@@ -31,7 +31,7 @@ pub const TRACKING_RESULT_CALIBRATING_OUT_OF_RANGE: i32 = 101;
 pub const TRACKING_RESULT_RUNNING_OK: i32 = 200;
 
 /// Retry interval before re-probing chaperone sources for the same unresolved non-zero
-/// `Prop_CurrentUniverseId_Uint64` (prevents 250 Hz `VRProperties` + disk JSON storms on streaming HMDs).
+/// `Prop_CurrentUniverseId_Uint64` so streaming HMDs do not trigger disk reads on every poll.
 const UNRESOLVED_UNIVERSE_RETRY_INTERVAL: Duration = Duration::from_secs(3);
 pub const TRACKING_RESULT_RUNNING_OUT_OF_RANGE: i32 = 201;
 pub const TRACKING_RESULT_FALLBACK_ROTATION_ONLY: i32 = 300;
@@ -375,18 +375,6 @@ impl DriverCore {
         self.current_universe.map(|(id, _)| id)
     }
 
-    /// Returns either the resolved `current_universe_id` or an unresolved non-zero `universe_id`
-    /// currently within its retry backoff window so `RunFrame` skips redundant `VRProperties`
-    /// chaperone queries while still reacting immediately if the HMD switches to another ID.
-    #[must_use]
-    pub fn known_or_throttled_universe_id(&self, now: Instant) -> Option<u64> {
-        if let Some((id, _)) = self.current_universe {
-            return Some(id);
-        }
-        self.unresolved_universe
-            .and_then(|(id, retry_after)| (now < retry_after).then_some(id))
-    }
-
     /// Returns true if `uid` is neither resolved nor throttled in the unresolved backoff window.
     #[must_use]
     pub fn needs_universe_lookup(&self, uid: u64, now: Instant) -> bool {
@@ -480,7 +468,7 @@ impl DriverCore {
     }
 
     /// Returns a 64-bit mask of physical device indices eligible for a one-time `get_device_meta`
-    /// lookup without allocating on the hot `RunFrame` path.
+    /// lookup on the feeder thread.
     #[must_use]
     pub fn feeder_eligible_meta_mask(&self, now: Instant) -> u64 {
         if !self.handshake_accepted {
