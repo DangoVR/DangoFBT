@@ -115,7 +115,11 @@ impl StepMounting {
         let Some(i) = self.slot(tracker_id) else {
             return;
         };
-        if self.results[i].is_some() {
+        if self.results[i].is_some()
+            && !(self.progress.motion == StepMotion::Bend
+                && self.progress.retry == 0
+                && is_torso_bone(Bone::ALL[i]))
+        {
             return;
         }
         let movement = &mut self.movement[i];
@@ -474,6 +478,31 @@ impl StepMounting {
         self.finish(StepMountingStatus::ErrorThresholdExceeded);
     }
 
+    fn refine_torso_from_bend(
+        &mut self,
+        at: MonoTime,
+        reference: Rotation<WorldSpace, WorldSpace>,
+    ) {
+        for bone in Bone::ALL.into_iter().filter(|&b| is_torso_bone(b)) {
+            let i = bone.index();
+            let Some(stride) = &mut self.results[i] else {
+                continue;
+            };
+            let m = &self.movement[i];
+            if m.gap || !m.pose_fresh(at) || m.active(at, true) {
+                continue;
+            }
+            let Ok(yaw) = functional::estimate(&m.poses, bone, StepMotion::Bend, reference) else {
+                continue;
+            };
+            // A squat can include a side bend or a pelvic tuck. Only refine an agreeing stride.
+            let hinge = crate::yaw_rotation(yaw);
+            if stride.heading_alignment.angle_between(hinge) <= 20_f32.to_radians() {
+                stride.heading_alignment = hinge;
+            }
+        }
+    }
+
     fn advance_motion(&mut self, at: MonoTime, elapsed: Duration) {
         let motion = self.progress.motion;
         let Some(reference) = self.reference_yaw else {
@@ -510,6 +539,7 @@ impl StepMounting {
         }
 
         let mut repeat = false;
+        let mut accepted_motion = false;
         for bone in Bone::ALL {
             let i = bone.index();
             if !self.needs_motion(bone, motion) {
@@ -525,6 +555,7 @@ impl StepMounting {
             };
             match estimate {
                 Ok(yaw) => {
+                    accepted_motion = true;
                     self.results[i] = Some(StepMountingResult {
                         heading_alignment: crate::yaw_rotation(yaw),
                         stride: None,
@@ -536,6 +567,9 @@ impl StepMounting {
                     repeat |= m.pose_available(at);
                 }
             }
+        }
+        if accepted_motion && motion == StepMotion::Bend && self.progress.retry == 0 {
+            self.refine_torso_from_bend(at, reference);
         }
         if repeat && self.progress.retry == 0 {
             self.prepare_motion(at, motion, 1);

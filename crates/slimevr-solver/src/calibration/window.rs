@@ -150,14 +150,15 @@ impl Movement {
         self.accel_motion = None;
     }
 
-    /// Keep a leading foot's full acceleration pulse even if it precedes head translation.
+    /// A weight shift or a leading foot can start moving before the headset triggers recording.
     pub(super) fn window<'a>(
         &self,
         all: &'a [AccelerationSample],
         onset: MonoTime,
         end: MonoTime,
-        limb: bool,
+        bone: super::Bone,
     ) -> Result<&'a [AccelerationSample], StepIssue> {
+        let limb = !super::uses_velocity_procrustes(bone);
         let last = all.last().ok_or(StepIssue::Missing)?;
         if self.gap || !recent(end, Some(last.at), MAX_GAP) {
             return Err(StepIssue::Gap);
@@ -178,10 +179,33 @@ impl Movement {
         if all[tail..].iter().any(moving) {
             return Err(StepIssue::Moving);
         }
-        let start = if limb {
-            let earliest = onset
-                .as_duration()
-                .saturating_sub(Duration::from_millis(800));
+        let earliest = onset
+            .as_duration()
+            .saturating_sub(Duration::from_millis(800));
+        let start = if super::is_torso_bone(bone) {
+            // The head window may already start at nonzero lateral velocity. Integrate from
+            // the last quiet IMU interval but compare velocities only where head samples exist.
+            let mut quiet_end = None;
+            let mut start = None;
+            let hi = all.partition_point(|s| s.at <= onset);
+            for s in all[..hi]
+                .iter()
+                .rev()
+                .take_while(|s| s.at.as_duration() >= earliest)
+            {
+                if moving(s) {
+                    quiet_end = None;
+                } else if quiet_end
+                    .get_or_insert(s.at)
+                    .checked_since(s.at)
+                    .is_some_and(|dt| dt >= QUIET)
+                {
+                    start = Some(s.at.as_duration());
+                    break;
+                }
+            }
+            start.ok_or(StepIssue::Moving)?
+        } else if limb {
             let lo = all.partition_point(|s| s.at.as_duration() < earliest);
             let first = all[lo..]
                 .iter()

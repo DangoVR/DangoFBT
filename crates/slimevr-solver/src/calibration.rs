@@ -784,7 +784,7 @@ impl StepMounting {
             let trim_anchor = walk_start.unwrap_or(first_head.at);
             let limb = !uses_velocity_procrustes(bone);
             let m = &self.movement[index];
-            let window = match m.window(all_samples, trim_anchor, last_head.at, limb) {
+            let window = match m.window(all_samples, trim_anchor, last_head.at, bone) {
                 Ok(window) => window,
                 Err(StepIssue::Missing) if m.pose_fresh(last_head.at) => {
                     self.progress.bones[index] = Some(StepIssue::Weak);
@@ -881,7 +881,7 @@ impl StepMounting {
                 false
             };
 
-            let samples: &[AccelerationSample] = if mid_motion_at_cut {
+            let samples: &[AccelerationSample] = if mid_motion_at_cut || is_torso_bone(bone) {
                 all_samples
             } else {
                 trimmed_samples
@@ -2013,6 +2013,116 @@ mod tests {
             }
             assert_eq!(step.status(), StepMountingStatus::ErrorHeadTracking);
             assert!(step.result(Bone::Hip).is_none());
+        }
+    }
+
+    #[test]
+    fn torso_integrates_weight_transfer_before_the_head_recording_window() {
+        let mut step = StepMounting::default();
+        let bones = [(Bone::UpperChest, 0.47), (Bone::Hip, -0.68)];
+        step.start(at(0));
+        for ms in (0..=5200).step_by(10) {
+            let t = ms as f32 / 1000.0 - 1.3;
+            let (x1, a1) = smooth_step_kinematics(t, 1.0, 0.075);
+            let (x2, a2) = smooth_step_kinematics(t - 1.0, 0.9, -0.075);
+            let (z, az) = smooth_step_kinematics(t - 0.7, 1.4, -0.52);
+            step.observe_head(at(ms), Point::new(x1 + x2, 1.6, z));
+            for (bone, yaw) in bones {
+                step.observe_acceleration(
+                    bone,
+                    AccelerationSample {
+                        at: at(ms),
+                        acceleration: crate::yaw_rotation(yaw).rotate_vector(Vector::new(
+                            a1 + a2,
+                            0.0,
+                            az,
+                        )) + Vector::new(0.07, 0.0, -0.03),
+                    },
+                );
+            }
+            step.advance(at(ms));
+        }
+        for (bone, yaw) in bones {
+            let result = step.result(bone).expect("complete torso stride");
+            assert!(
+                result
+                    .heading_alignment
+                    .angle_between(crate::yaw_rotation(yaw))
+                    < 2_f32.to_radians(),
+                "{bone:?}: {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn bend_refines_only_clear_torso_hinges_near_the_stride_estimate() {
+        use Bone::{Hip, LeftLowerLeg, UpperChest};
+        for (amplitude, offset, gap, refine) in [
+            (0.48, 0.0, false, true),
+            (0.15, 0.0, false, false),
+            (0.48, 1.1, false, false),
+            (-0.48, 0.0, false, false),
+            (0.48, 0.0, true, false),
+        ] {
+            let mut step = StepMounting::default();
+            step.start_with_trackers(
+                at(0),
+                StepMountingAlgorithm::Enhanced,
+                [(UpperChest, 0), (Hip, 1), (LeftLowerLeg, 2)],
+            );
+            let mut cue = None;
+            let torsos = [(UpperChest, 3.04), (Hip, -0.76)];
+            for ms in (0..=9000).step_by(10) {
+                let t = ms as f32 * 0.001;
+                let (z, a) = smooth_step_kinematics(t - 1.0, 1.2, -0.56);
+                let progress = step.progress();
+                if progress.motion == StepMotion::Bend && progress.prepare_seconds == 0 {
+                    cue.get_or_insert(t);
+                }
+                let bend = cue.map_or(0.0, |s| {
+                    (std::f32::consts::PI * ((t - s - 0.5) / 2.0).clamp(0.0, 1.0))
+                        .sin()
+                        .powi(2)
+                });
+                step.observe_head_pose(
+                    at(ms),
+                    Point::new(0.0, 1.6 - 0.2 * bend, z),
+                    Rotation::IDENTITY,
+                );
+                for (id, (_, yaw)) in torsos.into_iter().enumerate() {
+                    let id = id as u64;
+                    step.observe_tracker_acceleration(
+                        id,
+                        AccelerationSample {
+                            at: at(ms),
+                            acceleration: crate::yaw_rotation(yaw + 0.2)
+                                .rotate_vector(Vector::Z.scale(a)),
+                        },
+                    );
+                    step.observe_tracker_pose(id, at(ms), flexion(yaw + offset, -amplitude * bend));
+                    if gap && bend > 0.8 {
+                        step.tracker_gap(id);
+                    }
+                }
+                step.observe_tracker_pose(2, at(ms), flexion(1.45, -0.35 * bend));
+                step.advance(at(ms));
+                if step.status() == StepMountingStatus::Done {
+                    break;
+                }
+            }
+            assert_eq!(step.status(), StepMountingStatus::Done);
+            assert_eq!(step.progress().motion, StepMotion::Bend);
+            for (bone, yaw) in torsos {
+                let result = step.result(bone).unwrap();
+                let expected = if refine { yaw } else { yaw + 0.2 };
+                assert!(
+                    result
+                        .heading_alignment
+                        .angle_between(crate::yaw_rotation(expected))
+                        < 0.01,
+                    "{bone:?} {result:?}"
+                );
+            }
         }
     }
 

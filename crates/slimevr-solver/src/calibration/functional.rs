@@ -36,7 +36,12 @@ pub(super) fn estimate(
     motion: StepMotion,
     reference_yaw: Rotation<WorldSpace, WorldSpace>,
 ) -> Result<f32, StepIssue> {
-    let direction = motion_direction(bone, motion).ok_or(StepIssue::Weak)?;
+    let torso_bend = motion == StepMotion::Bend && bone.region() == BoneRegion::Torso;
+    let direction = if torso_bend {
+        AxisDirection::Directed(-1.0)
+    } else {
+        motion_direction(bone, motion).ok_or(StepIssue::Weak)?
+    };
     let initial = samples.first().ok_or(StepIssue::Missing)?;
     let last = samples.last().ok_or(StepIssue::Missing)?;
     let mut sparse = false;
@@ -98,8 +103,8 @@ pub(super) fn estimate(
         motion == StepMotion::Bend && matches!(bone, Bone::LeftLowerLeg | Bone::RightLowerLeg);
     let delta = |q: Orientation| {
         let relative = q * neutral.inverse();
-        let v = if shin_bend {
-            // Tibial twist during flexion changes heading without changing the shin's inclination.
+        let v = if shin_bend || torso_bend {
+            // Axial twist changes heading without changing the segment's inclination.
             let (swing, twist) = relative.swing_twist_y();
             let [x, _, z] = rotation_vector(swing).0;
             Vector::new(x, rotation_vector(twist).0[1], z)
@@ -152,7 +157,9 @@ pub(super) fn estimate(
     }
     // With planted heels, even a clear squat can rotate the shin much less than the thigh.
     let shallow_shin = shin_bend && peak < MIN_EXCURSION;
-    let min_excursion = if shallow_shin {
+    let min_excursion = if torso_bend {
+        20_f32.to_radians()
+    } else if shallow_shin {
         MIN_SHIN_BEND
     } else {
         MIN_EXCURSION
@@ -163,7 +170,7 @@ pub(super) fn estimate(
     if shallow_shin && closure > MAX_HOLD_DRIFT {
         return Err(StepIssue::Moving);
     }
-    let min_purity = if shallow_shin {
+    let min_purity = if shallow_shin || torso_bend {
         0.95
     } else if motion == StepMotion::Step {
         0.86
