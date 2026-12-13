@@ -40,7 +40,7 @@ slimevr-rust/
     ├── slimevr-engine/            # Deterministic Sans-I/O `TrackingCore`, replay journal and 3-slot `PosePool` (`#![forbid(unsafe_code)]`)
     ├── slimevr-protocol/          # Sans-I/O codecs: UDP 6969, HID v2/v3, SolarXR FlatBuffers, OSC/OSCQuery, VMC/VRM, BVH
     ├── slimevr-host/              # Runtime threads, pose publication, HID/serial and network I/O, CLI
-    └── slimevr-viewport/          # Custom `wgpu = "29"` + `gltf` rigid-mesh/line renderer & camera (`#![forbid(unsafe_code)]`)
+    └── slimevr-viewport/          # Custom `wgpu = "30"` + `gltf` rigid-mesh/line renderer & camera (`#![forbid(unsafe_code)]`)
 ```
 
 **Strict Acyclic Invariants**:
@@ -75,10 +75,10 @@ slimevr-rust/
    - The seekable BVH recorder queues solved frames in order rather than polling the latest pose. It patches the frame count and mean interval on close.
 
 ### 3.2 3D Rendering and Platform Presentation
-- **Why custom `wgpu = "29"` + `gltf` instead of `threers`**:
+- **Why custom `wgpu = "30"` + `gltf` instead of `threers`**:
   - SlimeVR only draws two simple rigid scenes (`body.glb` 61 unskinned rigid parts / 4px colored lines + radial fade grid; `tracker.gltf` / `extension.gltf` / `butterfly_slime.gltf` + axes + 2 arrows).
-  - `threers` `v0.1.2` requires `rust-version = "1.99"`, `wgpu 30` with vendored patches, and owns its own `CommandEncoder` submission, conflicting with NSH's `wgpu = "29"` (`rust-version = "1.97"`).
-  - Furthermore, in NSH `v0.8.0`, `nsh-gpu` (`MountItem::GpuView`) only renders on Linux (readback to `GdkMemoryTexture`); Windows D3D12, macOS IOSurface, and Android backends remain unimplemented.
+  - `threers` `v0.1.2` uses vendored wgpu patches and owns command submission. The viewport uses stock wgpu and can target a shared bitmap or a readback buffer.
+  - NSH nightly `ca5e3ec` also uses wgpu 30. The GPU view evaluation covers rendering into NSH-owned targets. Production viewports still use the native component below.
 - **Unified Native Component (`"slimevr.viewport3d"`)**:
   - **Windows (Tier 1)**: Offscreen `wgpu` renders into shared DXGI textures on the DX12 path synchronized by dual `render_ready`/`present_release` fences (`DxgiRingSync`), with readback when sharing is unavailable. Direct2D presents without a child `HWND`, so popovers and dialogs can overlay the viewport.
   - **Linux (Tier 1)**: GTK4 `NativeComponent` presents `GdkMemoryTexture` from offscreen `wgpu`. Device initialization is asynchronous; each rendered frame is read back synchronously and moved into a GTK texture using a bounded three-buffer CPU pool.
