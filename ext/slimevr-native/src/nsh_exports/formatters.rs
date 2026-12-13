@@ -354,7 +354,14 @@ pub(super) fn step_mounting_json(
             progress.bones[bone.index()].map(|issue| {
                 wire_object([
                     ("bone", format!("{bone:?}").into()),
-                    ("issue", format!("{issue:?}").into()),
+                    (
+                        "issue",
+                        if issue == slimevr_solver::StepIssue::ReadyEstimate {
+                            "Ready".into()
+                        } else {
+                            format!("{issue:?}").into()
+                        },
+                    ),
                     (
                         "mountingYawDeg",
                         applied_yaw_deg[bone.index()].map_or(JsonValue::Null, |v| json!(v)),

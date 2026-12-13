@@ -76,27 +76,38 @@ test("Quick cues follow actual readiness and failure, not polling or old results
   update({ needsFullReset: true });
   expect(cues).toEqual(["ready", "failed"]);
   update({ attemptId: 6, status: "WaitingForMovement", motion: "Step" });
-  update({ status: "Partial" });
+  update({ status: "Partial", bones: [
+    { bone: "Hip", issue: "Applied", mountingYawDeg: 0 },
+    { bone: "LeftLowerLeg", issue: "AppliedEstimate", mountingYawDeg: -82.5 },
+    { bone: "LeftFoot", issue: "Missing" },
+  ] });
+  expect(live.stepMounting()?.bones).toEqual(step.bones);
   update({ attemptId: 7, status: "WaitingForMovement", algorithm: "Enhanced" });
   update({ status: "ErrorTimeout" });
   expect(cues).toEqual(["ready", "failed", "ready"]);
   live.dispose();
 });
 
-test("Quick from an external reset ends with unchanged parts and no extra movements", async () => {
+test("Quick counts estimated angles and leaves only missing data unchanged after an external reset", async () => {
   const app = await open(fixture, { width: 800, height: 720, platform: "linux", host: {} });
   await app.host.send("surface", "modal");
   const run = { algorithm: "Quick", attemptId: 2, motion: "Stand", status: "WaitingForMovement" };
   await app.host.send("state", run);
   await app.waitFor("Stand upright and hold still");
   await app.host.send("state", { ...run, status: "Partial", motion: "Step", bones: [
-    { bone: "Hip", issue: "Applied" }, { bone: "LeftLowerLeg", issue: "Weak" },
+    { bone: "Hip", issue: "Applied" },
+    { bone: "LeftLowerLeg", issue: "AppliedEstimate", mountingYawDeg: -82.5 },
+    { bone: "LeftFoot", issue: "Missing" },
   ] });
   await app.waitFor("id:step-quick-advice");
   expect(app.shows("id:step-mounting-shin-next-run")).toBe(false);
   expect(app.shows("id:step-mounting-verification")).toBe(false);
   expect(app.shows("id:step-motion-guide")).toBe(false);
-  expect(app.shows("Mounting applied to 1 of 2 body parts. The others are unchanged.")).toBe(true);
+  expect(app.shows("Mounting applied to 2 of 3 body parts. The others are unchanged.")).toBe(true);
+  expect(app.shows("Applied (estimate)")).toBe(true);
+  expect(app.shows("Mounting -82.5 deg")).toBe(true);
+  expect(app.shows("Back 0° · left +90° · right −90° · front ±180°")).toBe(true);
+  expect(app.shows("Unchanged; no recent tracker samples")).toBe(true);
 });
 
 test("Step page follows automatic supplementary motions and reports actual partial application", async () => {
@@ -180,11 +191,13 @@ test("Starting a new run hides stale success until a new attempt actually applie
   expect(app.shows("Next step")).toBe(false);
 });
 
-test("Standalone Step completion returns through its own navigation action", async () => {
+test("Standalone Quick completion allows returning home when every applied angle is an estimate", async () => {
   const app = await open(fixture, { width: 800, height: 720, platform: "linux", host: {} });
   await app.host.send("standalone", true);
   await app.press("id:start-step-mounting");
-  await app.host.send("state", { status: "Done", attemptId: 1, bones: [{ bone: "LeftUpperLeg", issue: "Applied" }] });
+  await app.host.send("state", { algorithm: "Quick", status: "Done", attemptId: 1, bones: [
+    { bone: "LeftUpperLeg", issue: "AppliedEstimate", mountingYawDeg: 0 },
+  ] });
   await app.waitFor("Mounting applied to 1 of 1 body parts.");
   expect(app.shows("Next step")).toBe(false);
   await app.press("Done");

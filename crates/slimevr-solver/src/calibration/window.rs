@@ -150,6 +150,58 @@ impl Movement {
         self.accel_motion = None;
     }
 
+    pub(super) fn endpoint(
+        &self,
+        samples: &[AccelerationSample],
+        onset: MonoTime,
+        end: MonoTime,
+        head: Vector<WorldSpace>,
+    ) -> Option<super::StepMountingResult> {
+        let last = samples.last()?;
+        if !recent(end, Some(last.at), super::functional::MAX_REST_GAP) {
+            return None;
+        }
+        // Keep the weight shift, but don't integrate seconds of idle sensor noise.
+        let start = onset
+            .as_duration()
+            .saturating_sub(Duration::from_millis(800));
+        let samples = &samples[samples.partition_point(|s| s.at.as_duration() < start)..];
+        let threshold = self.threshold();
+        let moving =
+            |s: &AccelerationSample| (s.acceleration - last.acceleration).length() > threshold;
+        // A planted leading foot may be still long before the trailing foot lands.
+        let samples = if let (Some(first), Some(final_motion)) = (
+            samples.iter().find(|s| moving(s)),
+            samples.iter().rfind(|s| moving(s)),
+        ) {
+            let lo =
+                samples.partition_point(|s| s.at.as_duration() + HOLD < first.at.as_duration());
+            let hi = samples
+                .partition_point(|s| s.at.as_duration() <= final_motion.at.as_duration() + HOLD);
+            &samples[lo..hi]
+        } else {
+            samples
+        };
+        let mut stride = super::Stride::new(samples.first()?.at);
+        for [a, b] in samples.array_windows() {
+            if b.at.checked_since(a.at)? > MAX_GAP {
+                if b.at <= onset {
+                    stride = super::Stride::new(b.at);
+                    continue;
+                }
+                if recent(end, Some(a.at), super::REST_SETTLE_DURATION) && !moving(a) {
+                    break;
+                }
+                return None;
+            }
+            stride.record(AccelerationSample {
+                at: b.at,
+                acceleration: (a.acceleration + b.acceleration).scale(0.5),
+            });
+        }
+        stride.estimate(head)
+    }
+
     /// A weight shift or a leading foot can start moving before the headset triggers recording.
     pub(super) fn window<'a>(
         &self,

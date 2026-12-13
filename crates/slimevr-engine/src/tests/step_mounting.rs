@@ -485,7 +485,7 @@ fn step_mounting_angle_uses_final_alignment_without_saving() {
 }
 
 #[test]
-fn quick_setting_is_latched_and_a_weak_stride_finishes_without_writing() {
+fn quick_setting_is_latched_and_static_pose_without_acceleration_does_not_write() {
     use slimevr_solver::StepMountingAlgorithm;
     let mut rig = Rig::new(0.6, 0.8, 0.2);
     let algorithm = |value: &str| Command::SetEngineSetting {

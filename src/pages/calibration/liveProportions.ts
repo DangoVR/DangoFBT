@@ -11,7 +11,7 @@ import type {
   ProportionsUpdate,
 } from "./BodyProportionsManualPage";
 import type { HeightCalibrationState } from "./BodyProportionsScaledPage";
-import type { StepIssue, StepMotion, StepMountingState } from "./StepMountingPage";
+import { isStepApplied, type StepIssue, type StepMotion, type StepMountingState } from "./StepMountingPage";
 import type { MountingAvailability } from "./CalibrationLayout";
 
 export type AutoBoneAvailability = "available" | "unavailable";
@@ -171,7 +171,7 @@ const VALID_STEP_STATUSES = new Set<StepMountingState["status"]>([
   "ErrorNoData", "ErrorThresholdExceeded", "ErrorTimeout", "ErrorHeadTracking",
 ]);
 const VALID_STEP_MOTIONS = new Set<StepMotion>(["Stand", "Step", "Bend", "Heels", "Arms", "Lean"]);
-const VALID_STEP_ISSUES = new Set<StepIssue>(["Pending", "Missing", "Gap", "Moving", "Weak", "Inconsistent", "Ready", "Applied", "Unavailable"]);
+const VALID_STEP_ISSUES = new Set<StepIssue>(["Pending", "Missing", "Gap", "Moving", "Weak", "Inconsistent", "Ready", "Applied", "AppliedEstimate", "Unavailable"]);
 const VALID_MOUNTING_AVAILABILITY = new Set<MountingAvailability>(["Available", "NeedsFullReset", "NoTrackers", "NeedsPositionalHead"]);
 
 const VALID_AUTOBONE_PHASES = new Set<AutoBonePhase>(["idle", "recording", "processing", "ready", "failed"]);
@@ -387,7 +387,7 @@ export function parseUserProportionsSnapshot(raw: unknown): UserProportionsSnaps
           const row = entry as Record<string, unknown>;
           if (typeof row.bone === "string" && typeof row.issue === "string" && VALID_STEP_ISSUES.has(row.issue as StepIssue)) {
             const entry = { bone: row.bone as Bone, issue: row.issue as StepIssue };
-            bones.push(row.issue === "Applied" && typeof row.mountingYawDeg === "number" && Number.isFinite(row.mountingYawDeg)
+            bones.push(isStepApplied(entry.issue) && typeof row.mountingYawDeg === "number" && Number.isFinite(row.mountingYawDeg)
               ? { ...entry, mountingYawDeg: row.mountingYawDeg } : entry);
           }
         }

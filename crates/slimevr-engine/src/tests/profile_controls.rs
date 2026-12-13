@@ -1046,8 +1046,6 @@ fn check_short_stride_revision(quick: bool) {
 
     let mut saw_recording = false;
     let mut saw_need_more = false;
-    let mut saw_error = false;
-
     // Only Guided opens another recording window after the two-second retry countdown.
     let deadline = if quick { 5_000 } else { 18_000 };
     for t in (10..=deadline).step_by(10) {
@@ -1085,10 +1083,7 @@ fn check_short_stride_revision(quick: bool) {
             match status {
                 StepMountingStatus::Recording => saw_recording = true,
                 StepMountingStatus::NeedMoreMovement => saw_need_more = true,
-                StepMountingStatus::ErrorThresholdExceeded => {
-                    saw_error = true;
-                    break;
-                }
+                StepMountingStatus::ErrorThresholdExceeded | StepMountingStatus::Done => break,
                 _ => {}
             }
         }
@@ -1096,12 +1091,27 @@ fn check_short_stride_revision(quick: bool) {
 
     assert!(saw_recording, "expected Recording transition");
     assert_eq!(saw_need_more, !quick);
-    assert!(
-        saw_error,
-        "expected ErrorThresholdExceeded after a short step"
-    );
-    assert_eq!(
-        rig.core.calibration_status().step_mounting_lifecycle,
-        ResetLifecycle::Failed
-    );
+    let status = rig.core.calibration_status();
+    if quick {
+        assert_eq!(status.step_mounting_lifecycle, ResetLifecycle::Done);
+        assert_eq!(last_status, StepMountingStatus::Done);
+        assert_eq!(
+            status.step_progress.bones[Bone::UpperChest.index()],
+            Some(slimevr_solver::StepIssue::AppliedEstimate)
+        );
+        let overview = rig.core.project_overview();
+        let row = overview
+            .trackers
+            .iter()
+            .find(|row| row.key == chest_key)
+            .unwrap();
+        let sensor_yaw = row.mounting_yaw_deg.unwrap();
+        assert!(
+            (sensor_yaw + 0.6_f32.to_degrees()).abs() < 1.0,
+            "{sensor_yaw}"
+        );
+    } else {
+        assert_eq!(last_status, StepMountingStatus::ErrorThresholdExceeded);
+        assert_eq!(status.step_mounting_lifecycle, ResetLifecycle::Failed);
+    }
 }

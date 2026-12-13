@@ -601,6 +601,53 @@ impl StepMounting {
         }
     }
 
+    pub(super) fn complete_quick_stride(
+        &mut self,
+        head: Vector<WorldSpace>,
+        onset: MonoTime,
+        end: MonoTime,
+    ) {
+        let Some(reference) = self.reference_yaw else {
+            return;
+        };
+        for bone in Bone::ALL {
+            let i = bone.index();
+            let movement = &self.movement[i];
+            if self.progress.bones[i].is_none() || self.results[i].is_some() || movement.gap {
+                continue;
+            }
+            let mut estimate = movement.endpoint(&self.tracker_samples[i], onset, end, head);
+            if functional::supports(bone, StepMotion::Step)
+                && movement.pose_available(end)
+                && let Ok(axis) = functional::estimate_axis(
+                    &movement.poses,
+                    bone,
+                    StepMotion::Step,
+                    reference,
+                    StepMountingAlgorithm::Quick,
+                )
+            {
+                // A hinge is unsigned. Prefer the branch nearest the measured travel,
+                // or nearest the current alignment when translation is unobservable.
+                if let Some(fit) = &mut estimate {
+                    let [_, y, _, w] = fit.heading_alignment.xyzw();
+                    if let Some(yaw) = fuse_stride_axis(axis, 2.0 * y.atan2(w)) {
+                        fit.heading_alignment = crate::yaw_rotation(yaw);
+                    }
+                } else {
+                    estimate = Some(StepMountingResult {
+                        heading_alignment: crate::yaw_rotation(nearest_axis_delta(axis, 0.0)),
+                        stride: None,
+                    });
+                }
+            }
+            if let Some(estimate) = estimate {
+                self.results[i] = Some(estimate);
+                self.progress.bones[i] = Some(StepIssue::ReadyEstimate);
+            }
+        }
+    }
+
     fn finish_classic(&mut self) {
         let (Some(first), Some(last)) = (self.head_samples.first(), self.head_samples.last())
         else {
@@ -650,7 +697,12 @@ impl StepMounting {
 
     pub fn record_applied(&mut self, tracker_id: u64, bone: Bone, yaw_deg: Option<f32>) {
         if self.selected_tracker(bone) == Some(tracker_id) && self.result(bone).is_some() {
-            self.progress.bones[bone.index()] = Some(StepIssue::Applied);
+            let issue = &mut self.progress.bones[bone.index()];
+            *issue = Some(if *issue == Some(StepIssue::ReadyEstimate) {
+                StepIssue::AppliedEstimate
+            } else {
+                StepIssue::Applied
+            });
             self.applied_yaw_deg[bone.index()] = yaw_deg;
         }
     }
@@ -670,7 +722,7 @@ impl StepMounting {
         }
         if self.has_selected_trackers() {
             for (result, issue) in self.results.iter_mut().zip(&mut self.progress.bones) {
-                if *issue == Some(StepIssue::Ready) {
+                if matches!(*issue, Some(StepIssue::Ready | StepIssue::ReadyEstimate)) {
                     *issue = Some(StepIssue::Unavailable);
                     *result = None;
                 }

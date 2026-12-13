@@ -7,7 +7,7 @@ import { CalibrationError, CalibrationLayout, createCalibrationAction, goBack, g
 import { StepMotionGuide } from './StepMotionGuide';
 
 export type StepMotion = "Stand" | "Step" | "Bend" | "Heels" | "Arms" | "Lean";
-export type StepIssue = "Pending" | "Missing" | "Gap" | "Moving" | "Weak" | "Inconsistent" | "Ready" | "Applied" | "Unavailable";
+export type StepIssue = "Pending" | "Missing" | "Gap" | "Moving" | "Weak" | "Inconsistent" | "Ready" | "Applied" | "AppliedEstimate" | "Unavailable";
 
 export interface StepMountingState {
   readonly status: "None" | "WaitingForMovement" | "Recording" | "NeedMoreMovement" | "Processing" | "Done" | "Partial" | "Canceled"
@@ -52,8 +52,12 @@ function isTerminal(status: StepMountingState["status"] | undefined) {
   return status === "Done" || status === "Partial";
 }
 
+export function isStepApplied(issue: StepIssue) {
+  return issue === "Applied" || issue === "AppliedEstimate";
+}
+
 function appliedCount(state: StepMountingState | null | undefined) {
-  return state?.bones?.filter((bone) => bone.issue === "Applied").length ?? 0;
+  return state?.bones?.reduce((count, bone) => isStepApplied(bone.issue) ? count + 1 : count, 0) ?? 0;
 }
 
 function isArm(bone: Bone) {
@@ -92,7 +96,7 @@ function StepMountingProgress(props: { state: StepMountingState | (() => StepMou
     isShin(bone) && (issue === "Weak" || issue === "Inconsistent" || issue === "Moving"));
 
   function issueText(bone: Bone, issue: StepIssue) {
-    if (finished() && issue !== "Applied") return props.t(`step_mounting-unapplied-${issue}`);
+    if (finished() && !isStepApplied(issue)) return props.t(`step_mounting-unapplied-${issue}`);
     if (motion() === "Bend" && issue === "Weak" && isShin(bone)) return props.t("step_mounting-shin-weak");
     return props.t(`step_mounting-issue-${issue}`);
   }
@@ -157,16 +161,18 @@ function StepMountingProgress(props: { state: StepMountingState | (() => StepMou
             {(bone) => (
               <View testID={`step-body-${bone().bone}`} class="flex-row flex-wrap items-baseline gap-x-3 gap-y-1 border-t border-border pt-1">
                 <Text class="min-w-28 flex-1 text-foreground">{props.t(`body_part-${bone().bone.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase()}`)}</Text>
-                <If when={terminal() && bone().issue === "Applied" && bone().mountingYawDeg != null}>
+                <If when={terminal() && isStepApplied(bone().issue) && bone().mountingYawDeg != null}>
                   <Text class="text-(length:--type-sm) font-semibold tabular-nums text-foreground">
                     {props.t("tracker-mounting-angle-value", { angle: formatHeadingDegrees(bone().mountingYawDeg!, props.locale) })}
                   </Text>
                 </If>
-                <Text class="min-w-0 shrink text-(length:--type-sm) text-muted-foreground">{issueText(bone().bone, bone().issue)}</Text>
+                <Text class={`min-w-0 shrink text-(length:--type-sm) ${bone().issue === "AppliedEstimate" ? "text-warning-text" : "text-muted-foreground"}`}>
+                  {issueText(bone().bone, bone().issue)}
+                </Text>
               </View>
             )}
           </Each>
-          <If when={terminal() && bones().some((row) => row.issue === "Applied" && row.mountingYawDeg != null)}>
+          <If when={terminal() && bones().some((row) => isStepApplied(row.issue) && row.mountingYawDeg != null)}>
             <Text class="text-(length:--type-xs) text-muted-foreground">{props.t("tracker-mounting-angle-reference")}</Text>
           </If>
         </View>

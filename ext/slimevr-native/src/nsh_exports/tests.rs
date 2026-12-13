@@ -52,8 +52,10 @@ fn step_mounting_wire_preserves_pending_and_applied_body_parts() {
     progress.prepare_seconds = 0;
     progress.bones[Bone::LeftUpperLeg.index()] = Some(StepIssue::Applied);
     progress.bones[Bone::RightUpperLeg.index()] = Some(StepIssue::Weak);
+    progress.bones[Bone::RightFoot.index()] = Some(StepIssue::AppliedEstimate);
     let mut angles = [None; slimevr_domain::BONE_COUNT];
     angles[Bone::LeftUpperLeg.index()] = Some(-71.25);
+    angles[Bone::RightFoot.index()] = Some(175.0);
     let value = step_mounting_json(
         ResetLifecycle::Done,
         StepMountingStatus::Partial,
@@ -71,6 +73,7 @@ fn step_mounting_wire_preserves_pending_and_applied_body_parts() {
         json!([
             {"bone": "LeftUpperLeg", "issue": "Applied", "mountingYawDeg": -71.25},
             {"bone": "RightUpperLeg", "issue": "Weak", "mountingYawDeg": null},
+            {"bone": "RightFoot", "issue": "AppliedEstimate", "mountingYawDeg": 175.0},
         ])
     );
     assert_eq!(
