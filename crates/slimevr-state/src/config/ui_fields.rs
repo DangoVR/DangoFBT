@@ -173,6 +173,11 @@ pub(super) const UI_FIELDS: &[(&str, &str, UiField)] = {
             Decimal(0.0, 1.0),
         ),
         (
+            "kneeSeparationDeg",
+            "skeletonConfig.kneeAlignment.separationDeg",
+            Decimal(-10.0, 10.0),
+        ),
+        (
             "kneeValgusStandingLeftDeg",
             "skeletonConfig.kneeAlignment.standingLeftDeg",
             Decimal(-20.0, 20.0),

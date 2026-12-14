@@ -65,7 +65,7 @@ const SETTINGS_DEFAULTS: &str = r#"{
     "skeletonConfig": {
         "toggles":{"floorClip":true,"skatingCorrection":true,"toeSnap":true,"footPlant":true,"mocapMode":false,"useTrackerPositions":true,"enforceConstraints":true,"adaptiveSmoothing":true},
         "ratios":{"smoothingStrength":0.15,"predictionStrength":0.25,"spineCurvature":0.75,"imputeSpineFromUpperToLower":0.5,"interpolateUpperLegsTwistWithLowerLegs":0.85,"skatingCorrectionStrength":0.5},
-        "kneeAlignment":{"standingLeftDeg":0.0,"standingRightDeg":0.0,"bentLeftDeg":0.0,"bentRightDeg":0.0},
+        "kneeAlignment":{"separationDeg":0.0,"standingLeftDeg":0.0,"standingRightDeg":0.0,"bentLeftDeg":0.0,"bentRightDeg":0.0},
         "constraintMode":"ANATOMICAL"
     },
     "vrcOscConfig": {"enabled":false,"useManualNetwork":false,"portIn":9001,"portOut":9000,"address":"127.0.0.1"},
@@ -266,6 +266,10 @@ impl SettingsProfile {
             .filter(|v| v.is_finite())
             .unwrap_or(0.0)
             .clamp(-20.0, 20.0)
+    }
+
+    pub fn knee_separation_deg(&self) -> f32 {
+        self.knee_alignment_deg("separationDeg").clamp(-10.0, 10.0)
     }
 
     /// Standing lower-leg valgus/varus compensation angles `[left, right]` in degrees.

@@ -40,6 +40,12 @@ export function TrackingSettings(props: SettingsFormProps) {
         />
       </SettingsGroup>
       <SettingsGroup title={t("settings-general-fk_settings-leg_fk")}>
+        <SettingNumber
+          form={form} name="kneeSeparationDeg" format="signedDegrees" defaultValue={0}
+          label={t("settings-general-fk_settings-knee_separation")}
+          description={t("settings-general-fk_settings-knee_separation-description")}
+          min={-10} max={10} step={2}
+        />
         <SettingSwitch
           form={form} name="skatingCorrection" defaultValue={true}
           label={t("settings-general-fk_settings-leg_tweak-skating_correction")}
@@ -149,25 +155,25 @@ export function TrackingSettings(props: SettingsFormProps) {
             form={form} name="kneeValgusStandingLeftDeg" format="signedDegrees" defaultValue={0}
             label={t("settings-general-fk_settings-knee_alignment-standing_left")}
             description={t("settings-general-fk_settings-knee_alignment-standing_left-description")}
-            min={-20} max={20} step={0.5}
+            min={-20} max={20} step={2}
           />
           <SettingNumber
             form={form} name="kneeValgusStandingRightDeg" format="signedDegrees" defaultValue={0}
             label={t("settings-general-fk_settings-knee_alignment-standing_right")}
             description={t("settings-general-fk_settings-knee_alignment-standing_right-description")}
-            min={-20} max={20} step={0.5}
+            min={-20} max={20} step={2}
           />
           <SettingNumber
             form={form} name="kneeValgusBentLeftDeg" format="signedDegrees" defaultValue={0}
             label={t("settings-general-fk_settings-knee_alignment-bent_left")}
             description={t("settings-general-fk_settings-knee_alignment-bent_left-description")}
-            min={-20} max={20} step={0.5}
+            min={-20} max={20} step={2}
           />
           <SettingNumber
             form={form} name="kneeValgusBentRightDeg" format="signedDegrees" defaultValue={0}
             label={t("settings-general-fk_settings-knee_alignment-bent_right")}
             description={t("settings-general-fk_settings-knee_alignment-bent_right-description")}
-            min={-20} max={20} step={0.5}
+            min={-20} max={20} step={2}
           />
         </SettingsGroup>
       </SettingsAdvancedBox>
@@ -496,7 +502,7 @@ export function ResetsSettings(props: SettingsFormProps) {
             <RadioCard
               testID="mounting-method-step"
               title={t("mounting_method-step")}
-              description={t("mounting_method-step-description")}
+              description={`${t("mounting_method-step-description")} ${t("calibration-mounting-blocker-positional_head")}`}
               selected={mountingMethod() === "step"}
               disabled={form.disabled("mountingMethod")}
               onSelect={() => form.set("mountingMethod", "step")}
@@ -614,7 +620,7 @@ export function ResetsSettings(props: SettingsFormProps) {
             description={t("settings-general-fk_settings-leg_fk-mounting_foot_yaw-description")}
             min={0}
             max={30}
-            step={1}
+            step={2}
             disabled={!poseMounting()}
           />
         </View>

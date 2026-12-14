@@ -40,6 +40,9 @@ fn active_settings_drive_solver_and_resets_across_edits_and_switches() {
         .set_ui_value_json("smoothingStrength", "0.87")
         .unwrap();
     alternate
+        .set_ui_value_json("kneeSeparationDeg", "-2.5")
+        .unwrap();
+    alternate
         .set_ui_value_json("kneeValgusStandingLeftDeg", "-6.5")
         .unwrap();
     alternate
@@ -64,6 +67,7 @@ fn active_settings_drive_solver_and_resets_across_edits_and_switches() {
     assert!(world.calibration.resets.options.reset_hmd_attitude);
     assert!(!solver.options.floor_clip);
     assert_eq!(solver.options.smoothing_strength, 0.87);
+    assert_eq!(solver.options.knee_separation_deg, -2.5);
     assert_eq!(solver.options.knee_valgus_standing_deg, [-6.5, 0.0]);
     assert_eq!(solver.options.knee_valgus_bent_deg, [0.0, 11.0]);
     assert_eq!(world.calibration.resets.options.mounting_foot_yaw_deg, 8.0);

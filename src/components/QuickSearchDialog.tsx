@@ -36,6 +36,7 @@ const messages = {
       "settings-general-tracker_mechanics-filtering-adaptive_smoothing",
       "settings-general-tracker_mechanics-filtering-prediction-strength",
       "settings-general-fk_settings-leg_fk",
+      "settings-general-fk_settings-knee_separation",
       "settings-general-fk_settings-leg_tweak-skating_correction",
       "settings-general-fk_settings-leg_tweak-floor_clip",
       "settings-general-fk_settings-leg_tweak-foot_plant",

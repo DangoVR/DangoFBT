@@ -270,61 +270,6 @@ pub(super) fn foot_attitude(
     (rotation != input).then_some(rotation)
 }
 
-pub(super) fn apply_bilateral_knee_adduction(
-    geometry: &[Geometry; BONE_COUNT],
-    inputs: &mut [InputSample; BONE_COUNT],
-) {
-    let left = Bone::LeftUpperLeg.index();
-    let right = Bone::RightUpperLeg.index();
-    if !inputs[left].rotation_active || !inputs[right].rotation_active {
-        return;
-    }
-    let hip_rot = inputs[Bone::Hip.index()].rotation;
-    let hip_inv = hip_rot.inverse();
-    let down = Vector::new(0.0, -1.0, 0.0);
-    let v_l = hip_inv.rotate_vector(inputs[left].rotation.rotate_vector(down));
-    let v_r = hip_inv.rotate_vector(inputs[right].rotation.rotate_vector(down));
-
-    let adduct_l = v_l.0[0].clamp(-1.0, 1.0).asin();
-    let adduct_r = (-v_r.0[0]).clamp(-1.0, 1.0).asin();
-    let common_adduct = adduct_l.min(adduct_r);
-    if common_adduct <= 1.0_f32.to_radians() {
-        return;
-    }
-
-    let hip_spacing = (geometry[right].head.0[0] - geometry[left].head.0[0]).abs();
-    let thigh_len = geometry[left].length.0.max(0.1);
-    let current_knee_sep = hip_spacing - thigh_len * (v_l.0[0] - v_r.0[0]);
-    let min_knee_sep = (0.095 * (thigh_len / 0.40).clamp(0.5, 2.0)).min(hip_spacing);
-    if current_knee_sep <= min_knee_sep {
-        return;
-    }
-
-    let desired_boost = remap(common_adduct.to_degrees(), 1.0, 6.0, 0.0, 5.5).to_radians();
-    let max_lateral_per_side = 0.5 * (current_knee_sep - min_knee_sep).max(0.0);
-    let max_boost = (max_lateral_per_side / thigh_len).clamp(0.0, 0.5).asin();
-    let boost = desired_boost.min(max_boost);
-    if boost <= 1e-4 {
-        return;
-    }
-
-    for (idx, v, axis) in [
-        (left, v_l, Vector::<slimevr_domain::BoneSpace>::X),
-        (
-            right,
-            v_r,
-            Vector::<slimevr_domain::BoneSpace>::X.scale(-1.0),
-        ),
-    ] {
-        let inward = axis - v.scale(v.dot(axis));
-        if inward.length_sq() > 1e-4 {
-            let target = v.scale(boost.cos()) + inward.normalize_or_zero().scale(boost.sin());
-            let delta_hip = LocalRotation::from_two_vectors(v, target);
-            inputs[idx].rotation = (hip_rot * delta_hip * hip_inv) * inputs[idx].rotation;
-        }
-    }
-}
-
 pub(super) fn separate_feet(
     targets: &mut Targets,
     positional_locked: [bool; 2],
@@ -1487,75 +1432,6 @@ mod attitude_tests {
                 .angle_between(Orientation::IDENTITY)
                 .to_degrees()
         );
-    }
-
-    #[test]
-    fn bilateral_knee_adduction_is_neutral_on_straight_or_side_lean_and_converges_squeezed_knees() {
-        let geometry = Bone::ALL.map(|b| Geometry::new(SkeletonProportions::DEFAULT, b));
-        let mut neutral = [InputSample::default(); BONE_COUNT];
-        neutral[Bone::LeftUpperLeg.index()].rotation_active = true;
-        neutral[Bone::RightUpperLeg.index()].rotation_active = true;
-        let neutral_before = neutral;
-        apply_bilateral_knee_adduction(&geometry, &mut neutral);
-        assert_eq!(
-            neutral[Bone::LeftUpperLeg.index()].rotation,
-            neutral_before[Bone::LeftUpperLeg.index()].rotation
-        );
-        assert_eq!(
-            neutral[Bone::RightUpperLeg.index()].rotation,
-            neutral_before[Bone::RightUpperLeg.index()].rotation
-        );
-
-        // Side-lean: both thighs tilt +5 deg (+Z -> toward +X), so one adducts and the other abducts.
-        let mut side_lean = neutral_before;
-        let lean_rot = Orientation::from_axis_angle(Vector::Z, 5.0_f32.to_radians());
-        side_lean[Bone::LeftUpperLeg.index()].rotation = lean_rot;
-        side_lean[Bone::RightUpperLeg.index()].rotation = lean_rot;
-        apply_bilateral_knee_adduction(&geometry, &mut side_lean);
-        assert!(
-            side_lean[Bone::LeftUpperLeg.index()]
-                .rotation
-                .angle_between(lean_rot)
-                < 1e-6
-        );
-        assert!(
-            side_lean[Bone::RightUpperLeg.index()]
-                .rotation
-                .angle_between(lean_rot)
-                < 1e-6
-        );
-
-        // Bilateral inward squeeze (+5 deg each thigh).
-        let mut squeezed = neutral_before;
-        let l_in = Orientation::from_axis_angle(Vector::Z, 5.0_f32.to_radians());
-        let r_in = Orientation::from_axis_angle(Vector::Z, (-5.0_f32).to_radians());
-        let shin_rot = Orientation::IDENTITY;
-        squeezed[Bone::LeftUpperLeg.index()].rotation = l_in;
-        squeezed[Bone::RightUpperLeg.index()].rotation = r_in;
-        squeezed[Bone::LeftLowerLeg.index()].rotation = shin_rot;
-        squeezed[Bone::RightLowerLeg.index()].rotation = shin_rot;
-        apply_bilateral_knee_adduction(&geometry, &mut squeezed);
-
-        let down = Vector::new(0.0, -1.0, 0.0);
-        let l_knee_x = geometry[Bone::LeftUpperLeg.index()].head.0[0]
-            + geometry[Bone::LeftUpperLeg.index()].length.0
-                * squeezed[Bone::LeftUpperLeg.index()]
-                    .rotation
-                    .rotate_vector(down)
-                    .0[0];
-        let r_knee_x = geometry[Bone::RightUpperLeg.index()].head.0[0]
-            + geometry[Bone::RightUpperLeg.index()].length.0
-                * squeezed[Bone::RightUpperLeg.index()]
-                    .rotation
-                    .rotate_vector(down)
-                    .0[0];
-        let knee_sep = r_knee_x - l_knee_x;
-        assert!(
-            (0.094..=0.11).contains(&knee_sep),
-            "expected converged knee separation in [0.094, 0.11], got {knee_sep}"
-        );
-        assert_eq!(squeezed[Bone::LeftLowerLeg.index()].rotation, shin_rot);
-        assert_eq!(squeezed[Bone::RightLowerLeg.index()].rotation, shin_rot);
     }
 
     #[test]

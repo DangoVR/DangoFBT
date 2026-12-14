@@ -20,6 +20,7 @@ export interface SettingValues {
   imputeSpineFromUpperToLower: number;
   spineCurvature: number;
   interpolateUpperLegsTwistWithLowerLegs: number;
+  kneeSeparationDeg: number;
   kneeValgusStandingLeftDeg: number;
   kneeValgusStandingRightDeg: number;
   kneeValgusBentLeftDeg: number;

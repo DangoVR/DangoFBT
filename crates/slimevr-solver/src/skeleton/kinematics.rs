@@ -1143,6 +1143,67 @@ pub(super) fn constrain_feet(
     }
 }
 
+pub(super) fn adjust_knee_separation(
+    bones: &mut [BoneState; BONE_COUNT],
+    geometry: &[Geometry; BONE_COUNT],
+    inputs: &mut [InputSample; BONE_COUNT],
+    root: Position,
+    angle: f32,
+    positional_legs: [bool; 2],
+    targets: &Targets,
+) {
+    let right = bones[Bone::Hip.index()].rotation.rotate_vector(Vector::X);
+    let offset = right.scale(angle.tan());
+    for (i, [thigh, shin, _]) in super::LEGS.into_iter().enumerate() {
+        let upper = thigh.index();
+        let lower = shin.index();
+        let fixed = positional_legs[i];
+        if targets[upper].is_some() || (!fixed && !inputs[upper].rotation_active) {
+            continue;
+        }
+        let hip = bones[upper].head;
+        let knee = bones[upper].tail;
+        let ankle = bones[lower].tail;
+        let femur = knee - hip;
+        let side = if i == 0 { -1.0 } else { 1.0 };
+        let shift = offset.scale(side * geometry[upper].length.0);
+        // With the ankle fixed, the knee can swivel on a circle around the hip-ankle axis.
+        let axis = (ankle - hip).normalize_or_zero();
+        let center = axis.scale(femur.dot(axis));
+        let spoke = femur - center;
+        let desired = femur + shift;
+        // Near extension or pure adduction, swiveling cannot move the knee laterally.
+        let leverage = spoke.cross(axis).dot(right).abs();
+        let distance = shift.length();
+        let target = if leverage > distance {
+            let radial = desired - axis.scale(desired.dot(axis));
+            let weight = super::remap(leverage, distance, 2.0 * distance, 0.0, 1.0);
+            if fixed {
+                center
+                    + spoke
+                        .lerp(radial, weight)
+                        .normalize_or_zero()
+                        .scale(spoke.length())
+            } else {
+                let swivel = center + radial.normalize_or_zero().scale(spoke.length());
+                desired.lerp(swivel, weight)
+            }
+        } else if fixed {
+            continue;
+        } else {
+            desired
+        };
+        inputs[upper].rotation =
+            Rotation::<WorldSpace, WorldSpace>::from_two_vectors(femur, target)
+                * inputs[upper].rotation;
+        let new_knee = hip + inputs[upper].rotation.rotate_vector(geometry[upper].tail);
+        inputs[lower].rotation =
+            Rotation::<WorldSpace, WorldSpace>::from_two_vectors(ankle - knee, ankle - new_knee)
+                * inputs[lower].rotation;
+        build_subtree(bones, geometry, inputs, root, thigh);
+    }
+}
+
 pub(super) fn upper_legs_twist(
     bones: &mut [BoneState; BONE_COUNT],
     inputs: &[InputSample; BONE_COUNT],

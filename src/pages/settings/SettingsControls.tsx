@@ -282,7 +282,8 @@ export function SettingSwitch(props: {
 }
 
 function roundStep(value: number, step: number): number {
-  const decimals = step < 1 ? Math.max(1, Math.ceil(-Math.log10(step))) : 0;
+  if (Number.isInteger(step)) return value;
+  const decimals = Math.max(1, Math.ceil(-Math.log10(step)));
   return Number(value.toFixed(decimals));
 }
 

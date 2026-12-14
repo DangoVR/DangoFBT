@@ -1,8 +1,8 @@
-import { cleanup, mount, signal } from "nsh";
+import { cleanup, host, mount, Scroll, signal } from "nsh";
 import { Window } from "nsh/desktop";
 import { NativeI18n } from "slimevr-native";
 import { createEngineStore } from "../../../store";
-import { ResetsSettings } from "../TrackingAndResetsSettings";
+import { ResetsSettings, TrackingSettings } from "../TrackingAndResetsSettings";
 import type { SettingsBackend, SettingValues } from "../settingsBackend";
 
 mount(() => {
@@ -14,7 +14,11 @@ mount(() => {
     formatRich: (_, key, args) => [{ kind: "Text", text: NativeI18n.format("en", key, args) }],
   });
   cleanup(() => store.dispose());
-  const values = signal<Partial<SettingValues>>({ mountingMethod: "pose", stepMountingAlgorithm: "quick" });
+  const tracking = signal(false);
+  host.on("tracking", () => tracking.set(true));
+  const values = signal<Partial<SettingValues>>({
+    mountingMethod: "pose", stepMountingAlgorithm: "quick", kneeSeparationDeg: 0, kneeValgusStandingLeftDeg: -3.5,
+  });
   const settings: SettingsBackend = {
     values,
     async set(key, value) {
@@ -23,7 +27,11 @@ mount(() => {
   };
   return (
     <Window id="main" title="Resets">
-      <ResetsSettings store={store} settings={settings} />
+      <If when={tracking()} else={<ResetsSettings store={store} settings={settings} />}>
+        <Scroll class="flex-1" testID="tracking-fields">
+          <TrackingSettings store={store} settings={settings} />
+        </Scroll>
+      </If>
     </Window>
   );
 });

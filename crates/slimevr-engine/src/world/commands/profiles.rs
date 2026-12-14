@@ -119,6 +119,7 @@ impl World {
             spine_upper_to_lower: settings.skeleton_ratio("imputeSpineFromUpperToLower"),
             upper_legs_twist: settings.skeleton_ratio("interpolateUpperLegsTwistWithLowerLegs"),
             skating_strength: settings.skeleton_ratio("skatingCorrectionStrength"),
+            knee_separation_deg: settings.knee_separation_deg(),
             knee_valgus_standing_deg: settings.knee_valgus_standing_deg(),
             knee_valgus_bent_deg: settings.knee_valgus_bent_deg(),
         };

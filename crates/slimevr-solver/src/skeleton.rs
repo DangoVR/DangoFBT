@@ -62,6 +62,8 @@ pub struct SkeletonOptions {
     pub spine_upper_to_lower: f32,
     pub upper_legs_twist: f32,
     pub skating_strength: f32,
+    /// Per-thigh lateral adjustment in degrees; positive moves both knees outward.
+    pub knee_separation_deg: f32,
     /// Standing lower-leg valgus(+)/varus(-) compensation in degrees `[left, right]`.
     pub knee_valgus_standing_deg: [f32; 2],
     /// 90°-bent-knee lower-leg valgus(+)/varus(-) compensation in degrees `[left, right]`.
@@ -86,6 +88,7 @@ impl Default for SkeletonOptions {
             spine_upper_to_lower: 0.5,
             upper_legs_twist: 0.85,
             skating_strength: 0.5,
+            knee_separation_deg: 0.0,
             knee_valgus_standing_deg: [0.0, 0.0],
             knee_valgus_bent_deg: [0.0, 0.0],
         }
@@ -552,9 +555,6 @@ impl SkeletonSolver {
         ];
         self.last_had_explicit_head_position = samples[Bone::Head.index()].position.is_some();
         input::impute(&mut samples, &self.options);
-        if !self.leg_tweaks_suppressed {
-            leg_tweaks::apply_bilateral_knee_adduction(&self.geometry, &mut samples);
-        }
 
         let explicit_head = samples[Bone::Head.index()].position;
         let root = explicit_head
@@ -671,16 +671,6 @@ impl SkeletonSolver {
                     raw_hand_rotations,
                 },
             );
-            if self.options.enforce_constraints {
-                kinematics::constrain_feet(
-                    &mut self.published,
-                    &self.geometry,
-                    &mut samples,
-                    raw_foot_rotations,
-                    root,
-                    self.options.constraint_mode,
-                );
-            }
             if !self.leg_tweaks_suppressed {
                 for [_, shin, foot] in LEGS {
                     if !samples[foot.index()].rotation_active && targets[shin.index()].is_some() {
@@ -712,6 +702,28 @@ impl SkeletonSolver {
                         }
                     }
                 }
+            }
+            let separation = self.options.knee_separation_deg;
+            if !self.leg_tweaks_suppressed && separation != 0.0 && separation.is_finite() {
+                kinematics::adjust_knee_separation(
+                    &mut self.published,
+                    &self.geometry,
+                    &mut samples,
+                    root,
+                    separation.clamp(-10.0, 10.0).to_radians(),
+                    positional_legs,
+                    &targets,
+                );
+            }
+            if self.options.enforce_constraints {
+                kinematics::constrain_feet(
+                    &mut self.published,
+                    &self.geometry,
+                    &mut samples,
+                    raw_foot_rotations,
+                    root,
+                    self.options.constraint_mode,
+                );
             }
             if !self.leg_tweaks_suppressed && self.options.floor_clip {
                 let mut post_targets = [None; BONE_COUNT];
@@ -1432,8 +1444,7 @@ mod tests {
     }
 
     #[test]
-    fn standing_legs_together_converges_knees_and_separates_feet() {
-        // Case 1: Thighs adducted 5 deg inward with vertical shins converges knees to <= 0.11 m.
+    fn standing_thigh_adduction_is_not_amplified() {
         let mut knee_solver = solver();
         knee_solver.set_floor_level(Metres(0.0));
         knee_solver.options.skating_correction = false;
@@ -1456,38 +1467,32 @@ mod tests {
         let knee_pose = knee_solver.step(pose_time(0), Duration::from_millis(2));
         let converged_knee_sep = knee_pose[Bone::RightUpperLeg.index()].tail.0[0]
             - knee_pose[Bone::LeftUpperLeg.index()].tail.0[0];
-        assert!(
-            converged_knee_sep <= 0.11,
-            "knees did not converge when squeezed together: sep={converged_knee_sep}"
-        );
+        let p = SkeletonProportions::DEFAULT;
+        let expected = p.hips_width - 2.0 * p.upper_leg * 5.0_f32.to_radians().sin();
+        assert!((converged_knee_sep - expected).abs() < 1e-5);
+    }
 
-        // Case 2: Shins tilted inward 4 deg so feet would overlap (~4.0 cm) separates feet to >= 0.085 m.
+    #[test]
+    fn standing_legs_together_separates_feet() {
         let mut foot_solver = solver();
+        let eye_height = foot_solver.eye_height;
         foot_solver.set_floor_level(Metres(0.0));
         foot_solver.options.skating_correction = false;
         foot_solver.set_position(Bone::Head, Point::new(0.0, eye_height, 0.0));
         foot_solver.set_rotation(Bone::UpperChest, pose_time(0), Orientation::IDENTITY);
         foot_solver.set_rotation(Bone::Hip, pose_time(0), Orientation::IDENTITY);
-        foot_solver.set_rotation(
-            Bone::LeftUpperLeg,
-            pose_time(0),
-            Orientation::from_axis_angle(Vector::Z, 5.0_f32.to_radians()),
-        );
-        foot_solver.set_rotation(
-            Bone::RightUpperLeg,
-            pose_time(0),
-            Orientation::from_axis_angle(Vector::Z, (-5.0_f32).to_radians()),
-        );
-        foot_solver.set_rotation(
-            Bone::LeftLowerLeg,
-            pose_time(0),
-            Orientation::from_axis_angle(Vector::Z, 4.0_f32.to_radians()),
-        );
-        foot_solver.set_rotation(
-            Bone::RightLowerLeg,
-            pose_time(0),
-            Orientation::from_axis_angle(Vector::Z, (-4.0_f32).to_radians()),
-        );
+        for (side, [thigh, shin, _]) in [1.0_f32, -1.0].into_iter().zip(LEGS) {
+            foot_solver.set_rotation(
+                thigh,
+                pose_time(0),
+                Orientation::from_axis_angle(Vector::Z, side * 8.0_f32.to_radians()),
+            );
+            foot_solver.set_rotation(
+                shin,
+                pose_time(0),
+                Orientation::from_axis_angle(Vector::Z, side * 6.0_f32.to_radians()),
+            );
+        }
 
         let pose = foot_solver.step(pose_time(0), Duration::from_millis(2));
         let knee_sep = pose[Bone::RightUpperLeg.index()].tail.0[0]
@@ -1495,13 +1500,108 @@ mod tests {
         let ankle_sep = pose[Bone::RightLowerLeg.index()].tail.0[0]
             - pose[Bone::LeftLowerLeg.index()].tail.0[0];
         assert!(
-            knee_sep <= 0.145,
-            "knees widened unexpectedly during foot separation: sep={knee_sep}"
+            ankle_sep < knee_sep && knee_sep < SkeletonProportions::DEFAULT.hips_width,
+            "foot separation lost inward leg alignment: knees={knee_sep}, ankles={ankle_sep}"
         );
         assert!(
             ankle_sep >= 0.085,
             "feet still overlapped when standing with legs together: ankle_sep={ankle_sep}"
         );
+    }
+
+    #[test]
+    fn knee_separation_tracks_hip_heading_and_preserves_leg_lengths_and_feet() {
+        let dt = Duration::from_millis(4);
+        let heading = Orientation::from_axis_angle(Vector::Y, 1.2);
+        let right = heading.rotate_vector(Vector::X);
+        for flexion in [0.0, std::f32::consts::FRAC_PI_2] {
+            let mut s = solver();
+            s.options.knee_valgus_standing_deg = [3.0, -2.0];
+            s.options.knee_valgus_bent_deg = [-2.0, 3.0];
+            for bone in [Bone::UpperChest, Bone::Hip, Bone::LeftFoot] {
+                s.set_rotation(bone, pose_time(0), heading);
+            }
+            for [thigh, shin, _] in LEGS {
+                let rotation = heading * LocalRotation::from_axis_angle(Vector::X, flexion);
+                s.set_rotation(thigh, pose_time(0), rotation);
+                s.set_rotation(shin, pose_time(0), heading);
+            }
+            let base = *s.step(pose_time(0), dt);
+            for (ms, angle) in [(4, 4.0_f32), (8, -4.0)] {
+                s.options.knee_separation_deg = angle;
+                let pose = s.step(pose_time(ms), dt);
+                for (side, [thigh, shin, foot]) in [-1.0, 1.0].into_iter().zip(LEGS) {
+                    let upper = pose[thigh.index()];
+                    let lower = pose[shin.index()];
+                    let shift = (upper.tail - base[thigh.index()].tail).dot(right) * side;
+                    let expected = upper.length.0 * angle.to_radians().sin();
+                    assert!(
+                        (shift - expected).abs() < 0.002,
+                        "{thigh:?}: {shift} vs {expected}"
+                    );
+                    assert_eq!(upper.tail, lower.head);
+                    assert_eq!(lower.tail, pose[foot.index()].head);
+                    for bone in [upper, lower] {
+                        let down = Vector::Y.scale(-bone.length.0);
+                        let endpoint = bone.head + bone.geometric_orientation.rotate_vector(down);
+                        assert!(endpoint.distance(bone.tail) < 1e-5);
+                        let output = bone.head + bone.output_orientation.rotate_vector(down);
+                        assert!(output.distance(bone.tail) < 1e-5);
+                    }
+                    let tolerance = if flexion == 0.0 { 0.005 } else { 1e-5 };
+                    assert!(lower.tail.distance(base[shin.index()].tail) < tolerance);
+                    assert!(pose[foot.index()].tail.distance(base[foot.index()].tail) < tolerance);
+                }
+            }
+            s.set_leg_tweaks_suppressed(true);
+            let restored = s.step(pose_time(12), dt);
+            for [thigh, shin, _] in LEGS {
+                for i in [thigh.index(), shin.index()] {
+                    assert!(restored[i].tail.distance(base[i].tail) < 1e-5);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn knee_separation_keeps_six_dof_ankle_fixed_even_at_full_extension() {
+        let solve = |angle, lift| {
+            let mut s = solver();
+            s.set_proportions(SkeletonProportions {
+                foot_shift: 0.0,
+                ..SkeletonProportions::DEFAULT
+            });
+            let dt = Duration::from_millis(4);
+            let rest = s.step(pose_time(0), dt)[Bone::LeftFoot.index()].head;
+            let target = rest + Vector::Y.scale(lift);
+            s.set_rotation(Bone::LeftFoot, pose_time(4), Orientation::IDENTITY);
+            s.set_position(Bone::LeftFoot, target);
+            s.options.knee_separation_deg = angle;
+            let pose = s.step(pose_time(4), dt);
+            assert!(pose[Bone::LeftFoot.index()].head.distance(target) < 1e-4);
+            pose[Bone::LeftUpperLeg.index()].tail
+        };
+        assert_eq!(solve(0.0, 0.0), solve(8.0, 0.0));
+        assert!(solve(8.0, 0.2).0[0] < solve(0.0, 0.2).0[0] - 0.04);
+    }
+
+    #[test]
+    fn knee_separation_constrains_tracked_foot_against_adjusted_shin() {
+        let mut s = solver();
+        s.options.knee_separation_deg = 8.0;
+        for bone in [Bone::LeftUpperLeg, Bone::LeftLowerLeg] {
+            s.set_rotation(bone, pose_time(0), Orientation::IDENTITY);
+        }
+        s.set_rotation(
+            Bone::LeftFoot,
+            pose_time(0),
+            Orientation::from_axis_angle(Vector::Z, -40.0_f32.to_radians()),
+        );
+        let pose = s.step(pose_time(0), Duration::from_millis(4));
+        let shin = pose[Bone::LeftLowerLeg.index()].rotation;
+        let foot = pose[Bone::LeftFoot.index()].rotation;
+        let local = shin.inverse() * foot;
+        assert!((local.angle_between(LocalRotation::IDENTITY).to_degrees() - 30.0).abs() < 0.1);
     }
 
     #[test]
