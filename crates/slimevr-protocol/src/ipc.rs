@@ -3,6 +3,9 @@
 use crate::DecodeError;
 
 pub const DESKTOP_IPC_SOCKET_NAME: &str = "SlimeVRRpc";
+/// Subdirectory used when a non-socket file blocks the default Windows endpoint.
+#[cfg(windows)]
+pub const WINDOWS_IPC_FALLBACK_DIR: &str = "slimevr-rust";
 /// Maximum total frame length, including the four-byte header.
 pub const DESKTOP_IPC_MAX_FRAME_BYTES: usize = 256 * 1024;
 const HEADER: usize = 4;

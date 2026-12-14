@@ -10,6 +10,9 @@ use std::ptr;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use slimevr_protocol::DESKTOP_IPC_SOCKET_NAME;
+use slimevr_protocol::ipc::WINDOWS_IPC_FALLBACK_DIR;
+
 use crate::bridges::{PollInterest, desktop_ipc_socket_path, run_desktop_ipc};
 use crate::runtime::Control;
 use crate::{EngineHandle, IngressPort};
@@ -332,21 +335,28 @@ pub(crate) struct DesktopIpc {
 
 impl DesktopIpc {
     pub(crate) fn bind(directory: &Path) -> io::Result<Self> {
-        Self::bind_path(desktop_ipc_socket_path(directory))
+        let allow_fallback =
+            std::env::var_os("SLIMEVR_SOCKET_DIR").is_none_or(|dir| dir.is_empty());
+        Self::bind_path(desktop_ipc_socket_path(directory), allow_fallback)
     }
 
-    fn bind_path(path: PathBuf) -> io::Result<Self> {
+    fn bind_path(path: PathBuf, allow_fallback: bool) -> io::Result<Self> {
         let address = SocketAddress::from_path(&path)?;
         let listener = Socket::new()?;
         let listener = match listener.bind(&address) {
             Ok(()) => listener,
             Err(error)
                 if error.raw_os_error() == Some(WSAEADDRINUSE)
-                    && is_socket_file(&path)
                     && connect_addr(&address)
                         .is_err_and(|error| error.raw_os_error() == Some(WSAECONNREFUSED)) =>
             {
                 drop(listener);
+                if !is_socket_file(&path) {
+                    if !allow_fallback {
+                        return Err(error);
+                    }
+                    return Self::bind_fallback(&path);
+                }
                 fs::remove_file(&path)?;
                 let listener = Socket::new()?;
                 listener.bind(&address)?;
@@ -361,6 +371,19 @@ impl DesktopIpc {
         ipc.listener.listen()?;
         ipc.listener.set_nonblocking()?;
         Ok(ipc)
+    }
+
+    fn bind_fallback(primary: &Path) -> io::Result<Self> {
+        let directory = primary.with_file_name(WINDOWS_IPC_FALLBACK_DIR);
+        fs::create_dir_all(&directory)
+            .and_then(|()| Self::bind_path(directory.join(DESKTOP_IPC_SOCKET_NAME), false))
+            .map_err(|error| {
+                let path = directory.join(DESKTOP_IPC_SOCKET_NAME);
+                io::Error::new(
+                    error.kind(),
+                    format!("fallback IPC endpoint {}: {error}", path.display()),
+                )
+            })
     }
 
     pub(crate) fn path(&self) -> &Path {
@@ -449,7 +472,10 @@ fn poll_sockets(
 
 #[cfg(test)]
 mod tests {
-    use super::{DesktopIpc, Socket, SocketAddress, connect_desktop_ipc, poll_sockets};
+    use super::{
+        DESKTOP_IPC_SOCKET_NAME, DesktopIpc, Socket, SocketAddress, WINDOWS_IPC_FALLBACK_DIR,
+        connect_desktop_ipc, poll_sockets,
+    };
     use crate::bridges::DesktopIpcWaker;
     use std::fs;
     use std::path::PathBuf;
@@ -472,7 +498,7 @@ mod tests {
         let path = directory.0.join("sock");
 
         fs::write(&path, b"normal file").unwrap();
-        assert!(DesktopIpc::bind_path(path.clone()).is_err());
+        assert!(DesktopIpc::bind_path(path.clone(), false).is_err());
         assert_eq!(fs::read(&path).unwrap(), b"normal file");
         fs::remove_file(&path).unwrap();
 
@@ -486,8 +512,9 @@ mod tests {
             "socket should remain after an unclean shutdown"
         );
 
-        let ipc = DesktopIpc::bind_path(path.clone()).unwrap();
-        assert!(DesktopIpc::bind_path(path.clone()).is_err());
+        let ipc = DesktopIpc::bind_path(path.clone(), true).unwrap();
+        assert_eq!(ipc.path(), path);
+        assert!(DesktopIpc::bind_path(path.clone(), true).is_err());
         connect_desktop_ipc(&path).unwrap();
         drop(ipc);
         assert!(
@@ -497,11 +524,52 @@ mod tests {
     }
 
     #[test]
+    fn blocked_default_uses_one_fallback_and_preserves_regular_files() {
+        let directory = std::env::temp_dir().join(format!("svr-alt-{}", std::process::id()));
+        fs::create_dir(&directory).unwrap();
+        let directory = TempDir(directory);
+        let path = directory.0.join(DESKTOP_IPC_SOCKET_NAME);
+        let fallback = directory
+            .0
+            .join(WINDOWS_IPC_FALLBACK_DIR)
+            .join(DESKTOP_IPC_SOCKET_NAME);
+        fs::write(&path, b"normal file").unwrap();
+        let bind = || DesktopIpc::bind_path(path.clone(), true);
+        let ipc = bind().unwrap();
+        assert_eq!(ipc.path(), fallback);
+        let occupied = || {
+            let error = bind().err().expect("fallback already occupied");
+            assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
+            assert!(error.to_string().contains(&fallback.display().to_string()));
+        };
+        occupied();
+        connect_desktop_ipc(&fallback).unwrap();
+        drop(ipc);
+        assert!(!fallback.exists());
+
+        let stale = Socket::new().unwrap();
+        stale
+            .bind(&SocketAddress::from_path(&fallback).unwrap())
+            .unwrap();
+        stale.listen().unwrap();
+        drop(stale);
+        let recovered = bind().unwrap();
+        assert_eq!(recovered.path(), fallback);
+        drop(recovered);
+        assert!(!fallback.exists());
+
+        fs::write(&fallback, b"").unwrap();
+        occupied();
+        assert_eq!(fs::read(&fallback).unwrap(), b"");
+        assert_eq!(fs::read(&path).unwrap(), b"normal file");
+    }
+
+    #[test]
     fn pose_wakes_a_blocked_windows_ipc_poll() {
         let directory = std::env::temp_dir().join(format!("svr-wake-{}", std::process::id()));
         fs::create_dir(&directory).unwrap();
         let directory = TempDir(directory);
-        let ipc = DesktopIpc::bind_path(directory.0.join("sock")).unwrap();
+        let ipc = DesktopIpc::bind_path(directory.0.join("sock"), false).unwrap();
         let waker = DesktopIpcWaker::new().unwrap();
         waker.set_active(true);
         std::thread::scope(|scope| {

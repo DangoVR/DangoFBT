@@ -61,10 +61,21 @@ pub fn candidate_socket_paths() -> Vec<PathBuf> {
 
     #[cfg(windows)]
     {
-        if let Some(temp) = std::env::var_os("TEMP").filter(|v| !v.is_empty()) {
-            push_unique(PathBuf::from(temp).join(DESKTOP_IPC_SOCKET_NAME));
+        let system_temp = std::env::temp_dir();
+        let temp = std::env::var_os("TEMP")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .filter(|dir| *dir != system_temp);
+        let dirs = temp.iter().chain(std::iter::once(&system_temp));
+        for dir in dirs.clone() {
+            push_unique(dir.join(DESKTOP_IPC_SOCKET_NAME));
         }
-        push_unique(std::env::temp_dir().join(DESKTOP_IPC_SOCKET_NAME));
+        for dir in dirs {
+            push_unique(
+                dir.join(ipc::WINDOWS_IPC_FALLBACK_DIR)
+                    .join(DESKTOP_IPC_SOCKET_NAME),
+            );
+        }
     }
 
     paths

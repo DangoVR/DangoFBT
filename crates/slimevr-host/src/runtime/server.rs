@@ -124,11 +124,13 @@ fn bind_network_endpoints(
     let ipc = options
         .enable_desktop_ipc
         .then(|| {
-            let ipc_endpoint = bridges::desktop_ipc_socket_path(&options.config_dir)
-                .display()
-                .to_string();
             bridges::DesktopIpc::bind(&options.config_dir).map_err(|error| {
-                StartupError::new(StartupStage::DesktopIpcBind, ipc_endpoint, error)
+                let endpoint = bridges::desktop_ipc_socket_path(&options.config_dir);
+                StartupError::new(
+                    StartupStage::DesktopIpcBind,
+                    endpoint.display().to_string(),
+                    error,
+                )
             })
         })
         .transpose()?;
@@ -171,6 +173,19 @@ fn log_startup_banner(
         logs.info("solarxr-ws", format!("Listening on {ws_addr}"));
     }
     if let Some(ipc) = &endpoints.ipc {
+        #[cfg(windows)]
+        {
+            let primary = bridges::desktop_ipc_socket_path(config_dir);
+            if ipc.path() != primary {
+                logs.warn(
+                    "desktop-ipc",
+                    format!(
+                        "{} refused connections; keeping the file and using the fallback socket",
+                        primary.display()
+                    ),
+                );
+            }
+        }
         logs.info(
             "desktop-ipc",
             format!("Listening on {}", ipc.path().display()),

@@ -154,6 +154,54 @@ fn identity_matrix_at(x: f32, y: f32, z: f32) -> [f32; 12] {
     ]
 }
 
+#[cfg(windows)]
+#[test]
+fn driver_discovers_fallback_after_socket_name_conflict_and_restart() {
+    use slimevr_protocol::{DESKTOP_IPC_SOCKET_NAME, ipc::WINDOWS_IPC_FALLBACK_DIR};
+
+    const CHILD_DIR: &str = "SLIMEVR_DRIVER_TEST_TEMP";
+    let Some(dir) = std::env::var_os(CHILD_DIR) else {
+        let dir = std::env::temp_dir().join(format!("svr-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "driver_discovers_fallback_after_socket_name_conflict_and_restart",
+            ])
+            .env(CHILD_DIR, &dir)
+            .env("TEMP", &dir)
+            .env("TMP", &dir)
+            .env_remove("SLIMEVR_SOCKET_DIR")
+            .status();
+        let blocker = std::fs::metadata(dir.join(DESKTOP_IPC_SOCKET_NAME));
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(status.unwrap().success());
+        assert_eq!(blocker.unwrap().len(), 0);
+        return;
+    };
+
+    let dir = PathBuf::from(dir);
+    assert_eq!(std::env::temp_dir(), dir);
+    let primary = dir.join(DESKTOP_IPC_SOCKET_NAME);
+    let fallback = dir
+        .join(WINDOWS_IPC_FALLBACK_DIR)
+        .join(DESKTOP_IPC_SOCKET_NAME);
+    std::fs::File::create_new(&primary).unwrap();
+    let mut runtime = DriverRuntime::start(MockOpenVrHost::new(), None);
+    for _ in 0..2 {
+        let server = start_test_server(dir.join("config"));
+        assert_eq!(server.ipc_path(), Some(fallback.as_path()));
+        assert!(wait_until(Duration::from_secs(4), || {
+            runtime.run_frame(true);
+            server.handle().calibration_status().driver_connected
+        }));
+        server.shutdown().unwrap();
+        assert!(!fallback.try_exists().unwrap());
+        assert!(std::fs::read(&primary).unwrap().is_empty());
+    }
+    runtime.cleanup();
+}
+
 #[test]
 fn virtual_trackers_feeder_blacklist_and_reconnect_work_end_to_end() {
     let _guard = IPC_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
