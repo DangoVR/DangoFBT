@@ -172,6 +172,7 @@ impl World {
         }
         solver.reset_filters();
         let saved = self.commit_resets(at, Some(kind), solver);
+        solver.apply_supine_foot_reset(&self.calibration.resets);
         if matches!(kind, ResetKind::Full) {
             self.heading.on_full_reset();
             self.calibration.last_full_reset = Some(at);
@@ -197,6 +198,7 @@ impl World {
     }
 
     fn clear_mounting(&mut self, solver: &mut SkeletonSolver) -> Change {
+        solver.clear_supine_foot_reset();
         self.calibration.reset_keys.clear();
         self.calibration.reset_keys.extend(
             self.trackers
@@ -522,6 +524,7 @@ impl World {
         }
         if any_mounting_applied {
             solver.reset_filters();
+            solver.clear_supine_foot_reset();
             let mut cals: [Option<TrackerCalibration>; BONE_COUNT] = [None; BONE_COUNT];
             let mut keys_by_bone: [Option<slimevr_domain::TrackerKey>; BONE_COUNT] =
                 [None; BONE_COUNT];

@@ -179,6 +179,12 @@ pub enum ResetLifecycle {
     Failed,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct SupineFootTwist {
+    pub source: Bone,
+    pub rotation: Rotation<BoneSpace, BoneSpace>,
+}
+
 /// Deterministic reset availability, countdown, and per-tracker calibration.
 #[derive(Debug, Default)]
 pub struct ResetsManager {
@@ -191,6 +197,7 @@ pub struct ResetsManager {
     step_pending: bool,
     full_baselines: Vec<ResetTracker>,
     step_bases: Vec<ResetTracker>,
+    pub(crate) supine_foot_twists: [Option<SupineFootTwist>; 2],
 }
 
 impl ResetsManager {
@@ -425,6 +432,7 @@ impl ResetsManager {
     }
 
     fn execute(&mut self, at: MonoTime, kind: &ResetKind, trackers: &mut [ResetTracker]) {
+        self.supine_foot_twists = [None; 2];
         match kind {
             ResetKind::ClearMounting => {
                 for tracker in trackers {
@@ -477,7 +485,7 @@ impl ResetsManager {
         self.lifecycle = ResetLifecycle::Done;
     }
 
-    fn apply_pose_reset(&self, at: MonoTime, kind: &ResetKind, trackers: &mut [ResetTracker]) {
+    fn apply_pose_reset(&mut self, at: MonoTime, kind: &ResetKind, trackers: &mut [ResetTracker]) {
         let reference = trackers
             .iter()
             .enumerate()
@@ -519,7 +527,8 @@ impl ResetsManager {
             .then(|| reference.and_then(|idx| detect_lying_yaw_bed(trackers, idx, rotation)))
             .flatten();
         if let Some(yaw_bed) = lying_yaw_bed {
-            apply_lying_yaw_reset(trackers, reference, yaw_bed, self.options, at);
+            self.supine_foot_twists =
+                apply_lying_yaw_reset(trackers, reference, yaw_bed, self.options, at);
         } else {
             let ref_project_weight = if matches!(kind, ResetKind::Yaw)
                 && !self.options.auto_lying_yaw_reset
@@ -800,7 +809,7 @@ fn apply_lying_yaw_reset(
     yaw_bed: f32,
     options: ResetOptions,
     at: MonoTime,
-) {
+) -> [Option<SupineFootTwist>; 2] {
     let eligible = |index: usize, tracker: &ResetTracker| {
         Some(index) != reference
             && tracker.position.is_none()
@@ -810,6 +819,8 @@ fn apply_lying_yaw_reset(
     let mut pre_hip_up: Option<Vector<WorldSpace>> = None;
     let mut pre_hip_priority = 0u8;
     let mut pre_thigh_up: [Option<Vector<WorldSpace>>; 2] = [None, None];
+    let mut pre_shin_up = [None; 2];
+    let mut has_foot = [false; 2];
     let mut pre_upper_arm_up: [Option<Vector<WorldSpace>>; 2] = [None, None];
     let mut torso_back_y_sum = 0.0_f32;
     let mut active_torso_back_count = 0usize;
@@ -844,6 +855,10 @@ fn apply_lying_yaw_reset(
         match bone {
             Bone::LeftUpperLeg => pre_thigh_up[0] = Some(up),
             Bone::RightUpperLeg => pre_thigh_up[1] = Some(up),
+            Bone::LeftLowerLeg => pre_shin_up[0] = Some(up),
+            Bone::RightLowerLeg => pre_shin_up[1] = Some(up),
+            Bone::LeftFoot => has_foot[0] = true,
+            Bone::RightFoot => has_foot[1] = true,
             Bone::LeftUpperArm => pre_upper_arm_up[0] = Some(up),
             Bone::RightUpperArm => pre_upper_arm_up[1] = Some(up),
             _ => {}
@@ -1008,18 +1023,51 @@ fn apply_lying_yaw_reset(
     }
 
     // Pass 4: Feet & Toes.
+    let mut foot_twists = [None; 2];
     for (index, tracker) in trackers.iter_mut().enumerate() {
-        if !eligible(index, tracker) {
+        if !eligible(index, tracker) || tracker.status.active().is_none() {
             continue;
         }
         let Some(bone) = tracker.bone else {
             continue;
         };
-        if !matches!(bone, Bone::LeftFoot | Bone::RightFoot) && bone.region() != BoneRegion::Toes {
+        let side = usize::from(bone.side() == BoneSide::Right);
+        let inherited = !has_foot[side] && matches!(bone, Bone::LeftLowerLeg | Bone::RightLowerLeg);
+        let foot_source = inherited || matches!(bone, Bone::LeftFoot | Bone::RightFoot);
+        if !foot_source && bone.region() != BoneRegion::Toes {
             continue;
         }
-        let side = usize::from(bone.side() == BoneSide::Right);
-        let (bone_up, is_side_lying, back_y) = calibrated_up_side_and_back_y(tracker);
+        let foot = tracker.calibration.calibrated(tracker.raw, 0.0);
+        let bone_up = foot.rotate_vector(Vector::Y);
+        let back_y = foot.rotate_vector(Vector::Z).0[1];
+        let right_y = foot.rotate_vector(Vector::X).0[1];
+        let is_side_lying = right_y.abs() > LYING_SIDE_MIN_RIGHT_Y;
+        if foot_source
+            && ref_back_y.is_some_and(|y| y < -0.8)
+            && back_y < -0.85
+            && [pre_thigh_up[side], pre_shin_up[side]]
+                .into_iter()
+                .flatten()
+                .all(|up| up.0[1].abs() < 15.0_f32.to_radians().sin())
+            && pre_thigh_up[side]
+                .zip(pre_shin_up[side])
+                .is_none_or(|(thigh, shin)| thigh.dot(shin) >= knee_flex_cos)
+        {
+            // World yaw cannot change the vertical component of the foot's right axis.
+            // Project gravity onto local XZ once, leaving the ankle pitch and mounting intact.
+            let turn = right_y.atan2(-back_y);
+            let outward = if side == 0 { turn } else { -turn };
+            if outward > 0.0 && outward <= 25.0_f32.to_radians() {
+                foot_twists[side] = Some(SupineFootTwist {
+                    source: bone,
+                    rotation: Rotation::from_axis_angle(Vector::Y, -turn),
+                });
+            }
+        }
+        if inherited {
+            // The shin already received its world heading in pass 3.
+            continue;
+        }
         let has_horizontal_up = bone_up.0[0].hypot(bone_up.0[2]) >= LYING_MIN_BONE_XZ;
         let points_to_footboard =
             has_horizontal_up && has_sagittal_ref && sagittal_sign * back_y > 0.0;
@@ -1125,6 +1173,7 @@ fn apply_lying_yaw_reset(
             apply_lying_delta(tracker, delta_rad, options, at);
         }
     }
+    foot_twists
 }
 
 fn reference_priority(bone: Option<Bone>) -> i8 {
@@ -1536,6 +1585,83 @@ mod tests {
         hmd.is_hmd = true;
         hmd.calibration.reliable_reference = true;
         hmd
+    }
+
+    #[test]
+    fn supine_yaw_reset_keeps_foot_twist_out_of_smoothed_heading_and_mounting() {
+        let mut manager = ResetsManager::default();
+        manager.mark_restored_full_reset();
+        manager.options.yaw_reset_smooth_time = Duration::from_millis(400);
+        let bed = 0.8;
+        let target = Basis::from_euler_yxz(75.0_f32.to_radians(), bed, 0.0);
+        let mount = Basis::from_euler_yxz(0.15, -0.6, 0.1);
+        let attitude = Basis::from_euler_yxz(-0.3, 0.0, 0.2);
+        let heading = yaw(0.45);
+        let mut foot = tracker(
+            Bone::LeftFoot,
+            heading.inverse()
+                * mount
+                * yaw(0.35)
+                * target
+                * yaw(0.2)
+                * mount.inverse()
+                * attitude.inverse(),
+        );
+        foot.calibration.heading_alignment = mount;
+        foot.calibration.attitude_alignment = attitude;
+        foot.calibration.heading_correction = heading;
+        let mut trackers = [lying_head(bed, FRAC_PI_2, 0.0), foot];
+        for pass in 1..=2 {
+            assert_eq!(
+                manager.apply(at(pass), &ResetKind::Yaw, &mut trackers),
+                ResetAvailability::Available
+            );
+            let foot = &mut trackers[1];
+            if pass == 1 {
+                let smooth = foot.yaw_smoothing.take().unwrap();
+                assert_eq!(smooth.from, heading);
+                foot.calibration.heading_correction = smooth.to;
+            }
+            assert_eq!(foot.calibration.heading_alignment, mount);
+            assert_eq!(foot.calibration.attitude_alignment, attitude);
+            let calibrated = foot.calibration.calibrated(foot.raw, 0.0);
+            let solved = calibrated * manager.supine_foot_twists[0].unwrap().rotation;
+            assert!(solved.angle_between(target.into_space()) < 0.001);
+            assert!(calibrated.angle_between((target * yaw(0.2)).into_space()) < 0.001);
+        }
+    }
+
+    #[test]
+    fn supine_yaw_reset_skips_bent_legs_strong_turns_and_reference_feet() {
+        let mut manager = ResetsManager::default();
+        manager.mark_restored_full_reset();
+        let flat = Basis::from_axis_angle(Vector::X, FRAC_PI_2);
+        let mut trackers = [
+            lying_head(0.0, FRAC_PI_2, 0.0),
+            tracker(Bone::LeftUpperLeg, Basis::IDENTITY),
+            tracker(Bone::LeftFoot, flat * yaw(0.2)),
+            tracker(Bone::RightFoot, flat * yaw(-0.8)),
+        ];
+        manager.apply(at(1), &ResetKind::Yaw, &mut trackers);
+        assert_eq!(manager.supine_foot_twists, [None; 2]);
+        trackers[1] = tracker(Bone::LeftLowerLeg, flat * yaw(0.2));
+        trackers[2].position = Some(Point::new(0.0, 0.8, 0.0));
+        trackers[3] = tracker(Bone::RightFoot, flat * yaw(-0.2));
+        trackers[3].calibration.reliable_reference = true;
+        manager.apply(at(2), &ResetKind::Yaw, &mut trackers);
+        assert_eq!(manager.supine_foot_twists, [None; 2]);
+        trackers[1].calibration.reliable_reference = true;
+        manager.apply(at(3), &ResetKind::Yaw, &mut trackers[..2]);
+        assert_eq!(manager.supine_foot_twists, [None; 2]);
+        trackers[1].calibration.reliable_reference = false;
+        trackers[1].position = Some(Point::new(0.0, 0.8, 0.0));
+        manager.apply(at(4), &ResetKind::Yaw, &mut trackers[..2]);
+        assert_eq!(manager.supine_foot_twists, [None; 2]);
+        trackers[2].position = None;
+        trackers[3].calibration.reliable_reference = false;
+        manager.options.auto_lying_yaw_reset = false;
+        manager.apply(at(5), &ResetKind::Yaw, &mut trackers);
+        assert_eq!(manager.supine_foot_twists, [None; 2]);
     }
 
     #[test]

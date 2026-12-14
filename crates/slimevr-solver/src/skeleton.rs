@@ -166,6 +166,7 @@ pub struct SkeletonSolver {
     floor_calibrated: bool,
     initial_head: Option<Position>,
     inputs: [Input; BONE_COUNT],
+    supine_foot_twists: [Option<crate::resets::SupineFootTwist>; 2],
     hand_imu_inputs: [Input; 2],
     hand_controller_active: [bool; 2],
     seed_rotations: [Orientation; BONE_COUNT],
@@ -215,6 +216,7 @@ impl SkeletonSolver {
             floor_calibrated: initial_head.is_some(),
             initial_head,
             inputs: std::array::from_fn(|_| Input::default()),
+            supine_foot_twists: [None; 2],
             hand_imu_inputs: [Input::default(), Input::default()],
             hand_controller_active: [false; 2],
             seed_rotations,
@@ -264,6 +266,63 @@ impl SkeletonSolver {
     /// Removes a bone's observations and resampling history, restoring inferred input.
     pub fn clear_input(&mut self, bone: Bone) {
         self.inputs[bone.index()] = Input::default();
+        if bone == Bone::Head {
+            self.clear_supine_foot_reset();
+        } else if let Some(side) = LEGS.iter().position(|leg| leg.contains(&bone)) {
+            self.supine_foot_twists[side] = None;
+        }
+    }
+
+    /// Replaces the previous local foot offsets without changing tracker calibration.
+    pub fn apply_supine_foot_reset(&mut self, resets: &crate::ResetsManager) {
+        self.supine_foot_twists = resets.supine_foot_twists;
+    }
+
+    /// Discards the offsets when the pose or the calibrated sources change.
+    pub fn clear_supine_foot_reset(&mut self) {
+        self.supine_foot_twists = [None; 2];
+    }
+
+    fn apply_supine_foot_twists(&mut self, samples: &mut [InputSample; BONE_COUNT]) {
+        if self.supine_foot_twists == [None; 2] {
+            return;
+        }
+        let torso = SPINE
+            .iter()
+            .rev()
+            .map(|bone| &samples[bone.index()])
+            .find(|sample| sample.rotation_active);
+        if torso.is_none_or(|sample| sample.rotation.rotate_vector(Vector::Z).0[1] > -0.55) {
+            self.clear_supine_foot_reset();
+            return;
+        }
+        for (side, [thigh, shin, foot]) in LEGS.into_iter().enumerate() {
+            let Some(twist) = self.supine_foot_twists[side] else {
+                continue;
+            };
+            let raised = [thigh, shin].into_iter().any(|bone| {
+                let sample = &samples[bone.index()];
+                sample.rotation_active && sample.rotation.rotate_vector(Vector::Y).0[1].abs() > 0.45
+            });
+            let source = if samples[foot.index()].rotation_active {
+                foot
+            } else {
+                shin
+            };
+            let sample = &samples[source.index()];
+            if raised
+                || source != twist.source
+                || !sample.rotation_active
+                || sample.position.is_some()
+                || samples[foot.index()].position.is_some()
+            {
+                self.supine_foot_twists[side] = None;
+            } else {
+                // Keep imputation and post-IK inheritance from overwriting this frame's foot.
+                samples[foot.index()].rotation = sample.rotation * twist.rotation;
+                samples[foot.index()].rotation_active = true;
+            }
+        }
     }
 
     /// Supplies a physical wearable hand IMU orientation on the dedicated wrist IMU lane
@@ -333,6 +392,7 @@ impl SkeletonSolver {
 
     /// Applies new proportions while retaining observations in their existing coordinate frame.
     pub fn set_proportions(&mut self, proportions: SkeletonProportions) {
+        self.clear_supine_foot_reset();
         self.geometry = Bone::ALL.map(|bone| Geometry::new(proportions, bone));
         self.eye_height = proportions.eye_height().0;
         self.initial_head = None;
@@ -481,6 +541,7 @@ impl SkeletonSolver {
                 .rotation_active
                 .then_some(samples[Bone::RightHand.index()].rotation),
         ];
+        self.apply_supine_foot_twists(&mut samples);
         let raw_foot_rotations = [
             samples[Bone::LeftFoot.index()]
                 .rotation_active

@@ -2212,6 +2212,121 @@ fn firmware_not_rest_persists_beyond_15s_from_both_tracker_and_receiver_snapshot
 }
 
 #[test]
+fn supine_yaw_reset_centres_both_feet_once_and_releases_on_standing() {
+    let bones = [
+        Bone::Hip,
+        Bone::LeftUpperLeg,
+        Bone::RightUpperLeg,
+        Bone::LeftLowerLeg,
+        Bone::RightLowerLeg,
+        Bone::LeftFoot,
+        Bone::RightFoot,
+    ];
+    let (mut core, mut ring, head, imus) = setup_rig(false, true, &bones);
+    let mut sink = LastPoseSink::default();
+    let bed = yaw_rot(0.7);
+    let supine = bed * Rotation::from_axis_angle(Vector::X, std::f32::consts::FRAC_PI_2);
+    for tick in 2..=100 {
+        let at = tick * 20;
+        let standing = (60..80).contains(&tick);
+        let body = if standing { bed } else { supine };
+        let height = if standing { 1.65 } else { 0.8 };
+        admit(
+            &mut ring,
+            at,
+            sample_hmd(head.unwrap(), at, body, Point::new(0.0, height, 0.0)),
+        );
+        let turn = if standing {
+            0.0
+        } else if (40..60).contains(&tick) {
+            0.36
+        } else {
+            0.2
+        };
+        for &(bone, ch, _) in &imus {
+            let rotation = match bone {
+                Bone::LeftFoot => yaw_rot(0.3) * body * yaw_rot(turn),
+                Bone::RightFoot => yaw_rot(-0.2) * body * yaw_rot(-turn),
+                _ => body,
+            };
+            admit(&mut ring, at, sample_rot(ch, at, rotation, None));
+        }
+        if matches!(tick, 5 | 25) {
+            admit(
+                &mut ring,
+                at,
+                command(300 + tick, Command::Reset(ResetKind::Yaw)),
+            );
+        }
+        core.advance(ring.seal(ms(at)), &mut sink);
+        let expected_turn = match tick {
+            24 | 39 | 79 => 0.0,
+            59 => 0.16,
+            100 => 0.2,
+            _ => continue,
+        };
+        for (bone, sign) in [(Bone::LeftFoot, 1.0), (Bone::RightFoot, -1.0)] {
+            let foot = sink.last.as_ref().unwrap().bones[bone.index()];
+            let toe = foot.output_orientation.rotate_vector(Vector::Y.scale(-1.0));
+            let expected =
+                (body * yaw_rot(sign * expected_turn)).rotate_vector(Vector::Z.scale(-1.0));
+            assert!(
+                toe.dot(expected) > 0.999,
+                "{tick}: {bone:?} {toe:?} vs {expected:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn supine_yaw_reset_centres_inherited_feet_without_turning_the_shins() {
+    let bones = [
+        Bone::Hip,
+        Bone::LeftUpperLeg,
+        Bone::RightUpperLeg,
+        Bone::LeftLowerLeg,
+        Bone::RightLowerLeg,
+    ];
+    let (mut core, mut ring, head, imus) = setup_rig(false, true, &bones);
+    let mut sink = LastPoseSink::default();
+    let flat =
+        Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(std::f32::consts::FRAC_PI_2, 0.7, 0.0);
+    for tick in 2..=30 {
+        let at = tick * 20;
+        admit(
+            &mut ring,
+            at,
+            sample_hmd(head.unwrap(), at, flat, Point::new(0.0, 0.8, 0.0)),
+        );
+        for &(bone, ch, _) in &imus {
+            let turn = match bone {
+                Bone::LeftUpperLeg | Bone::LeftLowerLeg => 0.2,
+                Bone::RightUpperLeg | Bone::RightLowerLeg => -0.2,
+                _ => 0.0,
+            };
+            let raw = yaw_rot(0.3) * flat * yaw_rot(turn);
+            admit(&mut ring, at, sample_rot(ch, at, raw, None));
+        }
+        if tick == 5 {
+            admit(&mut ring, at, command(300, Command::Reset(ResetKind::Yaw)));
+        }
+        core.advance(ring.seal(ms(at)), &mut sink);
+    }
+    let frame = sink.last.unwrap();
+    for (shin, foot, turn) in [
+        (Bone::LeftLowerLeg, Bone::LeftFoot, 0.2),
+        (Bone::RightLowerLeg, Bone::RightFoot, -0.2),
+    ] {
+        let measured = frame.bones[shin.index()].rotation;
+        assert!(measured.angle_between((flat * yaw_rot(turn)).into_space()) < 0.02);
+        let toe = frame.bones[foot.index()]
+            .output_orientation
+            .rotate_vector(Vector::Y.scale(-1.0));
+        assert!(toe.0[1] > 0.999, "{foot:?}: {toe:?}");
+    }
+}
+
+#[test]
 fn low_tps_staggered_supine_legs_and_feet_do_not_splay_outward() {
     let bones = [
         Bone::Hip,

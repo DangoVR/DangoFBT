@@ -799,6 +799,7 @@ impl World {
         let rollback_mounting =
             rejected_startup_handoff && !self.profiles.settings.save_mounting_reset();
         self.handoff_mark_reboot_invalidated(key);
+        solver.clear_supine_foot_reset();
         if let Some(input) = self.inputs.get_mut(&key) {
             input.calibration.heading_correction = Rotation::IDENTITY;
             input.yaw_smoothing = None;

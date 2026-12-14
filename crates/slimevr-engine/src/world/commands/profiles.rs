@@ -142,6 +142,9 @@ impl World {
             },
             auto_lying_yaw_reset: settings.auto_lying_yaw_reset(),
         };
+        if !self.calibration.resets.options.auto_lying_yaw_reset {
+            solver.clear_supine_foot_reset();
+        }
         let keep_output_on_exit = settings.driver_keep_output_on_exit();
         let continuous_calibration = settings.continuous_calibration_enabled();
         let disconnect_after = configured_udp_disconnect(settings);
@@ -333,6 +336,7 @@ impl World {
         );
         self.profiles.epoch.0 += 1;
         self.topology_dirty = true;
+        solver.clear_supine_foot_reset();
         self.apply_settings(at, solver);
         self.exit_continuous_calibration_bypass(solver);
         self.profiles.settings_profiles.insert(old, current);

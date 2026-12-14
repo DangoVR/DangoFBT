@@ -273,6 +273,7 @@ impl World {
             return Ok(Change::None);
         }
         self.invalidate_step_for_edit(tracker);
+        solver.clear_supine_foot_reset();
         let class = self
             .trackers
             .hand_slot_class(tracker)
@@ -480,6 +481,7 @@ impl World {
             self.calibration
                 .resets
                 .invalidate_step_baseline(super::super::tracker_key_id(tracker));
+            solver.clear_supine_foot_reset();
             input.manual_mounting = mounting;
             input.calibration.heading_alignment = alignment;
             if input.position.is_some() {
