@@ -4,7 +4,7 @@ import { FEET_BONES, hasFeetTrackers } from "../../lib/trackerDisplay";
 import { StepMotionGuide } from "./StepMotionGuide";
 import { createResetCountdown, type ResetCountdownAudio } from "../../lib/resetCountdown";
 import { Button, Card, Progress } from "../../ui";
-import { CalibrationError, CalibrationLayout, createCalibrationAction, goBack, goNext, MountingPreparation, poseInstruction, type CalibrationPageProps, type MountingAvailability } from "./CalibrationLayout";
+import { CalibrationError, CalibrationLayout, createCalibrationAction, goBack, goNext, MountingPreparation, poseInstruction, poseMotion, type CalibrationPageProps, type MountingAvailability } from "./CalibrationLayout";
 
 export interface AutoMountingPageProps extends CalibrationPageProps {
   mountingAvailability?: MountingAvailability;
@@ -23,8 +23,7 @@ export function AutoMountingPage(props: AutoMountingPageProps) {
   const clock = signal<{ pose: GuideMotion; remaining: number; duration: number } | null>(null);
   const separateFeet = computed(() => !props.mountingFeet && hasFeetTrackers(props.store));
   const feetOnly = signal(false);
-  const target = computed<GuideMotion>(() => feetOnly() ? "PoseFeet"
-    : `Pose${props.armsPose ?? "Back"}${props.mountingFeet ? "Tiptoe" : ""}`);
+  const target = computed<GuideMotion>(() => feetOnly() ? "PoseFeet" : poseMotion(props.armsPose, props.mountingFeet));
   const fullReset = () => fullResetCountdown.counting() !== null;
   const locked = () => action.busy() || clock() !== null || fullReset();
   const preparing = () => fullReset() || props.mountingAvailability !== "Available";

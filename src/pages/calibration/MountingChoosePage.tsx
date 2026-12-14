@@ -1,7 +1,8 @@
 import { Text, View } from "nsh";
 import type { OnboardingRoute } from "../../store";
 import { Button, Card, CardTitle, Icon, type IconName } from "../../ui";
-import { CalibrationError, CalibrationLayout, createCalibrationAction, goBack, poseInstruction, type CalibrationPageProps } from "./CalibrationLayout";
+import { CalibrationError, CalibrationLayout, createCalibrationAction, goBack, poseInstruction, poseMotion, type CalibrationPageProps } from "./CalibrationLayout";
+import { StepMotionGuide } from "./StepMotionGuide";
 
 export type MountingMethod = "Step" | "Pose" | "Manual";
 
@@ -39,7 +40,7 @@ export function MountingChoosePage(props: MountingChoosePageProps) {
       <Card class="gap-0 p-0">
         <Each of={methods} key={(method) => method.id}>
           {(method) => (
-            <View class={`min-w-0 gap-3 p-4 sm:flex-row sm:items-center sm:gap-5 ${method().id === "Step" ? "" : "border-t border-border"}`}>
+            <View class={`min-w-0 gap-3 px-4 sm:flex-row sm:items-center sm:gap-4 ${method().id === "Step" ? "" : "border-t border-border"} ${method().id === "Manual" ? "py-4" : "py-2"}`}>
               <View class="min-w-0 gap-2 sm:flex-1">
                 <View class="flex-row items-center gap-2">
                   <Icon name={method().icon} size={20} tone="primary" />
@@ -53,6 +54,15 @@ export function MountingChoosePage(props: MountingChoosePageProps) {
                 </If>
                 <Text class="text-(length:--type-sm) leading-relaxed text-muted-foreground">{instruction(method().id)}</Text>
               </View>
+              <If when={method().id !== "Manual"}>
+                <View testID={`mounting-preview-${method().label}`} class="w-full sm:w-48 sm:shrink-0">
+                  <StepMotionGuide
+                    t={t}
+                    motion={method().id === "Step" ? "Step" : poseMotion(props.armsPose, props.mountingFeet)}
+                    label={instruction(method().id)}
+                  />
+                </View>
+              </If>
               <Button
                 testID={`mounting-choose-${method().label}`}
                 variant={method().id === "Step" ? "primary" : "secondary"}

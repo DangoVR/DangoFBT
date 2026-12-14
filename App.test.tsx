@@ -131,6 +131,12 @@ test("the final VR runtime choice completes setup and the next launch opens Home
   await next();
   await app.waitFor("id:mounting-choose-manual");
   expect(app.shows("id:step-headset-requirement")).toBe(true);
+  await app.press("id:replay-motion-guide-Step");
+  await app.waitFor("id:motion-guide-playback-Step");
+  expect(app.shows("id:mounting-choose-pose")).toBe(true);
+  await app.press(`id:mounting-preview-pose >> ${text("step_mounting-replay")}`);
+  expect(app.shows("id:motion-guide-playback-Step")).toBe(true);
+  expect(app.shows("id:mounting-preview-manual")).toBe(false);
   expect(app.shows(text("step_mounting-motion-Step-description"))).toBe(true);
   expect(app.shows(text("onboarding-manual_mounting-description"))).toBe(true);
   expect(app.shows("id:onboarding-skip")).toBe(true);

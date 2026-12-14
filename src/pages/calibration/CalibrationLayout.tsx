@@ -1,4 +1,5 @@
 import { cleanup, Scroll, signal, Text, View, type JSX } from "nsh";
+import type { GuideMotion } from "../../components/Viewport3D";
 import type { AppRouter, EngineStore, RouteId, Translate } from "../../store";
 import { Button } from "../../ui";
 
@@ -71,6 +72,10 @@ export function createCalibrationAction() {
 }
 
 export type MountingAvailability = "Available" | "NeedsFullReset" | "NoTrackers" | "NeedsPositionalHead";
+
+export function poseMotion(armsPose: "Back" | "Forward" | "Side" = "Back", mountingFeet = false): GuideMotion {
+  return `Pose${armsPose}${mountingFeet ? "Tiptoe" : ""}`;
+}
 
 export function poseInstruction(t: Translate, armsPose: "Back" | "Forward" | "Side" = "Back", mountingFeet = false) {
   return t("onboarding-automatic_mounting-mounting_reset-step-0", {
