@@ -1,4 +1,4 @@
-# Architecture Specification — SlimeVR-Rust (`TSX + Rust` Single-Process NSH)
+# Architecture Specification — DangoFBT (`TSX + Rust` Single-Process NSH)
 
 ## 1. Executive Architectural Decisions
 
@@ -14,7 +14,7 @@ We adopt **NSH Mixed Mode (`App.tsx` + `ext/slimevr-native` linking the pure-Rus
    - **Overview & Settings State** crosses to TSX as subscriber-relative deltas, with upserts and removals keyed by tracker or dongle ID. Unchanged snapshots emit no delta; subscribers still check for changes.
    - **2D Diagnostics** stream source-timestamped Raw Rotation, Adjusted Rotation, Raw Acceleration, and Linear Acceleration IMU samples decimated at the native boundary, plus display-density receiver RSSI/loss/gap series (`sampleVisibleSeries`) backed by full retained history.
 3. **Native TSX Presentation**: NSH signals and retained views preserve the separation between screen composition and Rust domain state. Shared components use the semantic tokens in `theme.json`.
-4. **Headless Host**: The `slimevr-server` binary in `slimevr-host` runs without NSH, QuickJS or `wgpu`. It accepts `--config-dir`, `--udp-port` and `--no-ipc`; enable Cargo features `hid,serial` for USB HID and serial. `ReplayJournal` and `ReplayRunner` are engine library APIs, not CLI commands.
+4. **Headless Host**: The `dangofbt-server` binary in `slimevr-host` runs without NSH, QuickJS or `wgpu`. It accepts `--config-dir`, `--udp-port`, `--ws-port`, `--no-ipc`, and `--no-compat`; enable Cargo features `hid,serial` for USB HID and serial. `ReplayJournal` and `ReplayRunner` are engine library APIs, not CLI commands.
 
 ---
 
@@ -24,15 +24,15 @@ We adopt **NSH Mixed Mode (`App.tsx` + `ext/slimevr-native` linking the pure-Rus
 slimevr-rust/
 ├── Cargo.toml                     # Pure-Rust workspace (compiles & tests standalone via `cargo test`)
 ├── nsh.json                       # NSH Mixed app manifest ("dependencies": { "slimevr-native": ... })
-├── theme.json                     # Default SlimeVR dark/light shadcn cssVars tokens
+├── theme.json                     # Default DangoFBT dark/light shadcn cssVars tokens (`dango-dark` / `hanami`)
 ├── App.tsx / App.test.tsx         # NSH TSX root entry & headless integration test
 ├── src/                           # NSH TSX presentation layer (NO domain math, NO wire protocols)
-│   ├── ui/                        # Styled wrappers around `nsh/base` + 10 theme presets + SVG icons
+│   ├── ui/                        # Styled wrappers around `nsh/base` + 4 DangoFBT palettes + SVG icons
 │   ├── store/                     # `signal()` mirrors over `slimevr-native` + Fluent rich-text helper
 │   └── pages/                     # Disjoint page slices: home, onboarding, calibration, tracker, settings, checklist
 ├── ext/
 │   └── slimevr-native/            # `#[native_module("slimevr-native")]` + `GpuRegistry`
-├── android/                       # Android Java runtime glue (`TrackingForegroundService`, `UsbOtgBridge`) + JAR
+├── android/                       # Android Java runtime glue (`dev.dangovr.dangofbt.android.*`) + `dangofbt-android-glue.jar`
 └── crates/
     ├── slimevr-domain/            # Leaf: 61-bone topology, typed spaces, IDs, clocks, commands (`#![forbid(unsafe_code)]`)
     ├── slimevr-solver/            # HeadingEstimator (6-axis drift stabilization), Filtering, 61-bone FK/CCD-IK, StepMounting, HeightCal (`#![forbid(unsafe_code)]`)
@@ -71,7 +71,7 @@ slimevr-rust/
    - Active views sample at 25 ms intervals (66 ms when throttled). A changed scene requests one frame through `GpuWaker` and waits for NSH to consume it. Camera input and layout changes invalidate the view directly. A paused view or held guide stops sampling. Hiding or minimizing the desktop window unmounts the previews. Debug fast mode changes overview cadence, not viewport cadence.
 4. **UI & External Bridge Clocks**:
    - TSX overview deltas use a 10 Hz normal cadence, plus immediate polls for selected transitions such as command refresh. Fast mode requests 90 Hz host projection, with periodic NSH polling on a 16 ms timer per listener. Background mode gates bridge checks to 1 Hz, though the NSH timer wakes every 250 ms.
-   - OSC/VMC use a topology subscription with lag resync and read the latest solved pose. `SlimeVRRpc` uses Unix/Winsock `AF_UNIX` and a little-endian `u32` total length up to 256 KiB. The WebSocket on `:21110` sends periodic data feeds; `SlimeVRRpc` handles driver sessions. See [SOLARXR_RPC.md](SOLARXR_RPC.md) for the wire contract.
+   - OSC/VMC use a topology subscription with lag resync and read the latest solved pose. Desktop IPC listens concurrently on primary `DangoFBTRpc` and non-fatal compatibility `SlimeVRRpc` (Unix/Winsock `AF_UNIX`, little-endian `u32` total length up to 256 KiB). SolarXR WebSocket listens on default `:21115` with a non-fatal compatibility listener on `:21110`, sharing the same `DriverRegistry`. See [SOLARXR_RPC.md](SOLARXR_RPC.md) for the wire contract.
    - The seekable BVH recorder queues solved frames in order rather than polling the latest pose. It patches the frame count and mean interval on close.
 
 ### 3.2 3D Rendering and Platform Presentation
@@ -84,7 +84,7 @@ slimevr-rust/
 - The attachment budget selects 4× or 1× MSAA. A target over 2048 pixels on either edge or 1,572,864 pixels in area falls back to a bounded software projection. An explicit render failure selects it immediately. Hosts that never report a GPU result get the same fallback after 1.5 seconds of nonzero layout. A GPU frame supersedes the projection, which shares the same input, pose and IMU data.
 
 ### 3.3 Localization & Persistence Compatibility
-- **Fluent `.ftl` in Rust**: `ext/slimevr-native` embeds `fluent-bundle` + `unic-langid` over upstream `gui/app/public/i18n/*/translation.ftl` (25+ locales + optional `override.ftl`), returning structured `UiLocaleSpan[]` so plural rules, selectors, `.label`/`.placeholder` attributes, and `<docs>`/`<discord>` rich links work identically without duplicating FTL parsers in QuickJS.
-- **Persistence**: The app writes versioned split JSON and supports explicit atomic import of classic `vrconfig.yml` (`modelVersion >= 14`) and v22 directories into both the running engine and disk store with rollback on failure. Writes coalesce adjacent same-profile snapshots in `SaveQueue` and use per-document atomic replacement with `500 ms` debounce and a `2 s` max dirty window.
+- **Fluent `.ftl` in Rust**: `ext/slimevr-native` parses `assets/i18n/*/translation.ftl` (30 locales + optional `override.ftl`), injecting runtime brand terms (`-app-name = DangoFBT`, `-bundled-driver-name = dangofbt`, `-bindings-provider-name = dangofbt-bindings-provider`) and returning structured `UiLocaleSpan[]` so plural rules, selectors, `.label`/`.placeholder` attributes, and `<docs>` rich links work identically without duplicating FTL parsers in QuickJS.
+- **Persistence & Upgrade Migration**: The app stores versioned split JSON under `<config_root>/dangofbt` (automatically and non-destructively copying existing legacy `slimevr-rust` config on first launch via `config_migration.rs`) and supports explicit atomic import of SlimeVR classic `vrconfig.yml` (`modelVersion >= 14`) and v22 directories into both the running engine and disk store with rollback on failure. Writes coalesce adjacent same-profile snapshots in `SaveQueue` and use per-document atomic replacement with `500 ms` debounce and a `2 s` max dirty window.
 - **Step mounting**: The engine pairs each device’s acceleration with its attitude at observation time. The solver keeps provisional results in one attempt, then checks device identity and alignment at application. `StepProgress` carries instructions and per-bone outcomes to both the page and the quick-reset modal. The recorded motion never crosses QuickJS. The calibration guide describes the independent heading and bone-length measurements.
 - **Local AutoBone (`AutoBone` optimizer)**: Runs locally via `ext/slimevr-native` and NSH UI (`BodyProportionsAutoPage`), backed by `slimevr-solver::autobone` and `slimevr-host`'s persistent worker, and is also exposed over SolarXR WebSocket RPC (`AutoBoneProcessRequest` / `AutoBoneApplyRequest` / `AutoBoneCancelRecordingRequest` / `AutoBoneEpochResponse`).

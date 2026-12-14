@@ -4,16 +4,17 @@ This document defines the supported SolarXR FlatBuffers protocol contract implem
 
 ## Transports & Parity
 
-Both desktop IPC (`AF_UNIX` `SlimeVRRpc`, little-endian `u32` total-length framing) and SolarXR WebSocket (`:21110`, RFC 6455 binary frames) share the same session and driver engines:
+Both desktop IPC (`AF_UNIX` primary `DangoFBTRpc` + optional non-fatal compatibility `SlimeVRRpc`, little-endian `u32` total-length framing) and SolarXR WebSocket (default `:21115` + optional non-fatal compatibility `:21110`, RFC 6455 binary frames) share the same session and driver engines (`DriverRegistry`):
 
 - **RPC requests/responses**: Supported on both `AF_UNIX` and WebSocket.
 - **Data feeds (`PollDataFeed`, `StartDataFeed`, `CloseDataFeed`)**: Periodic feeds and field masks are supported on both `AF_UNIX` and WebSocket.
 - **Driver sessions (`driver_protocol`)**: Driver handshakes, tracker registration/updates, `SkeletonUpdate`, `BoneBatteryUpdate`, and `BoneRoutingSettingsResponse` are supported on both `AF_UNIX` and WebSocket.
+- **Disabling compatibility listeners**: Set `DANGOFBT_DISABLE_SLIMEVR_IPC_COMPAT=1` to bind only `DangoFBTRpc`, or `DANGOFBT_DISABLE_SLIMEVR_WS_COMPAT=1` (or `--no-compat` on `dangofbt-server`) to disable the `:21110` sibling WebSocket listener.
 
 ### Desktop IPC Socket Path Resolution
 
-1. `SLIMEVR_SOCKET_DIR` environment variable (if set and non-empty).
-2. **Windows**: `%TEMP%` (falling back to `std::env::temp_dir()`).
+1. `DANGOFBT_SOCKET_DIR` environment variable, falling back to `SLIMEVR_SOCKET_DIR` (if set and non-empty).
+2. **Windows**: `%TEMP%` (falling back to `std::env::temp_dir()`; if `%TEMP%\DangoFBTRpc` is blocked by an ordinary file, falls back to `%TEMP%\dangofbt\DangoFBTRpc`).
 3. **Linux**:
    - Under Steam Pressure Vessel (`PRESSURE_VESSEL_RUNTIME` set): `$XDG_DATA_HOME/dev.slimevr.SlimeVR` or `$HOME/.local/share/dev.slimevr.SlimeVR`.
    - Otherwise `$XDG_RUNTIME_DIR` if set and non-empty.
@@ -80,7 +81,7 @@ A shared `DriverRegistry` spans all `AF_UNIX` and WebSocket driver sessions in a
 
 ### Negotiated `EXT_FALLBACK_V1` Extension (Desktop IPC)
 
-Over desktop `AF_UNIX` `SlimeVRRpc`, the bundled `slimevr_rust` OpenVR driver and `slimevr-host` negotiate `EXT_FALLBACK_V1` (`namespace = 0x534C5253`, `flag = 1 << 0`) via trailing slots on `HandshakeRequest` (`2`) and `HandshakeResponse` (`3`):
+Over desktop `AF_UNIX` (`DangoFBTRpc` / `SlimeVRRpc`), the bundled `dangofbt` OpenVR driver and `slimevr-host` negotiate `EXT_FALLBACK_V1` (`DANGOFBT_EXTENSION_NAMESPACE = 0x4447_4642` / `"DGFB"`, `flag = 1 << 0`) via trailing slots on `HandshakeRequest` (`2`) and `HandshakeResponse` (`3`). Both sides cross-negotiate transparently with legacy `SLIMEVR_RUST_EXTENSION_NAMESPACE` (`0x534C_5253` / `"SLRS"`) peers so older and newer drivers interoperate cleanly:
 
 - `SkeletonUpdate` (`9`) carries trailing 8-byte-aligned `SkeletonSyncMeta` (`pose_sequence`, `calibration_generation`, `solved_at_ns`, `fallback_revision`) and substitutes un-leaded solved poses for eligible hand bones.
 - `FallbackEligibilityUpdate` (`DriverMessage` `240`, Server → Driver) carries authoritative per-hand eligibility, `source_epoch`, circular-dependency filtering, bounded `Full`-reset calibration tickets, and effective fallback settings.
