@@ -4,11 +4,13 @@ Windows and Linux releases that support SteamVR will ship our Rust bindings prov
 
 ## Using VRChat OSC with SteamVR
 
-Leave **Receive avatar information** on and **Send trackers over OSC** off in **Settings → VRChat OSC** to use SteamVR trackers and see VRChat's avatar ID and eye height. Enable OSC in VRChat's Action Menu. If the avatar was already loaded, its ID may not appear until VRChat sends another change event.
+Leave **Receive avatar information** on and **OSC trackers** off in **Settings → VRChat OSC** to use SteamVR trackers and see VRChat's avatar ID and eye height. Enable OSC in VRChat's Action Menu. If the avatar was already loaded, its ID may not appear until VRChat sends another change event.
+
+For **Distance between wrists**, enable **Allow Sending Head and Wrist VR Tracking OSC Data** under **Tracking & IK** in VRChat. The distance changes as you move your hands. It measures the straight line between the two reported wrists, not avatar arm span. A dash means there is no recent pair of wrist positions from the same client.
 
 **Use OSC only** stops the driver's virtual trackers without disconnecting headset or controller input. **Use SteamVR only** stops OSC tracker output, including yaw alignment, without disabling avatar information. Both choices preserve per-bone assignments and VMC. In manual mode, check the assignments for the selected output.
 
-If both outputs are enabled, automatic routing gives SteamVR priority for shared body parts while the driver is connected. Manual mode warns before sending a body part twice. The app checks its own routes, not trackers from other SteamVR drivers or OSC senders.
+On Windows and Linux, the tracking checklist links to VRChat OSC settings when the driver is connected and both tracker outputs are enabled. Automatic routing gives SteamVR priority for shared body parts. Manual mode warns before sending a body part twice. The app checks its own routes, not trackers from other SteamVR drivers or OSC senders.
 
 ## Windows socket conflicts
 
