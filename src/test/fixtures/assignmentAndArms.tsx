@@ -3,7 +3,7 @@ import { Window } from "nsh/desktop";
 import { BodyAssignmentPage, type TapSetupEvent } from "../../pages/assignment/BodyAssignmentPage";
 import { BodyProportionsManualPage, type ProportionsUpdate } from "../../pages/calibration/BodyProportionsManualPage";
 import { BodyProportionsScaledPage } from "../../pages/calibration/BodyProportionsScaledPage";
-import { createEngineStore, createRouter, type OverviewDelta, type SlimeNativeBridge, type TrackerSummary } from "../../store";
+import { createEngineStore, createRouter, trackerKeyId, type Bone, type OverviewDelta, type SlimeNativeBridge, type TrackerSummary } from "../../store";
 import { Button } from "../../ui";
 
 const overviewRef: { current: ((delta: OverviewDelta) => void) | null } = { current: null };
@@ -46,7 +46,20 @@ const initialTrackers: TrackerSummary[] = [
   },
 ];
 
-let currentTrackers = [...initialTrackers];
+function physical(slot: number, assignedBone: Bone): TrackerSummary {
+  return {
+    ...initialTrackers[1]!,
+    key: { slot, generation: 1 },
+    identity: { kind: "Persistent", hardwareId: { kind: "HidRadioV3", hardwareId: [slot, 2, 3, 4, 5, 6, 7, 8] } },
+    assignedBone,
+  };
+}
+
+let currentTrackers = [
+  ...initialTrackers,
+  physical(4, "LeftUpperLeg"), physical(5, "LeftLowerLeg"), physical(6, "RightUpperLeg"),
+  physical(7, "RightIndexDistal"), physical(8, "RightMiddleToe"),
+];
 
 const bridge: SlimeNativeBridge = {
   onOverview(listener) {
@@ -58,12 +71,16 @@ const bridge: SlimeNativeBridge = {
     return () => {};
   },
   async dispatchCommand(command) {
-    if (command.kind === "AssignTracker") {
-      currentTrackers = currentTrackers.map((tr) =>
-        tr.key.slot === command.tracker.slot && tr.key.generation === command.tracker.generation
-          ? { ...tr, rowRevision: tr.rowRevision + 1, assignedBone: command.bone }
-          : tr,
-      );
+    if (command.kind === "AssignTracker" || command.kind === "SwapTrackerAssignments") {
+      currentTrackers = currentTrackers.map((tr) => {
+        const key = trackerKeyId(tr.key);
+        const next = { ...tr, rowRevision: tr.rowRevision + 1 };
+        if (command.kind === "SwapTrackerAssignments" && key === trackerKeyId(command.other)) {
+          return { ...next, assignedBone: command.bone };
+        }
+        if (key !== trackerKeyId(command.tracker)) return tr;
+        return { ...next, assignedBone: command.kind === "AssignTracker" ? command.bone : command.otherBone };
+      });
       overviewRef.current?.({
         initial: false,
         profileEpoch: 1,

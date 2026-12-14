@@ -1358,6 +1358,7 @@ onboarding-connect_tracker-next = Σύνδεσα όλους τους ιχνηλ�
 ## Tracker assignment setup
 onboarding-assign_trackers-title = Αντιστοίχιση ιχνηλατών
 onboarding-assign_trackers-description = Ας επιλέξουμε ποιος ιχνηλάτης πηγαίνει πού. Κάντε κλικ στο σημείο όπου θέλετε να τοποθετήσετε έναν ιχνηλάτη.
+onboarding-assign_trackers-drag_description = Κάντε κλικ σε μέρος του σώματος για να ορίσετε ιχνηλάτη. Σύρετέ τον σε κενή θέση για να τον μετακινήσετε ή πάνω σε άλλον ιχνηλάτη για να αλλάξουν θέσεις.
 onboarding-assign_trackers-reset_assignments = Επαναφορά όλων των αντιστοιχίσεων
 
 # Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals

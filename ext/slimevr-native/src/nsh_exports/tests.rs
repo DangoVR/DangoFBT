@@ -333,6 +333,18 @@ fn parses_all_engine_commands() {
             if tracker.slot == 3 && tracker.generation.get() == 8 && bone == expected)
         );
     }
+    let swap = parse(json!({
+        "kind": "SwapTrackerAssignments", "epoch": 10,
+        "tracker": { "slot": 3, "generation": 8 }, "bone": "Hip",
+        "other": { "slot": 5, "generation": 2 }, "otherBone": "LeftHand",
+    }));
+    assert!(matches!(
+        swap,
+        Command::SwapTrackerAssignments {
+            tracker, bone: Bone::Hip, other, other_bone: Bone::LeftHand, epoch: ProfileEpoch(10),
+        } if tracker.slot == 3 && tracker.generation.get() == 8
+            && other.slot == 5 && other.generation.get() == 2
+    ));
     let mounting = parse(json!({
         "kind":"SetManualMounting", "tracker":{"slot":4,"generation":2},
         "epoch":9, "fixed":true, "rotationXyzw":[0.0,1.0,0.0,0.0],

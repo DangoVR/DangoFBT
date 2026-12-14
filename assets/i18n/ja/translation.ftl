@@ -1314,6 +1314,7 @@ onboarding-connect_tracker-next = すべてのトラッカーを接続しまし�
 ## Tracker assignment setup
 onboarding-assign_trackers-title = トラッカーを割り当てる
 onboarding-assign_trackers-description = どのトラッカーをどこに装着するか選択しましょう。トラッカーを配置したい部位をクリックしてください。
+onboarding-assign_trackers-drag_description = 部位をクリックしてトラッカーを割り当てます。空き枠にドラッグすると移動し、別のトラッカーに重ねると位置が入れ替わります。
 onboarding-assign_trackers-reset_assignments = すべての割り当てをリセット
 
 # Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals

@@ -1331,6 +1331,7 @@ onboarding-connect_tracker-next = 트래커를 모두 연결했어요
 ## Tracker assignment setup
 onboarding-assign_trackers-title = 트래커 위치 지정
 onboarding-assign_trackers-description = 각 트래커를 어디에 착용할지 선택하세요. 트래커를 배치할 신체 부위를 클릭하세요.
+onboarding-assign_trackers-drag_description = 신체 부위를 클릭해 트래커를 배정하세요. 빈칸으로 드래그하면 이동하고, 다른 트래커 위로 드래그하면 서로 자리가 바뀝니다.
 onboarding-assign_trackers-reset_assignments = 모든 할당 초기화
 
 # Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals

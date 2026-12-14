@@ -68,6 +68,87 @@ fn register_head_6dof(ring: &mut AdmissionRing, at: u64, ch: LiveChannel) {
 }
 
 #[test]
+fn swap_tracker_assignments_never_displaces_a_third_wrist_tracker() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    for (n, bone) in [(1, Bone::Hip), (2, Bone::LeftHand)] {
+        register_and_assign_udp_imu(
+            &mut core,
+            &mut out,
+            &mut ring,
+            n * 2,
+            n,
+            channel(n, 0),
+            &format!("AA:00:00:00:00:0{n}"),
+            bone,
+        );
+    }
+    let ch = channel(3, 0);
+    admit(&mut ring, 6, open(ch, TransportOrigin::Driver));
+    admit(
+        &mut ring,
+        6,
+        registered(
+            ch,
+            HardwareTrackerId::Driver {
+                hardware_id: "LHR-CTRL-L".into(),
+            },
+            Some(Bone::LeftHand),
+        ),
+    );
+    core.advance(ring.seal(ms(6)), &mut out);
+    let overview = core.project_overview();
+    let key = |bone, class| {
+        overview
+            .trackers
+            .iter()
+            .find(|row| {
+                row.assigned_bone == Some(bone)
+                    && slimevr_state::HandSlotClass::for_identity(&row.identity) == class
+            })
+            .unwrap()
+            .key
+    };
+    let hip = key(Bone::Hip, slimevr_state::HandSlotClass::Physical);
+    let imu = key(Bone::LeftHand, slimevr_state::HandSlotClass::Physical);
+    let controller = key(Bone::LeftHand, slimevr_state::HandSlotClass::External);
+    let swap = |other| Command::SwapTrackerAssignments {
+        tracker: hip,
+        bone: Bone::Hip,
+        other,
+        other_bone: Bone::LeftHand,
+        epoch: overview.profile_epoch,
+    };
+    out.effects.clear();
+    admit(&mut ring, 7, command(3, swap(controller)));
+    core.advance(ring.seal(ms(7)), &mut out);
+    assert!(out.effects.iter().any(|effect| matches!(
+        effect,
+        EngineEffect::CommandReply {
+            result: Err(CommandError::Precondition(_)),
+            ..
+        }
+    )));
+    assert!(
+        !out.effects
+            .iter()
+            .any(|effect| matches!(effect, EngineEffect::ScheduleSave { .. }))
+    );
+    admit(&mut ring, 8, command(4, swap(imu)));
+    core.advance(ring.seal(ms(8)), &mut out);
+    let overview = core.project_overview();
+    for (key, expected) in [
+        (hip, Bone::LeftHand),
+        (imu, Bone::Hip),
+        (controller, Bone::LeftHand),
+    ] {
+        let row = overview.trackers.iter().find(|row| row.key == key).unwrap();
+        assert_eq!(row.assigned_bone, Some(expected));
+    }
+}
+
+#[test]
 fn strict_three_imu_arm_and_head_6dof_eligibility_and_dependency_tracking() {
     let mut core = engine();
     let mut out = Collect::default();

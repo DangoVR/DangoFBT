@@ -1360,6 +1360,7 @@ onboarding-connect_tracker-next = i cownyected awe my twackaws
 ## Tracker assignment setup
 onboarding-assign_trackers-title = assign twackaws
 onboarding-assign_trackers-description = Wet's choose which twackew goes whewe. Cwick on a wocation whewe you want to pwace a twackew.
+onboarding-assign_trackers-drag_description = Cwick a body pawt to assign a twackew. Dwag to an empty swot to move, ow onto anothew twackew to swap.
 onboarding-assign_trackers-reset_assignments = Weset aww assignments
 
 # Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals

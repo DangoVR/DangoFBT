@@ -1336,6 +1336,7 @@ onboarding-connect_tracker-next = Đã kết nối với tất cả tracker
 ## Tracker assignment setup
 onboarding-assign_trackers-title = Gán tracker
 onboarding-assign_trackers-description = Hãy chọn vị trí cho từng tracker. Nhấp vào vị trí trên cơ thể nơi bạn muốn gắn tracker.
+onboarding-assign_trackers-drag_description = Nhấp vào một bộ phận cơ thể để gán tracker. Kéo tracker vào ô trống để di chuyển hoặc thả lên tracker khác để đổi chỗ.
 onboarding-assign_trackers-reset_assignments = Đặt lại tất cả vị trí gán
 
 # Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals

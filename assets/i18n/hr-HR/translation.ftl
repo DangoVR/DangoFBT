@@ -1367,6 +1367,7 @@ onboarding-connect_tracker-next = Svi moji trackeri su povezani
 ## Tracker assignment setup
 onboarding-assign_trackers-title = Dodijeli trackere
 onboarding-assign_trackers-description = Odaberimo koji tracker ide kamo. Kliknite na mjesto na koje želite postaviti tracker.
+onboarding-assign_trackers-drag_description = Kliknite na dio tijela da biste mu dodijelili tracker. Povucite ga na slobodno mjesto za premještanje ili na drugi tracker za zamjenu mjesta.
 onboarding-assign_trackers-reset_assignments = Resetiraj sve dodjele
 
 # Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals

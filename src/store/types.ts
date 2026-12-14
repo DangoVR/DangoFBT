@@ -282,9 +282,18 @@ export type ResetKind =
   | { readonly kind: "MountingStep" }
   | { readonly kind: "ClearMounting" };
 
+export interface AssignmentSwap {
+  readonly tracker: TrackerKey;
+  readonly bone: Bone;
+  readonly other: TrackerKey;
+  readonly otherBone: Bone;
+  readonly epoch: ProfileEpoch;
+}
+
 export type EngineCommand =
   | { readonly kind: "Reset"; readonly reset: ResetKind }
   | { readonly kind: "AssignTracker"; readonly tracker: TrackerKey; readonly epoch: ProfileEpoch; readonly bone: Bone | null }
+  | ({ readonly kind: "SwapTrackerAssignments" } & AssignmentSwap)
   | { readonly kind: "ResetTrackerAssignments"; readonly epoch: ProfileEpoch }
   | { readonly kind: "SetManualMounting"; readonly tracker: TrackerKey; readonly epoch: ProfileEpoch; readonly rotationXyzw: QuaternionXyzw; readonly fixed: boolean }
   | { readonly kind: "SetPauseTracking"; readonly paused: boolean }

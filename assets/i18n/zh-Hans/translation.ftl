@@ -1331,6 +1331,7 @@ onboarding-connect_tracker-next = 所有的追踪器都连接好了
 ## Tracker assignment setup
 onboarding-assign_trackers-title = 分配追踪器
 onboarding-assign_trackers-description = 选择每个追踪器的佩戴位置。点击您想放置追踪器的身体部位。
+onboarding-assign_trackers-drag_description = 点击部位分配追踪器。拖到空位可移动，拖到另一台追踪器上可互换。
 onboarding-assign_trackers-reset_assignments = 重置所有分配
 
 # Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals

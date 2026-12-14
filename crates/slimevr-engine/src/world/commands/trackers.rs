@@ -67,7 +67,7 @@ impl World {
         self.check_epoch(epoch)?;
         let prev_bone = self.trackers.get(tracker).and_then(|row| row.assigned_bone);
         let prev_head_owner = self.trackers.assigned_to(Bone::Head);
-        let change = self.assign(tracker, bone, solver)?;
+        let change = self.assign(tracker, bone, None, solver)?;
         if bone == Some(Bone::Head) {
             self.manually_unassigned_head.remove(&tracker);
             if let Some(displaced) = prev_head_owner
@@ -85,6 +85,50 @@ impl World {
                 .on_tracker_assigned(tracker, at);
             self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
         }
+        Ok(change)
+    }
+
+    pub(super) fn cmd_swap_tracker_assignments(
+        &mut self,
+        at: MonoTime,
+        (tracker, bone): (TrackerKey, Bone),
+        (other, other_bone): (TrackerKey, Bone),
+        epoch: ProfileEpoch,
+        solver: &mut SkeletonSolver,
+        sink: &mut impl EngineSink,
+    ) -> Result<Change, CommandError> {
+        self.check_epoch(epoch)?;
+        for (key, expected, target, leaving) in [
+            (tracker, bone, other_bone, other),
+            (other, other_bone, bone, tracker),
+        ] {
+            let row = self.trackers.get(key).ok_or(CommandError::NotFound)?;
+            if row.assigned_bone != Some(expected) {
+                return Err(CommandError::Precondition("tracker assignment changed"));
+            }
+            if let Some(side) = hand_side_for_bone(target)
+                && let Some(occupant) = self
+                    .trackers
+                    .hand_occupant(side, HandSlotClass::for_identity(&row.identity))
+                && occupant != leaving
+                && occupant != key
+            {
+                return Err(CommandError::Precondition("wrist slot occupied"));
+            }
+        }
+        if bone == other_bone {
+            return Ok(Change::None);
+        }
+        let change = self.assign(tracker, Some(other_bone), Some(other), solver)?;
+        for (key, previous, next) in [(tracker, bone, other_bone), (other, other_bone, bone)] {
+            if previous == Bone::Head {
+                self.manually_unassigned_head.insert(key);
+            } else if next == Bone::Head {
+                self.manually_unassigned_head.remove(&key);
+            }
+            self.calibration.tap_detector.on_tracker_assigned(key, at);
+        }
+        self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
         Ok(change)
     }
 
@@ -262,6 +306,7 @@ impl World {
         &mut self,
         tracker: TrackerKey,
         bone: Option<Bone>,
+        swap_with: Option<TrackerKey>,
         solver: &mut SkeletonSolver,
     ) -> Result<Change, CommandError> {
         let prev = self
@@ -274,42 +319,34 @@ impl World {
         }
         self.invalidate_step_for_edit(tracker);
         solver.clear_supine_foot_reset();
-        let class = self
-            .trackers
-            .hand_slot_class(tracker)
-            .ok_or(CommandError::NotFound)?;
+        let physical = self.trackers.hand_slot_class(tracker) == Some(HandSlotClass::Physical)
+            || swap_with.is_some_and(|key| {
+                self.trackers.hand_slot_class(key) == Some(HandSlotClass::Physical)
+            });
         let revision = self.changed();
         let displaced = self
             .trackers
             .assign(tracker, bone, revision)
             .expect("assignment target is registered");
-        if let Some(prev_bone) = prev {
-            let is_wrist_ctrl =
-                hand_side_for_bone(prev_bone).is_some() && class == HandSlotClass::External;
-            if !is_wrist_ctrl {
-                self.heading.invalidate_bone_mounting(prev_bone, true);
-            }
-            if let Some(side) = hand_side_for_bone(prev_bone)
-                && class == HandSlotClass::Physical
-            {
+        let second = if let Some(other) = swap_with {
+            self.trackers
+                .assign(other, prev, revision)
+                .expect("swap target was validated");
+            Some((other, prev))
+        } else {
+            displaced.map(|key| (key, None))
+        };
+        for affected in prev.into_iter().chain(bone) {
+            if let Some(side) = hand_side_for_bone(affected) {
+                if !physical {
+                    continue;
+                }
                 solver.reset_fallback_hand_velocity(side);
             }
-        }
-        if let Some(next_bone) = bone {
-            let is_wrist_ctrl =
-                hand_side_for_bone(next_bone).is_some() && class == HandSlotClass::External;
-            if !is_wrist_ctrl {
-                self.heading.invalidate_bone_mounting(next_bone, true);
-            }
-            if let Some(side) = hand_side_for_bone(next_bone)
-                && class == HandSlotClass::Physical
-            {
-                solver.reset_fallback_hand_velocity(side);
-            }
+            self.heading.invalidate_bone_mounting(affected, true);
         }
         let mut durable = false;
-        for (key, role) in std::iter::once((tracker, bone)).chain(displaced.map(|key| (key, None)))
-        {
+        for (key, role) in std::iter::once((tracker, bone)).chain(second) {
             self.calibration
                 .resets
                 .invalidate_step_baseline(super::super::tracker_key_id(key));
@@ -438,12 +475,12 @@ impl World {
         // collide with a tracker that is vacating its slot.
         for &(key, target) in &desired {
             if target.is_none() {
-                merge(self.assign(key, None, solver)?);
+                merge(self.assign(key, None, None, solver)?);
             }
         }
         for &(key, target) in &desired {
             if target.is_some() {
-                merge(self.assign(key, target, solver)?);
+                merge(self.assign(key, target, None, solver)?);
             }
         }
         Ok(change)

@@ -50,6 +50,7 @@ function mockStore(overrides: Partial<EngineStore> = {}): EngineStore {
     tRich: (key) => [{ kind: "Text", text: key }],
     requestReset: async () => ({ kind: "Applied", acceptedRev: 1 }),
     assignTracker: async () => ({ kind: "Applied", acceptedRev: 1 }),
+    swapTrackerAssignments: async () => { throw new Error("Unexpected assignment swap"); },
     setPauseTracking: async () => ({ kind: "Applied", acceptedRev: 1 }),
     switchSettingsProfile: async () => { epoch += 1; return { kind: "Applied", acceptedRev: 1 }; },
     switchUserProfile: async () => { epoch += 1; return { kind: "Applied", acceptedRev: 1 }; },

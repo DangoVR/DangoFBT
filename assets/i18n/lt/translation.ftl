@@ -1377,6 +1377,7 @@ onboarding-connect_tracker-next = Prijungiau visus savo seklius
 ## Tracker assignment setup
 onboarding-assign_trackers-title = Priskirti seklius
 onboarding-assign_trackers-description = Pasirinkime, kur tvirtinamas kiekvienas seklys. Spustelėkite vietą, kurioje norite uždėti seklį.
+onboarding-assign_trackers-drag_description = Spustelėkite kūno dalį, kad priskirtumėte seklį. Vilkite jį į laisvą vietą, kad perkeltumėte, arba ant kito seklio, kad jie susikeistų vietomis.
 onboarding-assign_trackers-reset_assignments = Nustatyti visus priskyrimus iš naujo
 
 # Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals

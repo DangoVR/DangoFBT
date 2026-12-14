@@ -1358,6 +1358,7 @@ onboarding-connect_tracker-next = Yhdistin kaikki jäljittimeni
 ## Tracker assignment setup
 onboarding-assign_trackers-title = Määritä jäljittimet
 onboarding-assign_trackers-description = Valitaan, mikä jäljitin kuuluu mihinkin. Napsauta kohtaa, johon haluat sijoittaa jäljittimen.
+onboarding-assign_trackers-drag_description = Valitse jäljitin napsauttamalla kehonosaa. Siirrä jäljitin vetämällä se vapaaseen paikkaan tai vaihda paikkoja vetämällä se toisen jäljittimen päälle.
 onboarding-assign_trackers-reset_assignments = Nollaa kaikki määritykset
 
 # Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals

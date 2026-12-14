@@ -1358,6 +1358,7 @@ onboarding-connect_tracker-next = Jeg har tilsluttet alle mine trackere
 ## Tracker assignment setup
 onboarding-assign_trackers-title = Tildel trackere
 onboarding-assign_trackers-description = Lad os vælge, hvor hver tracker skal sidde. Klik på et sted på kroppen, hvor du vil placere en tracker.
+onboarding-assign_trackers-drag_description = Klik på en kropsdel for at tildele en tracker. Træk den til en ledig plads for at flytte den eller over på en anden tracker for at bytte plads.
 onboarding-assign_trackers-reset_assignments = Nulstil alle tildelinger
 
 # Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals

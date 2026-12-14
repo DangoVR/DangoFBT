@@ -1357,6 +1357,7 @@ onboarding-connect_tracker-next = Tüm takipçilerimi bağladım
 ## Tracker assignment setup
 onboarding-assign_trackers-title = Takipçileri ata
 onboarding-assign_trackers-description = Hangi takipçinin nereye takılacağını seçelim. Bir takipçi yerleştirmek istediğiniz konuma tıklayın.
+onboarding-assign_trackers-drag_description = Takipçi atamak için bir vücut bölgesine tıklayın. Taşımak için boş bir yere, yer değiştirmek için başka bir takipçinin üzerine sürükleyin.
 onboarding-assign_trackers-reset_assignments = Tüm atamaları sıfırla
 
 # Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals

@@ -1356,6 +1356,7 @@ onboarding-connect_tracker-next = Ich habe alle meine Tracker verbunden.
 ## Tracker assignment setup
 onboarding-assign_trackers-title = Tracker zuweisen
 onboarding-assign_trackers-description = Legen Sie fest, welcher Tracker wohin gehört. Klicken Sie auf eine Stelle, an der Sie einen Tracker anbringen möchten.
+onboarding-assign_trackers-drag_description = Klicken Sie auf ein Körperteil, um einen Tracker zuzuweisen. Zum Verschieben ziehen Sie ihn auf einen freien Platz, zum Tauschen auf einen anderen Tracker.
 onboarding-assign_trackers-reset_assignments = Alle Zuweisungen zurücksetzen
 
 # Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals

@@ -1,6 +1,6 @@
 import { batch, cleanup, computed, createAnimatedValue, effect, Scroll, signal, Text, View, type ViewRef } from "nsh";
 import { TrackerStatusBadge } from "../../components";
-import { trackerKeyId, type AppRouter, type Bone, type EngineStore, type ProfileEpoch, type TrackerKey, type TrackerKeyId, type TrackerSummary, type Translate } from "../../store";
+import { trackerKeyId, type AppRouter, type AssignmentSwap, type Bone, type EngineStore, type ProfileEpoch, type TrackerKey, type TrackerKeyId, type TrackerSummary, type Translate } from "../../store";
 import { AlertDialog, Button, Dialog, Icon, Progress, Sheet, Switch } from "../../ui";
 import {
   assignmentDeviceIcon,
@@ -21,6 +21,7 @@ let neckAcknowledged = false;
 type Selection = { kind: "tracker"; key: TrackerKeyId; epoch: ProfileEpoch } | { kind: "part"; bone: Bone; epoch: ProfileEpoch };
 type Point = { x: number; y: number };
 type AssignmentSnapshot = readonly { readonly key: TrackerKey; readonly bone: Bone | null }[];
+type UndoEdit = AssignmentSwap | { epoch: ProfileEpoch; snapshot: AssignmentSnapshot };
 
 export interface TapSetupEvent {
   readonly seq: number;
@@ -145,7 +146,7 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
   const mirror = signal(true);
   const showAll = signal(false);
   const collapsedGroups = signal<Record<string, boolean>>({});
-  const undoStack = signal<readonly AssignmentSnapshot[]>([]);
+  const undoStack = signal<readonly UndoEdit[]>([]);
   const notice = signal<string | null>(null);
   const busy = signal(false);
   const dragging = signal<TrackerKeyId | null>(null);
@@ -159,7 +160,7 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
     return tracker ? resolveTrackerLabel(tracker, props.trackerDetails) : undefined;
   });
   const error = signal<string | null>(null);
-  let dragEpoch: ProfileEpoch | null = null;
+  let dragSource: { key: TrackerKeyId; epoch: ProfileEpoch; bone: Bone | null } | null = null;
   let mounted = true;
   let lastTapSeq = props.pollTapSetup?.()?.seq ?? 0;
 
@@ -278,18 +279,35 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
     return entries;
   };
 
-  const pushUndo = (snapshot: AssignmentSnapshot) => {
-    undoStack.update((prev) => [...prev.slice(-19), snapshot]);
+  const pushUndo = (edit: UndoEdit) => {
+    if (mounted && edit.epoch === props.store.profileEpoch()) {
+      undoStack.update((prev) => [...prev.slice(-19), edit]);
+    }
   };
 
-  const assign = async (key: TrackerKeyId, bone: Bone | null, epoch: ProfileEpoch) => {
+  effect(() => {
+    props.store.profileEpoch();
+    undoStack.set([]);
+  });
+
+  const assign = async (key: TrackerKeyId, bone: Bone | null, epoch: ProfileEpoch, from?: Bone | null) => {
     const tracker = props.store.tracker(key);
     if (!tracker || epoch !== props.store.profileEpoch()) throw new Error(t("onboarding-assign_trackers-stale"));
+    if (from !== undefined && (tracker.assignedBone ?? null) !== from) {
+      throw new Error(t("onboarding-assign_trackers-changed"));
+    }
     if ((tracker.assignedBone ?? null) === bone) {
       clear();
       return;
     }
-    if (bone === "Neck" && !neckAcknowledged) {
+    const occupant = () => bone
+      ? sections().occupants.get(bone)?.find((occ) => trackerKeyId(occ.key) !== key && conflictsOnBone(tracker, occ, bone))
+      : undefined;
+    const previous = occupant();
+    const swap = from && bone && previous
+      ? { tracker: tracker.key, bone: from, other: previous.key, otherBone: bone, epoch }
+      : null;
+    if ((bone === "Neck" || swap?.bone === "Neck") && !neckAcknowledged) {
       const warning = await AlertDialog.show({
         title: boneLabel(t, "Neck"),
         description: props.store.tRich("tracker_selection_menu-neck_warning").map((span) => "text" in span ? span.text : span.label).join(""),
@@ -302,10 +320,7 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
       if (!mounted || warning.action !== "accept") return;
       neckAcknowledged = true;
     }
-    const previous = bone
-      ? sections().occupants.get(bone)?.find((occ) => trackerKeyId(occ.key) !== key && conflictsOnBone(tracker, occ, bone))
-      : undefined;
-    if (previous && previous.status.kind !== "Disconnected") {
+    if (!swap && previous && previous.status.kind !== "Disconnected") {
       const replace = await AlertDialog.show({
         title: t("onboarding-assign_trackers-replace_title", { part: boneLabel(t, bone) }),
         description: t("onboarding-assign_trackers-replace_desc", {
@@ -318,18 +333,21 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
         closeOnEscape: true,
       });
       if (!mounted || replace.action !== "replace") return;
-      const latest = bone
-        ? sections().occupants.get(bone)?.find((occ) => trackerKeyId(occ.key) !== key && conflictsOnBone(tracker, occ, bone))
-        : undefined;
-      if (latest && trackerKeyId(latest.key) !== trackerKeyId(previous.key)) {
-        throw new Error(t("onboarding-assign_trackers-changed"));
-      }
     }
     if (!mounted) return;
-    const before = captureSnapshot();
     notice.set(null);
-    await props.store.assignTracker(tracker.key, bone, epoch);
-    pushUndo(before);
+    if (swap) {
+      await props.store.swapTrackerAssignments(swap);
+      pushUndo({ ...swap, bone: swap.otherBone, otherBone: swap.bone });
+    } else {
+      const latest = occupant();
+      if (latest && (!previous || trackerKeyId(latest.key) !== trackerKeyId(previous.key))) {
+        throw new Error(t("onboarding-assign_trackers-changed"));
+      }
+      const before = captureSnapshot();
+      await props.store.assignTracker(tracker.key, bone, epoch);
+      pushUndo({ epoch, snapshot: before });
+    }
     if (bone !== null) props.onAssigned?.();
     if (mounted) clear();
   };
@@ -390,31 +408,33 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
   };
 
   const startDrag = (key: TrackerKeyId) => {
-    dragEpoch = props.store.profileEpoch();
+    const epoch = props.store.profileEpoch();
+    const tracker = props.store.tracker(key);
+    if (epoch === null || !tracker || busy()) return;
+    dragSource = { key, epoch, bone: tracker.assignedBone ?? null };
     dragging.set(key);
   };
 
   const dropTracker = (key: TrackerKeyId, point: Point | null) => {
-    const epoch = dragEpoch;
-    dragEpoch = null;
+    const source = dragSource;
+    dragSource = null;
     batch(() => {
       dragging.set(null);
       dragPoint.set(null);
     });
-    if (!point || epoch === null || !wide() || busy()) return;
+    if (!point || !source || source.key !== key || !wide() || busy()) return;
     void run(async () => {
       const contains = (rect: Awaited<ReturnType<ViewRef["measure"]>>) => rect &&
         point.x >= rect.pagePosition.x && point.y >= rect.pagePosition.y &&
         point.x < rect.pagePosition.x + rect.bounds.size.width && point.y < rect.pagePosition.y + rect.bounds.size.height;
       if (unassignZoneRef && contains(await unassignZoneRef.measure()) && mounted) {
-        const tracker = props.store.tracker(key);
-        if (tracker?.assignedBone) await assign(key, null, epoch);
+        if (source.bone) await assign(key, null, source.epoch, source.bone);
         return;
       }
       if (!figureViewport || !contains(await figureViewport.measure()) || !mounted) return;
       const measured = await Promise.all([...dropTargets].map(async ([ref, bone]) => ({ ref, bone, rect: await ref.measure() })));
       const part = measured.find((target) => dropTargets.has(target.ref) && contains(target.rect));
-      if (part && mounted && wide()) await assign(key, part.bone, epoch);
+      if (part && mounted && wide()) await assign(key, part.bone, source.epoch, source.bone);
     });
   };
 
@@ -444,7 +464,7 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
         }
       }
       if (mounted) {
-        pushUndo(before);
+        pushUndo({ epoch, snapshot: before });
         notice.set(null);
         clear();
       }
@@ -452,28 +472,24 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
   };
 
   const undoLastEdit = () => {
-    const epoch = props.store.profileEpoch();
-    const stack = undoStack();
-    if (epoch === null || stack.length === 0) return;
-    const previous = stack[stack.length - 1]!;
+    const edit = undoStack().at(-1);
+    if (!edit || edit.epoch !== props.store.profileEpoch()) return;
     void run(async () => {
-      for (const entry of previous) {
-        if (!mounted) return;
-        const current = props.store.tracker(trackerKeyId(entry.key));
-        if (!current) continue;
-        if ((current.assignedBone ?? null) !== entry.bone && entry.bone === null) {
-          await props.store.assignTracker(entry.key, null, epoch);
+      if ("snapshot" in edit) {
+        for (const unassign of [true, false]) {
+          for (const { key, bone } of edit.snapshot) {
+            if (!mounted) return;
+            if ((bone === null) !== unassign) continue;
+            const current = props.store.tracker(key);
+            if (current && (current.assignedBone ?? null) !== bone) {
+              await props.store.assignTracker(key, bone, edit.epoch);
+            }
+          }
         }
+      } else {
+        await props.store.swapTrackerAssignments(edit);
       }
-      for (const entry of previous) {
-        if (!mounted) return;
-        const current = props.store.tracker(trackerKeyId(entry.key));
-        if (!current) continue;
-        if ((current.assignedBone ?? null) !== entry.bone && entry.bone !== null) {
-          await props.store.assignTracker(entry.key, entry.bone, epoch);
-        }
-      }
-      if (mounted) {
+      if (mounted && edit.epoch === props.store.profileEpoch()) {
         undoStack.update((items) => items.slice(0, -1));
         notice.set(t("onboarding-assign_trackers-reset_undone"));
         clear();
@@ -582,7 +598,7 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
       <View class="shrink-0 gap-2.5 p-4 pb-2">
         <View class="gap-1">
           <Text role="header" class="text-(length:--type-xl) font-bold text-foreground">{t("onboarding-assign_trackers-title")}</Text>
-          <Text class="text-(length:--type-sm) text-muted-foreground">{t("onboarding-assign_trackers-description")}</Text>
+          <Text class="text-(length:--type-sm) text-muted-foreground">{t("onboarding-assign_trackers-drag_description")}</Text>
         </View>
         <View class="flex-row items-center gap-2.5">
           <Text class="shrink-0 text-(length:--type-xs) text-muted-foreground">
@@ -855,7 +871,7 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
           <View
             class="pointer-events-none absolute z-50 w-56 flex-row items-center gap-2.5 rounded-xl border-2 border-ring bg-card px-3 py-2 shadow-lg"
             accessible={false}
-            style={{ left: Math.max(8, point().x - 112), top: Math.max(8, point().y - 24) }}
+            style={{ left: Math.max(8, point().x - 112), top: Math.max(8, point().y - 64) }}
           >
             <View class="size-8 shrink-0 items-center justify-center rounded-lg bg-primary/20">
               <Icon name={dragTracker() ? assignmentDeviceIcon(dragTracker()!) : "tracker"} size={16} tone="primary" />

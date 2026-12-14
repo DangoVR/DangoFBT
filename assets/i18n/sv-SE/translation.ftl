@@ -1356,6 +1356,7 @@ onboarding-connect_tracker-next = Jag har anslutit alla mina spårare
 ## Tracker assignment setup
 onboarding-assign_trackers-title = Utse trackers
 onboarding-assign_trackers-description = Låt oss välja vilken spårare som ska sitta var. Klicka på en plats där du vill placera en spårare.
+onboarding-assign_trackers-drag_description = Klicka på en kroppsdel för att tilldela en spårare. Dra den till en ledig plats för att flytta den eller till en annan spårare för att byta plats.
 onboarding-assign_trackers-reset_assignments = Återställ alla tilldelningar
 
 # Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals

@@ -1393,6 +1393,7 @@ onboarding-connect_tracker-next = لقد قمت بتوصيل جميع أجهزة
 ## Tracker assignment setup
 onboarding-assign_trackers-title = تعيين أجهزة التعقب
 onboarding-assign_trackers-description = لنختر موضع كل متعقب. انقر على الموضع الذي تريد وضع متعقب فيه.
+onboarding-assign_trackers-drag_description = انقر على جزء من الجسم لتعيين متعقب. اسحبه إلى موضع فارغ لنقله، أو إلى متعقب آخر لتبديل موضعيهما.
 onboarding-assign_trackers-reset_assignments = إعادة تعيين جميع التعيينات
 
 # Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals

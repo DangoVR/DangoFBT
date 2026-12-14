@@ -1,4 +1,4 @@
-import { Canvas, cleanup, computed, createAnimatedValue, Image, Scroll, signal, Text, token, View, type ViewRef } from "nsh";
+import { Canvas, cleanup, computed, Image, Scroll, signal, Text, token, View, type PanEvent, type ViewRef } from "nsh";
 import type { Bone, TrackerKeyId, Translate } from "../../store";
 import { Button, Icon, Tabs, Tooltip, type IconName } from "../../ui";
 import { trackerGlowStyle } from "../../lib/trackerVelocity";
@@ -121,6 +121,27 @@ function slotColorToken(
   return assigned ? "success" : "border";
 }
 
+function slotDrag(
+  props: Pick<BodyFigureSelectorProps, "wide" | "disabled" | "onDragAssignedStart" | "onDragAssignedEnd">,
+  key: () => TrackerKeyId | undefined,
+) {
+  let source: TrackerKeyId | undefined;
+  return {
+    enabled: () => props.wide && !props.disabled && props.onDragAssignedStart && props.onDragAssignedEnd && key(),
+    start() {
+      source = key();
+      if (source) props.onDragAssignedStart?.(source);
+    },
+    end(event: PanEvent) {
+      if (!source) return;
+      props.onDragAssignedEnd?.(source, event.cancelled ? null : {
+        x: event.origin.x + event.translation.x, y: event.origin.y + event.translation.y,
+      });
+      source = undefined;
+    },
+  };
+}
+
 function SlotCard(props: {
   bone: Bone;
   t: Translate;
@@ -143,7 +164,6 @@ function SlotCard(props: {
 }) {
   let unregister: (() => void) | undefined;
   cleanup(() => unregister?.());
-  const x = createAnimatedValue(0);
   const resolvedOccupants = computed<readonly SlotOccupant[]>(() => {
     if (props.occupants && props.occupants.length > 0) return props.occupants;
     if (!props.trackerName) return [];
@@ -154,14 +174,9 @@ function SlotCard(props: {
     }];
   });
   const hasOccupants = () => resolvedOccupants().length > 0;
-  const primaryDragKey = () => props.trackerKey ?? resolvedOccupants()[resolvedOccupants().length - 1]?.key;
-  const canDrag = () => Boolean(
-    props.wide && !props.disabled && primaryDragKey() && props.onDragAssignedStart && props.onDragAssignedEnd,
-  );
-  const isBeingDragged = () => Boolean(
-    props.draggingKey
-    && (props.draggingKey === props.trackerKey || resolvedOccupants().some((occ) => occ.key === props.draggingKey)),
-  );
+  const multiple = () => resolvedOccupants().length > 1;
+  const drag = slotDrag(props, () => multiple() ? undefined : props.trackerKey);
+  const isBeingDragged = () => !multiple() && props.draggingKey && props.draggingKey === props.trackerKey;
   const summaryLabel = () => {
     const occs = resolvedOccupants();
     if (occs.length === 0) return boneLabel(props.t, props.bone);
@@ -174,7 +189,7 @@ function SlotCard(props: {
   const surfaceClass = () => {
     if (props.selected) return "border-ring bg-primary/20";
     if (props.required) return "border-warning/80 bg-warning/10";
-    if (props.isTargeting && !hasOccupants()) return "border-primary/40 bg-secondary/45";
+    if (props.isTargeting && !isBeingDragged()) return "border-primary/40 bg-secondary/45";
     if (hasOccupants()) return "border-border/50 bg-card/85 hover:bg-secondary/60";
     return "border-transparent bg-card/50 hover:bg-secondary/60";
   };
@@ -186,21 +201,8 @@ function SlotCard(props: {
         unregister?.();
         unregister = ref ? props.registerDropTarget?.(props.bone, ref) : undefined;
       }}
-      pan={canDrag() ? { x } : undefined}
-      onPanStart={canDrag() ? () => {
-        const key = primaryDragKey();
-        if (key) props.onDragAssignedStart?.(key);
-      } : undefined}
-      onPanEnd={canDrag() ? (event) => {
-        x.set(0);
-        const key = primaryDragKey();
-        if (key) {
-          props.onDragAssignedEnd?.(
-            key,
-            event.cancelled ? null : { x: event.origin.x + event.translation.x, y: event.origin.y + event.translation.y },
-          );
-        }
-      } : undefined}
+      onPanStart={drag.enabled() ? drag.start : undefined}
+      onPanEnd={drag.enabled() ? drag.end : undefined}
     >
       <Button
         testID={`body-slot-${props.bone}`}
@@ -229,6 +231,7 @@ function SlotCard(props: {
           <View class={`w-full flex-col gap-1 ${props.align === "right" ? "items-end" : "items-start"}`}>
             <Each of={resolvedOccupants()} key={(occ) => occ.key}>
               {(occ) => {
+                const rowDrag = slotDrag(props, () => multiple() ? occ().key : undefined);
                 const occGlow = () => (props.velocityFor ? trackerGlowStyle(props.velocityFor(occ().key)) : undefined);
                 const roleTextClass = () => {
                   if (occ().roleTone === "warning") return "text-warning";
@@ -238,7 +241,9 @@ function SlotCard(props: {
                 return (
                   <View
                     testID={`slot-occupant-${props.bone}-${occ().icon}`}
-                    class={`min-w-0 w-full overflow-hidden rounded-md border border-border/50 bg-background/90 px-2 py-0.5 ${
+                    onPanStart={rowDrag.enabled() ? rowDrag.start : undefined}
+                    onPanEnd={rowDrag.enabled() ? rowDrag.end : undefined}
+                    class={`min-w-0 w-full overflow-hidden rounded-md border border-border/50 bg-background/90 px-2 py-0.5 ${multiple() && props.draggingKey === occ().key ? "opacity-40" : ""} ${
                       occ().roleLabel
                         ? "flex-col gap-0.5"
                         : `flex-row items-center gap-1.5 ${props.align === "right" ? "justify-end" : "justify-start"}`
@@ -532,20 +537,10 @@ function BodyDiagram(props: BodyFigureSelectorProps & { viewport: ViewportSize }
   );
 }
 
-function DigitGroupCard(props: {
+function DigitGroupCard(props: BodyFigureSelectorProps & {
   title: string;
   bones: readonly { bone: Bone; num: number; label: string }[];
-  t: Translate;
-  tName?: (bone: Bone) => string | undefined;
-  slotTrackerKey?: (bone: Bone) => TrackerKeyId | undefined;
-  velocityFor?: (key: TrackerKeyId) => number;
-  partWarnings?: Readonly<Partial<Record<Bone, string>>>;
-  requiredRoles?: ReadonlySet<Bone>;
-  selected?: Bone | null;
-  disabled?: boolean;
-  align?: "left" | "right";
-  onSelect: (bone: Bone) => void;
-  registerDropTarget?: (bone: Bone, target: ViewRef) => () => void;
+  align: "left" | "right";
 }) {
   return (
     <View class="gap-1.5 rounded-xl border border-border bg-card/85 p-3">
@@ -555,6 +550,7 @@ function DigitGroupCard(props: {
       <Each of={props.bones} key={(item) => item.bone}>
         {(item) => {
           const assigned = () => props.tName?.(item().bone);
+          const drag = slotDrag(props, () => props.slotTrackerKey?.(item().bone));
           const isSelected = () => props.selected === item().bone;
           const warning = () => props.partWarnings?.[item().bone];
           const glow = computed(() => {
@@ -567,15 +563,19 @@ function DigitGroupCard(props: {
             <View ref={(ref) => {
               unregister?.();
               unregister = ref ? props.registerDropTarget?.(item().bone, ref) : undefined;
-            }}>
+            }}
+              onPanStart={drag.enabled() ? drag.start : undefined}
+              onPanEnd={drag.enabled() ? drag.end : undefined}
+            >
               <Button
+                testID={`body-slot-${item().bone}`}
                 size="sm"
                 variant={isSelected() ? "primary" : "ghost"}
                 disabled={props.disabled}
                 tooltip={warning() ? <Tooltip label={warning()!} /> : undefined}
                 class={`h-auto w-full flex-col items-stretch gap-0.5 overflow-hidden rounded-md px-2 py-1 ${isSelected() ? "" : "hover:bg-secondary/60"}`}
                 style={glow()}
-                onPress={() => props.onSelect(item().bone)}
+                onPress={() => props.onSelect({ bone: item().bone })}
               >
                 <View class={`min-w-0 flex-row items-center gap-1.5 ${props.align === "right" ? "justify-end" : "justify-start"}`}>
                   <If when={warning()}>
@@ -639,9 +639,9 @@ function FingersDiagram(props: BodyFigureSelectorProps & { side: Side; viewport:
   return (
     <View class={props.wide ? "flex-row items-center justify-center gap-6" : "gap-3"}>
       <View class={props.wide ? "w-48 gap-3" : "w-full gap-2.5"}>
-        <DigitGroupCard title={props.t("onboarding-assign_trackers-finger-middle")} bones={joints("Middle")} align={props.wide ? "right" : "left"} t={props.t} tName={props.tName} slotTrackerKey={props.slotTrackerKey} velocityFor={props.velocityFor} partWarnings={props.partWarnings} requiredRoles={props.requiredRoles} selected={props.selected} disabled={props.disabled} onSelect={(bone) => props.onSelect({ bone })} registerDropTarget={props.registerDropTarget} />
-        <DigitGroupCard title={props.t("onboarding-assign_trackers-finger-index")} bones={joints("Index")} align={props.wide ? "right" : "left"} t={props.t} tName={props.tName} slotTrackerKey={props.slotTrackerKey} velocityFor={props.velocityFor} partWarnings={props.partWarnings} requiredRoles={props.requiredRoles} selected={props.selected} disabled={props.disabled} onSelect={(bone) => props.onSelect({ bone })} registerDropTarget={props.registerDropTarget} />
-        <DigitGroupCard title={props.t("onboarding-assign_trackers-finger-thumb")} bones={thumbJoints()} align={props.wide ? "right" : "left"} t={props.t} tName={props.tName} slotTrackerKey={props.slotTrackerKey} velocityFor={props.velocityFor} partWarnings={props.partWarnings} requiredRoles={props.requiredRoles} selected={props.selected} disabled={props.disabled} onSelect={(bone) => props.onSelect({ bone })} registerDropTarget={props.registerDropTarget} />
+        <DigitGroupCard {...props} title={props.t("onboarding-assign_trackers-finger-middle")} bones={joints("Middle")} align={props.wide ? "right" : "left"} />
+        <DigitGroupCard {...props} title={props.t("onboarding-assign_trackers-finger-index")} bones={joints("Index")} align={props.wide ? "right" : "left"} />
+        <DigitGroupCard {...props} title={props.t("onboarding-assign_trackers-finger-thumb")} bones={thumbJoints()} align={props.wide ? "right" : "left"} />
       </View>
       <View class="shrink-0 self-center" style={{ width: handSize().width, height: handSize().height }}>
         <Image
@@ -678,8 +678,8 @@ function FingersDiagram(props: BodyFigureSelectorProps & { side: Side; viewport:
         </Each>
       </View>
       <View class={props.wide ? "w-48 gap-3" : "w-full gap-2.5"}>
-        <DigitGroupCard title={props.t("onboarding-assign_trackers-finger-ring")} bones={joints("Ring")} align="left" t={props.t} tName={props.tName} slotTrackerKey={props.slotTrackerKey} velocityFor={props.velocityFor} partWarnings={props.partWarnings} requiredRoles={props.requiredRoles} selected={props.selected} disabled={props.disabled} onSelect={(bone) => props.onSelect({ bone })} registerDropTarget={props.registerDropTarget} />
-        <DigitGroupCard title={props.t("onboarding-assign_trackers-finger-little")} bones={joints("Little")} align="left" t={props.t} tName={props.tName} slotTrackerKey={props.slotTrackerKey} velocityFor={props.velocityFor} partWarnings={props.partWarnings} requiredRoles={props.requiredRoles} selected={props.selected} disabled={props.disabled} onSelect={(bone) => props.onSelect({ bone })} registerDropTarget={props.registerDropTarget} />
+        <DigitGroupCard {...props} title={props.t("onboarding-assign_trackers-finger-ring")} bones={joints("Ring")} align="left" />
+        <DigitGroupCard {...props} title={props.t("onboarding-assign_trackers-finger-little")} bones={joints("Little")} align="left" />
         <SlotCard
           bone={`${props.side}Hand` as Bone}
           t={props.t}
@@ -787,6 +787,7 @@ function ToesDiagram(props: BodyFigureSelectorProps & { side: Side; viewport: Vi
             {(item) => {
               const isSelected = () => props.selected === item().bone;
               const assigned = () => props.tName?.(item().bone);
+              const drag = slotDrag(props, () => props.slotTrackerKey?.(item().bone));
               const glow = computed(() => {
                 const key = props.slotTrackerKey?.(item().bone);
                 return key && props.velocityFor ? trackerGlowStyle(props.velocityFor(key)) : undefined;
@@ -797,8 +798,12 @@ function ToesDiagram(props: BodyFigureSelectorProps & { side: Side; viewport: Vi
                 <View ref={(ref) => {
                   unregister?.();
                   unregister = ref ? props.registerDropTarget?.(item().bone, ref) : undefined;
-                }}>
+                }}
+                  onPanStart={drag.enabled() ? drag.start : undefined}
+                  onPanEnd={drag.enabled() ? drag.end : undefined}
+                >
                   <Button
+                    testID={`body-slot-${item().bone}`}
                     size="sm"
                     variant={isSelected() ? "primary" : "ghost"}
                     disabled={props.disabled}

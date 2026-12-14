@@ -1358,6 +1358,7 @@ onboarding-connect_tracker-next = J'ai connecté tous mes capteurs
 ## Tracker assignment setup
 onboarding-assign_trackers-title = Attribuer des capteurs
 onboarding-assign_trackers-description = Choisissons quel capteur va à quel endroit. Cliquez sur un emplacement où vous souhaitez placer un capteur.
+onboarding-assign_trackers-drag_description = Cliquez sur une partie du corps pour y affecter un capteur. Faites-le glisser sur une place libre pour le déplacer ou sur un autre capteur pour les permuter.
 onboarding-assign_trackers-reset_assignments = Réinitialiser toutes les attributions
 
 # Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals

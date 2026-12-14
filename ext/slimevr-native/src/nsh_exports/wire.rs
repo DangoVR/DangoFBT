@@ -132,6 +132,14 @@ enum WireCommand {
         #[serde(deserialize_with = "Deserialize::deserialize")]
         bone: Option<WireBone>,
     },
+    SwapTrackerAssignments {
+        tracker: WireTrackerKey,
+        bone: WireBone,
+        other: WireTrackerKey,
+        #[serde(rename = "otherBone")]
+        other_bone: WireBone,
+        epoch: u64,
+    },
     SetManualMounting {
         tracker: WireTrackerKey,
         epoch: u64,
@@ -175,6 +183,19 @@ pub(super) fn parse_command(value: JsonValue) -> Result<Command, String> {
             tracker: tracker.0,
             epoch: ProfileEpoch(epoch),
             bone: bone.map(|bone| bone.0),
+        },
+        WireCommand::SwapTrackerAssignments {
+            tracker,
+            bone,
+            other,
+            other_bone,
+            epoch,
+        } => Command::SwapTrackerAssignments {
+            tracker: tracker.0,
+            bone: bone.0,
+            other: other.0,
+            other_bone: other_bone.0,
+            epoch: ProfileEpoch(epoch),
         },
         WireCommand::SetManualMounting {
             tracker,

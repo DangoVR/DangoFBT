@@ -1380,6 +1380,7 @@ onboarding-connect_tracker-next = Připojil jsem všechny své trackery
 ## Tracker assignment setup
 onboarding-assign_trackers-title = Přiřazení trackerů
 onboarding-assign_trackers-description = Vyberte, který tracker patří na které místo. Klikněte na část těla, kam chcete tracker umístit.
+onboarding-assign_trackers-drag_description = Kliknutím na část těla přiřadíte tracker. Přetažením na volné místo ho přesunete, na jiný tracker je prohodíte.
 onboarding-assign_trackers-reset_assignments = Resetovat všechna přiřazení
 
 # Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals

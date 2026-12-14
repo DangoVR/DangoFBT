@@ -119,6 +119,119 @@ fn assignment_and_mounting_persist_without_accepting_stale_profile_epoch() {
 }
 
 #[test]
+fn swap_tracker_assignments_rejects_stale_inputs_and_saves_both_roles_together() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    let ids = [1, 2].map(|byte| HardwareTrackerId::HidRadio {
+        wireless_addr: [byte; 6],
+    });
+    for (ch, id) in [channel(1, 0), channel(2, 0)].into_iter().zip(&ids) {
+        admit(&mut ring, 0, open(ch, TransportOrigin::HidV3));
+        admit(&mut ring, 0, registered(ch, id.clone(), None));
+    }
+    core.advance(ring.seal(ms(0)), &mut out);
+    let overview = core.project_overview();
+    let epoch = overview.profile_epoch;
+    let [tracker, other] = ids.each_ref().map(|id| {
+        overview
+            .trackers
+            .iter()
+            .find(|row| matches!(&row.identity, TrackerIdentity::Persistent(saved) if saved == id))
+            .unwrap()
+            .key
+    });
+    for (ticket, tracker, bone) in [(1, tracker, Bone::Hip), (3, other, Bone::LeftFoot)] {
+        admit(
+            &mut ring,
+            1,
+            command(
+                ticket,
+                Command::AssignTracker {
+                    tracker,
+                    epoch,
+                    bone: Some(bone),
+                },
+            ),
+        );
+        admit(
+            &mut ring,
+            1,
+            command(
+                ticket + 1,
+                Command::ManualMountingAtEpoch {
+                    tracker,
+                    epoch,
+                    mounting: Rotation::IDENTITY,
+                    fixed: true,
+                },
+            ),
+        );
+    }
+    core.advance(ring.seal(ms(1)), &mut out);
+    out.effects.clear();
+    let swap = |epoch, other, other_bone| Command::SwapTrackerAssignments {
+        tracker,
+        bone: Bone::Hip,
+        other,
+        other_bone,
+        epoch,
+    };
+    let mut stale = other;
+    stale.generation = NonZeroU64::new(other.generation.get() + 1).unwrap();
+    for (ticket, request) in [
+        (5, swap(ProfileEpoch(epoch.0 + 1), other, Bone::LeftFoot)),
+        (6, swap(epoch, stale, Bone::LeftFoot)),
+        (7, swap(epoch, other, Bone::RightFoot)),
+    ] {
+        admit(&mut ring, 2, command(ticket, request));
+    }
+    core.advance(ring.seal(ms(2)), &mut out);
+    let errors: Vec<_> = out
+        .effects
+        .iter()
+        .filter_map(|effect| match effect {
+            EngineEffect::CommandReply { result: Err(e), .. } => Some(*e),
+            _ => None,
+        })
+        .collect();
+    assert!(matches!(
+        errors.as_slice(),
+        [
+            CommandError::StaleEpoch,
+            CommandError::NotFound,
+            CommandError::Precondition(_)
+        ]
+    ));
+    assert!(
+        core.project_overview()
+            .trackers
+            .iter()
+            .all(|t| t.mounting_fixed)
+    );
+    admit(&mut ring, 3, command(8, swap(epoch, other, Bone::LeftFoot)));
+    core.advance(ring.seal(ms(3)), &mut out);
+    let mut saves = out.effects.iter().filter_map(|effect| match effect {
+        EngineEffect::ScheduleSave { snapshot, .. } => Some(snapshot),
+        _ => None,
+    });
+    let saved = saves.next().unwrap();
+    assert!(saves.next().is_none());
+    let overview = core.project_overview();
+    for (id, key, bone) in [
+        (&ids[0], tracker, Bone::LeftFoot),
+        (&ids[1], other, Bone::Hip),
+    ] {
+        let row = overview.trackers.iter().find(|row| row.key == key).unwrap();
+        assert_eq!(row.assigned_bone, Some(bone));
+        assert!(!row.mounting_fixed);
+        let config = saved.devices().tracker(id).unwrap();
+        assert_eq!(config.body_part, Some(bone));
+        assert!(!config.mounting_fixed);
+    }
+}
+
+#[test]
 fn mounting_angle_updates_without_samples_and_expires_on_clear_or_reassignment() {
     let mut core = engine();
     let mut out = Collect::default();

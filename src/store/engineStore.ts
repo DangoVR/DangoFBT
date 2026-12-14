@@ -2,7 +2,7 @@ import { batch, computed, signal, untracked, type Signal } from "nsh";
 import { SLIMEVR_THEMES } from "../themes/presets";
 import {
   trackerKeyId,
-  type Bone, type CommandReceipt, type DongleSummary, type FluentArgs, type OverviewDelta,
+  type AssignmentSwap, type Bone, type CommandReceipt, type DongleSummary, type FluentArgs, type OverviewDelta,
   type OverviewRevisions, type ProfileEpoch, type ResetKind, type Revision, type SlimeNativeBridge,
   type Stop, type TrackerKey, type TrackerKeyId, type TrackerSummary,
   type ThemeId, type Translate, type UiLocaleSpan, type UiState,
@@ -45,6 +45,7 @@ export interface EngineStore {
   requestReset: (reset: ResetKind) => Promise<CommandReceipt>;
   /** For a retained assignment draft, pass the epoch captured when the draft was opened. */
   assignTracker: (tracker: TrackerKey, bone: Bone | null, epoch?: ProfileEpoch | null) => Promise<CommandReceipt>;
+  swapTrackerAssignments: (swap: AssignmentSwap) => Promise<CommandReceipt>;
   /** Unassigns all trackers and restores any hardware/driver intended roles. */
   resetTrackerAssignments?: (epoch?: ProfileEpoch | null) => Promise<CommandReceipt>;
   setPauseTracking: (paused: boolean) => Promise<CommandReceipt>;
@@ -195,6 +196,7 @@ export function createEngineStore(bridge: SlimeNativeBridge): EngineStore {
       if (epoch === null) throw new Error("The active profile has not loaded.");
       return bridge.dispatchCommand({ kind: "AssignTracker", tracker, epoch, bone });
     },
+    swapTrackerAssignments: (swap) => bridge.dispatchCommand({ kind: "SwapTrackerAssignments", ...swap }),
     async resetTrackerAssignments(epoch = profileEpoch()) {
       if (epoch === null) throw new Error("The active profile has not loaded.");
       return bridge.dispatchCommand({ kind: "ResetTrackerAssignments", epoch });

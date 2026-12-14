@@ -37,6 +37,7 @@ function fixtureStore(): EngineStore {
     tRich: (key) => [{ kind: "Text", text: key }],
     requestReset: async () => ({ kind: "Applied", acceptedRev: 1 }),
     assignTracker: async () => ({ kind: "Applied", acceptedRev: 1 }),
+    swapTrackerAssignments: async () => { throw new Error("Unexpected assignment swap"); },
     setPauseTracking: async () => ({ kind: "Applied", acceptedRev: 1 }),
     switchSettingsProfile: async () => ({ kind: "Applied", acceptedRev: 1 }),
     switchUserProfile: async () => ({ kind: "Applied", acceptedRev: 1 }),

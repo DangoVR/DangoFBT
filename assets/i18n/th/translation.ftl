@@ -1327,6 +1327,7 @@ onboarding-connect_tracker-next = ฉันเชื่อมต่อแทร�
 ## Tracker assignment setup
 onboarding-assign_trackers-title = กำหนดตำแหน่งแทร็กเกอร์
 onboarding-assign_trackers-description = มาเลือกกันว่าแทร็กเกอร์ตัวไหนอยู่ที่ส่วนใด คลิกที่ตำแหน่งที่คุณต้องการติดตั้งแทร็กเกอร์
+onboarding-assign_trackers-drag_description = คลิกส่วนของร่างกายเพื่อกำหนดแทร็กเกอร์ ลากไปยังช่องว่างเพื่อย้าย หรือลากทับแทร็กเกอร์ตัวอื่นเพื่อสลับตำแหน่ง
 onboarding-assign_trackers-reset_assignments = รีเซ็ตการกำหนดตำแหน่งทั้งหมด
 
 # Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals

@@ -1358,6 +1358,7 @@ onboarding-connect_tracker-next = Olen ühendanud kõik oma jälgijad
 ## Tracker assignment setup
 onboarding-assign_trackers-title = Määrake jälgijad asukoht
 onboarding-assign_trackers-description = Valime, milline jälgija kuhu läheb. Klõpsake asukohal, kuhu soovite jälgija paigutada.
+onboarding-assign_trackers-drag_description = Jälgija määramiseks klõpsake kehaosal. Teisaldamiseks lohistage see vabale kohale, kohtade vahetamiseks teise jälgija peale.
 onboarding-assign_trackers-reset_assignments = Lähtesta kõik määrangud
 
 # Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals

@@ -1,0 +1,72 @@
+import { expect, open, test, type App } from "nsh/test";
+
+async function assignment() {
+  const app = await open("../../test/fixtures/assignmentAndArms.tsx", { width: 1380, height: 960, platform: "linux" });
+  await app.waitFor("id:body-slot-LeftUpperLeg");
+  return app;
+}
+
+function center(app: App, selector: string) {
+  const rect = app.layout(selector);
+  if (!rect) throw new Error(`Missing ${selector}`);
+  return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+}
+
+async function dragTo(app: App, source: string, target: string) {
+  const from = center(app, source);
+  const to = center(app, target);
+  await app.drag(source, { x: to.x - from.x, y: to.y - from.y });
+}
+
+function expectAt(app: App, tracker: string, bone: string) {
+  const point = center(app, tracker);
+  const slot = app.layout(`id:body-slot-${bone}`)!;
+  expect(point.x).toBeGreaterThan(slot.x);
+  expect(point.x).toBeLessThan(slot.x + slot.width);
+  expect(point.y).toBeGreaterThan(slot.y);
+  expect(point.y).toBeLessThan(slot.y + slot.height);
+}
+
+test("dragging down a column swaps both assignments and one undo restores them", async () => {
+  const app = await assignment();
+  await dragTo(app, "id:body-slot-LeftUpperLeg", "id:body-slot-LeftLowerLeg");
+  expectAt(app, "Tracker #5", "LeftLowerLeg");
+  expectAt(app, "Tracker #6", "LeftUpperLeg");
+  await app.press("onboarding-assign_trackers-undo");
+  expectAt(app, "Tracker #5", "LeftUpperLeg");
+  expectAt(app, "Tracker #6", "LeftLowerLeg");
+  expect(app.shows("onboarding-assign_trackers-undo")).toBe(false);
+});
+
+test("release outside a slot cancels, an empty slot moves, and the sidebar unassigns", async () => {
+  const app = await assignment();
+  await dragTo(app, "Tracker #5", "id:body-figure-stage-viewport");
+  expectAt(app, "Tracker #5", "LeftUpperLeg");
+  expect(app.shows("onboarding-assign_trackers-undo")).toBe(false);
+  await dragTo(app, "Tracker #5", "id:body-slot-UpperChest");
+  expectAt(app, "Tracker #5", "UpperChest");
+  await dragTo(app, "Tracker #5", "onboarding-assign_trackers-drag_description");
+  expect(app.shows("id:slot-occupant-UpperChest-tracker")).toBe(false);
+  expect(center(app, "Tracker #5").x).toBeLessThan(app.layout("id:body-figure-stage-viewport")!.x);
+});
+
+test("dragging a wrist row swaps only the selected device class", async () => {
+  const app = await assignment();
+  for (const role of ["controller", "tracker"]) {
+    await dragTo(app, `id:slot-occupant-LeftHand-${role}`, `id:slot-occupant-RightHand-${role}`);
+    expectAt(app, "Left Controller", "RightHand");
+    expectAt(app, "Right Controller", "LeftHand");
+    expectAt(app, "Tracker #2", role === "controller" ? "LeftHand" : "RightHand");
+    expectAt(app, "Tracker #4", role === "controller" ? "RightHand" : "LeftHand");
+  }
+});
+
+test("finger joint and toe rows can be dragged to other slots", async () => {
+  const app = await assignment();
+  await app.press("onboarding-assign_trackers-tab-fingers");
+  await dragTo(app, "id:body-slot-RightIndexDistal", "id:body-slot-RightMiddleDistal");
+  expectAt(app, "Tracker #8", "RightMiddleDistal");
+  await app.press("onboarding-assign_trackers-tab-toes");
+  await dragTo(app, "id:body-slot-RightMiddleToe", "id:body-slot-RightRingToe");
+  expectAt(app, "Tracker #9", "RightRingToe");
+});

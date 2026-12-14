@@ -116,6 +116,20 @@ impl World {
                 epoch,
                 bone,
             } => self.cmd_assign_tracker(at, *tracker, *epoch, *bone, solver, sink),
+            Command::SwapTrackerAssignments {
+                tracker,
+                bone,
+                other,
+                other_bone,
+                epoch,
+            } => self.cmd_swap_tracker_assignments(
+                at,
+                (*tracker, *bone),
+                (*other, *other_bone),
+                *epoch,
+                solver,
+                sink,
+            ),
             Command::ResetTrackerAssignments { epoch } => {
                 self.cmd_reset_tracker_assignments(*epoch, solver, sink)
             }

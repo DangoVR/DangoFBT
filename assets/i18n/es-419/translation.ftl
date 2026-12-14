@@ -1359,6 +1359,7 @@ onboarding-connect_tracker-next = He conectado todos mis sensores
 ## Tracker assignment setup
 onboarding-assign_trackers-title = Asignación de sensores
 onboarding-assign_trackers-description = Elijamos qué rastreador va en cada lugar. Haz clic en la parte del cuerpo donde quieras colocar un rastreador.
+onboarding-assign_trackers-drag_description = Haz clic en una parte del cuerpo para asignar un rastreador. Arrástralo a un espacio libre para moverlo o sobre otro rastreador para intercambiar posiciones.
 onboarding-assign_trackers-reset_assignments = Restablecer todas las asignaciones
 
 # Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals

@@ -1358,6 +1358,7 @@ onboarding-connect_tracker-next = חיברתי את כל הגששים שלי
 ## Tracker assignment setup
 onboarding-assign_trackers-title = הקצאת גששים
 onboarding-assign_trackers-description = בוא נבחר איזה גשש מיועד לאיזה מיקום. לחץ על המיקום שבו ברצונך למקם גשש.
+onboarding-assign_trackers-drag_description = לחץ על חלק בגוף כדי לשייך אליו גשש. גרור אותו למקום פנוי כדי להעביר אותו או אל גשש אחר כדי להחליף ביניהם.
 onboarding-assign_trackers-reset_assignments = אפס את כל ההקצאות
 
 # Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals

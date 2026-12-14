@@ -372,6 +372,13 @@ pub enum Command {
         epoch: ProfileEpoch,
         bone: Option<Bone>,
     },
+    SwapTrackerAssignments {
+        tracker: TrackerKey,
+        bone: Bone,
+        other: TrackerKey,
+        other_bone: Bone,
+        epoch: ProfileEpoch,
+    },
     ResetTrackerAssignments {
         epoch: ProfileEpoch,
     },

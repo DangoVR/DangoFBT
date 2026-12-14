@@ -1383,6 +1383,7 @@ onboarding-connect_tracker-next = Я подключил все трекеры
 ## Tracker assignment setup
 onboarding-assign_trackers-title = Привязать трекеры
 onboarding-assign_trackers-description = Выберите, какой трекер куда надеть. Нажмите на место на теле, куда хотите назначить трекер.
+onboarding-assign_trackers-drag_description = Нажмите на часть тела, чтобы назначить трекер. Перетащите его на свободное место для перемещения или на другой трекер, чтобы поменять их местами.
 onboarding-assign_trackers-reset_assignments = Сбросить все назначения
 
 # Look at translation of onboarding-connect_tracker-connected_trackers on how to use plurals
