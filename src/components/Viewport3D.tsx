@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, gpuView, signal, View, type KeyEvent, type MouseEvent, type TouchPoint, type ViewProps } from "nsh";
+import { computed, effect, gpuView, signal, View, type KeyEvent, type MouseEvent, type TouchPoint, type ViewProps } from "nsh";
 import { SoftwareViewport } from "slimevr-native";
 import type { Translate } from "../store/types";
 
@@ -150,12 +150,16 @@ export function Viewport3D(props: ViewportProps) {
     paused: props.paused, throttled: props.throttled, ...size(), ...camera.state(),
   }));
 
-  const software = signal(false);
-  const deadline = setTimeout(() => software.set(true), 200);
-  cleanup(() => clearTimeout(deadline));
+  const backend = signal<Availability["backend"] | undefined>(undefined);
+  const drawable = computed(() => size().width > 0 && size().height > 0);
+  effect(() => {
+    if (!drawable() || backend()) return;
+    // A host without a GPU may never call availability. Allow time for cold device creation.
+    const deadline = setTimeout(() => backend.set("projected-fallback"), 1500);
+    return () => clearTimeout(deadline);
+  });
   function availability(event: Availability) {
-    clearTimeout(deadline);
-    software.set(event.backend !== "gpu");
+    backend.set(event.backend);
     props.onAvailability?.(event);
   }
 
@@ -185,7 +189,7 @@ export function Viewport3D(props: ViewportProps) {
       onWheel={(event) => camera.wheel(event.delta.y, event.deltaMode === "lines")}
       onPinch={(event) => camera.pinch(event.delta)}
     >
-      <If when={software()}>
+      <If when={backend() === "projected-fallback"}>
         <View class="absolute inset-0 pointer-events-none" testID={props.testID && `${props.testID}-software`}>
           <SoftwareViewport config={config()} />
         </View>
