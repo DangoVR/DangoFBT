@@ -1710,9 +1710,15 @@ fn theme_preference_normalizes_legacy_themes_and_keeps_dango_themes() {
 
     for (raw, expected) in [
         (json!("dango-dark"), "dango-dark"),
-        (json!("hanami"), "hanami"),
-        (json!("daikazoku"), "daikazoku"),
+        (json!("chocolat-dark"), "chocolat-dark"),
+        (json!("sakura-dark"), "sakura-dark"),
+        (json!("matcha-dark"), "matcha-dark"),
         (json!("oled"), "oled"),
+        (json!("hanami"), "hanami"),
+        (json!("sakura-light"), "sakura-light"),
+        (json!("matcha-light"), "matcha-light"),
+        (json!("chocolat-light"), "chocolat-light"),
+        (json!("daikazoku"), "daikazoku"),
         (json!("light"), "hanami"),
         (json!("trans"), "hanami"),
         (json!("slime"), "dango-dark"),

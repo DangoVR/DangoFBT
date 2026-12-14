@@ -117,9 +117,10 @@ pub(super) const DEFAULT_PREFERENCE_KEYS: [&str; 4] =
 pub(super) fn normalized_preference(key: &str, value: JsonValue) -> JsonValue {
     match key {
         "themeId" => match value.as_str().map(str::trim) {
-            Some("dango-dark" | "hanami" | "daikazoku" | "oled") => {
-                JsonValue::String(value.as_str().unwrap_or("dango-dark").trim().to_owned())
-            }
+            Some(
+                id @ ("dango-dark" | "chocolat-dark" | "sakura-dark" | "matcha-dark" | "oled"
+                | "hanami" | "sakura-light" | "matcha-light" | "chocolat-light" | "daikazoku"),
+            ) => JsonValue::String(id.to_owned()),
             Some("light" | "trans") => json!("hanami"),
             _ => json!("dango-dark"),
         },

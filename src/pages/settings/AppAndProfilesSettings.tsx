@@ -421,9 +421,15 @@ export function ProfilesSettings(props: SettingsFormProps) {
 
 const themeTitles: Record<SlimeThemeId, string> = {
   "dango-dark": "Midnight Dango",
+  "chocolat-dark": "Chocolat Plum",
+  "sakura-dark": "Yozakura",
+  "matcha-dark": "Uji Matcha",
+  oled: "OLED Black",
   hanami: "Hanami Dango",
+  "sakura-light": "Sakura Bloom",
+  "matcha-light": "Matcha Latte",
+  "chocolat-light": "Chocolat Cream",
   daikazoku: "Dango Daikazoku",
-  oled: "OLED Night",
 };
 const themeList = (Object.keys(SLIMEVR_THEMES) as SlimeThemeId[]).map((id) => ({
   id,

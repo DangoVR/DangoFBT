@@ -62,7 +62,7 @@ function palette(colors: Palette, appearance: "light" | "dark" = "dark") {
   return { appearance, colors: tokens };
 }
 
-/** DangoFBT's four original user-selectable palettes. */
+/** DangoFBT's ten user-selectable palettes (5 dark + 5 light, all WCAG AA verified). */
 export const SLIMEVR_THEMES = {
   "dango-dark": palette({
     background: "#21252B", foreground: "#FFF9F2", surface: "#2A3038",
@@ -72,22 +72,30 @@ export const SLIMEVR_THEMES = {
     success: "#7ED99A", warning: "#FFE07D", special: "#FFB7C5", scrim: "#0C0E12",
     lock: "#F5B749", assignLeft: "#5AC8FA", assignRight: "#FF6B8B",
   }),
-  hanami: palette({
-    background: "#FFF9F2", foreground: "#21252B", surface: "#FFFDF6",
-    primary: "#128080", primaryForeground: "#FFFDF6", secondary: "#E8DDD2",
-    muted: "#F4EAE0", mutedForeground: "#555D69", accent: "#FADCE3",
-    destructive: "#C42B4F", input: "#6C7480", ring: "#128080",
-    success: "#3B7A33", warning: "#8F6200", special: "#C73860", scrim: "#FFFDF6",
-    lock: "#B4690E", assignLeft: "#1472B8", assignRight: "#C93B6B",
-  }, "light"),
-  daikazoku: palette({
-    background: "#F6F3FA", foreground: "#232230", surface: "#FFFDF9",
-    primary: "#C2416E", primaryForeground: "#FFFDF9", secondary: "#E0D8EE",
-    muted: "#ECE6F5", mutedForeground: "#57556B", accent: "#DCEBFA",
-    destructive: "#BE254A", input: "#6A6782", ring: "#2B6CB0",
-    success: "#2B7A56", warning: "#8A6500", special: "#7557A6", scrim: "#FAF8FD",
-    lock: "#B4690E", assignLeft: "#2B74B8", assignRight: "#C2416E",
-  }, "light"),
+  "chocolat-dark": palette({
+    background: "#1A151B", foreground: "#F2EAF0", surface: "#231C24",
+    primary: "#E89CB8", primaryForeground: "#1E1019", secondary: "#3D2E3F",
+    muted: "#141015", mutedForeground: "#B29EB0", accent: "#3E293B",
+    destructive: "#FF7597", input: "#7A627C", ring: "#E89CB8",
+    success: "#86D99E", warning: "#F7D47A", special: "#D8A6E8", scrim: "#0C090D",
+    lock: "#F2B65A", assignLeft: "#7CC4FA", assignRight: "#F28BB2",
+  }),
+  "sakura-dark": palette({
+    background: "#22191E", foreground: "#FFF4F7", surface: "#2C2127",
+    primary: "#FF8FB1", primaryForeground: "#240D15", secondary: "#45323C",
+    muted: "#191216", mutedForeground: "#C2A3B0", accent: "#4A2736",
+    destructive: "#FF6E8E", input: "#826473", ring: "#FF8FB1",
+    success: "#85D99F", warning: "#FFE082", special: "#FFD1E0", scrim: "#100B0E",
+    lock: "#F5B756", assignLeft: "#72C8FA", assignRight: "#FF8FB1",
+  }),
+  "matcha-dark": palette({
+    background: "#181F1A", foreground: "#F4F9F2", surface: "#212B24",
+    primary: "#95C76A", primaryForeground: "#101B0D", secondary: "#334237",
+    muted: "#121814", mutedForeground: "#A3B8A6", accent: "#2B3F2D",
+    destructive: "#FF7893", input: "#677F6C", ring: "#95C76A",
+    success: "#7CE09B", warning: "#F7DB7C", special: "#FFB7C5", scrim: "#0A0E0B",
+    lock: "#F0B956", assignLeft: "#68C7F0", assignRight: "#FF85A1",
+  }),
   oled: palette({
     background: "#000000", foreground: "#F5F2EC", surface: "#14171C",
     primary: "#28B8B8", primaryForeground: "#071112", secondary: "#242A33",
@@ -96,6 +104,46 @@ export const SLIMEVR_THEMES = {
     success: "#6ED08C", warning: "#F5D36C", special: "#FFB7C5", scrim: "#000000",
     lock: "#F0AE3E", assignLeft: "#5AC8FA", assignRight: "#FF6B8B",
   }),
+  hanami: palette({
+    background: "#FFF9F2", foreground: "#21252B", surface: "#FFFDF6",
+    primary: "#128080", primaryForeground: "#FFFDF6", secondary: "#E8DDD2",
+    muted: "#F4EAE0", mutedForeground: "#555D69", accent: "#FADCE3",
+    destructive: "#C42B4F", input: "#6C7480", ring: "#128080",
+    success: "#3B7A33", warning: "#8F6200", special: "#C73860", scrim: "#FFFDF6",
+    lock: "#B4690E", assignLeft: "#1472B8", assignRight: "#C93B6B",
+  }, "light"),
+  "sakura-light": palette({
+    background: "#FFF5F8", foreground: "#2B1B22", surface: "#FFFBFD",
+    primary: "#C43464", primaryForeground: "#FFFBFD", secondary: "#EFD6DF",
+    muted: "#F9E7EE", mutedForeground: "#6B4F5B", accent: "#FCDCE7",
+    destructive: "#BF264C", input: "#876775", ring: "#C43464",
+    success: "#327A48", warning: "#8E5E00", special: "#A83B73", scrim: "#FFFBFD",
+    lock: "#B4690E", assignLeft: "#1A6FB5", assignRight: "#C43464",
+  }, "light"),
+  "matcha-light": palette({
+    background: "#F6FAF3", foreground: "#1D281D", surface: "#FCFDFB",
+    primary: "#42732B", primaryForeground: "#FCFDFB", secondary: "#DAE6D3",
+    muted: "#EAF2E4", mutedForeground: "#4C614D", accent: "#DFEDD6",
+    destructive: "#BF2A4E", input: "#667B67", ring: "#42732B",
+    success: "#2F7843", warning: "#8C6000", special: "#BD3B69", scrim: "#FCFDFB",
+    lock: "#A8630D", assignLeft: "#1670B0", assignRight: "#BD3B69",
+  }, "light"),
+  "chocolat-light": palette({
+    background: "#F9F4F8", foreground: "#281D29", surface: "#FDFBFD",
+    primary: "#8F3F6B", primaryForeground: "#FDFBFD", secondary: "#E3D6E4",
+    muted: "#F0E6F0", mutedForeground: "#614E62", accent: "#EEDCEB",
+    destructive: "#BF274E", input: "#7A657C", ring: "#8F3F6B",
+    success: "#2E7A50", warning: "#8C5E00", special: "#764694", scrim: "#FDFBFD",
+    lock: "#A8630D", assignLeft: "#1E6DB2", assignRight: "#9E3C6E",
+  }, "light"),
+  daikazoku: palette({
+    background: "#F6F3FA", foreground: "#232230", surface: "#FFFDF9",
+    primary: "#BD3B69", primaryForeground: "#FFFDF9", secondary: "#E0D8EE",
+    muted: "#ECE6F5", mutedForeground: "#57556B", accent: "#DCEBFA",
+    destructive: "#BE254A", input: "#6A6782", ring: "#2B6CB0",
+    success: "#2B7A56", warning: "#8A6500", special: "#7557A6", scrim: "#FAF8FD",
+    lock: "#B4690E", assignLeft: "#2B74B8", assignRight: "#BD3B69",
+  }, "light"),
 } as const;
 
 export type SlimeThemeId = keyof typeof SLIMEVR_THEMES;
@@ -104,8 +152,8 @@ export const DEFAULT_THEME_ID: SlimeThemeId = "dango-dark";
 
 /** Normalizes current and legacy persisted theme IDs into a valid DangoFBT theme ID. */
 export function normalizeThemeId(raw: unknown): SlimeThemeId {
-  if (raw === "dango-dark" || raw === "hanami" || raw === "daikazoku" || raw === "oled") {
-    return raw;
+  if (typeof raw === "string" && Object.hasOwn(SLIMEVR_THEMES, raw)) {
+    return raw as SlimeThemeId;
   }
   if (raw === "light" || raw === "trans") {
     return "hanami";
@@ -116,9 +164,15 @@ export function normalizeThemeId(raw: unknown): SlimeThemeId {
 /** Multi-band circular swatch previews for the Appearance settings picker. */
 export const THEME_SWATCH_GRADIENTS: Readonly<Record<SlimeThemeId, string>> = {
   "dango-dark": "linear-gradient(135deg, #21252B 0% 45%, #36D9D9 45% 75%, #FFB7C5 75% 100%)",
-  hanami: "linear-gradient(135deg, #FFB7C5 0% 34%, #FFFDF6 34% 67%, #8FAF62 67% 100%)",
-  daikazoku: "linear-gradient(135deg, #F7C1CC 0% 20%, #A5CBEB 20% 40%, #FFF2B2 40% 60%, #C2E5D0 60% 80%, #D7C8E8 80% 100%)",
+  "chocolat-dark": "linear-gradient(135deg, #1A151B 0% 44%, #3E293B 44% 72%, #E89CB8 72% 100%)",
+  "sakura-dark": "linear-gradient(135deg, #22191E 0% 45%, #FF8FB1 45% 78%, #FFE0EA 78% 100%)",
+  "matcha-dark": "linear-gradient(135deg, #181F1A 0% 45%, #95C76A 45% 78%, #E4F2D8 78% 100%)",
   oled: "linear-gradient(135deg, #000000 0% 55%, #28B8B8 55% 82%, #FFB7C5 82% 100%)",
+  hanami: "linear-gradient(135deg, #FFB7C5 0% 34%, #FFFDF6 34% 67%, #8FAF62 67% 100%)",
+  "sakura-light": "linear-gradient(135deg, #FFF5F8 0% 42%, #FCDCE7 42% 72%, #C43464 72% 100%)",
+  "matcha-light": "linear-gradient(135deg, #F6FAF3 0% 42%, #DFEDD6 42% 72%, #42732B 72% 100%)",
+  "chocolat-light": "linear-gradient(135deg, #F9F4F8 0% 42%, #EEDCEB 42% 72%, #8F3F6B 72% 100%)",
+  daikazoku: "linear-gradient(135deg, #F7C1CC 0% 20%, #A5CBEB 20% 40%, #FFF2B2 40% 60%, #C2E5D0 60% 80%, #D7C8E8 80% 100%)",
 };
 
 /** 10-color colorblind-safe DangoFBT telemetry series palette. */

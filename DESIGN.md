@@ -1,17 +1,23 @@
 # DESIGN.md — DangoFBT Native Shell Design System & Motion Inventory
 
-Normative UI specification for **DangoFBT** (by DangoVR). Semantic tokens live in `theme.json` and `src/themes/presets.ts` (4 original WCAG AA-verified DangoFBT palettes), shared controls live in `src/ui/`, and boundary rules (no raw hex in `src/pages/` or `src/ui/`, no direct `nsh/base` or sibling-page internal imports) are enforced by `scripts/check_boundaries.py`.
+Normative UI specification for **DangoFBT** (by DangoVR). Semantic tokens live in `theme.json` and `src/themes/presets.ts` (10 original WCAG AA-verified DangoFBT palettes: 5 dark + 5 light), shared controls live in `src/ui/`, and boundary rules (no raw hex in `src/pages/` or `src/ui/`, no direct `nsh/base` or sibling-page internal imports) are enforced by `scripts/check_boundaries.py`.
 
 ## 1. Color System & Themes
 
-DangoFBT ships 4 original palettes inspired by Hanami Dango and Dango Daikazoku, paired with colorblind-safe Okabe-Ito/Paul Tol telemetry series and adaptive light/dark chart gridlines:
+DangoFBT ships 10 original palettes (5 dark + 5 light) inspired by Hanami Dango, Dango Daikazoku, Chocolat Plum, Sakura, and Uji Matcha, paired with colorblind-safe Okabe-Ito/Paul Tol telemetry series and adaptive light/dark chart gridlines:
 
 | Theme ID | Display Name | Appearance | Role & Surface Direction |
 |---|---|---|---|
 | `dango-dark` *(default)* | Midnight Dango | Dark | Deep charcoal-navy canvas (`#21252B`), cream-ivory ink (`#FFF9F2`), tracking cyan primary (`#36D9D9`), sakura pink accent/special (`#FFB7C5`), coral destructive (`#FF6B8B`). |
+| `chocolat-dark` | Chocolat Plum | Dark | Deep warm plum-charcoal canvas (`#1A151B`), plum-slate cards (`#231C24`), soft plum selection wash (`#3E293B`), muted plum-pink primary (`#E89CB8`), warm lilac-ivory ink (`#F2EAF0`). |
+| `sakura-dark` | Yozakura | Dark | Warm night-sakura charcoal canvas (`#22191E`), soft rose-slate cards (`#2C2127`), luminous sakura pink primary (`#FF8FB1`), warm blush-white ink (`#FFF4F7`). |
+| `matcha-dark` | Uji Matcha | Dark | Deep tea-slate dark green canvas (`#181F1A`), forest-slate cards (`#212B24`), tender matcha green primary (`#95C76A`), crisp mint-ivory ink (`#F4F9F2`). |
+| `oled` | OLED Black | Dark | True black canvas (`#000000`) with low-glare surfaces (`#14171C`) and restrained teal highlights (`#28B8B8`) for headset/VR viewing. |
 | `hanami` | Hanami Dango | Light | Warm cream-ivory canvas (`#FFF9F2`), deep charcoal ink (`#21252B`), deep teal primary (`#128080`), soft sakura accent wash (`#FADCE3`). |
-| `daikazoku` | Dango Daikazoku | Light | Soft pastel lavender-ivory canvas (`#F6F3FA`), ink (`#232230`), berry-rose primary (`#C2416E`), sky-blue accent wash (`#DCEBFA`). |
-| `oled` | OLED Night | Dark | True black canvas (`#000000`) with low-glare surfaces (`#14171C`) and restrained teal highlights (`#28B8B8`) for headset/VR viewing. |
+| `sakura-light` | Sakura Bloom | Light | Soft sakura-blush canvas (`#FFF5F8`), deep plum-charcoal ink (`#2B1B22`), cherry-sakura primary (`#C43464`), sakura petal accent wash (`#FCDCE7`). |
+| `matcha-light` | Matcha Latte | Light | Soft tea-cream canvas (`#F6FAF3`), deep forest ink (`#1D281D`), deep matcha primary (`#42732B`), soft matcha milk accent wash (`#DFEDD6`). |
+| `chocolat-light` | Chocolat Cream | Light | Soft taro-cream canvas (`#F9F4F8`), deep plum ink (`#281D29`), plum-berry primary (`#8F3F6B`), soft lavender-plum accent wash (`#EEDCEB`). |
+| `daikazoku` | Dango Daikazoku | Light | Soft pastel lavender-ivory canvas (`#F6F3FA`), ink (`#232230`), berry-rose primary (`#BD3B69`), sky-blue accent wash (`#DCEBFA`). |
 
 - **Legacy theme migration**: Persisted `ui_preferences.json` or imported official configs normalize automatically via `normalizeThemeId(...)` (`light` / `trans` → `hanami`, `oled` → `oled`, all other legacy IDs such as `slime` / `space` / `fox` → `dango-dark`).
 - **Status independence**: Brand colors never convey connection health alone; connected, sleeping, disconnected, error, and left/right limb indicators always combine distinct icons/labels with high-contrast semantic tokens.

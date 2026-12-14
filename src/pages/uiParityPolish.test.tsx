@@ -562,11 +562,14 @@ test("scaledTypeTokens and applySlimeTheme round scaled font tokens and apply CJ
   expect(token("type-sm")).toBe(14);
 
   expect(DEFAULT_THEME_ID).toBe("dango-dark");
-  expect(Object.keys(SLIMEVR_THEMES)).toEqual(["dango-dark", "hanami", "daikazoku", "oled"]);
-  expect(normalizeThemeId("dango-dark")).toBe("dango-dark");
-  expect(normalizeThemeId("hanami")).toBe("hanami");
-  expect(normalizeThemeId("daikazoku")).toBe("daikazoku");
-  expect(normalizeThemeId("oled")).toBe("oled");
+  const expectedThemes = [
+    "dango-dark", "chocolat-dark", "sakura-dark", "matcha-dark", "oled",
+    "hanami", "sakura-light", "matcha-light", "chocolat-light", "daikazoku",
+  ];
+  expect(Object.keys(SLIMEVR_THEMES)).toEqual(expectedThemes);
+  for (const id of expectedThemes) {
+    expect(normalizeThemeId(id)).toBe(id);
+  }
   expect(normalizeThemeId("light")).toBe("hanami");
   expect(normalizeThemeId("trans")).toBe("hanami");
   expect(normalizeThemeId("slime")).toBe("dango-dark");
