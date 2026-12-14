@@ -293,7 +293,7 @@ fn place_mount(
     let half_depth = case_size_m(mount.model)[2] * 0.5;
     let (sin, cos) = mount.yaw_deg.to_radians().sin_cos();
     if matches!(bone, LeftFoot | RightFoot) {
-        // The tongue's crown is measured from the toe plane, not the ankle.
+        // The instep is measured from the toe plane, not the ankle.
         let length = (-dot(span, up)).max(0.0);
         let contact = add(
             add(state.head.0, scale(up, -0.42 * length)),
@@ -311,18 +311,31 @@ fn place_mount(
     }
 
     let outward = add(scale(right, -sin), scale(back, cos));
-    // Cross sections of body.glb at the strap, in the fitted mesh's girth units.
-    // The spine lies nearer the back than the sternum or the front of the belt.
-    let torso = |side: f32, rear: f32, front: f32| {
-        side * sin * sin + (if cos >= 0.0 { rear } else { front }) * cos * cos
+    // Each strap section joins front and back half-ellipses at the spine.
+    let section = |side: f32, rear: f32, front: f32| {
+        let depth = if cos >= 0.0 { rear } else { front };
+        (side * sin).hypot(depth * cos)
     };
+    if bone == Head {
+        // The widest locks sit lower than the brow and forward of the head pivot.
+        let size = p.stature.sqrt().sqrt();
+        let anchor = add(
+            add(state.head.0, scale(up, 0.100 * cos * cos * size)),
+            scale(back, -0.018 * sin * sin * size),
+        );
+        let radius = section(0.1086, 0.126, 0.168) * size;
+        return MountPlacement {
+            center: add(anchor, scale(outward, radius + half_depth)),
+            outward,
+            up,
+        };
+    }
     let (fraction, radius) = match bone {
-        Head => (0.5, 0.14 * p.stature),
-        UpperChest => (0.5, torso(0.15, 0.108, 0.116) * p.shoulders),
-        LowerChest => (0.5, torso(0.148, 0.093, 0.145) * p.shoulders),
-        UpperWaist => (0.5, torso(0.13, 0.075, 0.142) * p.hips),
-        LowerWaist => (0.5, torso(0.118, 0.068, 0.119) * p.hips),
-        Hip => (-0.55, torso(0.17, 0.072, 0.134) * p.hips),
+        UpperChest => (0.5, section(0.130, 0.080, 0.106) * p.shoulders),
+        LowerChest => (0.5, section(0.126, 0.078, 0.123) * p.shoulders),
+        UpperWaist => (0.5, section(0.106, 0.064, 0.099) * p.hips),
+        LowerWaist => (0.5, section(0.120, 0.067, 0.096) * p.hips),
+        Hip => (-0.55, section(0.132, 0.067, 0.096) * p.hips),
         LeftUpperLeg | RightUpperLeg => (0.78, 0.072 * p.hips),
         LeftLowerLeg | RightLowerLeg => {
             // The mesh narrows above the ankle and is centered 8 mm toward the outside.
@@ -330,7 +343,7 @@ fn place_mount(
             (0.75, (0.041 + 0.008 * lateral) * p.hips)
         }
         LeftShoulder | RightShoulder => (0.5, 0.09 * p.stature),
-        // Distance to the tangent plane of each elliptical sleeve, after profile scaling.
+        // Distance to the tangent plane of each arm after profile scaling.
         LeftUpperArm | RightUpperArm => {
             (0.72, (0.046 * sin).hypot(0.048 * cos) * 0.87 * p.shoulders)
         }
@@ -796,11 +809,26 @@ mod tests {
         use Bone::*;
         let pose = t_pose();
         let p = Proportions::new(&pose, REFERENCE_HEIGHT_M);
-        let chest = place_mount(&pose, UpperChest, hid(180.0), &p);
-        let belt = place_mount(&pose, Hip, hid(0.0), &p);
-        assert!((-0.13..-0.12).contains(&chest.center[2]));
-        assert!((0.075..0.09).contains(&belt.center[2]));
-        assert!(belt.center[1] > pose.bones[Hip.index()].head.0[1]);
+        for (bone, front, back, side) in [
+            (Head, 0.168, 0.126, 0.1086),
+            (UpperChest, 0.106, 0.080, 0.130),
+            (LowerChest, 0.123, 0.078, 0.126),
+            (UpperWaist, 0.099, 0.064, 0.106),
+            (LowerWaist, 0.096, 0.067, 0.120),
+            (Hip, 0.096, 0.067, 0.132),
+        ] {
+            let head = pose.bones[bone.index()].head.0;
+            for (yaw, distance) in [(180.0, front), (0.0, back), (90.0, side)] {
+                let case = place_mount(&pose, bone, hid(yaw), &p);
+                let contact = math::sub(case.center, math::scale(case.outward, 0.005));
+                assert_near(math::dot(math::sub(contact, head), case.outward), distance);
+                if bone == Hip {
+                    assert!(contact[1] > head[1]);
+                } else if bone == Head && yaw != 90.0 {
+                    assert_near(contact[1] - head[1], 0.100);
+                }
+            }
+        }
         for (bone, yaw) in [(LeftUpperLeg, 120.0), (RightUpperLeg, -120.0)] {
             let thigh = place_mount(&pose, bone, hid(yaw), &p);
             let state = pose.bones[bone.index()];
