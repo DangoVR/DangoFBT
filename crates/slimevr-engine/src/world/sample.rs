@@ -1396,6 +1396,13 @@ impl World {
             {
                 pending_bits |= crate::CHECKLIST_STEAMVR_DISCONNECTED_BIT;
             }
+            if driver_connected
+                && self.profiles.settings.driver_tracker_output()
+                && self.profiles.settings.vrchat_osc_enabled()
+            {
+                enabled_bits |= crate::CHECKLIST_STEAMVR_OSC_TRACKERS_BIT;
+                pending_bits |= crate::CHECKLIST_STEAMVR_OSC_TRACKERS_BIT;
+            }
             if self.host_checklist.standable_installed
                 && !self
                     .profiles

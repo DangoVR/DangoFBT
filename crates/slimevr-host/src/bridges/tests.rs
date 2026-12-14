@@ -375,6 +375,7 @@ fn vrchat_avatar_rejects_malformed_messages_and_separates_sources() {
                 address: path.into(),
                 args,
             }),
+            1,
         )
     };
     let id = || vec![OscArg::String("avtr_A".into())];
@@ -399,20 +400,20 @@ fn vrchat_avatar_rejects_malformed_messages_and_separates_sources() {
     ] {
         send(second, "/avatar/change", args);
     }
-    assert_eq!(state.avatar(), (Some("avtr_A".into()), Some(1.5)));
+    assert_eq!(state.avatar(1), (Some("avtr_A".into()), Some(1.5), None));
     send(second, "/avatar/eyeheight", vec![OscArg::Float(1.7)]);
-    assert_eq!(state.avatar(), (None, Some(1.7)));
+    assert_eq!(state.avatar(1), (None, Some(1.7), None));
     state.upsert_discovered_target("one".into(), "Client A".into(), first, 100);
     state.upsert_discovered_target("two".into(), "Client B".into(), second, 100);
-    assert_eq!(state.avatar(), (None, None));
+    assert_eq!(state.avatar(1), (None, None, None));
     send(first, "/avatar/change", id());
     send(second, "/avatar/eyeheight", vec![OscArg::Float(1.8)]);
-    assert_eq!(state.avatar(), (Some("avtr_A".into()), None));
+    assert_eq!(state.avatar(1), (Some("avtr_A".into()), None, None));
     state.select_target("two").unwrap();
-    assert_eq!(state.avatar(), (None, None));
+    assert_eq!(state.avatar(1), (None, None, None));
     send(second, "/avatar/change", id());
     state.remove_discovered_target("two");
-    assert_eq!(state.avatar(), (None, None));
+    assert_eq!(state.avatar(1), (None, None, None));
     state.set_local_ip("192.168.1.2".parse().unwrap());
     state.upsert_discovered_target(
         "one".into(),
@@ -421,7 +422,7 @@ fn vrchat_avatar_rejects_malformed_messages_and_separates_sources() {
         110,
     );
     send(first, "/avatar/change", id());
-    assert_eq!(state.avatar(), (Some("avtr_A".into()), None));
+    assert_eq!(state.avatar(1), (Some("avtr_A".into()), None, None));
     state.upsert_discovered_target(
         "one".into(),
         "Client A".into(),
@@ -429,11 +430,93 @@ fn vrchat_avatar_rejects_malformed_messages_and_separates_sources() {
         120,
     );
     send(first, "/avatar/change", id());
-    assert_eq!(state.avatar(), (None, None));
+    assert_eq!(state.avatar(1), (None, None, None));
     state.set_started(9001, first, false);
     send("192.168.1.3:9000".parse().unwrap(), "/avatar/change", id());
-    assert_eq!(state.avatar(), (None, None));
+    assert_eq!(state.avatar(1), (None, None, None));
     assert_eq!(state.current_output(), Some(first));
+}
+
+#[test]
+fn vrchat_wrist_distance_requires_fresh_synchronized_poses_from_one_avatar() {
+    let state = VrchatOscSharedState::default();
+    let first = "127.0.0.1:9010".parse().unwrap();
+    let second = "127.0.0.1:9020".parse().unwrap();
+    state.set_started(9001, first, true);
+    let send = |source, path: &str, args, at| {
+        state.ingest_avatar(
+            source,
+            &OscPacket::Message(OscMessage {
+                address: path.into(),
+                args,
+            }),
+            at,
+        );
+    };
+    let left = "/tracking/vrsystem/leftwrist/pose";
+    let right = "/tracking/vrsystem/rightwrist/pose";
+    let pose = || vec![OscArg::Float(0.0); 6];
+    let distance = |now| state.avatar(now).2;
+    send(first, left, pose(), 1);
+    for args in [
+        vec![OscArg::Float(0.0); 5],
+        vec![OscArg::Float(0.0); 7],
+        vec![OscArg::Int(0); 6],
+    ] {
+        send(first, right, args, 2);
+        assert_eq!(distance(2), None);
+    }
+    for i in 0..6 {
+        let mut args = pose();
+        args[i] = OscArg::Float(f32::NAN);
+        send(first, right, args, 2);
+        assert_eq!(distance(2), None);
+    }
+    send(second, right, pose(), 3);
+    assert_eq!(distance(3), None);
+    send(second, left, pose(), 104);
+    assert_eq!(distance(104), None);
+    send(second, right, pose(), 204);
+    assert_eq!(distance(604), Some(0.0));
+    assert_eq!(distance(605), None);
+    send(second, left, pose(), 606);
+    send(
+        second,
+        "/avatar/change",
+        vec![OscArg::String("avtr_A".into())],
+        607,
+    );
+    send(second, right, pose(), 608);
+    assert_eq!(distance(608), None);
+    send(second, left, pose(), 609);
+    assert_eq!(distance(609), Some(0.0));
+    let message = |path: &str, args| {
+        OscPacket::Message(OscMessage {
+            address: path.into(),
+            args,
+        })
+    };
+    state.ingest_avatar(
+        second,
+        &OscPacket::Bundle(osc::OscBundle {
+            timetag: 1,
+            contents: vec![
+                message(left, pose()),
+                message("/avatar/change", vec![OscArg::String("avtr_B".into())]),
+                message(right, pose()),
+            ],
+        }),
+        610,
+    );
+    assert_eq!(distance(610), None);
+    state.reset(true, false);
+    send(second, left, pose(), 610);
+    assert_eq!(distance(610), None);
+    state.upsert_discovered_target("one".into(), "Client A".into(), first, 611);
+    state.upsert_discovered_target("two".into(), "Client B".into(), second, 611);
+    send(second, left, pose(), 612);
+    send(second, right, pose(), 612);
+    assert_eq!(distance(612), None);
 }
 
 #[test]

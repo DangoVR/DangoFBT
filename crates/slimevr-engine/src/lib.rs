@@ -47,6 +47,8 @@ use slimevr_state::{
 pub const CHECKLIST_STEAMVR_DISCONNECTED_BIT: u32 = 1 << 12;
 /// Bit in `checklist_bits` / `ChecklistSnapshot` representing desktop `STANDABLE_INSTALLED`.
 pub const CHECKLIST_STANDABLE_INSTALLED_BIT: u32 = 1 << 13;
+/// Desktop-only warning for concurrent SteamVR and OSC tracker outputs.
+pub const CHECKLIST_STEAMVR_OSC_TRACKERS_BIT: u32 = 1 << 14;
 
 /// Host-evaluated OS and external-bridge facts consumed by the tracking checklist.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,9 +85,9 @@ impl Default for HostChecklistFacts {
 /// Rich checklist evaluation details projected alongside [`slimevr_state::OverviewSnapshot`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ChecklistSnapshot {
-    /// Bitmask of enabled steps (bits 0..12 = `ChecklistStep::ALL`, bit 12 = `STEAMVR_DISCONNECTED`, bit 13 = `STANDABLE_INSTALLED`).
+    /// Enabled steps: bits 0..=11 are `ChecklistStep::ALL`, 12..=14 are desktop checks.
     pub enabled_bits: u32,
-    /// Bitmask of pending (`enabled && !valid && !muted`) steps across bits 0..=13.
+    /// Bitmask of pending (`enabled && !valid && !muted`) steps across bits 0..=14.
     pub pending_bits: u32,
     /// Connected public network adapter names when `NetworkProfilePublic` is invalid.
     pub public_adapters: Box<[Box<str>]>,

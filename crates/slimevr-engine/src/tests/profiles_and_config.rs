@@ -209,6 +209,50 @@ fn host_checklist_facts_and_hand_driver_routing_drive_checklist_snapshot() {
 }
 
 #[test]
+fn concurrent_tracker_warning_requires_live_desktop_driver_and_both_outputs() {
+    use crate::{AsyncOutcome, CHECKLIST_STEAMVR_OSC_TRACKERS_BIT as BIT, HostChecklistFacts};
+
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(16, 4);
+    let driver = channel(2, 0);
+    let host = |desktop_steamvr_supported| {
+        WorldInput::AsyncCompleted(AsyncOutcome::HostChecklistUpdated(HostChecklistFacts {
+            desktop_steamvr_supported,
+            ..Default::default()
+        }))
+    };
+    let setting = |ticket, key: &str, value: &str| {
+        command(
+            ticket,
+            Command::SetEngineSetting {
+                key: key.into(),
+                json: value.into(),
+            },
+        )
+    };
+    for (at, input, expected) in [
+        (1, host(true), false),
+        (2, open(driver, TransportOrigin::Driver), false),
+        (3, setting(1, "vrcEnabled", "true"), true),
+        (4, setting(2, "vrcAvatarInfo", "false"), true),
+        (5, setting(3, "driverTrackerOutput", "false"), false),
+        (6, setting(4, "driverTrackerOutput", "true"), true),
+        (7, setting(5, "driverEnabled", "false"), false),
+        (8, setting(6, "driverEnabled", "true"), true),
+        (9, host(false), false),
+        (10, host(true), true),
+        (11, close(driver), false),
+    ] {
+        admit(&mut ring, at, input);
+        core.advance(ring.seal(ms(at)), &mut out);
+        let (overview, checklist) = core.project_overview_and_checklist();
+        assert_eq!(overview.checklist_bits & BIT != 0, expected, "tick {at}");
+        assert_eq!(checklist.enabled_bits & BIT != 0, expected, "tick {at}");
+    }
+}
+
+#[test]
 fn reset_settings_restores_default_profiles_and_values() {
     let mut core = engine();
     let mut out = Collect::default();

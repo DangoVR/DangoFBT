@@ -26,18 +26,18 @@ const NODE_LEFT_WRIST: &str = r#"{"FULL_PATH":"/tracking/vrsystem/leftwrist","AC
 const NODE_RIGHT_WRIST_POSE: &str =
     r#"{"FULL_PATH":"/tracking/vrsystem/rightwrist/pose","ACCESS":2,"TYPE":"ffffff"}"#;
 const NODE_RIGHT_WRIST: &str = r#"{"FULL_PATH":"/tracking/vrsystem/rightwrist","ACCESS":0,"CONTENTS":{"pose":{"FULL_PATH":"/tracking/vrsystem/rightwrist/pose","ACCESS":2,"TYPE":"ffffff"}}}"#;
-const NODE_VRSYSTEM: &str = r#"{"FULL_PATH":"/tracking/vrsystem","ACCESS":0,"CONTENTS":{"head":{"FULL_PATH":"/tracking/vrsystem/head","ACCESS":0,"CONTENTS":{"pose":{"FULL_PATH":"/tracking/vrsystem/head/pose","ACCESS":2,"TYPE":"ffffff"}}},"leftwrist":{"FULL_PATH":"/tracking/vrsystem/leftwrist","ACCESS":0,"CONTENTS":{"pose":{"FULL_PATH":"/tracking/vrsystem/leftwrist/pose","ACCESS":2,"TYPE":"ffffff"}}},"rightwrist":{"FULL_PATH":"/tracking/vrsystem/rightwrist","ACCESS":0,"CONTENTS":{"pose":{"FULL_PATH":"/tracking/vrsystem/rightwrist/pose","ACCESS":2,"TYPE":"ffffff"}}}}}"#;
 const NODE_TRACKER_HEAD_POSITION: &str =
     r#"{"FULL_PATH":"/tracking/trackers/head/position","ACCESS":2,"TYPE":"fff"}"#;
 const NODE_TRACKER_HEAD: &str = r#"{"FULL_PATH":"/tracking/trackers/head","ACCESS":0,"CONTENTS":{"position":{"FULL_PATH":"/tracking/trackers/head/position","ACCESS":2,"TYPE":"fff"}}}"#;
 const NODE_TRACKERS: &str = r#"{"FULL_PATH":"/tracking/trackers","ACCESS":0,"CONTENTS":{"head":{"FULL_PATH":"/tracking/trackers/head","ACCESS":0,"CONTENTS":{"position":{"FULL_PATH":"/tracking/trackers/head/position","ACCESS":2,"TYPE":"fff"}}}}}"#;
-const NODE_TRACKING: &str = r#"{"FULL_PATH":"/tracking","ACCESS":0,"CONTENTS":{"vrsystem":{"FULL_PATH":"/tracking/vrsystem","ACCESS":0,"CONTENTS":{"head":{"FULL_PATH":"/tracking/vrsystem/head","ACCESS":0,"CONTENTS":{"pose":{"FULL_PATH":"/tracking/vrsystem/head/pose","ACCESS":2,"TYPE":"ffffff"}}},"leftwrist":{"FULL_PATH":"/tracking/vrsystem/leftwrist","ACCESS":0,"CONTENTS":{"pose":{"FULL_PATH":"/tracking/vrsystem/leftwrist/pose","ACCESS":2,"TYPE":"ffffff"}}},"rightwrist":{"FULL_PATH":"/tracking/vrsystem/rightwrist","ACCESS":0,"CONTENTS":{"pose":{"FULL_PATH":"/tracking/vrsystem/rightwrist/pose","ACCESS":2,"TYPE":"ffffff"}}}}},"trackers":{"FULL_PATH":"/tracking/trackers","ACCESS":0,"CONTENTS":{"head":{"FULL_PATH":"/tracking/trackers/head","ACCESS":0,"CONTENTS":{"position":{"FULL_PATH":"/tracking/trackers/head/position","ACCESS":2,"TYPE":"fff"}}}}}}}"#;
 const NODE_AVATAR_CHANGE: &str = r#"{"FULL_PATH":"/avatar/change","ACCESS":2,"TYPE":"s"}"#;
 const NODE_AVATAR_EYEHEIGHT: &str = r#"{"FULL_PATH":"/avatar/eyeheight","ACCESS":2,"TYPE":"f"}"#;
 const NODE_AVATAR: &str = r#"{"FULL_PATH":"/avatar","ACCESS":0,"CONTENTS":{"change":{"FULL_PATH":"/avatar/change","ACCESS":2,"TYPE":"s"},"eyeheight":{"FULL_PATH":"/avatar/eyeheight","ACCESS":2,"TYPE":"f"}}}"#;
 
 struct AddressSpace {
     root: String,
+    tracking_node: String,
+    vrsystem_node: String,
     avatar_info: bool,
     tracking: bool,
 }
@@ -142,18 +142,54 @@ impl OscQuery {
 
 impl AddressSpace {
     fn new(avatar_info: bool, tracking: bool) -> Self {
-        let root = [
-            r#"{"FULL_PATH":"/","ACCESS":0,"CONTENTS":{"#,
-            if avatar_info { r#""avatar":"# } else { "" },
-            if avatar_info { NODE_AVATAR } else { "" },
-            if avatar_info && tracking { "," } else { "" },
-            if tracking { r#""tracking":"# } else { "" },
-            if tracking { NODE_TRACKING } else { "" },
-            "}}",
-        ]
-        .concat();
+        let group = |path: &str, children: &[(&str, &str)]| {
+            let mut node = format!(r#"{{"FULL_PATH":"{path}","ACCESS":0,"CONTENTS":{{"#);
+            for &(key, value) in children {
+                if value.is_empty() {
+                    continue;
+                }
+                if !node.ends_with('{') {
+                    node.push(',');
+                }
+                node.push('"');
+                node.push_str(key);
+                node.push_str("\":");
+                node.push_str(value);
+            }
+            node.push_str("}}");
+            node
+        };
+        let (vrsystem_node, tracking_node) = if avatar_info || tracking {
+            let system = group(
+                "/tracking/vrsystem",
+                &[
+                    ("head", if tracking { NODE_HEAD } else { "" }),
+                    ("leftwrist", NODE_LEFT_WRIST),
+                    ("rightwrist", NODE_RIGHT_WRIST),
+                ],
+            );
+            let node = group(
+                "/tracking",
+                &[
+                    ("vrsystem", &system),
+                    ("trackers", if tracking { NODE_TRACKERS } else { "" }),
+                ],
+            );
+            (system, node)
+        } else {
+            (String::new(), String::new())
+        };
+        let root = group(
+            "/",
+            &[
+                ("avatar", if avatar_info { NODE_AVATAR } else { "" }),
+                ("tracking", &tracking_node),
+            ],
+        );
         Self {
             root,
+            tracking_node,
+            vrsystem_node,
             avatar_info,
             tracking,
         }
@@ -166,15 +202,16 @@ impl AddressSpace {
             "/avatar" if self.avatar_info => Some(NODE_AVATAR),
             "/avatar/change" if self.avatar_info => Some(NODE_AVATAR_CHANGE),
             "/avatar/eyeheight" if self.avatar_info => Some(NODE_AVATAR_EYEHEIGHT),
-            _ if !self.tracking => None,
-            "/tracking" => Some(NODE_TRACKING),
-            "/tracking/vrsystem" => Some(NODE_VRSYSTEM),
-            "/tracking/vrsystem/head" => Some(NODE_HEAD),
-            "/tracking/vrsystem/head/pose" => Some(NODE_HEAD_POSE),
+            _ if !self.avatar_info && !self.tracking => None,
+            "/tracking" => Some(&self.tracking_node),
+            "/tracking/vrsystem" => Some(&self.vrsystem_node),
             "/tracking/vrsystem/leftwrist" => Some(NODE_LEFT_WRIST),
             "/tracking/vrsystem/leftwrist/pose" => Some(NODE_LEFT_WRIST_POSE),
             "/tracking/vrsystem/rightwrist" => Some(NODE_RIGHT_WRIST),
             "/tracking/vrsystem/rightwrist/pose" => Some(NODE_RIGHT_WRIST_POSE),
+            _ if !self.tracking => None,
+            "/tracking/vrsystem/head" => Some(NODE_HEAD),
+            "/tracking/vrsystem/head/pose" => Some(NODE_HEAD_POSE),
             "/tracking/trackers" => Some(NODE_TRACKERS),
             "/tracking/trackers/head" => Some(NODE_TRACKER_HEAD),
             "/tracking/trackers/head/position" => Some(NODE_TRACKER_HEAD_POSITION),
@@ -862,8 +899,9 @@ mod tests {
         assert!(!is_host_info_request("/tracking?HOST_INFO"));
 
         let nodes = AddressSpace::new(false, true);
-        assert_eq!(nodes.lookup("/tracking"), Some(NODE_TRACKING));
-        assert_eq!(nodes.lookup("/tracking/"), Some(NODE_TRACKING));
+        let tracking = nodes.lookup("/tracking").unwrap();
+        assert!(tracking.contains(NODE_TRACKERS));
+        assert_eq!(nodes.lookup("/tracking/"), Some(tracking));
         assert_eq!(
             nodes.lookup("/tracking/vrsystem/head/pose"),
             Some(NODE_HEAD_POSE)
@@ -885,10 +923,25 @@ mod tests {
             let nodes = AddressSpace::new(avatar, tracking);
             let root = nodes.lookup("/").unwrap();
             assert_eq!(root.contains("/avatar"), avatar);
-            assert_eq!(root.contains("/tracking"), tracking);
+            assert_eq!(root.contains("/tracking"), avatar || tracking);
             assert!(!root.contains("VALUE"));
             assert_eq!(nodes.lookup("/avatar/"), avatar.then_some(NODE_AVATAR));
-            assert_eq!(nodes.lookup("/tracking").is_some(), tracking);
+            assert_eq!(nodes.lookup("/tracking").is_some(), avatar || tracking);
+            assert_eq!(root.contains(NODE_HEAD), tracking);
+            assert_eq!(root.contains(NODE_TRACKERS), tracking);
+            assert_eq!(nodes.lookup("/tracking/trackers").is_some(), tracking);
+            for (path, pose) in [
+                ("/tracking/vrsystem/leftwrist/pose", NODE_LEFT_WRIST_POSE),
+                ("/tracking/vrsystem/rightwrist/pose", NODE_RIGHT_WRIST_POSE),
+            ] {
+                assert_eq!(nodes.lookup(path), (avatar || tracking).then_some(pose));
+                for parent in ["/", "/tracking", "/tracking/vrsystem"] {
+                    assert_eq!(
+                        nodes.lookup(parent).is_some_and(|n| n.contains(pose)),
+                        avatar || tracking
+                    );
+                }
+            }
             assert_eq!(
                 nodes.lookup("/tracking/vrsystem/head/pose").is_some(),
                 tracking

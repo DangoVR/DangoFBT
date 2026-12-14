@@ -218,10 +218,10 @@ impl EngineHandle {
             .expect("vrc osc error lock poisoned")
             .as_deref()
             .map(str::to_owned);
-        let (avatar_id, avatar_eye_height_m) = if settings.vrchat_avatar_info() {
-            self.inner.vrc_osc.avatar()
+        let (avatar_id, avatar_eye_height_m, wrist_distance_m) = if settings.vrchat_avatar_info() {
+            self.inner.vrc_osc.avatar(now_ms)
         } else {
-            (None, None)
+            (None, None, None)
         };
         let target = self.inner.vrc_osc.effective_output();
         let discovered_targets = self.inner.vrc_osc.snapshot_discovered_targets();
@@ -284,6 +284,7 @@ impl EngineHandle {
             enabled,
             avatar_id,
             avatar_eye_height_m,
+            wrist_distance_m,
             input_state,
             input_port: (port != 0).then_some(port),
             input_error,

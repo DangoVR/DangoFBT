@@ -1,6 +1,6 @@
 import { computed, Scroll, signal, Text, View } from "nsh";
 import { DOCS_LINKS } from "../../brand";
-import { getPlatformCapabilities } from "../../lib/platformCapabilities";
+import { getPlatformCapabilities, supportsSteamVrOutputs } from "../../lib/platformCapabilities";
 import type { AppRouter, Bone, Translate } from "../../store";
 import { Button, Card, Checkbox, Dialog, Icon, IconButton, RichLocalizedText, Select, Switch, Tooltip, type IconName } from "../../ui";
 import {
@@ -160,10 +160,10 @@ interface OutputPrompt {
 }
 
 function createOutputGuard(props: SettingsFormProps, form: SettingsForm) {
-  const desktop = getPlatformCapabilities().steamvr;
+  const steamVr = supportsSteamVrOutputs();
   const pending = signal<OutputPrompt | null>(null);
   const automatic = () => form.value("automaticRouting") !== false;
-  const driver = () => desktop && form.value("driverEnabled") && form.value("driverTrackerOutput");
+  const driver = () => steamVr && form.value("driverEnabled") && form.value("driverTrackerOutput");
   const both = () => driver() && form.value("vrcEnabled");
   const overlap = () => props.settings?.manualTrackerOverlap?.() === true;
 
@@ -174,7 +174,7 @@ function createOutputGuard(props: SettingsFormProps, form: SettingsForm) {
   function toggle(key: OutputSwitch, next: boolean) {
     const secondOutput = key === "vrcEnabled"
       ? driver()
-      : desktop && form.value("vrcEnabled") && form.value(key === "driverEnabled" ? "driverTrackerOutput" : "driverEnabled");
+      : steamVr && form.value("vrcEnabled") && form.value(key === "driverEnabled" ? "driverTrackerOutput" : "driverEnabled");
     if (next && secondOutput && (automatic() || overlap())) {
       confirm(() => form.set(key, next), automatic());
     } else {
@@ -204,7 +204,7 @@ function createOutputGuard(props: SettingsFormProps, form: SettingsForm) {
   }
 
   function Notice(props: { shortcuts?: boolean }) {
-    if (!desktop) return null;
+    if (!steamVr) return null;
     return (
       <>
         <If when={both() && (automatic() || overlap())}>
@@ -1269,6 +1269,7 @@ export function VrchatOscSettings(props: IntegrationProps) {
   const t = props.store.t;
   const outputs = createOutputGuard(props, form);
   const eyeHeight = () => props.settings?.vrcOscStatus?.()?.avatarEyeHeightM;
+  const wristDistance = () => props.settings?.vrcOscStatus?.()?.wristDistanceM;
   const manualNetwork = () => form.value("vrcOscQuery") === false;
   const networkModes = computed(() => [
     { value: "auto", title: t("settings-osc-vrchat-status-network-mode-auto") },
@@ -1301,6 +1302,17 @@ export function VrchatOscSettings(props: IntegrationProps) {
                 {eyeHeight() == null ? t("settings-osc-vrchat-waiting") : formatMeters(eyeHeight()!)}
               </Text>
             </View>
+            <View class="flex-row flex-wrap justify-between gap-x-4 gap-y-1">
+              <Text class="text-(length:--type-xs) text-muted-foreground">{t("settings-osc-vrchat-wrist-distance")}</Text>
+              <Text testID="vrc-wrist-distance" class="text-(length:--type-xs) tabular-nums text-foreground">
+                {formatMeters(wristDistance() ?? undefined)}
+              </Text>
+            </View>
+            <If when={wristDistance() == null}>
+              <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">
+                {t("settings-osc-vrchat-wrist-hint")}
+              </Text>
+            </If>
           </View>
         </If>
       </SettingsGroup>

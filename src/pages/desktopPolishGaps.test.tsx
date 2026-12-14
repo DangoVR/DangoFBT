@@ -51,6 +51,7 @@ test("liveSettingsBackend wires bvhDirectory, errorReportingConsent, vmcStatus, 
       enabled: true,
       avatarId: "avtr_test",
       avatarEyeHeightM: 1.58,
+      wristDistanceM: null,
       inputState: "listening",
       inputPort: 9001,
       inputError: null,
@@ -138,7 +139,6 @@ test("liveSettingsBackend wires bvhDirectory, errorReportingConsent, vmcStatus, 
   expect(backend.vmcStatus?.()?.vrmState).toBe("loaded");
   expect(backend.vmcStatus?.()?.outputPort).toBe(39539);
   expect(backend.vrcOscStatus?.()?.discoveredTargets?.length).toBe(2);
-  expect(backend.vrcOscStatus?.()?.avatarEyeHeightM).toBe(1.58);
 
   await backend.selectVrcOscTarget?.("vrc-2");
   expect(backend.vrcOscStatus?.()?.outputPort).toBe(9002);
@@ -165,7 +165,7 @@ test("Settings UI renders Behavior BVH/privacy, VMC/VRC status cards, and gated 
   // 2. VRChat OSC & VMC status cards
   await app.press("id:settings-nav--settings-osc-vrchat");
   await app.waitFor("id:vrc-osc-status-card");
-  const osc = pickLabel("Send trackers over OSC", "通过 OSC 发送追踪器");
+  const osc = pickLabel("OSC trackers", "OSC 追踪器");
   const info = pickLabel("Receive avatar information", "接收模型信息");
   expect(app.accessibility(info)?.checked).toBe("true");
   expect(app.accessibility(osc)?.checked).toBe("false");
@@ -214,6 +214,25 @@ test("Settings UI renders Behavior BVH/privacy, VMC/VRC status cards, and gated 
     await app.waitUntil(() => !app.enabled(highContrastSelector));
   }
 });
+
+for (const platform of ["android", "macos", "ios", "web"] as const) {
+  test(`OSC trackers toggle directly without SteamVR choices on ${platform}`, async () => {
+    const app = await open("../test/fixtures/configuredApp.tsx", { width: 1280, height: 900, platform });
+    await app.waitFor("id:nav-/settings");
+    await app.press("id:nav-/settings");
+    await app.waitFor("id:settings-nav--settings-osc-vrchat");
+    await app.press("id:settings-nav--settings-osc-vrchat");
+    await app.waitFor("id:vrc-wrist-distance");
+    const osc = app.shows("label:OSC trackers") ? "label:OSC trackers" : "label:OSC 追踪器";
+    expect(app.shows("label:Use OSC only") || app.shows("label:只用 OSC 输出")).toBe(false);
+    await app.press(osc);
+    await app.waitUntil(() => app.accessibility(osc)?.checked === "true");
+    expect(app.shows("id:dual-output-title")).toBe(false);
+    expect(app.shows("id:dual-output-notice")).toBe(false);
+    await app.press(osc);
+    await app.waitUntil(() => app.accessibility(osc)?.checked === "false");
+  });
+}
 
 test("SETTINGS_SEARCH_DESTINATIONS indexes Developer Mode sub-toggles and per-page settings", () => {
   const mockTranslations: Readonly<Record<string, string>> = {

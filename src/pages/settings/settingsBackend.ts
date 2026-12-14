@@ -223,6 +223,7 @@ export interface VrcOscStatus {
   readonly enabled: boolean;
   readonly avatarId: string | null;
   readonly avatarEyeHeightM: number | null;
+  readonly wristDistanceM: number | null;
   readonly inputState: "idle" | "ready" | "listening" | "error";
   readonly inputPort: number | null;
   readonly inputError: string | null;

@@ -1,7 +1,7 @@
 import { computed, effect, signal } from "nsh";
 import { DOCS_LINKS } from "../../brand";
 import type { AndroidNotificationPermission } from "../../lib/androidNotifications";
-import { getPlatformCapabilities, type PlatformCapabilities } from "../../lib/platformCapabilities";
+import { getPlatformCapabilities, supportsSteamVrOutputs, type PlatformCapabilities } from "../../lib/platformCapabilities";
 import {
   CHECKLIST_STEPS,
   trackerKeyId,
@@ -37,7 +37,8 @@ export interface ChecklistProps {
 }
 
 export const ANDROID_NOTIFICATION_CHECKLIST_ID = "android-notification-permission" as const;
-export type ChecklistEntryId = ChecklistStepId | typeof ANDROID_NOTIFICATION_CHECKLIST_ID;
+export const STEAMVR_OSC_TRACKERS_ID = "steamvr-osc-trackers" as const;
+export type ChecklistEntryId = ChecklistStepId | typeof ANDROID_NOTIFICATION_CHECKLIST_ID | typeof STEAMVR_OSC_TRACKERS_ID;
 
 export type ChecklistFix = { label: string } & (
   | { kind: "route"; route: RouteId }
@@ -62,9 +63,22 @@ interface StepSpec {
 
 type StepName = Exclude<keyof typeof CHECKLIST_STEPS, "UNKNOWN" | "FIRMWARE_UPDATE">;
 
-// Bits 0..11 match slimevr_state::ChecklistStep::ALL; bits 12..13 match desktop SteamVR/Standable in slimevr_engine.
+// Bits 0..11 match slimevr_state::ChecklistStep::ALL; bits 12..14 match desktop checks in slimevr_engine.
 const STEAMVR_DISCONNECTED_BIT = 1 << 12;
 const STANDABLE_INSTALLED_BIT = 1 << 13;
+const openOscSettings: ChecklistFix = {
+  kind: "route", label: "tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-open", route: "/settings/osc/vrchat",
+};
+const steamVrOscTrackers: ChecklistStepDefinition = {
+  id: STEAMVR_OSC_TRACKERS_ID,
+  bit: 1 << 14,
+  visibility: "when-invalid",
+  title: "tracking_checklist-STEAMVR_OSC_TRACKERS",
+  description: "tracking_checklist-STEAMVR_OSC_TRACKERS-desc",
+  optional: true,
+  ignorable: true,
+  fix: openOscSettings,
+};
 
 const orderedSteps = [
   ["NETWORK_PROFILE_PUBLIC", {
@@ -142,7 +156,7 @@ const orderedSteps = [
   ["VRCHAT_OSC_TRACKING_DISABLED", {
     bit: 1 << 10,
     visibility: "when-invalid",
-    fix: { kind: "route", label: "tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-open", route: "/settings/osc/vrchat" },
+    fix: openOscSettings,
   }],
   ["VRCHAT_SETTINGS", {
     bit: 1 << 11,
@@ -197,7 +211,7 @@ export function setSessionMute(store: EngineStore, step: ChecklistStepDefinition
 
 export type ChecklistMute = "session" | "persistent";
 export type ChecklistStatus = "checking" | "clear" | "required" | "blocked" | "warning";
-export type ChecklistCompletion = "checking" | "complete" | "partial" | "incomplete";
+export type ChecklistCompletion = "checking" | "complete" | "partial" | "review" | "incomplete";
 
 export interface ChecklistStepView {
   step: ChecklistStepDefinition;
@@ -262,10 +276,26 @@ export function readChecklist(props: ChecklistProps) {
 
   const capabilities = props.capabilities ?? getPlatformCapabilities();
 
+  function addSessionWarning(step: ChecklistStepDefinition) {
+    const mute = (session & step.bit) !== 0 ? "session" : null;
+    const row: ChecklistStepView = { step, status: "warning", mute };
+    if (mute) {
+      muted.push(row);
+    } else {
+      active.push(row);
+      remaining += 1;
+      warning ??= row;
+    }
+  }
+
+  if ((bits & steamVrOscTrackers.bit) !== 0 && supportsSteamVrOutputs(capabilities)) {
+    addSessionWarning(steamVrOscTrackers);
+  }
+
   if (capabilities.isAndroid && props.androidNotificationPermission) {
     const perm = props.androidNotificationPermission();
     if (perm === "default" || perm === "denied") {
-      const step: ChecklistStepDefinition = {
+      addSessionWarning({
         id: ANDROID_NOTIFICATION_CHECKLIST_ID,
         bit: ANDROID_NOTIFICATION_PERMISSION_BIT,
         visibility: "when-invalid",
@@ -279,16 +309,7 @@ export function readChecklist(props: ChecklistProps) {
             ? "android-notification-permission-open_settings"
             : "android-notification-permission-request",
         },
-      };
-      const mute: ChecklistMute | null = (session & step.bit) !== 0 ? "session" : null;
-      const row: ChecklistStepView = { step, status: "warning", mute };
-      if (mute) {
-        muted.push(row);
-      } else {
-        active.push(row);
-        remaining += 1;
-        warning ??= row;
-      }
+      });
     }
   }
 
@@ -344,9 +365,9 @@ export function readChecklist(props: ChecklistProps) {
     ? "checking"
     : required !== undefined
       ? "incomplete"
-      : remaining > 0
-        ? "partial"
-        : "complete";
+      : warning?.step === steamVrOscTrackers
+        ? "review"
+        : remaining > 0 ? "partial" : "complete";
 
   return {
     active,
@@ -360,7 +381,7 @@ export function readChecklist(props: ChecklistProps) {
   };
 }
 
-/** Tracks checklist collapsed state, auto-collapsing when complete and auto-expanding when required steps appear. */
+/** Ordinary optional steps preserve the user's choice; a new output warning merits review. */
 export function createChecklistCollapseState(
   completion: () => ChecklistCompletion,
   onAutoChange?: (next: boolean) => void,
@@ -375,7 +396,7 @@ export function createChecklistCollapseState(
     if (nextState === lastState) return;
     const animate = lastState !== null && lastState !== "checking";
     lastState = nextState;
-    const next = nextState === "complete" ? true : nextState === "incomplete" ? false : null;
+    const next = nextState === "complete" ? true : nextState === "incomplete" || nextState === "review" ? false : null;
     if (next === null) return;
     if (animate && current !== next) onAutoChange?.(next);
     current = next;

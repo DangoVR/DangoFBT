@@ -43,6 +43,10 @@ export function getPlatformCapabilities(
   };
 }
 
+export function supportsSteamVrOutputs(caps: PlatformCapabilities = getPlatformCapabilities()): boolean {
+  return caps.steamvr && (caps.os === "windows" || caps.os === "linux");
+}
+
 /** Returns the default Home tracker list layout for the given platform. */
 export function defaultHomeLayout(
   caps: PlatformCapabilities = getPlatformCapabilities(),

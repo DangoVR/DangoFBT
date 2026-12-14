@@ -14,7 +14,7 @@ use slimevr_protocol::osc::{self, OscPacket, vrchat};
 use slimevr_protocol::vmc::{VmcDeviceKind, VmcFrame, VmcMessage, VmcTransform, VrmOffsets};
 use slimevr_state::{BridgeTopology, OscBridgeMode, ResetFeedbackKind};
 
-use super::osc::{vrchat_pose, walk_messages};
+use super::osc::{VrchatOscSharedState, vrchat_pose, walk_messages};
 use super::vmc::{encode_vmc, encode_vmc_init_request, vmc_input_scale};
 use crate::runtime::Control;
 use crate::udp_server::transient;
@@ -178,7 +178,11 @@ impl PoseBridge {
                         } => {
                             engine.record_vrc_osc_input(at);
                             if avatar_info {
-                                engine.vrc_osc().ingest_avatar(address, &packet);
+                                engine.vrc_osc().ingest_avatar(
+                                    address,
+                                    &packet,
+                                    VrchatOscSharedState::stamp_ms(at),
+                                );
                             }
                             if !tracking {
                                 return Ok(true);

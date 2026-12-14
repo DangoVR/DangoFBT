@@ -1,7 +1,7 @@
 import { computed, LayoutAnimation, reduceMotion, Scroll, signal, Text, View } from "nsh";
 import { Button, Icon, IconButton, Progress, RichLocalizedText, Tooltip } from "../../ui";
 import { ChecklistFixButton } from "./ChecklistStepCard";
-import { checklistLinks, readChecklist, setSessionMute, type ChecklistProps } from "./checklist";
+import { checklistLinks, readChecklist, setSessionMute, STEAMVR_OSC_TRACKERS_ID, type ChecklistProps } from "./checklist";
 
 export interface ChecklistSidebarWidgetProps extends ChecklistProps {
   collapsed?: boolean;
@@ -61,23 +61,26 @@ export function ChecklistSidebarWidget(props: ChecklistSidebarWidgetProps) {
               {(row) => {
                 const done = () => row().status === "clear";
                 const next = () => row().step.id === report().next?.step.id;
+                const outputWarning = () => row().step.id === STEAMVR_OSC_TRACKERS_ID;
                 return (
                   <View class="flex-row items-start gap-2.5 py-2">
                     <View class={`size-5 shrink-0 items-center justify-center rounded-full border ${
-                      done() ? "border-primary bg-primary" : next() ? "border-primary bg-card" : "border-border bg-card"
+                      outputWarning() ? "border-warning bg-card" : done() ? "border-primary bg-primary" : next() ? "border-primary bg-card" : "border-border bg-card"
                     }`}>
                       <If when={done()} else={(
-                        <If when={next()}><View class="size-2 rounded-full bg-primary" /></If>
+                        <If when={outputWarning()} else={<If when={next()}><View class="size-2 rounded-full bg-primary" /></If>}>
+                          <Icon name="alert-triangle" size={13} tone="warning" />
+                        </If>
                       )}>
                         <Icon name="check" size={12} tone="primary-foreground" />
                       </If>
                     </View>
                     <View class="min-w-0 flex-1 gap-2">
                       <RichLocalizedText
-                        class={next() ? "text-(length:--type-sm) font-semibold text-foreground" : done() ? "text-(length:--type-sm) text-foreground" : "text-(length:--type-sm) text-muted-foreground"}
+                        class={next() || outputWarning() ? "text-(length:--type-sm) font-semibold text-foreground" : done() ? "text-(length:--type-sm) text-foreground" : "text-(length:--type-sm) text-muted-foreground"}
                         spans={props.store.tRich(row().step.title)}
                       />
-                      <If when={next()}>
+                      <If when={next() || outputWarning()}>
                         <RichLocalizedText
                           class="text-(length:--type-sm) text-muted-foreground"
                           spans={props.store.tRich(row().step.description, row().step.descriptionArgs)}
@@ -91,7 +94,7 @@ export function ChecklistSidebarWidget(props: ChecklistSidebarWidgetProps) {
                             onEnableSteamVrDriver={props.onEnableSteamVrDriver}
                             onDisableSteamVrHands={props.onDisableSteamVrHands}
                             onRequestAndroidNotificationPermission={props.onRequestAndroidNotificationPermission}
-                            primary
+                            primary={!outputWarning()}
                           />
                           <If when={row().step.ignorable}>
                             <Button

@@ -11,6 +11,7 @@ import { isWindowForeground, isWindowSurfaceVisible } from "../desktop";
 import { roundBoneOffset } from "./tracker/TrackerDetailPage";
 import { createChecklistCollapseState, readChecklist, setSessionMute, type ChecklistCompletion } from "./checklist/checklist";
 import { signal } from "nsh";
+import { getPlatformCapabilities } from "../lib/platformCapabilities";
 import { formatTrackerVector } from "../lib/trackerDisplay";
 import { createTrackerVelocityTracker, trackerGlowStyle } from "../lib/trackerVelocity";
 import { createNativeSettingsBackend } from "./settings/liveSettingsBackend";
@@ -124,6 +125,47 @@ test("checklist visibility, SteamVR driver remedies, public adapters, and Home t
   store.dispose();
 });
 
+test("dual tracker outputs warn only on SteamVR hosts without blocking calibration or saving a mute", () => {
+  const { store, pushOverview } = createTestStore();
+  const router = createRouter("/");
+  const dual = 1 << 14;
+  pushOverview({
+    initial: true,
+    revisions: { accepted: 1, applied: 1, durable: 1 },
+    checklistBits: dual,
+    updatedTrackers: [],
+    removedTrackers: [],
+  });
+  for (const os of ["android", "ios", "macos", "web"] as const) {
+    const report = readChecklist({ store, router, capabilities: getPlatformCapabilities(os) });
+    expect(report.remaining).toBe(0);
+  }
+  const props = { store, router, capabilities: getPlatformCapabilities("windows") };
+  const report = readChecklist(props);
+  expect(report.required).toBe(false);
+  expect(report.next?.status).toBe("warning");
+  const step = report.next!.step;
+  expect(step.title).toBe("tracking_checklist-STEAMVR_OSC_TRACKERS");
+  expect(step.persistentId).toBe(undefined);
+  expect(step.fix).toEqual({
+    kind: "route", label: "tracking_checklist-VRCHAT_OSC_TRACKING_DISABLED-open", route: "/settings/osc/vrchat",
+  });
+
+  pushOverview({
+    initial: false,
+    revisions: { accepted: 2, applied: 2, durable: 2 },
+    checklistBits: dual | (1 << 4),
+    updatedTrackers: [],
+    removedTrackers: [],
+  });
+  expect(readChecklist(props).next?.step.id).toBe(CHECKLIST_STEPS.FULL_RESET);
+  setSessionMute(store, step, true);
+  expect(readChecklist(props).remaining).toBe(1);
+  expect(readChecklist(props).muted[0]?.mute).toBe("session");
+  setSessionMute(store, step, false);
+  expect(readChecklist(props).remaining).toBe(2);
+});
+
 test("checklist collapse controller auto-collapses when complete and preserves manual overrides", () => {
   const completion = signal<ChecklistCompletion>("checking");
   const autoChanges: boolean[] = [];
@@ -202,6 +244,7 @@ test("liveSettingsBackend exposes VRC OSC status, multi-source log origins, log 
         enabled: true,
         avatarId: null,
         avatarEyeHeightM: null,
+        wristDistanceM: null,
         inputState: "listening",
         inputPort: 9001,
         inputError: null,
@@ -299,6 +342,20 @@ test("desktop Sidebar auto-collapses checklist to show 3D view when no checklist
   await app.host.send("checklistBits", 0);
   await app.waitFor("id:sidebar-skeleton-panel");
   expect(app.shows("id:mock-3d-view")).toBe(true);
+
+  const dual = 1 << 14;
+  await app.host.send("checklistBits", dual);
+  await app.waitFor("id:checklist-fix-steamvr-osc-trackers");
+  await app.press("id:checklist-toggle");
+  await app.waitFor("id:sidebar-skeleton-panel");
+  await app.host.send("checklistBits", dual | (1 << 9));
+  expect(app.shows("id:sidebar-skeleton-panel")).toBe(true);
+  await app.host.send("checklistBits", 0);
+  await app.host.send("checklistBits", dual);
+  await app.waitFor("id:checklist-sidebar-ignore-steamvr-osc-trackers");
+  await app.press("id:checklist-sidebar-ignore-steamvr-osc-trackers");
+  await app.waitFor("id:sidebar-skeleton-panel");
+  await app.host.send("checklistBits", 0);
 
   // User can manually expand while complete and keep that toggle across route navigation.
   await app.press("id:checklist-toggle");
