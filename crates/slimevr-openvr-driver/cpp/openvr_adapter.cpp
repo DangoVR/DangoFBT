@@ -296,6 +296,18 @@ bool query_linux_page_prot(uintptr_t addr, int* out_prot) {
 }
 #endif
 
+void log_fn(void* /*ctx*/, uint8_t /*level*/, const char* msg) {
+    if (msg == nullptr) {
+        return;
+    }
+    if (auto* log = vr::VRDriverLog(); log != nullptr) {
+        std::string line = "[slimevr_rust] ";
+        line.append(msg);
+        line.push_back('\n');
+        log->Log(line.c_str());
+    }
+}
+
 bool ensure_pose_hook_installed(vr::IVRServerDriverHost* host) {
     if (g_hook_installed.load(std::memory_order_acquire)) {
         return true;
@@ -337,7 +349,9 @@ bool ensure_pose_hook_installed(vr::IVRServerDriverHost* host) {
         g_orig_pose_updated.store(reinterpret_cast<PoseUpdatedFn>(prev), std::memory_order_release);
     }
     DWORD unused_protect = 0;
-    VirtualProtect(slot, sizeof(void*), old_protect, &unused_protect);
+    if (!VirtualProtect(slot, sizeof(void*), old_protect, &unused_protect)) {
+        log_fn(nullptr, 3, "Warning: VirtualProtect failed to restore pose hook page permissions");
+    }
     g_hooked_vtable_slot.store(slot, std::memory_order_release);
     g_hook_installed.store(true, std::memory_order_release);
     return true;
@@ -364,7 +378,9 @@ bool ensure_pose_hook_installed(vr::IVRServerDriverHost* host) {
     if (prev != current_fn && prev != nullptr) {
         g_orig_pose_updated.store(reinterpret_cast<PoseUpdatedFn>(prev), std::memory_order_release);
     }
-    (void)mprotect(reinterpret_cast<void*>(page_start), page_size, orig_prot);
+    if (mprotect(reinterpret_cast<void*>(page_start), page_size, orig_prot) != 0) {
+        log_fn(nullptr, 3, "Warning: mprotect failed to restore pose hook page permissions");
+    }
     g_hooked_vtable_slot.store(slot, std::memory_order_release);
     g_hook_installed.store(true, std::memory_order_release);
     return true;
@@ -393,7 +409,9 @@ void try_restore_pose_hook_on_cleanup() {
             reinterpret_cast<void*>(orig),
             reinterpret_cast<void*>(&hooked_pose_updated));
         DWORD unused_protect = 0;
-        VirtualProtect(slot, sizeof(void*), old_protect, &unused_protect);
+        if (!VirtualProtect(slot, sizeof(void*), old_protect, &unused_protect)) {
+            log_fn(nullptr, 3, "Warning: VirtualProtect failed to restore pose hook page permissions");
+        }
         g_hook_installed.store(false, std::memory_order_release);
         g_hooked_vtable_slot.store(nullptr, std::memory_order_release);
     }
@@ -414,7 +432,9 @@ void try_restore_pose_hook_on_cleanup() {
                 false,
                 __ATOMIC_ACQ_REL,
                 __ATOMIC_ACQUIRE);
-            (void)mprotect(reinterpret_cast<void*>(page_start), page_size, orig_prot);
+            if (mprotect(reinterpret_cast<void*>(page_start), page_size, orig_prot) != 0) {
+                log_fn(nullptr, 3, "Warning: mprotect failed to restore pose hook page permissions");
+            }
             g_hook_installed.store(false, std::memory_order_release);
             g_hooked_vtable_slot.store(nullptr, std::memory_order_release);
         }
@@ -604,7 +624,7 @@ public:
         hmd_ready_ = false;
         CHostCallbacks callbacks{};
         callbacks.ctx = this;
-        callbacks.log_fn = &OpenVrProvider::cb_log;
+        callbacks.log_fn = &log_fn;
         callbacks.add_virtual_tracker = &OpenVrProvider::cb_add_virtual_tracker;
         callbacks.update_virtual_pose = &OpenVrProvider::cb_update_virtual_pose;
         callbacks.update_virtual_battery = &OpenVrProvider::cb_update_virtual_battery;
@@ -774,18 +794,6 @@ public:
     void LeaveStandby() override {}
 
 private:
-    static void cb_log(void* /*ctx*/, uint8_t /*level*/, const char* msg) {
-        if (msg == nullptr) {
-            return;
-        }
-        if (auto* log = vr::VRDriverLog(); log != nullptr) {
-            std::string line = "[slimevr_rust] ";
-            line.append(msg);
-            line.push_back('\n');
-            log->Log(line.c_str());
-        }
-    }
-
     static uint8_t cb_add_virtual_tracker(
         void* ctx,
         uint8_t body_part,

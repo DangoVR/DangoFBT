@@ -332,6 +332,7 @@ impl World {
                     && self.profiles.user.set_user_height(height.0).is_ok()
                 {
                     solver.set_proportions(self.profiles.user.skeleton_proportions());
+                    self.fallback.invalidate_both();
                     if let Some(floor) = self.calibration.height.floor() {
                         solver.set_floor_level(floor);
                     }

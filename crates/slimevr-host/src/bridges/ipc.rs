@@ -401,6 +401,9 @@ impl<S: Read + Write> DesktopIpcClient<S> {
                                 }
                                 let driver_connected = self.driver.driver_name().is_some()
                                     || engine.calibration_status().driver_connected;
+                                self.session.set_allow_fallback_settings(
+                                    self.driver.exposes_fallback_settings(),
+                                );
                                 let response = self.session.handle_bundle_with_driver(
                                     payload,
                                     engine,
@@ -436,6 +439,8 @@ impl<S: Read + Write> DesktopIpcClient<S> {
             }
             let driver_connected =
                 self.driver.driver_name().is_some() || engine.calibration_status().driver_connected;
+            self.session
+                .set_allow_fallback_settings(self.driver.exposes_fallback_settings());
             let due = self
                 .session
                 .poll_due_with_driver(engine, driver_connected, now);

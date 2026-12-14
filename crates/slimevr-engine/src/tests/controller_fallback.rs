@@ -639,6 +639,170 @@ fn wrist_coexistence_keeps_controller_ik_and_independent_imu_fallback() {
             > 0.15,
         "un-occluding without a fresh pose must not reuse pre-occlusion controller target"
     );
+
+    admit(
+        &mut ring,
+        130,
+        sample_pose(l_ctrl, 130, Some(Rotation::IDENTITY), Some(ctrl_pos_a)),
+    );
+    core.advance(ring.seal(ms(140)), &mut out);
+    admit(&mut ring, 150, sample(l_hand_imu, 150, 0.85));
+    core.advance(ring.seal(ms(160)), &mut out);
+    let wrist = out.poses.last().unwrap().bones[Bone::LeftLowerArm.index()].tail;
+    assert!(wrist.distance(ctrl_pos_a) < 0.05);
+    let rotated = out.fallback_metas.last().unwrap().fallback_hands[0].unwrap();
+    assert!((rotated.rotation.angle_between(fk_a.rotation) - 0.6).abs() < 1e-3);
+
+    admit(
+        &mut ring,
+        170,
+        WorldInput::Ingress(IngressEvent::OcclusionChanged {
+            channel: l_ctrl,
+            occluded: true,
+        }),
+    );
+    core.advance(ring.seal(ms(180)), &mut out);
+    let lost = out.fallback_metas.last().unwrap();
+    assert_eq!(lost.left.availability, FallbackHandAvailability::Ready);
+    assert_eq!(lost.left.source_epoch, meta_a.left.source_epoch);
+    let fallback = lost.fallback_hands[0].unwrap();
+    assert!(fallback.rotation.angle_between(rotated.rotation) < 1e-3);
+}
+
+fn sample_both_arms(ring: &mut AdmissionRing, at: u64) {
+    admit(
+        ring,
+        at,
+        sample_pose(
+            channel(1, 0),
+            at,
+            Some(Rotation::IDENTITY),
+            Some(Point::new(0.0, 1.7, 0.0)),
+        ),
+    );
+    for id in 2..=7 {
+        admit(ring, at, sample(channel(id, 0), at, 0.0));
+    }
+}
+
+fn calibrated_arms() -> (TrackingCore, Collect, AdmissionRing) {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(64, 16);
+    register_head_6dof(&mut ring, 0, channel(1, 0));
+    let bones = [
+        Bone::LeftUpperArm,
+        Bone::LeftLowerArm,
+        Bone::LeftHand,
+        Bone::RightUpperArm,
+        Bone::RightLowerArm,
+        Bone::RightHand,
+    ];
+    for (id, bone) in (2..).zip(bones) {
+        register_and_assign_udp_imu(
+            &mut core,
+            &mut out,
+            &mut ring,
+            id * 2,
+            id,
+            channel(id, 0),
+            &format!("DD:00:00:00:00:0{id}"),
+            bone,
+        );
+    }
+    sample_both_arms(&mut ring, 20);
+    core.advance(ring.seal(ms(20)), &mut out);
+    admit(&mut ring, 24, command(8, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(24)), &mut out);
+    let meta = out.fallback_metas.last().unwrap();
+    assert!(meta.left.calibration_window.is_some());
+    assert!(meta.right.calibration_window.is_some());
+    (core, out, ring)
+}
+
+fn assert_geometry_invalidated(before: FallbackFrameMeta, after: &FallbackFrameMeta) {
+    for (old, new) in [(before.left, after.left), (before.right, after.right)] {
+        assert!(new.source_epoch > old.source_epoch);
+        assert_eq!(new.availability, FallbackHandAvailability::Ready);
+        assert!(new.calibration_window.is_none());
+    }
+}
+
+#[test]
+fn automatic_height_completion_invalidates_both_fallback_windows() {
+    let (mut core, mut out, mut ring) = calibrated_arms();
+    let before = *out.fallback_metas.last().unwrap();
+    let hand = channel(1, 1);
+    admit(
+        &mut ring,
+        28,
+        registered(
+            hand,
+            HardwareTrackerId::Driver {
+                hardware_id: "LHR-CTRL-L".into(),
+            },
+            Some(Bone::LeftHand),
+        ),
+    );
+    admit(&mut ring, 28, command(9, Command::StartHeightCalibration));
+    core.advance(ring.seal(ms(28)), &mut out);
+    let down = Rotation::from_two_vectors(Vector::Z.scale(-1.0), Vector::Y.scale(-1.0));
+    for at in (44..=348).step_by(16) {
+        admit(
+            &mut ring,
+            at,
+            sample_pose(hand, at, Some(down), Some(Point::new(0.0, 0.05, 0.0))),
+        );
+        core.advance(ring.seal(ms(at)), &mut out);
+    }
+    for at in (364..=972).step_by(16) {
+        sample_both_arms(&mut ring, at);
+        core.advance(ring.seal(ms(at)), &mut out);
+    }
+    assert_eq!(
+        core.calibration_status().height_status,
+        slimevr_solver::HeightCalibrationStatus::Done
+    );
+    assert_geometry_invalidated(before, out.fallback_metas.last().unwrap());
+}
+
+#[test]
+fn config_import_invalidates_both_fallback_windows_on_commit() {
+    let (mut core, mut out, mut ring) = calibrated_arms();
+    let before = *out.fallback_metas.last().unwrap();
+    let ticket_id = NonZeroU64::new(9).unwrap();
+    let mut active_user = slimevr_state::UserProfile::default();
+    active_user.set_user_height(1.9).unwrap();
+    admit(
+        &mut ring,
+        28,
+        WorldInput::ImportConfig {
+            ticket_id,
+            payload: Box::new(crate::ImportedConfigPayload {
+                global: Default::default(),
+                active_settings: Default::default(),
+                active_user,
+                devices: Default::default(),
+                extra_settings_profiles: Default::default(),
+                extra_user_profiles: Default::default(),
+            }),
+        },
+    );
+    core.advance(ring.seal(ms(28)), &mut out);
+    let pending = out.fallback_metas.last().unwrap();
+    assert_eq!(pending.left.source_epoch, before.left.source_epoch);
+    assert_eq!(pending.right.source_epoch, before.right.source_epoch);
+    admit(
+        &mut ring,
+        32,
+        WorldInput::ConfigImported {
+            ticket_id,
+            ok: true,
+        },
+    );
+    sample_both_arms(&mut ring, 32);
+    core.advance(ring.seal(ms(32)), &mut out);
+    assert_geometry_invalidated(before, out.fallback_metas.last().unwrap());
 }
 
 #[test]

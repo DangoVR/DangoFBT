@@ -40,6 +40,7 @@ const LIVENESS_MIN_COS_SIM: f64 = 0.70; // <= 45 deg directional alignment
 const LIVENESS_MIN_SCALE_RATIO: f64 = 0.25;
 const LIVENESS_MAX_SCALE_RATIO: f64 = 4.0;
 const CALIBRATION_MIN_SAMPLES: usize = 3;
+const CALIBRATION_MIN_SPAN_NS: u64 = 50_000_000;
 const CALIBRATION_MAX_PAIR_DT_NS: u64 = 50_000_000; // 50 ms
 const CALIBRATION_MAX_DISPERSION_POS_M: f64 = 0.02;
 const CALIBRATION_MAX_DISPERSION_RAD: f64 = 5.0_f64 * std::f64::consts::PI / 180.0;
@@ -250,6 +251,14 @@ impl HandoverCurve {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct CalibrationSample {
+    offset: RigidPose,
+    native_seq: u64,
+    bone_seq: u64,
+    pair_time_ns: u64,
+}
+
 #[derive(Debug, Clone, Default)]
 struct HandState {
     candidate_index: Option<u32>,
@@ -267,7 +276,7 @@ struct HandState {
     last_native_decoded: Option<DecodedRawPose>,
     last_native_submitted_seq: u64,
     last_bone: Option<HandBoneSample>,
-    calibration_samples: Vec<RigidPose>,
+    calibration_samples: Vec<CalibrationSample>,
     calibrated_key: Option<(u64, u64, u64, u64)>,
     offset: Option<RigidPose>,
     override_needs_liveness: bool,
@@ -299,11 +308,11 @@ impl HandState {
     fn reset_calibration(&mut self) {
         self.offset = None;
         self.calibrated_key = None;
-        self.calibration_samples.clear();
         self.reset_runtime_tracking();
     }
 
     fn reset_runtime_tracking(&mut self) {
+        self.calibration_samples.clear();
         self.override_needs_liveness = false;
         self.override_frozen_diverged = false;
         self.override_entry_native_ref_raw = None;
@@ -377,7 +386,7 @@ pub struct FallbackEngine {
     universe: Option<UniverseTranslation>,
     eligibility: Option<FallbackEligibilityUpdateData>,
     hands: [HandState; 2],
-    pending_revocations: Vec<ControllerPoseSubmission>,
+    pending_revocations: [Option<ControllerPoseSubmission>; 2],
     last_status_report_ns: u64,
     status_dirty: bool,
 }
@@ -400,7 +409,7 @@ impl FallbackEngine {
             universe: None,
             eligibility: None,
             hands: [HandState::default(), HandState::default()],
-            pending_revocations: Vec::new(),
+            pending_revocations: [None; 2],
             last_status_report_ns: 0,
             status_dirty: false,
         }
@@ -451,11 +460,18 @@ impl FallbackEngine {
         !self.is_fallback_enabled()
             && self.hook_status == FallbackHookStatus::Disabled
             && !self.status_dirty
-            && self.pending_revocations.is_empty()
+            && !self.has_pending_revocations()
             && self.hands[0].candidate_index.is_none()
             && self.hands[1].candidate_index.is_none()
-            && !self.hands[0].revocation_pending
-            && !self.hands[1].revocation_pending
+    }
+
+    #[must_use]
+    pub fn has_pending_revocations(&self) -> bool {
+        self.pending_revocations.iter().any(Option::is_some)
+            || self
+                .hands
+                .iter()
+                .any(|h| h.revocation_pending || h.is_suppressing_native())
     }
 
     #[must_use]
@@ -479,10 +495,12 @@ impl FallbackEngine {
     /// native pose forwarding (active during `Overriding` and `Recovering`).
     #[must_use]
     pub fn suppress_native_sides(&self) -> [bool; 2] {
-        [
-            self.hands[0].is_suppressing_native(),
-            self.hands[1].is_suppressing_native(),
-        ]
+        std::array::from_fn(|side| {
+            let hand = &self.hands[side];
+            self.pending_revocations[side].is_some()
+                || hand.revocation_pending
+                || hand.is_suppressing_native()
+        })
     }
 
     /// Returns per-side flags indicating whether the C++ hook should immediately intercept
@@ -497,7 +515,11 @@ impl FallbackEngine {
 
     #[must_use]
     pub fn managed_device_indices(&self) -> [Option<u32>; 2] {
-        [self.hands[0].candidate_index, self.hands[1].candidate_index]
+        std::array::from_fn(|side| {
+            self.pending_revocations[side]
+                .map(|sub| sub.device_index)
+                .or(self.hands[side].candidate_index)
+        })
     }
 
     #[must_use]
@@ -555,11 +577,26 @@ impl FallbackEngine {
         {
             return;
         }
+        let thresholds_changed = self.eligibility.is_some_and(|prev| {
+            prev.pose_deadzone_m != update.pose_deadzone_m
+                || prev.interpolation_range_m != update.interpolation_range_m
+        });
         let prev_hands = self.eligibility.map(|e| [e.left, e.right]);
         let new_hands = [update.left, update.right];
         for side in 0..2 {
             let source_changed =
                 prev_hands.is_some_and(|p| p[side].source_epoch != new_hands[side].source_epoch);
+            let hand = &mut self.hands[side];
+            if thresholds_changed && hand.state == FallbackHandState::Armed {
+                hand.divergence_since_ns = None;
+                hand.frozen_watch_native_pos = None;
+                hand.frozen_watch_synth_pos = None;
+            }
+            if prev_hands
+                .is_some_and(|p| p[side].calibration_ticket != new_hands[side].calibration_ticket)
+            {
+                hand.calibration_samples.clear();
+            }
             let disabled = !update.fallback_enabled;
             let ineligible = new_hands[side].availability != FallbackAvailability::Ready;
             if source_changed || disabled {
@@ -630,7 +667,7 @@ impl FallbackEngine {
             if hand.candidate_index != new_idx || hand.candidate_serial != new_serial {
                 // Queue revocation for the OLD device_index BEFORE overwriting the binding so
                 // removal never drops handback and replacement never revokes the wrong device.
-                if hand.is_suppressing_native()
+                if (hand.is_suppressing_native() || hand.revocation_pending)
                     && let Some(old_idx) = hand.candidate_index
                 {
                     let mut pending_for_old: Option<NativePoseSample> = None;
@@ -688,11 +725,19 @@ impl FallbackEngine {
                             ..FullDriverPose::default()
                         }
                     };
-                    self.pending_revocations.push(ControllerPoseSubmission {
+                    self.pending_revocations[side] = Some(ControllerPoseSubmission {
                         device_index: old_idx,
                         pose,
                     });
                 }
+                hand.state = FallbackHandState::Unavailable;
+                hand.reason = if new_idx.is_none() {
+                    FallbackHandReason::NoController
+                } else {
+                    FallbackHandReason::None
+                };
+                hand.last_emitted_standing = None;
+                hand.last_emitted_quat = None;
                 hand.candidate_index = new_idx;
                 hand.candidate_serial = new_serial;
                 hand.candidate_connected = new_conn;
@@ -801,8 +846,12 @@ impl FallbackEngine {
             }
         }
 
-        let mut submissions = std::mem::take(&mut self.pending_revocations);
-        submissions.reserve(2);
+        let mut submissions = Vec::new();
+        for pending in &mut self.pending_revocations {
+            if let Some(sub) = pending.take() {
+                submissions.push(sub);
+            }
+        }
         for (side, sample) in new_samples.into_iter().enumerate() {
             if let Some(sub) = self.step_side(side, now_ns, sample) {
                 submissions.push(sub);
@@ -840,6 +889,7 @@ impl FallbackEngine {
         let mut incoming_loss_intercepted = false;
 
         if let Some(sample) = incoming {
+            let prev_connected = hand.last_native.is_some_and(|n| n.pose.device_is_connected);
             let prev_decoded = hand.last_native_decoded;
             hand.last_native = Some(sample);
             hand.last_native_decoded = sample.pose.decode_raw_world();
@@ -853,61 +903,33 @@ impl FallbackEngine {
             }
 
             // Detect discrete W/H step in native driver frame -> re-verify self-check & invalidate offset.
-            if let (Some(prev), Some(curr)) = (prev_decoded, hand.last_native_decoded) {
+            if prev_connected
+                && sample.pose.device_is_connected
+                && let (Some(prev), Some(curr)) = (prev_decoded, hand.last_native_decoded)
+            {
                 let w_step = vec3_norm(vec3_sub(prev.t_w, curr.t_w)) > 1e-3
                     || quat_angle(prev.q_w, curr.q_w) > 1e-3;
                 let h_step = vec3_norm(vec3_sub(prev.t_h, curr.t_h)) > 1e-3
                     || quat_angle(prev.q_h, curr.q_h) > 1e-3;
                 if w_step || h_step {
+                    hand.revocation_pending |= hand.is_suppressing_native();
                     hand.reset_calibration();
                     hand.reset_self_check();
                 }
             }
         }
 
-        // Helper for normal non-overriding states: synchronous native passthrough in the hook
-        // already forwarded healthy frames with zero added latency; only submit when we need
-        // to forward an intercepted loss frame that did not enter override.
-        let observe_native_passthrough =
-            |hand: &mut HandState, forward_intercepted: bool| -> Option<ControllerPoseSubmission> {
-                let sample = hand.last_native?;
-                if sample.seq > hand.last_override_native_seq
-                    && sample.pose.device_is_connected
-                    && sample.pose.pose_is_valid
-                    && sample.pose.tracking_result == TRACKING_RESULT_RUNNING_OK
-                {
-                    hand.raw_tainted = false;
-                }
-                if sample.seq <= hand.last_native_submitted_seq {
-                    return None;
-                }
-                hand.last_native_submitted_seq = sample.seq;
-                if let (Some(decoded), Some(uni)) = (hand.last_native_decoded, self.universe) {
-                    let standing = uni.raw_to_standing_pose(decoded.pose.pos, decoded.pose.rot);
-                    hand.last_emitted_standing = Some(standing);
-                    hand.last_emitted_quat = Some(standing.rot);
-                }
-                if forward_intercepted {
-                    Some(ControllerPoseSubmission {
-                        device_index,
-                        pose: adjust_passthrough_time(sample.pose, sample.rx_ns, now_ns),
-                    })
-                } else {
-                    None
-                }
-            };
+        let passthrough = |hand: &mut HandState, intercepted| {
+            revoke_or_observe_passthrough(hand, device_index, now_ns, self.universe, intercepted)
+        };
 
         // Check global enable / negotiation / hook / universe / eligibility gates.
         let Some(elig) = self.eligibility else {
+            hand.revocation_pending |= hand.is_suppressing_native();
+            hand.reset_runtime_tracking();
             hand.state = FallbackHandState::Unavailable;
             hand.reason = FallbackHandReason::None;
-            return revoke_or_observe_passthrough(
-                hand,
-                device_index,
-                now_ns,
-                self.universe,
-                incoming_loss_intercepted,
-            );
+            return passthrough(hand, incoming_loss_intercepted);
         };
         let hand_elig = if side == 0 { elig.left } else { elig.right };
         if !self.negotiated
@@ -917,31 +939,40 @@ impl FallbackEngine {
             || hand_elig.availability != FallbackAvailability::Ready
             || elig.binding_revision != self.binding_revision
         {
+            hand.revocation_pending |= hand.is_suppressing_native();
+            hand.reset_runtime_tracking();
             hand.state = if elig.tracking_paused {
                 FallbackHandState::Suspended
             } else {
                 FallbackHandState::Unavailable
             };
             hand.reason = FallbackHandReason::None;
-            return revoke_or_observe_passthrough(
-                hand,
-                device_index,
-                now_ns,
-                self.universe,
-                incoming_loss_intercepted,
-            );
+            return passthrough(hand, incoming_loss_intercepted);
         }
         let Some(universe) = self.universe else {
+            hand.revocation_pending |= hand.is_suppressing_native();
+            hand.reset_runtime_tracking();
             hand.state = FallbackHandState::Unavailable;
             hand.reason = FallbackHandReason::SpaceUnknown;
-            return revoke_or_observe_passthrough(
-                hand,
-                device_index,
-                now_ns,
-                None,
-                incoming_loss_intercepted,
-            );
+            return passthrough(hand, incoming_loss_intercepted);
         };
+
+        let native_sample = hand.last_native;
+        let native_healthy_flags = native_sample.is_some_and(|n| {
+            n.pose.device_is_connected
+                && n.pose.pose_is_valid
+                && n.pose.tracking_result == TRACKING_RESULT_RUNNING_OK
+        });
+        if native_healthy_flags && hand.last_native_decoded.is_none() {
+            hand.revocation_pending |= hand.is_suppressing_native();
+            hand.reset_runtime_tracking();
+            if native_sample.is_some_and(|n| n.pose.has_transform_fault()) {
+                hand.reset_self_check();
+            }
+            hand.state = FallbackHandState::Checking;
+            hand.reason = FallbackHandReason::TransformMismatch;
+            return passthrough(hand, incoming_loss_intercepted);
+        }
 
         // Self-check gate.
         if !hand.self_check_verified {
@@ -951,7 +982,7 @@ impl FallbackEngine {
             } else {
                 hand.reason = FallbackHandReason::None;
             }
-            return observe_native_passthrough(hand, incoming_loss_intercepted);
+            return passthrough(hand, incoming_loss_intercepted);
         }
 
         // Check fresh bone sample matching active eligibility revision.
@@ -972,51 +1003,70 @@ impl FallbackEngine {
                 ticket.full_generation,
             );
             if hand.calibrated_key != Some(key) {
+                if hand.offset.is_some() {
+                    hand.revocation_pending |= hand.is_suppressing_native();
+                    hand.reset_calibration();
+                }
                 hand.state = FallbackHandState::Pairing;
                 hand.reason = FallbackHandReason::None;
+                let samples = &mut hand.calibration_samples;
                 if let Some(bone) = fresh_bone
                     && bone.calibration_generation == ticket.full_generation
-                    && let Some(native) = hand.last_native
-                    && native.pose.device_is_connected
-                    && native.pose.pose_is_valid
-                    && native.pose.tracking_result == TRACKING_RESULT_RUNNING_OK
+                    && bone.solved_at_ns >= ticket.opened_at_ns
+                    && let Some(native) = native_sample
+                    && native_healthy_flags
+                    && now_ns.saturating_sub(native.rx_ns) < STALL_TIMEOUT_NS
+                    && let Some(native_rep_ns) = native.pose.represented_time_ns(native.rx_ns)
+                    && native_rep_ns >= ticket.opened_at_ns
                     && let Some(decoded) = hand.last_native_decoded
                 {
-                    let dt_ns = native.rx_ns.abs_diff(bone.solved_at_ns);
+                    if samples.last().is_some_and(|last| {
+                        native.seq <= last.native_seq || bone.pose_sequence <= last.bone_seq
+                    }) {
+                        return passthrough(hand, incoming_loss_intercepted);
+                    }
+                    let dt_ns = native_rep_ns.abs_diff(bone.solved_at_ns);
                     let speed = vec3_norm(decoded.vel_raw);
                     let ang_speed = vec3_norm(decoded.ang_vel_raw);
                     let dt_s = dt_ns as f64 * 1e-9;
-                    let timing_ok = dt_ns <= CALIBRATION_MAX_PAIR_DT_NS
+                    let c_standing =
+                        universe.raw_to_standing_pose(decoded.pose.pos, decoded.pose.rot);
+                    if dt_ns <= CALIBRATION_MAX_PAIR_DT_NS
+                        && speed <= 1.0
+                        && ang_speed <= 4.0
                         && speed * dt_s <= 0.015
-                        && ang_speed * dt_s <= 3.0_f64.to_radians();
-                    if timing_ok {
-                        let c_standing =
-                            universe.raw_to_standing_pose(decoded.pose.pos, decoded.pose.rot);
-                        if let Some(sample_off) = compute_rigid_offset(bone.pose, c_standing)
-                            && vec3_norm(sample_off.pos) <= CALIBRATION_MAX_OFFSET_M
+                        && ang_speed * dt_s <= 3.0_f64.to_radians()
+                        && let Some(offset) = compute_rigid_offset(bone.pose, c_standing)
+                        && vec3_norm(offset.pos) <= CALIBRATION_MAX_OFFSET_M
+                    {
+                        samples.push(CalibrationSample {
+                            offset,
+                            native_seq: native.seq,
+                            bone_seq: bone.pose_sequence,
+                            pair_time_ns: bone.solved_at_ns,
+                        });
+                        if samples.len() >= CALIBRATION_MIN_SAMPLES
+                            && bone.solved_at_ns.saturating_sub(samples[0].pair_time_ns)
+                                >= CALIBRATION_MIN_SPAN_NS
                         {
-                            hand.calibration_samples.push(sample_off);
-                            if hand.calibration_samples.len() >= CALIBRATION_MIN_SAMPLES {
-                                if let Some(avg_off) =
-                                    validate_and_average_offsets(&hand.calibration_samples)
-                                {
-                                    hand.offset = Some(avg_off);
-                                    hand.calibrated_key = Some(key);
-                                    hand.calibration_samples.clear();
-                                    hand.reset_runtime_tracking();
-                                    hand.frozen_watch_native_pos = Some(c_standing.pos);
-                                    hand.frozen_watch_synth_pos = Some(c_standing.pos);
-                                    hand.state = FallbackHandState::Armed;
-                                    hand.reason = FallbackHandReason::None;
-                                } else {
-                                    // Too much motion/dispersion during pairing window; restart window.
-                                    hand.calibration_samples.clear();
-                                }
+                            if let Some(avg_off) = validate_and_average_offsets(samples) {
+                                hand.offset = Some(avg_off);
+                                hand.calibrated_key = Some(key);
+                                hand.reset_runtime_tracking();
+                                hand.frozen_watch_native_pos = Some(c_standing.pos);
+                                hand.frozen_watch_synth_pos = Some(c_standing.pos);
+                                hand.state = FallbackHandState::Armed;
+                            } else {
+                                samples.clear();
                             }
                         }
+                    } else {
+                        samples.clear();
                     }
+                } else {
+                    samples.clear();
                 }
-                return observe_native_passthrough(hand, incoming_loss_intercepted);
+                return passthrough(hand, incoming_loss_intercepted);
             }
         }
 
@@ -1028,13 +1078,7 @@ impl FallbackEngine {
                 hand.reason = FallbackHandReason::None;
                 FallbackHandState::NeedsFullReset
             };
-            return revoke_or_observe_passthrough(
-                hand,
-                device_index,
-                now_ns,
-                self.universe,
-                incoming_loss_intercepted,
-            );
+            return passthrough(hand, incoming_loss_intercepted);
         }
 
         // If synthetic source went stale while overriding/recovering, revoke safely.
@@ -1045,32 +1089,19 @@ impl FallbackEngine {
             hand.reset_runtime_tracking();
             hand.state = FallbackHandState::Suspended;
             hand.reason = FallbackHandReason::SourceStale;
-            return revoke_or_observe_passthrough(
-                hand,
-                device_index,
-                now_ns,
-                self.universe,
-                incoming_loss_intercepted,
-            );
+            return passthrough(hand, incoming_loss_intercepted);
         };
 
         let Some((synth_standing, synth_vel, synth_ang_vel)) = hand.compute_synthetic(&bone) else {
-            return observe_native_passthrough(hand, incoming_loss_intercepted);
+            return passthrough(hand, incoming_loss_intercepted);
         };
 
         let d_enter = f64::from(elig.pose_deadzone_m);
         let d_exit = (0.70 * d_enter).min(d_enter - 0.03).max(0.03);
         let max_range = f64::from(elig.interpolation_range_m);
 
-        let native_sample = hand.last_native;
         let native_stalled =
             native_sample.is_some_and(|n| now_ns.saturating_sub(n.rx_ns) >= STALL_TIMEOUT_NS);
-        let native_healthy_flags = native_sample.is_some_and(|n| {
-            n.pose.device_is_connected
-                && n.pose.pose_is_valid
-                && n.pose.tracking_result == TRACKING_RESULT_RUNNING_OK
-                && hand.last_native_decoded.is_some()
-        });
         let native_standing = hand
             .last_native_decoded
             .map(|d| universe.raw_to_standing_pose(d.pose.pos, d.pose.rot));
@@ -1186,7 +1217,7 @@ impl FallbackEngine {
                     if diverged_confirmed {
                         hand.reason = FallbackHandReason::NativeModelDisagreement;
                     }
-                    return observe_native_passthrough(hand, incoming_loss_intercepted);
+                    return passthrough(hand, incoming_loss_intercepted);
                 }
             }
             FallbackHandState::Overriding => {
@@ -1214,6 +1245,7 @@ impl FallbackEngine {
                             sample.rx_ns.saturating_sub(prev) <= RECOVERY_MAX_GAP_NS
                         });
                         if !gap_ok {
+                            hand.recovery_proven_until_ns = None;
                             hand.healthy_streak = 0;
                             hand.healthy_streak_start_ns = None;
                             hand.healthy_streak_anchor_raw = None;
@@ -1458,7 +1490,7 @@ impl FallbackEngine {
                     pose: adjust_passthrough_time(native_sample.pose, native_sample.rx_ns, now_ns),
                 })
             }
-            _ => observe_native_passthrough(hand, incoming_loss_intercepted),
+            _ => passthrough(hand, incoming_loss_intercepted),
         }
     }
 
@@ -1732,14 +1764,12 @@ fn compute_rigid_offset(bone: RigidPose, controller: RigidPose) -> Option<RigidP
     })
 }
 
-fn validate_and_average_offsets(samples: &[RigidPose]) -> Option<RigidPose> {
-    if samples.is_empty() {
-        return None;
-    }
-    let first = samples[0];
+fn validate_and_average_offsets(samples: &[CalibrationSample]) -> Option<RigidPose> {
+    let first = samples.first()?.offset;
     let mut sum_pos = [0.0; 3];
     let mut sum_quat = [0.0; 4];
-    for &s in samples {
+    for sample in samples {
+        let s = sample.offset;
         if vec3_norm(vec3_sub(s.pos, first.pos)) > CALIBRATION_MAX_DISPERSION_POS_M {
             return None;
         }
@@ -1868,7 +1898,7 @@ fn encode_synthetic_pose(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::math::QUAT_IDENTITY;
     use slimevr_protocol::solarxr::{FallbackCalibrationTicket, HandFallbackEligibility};
@@ -1880,7 +1910,11 @@ mod tests {
         [half.cos(), axis[0] * s, axis[1] * s, axis[2] * s]
     }
 
-    fn ready_eligibility(rev: u64, full_gen: u64, opened_ns: u64) -> FallbackEligibilityUpdateData {
+    pub(crate) fn ready_eligibility(
+        rev: u64,
+        full_gen: u64,
+        opened_ns: u64,
+    ) -> FallbackEligibilityUpdateData {
         let ticket = FallbackCalibrationTicket {
             full_generation: full_gen,
             opened_at_ns: opened_ns,
@@ -1926,6 +1960,257 @@ mod tests {
             true,
             true,
         )
+    }
+
+    const OPEN: u64 = 1_000_000_000;
+
+    fn candidate(side: usize, device_index: u32) -> ControllerCandidate {
+        ControllerCandidate {
+            side,
+            device_index,
+            serial: format!("CTRL-{device_index}"),
+            connected: true,
+        }
+    }
+
+    pub(crate) fn pairing_engine(open: u64) -> FallbackEngine {
+        let mut engine = FallbackEngine::new();
+        engine.set_negotiated(true);
+        engine.set_hook_status(FallbackHookStatus::Active);
+        engine.update_universe(Some(UniverseTranslation::default()));
+        engine.update_candidates(&[candidate(0, 1)]);
+        engine.mark_self_check_verified_for_test(0);
+        engine.on_eligibility_update(ready_eligibility(1, 1, open));
+        engine
+    }
+
+    pub(crate) fn native(seq: u64, rx_ns: u64) -> NativePoseSample {
+        NativePoseSample {
+            device_index: 1,
+            seq,
+            rx_ns,
+            pose: FullDriverPose {
+                device_is_connected: true,
+                pose_is_valid: true,
+                tracking_result: TRACKING_RESULT_RUNNING_OK,
+                ..FullDriverPose::default()
+            },
+        }
+    }
+
+    fn bone(pose_sequence: u64, solved_at_ns: u64) -> HandBoneSample {
+        HandBoneSample {
+            pose: RigidPose {
+                pos: [0.0; 3],
+                rot: QUAT_IDENTITY,
+            },
+            vel: None,
+            ang_vel: None,
+            pose_sequence,
+            solved_at_ns,
+            calibration_generation: 1,
+            fallback_revision: 1,
+        }
+    }
+
+    fn armed_engine() -> FallbackEngine {
+        let mut engine = pairing_engine(OPEN);
+        for i in 0..3 {
+            let t = OPEN + i * 25_000_000;
+            engine.on_hand_bone(0, bone(i + 1, t));
+            engine.step(t, &[native(i + 1, t)]);
+        }
+        assert_eq!(engine.hands[0].state, FallbackHandState::Armed);
+        engine
+    }
+
+    fn overriding_engine() -> FallbackEngine {
+        let mut engine = armed_engine();
+        let t = OPEN + 60_000_000;
+        let mut lost = native(4, t);
+        lost.pose.pose_is_valid = false;
+        engine.step(t, &[lost]);
+        assert!(engine.hands[0].is_suppressing_native());
+        engine
+    }
+
+    #[test]
+    fn pairing_requires_two_advancing_sequences_and_fifty_ms_of_solved_poses() {
+        let mut engine = pairing_engine(OPEN);
+        engine.on_hand_bone(0, bone(1, OPEN));
+        engine.step(OPEN, &[native(1, OPEN)]);
+        engine.step(OPEN + 10_000_000, &[]);
+        engine.step(OPEN + 20_000_000, &[native(2, OPEN + 20_000_000)]);
+        assert_eq!(engine.hands[0].calibration_samples.len(), 1);
+        engine.on_hand_bone(0, bone(2, OPEN + 20_000_000));
+        engine.step(OPEN + 20_000_000, &[]);
+        engine.on_hand_bone(0, bone(3, OPEN + 49_000_000));
+        engine.step(OPEN + 49_000_000, &[]);
+        assert_eq!(engine.hands[0].calibration_samples.len(), 2);
+        engine.step(OPEN + 49_000_000, &[native(3, OPEN + 49_000_000)]);
+        engine.step(OPEN + 50_000_000, &[]);
+        assert_eq!(engine.hands[0].state, FallbackHandState::Pairing);
+        engine.on_hand_bone(0, bone(4, OPEN + 50_000_000));
+        engine.step(OPEN + 50_000_000, &[native(4, OPEN + 50_000_000)]);
+        assert_eq!(engine.hands[0].state, FallbackHandState::Armed);
+    }
+
+    #[test]
+    fn pairing_rejects_pre_ticket_stale_misaligned_and_fast_samples() {
+        let t = OPEN + 100_000_000;
+        for (rx, solved, offset, speed, angular) in [
+            (OPEN, OPEN - 1, 0.0, 0.0, 0.0),
+            (OPEN, OPEN, -0.001, 0.0, 0.0),
+            (t, t, -0.051, 0.0, 0.0),
+            (t, t, f64::NAN, 0.0, 0.0),
+            (t, t, 0.0, 1.1, 0.0),
+            (t, t, 0.0, 0.0, 4.1),
+            (t, t, -0.02, 0.8, 0.0),
+            (t, t, -0.02, 0.0, 3.0),
+        ] {
+            let mut engine = pairing_engine(OPEN);
+            let mut sample = native(1, rx);
+            sample.pose.pose_time_offset = offset;
+            sample.pose.vel[0] = speed;
+            sample.pose.ang_vel[0] = angular;
+            engine.on_hand_bone(0, bone(1, solved));
+            engine.step(rx, &[sample]);
+            assert!(engine.hands[0].calibration_samples.is_empty());
+        }
+        let mut engine = pairing_engine(OPEN);
+        engine.on_hand_bone(0, bone(1, OPEN));
+        engine.step(OPEN, &[native(1, OPEN)]);
+        engine.step(OPEN + STALL_TIMEOUT_NS, &[]);
+        assert!(engine.hands[0].calibration_samples.is_empty());
+        engine.on_hand_bone(0, bone(2, t));
+        engine.step(t, &[native(2, t)]);
+        let mut paused = ready_eligibility(2, 1, OPEN);
+        paused.tracking_paused = true;
+        engine.on_eligibility_update(paused);
+        assert!(engine.hands[0].calibration_samples.is_empty());
+    }
+
+    #[test]
+    fn component_decode_keeps_orientation_and_checks_represented_time() {
+        let mut pose = native(1, OPEN).pose;
+        pose.pos[0] = f64::NAN;
+        pose.vel[1] = f64::NAN;
+        pose.pose_time_offset = -0.01;
+        let components = pose.decode_components(OPEN);
+        assert_eq!(components.orientation_raw, Some(QUAT_IDENTITY));
+        assert_eq!(components.ang_vel_raw, Some([0.0; 3]));
+        assert_eq!(components.pos_raw, None);
+        assert_eq!(components.vel_raw, None);
+        assert_eq!(components.represented_time_ns, Some(OPEN - 10_000_000));
+        assert!(pose.decode_raw_world().is_none());
+        assert!(!pose.has_transform_fault());
+        assert_eq!(pose.represented_time_ns(0), None);
+        pose.pose_time_offset = 0.5;
+        assert_eq!(pose.represented_time_ns(OPEN), Some(OPEN + 500_000_000));
+        assert_eq!(pose.represented_time_ns(u64::MAX), None);
+        pose.pose_time_offset = 0.501;
+        assert_eq!(pose.represented_time_ns(OPEN), None);
+    }
+
+    #[test]
+    fn healthy_flags_with_corrupt_data_block_override_and_revoke_suppression() {
+        let t = OPEN + 70_000_000;
+        let mut sample = native(5, t);
+        for pose in [
+            FullDriverPose {
+                should_apply_head_model: true,
+                ..sample.pose
+            },
+            FullDriverPose {
+                world_from_driver_rot_wxyz: [0.0; 4],
+                ..sample.pose
+            },
+            FullDriverPose {
+                driver_from_head_pos: [f64::NAN; 3],
+                ..sample.pose
+            },
+            FullDriverPose {
+                vel: [f64::NAN; 3],
+                ..sample.pose
+            },
+        ] {
+            sample.pose = pose;
+            for (mut engine, expected) in [(armed_engine(), 0), (overriding_engine(), 1)] {
+                assert_eq!(engine.step(t, &[sample]).len(), expected);
+                let hand = &engine.hands[0];
+                assert_eq!(hand.state, FallbackHandState::Checking);
+                assert_eq!(hand.reason, FallbackHandReason::TransformMismatch);
+                assert_eq!(hand.self_check_verified, !pose.has_transform_fault());
+                assert!(!engine.has_pending_revocations());
+            }
+        }
+    }
+
+    #[test]
+    fn connected_transform_step_hands_back_but_deactivation_keeps_calibration() {
+        let t = OPEN + 70_000_000;
+        let mut changed = native(5, t);
+        changed.pose.driver_from_head_pos[0] = 0.1;
+        let mut engine = overriding_engine();
+        let subs = engine.step(t, &[changed]);
+        assert_eq!(subs.len(), 1);
+        assert_eq!(subs[0].pose, changed.pose);
+        assert!(!engine.hands[0].self_check_verified);
+        assert!(engine.hands[0].offset.is_none());
+        assert!(engine.step(t, &[]).is_empty());
+
+        let mut engine = pairing_engine(OPEN);
+        for i in 0..3 {
+            let rx = OPEN + i * 25_000_000;
+            let mut sample = native(i + 1, rx);
+            sample.pose.world_from_driver_pos[0] = 0.1;
+            engine.on_hand_bone(0, bone(i + 1, rx));
+            engine.step(rx, &[sample]);
+        }
+        let disconnected = NativePoseSample {
+            pose: FullDriverPose::default(),
+            ..native(4, t)
+        };
+        let subs = engine.step(t, &[disconnected]);
+        assert_eq!(engine.hands[0].state, FallbackHandState::Overriding);
+        assert!(subs[0].pose.pose_is_valid && subs[0].pose.device_is_connected);
+    }
+
+    #[test]
+    fn opposite_hand_binding_change_revokes_and_recovery_gap_clears_proof() {
+        let mut engine = overriding_engine();
+        let t = OPEN + 70_000_000;
+        engine.step(t, &[native(5, t)]);
+        engine.hands[0].recovery_proven_until_ns = Some(t + RECOVERY_LIVENESS_LATCH_NS);
+        let later = t + RECOVERY_MAX_GAP_NS + 1;
+        let sample = native(6, later);
+        engine.step(later, &[sample]);
+        assert_eq!(engine.hands[0].recovery_proven_until_ns, None);
+        assert_eq!(engine.hands[0].healthy_streak, 1);
+        engine.update_candidates(&[candidate(0, 1), candidate(1, 2)]);
+        let subs = engine.step(later, &[]);
+        assert_eq!(subs.len(), 1);
+        assert_eq!(subs[0].device_index, 1);
+        assert_eq!(subs[0].pose, sample.pose);
+        assert!(!engine.has_pending_revocations());
+        assert!(engine.step(later, &[]).is_empty());
+    }
+
+    #[test]
+    fn changed_thresholds_reset_armed_divergence_watch() {
+        for (deadzone, range) in [(0.3, 0.5), (0.2, 0.6)] {
+            let mut engine = armed_engine();
+            engine.hands[0].divergence_since_ns = Some(OPEN);
+            let mut update = ready_eligibility(2, 1, OPEN);
+            update.pose_deadzone_m = deadzone;
+            update.interpolation_range_m = range;
+            engine.on_eligibility_update(update);
+            let hand = &engine.hands[0];
+            assert_eq!(hand.divergence_since_ns, None);
+            assert_eq!(hand.frozen_watch_native_pos, None);
+            assert_eq!(hand.frozen_watch_synth_pos, None);
+            assert!(hand.offset.is_some());
+        }
     }
 
     #[test]
@@ -2006,7 +2291,7 @@ mod tests {
         let mut seq = 1u64;
         let mut pose_seq = 1u64;
         for step in 0..3u64 {
-            let t = t0 + step * 10_000_000;
+            let t = t0 + step * 25_000_000;
             engine.on_hand_bone(
                 0,
                 HandBoneSample {
@@ -2183,7 +2468,7 @@ mod tests {
 
         let p0 = [0.0, 1.0, 0.0];
         for i in 0..3u64 {
-            let t = t0 + i * 10_000_000;
+            let t = t0 + i * 25_000_000;
             engine.on_hand_bone(
                 0,
                 HandBoneSample {
@@ -2214,7 +2499,7 @@ mod tests {
         assert_eq!(engine.intercept_loss_sides(), [true, false]);
 
         // Native driver stops sending callbacks for 100 ms while bone keeps updating -> Stall override!
-        let t_stall = t0 + 120_000_000;
+        let t_stall = t0 + 150_000_000;
         engine.on_hand_bone(
             0,
             HandBoneSample {
@@ -2346,7 +2631,7 @@ mod tests {
 
         // Calibrate and enter Overriding on device_index 1.
         for i in 0..3u64 {
-            let t = t0 + (4 + i) * 10_000_000;
+            let t = t0 + 40_000_000 + i * 25_000_000;
             engine.on_hand_bone(
                 0,
                 HandBoneSample {
@@ -2436,7 +2721,7 @@ mod tests {
         engine.on_eligibility_update(ready_eligibility(1, 1, t0));
         let p0 = [0.0, 1.0, 0.0];
         for i in 0..3u64 {
-            let t = t0 + i * 10_000_000;
+            let t = t0 + i * 25_000_000;
             engine.on_hand_bone(
                 0,
                 HandBoneSample {
@@ -2539,7 +2824,7 @@ mod tests {
         let mut seq = 1u64;
         let mut pose_seq = 1u64;
         for step in 0..3u64 {
-            let t = t0 + step * 10_000_000;
+            let t = t0 + step * 25_000_000;
             engine.on_hand_bone(
                 0,
                 HandBoneSample {
@@ -2877,7 +3162,7 @@ mod tests {
 
         // 1. Calibrate at standstill P0.
         for i in 0..4u64 {
-            let t = t0 + i * 11_000_000;
+            let t = t0 + i * 20_000_000;
             engine.on_hand_bone(
                 0,
                 HandBoneSample {
@@ -3118,7 +3403,7 @@ mod tests {
 
         // 1. Calibrate at P0.
         for i in 0..4u64 {
-            let t = t0 + i * 10_000_000;
+            let t = t0 + i * 25_000_000;
             engine.on_hand_bone(
                 0,
                 HandBoneSample {
@@ -3151,7 +3436,7 @@ mod tests {
         // 2. Introduce a 16 cm static arm-length offset (`d_exit = 14 cm <= 16 cm <= d_enter = 20 cm`)
         //    while Armed at standstill, then trigger an 85 ms callback stall -> Overriding.
         let p_arm_mismatch = [p0[0], p0[1], p0[2] + 0.16];
-        let t_pre = t0 + 50_000_000;
+        let t_pre = t0 + 85_000_000;
         engine.on_hand_bone(
             0,
             HandBoneSample {
@@ -3354,6 +3639,11 @@ mod tests {
             },
         };
         engine.update_candidates_with_native(&[], &[disc_sample], t_stall_deact + 10_000_000);
+        assert_eq!(engine.hands[0].state, FallbackHandState::Unavailable);
+        assert_eq!(engine.hands[0].reason, FallbackHandReason::NoController);
+        assert!(engine.has_pending_revocations());
+        assert_eq!(engine.managed_device_indices()[0], Some(1));
+        assert!(engine.suppress_native_sides()[0]);
         let subs = engine.step(t_stall_deact + 10_000_000, &[disc_sample]);
         assert_eq!(subs.len(), 1);
         assert_eq!(subs[0].device_index, 1);

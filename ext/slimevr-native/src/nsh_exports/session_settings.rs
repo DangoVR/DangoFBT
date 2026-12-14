@@ -491,16 +491,21 @@ impl SlimeEngineSession {
         let Some(engine) = overview.bridge.engine() else {
             return JsonValue::Null;
         };
-        let status = engine.driver_fallback_status();
-        let (left_avail, right_avail) = engine.with_latest_pose_and_fallback(|opt| {
-            opt.map_or(
-                (
-                    FallbackHandAvailability::Unknown,
-                    FallbackHandAvailability::Unknown,
-                ),
-                |(_, fb)| (fb.left.availability, fb.right.availability),
-            )
-        });
+        Self::driver_fallback_json(engine.driver_fallback_status(), || {
+            engine.with_latest_pose_and_fallback(|opt| {
+                opt.map(|(_, fb)| (fb.left.availability, fb.right.availability))
+                    .unwrap_or_default()
+            })
+        })
+    }
+
+    fn driver_fallback_json(
+        mut status: slimevr_host::DriverFallbackStatusSnapshot,
+        raw_availability: impl FnOnce() -> (FallbackHandAvailability, FallbackHandAvailability),
+    ) -> JsonValue {
+        if !status.negotiated {
+            (status.left.availability, status.right.availability) = raw_availability();
+        }
 
         let hook_str = match status.hook_status {
             FallbackHookStatus::Disabled => "disabled",
@@ -544,23 +549,22 @@ impl SlimeEngineSession {
             FallbackHandReason::SpaceUnknown => "space_unknown",
             FallbackHandReason::SourceStale => "source_stale",
         };
-        let format_hand =
-            |avail: FallbackHandAvailability, hand: &slimevr_host::DriverFallbackHandStatus| {
-                json!({
-                    "availability": avail_str(avail),
-                    "state": state_str(hand.state),
-                    "reason": reason_str(hand.reason),
-                    "controllerHardwareId": hand.controller_hardware_id,
-                    "virtualHandSuppressed": hand.virtual_hand_suppressed,
-                    "divergenceM": hand.divergence_m,
-                })
-            };
+        let format_hand = |hand: &slimevr_host::DriverFallbackHandStatus| {
+            json!({
+                "availability": avail_str(hand.availability),
+                "state": state_str(hand.state),
+                "reason": reason_str(hand.reason),
+                "controllerHardwareId": hand.controller_hardware_id,
+                "virtualHandSuppressed": hand.virtual_hand_suppressed,
+                "divergenceM": hand.divergence_m,
+            })
+        };
 
         json!({
             "negotiated": status.negotiated,
             "hookStatus": hook_str,
-            "left": format_hand(left_avail, &status.left),
-            "right": format_hand(right_avail, &status.right),
+            "left": format_hand(&status.left),
+            "right": format_hand(&status.right),
         })
     }
 
@@ -1600,5 +1604,35 @@ impl SlimeEngineSession {
 
     pub(super) fn read_raw_config_impl(&self) -> Result<String, String> {
         self.config.raw_config().map_err(|error| error.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn negotiated_fallback_preserves_controller_dependency_over_raw_readiness() {
+        let mut status = slimevr_host::DriverFallbackStatusSnapshot {
+            negotiated: true,
+            ..Default::default()
+        };
+        status.left.availability = FallbackHandAvailability::DependsOnController;
+        let json = SlimeEngineSession::driver_fallback_json(status, || {
+            (
+                FallbackHandAvailability::Ready,
+                FallbackHandAvailability::Ready,
+            )
+        });
+        assert_eq!(json["left"]["availability"], "depends_on_controller");
+
+        let offline = SlimeEngineSession::driver_fallback_json(Default::default(), || {
+            (
+                FallbackHandAvailability::MissingHandImu,
+                FallbackHandAvailability::NoPositionalHead,
+            )
+        });
+        assert_eq!(offline["left"]["availability"], "missing_hand_imu");
+        assert_eq!(offline["right"]["availability"], "no_positional_head");
     }
 }

@@ -149,6 +149,7 @@ impl World {
         self.reset_continuous_calibration_cached_outputs(solver);
         solver.set_proportions(self.profiles.user.skeleton_proportions());
         solver.reset_filters();
+        self.fallback.invalidate_both();
 
         let revision = self.changed();
         self.revisions.accepted_revision = self

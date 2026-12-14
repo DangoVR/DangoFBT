@@ -156,12 +156,17 @@ pub(crate) struct Session {
     subscribe_routing: bool,
     last_routing: Option<OwnedBoneRouting>,
     subscribe_driver_settings: bool,
+    mask_fallback_settings: bool,
     last_driver_settings: Option<DriverSettingsData>,
     telemetry_active: bool,
     autobone: AutoBoneRpcState,
 }
 
 impl Session {
+    pub(crate) fn set_allow_fallback_settings(&mut self, allow: bool) {
+        self.mask_fallback_settings = !allow;
+    }
+
     pub(crate) fn handle_bundle(&mut self, payload: &[u8], engine: &EngineHandle) -> Vec<u8> {
         let driver_connected = engine.calibration_status().driver_connected;
         self.handle_bundle_with_driver(payload, engine, driver_connected)
@@ -281,7 +286,7 @@ impl Session {
         let routing_outputs = routing_update.as_ref().map(OwnedBoneRouting::outputs);
         let driver_settings_update = (self.subscribe_driver_settings
             && self.version == WireVersion::Rewrite)
-            .then(|| capture_driver_settings(engine, true))
+            .then(|| capture_driver_settings(engine, !self.mask_fallback_settings))
             .filter(|captured| self.last_driver_settings != Some(*captured));
         if let Some(captured) = driver_settings_update {
             self.last_driver_settings = Some(captured);
@@ -815,6 +820,10 @@ impl DriverPeer {
         self.driver_name.as_deref()
     }
 
+    pub(crate) fn exposes_fallback_settings(&self) -> bool {
+        self.driver_name.is_none() || self.negotiated_extensions.has_fallback_v1()
+    }
+
     /// Emits `HandshakeAvailable` on startup/re-enable or `RejectedDisabled` when disabled.
     pub(crate) fn sync_enabled(&mut self, enabled: bool) -> Vec<u8> {
         if enabled {
@@ -833,8 +842,7 @@ impl DriverPeer {
         self.last_driver_settings = None;
         self.negotiated_extensions = DriverExtensions::NONE;
         self.last_fallback_eligibility = None;
-        if self.driver_name.take().is_some() {
-            self.bone_mask = None;
+        if self.driver_name.is_some() {
             self.close_session();
             return solarxr::encode_driver_messages(&[DriverOutgoing {
                 reply_to: None,
@@ -891,27 +899,11 @@ impl DriverPeer {
                     } else if other_driver_names(name)
                         || self.registry.has_other_driver(self.peer_id, name)
                     {
-                        self.driver_name = None;
-                        self.bone_mask = None;
-                        self.negotiated_extensions = DriverExtensions::NONE;
-                        self.close_session();
                         HandshakeStatus::RejectedDuplicate
-                    } else {
-                        if self.session.is_none() {
-                            match self.ingress.open_session() {
-                                Ok(session) => self.session = Some(session),
-                                Err(_) => {
-                                    replies.push(DriverOutgoing {
-                                        reply_to: tx_id,
-                                        message: DriverMessage::HandshakeResponse {
-                                            status: HandshakeStatus::RejectedDisabled,
-                                            extensions: DriverExtensions::NONE,
-                                        },
-                                    });
-                                    continue;
-                                }
-                            }
-                        }
+                    } else if let Some(session) =
+                        self.session.or_else(|| self.ingress.open_session().ok())
+                    {
+                        self.session = Some(session);
                         self.driver_name = Some(name.to_owned());
                         self.registry.register_driver(self.peer_id, name.to_owned());
                         self.bone_mask = bone_mask;
@@ -941,9 +933,23 @@ impl DriverPeer {
                             DriverReportedHandState::default(),
                             DriverReportedHandState::default(),
                         ];
+                        self.last_engine_availability =
+                            engine.with_latest_pose_and_fallback(|opt| {
+                                opt.map_or([FallbackHandAvailability::Unknown; 2], |(_, fb)| {
+                                    [
+                                        self.effective_availability(&fb.left),
+                                        self.effective_availability(&fb.right),
+                                    ]
+                                })
+                            });
                         self.publish_fallback_status(engine);
                         HandshakeStatus::Accepted
+                    } else {
+                        HandshakeStatus::RejectedDisabled
                     };
+                    if status != HandshakeStatus::Accepted {
+                        self.close_session();
+                    }
                     replies.push(DriverOutgoing {
                         reply_to: tx_id,
                         message: DriverMessage::HandshakeResponse {
@@ -1239,6 +1245,17 @@ impl DriverPeer {
         });
     }
 
+    fn effective_availability(
+        &self,
+        hand: &slimevr_domain::FallbackHandMeta,
+    ) -> FallbackHandAvailability {
+        if self.dependency_hits_candidate_controller(hand) {
+            FallbackHandAvailability::DependsOnController
+        } else {
+            hand.availability
+        }
+    }
+
     fn dependency_hits_candidate_controller(
         &self,
         hand: &slimevr_domain::FallbackHandMeta,
@@ -1407,11 +1424,7 @@ impl DriverPeer {
             if ext_fallback {
                 let prev_avail = self.last_engine_availability;
                 let mut map_hand = |side: usize, meta: &slimevr_domain::FallbackHandMeta| {
-                    let eff_avail = if self.dependency_hits_candidate_controller(meta) {
-                        FallbackHandAvailability::DependsOnController
-                    } else {
-                        meta.availability
-                    };
+                    let eff_avail = self.effective_availability(meta);
                     self.last_engine_availability[side] = eff_avail;
                     let ticket = if eff_avail == FallbackHandAvailability::Ready {
                         meta.calibration_window.map(|w| FallbackCalibrationTicket {
@@ -1519,6 +1532,8 @@ impl DriverPeer {
     }
 
     fn close_session(&mut self) {
+        self.driver_name = None;
+        self.bone_mask = None;
         self.registry.release_peer(self.peer_id);
         if let Some(engine) = self.engine_cleanup.as_ref() {
             engine.clear_driver_fallback_status(self.peer_id);
@@ -2049,7 +2064,7 @@ impl Session {
                     })
                 }
                 Request::DriverSettings => {
-                    let current = capture_driver_settings(engine, true);
+                    let current = capture_driver_settings(engine, !self.mask_fallback_settings);
                     self.subscribe_driver_settings = true;
                     self.last_driver_settings = Some(current);
                     Response::DriverSettings(current)
@@ -2093,7 +2108,7 @@ impl Session {
                     if applied.is_err() {
                         continue;
                     }
-                    let updated = capture_driver_settings(engine, true);
+                    let updated = capture_driver_settings(engine, !self.mask_fallback_settings);
                     self.last_driver_settings = Some(updated);
                     Response::DriverSettings(updated)
                 }
@@ -2735,6 +2750,111 @@ mod tests {
         (dir, server)
     }
 
+    fn handshake(name: &str, extensions: DriverExtensions) -> Vec<u8> {
+        solarxr::encode_driver_requests(&[DriverIncoming {
+            tx_id: None,
+            message: DriverRequest::HandshakeRequest {
+                driver_name: name,
+                bone_mask: Some(BoneMask::all()),
+                extensions,
+            },
+        }])
+    }
+
+    #[test]
+    fn driver_settings_mask_only_unnegotiated_driver_replies_and_pushes() {
+        let (dir, server) = routing_server();
+        let engine = server.handle();
+        let mut peer = DriverPeer::with_registry_and_extensions(
+            server.mint_ingress(slimevr_domain::TransportOrigin::Driver),
+            Arc::new(DriverRegistry::new()),
+            true,
+        );
+        let mut gui = Session::default();
+        let mut driver = Session::default();
+        let fallback = |payload: Vec<u8>| {
+            solarxr::decode_driver_settings_responses(&payload).unwrap()[0]
+                .1
+                .controller_tracking_fallback
+        };
+        let mut settings = capture_driver_settings(&engine, true);
+        settings.controller_tracking_fallback = true;
+        let enable = solarxr::encode_change_driver_settings_request(Some(1), settings);
+        assert!(fallback(gui.handle_bundle(&enable, &engine)));
+
+        peer.handle_incoming(
+            &handshake("SteamVR", DriverExtensions::NONE),
+            &engine,
+            |_| false,
+        );
+        assert_eq!(peer.driver_name(), Some("SteamVR"));
+        driver.set_allow_fallback_settings(peer.exposes_fallback_settings());
+        let query = solarxr::encode_driver_settings_request(Some(2));
+        assert!(!fallback(
+            driver.handle_bundle_with_driver(&query, &engine, true)
+        ));
+        assert!(fallback(gui.handle_bundle(&query, &engine)));
+
+        let change = solarxr::encode_legacy_change_driver_settings_request(
+            Some(3),
+            true,
+            !settings.send_velocity,
+        );
+        assert!(!fallback(
+            driver.handle_bundle_with_driver(&change, &engine, true)
+        ));
+        assert!(fallback(gui.poll_due_feeds(&engine, Instant::now())));
+        assert!(fallback(gui.handle_bundle(&enable, &engine)));
+        assert!(!fallback(driver.poll_due_with_driver(
+            &engine,
+            true,
+            Instant::now()
+        )));
+        drop(peer);
+        server.shutdown().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejected_rehandshake_clears_negotiated_driver() {
+        let (dir, server) = routing_server();
+        let engine = server.handle();
+        let mut peer = DriverPeer::with_registry_and_extensions(
+            server.mint_ingress(slimevr_domain::TransportOrigin::Driver),
+            Arc::new(DriverRegistry::new()),
+            true,
+        );
+        let ext = DriverExtensions::slimevr_rust(DRIVER_EXT_FALLBACK_V1);
+        for (name, status) in [
+            (" ", HandshakeStatus::RejectedUnnamed),
+            ("SteamVR", HandshakeStatus::RejectedDisabled),
+        ] {
+            peer.handle_incoming(&handshake("SteamVR", ext), &engine, |_| false);
+            assert!(peer.negotiated_extensions.has_fallback_v1());
+            if status == HandshakeStatus::RejectedDisabled {
+                let disable =
+                    solarxr::encode_legacy_change_driver_settings_request(None, false, false);
+                Session::default().handle_bundle(&disable, &engine);
+            }
+            let reply = peer.handle_incoming(&handshake(name, ext), &engine, |_| false);
+            assert_eq!(
+                solarxr::decode_driver_messages(&reply).unwrap()[0].message,
+                solarxr::DecodedDriverMessage::HandshakeResponse {
+                    status,
+                    extensions: DriverExtensions::NONE,
+                }
+            );
+            assert!(peer.driver_name().is_none());
+            assert!(peer.bone_mask.is_none());
+            assert!(peer.session.is_none());
+            assert_eq!(peer.negotiated_extensions, DriverExtensions::NONE);
+            assert!(engine.driver_fallback_status().peer_id.is_none());
+        }
+        drop(peer);
+        server.shutdown().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn driver_peer_retracts_virtual_trackers_without_losing_input_or_fallback() {
         let (dir, server) = routing_server();
@@ -2758,14 +2878,10 @@ mod tests {
             Arc::new(DriverRegistry::new()),
             true,
         );
-        let handshake = solarxr::encode_driver_requests(&[DriverIncoming {
-            tx_id: None,
-            message: DriverRequest::HandshakeRequest {
-                driver_name: "SteamVR",
-                bone_mask: Some(BoneMask::all()),
-                extensions: DriverExtensions::slimevr_rust(DRIVER_EXT_FALLBACK_V1),
-            },
-        }]);
+        let handshake = handshake(
+            "SteamVR",
+            DriverExtensions::slimevr_rust(DRIVER_EXT_FALLBACK_V1),
+        );
         peer.handle_incoming(&handshake, &engine, |_| false);
         let hip_active = |payload: &[u8]| {
             let routing = solarxr::decode_bone_routing_responses(payload).unwrap();

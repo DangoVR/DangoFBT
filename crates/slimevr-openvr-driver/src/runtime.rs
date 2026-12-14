@@ -334,13 +334,18 @@ impl DriverRuntime {
 
         // Phase 1 handoff serialization: engage suppression (and drain in-flight native forwards)
         // for any side ENTERING override/recovery BEFORE submitting the first synthetic pose,
-        // while keeping suppression closed for sides EXITING override until their handback finishes.
+        // while keeping suppression closed for sides EXITING override (including same-side
+        // controller replacement) until their handback finishes.
+        let entry_managed = |side: usize| {
+            if pre_hook.suppress_native[side] {
+                pre_hook.managed_indices[side].or(post_hook.managed_indices[side])
+            } else {
+                post_hook.managed_indices[side].or(pre_hook.managed_indices[side])
+            }
+        };
         let entry_hook = FallbackHookSync {
             arm_hook: pre_hook.arm_hook || post_hook.arm_hook,
-            managed_indices: [
-                post_hook.managed_indices[0].or(pre_hook.managed_indices[0]),
-                post_hook.managed_indices[1].or(pre_hook.managed_indices[1]),
-            ],
+            managed_indices: [entry_managed(0), entry_managed(1)],
             suppress_native: [
                 pre_hook.suppress_native[0] || post_hook.suppress_native[0],
                 pre_hook.suppress_native[1] || post_hook.suppress_native[1],

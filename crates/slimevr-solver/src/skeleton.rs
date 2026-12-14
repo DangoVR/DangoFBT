@@ -1894,6 +1894,30 @@ mod tests {
     }
 
     #[test]
+    fn fallback_tracks_new_hand_imu_rotation_while_controller_owns_wrist() {
+        let mut s = solver();
+        s.options.use_tracker_positions = true;
+        s.options.enforce_constraints = false;
+        let dt = Duration::from_millis(10);
+        s.set_position(Bone::Head, Point::new(0.0, 1.65, 0.0));
+        s.set_hand_imu_rotation(0, pose_time(0), Orientation::IDENTITY);
+        s.step(pose_time(0), dt);
+
+        s.set_hand_controller_active(0, true);
+        let controller = Point::new(-0.35, 1.35, -0.42);
+        s.set_position_at(Bone::LeftHand, pose_time(10), controller);
+        s.set_rotation(Bone::LeftHand, pose_time(10), Orientation::IDENTITY);
+        s.step(pose_time(10), dt);
+
+        let rotation = Orientation::from_axis_angle(Vector::X, 0.6);
+        s.set_hand_imu_rotation(0, pose_time(20), rotation);
+        let pose = s.step(pose_time(20), dt);
+        assert!(pose[Bone::LeftLowerArm.index()].tail.distance(controller) < 0.05);
+        let fallback = s.last_fallback_hands()[0].expect("fallback left hand");
+        assert!(fallback.rotation.angle_between(rotation) < 1e-4);
+    }
+
+    #[test]
     fn half_squat_and_kneeling_keep_tracked_and_untracked_feet_flat_without_tiptoeing() {
         let rad = f32::to_radians;
         // 1. Tracked feet (`LeftFoot` / `RightFoot` active and flat on floor with 25 deg natural

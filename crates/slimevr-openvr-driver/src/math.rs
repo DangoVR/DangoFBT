@@ -367,48 +367,104 @@ pub struct DecodedRawPose {
     pub t_h: Vec3,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct DecodedNativeComponents {
+    pub transform_valid: bool,
+    pub q_w: Option<Quat>,
+    pub t_w: Option<Vec3>,
+    pub q_h: Option<Quat>,
+    pub t_h: Option<Vec3>,
+    pub orientation_raw: Option<Quat>,
+    pub pos_raw: Option<Vec3>,
+    pub ref_pos_raw: Option<Vec3>,
+    pub vel_raw: Option<Vec3>,
+    pub ang_vel_raw: Option<Vec3>,
+    pub represented_time_ns: Option<u64>,
+}
+
 impl FullDriverPose {
+    #[must_use]
+    pub fn has_transform_fault(&self) -> bool {
+        self.should_apply_head_model
+            || !vec3_finite(self.world_from_driver_pos)
+            || !vec3_finite(self.driver_from_head_pos)
+            || quat_normalize(self.world_from_driver_rot_wxyz).is_none()
+            || quat_normalize(self.driver_from_head_rot_wxyz).is_none()
+    }
+
+    #[must_use]
+    pub fn represented_time_ns(&self, rx_ns: u64) -> Option<u64> {
+        if !(-0.5..=0.5).contains(&self.pose_time_offset) {
+            return None;
+        }
+        rx_ns.checked_add_signed((self.pose_time_offset * 1e9).round() as i64)
+    }
+
+    #[must_use]
+    pub fn decode_components(&self, rx_ns: u64) -> DecodedNativeComponents {
+        let mut out = DecodedNativeComponents {
+            q_w: quat_normalize(self.world_from_driver_rot_wxyz),
+            q_h: quat_normalize(self.driver_from_head_rot_wxyz),
+            t_w: vec3_finite(self.world_from_driver_pos).then_some(self.world_from_driver_pos),
+            t_h: vec3_finite(self.driver_from_head_pos).then_some(self.driver_from_head_pos),
+            represented_time_ns: self.represented_time_ns(rx_ns),
+            ..DecodedNativeComponents::default()
+        };
+        let (Some(q_w), Some(q_h), Some(t_w), Some(t_h)) = (out.q_w, out.q_h, out.t_w, out.t_h)
+        else {
+            return out;
+        };
+        if self.should_apply_head_model {
+            return out;
+        }
+        out.transform_valid = true;
+        if vec3_finite(self.ang_vel) {
+            out.ang_vel_raw = Some(quat_rotate(q_w, self.ang_vel));
+        }
+        let q_d = quat_normalize(self.rot_wxyz);
+        let lever = q_d.map(|q| quat_rotate(q, t_h));
+        if let (Some(q_d), Some(lever)) = (q_d, lever) {
+            out.orientation_raw = quat_normalize(quat_mul(quat_mul(q_w, q_d), q_h));
+            if vec3_finite(self.pos) {
+                out.ref_pos_raw = Some(vec3_add(quat_rotate(q_w, self.pos), t_w));
+                out.pos_raw = Some(vec3_add(quat_rotate(q_w, vec3_add(self.pos, lever)), t_w));
+            }
+        }
+        if vec3_finite(self.vel) {
+            // A coincident tracking origin needs no angular lever-arm correction.
+            if t_h == [0.0; 3] {
+                out.vel_raw = Some(quat_rotate(q_w, self.vel));
+            } else if let Some(lever) = lever
+                && out.ang_vel_raw.is_some()
+            {
+                out.vel_raw = Some(quat_rotate(
+                    q_w,
+                    vec3_add(self.vel, vec3_cross(self.ang_vel, lever)),
+                ));
+            }
+        }
+        out
+    }
+
     /// Forward OpenVR rigid-body chain `W * D * H` from driver pose into raw world space.
     ///
     /// Returns `None` if any required transform or vector component is non-finite or degenerate
     /// (never silently replaces corrupt transforms with identity).
     #[must_use]
     pub fn decode_raw_world(&self) -> Option<DecodedRawPose> {
-        if self.should_apply_head_model
-            || !vec3_finite(self.world_from_driver_pos)
-            || !vec3_finite(self.driver_from_head_pos)
-            || !vec3_finite(self.pos)
-            || !vec3_finite(self.vel)
-            || !vec3_finite(self.ang_vel)
-        {
-            return None;
-        }
-        let q_w = quat_normalize(self.world_from_driver_rot_wxyz)?;
-        let q_d = quat_normalize(self.rot_wxyz)?;
-        let q_h = quat_normalize(self.driver_from_head_rot_wxyz)?;
-
-        let rot_raw = quat_normalize(quat_mul(quat_mul(q_w, q_d), q_h))?;
-        let d_t_h = quat_rotate(q_d, self.driver_from_head_pos);
-        let ref_pos_raw = vec3_add(quat_rotate(q_w, self.pos), self.world_from_driver_pos);
-        let pos_raw = vec3_add(
-            quat_rotate(q_w, vec3_add(self.pos, d_t_h)),
-            self.world_from_driver_pos,
-        );
-        let ang_vel_raw = quat_rotate(q_w, self.ang_vel);
-        let vel_raw = quat_rotate(q_w, vec3_add(self.vel, vec3_cross(self.ang_vel, d_t_h)));
-
+        let decoded = self.decode_components(0);
         Some(DecodedRawPose {
             pose: RigidPose {
-                pos: pos_raw,
-                rot: rot_raw,
+                pos: decoded.pos_raw?,
+                rot: decoded.orientation_raw?,
             },
-            ref_pos_raw,
-            vel_raw,
-            ang_vel_raw,
-            q_w,
-            t_w: self.world_from_driver_pos,
-            q_h,
-            t_h: self.driver_from_head_pos,
+            ref_pos_raw: decoded.ref_pos_raw?,
+            vel_raw: decoded.vel_raw?,
+            ang_vel_raw: decoded.ang_vel_raw?,
+            q_w: decoded.q_w?,
+            t_w: decoded.t_w?,
+            q_h: decoded.q_h?,
+            t_h: decoded.t_h?,
         })
     }
 

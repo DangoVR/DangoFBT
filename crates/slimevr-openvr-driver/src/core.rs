@@ -368,8 +368,7 @@ impl DriverCore {
 
     #[must_use]
     pub fn fallback_hook_sync(&self) -> FallbackHookSync {
-        let arm_hook = self.wants_fallback_hook();
-        if !arm_hook {
+        if !self.wants_fallback_hook() && !self.fallback.has_pending_revocations() {
             return FallbackHookSync::default();
         }
         FallbackHookSync {
@@ -791,12 +790,7 @@ impl DriverCore {
                     if self.fallback.is_fallback_enabled()
                         && let Some(sync) = sync
                     {
-                        let fb_source = if !fallback_hands.is_empty() {
-                            fallback_hands.as_slice()
-                        } else {
-                            bones.as_slice()
-                        };
-                        for bone_pose in fb_source {
+                        for bone_pose in fallback_hands.as_slice() {
                             if let Some(side) = hand_side_for_bone(bone_pose.bone)
                                 && let (Some(tail), Some(rot)) =
                                     (bone_pose.tail, bone_pose.orientation.or(bone_pose.rotation))
@@ -1320,6 +1314,69 @@ fn apply_tracker_status(state: &mut VirtualTrackerState, status: TrackerStatus) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fallback_requires_dedicated_hands_and_disables_only_after_handback() {
+        use crate::fallback::tests::{native, pairing_engine, ready_eligibility};
+
+        let open = 1_000_000_000;
+        let mut core = DriverCore::new();
+        core.steamvr_ready = true;
+        core.handshake_accepted = true;
+        core.fallback = pairing_engine(open);
+        for i in 0..6 {
+            let t = open + i * 25_000_000;
+            let hand = solarxr::DriverBonePose {
+                bone: Bone::LeftHand,
+                length: None,
+                rotation: None,
+                orientation: Some([0.0, 0.0, 0.0, 1.0]),
+                head: None,
+                tail: Some([0.0; 3]),
+                linear_velocity: None,
+                angular_velocity: None,
+            };
+            let (bones, fallback_hands) = if i < 3 {
+                (vec![hand], vec![])
+            } else {
+                (vec![], vec![hand])
+            };
+            core.apply_decoded_server_bundle(DecodedServerBundle {
+                routings: vec![],
+                messages: vec![DecodedDriverOutgoing {
+                    reply_to: None,
+                    message: DecodedDriverMessage::SkeletonUpdate {
+                        bones,
+                        sync: Some(solarxr::SkeletonSyncMeta {
+                            pose_sequence: i + 1,
+                            solved_at_ns: t,
+                            calibration_generation: 1,
+                            fallback_revision: 1,
+                        }),
+                        fallback_hands,
+                    },
+                }],
+            });
+            core.step_fallback(t, FallbackHookStatus::Active, &[native(i + 1, t)]);
+            assert_eq!(core.fallback_hook_sync().intercept_loss[0], i == 5);
+        }
+        let t = open + 140_000_000;
+        let mut lost = native(7, t);
+        lost.pose.pose_is_valid = false;
+        core.step_fallback(t, FallbackHookStatus::Active, &[lost]);
+        assert!(core.fallback_hook_sync().suppress_native[0]);
+
+        let mut disabled = ready_eligibility(2, 1, open);
+        disabled.fallback_enabled = false;
+        core.fallback.on_eligibility_update(disabled);
+        let pre = core.fallback_hook_sync();
+        assert!(pre.arm_hook && pre.suppress_native[0]);
+        let healthy = native(8, t + 1);
+        let (subs, _) = core.step_fallback(t + 1, FallbackHookStatus::Active, &[healthy]);
+        assert_eq!(subs.len(), 1);
+        assert_eq!(subs[0].pose, healthy.pose);
+        assert_eq!(core.fallback_hook_sync(), FallbackHookSync::default());
+    }
 
     #[test]
     fn tracker_models_require_negotiation_and_clear_on_legacy_reconnect() {
