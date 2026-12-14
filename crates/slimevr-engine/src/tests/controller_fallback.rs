@@ -1,4 +1,6 @@
-use slimevr_domain::Point;
+use slimevr_domain::{
+    FALLBACK_OBS_LOWER_ARM, FALLBACK_OBS_TORSO, FALLBACK_OBS_UPPER_ARM, FallbackChainTier, Point,
+};
 
 use super::*;
 
@@ -255,6 +257,14 @@ fn strict_three_imu_arm_and_head_6dof_eligibility_and_dependency_tracking() {
         FallbackHandAvailability::Ready
     );
     assert!(meta_ready.left.calibration_window.is_some());
+    assert_eq!(
+        meta_ready.left_reduced.chain_tier,
+        FallbackChainTier::FullThreeImu
+    );
+    assert_eq!(
+        meta_ready.left_reduced.dependency_bones,
+        meta_ready.left.dependency_bones
+    );
     assert!(meta_ready.fallback_hands[0].is_some());
     assert_eq!(
         meta_ready.right.availability,
@@ -282,6 +292,11 @@ fn strict_three_imu_arm_and_head_6dof_eligibility_and_dependency_tracking() {
     core.advance(ring.seal(ms(300)), &mut out);
 
     let meta_no_head_pos = out.fallback_metas.last().unwrap();
+    assert_eq!(
+        meta_no_head_pos.left_reduced.availability,
+        FallbackHandAvailability::NoPositionalHead
+    );
+    assert!(meta_no_head_pos.fallback_arms[0].is_none());
     assert_eq!(
         meta_no_head_pos.left.availability,
         FallbackHandAvailability::NoPositionalHead
@@ -419,6 +434,12 @@ fn driver_controller_on_hand_appears_in_dependency_driver_channels() {
         "driver tracker on RightUpperArm must appear in dependency_driver_channels: {:?}",
         meta.right.dependency_driver_channels
     );
+    assert_eq!(
+        meta.right_reduced.availability,
+        FallbackHandAvailability::DependsOnController
+    );
+    assert_eq!(meta.right_reduced.chain_tier, FallbackChainTier::None);
+    assert!(meta.fallback_arms[1].is_none());
     // Assign a physical hand IMU so RightUpperArm is the blocking slot.
     let r_hand_imu = channel(7, 0);
     register_and_assign_udp_imu(
@@ -669,7 +690,7 @@ fn wrist_coexistence_keeps_controller_ik_and_independent_imu_fallback() {
     assert!(fallback.rotation.angle_between(rotated.rotation) < 1e-3);
 }
 
-fn sample_both_arms(ring: &mut AdmissionRing, at: u64) {
+fn sample_head(ring: &mut AdmissionRing, at: u64) {
     admit(
         ring,
         at,
@@ -680,25 +701,21 @@ fn sample_both_arms(ring: &mut AdmissionRing, at: u64) {
             Some(Point::new(0.0, 1.7, 0.0)),
         ),
     );
+}
+
+fn sample_both_arms(ring: &mut AdmissionRing, at: u64) {
+    sample_head(ring, at);
     for id in 2..=7 {
         admit(ring, at, sample(channel(id, 0), at, 0.0));
     }
 }
 
-fn calibrated_arms() -> (TrackingCore, Collect, AdmissionRing) {
+fn calibrated_chain(bones: &[Bone]) -> (TrackingCore, Collect, AdmissionRing) {
     let mut core = engine();
     let mut out = Collect::default();
     let mut ring = AdmissionRing::new(64, 16);
     register_head_6dof(&mut ring, 0, channel(1, 0));
-    let bones = [
-        Bone::LeftUpperArm,
-        Bone::LeftLowerArm,
-        Bone::LeftHand,
-        Bone::RightUpperArm,
-        Bone::RightLowerArm,
-        Bone::RightHand,
-    ];
-    for (id, bone) in (2..).zip(bones) {
+    for (id, &bone) in (2..).zip(bones) {
         register_and_assign_udp_imu(
             &mut core,
             &mut out,
@@ -710,10 +727,85 @@ fn calibrated_arms() -> (TrackingCore, Collect, AdmissionRing) {
             bone,
         );
     }
-    sample_both_arms(&mut ring, 20);
+    sample_head(&mut ring, 20);
+    for (id, _) in (2..).zip(bones) {
+        admit(&mut ring, 20, sample(channel(id, 0), 20, 0.0));
+    }
     core.advance(ring.seal(ms(20)), &mut out);
     admit(&mut ring, 24, command(8, Command::Reset(ResetKind::Full)));
     core.advance(ring.seal(ms(24)), &mut out);
+    (core, out, ring)
+}
+
+#[test]
+fn reduced_arm_observations_never_grant_a_hand_calibration_window() {
+    let bones = [Bone::LeftUpperArm, Bone::LeftLowerArm, Bone::UpperChest];
+    for (count, tier, mask) in [
+        (1, FallbackChainTier::OneImuUpperArm, FALLBACK_OBS_UPPER_ARM),
+        (
+            2,
+            FallbackChainTier::TwoImuArm,
+            FALLBACK_OBS_UPPER_ARM | FALLBACK_OBS_LOWER_ARM,
+        ),
+        (
+            3,
+            FallbackChainTier::TwoImuArm,
+            FALLBACK_OBS_UPPER_ARM | FALLBACK_OBS_LOWER_ARM | FALLBACK_OBS_TORSO,
+        ),
+    ] {
+        let (_, out, _) = calibrated_chain(&bones[..count]);
+        let meta = out.fallback_metas.last().unwrap();
+        assert_eq!(
+            meta.left.availability,
+            FallbackHandAvailability::MissingHandImu
+        );
+        assert!(meta.left.calibration_window.is_none());
+        assert_eq!(
+            meta.left_reduced.availability,
+            FallbackHandAvailability::Ready
+        );
+        assert_eq!(meta.left_reduced.chain_tier, tier);
+        assert_eq!(meta.left_reduced.has_torso_observation, count == 3);
+        assert!(
+            meta.left_reduced
+                .dependency_driver_channels
+                .contains(&Some(channel(1, 0)))
+        );
+        let anchor = meta.fallback_arms[0].unwrap();
+        assert_eq!(anchor.direct_obs_mask, mask);
+        assert_eq!(anchor.max_arm_obs_age_ms, 4);
+    }
+}
+
+#[test]
+fn stale_upper_arm_expires_even_with_a_fresh_head_and_forearm() {
+    let (mut core, mut out, mut ring) = calibrated_chain(&[Bone::LeftUpperArm, Bone::LeftLowerArm]);
+    sample_head(&mut ring, 270);
+    admit(&mut ring, 270, sample(channel(3, 0), 270, 0.0));
+    core.advance(ring.seal(ms(270)), &mut out);
+    let meta = out.fallback_metas.last().unwrap();
+    assert_eq!(meta.left_reduced.chain_tier, FallbackChainTier::TwoImuArm);
+    assert_eq!(meta.fallback_arms[0].unwrap().max_arm_obs_age_ms, 250);
+
+    core.advance(ring.seal(ms(274)), &mut out);
+    let meta = out.fallback_metas.last().unwrap();
+    assert_eq!(
+        meta.left_reduced.availability,
+        FallbackHandAvailability::SourceUnavailable
+    );
+    assert_eq!(meta.left_reduced.chain_tier, FallbackChainTier::None);
+    assert!(meta.fallback_arms[0].is_none());
+}
+
+fn calibrated_arms() -> (TrackingCore, Collect, AdmissionRing) {
+    let (core, out, ring) = calibrated_chain(&[
+        Bone::LeftUpperArm,
+        Bone::LeftLowerArm,
+        Bone::LeftHand,
+        Bone::RightUpperArm,
+        Bone::RightLowerArm,
+        Bone::RightHand,
+    ]);
     let meta = out.fallback_metas.last().unwrap();
     assert!(meta.left.calibration_window.is_some());
     assert!(meta.right.calibration_window.is_some());
@@ -721,6 +813,8 @@ fn calibrated_arms() -> (TrackingCore, Collect, AdmissionRing) {
 }
 
 fn assert_geometry_invalidated(before: FallbackFrameMeta, after: &FallbackFrameMeta) {
+    assert!(after.left_reduced.source_epoch > before.left_reduced.source_epoch);
+    assert!(after.right_reduced.source_epoch > before.right_reduced.source_epoch);
     for (old, new) in [(before.left, after.left), (before.right, after.right)] {
         assert!(new.source_epoch > old.source_epoch);
         assert_eq!(new.availability, FallbackHandAvailability::Ready);

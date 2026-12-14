@@ -618,6 +618,9 @@ settings-driver-controller_fallback-reason-transform_mismatch = การตร�
 settings-driver-controller_fallback-reason-no_controller = ไม่พบคอนโทรลเลอร์ SteamVR ที่เชื่อมต่ออยู่สำหรับมือข้างนี้
 settings-driver-controller_fallback-reason-space_unknown = กำลังรอข้อมูลการแปลงพื้นที่เล่นแบบยืนของ SteamVR
 settings-driver-controller_fallback-reason-source_stale = สตรีมท่าทาง IMU ของแขน/มือล้าสมัยแล้ว; ส่งคืนการควบคุมกลับไปยังการติดตามปกติ
+settings-driver-controller_fallback-reason-budget_exhausted = หมดเวลาชดเชยการถูกบังชั่วคราว กำลังรอให้การติดตามคอนโทรลเลอร์แบบเรียลไทม์กลับมา
+settings-driver-controller_fallback-mode-two_imu_armed = IMU ที่ต้นแขนและปลายแขนพร้อมรับช่วงการติดตามเมื่อคอนโทรลเลอร์ถูกบังชั่วคราว
+settings-driver-controller_fallback-mode-two_imu_overriding = กำลังใช้ IMU ที่ต้นแขนและปลายแขนติดตามขณะคอนโทรลเลอร์ถูกบังชั่วคราว
 
 ## Tracker mechanics
 settings-general-mounting_method = วิธีการปรับเทียบการสวมใส่

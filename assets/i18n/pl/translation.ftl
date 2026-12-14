@@ -625,6 +625,9 @@ settings-driver-controller_fallback-reason-transform_mismatch = Autotest układu
 settings-driver-controller_fallback-reason-no_controller = Nie wykryto podłączonego kontrolera SteamVR dla tej ręki.
 settings-driver-controller_fallback-reason-space_unknown = Oczekiwanie na transformację przestrzeni gry na stojąco w SteamVR.
 settings-driver-controller_fallback-reason-source_stale = Strumień póz IMU ramienia/dłoni stał się nieaktualny; oddano sterowanie natywnemu śledzeniu.
+settings-driver-controller_fallback-reason-budget_exhausted = Upłynął limit czasu krótkiego zasłonięcia. Oczekiwanie na wznowienie śledzenia kontrolera.
+settings-driver-controller_fallback-mode-two_imu_armed = Czujniki IMU na ramieniu i przedramieniu są gotowe przejąć śledzenie w razie krótkiego zasłonięcia.
+settings-driver-controller_fallback-mode-two_imu_overriding = Podczas krótkiego zasłonięcia śledzenie prowadzą czujniki IMU na ramieniu i przedramieniu.
 
 ## Tracker mechanics
 settings-general-mounting_method = Metoda kalibracji mocowania

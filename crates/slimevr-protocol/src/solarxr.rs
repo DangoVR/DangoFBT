@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use slimevr_domain::{Bone, BoneState, PoseFrame};
+use slimevr_domain::{Bone, BoneState, FallbackArmAnchor, FallbackChainTier, PoseFrame};
 
 use crate::DecodeError;
 
@@ -696,6 +696,7 @@ pub const DRIVER_EXT_FALLBACK_V1: u32 = 1 << 0;
 pub const DRIVER_EXT_POSE_TIME_V1: u32 = 1 << 1;
 
 pub const DRIVER_EXT_TRACKER_MODELS_V1: u32 = 1 << 2;
+pub const DRIVER_EXT_FALLBACK_SHORT_OCCLUSION: u32 = 1 << 3;
 const DRIVER_MSG_TRACKER_MODELS: u8 = 242;
 
 /// Complete assignment snapshot keyed by SolarXR body-part ID. Unset bits use the generic model.
@@ -754,6 +755,11 @@ impl DriverExtensions {
     pub const fn has_fallback_v1(self) -> bool {
         self.namespace == SLIMEVR_RUST_EXTENSION_NAMESPACE
             && (self.flags & DRIVER_EXT_FALLBACK_V1) != 0
+    }
+
+    #[must_use]
+    pub const fn has_fallback_short_occlusion(self) -> bool {
+        self.has_fallback_v1() && (self.flags & DRIVER_EXT_FALLBACK_SHORT_OCCLUSION) != 0
     }
 
     #[must_use]
@@ -866,6 +872,24 @@ pub struct HandFallbackEligibility {
     pub calibration_ticket: Option<FallbackCalibrationTicket>,
 }
 
+#[must_use]
+pub const fn fallback_chain_tier_from_wire(byte: u8) -> FallbackChainTier {
+    match byte {
+        1 => FallbackChainTier::FullThreeImu,
+        2 => FallbackChainTier::TwoImuArm,
+        3 => FallbackChainTier::OneImuUpperArm,
+        _ => FallbackChainTier::None,
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ReducedHandEligibility {
+    pub chain_tier: FallbackChainTier,
+    pub availability: FallbackAvailability,
+    pub source_epoch: u64,
+    pub has_torso_observation: bool,
+}
+
 /// Server -> Driver fallback eligibility & effective settings update (kind 240).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FallbackEligibilityUpdateData {
@@ -880,6 +904,8 @@ pub struct FallbackEligibilityUpdateData {
     pub interpolation_range_m: f32,
     pub left: HandFallbackEligibility,
     pub right: HandFallbackEligibility,
+    pub left_reduced: Option<ReducedHandEligibility>,
+    pub right_reduced: Option<ReducedHandEligibility>,
 }
 
 /// Driver hook lifecycle state reported in `FallbackStatusUpdate` (kind 241).
@@ -955,6 +981,7 @@ pub enum FallbackHandReason {
     NoController = 7,
     SpaceUnknown = 8,
     SourceStale = 9,
+    BudgetExhausted = 10,
 }
 
 impl FallbackHandReason {
@@ -970,6 +997,29 @@ impl FallbackHandReason {
             7 => Self::NoController,
             8 => Self::SpaceUnknown,
             9 => Self::SourceStale,
+            10 => Self::BudgetExhausted,
+            _ => Self::None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum FallbackActiveMode {
+    #[default]
+    None = 0,
+    FullThreeImu = 1,
+    TwoImuAnchored = 2,
+    OneImuHinge = 3,
+}
+
+impl FallbackActiveMode {
+    #[must_use]
+    pub const fn from_wire(byte: u8) -> Self {
+        match byte {
+            1 => Self::FullThreeImu,
+            2 => Self::TwoImuAnchored,
+            3 => Self::OneImuHinge,
             _ => Self::None,
         }
     }
@@ -983,6 +1033,7 @@ pub struct HandRuntimeStatus<'a> {
     pub controller_hardware_id: Option<&'a str>,
     pub virtual_hand_suppressed: bool,
     pub divergence_m: Option<f32>,
+    pub active_mode: FallbackActiveMode,
 }
 
 /// Driver -> Server fallback runtime status report (kind 241).
@@ -1065,6 +1116,7 @@ pub enum DriverMessage<'a> {
         /// trailing field when `EXT_FALLBACK_V1` is active so main-skeleton `pose` is never
         /// overwritten by FK fallback kinematics.
         fallback_hands: [Option<slimevr_domain::BoneState>; 2],
+        fallback_arms: [Option<&'a FallbackArmAnchor>; 2],
     },
     BoneBatteryUpdate {
         bone: Bone,
@@ -1095,6 +1147,12 @@ pub struct DriverBonePose {
     pub angular_velocity: Option<[f32; 3]>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DriverArmAnchorPose {
+    pub side: u8,
+    pub anchor: FallbackArmAnchor,
+}
+
 /// Decoded outgoing driver-protocol messages (for clients and integration tests).
 #[derive(Debug, Clone, PartialEq)]
 pub enum DecodedDriverMessage {
@@ -1111,6 +1169,7 @@ pub enum DecodedDriverMessage {
         bones: Vec<DriverBonePose>,
         sync: Option<SkeletonSyncMeta>,
         fallback_hands: Vec<DriverBonePose>,
+        fallback_arms: Vec<DriverArmAnchorPose>,
     },
     BoneBatteryUpdate {
         bone: Bone,
@@ -1421,6 +1480,7 @@ pub fn decode_requests(payload: &[u8]) -> Result<Requests<'_>, DecodeError> {
                         controller_hardware_id: t.string(2)?,
                         virtual_hand_suppressed: t.u8(3)? != 0,
                         divergence_m: t.floats::<1>(4)?.map(|[v]| v),
+                        active_mode: FallbackActiveMode::from_wire(t.u8(5)?),
                     })
                 }
                 DriverRequest::FallbackStatusUpdate(FallbackStatusUpdateData {
@@ -2119,6 +2179,7 @@ fn encode_driver_headers(b: &mut FbBuilder, messages: &[DriverOutgoing<'_>]) -> 
                     mask,
                     sync,
                     fallback_hands,
+                    fallback_arms,
                 } => {
                     let mut bones = [0usize; slimevr_domain::BONE_COUNT];
                     let mut count = 0;
@@ -2150,6 +2211,29 @@ fn encode_driver_headers(b: &mut FbBuilder, messages: &[DriverOutgoing<'_>]) -> 
                         } else {
                             Absent
                         };
+                        let mut arms = [0; 2];
+                        let mut arm_count = 0;
+                        for (side, anchor) in fallback_arms.iter().enumerate() {
+                            let Some(arm) = *anchor else { continue };
+                            arms[arm_count] = b.table([
+                                Byte(side as u8),
+                                Vec3(arm.shoulder_pos),
+                                Vec3(arm.elbow_pos),
+                                Vec3(arm.wrist_pos),
+                                Quat(arm.upper_arm_rot_xyzw),
+                                Quat(arm.lower_arm_rot_xyzw),
+                                Word(arm.upper_arm_length_m.to_bits()),
+                                Word(arm.lower_arm_length_m.to_bits()),
+                                Byte(arm.direct_obs_mask),
+                                Short(arm.max_arm_obs_age_ms),
+                            ]);
+                            arm_count += 1;
+                        }
+                        let arm_field = if arm_count > 0 {
+                            Ref(b.vector(&arms[..arm_count]))
+                        } else {
+                            Absent
+                        };
                         b.table([
                             bones,
                             Quad(sync.pose_sequence),
@@ -2157,6 +2241,7 @@ fn encode_driver_headers(b: &mut FbBuilder, messages: &[DriverOutgoing<'_>]) -> 
                             Quad(sync.solved_at_ns),
                             Quad(sync.fallback_revision),
                             fb_field,
+                            arm_field,
                         ])
                     } else {
                         b.table([bones])
@@ -2202,6 +2287,17 @@ fn encode_driver_headers(b: &mut FbBuilder, messages: &[DriverOutgoing<'_>]) -> 
                     };
                     let left = encode_hand(b, data.left);
                     let right = encode_hand(b, data.right);
+                    let [left_reduced, right_reduced] = [data.left_reduced, data.right_reduced]
+                        .map(|hand| {
+                            hand.map_or(Absent, |r| {
+                                Ref(b.table([
+                                    Byte(r.chain_tier as u8),
+                                    Byte(r.availability as u8),
+                                    Quad(r.source_epoch),
+                                    Byte(u8::from(r.has_torso_observation)),
+                                ]))
+                            })
+                        });
                     (
                         DRIVER_MSG_FALLBACK_ELIGIBILITY_UPDATE,
                         b.table([
@@ -2216,6 +2312,8 @@ fn encode_driver_headers(b: &mut FbBuilder, messages: &[DriverOutgoing<'_>]) -> 
                             Word(data.interpolation_range_m.to_bits()),
                             left,
                             right,
+                            left_reduced,
+                            right_reduced,
                         ]),
                     )
                 }
@@ -2704,6 +2802,10 @@ pub fn encode_driver_requests(messages: &[DriverIncoming<'_>]) -> Vec<u8> {
                             hw,
                             Byte(u8::from(hand.virtual_hand_suppressed)),
                             div,
+                            match hand.active_mode {
+                                FallbackActiveMode::None => Absent,
+                                mode => Byte(mode as u8),
+                            },
                         ]))
                     };
                     let left = encode_hand(&mut b, data.left);
@@ -2818,10 +2920,49 @@ pub fn decode_driver_messages(payload: &[u8]) -> Result<Vec<DecodedDriverOutgoin
                         });
                     }
                 }
+                let mut fallback_arms = Vec::new();
+                for entry in table.tables(6)? {
+                    let arm = entry?;
+                    let side = arm.u8(0)?;
+                    if side > 1 {
+                        continue;
+                    }
+                    let (
+                        Some(shoulder_pos),
+                        Some(elbow_pos),
+                        Some(wrist_pos),
+                        Some(upper_arm_rot_xyzw),
+                        Some(lower_arm_rot_xyzw),
+                    ) = (
+                        arm.floats(1)?,
+                        arm.floats(2)?,
+                        arm.floats(3)?,
+                        arm.floats(4)?,
+                        arm.floats(5)?,
+                    )
+                    else {
+                        continue;
+                    };
+                    fallback_arms.push(DriverArmAnchorPose {
+                        side,
+                        anchor: FallbackArmAnchor {
+                            shoulder_pos,
+                            elbow_pos,
+                            wrist_pos,
+                            upper_arm_rot_xyzw,
+                            lower_arm_rot_xyzw,
+                            upper_arm_length_m: arm.floats::<1>(6)?.map_or(0.0, |[v]| v),
+                            lower_arm_length_m: arm.floats::<1>(7)?.map_or(0.0, |[v]| v),
+                            direct_obs_mask: arm.u8(8)?,
+                            max_arm_obs_age_ms: arm.u16(9)?.unwrap_or_default(),
+                        },
+                    });
+                }
                 DecodedDriverMessage::SkeletonUpdate {
                     bones,
                     sync,
                     fallback_hands,
+                    fallback_arms,
                 }
             }
             10 => {
@@ -2856,6 +2997,14 @@ pub fn decode_driver_messages(payload: &[u8]) -> Result<Vec<DecodedDriverOutgoin
                         calibration_ticket,
                     })
                 };
+                let decode_reduced = |t: Table<'_>| -> Result<ReducedHandEligibility, DecodeError> {
+                    Ok(ReducedHandEligibility {
+                        chain_tier: fallback_chain_tier_from_wire(t.u8(0)?),
+                        availability: FallbackAvailability::from_wire(t.u8(1)?),
+                        source_epoch: t.u64(2)?.unwrap_or_default(),
+                        has_torso_observation: t.u8(3)? != 0,
+                    })
+                };
                 DecodedDriverMessage::FallbackEligibilityUpdate(FallbackEligibilityUpdateData {
                     revision: table.u64(0)?.unwrap_or(0),
                     effective_from_pose_sequence: table.u64(1)?.unwrap_or(0),
@@ -2876,6 +3025,8 @@ pub fn decode_driver_messages(payload: &[u8]) -> Result<Vec<DecodedDriverOutgoin
                         .map(decode_hand)
                         .transpose()?
                         .unwrap_or_default(),
+                    left_reduced: table.table(11)?.map(decode_reduced).transpose()?,
+                    right_reduced: table.table(12)?.map(decode_reduced).transpose()?,
                 })
             }
             _ => continue,
@@ -3381,6 +3532,7 @@ mod tests {
                     mask,
                     sync: None,
                     fallback_hands: [None; 2],
+                    fallback_arms: [None; 2],
                 },
             },
             DriverOutgoing {
@@ -3427,7 +3579,9 @@ mod tests {
                 bones,
                 sync,
                 fallback_hands,
+                fallback_arms,
             } => {
+                assert!(fallback_arms.is_empty());
                 assert_eq!(*sync, None);
                 assert!(fallback_hands.is_empty());
                 let hip = bones.iter().find(|b| b.bone == Bone::Hip).unwrap();
@@ -3779,6 +3933,7 @@ mod tests {
                 mask: full_mask,
                 sync: None,
                 fallback_hands: [None; 2],
+                fallback_arms: [None; 2],
             },
         }]);
         let decoded_full = decode_driver_messages(&encoded_full).unwrap();
@@ -3810,6 +3965,7 @@ mod tests {
                 mask: no_vel_mask,
                 sync: None,
                 fallback_hands: [None; 2],
+                fallback_arms: [None; 2],
             },
         }]);
         let decoded_no_vel = decode_driver_messages(&encoded_no_vel).unwrap();
@@ -4342,6 +4498,150 @@ mod tests {
         }
     }
 
+    fn driver_payload(buf: &[u8], index: usize) -> Table<'_> {
+        let header = Table::root(buf)
+            .unwrap()
+            .tables(2)
+            .unwrap()
+            .nth(index)
+            .unwrap()
+            .unwrap();
+        header.table(3).unwrap().unwrap()
+    }
+
+    #[test]
+    fn short_occlusion_requires_fallback_v1_and_roundtrips_status() {
+        let v1 = DriverExtensions::slimevr_rust(DRIVER_EXT_FALLBACK_V1);
+        let short = DriverExtensions::slimevr_rust(DRIVER_EXT_FALLBACK_SHORT_OCCLUSION);
+        let both = DriverExtensions::slimevr_rust(v1.flags | short.flags);
+        assert!(both.negotiate(both).has_fallback_short_occlusion());
+        assert_eq!(both.negotiate(v1), v1);
+        assert!(!v1.has_fallback_short_occlusion());
+        assert!(!both.negotiate(short).has_fallback_short_occlusion());
+
+        let requests = [
+            DriverIncoming {
+                tx_id: Some(1),
+                message: DriverRequest::HandshakeRequest {
+                    driver_name: "SteamVR",
+                    bone_mask: None,
+                    extensions: both,
+                },
+            },
+            DriverIncoming {
+                tx_id: None,
+                message: DriverRequest::FallbackStatusUpdate(FallbackStatusUpdateData {
+                    left: HandRuntimeStatus {
+                        active_mode: FallbackActiveMode::TwoImuAnchored,
+                        reason: FallbackHandReason::BudgetExhausted,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }),
+            },
+        ];
+        let bytes = encode_driver_requests(&requests);
+        assert_eq!(decode_requests(&bytes).unwrap().driver, requests);
+        let left = driver_payload(&bytes, 1).table(3).unwrap().unwrap();
+        assert_eq!(left.u8(1).unwrap(), 10);
+        assert_eq!(left.u8(5).unwrap(), 2);
+    }
+
+    #[test]
+    fn short_occlusion_roundtrips_arm_anchors_and_reduced_epochs() {
+        let arm = FallbackArmAnchor {
+            shoulder_pos: [0.2, 1.5, 0.0],
+            elbow_pos: [0.2, 1.2, 0.0],
+            wrist_pos: [0.2, 1.2, -0.25],
+            upper_arm_rot_xyzw: [0.0, 0.0, 0.0, 1.0],
+            lower_arm_rot_xyzw: [0.5, -0.5, 0.5, 0.5],
+            upper_arm_length_m: 0.3,
+            lower_arm_length_m: 0.25,
+            direct_obs_mask: 0x13,
+            max_arm_obs_age_ms: 301,
+        };
+        let sync = SkeletonSyncMeta {
+            pose_sequence: 42,
+            calibration_generation: 7,
+            solved_at_ns: 987_654_321_123,
+            fallback_revision: 11,
+        };
+        let eligibility = FallbackEligibilityUpdateData {
+            revision: 11,
+            effective_from_pose_sequence: 42,
+            calibration_generation: 7,
+            binding_revision: 5,
+            tracking_paused: false,
+            fallback_enabled: true,
+            pose_deadzone_m: 0.2,
+            interpolation: true,
+            interpolation_range_m: 0.5,
+            left: HandFallbackEligibility::default(),
+            right: HandFallbackEligibility::default(),
+            left_reduced: Some(ReducedHandEligibility {
+                chain_tier: FallbackChainTier::OneImuUpperArm,
+                availability: FallbackAvailability::MissingArmImu,
+                source_epoch: 0x0123_4567_89AB_CDEF,
+                has_torso_observation: false,
+            }),
+            right_reduced: Some(ReducedHandEligibility {
+                chain_tier: FallbackChainTier::TwoImuArm,
+                availability: FallbackAvailability::Ready,
+                source_epoch: 0xFEDC_BA98_7654_3210,
+                has_torso_observation: true,
+            }),
+        };
+        let bytes = encode_driver_messages(&[
+            DriverOutgoing {
+                reply_to: None,
+                message: DriverMessage::SkeletonUpdate {
+                    pose: None,
+                    mask: BoneMask::all(),
+                    sync: Some(sync),
+                    fallback_hands: [None; 2],
+                    fallback_arms: [None, Some(&arm)],
+                },
+            },
+            DriverOutgoing {
+                reply_to: None,
+                message: DriverMessage::FallbackEligibilityUpdate(eligibility),
+            },
+        ]);
+        assert_eq!(bytes.len() % 8, 0);
+        let skeleton = driver_payload(&bytes, 0);
+        assert_eq!(skeleton.tables(6).unwrap().len(), 1);
+        for slot in 1..=4 {
+            assert!(
+                skeleton
+                    .field(slot, 8, 8)
+                    .unwrap()
+                    .unwrap()
+                    .is_multiple_of(8)
+            );
+        }
+        for slot in [11, 12] {
+            let hand = driver_payload(&bytes, 1).table(slot).unwrap().unwrap();
+            assert!(hand.field(2, 8, 8).unwrap().unwrap().is_multiple_of(8));
+        }
+        let decoded = decode_driver_messages(&bytes).unwrap();
+        assert_eq!(
+            decoded[0].message,
+            DecodedDriverMessage::SkeletonUpdate {
+                bones: vec![],
+                sync: Some(sync),
+                fallback_hands: vec![],
+                fallback_arms: vec![DriverArmAnchorPose {
+                    side: 1,
+                    anchor: arm
+                }],
+            }
+        );
+        assert_eq!(
+            decoded[1].message,
+            DecodedDriverMessage::FallbackEligibilityUpdate(eligibility)
+        );
+    }
+
     #[test]
     fn ext_fallback_v1_u64_eight_byte_alignment_and_roundtrip() {
         let ext = DriverExtensions::slimevr_rust(DRIVER_EXT_FALLBACK_V1);
@@ -4373,6 +4673,7 @@ mod tests {
                         controller_hardware_id: Some("LHR-LEFT-01"),
                         virtual_hand_suppressed: true,
                         divergence_m: Some(0.31),
+                        active_mode: FallbackActiveMode::None,
                     },
                     right: HandRuntimeStatus {
                         state: FallbackHandState::Armed,
@@ -4380,6 +4681,7 @@ mod tests {
                         controller_hardware_id: Some("LHR-RIGHT-02"),
                         virtual_hand_suppressed: true,
                         divergence_m: None,
+                        active_mode: FallbackActiveMode::None,
                     },
                 }),
             },
@@ -4388,6 +4690,9 @@ mod tests {
         assert_eq!(req_bytes.len() % 8, 0, "u64 buffer must be 8-byte aligned");
         let decoded_reqs = decode_requests(&req_bytes).unwrap();
         assert_eq!(decoded_reqs.driver, reqs);
+        let left = driver_payload(&req_bytes, 1).table(3).unwrap().unwrap();
+        assert_eq!(left.vtable.len(), 4 + 2 * 5);
+        assert_eq!(left.field(5, 1, 1).unwrap(), None);
 
         let mut pose = PoseFrame {
             sequence: 42,
@@ -4432,6 +4737,8 @@ mod tests {
                 availability: FallbackAvailability::MissingHandImu,
                 calibration_ticket: None,
             },
+            left_reduced: None,
+            right_reduced: None,
         };
         let out = [
             DriverOutgoing {
@@ -4452,11 +4759,25 @@ mod tests {
                     mask: BoneMask::all(),
                     sync: Some(sync),
                     fallback_hands: [Some(pose.bones[Bone::LeftHand.index()]), None],
+                    fallback_arms: [None; 2],
                 },
             },
         ];
         let out_bytes = encode_driver_messages(&out);
         assert_eq!(out_bytes.len() % 8, 0, "u64 buffer must be 8-byte aligned");
+        assert_eq!(driver_payload(&out_bytes, 1).vtable.len(), 4 + 2 * 11);
+        let skeleton = driver_payload(&out_bytes, 2);
+        assert_eq!(skeleton.vtable.len(), 4 + 2 * 6);
+        assert_eq!(skeleton.field(6, 4, 4).unwrap(), None);
+        for slot in 1..=4 {
+            assert!(
+                skeleton
+                    .field(slot, 8, 8)
+                    .unwrap()
+                    .unwrap()
+                    .is_multiple_of(8)
+            );
+        }
         let decoded_out = decode_driver_messages(&out_bytes).unwrap();
         assert_eq!(decoded_out.len(), 3);
         assert_eq!(
@@ -4475,7 +4796,9 @@ mod tests {
                 bones,
                 sync: decoded_sync,
                 fallback_hands,
+                fallback_arms,
             } => {
+                assert!(fallback_arms.is_empty());
                 assert_eq!(*decoded_sync, Some(sync));
                 assert!(bones.iter().any(|b| b.bone == Bone::LeftHand));
                 assert_eq!(fallback_hands.len(), 1);
@@ -4491,11 +4814,12 @@ mod tests {
                 mask: BoneMask::all(),
                 sync: Some(sync),
                 fallback_hands: [Some(pose.bones[Bone::LeftHand.index()]), None],
+                fallback_arms: [None; 2],
             },
         }]);
         let decoded = decode_driver_messages(&fallback_only).unwrap();
         assert!(
-            matches!(&decoded[0].message, DecodedDriverMessage::SkeletonUpdate { bones, sync: Some(meta), fallback_hands }
+            matches!(&decoded[0].message, DecodedDriverMessage::SkeletonUpdate { bones, sync: Some(meta), fallback_hands, .. }
             if bones.is_empty() && *meta == sync && fallback_hands[0].bone == Bone::LeftHand)
         );
     }

@@ -622,6 +622,9 @@ settings-driver-controller_fallback-reason-transform_mismatch = Kontrolcü çer�
 settings-driver-controller_fallback-reason-no_controller = Bu el için bağlı SteamVR kontrolcüsü algılanmadı.
 settings-driver-controller_fallback-reason-space_unknown = SteamVR ayakta oyun alanı dönüşümü bekleniyor.
 settings-driver-controller_fallback-reason-source_stale = Kol/el IMU poz akışı güncelliğini yitirdi; yerel takibe geri devredildi.
+settings-driver-controller_fallback-reason-budget_exhausted = Kısa süreli kapanma sınırına ulaşıldı. Kumandanın canlı takibinin yeniden başlaması bekleniyor.
+settings-driver-controller_fallback-mode-two_imu_armed = Üst kol ve ön kol IMU’ları kısa süreli kapanmalarda takibi devralmaya hazır.
+settings-driver-controller_fallback-mode-two_imu_overriding = Kısa süreli kapanma sırasında takibi üst kol ve ön kol IMU’ları yürütüyor.
 
 ## Tracker mechanics
 settings-general-mounting_method = Montaj kalibrasyonu yöntemi

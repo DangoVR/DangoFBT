@@ -8,8 +8,8 @@ use nsh_core::JsonValue;
 use nsh_core::element::{Instance, blocking};
 use serde_json::{Map, json};
 use slimevr_domain::{
-    Bone, Command, CommandReceipt, DriverSettingsPatch, FallbackHandAvailability, ProfileEpoch,
-    Revision,
+    Bone, Command, CommandReceipt, DriverSettingsPatch, FallbackChainTier,
+    FallbackHandAvailability, ProfileEpoch, Revision,
 };
 #[cfg(not(target_os = "android"))]
 use slimevr_host::serial_console::SerialConsoleManager;
@@ -17,7 +17,9 @@ use slimevr_host::{
     DiscordPresenceClient, GamepadPoller, LogLevel, discover_official_configs,
     import_official_config_from_path, import_official_config_from_str,
 };
-use slimevr_protocol::solarxr::{FallbackHandReason, FallbackHandState, FallbackHookStatus};
+use slimevr_protocol::solarxr::{
+    FallbackActiveMode, FallbackHandReason, FallbackHandState, FallbackHookStatus,
+};
 use slimevr_protocol::vmc::{VrmOffsets, glb_json};
 use slimevr_state::{ConfigStore, PersistentSnapshot, UiSettingValue};
 
@@ -493,18 +495,44 @@ impl SlimeEngineSession {
         };
         Self::driver_fallback_json(engine.driver_fallback_status(), || {
             engine.with_latest_pose_and_fallback(|opt| {
-                opt.map(|(_, fb)| (fb.left.availability, fb.right.availability))
-                    .unwrap_or_default()
+                opt.map(|(_, fb)| {
+                    [
+                        (
+                            fb.left.availability,
+                            fb.left_reduced.chain_tier,
+                            fb.left_reduced.availability,
+                        ),
+                        (
+                            fb.right.availability,
+                            fb.right_reduced.chain_tier,
+                            fb.right_reduced.availability,
+                        ),
+                    ]
+                })
+                .unwrap_or_default()
             })
         })
     }
 
     fn driver_fallback_json(
         mut status: slimevr_host::DriverFallbackStatusSnapshot,
-        raw_availability: impl FnOnce() -> (FallbackHandAvailability, FallbackHandAvailability),
+        raw_availability: impl FnOnce() -> [(
+            FallbackHandAvailability,
+            FallbackChainTier,
+            FallbackHandAvailability,
+        ); 2],
     ) -> JsonValue {
         if !status.negotiated {
-            (status.left.availability, status.right.availability) = raw_availability();
+            for (hand, raw) in [&mut status.left, &mut status.right]
+                .into_iter()
+                .zip(raw_availability())
+            {
+                (
+                    hand.availability,
+                    hand.reduced_chain_tier,
+                    hand.reduced_availability,
+                ) = raw;
+            }
         }
 
         let hook_str = match status.hook_status {
@@ -548,10 +576,26 @@ impl SlimeEngineSession {
             FallbackHandReason::NoController => "no_controller",
             FallbackHandReason::SpaceUnknown => "space_unknown",
             FallbackHandReason::SourceStale => "source_stale",
+            FallbackHandReason::BudgetExhausted => "budget_exhausted",
         };
         let format_hand = |hand: &slimevr_host::DriverFallbackHandStatus| {
+            let mode = match hand.active_mode {
+                FallbackActiveMode::None => "none",
+                FallbackActiveMode::FullThreeImu => "full_three_imu",
+                FallbackActiveMode::TwoImuAnchored => "two_imu_anchored",
+                FallbackActiveMode::OneImuHinge => "one_imu_hinge",
+            };
+            let tier = match hand.reduced_chain_tier {
+                FallbackChainTier::None => "none",
+                FallbackChainTier::FullThreeImu => "full_three_imu",
+                FallbackChainTier::TwoImuArm => "two_imu_arm",
+                FallbackChainTier::OneImuUpperArm => "one_imu_upper_arm",
+            };
             json!({
                 "availability": avail_str(hand.availability),
+                "activeMode": mode,
+                "reducedChainTier": tier,
+                "reducedAvailability": avail_str(hand.reduced_availability),
                 "state": state_str(hand.state),
                 "reason": reason_str(hand.reason),
                 "controllerHardwareId": hand.controller_hardware_id,
@@ -1618,21 +1662,43 @@ mod tests {
             ..Default::default()
         };
         status.left.availability = FallbackHandAvailability::DependsOnController;
+        status.left.reduced_availability = FallbackHandAvailability::DependsOnController;
         let json = SlimeEngineSession::driver_fallback_json(status, || {
-            (
-                FallbackHandAvailability::Ready,
-                FallbackHandAvailability::Ready,
-            )
+            panic!("negotiated status must not read raw readiness")
         });
         assert_eq!(json["left"]["availability"], "depends_on_controller");
+        assert_eq!(json["left"]["reducedAvailability"], "depends_on_controller");
 
         let offline = SlimeEngineSession::driver_fallback_json(Default::default(), || {
-            (
-                FallbackHandAvailability::MissingHandImu,
-                FallbackHandAvailability::NoPositionalHead,
-            )
+            [
+                (
+                    FallbackHandAvailability::MissingHandImu,
+                    FallbackChainTier::TwoImuArm,
+                    FallbackHandAvailability::Ready,
+                ),
+                (
+                    FallbackHandAvailability::NoPositionalHead,
+                    FallbackChainTier::None,
+                    FallbackHandAvailability::NoPositionalHead,
+                ),
+            ]
         });
         assert_eq!(offline["left"]["availability"], "missing_hand_imu");
+        assert_eq!(offline["left"]["reducedChainTier"], "two_imu_arm");
+        assert_eq!(offline["left"]["reducedAvailability"], "ready");
         assert_eq!(offline["right"]["availability"], "no_positional_head");
+    }
+
+    #[test]
+    fn fallback_reports_anchored_mode_and_budget_exhaustion() {
+        let mut status = slimevr_host::DriverFallbackStatusSnapshot {
+            negotiated: true,
+            ..Default::default()
+        };
+        status.left.active_mode = FallbackActiveMode::TwoImuAnchored;
+        status.right.reason = FallbackHandReason::BudgetExhausted;
+        let json = SlimeEngineSession::driver_fallback_json(status, Default::default);
+        assert_eq!(json["left"]["activeMode"], "two_imu_anchored");
+        assert_eq!(json["right"]["reason"], "budget_exhausted");
     }
 }

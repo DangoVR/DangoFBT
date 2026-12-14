@@ -626,6 +626,9 @@ settings-driver-controller_fallback-reason-transform_mismatch = لم يتطاب�
 settings-driver-controller_fallback-reason-no_controller = لم يتم اكتشاف وحدة تحكم SteamVR متصلة لهذه اليد.
 settings-driver-controller_fallback-reason-space_unknown = بانتظار تحويل مساحة اللعب الوقوفية من SteamVR.
 settings-driver-controller_fallback-reason-source_stale = أصبح بث وضعية IMU للذراع/اليد قديماً؛ أُعيد التحكم إلى التتبع الأصلي.
+settings-driver-controller_fallback-reason-budget_exhausted = انتهت مهلة الحجب المؤقت. بانتظار عودة التتبع المباشر لوحدة التحكم.
+settings-driver-controller_fallback-mode-two_imu_armed = تتم مراقبة الحجب المؤقت باستخدام وحدتَي IMU على العضد والساعد.
+settings-driver-controller_fallback-mode-two_imu_overriding = تتولى وحدتا IMU على العضد والساعد التتبع أثناء الحجب المؤقت.
 
 ## Tracker mechanics
 settings-general-mounting_method = طريقة معايرة التثبيت

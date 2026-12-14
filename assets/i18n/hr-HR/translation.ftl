@@ -624,6 +624,9 @@ settings-driver-controller_fallback-reason-transform_mismatch = Samoprovjera okv
 settings-driver-controller_fallback-reason-no_controller = Nije otkriven povezani SteamVR kontroler za ovu ruku.
 settings-driver-controller_fallback-reason-space_unknown = Čekanje na transformaciju SteamVR stojećeg prostora za igru.
 settings-driver-controller_fallback-reason-source_stale = Tok poze IMU-a ruke/šake je zastario; upravljanje je vraćeno izvornom praćenju.
+settings-driver-controller_fallback-reason-budget_exhausted = Isteklo je vrijeme za kratko zaklanjanje. Čeka se nastavak praćenja kontrolera uživo.
+settings-driver-controller_fallback-mode-two_imu_armed = IMU senzori na nadlaktici i podlaktici spremni su preuzeti praćenje pri kratkom zaklanjanju.
+settings-driver-controller_fallback-mode-two_imu_overriding = IMU senzori na nadlaktici i podlaktici prate pokrete tijekom kratkog zaklanjanja.
 
 ## Tracker mechanics
 settings-general-mounting_method = Način kalibracije postavljanja

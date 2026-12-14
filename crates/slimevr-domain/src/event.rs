@@ -555,6 +555,62 @@ pub struct FallbackHandMeta {
     pub calibration_window: Option<FallbackCalibrationWindow>,
 }
 
+/// Physical arm-chain capability tier available on one side for short controller occlusions.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum FallbackChainTier {
+    #[default]
+    None = 0,
+    FullThreeImu = 1,
+    TwoImuArm = 2,
+    OneImuUpperArm = 3,
+}
+
+/// Direct non-imputed IMU observation bitflags captured before arm imputation.
+pub const FALLBACK_OBS_UPPER_ARM: u8 = 1 << 0;
+pub const FALLBACK_OBS_LOWER_ARM: u8 = 1 << 1;
+pub const FALLBACK_OBS_HAND: u8 = 1 << 2;
+pub const FALLBACK_OBS_SHOULDER: u8 = 1 << 3;
+pub const FALLBACK_OBS_TORSO: u8 = 1 << 4;
+
+/// Independent un-leaded pure-IMU physical arm geometry in standing space (zero main-IK velocities).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct FallbackArmAnchor {
+    /// Physical shoulder pivot (`UpperArm.head`) in standing space.
+    pub shoulder_pos: [f32; 3],
+    /// Physical elbow joint (`UpperArm.tail`) in standing space.
+    pub elbow_pos: [f32; 3],
+    /// Physical wrist joint (`LowerArm.tail`, never `Hand.tail`) in standing space.
+    pub wrist_pos: [f32; 3],
+    /// Upper-arm world segment rotation `[x, y, z, w]`.
+    pub upper_arm_rot_xyzw: [f32; 4],
+    /// Lower-arm (forearm) world segment rotation `[x, y, z, w]`.
+    pub lower_arm_rot_xyzw: [f32; 4],
+    /// Configured physical upper-arm length in metres.
+    pub upper_arm_length_m: f32,
+    /// Configured physical forearm length in metres.
+    pub lower_arm_length_m: f32,
+    /// Direct non-imputed sensor observation bitflags (`FALLBACK_OBS_*`).
+    pub direct_obs_mask: u8,
+    /// Age in milliseconds of the oldest required physical arm segment observation.
+    pub max_arm_obs_age_ms: u16,
+}
+
+/// Reduced-chain per-hand eligibility metadata, kept separate from V1 three-IMU `FallbackHandMeta`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FallbackReducedHandMeta {
+    pub chain_tier: FallbackChainTier,
+    pub availability: FallbackHandAvailability,
+    pub source_epoch: u64,
+    pub has_torso_observation: bool,
+    /// Bitset of bones (`1 << bone.index()`) contributing to this reduced arm chain.
+    pub dependency_bones: u64,
+    /// Active `TransportOrigin::Driver` channels contributing to `dependency_bones`.
+    pub dependency_driver_channels: [Option<LiveChannel>; MAX_FALLBACK_DEP_CHANNELS],
+    /// True if more than `MAX_FALLBACK_DEP_CHANNELS` driver channels contributed (fail closed).
+    pub dependency_driver_overflow: bool,
+}
+
 /// Engine-side fallback state captured atomically alongside `PoseFrame`.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct FallbackFrameMeta {
@@ -564,6 +620,11 @@ pub struct FallbackFrameMeta {
     pub right: FallbackHandMeta,
     /// Un-leaded fallback hand bone states `[LeftHand, RightHand]`.
     pub fallback_hands: [Option<BoneState>; 2],
+    /// Reduced-chain per-hand eligibility `[Left, Right]` (never alters V1 3-IMU eligibility).
+    pub left_reduced: FallbackReducedHandMeta,
+    pub right_reduced: FallbackReducedHandMeta,
+    /// Independent un-leaded pure-IMU physical arm anchors `[Left, Right]` (zero main-IK velocities).
+    pub fallback_arms: [Option<FallbackArmAnchor>; 2],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

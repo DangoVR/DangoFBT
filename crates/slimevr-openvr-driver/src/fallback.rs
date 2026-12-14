@@ -4,8 +4,9 @@
 use std::collections::VecDeque;
 
 use slimevr_protocol::solarxr::{
-    FallbackAvailability, FallbackEligibilityUpdateData, FallbackHandReason, FallbackHandState,
-    FallbackHookStatus, FallbackStatusUpdateData, HandRuntimeStatus,
+    FallbackActiveMode, FallbackAvailability, FallbackEligibilityUpdateData, FallbackHandReason,
+    FallbackHandState, FallbackHookStatus, FallbackStatusUpdateData, HandRuntimeStatus,
+    ReducedHandEligibility,
 };
 
 use crate::core::{
@@ -18,10 +19,19 @@ use crate::math::{
     quat_normalize, quat_rotate, vec3_add, vec3_clamp_norm, vec3_cross, vec3_norm, vec3_scale,
     vec3_sub,
 };
+use slimevr_domain::{FALLBACK_OBS_LOWER_ARM, FALLBACK_OBS_UPPER_ARM, FallbackChainTier};
 
 const STALL_TIMEOUT_NS: u64 = 80_000_000; // 80 ms
 const DIVERGENCE_CONFIRM_NS: u64 = 30_000_000; // 30 ms
 const SYNTHETIC_MAX_AGE_NS: u64 = 100_000_000; // 100 ms
+// Budget starts at the last synchronized healthy pair, not at stall detection.
+const TWO_IMU_BUDGET_WITH_TORSO_NS: u64 = 500_000_000;
+const TWO_IMU_BUDGET_HEAD_ONLY_NS: u64 = 250_000_000;
+// Only recent, closely timed controller/wrist pairs can establish the grip reference.
+const HEALTHY_ANCHOR_HISTORY_CAP: usize = 32;
+const HEALTHY_ANCHOR_MAX_AGE_NS: u64 = 250_000_000;
+const ANCHOR_PAIR_MAX_DT_NS: u64 = 50_000_000;
+const ARM_BITS: u8 = FALLBACK_OBS_UPPER_ARM | FALLBACK_OBS_LOWER_ARM;
 const RECOVERY_MIN_FRAMES: u8 = 4;
 const RECOVERY_MIN_SPAN_NS: u64 = 40_000_000; // 40 ms
 const RECOVERY_MAX_GAP_NS: u64 = 25_000_000; // 25 ms
@@ -153,6 +163,87 @@ pub struct HandBoneSample {
     pub fallback_revision: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ArmAnchorSample {
+    pub shoulder_pos: Vec3,
+    pub elbow_pos: Vec3,
+    pub wrist_pos: Vec3,
+    pub upper_arm_rot: Quat,
+    pub lower_arm_rot: Quat,
+    pub upper_arm_length_m: f64,
+    pub lower_arm_length_m: f64,
+    pub direct_obs_mask: u8,
+    pub max_arm_obs_age_ms: u16,
+    pub pose_sequence: u64,
+    pub calibration_generation: u64,
+    pub solved_at_ns: u64,
+    pub fallback_revision: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct SynchronizedArmAnchor {
+    pair_time_ns: u64,
+    native_seq: u64,
+    arm_seq: u64,
+    native_standing: RigidPose,
+    native_vel_standing: Vec3,
+    native_ang_vel_standing: Vec3,
+    wrist_pos: Vec3,
+    elbow_pos: Vec3,
+    shoulder_pos: Vec3,
+    upper_arm_rot: Quat,
+    lower_arm_rot: Quat,
+    upper_arm_length_m: f64,
+    lower_arm_length_m: f64,
+    direct_obs_mask: u8,
+}
+
+#[derive(Debug, Clone)]
+struct TwoImuOutageState {
+    anchor_t0_ns: u64,
+    deadline_ns: u64,
+    c_t0: Vec3,
+    w_t0: Vec3,
+    q_c_ori0: Quat,
+    q_f_ori0: Quat,
+    grip_lever_local: Vec3,
+    prev_synth_pose: Option<(u64, RigidPose)>,
+    entry_reason: FallbackHandReason,
+}
+
+/// Carries a standing-space controller grip by wrist displacement and forearm rotation.
+#[must_use]
+pub fn compute_two_imu_anchored_pose(
+    controller_t0: RigidPose,
+    wrist_t0: Vec3,
+    forearm_t0: Quat,
+    grip_lever_local: Vec3,
+    wrist: Vec3,
+    forearm: Quat,
+    live_native_rot: Option<Quat>,
+) -> Option<RigidPose> {
+    let rot =
+        quat_normalize(live_native_rot.unwrap_or_else(|| {
+            quat_mul(quat_mul(forearm, quat_inv(forearm_t0)), controller_t0.rot)
+        }))?;
+    let lever_delta = vec3_sub(
+        quat_rotate(rot, grip_lever_local),
+        quat_rotate(controller_t0.rot, grip_lever_local),
+    );
+    let pos = vec3_add(
+        vec3_add(controller_t0.pos, vec3_sub(wrist, wrist_t0)),
+        lever_delta,
+    );
+    Some(RigidPose { pos, rot })
+}
+
+struct SyntheticTarget {
+    pose: RigidPose,
+    vel: Option<Vec3>,
+    ang_vel: Option<Vec3>,
+    solved_at_ns: u64,
+}
+
 /// Pose submission produced by `FallbackEngine::step` for `RunFrame` to submit outside all locks.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ControllerPoseSubmission {
@@ -276,6 +367,12 @@ struct HandState {
     last_native_decoded: Option<DecodedRawPose>,
     last_native_submitted_seq: u64,
     last_bone: Option<HandBoneSample>,
+    last_arm_anchor: Option<ArmAnchorSample>,
+    healthy_anchor_history: VecDeque<SynchronizedArmAnchor>,
+    active_mode: FallbackActiveMode,
+    reduced_source_epoch: u64,
+    two_imu_outage: Option<TwoImuOutageState>,
+    two_imu_outage_consumed: bool,
     calibration_samples: Vec<CalibrationSample>,
     calibrated_key: Option<(u64, u64, u64, u64)>,
     offset: Option<RigidPose>,
@@ -305,6 +402,274 @@ struct HandState {
 }
 
 impl HandState {
+    fn intercepts_loss(&self) -> bool {
+        self.state == FallbackHandState::Armed
+            && self.offset.is_some()
+            && self.active_mode != FallbackActiveMode::TwoImuAnchored
+    }
+
+    fn reduced_chain(
+        &self,
+        elig: &FallbackEligibilityUpdateData,
+        side: usize,
+    ) -> Option<ReducedHandEligibility> {
+        let (full, reduced) = if side == 0 {
+            (elig.left, elig.left_reduced)
+        } else {
+            (elig.right, elig.right_reduced)
+        };
+        if full.availability == FallbackAvailability::Ready
+            && (self.offset.is_some() || full.calibration_ticket.is_some())
+        {
+            return None;
+        }
+        reduced.filter(|r| {
+            r.chain_tier == FallbackChainTier::TwoImuArm
+                && r.availability == FallbackAvailability::Ready
+        })
+    }
+
+    fn pair_arm(&mut self, arm: ArmAnchorSample, universe: UniverseTranslation) {
+        let (Some(native), Some(decoded)) = (self.last_native, self.last_native_decoded) else {
+            return;
+        };
+        let Some(time) = native.pose.represented_time_ns(native.rx_ns) else {
+            return;
+        };
+        if time.abs_diff(arm.solved_at_ns) > ANCHOR_PAIR_MAX_DT_NS
+            || self.healthy_anchor_history.back().is_some_and(|prev| {
+                native.seq <= prev.native_seq || arm.pose_sequence <= prev.arm_seq
+            })
+        {
+            return;
+        }
+        if self.healthy_anchor_history.len() == HEALTHY_ANCHOR_HISTORY_CAP {
+            self.healthy_anchor_history.pop_front();
+        }
+        self.healthy_anchor_history
+            .push_back(SynchronizedArmAnchor {
+                pair_time_ns: time.min(arm.solved_at_ns),
+                native_seq: native.seq,
+                arm_seq: arm.pose_sequence,
+                native_standing: universe.raw_to_standing_pose(decoded.pose.pos, decoded.pose.rot),
+                native_vel_standing: universe.raw_to_standing_vec(decoded.vel_raw),
+                native_ang_vel_standing: universe.raw_to_standing_vec(decoded.ang_vel_raw),
+                wrist_pos: arm.wrist_pos,
+                elbow_pos: arm.elbow_pos,
+                shoulder_pos: arm.shoulder_pos,
+                upper_arm_rot: arm.upper_arm_rot,
+                lower_arm_rot: arm.lower_arm_rot,
+                upper_arm_length_m: arm.upper_arm_length_m,
+                lower_arm_length_m: arm.lower_arm_length_m,
+                direct_obs_mask: arm.direct_obs_mask,
+            });
+        self.two_imu_outage_consumed = false;
+    }
+
+    fn stop_two_imu(&mut self, reason: FallbackHandReason) {
+        self.revocation_pending |= self.is_suppressing_native();
+        self.two_imu_outage_consumed |= self.two_imu_outage.take().is_some()
+            || matches!(
+                reason,
+                FallbackHandReason::BudgetExhausted | FallbackHandReason::NoController
+            );
+        self.healthy_anchor_history.clear();
+        self.transition = None;
+        self.active_mode = FallbackActiveMode::None;
+        self.state = if reason == FallbackHandReason::NoController {
+            FallbackHandState::Unavailable
+        } else {
+            FallbackHandState::Suspended
+        };
+        self.reason = reason;
+    }
+
+    fn step_two_imu(
+        &mut self,
+        now_ns: u64,
+        universe: UniverseTranslation,
+        elig: &FallbackEligibilityUpdateData,
+        reduced: ReducedHandEligibility,
+        new_native: bool,
+        send_velocity: bool,
+    ) -> Option<SyntheticTarget> {
+        let Some(native) = self
+            .last_native
+            .filter(|n| n.pose.device_is_connected && self.candidate_connected)
+        else {
+            self.stop_two_imu(FallbackHandReason::NoController);
+            return None;
+        };
+        if self
+            .two_imu_outage
+            .as_ref()
+            .is_some_and(|o| now_ns >= o.deadline_ns)
+        {
+            self.stop_two_imu(FallbackHandReason::BudgetExhausted);
+            return None;
+        }
+        let Some(arm) = self.last_arm_anchor.filter(|arm| {
+            arm.fallback_revision == elig.revision
+                && arm.calibration_generation == elig.calibration_generation
+                && arm.pose_sequence >= elig.effective_from_pose_sequence
+                && now_ns.saturating_sub(arm.solved_at_ns) <= SYNTHETIC_MAX_AGE_NS
+                && arm.direct_obs_mask & ARM_BITS == ARM_BITS
+        }) else {
+            self.stop_two_imu(FallbackHandReason::SourceStale);
+            return None;
+        };
+        let loss = if !native.pose.pose_is_valid
+            || native.pose.tracking_result != TRACKING_RESULT_RUNNING_OK
+        {
+            Some(FallbackHandReason::TrackingLost)
+        } else if now_ns.saturating_sub(native.rx_ns) >= STALL_TIMEOUT_NS {
+            Some(FallbackHandReason::Stalled)
+        } else {
+            None
+        };
+        let entering = self.two_imu_outage.is_none();
+        if entering {
+            while self
+                .healthy_anchor_history
+                .front()
+                .is_some_and(|p| now_ns.saturating_sub(p.pair_time_ns) > HEALTHY_ANCHOR_MAX_AGE_NS)
+            {
+                self.healthy_anchor_history.pop_front();
+            }
+            if loss.is_none() && native.seq > self.last_override_native_seq {
+                self.pair_arm(arm, universe);
+            }
+            if self.two_imu_outage_consumed {
+                self.stop_two_imu(FallbackHandReason::BudgetExhausted);
+                return None;
+            }
+            let Some(pair) = self.healthy_anchor_history.back() else {
+                self.state = FallbackHandState::Unavailable;
+                self.reason = FallbackHandReason::SourceStale;
+                self.active_mode = FallbackActiveMode::None;
+                return None;
+            };
+            self.active_mode = FallbackActiveMode::TwoImuAnchored;
+            self.state = FallbackHandState::Armed;
+            self.reason = FallbackHandReason::None;
+            let reason = loss?;
+            let budget = if reduced.has_torso_observation {
+                TWO_IMU_BUDGET_WITH_TORSO_NS
+            } else {
+                TWO_IMU_BUDGET_HEAD_ONLY_NS
+            };
+            let deadline_ns = pair.pair_time_ns.saturating_add(budget);
+            if now_ns >= deadline_ns {
+                self.stop_two_imu(FallbackHandReason::BudgetExhausted);
+                return None;
+            }
+            let controller = pair.native_standing;
+            self.two_imu_outage = Some(TwoImuOutageState {
+                anchor_t0_ns: pair.pair_time_ns,
+                deadline_ns,
+                c_t0: controller.pos,
+                w_t0: pair.wrist_pos,
+                q_c_ori0: controller.rot,
+                q_f_ori0: pair.lower_arm_rot,
+                grip_lever_local: quat_rotate(
+                    quat_inv(controller.rot),
+                    vec3_sub(controller.pos, pair.wrist_pos),
+                ),
+                prev_synth_pose: None,
+                entry_reason: reason,
+            });
+        }
+        let outage = self.two_imu_outage.as_mut()?;
+        let restart = self.state == FallbackHandState::Recovering && loss.is_some();
+        if restart && let Some(prev) = self.last_emitted_standing {
+            outage.c_t0 = prev.pos;
+            outage.q_c_ori0 = prev.rot;
+            outage.w_t0 = arm.wrist_pos;
+            outage.q_f_ori0 = arm.lower_arm_rot;
+            outage.prev_synth_pose = None;
+        }
+        let mut pose = compute_two_imu_anchored_pose(
+            RigidPose {
+                pos: outage.c_t0,
+                rot: outage.q_c_ori0,
+            },
+            outage.w_t0,
+            outage.q_f_ori0,
+            outage.grip_lever_local,
+            arm.wrist_pos,
+            arm.lower_arm_rot,
+            None,
+        )?;
+        if let Some(prev) = self.last_emitted_quat {
+            pose.rot = quat_canonical_hemisphere(pose.rot, prev);
+        }
+        let mut target = SyntheticTarget {
+            pose,
+            vel: None,
+            ang_vel: None,
+            solved_at_ns: arm.solved_at_ns,
+        };
+        if send_velocity
+            && let Some((t, prev)) = outage.prev_synth_pose
+            && arm.solved_at_ns > t
+        {
+            let hz = 1e9 / (arm.solved_at_ns - t) as f64;
+            target.vel = Some(vec3_clamp_norm(
+                vec3_scale(vec3_sub(pose.pos, prev.pos), hz),
+                MAX_LINEAR_VEL_MPS,
+            ));
+            let delta = quat_log_so3(quat_mul(pose.rot, quat_inv(prev.rot)));
+            target.ang_vel = Some(vec3_clamp_norm(
+                vec3_scale(delta, hz),
+                MAX_ANGULAR_VEL_RADPS,
+            ));
+        }
+        if arm.solved_at_ns >= outage.anchor_t0_ns {
+            outage.prev_synth_pose = Some((arm.solved_at_ns, pose));
+        }
+        let blend = |target| {
+            HandoverCurve::start(
+                now_ns,
+                self.last_emitted_standing.unwrap_or(target),
+                target,
+                elig.interpolation,
+                f64::from(elig.interpolation_range_m),
+            )
+        };
+        if entering || restart {
+            self.transition = blend(pose);
+            self.state = FallbackHandState::Overriding;
+            self.reason = loss.unwrap_or(outage.entry_reason);
+        }
+        if loss.is_some() {
+            self.healthy_streak = 0;
+            self.healthy_streak_start_ns = None;
+            self.last_healthy_rx_ns = None;
+        } else if new_native && self.state == FallbackHandState::Overriding {
+            if self
+                .last_healthy_rx_ns
+                .is_none_or(|prev| native.rx_ns.saturating_sub(prev) > RECOVERY_MAX_GAP_NS)
+            {
+                self.healthy_streak = 0;
+                self.healthy_streak_start_ns = Some(native.rx_ns);
+            }
+            self.last_healthy_rx_ns = Some(native.rx_ns);
+            self.healthy_streak = self.healthy_streak.saturating_add(1);
+            if self.healthy_streak >= RECOVERY_MIN_FRAMES
+                && self
+                    .healthy_streak_start_ns
+                    .is_some_and(|start| native.rx_ns.saturating_sub(start) >= RECOVERY_MIN_SPAN_NS)
+                && let Some(decoded) = self.last_native_decoded
+            {
+                self.transition =
+                    blend(universe.raw_to_standing_pose(decoded.pose.pos, decoded.pose.rot));
+                self.state = FallbackHandState::Recovering;
+                self.reason = FallbackHandReason::None;
+            }
+        }
+        Some(target)
+    }
+
     fn reset_calibration(&mut self) {
         self.offset = None;
         self.calibrated_key = None;
@@ -312,6 +677,11 @@ impl HandState {
     }
 
     fn reset_runtime_tracking(&mut self) {
+        self.active_mode = FallbackActiveMode::None;
+        self.healthy_anchor_history.clear();
+        self.two_imu_outage = None;
+        self.two_imu_outage_consumed = false;
+        self.last_arm_anchor = None;
         self.calibration_samples.clear();
         self.override_needs_liveness = false;
         self.override_frozen_diverged = false;
@@ -381,6 +751,8 @@ pub struct FallbackEngine {
     strategy: SubmissionStrategy,
     hook_status: FallbackHookStatus,
     negotiated: bool,
+    short_occlusion_negotiated: bool,
+    send_velocity: bool,
     binding_revision: u64,
     universe_generation: u64,
     universe: Option<UniverseTranslation>,
@@ -404,6 +776,8 @@ impl FallbackEngine {
             strategy: SubmissionStrategy::StandingSpace,
             hook_status: FallbackHookStatus::Disabled,
             negotiated: false,
+            short_occlusion_negotiated: false,
+            send_velocity: false,
             binding_revision: 0,
             universe_generation: 0,
             universe: None,
@@ -426,6 +800,39 @@ impl FallbackEngine {
                 self.on_disconnected();
             }
             self.status_dirty = true;
+        }
+    }
+
+    pub(crate) fn set_short_occlusion_negotiated(&mut self, enabled: bool) {
+        if self.short_occlusion_negotiated && !enabled {
+            for hand in &mut self.hands {
+                if hand.active_mode == FallbackActiveMode::TwoImuAnchored {
+                    hand.revocation_pending |= hand.is_suppressing_native();
+                    hand.reset_runtime_tracking();
+                    hand.state = FallbackHandState::Unavailable;
+                }
+            }
+            self.status_dirty = true;
+        }
+        self.short_occlusion_negotiated = enabled;
+    }
+
+    #[must_use]
+    pub const fn is_short_occlusion_negotiated(&self) -> bool {
+        self.short_occlusion_negotiated
+    }
+
+    pub(crate) fn set_send_velocity(&mut self, enabled: bool) {
+        self.send_velocity = enabled;
+    }
+
+    pub(crate) fn on_arm_anchor(&mut self, side: usize, sample: ArmAnchorSample) {
+        if let Some(hand) = self.hands.get_mut(side)
+            && hand
+                .last_arm_anchor
+                .is_none_or(|prev| sample.pose_sequence > prev.pose_sequence)
+        {
+            hand.last_arm_anchor = Some(sample);
         }
     }
 
@@ -507,10 +914,7 @@ impl FallbackEngine {
     /// native tracking-loss or disconnect frames on `Armed` hands before `RunFrame` runs.
     #[must_use]
     pub fn intercept_loss_sides(&self) -> [bool; 2] {
-        [
-            self.hands[0].state == FallbackHandState::Armed && self.hands[0].offset.is_some(),
-            self.hands[1].state == FallbackHandState::Armed && self.hands[1].offset.is_some(),
-        ]
+        std::array::from_fn(|side| self.hands[side].intercepts_loss())
     }
 
     #[must_use]
@@ -552,6 +956,8 @@ impl FallbackEngine {
     /// Clears fallback eligibility and revokes active overrides on server disconnect.
     /// Does NOT preserve external controller override across `keepOutputOnExit`.
     pub fn on_disconnected(&mut self) {
+        self.short_occlusion_negotiated = false;
+        self.send_velocity = false;
         self.eligibility = None;
         for hand in &mut self.hands {
             if matches!(
@@ -597,28 +1003,42 @@ impl FallbackEngine {
             {
                 hand.calibration_samples.clear();
             }
-            let disabled = !update.fallback_enabled;
-            let ineligible = new_hands[side].availability != FallbackAvailability::Ready;
-            if source_changed || disabled {
-                if matches!(
-                    self.hands[side].state,
-                    FallbackHandState::Overriding | FallbackHandState::Recovering
-                ) {
-                    self.hands[side].revocation_pending = true;
-                } else if !self.hands[side].revocation_pending {
-                    self.hands[side].raw_tainted = false;
+            if source_changed || !update.fallback_enabled {
+                hand.offset = None;
+                hand.calibrated_key = None;
+                hand.calibration_samples.clear();
+            }
+            let reduced = hand
+                .reduced_chain(&update, side)
+                .filter(|_| self.short_occlusion_negotiated);
+            let epoch = reduced.map_or(0, |r| r.source_epoch);
+            let switching = matches!(
+                (hand.active_mode, reduced.is_some()),
+                (FallbackActiveMode::TwoImuAnchored, false)
+                    | (FallbackActiveMode::FullThreeImu, true)
+            );
+            let reduced_changed = reduced.is_some()
+                && (epoch != hand.reduced_source_epoch
+                    || self.eligibility.is_some_and(|prev| {
+                        prev.calibration_generation != update.calibration_generation
+                    }));
+            hand.reduced_source_epoch = epoch;
+            if !update.fallback_enabled
+                || update.tracking_paused
+                || switching
+                || reduced_changed
+                || (reduced.is_none()
+                    && (source_changed
+                        || new_hands[side].availability != FallbackAvailability::Ready))
+            {
+                hand.revocation_pending |= hand.is_suppressing_native();
+                if !hand.revocation_pending {
+                    hand.raw_tainted = false;
                 }
-                self.hands[side].reset_calibration();
-            } else if ineligible || update.tracking_paused {
-                if matches!(
-                    self.hands[side].state,
-                    FallbackHandState::Overriding | FallbackHandState::Recovering
-                ) {
-                    self.hands[side].revocation_pending = true;
-                } else if !self.hands[side].revocation_pending {
-                    self.hands[side].raw_tainted = false;
+                if hand.active_mode == FallbackActiveMode::TwoImuAnchored || reduced.is_some() {
+                    hand.state = FallbackHandState::Unavailable;
                 }
-                self.hands[side].reset_runtime_tracking();
+                hand.reset_runtime_tracking();
             }
         }
         self.eligibility = Some(update);
@@ -866,10 +1286,14 @@ impl FallbackEngine {
         now_ns: u64,
         incoming: Option<NativePoseSample>,
     ) -> Option<ControllerPoseSubmission> {
+        let prev_mode = self.hands[side].active_mode;
         let prev_state = self.hands[side].state;
         let prev_reason = self.hands[side].reason;
         let sub = self.step_side_inner(side, now_ns, incoming);
-        if self.hands[side].state != prev_state || self.hands[side].reason != prev_reason {
+        if self.hands[side].state != prev_state
+            || self.hands[side].reason != prev_reason
+            || self.hands[side].active_mode != prev_mode
+        {
             self.status_dirty = true;
         }
         sub
@@ -884,8 +1308,9 @@ impl FallbackEngine {
         let hand = &mut self.hands[side];
         let device_index = hand.candidate_index?;
 
-        let was_armed_intercepting =
-            hand.state == FallbackHandState::Armed && hand.offset.is_some();
+        let was_armed_intercepting = hand.intercepts_loss();
+        let new_native = incoming
+            .is_some_and(|sample| hand.last_native.is_none_or(|prev| sample.seq > prev.seq));
         let mut incoming_loss_intercepted = false;
 
         if let Some(sample) = incoming {
@@ -932,11 +1357,14 @@ impl FallbackEngine {
             return passthrough(hand, incoming_loss_intercepted);
         };
         let hand_elig = if side == 0 { elig.left } else { elig.right };
+        let reduced = hand
+            .reduced_chain(&elig, side)
+            .filter(|_| self.short_occlusion_negotiated);
         if !self.negotiated
             || !elig.fallback_enabled
             || self.hook_status != FallbackHookStatus::Active
             || elig.tracking_paused
-            || hand_elig.availability != FallbackAvailability::Ready
+            || (hand_elig.availability != FallbackAvailability::Ready && reduced.is_none())
             || elig.binding_revision != self.binding_revision
         {
             hand.revocation_pending |= hand.is_suppressing_native();
@@ -963,7 +1391,11 @@ impl FallbackEngine {
                 && n.pose.pose_is_valid
                 && n.pose.tracking_result == TRACKING_RESULT_RUNNING_OK
         });
-        if native_healthy_flags && hand.last_native_decoded.is_none() {
+        if (native_healthy_flags && hand.last_native_decoded.is_none())
+            || (reduced.is_some()
+                && native_sample
+                    .is_some_and(|n| n.pose.device_is_connected && n.pose.has_transform_fault()))
+        {
             hand.revocation_pending |= hand.is_suppressing_native();
             hand.reset_runtime_tracking();
             if native_sample.is_some_and(|n| n.pose.has_transform_fault()) {
@@ -983,6 +1415,28 @@ impl FallbackEngine {
                 hand.reason = FallbackHandReason::None;
             }
             return passthrough(hand, incoming_loss_intercepted);
+        }
+
+        if let Some(reduced) = reduced {
+            let Some(target) = hand.step_two_imu(
+                now_ns,
+                universe,
+                &elig,
+                reduced,
+                new_native,
+                self.send_velocity,
+            ) else {
+                return passthrough(hand, incoming_loss_intercepted);
+            };
+            return Self::emit_target(
+                hand,
+                device_index,
+                now_ns,
+                universe,
+                self.strategy,
+                target,
+                self.send_velocity,
+            );
         }
 
         // Check fresh bone sample matching active eligibility revision.
@@ -1053,6 +1507,7 @@ impl FallbackEngine {
                                 hand.offset = Some(avg_off);
                                 hand.calibrated_key = Some(key);
                                 hand.reset_runtime_tracking();
+                                hand.active_mode = FallbackActiveMode::FullThreeImu;
                                 hand.frozen_watch_native_pos = Some(c_standing.pos);
                                 hand.frozen_watch_synth_pos = Some(c_standing.pos);
                                 hand.state = FallbackHandState::Armed;
@@ -1096,6 +1551,7 @@ impl FallbackEngine {
             return passthrough(hand, incoming_loss_intercepted);
         };
 
+        hand.active_mode = FallbackActiveMode::FullThreeImu;
         let d_enter = f64::from(elig.pose_deadzone_m);
         let d_exit = (0.70 * d_enter).min(d_enter - 0.03).max(0.03);
         let max_range = f64::from(elig.interpolation_range_m);
@@ -1396,7 +1852,40 @@ impl FallbackEngine {
             }
         }
 
-        // Emit output for current state.
+        if !hand.is_suppressing_native() {
+            return passthrough(hand, incoming_loss_intercepted);
+        }
+        Self::emit_target(
+            hand,
+            device_index,
+            now_ns,
+            universe,
+            self.strategy,
+            SyntheticTarget {
+                pose: synth_standing,
+                vel: synth_vel,
+                ang_vel: synth_ang_vel,
+                solved_at_ns: bone.solved_at_ns,
+            },
+            true,
+        )
+    }
+
+    fn emit_target(
+        hand: &mut HandState,
+        device_index: u32,
+        now_ns: u64,
+        universe: UniverseTranslation,
+        strategy: SubmissionStrategy,
+        target: SyntheticTarget,
+        send_velocity: bool,
+    ) -> Option<ControllerPoseSubmission> {
+        let SyntheticTarget {
+            pose: synth_standing,
+            vel: synth_vel,
+            ang_vel: synth_ang_vel,
+            solved_at_ns,
+        } = target;
         match hand.state {
             FallbackHandState::Overriding => {
                 let (out_pose, out_vel, out_ang_vel) = if let Some(curve) = hand.transition {
@@ -1420,9 +1909,9 @@ impl FallbackEngine {
                     hand.last_override_native_seq = hand.last_override_native_seq.max(native.seq);
                 }
                 hand.revocation_pending = false;
-                let age_s = -((now_ns.saturating_sub(bone.solved_at_ns) as f64) * 1e-9).min(0.05);
+                let age_s = -((now_ns.saturating_sub(solved_at_ns) as f64) * 1e-9).min(0.05);
                 let pose = encode_synthetic_pose(
-                    self.strategy,
+                    strategy,
                     out_pose,
                     out_vel,
                     out_ang_vel,
@@ -1436,11 +1925,14 @@ impl FallbackEngine {
                 Some(ControllerPoseSubmission { device_index, pose })
             }
             FallbackHandState::Recovering => {
-                let target_n = native_standing?;
                 let native_decoded = hand.last_native_decoded?;
+                let target_n =
+                    universe.raw_to_standing_pose(native_decoded.pose.pos, native_decoded.pose.rot);
                 let native_sample = hand.last_native?;
-                let target_vel = Some(universe.raw_to_standing_vec(native_decoded.vel_raw));
-                let target_ang_vel = Some(universe.raw_to_standing_vec(native_decoded.ang_vel_raw));
+                let target_vel =
+                    send_velocity.then(|| universe.raw_to_standing_vec(native_decoded.vel_raw));
+                let target_ang_vel =
+                    send_velocity.then(|| universe.raw_to_standing_vec(native_decoded.ang_vel_raw));
                 if let Some(curve) = hand.transition {
                     let (p, v, w, done) =
                         curve.evaluate(now_ns, target_n, target_vel, target_ang_vel);
@@ -1456,7 +1948,7 @@ impl FallbackEngine {
                             - queue_delay_s)
                             .clamp(-0.05, 0.05);
                         let pose = encode_synthetic_pose(
-                            self.strategy,
+                            strategy,
                             p,
                             v,
                             w,
@@ -1476,10 +1968,19 @@ impl FallbackEngine {
                 hand.state = FallbackHandState::Armed;
                 hand.reason = FallbackHandReason::None;
                 hand.raw_tainted = false;
-                hand.frozen_watch_native_pos = Some(target_n.pos);
-                hand.frozen_watch_synth_pos = Some(synth_standing.pos);
-                hand.last_fresh_native_synth_pos = Some(synth_standing.pos);
-                hand.last_fresh_native_div_m = divergence_m;
+                if hand.two_imu_outage.take().is_some() {
+                    hand.two_imu_outage_consumed = false;
+                    hand.healthy_anchor_history.clear();
+                    if let Some(arm) = hand.last_arm_anchor {
+                        hand.pair_arm(arm, universe);
+                    }
+                } else {
+                    hand.frozen_watch_native_pos = Some(target_n.pos);
+                    hand.frozen_watch_synth_pos = Some(synth_standing.pos);
+                    hand.last_fresh_native_synth_pos = Some(synth_standing.pos);
+                    hand.last_fresh_native_div_m =
+                        Some(vec3_norm(vec3_sub(synth_standing.pos, target_n.pos)));
+                }
                 hand.last_emitted_standing = Some(target_n);
                 hand.last_emitted_quat = Some(target_n.rot);
                 hand.last_native_submitted_seq = native_sample.seq;
@@ -1490,7 +1991,7 @@ impl FallbackEngine {
                     pose: adjust_passthrough_time(native_sample.pose, native_sample.rx_ns, now_ns),
                 })
             }
-            _ => passthrough(hand, incoming_loss_intercepted),
+            _ => None,
         }
     }
 
@@ -1642,6 +2143,11 @@ impl FallbackEngine {
                 controller_hardware_id: self.hands[0].candidate_serial.as_deref(),
                 virtual_hand_suppressed: self.is_virtual_hand_suppressed(0),
                 divergence_m: self.hands[0].last_divergence_m,
+                active_mode: if self.short_occlusion_negotiated {
+                    self.hands[0].active_mode
+                } else {
+                    FallbackActiveMode::None
+                },
             },
             right: HandRuntimeStatus {
                 state: self.hands[1].state,
@@ -1649,6 +2155,11 @@ impl FallbackEngine {
                 controller_hardware_id: self.hands[1].candidate_serial.as_deref(),
                 virtual_hand_suppressed: self.is_virtual_hand_suppressed(1),
                 divergence_m: self.hands[1].last_divergence_m,
+                active_mode: if self.short_occlusion_negotiated {
+                    self.hands[1].active_mode
+                } else {
+                    FallbackActiveMode::None
+                },
             },
         })
     }
@@ -1940,6 +2451,8 @@ pub(super) mod tests {
                 availability: FallbackAvailability::MissingHandImu,
                 calibration_ticket: None,
             },
+            left_reduced: None,
+            right_reduced: None,
         }
     }
 
@@ -2011,6 +2524,243 @@ pub(super) mod tests {
             calibration_generation: 1,
             fallback_revision: 1,
         }
+    }
+
+    fn arm(t: u64) -> ArmAnchorSample {
+        ArmAnchorSample {
+            shoulder_pos: [-0.1, 0.55, 0.0],
+            elbow_pos: [-0.1, 0.25, 0.0],
+            wrist_pos: [-0.1, 0.0, 0.0],
+            upper_arm_rot: QUAT_IDENTITY,
+            lower_arm_rot: QUAT_IDENTITY,
+            upper_arm_length_m: 0.3,
+            lower_arm_length_m: 0.25,
+            direct_obs_mask: ARM_BITS,
+            max_arm_obs_age_ms: 0,
+            pose_sequence: t,
+            calibration_generation: 1,
+            solved_at_ns: t,
+            fallback_revision: 2,
+        }
+    }
+
+    fn reduced_engine(negotiated: bool, torso: bool, interpolate: bool) -> FallbackEngine {
+        let mut engine = pairing_engine(OPEN);
+        engine.set_short_occlusion_negotiated(negotiated);
+        let mut elig = ready_eligibility(2, 1, OPEN);
+        elig.left = elig.right;
+        elig.interpolation = interpolate;
+        elig.left_reduced = Some(ReducedHandEligibility {
+            chain_tier: FallbackChainTier::TwoImuArm,
+            availability: FallbackAvailability::Ready,
+            source_epoch: 3,
+            has_torso_observation: torso,
+        });
+        engine.on_eligibility_update(elig);
+        engine.on_arm_anchor(0, arm(OPEN));
+        engine.step(OPEN, &[native(1, OPEN)]);
+        assert!(!engine.intercept_loss_sides()[0]);
+        engine
+    }
+
+    fn lost(t: u64) -> NativePoseSample {
+        let mut sample = native(t, t);
+        sample.pose.pose_is_valid = false;
+        sample
+    }
+
+    #[test]
+    fn two_imu_anchored_tracks_wrist_displacement_and_forearm_rotation_on_explicit_loss() {
+        let mut engine = reduced_engine(true, true, false);
+        engine.set_send_velocity(true);
+        let t = OPEN + 10_000_000;
+        let mut moved = arm(t);
+        moved.wrist_pos[1] = 0.2;
+        moved.lower_arm_rot = quat_axis_angle([0.0, 0.0, 1.0], FRAC_PI_2);
+        engine.on_arm_anchor(0, moved);
+        let first = engine.step(t, &[lost(t)])[0].pose;
+        assert!(vec3_norm(vec3_sub(first.pos, [-0.1, 0.3, 0.0])) < 1e-9);
+        assert!(quat_angle(first.rot_wxyz, moved.lower_arm_rot) < 1e-6);
+        assert_eq!(first.vel, [0.0; 3]);
+        assert_eq!(engine.hands[0].reason, FallbackHandReason::TrackingLost);
+        let t = t + 10_000_000;
+        engine.on_arm_anchor(0, arm(t));
+        let second = engine.step(t, &[])[0].pose;
+        assert!((vec3_norm(second.vel) - MAX_LINEAR_VEL_MPS).abs() < 1e-9);
+        assert!((vec3_norm(second.ang_vel) - MAX_ANGULAR_VEL_RADPS).abs() < 1e-9);
+        engine.set_send_velocity(false);
+        let t = t + 10_000_000;
+        engine.on_arm_anchor(
+            0,
+            ArmAnchorSample {
+                wrist_pos: moved.wrist_pos,
+                ..arm(t)
+            },
+        );
+        assert_eq!(engine.step(t, &[])[0].pose.vel, [0.0; 3]);
+
+        let live = compute_two_imu_anchored_pose(
+            RigidPose {
+                pos: [0.0; 3],
+                rot: QUAT_IDENTITY,
+            },
+            arm(OPEN).wrist_pos,
+            QUAT_IDENTITY,
+            [0.1, 0.0, 0.0],
+            moved.wrist_pos,
+            moved.lower_arm_rot,
+            Some(QUAT_IDENTITY),
+        )
+        .unwrap();
+        assert_eq!(live.pos, [0.0, 0.2, 0.0]);
+        assert_eq!(live.rot, QUAT_IDENTITY);
+    }
+
+    #[test]
+    fn two_imu_stall_anchors_at_pre_loss_t0_and_enforces_torso_vs_head_only_budgets() {
+        for (torso, budget) in [(true, 500_000_000), (false, 250_000_000)] {
+            let mut engine = reduced_engine(true, torso, true);
+            for t in [OPEN + STALL_TIMEOUT_NS, OPEN + budget - 1] {
+                engine.on_arm_anchor(0, arm(t));
+                assert!(engine.step(t, &[])[0].pose.pose_is_valid);
+                assert_eq!(engine.hands[0].reason, FallbackHandReason::Stalled);
+            }
+            let end = OPEN + budget;
+            assert!(!engine.step(end, &[])[0].pose.pose_is_valid);
+            let status = engine.poll_status_report(end).unwrap().left;
+            assert_eq!(status.reason, FallbackHandReason::BudgetExhausted);
+            assert_eq!(status.active_mode, FallbackActiveMode::None);
+            engine.on_arm_anchor(0, arm(end + 1));
+            assert!(engine.step(end + 1, &[]).is_empty());
+            assert!(!engine.suppress_native_sides()[0]);
+            engine.step(end + 2, &[native(2, end + 2)]);
+            assert_eq!(engine.hands[0].state, FallbackHandState::Armed);
+        }
+    }
+
+    #[test]
+    fn two_imu_releases_immediately_on_physical_disconnect() {
+        let mut engine = reduced_engine(true, true, true);
+        let t = OPEN + 10_000_000;
+        assert!(engine.step(t, &[lost(t)])[0].pose.pose_is_valid);
+        let mut disconnected = lost(t + 1);
+        disconnected.pose.device_is_connected = false;
+        assert!(
+            !engine.step(t + 1, &[disconnected])[0]
+                .pose
+                .device_is_connected
+        );
+        assert!(!engine.suppress_native_sides()[0]);
+        assert!(engine.step(t + 2, &[lost(t + 2)]).is_empty());
+        assert_eq!(engine.hands[0].active_mode, FallbackActiveMode::None);
+        let mut engine = reduced_engine(true, true, true);
+        assert!(engine.step(t + 1, &[disconnected]).is_empty());
+        assert!(!engine.suppress_native_sides()[0]);
+    }
+
+    #[test]
+    fn two_imu_ignores_silent_running_ok_divergence() {
+        let mut engine = reduced_engine(true, true, true);
+        for i in 1..=60 {
+            let t = OPEN + i * 10_000_000;
+            let mut moved = arm(t);
+            moved.wrist_pos[0] += i as f64 * 0.02;
+            engine.on_arm_anchor(0, moved);
+            assert!(engine.step(t, &[native(i + 1, t)]).is_empty());
+            assert_eq!(engine.hands[0].state, FallbackHandState::Armed);
+        }
+        assert_eq!(
+            engine.hands[0].active_mode,
+            FallbackActiveMode::TwoImuAnchored
+        );
+    }
+
+    #[test]
+    fn two_imu_rejects_imputed_arm_anchor_missing_lower_arm_bit() {
+        let mut engine = reduced_engine(true, false, true);
+        let t = OPEN + 10_000_000;
+        engine.step(t, &[lost(t)]);
+        engine.on_arm_anchor(
+            0,
+            ArmAnchorSample {
+                direct_obs_mask: FALLBACK_OBS_UPPER_ARM,
+                ..arm(t + 1)
+            },
+        );
+        assert!(!engine.step(t + 1, &[])[0].pose.pose_is_valid);
+        assert_eq!(engine.hands[0].reason, FallbackHandReason::SourceStale);
+        engine.on_arm_anchor(0, arm(t + 2));
+        assert!(engine.step(t + 2, &[]).is_empty());
+    }
+
+    #[test]
+    fn two_imu_recovers_smoothly_and_allows_second_occlusion_after_fresh_anchor() {
+        let mut engine = reduced_engine(true, true, true);
+        let t = OPEN + 10_000_000;
+        engine.step(t, &[lost(t)]);
+        for i in 1..=10 {
+            let now = t + i * 15_000_000;
+            let mut good = native(now, now);
+            good.pose.pos[0] = 0.10 + i as f64 * 0.001;
+            engine.on_arm_anchor(0, arm(now));
+            let pose = engine.step(now, &[good])[0].pose;
+            if i < 4 {
+                assert_eq!(engine.hands[0].state, FallbackHandState::Overriding);
+            } else if i == 4 {
+                assert_eq!(engine.hands[0].state, FallbackHandState::Recovering);
+                assert!(pose.pos[0].abs() < 1e-9);
+            } else if i < 10 {
+                assert!(pose.pos[0] > 0.0 && pose.pos[0] < good.pose.pos[0]);
+            } else {
+                assert_eq!(pose.pos, good.pose.pos);
+                assert_eq!(engine.hands[0].state, FallbackHandState::Armed);
+                assert!(!engine.hands[0].raw_tainted);
+                assert!(engine.step(now + 1, &[lost(now + 1)])[0].pose.pose_is_valid);
+                assert_eq!(
+                    engine.hands[0]
+                        .two_imu_outage
+                        .as_ref()
+                        .unwrap()
+                        .anchor_t0_ns,
+                    now
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn two_imu_recovery_relapse_does_not_extend_deadline_or_survive_source_change() {
+        let mut engine = reduced_engine(true, false, true);
+        engine.step(OPEN + 1, &[lost(OPEN + 1)]);
+        for i in 1..=4 {
+            let t = OPEN + i * 15_000_000;
+            engine.on_arm_anchor(0, arm(t));
+            engine.step(t, &[native(t, t)]);
+        }
+        assert_eq!(engine.hands[0].state, FallbackHandState::Recovering);
+        let t = OPEN + 70_000_000;
+        engine.step(t, &[lost(t)]);
+        assert_eq!(engine.hands[0].state, FallbackHandState::Overriding);
+        assert_eq!(
+            engine.hands[0].two_imu_outage.as_ref().unwrap().deadline_ns,
+            OPEN + 250_000_000
+        );
+        let mut elig = engine.eligibility.unwrap();
+        elig.left_reduced.as_mut().unwrap().source_epoch += 1;
+        engine.on_eligibility_update(elig);
+        engine.on_arm_anchor(0, arm(t + 1));
+        assert!(!engine.step(t + 1, &[])[0].pose.pose_is_valid);
+        assert!(!engine.suppress_native_sides()[0]);
+    }
+
+    #[test]
+    fn v1_only_peer_never_arms_two_imu_mode() {
+        let mut engine = reduced_engine(false, true, true);
+        let t = OPEN + 10_000_000;
+        assert!(engine.step(t, &[lost(t)]).is_empty());
+        let status = engine.poll_status_report(t).unwrap().left;
+        assert_eq!(status.state, FallbackHandState::Unavailable);
+        assert_eq!(status.active_mode, FallbackActiveMode::None);
     }
 
     fn armed_engine() -> FallbackEngine {

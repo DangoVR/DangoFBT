@@ -631,6 +631,9 @@ settings-driver-controller_fallback-reason-transform_mismatch = Autotest souřad
 settings-driver-controller_fallback-reason-no_controller = Pro tuto ruku nebyl zjištěn žádný připojený ovladač SteamVR.
 settings-driver-controller_fallback-reason-space_unknown = Čekání na transformaci herního prostoru pro stání ve SteamVR.
 settings-driver-controller_fallback-reason-source_stale = Datový tok pózy IMU paže/ruky zastaral; řízení bylo vráceno nativnímu sledování.
+settings-driver-controller_fallback-reason-budget_exhausted = Časový limit krátkého zakrytí vypršel. Čeká se na obnovení sledování ovladače.
+settings-driver-controller_fallback-mode-two_imu_armed = IMU na paži a předloktí jsou připraveny převzít sledování při krátkém zakrytí.
+settings-driver-controller_fallback-mode-two_imu_overriding = Při krátkém zakrytí zajišťují sledování IMU na paži a předloktí.
 
 ## Tracker mechanics
 settings-general-mounting_method = Metoda kalibrace upevnění

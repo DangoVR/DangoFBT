@@ -302,9 +302,16 @@ export type DriverFallbackHandReason =
   | "transform_mismatch"
   | "no_controller"
   | "space_unknown"
-  | "source_stale";
+  | "source_stale"
+  | "budget_exhausted";
+
+export type DriverFallbackActiveMode = "none" | "full_three_imu" | "two_imu_anchored" | "one_imu_hinge";
+export type DriverFallbackChainTier = "none" | "full_three_imu" | "two_imu_arm" | "one_imu_upper_arm";
 
 export interface DriverFallbackHandStatus {
+  readonly activeMode?: DriverFallbackActiveMode;
+  readonly reducedChainTier?: DriverFallbackChainTier;
+  readonly reducedAvailability?: DriverFallbackAvailability;
   readonly availability: DriverFallbackAvailability;
   readonly state: DriverFallbackHandState;
   readonly reason: DriverFallbackHandReason;

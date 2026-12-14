@@ -674,7 +674,10 @@ test("liveSettingsBackend exposes driverFallbackStatus and checks epoch on atomi
       negotiated: true,
       hookStatus: "active" as const,
       left: {
-        availability: "ready" as const,
+        availability: "missing_hand_imu" as const,
+        activeMode: "two_imu_anchored" as const,
+        reducedChainTier: "two_imu_arm" as const,
+        reducedAvailability: "ready" as const,
         state: "armed" as const,
         reason: "none" as const,
         controllerHardwareId: "LHR-CTRL-L",
@@ -683,8 +686,8 @@ test("liveSettingsBackend exposes driverFallbackStatus and checks epoch on atomi
       },
       right: {
         availability: "missing_hand_imu" as const,
-        state: "unavailable" as const,
-        reason: "none" as const,
+        state: "suspended" as const,
+        reason: "budget_exhausted" as const,
         controllerHardwareId: null,
         virtualHandSuppressed: false,
         divergenceM: null,
@@ -722,6 +725,10 @@ test("liveSettingsBackend exposes driverFallbackStatus and checks epoch on atomi
   });
 
   expect(backend.driverFallbackStatus?.()?.left.state).toBe("armed");
+  expect(backend.driverFallbackStatus?.()?.left.activeMode).toBe("two_imu_anchored");
+  expect(backend.driverFallbackStatus?.()?.left.reducedChainTier).toBe("two_imu_arm");
+  expect(backend.driverFallbackStatus?.()?.left.reducedAvailability).toBe("ready");
+  expect(backend.driverFallbackStatus?.()?.right.reason).toBe("budget_exhausted");
   expect(backend.driverFallbackStatus?.()?.left.virtualHandSuppressed).toBe(true);
   await backend.setDriverFallbackSettings?.({ enabled: true, poseDeadzone: 0.3, interpolationRange: 0.6 }, 3);
   expect(patches.length).toBe(1);

@@ -6,8 +6,9 @@ mod leg_tweaks;
 use std::time::Duration;
 
 use slimevr_domain::{
-    BONE_COUNT, Bone, BoneSpace, BoneState, Metres, Point, PoseTime, Rotation, SkeletonProportions,
-    Vector, WorldSpace,
+    BONE_COUNT, Bone, BoneSpace, BoneState, FALLBACK_OBS_HAND, FALLBACK_OBS_LOWER_ARM,
+    FALLBACK_OBS_SHOULDER, FALLBACK_OBS_TORSO, FALLBACK_OBS_UPPER_ARM, FallbackArmAnchor, Metres,
+    Point, PoseTime, Rotation, SkeletonProportions, Vector, WorldSpace,
 };
 
 use self::input::{Input, InputSample};
@@ -159,6 +160,21 @@ pub(crate) fn pure_fk_lower_leg_tails(
 
 const PAUSED_BODY_START: usize = Bone::UpperChest.index();
 
+const FALLBACK_ARMS: [[Bone; 4]; 2] = [
+    [
+        Bone::LeftShoulder,
+        Bone::LeftUpperArm,
+        Bone::LeftLowerArm,
+        Bone::LeftHand,
+    ],
+    [
+        Bone::RightShoulder,
+        Bone::RightUpperArm,
+        Bone::RightLowerArm,
+        Bone::RightHand,
+    ],
+];
+
 /// Contiguous zero-allocation 61-bone forward/inverse kinematics solver.
 #[derive(Debug)]
 pub struct SkeletonSolver {
@@ -177,6 +193,9 @@ pub struct SkeletonSolver {
     ik_velocity: VelocityHistory,
     fallback_hand_velocity: HandVelocityHistory,
     last_hand_dependencies: [u64; 2],
+    last_fallback_arms: [Option<FallbackArmAnchor>; 2],
+    last_wrist_dependencies: [u64; 2],
+    last_elbow_dependencies: [u64; 2],
     last_had_explicit_head_position: bool,
     last_fallback_hands: [Option<BoneState>; 2],
     localizer: Localizer,
@@ -227,6 +246,9 @@ impl SkeletonSolver {
             ik_velocity: VelocityHistory::default(),
             fallback_hand_velocity: HandVelocityHistory::default(),
             last_hand_dependencies: [0; 2],
+            last_fallback_arms: [None; 2],
+            last_wrist_dependencies: [0; 2],
+            last_elbow_dependencies: [0; 2],
             last_had_explicit_head_position: false,
             last_fallback_hands: [None; 2],
             localizer: Localizer::default(),
@@ -825,6 +847,9 @@ impl SkeletonSolver {
             self.fallback_hand_velocity = HandVelocityHistory::default();
             self.last_fallback_hands = [None, None];
             self.last_hand_dependencies = [0; 2];
+            self.last_fallback_arms = [None; 2];
+            self.last_wrist_dependencies = [0; 2];
+            self.last_elbow_dependencies = [0; 2];
             return;
         }
         // Build un-leaded pure-IMU FK wrist poses at every prediction setting (never copies
@@ -841,10 +866,26 @@ impl SkeletonSolver {
                 unpredicted[idx] = InputSample::default();
             }
         }
-        self.last_hand_dependencies = compute_hand_dependencies(&unpredicted, false);
+        let direct_obs_mask = self.compute_hand_dependencies(&unpredicted);
         input::impute(&mut unpredicted, &self.options);
         let mut scratch = self.published;
         kinematics::build_all(&mut scratch, &self.geometry, &unpredicted, root);
+        self.last_fallback_arms = std::array::from_fn(|side| {
+            let [_, upper, lower, _] = FALLBACK_ARMS[side];
+            let upper = &scratch[upper.index()];
+            let lower = &scratch[lower.index()];
+            Some(FallbackArmAnchor {
+                shoulder_pos: upper.head.0,
+                elbow_pos: upper.tail.0,
+                wrist_pos: lower.tail.0,
+                upper_arm_rot_xyzw: upper.rotation.xyzw(),
+                lower_arm_rot_xyzw: lower.rotation.xyzw(),
+                upper_arm_length_m: upper.length.0,
+                lower_arm_length_m: lower.length.0,
+                direct_obs_mask: direct_obs_mask[side],
+                max_arm_obs_age_ms: 0,
+            })
+        });
         let mut hands = [
             scratch[Bone::LeftHand.index()],
             scratch[Bone::RightHand.index()],
@@ -879,70 +920,59 @@ impl SkeletonSolver {
     pub const fn last_fallback_hands(&self) -> [Option<BoneState>; 2] {
         self.last_fallback_hands
     }
-}
 
-fn compute_hand_dependencies(
-    samples: &[InputSample; BONE_COUNT],
-    use_tracker_positions: bool,
-) -> [u64; 2] {
-    use Bone::*;
-    let active_bit = |bone: Bone| -> u64 {
-        if samples[bone.index()].rotation_active {
-            1u64 << bone.index()
-        } else {
-            0
-        }
-    };
-
-    // Spine / torso bones that can influence `UpperChest` via `impute_spine`.
-    let mut chest_deps = 0u64;
-    for bone in [
-        Head,
-        Neck,
-        UpperChest,
-        LowerChest,
-        UpperWaist,
-        LowerWaist,
-        Hip,
-        LeftUpperLeg,
-        RightUpperLeg,
-    ] {
-        chest_deps |= active_bit(bone);
+    #[must_use]
+    pub const fn last_fallback_arms(&self) -> [Option<FallbackArmAnchor>; 2] {
+        self.last_fallback_arms
     }
-    let neck_deps = (1u64 << Head.index())
-        | if samples[Neck.index()].rotation_active {
-            1u64 << Neck.index()
-        } else {
-            chest_deps
-        };
 
-    let arms = [
-        [LeftShoulder, LeftUpperArm, LeftLowerArm, LeftHand],
-        [RightShoulder, RightUpperArm, RightLowerArm, RightHand],
-    ];
-    std::array::from_fn(|side| {
-        let [shoulder, upper, lower, hand] = arms[side];
-        let mut deps = (1u64 << Head.index()) | neck_deps | chest_deps;
-        let s = active_bit(shoulder);
-        let u = active_bit(upper);
-        let l = active_bit(lower);
-        let h = active_bit(hand);
+    #[must_use]
+    pub const fn last_wrist_dependencies(&self) -> [u64; 2] {
+        self.last_wrist_dependencies
+    }
 
-        // Mirror `impute_arms` direct/secondary fallback dependencies.
-        deps |= if s != 0 { s } else { u | chest_deps };
-        deps |= if u != 0 { u } else { l | h | s | chest_deps };
-        deps |= if l != 0 { l } else { h | u | s | chest_deps };
-        deps |= if h != 0 { h } else { l | u | s | chest_deps };
+    #[must_use]
+    pub const fn last_elbow_dependencies(&self) -> [u64; 2] {
+        self.last_elbow_dependencies
+    }
 
-        if use_tracker_positions {
-            for bone in [Head, Neck, UpperChest, shoulder, upper, lower, hand] {
-                if samples[bone.index()].position.is_some() {
-                    deps |= 1u64 << bone.index();
+    fn compute_hand_dependencies(&mut self, samples: &[InputSample; BONE_COUNT]) -> [u8; 2] {
+        use Bone::*;
+        let active_bit =
+            |bone: Bone| u64::from(samples[bone.index()].rotation_active) << bone.index();
+        let torso = active_bit(UpperChest)
+            | active_bit(LowerChest)
+            | active_bit(UpperWaist)
+            | active_bit(LowerWaist)
+            | active_bit(Hip);
+        // Spine imputation can draw from both upper legs even without a torso IMU.
+        let root = (1u64 << Head.index())
+            | active_bit(Neck)
+            | torso
+            | active_bit(LeftUpperLeg)
+            | active_bit(RightUpperLeg);
+        std::array::from_fn(|side| {
+            let [s, u, l, h] = FALLBACK_ARMS[side].map(active_bit);
+            let elbow = root | s | if u != 0 { u } else { l | h };
+            self.last_elbow_dependencies[side] = elbow;
+            self.last_wrist_dependencies[side] = elbow | if l != 0 { l } else { h };
+            self.last_hand_dependencies[side] = root | s | u | l | h;
+
+            let mut mask = 0;
+            for (bits, flag) in [
+                (u, FALLBACK_OBS_UPPER_ARM),
+                (l, FALLBACK_OBS_LOWER_ARM),
+                (h, FALLBACK_OBS_HAND),
+                (s, FALLBACK_OBS_SHOULDER),
+                (torso, FALLBACK_OBS_TORSO),
+            ] {
+                if bits != 0 {
+                    mask |= flag;
                 }
             }
-        }
-        deps
-    })
+            mask
+        })
+    }
 }
 
 fn remap(value: f32, min: f32, max: f32, from: f32, to: f32) -> f32 {
@@ -1833,6 +1863,41 @@ mod tests {
                 < 1e-4,
             "live solver and impute_autobone_frame must apply identical LeftLowerLeg compensation"
         );
+    }
+
+    #[test]
+    fn fallback_arm_anchors_use_direct_observations_and_end_at_the_wrist() {
+        let mut s = solver();
+        let at = pose_time(0);
+        for bone in [Bone::LeftUpperArm, Bone::RightUpperArm] {
+            s.set_rotation(bone, at, Orientation::IDENTITY);
+        }
+        s.step(at, Duration::from_millis(10));
+        for arm in s.last_fallback_arms() {
+            assert_eq!(arm.unwrap().direct_obs_mask, FALLBACK_OBS_UPPER_ARM);
+        }
+
+        s.set_rotation(Bone::UpperChest, at, Orientation::IDENTITY);
+        for (side, [_, _, lower, _]) in FALLBACK_ARMS.into_iter().enumerate() {
+            s.set_rotation(lower, at, Orientation::IDENTITY);
+            s.set_hand_imu_rotation(side, at, Orientation::IDENTITY);
+        }
+        s.step(pose_time(10), Duration::from_millis(10));
+        for (side, [_, _, lower, hand]) in FALLBACK_ARMS.into_iter().enumerate() {
+            let arm = s.last_fallback_arms()[side].unwrap();
+            assert_eq!(
+                arm.direct_obs_mask,
+                FALLBACK_OBS_UPPER_ARM
+                    | FALLBACK_OBS_LOWER_ARM
+                    | FALLBACK_OBS_HAND
+                    | FALLBACK_OBS_TORSO
+            );
+            assert_eq!(arm.wrist_pos, s.latest()[lower.index()].tail.0);
+            assert_ne!(arm.wrist_pos, s.last_fallback_hands()[side].unwrap().tail.0);
+            assert_eq!(s.last_wrist_dependencies()[side] & (1 << hand.index()), 0);
+            assert_ne!(s.last_hand_dependencies()[side] & (1 << hand.index()), 0);
+            assert_eq!(s.last_elbow_dependencies()[side] & (1 << lower.index()), 0);
+        }
     }
 
     #[test]

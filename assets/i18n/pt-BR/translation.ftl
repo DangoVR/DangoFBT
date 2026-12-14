@@ -622,6 +622,9 @@ settings-driver-controller_fallback-reason-transform_mismatch = A autoverificaç
 settings-driver-controller_fallback-reason-no_controller = Nenhum controle do SteamVR conectado detectado para esta mão.
 settings-driver-controller_fallback-reason-space_unknown = Aguardando a transformação do espaço de jogo em pé do SteamVR.
 settings-driver-controller_fallback-reason-source_stale = O fluxo de pose IMU de braço/mão ficou desatualizado; devolvido ao rastreamento nativo.
+settings-driver-controller_fallback-reason-budget_exhausted = O limite de tempo para oclusão breve foi atingido. Aguardando a retomada do rastreamento do controle.
+settings-driver-controller_fallback-mode-two_imu_armed = As IMUs do braço e do antebraço estão prontas para assumir o rastreamento em oclusões breves.
+settings-driver-controller_fallback-mode-two_imu_overriding = As IMUs do braço e do antebraço assumem o rastreamento durante a oclusão breve.
 
 ## Tracker mechanics
 settings-general-mounting_method = Método de calibração de montagem

@@ -867,6 +867,147 @@ fn add_tracker_error_retries_after_backoff_and_disconnected_skips_battery() {
 }
 
 #[test]
+fn short_occlusion_handshake_arm_geometry_and_runtime_status_roundtrip() {
+    use slimevr_domain::{
+        FALLBACK_OBS_LOWER_ARM, FALLBACK_OBS_UPPER_ARM, FallbackArmAnchor, FallbackChainTier,
+    };
+    use slimevr_openvr_driver::core::DriverCore;
+    use slimevr_openvr_driver::fallback::{ControllerCandidate, NativePoseSample};
+    use slimevr_openvr_driver::math::{FullDriverPose, QUAT_IDENTITY, RigidPose};
+    use slimevr_protocol::solarxr::{
+        self, BoneMask, DriverExtensions, DriverMessage, DriverOutgoing, DriverRequest,
+        FallbackActiveMode, FallbackAvailability, FallbackEligibilityUpdateData, FallbackHandState,
+        FallbackHookStatus, HandshakeStatus, ReducedHandEligibility, SkeletonSyncMeta,
+    };
+
+    let mut core = DriverCore::new();
+    fn send(
+        core: &mut DriverCore,
+        message: DriverMessage<'_>,
+    ) -> slimevr_openvr_driver::core::CoreActions {
+        core.handle_server_bundle(&solarxr::encode_driver_messages(&[DriverOutgoing {
+            reply_to: None,
+            message,
+        }]))
+    }
+    core.on_steamvr_ready();
+    let hello = send(&mut core, DriverMessage::HandshakeAvailable);
+    let requests = solarxr::decode_requests(&hello.outbound_bundles[0]).unwrap();
+    let DriverRequest::HandshakeRequest { extensions, .. } = requests.driver[0].message else {
+        panic!("expected handshake")
+    };
+    assert!(extensions.has_fallback_short_occlusion());
+    let supported = DriverExtensions::slimevr_rust(
+        solarxr::DRIVER_EXT_FALLBACK_V1 | solarxr::DRIVER_EXT_FALLBACK_SHORT_OCCLUSION,
+    );
+    send(
+        &mut core,
+        DriverMessage::HandshakeResponse {
+            status: HandshakeStatus::Accepted,
+            extensions: extensions.negotiate(supported),
+        },
+    );
+    assert!(core.fallback().is_short_occlusion_negotiated());
+    core.set_current_universe(0, Default::default());
+    core.update_controller_candidates(&[ControllerCandidate {
+        side: 1,
+        device_index: 2,
+        serial: "CTRL-R".into(),
+        connected: true,
+    }]);
+    send(
+        &mut core,
+        DriverMessage::FallbackEligibilityUpdate(FallbackEligibilityUpdateData {
+            revision: 1,
+            effective_from_pose_sequence: 1,
+            calibration_generation: 1,
+            binding_revision: 1,
+            tracking_paused: false,
+            fallback_enabled: true,
+            pose_deadzone_m: 0.2,
+            interpolation: false,
+            interpolation_range_m: 0.5,
+            left: Default::default(),
+            right: Default::default(),
+            left_reduced: None,
+            right_reduced: Some(ReducedHandEligibility {
+                chain_tier: FallbackChainTier::TwoImuArm,
+                availability: FallbackAvailability::Ready,
+                source_epoch: 42,
+                has_torso_observation: true,
+            }),
+        }),
+    );
+    for seq in 1..=5 {
+        let t = 1_000_000_000 + seq * 10_000_000;
+        let dy = if seq == 5 { 0.125 } else { 0.0 };
+        let anchor = FallbackArmAnchor {
+            shoulder_pos: [0.0, 0.55 + dy, 0.0],
+            elbow_pos: [0.0, 0.25 + dy, 0.0],
+            wrist_pos: [0.0, dy, 0.0],
+            upper_arm_rot_xyzw: [0.0, 0.0, 0.0, 1.0],
+            lower_arm_rot_xyzw: [0.0, 0.0, 0.0, 2.0],
+            upper_arm_length_m: 0.3,
+            lower_arm_length_m: 0.25,
+            direct_obs_mask: FALLBACK_OBS_UPPER_ARM | FALLBACK_OBS_LOWER_ARM,
+            max_arm_obs_age_ms: 0,
+        };
+        send(
+            &mut core,
+            DriverMessage::SkeletonUpdate {
+                pose: None,
+                mask: BoneMask::all(),
+                sync: Some(SkeletonSyncMeta {
+                    pose_sequence: seq,
+                    solved_at_ns: t,
+                    calibration_generation: 1,
+                    fallback_revision: 1,
+                }),
+                fallback_hands: [None; 2],
+                fallback_arms: [None, Some(&anchor)],
+            },
+        );
+        let sample = NativePoseSample {
+            device_index: 2,
+            seq,
+            rx_ns: t,
+            pose: FullDriverPose {
+                device_is_connected: true,
+                pose_is_valid: seq != 5,
+                tracking_result: TRACKING_RESULT_RUNNING_OK,
+                ..Default::default()
+            },
+        };
+        let (submissions, actions) = core.step_fallback(t, FallbackHookStatus::Active, &[sample]);
+        if seq <= 3 {
+            core.fallback_mut().observe_self_check(
+                1,
+                RigidPose {
+                    pos: [0.0; 3],
+                    rot: QUAT_IDENTITY,
+                },
+            );
+            continue;
+        }
+        let report = solarxr::decode_requests(&actions.outbound_bundles[0]).unwrap();
+        let DriverRequest::FallbackStatusUpdate(status) = report.driver[0].message else {
+            panic!("expected fallback status")
+        };
+        assert_eq!(status.right.active_mode, FallbackActiveMode::TwoImuAnchored);
+        assert_eq!(status.left.active_mode, FallbackActiveMode::None);
+        if seq == 4 {
+            assert_eq!(status.right.state, FallbackHandState::Armed);
+            assert!(!core.fallback_hook_sync().intercept_loss[1]);
+        } else {
+            assert_eq!(status.right.state, FallbackHandState::Overriding);
+            assert_eq!(submissions[0].pose.pos, [0.0, 0.125, 0.0]);
+        }
+    }
+    core.on_disconnected();
+    assert!(!core.fallback().is_short_occlusion_negotiated());
+}
+
+#[test]
 fn fallback_negotiation_status_and_virtual_hand_suppression_work_end_to_end() {
     use slimevr_domain::DriverSettingsPatch;
     use slimevr_openvr_driver::fallback::{ControllerCandidate, os_monotonic_ns};

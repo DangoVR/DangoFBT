@@ -654,6 +654,9 @@ settings-driver-controller_fallback-reason-transform_mismatch = Controller frame
 settings-driver-controller_fallback-reason-no_controller = No connected SteamVR controller detected for this hand.
 settings-driver-controller_fallback-reason-space_unknown = Waiting for SteamVR standing playspace transform.
 settings-driver-controller_fallback-reason-source_stale = Arm/hand IMU pose stream became stale; handed back to native tracking.
+settings-driver-controller_fallback-reason-budget_exhausted = Short-occlusion limit reached; waiting for live controller tracking to return.
+settings-driver-controller_fallback-mode-two_imu_armed = Monitoring with Upper Arm + Lower Arm IMUs for short occlusions.
+settings-driver-controller_fallback-mode-two_imu_overriding = Driving short occlusion from Upper Arm + Lower Arm IMUs.
 
 ## Tracker mechanics
 settings-general-mounting_method = Mounting calibration method

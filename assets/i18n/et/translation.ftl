@@ -623,6 +623,9 @@ settings-driver-controller_fallback-reason-transform_mismatch = Kontrolleri telj
 settings-driver-controller_fallback-reason-no_controller = Selle käe jaoks ei tuvastatud ühendatud SteamVR-kontrollerit.
 settings-driver-controller_fallback-reason-space_unknown = Oodatakse SteamVR-i seisva mänguala teisendust.
 settings-driver-controller_fallback-reason-source_stale = Käsivarre/käe IMU asendivoog aegus; anti tagasi tavapärasele jälgimisele.
+settings-driver-controller_fallback-reason-budget_exhausted = Lühiajalise varjatuse ajalimiit sai täis. Oodatakse juhtpuldi jälgimise taastumist.
+settings-driver-controller_fallback-mode-two_imu_armed = Õlavarre ja küünarvarre IMU-d on valmis lühiajalise varjatuse korral jälgimise üle võtma.
+settings-driver-controller_fallback-mode-two_imu_overriding = Lühiajalise varjatuse ajal jälgivad liikumist õlavarre ja küünarvarre IMU-d.
 
 ## Tracker mechanics
 settings-general-mounting_method = Paigaldusasendi kalibreerimismeetod

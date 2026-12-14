@@ -600,6 +600,9 @@ settings-driver-controller_fallback-reason-transform_mismatch = コントロー�
 settings-driver-controller_fallback-reason-no_controller = この手に対応する接続済みの SteamVR コントローラーが検出されませんでした。
 settings-driver-controller_fallback-reason-space_unknown = SteamVR の立位プレイスペース座標変換を待機しています。
 settings-driver-controller_fallback-reason-source_stale = 腕／手の IMU ポーズストリームが古くなったため、ネイティブトラッキングに引き渡しました。
+settings-driver-controller_fallback-reason-budget_exhausted = 短時間の遮蔽を補える時間を超えました。コントローラーのトラッキング再開を待っています。
+settings-driver-controller_fallback-mode-two_imu_armed = 短時間の遮蔽時に上腕と前腕の IMU で補えるよう、トラッキングを監視しています。
+settings-driver-controller_fallback-mode-two_imu_overriding = 一時的にコントローラーが隠れているため、上腕と前腕の IMU でトラッキングしています。
 
 ## Tracker mechanics
 settings-general-mounting_method = 装着向きのキャリブレーション方法

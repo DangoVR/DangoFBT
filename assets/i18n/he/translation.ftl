@@ -623,6 +623,9 @@ settings-driver-controller_fallback-reason-transform_mismatch = הבדיקה ה�
 settings-driver-controller_fallback-reason-no_controller = לא זוהה בקר SteamVR מחובר עבור יד זו.
 settings-driver-controller_fallback-reason-space_unknown = ממתין להתמרת מרחב המשחק בעמידה של SteamVR.
 settings-driver-controller_fallback-reason-source_stale = זרם תנוחת ה-IMU של הזרוע/יד התיישן; השליטה הוחזרה למעקב המקורי.
+settings-driver-controller_fallback-reason-budget_exhausted = תם הזמן המוקצב להסתרה קצרה. ממתינים לחידוש המעקב החי אחר הבקר.
+settings-driver-controller_fallback-mode-two_imu_armed = חיישני ה־IMU בזרוע ובאמה מוכנים להמשיך את המעקב במקרה של הסתרה קצרה.
+settings-driver-controller_fallback-mode-two_imu_overriding = חיישני ה־IMU בזרוע ובאמה מבצעים את המעקב בזמן ההסתרה הקצרה.
 
 ## Tracker mechanics
 settings-general-mounting_method = שיטת כיול הצמדה

@@ -619,6 +619,9 @@ settings-driver-controller_fallback-reason-transform_mismatch = 컨트롤러 좌
 settings-driver-controller_fallback-reason-no_controller = 이 손에 연결된 SteamVR 컨트롤러가 감지되지 않았습니다.
 settings-driver-controller_fallback-reason-space_unknown = SteamVR 스탠딩 플레이 공간 변환을 기다리는 중입니다.
 settings-driver-controller_fallback-reason-source_stale = 팔/손 IMU 포즈 스트림이 오래되어 네이티브 트래킹으로 넘겼습니다.
+settings-driver-controller_fallback-reason-budget_exhausted = 일시적 가림 보정 시간이 끝났습니다. 컨트롤러의 실시간 추적이 재개되기를 기다리는 중입니다.
+settings-driver-controller_fallback-mode-two_imu_armed = 컨트롤러가 잠시 가려지면 위팔과 아래팔 IMU가 추적을 이어받을 수 있도록 모니터링 중입니다.
+settings-driver-controller_fallback-mode-two_imu_overriding = 컨트롤러가 잠시 가려져 위팔과 아래팔 IMU로 추적 중입니다.
 
 ## Tracker mechanics
 settings-general-mounting_method = 장착 방향 캘리브레이션 방식

@@ -630,6 +630,9 @@ settings-driver-controller_fallback-reason-transform_mismatch = Самопере
 settings-driver-controller_fallback-reason-no_controller = Для цієї руки не виявлено підключеного контролера SteamVR.
 settings-driver-controller_fallback-reason-space_unknown = Очікування перетворення координат ігрового простору стоячи у SteamVR.
 settings-driver-controller_fallback-reason-source_stale = Потік поз IMU руки/кисті застарів; керування повернуто нативному відстеженню.
+settings-driver-controller_fallback-reason-budget_exhausted = Час компенсації короткого перекриття вичерпано. Очікуємо на відновлення відстеження контролера.
+settings-driver-controller_fallback-mode-two_imu_armed = Датчики IMU на плечі та передпліччі готові перебрати відстеження в разі короткого перекриття.
+settings-driver-controller_fallback-mode-two_imu_overriding = Поки контролер приховано, відстеження тимчасово здійснюють датчики IMU на плечі та передпліччі.
 
 ## Tracker mechanics
 settings-general-mounting_method = Метод калібрування кріплення

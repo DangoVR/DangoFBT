@@ -7,10 +7,11 @@ use std::time::{Duration, Instant};
 
 use slimevr_domain::{
     ActiveStatus, AutoBoneCommand, BONE_COUNT, Bone, BoneSpace, CaptureTime, ChannelIndex, Command,
-    DriverSettingsPatch, FallbackHandAvailability, HardwareTrackerId, ImuModelKind, IngressEvent,
-    JobId, LiveChannel, MonoTime, Point, PoseTime, ROUTE_DRIVER, ROUTE_VMC, ROUTE_VRCHAT,
-    RawRotation, RawSample, ResetKind, Rotation, RoutingOutput as StateRoutingOutput, SensorSpace,
-    SessionId, TrackerHardwareMeta, TrackerIdentity, TrackerStatus, Vector, WorldSpace,
+    DriverSettingsPatch, FallbackChainTier, FallbackFrameMeta, FallbackHandAvailability,
+    FallbackReducedHandMeta, HardwareTrackerId, ImuModelKind, IngressEvent, JobId, LiveChannel,
+    MonoTime, Point, PoseTime, ROUTE_DRIVER, ROUTE_VMC, ROUTE_VRCHAT, RawRotation, RawSample,
+    ResetKind, Rotation, RoutingOutput as StateRoutingOutput, SensorSpace, SessionId,
+    TrackerHardwareMeta, TrackerIdentity, TrackerStatus, Vector, WorldSpace,
 };
 use slimevr_engine::{AutoBonePhase, AutoBoneStatusSnapshot};
 use slimevr_protocol::solarxr::{
@@ -737,6 +738,7 @@ struct DriverTrackerState {
 struct DriverReportedHandState {
     state: FallbackHandState,
     reason: FallbackHandReason,
+    active_mode: solarxr::FallbackActiveMode,
     controller_hardware_id: Option<Box<str>>,
     virtual_hand_suppressed: bool,
     divergence_m: Option<f32>,
@@ -770,6 +772,8 @@ pub(crate) struct DriverPeer {
     driver_hook_status: FallbackHookStatus,
     driver_reported_hands: [DriverReportedHandState; 2],
     last_engine_availability: [FallbackHandAvailability; 2],
+    last_reduced_tier: [FallbackChainTier; 2],
+    last_reduced_availability: [FallbackHandAvailability; 2],
 }
 
 impl DriverPeer {
@@ -813,6 +817,8 @@ impl DriverPeer {
                 DriverReportedHandState::default(),
             ],
             last_engine_availability: [FallbackHandAvailability::Unknown; 2],
+            last_reduced_tier: [FallbackChainTier::None; 2],
+            last_reduced_availability: [FallbackHandAvailability::Unknown; 2],
         }
     }
 
@@ -910,6 +916,7 @@ impl DriverPeer {
                         if self.allow_extensions {
                             negotiated = extensions.negotiate(DriverExtensions::slimevr_rust(
                                 DRIVER_EXT_FALLBACK_V1
+                                    | solarxr::DRIVER_EXT_FALLBACK_SHORT_OCCLUSION
                                     | DRIVER_EXT_POSE_TIME_V1
                                     | solarxr::DRIVER_EXT_TRACKER_MODELS_V1,
                             ));
@@ -933,15 +940,19 @@ impl DriverPeer {
                             DriverReportedHandState::default(),
                             DriverReportedHandState::default(),
                         ];
-                        self.last_engine_availability =
-                            engine.with_latest_pose_and_fallback(|opt| {
-                                opt.map_or([FallbackHandAvailability::Unknown; 2], |(_, fb)| {
-                                    [
-                                        self.effective_availability(&fb.left),
-                                        self.effective_availability(&fb.right),
-                                    ]
-                                })
-                            });
+                        self.reset_fallback_availability();
+                        engine.with_latest_pose_and_fallback(|opt| {
+                            if let Some((_, fb)) = opt {
+                                self.last_engine_availability = [
+                                    self.effective_availability(&fb.left),
+                                    self.effective_availability(&fb.right),
+                                ];
+                                if negotiated.has_fallback_short_occlusion() {
+                                    self.update_reduced_availability(0, &fb.left_reduced);
+                                    self.update_reduced_availability(1, &fb.right_reduced);
+                                }
+                            }
+                        });
                         self.publish_fallback_status(engine);
                         HandshakeStatus::Accepted
                     } else {
@@ -1209,6 +1220,7 @@ impl DriverPeer {
                     let map_hand = |hand: solarxr::HandRuntimeStatus<'_>| DriverReportedHandState {
                         state: hand.state,
                         reason: hand.reason,
+                        active_mode: hand.active_mode,
                         controller_hardware_id: hand
                             .controller_hardware_id
                             .filter(|s| !s.is_empty())
@@ -1227,6 +1239,9 @@ impl DriverPeer {
     fn publish_fallback_status(&self, engine: &EngineHandle) {
         let make_hand = |side: usize| crate::DriverFallbackHandStatus {
             availability: self.last_engine_availability[side],
+            active_mode: self.driver_reported_hands[side].active_mode,
+            reduced_chain_tier: self.last_reduced_tier[side],
+            reduced_availability: self.last_reduced_availability[side],
             state: self.driver_reported_hands[side].state,
             reason: self.driver_reported_hands[side].reason,
             controller_hardware_id: self.driver_reported_hands[side]
@@ -1249,18 +1264,51 @@ impl DriverPeer {
         &self,
         hand: &slimevr_domain::FallbackHandMeta,
     ) -> FallbackHandAvailability {
-        if self.dependency_hits_candidate_controller(hand) {
+        if self.dependency_hits_candidate_controller(
+            &hand.dependency_driver_channels,
+            hand.dependency_driver_overflow,
+        ) {
             FallbackHandAvailability::DependsOnController
         } else {
             hand.availability
         }
     }
 
+    fn reset_fallback_availability(&mut self) {
+        self.last_engine_availability = [FallbackHandAvailability::Unknown; 2];
+        self.last_reduced_tier = [FallbackChainTier::None; 2];
+        self.last_reduced_availability = [FallbackHandAvailability::Unknown; 2];
+    }
+
+    fn update_reduced_availability(&mut self, side: usize, reduced: &FallbackReducedHandMeta) {
+        let (tier, availability) = if self.reduced_dependency_hits_candidate_controller(reduced) {
+            (
+                FallbackChainTier::None,
+                FallbackHandAvailability::DependsOnController,
+            )
+        } else {
+            (reduced.chain_tier, reduced.availability)
+        };
+        self.last_reduced_tier[side] = tier;
+        self.last_reduced_availability[side] = availability;
+    }
+
+    fn reduced_dependency_hits_candidate_controller(
+        &self,
+        reduced: &FallbackReducedHandMeta,
+    ) -> bool {
+        self.dependency_hits_candidate_controller(
+            &reduced.dependency_driver_channels,
+            reduced.dependency_driver_overflow,
+        )
+    }
+
     fn dependency_hits_candidate_controller(
         &self,
-        hand: &slimevr_domain::FallbackHandMeta,
+        channels: &[Option<LiveChannel>],
+        overflow: bool,
     ) -> bool {
-        if hand.dependency_driver_overflow {
+        if overflow {
             return true;
         }
         let candidate_ids = [
@@ -1274,7 +1322,7 @@ impl DriverPeer {
         if candidate_ids[0].is_none() && candidate_ids[1].is_none() {
             return false;
         }
-        for channel in hand.dependency_driver_channels.into_iter().flatten() {
+        for &channel in channels.iter().flatten() {
             if let Some(tracker) = self.trackers.values().find(|t| t.channel == channel) {
                 let hw = tracker.hardware_id.as_ref();
                 if candidate_ids.contains(&Some(hw)) {
@@ -1283,6 +1331,137 @@ impl DriverPeer {
             }
         }
         false
+    }
+
+    fn append_skeleton<'a>(
+        &mut self,
+        engine: &EngineHandle,
+        wire_driver_settings: DriverSettingsData,
+        (pose_sequence, solved_at, pose): (u64, PoseTime, Option<&'a slimevr_domain::PoseFrame>),
+        mask: BoneMask,
+        fallback: &'a FallbackFrameMeta,
+        outgoing: &mut Vec<DriverOutgoing<'a>>,
+    ) {
+        let mut sync_meta = None;
+        let mut fallback_hands = [None; 2];
+        let mut fallback_arms: [Option<&'a slimevr_domain::FallbackArmAnchor>; 2] = [None; 2];
+        if self.negotiated_extensions.has_fallback_v1() {
+            let ext_short_occlusion = self.negotiated_extensions.has_fallback_short_occlusion();
+            let prev_avail = self.last_engine_availability;
+            let prev_tier = self.last_reduced_tier;
+            let prev_reduced = self.last_reduced_availability;
+            let mut map_hand = |side: usize, meta: &slimevr_domain::FallbackHandMeta| {
+                let eff_avail = self.effective_availability(meta);
+                self.last_engine_availability[side] = eff_avail;
+                let ticket = if eff_avail == FallbackHandAvailability::Ready {
+                    meta.calibration_window.map(|w| FallbackCalibrationTicket {
+                        full_generation: w.full_generation,
+                        opened_at_ns: engine.mono_to_os_ns(w.opened_at),
+                        expires_at_ns: engine.mono_to_os_ns(w.expires_at),
+                    })
+                } else {
+                    None
+                };
+                HandFallbackEligibility {
+                    source_epoch: meta.source_epoch,
+                    availability: domain_to_wire_availability(eff_avail),
+                    calibration_ticket: ticket,
+                }
+            };
+            let left_elig = map_hand(0, &fallback.left);
+            let right_elig = map_hand(1, &fallback.right);
+            let mut map_reduced = |side: usize, reduced: &FallbackReducedHandMeta| {
+                if !ext_short_occlusion {
+                    return None;
+                }
+                self.update_reduced_availability(side, reduced);
+                let chain_tier = self.last_reduced_tier[side];
+                let availability = self.last_reduced_availability[side];
+                if wire_driver_settings.controller_tracking_fallback
+                    && availability == FallbackHandAvailability::Ready
+                    && chain_tier != FallbackChainTier::None
+                {
+                    fallback_arms[side] = fallback.fallback_arms[side].as_ref();
+                }
+                Some(solarxr::ReducedHandEligibility {
+                    chain_tier,
+                    availability: domain_to_wire_availability(availability),
+                    source_epoch: reduced.source_epoch,
+                    has_torso_observation: reduced.has_torso_observation,
+                })
+            };
+            let left_reduced = map_reduced(0, &fallback.left_reduced);
+            let right_reduced = map_reduced(1, &fallback.right_reduced);
+            if self.last_engine_availability != prev_avail
+                || self.last_reduced_tier != prev_tier
+                || self.last_reduced_availability != prev_reduced
+            {
+                self.publish_fallback_status(engine);
+            }
+
+            let candidate = FallbackEligibilityUpdateData {
+                revision: self.fallback_revision,
+                effective_from_pose_sequence: pose_sequence,
+                calibration_generation: fallback.full_reset_generation,
+                binding_revision: self.driver_binding_revision,
+                tracking_paused: fallback.tracking_paused,
+                fallback_enabled: wire_driver_settings.controller_tracking_fallback,
+                pose_deadzone_m: wire_driver_settings.controller_tracking_fallback_pose_deadzone,
+                interpolation: wire_driver_settings.controller_tracking_fallback_interpolation,
+                interpolation_range_m: wire_driver_settings
+                    .controller_tracking_fallback_interpolation_range,
+                left: left_elig,
+                right: right_elig,
+                left_reduced,
+                right_reduced,
+            };
+            let changed = self.last_fallback_eligibility.is_none_or(|prev| {
+                prev.calibration_generation != candidate.calibration_generation
+                    || prev.binding_revision != candidate.binding_revision
+                    || prev.tracking_paused != candidate.tracking_paused
+                    || prev.fallback_enabled != candidate.fallback_enabled
+                    || (prev.pose_deadzone_m - candidate.pose_deadzone_m).abs() > 1e-6
+                    || prev.interpolation != candidate.interpolation
+                    || (prev.interpolation_range_m - candidate.interpolation_range_m).abs() > 1e-6
+                    || prev.left != candidate.left
+                    || prev.right != candidate.right
+                    || prev.left_reduced != candidate.left_reduced
+                    || prev.right_reduced != candidate.right_reduced
+            });
+            if changed {
+                self.fallback_revision = self.fallback_revision.wrapping_add(1).max(1);
+                let mut updated = candidate;
+                updated.revision = self.fallback_revision;
+                self.last_fallback_eligibility = Some(updated);
+                outgoing.push(DriverOutgoing {
+                    reply_to: None,
+                    message: DriverMessage::FallbackEligibilityUpdate(updated),
+                });
+            }
+            // Carry pure-IMU un-leaded FK hands in the dedicated trailing field without
+            // mutating the main skeleton `pose` (which may reflect a live 6DoF controller).
+            if wire_driver_settings.controller_tracking_fallback {
+                fallback_hands = fallback.fallback_hands;
+            }
+            sync_meta = Some(SkeletonSyncMeta {
+                pose_sequence,
+                calibration_generation: fallback.full_reset_generation,
+                solved_at_ns: engine.mono_to_os_ns(solved_at.0),
+                fallback_revision: self.fallback_revision,
+            });
+        }
+        if pose.is_some() || wire_driver_settings.controller_tracking_fallback {
+            outgoing.push(DriverOutgoing {
+                reply_to: None,
+                message: DriverMessage::SkeletonUpdate {
+                    pose,
+                    mask,
+                    sync: sync_meta,
+                    fallback_hands,
+                    fallback_arms,
+                },
+            });
+        }
     }
 
     /// Pushes `BoneRoutingSettingsResponse`, `DriverSettingsResponse`, `FallbackEligibilityUpdate`,
@@ -1419,94 +1598,14 @@ impl DriverPeer {
                     message: DriverMessage::TrackerModels(models),
                 });
             }
-            let mut sync_meta = None;
-            let mut fallback_hands = [None; 2];
-            if ext_fallback {
-                let prev_avail = self.last_engine_availability;
-                let mut map_hand = |side: usize, meta: &slimevr_domain::FallbackHandMeta| {
-                    let eff_avail = self.effective_availability(meta);
-                    self.last_engine_availability[side] = eff_avail;
-                    let ticket = if eff_avail == FallbackHandAvailability::Ready {
-                        meta.calibration_window.map(|w| FallbackCalibrationTicket {
-                            full_generation: w.full_generation,
-                            opened_at_ns: engine.mono_to_os_ns(w.opened_at),
-                            expires_at_ns: engine.mono_to_os_ns(w.expires_at),
-                        })
-                    } else {
-                        None
-                    };
-                    HandFallbackEligibility {
-                        source_epoch: meta.source_epoch,
-                        availability: domain_to_wire_availability(eff_avail),
-                        calibration_ticket: ticket,
-                    }
-                };
-                let left_elig = map_hand(0, &fallback.left);
-                let right_elig = map_hand(1, &fallback.right);
-                if self.last_engine_availability != prev_avail {
-                    self.publish_fallback_status(engine);
-                }
-
-                let candidate = FallbackEligibilityUpdateData {
-                    revision: self.fallback_revision,
-                    effective_from_pose_sequence: pose_sequence,
-                    calibration_generation: fallback.full_reset_generation,
-                    binding_revision: self.driver_binding_revision,
-                    tracking_paused: fallback.tracking_paused,
-                    fallback_enabled: wire_driver_settings.controller_tracking_fallback,
-                    pose_deadzone_m: wire_driver_settings
-                        .controller_tracking_fallback_pose_deadzone,
-                    interpolation: wire_driver_settings.controller_tracking_fallback_interpolation,
-                    interpolation_range_m: wire_driver_settings
-                        .controller_tracking_fallback_interpolation_range,
-                    left: left_elig,
-                    right: right_elig,
-                };
-                let changed = self.last_fallback_eligibility.is_none_or(|prev| {
-                    prev.calibration_generation != candidate.calibration_generation
-                        || prev.binding_revision != candidate.binding_revision
-                        || prev.tracking_paused != candidate.tracking_paused
-                        || prev.fallback_enabled != candidate.fallback_enabled
-                        || (prev.pose_deadzone_m - candidate.pose_deadzone_m).abs() > 1e-6
-                        || prev.interpolation != candidate.interpolation
-                        || (prev.interpolation_range_m - candidate.interpolation_range_m).abs()
-                            > 1e-6
-                        || prev.left != candidate.left
-                        || prev.right != candidate.right
-                });
-                if changed {
-                    self.fallback_revision = self.fallback_revision.wrapping_add(1).max(1);
-                    let mut updated = candidate;
-                    updated.revision = self.fallback_revision;
-                    self.last_fallback_eligibility = Some(updated);
-                    outgoing.push(DriverOutgoing {
-                        reply_to: None,
-                        message: DriverMessage::FallbackEligibilityUpdate(updated),
-                    });
-                }
-                // Carry pure-IMU un-leaded FK hands in the dedicated trailing field without
-                // mutating the main skeleton `pose` (which may reflect a live 6DoF controller).
-                if wire_driver_settings.controller_tracking_fallback {
-                    fallback_hands = fallback.fallback_hands;
-                }
-                sync_meta = Some(SkeletonSyncMeta {
-                    pose_sequence,
-                    calibration_generation: fallback.full_reset_generation,
-                    solved_at_ns: engine.mono_to_os_ns(solved_at.0),
-                    fallback_revision: self.fallback_revision,
-                });
-            }
-            if send_skeleton {
-                outgoing.push(DriverOutgoing {
-                    reply_to: None,
-                    message: DriverMessage::SkeletonUpdate {
-                        pose: pose.as_ref(),
-                        mask,
-                        sync: sync_meta,
-                        fallback_hands,
-                    },
-                });
-            }
+            self.append_skeleton(
+                engine,
+                wire_driver_settings,
+                (pose_sequence, solved_at, pose.as_ref()),
+                mask,
+                &fallback,
+                &mut outgoing,
+            );
             for &(bone, battery_level, charging) in &battery_updates {
                 outgoing.push(DriverOutgoing {
                     reply_to: None,
@@ -1548,6 +1647,7 @@ impl DriverPeer {
         self.last_bone_battery.clear();
         self.negotiated_extensions = DriverExtensions::NONE;
         self.last_fallback_eligibility = None;
+        self.reset_fallback_availability();
     }
 }
 
@@ -2810,6 +2910,136 @@ mod tests {
             true,
             Instant::now()
         )));
+        drop(peer);
+        server.shutdown().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn driver_peer_gates_reduced_arms_by_extension_and_controller_dependency() {
+        let (dir, server) = routing_server();
+        let engine = server.handle();
+        let mut peer = DriverPeer::with_registry_and_extensions(
+            server.mint_ingress(slimevr_domain::TransportOrigin::Driver),
+            Arc::new(DriverRegistry::new()),
+            true,
+        );
+        let mut settings = capture_driver_settings(&engine, true);
+        settings.controller_tracking_fallback = true;
+        let mut frame = FallbackFrameMeta {
+            left_reduced: FallbackReducedHandMeta {
+                chain_tier: FallbackChainTier::TwoImuArm,
+                availability: FallbackHandAvailability::Ready,
+                source_epoch: 7,
+                has_torso_observation: true,
+                ..Default::default()
+            },
+            fallback_arms: [Some(Default::default()); 2],
+            ..Default::default()
+        };
+        frame.left.availability = FallbackHandAvailability::MissingHandImu;
+        let send = |peer: &mut DriverPeer, sequence, frame: &FallbackFrameMeta| {
+            let mut outgoing = Vec::new();
+            peer.append_skeleton(
+                &engine,
+                settings,
+                (sequence, PoseTime(MonoTime::ZERO), None),
+                BoneMask::all(),
+                frame,
+                &mut outgoing,
+            );
+            let messages =
+                solarxr::decode_driver_messages(&solarxr::encode_driver_messages(&outgoing))
+                    .unwrap();
+            let solarxr::DecodedDriverMessage::FallbackEligibilityUpdate(update) =
+                &messages[0].message
+            else {
+                panic!("expected eligibility change");
+            };
+            let solarxr::DecodedDriverMessage::SkeletonUpdate {
+                fallback_arms,
+                fallback_hands,
+                sync,
+                ..
+            } = &messages[1].message
+            else {
+                panic!("expected matching skeleton");
+            };
+            assert_eq!(sync.unwrap().fallback_revision, update.revision);
+            assert_eq!(
+                update.left.availability,
+                FallbackAvailability::MissingHandImu
+            );
+            assert!(update.left.calibration_ticket.is_none());
+            assert!(fallback_hands.is_empty());
+            (*update, fallback_arms.clone())
+        };
+        let v1 = DriverExtensions::slimevr_rust(DRIVER_EXT_FALLBACK_V1);
+        peer.handle_incoming(&handshake("SteamVR", v1), &engine, |_| false);
+        let (legacy, arms) = send(&mut peer, 1, &frame);
+        assert!(legacy.left_reduced.is_none() && legacy.right_reduced.is_none());
+        assert!(arms.is_empty());
+
+        let ext = DriverExtensions::slimevr_rust(
+            DRIVER_EXT_FALLBACK_V1 | solarxr::DRIVER_EXT_FALLBACK_SHORT_OCCLUSION,
+        );
+        peer.handle_incoming(&handshake("SteamVR", ext), &engine, |_| false);
+        let add = solarxr::encode_driver_requests(&[DriverIncoming {
+            tx_id: Some(1),
+            message: DriverRequest::AddTrackerRequest {
+                hardware_identifier: "LHR-CTRL-R",
+                display_name: None,
+                manufacturer: None,
+                body_part: 1,
+            },
+        }]);
+        peer.handle_incoming(&add, &engine, |_| false);
+        frame.left_reduced.dependency_driver_channels[0] =
+            Some(peer.trackers.values().next().unwrap().channel);
+        let (ready, arms) = send(&mut peer, 2, &frame);
+        assert_eq!(
+            ready.left_reduced,
+            Some(solarxr::ReducedHandEligibility {
+                chain_tier: FallbackChainTier::TwoImuArm,
+                availability: FallbackAvailability::Ready,
+                source_epoch: 7,
+                has_torso_observation: true,
+            })
+        );
+        assert_eq!(arms.len(), 1);
+        assert_eq!(arms[0].side, 0);
+        let status = solarxr::encode_driver_requests(&[DriverIncoming {
+            tx_id: None,
+            message: DriverRequest::FallbackStatusUpdate(solarxr::FallbackStatusUpdateData {
+                left: solarxr::HandRuntimeStatus {
+                    active_mode: solarxr::FallbackActiveMode::TwoImuAnchored,
+                    ..Default::default()
+                },
+                right: solarxr::HandRuntimeStatus {
+                    controller_hardware_id: Some("LHR-CTRL-R"),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+        }]);
+        peer.handle_incoming(&status, &engine, |_| false);
+        assert_eq!(
+            engine.driver_fallback_status().left.active_mode,
+            solarxr::FallbackActiveMode::TwoImuAnchored
+        );
+        let (blocked, arms) = send(&mut peer, 3, &frame);
+        assert!(blocked.revision > ready.revision);
+        let reduced = blocked.left_reduced.unwrap();
+        assert_eq!(reduced.chain_tier, FallbackChainTier::None);
+        assert_eq!(
+            reduced.availability,
+            FallbackAvailability::DependsOnController
+        );
+        assert!(arms.is_empty());
+        assert_eq!(
+            engine.driver_fallback_status().left.reduced_availability,
+            FallbackHandAvailability::DependsOnController
+        );
         drop(peer);
         server.shutdown().unwrap();
         let _ = std::fs::remove_dir_all(&dir);

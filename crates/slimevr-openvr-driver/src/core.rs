@@ -13,7 +13,8 @@ use slimevr_protocol::solarxr::{
 };
 
 use crate::fallback::{
-    ControllerCandidate, ControllerPoseSubmission, FallbackEngine, HandBoneSample, NativePoseSample,
+    ArmAnchorSample, ControllerCandidate, ControllerPoseSubmission, FallbackEngine, HandBoneSample,
+    NativePoseSample,
 };
 use crate::math::{
     FullDriverPose, RigidPose, UniverseTranslation, matrix34_to_position,
@@ -716,6 +717,7 @@ impl DriverCore {
         for msg in decoded.messages {
             match msg.message {
                 DecodedDriverMessage::HandshakeAvailable => {
+                    self.fallback.set_negotiated(false);
                     if self.steamvr_ready {
                         actions.outbound_bundles.push(build_handshake_request());
                     } else {
@@ -729,12 +731,10 @@ impl DriverCore {
                     if status == HandshakeStatus::Accepted {
                         self.handshake_accepted = true;
                         self.pose_time_negotiated = extensions.has_pose_time_v1();
-                        let ext_ok = (extensions
-                            .negotiate(DriverExtensions::slimevr_rust(DRIVER_EXT_FALLBACK_V1))
-                            .flags
-                            & DRIVER_EXT_FALLBACK_V1)
-                            != 0;
-                        self.fallback.set_negotiated(ext_ok);
+                        self.fallback.set_negotiated(extensions.has_fallback_v1());
+                        self.fallback.set_short_occlusion_negotiated(
+                            extensions.has_fallback_short_occlusion(),
+                        );
                         actions
                             .outbound_bundles
                             .push(solarxr::encode_bone_routing_request(None));
@@ -784,12 +784,60 @@ impl DriverCore {
                     bones,
                     sync,
                     fallback_hands,
+                    fallback_arms,
                 } => {
                     let universe = self.current_universe.map(|(_, u)| u);
                     // Feed dedicated pure-IMU FK hand poses into fallback only when enabled.
                     if self.fallback.is_fallback_enabled()
                         && let Some(sync) = sync
                     {
+                        if self.fallback.is_short_occlusion_negotiated() {
+                            self.fallback.set_send_velocity(
+                                bones
+                                    .iter()
+                                    .chain(&fallback_hands)
+                                    .any(|b| b.linear_velocity.is_some()),
+                            );
+                            for solarxr::DriverArmAnchorPose { side, anchor } in fallback_arms {
+                                let normalize = |[x, y, z, w]: [f32; 4]| {
+                                    quat_normalize([w, x, y, z].map(f64::from))
+                                };
+                                let (Some(upper_arm_rot), Some(lower_arm_rot)) = (
+                                    normalize(anchor.upper_arm_rot_xyzw),
+                                    normalize(anchor.lower_arm_rot_xyzw),
+                                ) else {
+                                    continue;
+                                };
+                                if ![anchor.shoulder_pos, anchor.elbow_pos, anchor.wrist_pos]
+                                    .into_iter()
+                                    .flatten()
+                                    .all(f32::is_finite)
+                                    || ![anchor.upper_arm_length_m, anchor.lower_arm_length_m]
+                                        .into_iter()
+                                        .all(|m| m.is_finite() && m > 0.0)
+                                {
+                                    continue;
+                                }
+                                self.fallback.on_arm_anchor(
+                                    usize::from(side),
+                                    ArmAnchorSample {
+                                        shoulder_pos: anchor.shoulder_pos.map(f64::from),
+                                        elbow_pos: anchor.elbow_pos.map(f64::from),
+                                        wrist_pos: anchor.wrist_pos.map(f64::from),
+                                        upper_arm_rot,
+                                        lower_arm_rot,
+                                        upper_arm_length_m: f64::from(anchor.upper_arm_length_m),
+                                        lower_arm_length_m: f64::from(anchor.lower_arm_length_m),
+                                        direct_obs_mask: anchor.direct_obs_mask,
+                                        max_arm_obs_age_ms: anchor.max_arm_obs_age_ms,
+                                        pose_sequence: sync.pose_sequence,
+                                        calibration_generation: sync.calibration_generation,
+                                        solved_at_ns: sync.solved_at_ns,
+                                        fallback_revision: sync.fallback_revision,
+                                    },
+                                );
+                            }
+                        }
                         for bone_pose in fallback_hands.as_slice() {
                             if let Some(side) = hand_side_for_bone(bone_pose.bone)
                                 && let (Some(tail), Some(rot)) =
@@ -1273,6 +1321,7 @@ fn build_handshake_request() -> Vec<u8> {
             }),
             extensions: DriverExtensions::slimevr_rust(
                 DRIVER_EXT_FALLBACK_V1
+                    | solarxr::DRIVER_EXT_FALLBACK_SHORT_OCCLUSION
                     | DRIVER_EXT_POSE_TIME_V1
                     | solarxr::DRIVER_EXT_TRACKER_MODELS_V1,
             ),
@@ -1354,6 +1403,7 @@ mod tests {
                             fallback_revision: 1,
                         }),
                         fallback_hands,
+                        fallback_arms: vec![],
                     },
                 }],
             });
@@ -1452,6 +1502,7 @@ mod tests {
             }],
             sync: None,
             fallback_hands: vec![],
+            fallback_arms: vec![],
         };
 
         enable(&mut core);

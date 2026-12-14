@@ -619,6 +619,9 @@ settings-driver-controller_fallback-reason-transform_mismatch = 手柄坐标自�
 settings-driver-controller_fallback-reason-no_controller = 未检测到该侧已连接的 SteamVR 手柄。
 settings-driver-controller_fallback-reason-space_unknown = 正在等待 SteamVR 站立空间坐标变换。
 settings-driver-controller_fallback-reason-source_stale = 手臂/手部 IMU 姿态超时过期，已交回原生追踪。
+settings-driver-controller_fallback-reason-budget_exhausted = 短时遮挡补偿已达时限，正在等待控制器恢复实时追踪。
+settings-driver-controller_fallback-mode-two_imu_armed = 正在监测控制器追踪状态，短时遮挡时可由上臂和前臂 IMU 接管。
+settings-driver-controller_fallback-mode-two_imu_overriding = 控制器暂时被遮挡，正由上臂和前臂 IMU 接管追踪。
 
 ## Tracker mechanics
 settings-general-mounting_method = 佩戴校准方式
@@ -1025,7 +1028,6 @@ settings-logs-jump_latest = 跳到最新
 
 ## OSC VRChat settings
 settings-osc-vrchat = VRChat OSC
-
 settings-osc-vrchat-description-v1 = 请在 VRChat 的圆盘菜单中打开“选项 > OSC > 启用”。使用 SteamVR 追踪时也能接收模型信息。
 settings-osc-vrchat-output_group = 输出
 settings-osc-vrchat-network_group = 网络
@@ -1105,7 +1107,6 @@ settings-osc-vrchat-status-badge-unknown = 未知
 
 ## VMC OSC settings
 settings-osc-vmc = 虚拟动作捕捉（VMC）
-
 settings-osc-vmc-description = 通过 VMC（Virtual Motion Capture）协议向其他应用发送 { -app-name } 的骨骼数据，也可接收其他应用发来的骨骼数据。
 settings-osc-vmc-output_group = 输出
 settings-osc-vmc-network_group = 网络

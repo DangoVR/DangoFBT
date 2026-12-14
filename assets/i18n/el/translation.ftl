@@ -623,6 +623,9 @@ settings-driver-controller_fallback-reason-transform_mismatch = Ο αυτοέλ�
 settings-driver-controller_fallback-reason-no_controller = Δεν εντοπίστηκε συνδεδεμένο χειριστήριο SteamVR για αυτό το χέρι.
 settings-driver-controller_fallback-reason-space_unknown = Αναμονή για τον μετασχηματισμό όρθιου χώρου παιχνιδιού του SteamVR.
 settings-driver-controller_fallback-reason-source_stale = Η ροή στάσης IMU βραχίονα/χεριού έληξε· ο έλεγχος επιστράφηκε στην εγγενή παρακολούθηση.
+settings-driver-controller_fallback-reason-budget_exhausted = Έληξε το χρονικό όριο σύντομης απόκρυψης. Αναμονή για επαναφορά της ζωντανής παρακολούθησης του χειριστηρίου.
+settings-driver-controller_fallback-mode-two_imu_armed = Οι IMU στον βραχίονα και το αντιβράχιο είναι έτοιμες να αναλάβουν σε σύντομη απόκρυψη.
+settings-driver-controller_fallback-mode-two_imu_overriding = Οι IMU στον βραχίονα και το αντιβράχιο αναλαμβάνουν την παρακολούθηση κατά τη σύντομη απόκρυψη.
 
 ## Tracker mechanics
 settings-general-mounting_method = Μέθοδος βαθμονόμησης τοποθέτησης

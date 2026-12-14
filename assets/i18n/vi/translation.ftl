@@ -619,6 +619,9 @@ settings-driver-controller_fallback-reason-transform_mismatch = Tự kiểm tra 
 settings-driver-controller_fallback-reason-no_controller = Không phát hiện tay cầm SteamVR nào được kết nối cho tay này.
 settings-driver-controller_fallback-reason-space_unknown = Đang chờ phép biến đổi không gian chơi đứng của SteamVR.
 settings-driver-controller_fallback-reason-source_stale = Luồng tư thế IMU cánh tay/bàn tay đã quá hạn; đã trả quyền điều khiển về theo dõi gốc.
+settings-driver-controller_fallback-reason-budget_exhausted = Đã hết thời gian bù khi bị che khuất tạm thời. Đang chờ bộ điều khiển được theo dõi trực tiếp trở lại.
+settings-driver-controller_fallback-mode-two_imu_armed = IMU ở bắp tay và cẳng tay sẵn sàng tiếp quản khi bộ điều khiển bị che khuất trong chốc lát.
+settings-driver-controller_fallback-mode-two_imu_overriding = IMU ở bắp tay và cẳng tay đang theo dõi khi bộ điều khiển tạm thời bị che khuất.
 
 ## Tracker mechanics
 settings-general-mounting_method = Phương pháp hiệu chỉnh hướng đeo

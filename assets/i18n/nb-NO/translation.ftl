@@ -623,6 +623,9 @@ settings-driver-controller_fallback-reason-transform_mismatch = Selvkontrollen a
 settings-driver-controller_fallback-reason-no_controller = Ingen tilkoblet SteamVR-kontroller funnet for denne hånden.
 settings-driver-controller_fallback-reason-space_unknown = Venter på SteamVR-transformasjon for stående spillområde.
 settings-driver-controller_fallback-reason-source_stale = Posisjonsstrømmen fra arm-/hånd-IMU ble utdatert; overlot styringen tilbake til innebygd sporing.
+settings-driver-controller_fallback-reason-budget_exhausted = Tidsgrensen for kortvarig tildekking er nådd. Venter på at kontrolleren spores igjen.
+settings-driver-controller_fallback-mode-two_imu_armed = IMU-ene på overarmen og underarmen er klare til å ta over ved kortvarig tildekking.
+settings-driver-controller_fallback-mode-two_imu_overriding = IMU-ene på overarmen og underarmen står for sporingen under kortvarig tildekking.
 
 ## Tracker mechanics
 settings-general-mounting_method = Metode for monteringskalibrering

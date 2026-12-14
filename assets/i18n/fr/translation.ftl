@@ -623,6 +623,9 @@ settings-driver-controller_fallback-reason-transform_mismatch = L'autovérificat
 settings-driver-controller_fallback-reason-no_controller = Aucun contrôleur SteamVR connecté détecté pour cette main.
 settings-driver-controller_fallback-reason-space_unknown = En attente de la transformation de l'espace de jeu debout SteamVR.
 settings-driver-controller_fallback-reason-source_stale = Le flux de pose IMU du bras/de la main est devenu obsolète ; retour au suivi natif.
+settings-driver-controller_fallback-reason-budget_exhausted = Durée maximale de masquage bref atteinte. En attente de la reprise du suivi de la manette.
+settings-driver-controller_fallback-mode-two_imu_armed = Les IMU du bras et de l’avant-bras sont prêtes à prendre le relais en cas de masquage bref.
+settings-driver-controller_fallback-mode-two_imu_overriding = Les IMU du bras et de l’avant-bras assurent le suivi pendant le bref masquage.
 
 ## Tracker mechanics
 settings-general-mounting_method = Méthode d'étalonnage du montage

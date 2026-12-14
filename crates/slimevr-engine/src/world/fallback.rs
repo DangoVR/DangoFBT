@@ -1,9 +1,11 @@
 use std::time::Duration;
 
 use slimevr_domain::{
-    ActiveStatus, Bone, CommandError, DriverSettingsPatch, FallbackCalibrationWindow,
-    FallbackFrameMeta, FallbackHandAvailability, FallbackHandMeta, LiveChannel,
-    MAX_FALLBACK_DEP_CHANNELS, MonoTime, ProfileEpoch, TrackerKey, TrackerStatus, TransportOrigin,
+    ActiveStatus, Bone, CommandError, DriverSettingsPatch, FALLBACK_OBS_LOWER_ARM,
+    FALLBACK_OBS_TORSO, FALLBACK_OBS_UPPER_ARM, FallbackArmAnchor, FallbackCalibrationWindow,
+    FallbackChainTier, FallbackFrameMeta, FallbackHandAvailability, FallbackHandMeta,
+    FallbackReducedHandMeta, LiveChannel, MAX_FALLBACK_DEP_CHANNELS, MonoTime, ProfileEpoch,
+    TrackerKey, TrackerStatus, TransportOrigin,
 };
 use slimevr_solver::{ResetLifecycle, SkeletonSolver};
 use slimevr_state::hand_side_for_bone;
@@ -13,6 +15,7 @@ use super::{World, is_output_transport};
 
 const CALIBRATION_WINDOW_DURATION: Duration = Duration::from_secs(3);
 const HEAD_FRESHNESS_LIMIT: Duration = Duration::from_millis(250);
+const REDUCED_ARM_FRESHNESS_LIMIT: Duration = Duration::from_millis(250);
 
 const SIDE_CHAINS: [[Bone; 3]; 2] = [
     [Bone::LeftUpperArm, Bone::LeftLowerArm, Bone::LeftHand],
@@ -41,12 +44,19 @@ const RIGHT_ARM_MASK: u64 = (1u64 << Bone::RightShoulder.index())
 pub(super) struct FallbackWorldState {
     full_reset_generation: u64,
     hand_source_epoch: [u64; 2],
+    reduced_source_epoch: [u64; 2],
+    last_reduced_arm_keys: [[Option<TrackerKey>; 2]; 2],
     calibration_windows: [Option<FallbackCalibrationWindow>; 2],
     last_hand_keys: [[Option<TrackerKey>; 3]; 2],
 }
 
 impl FallbackWorldState {
+    fn invalidate_reduced(&mut self, side: usize) {
+        self.reduced_source_epoch[side] = self.reduced_source_epoch[side].wrapping_add(1).max(1);
+    }
+
     pub(super) fn invalidate_side(&mut self, side: usize) {
+        self.invalidate_reduced(side);
         self.hand_source_epoch[side] = self.hand_source_epoch[side].wrapping_add(1).max(1);
         self.calibration_windows[side] = None;
     }
@@ -72,7 +82,7 @@ impl FallbackWorldState {
     ) {
         self.full_reset_generation = self.full_reset_generation.wrapping_add(1).max(1);
         for (side, &did_participate) in participated.iter().enumerate() {
-            self.hand_source_epoch[side] = self.hand_source_epoch[side].wrapping_add(1).max(1);
+            self.invalidate_side(side);
             if did_participate && !paused {
                 self.calibration_windows[side] = Some(FallbackCalibrationWindow {
                     full_generation: self.full_reset_generation,
@@ -81,8 +91,6 @@ impl FallbackWorldState {
                         at.as_duration().saturating_add(CALIBRATION_WINDOW_DURATION),
                     ),
                 });
-            } else {
-                self.calibration_windows[side] = None;
             }
         }
     }
@@ -143,6 +151,10 @@ impl World {
 
         let left = self.evaluate_hand_meta(at, 0, deps[0], head_ok, reset_running);
         let right = self.evaluate_hand_meta(at, 1, deps[1], head_ok, reset_running);
+        let mut fallback_arms = solver.last_fallback_arms();
+        let left_reduced = self.evaluate_reduced_meta(at, 0, &left, solver, &mut fallback_arms[0]);
+        let right_reduced =
+            self.evaluate_reduced_meta(at, 1, &right, solver, &mut fallback_arms[1]);
 
         FallbackFrameMeta {
             full_reset_generation: self.fallback.full_reset_generation,
@@ -150,7 +162,113 @@ impl World {
             left,
             right,
             fallback_hands: solver.last_fallback_hands(),
+            left_reduced,
+            right_reduced,
+            fallback_arms,
         }
+    }
+
+    fn classify_arm_slot(
+        &self,
+        at: MonoTime,
+        key: Option<TrackerKey>,
+    ) -> Result<u16, FallbackHandAvailability> {
+        use FallbackHandAvailability::*;
+        let key = key.ok_or(MissingArmImu)?;
+        let row = self.trackers.get(key).ok_or(SourceUnavailable)?;
+        let input = self.inputs.get(&key).ok_or(SourceUnavailable)?;
+        if is_output_transport(input.origin) {
+            return Err(DependsOnController);
+        }
+        if row.fallback_active || row.status != TrackerStatus::Active(ActiveStatus::Ok) {
+            return Err(SourceUnavailable);
+        }
+        if input.calibrated.is_none()
+            || self
+                .trackers
+                .calibration(key)
+                .is_none_or(|cal| cal.needs_full_reset)
+        {
+            return Err(NeedsImuCalibration);
+        }
+        let captured = input.last_rotation_at.ok_or(SourceUnavailable)?;
+        let age = at.checked_since(captured.0).unwrap_or_default();
+        if age > REDUCED_ARM_FRESHNESS_LIMIT {
+            return Err(SourceUnavailable);
+        }
+        Ok(u16::try_from(age.as_millis()).unwrap_or(u16::MAX))
+    }
+
+    fn evaluate_reduced_meta(
+        &self,
+        at: MonoTime,
+        side: usize,
+        hand: &FallbackHandMeta,
+        solver: &SkeletonSolver,
+        anchor: &mut Option<FallbackArmAnchor>,
+    ) -> FallbackReducedHandMeta {
+        use FallbackHandAvailability::*;
+        let mut meta = FallbackReducedHandMeta {
+            source_epoch: self.fallback.reduced_source_epoch[side],
+            has_torso_observation: anchor
+                .is_some_and(|a| a.direct_obs_mask & FALLBACK_OBS_TORSO != 0),
+            ..Default::default()
+        };
+        let candidate = anchor.take();
+        if matches!(
+            hand.availability,
+            Paused | ResetInProgress | NoPositionalHead
+        ) {
+            meta.availability = hand.availability;
+            return meta;
+        }
+
+        let [upper, lower, wrist] = self.fallback.last_hand_keys[side];
+        let upper = self.classify_arm_slot(at, upper);
+        let lower = self.classify_arm_slot(at, lower);
+        if lower == Err(DependsOnController) {
+            meta.availability = DependsOnController;
+            return meta;
+        }
+        let upper_age = match upper {
+            Ok(age) => age,
+            Err(reason) => {
+                meta.availability = reason;
+                return meta;
+            }
+        };
+        let Some(mut arm) = candidate.filter(|a| a.direct_obs_mask & FALLBACK_OBS_UPPER_ARM != 0)
+        else {
+            meta.availability = lower.err().unwrap_or(SourceUnavailable);
+            return meta;
+        };
+
+        meta.availability = Ready;
+        if let Ok(lower_age) = lower
+            && arm.direct_obs_mask & FALLBACK_OBS_LOWER_ARM != 0
+        {
+            arm.max_arm_obs_age_ms = upper_age.max(lower_age);
+            if hand.availability == Ready && self.classify_arm_slot(at, wrist).is_ok() {
+                meta.chain_tier = FallbackChainTier::FullThreeImu;
+                meta.dependency_bones = hand.dependency_bones;
+                meta.dependency_driver_channels = hand.dependency_driver_channels;
+                meta.dependency_driver_overflow = hand.dependency_driver_overflow;
+                *anchor = Some(arm);
+                return meta;
+            }
+            meta.chain_tier = FallbackChainTier::TwoImuArm;
+            meta.dependency_bones = solver.last_wrist_dependencies()[side];
+        } else {
+            arm.max_arm_obs_age_ms = upper_age;
+            meta.chain_tier = FallbackChainTier::OneImuUpperArm;
+            meta.dependency_bones = solver.last_elbow_dependencies()[side];
+        }
+        (
+            meta.dependency_driver_channels,
+            meta.dependency_driver_overflow,
+        ) = self.collect_dependency_driver_channels(meta.dependency_bones);
+        *anchor = Some(arm);
+        meta
     }
 
     fn has_fresh_positional_head(&self, at: MonoTime, solver: &SkeletonSolver) -> bool {
@@ -206,6 +324,13 @@ impl World {
             self.trackers.assigned_to(chain[1]),
             self.trackers.hand_imu(side),
         ];
+        let arm_keys = [keys[0], keys[1]];
+        if arm_keys != self.fallback.last_reduced_arm_keys[side] {
+            self.fallback.last_reduced_arm_keys[side] = arm_keys;
+            if keys == self.fallback.last_hand_keys[side] {
+                self.fallback.invalidate_reduced(side);
+            }
+        }
         if keys != self.fallback.last_hand_keys[side] {
             self.fallback.last_hand_keys[side] = keys;
             self.fallback.invalidate_side(side);

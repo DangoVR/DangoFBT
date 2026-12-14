@@ -625,6 +625,9 @@ settings-driver-controller_fallback-reason-transform_mismatch = Contwowwew fwame
 settings-driver-controller_fallback-reason-no_controller = Nyo connected SteamVR contwowwew detected fow this pawb owo.
 settings-driver-controller_fallback-reason-space_unknown = Waiting fow SteamVR standing pwayspace twansfowm...
 settings-driver-controller_fallback-reason-source_stale = Awm/pawb IMU pose stweam became stawe; handed back to nyative twacking~
+settings-driver-controller_fallback-reason-budget_exhausted = Showt occwusion wimit weached; waiting fow wive contwowwew twacking to wetuwn~
+settings-driver-controller_fallback-mode-two_imu_armed = Watching fow showt occwusions with Uppew Awm + Wowew Awm IMUs~
+settings-driver-controller_fallback-mode-two_imu_overriding = Uppew Awm + Wowew Awm IMUs awe twacking duwing a showt occwusion~
 
 ## Tracker mechanics
 settings-general-mounting_method = Mounting cawibwation method

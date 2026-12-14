@@ -623,6 +623,9 @@ settings-driver-controller_fallback-reason-transform_mismatch = Ohjaimen koordin
 settings-driver-controller_fallback-reason-no_controller = Tälle kädelle ei löytynyt yhdistettyä SteamVR-ohjainta.
 settings-driver-controller_fallback-reason-space_unknown = Odotetaan SteamVR:n seisovan pelialueen koordinaattimuunnosta.
 settings-driver-controller_fallback-reason-source_stale = Käsivarren/käden IMU-asentovirta vanhentui; hallinta palautettu natiiviseurannalle.
+settings-driver-controller_fallback-reason-budget_exhausted = Lyhyen peittymisen aikaraja saavutettu. Odotetaan ohjaimen seurannan palautumista.
+settings-driver-controller_fallback-mode-two_imu_armed = Olkavarren ja kyynärvarren IMU-anturit ovat valmiina jatkamaan seurantaa lyhyen peittymisen aikana.
+settings-driver-controller_fallback-mode-two_imu_overriding = Olkavarren ja kyynärvarren IMU-anturit hoitavat seurannan lyhyen peittymisen aikana.
 
 ## Tracker mechanics
 settings-general-mounting_method = Asennuskalibrointimenetelmä

@@ -617,11 +617,25 @@ function formatMeters(value: number | undefined): string {
 }
 
 function resolveFallbackHandDetail(hand: DriverFallbackHandStatus, t: Translate): string {
-  if (hand.reason === "transform_mismatch" || hand.reason === "space_unknown" || hand.reason === "source_stale" || hand.reason === "awaiting_native_motion" || hand.reason === "native_model_disagreement" || hand.reason === "no_controller") {
+  if (
+    hand.reason === "budget_exhausted" ||
+    hand.reason === "transform_mismatch" ||
+    hand.reason === "space_unknown" ||
+    hand.reason === "source_stale" ||
+    hand.reason === "awaiting_native_motion" ||
+    hand.reason === "native_model_disagreement" ||
+    hand.reason === "no_controller" ||
+    (hand.state === "overriding" && hand.reason !== "none")
+  ) {
     return t(`settings-driver-controller_fallback-reason-${hand.reason}`);
   }
-  if (hand.state === "overriding" && hand.reason !== "none") {
-    return t(`settings-driver-controller_fallback-reason-${hand.reason}`);
+  if (
+    hand.activeMode === "two_imu_anchored" ||
+    (hand.reducedChainTier === "two_imu_arm" && hand.reducedAvailability === "ready" && hand.state !== "unavailable")
+  ) {
+    if (hand.state === "armed") return t("settings-driver-controller_fallback-mode-two_imu_armed");
+    if (hand.state === "overriding") return t("settings-driver-controller_fallback-mode-two_imu_overriding");
+    return t(`settings-driver-controller_fallback-state_desc-${hand.state}`);
   }
   if (hand.availability !== "ready" && hand.availability !== "unknown") {
     return t(`settings-driver-controller_fallback-availability-${hand.availability}`);

@@ -174,6 +174,9 @@ pub struct VmcStatusSnapshot {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DriverFallbackHandStatus {
     pub availability: slimevr_domain::FallbackHandAvailability,
+    pub active_mode: slimevr_protocol::solarxr::FallbackActiveMode,
+    pub reduced_chain_tier: slimevr_domain::FallbackChainTier,
+    pub reduced_availability: slimevr_domain::FallbackHandAvailability,
     pub state: slimevr_protocol::solarxr::FallbackHandState,
     pub reason: slimevr_protocol::solarxr::FallbackHandReason,
     pub controller_hardware_id: Option<String>,

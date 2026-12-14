@@ -626,6 +626,9 @@ settings-driver-controller_fallback-reason-transform_mismatch = Valdiklio koordi
 settings-driver-controller_fallback-reason-no_controller = Šiai rankai nerastas joks prijungtas SteamVR valdiklis.
 settings-driver-controller_fallback-reason-space_unknown = Laukiama SteamVR stovimos žaidimo erdvės transformacijos.
 settings-driver-controller_fallback-reason-source_stale = Rankos / plaštakos IMU pozos srautas paseno; valdymas grąžintas įprastam sekimui.
+settings-driver-controller_fallback-reason-budget_exhausted = Baigėsi trumpo uždengimo laikas. Laukiama, kol bus atnaujintas valdiklio sekimas realiuoju laiku.
+settings-driver-controller_fallback-mode-two_imu_armed = Žasto ir dilbio IMU paruošti perimti sekimą trumpam uždengus valdiklį.
+settings-driver-controller_fallback-mode-two_imu_overriding = Kol valdiklis trumpam uždengtas, judesius seka žasto ir dilbio IMU.
 
 ## Tracker mechanics
 settings-general-mounting_method = Tvirtinimo kalibravimo būdas
