@@ -269,13 +269,13 @@ impl ViewportPresenter {
             if let Some(last) = last {
                 *elapsed += now.saturating_duration_since(last);
             }
-            let seconds = (elapsed.as_secs_f64() % 3.6) as f32;
+            let seconds = elapsed.as_secs_f64();
             if motion == GuideMotion::Step {
                 // Hold the landing for 0.4 s, then cut to the start without walking backward.
-                (seconds / 3.2).min(1.0)
+                ((seconds % 2.6) / 2.2).min(1.0) as f32
             } else {
                 // Pose clips hold from 0.42 onward. Mirror the descent to stand back up.
-                let t = seconds / 3.6;
+                let t = (seconds % 3.6 / 3.6) as f32;
                 t.min(1.0 - t)
             }
         } else {

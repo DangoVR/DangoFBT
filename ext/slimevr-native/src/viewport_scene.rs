@@ -804,10 +804,10 @@ mod tests {
             *scene.pose()
         };
         let start = sample(0);
-        let lead = sample(800);
-        let split = sample(1600);
-        let follow = sample(2400);
-        let end = sample(3200);
+        let lead = sample(550);
+        let split = sample(1100);
+        let follow = sample(1650);
+        let end = sample(2200);
         let head = Bone::Head.index();
         let left = Bone::LeftFoot.index();
         let right = Bone::RightFoot.index();
@@ -823,11 +823,11 @@ mod tests {
         }
         for bone in [head, left, right] {
             let travel = start.bones[bone].head.0[2] - end.bones[bone].head.0[2];
-            assert!((travel - 0.36).abs() < 0.001);
+            assert!((travel - 0.54).abs() < 0.001);
         }
-        assert!(sample(3550).visually_matches(&end));
-        assert!(sample(3600).visually_matches(&start));
-        assert!(sample(4400).visually_matches(&lead));
+        assert!(sample(2550).visually_matches(&end));
+        assert!(sample(2600).visually_matches(&start));
+        assert!(sample(3150).visually_matches(&lead));
     }
 
     #[test]

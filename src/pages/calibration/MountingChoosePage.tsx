@@ -45,7 +45,7 @@ function MethodPreview(props: {
           </View>
         )}
       </If>
-      <View class={props.narrow ? "gap-2" : "w-40 gap-2"}>
+      <View class={props.narrow ? "gap-2" : "w-36 gap-2"}>
         {props.children}
         <If when={props.motion}>
           <Button
@@ -112,7 +112,7 @@ export function MountingChoosePage(props: MountingChoosePageProps) {
                   testID={`mounting-choose-${method().label}`}
                   variant={method().id === "Step" ? "primary" : "secondary"}
                   size="lg"
-                  class="min-h-14 text-(length:--type-lg) font-semibold"
+                  class="min-h-12 font-semibold"
                   label={t("mounting_method-select")}
                   accessibilityLabel={t(`mounting_method-${method().label}`)}
                   accessibilityHint={instruction(method().id)}

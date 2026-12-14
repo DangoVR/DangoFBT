@@ -82,22 +82,40 @@ impl GuideMotion {
         let mut hip =
             Point::<WorldSpace>::new(0.0, RIG.upper_leg + RIG.lower_leg + RIG.foot_distance, 0.0);
         let mut torso = Turn::IDENTITY;
+        let mut pelvis = None;
+        let mut arm_swing = 0.0;
         let mut level_gaze = false;
         let mut foot = Turn::IDENTITY;
         match self {
             Self::Stand | Self::Arms | Self::Heels | Self::PoseFeet => {}
             Self::Step => {
-                let lead = ease(t, 0.12, 0.42);
-                let follow = ease(t, 0.58, 0.88);
-                for (ankle, u) in ankles.iter_mut().zip([lead, follow]) {
-                    ankle.0[2] += 0.18 - 0.36 * u;
-                    ankle.0[1] += 0.08 * 4.0 * u * (1.0 - u);
-                }
+                const STRIDE: f32 = 0.54;
+                let lead = ease(t, 0.12, 0.46);
+                let follow = ease(t, 0.54, 0.88);
                 let split = lead - follow;
-                hip.0[2] = 0.18 * (1.0 - lead - follow);
-                hip.0[1] -= 0.045 * split;
+                let yaw = Turn::from_axis_angle(Vector::Y, -0.17 * split);
+                pelvis = Some(yaw);
+                torso = Turn::from_axis_angle(Vector::Y, 0.11 * split);
+                level_gaze = true;
+                arm_swing = 0.22 * split;
+
+                // Carry the weight forward even while both feet are planted.
+                let progress = 0.25 * (lead + follow) + 0.5 * ease(t, 0.1, 0.9);
+                hip.0[2] = STRIDE * (0.5 - progress);
+                hip.0[1] -= 0.064 * split;
                 hip.0[0] =
-                    0.075 * (ease(t, 0.02, 0.22) - 2.0 * ease(t, 0.32, 0.68) + ease(t, 0.78, 0.98));
+                    0.08 * (ease(t, 0.02, 0.23) - 2.0 * ease(t, 0.30, 0.67) + ease(t, 0.76, 0.98));
+
+                for (ankle, (bone, u)) in ankles
+                    .iter_mut()
+                    .zip([(Bone::LeftUpperLeg, lead), (Bone::RightUpperLeg, follow)])
+                {
+                    // Solve from the rotated hip socket without dragging the planted foot.
+                    let socket = RIG.head_offset(bone).into_space();
+                    *ankle = *ankle + (socket.into_space() - yaw.rotate_vector(socket));
+                    ankle.0[2] += STRIDE * (0.5 - u);
+                    ankle.0[1] += 0.075 * 4.0 * u * (1.0 - u);
+                }
             }
             Self::Bend
             | Self::PoseBack
@@ -164,6 +182,11 @@ impl GuideMotion {
         }
         let [left, right] = [-arm_spread, arm_spread].map(|angle| {
             let spread = Turn::from_axis_angle(Vector::Z, angle);
+            let upper = if self == Self::Step {
+                pitch(arm_swing.copysign(angle))
+            } else {
+                upper
+            };
             let arm = spread * upper.into_space::<BoneSpace, BoneSpace>();
             [
                 arm,
@@ -183,6 +206,7 @@ impl GuideMotion {
             });
             let rotation = match bone {
                 Bone::Head if level_gaze => Turn::IDENTITY,
+                Bone::Hip => pelvis.unwrap_or(torso),
                 Bone::LeftUpperLeg => legs[0][0],
                 Bone::LeftLowerLeg => legs[0][1],
                 Bone::RightUpperLeg => legs[1][0],
@@ -363,8 +387,35 @@ mod tests {
             prev = next;
         }
         let split = feet(Step.key_phase());
-        assert!(split[1] - split[0] > 0.3);
-        assert!((prev[0] - prev[1]).abs() < 1e-5 && start[0] - prev[0] > 0.3);
+        assert!(split[1] - split[0] > 0.5);
+        assert!((prev[0] - prev[1]).abs() < 1e-5 && start[0] - prev[0] > 0.5);
+    }
+
+    #[test]
+    fn step_turns_the_hips_and_shoulders_oppositely_without_turning_the_gaze() {
+        let start = Step.sample(0.0).bones;
+        let end = Step.sample(1.0).bones;
+        for frame in 0..=100 {
+            let t = frame as f32 / 100.0;
+            let bones = Step.sample(t).bones;
+            assert_eq!(bones[Head.index()].rotation, Turn::IDENTITY);
+            let (foot, planted) = if frame <= 50 {
+                (RightFoot, &start)
+            } else {
+                (LeftFoot, &end)
+            };
+            let i = foot.index();
+            assert!(bones[i].head.distance(planted[i].head) < 0.001);
+            assert!(bones[i].tail.distance(planted[i].tail) < 0.001);
+        }
+        let split = Step.sample(0.5).bones;
+        let z = |bone: Bone| split[bone.index()].head.0[2];
+        assert!(z(LeftUpperLeg) < z(RightUpperLeg));
+        assert!(z(RightUpperArm) < z(LeftUpperArm));
+        assert!(z(RightHand) < z(LeftHand) - 0.15);
+        for hand in [LeftHand, RightHand] {
+            assert!((end[hand.index()].tail.0[2] - end[Hip.index()].tail.0[2]).abs() < 1e-5);
+        }
     }
 
     #[test]
@@ -381,7 +432,7 @@ mod tests {
         assert!(flat.output_orientation.rotate_vector(forward).0[2] < -0.99);
         assert!(raised.output_orientation.rotate_vector(forward).0[1] < -0.5);
         for (hand, shoulder) in [(LeftHand, LeftShoulder), (RightHand, RightShoulder)] {
-            for motion in [Stand, Step, Bend] {
+            for motion in [Stand, Bend] {
                 let down = peak(motion, hand).tail - peak(motion, shoulder).tail;
                 assert!(down.0[1] < -0.58 && down.0[2].abs() < 1e-5);
             }
