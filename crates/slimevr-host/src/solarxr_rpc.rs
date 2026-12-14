@@ -7,10 +7,10 @@ use std::time::{Duration, Instant};
 
 use slimevr_domain::{
     ActiveStatus, AutoBoneCommand, BONE_COUNT, Bone, BoneSpace, CaptureTime, ChannelIndex, Command,
-    DriverSettingsPatch, FallbackHandAvailability, HardwareTrackerId, IngressEvent, JobId,
-    LiveChannel, MonoTime, Point, PoseTime, ROUTE_DRIVER, ROUTE_VMC, ROUTE_VRCHAT, RawRotation,
-    RawSample, ResetKind, Rotation, RoutingOutput as StateRoutingOutput, SensorSpace, SessionId,
-    TrackerHardwareMeta, TrackerIdentity, TrackerStatus, Vector, WorldSpace,
+    DriverSettingsPatch, FallbackHandAvailability, HardwareTrackerId, ImuModelKind, IngressEvent,
+    JobId, LiveChannel, MonoTime, Point, PoseTime, ROUTE_DRIVER, ROUTE_VMC, ROUTE_VRCHAT,
+    RawRotation, RawSample, ResetKind, Rotation, RoutingOutput as StateRoutingOutput, SensorSpace,
+    SessionId, TrackerHardwareMeta, TrackerIdentity, TrackerStatus, Vector, WorldSpace,
 };
 use slimevr_engine::{AutoBonePhase, AutoBoneStatusSnapshot};
 use slimevr_protocol::solarxr::{
@@ -1691,20 +1691,10 @@ fn collect_bone_metadata(
                 models.hid &= !bit;
             } else {
                 seen |= bit;
-                match &tracker.identity {
-                    TrackerIdentity::Persistent(
-                        HardwareTrackerId::HidRadio { .. } | HardwareTrackerId::HidRadioV3 { .. },
-                    ) => models.hid |= bit,
-                    TrackerIdentity::Persistent(HardwareTrackerId::Udp { .. })
-                        if tracker.hardware.as_ref().is_some_and(|hw| {
-                            // SolarXR SLIMEVR_LEGACY, DEV, SLIMEVR and V1_2 on ESP8266/32/C3.
-                            matches!(hw.board_type, 1 | 2 | 9 | 22)
-                                && matches!(hw.mcu_type, 1 | 2 | 6)
-                        }) =>
-                    {
-                        models.wifi |= bit;
-                    }
-                    _ => {}
+                match tracker.model_kind() {
+                    ImuModelKind::Hid => models.hid |= bit,
+                    ImuModelKind::Wifi => models.wifi |= bit,
+                    ImuModelKind::Generic => {}
                 }
             }
         }

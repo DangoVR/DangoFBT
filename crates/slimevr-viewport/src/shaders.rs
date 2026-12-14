@@ -95,7 +95,6 @@ fn fs_main_srgb_premul(input: VertexOut) -> @location(0) vec4<f32> {
 ///
 /// Each instance supplies two positions, two linear RGBA colors and an overlay radius.
 /// A zero radius selects scene depth and the camera's default stroke width.
-/// A negative radius packs a solid overlay triangle as A, B, color, C.
 /// Draw six procedural vertices as a triangle list per instance, with alpha blending.
 pub const LINE_SEGMENT_WGSL: &str = r"
 struct Camera {
@@ -132,16 +131,6 @@ fn vs_main(line: Line, @builtin(vertex_index) vertex: u32) -> VertexOut {
         vec2<f32>(-1.0, 1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0)
     );
     let corner = corners[vertex];
-    if line.overlay_radius < 0.0 {
-        let points = array<vec3<f32>, 3>(line.start, line.end, line.end_color.xyz);
-        let point = points[min(vertex, 2u)];
-        out.clip = camera.view_projection * vec4<f32>(point, 1.0);
-        // Keep near-plane intersections intact, just behind the outlines.
-        out.clip.z *= 0.000001;
-        out.start_color = line.start_color;
-        out.half_w = -1.0;
-        return out;
-    }
     let start = camera.view_projection * vec4<f32>(line.start, 1.0);
     let end = camera.view_projection * vec4<f32>(line.end, 1.0);
     let plane_start = vec2<f32>(start.z, start.w - start.z);
@@ -191,7 +180,6 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
 }
 
 fn shade_line(input: VertexOut) -> vec4<f32> {
-    if input.half_w < 0.0 { return input.start_color; }
     let x = clamp(input.local_px.x, 0.0, input.length_px);
     let distance_px = length(vec2<f32>(input.local_px.x - x, input.local_px.y));
     let coverage = clamp(input.half_w + 0.5 - distance_px, 0.0, 1.0);

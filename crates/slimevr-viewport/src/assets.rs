@@ -32,16 +32,16 @@ const BODY_FILE: ModelFile = ModelFile {
     ..model_file!("models/skeleton/body.glb")
 };
 const IMU_FILES: [ModelFile; 3] = [
-    model_file!("models/tracker.gltf"),
-    model_file!("models/extension.gltf"),
-    model_file!("models/butterfly_slime.gltf"),
+    model_file!("models/wifi_tracker.glb"),
+    model_file!("models/virtual_tracker.glb"),
+    model_file!("models/hid_tracker.glb"),
 ];
 
 pub(crate) fn imu_index(kind: ImuModelKind) -> usize {
     match kind {
-        ImuModelKind::OfficialTracker => 0,
-        ImuModelKind::Extension => 1,
-        ImuModelKind::Butterfly => 2,
+        ImuModelKind::Wifi => 0,
+        ImuModelKind::Generic => 1,
+        ImuModelKind::Hid => 2,
     }
 }
 
@@ -144,25 +144,17 @@ fn load_model<T>(
     let bytes = read(file).map_err(context)?;
     let gltf::Gltf { document, blob } =
         gltf::Gltf::from_slice(&bytes).map_err(|error| context(error.to_string()))?;
-    let buffers = document
-        .buffers()
-        .map(|buffer| {
-            let data = match buffer.source() {
-                gltf::buffer::Source::Bin => {
-                    Cow::Borrowed(blob.as_deref().ok_or("missing GLB binary chunk")?)
-                }
-                gltf::buffer::Source::Uri(uri) => Cow::Owned(decode_buffer(uri)?),
-            };
-            if data.len() < buffer.length() {
-                return Err("glTF buffer is shorter than byteLength");
-            }
-            Ok(data)
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| context(error.to_owned()))?;
+    let data = blob
+        .as_deref()
+        .ok_or_else(|| context("missing GLB binary chunk".into()))?;
+    for buffer in document.buffers() {
+        if !matches!(buffer.source(), gltf::buffer::Source::Bin) || data.len() < buffer.length() {
+            return Err(context("missing or incomplete embedded GLB buffer".into()));
+        }
+    }
     let model = Model {
         document,
-        buffers,
+        data,
         first_texture: textures.len(),
     };
     for texture in model.document.textures() {
@@ -173,7 +165,7 @@ fn load_model<T>(
 
 struct Model<'a> {
     document: gltf::Document,
-    buffers: Vec<Cow<'a, [u8]>>,
+    data: &'a [u8],
     first_texture: usize,
 }
 
@@ -186,7 +178,7 @@ impl Model<'_> {
         let pbr = material.pbr_metallic_roughness();
         let texture = pbr.base_color_texture();
         let uv_set = texture.as_ref().map_or(0, gltf::texture::Info::tex_coord);
-        let reader = primitive.reader(|buffer| self.buffers.get(buffer.index()).map(AsRef::as_ref));
+        let reader = primitive.reader(|_| Some(self.data));
         let positions = reader.read_positions().ok_or("missing POSITION data")?;
         let normals = reader.read_normals().ok_or("missing NORMAL data")?;
         let mut uv = reader.read_tex_coords(uv_set).map(|value| value.into_f32());
@@ -289,12 +281,13 @@ impl Model<'_> {
         else {
             return Err("viewport textures must be embedded PNG images".into());
         };
-        let bytes = self.buffers[view.buffer().index()]
+        let bytes = self
+            .data
             .get(view.offset()..view.offset().saturating_add(view.length()))
             .ok_or("PNG buffer view is outside the glTF buffer")?;
-        let mut reader = png::Decoder::new(Cursor::new(bytes))
-            .read_info()
-            .map_err(|error| error.to_string())?;
+        let mut decoder = png::Decoder::new(Cursor::new(bytes));
+        decoder.set_transformations(png::Transformations::ALPHA);
+        let mut reader = decoder.read_info().map_err(|error| error.to_string())?;
         let mut rgba = vec![0; reader.output_buffer_size().ok_or("PNG is too large")?];
         let frame = reader
             .next_frame(&mut rgba)
@@ -320,45 +313,6 @@ impl Model<'_> {
             wrap: [sampler.wrap_s(), sampler.wrap_t()],
         })
     }
-}
-
-fn decode_buffer(uri: &str) -> Result<Vec<u8>, &'static str> {
-    fn digit(byte: u8) -> Result<u8, &'static str> {
-        match byte {
-            b'A'..=b'Z' => Ok(byte - b'A'),
-            b'a'..=b'z' => Ok(byte - b'a' + 26),
-            b'0'..=b'9' => Ok(byte - b'0' + 52),
-            b'+' => Ok(62),
-            b'/' => Ok(63),
-            _ => Err("invalid base64 digit in glTF buffer"),
-        }
-    }
-
-    let encoded = uri
-        .strip_prefix("data:application/octet-stream;base64,")
-        .ok_or("expected an embedded application/octet-stream glTF buffer")?;
-    let mut groups = encoded.as_bytes().as_chunks::<4>().0.iter().peekable();
-    if !encoded.len().is_multiple_of(4) {
-        return Err("invalid base64 length in glTF buffer");
-    }
-    let mut decoded = Vec::with_capacity(3 * (encoded.len() / 4));
-    while let Some(group) = groups.next() {
-        let first = digit(group[0])?;
-        let second = digit(group[1])?;
-        decoded.push((first << 2) | (second >> 4));
-        match (group[2], group[3]) {
-            (b'=', b'=') if groups.peek().is_none() => {}
-            (third, b'=') if groups.peek().is_none() => {
-                decoded.push((second << 4) | (digit(third)? >> 2));
-            }
-            (third, fourth) => {
-                let third = digit(third)?;
-                decoded.push((second << 4) | (third >> 2));
-                decoded.push((third << 6) | digit(fourth)?);
-            }
-        }
-    }
-    Ok(decoded)
 }
 
 fn unit_cone() -> MeshPrimitive {
@@ -489,8 +443,7 @@ mod tests {
                 bounds(mesh);
             }
         }
-        assert_eq!(assets.textures.len(), 2);
-        for texture in assets.textures {
+        for texture in &assets.textures[..2] {
             assert_eq!((texture.width, texture.height), (144, 144));
             assert_eq!(texture.rgba.len(), 144 * 144 * 4);
         }
@@ -500,52 +453,48 @@ mod tests {
     #[test]
     fn bundled_tracker_models_have_scene_space_meshes_and_materials() {
         let assets = ViewportAssets::load_bundled().expect("decode embedded preview assets");
-        for kind in [
-            ImuModelKind::OfficialTracker,
-            ImuModelKind::Extension,
-            ImuModelKind::Butterfly,
-        ] {
-            let meshes = &assets.imu[imu_index(kind)];
-            assert_eq!(
-                meshes.len(),
-                if kind == ImuModelKind::Butterfly {
-                    2
-                } else {
-                    1
-                }
-            );
-            for mesh in meshes {
-                let [low, high] = bounds(mesh);
-                assert!(
-                    low.into_iter().chain(high).all(|value| value.abs() < 0.5),
-                    "{kind:?}"
-                );
-                assert!(mesh.texture.is_none());
-                assert_eq!(mesh.base_rgba[3], 1.0);
+        for kind in [ImuModelKind::Wifi, ImuModelKind::Generic, ImuModelKind::Hid] {
+            let [mesh] = assets.imu[imu_index(kind)].as_slice() else {
+                panic!("expected one shell for {kind:?}");
+            };
+            let [width, height, depth] = crate::case_size_m(kind);
+            let half = [width, height, depth].map(|x| x * 0.5);
+            let [low, high] = bounds(mesh);
+            for i in 0..3 {
+                math::assert_near(low[i], -half[i]);
+                math::assert_near(high[i], half[i]);
             }
-            assert!(meshes[0].base_rgba[2] > 0.5);
-        }
-        assert_eq!(
-            assets.imu[imu_index(ImuModelKind::Butterfly)][1].base_rgba,
-            [0.0, 0.0, 0.0, 1.0]
-        );
-    }
-
-    #[test]
-    fn decodes_each_base64_tail() {
-        let prefix = "data:application/octet-stream;base64,";
-        for (encoded, expected) in [
-            ("/w==", &[255][..]),
-            ("/wE=", &[255, 1]),
-            ("/wEC", &[255, 1, 2]),
-        ] {
-            assert_eq!(
-                decode_buffer(&format!("{prefix}{encoded}")),
-                Ok(expected.to_vec())
-            );
-        }
-        for encoded in ["/w=", "/w==AAAA", "/w=E", "?w=="] {
-            assert!(decode_buffer(&format!("{prefix}{encoded}")).is_err());
+            let texture = &assets.textures[mesh.texture.expect("shell texture")];
+            let pixel = |u: f32, v: f32| {
+                let x = (u * texture.width as f32) as usize;
+                let y = (v * texture.height as f32) as usize;
+                let start = 4 * (y * texture.width as usize + x);
+                &texture.rgba[start..start + 4]
+            };
+            let [r, g, b] = crate::case_face_srgb(kind);
+            assert_eq!(pixel(0.15, 0.25), [r, g, b, 255]);
+            let mut bottom = 0.0_f32;
+            for vertex in &mesh.vertices {
+                let [u, v] = vertex.uv;
+                if vertex.normal[2] == 1.0 {
+                    let [x, y, _] = vertex.position;
+                    math::assert_near(x, (u - 0.375) * width / 0.72);
+                    math::assert_near(y, (0.5 - v) * height / 0.96);
+                    bottom = bottom.max(v);
+                } else if vertex.normal[2] == -1.0 && vertex.position[2] == low[2] {
+                    assert!(u > 244.0 / 256.0 && v < 0.25);
+                    assert_eq!(pixel(u, v), [78, 83, 89, 255]);
+                }
+            }
+            let light_v = 0.5 + 0.96 * (0.5 - 0.0045 / height);
+            assert!(bottom > light_v);
+            assert_eq!(pixel(0.375, light_v), [64, 224, 208, 255]);
+            let symbol = match kind {
+                ImuModelKind::Wifi => [244, 246, 248, 255],
+                ImuModelKind::Generic => [r, g, b, 255],
+                ImuModelKind::Hid => [99, 104, 109, 255],
+            };
+            assert_eq!(pixel(0.375, 0.5 + 0.96 * 0.0045 / height), symbol);
         }
     }
 }

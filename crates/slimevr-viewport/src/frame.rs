@@ -4,7 +4,8 @@ use crate::StagedSkeletonPose;
 use crate::camera::OrbitCamera;
 use crate::math::{self, Mat4, Vec3};
 use crate::skeleton_scene::{
-    MOUNT_OUTLINE_RADIUS, MountPrimitive, SKELETON_LINE_WIDTH, draw_mounts, skeleton_segments,
+    MOUNT_OUTLINE_RADIUS, MountPrimitive, SKELETON_LINE_WIDTH, draw_mounts, draw_tracker_case,
+    skeleton_segments,
 };
 
 /// Physical framebuffer dimensions and the conversion from logical to physical pixels.
@@ -242,22 +243,19 @@ fn draw_skeleton_strokes(
             }
         }
     }
-    draw_mounts(
-        pose,
-        0.0,
-        camera.position(),
-        |primitive, color| match primitive {
-            MountPrimitive::Stroke(points, radius) => {
-                if let Some(endpoints) = project(points, &view_projection, half_viewport, limits) {
-                    raster.radius = radius * scale;
-                    raster.line(endpoints, color.srgb);
-                }
+    draw_mounts(pose, 0.0, camera.position(), |primitive| match primitive {
+        MountPrimitive::Stroke(points, radius, color) => {
+            if let Some(endpoints) = project(points, &view_projection, half_viewport, limits) {
+                raster.radius = radius * scale;
+                raster.line(endpoints, color.srgb);
             }
-            MountPrimitive::Triangle(points) => {
-                raster.face(points, &view_projection, half_viewport, color.srgb);
-            }
-        },
-    );
+        }
+        MountPrimitive::Case(model, matrix) => {
+            draw_tracker_case(model, matrix, camera.position(), |points, color| {
+                raster.face(points, &view_projection, half_viewport, color);
+            });
+        }
+    });
 }
 
 fn project(
@@ -451,7 +449,10 @@ mod tests {
         };
         let plain = render_skeleton_preview_rgba(&pose, &camera, target);
         let hip = slimevr_domain::Bone::Hip.index();
-        pose.mounts[hip] = Some(90.0);
+        pose.mounts[hip] = Some(crate::TrackerMount {
+            yaw_deg: -90.0,
+            model: crate::ImuModelKind::Hid,
+        });
         let mut wire = render_skeleton_preview_rgba(&pose, &camera, target);
         let mut overlay = plain.clone();
         overlay_tracker_mounts(&pose, &camera, target, &mut overlay);
@@ -459,11 +460,10 @@ mod tests {
         for color in [[74, 231, 255, 255], [255, 209, 71, 255]] {
             assert!(wire.pixels.as_chunks::<4>().0.contains(&color));
         }
-        // At full-body scale the outline can cover the entire 11 mm side face.
         let mut close = OrbitCamera::default();
         close.on_pinch(3.0);
         let detail = render_skeleton_preview_rgba(&pose, &close, target);
-        for color in [[232, 240, 248, 255], [97, 123, 155, 255]] {
+        for color in [[218, 219, 217, 255], [78, 83, 89, 255]] {
             assert!(
                 detail.pixels.as_chunks::<4>().0.contains(&color),
                 "{color:?}"

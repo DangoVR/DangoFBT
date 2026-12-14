@@ -45,10 +45,10 @@ pub use routing::{
 use std::sync::Arc;
 
 use slimevr_domain::{
-    BONE_COUNT, Bone, DongleHardwareMeta, DongleId, FusionBackend, FusionRestState, ProfileEpoch,
-    Revision, TrackerCalibrationEvent, TrackerCalibrationKind, TrackerCalibrationOutcome,
-    TrackerHardwareMeta, TrackerIdentity, TrackerKey, TrackerPowerPhase, TrackerRestDetail,
-    TrackerRestState, TrackerStatus,
+    BONE_COUNT, Bone, DongleHardwareMeta, DongleId, FusionBackend, FusionRestState,
+    HardwareTrackerId, ImuModelKind, ProfileEpoch, Revision, TrackerCalibrationEvent,
+    TrackerCalibrationKind, TrackerCalibrationOutcome, TrackerHardwareMeta, TrackerIdentity,
+    TrackerKey, TrackerPowerPhase, TrackerRestDetail, TrackerRestState, TrackerStatus,
 };
 
 /// Opaque persistence bundle owned exclusively by `slimevr-state` so on-disk document
@@ -201,6 +201,26 @@ pub struct TrackerSummary {
     pub warmup_state: TrackerWarmupState,
     /// Latest firmware rest, fusion-rest, power, and calibration telemetry (SlimeNRF tracker events).
     pub firmware_state: TrackerFirmwareState,
+}
+
+impl TrackerSummary {
+    #[must_use]
+    pub fn model_kind(&self) -> ImuModelKind {
+        match &self.identity {
+            TrackerIdentity::Persistent(
+                HardwareTrackerId::HidRadio { .. } | HardwareTrackerId::HidRadioV3 { .. },
+            ) => ImuModelKind::Hid,
+            TrackerIdentity::Persistent(HardwareTrackerId::Udp { .. })
+                if self.hardware.as_ref().is_some_and(|hw| {
+                    // SolarXR SLIMEVR_LEGACY, DEV, SLIMEVR and V1_2 on ESP8266/32/C3.
+                    matches!(hw.board_type, 1 | 2 | 9 | 22) && matches!(hw.mcu_type, 1 | 2 | 6)
+                }) =>
+            {
+                ImuModelKind::Wifi
+            }
+            _ => ImuModelKind::Generic,
+        }
+    }
 }
 
 /// Snapshot of the latest on-tracker calibration operation reported via firmware tracker events.

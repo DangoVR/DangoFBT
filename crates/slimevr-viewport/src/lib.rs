@@ -32,12 +32,31 @@ pub enum SkeletonStyle {
     LineSegments,
 }
 
-/// SlimeVR model assets offered by the tracker preview.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ImuModelKind {
-    OfficialTracker,
-    Extension,
-    Butterfly,
+pub use slimevr_domain::ImuModelKind;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TrackerMount {
+    /// Wearable yaw at rest: back 0°, wearer's left +90°, front ±180°.
+    pub yaw_deg: f32,
+    pub model: ImuModelKind,
+}
+
+const fn case_face_srgb(kind: ImuModelKind) -> [u8; 3] {
+    match kind {
+        ImuModelKind::Wifi => [107, 115, 124],
+        ImuModelKind::Generic => [166, 167, 165],
+        ImuModelKind::Hid => [218, 219, 217],
+    }
+}
+
+/// Width, height and thickness along the local X, Y and Z axes of the shell.
+#[must_use]
+pub const fn case_size_m(kind: ImuModelKind) -> [f32; 3] {
+    match kind {
+        ImuModelKind::Wifi => [0.046, 0.049, 0.020],
+        ImuModelKind::Generic => [0.039, 0.037, 0.014],
+        ImuModelKind::Hid => [0.028, 0.035, 0.010],
+    }
 }
 
 /// The page-specific framing of the skeleton preview.
@@ -56,8 +75,7 @@ pub enum CameraPreset {
 pub struct StagedSkeletonPose {
     pub sequence: u64,
     pub bones: [BoneState; BONE_COUNT],
-    /// Wearable yaw at rest: back 0°, wearer's left +90°, front ±180°.
-    pub mounts: [Option<f32>; BONE_COUNT],
+    pub mounts: [Option<TrackerMount>; BONE_COUNT],
 }
 
 impl StagedSkeletonPose {

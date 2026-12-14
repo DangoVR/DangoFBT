@@ -395,9 +395,9 @@ impl SharedGpuState {
                 .iter()
                 .map(|asset| upload_material(&device, &queue, &material_layout, Some(asset))),
         );
-        let mesh_slots = BONE_COUNT * assets.body.values().map(Vec::len).max().unwrap_or(1).max(1);
-        let mesh_slots =
-            mesh_slots.max(assets.imu.iter().map(Vec::len).max().unwrap_or_default() + 2);
+        let body = assets.body.values().map(Vec::len).max().unwrap_or(1).max(1);
+        let tracker = assets.imu.iter().map(Vec::len).max().unwrap_or_default();
+        let mesh_slots = BONE_COUNT * (body + tracker);
         let mut lines = Vec::with_capacity(2 * BONE_COUNT);
         build_imu_grid_into(&mut lines);
         let imu_floor_segments = (lines.len() / 2) as u32;
@@ -558,6 +558,7 @@ pub struct GpuViewportRenderer {
     line_bytes: Vec<u8>,
     uniform_bytes: Vec<u8>,
     draws: Vec<Draw>,
+    first_mount: Option<usize>,
 }
 
 impl GpuViewportRenderer {
@@ -669,6 +670,7 @@ impl GpuViewportRenderer {
             line_bytes: Vec::with_capacity(line_size),
             uniform_bytes: Vec::with_capacity(CAMERA_BYTES),
             draws: Vec::with_capacity(mesh_size / MESH_INSTANCE_BYTES),
+            first_mount: None,
         }
     }
 
@@ -854,16 +856,16 @@ impl GpuViewportRenderer {
                 pack_lines(&mut self.line_bytes, &self.lines);
             }
         }
-        draw_mounts(pose, user_height_m, eye, |primitive, color| {
-            let (start, end, end_color, radius) = match primitive {
-                MountPrimitive::Stroke([a, b], radius) => (a, b, color.linear, radius),
-                MountPrimitive::Triangle([a, b, [x, y, z]]) => (a, b, [x, y, z, 0.0], -1.0),
-            };
-            append_floats(&mut self.line_bytes, start);
-            append_floats(&mut self.line_bytes, end);
-            append_floats(&mut self.line_bytes, color.linear);
-            append_floats(&mut self.line_bytes, end_color);
-            append_floats(&mut self.line_bytes, [radius]);
+        self.first_mount = Some(self.draws.len());
+        draw_mounts(pose, user_height_m, eye, |primitive| match primitive {
+            MountPrimitive::Case(kind, matrix) => self.append_tracker(kind, &matrix),
+            MountPrimitive::Stroke([start, end], radius, color) => {
+                append_floats(&mut self.line_bytes, start);
+                append_floats(&mut self.line_bytes, end);
+                append_floats(&mut self.line_bytes, color.linear);
+                append_floats(&mut self.line_bytes, color.linear);
+                append_floats(&mut self.line_bytes, [radius]);
+            }
         });
     }
 
@@ -930,6 +932,25 @@ impl GpuViewportRenderer {
         Ok(())
     }
 
+    fn append_tracker(&mut self, model: ImuModelKind, matrix: &Mat4) {
+        let [x, y, z, _] = matrix.map(|[x, y, z, _]| [x, y, z]);
+        let inv_scale_sq = math::dot(x, x).recip();
+        let normals = [x, y, z].map(|col| math::scale(col, inv_scale_sq));
+        append_meshes(
+            &self.shared.geometry,
+            self.shared.geometry.imu[imu_index(model)].clone(),
+            &mut self.draws,
+            &mut self.mesh_bytes,
+            MeshPlacement {
+                model: matrix,
+                normals: &normals,
+                tint: [1.0; 4],
+                emissive: [0.0; 4],
+                winding: Winding::Ccw,
+            },
+        );
+    }
+
     fn encode_imu_scene(
         &mut self,
         telemetry: &ImuTelemetryView,
@@ -942,22 +963,8 @@ impl GpuViewportRenderer {
             ..*telemetry
         };
         let matrix = telemetry.model_instance().model_matrix;
-        let [x, y, z, _] = matrix.map(|[x, y, z, _]| [x, y, z]);
-        let inv_scale_sq = math::dot(x, x).recip();
-        let normals = [x, y, z].map(|col| math::scale(col, inv_scale_sq));
-        append_meshes(
-            &self.shared.geometry,
-            self.shared.geometry.imu[imu_index(model)].clone(),
-            &mut self.draws,
-            &mut self.mesh_bytes,
-            MeshPlacement {
-                model: &matrix,
-                normals: &normals,
-                tint: [1.0; 4],
-                emissive: [0.0; 4],
-                winding: Winding::Ccw,
-            },
-        );
+        self.first_mount = None;
+        self.append_tracker(model, &matrix);
         for arrow in [
             telemetry.acceleration_arrow(),
             telemetry.magnetometer_arrow(),
@@ -1262,7 +1269,7 @@ impl GpuViewportRenderer {
             ..Default::default()
         });
         pass.set_bind_group(0, &self.camera_group, &[]);
-        self.draw_meshes(&mut pass, pipelines);
+        self.draw_meshes(&mut pass, pipelines, color_view.texture().size());
         match floor {
             Floor::Radial(_) => {
                 pass.set_pipeline(&pipelines.grid);
@@ -1420,7 +1427,12 @@ impl GpuViewportRenderer {
         self.uploads.finish_and_recall_on_submit(encoder);
     }
 
-    fn draw_meshes(&self, pass: &mut wgpu::RenderPass<'_>, pipelines: &Pipelines) {
+    fn draw_meshes(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        pipelines: &Pipelines,
+        size: wgpu::Extent3d,
+    ) {
         if self.draws.is_empty() {
             return;
         }
@@ -1432,7 +1444,11 @@ impl GpuViewportRenderer {
         );
         let mut winding = None;
         let mut bound_material = None;
-        for draw in &self.draws {
+        for (i, draw) in self.draws.iter().enumerate() {
+            if self.first_mount == Some(i) {
+                // Keep the calibrated mount visible through the body, behind its direction arrows.
+                pass.set_viewport(0.0, 0.0, size.width as f32, size.height as f32, 0.0, 0.01);
+            }
             let primitive = &self.shared.geometry.primitives[draw.primitive];
             if winding != Some(draw.winding) {
                 pass.set_pipeline(&pipelines.mesh[draw.winding as usize]);
@@ -1444,6 +1460,9 @@ impl GpuViewportRenderer {
             }
             let instance = draw.instance;
             pass.draw_indexed(primitive.indices.clone(), 0, instance..instance + 1);
+        }
+        if self.first_mount.is_some_and(|i| i < self.draws.len()) {
+            pass.set_viewport(0.0, 0.0, size.width as f32, size.height as f32, 0.0, 1.0);
         }
     }
 }
@@ -1938,6 +1957,18 @@ mod tests {
         GpuViewportRenderer::from_shared(Arc::clone(&GPU))
     }
 
+    fn export_preview(dir: &std::ffi::OsStr, name: &str, frame: &RgbaFrame) {
+        let path = std::path::Path::new(dir).join(format!("{name}.png"));
+        let file = std::fs::File::create(path).expect("preview output");
+        let mut encoder = png::Encoder::new(file, frame.width, frame.height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&frame.pixels)
+            .unwrap();
+    }
+
     #[test]
     fn tracker_mounts_render_in_both_styles() {
         use slimevr_domain::Bone::*;
@@ -1962,7 +1993,15 @@ mod tests {
             (LeftFoot, 180.0),
             (RightFoot, 180.0),
         ] {
-            pose.mounts[bone.index()] = Some(yaw);
+            let model = match bone {
+                UpperChest | LeftUpperLeg | LeftFoot => ImuModelKind::Wifi,
+                Hip | RightUpperLeg => ImuModelKind::Generic,
+                _ => ImuModelKind::Hid,
+            };
+            pose.mounts[bone.index()] = Some(crate::TrackerMount {
+                yaw_deg: yaw,
+                model,
+            });
         }
         let target = ViewportTargetSpec {
             width: 480,
@@ -1977,7 +2016,7 @@ mod tests {
                 continue;
             }
             if view == "instep" {
-                pose.mounts[RightFoot.index()] = Some(0.0);
+                pose.mounts[RightFoot.index()].as_mut().unwrap().yaw_deg = 0.0;
                 camera = OrbitCamera::default();
                 camera.on_orbit(-0.04, -0.059, 1.0);
                 camera.on_pan(0.0, -0.4, 1.0);
@@ -2012,20 +2051,23 @@ mod tests {
                     }),
                     "missing device up arrow in {style:?}"
                 );
-                let has_face = |face: [u8; 4]| {
-                    pixels
-                        .iter()
-                        .any(|pixel| pixel.iter().zip(face).all(|(&a, b)| a.abs_diff(b) <= 2))
-                };
-                assert!(
-                    has_face([232, 240, 248, 255]),
-                    "missing lid in {view} {style:?}"
-                );
-                // At full-body scale both outlines can blend into the thin side wall.
                 if view == "instep" {
+                    let mut swapped = pose;
+                    swapped.mounts[LeftFoot.index()].as_mut().unwrap().model = ImuModelKind::Hid;
+                    let mut other = RgbaFrame::default();
+                    renderer
+                        .render_skeleton_rgba_into(
+                            &swapped, 0.0, style, &camera, target, &mut other,
+                        )
+                        .unwrap();
+                    let changed = pixels
+                        .iter()
+                        .zip(other.pixels.as_chunks::<4>().0)
+                        .filter(|(a, b)| a != b)
+                        .count();
                     assert!(
-                        has_face([97, 123, 155, 255]),
-                        "missing side wall in {style:?}"
+                        changed > 150,
+                        "foot model missing in {style:?}: {changed} pixels changed"
                     );
                 }
                 assert!(
@@ -2035,21 +2077,16 @@ mod tests {
                     "missing direction in {style:?}"
                 );
                 if let Some(dir) = &export {
-                    let path = std::path::Path::new(dir).join(format!("{view}-{style:?}.png"));
-                    let file = std::fs::File::create(path).expect("preview output");
-                    let mut encoder = png::Encoder::new(file, frame.width, frame.height);
-                    encoder.set_color(png::ColorType::Rgba);
-                    encoder
-                        .write_header()
-                        .unwrap()
-                        .write_image_data(&frame.pixels)
-                        .unwrap();
+                    export_preview(dir, &format!("{view}-{style:?}"), &frame);
                 }
             }
             camera.on_orbit(0.5, 0.0, 1.0);
         }
 
-        pose.mounts.fill(Some(45.0));
+        pose.mounts.fill(Some(crate::TrackerMount {
+            yaw_deg: 45.0,
+            model: ImuModelKind::Generic,
+        }));
         let capacity = renderer.line_bytes.capacity();
         renderer
             .render_skeleton_rgba_into(
@@ -2142,16 +2179,13 @@ mod tests {
             rotation_xyzw: [0.0, 0.0, 0.0, 1.0],
             accel_mps2: [0.0, 9.81, 0.0],
             mag_ut: [40.0, 0.0, 25.0],
-            model_kind: ImuModelKind::OfficialTracker,
+            model_kind: ImuModelKind::Wifi,
             show_accel: true,
             show_mag: true,
         };
+        let camera = OrbitCamera::new_imu();
         let mut last_model = Vec::new();
-        for model in [
-            ImuModelKind::OfficialTracker,
-            ImuModelKind::Extension,
-            ImuModelKind::Butterfly,
-        ] {
+        for model in [ImuModelKind::Wifi, ImuModelKind::Generic, ImuModelKind::Hid] {
             renderer
                 .render_imu_rgba_into(&telemetry, model, &camera, target, &mut frame)
                 .expect("draw selected IMU model");
@@ -2165,13 +2199,41 @@ mod tests {
                     .as_chunks::<4>()
                     .0
                     .iter()
-                    .filter(|p| p[3] == 255 && p[0] > 25 && p[2] > 70 && p[2] > p[0] && p[0] > p[1])
+                    .filter(|p| p[3] == 255 && p[0] > 40 && p[0].abs_diff(p[2]) < 55)
                     .count()
                     > 10,
                 "{model:?} case did not draw"
             );
             assert_ne!(frame.pixels, last_model);
             last_model.clone_from(&frame.pixels);
+            let detail = ImuTelemetryView {
+                show_accel: false,
+                show_mag: false,
+                ..telemetry
+            };
+            let target = ViewportTargetSpec {
+                width: 320,
+                height: 320,
+                scale_factor: 1.0,
+            };
+            renderer
+                .render_imu_rgba_into(&detail, model, &camera, target, &mut frame)
+                .unwrap();
+            let (top, bottom) = frame.pixels.as_chunks::<4>().0.split_at(320 * 160);
+            let led = |&[r, g, b, a]: &[u8; 4]| a == 255 && r.saturating_add(55) < g && b > 115;
+            assert!(
+                bottom.iter().any(led) && !top.iter().any(led),
+                "{model:?} LED"
+            );
+            if let Some(dir) = std::env::var_os("SLIMEVR_MOUNT_PREVIEW_DIR") {
+                export_preview(&dir, &format!("imu-{model:?}"), &frame);
+                let mut tilted = camera.clone();
+                tilted.on_orbit(-0.055, 0.068, 1.0);
+                renderer
+                    .render_imu_rgba_into(&detail, model, &tilted, target, &mut frame)
+                    .unwrap();
+                export_preview(&dir, &format!("tilted-{model:?}"), &frame);
+            }
         }
     }
 
@@ -2198,7 +2260,7 @@ mod tests {
             rotation_xyzw: [0.0, 0.382_683_43, 0.0, 0.923_879_5],
             accel_mps2: [0.2, 9.81, -0.3],
             mag_ut: [25.0, -5.0, 18.0],
-            model_kind: ImuModelKind::Butterfly,
+            model_kind: ImuModelKind::Hid,
             show_accel: true,
             show_mag: true,
         };
@@ -2471,19 +2533,13 @@ mod tests {
             rotation_xyzw: [0.0, 0.0, 0.0, 1.0],
             accel_mps2: [0.0, 9.81, 0.0],
             mag_ut: [25.0, 0.0, 15.0],
-            model_kind: ImuModelKind::OfficialTracker,
+            model_kind: ImuModelKind::Wifi,
             show_accel: true,
             show_mag: true,
         };
         assert!(
             renderer
-                .submit_imu_rgba(
-                    &telemetry,
-                    ImuModelKind::OfficialTracker,
-                    &camera,
-                    target,
-                    2
-                )
+                .submit_imu_rgba(&telemetry, ImuModelKind::Wifi, &camera, target, 2)
                 .expect("submit gen 2")
         );
         assert_eq!(
@@ -2497,7 +2553,7 @@ mod tests {
 
         assert!(
             renderer
-                .submit_imu_rgba(&telemetry, ImuModelKind::Butterfly, &camera, target, 3)
+                .submit_imu_rgba(&telemetry, ImuModelKind::Hid, &camera, target, 3)
                 .expect("submit gen 3 after stale discard")
         );
         let mut poll = ReadbackPoll::Pending;

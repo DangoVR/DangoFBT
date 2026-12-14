@@ -18,7 +18,7 @@ interface ViewportProps extends Pick<ViewProps, "class" | "testID" | "style"> {
   styleMode?: "mesh" | "lines";
   cameraPreset?: "sidebar" | "vr-mode" | "manual" | "scaled" | "default";
   trackerKey?: string;
-  imuModel?: "OfficialTracker" | "Extension" | "Butterfly" | "auto";
+  imuModel?: "Wifi" | "Generic" | "Hid" | "auto";
   paused?: boolean;
   throttled?: boolean;
   resetCamera?: number;

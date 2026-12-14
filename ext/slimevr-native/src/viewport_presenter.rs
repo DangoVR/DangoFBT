@@ -9,7 +9,7 @@ use slimevr_state::TrackerSummary;
 use slimevr_viewport::camera::{GuideView, OrbitCamera};
 pub use slimevr_viewport::frame::{ViewportMemoryBudget, ViewportRenderPath, ViewportTargetSpec};
 use slimevr_viewport::guide::GuideMotion;
-use slimevr_viewport::{CameraPreset, ImuModelKind, SkeletonStyle, StagedSkeletonPose};
+use slimevr_viewport::{CameraPreset, SkeletonStyle, StagedSkeletonPose, TrackerMount};
 
 const POSE_INTERVAL: Duration = Duration::from_millis(25);
 
@@ -83,7 +83,6 @@ impl Generation {
 #[non_exhaustive]
 pub struct ViewportPreferences {
     pub skeleton_style: SkeletonStyle,
-    pub imu_model: ImuModelKind,
     pub camera_preset: CameraPreset,
 }
 
@@ -91,7 +90,6 @@ impl Default for ViewportPreferences {
     fn default() -> Self {
         Self {
             skeleton_style: SkeletonStyle::RigidMesh,
-            imu_model: ImuModelKind::OfficialTracker,
             camera_preset: CameraPreset::DesktopSidebar,
         }
     }
@@ -386,7 +384,7 @@ fn stage_pose(staged: &mut Option<StagedSkeletonPose>, pose: Option<&PoseFrame>)
     true
 }
 
-type Mounts = [Option<f32>; BONE_COUNT];
+type Mounts = [Option<TrackerMount>; BONE_COUNT];
 
 fn tracker_mounts(trackers: &[TrackerSummary]) -> Mounts {
     let mut mounts = [None; BONE_COUNT];
@@ -395,7 +393,10 @@ fn tracker_mounts(trackers: &[TrackerSummary]) -> Mounts {
             && row.status.active() == Some(slimevr_domain::ActiveStatus::Ok)
             && !row.fallback_active
         {
-            mounts[bone.index()] = Some(yaw_deg);
+            mounts[bone.index()] = Some(TrackerMount {
+                yaw_deg,
+                model: row.model_kind(),
+            });
         }
     }
     mounts
@@ -559,7 +560,8 @@ mod tests {
     #[test]
     fn stationary_skeleton_tracks_mount_changes_and_removal() {
         use slimevr_domain::{
-            ActiveStatus, Bone, HardwareTrackerId, TrackerIdentity, TrackerStatus,
+            ActiveStatus, Bone, HardwareTrackerId, ImuModelKind, TrackerHardwareMeta,
+            TrackerIdentity, TrackerStatus,
         };
         use slimevr_state::TrackerRegistry;
 
@@ -586,8 +588,36 @@ mod tests {
         assert!(!update(Some(&frame), &row));
         row.mounting_yaw_deg = Some(0.0);
         assert!(update(Some(&frame), &row));
+        let hardware = |board_type, mcu_type| {
+            Some(Arc::new(TrackerHardwareMeta {
+                board_type,
+                mcu_type,
+                ..Default::default()
+            }))
+        };
+        row.hardware = hardware(25, 6);
+        assert!(!update(Some(&frame), &row));
+        row.hardware = hardware(22, 0);
+        assert!(!update(Some(&frame), &row));
+        row.hardware = hardware(22, 6);
+        assert!(update(Some(&frame), &row));
+        assert!(!update(Some(&frame), &row));
+        assert_eq!(
+            mounts(&row)[Bone::LeftLowerLeg.index()].unwrap().model,
+            ImuModelKind::Wifi
+        );
+        row.identity = TrackerIdentity::Persistent(HardwareTrackerId::HidRadioV3 {
+            hardware_id: [1; 8],
+        });
+        assert!(update(None, &row));
+        assert!(!update(Some(&frame), &row));
+        row.assigned_bone = Some(Bone::RightLowerLeg);
+        assert!(update(Some(&frame), &row));
         let mut expected = [None; BONE_COUNT];
-        expected[Bone::LeftLowerLeg.index()] = Some(0.0);
+        expected[Bone::RightLowerLeg.index()] = Some(TrackerMount {
+            yaw_deg: 0.0,
+            model: ImuModelKind::Hid,
+        });
         assert_eq!(staged.as_ref().unwrap().mounts, expected);
 
         row.fallback_active = true;

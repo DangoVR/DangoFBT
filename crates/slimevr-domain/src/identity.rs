@@ -5,6 +5,13 @@ use std::net::Ipv6Addr;
 use std::num::NonZeroU64;
 use std::str::FromStr;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImuModelKind {
+    Wifi,
+    Generic,
+    Hid,
+}
+
 /// Durable tracker key persisted in `devices.json` (`udp:<mac_or_host>:<sensor>`,
 /// `hid:<addr>`, or `driver:<id>`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]

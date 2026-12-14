@@ -2,9 +2,9 @@
 
 use slimevr_domain::{BONE_COUNT, Bone};
 
-use crate::StagedSkeletonPose;
 use crate::camera::{REFERENCE_HEIGHT_M, stature_from_bones};
 use crate::math::{self, Vec3};
+use crate::{ImuModelKind, StagedSkeletonPose, TrackerMount, case_size_m};
 
 /// Path relative to the application asset root.
 pub const BODY_MODEL_PATH: &str = "models/skeleton/body.glb";
@@ -139,20 +139,15 @@ const fn color(srgb: [u8; 3], [r, g, b]: [f32; 3]) -> LineColor {
     }
 }
 
-// One lid, at most half of the side panels, both rims, two silhouette edges and two arrows.
 #[cfg(feature = "gpu")]
-pub(crate) const MAX_MOUNT_PRIMITIVES: usize = 4 * RIM_EDGES + 2 + 2 * 6;
+pub(crate) const MAX_MOUNT_PRIMITIVES: usize = 2 * 2 * 3;
 
 pub(crate) enum MountPrimitive {
-    Triangle([Vec3; 3]),
-    Stroke([Vec3; 2], f32),
+    Case(ImuModelKind, math::Mat4),
+    Stroke([Vec3; 2], f32, LineColor),
 }
 
 pub(crate) const MOUNT_OUTLINE_RADIUS: f32 = 2.15;
-const CASE_HALF_WIDTH: f32 = 0.0155;
-const CASE_HALF_HEIGHT: f32 = 0.020;
-const CASE_HALF_DEPTH: f32 = 0.0055;
-const CORNER_RADIUS: f32 = 0.005;
 const QUARTER_ARC: [[f32; 2]; 4] = [
     [1.0, 0.0],
     [0.866_025_4, 0.5],
@@ -161,7 +156,7 @@ const QUARTER_ARC: [[f32; 2]; 4] = [
 ];
 const RIM_EDGES: usize = 4 * QUARTER_ARC.len();
 
-fn case_rim(right: Vec3, up: Vec3) -> [Vec3; RIM_EDGES] {
+fn case_rim(right: Vec3, up: Vec3, w: f32, h: f32, radius: f32) -> [Vec3; RIM_EDGES] {
     std::array::from_fn(|i| {
         let corner = i / QUARTER_ARC.len();
         let [x, y] = QUARTER_ARC[i % QUARTER_ARC.len()];
@@ -170,12 +165,111 @@ fn case_rim(right: Vec3, up: Vec3) -> [Vec3; RIM_EDGES] {
         } else {
             [y, x]
         };
-        let dx = CASE_HALF_WIDTH - CORNER_RADIUS * (1.0 - x);
-        let dy = CASE_HALF_HEIGHT - CORNER_RADIUS * (1.0 - y);
+        let dx = w - radius * (1.0 - x);
+        let dy = h - radius * (1.0 - y);
         let dx = if matches!(corner, 1 | 2) { -dx } else { dx };
         let dy = if corner >= 2 { -dy } else { dy };
         math::add(math::scale(right, dx), math::scale(up, dy))
     })
+}
+
+/// Draw the visible shell in the software preview. The matrix maps local metres to world space.
+pub fn draw_tracker_case(
+    model: ImuModelKind,
+    matrix: [[f32; 4]; 4],
+    eye: Vec3,
+    mut draw: impl FnMut([Vec3; 3], [u8; 3]),
+) {
+    use math::{add, cross, dot, scale, sub};
+    let [right, up, outward, center] = matrix.map(|[x, y, z, _]| [x, y, z]);
+    let [w, h, d] = case_size_m(model).map(|n| n * 0.5);
+    let face = crate::case_face_srgb(model);
+    let radius = match model {
+        ImuModelKind::Wifi => 0.0045,
+        ImuModelKind::Generic => 0.0035,
+        ImuModelKind::Hid => 0.0025,
+    };
+    let rim = case_rim(right, up, w, h, radius);
+    let depth = scale(outward, d);
+    let front = add(center, depth);
+    let back = sub(center, depth);
+    let show_front = dot(sub(eye, front), outward) > 0.0;
+    let show_back = dot(sub(eye, back), outward) < 0.0;
+    let lid = if show_front { front } else { back };
+    const SHELL: [u8; 3] = [78, 83, 89];
+    for i in 0..RIM_EDGES {
+        let a = rim[i];
+        let b = rim[(i + 1) % RIM_EDGES];
+        if show_front || show_back {
+            draw(
+                [lid, add(lid, a), add(lid, b)],
+                if show_front { face } else { SHELL },
+            );
+        }
+        let normal = cross(sub(b, a), outward);
+        if dot(normal, sub(eye, add(center, a))) > 0.0 {
+            draw([add(front, a), add(front, b), add(back, a)], SHELL);
+            draw([add(back, a), add(front, b), add(back, b)], SHELL);
+        }
+    }
+    // Markings sit just above the surface for the depth-tested software rasterizer.
+    let mut quad = |mid, x, y, color| {
+        let [[a, b], [c, d]] = [sub(mid, y), add(mid, y)].map(|p| [sub(p, x), add(p, x)]);
+        draw([a, b, c], color);
+        draw([c, b, d], color);
+    };
+    let top = add(center, scale(up, h + 0.0001));
+    if dot(up, sub(eye, top)) > 0.0 {
+        quad(
+            add(top, scale(depth, 0.45)),
+            scale(right, 0.0043),
+            scale(outward, 0.0013),
+            [23, 26, 30],
+        );
+    }
+    if !show_front {
+        return;
+    }
+    let surface = add(front, scale(outward, 0.0001));
+    let point = |x, y| add(surface, add(scale(right, x), scale(up, y)));
+    quad(
+        point(0.0, 0.0045 - h),
+        scale(right, 0.0026),
+        scale(up, 0.0006),
+        [64, 224, 208],
+    );
+    match model {
+        ImuModelKind::Generic => {}
+        ImuModelKind::Hid => {
+            for (x, half) in [(-0.004, 0.003), (0.0, 0.0055), (0.004, 0.003)] {
+                quad(
+                    point(x, 0.0),
+                    scale(right, 0.001),
+                    scale(up, half),
+                    [99, 104, 109],
+                );
+            }
+        }
+        ImuModelKind::Wifi => {
+            let ink = [244, 246, 248];
+            quad(
+                point(0.0, -0.0045),
+                scale(right, 0.0013),
+                scale(up, 0.0013),
+                ink,
+            );
+            for r in [0.005, 0.009] {
+                for (sin, cos) in [(-0.54, 0.84), (0.0, 1.0), (0.54, 0.84)] {
+                    quad(
+                        point(r * sin, r * cos - 0.0045),
+                        scale(sub(scale(right, cos), scale(up, sin)), 0.3 * r),
+                        scale(add(scale(right, sin), scale(up, cos)), 0.00085),
+                        ink,
+                    );
+                }
+            }
+        }
+    }
 }
 
 struct MountPlacement {
@@ -187,7 +281,7 @@ struct MountPlacement {
 fn place_mount(
     pose: &StagedSkeletonPose,
     bone: Bone,
-    yaw_deg: f32,
+    mount: TrackerMount,
     p: &Proportions,
 ) -> MountPlacement {
     use Bone::*;
@@ -196,7 +290,8 @@ fn place_mount(
     let state = &pose.bones[bone.index()];
     let [right, up, back] = math::rotation_columns(state.output_orientation.xyzw());
     let span = sub(state.tail.0, state.head.0);
-    let (sin, cos) = yaw_deg.to_radians().sin_cos();
+    let half_depth = case_size_m(mount.model)[2] * 0.5;
+    let (sin, cos) = mount.yaw_deg.to_radians().sin_cos();
     if matches!(bone, LeftFoot | RightFoot) {
         // Output +Y points heelward, +Z down. The toe endpoint includes ankle
         // drop; the fitted foot's instep is 49 mm above it at 62% of the span.
@@ -210,7 +305,7 @@ fn place_mount(
         let heelward = sub(scale(up, rise), scale(back, slope));
         let outward = sub(scale(up, -slope), scale(back, rise));
         return MountPlacement {
-            center: add(contact, scale(outward, CASE_HALF_DEPTH)),
+            center: add(contact, scale(outward, half_depth)),
             outward,
             up: sub(scale(right, sin), scale(heelward, cos)),
         };
@@ -241,7 +336,7 @@ fn place_mount(
     };
     let anchor = add(state.head.0, scale(span, fraction));
     MountPlacement {
-        center: add(anchor, scale(outward, radius + CASE_HALF_DEPTH)),
+        center: add(anchor, scale(outward, radius + half_depth)),
         outward,
         up,
     }
@@ -251,15 +346,12 @@ pub(crate) fn draw_mounts(
     pose: &StagedSkeletonPose,
     height: f32,
     eye: Vec3,
-    mut draw: impl FnMut(MountPrimitive, LineColor),
+    mut draw: impl FnMut(MountPrimitive),
 ) {
-    use MountPrimitive::{Stroke, Triangle};
+    use MountPrimitive::{Case, Stroke};
     use math::{add, scale, sub};
 
     const INK: LineColor = color([12, 24, 40], [0.003_677, 0.009_134, 0.021_219]);
-    const LID: LineColor = color([232, 240, 248], [0.806_952, 0.871_367, 0.938_686]);
-    const SIDE: LineColor = color([97, 123, 155], [0.119_538, 0.198_069, 0.327_778]);
-    const END: LineColor = color([160, 185, 211], [0.351_533, 0.485_15, 0.651_406]);
     const UP: LineColor = color([74, 231, 255], [0.068_478, 0.799_103, 1.0]);
     const POINTER: LineColor = color([255, 209, 71], [1.0, 0.637_597, 0.063_01]);
     let mut proportions = None;
@@ -272,52 +364,11 @@ pub(crate) fn draw_mounts(
             up,
         } = place_mount(pose, bone, mount, p);
         let view = sub(eye, center);
-        let rim = case_rim(math::cross(up, outward), up);
-        let height = scale(up, CASE_HALF_HEIGHT);
-        let depth = scale(outward, CASE_HALF_DEPTH);
-        let facing = math::dot(view, outward);
-        let lid_visible = facing.abs() > CASE_HALF_DEPTH;
-        let near = add(center, scale(depth, facing.signum()));
-        let far = sub(center, scale(depth, facing.signum()));
-        let sides: [bool; RIM_EDGES] = std::array::from_fn(|i| {
-            let edge = sub(rim[(i + 1) % RIM_EDGES], rim[i]);
-            math::dot(math::cross(edge, outward), sub(view, rim[i])) > 0.0
-        });
-        for i in 0..RIM_EDGES {
-            let j = (i + 1) % RIM_EDGES;
-            let a = add(near, rim[i]);
-            let b = add(near, rim[j]);
-            if lid_visible {
-                draw(Triangle([near, a, b]), LID);
-            }
-            if sides[i] {
-                let edge = sub(rim[j], rim[i]);
-                let paint = if math::dot(edge, up).abs() > 0.5 * math::length(edge) {
-                    SIDE
-                } else {
-                    END
-                };
-                let c = add(far, rim[i]);
-                let d = add(far, rim[j]);
-                draw(Triangle([a, b, c]), paint);
-                draw(Triangle([c, b, d]), paint);
-            }
-        }
-        // Outline the silhouette, not the seams between curved side panels.
-        for i in 0..RIM_EDGES {
-            let j = (i + 1) % RIM_EDGES;
-            let a = add(near, rim[i]);
-            let c = add(far, rim[i]);
-            if lid_visible || sides[i] {
-                draw(Stroke([a, add(near, rim[j])], 0.8), INK);
-            }
-            if sides[i] {
-                draw(Stroke([c, add(far, rim[j])], 0.8), INK);
-            }
-            if sides[i] != sides[(i + RIM_EDGES - 1) % RIM_EDGES] {
-                draw(Stroke([a, c], 0.8), INK);
-            }
-        }
+        let [_, h, d] = case_size_m(mount.model);
+        let height = scale(up, h * 0.5);
+        let depth = scale(outward, d * 0.5);
+        let matrix = math::affine([math::cross(up, outward), up, outward], center);
+        draw(Case(mount.model, matrix));
 
         // Only the chevron width faces the viewer. Both vectors start on the case.
         let view = scale(view, math::length(view).max(0.001).recip());
@@ -330,7 +381,7 @@ pub(crate) fn draw_mounts(
             let wing = scale(math::cross(view, direction), 0.0125);
             for (color, radius) in [(INK, MOUNT_OUTLINE_RADIUS), (paint, 1.05)] {
                 for from in [start, sub(base, wing), add(base, wing)] {
-                    draw(Stroke([from, tip], radius), color);
+                    draw(Stroke([from, tip], radius, color));
                 }
             }
         }
@@ -632,53 +683,58 @@ mod tests {
     use crate::math::{assert_near, mul_vec4};
     use crate::test_pose::t_pose;
 
+    fn hid(yaw_deg: f32) -> TrackerMount {
+        TrackerMount {
+            yaw_deg,
+            model: ImuModelKind::Hid,
+        }
+    }
+
     #[test]
-    fn top_arrow_starts_at_the_midpoint_of_the_short_label_edge() {
-        use math::{add, cross, dot, scale, sub};
+    fn arrows_start_at_the_port_edge_and_front_of_each_case() {
+        use math::{add, dot, scale, sub};
         let mut pose = t_pose();
         let bone = Bone::LeftFoot;
-        pose.mounts[bone.index()] = Some(135.0);
         let p = Proportions::new(&pose, REFERENCE_HEIGHT_M);
-        let case = place_mount(&pose, bone, 135.0, &p);
-        let right = cross(case.up, case.outward);
-        let mut corners = [false; 4];
-        let mut half_width = 0.0_f32;
-        let mut half_height = 0.0_f32;
-        let mut arrow = None;
-        let eye = add(case.center, case.outward);
-        draw_mounts(
-            &pose,
-            REFERENCE_HEIGHT_M,
-            eye,
-            |primitive, paint| match primitive {
-                MountPrimitive::Triangle(points) => {
-                    for point in points {
-                        let delta = sub(point, case.center);
-                        let x = dot(delta, right);
-                        let y = dot(delta, case.up);
-                        half_width = half_width.max(x.abs());
-                        half_height = half_height.max(y.abs());
-                        if x.abs() > 0.0106 && y.abs() > 0.0151 {
-                            assert_near((x.abs() - 0.0105).hypot(y.abs() - 0.015), 0.005);
-                            corners[2 * usize::from(x > 0.0) + usize::from(y > 0.0)] = true;
-                        }
+        for model in [ImuModelKind::Wifi, ImuModelKind::Generic, ImuModelKind::Hid] {
+            let mount = TrackerMount {
+                yaw_deg: 135.0,
+                model,
+            };
+            pose.mounts[bone.index()] = Some(mount);
+            let case = place_mount(&pose, bone, mount, &p);
+            let [_, h, d] = case_size_m(model);
+            let mut arrows = Vec::new();
+            draw_mounts(
+                &pose,
+                REFERENCE_HEIGHT_M,
+                add(case.center, case.outward),
+                |primitive| match primitive {
+                    MountPrimitive::Case(kind, matrix) => {
+                        assert_eq!(kind, model);
+                        assert_eq!(
+                            matrix,
+                            math::affine(
+                                [math::cross(case.up, case.outward), case.up, case.outward],
+                                case.center
+                            )
+                        );
                     }
-                }
-                MountPrimitive::Stroke(points, _) if paint.srgb == [74, 231, 255] => {
-                    arrow.get_or_insert(points);
-                }
-                _ => {}
-            },
-        );
-        assert!(corners.into_iter().all(|rounded| rounded));
-        assert_near(half_width * 2.0, 0.031);
-        assert_near(half_height * 2.0, 0.040);
-        let [base, tip] = arrow.unwrap();
-        assert_near(
-            math::length(sub(base, add(case.center, scale(case.up, half_height)))),
-            0.0,
-        );
-        assert_near(dot(math::unit(sub(tip, base)), case.up), 1.0);
+                    MountPrimitive::Stroke(points, _, color) if color.srgb != [12, 24, 40] => {
+                        arrows.push(points)
+                    }
+                    _ => {}
+                },
+            );
+            for ([base, tip], dir, span) in [(arrows[0], case.up, h), (arrows[3], case.outward, d)]
+            {
+                assert_near(
+                    math::length(sub(base, add(case.center, scale(dir, span * 0.5)))),
+                    0.0,
+                );
+                assert_near(dot(math::unit(sub(tip, base)), dir), 1.0);
+            }
+        }
     }
 
     #[test]
@@ -694,7 +750,7 @@ mod tests {
             (LeftUpperArm, 90.0, [0.0, 1.0, 0.0]),
             (RightLowerArm, -90.0, [0.0, 1.0, 0.0]),
         ] {
-            let placement = place_mount(&pose, bone, yaw, &p);
+            let placement = place_mount(&pose, bone, hid(yaw), &p);
             assert_near(math::dot(placement.outward, expected), 1.0);
             let state = pose.bones[bone.index()];
             let mid = math::scale(math::add(state.head.0, state.tail.0), 0.5);
@@ -705,12 +761,12 @@ mod tests {
 
         let arm = LeftUpperArm.index();
         let before = pose;
-        pose.mounts[arm] = Some(90.0);
+        pose.mounts[arm] = Some(hid(90.0));
         assert!(!before.visually_matches(&pose));
         pose.bones[arm] = pose.bones[LeftUpperLeg.index()];
-        let lowered = place_mount(&pose, LeftUpperArm, 90.0, &p);
+        let lowered = place_mount(&pose, LeftUpperArm, hid(90.0), &p);
         assert_near(lowered.outward[0], -1.0);
-        let contact = lowered.center[0] + CASE_HALF_DEPTH;
+        let contact = lowered.center[0] + 0.005;
         assert_near(contact, pose.bones[arm].head.0[0] - 0.044);
     }
 
@@ -719,13 +775,13 @@ mod tests {
         use Bone::*;
         let pose = t_pose();
         let p = Proportions::new(&pose, REFERENCE_HEIGHT_M);
-        let chest = place_mount(&pose, UpperChest, 180.0, &p);
-        let belt = place_mount(&pose, Hip, 0.0, &p);
+        let chest = place_mount(&pose, UpperChest, hid(180.0), &p);
+        let belt = place_mount(&pose, Hip, hid(0.0), &p);
         assert!((-0.13..-0.12).contains(&chest.center[2]));
         assert!((0.075..0.09).contains(&belt.center[2]));
         assert!(belt.center[1] > pose.bones[Hip.index()].head.0[1]);
         for (bone, yaw) in [(LeftUpperLeg, 120.0), (RightUpperLeg, -120.0)] {
-            let thigh = place_mount(&pose, bone, yaw, &p);
+            let thigh = place_mount(&pose, bone, hid(yaw), &p);
             let state = pose.bones[bone.index()];
             let fraction = (state.head.0[1] - thigh.center[1]) / state.length.0;
             assert!((0.75..=0.80).contains(&fraction));
@@ -741,10 +797,10 @@ mod tests {
         let p = Proportions::new(&pose, REFERENCE_HEIGHT_M);
         for (bone, yaw) in [(LeftLowerLeg, 90.0), (RightLowerLeg, -90.0)] {
             let shin = pose.bones[bone.index()];
-            let strap = place_mount(&pose, bone, yaw, &p);
+            let strap = place_mount(&pose, bone, hid(yaw), &p);
             let above_ankle = strap.center[1] - shin.tail.0[1];
             assert!((0.09..0.11).contains(&above_ankle));
-            let contact = math::sub(strap.center, math::scale(strap.outward, CASE_HALF_DEPTH));
+            let contact = math::sub(strap.center, math::scale(strap.outward, 0.005));
             let outside = contact[0].abs() - shin.tail.0[0].abs();
             assert!((0.047..0.051).contains(&outside));
         }
@@ -757,8 +813,8 @@ mod tests {
         let bone = Bone::LeftFoot;
         let p = Proportions::new(&pose, REFERENCE_HEIGHT_M);
         pose.bones[bone.index()].tail.0[1] -= 0.08;
-        let standing = place_mount(&pose, bone, 180.0, &p);
-        let contact = sub(standing.center, scale(standing.outward, CASE_HALF_DEPTH));
+        let standing = place_mount(&pose, bone, hid(180.0), &p);
+        let contact = sub(standing.center, scale(standing.outward, 0.005));
         let toe = pose.bones[bone.index()].tail.0;
         assert_near(contact[1] - toe[1], 0.049);
         assert_near(contact[2] - toe[2], 0.0494);
@@ -766,7 +822,7 @@ mod tests {
         assert!(standing.outward[1] > 0.8 && standing.outward[2] < -0.5);
         assert_near(dot(standing.up, standing.outward), 0.0);
         for yaw in [0.0_f32, 90.0, -90.0, 135.0] {
-            let spun = place_mount(&pose, bone, yaw, &p);
+            let spun = place_mount(&pose, bone, hid(yaw), &p);
             assert_eq!(spun.center, standing.center);
             assert_eq!(spun.outward, standing.outward);
             assert_near(dot(spun.up, standing.outward), 0.0);
@@ -779,7 +835,7 @@ mod tests {
         state.tail.0 = roll(state.tail.0);
         state.output_orientation =
             slimevr_domain::Rotation::try_from_xyzw([1.0, 0.0, 0.0, 0.0]).unwrap();
-        let lying = place_mount(&pose, bone, 180.0, &p);
+        let lying = place_mount(&pose, bone, hid(180.0), &p);
         assert_near(dot(lying.outward, roll(standing.outward)), 1.0);
         assert_near(dot(lying.up, roll(standing.up)), 1.0);
         assert_near(math::length(sub(lying.center, roll(standing.center))), 0.0);

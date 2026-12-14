@@ -22,7 +22,7 @@ pub use event::{
     TrackerRestDetail, TrackerRestState, TrackerStatus, TransportOrigin,
 };
 pub use identity::{
-    ChannelIndex, DongleId, EphemeralOrigin, HardwareTrackerId, LiveChannel,
+    ChannelIndex, DongleId, EphemeralOrigin, HardwareTrackerId, ImuModelKind, LiveChannel,
     ParseHardwareTrackerIdError, SessionId, TrackerIdentity, TrackerKey,
 };
 

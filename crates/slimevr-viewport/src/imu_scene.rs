@@ -123,25 +123,19 @@ impl ImuArrow {
 }
 
 impl ImuTelemetryView {
-    /// Uses the selected asset scale and the fixed +90° X tilt before the tracker rotation.
+    /// The case axes match the sensor axes: +Y points to USB-C, +Z out of the face.
     #[must_use]
     pub fn model_instance(&self) -> ImuModelInstance {
-        let (asset_path, scale) = match self.model_kind {
-            ImuModelKind::OfficialTracker => ("models/tracker.gltf", 6.3),
-            ImuModelKind::Extension => ("models/extension.gltf", 6.3),
-            ImuModelKind::Butterfly => ("models/butterfly_slime.gltf", 10.0),
+        const UNITS_PER_METRE: f32 = 90.0;
+        let asset_path = match self.model_kind {
+            ImuModelKind::Wifi => "models/wifi_tracker.glb",
+            ImuModelKind::Generic => "models/virtual_tracker.glb",
+            ImuModelKind::Hid => "models/hid_tracker.glb",
         };
-        let [x, y, z] = self.orientation();
+        let axes = self.orientation().map(|v| math::scale(v, UNITS_PER_METRE));
         ImuModelInstance {
             asset_path,
-            model_matrix: math::affine(
-                [
-                    math::scale(x, scale),
-                    math::scale(z, scale),
-                    math::scale(y, -scale),
-                ],
-                [0.0; 3],
-            ),
+            model_matrix: math::affine(axes, [0.0; 3]),
         }
     }
 
@@ -219,7 +213,10 @@ pub fn build_imu_lines_into(telemetry: &ImuTelemetryView, lines: &mut Vec<LineSe
 }
 
 /// Builds the tracker-local XYZ axes and arrow shafts for the GPU renderer (which draws solid 3D cone heads).
-pub fn build_imu_shaft_lines_into(telemetry: &ImuTelemetryView, lines: &mut Vec<LineSegmentVertex>) {
+pub fn build_imu_shaft_lines_into(
+    telemetry: &ImuTelemetryView,
+    lines: &mut Vec<LineSegmentVertex>,
+) {
     const AXIS_COLORS: [[[f32; 4]; 2]; 3] = [
         [[1.0, 0.0, 0.0, 1.0], [1.0, 0.6, 0.0, 1.0]],
         [[0.0, 1.0, 0.0, 1.0], [0.6, 1.0, 0.0, 1.0]],
@@ -303,7 +300,7 @@ mod tests {
             rotation_xyzw: [0.0, 0.0, 0.0, 1.0],
             accel_mps2: [3.0, 4.0, 0.0],
             mag_ut: [-300.0, 0.0, 400.0],
-            model_kind: ImuModelKind::OfficialTracker,
+            model_kind: ImuModelKind::Wifi,
             show_accel: true,
             show_mag: true,
         }
@@ -329,15 +326,21 @@ mod tests {
     #[test]
     fn assets_axes_arrows_and_grid_match_imu_scene() {
         let mut telemetry = sample();
-        for (kind, asset, scale) in [
-            (ImuModelKind::OfficialTracker, "models/tracker.gltf", 6.3),
-            (ImuModelKind::Extension, "models/extension.gltf", 6.3),
-            (ImuModelKind::Butterfly, "models/butterfly_slime.gltf", 10.0),
+        let scale = telemetry.model_instance().model_matrix[0][0];
+        for (kind, asset) in [
+            (ImuModelKind::Wifi, "models/wifi_tracker.glb"),
+            (ImuModelKind::Generic, "models/virtual_tracker.glb"),
+            (ImuModelKind::Hid, "models/hid_tracker.glb"),
         ] {
             telemetry.model_kind = kind;
             let model = telemetry.model_instance();
             assert_eq!(model.asset_path, asset);
-            assert_eq!(model.model_matrix[1], [0.0, 0.0, scale, 0.0]);
+            assert_eq!(model.model_matrix[0], [scale, 0.0, 0.0, 0.0]);
+            assert_eq!(model.model_matrix[1], [0.0, scale, 0.0, 0.0]);
+            assert_eq!(model.model_matrix[2], [0.0, 0.0, scale, 0.0]);
+            let [_, height, depth] = crate::case_size_m(kind);
+            let fraction = 3.0_f32.sqrt() * height * scale / (14.0 - depth * scale);
+            assert!((0.35..0.7).contains(&fraction), "{kind:?}: {fraction}");
         }
         telemetry.rotation_xyzw = [0.0, 0.0, 1.0, 1.0];
         let mut lines = Vec::new();
@@ -345,6 +348,7 @@ mod tests {
         assert_eq!(lines.len(), 42);
         assert_near(lines[1].position[0], 0.0);
         assert_near(lines[1].position[1], 10.0);
+        assert_near(telemetry.model_instance().model_matrix[0][1] / scale, 1.0);
         assert_eq!(lines[7].color, ACCEL_COLOR);
         telemetry.show_accel = false;
         telemetry.mag_ut = [0.0; 3];

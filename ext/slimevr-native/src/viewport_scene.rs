@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use slimevr_domain::{
-    BONE_COUNT, Bone, BoneRegion, BoneState, HardwareTrackerId, Point, Rotation, SensorSpace,
-    SkeletonProportions, TrackerIdentity, TrackerKey, Vector, WorldSpace,
+    BONE_COUNT, Bone, BoneRegion, BoneState, Point, Rotation, SensorSpace, SkeletonProportions,
+    TrackerKey, Vector, WorldSpace,
 };
 use slimevr_host::{EngineHandle, TelemetrySample, TelemetryTopic};
 use slimevr_viewport::camera::OrbitCamera;
@@ -14,7 +14,7 @@ use slimevr_viewport::imu_scene::{
     ImuTelemetryView, build_imu_grid_into, build_imu_lines_into, imu_view_projection_matrix,
 };
 use slimevr_viewport::skeleton_scene::{
-    LineSegmentVertex, RigidPartInstance, build_skeleton_instances_into,
+    LineSegmentVertex, RigidPartInstance, build_skeleton_instances_into, draw_tracker_case,
 };
 use slimevr_viewport::{CameraPreset, ImuModelKind, SkeletonStyle, StagedSkeletonPose};
 
@@ -114,7 +114,7 @@ impl Default for Scene {
             is_imu: false,
             tracker: None,
             imu_model_override: None,
-            detected_imu_model: ImuModelKind::OfficialTracker,
+            detected_imu_model: ImuModelKind::Generic,
             imu_cursor: 0,
             imu_batch: Vec::new(),
             imu_sample: None,
@@ -131,14 +131,14 @@ impl Scene {
         let is_imu = next.scene == Some("imu");
         let tracker = next.tracker_key.and_then(parse_tracker_key);
         let model = match next.imu_model {
-            Some("Extension") => Some(ImuModelKind::Extension),
-            Some("Butterfly") => Some(ImuModelKind::Butterfly),
-            Some("OfficialTracker") => Some(ImuModelKind::OfficialTracker),
+            Some("Wifi") => Some(ImuModelKind::Wifi),
+            Some("Generic") => Some(ImuModelKind::Generic),
+            Some("Hid") => Some(ImuModelKind::Hid),
             _ => None,
         };
         if tracker != self.tracker {
             self.tracker = tracker;
-            self.detected_imu_model = ImuModelKind::OfficialTracker;
+            self.detected_imu_model = ImuModelKind::Generic;
             self.imu_cursor = 0;
             self.imu_sample = None;
             self.last_tick = None;
@@ -324,23 +324,23 @@ impl Scene {
         let Some(key) = self.tracker else {
             return false;
         };
-        let mut changed = false;
         let overview = engine.overview_snapshot();
-        if let Some(row) = overview.trackers.iter().find(|row| row.key == key) {
-            let detected = detect_imu_model(
-                row.hardware.as_deref().map(|hw| hw.board_type),
-                &row.identity,
-            );
-            changed = self.imu_model_override.is_none() && self.detected_imu_model != detected;
-            self.detected_imu_model = detected;
-            if let Some(rotation_xyzw) = row.rotation_xyzw.or_else(|| row.rotation_deg.map(xyzw)) {
-                changed |= self.stage_imu(ImuSample {
-                    rotation_xyzw,
-                    accel_mps2: row.accel_mps2.unwrap_or([0.0; 3]),
-                    mag_ut: row.mag_ut,
-                });
-                return changed;
-            }
+        let row = overview.trackers.iter().find(|row| row.key == key);
+        let detected = row.map_or(
+            ImuModelKind::Generic,
+            slimevr_state::TrackerSummary::model_kind,
+        );
+        let mut changed = self.imu_model_override.is_none() && self.detected_imu_model != detected;
+        self.detected_imu_model = detected;
+        if let Some(row) = row
+            && let Some(rotation_xyzw) = row.rotation_xyzw.or_else(|| row.rotation_deg.map(xyzw))
+        {
+            changed |= self.stage_imu(ImuSample {
+                rotation_xyzw,
+                accel_mps2: row.accel_mps2.unwrap_or([0.0; 3]),
+                mag_ut: row.mag_ut,
+            });
+            return changed;
         }
         self.imu_batch.clear();
         engine.read_telemetry_ring(
@@ -384,19 +384,6 @@ fn parse_tracker_key(value: &str) -> Option<TrackerKey> {
         slot: slot.parse().ok()?,
         generation: generation.parse().ok()?,
     })
-}
-
-fn detect_imu_model(board_type: Option<u16>, identity: &TrackerIdentity) -> ImuModelKind {
-    if matches!(board_type, Some(25 | 26)) {
-        return ImuModelKind::Butterfly;
-    }
-    if matches!(
-        identity,
-        TrackerIdentity::Persistent(HardwareTrackerId::Udp { sensor_index, .. }) if *sensor_index > 0
-    ) {
-        return ImuModelKind::Extension;
-    }
-    ImuModelKind::OfficialTracker
 }
 
 fn t_pose() -> StagedSkeletonPose {
@@ -490,9 +477,15 @@ impl FrameScratch {
         build_imu_lines_into(telemetry, &mut self.imu_lines);
         let mut raster = Raster::clear(target, frame, &mut self.depth);
         raster.lines(&projection, &self.imu_grid);
-        let model_to_clip = compose(&projection, &telemetry.model_instance().model_matrix);
-        let (contour, thickness, color) = imu_case(telemetry.model_kind);
-        raster.prism(&model_to_clip, &contour, thickness, color);
+        draw_tracker_case(
+            telemetry.model_kind,
+            telemetry.model_instance().model_matrix,
+            camera.position(),
+            |vertices, color| {
+                let clip = vertices.map(|[x, y, z]| transform(&projection, [x, y, z, 1.0]));
+                raster.triangle(clip, color);
+            },
+        );
         raster.lines(&projection, &self.imu_lines);
     }
 }
@@ -532,26 +525,6 @@ fn part_bounds(bone: Bone) -> [[i16; 3]; 2] {
         LeftMiddleIntermediate | RightMiddleIntermediate => [[-9, -21, -9], [9, 5, 9]],
         LeftLittleIntermediate | RightLittleIntermediate => [[-9, -15, -9], [9, 6, 9]],
         _ => [[-9, -18, -9], [9, 6, 9]],
-    }
-}
-
-fn imu_case(kind: ImuModelKind) -> ([[f32; 2]; 8], [f32; 2], [u8; 3]) {
-    match kind {
-        ImuModelKind::OfficialTracker => (
-            bevel(-0.37, 0.37, -0.26, 0.23),
-            [-0.11, 0.13],
-            [154, 32, 255],
-        ),
-        ImuModelKind::Extension => (
-            bevel(-0.16, 0.16, -0.18, 0.18),
-            [-0.045, 0.043],
-            [154, 32, 255],
-        ),
-        ImuModelKind::Butterfly => (
-            bevel(-0.086, 0.344, -0.137, 0.137),
-            [-0.022, 0.022],
-            [217, 1, 231],
-        ),
     }
 }
 
@@ -845,6 +818,25 @@ mod tests {
     }
 
     #[test]
+    fn software_imu_cases_show_the_cyan_light_below_center() {
+        let mut scene = Scene::default();
+        let target = preview_target_spec(256.0, 256.0, 1.0).unwrap();
+        for (name, model) in [
+            ("Wifi", ImuModelKind::Wifi),
+            ("Generic", ImuModelKind::Generic),
+            ("Hid", ImuModelKind::Hid),
+        ] {
+            scene.configure(&format!(r#"{{"scene":"imu","imuModel":"{name}"}}"#));
+            assert_eq!(scene.imu().unwrap().model_kind, model);
+            let frame = scene.draw_software(target);
+            let cyan = |&[r, g, b, a]: &[u8; 4]| a == 255 && r < 100 && g > 150 && b > 180;
+            let (top, bottom) = frame.pixels.as_chunks::<4>().0.split_at(256 * 128);
+            assert!(bottom.iter().any(cyan), "{name}");
+            assert!(!top.iter().any(cyan), "{name}");
+        }
+    }
+
+    #[test]
     fn software_draws_both_styles_and_clears_sensor_vectors_when_switching_tracker() {
         let mut scene = Scene::default();
         let target = preview_target_spec(192.0, 192.0, 1.0).unwrap();
@@ -853,8 +845,8 @@ mod tests {
         assert!(mesh.pixels.as_chunks::<4>().0.iter().any(|p| p[3] == 255));
         scene.configure(r#"{"styleMode":"lines"}"#);
         assert_ne!(mesh.pixels, scene.draw_software(target).pixels);
-        scene.configure(r#"{"scene":"imu","trackerKey":"1:1","imuModel":"Extension"}"#);
-        let extension = scene.draw_software(target);
+        scene.configure(r#"{"scene":"imu","trackerKey":"1:1","imuModel":"Wifi"}"#);
+        let wifi = scene.draw_software(target);
         let sample = ImuSample {
             rotation_xyzw: [0.0, 0.0, 0.0, 1.0],
             accel_mps2: [9.8, 0.0, 0.0],
@@ -862,11 +854,13 @@ mod tests {
         };
         assert!(scene.stage_imu(sample));
         assert!(!scene.stage_imu(sample));
-        assert_ne!(extension.pixels, scene.draw_software(target).pixels);
-        scene.configure(r#"{"scene":"imu","trackerKey":"1:2","imuModel":"Butterfly"}"#);
+        assert_ne!(wifi.pixels, scene.draw_software(target).pixels);
+        scene.configure(r#"{"scene":"imu","trackerKey":"1:2","imuModel":"Hid"}"#);
         let imu = scene.imu().unwrap();
         assert!(!imu.show_accel && !imu.show_mag);
-        assert_eq!(imu.model_kind, ImuModelKind::Butterfly);
-        assert_ne!(extension.pixels, scene.draw_software(target).pixels);
+        assert_eq!(imu.model_kind, ImuModelKind::Hid);
+        assert_ne!(wifi.pixels, scene.draw_software(target).pixels);
+        scene.configure(r#"{"scene":"imu","trackerKey":"1:2","imuModel":"auto"}"#);
+        assert_eq!(scene.imu().unwrap().model_kind, ImuModelKind::Generic);
     }
 }
