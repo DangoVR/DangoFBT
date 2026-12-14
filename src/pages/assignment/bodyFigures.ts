@@ -19,22 +19,22 @@ export function boneSide(bone: Bone): Side | undefined {
 function point(bone: Bone, x: number, y: number): Hotspot { return { bone, x, y }; }
 
 const center: readonly Region[] = [
-  { id: "head", label: "body_part-HEAD", points: [point("Head", 82, 35), point("Neck", 82, 80)] },
+  { id: "head", label: "body_part-HEAD", points: [point("Head", 82, 68), point("Neck", 82, 112)] },
   { id: "torso", label: "settings-routing-group-spine", points: [
-    point("UpperChest", 82, 105), point("LowerChest", 82, 120), point("UpperWaist", 82, 155),
-    point("LowerWaist", 82, 169), point("Hip", 82, 181),
+    point("UpperChest", 82, 130), point("LowerChest", 82, 148), point("UpperWaist", 82, 166),
+    point("LowerWaist", 82, 184), point("Hip", 82, 200),
   ] },
 ];
 
 const limbs = (side: Side): readonly Region[] => {
-  const x = (near: number) => side === "Left" ? 164 - near : near;
+  const x = (near: number) => side === "Left" ? 163 - near : near;
   return [
     { id: `${side}-arm`, label: "settings-routing-group-arms", side, points: [
-      point(`${side}Shoulder`, x(44), 90), point(`${side}UpperArm`, x(30), 140),
-      point(`${side}LowerArm`, x(20), 185), point(`${side}Hand`, x(15), 207),
+      point(`${side}Shoulder`, x(54), 126), point(`${side}UpperArm`, x(46), 162),
+      point(`${side}LowerArm`, x(32), 192), point(`${side}Hand`, x(20), 208),
     ] },
     { id: `${side}-leg`, label: "settings-routing-group-legs", side, points: [
-      point(`${side}UpperLeg`, x(63), 267), point(`${side}LowerLeg`, x(52), 355), point(`${side}Foot`, x(62), 372),
+      point(`${side}UpperLeg`, x(66), 266), point(`${side}LowerLeg`, x(65), 332), point(`${side}Foot`, x(67), 360),
     ] },
   ];
 };
@@ -45,17 +45,17 @@ export const bodyRegions = { center, left, right };
 
 const joints = ["Distal", "Intermediate", "Proximal"] as const;
 const fingers = [
-  { digit: "Index", marks: [[48.515, 95.633], [64.194, 132.218], [83.009, 169.847]] },
-  { digit: "Middle", marks: [[101.825, 72.636], [107.051, 120.72], [112.278, 164.62]] },
-  { digit: "Ring", marks: [[155.134, 83.09], [149.907, 125.944], [144.681, 168.802]] },
-  { digit: "Little", marks: [[205.318, 126.999], [191.729, 153.13], [180.231, 181.354]] },
+  { digit: "Index", marks: [[86, 60], [91, 102], [98, 146]] },
+  { digit: "Middle", marks: [[139, 46], [138, 92], [138, 140]] },
+  { digit: "Ring", marks: [[187, 64], [181, 106], [175, 150]] },
+  { digit: "Little", marks: [[227, 114], [217, 146], [207, 176]] },
 ] as const;
 
 const handRegions = (side: Side): readonly Region[] => [
-  { id: "hand", label: `body_part-${side.toUpperCase()}_HAND`, side, points: [point(`${side}Hand`, 132.138, 248.248)] },
+  { id: "hand", label: `body_part-${side.toUpperCase()}_HAND`, side, points: [point(`${side}Hand`, 138, 246)] },
   { id: "thumb", label: "onboarding-assign_trackers-finger-thumb", side, points: [
-    point(`${side}ThumbDistal`, 40.152, 182.392), point(`${side}ThumbProximal`, 54.786, 214.794),
-    point(`${side}ThumbMetacarpal`, 67.33, 240.93),
+    point(`${side}ThumbDistal`, 38, 168), point(`${side}ThumbProximal`, 52, 196),
+    point(`${side}ThumbMetacarpal`, 70, 232),
   ] },
   ...fingers.map((finger): Region => ({
     id: finger.digit,
@@ -69,10 +69,10 @@ const handRegions = (side: Side): readonly Region[] => [
 ];
 
 const footRegions = (side: Side): readonly Region[] => [
-  { id: "foot", label: `body_part-${side.toUpperCase()}_FOOT`, side, points: [point(`${side}Foot`, 63, 160)] },
+  { id: "foot", label: `body_part-${side.toUpperCase()}_FOOT`, side, points: [point(`${side}Foot`, 60, 175)] },
   { id: "toes", label: "onboarding-assign_trackers-tab-toes", side, points: [
-    point(`${side}BigToe`, 28.5, 299), point(`${side}IndexToe`, 53, 296.5), point(`${side}MiddleToe`, 70.5, 285),
-    point(`${side}RingToe`, 86, 281), point(`${side}LittleToe`, 101, 274),
+    point(`${side}BigToe`, 28, 294), point(`${side}IndexToe`, 54, 294), point(`${side}MiddleToe`, 70, 290),
+    point(`${side}RingToe`, 85, 282), point(`${side}LittleToe`, 99, 270),
   ] },
 ];
 

@@ -73,34 +73,34 @@ function bodySlots(
   const leftSide: Side = mirror ? "Left" : "Right";
   const rightSide: Side = mirror ? "Right" : "Left";
   const sideDotX = (side: Side, near: number) => {
-    const base = side === "Left" ? 164 - near : near;
+    const base = side === "Left" ? 163 - near : near;
     return mirror ? 163 - base : base;
   };
   const centerX = mirror ? 163 - 82 : 82;
   const all: BodySlotLayout[] = [
     // Left column (top to bottom)
-    { bone: "Head", col: "left", rawDotX: centerX, rawDotY: 35 },
-    { bone: "Neck", col: "left", rawDotX: centerX, rawDotY: 80 },
-    { bone: `${leftSide}Shoulder`, col: "left", rawDotX: sideDotX(leftSide, 44), rawDotY: 90 },
-    { bone: `${leftSide}UpperArm`, col: "left", rawDotX: sideDotX(leftSide, 30), rawDotY: 140 },
-    { bone: `${leftSide}LowerArm`, col: "left", rawDotX: sideDotX(leftSide, 20), rawDotY: 185 },
-    { bone: `${leftSide}Hand`, col: "left", rawDotX: sideDotX(leftSide, 15), rawDotY: 207 },
-    { bone: "Hip", col: "left", rawDotX: centerX, rawDotY: 181 },
-    { bone: `${leftSide}UpperLeg`, col: "left", rawDotX: sideDotX(leftSide, 63), rawDotY: 267 },
-    { bone: `${leftSide}LowerLeg`, col: "left", rawDotX: sideDotX(leftSide, 52), rawDotY: 355 },
-    { bone: `${leftSide}Foot`, col: "left", rawDotX: sideDotX(leftSide, 62), rawDotY: 372 },
+    { bone: "Head", col: "left", rawDotX: centerX, rawDotY: 68 },
+    { bone: "Neck", col: "left", rawDotX: centerX, rawDotY: 112 },
+    { bone: `${leftSide}Shoulder`, col: "left", rawDotX: sideDotX(leftSide, 54), rawDotY: 126 },
+    { bone: `${leftSide}UpperArm`, col: "left", rawDotX: sideDotX(leftSide, 46), rawDotY: 162 },
+    { bone: `${leftSide}LowerArm`, col: "left", rawDotX: sideDotX(leftSide, 32), rawDotY: 192 },
+    { bone: `${leftSide}Hand`, col: "left", rawDotX: sideDotX(leftSide, 20), rawDotY: 208 },
+    { bone: "Hip", col: "left", rawDotX: centerX, rawDotY: 200 },
+    { bone: `${leftSide}UpperLeg`, col: "left", rawDotX: sideDotX(leftSide, 66), rawDotY: 266 },
+    { bone: `${leftSide}LowerLeg`, col: "left", rawDotX: sideDotX(leftSide, 65), rawDotY: 332 },
+    { bone: `${leftSide}Foot`, col: "left", rawDotX: sideDotX(leftSide, 67), rawDotY: 360 },
     // Right column (top to bottom)
-    { bone: "UpperChest", col: "right", rawDotX: centerX, rawDotY: 105 },
-    { bone: "LowerChest", col: "right", rawDotX: centerX, rawDotY: 120 },
-    { bone: `${rightSide}Shoulder`, col: "right", rawDotX: sideDotX(rightSide, 44), rawDotY: 90 },
-    { bone: `${rightSide}UpperArm`, col: "right", rawDotX: sideDotX(rightSide, 30), rawDotY: 140 },
-    { bone: `${rightSide}LowerArm`, col: "right", rawDotX: sideDotX(rightSide, 20), rawDotY: 185 },
-    { bone: `${rightSide}Hand`, col: "right", rawDotX: sideDotX(rightSide, 15), rawDotY: 207 },
-    { bone: "UpperWaist", col: "right", rawDotX: centerX, rawDotY: 155 },
-    { bone: "LowerWaist", col: "right", rawDotX: centerX, rawDotY: 169 },
-    { bone: `${rightSide}UpperLeg`, col: "right", rawDotX: sideDotX(rightSide, 63), rawDotY: 267 },
-    { bone: `${rightSide}LowerLeg`, col: "right", rawDotX: sideDotX(rightSide, 52), rawDotY: 355 },
-    { bone: `${rightSide}Foot`, col: "right", rawDotX: sideDotX(rightSide, 62), rawDotY: 372 },
+    { bone: "UpperChest", col: "right", rawDotX: centerX, rawDotY: 130 },
+    { bone: "LowerChest", col: "right", rawDotX: centerX, rawDotY: 148 },
+    { bone: `${rightSide}Shoulder`, col: "right", rawDotX: sideDotX(rightSide, 54), rawDotY: 126 },
+    { bone: `${rightSide}UpperArm`, col: "right", rawDotX: sideDotX(rightSide, 46), rawDotY: 162 },
+    { bone: `${rightSide}LowerArm`, col: "right", rawDotX: sideDotX(rightSide, 32), rawDotY: 192 },
+    { bone: `${rightSide}Hand`, col: "right", rawDotX: sideDotX(rightSide, 20), rawDotY: 208 },
+    { bone: "UpperWaist", col: "right", rawDotX: centerX, rawDotY: 166 },
+    { bone: "LowerWaist", col: "right", rawDotX: centerX, rawDotY: 184 },
+    { bone: `${rightSide}UpperLeg`, col: "right", rawDotX: sideDotX(rightSide, 66), rawDotY: 266 },
+    { bone: `${rightSide}LowerLeg`, col: "right", rawDotX: sideDotX(rightSide, 65), rawDotY: 332 },
+    { bone: `${rightSide}Foot`, col: "right", rawDotX: sideDotX(rightSide, 67), rawDotY: 360 },
   ];
   if (showAll) return all;
   const visible = offeredParts ?? CORE_BODY_PARTS;
