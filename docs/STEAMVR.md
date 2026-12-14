@@ -6,7 +6,11 @@ Windows and Linux releases that support SteamVR will ship our Rust bindings prov
 
 Leave **Receive avatar information** on and **OSC trackers** off in **Settings → VRChat OSC** to use SteamVR trackers and see VRChat's avatar ID and eye height. Enable OSC in VRChat's Action Menu. If the avatar was already loaded, its ID may not appear until VRChat sends another change event.
 
-For **Distance between wrists**, enable **Allow Sending Head and Wrist VR Tracking OSC Data** under **Tracking & IK** in VRChat. The distance changes as you move your hands. It measures the straight line between the two reported wrists, not avatar arm span. A dash means there is no recent pair of wrist positions from the same client.
+Enable **Allow Sending Head and Wrist VR Tracking OSC Data** under **Tracking & IK** in VRChat. A dash means the corresponding tracking data is missing or stale.
+
+- **Headset height (tracking space)** is the headset's current Y coordinate. It measures height above the floor only if the tracking origin is on the floor.
+- **Distance between wrists** measures the straight line between the two tracked wrist positions, not the avatar's arm span.
+- **Avatar eye height (scaled)** reflects the avatar's current scale. Crouching lowers the headset reading without changing the avatar's scale.
 
 **Use OSC only** stops the driver's virtual trackers without disconnecting headset or controller input. **Use SteamVR only** stops OSC tracker output, including yaw alignment, without disabling avatar information. Both choices preserve per-bone assignments and VMC. In manual mode, check the assignments for the selected output.
 
