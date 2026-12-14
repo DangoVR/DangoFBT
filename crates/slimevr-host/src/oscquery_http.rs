@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use slimevr_protocol::osc::{mdns, oscquery, vrchat};
+use socket2::{Domain, Socket, Type};
 
 use crate::bridges::{HttpConnection, MAX_HTTP_REQUEST, VrchatOscSharedState, bind_tcp, serve_tcp};
 use crate::runtime::{Control, EngineHandle};
@@ -31,12 +32,21 @@ const NODE_TRACKER_HEAD_POSITION: &str =
 const NODE_TRACKER_HEAD: &str = r#"{"FULL_PATH":"/tracking/trackers/head","ACCESS":0,"CONTENTS":{"position":{"FULL_PATH":"/tracking/trackers/head/position","ACCESS":2,"TYPE":"fff"}}}"#;
 const NODE_TRACKERS: &str = r#"{"FULL_PATH":"/tracking/trackers","ACCESS":0,"CONTENTS":{"head":{"FULL_PATH":"/tracking/trackers/head","ACCESS":0,"CONTENTS":{"position":{"FULL_PATH":"/tracking/trackers/head/position","ACCESS":2,"TYPE":"fff"}}}}}"#;
 const NODE_TRACKING: &str = r#"{"FULL_PATH":"/tracking","ACCESS":0,"CONTENTS":{"vrsystem":{"FULL_PATH":"/tracking/vrsystem","ACCESS":0,"CONTENTS":{"head":{"FULL_PATH":"/tracking/vrsystem/head","ACCESS":0,"CONTENTS":{"pose":{"FULL_PATH":"/tracking/vrsystem/head/pose","ACCESS":2,"TYPE":"ffffff"}}},"leftwrist":{"FULL_PATH":"/tracking/vrsystem/leftwrist","ACCESS":0,"CONTENTS":{"pose":{"FULL_PATH":"/tracking/vrsystem/leftwrist/pose","ACCESS":2,"TYPE":"ffffff"}}},"rightwrist":{"FULL_PATH":"/tracking/vrsystem/rightwrist","ACCESS":0,"CONTENTS":{"pose":{"FULL_PATH":"/tracking/vrsystem/rightwrist/pose","ACCESS":2,"TYPE":"ffffff"}}}}},"trackers":{"FULL_PATH":"/tracking/trackers","ACCESS":0,"CONTENTS":{"head":{"FULL_PATH":"/tracking/trackers/head","ACCESS":0,"CONTENTS":{"position":{"FULL_PATH":"/tracking/trackers/head/position","ACCESS":2,"TYPE":"fff"}}}}}}}"#;
-const NODE_TREE: &str = r#"{"FULL_PATH":"/","ACCESS":0,"CONTENTS":{"tracking":{"FULL_PATH":"/tracking","ACCESS":0,"CONTENTS":{"vrsystem":{"FULL_PATH":"/tracking/vrsystem","ACCESS":0,"CONTENTS":{"head":{"FULL_PATH":"/tracking/vrsystem/head","ACCESS":0,"CONTENTS":{"pose":{"FULL_PATH":"/tracking/vrsystem/head/pose","ACCESS":2,"TYPE":"ffffff"}}},"leftwrist":{"FULL_PATH":"/tracking/vrsystem/leftwrist","ACCESS":0,"CONTENTS":{"pose":{"FULL_PATH":"/tracking/vrsystem/leftwrist/pose","ACCESS":2,"TYPE":"ffffff"}}},"rightwrist":{"FULL_PATH":"/tracking/vrsystem/rightwrist","ACCESS":0,"CONTENTS":{"pose":{"FULL_PATH":"/tracking/vrsystem/rightwrist/pose","ACCESS":2,"TYPE":"ffffff"}}}}},"trackers":{"FULL_PATH":"/tracking/trackers","ACCESS":0,"CONTENTS":{"head":{"FULL_PATH":"/tracking/trackers/head","ACCESS":0,"CONTENTS":{"position":{"FULL_PATH":"/tracking/trackers/head/position","ACCESS":2,"TYPE":"fff"}}}}}}}}}"#;
+const NODE_AVATAR_CHANGE: &str = r#"{"FULL_PATH":"/avatar/change","ACCESS":2,"TYPE":"s"}"#;
+const NODE_AVATAR_EYEHEIGHT: &str = r#"{"FULL_PATH":"/avatar/eyeheight","ACCESS":2,"TYPE":"f"}"#;
+const NODE_AVATAR: &str = r#"{"FULL_PATH":"/avatar","ACCESS":0,"CONTENTS":{"change":{"FULL_PATH":"/avatar/change","ACCESS":2,"TYPE":"s"},"eyeheight":{"FULL_PATH":"/avatar/eyeheight","ACCESS":2,"TYPE":"f"}}}"#;
+
+struct AddressSpace {
+    root: String,
+    avatar_info: bool,
+    tracking: bool,
+}
 
 pub(super) struct OscQuery {
     listener: TcpListener,
     osc_port: u16,
     discover: bool,
+    nodes: AddressSpace,
     mdns_available: bool,
     mdns: Option<MdnsResponder>,
 }
@@ -47,6 +57,8 @@ impl OscQuery {
         loopback_only: bool,
         discover: bool,
         logs: &ServerLogBuffer,
+        avatar_info: bool,
+        tracking: bool,
     ) -> io::Result<Self> {
         let listener = bind_tcp(0, loopback_only)?;
         let (mdns, mdns_available) = if loopback_only {
@@ -55,7 +67,6 @@ impl OscQuery {
             match MdnsResponder::bind(listener.local_addr()?.port(), osc_port) {
                 Ok(responder) => (Some(responder), true),
                 Err(error) => {
-                    // std cannot share UDP 5353 with an existing system mDNS daemon.
                     logs.warn("oscquery", format!("OSCQuery mDNS unavailable: {error}"));
                     (None, false)
                 }
@@ -66,6 +77,7 @@ impl OscQuery {
             osc_port,
             discover,
             mdns_available,
+            nodes: AddressSpace::new(avatar_info, tracking),
             mdns,
         })
     }
@@ -89,10 +101,12 @@ impl OscQuery {
             osc_port,
             discover,
             mdns_available: _,
+            nodes,
             mut mdns,
         } = self;
         let vrc_osc = engine.vrc_osc();
         if let Some(mdns) = &mdns {
+            vrc_osc.set_local_ip(mdns.services[0].service.address);
             mdns.publish(|service| &service.announcement);
             if discover {
                 mdns.send_osc_query();
@@ -116,7 +130,7 @@ impl OscQuery {
                 !stop.load(Ordering::Relaxed)
             },
             |mut connection| {
-                let _ = serve(&mut connection, osc_port);
+                let _ = serve(&mut connection, osc_port, &nodes);
             },
         );
         if let Some(mdns) = &mdns {
@@ -126,24 +140,46 @@ impl OscQuery {
     }
 }
 
-fn lookup_oscquery_node(raw_path: &str) -> Option<&'static str> {
-    let without_query = raw_path.split('?').next().unwrap_or(raw_path);
-    let trimmed = without_query.trim_end_matches('/');
-    let normalized = if trimmed.is_empty() { "/" } else { trimmed };
-    match normalized {
-        "/" => Some(NODE_TREE),
-        "/tracking" => Some(NODE_TRACKING),
-        "/tracking/vrsystem" => Some(NODE_VRSYSTEM),
-        "/tracking/vrsystem/head" => Some(NODE_HEAD),
-        "/tracking/vrsystem/head/pose" => Some(NODE_HEAD_POSE),
-        "/tracking/vrsystem/leftwrist" => Some(NODE_LEFT_WRIST),
-        "/tracking/vrsystem/leftwrist/pose" => Some(NODE_LEFT_WRIST_POSE),
-        "/tracking/vrsystem/rightwrist" => Some(NODE_RIGHT_WRIST),
-        "/tracking/vrsystem/rightwrist/pose" => Some(NODE_RIGHT_WRIST_POSE),
-        "/tracking/trackers" => Some(NODE_TRACKERS),
-        "/tracking/trackers/head" => Some(NODE_TRACKER_HEAD),
-        "/tracking/trackers/head/position" => Some(NODE_TRACKER_HEAD_POSITION),
-        _ => None,
+impl AddressSpace {
+    fn new(avatar_info: bool, tracking: bool) -> Self {
+        let root = [
+            r#"{"FULL_PATH":"/","ACCESS":0,"CONTENTS":{"#,
+            if avatar_info { r#""avatar":"# } else { "" },
+            if avatar_info { NODE_AVATAR } else { "" },
+            if avatar_info && tracking { "," } else { "" },
+            if tracking { r#""tracking":"# } else { "" },
+            if tracking { NODE_TRACKING } else { "" },
+            "}}",
+        ]
+        .concat();
+        Self {
+            root,
+            avatar_info,
+            tracking,
+        }
+    }
+
+    fn lookup(&self, raw_path: &str) -> Option<&str> {
+        let path = raw_path.split('?').next().unwrap_or(raw_path);
+        match path.trim_end_matches('/') {
+            "" => Some(&self.root),
+            "/avatar" if self.avatar_info => Some(NODE_AVATAR),
+            "/avatar/change" if self.avatar_info => Some(NODE_AVATAR_CHANGE),
+            "/avatar/eyeheight" if self.avatar_info => Some(NODE_AVATAR_EYEHEIGHT),
+            _ if !self.tracking => None,
+            "/tracking" => Some(NODE_TRACKING),
+            "/tracking/vrsystem" => Some(NODE_VRSYSTEM),
+            "/tracking/vrsystem/head" => Some(NODE_HEAD),
+            "/tracking/vrsystem/head/pose" => Some(NODE_HEAD_POSE),
+            "/tracking/vrsystem/leftwrist" => Some(NODE_LEFT_WRIST),
+            "/tracking/vrsystem/leftwrist/pose" => Some(NODE_LEFT_WRIST_POSE),
+            "/tracking/vrsystem/rightwrist" => Some(NODE_RIGHT_WRIST),
+            "/tracking/vrsystem/rightwrist/pose" => Some(NODE_RIGHT_WRIST_POSE),
+            "/tracking/trackers" => Some(NODE_TRACKERS),
+            "/tracking/trackers/head" => Some(NODE_TRACKER_HEAD),
+            "/tracking/trackers/head/position" => Some(NODE_TRACKER_HEAD_POSITION),
+            _ => None,
+        }
     }
 }
 
@@ -160,7 +196,11 @@ fn is_host_info_request(target: &str) -> bool {
             .any(|param| param == "HOST_INFO" || param.starts_with("HOST_INFO="))
 }
 
-fn serve(connection: &mut HttpConnection<'_>, osc_port: u16) -> io::Result<()> {
+fn serve(
+    connection: &mut HttpConnection<'_>,
+    osc_port: u16,
+    nodes: &AddressSpace,
+) -> io::Result<()> {
     let mut request = [0; MAX_HTTP_REQUEST];
     let request = connection.read_request(&mut request)?;
     let mut start = request
@@ -176,7 +216,7 @@ fn serve(connection: &mut HttpConnection<'_>, osc_port: u16) -> io::Result<()> {
             ("200 OK", info.as_str())
         }
         (Some("GET"), Some(target), Some("HTTP/1.1"), None) => {
-            if let Some(node) = lookup_oscquery_node(target) {
+            if let Some(node) = nodes.lookup(target) {
                 ("200 OK", node)
             } else {
                 ("404 Not Found", "{}")
@@ -228,17 +268,18 @@ fn instance_display_name(instance: &str) -> String {
     for service in [mdns::OSC_QUERY_SERVICE, mdns::OSC_UDP_SERVICE] {
         let suffix = format!(".{service}");
         if trimmed.len() > suffix.len()
-            && trimmed[trimmed.len() - suffix.len()..].eq_ignore_ascii_case(&suffix)
+            && let Some((name, tail)) = trimmed.split_at_checked(trimmed.len() - suffix.len())
+            && tail.eq_ignore_ascii_case(&suffix)
         {
-            return trimmed[..trimmed.len() - suffix.len()].to_owned();
+            return name.to_owned();
         }
     }
     trimmed.to_owned()
 }
 
 fn is_vrchat_client_name(name: &str) -> bool {
-    name.len() >= VRCHAT_CLIENT_PREFIX.len()
-        && name[..VRCHAT_CLIENT_PREFIX.len()].eq_ignore_ascii_case(VRCHAT_CLIENT_PREFIX)
+    name.get(..VRCHAT_CLIENT_PREFIX.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(VRCHAT_CLIENT_PREFIX))
 }
 
 pub(super) fn parse_host_info_osc_port(body: &str) -> Option<u16> {
@@ -354,7 +395,7 @@ impl MdnsDiscoveryCache {
                     if self.is_self(&key) {
                         continue;
                     }
-                    if is_oscjson && !is_vrchat_client_name(&instance_display_name(instance_id)) {
+                    if !is_vrchat_client_name(&instance_display_name(instance_id)) {
                         continue;
                     }
                     if record.ttl == 0 {
@@ -512,13 +553,21 @@ struct MdnsResponder {
 }
 
 impl MdnsResponder {
+    fn bind_shared(port: u16) -> io::Result<UdpSocket> {
+        let socket = Socket::new(Domain::IPV4, Type::DGRAM, None)?;
+        // VRChat, the system responder and other OSC apps share multicast port 5353.
+        socket.set_reuse_address(true)?;
+        socket.bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port).into())?;
+        Ok(socket.into())
+    }
+
     fn bind(http_port: u16, osc_port: u16) -> io::Result<Self> {
         let route = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
         route.connect(MULTICAST)?;
         let SocketAddr::V4(local) = route.local_addr()? else {
             return Err(io::Error::other("mDNS needs an IPv4 route"));
         };
-        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, mdns::PORT))?;
+        let socket = Self::bind_shared(mdns::PORT)?;
         socket.join_multicast_v4(&mdns::MULTICAST_ADDRESS, local.ip())?;
         socket.set_multicast_ttl_v4(255)?;
         socket.set_nonblocking(true)?;
@@ -629,6 +678,14 @@ mod tests {
     }
 
     #[test]
+    fn mdns_can_coexist_with_another_responder() {
+        let first = MdnsResponder::bind_shared(0).unwrap();
+        let addr = first.local_addr().unwrap();
+        let second = MdnsResponder::bind_shared(addr.port()).unwrap();
+        assert_eq!(second.local_addr().unwrap(), addr);
+    }
+
+    #[test]
     fn mdns_discovery_cache_resolves_multi_client_combined_and_split_records_and_ignores_self() {
         let vrc_osc = VrchatOscSharedState::default();
         vrc_osc.set_started(9001, "127.0.0.1:9000".parse().unwrap(), true);
@@ -640,6 +697,10 @@ mod tests {
             .unwrap();
         let own_records = mdns::decode_records(&own).unwrap();
         cache.process_records(&own_records, &vrc_osc, 100);
+        let other = test_service("其他应用 OSC", Ipv4Addr::LOCALHOST, 9001)
+            .announcement()
+            .unwrap();
+        cache.process_records(&mdns::decode_records(&other).unwrap(), &vrc_osc, 150);
         assert!(vrc_osc.snapshot_discovered_targets().is_empty());
 
         // Combined packet for client 1.
@@ -797,21 +858,46 @@ mod tests {
         assert!(is_host_info_request("/?HOST_INFO=1"));
         assert!(!is_host_info_request("/tracking?HOST_INFO"));
 
-        assert_eq!(lookup_oscquery_node("/"), Some(NODE_TREE));
-        assert_eq!(lookup_oscquery_node("/tracking"), Some(NODE_TRACKING));
-        assert_eq!(lookup_oscquery_node("/tracking/"), Some(NODE_TRACKING));
+        let nodes = AddressSpace::new(false, true);
+        assert_eq!(nodes.lookup("/tracking"), Some(NODE_TRACKING));
+        assert_eq!(nodes.lookup("/tracking/"), Some(NODE_TRACKING));
         assert_eq!(
-            lookup_oscquery_node("/tracking/vrsystem/head/pose"),
+            nodes.lookup("/tracking/vrsystem/head/pose"),
             Some(NODE_HEAD_POSE)
         );
         assert_eq!(
-            lookup_oscquery_node("/tracking/vrsystem/head/pose?VALUE"),
+            nodes.lookup("/tracking/vrsystem/head/pose?VALUE"),
             Some(NODE_HEAD_POSE)
         );
         assert_eq!(
-            lookup_oscquery_node("/tracking/trackers/head/position"),
+            nodes.lookup("/tracking/trackers/head/position"),
             Some(NODE_TRACKER_HEAD_POSITION)
         );
-        assert_eq!(lookup_oscquery_node("/tracking/unknown"), None);
+        assert_eq!(nodes.lookup("/tracking/unknown"), None);
+    }
+
+    #[test]
+    fn oscquery_advertises_only_enabled_write_only_inputs() {
+        for (avatar, tracking) in [(true, false), (false, true), (true, true), (false, false)] {
+            let nodes = AddressSpace::new(avatar, tracking);
+            let root = nodes.lookup("/").unwrap();
+            assert_eq!(root.contains("/avatar"), avatar);
+            assert_eq!(root.contains("/tracking"), tracking);
+            assert!(!root.contains("VALUE"));
+            assert_eq!(nodes.lookup("/avatar/"), avatar.then_some(NODE_AVATAR));
+            assert_eq!(nodes.lookup("/tracking").is_some(), tracking);
+            assert_eq!(
+                nodes.lookup("/tracking/vrsystem/head/pose").is_some(),
+                tracking
+            );
+            for (path, tag) in [("/avatar/change", "s"), ("/avatar/eyeheight", "f")] {
+                let leaf = format!(r#"{{"FULL_PATH":"{path}","ACCESS":2,"TYPE":"{tag}"}}"#);
+                assert_eq!(root.contains(&leaf), avatar);
+                assert_eq!(
+                    nodes.lookup(&format!("{path}?VALUE")),
+                    avatar.then_some(leaf.as_str())
+                );
+            }
+        }
     }
 }

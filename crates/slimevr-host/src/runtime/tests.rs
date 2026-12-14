@@ -350,6 +350,14 @@ mod osc_status_tests {
         let vrc_in = unused_udp_port();
         engine
             .submit(Command::SetEngineSetting {
+                key: "vrcAvatarInfo".into(),
+                json: "false".into(),
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+        engine
+            .submit(Command::SetEngineSetting {
                 key: "vrcPortIn".into(),
                 json: vrc_in.to_string().into(),
             })
@@ -367,13 +375,20 @@ mod osc_status_tests {
 
         let deadline = Instant::now() + Duration::from_secs(2);
         let mut snap = engine.vrchat_osc_status();
-        while Instant::now() < deadline && snap.oscquery_port.is_none() {
+        while Instant::now() < deadline
+            && (snap.oscquery_port.is_none() || snap.input_port != Some(vrc_in))
+        {
             thread::sleep(Duration::from_millis(10));
             snap = engine.vrchat_osc_status();
         }
         assert!(snap.enabled);
         assert_eq!(snap.oscquery_state, "searching");
         assert!(snap.discovered_targets.is_empty());
+        engine.record_vrc_osc_input(slimevr_domain::CaptureTime(engine.inner.control.now()));
+        let receiving = engine.vrchat_osc_status();
+        assert!(receiving.last_input_elapsed_ms.is_some());
+        assert_eq!(receiving.oscquery_state, "searching");
+        assert!(receiving.output_address.is_none());
 
         engine.vrc_osc().upsert_discovered_target(
             "VRChat-Client-A._osc._udp.local".into(),

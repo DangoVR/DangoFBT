@@ -1317,6 +1317,7 @@ impl World {
             self.profiles.settings.vmc_enabled() || self.connected(TransportOrigin::Vmc),
         );
         if driver_active
+            && self.profiles.settings.driver_tracker_output()
             && let Some(key) = self.trackers.assigned_to(Bone::Head)
             && self.inputs.get(&key).is_some_and(|input| {
                 input.origin == TransportOrigin::Driver && input.status().active().is_some()

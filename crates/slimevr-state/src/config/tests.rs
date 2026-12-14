@@ -72,6 +72,9 @@ fn desktop_settings_round_trip_preserves_unedited_fields() {
     let baseline = ui_fields(&profile);
     assert_eq!(baseline.len(), UI_FIELDS.len());
     assert_eq!(baseline["vrcOscQuery"].as_bool(), Some(true));
+    assert_eq!(baseline["vrcAvatarInfo"].as_bool(), Some(true));
+    assert_eq!(baseline["driverTrackerOutput"].as_bool(), Some(true));
+    assert!(!baseline.contains_key("vrcTrackerDestination"));
     assert_eq!(baseline["stepMountingAlgorithm"].as_str(), Some("quick"));
     for &(key, _, rule) in UI_FIELDS {
         let mut value = match rule {
@@ -105,6 +108,10 @@ fn desktop_settings_round_trip_preserves_unedited_fields() {
     let previous = profile.to_json();
     for (key, bad) in [
         ("vmcPortIn", "65536"),
+        ("vrcAvatarInfo", "1"),
+        ("driverTrackerOutput", r#""true""#),
+        ("vrcTrackerDestination", r#""both""#),
+        ("vrcTrackerDestination", "false"),
         ("floorClip", "42"),
         ("smoothingStrength", "-1"),
         ("mountingMethod", r#""back""#),
@@ -676,6 +683,37 @@ knownDevices:
 - 'aa:bb:cc:dd:ee:02'
 modelVersion: "14"
 "#;
+
+#[test]
+fn vrchat_bridge_separates_avatar_info_from_tracking_in_existing_profiles() {
+    let mut profile = SettingsProfile::from_json(
+        r#"{"version":2,"vrcOscConfig":{"enabled":true,"useManualNetwork":true},"driverConfig":{"enabled":false}}"#,
+    )
+    .unwrap();
+    assert!(profile.driver_tracker_output());
+    assert!(profile.vrchat_avatar_info());
+    for (info, tracking) in [(true, true), (false, true), (false, false), (true, false)] {
+        profile
+            .set_ui_value_json("vrcAvatarInfo", if info { "true" } else { "false" })
+            .unwrap();
+        profile.set_vrchat_osc_enabled(tracking);
+        let snapshot = PersistentSnapshot::from_profiles(
+            Revision(1),
+            GlobalConfig::default(),
+            profile.clone(),
+            UserProfile::default(),
+            DevicesConfig::default(),
+        );
+        assert_eq!(
+            snapshot.osc_bridges()[0].map(|bridge| bridge.mode),
+            (info || tracking).then_some(OscBridgeMode::VrChat {
+                oscquery: false,
+                avatar_info: info,
+                tracking,
+            })
+        );
+    }
+}
 
 #[test]
 fn legacy_v14_imports_rewrite_fields_once_and_does_not_change_yaml() {

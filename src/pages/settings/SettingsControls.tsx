@@ -254,7 +254,9 @@ export function SettingSwitch(props: {
   description?: JSX.Element;
   defaultValue?: boolean;
   disabled?: boolean;
+  onChange?: (checked: boolean) => void;
 }) {
+  const change = (next: boolean) => props.onChange ? props.onChange(next) : props.form.set(props.name, next);
   const checked = () => props.form.value(props.name) ?? false;
   const isDisabled = () => props.disabled || props.form.disabled(props.name);
   const modified = () => props.defaultValue !== undefined && props.form.value(props.name) !== undefined && checked() !== props.defaultValue;
@@ -269,13 +271,13 @@ export function SettingSwitch(props: {
       resetControl={props.defaultValue !== undefined ? (
         <SettingResetButton
           modified={modified()} disabled={isDisabled()} label={props.form.resetLabel()}
-          onReset={() => props.form.set(props.name, props.defaultValue!)}
+          onReset={() => change(props.defaultValue!)}
         />
       ) : undefined}
     >
       <Switch
         accessibilityLabel={props.label} accessibilityDescribedBy={descriptionRef()} checked={checked()} disabled={isDisabled()}
-        onChange={({ checked: next }) => props.form.set(props.name, next)}
+        onChange={({ checked: next }) => change(next)}
       />
     </SettingsField>
   );

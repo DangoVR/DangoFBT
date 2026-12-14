@@ -106,6 +106,39 @@ fn automatic_priority_tracks_live_outputs_and_leaves_mandatory_outputs_independe
 }
 
 #[test]
+fn manual_overlap_requires_a_shared_supported_bone_even_when_outputs_are_off() {
+    let mut profile = SettingsProfile::from_json(
+        r#"{
+            "driverConfig":{"trackerOutput":false},
+            "boneRoutingConfig":{"automatic":false,"manualRoutes":{
+                "HEAD":["DRIVER","VRC_OSC"],"HIP":["DRIVER"],"LEFT_FOOT":["VRC_OSC"]
+            }}
+        }"#,
+    )
+    .unwrap();
+    assert!(!profile.manual_tracker_overlap());
+    assert!(profile.set_manual_routing(&[Hip], VrChat, true));
+    assert!(profile.manual_tracker_overlap());
+    assert_eq!(
+        profile.effective_routes(0, true, true, true)[Hip.index()],
+        ROUTE_VRCHAT | ROUTE_VMC
+    );
+    profile
+        .set_ui_value_json("automaticRouting", "true")
+        .unwrap();
+    assert!(profile.manual_tracker_overlap());
+    let tracked = 1 << Hip.index();
+    assert_eq!(
+        profile.routing_matrix(tracked, true, true, false)[Hip.index()],
+        [Off, On, Required]
+    );
+    assert_eq!(
+        profile.effective_routes(tracked, true, true, false)[Hip.index()],
+        ROUTE_VRCHAT
+    );
+}
+
+#[test]
 fn manual_edits_keep_conflicting_outputs_and_skip_unsupported_or_required_cells() {
     let mut profile = SettingsProfile::default();
     profile

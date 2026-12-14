@@ -122,10 +122,6 @@ const CANDIDATES: [(Bone, u64); 8] = [
     ),
 ];
 
-fn active_outputs(driver: bool, vrc: bool, vmc: bool) -> u8 {
-    (u8::from(driver) * ROUTE_DRIVER) | (u8::from(vrc) * ROUTE_VRCHAT) | (u8::from(vmc) * ROUTE_VMC)
-}
-
 fn output_name(output: RoutingOutput) -> &'static str {
     match output {
         Driver => "DRIVER",
@@ -156,6 +152,10 @@ impl SettingsProfile {
 
     pub fn driver_enabled(&self) -> bool {
         self.flag("driverConfig", "enabled")
+    }
+
+    pub fn driver_tracker_output(&self) -> bool {
+        self.flag("driverConfig", "trackerOutput")
     }
 
     pub fn driver_send_velocity(&self) -> bool {
@@ -279,6 +279,12 @@ impl SettingsProfile {
         self.route_entries().collect()
     }
 
+    pub fn manual_tracker_overlap(&self) -> bool {
+        const BOTH: u8 = ROUTE_DRIVER | ROUTE_VRCHAT;
+        self.route_entries()
+            .any(|(bone, bits)| bits & ACCEPTED[bone.index()] & BOTH == BOTH)
+    }
+
     /// Edits one output without clearing picks for another, even when both reach VRChat.
     pub fn set_manual_routing(
         &mut self,
@@ -334,6 +340,12 @@ impl SettingsProfile {
         changed
     }
 
+    fn active_outputs(&self, driver: bool, vrc: bool, vmc: bool) -> u8 {
+        (u8::from(driver && self.driver_tracker_output()) * ROUTE_DRIVER)
+            | (u8::from(vrc) * ROUTE_VRCHAT)
+            | (u8::from(vmc) * ROUTE_VMC)
+    }
+
     fn requested_routes(&self, tracked: u64, active: u8) -> [u8; BONE_COUNT] {
         let mut routes = [0; BONE_COUNT];
         if self.automatic_routing() {
@@ -373,7 +385,7 @@ impl SettingsProfile {
         vrc_active: bool,
         vmc_active: bool,
     ) -> [u8; BONE_COUNT] {
-        let active = active_outputs(driver_active, vrc_active, vmc_active);
+        let active = self.active_outputs(driver_active, vrc_active, vmc_active);
         if active == 0 {
             return [0; BONE_COUNT];
         }
@@ -393,7 +405,7 @@ impl SettingsProfile {
         vrc_active: bool,
         vmc_active: bool,
     ) -> [[RoutingCell; 3]; BONE_COUNT] {
-        let active = active_outputs(driver_active, vrc_active, vmc_active);
+        let active = self.active_outputs(driver_active, vrc_active, vmc_active);
         let routes = self.requested_routes(tracked_physical_bones, active);
         std::array::from_fn(|i| {
             OUTPUTS.map(|output| {

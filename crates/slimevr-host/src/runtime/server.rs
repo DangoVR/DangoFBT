@@ -354,6 +354,7 @@ impl RunningServer {
                 )),
                 telemetry: Mutex::new(BTreeMap::new()),
                 tickets: Mutex::new(BTreeMap::new()),
+                force_oscquery: options.enable_oscquery,
                 oscquery_addr: Mutex::new(None),
                 vrc_osc: bridges::VrchatOscSharedState::default(),
                 vmc: bridges::VmcSharedState::default(),
@@ -514,7 +515,6 @@ impl RunningServer {
     ) -> HostResult<()> {
         let mut supervisor = BridgeSupervisor {
             engine: self.handle(),
-            force_oscquery: options.enable_oscquery,
             previous: None,
             active: [None, None],
         };
@@ -601,7 +601,15 @@ impl RunningServer {
         input: SocketAddr,
         output: SocketAddr,
     ) -> HostResult<SocketAddr> {
-        self.start_pose_bridge(OscBridgeMode::VrChat { oscquery: false }, input, output)
+        self.start_pose_bridge(
+            OscBridgeMode::VrChat {
+                oscquery: false,
+                avatar_info: false,
+                tracking: true,
+            },
+            input,
+            output,
+        )
     }
 
     /// Adds a VMC input listener and pose sender. Returns the bound input address.

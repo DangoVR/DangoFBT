@@ -47,7 +47,7 @@ const SETTINGS_DEFAULTS: &str = r#"{
     "trackersConfig": {"trackerPort":6969,"globalMagEnabled":false,"timeoutDelay":15.0},
     "hidConfig": {"trackersOverHid":false},
     "boneRoutingConfig": {"automatic":true,"fallbackTracking":true,"manualRoutes":null},
-    "driverConfig": {"enabled":true,"sendVelocity":false,"keepOutputOnExit":false,"controllerTrackingFallback":false,"controllerTrackingFallbackPoseDeadzone":0.2,"controllerTrackingFallbackInterpolation":true,"controllerTrackingFallbackInterpolationRange":0.5},
+    "driverConfig": {"enabled":true,"trackerOutput":true,"sendVelocity":false,"keepOutputOnExit":false,"controllerTrackingFallback":false,"controllerTrackingFallbackPoseDeadzone":0.2,"controllerTrackingFallbackInterpolation":true,"controllerTrackingFallbackInterpolationRange":0.5},
     "trackerActionConfig": {
         "yawResetAction":{"enabled":true,"delay":0.2,"bodyPart":"UPPER_CHEST","method":"BOTH","taps":2},
         "fullResetAction":{"enabled":true,"delay":1.4,"bodyPart":"LEFT_UPPER_LEG","method":"BOTH","taps":3},
@@ -68,7 +68,7 @@ const SETTINGS_DEFAULTS: &str = r#"{
         "kneeAlignment":{"separationDeg":0.0,"standingLeftDeg":0.0,"standingRightDeg":0.0,"bentLeftDeg":0.0,"bentRightDeg":0.0},
         "constraintMode":"ANATOMICAL"
     },
-    "vrcOscConfig": {"enabled":false,"useManualNetwork":false,"portIn":9001,"portOut":9000,"address":"127.0.0.1"},
+    "vrcOscConfig": {"enabled":false,"avatarInfo":true,"useManualNetwork":false,"portIn":9001,"portOut":9000,"address":"127.0.0.1"},
     "vmcConfig": {"enabled":false,"portIn":39540,"portOut":39539,"address":"127.0.0.1","mirrorTracking":false,"anchorAtHips":true,"vrmJson":null},
     "continuousCalibrationConfig": {"enabled":false}
 }"#;
@@ -156,6 +156,9 @@ impl SettingsProfile {
     }
     pub fn set_continuous_calibration_enabled(&mut self, enabled: bool) {
         self.set_field("continuousCalibrationConfig", "enabled", enabled.into());
+    }
+    pub fn vrchat_avatar_info(&self) -> bool {
+        self.flag("vrcOscConfig", "avatarInfo")
     }
     pub fn vrchat_osc_enabled(&self) -> bool {
         self.flag("vrcOscConfig", "enabled")

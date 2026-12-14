@@ -161,6 +161,57 @@ fn physical_shin_routes_a_foot_to_the_highest_priority_connected_output() {
 }
 
 #[test]
+fn switching_tracker_destination_keeps_driver_input_and_manual_picks() {
+    let mut rig = Rig::new();
+    let settings = SettingsProfile::from_json(
+        r#"{
+            "driverConfig":{"enabled":false,"controllerTrackingFallback":true},
+            "vmcConfig":{"enabled":true},
+            "boneRoutingConfig":{"automatic":false,"manualRoutes":{"HIP":["VRC_OSC","DRIVER"]}}
+        }"#,
+    )
+    .unwrap();
+    rig.core
+        .register_settings_profile("manual".into(), settings);
+    rig.advance(
+        0,
+        [
+            command(1, Command::SwitchSettingsProfile("manual".into())),
+            open(channel(1, 0), TransportOrigin::Driver),
+        ],
+    );
+    assert_eq!(rig.route(Bone::Hip), ROUTE_VMC);
+    assert_eq!(rig.route(Bone::LeftBigToe), ROUTE_VMC);
+    let destination = |json: &str| Command::SetEngineSetting {
+        key: "vrcTrackerDestination".into(),
+        json: json.into(),
+    };
+    let out = rig.edit(2, destination(r#""driver""#));
+    assert!(saved(&out).settings().driver_enabled());
+    assert_eq!(rig.route(Bone::Hip), ROUTE_DRIVER | ROUTE_VMC);
+    let out = rig.edit(4, destination(r#""vrchat""#));
+    let settings = saved(&out).settings();
+    assert!(settings.driver_enabled());
+    assert!(settings.driver_controller_tracking_fallback());
+    assert!(settings.vrchat_avatar_info());
+    assert!(rig.core.calibration_status().driver_connected);
+    assert_eq!(
+        settings.manual_routes()[&Bone::Hip],
+        ROUTE_DRIVER | ROUTE_VRCHAT
+    );
+    assert_eq!(rig.route(Bone::Hip), ROUTE_VRCHAT | ROUTE_VMC);
+    assert_eq!(rig.route(Bone::LeftBigToe), ROUTE_VRCHAT | ROUTE_VMC);
+    rig.edit(6, flag("driverTrackerOutput", true));
+    assert_eq!(
+        rig.route(Bone::Hip),
+        ROUTE_DRIVER | ROUTE_VRCHAT | ROUTE_VMC
+    );
+    rig.edit(8, destination(r#""driver""#));
+    assert_eq!(rig.route(Bone::Hip), ROUTE_DRIVER | ROUTE_VMC);
+    assert_eq!(rig.route(Bone::LeftBigToe), ROUTE_VMC);
+}
+
+#[test]
 fn settings_switch_and_manual_edits_republish_routes_without_tracker_events() {
     let mut rig = Rig::new();
     let manual = SettingsProfile::from_json(

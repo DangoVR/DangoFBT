@@ -130,9 +130,11 @@ pub struct DiscoveredOscQueryTarget {
 }
 
 /// Live VRChat OSC bridge status snapshot for the VRChat OSC settings page and checklist.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct VrchatOscStatusSnapshot {
     pub enabled: bool,
+    pub avatar_id: Option<String>,
+    pub avatar_eye_height_m: Option<f32>,
     pub input_state: &'static str,
     pub input_port: Option<u16>,
     pub input_error: Option<String>,

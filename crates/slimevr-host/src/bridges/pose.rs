@@ -51,7 +51,15 @@ impl PoseBridge {
         output: SocketAddr,
         vrm: Option<Arc<VrmOffsets>>,
     ) -> io::Result<Self> {
-        let socket = UdpSocket::bind(input)?;
+        let socket = match UdpSocket::bind(input) {
+            Err(error)
+                if error.kind() == io::ErrorKind::AddrInUse
+                    && matches!(protocol, OscBridgeMode::VrChat { oscquery: true, .. }) =>
+            {
+                UdpSocket::bind((input.ip(), 0))?
+            }
+            result => result?,
+        };
         socket.set_read_timeout(Some(BRIDGE_INTERVAL))?;
         Ok(Self {
             protocol,
@@ -72,6 +80,20 @@ impl PoseBridge {
         control: &Control,
         stop: &AtomicBool,
     ) -> io::Result<()> {
+        let mut peers = HashMap::new();
+        let mut rx = vec![0; 65_536];
+        if matches!(
+            self.protocol,
+            OscBridgeMode::VrChat {
+                tracking: false,
+                ..
+            }
+        ) {
+            while !control.is_stopping() && !stop.load(Ordering::Relaxed) {
+                self.poll_incoming(&mut rx, &mut peers, engine, &ingress)?;
+            }
+            return Ok(());
+        }
         let (mut topology, mut updates) = engine.subscribe_topology();
         let mut last_sequence = 0;
         let mut last_reset_seq = engine
@@ -79,8 +101,6 @@ impl PoseBridge {
             .last_reset
             .map_or(0, |reset| reset.seq);
         let mut next_send = Instant::now();
-        let mut peers = HashMap::new();
-        let mut rx = vec![0; 65_536];
         let mut tx = Vec::with_capacity(8192);
         if matches!(self.protocol, OscBridgeMode::Vmc { .. }) {
             self.send_vmc_init_request(engine);
@@ -107,7 +127,7 @@ impl PoseBridge {
                 };
             }
             let active_target = match self.protocol {
-                OscBridgeMode::VrChat { oscquery: true } => engine.vrchat_osc_output(),
+                OscBridgeMode::VrChat { oscquery: true, .. } => engine.vrchat_osc_output(),
                 _ => Some(self.output),
             };
             self.maybe_send_vrchat_reset_align(engine, active_target, &mut last_reset_seq, &mut tx);
@@ -151,8 +171,18 @@ impl PoseBridge {
                 let at = ingress.now();
                 if let Ok(packet) = osc::decode(&rx[..len]) {
                     let vmc_scale = match self.protocol {
-                        OscBridgeMode::VrChat { .. } => {
+                        OscBridgeMode::VrChat {
+                            avatar_info,
+                            tracking,
+                            ..
+                        } => {
                             engine.record_vrc_osc_input(at);
+                            if avatar_info {
+                                engine.vrc_osc().ingest_avatar(address, &packet);
+                            }
+                            if !tracking {
+                                return Ok(true);
+                            }
                             1.0
                         }
                         OscBridgeMode::Vmc { .. } => {
@@ -219,6 +249,9 @@ impl PoseBridge {
         last_sequence: &mut u64,
         tx: &mut Vec<u8>,
     ) -> io::Result<()> {
+        let Some(target) = active_target else {
+            return Ok(());
+        };
         // Stage quickly, then encode and send with no pin held by the adapter.
         let Some(frame) = engine.with_latest_pose(|frame| {
             frame
@@ -231,9 +264,6 @@ impl PoseBridge {
             return Ok(());
         };
         *last_sequence = frame.sequence;
-        let Some(target) = active_target else {
-            return Ok(());
-        };
         let user_height = match self.protocol {
             OscBridgeMode::Vmc { .. } => engine.persistent_snapshot().user().user_height,
             OscBridgeMode::VrChat { .. } => 0.0,

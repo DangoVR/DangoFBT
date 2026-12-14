@@ -183,6 +183,7 @@ interface EngineSettingsSnapshot {
   mutedChecklist: readonly ChecklistStepId[];
   shortcuts?: readonly RawShortcut[];
   routing?: RoutingMatrix | null;
+  manualTrackerOverlap?: boolean;
   driverBindings?: "connected" | "waiting" | "disabled" | "unavailable";
   driverFallbackStatus?: DriverFallbackStatus | null;
   vrcOscStatus?: VrcOscStatus | null;
@@ -776,6 +777,11 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     }),
     setShortcutRecording: adapter.onShortcutRecordingChange,
     routing: () => engine().routing ?? null,
+    manualTrackerOverlap: () => engine().manualTrackerOverlap === true,
+    async selectTrackerOutput(output, epoch) {
+      if (epoch !== adapter.store.profileEpoch()) throw new Error("The active profile changed.");
+      applySnapshot(await adapter.setEngineSetting("vrcTrackerDestination", output), epoch);
+    },
     setRouting: adapter.setBoneRouting && (async (bones, output, enabled, epoch) => {
       if (epoch === null || epoch !== adapter.store.profileEpoch()) {
         throw new Error("The active profile changed.");

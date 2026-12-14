@@ -1057,7 +1057,8 @@ pub enum DriverMessage<'a> {
         tracker_id: u16,
     },
     SkeletonUpdate {
-        pose: &'a PoseFrame,
+        /// Absent for controller fallback without virtual tracker output.
+        pose: Option<&'a PoseFrame>,
         mask: BoneMask,
         sync: Option<SkeletonSyncMeta>,
         /// Pure-IMU un-leaded FK hand poses (`[LeftHand, RightHand]`) sent in a dedicated
@@ -2121,11 +2122,13 @@ fn encode_driver_headers(b: &mut FbBuilder, messages: &[DriverOutgoing<'_>]) -> 
                 } => {
                     let mut bones = [0usize; slimevr_domain::BONE_COUNT];
                     let mut count = 0;
-                    for bone in Bone::ALL {
-                        if let Some(part) = WireVersion::Rewrite.body_part(bone) {
-                            bones[count] =
-                                encode_masked_bone(b, part, &pose.bones[bone.index()], mask);
-                            count += 1;
+                    if let Some(pose) = pose {
+                        for bone in Bone::ALL {
+                            if let Some(part) = WireVersion::Rewrite.body_part(bone) {
+                                bones[count] =
+                                    encode_masked_bone(b, part, &pose.bones[bone.index()], mask);
+                                count += 1;
+                            }
                         }
                     }
                     let bones = Ref(b.vector(&bones[..count]));
@@ -3374,7 +3377,7 @@ mod tests {
             DriverOutgoing {
                 reply_to: None,
                 message: DriverMessage::SkeletonUpdate {
-                    pose: &pose,
+                    pose: Some(&pose),
                     mask,
                     sync: None,
                     fallback_hands: [None; 2],
@@ -3772,7 +3775,7 @@ mod tests {
         let encoded_full = encode_driver_messages(&[DriverOutgoing {
             reply_to: None,
             message: DriverMessage::SkeletonUpdate {
-                pose: &pose,
+                pose: Some(&pose),
                 mask: full_mask,
                 sync: None,
                 fallback_hands: [None; 2],
@@ -3803,7 +3806,7 @@ mod tests {
         let encoded_no_vel = encode_driver_messages(&[DriverOutgoing {
             reply_to: None,
             message: DriverMessage::SkeletonUpdate {
-                pose: &pose,
+                pose: Some(&pose),
                 mask: no_vel_mask,
                 sync: None,
                 fallback_hands: [None; 2],
@@ -4445,7 +4448,7 @@ mod tests {
             DriverOutgoing {
                 reply_to: None,
                 message: DriverMessage::SkeletonUpdate {
-                    pose: &pose,
+                    pose: Some(&pose),
                     mask: BoneMask::all(),
                     sync: Some(sync),
                     fallback_hands: [Some(pose.bones[Bone::LeftHand.index()]), None],
@@ -4480,5 +4483,20 @@ mod tests {
             }
             other => panic!("expected SkeletonUpdate, got {other:?}"),
         }
+
+        let fallback_only = encode_driver_messages(&[DriverOutgoing {
+            reply_to: None,
+            message: DriverMessage::SkeletonUpdate {
+                pose: None,
+                mask: BoneMask::all(),
+                sync: Some(sync),
+                fallback_hands: [Some(pose.bones[Bone::LeftHand.index()]), None],
+            },
+        }]);
+        let decoded = decode_driver_messages(&fallback_only).unwrap();
+        assert!(
+            matches!(&decoded[0].message, DecodedDriverMessage::SkeletonUpdate { bones, sync: Some(meta), fallback_hands }
+            if bones.is_empty() && *meta == sync && fallback_hands[0].bone == Bone::LeftHand)
+        );
     }
 }

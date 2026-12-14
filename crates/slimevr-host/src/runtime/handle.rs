@@ -194,18 +194,19 @@ impl EngineHandle {
     pub fn vrchat_osc_status(&self) -> VrchatOscStatusSnapshot {
         const TRACKING_TIMEOUT_MS: u64 = 3_000;
         const PRESENCE_TIMEOUT_MS: u64 = 5_000;
-        const OSCQUERY_FOUND_MS: u64 = 15_000;
 
         let persisted = self.persistent_snapshot();
         let settings = persisted.settings();
-        let enabled = settings.vrchat_osc_enabled();
-        let use_oscquery = matches!(
-            persisted.osc_bridges()[0],
-            Some(OscBridgeSettings {
-                mode: OscBridgeMode::VrChat { oscquery: true },
-                ..
-            })
-        );
+        let tracking = settings.vrchat_osc_enabled();
+        let enabled = self.inner.force_oscquery || tracking || settings.vrchat_avatar_info();
+        let use_oscquery = self.inner.force_oscquery
+            || matches!(
+                persisted.osc_bridges()[0],
+                Some(OscBridgeSettings {
+                    mode: OscBridgeMode::VrChat { oscquery: true, .. },
+                    ..
+                })
+            );
         let now_ms = (self.inner.control.now().as_duration().as_millis() as u64).max(1);
 
         let port = self.inner.vrc_osc.listening_port.load(Ordering::Relaxed);
@@ -217,6 +218,11 @@ impl EngineHandle {
             .expect("vrc osc error lock poisoned")
             .as_deref()
             .map(str::to_owned);
+        let (avatar_id, avatar_eye_height_m) = if settings.vrchat_avatar_info() {
+            self.inner.vrc_osc.avatar()
+        } else {
+            (None, None)
+        };
         let target = self.inner.vrc_osc.effective_output();
         let discovered_targets = self.inner.vrc_osc.snapshot_discovered_targets();
         let oscquery_addr = *self
@@ -229,22 +235,22 @@ impl EngineHandle {
             now_ms,
             self.inner.vrc_osc.last_input_ms.load(Ordering::Relaxed),
         );
-        let last_tracking_elapsed_ms = elapsed_since_ms(
-            now_ms,
-            self.inner.vrc_osc.last_tracking_ms.load(Ordering::Relaxed),
-        );
-        let last_frame_sent_elapsed_ms = elapsed_since_ms(
-            now_ms,
-            self.inner
-                .vrc_osc
-                .last_frame_sent_ms
-                .load(Ordering::Relaxed),
-        );
+        let last_tracking_elapsed_ms = tracking
+            .then(|| self.inner.vrc_osc.last_tracking_ms.load(Ordering::Relaxed))
+            .and_then(|ms| elapsed_since_ms(now_ms, ms));
+        let last_frame_sent_elapsed_ms = tracking
+            .then(|| {
+                self.inner
+                    .vrc_osc
+                    .last_frame_sent_ms
+                    .load(Ordering::Relaxed)
+            })
+            .and_then(|ms| elapsed_since_ms(now_ms, ms));
 
         let input_state =
             osc_input_state(enabled, input_error.as_deref(), port, last_input_elapsed_ms);
 
-        let tracking_data_state = if !enabled {
+        let tracking_data_state = if !tracking {
             VrchatOscTrackingDataState::Unknown
         } else if last_tracking_elapsed_ms.is_some_and(|ms| ms <= TRACKING_TIMEOUT_MS) {
             VrchatOscTrackingDataState::Received
@@ -254,7 +260,7 @@ impl EngineHandle {
             VrchatOscTrackingDataState::Unknown
         };
 
-        let (output_state, output_address, output_port, target_source) = match (enabled, target) {
+        let (output_state, output_address, output_port, target_source) = match (tracking, target) {
             (true, Some((addr, auto_src))) => (
                 "ready",
                 Some(addr.ip().to_string()),
@@ -264,14 +270,11 @@ impl EngineHandle {
             _ => ("idle", None, None, "none"),
         };
 
-        let oscquery_state = if !enabled {
+        let oscquery_state = if !enabled || !use_oscquery {
             "disabled"
         } else if oscquery_addr.is_none() || !self.inner.vrc_osc.mdns_available() {
             "error"
-        } else if use_oscquery
-            && (!discovered_targets.is_empty()
-                || last_input_elapsed_ms.is_some_and(|ms| ms <= OSCQUERY_FOUND_MS))
-        {
+        } else if !discovered_targets.is_empty() {
             "found"
         } else {
             "searching"
@@ -279,6 +282,8 @@ impl EngineHandle {
 
         VrchatOscStatusSnapshot {
             enabled,
+            avatar_id,
+            avatar_eye_height_m,
             input_state,
             input_port: (port != 0).then_some(port),
             input_error,
@@ -395,6 +400,11 @@ impl EngineHandle {
 
     #[inline]
     pub(crate) fn vrchat_osc_output(&self) -> Option<SocketAddr> {
+        // Forced OSCQuery enables legacy pose ingress, not tracker transmission.
+        if self.inner.force_oscquery && !self.persistent_snapshot().settings().vrchat_osc_enabled()
+        {
+            return None;
+        }
         self.inner.vrc_osc.current_output()
     }
 

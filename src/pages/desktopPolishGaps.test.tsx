@@ -49,6 +49,8 @@ test("liveSettingsBackend wires bvhDirectory, errorReportingConsent, vmcStatus, 
     mutedChecklist: [] as number[],
     vrcOscStatus: {
       enabled: true,
+      avatarId: "avtr_test",
+      avatarEyeHeightM: 1.58,
       inputState: "listening",
       inputPort: 9001,
       inputError: null,
@@ -136,6 +138,7 @@ test("liveSettingsBackend wires bvhDirectory, errorReportingConsent, vmcStatus, 
   expect(backend.vmcStatus?.()?.vrmState).toBe("loaded");
   expect(backend.vmcStatus?.()?.outputPort).toBe(39539);
   expect(backend.vrcOscStatus?.()?.discoveredTargets?.length).toBe(2);
+  expect(backend.vrcOscStatus?.()?.avatarEyeHeightM).toBe(1.58);
 
   await backend.selectVrcOscTarget?.("vrc-2");
   expect(backend.vrcOscStatus?.()?.outputPort).toBe(9002);
@@ -162,6 +165,23 @@ test("Settings UI renders Behavior BVH/privacy, VMC/VRC status cards, and gated 
   // 2. VRChat OSC & VMC status cards
   await app.press("id:settings-nav--settings-osc-vrchat");
   await app.waitFor("id:vrc-osc-status-card");
+  const osc = pickLabel("Send trackers over OSC", "通过 OSC 发送追踪器");
+  const info = pickLabel("Receive avatar information", "接收模型信息");
+  expect(app.accessibility(info)?.checked).toBe("true");
+  expect(app.accessibility(osc)?.checked).toBe("false");
+  await app.press(osc);
+  await app.waitFor("id:dual-output-title");
+  await app.press(pickLabel("Cancel", "取消"));
+  expect(app.accessibility(osc)?.checked).toBe("false");
+  await app.press(osc);
+  await app.press(pickLabel("Keep both outputs", "保留两路输出"));
+  await app.waitFor("id:dual-output-notice");
+  await app.press(pickLabel("Use OSC only", "只用 OSC 输出"));
+  await app.waitUntil(() => !app.shows("id:dual-output-notice"));
+  expect(app.accessibility(osc)?.checked).toBe("true");
+  await app.press(pickLabel("Use SteamVR only", "只用 SteamVR 输出"));
+  await app.waitUntil(() => app.accessibility(osc)?.checked === "false");
+  expect(app.accessibility(info)?.checked).toBe("true");
   await app.press("id:settings-nav--settings-osc-vmc");
   await app.waitFor("id:vmc-status-card");
 

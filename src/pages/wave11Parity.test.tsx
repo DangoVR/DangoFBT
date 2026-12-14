@@ -200,6 +200,8 @@ test("liveSettingsBackend exposes VRC OSC status, multi-source log origins, log 
       mutedChecklist: [],
       vrcOscStatus: {
         enabled: true,
+        avatarId: null,
+        avatarEyeHeightM: null,
         inputState: "listening",
         inputPort: 9001,
         inputError: null,

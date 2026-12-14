@@ -2058,6 +2058,7 @@ dependencies = [
  "slimevr-protocol",
  "slimevr-solver",
  "slimevr-state",
+ "socket2",
 ]
 
 [[package]]

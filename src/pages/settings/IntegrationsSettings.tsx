@@ -130,7 +130,7 @@ function resolveOutputSummary(
 ): OutputSummary {
   if (accepts === 0 && !settings?.routing?.()) return "unavailable";
   if (output === "driver") {
-    const enabled = form.value("driverEnabled") !== false;
+    const enabled = form.value("driverEnabled") !== false && form.value("driverTrackerOutput") !== false;
     if (!enabled) return "off";
     const binding = settings?.driverBindings?.() ?? "waiting";
     if (binding === "unavailable") return "unavailable";
@@ -150,6 +150,111 @@ function resolveOutputSummary(
   const vmc = settings?.vmcStatus?.();
   if (vmc && vmc.outputState !== "ready") return "idle";
   return routed === 0 ? "empty" : "sending";
+}
+
+type OutputSwitch = "driverEnabled" | "driverTrackerOutput" | "vrcEnabled";
+interface OutputPrompt {
+  epoch: number | null;
+  automatic: boolean;
+  apply: () => void;
+}
+
+function createOutputGuard(props: SettingsFormProps, form: SettingsForm) {
+  const desktop = getPlatformCapabilities().steamvr;
+  const pending = signal<OutputPrompt | null>(null);
+  const automatic = () => form.value("automaticRouting") !== false;
+  const driver = () => desktop && form.value("driverEnabled") && form.value("driverTrackerOutput");
+  const both = () => driver() && form.value("vrcEnabled");
+  const overlap = () => props.settings?.manualTrackerOverlap?.() === true;
+
+  function confirm(apply: () => void, auto = false) {
+    pending.set({ epoch: props.store.profileEpoch(), automatic: auto, apply });
+  }
+
+  function toggle(key: OutputSwitch, next: boolean) {
+    const secondOutput = key === "vrcEnabled"
+      ? driver()
+      : desktop && form.value("vrcEnabled") && form.value(key === "driverEnabled" ? "driverTrackerOutput" : "driverEnabled");
+    if (next && secondOutput && (automatic() || overlap())) {
+      confirm(() => form.set(key, next), automatic());
+    } else {
+      form.set(key, next);
+    }
+  }
+
+  function choose(output: "driver" | "vrchat") {
+    const select = props.settings?.selectTrackerOutput;
+    const epoch = props.store.profileEpoch();
+    pending.set(null);
+    if (select) void form.run(() => select(output, epoch));
+  }
+
+  const t = props.store.t;
+  const request = computed(() => pending()?.epoch === props.store.profileEpoch() ? pending() : null);
+  const dismiss = () => pending.set(null);
+
+  function Destinations() {
+    const disabled = () => !props.settings?.selectTrackerOutput || form.pending();
+    return (
+      <View class="flex-row flex-wrap gap-2">
+        <Button size="sm" label={t("settings-routing-only-driver")} disabled={disabled()} onPress={() => choose("driver")} />
+        <Button size="sm" label={t("settings-routing-only-osc")} disabled={disabled()} onPress={() => choose("vrchat")} />
+      </View>
+    );
+  }
+
+  function Notice(props: { shortcuts?: boolean }) {
+    if (!desktop) return null;
+    return (
+      <>
+        <If when={both() && (automatic() || overlap())}>
+          <View testID="dual-output-notice" class="gap-2 border-t border-border/60 px-4 py-3">
+            <Text class={`text-(length:--type-xs) leading-relaxed ${automatic() ? "text-muted-foreground" : "text-warning-text"}`}>
+              {t(automatic() ? "settings-routing-dual-auto" : "settings-routing-dual-overlap")}
+            </Text>
+            <Destinations />
+          </View>
+        </If>
+        <If when={props.shortcuts && form.value("driverEnabled") && Boolean(driver()) !== Boolean(form.value("vrcEnabled"))}>
+          <View class="items-start px-4 pb-3">
+            <Button
+              size="sm"
+              label={t(driver() ? "settings-routing-only-osc" : "settings-routing-only-driver")}
+              disabled={form.pending()}
+              onPress={() => choose(driver() ? "vrchat" : "driver")}
+            />
+          </View>
+        </If>
+        <Dialog
+          open={request() !== null}
+          onOpenChange={({ open }) => { if (!open) dismiss(); }}
+          accessibilityLabel={t("settings-routing-dual-title")}
+          class="max-w-md"
+        >
+          <Text role="header" testID="dual-output-title" class="text-(length:--type-base) font-semibold text-foreground">{t("settings-routing-dual-title")}</Text>
+          <Text class="text-(length:--type-sm) leading-relaxed text-foreground">
+            {t(request()?.automatic ? "settings-routing-dual-auto" : "settings-routing-dual-overlap")}
+          </Text>
+          <Destinations />
+          <View class="flex-row flex-wrap justify-end gap-2 pt-2">
+            <Button size="sm" variant="ghost" label={t("settings-routing-hands-warning-cancel")} onPress={dismiss} />
+            <Button
+              size="sm"
+              variant="ghost"
+              label={t("settings-routing-keep-both")}
+              onPress={() => {
+                const change = request();
+                dismiss();
+                change?.apply();
+              }}
+            />
+          </View>
+        </Dialog>
+      </>
+    );
+  }
+
+  return { both, overlap, toggle, confirm, Notice };
 }
 
 function MatrixCell(props: {
@@ -216,6 +321,7 @@ function MatrixCell(props: {
 
 export function RoutingSettings(props: SettingsFormProps) {
   const form = createSettingsForm(props);
+  const outputs = createOutputGuard(props, form);
   const t = props.store.t;
   const capabilities = getPlatformCapabilities();
   const visibleOutputs = capabilities.steamvr
@@ -249,6 +355,14 @@ export function RoutingSettings(props: SettingsFormProps) {
       if (fallbackActive()) return;
       pendingHands.set({ bones, output });
       return;
+    }
+    if (enabled && output !== "vmc" && outputs.both()) {
+      const matrix = props.settings.routing?.();
+      const other = output === "driver" ? "vrchat" : "driver";
+      if (bones.some((bone) => matrix?.[bone]?.[other] === "on")) {
+        outputs.confirm(() => commitRouting(bones, output, true));
+        return;
+      }
     }
     commitRouting(bones, output, enabled);
   }
@@ -284,6 +398,13 @@ export function RoutingSettings(props: SettingsFormProps) {
           form={form}
           name="automaticRouting"
           defaultValue={true}
+          onChange={(next) => {
+            if (!next && outputs.both() && outputs.overlap()) {
+              outputs.confirm(() => form.set("automaticRouting", false));
+            } else {
+              form.set("automaticRouting", next);
+            }
+          }}
           label={t("settings-routing-automatic-label")}
           description={t("settings-routing-automatic-description")}
         />
@@ -298,6 +419,7 @@ export function RoutingSettings(props: SettingsFormProps) {
       </SettingsGroup>
 
       <SettingsGroup title={t("settings-routing-outputs")}>
+        <outputs.Notice />
         <Each of={visibleOutputs} key={(output) => output.id}>
           {(output, idx) => {
             const counts = () => outputCounts()[output().id];
@@ -645,6 +767,7 @@ function ControllerFallbackStatusRows(props: {
 
 export function DriverSettings(props: IntegrationProps) {
   const form = createSettingsForm(props);
+  const outputs = createOutputGuard(props, form);
   const binding = () => props.settings?.driverBindings?.() ?? "unavailable";
   const fallbackStatus = () => props.settings?.driverFallbackStatus?.() ?? null;
   const driverEnabled = () => form.value("driverEnabled") !== false;
@@ -702,9 +825,20 @@ export function DriverSettings(props: IntegrationProps) {
           form={form}
           name="driverEnabled"
           defaultValue={true}
+          onChange={(next) => outputs.toggle("driverEnabled", next)}
           label={t("settings-driver-enable")}
           description={t("settings-driver-enable-description")}
         />
+        <SettingSwitch
+          form={form}
+          name="driverTrackerOutput"
+          defaultValue={true}
+          disabled={!driverEnabled()}
+          label={t("settings-driver-tracker-output")}
+          description={t("settings-driver-tracker-output-description")}
+          onChange={(next) => outputs.toggle("driverTrackerOutput", next)}
+        />
+        <outputs.Notice shortcuts={Boolean(props.settings?.selectTrackerOutput)} />
         <SettingsField
           label={t("settings-driver-bones")}
           description={t("settings-driver-bones-description")}
@@ -870,6 +1004,7 @@ function formatElapsedMs(ms: number | null | undefined): string | null {
 
 function VrchatOscStatusSection(props: {
   status: VrcOscStatus;
+  tracking: boolean;
   t: Translate;
   tRich: IntegrationProps["store"]["tRich"];
   selectingTarget?: boolean;
@@ -916,54 +1051,56 @@ function VrchatOscStatusSection(props: {
           </If>
         </View>
 
-        <View class="gap-1 border-t border-border/60 px-4 py-3">
-          <View class="flex-row items-center justify-between gap-2">
-            <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("settings-osc-vrchat-status-tracking")}</Text>
-            <SettingsStatusPill
-              label={t(`settings-osc-vrchat-status-badge-${props.status.trackingDataState}`)}
-              tone={VRC_PILL_TONES[props.status.trackingDataState] ?? "neutral"}
-            />
+        <If when={props.tracking}>
+          <View class="gap-1 border-t border-border/60 px-4 py-3">
+            <View class="flex-row items-center justify-between gap-2">
+              <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("settings-osc-vrchat-status-tracking")}</Text>
+              <SettingsStatusPill
+                label={t(`settings-osc-vrchat-status-badge-${props.status.trackingDataState}`)}
+                tone={VRC_PILL_TONES[props.status.trackingDataState] ?? "neutral"}
+              />
+            </View>
+            <If when={props.status.trackingDataState === "not-sent"} else={(
+              <Text class="text-(length:--type-xs) text-muted-foreground">
+                {props.status.trackingDataState === "received" && trackingElapsed()
+                  ? t("settings-osc-vrchat-status-tracking-received", { elapsed: trackingElapsed()! })
+                  : t("settings-osc-vrchat-status-tracking-unknown")}
+              </Text>
+            )}>
+              <RichLocalizedText
+                class="text-(length:--type-xs) text-muted-foreground"
+                spans={props.tRich("settings-osc-vrchat-status-tracking-disabled")}
+                externalLinks={vrcOscLinks}
+              />
+            </If>
           </View>
-          <If when={props.status.trackingDataState === "not-sent"} else={(
-            <Text class="text-(length:--type-xs) text-muted-foreground">
-              {props.status.trackingDataState === "received" && trackingElapsed()
-                ? t("settings-osc-vrchat-status-tracking-received", { elapsed: trackingElapsed()! })
-                : t("settings-osc-vrchat-status-tracking-unknown")}
-            </Text>
-          )}>
-            <RichLocalizedText
-              class="text-(length:--type-xs) text-muted-foreground"
-              spans={props.tRich("settings-osc-vrchat-status-tracking-disabled")}
-              externalLinks={vrcOscLinks}
-            />
-          </If>
-        </View>
 
-        <View class="gap-1 border-t border-border/60 px-4 py-3">
-          <View class="flex-row items-center justify-between gap-2">
-            <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("settings-osc-vrchat-status-output")}</Text>
-            <SettingsStatusPill
-              label={t(`settings-osc-vrchat-status-badge-${props.status.outputState}`)}
-              tone={VRC_PILL_TONES[props.status.outputState] ?? "neutral"}
-            />
+          <View class="gap-1 border-t border-border/60 px-4 py-3">
+            <View class="flex-row items-center justify-between gap-2">
+              <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("settings-osc-vrchat-status-output")}</Text>
+              <SettingsStatusPill
+                label={t(`settings-osc-vrchat-status-badge-${props.status.outputState}`)}
+                tone={VRC_PILL_TONES[props.status.outputState] ?? "neutral"}
+              />
+            </View>
+            <If when={props.status.outputState !== "idle" && props.status.outputAddress && props.status.outputPort !== null} else={(
+              <Text class="text-(length:--type-xs) text-muted-foreground">{t("settings-osc-vrchat-status-output-idle")}</Text>
+            )}>
+              <Text class="text-(length:--type-xs) text-muted-foreground">
+                {t(props.status.outputState === "ready" ? "settings-osc-vrchat-status-output-sending" : "settings-osc-vrchat-status-output-target", {
+                  address: props.status.outputAddress ?? "",
+                  port: String(props.status.outputPort ?? ""),
+                  source: sourceLabel(),
+                })}
+              </Text>
+              <Text class="text-(length:--type-xs) text-muted-foreground">
+                {frameElapsed()
+                  ? t("settings-osc-vrchat-status-output-last-frame", { elapsed: frameElapsed()! })
+                  : t("settings-osc-vrchat-status-output-no-frame")}
+              </Text>
+            </If>
           </View>
-          <If when={props.status.outputState !== "idle" && props.status.outputAddress && props.status.outputPort !== null} else={(
-            <Text class="text-(length:--type-xs) text-muted-foreground">{t("settings-osc-vrchat-status-output-idle")}</Text>
-          )}>
-            <Text class="text-(length:--type-xs) text-muted-foreground">
-              {t(props.status.outputState === "ready" ? "settings-osc-vrchat-status-output-sending" : "settings-osc-vrchat-status-output-target", {
-                address: props.status.outputAddress ?? "",
-                port: String(props.status.outputPort ?? ""),
-                source: sourceLabel(),
-              })}
-            </Text>
-            <Text class="text-(length:--type-xs) text-muted-foreground">
-              {frameElapsed()
-                ? t("settings-osc-vrchat-status-output-last-frame", { elapsed: frameElapsed()! })
-                : t("settings-osc-vrchat-status-output-no-frame")}
-            </Text>
-          </If>
-        </View>
+        </If>
 
         <View class="gap-1 border-t border-border/60 px-4 py-3">
           <View class="flex-row items-center justify-between gap-2">
@@ -1130,6 +1267,8 @@ function VmcStatusSection(props: { status: VmcStatus; t: Translate }) {
 export function VrchatOscSettings(props: IntegrationProps) {
   const form = createSettingsForm(props);
   const t = props.store.t;
+  const outputs = createOutputGuard(props, form);
+  const eyeHeight = () => props.settings?.vrcOscStatus?.()?.avatarEyeHeightM;
   const manualNetwork = () => form.value("vrcOscQuery") === false;
   const networkModes = computed(() => [
     { value: "auto", title: t("settings-osc-vrchat-status-network-mode-auto") },
@@ -1140,14 +1279,42 @@ export function VrchatOscSettings(props: IntegrationProps) {
     <View class="gap-5 pb-6">
       <Text testID="settings-vrchat-osc-description" class="text-(length:--type-sm) leading-relaxed text-muted-foreground">{t("settings-osc-vrchat-description-v1")}</Text>
 
+      <SettingsGroup title={t("settings-osc-vrchat-status-input")}>
+        <SettingSwitch
+          form={form}
+          name="vrcAvatarInfo"
+          defaultValue={true}
+          label={t("settings-osc-vrchat-avatar")}
+          description={t("settings-osc-vrchat-avatar-description")}
+        />
+        <If when={form.value("vrcAvatarInfo")}>
+          <View testID="vrc-avatar-info" class="gap-2 border-t border-border/60 px-4 py-3">
+            <View class="flex-row flex-wrap justify-between gap-x-4 gap-y-1">
+              <Text class="text-(length:--type-xs) text-muted-foreground">{t("settings-osc-vrchat-avatar-id")}</Text>
+              <Text style={{ userSelect: "text" }} class="min-w-0 shrink text-(length:--type-xs) text-foreground">
+                {props.settings?.vrcOscStatus?.()?.avatarId ?? t("settings-osc-vrchat-waiting")}
+              </Text>
+            </View>
+            <View class="flex-row flex-wrap justify-between gap-x-4 gap-y-1">
+              <Text class="text-(length:--type-xs) text-muted-foreground">{t("settings-osc-vrchat-eye-height")}</Text>
+              <Text class="text-(length:--type-xs) tabular-nums text-foreground">
+                {eyeHeight() == null ? t("settings-osc-vrchat-waiting") : formatMeters(eyeHeight()!)}
+              </Text>
+            </View>
+          </View>
+        </If>
+      </SettingsGroup>
+
       <SettingsGroup title={t("settings-osc-vrchat-output_group")}>
         <SettingSwitch
           form={form}
           name="vrcEnabled"
           defaultValue={false}
+          onChange={(next) => outputs.toggle("vrcEnabled", next)}
           label={t("settings-osc-vrchat-enable")}
           description={t("settings-osc-vrchat-enable-description")}
         />
+        <outputs.Notice shortcuts={Boolean(props.settings?.selectTrackerOutput)} />
         <If when={form.editable("vrcSendToes")}>
           <SettingSwitch form={form} name="vrcSendToes" label={t("settings-osc-vrchat-send_toes")} />
         </If>
@@ -1171,6 +1338,7 @@ export function VrchatOscSettings(props: IntegrationProps) {
         {(status) => (
           <VrchatOscStatusSection
             status={status()}
+            tracking={form.value("vrcEnabled") === true}
             t={t}
             tRich={props.store.tRich}
             selectingTarget={form.pending()}

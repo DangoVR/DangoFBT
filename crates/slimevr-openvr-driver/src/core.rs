@@ -311,7 +311,7 @@ pub struct DriverCore {
     body_part_mask: u64,
     virtual_trackers: HashMap<Bone, VirtualTrackerState>,
     pending_adds: Vec<(Bone, &'static str, &'static str)>,
-    queued_bone_battery: HashMap<Bone, (u8, bool)>,
+    queued_bone_battery: HashMap<Bone, (f32, bool)>,
     feeder_devices: [FeederDeviceSlot; MAX_TRACKED_DEVICES],
     current_universe: Option<(u64, UniverseTranslation)>,
     unresolved_universe: Option<(u64, Instant)>,
@@ -689,13 +689,29 @@ impl DriverCore {
             for (&bone, state) in &mut self.virtual_trackers {
                 let bit = u64::from(bone.solarxr_body_part_id());
                 let enabled = bit < 64 && (mask & (1u64 << bit)) != 0;
-                if !enabled
-                    && apply_tracker_status(state, TrackerStatus::Disconnected)
-                    && state.activated
-                {
-                    actions.pose_updates.push((bone, state.staged_pose));
+                if !enabled {
+                    state.fresh_pose_staged = false;
+                    if apply_tracker_status(state, TrackerStatus::Disconnected) && state.activated {
+                        actions.pose_updates.push((bone, state.staged_pose));
+                    }
                 }
             }
+            self.pending_adds.retain(|(bone, _, _)| {
+                let Some(state) = self.virtual_trackers.get(bone) else {
+                    return false;
+                };
+                if state.activated {
+                    return false;
+                }
+                if state.fresh_pose_staged {
+                    return true;
+                }
+                if let Some(battery) = state.pending_battery {
+                    self.queued_bone_battery.insert(*bone, battery);
+                }
+                self.virtual_trackers.remove(bone);
+                false
+            });
         }
 
         for msg in decoded.messages {
@@ -856,10 +872,7 @@ impl DriverCore {
                                 .entry(bone_pose.bone)
                                 .or_insert_with(|| {
                                     self.pending_adds.push((bone_pose.bone, serial, role));
-                                    let queued = self
-                                        .queued_bone_battery
-                                        .remove(&bone_pose.bone)
-                                        .map(|(lvl, chg)| (f32::from(lvl) / 100.0, chg));
+                                    let queued = self.queued_bone_battery.remove(&bone_pose.bone);
                                     let mut initial = VirtualTrackerState {
                                         activated: false,
                                         status: TrackerStatus::Disconnected,
@@ -933,8 +946,7 @@ impl DriverCore {
                             state.pending_battery = Some((pct, charging));
                         }
                     } else {
-                        self.queued_bone_battery
-                            .insert(bone, (battery_level.min(100), charging));
+                        self.queued_bone_battery.insert(bone, (pct, charging));
                     }
                 }
             }
@@ -1343,6 +1355,78 @@ mod tests {
         send(&mut core, handshake(DriverExtensions::NONE));
         send(&mut core, update);
         assert_eq!(core.pending_models, Some(solarxr::TrackerModels::default()));
+    }
+
+    #[test]
+    fn withdrawn_route_cancels_pending_add_and_reconnects_on_fresh_pose() {
+        let mut core = DriverCore::new();
+        let route = |core: &mut DriverCore, routes| {
+            core.apply_decoded_server_bundle(DecodedServerBundle {
+                routings: vec![DecodedBoneRouting {
+                    reply_to: None,
+                    automatic: false,
+                    routes,
+                    output_states: vec![],
+                }],
+                messages: vec![],
+            })
+        };
+        let enable =
+            |core: &mut DriverCore| route(core, vec![(Bone::Hip, vec![RoutingOutput::Driver])]);
+        let send = |core: &mut DriverCore, message| {
+            core.apply_decoded_server_bundle(DecodedServerBundle {
+                routings: vec![],
+                messages: vec![DecodedDriverOutgoing {
+                    reply_to: None,
+                    message,
+                }],
+            })
+        };
+        let pose = |y| DecodedDriverMessage::SkeletonUpdate {
+            bones: vec![solarxr::DriverBonePose {
+                bone: Bone::Hip,
+                length: None,
+                rotation: None,
+                orientation: None,
+                head: None,
+                tail: Some([0.0, y, 0.0]),
+                linear_velocity: None,
+                angular_velocity: None,
+            }],
+            sync: None,
+            fallback_hands: vec![],
+        };
+
+        enable(&mut core);
+        send(&mut core, pose(1.0));
+        send(
+            &mut core,
+            DecodedDriverMessage::BoneBatteryUpdate {
+                bone: Bone::Hip,
+                battery_level: 50,
+                charging: false,
+            },
+        );
+        route(&mut core, vec![(Bone::Hip, vec![])]);
+        assert!(core.take_pending_adds().is_empty());
+
+        enable(&mut core);
+        send(&mut core, pose(2.0));
+        assert!(matches!(
+            core.take_pending_adds().as_slice(),
+            [(Bone::Hip, _, _)]
+        ));
+        let (activated, battery) = core.on_device_activated(Bone::Hip);
+        assert_eq!(activated.unwrap().pos[1], 2.0);
+        assert_eq!(battery, Some((0.5, false)));
+
+        let off = route(&mut core, vec![]);
+        assert!(!off.pose_updates[0].1.device_is_connected);
+        assert!(enable(&mut core).pose_updates.is_empty());
+        let resumed = send(&mut core, pose(3.0));
+        assert!(resumed.pose_updates[0].1.device_is_connected);
+        assert_eq!(resumed.pose_updates[0].1.pos[1], 3.0);
+        assert!(core.take_pending_adds().is_empty());
     }
 
     #[test]

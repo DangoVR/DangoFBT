@@ -498,13 +498,11 @@ impl OwnedBoneRouting {
     fn capture(engine: &EngineHandle, driver_connected: bool) -> Self {
         let snapshot = engine.persistent_snapshot();
         let settings = snapshot.settings();
-        let driver_enabled = settings.driver_enabled();
+        let driver_enabled = settings.driver_enabled() && settings.driver_tracker_output();
         let vrc_enabled = settings.vrchat_osc_enabled();
         let vmc_enabled = settings.vmc_enabled();
         let driver_active = driver_enabled && driver_connected;
-        let vrc_status = engine.vrchat_osc_status();
-        let vrc_active = vrc_enabled
-            && (vrc_status.output_state == "active" || vrc_status.output_address.is_some());
+        let vrc_active = vrc_enabled && engine.vrchat_osc_output().is_some();
         let vmc_status = engine.vmc_status();
         let vmc_active = vmc_enabled
             && vmc_status.output_error.is_none()
@@ -759,7 +757,7 @@ pub(crate) struct DriverPeer {
     last_models: solarxr::TrackerModels,
     last_battery_overview_rev: Option<slimevr_domain::Revision>,
     last_routing: Option<OwnedBoneRouting>,
-    last_routing_key: Option<(u64, slimevr_domain::Revision, u64)>,
+    last_routing_key: Option<(u64, slimevr_domain::Revision, u64, bool)>,
     last_driver_settings: Option<DriverSettingsData>,
     fallback_revision: u64,
     last_fallback_eligibility: Option<FallbackEligibilityUpdateData>,
@@ -1288,11 +1286,13 @@ impl DriverPeer {
         else {
             return Vec::new();
         };
+        let tracker_output = settings.settings().driver_tracker_output();
         let (overview_rev, overview) = engine.overview_revision_and_snapshot();
         let routing_key = (
             engine.persisted_generation(),
             overview_rev,
             engine.calibration_status().tracked_physical_bones,
+            settings.settings().vrchat_osc_enabled() && engine.vrchat_osc_output().is_some(),
         );
         let routing_changed = if self.last_routing_key != Some(routing_key) {
             self.last_routing_key = Some(routing_key);
@@ -1360,19 +1360,24 @@ impl DriverPeer {
         }
 
         // Keep the pose pin short: copy out pose + fallback metadata atomically from the same slot.
-        let latest = engine.with_latest_pose_and_fallback(|entry| {
-            let (pose, fallback) = entry?;
-            if pose.sequence == self.last_pose_seq {
-                return None;
-            }
-            self.last_pose_seq = pose.sequence;
-            Some((*pose, *fallback))
-        });
+        let latest = if tracker_output || ext_fallback {
+            engine.with_latest_pose_and_fallback(|entry| {
+                let (pose, fallback) = entry?;
+                if pose.sequence == self.last_pose_seq {
+                    return None;
+                }
+                self.last_pose_seq = pose.sequence;
+                let skeleton = if tracker_output { Some(*pose) } else { None };
+                Some((pose.sequence, pose.solved_at, skeleton, *fallback))
+            })
+        } else {
+            None
+        };
 
-        if let Some((pose, fallback)) = latest {
+        if let Some((pose_sequence, solved_at, pose, fallback)) = latest {
             let mut battery_updates = Vec::new();
             let mut models = None;
-            if self.last_battery_overview_rev != Some(overview_rev) {
+            if tracker_output && self.last_battery_overview_rev != Some(overview_rev) {
                 self.last_battery_overview_rev = Some(overview_rev);
                 let current = collect_bone_metadata(
                     &overview,
@@ -1385,7 +1390,12 @@ impl DriverPeer {
                     models = Some(current);
                 }
             }
-            let mut outgoing = Vec::with_capacity(2 + battery_updates.len());
+            let send_skeleton = tracker_output || wire_driver_settings.controller_tracking_fallback;
+            let mut outgoing = if send_skeleton {
+                Vec::with_capacity(2 + battery_updates.len())
+            } else {
+                Vec::new()
+            };
             if let Some(models) = models {
                 outgoing.push(DriverOutgoing {
                     reply_to: None,
@@ -1426,7 +1436,7 @@ impl DriverPeer {
 
                 let candidate = FallbackEligibilityUpdateData {
                     revision: self.fallback_revision,
-                    effective_from_pose_sequence: pose.sequence,
+                    effective_from_pose_sequence: pose_sequence,
                     calibration_generation: fallback.full_reset_generation,
                     binding_revision: self.driver_binding_revision,
                     tracking_paused: fallback.tracking_paused,
@@ -1467,21 +1477,23 @@ impl DriverPeer {
                     fallback_hands = fallback.fallback_hands;
                 }
                 sync_meta = Some(SkeletonSyncMeta {
-                    pose_sequence: pose.sequence,
+                    pose_sequence,
                     calibration_generation: fallback.full_reset_generation,
-                    solved_at_ns: engine.mono_to_os_ns(pose.solved_at.0),
+                    solved_at_ns: engine.mono_to_os_ns(solved_at.0),
                     fallback_revision: self.fallback_revision,
                 });
             }
-            outgoing.push(DriverOutgoing {
-                reply_to: None,
-                message: DriverMessage::SkeletonUpdate {
-                    pose: &pose,
-                    mask,
-                    sync: sync_meta,
-                    fallback_hands,
-                },
-            });
+            if send_skeleton {
+                outgoing.push(DriverOutgoing {
+                    reply_to: None,
+                    message: DriverMessage::SkeletonUpdate {
+                        pose: pose.as_ref(),
+                        mask,
+                        sync: sync_meta,
+                        fallback_hands,
+                    },
+                });
+            }
             for &(bone, battery_level, charging) in &battery_updates {
                 outgoing.push(DriverOutgoing {
                     reply_to: None,
@@ -1494,8 +1506,10 @@ impl DriverPeer {
             }
             return if !rpc_msgs.is_empty() {
                 solarxr::encode_driver_bundle(WireVersion::Rewrite, &rpc_msgs, &outgoing)
-            } else {
+            } else if !outgoing.is_empty() {
                 solarxr::encode_driver_messages(&outgoing)
+            } else {
+                Vec::new()
             };
         }
         if !rpc_msgs.is_empty() {
@@ -2699,14 +2713,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn routing_query_includes_empty_rows_and_broadcasts_live_changes() {
+    fn routing_server() -> (std::path::PathBuf, crate::RunningServer) {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "slimevr_solarxr_routing_bcast_{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            "slimevr_solarxr_routing_{}_{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         let server = crate::RunningServer::start(crate::HostOptions {
             config_dir: dir.clone(),
@@ -2720,6 +2732,107 @@ mod tests {
             bind_loopback_only: true,
         })
         .unwrap();
+        (dir, server)
+    }
+
+    #[test]
+    fn driver_peer_retracts_virtual_trackers_without_losing_input_or_fallback() {
+        let (dir, server) = routing_server();
+        let engine = server.handle();
+        let apply = |command| engine.submit(command).unwrap().wait_blocking().unwrap();
+        let set = |key: &str, value: bool| {
+            apply(Command::SetEngineSetting {
+                key: key.into(),
+                json: value.to_string().into(),
+            });
+        };
+        set("automaticRouting", false);
+        apply(Command::SetBoneRouting {
+            bones: Box::new([Bone::Hip]),
+            output: StateRoutingOutput::Driver,
+            enabled: true,
+            epoch: engine.latest_overview().profile_epoch,
+        });
+        let mut peer = DriverPeer::with_registry_and_extensions(
+            server.mint_ingress(slimevr_domain::TransportOrigin::Driver),
+            Arc::new(DriverRegistry::new()),
+            true,
+        );
+        let handshake = solarxr::encode_driver_requests(&[DriverIncoming {
+            tx_id: None,
+            message: DriverRequest::HandshakeRequest {
+                driver_name: "SteamVR",
+                bone_mask: Some(BoneMask::all()),
+                extensions: DriverExtensions::slimevr_rust(DRIVER_EXT_FALLBACK_V1),
+            },
+        }]);
+        peer.handle_incoming(&handshake, &engine, |_| false);
+        let hip_active = |payload: &[u8]| {
+            let routing = solarxr::decode_bone_routing_responses(payload).unwrap();
+            routing[0].routes.iter().any(|(bone, outputs)| {
+                *bone == Bone::Hip && outputs.contains(&RoutingOutput::Driver)
+            })
+        };
+        assert!(hip_active(&peer.poll_outgoing(&engine)));
+        set("driverTrackerOutput", false);
+        let withdrawal = peer.poll_outgoing(&engine);
+        let routing = solarxr::decode_bone_routing_responses(&withdrawal).unwrap();
+        assert_eq!(routing[0].routes.len(), BONE_COUNT);
+        assert!(
+            routing[0]
+                .routes
+                .iter()
+                .all(|(_, outputs)| !outputs.contains(&RoutingOutput::Driver))
+        );
+        assert!(
+            routing[0]
+                .output_states
+                .contains(&(RoutingOutput::Driver, RoutingOutputState::Inactive))
+        );
+        assert!(
+            routing[0]
+                .output_states
+                .contains(&(RoutingOutput::VrcOsc, RoutingOutputState::Inactive))
+        );
+        assert_eq!(peer.driver_name(), Some("SteamVR"));
+        let add = solarxr::encode_driver_requests(&[DriverIncoming {
+            tx_id: Some(1),
+            message: DriverRequest::AddTrackerRequest {
+                hardware_identifier: "LHR-HMD",
+                display_name: Some("HMD"),
+                manufacturer: None,
+                body_part: 1,
+            },
+        }]);
+        let reply = peer.handle_incoming(&add, &engine, |_| false);
+        assert!(matches!(
+            solarxr::decode_driver_messages(&reply).unwrap()[0].message,
+            solarxr::DecodedDriverMessage::AddTrackerResponse {
+                status: AddTrackerStatus::Created,
+                ..
+            }
+        ));
+        set("driverControllerTrackingFallback", true);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let bytes = peer.poll_outgoing(&engine);
+            if !bytes.is_empty() && solarxr::decode_driver_messages(&bytes).unwrap().iter().any(|m| matches!(&m.message,
+                solarxr::DecodedDriverMessage::SkeletonUpdate { bones, sync: Some(_), .. } if bones.is_empty())) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "expected fallback-only skeleton");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        set("driverTrackerOutput", true);
+        assert!(hip_active(&peer.poll_outgoing(&engine)));
+        drop(peer);
+        server.shutdown().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn routing_query_includes_empty_rows_and_broadcasts_live_changes() {
+        let (dir, server) = routing_server();
         let engine = server.handle();
         let mut session = Session::default();
 

@@ -872,6 +872,24 @@ fn wave8_exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
         .set_bone_routing(vec!["Hip".into()], "vrchat".into(), true, 0)
         .unwrap();
     assert_eq!(routed["routing"]["Hip"]["vrchat"], json!("on"));
+    assert_eq!(routed["manualTrackerOverlap"], false);
+    let both = session
+        .set_bone_routing(vec!["Hip".into()], "driver".into(), true, 0)
+        .unwrap();
+    assert_eq!(both["manualTrackerOverlap"], true);
+    let osc_only = session
+        .set_engine_setting("vrcTrackerDestination".into(), json!("vrchat"))
+        .unwrap();
+    assert_eq!(osc_only["values"]["driverEnabled"], true);
+    assert_eq!(osc_only["values"]["driverTrackerOutput"], false);
+    assert_eq!(osc_only["values"]["vrcEnabled"], true);
+    let driver_only = session
+        .set_engine_setting("vrcTrackerDestination".into(), json!("driver"))
+        .unwrap();
+    assert_eq!(driver_only["values"]["vrcEnabled"], false);
+    assert_eq!(driver_only["values"]["driverTrackerOutput"], true);
+    assert_eq!(driver_only["values"]["vrcAvatarInfo"], true);
+    assert_eq!(driver_only["routing"], both["routing"]);
 
     // Invalid non-VRM GLB must fail and append a warning entry under the `vmc` log source.
     assert!(

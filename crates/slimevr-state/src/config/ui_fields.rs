@@ -20,6 +20,8 @@ pub enum UiSettingValue<'a> {
 pub enum OscBridgeMode {
     VrChat {
         oscquery: bool,
+        avatar_info: bool,
+        tracking: bool,
     },
     Vmc {
         mirror_tracking: bool,
@@ -37,7 +39,7 @@ pub struct OscBridgeSettings<'a> {
 }
 
 impl PersistentSnapshot {
-    /// Desired VRChat and VMC bridges; disabled outputs own no network resources.
+    /// VRChat can receive avatar information without tracking.
     pub fn osc_bridges(&self) -> [Option<OscBridgeSettings<'_>>; 2] {
         let settings = self.settings();
         [vrchat_bridge(settings), vmc_bridge(self, settings)]
@@ -69,12 +71,16 @@ fn bridge_network<'a>(
 }
 
 fn vrchat_bridge(settings: &SettingsProfile) -> Option<OscBridgeSettings<'_>> {
-    settings.vrchat_osc_enabled().then(|| {
+    let avatar_info = settings.vrchat_avatar_info();
+    let tracking = settings.vrchat_osc_enabled();
+    (avatar_info || tracking).then(|| {
         bridge_network(
             settings,
             "vrcOscConfig",
             OscBridgeMode::VrChat {
                 oscquery: !settings.flag("vrcOscConfig", "useManualNetwork"),
+                avatar_info,
+                tracking,
             },
         )
     })
@@ -320,6 +326,7 @@ pub(super) const UI_FIELDS: &[(&str, &str, UiField)] = {
             Flag,
         ),
         ("driverEnabled", "driverConfig.enabled", Flag),
+        ("driverTrackerOutput", "driverConfig.trackerOutput", Flag),
         ("driverSendVelocity", "driverConfig.sendVelocity", Flag),
         (
             "driverKeepOutputOnExit",
@@ -353,6 +360,7 @@ pub(super) const UI_FIELDS: &[(&str, &str, UiField)] = {
             ),
         ),
         ("vrcEnabled", "vrcOscConfig.enabled", Flag),
+        ("vrcAvatarInfo", "vrcOscConfig.avatarInfo", Flag),
         ("vrcOscQuery", "vrcOscConfig.useManualNetwork", InvertedFlag),
         ("vrcHost", "vrcOscConfig.address", Address),
         ("vrcPortIn", "vrcOscConfig.portIn", Integer(1, 65535)),
@@ -382,6 +390,24 @@ impl SettingsProfile {
     /// Applies one flat UI setting, preserving unrelated and unknown profile fields.
     /// Returns whether the stored value changed.
     pub fn set_ui_value_json(&mut self, key: &str, json: &str) -> Result<bool, ConfigError> {
+        if key == "vrcTrackerDestination" {
+            let driver = match codec::parse_json(json)?.as_str() {
+                Some("driver") => true,
+                Some("vrchat") => false,
+                _ => return Err(ConfigError::schema("unknown tracker destination")),
+            };
+            let changed = self.driver_tracker_output() != driver
+                || self.vrchat_osc_enabled() == driver
+                || (driver && !self.driver_enabled());
+            if changed {
+                if driver {
+                    self.set_field("driverConfig", "enabled", true.into());
+                }
+                self.set_field("driverConfig", "trackerOutput", driver.into());
+                self.set_vrchat_osc_enabled(!driver);
+            }
+            return Ok(changed);
+        }
         let (path, rule) = find_ui_field(key)?;
         let value = parse_ui_value(rule, json)?;
         if key == "driverControllerTrackingFallbackPoseDeadzone" {

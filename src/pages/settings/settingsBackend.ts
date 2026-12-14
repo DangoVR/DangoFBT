@@ -101,6 +101,7 @@ export interface SettingValues {
   automaticRouting: boolean;
   fallbackTracking: boolean;
   driverEnabled: boolean;
+  driverTrackerOutput: boolean;
   driverSendVelocity: boolean;
   driverKeepOutputOnExit: boolean;
   driverControllerTrackingFallback: boolean;
@@ -108,6 +109,7 @@ export interface SettingValues {
   driverControllerTrackingFallbackInterpolation: boolean;
   driverControllerTrackingFallbackInterpolationRange: number;
   bindingsProviderAutoStart: boolean;
+  vrcAvatarInfo: boolean;
   vrcEnabled: boolean;
   vrcOscQuery: boolean;
   vrcHost: string;
@@ -219,6 +221,8 @@ export interface VrcOscDiscoveredTarget {
 
 export interface VrcOscStatus {
   readonly enabled: boolean;
+  readonly avatarId: string | null;
+  readonly avatarEyeHeightM: number | null;
   readonly inputState: "idle" | "ready" | "listening" | "error";
   readonly inputPort: number | null;
   readonly inputError: string | null;
@@ -345,6 +349,8 @@ export interface SettingsBackend {
   /** Suspends the host's global bindings while true. */
   setShortcutRecording?: (recording: boolean) => void;
   routing?: () => RoutingMatrix | null;
+  manualTrackerOverlap?: () => boolean;
+  selectTrackerOutput?: (output: "driver" | "vrchat", epoch: ProfileEpoch | null) => Promise<void>;
   setRouting?: (bones: readonly Bone[], output: RoutingOutput, enabled: boolean, epoch: ProfileEpoch | null) => Promise<void>;
   driverBindings?: () => "connected" | "waiting" | "disabled" | "unavailable";
   driverFallbackStatus?: () => DriverFallbackStatus | null;

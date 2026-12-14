@@ -55,6 +55,7 @@ pub(super) struct EngineShared {
     pub(super) topology: Mutex<BridgeTopologyLog>,
     pub(super) tickets: Mutex<BTreeMap<NonZeroU64, Sender<Reply>>>,
     pub(super) telemetry: Mutex<BTreeMap<TelemetryTopic, TelemetryRing>>,
+    pub(super) force_oscquery: bool,
     pub(super) oscquery_addr: Mutex<Option<SocketAddr>>,
     pub(super) vrc_osc: bridges::VrchatOscSharedState,
     pub(super) vmc: bridges::VmcSharedState,

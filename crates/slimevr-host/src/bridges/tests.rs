@@ -363,6 +363,80 @@ fn bvh_recording_overflow_sets_status_error_yet_worker_shutdown_returns_ok() {
 }
 
 #[test]
+fn vrchat_avatar_rejects_malformed_messages_and_separates_sources() {
+    let state = VrchatOscSharedState::default();
+    let first = "127.0.0.1:9010".parse().unwrap();
+    let second = "127.0.0.1:9020".parse().unwrap();
+    state.set_started(9001, first, true);
+    let send = |source, path: &str, args| {
+        state.ingest_avatar(
+            source,
+            &OscPacket::Message(OscMessage {
+                address: path.into(),
+                args,
+            }),
+        )
+    };
+    let id = || vec![OscArg::String("avtr_A".into())];
+    send(first, "/avatar/change", id());
+    send(first, "/avatar/eyeheight", vec![OscArg::Float(1.5)]);
+    for arg in [
+        OscArg::Float(0.0),
+        OscArg::Float(-1.0),
+        OscArg::Float(f32::NAN),
+        OscArg::Float(f32::INFINITY),
+        OscArg::String("2".into()),
+        OscArg::Int(2),
+    ] {
+        send(second, "/avatar/eyeheight", vec![arg]);
+    }
+    for args in [
+        vec![],
+        vec![OscArg::String(" ".into())],
+        vec![OscArg::String("".into())],
+        vec![OscArg::Int(1)],
+        vec![OscArg::String("avtr_B".into()), OscArg::Int(1)],
+    ] {
+        send(second, "/avatar/change", args);
+    }
+    assert_eq!(state.avatar(), (Some("avtr_A".into()), Some(1.5)));
+    send(second, "/avatar/eyeheight", vec![OscArg::Float(1.7)]);
+    assert_eq!(state.avatar(), (None, Some(1.7)));
+    state.upsert_discovered_target("one".into(), "Client A".into(), first, 100);
+    state.upsert_discovered_target("two".into(), "Client B".into(), second, 100);
+    assert_eq!(state.avatar(), (None, None));
+    send(first, "/avatar/change", id());
+    send(second, "/avatar/eyeheight", vec![OscArg::Float(1.8)]);
+    assert_eq!(state.avatar(), (Some("avtr_A".into()), None));
+    state.select_target("two").unwrap();
+    assert_eq!(state.avatar(), (None, None));
+    send(second, "/avatar/change", id());
+    state.remove_discovered_target("two");
+    assert_eq!(state.avatar(), (None, None));
+    state.set_local_ip("192.168.1.2".parse().unwrap());
+    state.upsert_discovered_target(
+        "one".into(),
+        "Client A".into(),
+        "192.168.1.2:9010".parse().unwrap(),
+        110,
+    );
+    send(first, "/avatar/change", id());
+    assert_eq!(state.avatar(), (Some("avtr_A".into()), None));
+    state.upsert_discovered_target(
+        "one".into(),
+        "Client A".into(),
+        "192.168.1.3:9010".parse().unwrap(),
+        120,
+    );
+    send(first, "/avatar/change", id());
+    assert_eq!(state.avatar(), (None, None));
+    state.set_started(9001, first, false);
+    send("192.168.1.3:9000".parse().unwrap(), "/avatar/change", id());
+    assert_eq!(state.avatar(), (None, None));
+    assert_eq!(state.current_output(), Some(first));
+}
+
+#[test]
 fn vrchat_osc_shared_state_manages_discovered_targets_and_selection() {
     let state = VrchatOscSharedState::default();
     let fallback: SocketAddr = "127.0.0.1:9000".parse().unwrap();

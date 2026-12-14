@@ -1,4 +1,4 @@
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 
@@ -8,7 +8,7 @@ use slimevr_protocol::osc::{OscArg, OscMessage, OscPacket, vrchat};
 use crate::IngressError;
 use crate::runtime::DiscoveredOscQueryTarget;
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct DiscoveredTarget {
     id: String,
     name: String,
@@ -19,15 +19,57 @@ struct DiscoveredTarget {
 #[derive(Debug, Default)]
 struct DiscoveredTargetsState {
     auto_mode: bool,
+    configured: Option<SocketAddr>,
+    local_ip: Option<Ipv4Addr>,
     targets: Vec<DiscoveredTarget>,
     selected_target_id: Option<Box<str>>,
+    avatar: AvatarInfo,
+}
+
+#[derive(Debug, Default)]
+struct AvatarInfo {
+    source: Option<SocketAddr>,
+    id: Option<String>,
+    eye_height_m: Option<f32>,
+}
+
+impl DiscoveredTargetsState {
+    fn output(&self) -> Option<SocketAddr> {
+        if !self.auto_mode {
+            return self.configured;
+        }
+        let selected = self.selected_target_id.as_deref()?;
+        self.targets
+            .iter()
+            .find(|target| target.id.eq_ignore_ascii_case(selected))
+            .map(|target| target.addr)
+    }
+
+    fn accepts_avatar(&self, source: SocketAddr) -> bool {
+        let Some(target) = self.output() else {
+            return self.auto_mode;
+        };
+        // A local client may advertise its LAN address but send from loopback.
+        let local = self.local_ip.map(IpAddr::V4);
+        let same_host = |ip: IpAddr| {
+            source.ip() == ip
+                || (source.ip().is_loopback() && Some(ip) == local)
+                || (ip.is_loopback() && Some(source.ip()) == local)
+        };
+        // VRChat can send from a different port than its advertised OSC listener.
+        same_host(target.ip())
+            && (source.port() == target.port()
+                || !self
+                    .targets
+                    .iter()
+                    .any(|other| other.addr.port() == source.port() && same_host(other.addr.ip())))
+    }
 }
 
 #[derive(Debug)]
 pub(crate) struct VrchatOscSharedState {
     pub(crate) listening_port: AtomicU16,
     pub(crate) input_error: Mutex<Option<Box<str>>>,
-    pub(crate) output_target: Mutex<Option<(SocketAddr, bool)>>,
     discovered: Mutex<DiscoveredTargetsState>,
     mdns_available: AtomicBool,
     pub(crate) last_input_ms: AtomicU64,
@@ -40,7 +82,6 @@ impl Default for VrchatOscSharedState {
         Self {
             listening_port: AtomicU16::new(0),
             input_error: Mutex::new(None),
-            output_target: Mutex::new(None),
             discovered: Mutex::new(DiscoveredTargetsState::default()),
             mdns_available: AtomicBool::new(true),
             last_input_ms: AtomicU64::new(0),
@@ -51,29 +92,32 @@ impl Default for VrchatOscSharedState {
 }
 
 impl VrchatOscSharedState {
-    pub(crate) fn reset(&self) {
+    pub(crate) fn reset(&self, keep_targets: bool, keep_avatar: bool) {
         self.listening_port.store(0, Ordering::Relaxed);
         *self
             .input_error
             .lock()
             .expect("vrc osc error lock poisoned") = None;
-        *self
-            .output_target
+        let mut discovered = self
+            .discovered
             .lock()
-            .expect("vrc osc target lock poisoned") = None;
-        {
-            let mut discovered = self
-                .discovered
-                .lock()
-                .expect("vrc osc discovered lock poisoned");
-            discovered.auto_mode = false;
-            discovered.targets.clear();
-            discovered.selected_target_id = None;
+            .expect("vrc osc discovered lock poisoned");
+        if !keep_targets {
+            *discovered = DiscoveredTargetsState::default();
+        } else if !keep_avatar {
+            discovered.avatar = AvatarInfo::default();
         }
         self.mdns_available.store(true, Ordering::Relaxed);
         self.last_input_ms.store(0, Ordering::Relaxed);
         self.last_tracking_ms.store(0, Ordering::Relaxed);
         self.last_frame_sent_ms.store(0, Ordering::Relaxed);
+    }
+
+    pub(crate) fn set_local_ip(&self, ip: Ipv4Addr) {
+        self.discovered
+            .lock()
+            .expect("vrc osc discovered lock poisoned")
+            .local_ip = Some(ip);
     }
 
     pub(crate) fn set_mdns_available(&self, available: bool) {
@@ -90,14 +134,14 @@ impl VrchatOscSharedState {
             .input_error
             .lock()
             .expect("vrc osc error lock poisoned") = None;
-        *self
-            .output_target
-            .lock()
-            .expect("vrc osc target lock poisoned") = Some((output, auto_source));
         let mut discovered = self
             .discovered
             .lock()
             .expect("vrc osc discovered lock poisoned");
+        if discovered.configured != Some(output) || discovered.auto_mode != auto_source {
+            discovered.avatar = AvatarInfo::default();
+        }
+        discovered.configured = Some(output);
         discovered.auto_mode = auto_source;
         if !auto_source {
             discovered.targets.clear();
@@ -106,11 +150,7 @@ impl VrchatOscSharedState {
     }
 
     pub(crate) fn set_bind_error(&self, err: String) {
-        self.listening_port.store(0, Ordering::Relaxed);
-        *self
-            .output_target
-            .lock()
-            .expect("vrc osc target lock poisoned") = None;
+        self.reset(false, false);
         *self
             .input_error
             .lock()
@@ -118,27 +158,72 @@ impl VrchatOscSharedState {
     }
 
     pub(crate) fn effective_output(&self) -> Option<(SocketAddr, bool)> {
-        let configured = *self
-            .output_target
-            .lock()
-            .expect("vrc osc target lock poisoned");
         let discovered = self
             .discovered
             .lock()
             .expect("vrc osc discovered lock poisoned");
-        if discovered.auto_mode {
-            return discovered
-                .selected_target_id
-                .as_deref()
-                .and_then(|selected_id| {
-                    discovered
-                        .targets
-                        .iter()
-                        .find(|target| target.id.eq_ignore_ascii_case(selected_id))
-                })
-                .map(|target| (target.addr, true));
+        discovered.output().map(|addr| (addr, discovered.auto_mode))
+    }
+
+    pub(crate) fn avatar(&self) -> (Option<String>, Option<f32>) {
+        let discovered = self
+            .discovered
+            .lock()
+            .expect("vrc osc discovered lock poisoned");
+        (discovered.avatar.id.clone(), discovered.avatar.eye_height_m)
+    }
+
+    pub(super) fn ingest_avatar(&self, source: SocketAddr, packet: &OscPacket) {
+        // A single bundle may put eye height before the corresponding avatar ID.
+        let mut change = None;
+        let mut height = None;
+        let _ = walk_messages(packet, &mut |message| {
+            match (message.address.as_str(), message.args.as_slice()) {
+                ("/avatar/change", [OscArg::String(id)])
+                    if !id.is_empty()
+                        && id
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')) =>
+                {
+                    if change.replace(id).is_some_and(|previous| previous != id) {
+                        height = None;
+                    }
+                }
+                ("/avatar/eyeheight", [OscArg::Float(value)])
+                    if value.is_finite() && *value > 0.0 =>
+                {
+                    height = Some(*value)
+                }
+                _ => {}
+            }
+            Ok(())
+        });
+        if change.is_none() && height.is_none() {
+            return;
         }
-        configured
+        let mut discovered = self
+            .discovered
+            .lock()
+            .expect("vrc osc discovered lock poisoned");
+        if !discovered.accepts_avatar(source) {
+            return;
+        }
+        let avatar = &mut discovered.avatar;
+        if avatar.source != Some(source) {
+            *avatar = AvatarInfo {
+                source: Some(source),
+                ..AvatarInfo::default()
+            };
+        }
+        if let Some(id) = change
+            && avatar.id.as_ref() != Some(id)
+        {
+            avatar.id = Some(id.clone());
+            avatar.eye_height_m = None;
+        }
+        if height.is_some() {
+            avatar.eye_height_m = height;
+        }
     }
 
     pub(crate) fn current_output(&self) -> Option<SocketAddr> {
@@ -157,6 +242,7 @@ impl VrchatOscSharedState {
             .discovered
             .lock()
             .expect("vrc osc discovered lock poisoned");
+        let previous_output = discovered.output();
         let is_new = if let Some(existing) = discovered
             .targets
             .iter_mut()
@@ -179,6 +265,14 @@ impl VrchatOscSharedState {
             true
         };
         Self::ensure_valid_selection(&mut discovered);
+        if previous_output.is_some() && previous_output != discovered.output()
+            || discovered
+                .avatar
+                .source
+                .is_some_and(|source| !discovered.accepts_avatar(source))
+        {
+            discovered.avatar = AvatarInfo::default();
+        }
         is_new
     }
 
@@ -219,12 +313,15 @@ impl VrchatOscSharedState {
             .targets
             .iter()
             .find(|target| target.id.eq_ignore_ascii_case(id))
-            .cloned()
         else {
             return Err(format!("unknown OSCQuery target: {id}"));
         };
-        discovered.selected_target_id = Some(target.id.into_boxed_str());
-        Ok(target.addr)
+        let addr = target.addr;
+        if discovered.selected_target_id.as_deref() != Some(target.id.as_str()) {
+            discovered.selected_target_id = Some(target.id.as_str().into());
+            discovered.avatar = AvatarInfo::default();
+        }
+        Ok(addr)
     }
 
     pub(crate) fn snapshot_discovered_targets(&self) -> Vec<DiscoveredOscQueryTarget> {
@@ -254,6 +351,9 @@ impl VrchatOscSharedState {
                 .any(|target| target.id.eq_ignore_ascii_case(sel))
         });
         if !still_exists {
+            if discovered.selected_target_id.is_some() {
+                discovered.avatar = AvatarInfo::default();
+            }
             discovered.selected_target_id = discovered
                 .targets
                 .first()
@@ -285,9 +385,9 @@ impl VrchatOscSharedState {
     }
 }
 
-pub(super) fn walk_messages(
-    packet: &OscPacket,
-    visit: &mut impl FnMut(&OscMessage) -> Result<(), IngressError>,
+pub(super) fn walk_messages<'a>(
+    packet: &'a OscPacket,
+    visit: &mut impl FnMut(&'a OscMessage) -> Result<(), IngressError>,
 ) -> Result<(), IngressError> {
     match packet {
         OscPacket::Message(message) => visit(message),

@@ -172,6 +172,7 @@ const messages = {
     "settings-driver-enable-description",
     [
       "settings-driver-enable",
+      "settings-driver-tracker-output",
       "settings-driver-status-title",
       "settings-driver-velocity",
     ],
@@ -180,6 +181,7 @@ const messages = {
     "settings-sidebar-vrchat_osc",
     "settings-osc-vrchat-status-network-mode-description",
     [
+      "settings-osc-vrchat-avatar",
       "settings-osc-vrchat-enable",
       "settings-osc-vrchat-status-title",
       "settings-osc-vrchat-send_toes",

@@ -361,14 +361,11 @@ impl SlimeEngineSession {
         driver_connected: bool,
     ) -> Map<String, JsonValue> {
         let profile = snapshot.settings();
-        let osc = snapshot.osc_bridges();
-        let vrc_active = osc[0].is_some();
-        let vmc_active = osc[1].is_some();
         let matrix = profile.routing_matrix(
             tracked_bones,
             driver_connected && profile.driver_enabled(),
-            vrc_active,
-            vmc_active,
+            profile.vrchat_osc_enabled(),
+            profile.vmc_enabled(),
         );
         let mut routing = Map::with_capacity(Bone::ALL.len());
         for bone in Bone::ALL {
@@ -450,6 +447,8 @@ impl SlimeEngineSession {
                     .collect();
                 let vrc = json!({
                     "enabled": s.enabled,
+                    "avatarId": s.avatar_id,
+                    "avatarEyeHeightM": s.avatar_eye_height_m,
                     "inputState": s.input_state,
                     "inputPort": s.input_port,
                     "inputError": s.input_error,
@@ -621,6 +620,10 @@ impl SlimeEngineSession {
             ("mutedChecklist", muted.into()),
             ("shortcuts", JsonValue::Array(shortcuts)),
             ("routing", JsonValue::Object(routing)),
+            (
+                "manualTrackerOverlap",
+                profile.manual_tracker_overlap().into(),
+            ),
             ("driverBindings", driver_bindings.into()),
             ("driverFallbackStatus", driver_fallback_status),
             ("vmcAvatar", vmc_avatar.into()),

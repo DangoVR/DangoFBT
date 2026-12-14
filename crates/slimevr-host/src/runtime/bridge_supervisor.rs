@@ -18,7 +18,6 @@ use crate::{bridges, oscquery_http};
 
 pub(super) struct BridgeSupervisor {
     pub(super) engine: EngineHandle,
-    pub(super) force_oscquery: bool,
     pub(super) previous: Option<PersistentSnapshot>,
     pub(super) active: [Option<BridgeWorkers>; 2],
 }
@@ -29,7 +28,11 @@ fn desired_bridges(
 ) -> [Option<OscBridgeSettings<'_>>; 2] {
     let mut desired = snapshot.osc_bridges();
     if force_oscquery {
-        let mode = OscBridgeMode::VrChat { oscquery: true };
+        let mode = OscBridgeMode::VrChat {
+            oscquery: true,
+            avatar_info: snapshot.settings().vrchat_avatar_info(),
+            tracking: true,
+        };
         desired[0]
             .get_or_insert(OscBridgeSettings {
                 mode,
@@ -71,11 +74,10 @@ impl BridgeSupervisor {
         let next_vrm = snapshot.settings().vmc_vrm_json();
         let vrm_changed = previous_vrm != next_vrm;
 
-        let previous = self
-            .previous
-            .as_ref()
-            .map_or([None; 2], |s| desired_bridges(s, self.force_oscquery));
-        let next = desired_bridges(&snapshot, self.force_oscquery);
+        let previous = self.previous.as_ref().map_or([None; 2], |s| {
+            desired_bridges(s, self.engine.inner.force_oscquery)
+        });
+        let next = desired_bridges(&snapshot, self.engine.inner.force_oscquery);
         // Release both old listeners first: a profile switch can swap their ports.
         for index in 0..2 {
             let changed = next[index] != previous[index] || (index == 1 && vrm_changed);
@@ -88,7 +90,14 @@ impl BridgeSupervisor {
                         .oscquery_addr
                         .lock()
                         .expect("OSCQuery address lock poisoned") = None;
-                    self.engine.inner.vrc_osc.reset();
+                    let same_network = previous[0].zip(next[0]).is_some_and(|(old, new)| {
+                        old.address == new.address && old.port_in == new.port_in && old.port_out == new.port_out
+                            && matches!((old.mode, new.mode), (OscBridgeMode::VrChat { oscquery: a, .. }, OscBridgeMode::VrChat { oscquery: b, .. }) if a == b)
+                    });
+                    self.engine
+                        .inner
+                        .vrc_osc
+                        .reset(same_network, snapshot.settings().vrchat_avatar_info());
                 } else {
                     self.engine.inner.vmc.reset();
                 }
@@ -184,30 +193,30 @@ impl BridgeWorkers {
         };
         let bridge = bridges::PoseBridge::bind(mode, input, output, vrm)?;
         let bound_in = bridge.local_addr()?.port();
-        let is_vrchat = matches!(mode, OscBridgeMode::VrChat { .. });
-        let is_auto_oscquery = matches!(mode, OscBridgeMode::VrChat { oscquery: true });
-        let http = is_vrchat
-            .then(|| {
-                oscquery_http::OscQuery::bind(
-                    bound_in,
-                    loopback,
-                    is_auto_oscquery,
-                    &engine.inner.logs,
-                )
-            })
-            .transpose()?;
-        if is_vrchat {
+        let http = if let OscBridgeMode::VrChat {
+            oscquery,
+            avatar_info,
+            tracking,
+        } = mode
+        {
+            let http = oscquery_http::OscQuery::bind(
+                bound_in,
+                loopback,
+                oscquery,
+                &engine.inner.logs,
+                avatar_info,
+                tracking,
+            )?;
+            engine.inner.vrc_osc.set_started(bound_in, output, oscquery);
             engine
                 .inner
                 .vrc_osc
-                .set_started(bound_in, output, is_auto_oscquery);
-            engine.inner.vrc_osc.set_mdns_available(
-                http.as_ref()
-                    .is_some_and(oscquery_http::OscQuery::mdns_available),
-            );
-        } else if matches!(mode, OscBridgeMode::Vmc { .. }) {
+                .set_mdns_available(http.mdns_available());
+            Some(http)
+        } else {
             engine.inner.vmc.set_started(bound_in, output);
-        }
+            None
+        };
         let mut group = Self {
             stop: Arc::new(AtomicBool::new(false)),
             logs: Some(Arc::clone(&engine.inner.logs)),
