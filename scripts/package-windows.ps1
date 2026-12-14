@@ -143,6 +143,13 @@ if (-not [string]::IsNullOrWhiteSpace($openvrSrc)) {
     Write-Host "note: openvr_api.dll not staged (set SLIMEVR_OPENVR_LIB to bundle it alongside slimevr-bindings-provider.exe)"
 }
 
+# GpuView uses Windows' FXC. NSH stages DXC for any app with the shader feature.
+$dxcFiles = @('dxcompiler.dll', 'dxcompiler.LICENSE-LLVM.txt', 'dxcompiler.LICENSE-MIT.txt', 'dxcompiler.LICENSE-MS.txt')
+foreach ($file in $dxcFiles) {
+    $path = Join-Path $appDir $file
+    if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }
+}
+
 $zipPath = Join-Path $OutDir "$appName.zip"
 Write-Host "`n== rebuild $zipPath with bundled slimevr-bindings-provider.exe" -ForegroundColor Cyan
 if (Test-Path -LiteralPath $zipPath) {
@@ -368,6 +375,8 @@ if (Test-Path -LiteralPath $issPath -PathType Leaf) {
     if ($issContent -notmatch '\[InstallDelete\]') {
         $issContent = $issContent -replace '(\[Code\]\r?\n)', "[InstallDelete]`r`nType: files; Name: `"{app}\drivers\slimevr_rust\resources\icons\*.png`"`r`n`r`n`$1"
     }
+    $deleteDxc = $dxcFiles | ForEach-Object { "Type: files; Name: `"{app}\$_`"" }
+    $issContent = $issContent -replace '\[InstallDelete\]', ("[InstallDelete]`r`n" + ($deleteDxc -join "`r`n"))
 
     if ($issContent -notmatch '\[UninstallRun\]') {
         $issContent = $issContent -replace '(\[Code\]\r?\n)', "[UninstallRun]`r`nFilename: `"powershell.exe`"; Parameters: `"-NoProfile -ExecutionPolicy Bypass -File `"`"`{app}\steamvr-driver.ps1`"`" -Action unregister -DriverDir `"`"`{app}\drivers\slimevr_rust`"`"`"; RunOnceId: `"UnregisterSlimeVrRustDriver`"; Check: ShouldUnregisterDriver; Flags: runhidden waituntilterminated`r`n`r`n`$1"

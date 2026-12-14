@@ -30,7 +30,28 @@
  fn open_device() -> Option<Device> {
      let order = crate::shader::backend_order();
      let mut last = None;
-@@ -102,17 +99,17 @@
+@@ -81,11 +78,15 @@
+     for (i, &backends) in order.iter().enumerate() {
+         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+             backends,
+-            // Release-build flags in every build: keep indirect-call
+-            // validation (renderers are app code), but never enable backend
+-            // validation layers; D3D12's debug layer is process-wide and
+-            // removes the shaders' existing device.
+-            flags: wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL.with_env(),
++            // SlimeVR only issues direct draws. No indirect validation compute pipeline.
++            flags: wgpu::InstanceFlags::empty().with_env(),
++            backend_options: wgpu::BackendOptions {
++                dx12: wgpu::Dx12BackendOptions {
++                    shader_compiler: wgpu::Dx12Compiler::Fxc,
++                    ..Default::default()
++                },
++                ..Default::default()
++            },
+             ..wgpu::InstanceDescriptor::new_without_display_handle()
+         });
+         let adapter =
+@@ -102,17 +103,17 @@
          if !crate::shader::takes(&adapter.get_info(), i + 1 == order.len()) {
              continue;
          }
@@ -57,7 +78,7 @@
              ..Default::default()
          };
          match pollster::block_on(adapter.request_device(&descriptor)) {
-@@ -258,8 +255,8 @@
+@@ -258,8 +259,8 @@
      tx: mpsc::Sender<Command>,
      /// Joined when the views go, so the device is gone with them.
      thread: Option<std::thread::JoinHandle<()>>,
@@ -68,7 +89,7 @@
  }
  
  /// The main thread's side of a view.
-@@ -515,7 +512,13 @@
+@@ -515,7 +516,13 @@
          // Collect first: a collected frame frees its read-back buffer, so the
          // frame asked for below has one to render into instead of being
          // skipped while the GPU is only one frame ahead.
@@ -83,7 +104,7 @@
              let _ = device.device.poll(wgpu::PollType::Poll);
              for (&id, view) in &self.views {
                  let changed = {
-@@ -697,19 +700,16 @@
+@@ -697,19 +704,16 @@
      wake: Arc<Mutex<Option<Wake>>>,
  ) -> Worker {
      let (tx, rx) = mpsc::channel();
@@ -106,7 +127,7 @@
              None
          }
      };
-@@ -772,33 +772,66 @@
+@@ -772,33 +776,66 @@
  /// The render thread: takes the main thread's commands, renders the views
  /// due when asked, until the [`GpuViews`] goes.
  fn run(
@@ -188,7 +209,7 @@
              for view in views.values() {
                  view.shared.due.store(false, Ordering::Release);
              }
-@@ -1164,12 +1197,13 @@
+@@ -1164,12 +1201,13 @@
              if new {
                  return true;
              }
