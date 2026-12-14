@@ -400,20 +400,23 @@ fn vrchat_avatar_rejects_malformed_messages_and_separates_sources() {
     ] {
         send(second, "/avatar/change", args);
     }
-    assert_eq!(state.avatar(1), (Some("avtr_A".into()), Some(1.5), None));
+    assert_eq!(
+        state.avatar(1),
+        (Some("avtr_A".into()), Some(1.5), None, None)
+    );
     send(second, "/avatar/eyeheight", vec![OscArg::Float(1.7)]);
-    assert_eq!(state.avatar(1), (None, Some(1.7), None));
+    assert_eq!(state.avatar(1), (None, Some(1.7), None, None));
     state.upsert_discovered_target("one".into(), "Client A".into(), first, 100);
     state.upsert_discovered_target("two".into(), "Client B".into(), second, 100);
-    assert_eq!(state.avatar(1), (None, None, None));
+    assert_eq!(state.avatar(1), (None, None, None, None));
     send(first, "/avatar/change", id());
     send(second, "/avatar/eyeheight", vec![OscArg::Float(1.8)]);
-    assert_eq!(state.avatar(1), (Some("avtr_A".into()), None, None));
+    assert_eq!(state.avatar(1), (Some("avtr_A".into()), None, None, None));
     state.select_target("two").unwrap();
-    assert_eq!(state.avatar(1), (None, None, None));
+    assert_eq!(state.avatar(1), (None, None, None, None));
     send(second, "/avatar/change", id());
     state.remove_discovered_target("two");
-    assert_eq!(state.avatar(1), (None, None, None));
+    assert_eq!(state.avatar(1), (None, None, None, None));
     state.set_local_ip("192.168.1.2".parse().unwrap());
     state.upsert_discovered_target(
         "one".into(),
@@ -422,7 +425,7 @@ fn vrchat_avatar_rejects_malformed_messages_and_separates_sources() {
         110,
     );
     send(first, "/avatar/change", id());
-    assert_eq!(state.avatar(1), (Some("avtr_A".into()), None, None));
+    assert_eq!(state.avatar(1), (Some("avtr_A".into()), None, None, None));
     state.upsert_discovered_target(
         "one".into(),
         "Client A".into(),
@@ -430,11 +433,55 @@ fn vrchat_avatar_rejects_malformed_messages_and_separates_sources() {
         120,
     );
     send(first, "/avatar/change", id());
-    assert_eq!(state.avatar(1), (None, None, None));
+    assert_eq!(state.avatar(1), (None, None, None, None));
     state.set_started(9001, first, false);
     send("192.168.1.3:9000".parse().unwrap(), "/avatar/change", id());
-    assert_eq!(state.avatar(1), (None, None, None));
+    assert_eq!(state.avatar(1), (None, None, None, None));
     assert_eq!(state.current_output(), Some(first));
+}
+
+#[test]
+fn vrchat_headset_height_is_signed_and_expires_independently_of_eye_and_wrists() {
+    let state = VrchatOscSharedState::default();
+    let source = "127.0.0.1:9010".parse().unwrap();
+    state.set_started(9001, source, false);
+    let send = |path: &str, args, at| {
+        state.ingest_avatar(
+            source,
+            &OscPacket::Message(OscMessage {
+                address: path.into(),
+                args,
+            }),
+            at,
+        );
+    };
+    let head = "/tracking/vrsystem/head/pose";
+    let pose = |y| [0.5, y, -0.5, 1.0, 2.0, 3.0].map(OscArg::Float).to_vec();
+    send("/avatar/eyeheight", vec![OscArg::Float(1.5)], 1);
+    send("/tracking/trackers/head/position", pose(1.8), 1);
+    assert_eq!(state.avatar(1), (None, Some(1.5), None, None));
+    send(head, pose(0.0), 2);
+    assert_eq!(state.avatar(2).3, Some(0.0));
+    send(head, pose(-0.25), 3);
+    send("/tracking/vrsystem/leftwrist/pose", pose(0.0), 200);
+    send("/tracking/vrsystem/rightwrist/pose", pose(0.5), 200);
+    for args in [
+        vec![OscArg::Float(0.0); 5],
+        vec![OscArg::Float(0.0); 7],
+        vec![OscArg::Int(0); 6],
+        pose(f32::INFINITY),
+    ] {
+        send(head, args, 400);
+    }
+    for i in 0..6 {
+        let mut args = pose(1.7);
+        args[i] = OscArg::Float(f32::NAN);
+        send(head, args, 400);
+    }
+    assert_eq!(state.avatar(503), (None, Some(1.5), Some(0.5), Some(-0.25)));
+    assert_eq!(state.avatar(504), (None, Some(1.5), Some(0.5), None));
+    send(head, pose(1.7), 600);
+    assert_eq!(state.avatar(701), (None, Some(1.5), None, Some(1.7)));
 }
 
 #[test]
@@ -516,7 +563,9 @@ fn vrchat_wrist_distance_requires_fresh_synchronized_poses_from_one_avatar() {
     state.upsert_discovered_target("two".into(), "Client B".into(), second, 611);
     send(second, left, pose(), 612);
     send(second, right, pose(), 612);
+    send(second, "/tracking/vrsystem/head/pose", pose(), 612);
     assert_eq!(distance(612), None);
+    assert_eq!(state.avatar(612).3, None);
 }
 
 #[test]

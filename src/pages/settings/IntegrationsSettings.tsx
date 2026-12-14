@@ -1269,6 +1269,7 @@ export function VrchatOscSettings(props: IntegrationProps) {
   const t = props.store.t;
   const outputs = createOutputGuard(props, form);
   const eyeHeight = () => props.settings?.vrcOscStatus?.()?.avatarEyeHeightM;
+  const headsetHeight = () => props.settings?.vrcOscStatus?.()?.headsetHeightM;
   const wristDistance = () => props.settings?.vrcOscStatus?.()?.wristDistanceM;
   const manualNetwork = () => form.value("vrcOscQuery") === false;
   const networkModes = computed(() => [
@@ -1303,12 +1304,18 @@ export function VrchatOscSettings(props: IntegrationProps) {
               </Text>
             </View>
             <View class="flex-row flex-wrap justify-between gap-x-4 gap-y-1">
+              <Text class="text-(length:--type-xs) text-muted-foreground">{t("settings-osc-vrchat-headset-height")}</Text>
+              <Text testID="vrc-headset-height" class="text-(length:--type-xs) tabular-nums text-foreground">
+                {formatMeters(headsetHeight() ?? undefined)}
+              </Text>
+            </View>
+            <View class="flex-row flex-wrap justify-between gap-x-4 gap-y-1">
               <Text class="text-(length:--type-xs) text-muted-foreground">{t("settings-osc-vrchat-wrist-distance")}</Text>
               <Text testID="vrc-wrist-distance" class="text-(length:--type-xs) tabular-nums text-foreground">
                 {formatMeters(wristDistance() ?? undefined)}
               </Text>
             </View>
-            <If when={wristDistance() == null}>
+            <If when={headsetHeight() == null && wristDistance() == null}>
               <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">
                 {t("settings-osc-vrchat-wrist-hint")}
               </Text>

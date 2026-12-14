@@ -449,6 +449,7 @@ impl SlimeEngineSession {
                     "enabled": s.enabled,
                     "avatarId": s.avatar_id,
                     "avatarEyeHeightM": s.avatar_eye_height_m,
+                    "headsetHeightM": s.headset_height_m,
                     "wristDistanceM": s.wrist_distance_m,
                     "inputState": s.input_state,
                     "inputPort": s.input_port,

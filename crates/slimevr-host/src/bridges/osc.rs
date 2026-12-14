@@ -8,6 +8,7 @@ use slimevr_protocol::osc::{OscArg, OscMessage, OscPacket, vrchat};
 use crate::IngressError;
 use crate::runtime::DiscoveredOscQueryTarget;
 
+const HEAD_POSE: &str = "/tracking/vrsystem/head/pose";
 const LEFT_WRIST: &str = "/tracking/vrsystem/leftwrist/pose";
 const RIGHT_WRIST: &str = "/tracking/vrsystem/rightwrist/pose";
 
@@ -34,16 +35,16 @@ struct AvatarInfo {
     source: Option<SocketAddr>,
     id: Option<String>,
     eye_height_m: Option<f32>,
-    wrists: [Option<WristSample>; 2],
+    poses: [Option<PoseSample>; 3],
 }
 
 #[derive(Debug, Clone, Copy)]
-struct WristSample {
+struct PoseSample {
     position: [f32; 3],
     at_ms: u64,
 }
 
-impl WristSample {
+impl PoseSample {
     fn parse(args: &[OscArg], at_ms: u64) -> Option<Self> {
         let [
             OscArg::Float(x),
@@ -64,18 +65,15 @@ impl WristSample {
                 at_ms,
             })
     }
-}
 
-impl AvatarInfo {
-    fn wrist_distance_m(&self, now_ms: u64) -> Option<f32> {
+    fn is_fresh(&self, now_ms: u64) -> bool {
         const MAX_AGE_MS: u64 = 500;
+        now_ms.saturating_sub(self.at_ms) <= MAX_AGE_MS
+    }
+
+    fn wrist_distance_m((left, right): (Self, Self)) -> Option<f32> {
         const MAX_SKEW_MS: u64 = 100;
-        let [Some(left), Some(right)] = self.wrists else {
-            return None;
-        };
-        if left.at_ms.abs_diff(right.at_ms) > MAX_SKEW_MS
-            || now_ms.saturating_sub(left.at_ms.min(right.at_ms)) > MAX_AGE_MS
-        {
+        if left.at_ms.abs_diff(right.at_ms) > MAX_SKEW_MS {
             return None;
         }
         let [x, y, z] = left.position;
@@ -217,16 +215,23 @@ impl VrchatOscSharedState {
         discovered.output().map(|addr| (addr, discovered.auto_mode))
     }
 
-    pub(crate) fn avatar(&self, now_ms: u64) -> (Option<String>, Option<f32>, Option<f32>) {
+    pub(crate) fn avatar(
+        &self,
+        now_ms: u64,
+    ) -> (Option<String>, Option<f32>, Option<f32>, Option<f32>) {
         let discovered = self
             .discovered
             .lock()
             .expect("vrc osc discovered lock poisoned");
         let avatar = &discovered.avatar;
+        let [head, left, right] = avatar
+            .poses
+            .map(|pose| pose.filter(|sample| sample.is_fresh(now_ms)));
         (
             avatar.id.clone(),
             avatar.eye_height_m,
-            avatar.wrist_distance_m(now_ms),
+            left.zip(right).and_then(PoseSample::wrist_distance_m),
+            head.map(|sample| sample.position[1]),
         )
     }
 
@@ -235,7 +240,7 @@ impl VrchatOscSharedState {
         let mut change = None;
         let mut switched_in_bundle = false;
         let mut height = None;
-        let mut wrists = [None; 2];
+        let mut poses = [None; 3];
         let _ = walk_messages(packet, &mut |message| {
             match (message.address.as_str(), message.args.as_slice()) {
                 ("/avatar/change", [OscArg::String(id)])
@@ -248,22 +253,26 @@ impl VrchatOscSharedState {
                         switched_in_bundle = true;
                         height = None;
                     }
-                    wrists = [None; 2];
+                    poses = [None; 3];
                 }
                 ("/avatar/eyeheight", [OscArg::Float(value)])
                     if value.is_finite() && *value > 0.0 =>
                 {
                     height = Some(*value)
                 }
-                (path @ (LEFT_WRIST | RIGHT_WRIST), args) => {
-                    let slot = &mut wrists[usize::from(path == RIGHT_WRIST)];
-                    *slot = WristSample::parse(args, at_ms).or(*slot);
+                (path, args) => {
+                    let slot = match path {
+                        HEAD_POSE => &mut poses[0],
+                        LEFT_WRIST => &mut poses[1],
+                        RIGHT_WRIST => &mut poses[2],
+                        _ => return Ok(()),
+                    };
+                    *slot = PoseSample::parse(args, at_ms).or(*slot);
                 }
-                _ => {}
             }
             Ok(())
         });
-        if change.is_none() && height.is_none() && wrists.iter().all(Option::is_none) {
+        if change.is_none() && height.is_none() && poses.iter().all(Option::is_none) {
             return;
         }
         let mut discovered = self
@@ -285,14 +294,14 @@ impl VrchatOscSharedState {
         {
             avatar.id = Some(id.clone());
             avatar.eye_height_m = None;
-            avatar.wrists = [None; 2];
+            avatar.poses = [None; 3];
         }
         if height.is_some() {
             avatar.eye_height_m = height;
         }
-        for (slot, wrist) in avatar.wrists.iter_mut().zip(wrists) {
-            if wrist.is_some() {
-                *slot = wrist;
+        for (slot, pose) in avatar.poses.iter_mut().zip(poses) {
+            if pose.is_some() {
+                *slot = pose;
             }
         }
     }
@@ -480,7 +489,7 @@ pub(super) type VrChatPose = (
 
 pub(super) fn vrchat_pose(message: &OscMessage) -> Option<VrChatPose> {
     let (name, bone) = match message.address.as_str() {
-        "/tracking/vrsystem/head/pose" | vrchat::HEAD_POSITION_PATH => ("VRChat head", Bone::Head),
+        HEAD_POSE | vrchat::HEAD_POSITION_PATH => ("VRChat head", Bone::Head),
         LEFT_WRIST => ("VRChat left wrist", Bone::LeftHand),
         RIGHT_WRIST => ("VRChat right wrist", Bone::RightHand),
         _ => return None,

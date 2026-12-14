@@ -1328,6 +1328,12 @@ fn vrchat_avatar_info_uses_advertised_input_without_tracking_or_reset_output() {
     let change = |id: &str| message("/avatar/change", vec![OscArg::String(id.into())]);
     let height = message("/avatar/eyeheight", vec![OscArg::Float(1.54)]);
     let head = message(vrchat::HEAD_POSITION_PATH, vec![OscArg::Float(1.0); 3]);
+    let headset = message(
+        "/tracking/vrsystem/head/pose",
+        [0.25, 1.68, -0.5, 0.0, 0.0, 0.0]
+            .map(OscArg::Float)
+            .to_vec(),
+    );
     let left = message(
         "/tracking/vrsystem/leftwrist/pose",
         vec![OscArg::Float(1.0); 6],
@@ -1350,12 +1356,14 @@ fn vrchat_avatar_info_uses_advertised_input_without_tracking_or_reset_output() {
     send(bundle(vec![
         head.clone(),
         bundle(vec![height.clone(), change("avtr_A"), left.clone()]),
+        headset.clone(),
         right.clone(),
     ]));
     eventually("avatar bundle", || {
         let status = engine.vrchat_osc_status();
         (status.avatar_id.as_deref() == Some("avtr_A")
             && status.avatar_eye_height_m == Some(1.54)
+            && status.headset_height_m == Some(1.68)
             && status
                 .wrist_distance_m
                 .is_some_and(|d| (d - 0.75).abs() < 1e-6))
@@ -1389,6 +1397,7 @@ fn vrchat_avatar_info_uses_advertised_input_without_tracking_or_reset_output() {
         let status = engine.vrchat_osc_status();
         (status.avatar_id.as_deref() == Some("avtr_B")
             && status.avatar_eye_height_m.is_none()
+            && status.headset_height_m.is_none()
             && status.wrist_distance_m.is_none())
         .then_some(())
     });
@@ -1413,10 +1422,15 @@ fn vrchat_avatar_info_uses_advertised_input_without_tracking_or_reset_output() {
         (status.last_tracking_elapsed_ms.is_some()
             && status.avatar_id.as_deref() == Some("avtr_B")
             && status.avatar_eye_height_m == Some(1.54)
+            && status.headset_height_m.is_none()
             && status
                 .wrist_distance_m
                 .is_some_and(|d| (d - 0.75).abs() < 1e-6))
         .then_some(())
+    });
+    send(headset);
+    eventually("headset height with tracking enabled", || {
+        (engine.vrchat_osc_status().headset_height_m == Some(1.68)).then_some(())
     });
     set("vrcEnabled", "false");
     eventually("avatar survives tracking stop", || {
@@ -1440,6 +1454,7 @@ fn vrchat_avatar_info_uses_advertised_input_without_tracking_or_reset_output() {
     let status = engine.vrchat_osc_status();
     assert_eq!(status.avatar_id, None);
     assert_eq!(status.avatar_eye_height_m, None);
+    assert_eq!(status.headset_height_m, None);
     assert_eq!(status.wrist_distance_m, None);
     server.shutdown().unwrap();
 }

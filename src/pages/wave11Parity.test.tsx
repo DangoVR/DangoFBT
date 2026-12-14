@@ -244,6 +244,7 @@ test("liveSettingsBackend exposes VRC OSC status, multi-source log origins, log 
         enabled: true,
         avatarId: null,
         avatarEyeHeightM: null,
+        headsetHeightM: null,
         wristDistanceM: null,
         inputState: "listening",
         inputPort: 9001,

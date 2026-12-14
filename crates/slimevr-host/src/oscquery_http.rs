@@ -163,7 +163,7 @@ impl AddressSpace {
             let system = group(
                 "/tracking/vrsystem",
                 &[
-                    ("head", if tracking { NODE_HEAD } else { "" }),
+                    ("head", NODE_HEAD),
                     ("leftwrist", NODE_LEFT_WRIST),
                     ("rightwrist", NODE_RIGHT_WRIST),
                 ],
@@ -209,9 +209,9 @@ impl AddressSpace {
             "/tracking/vrsystem/leftwrist/pose" => Some(NODE_LEFT_WRIST_POSE),
             "/tracking/vrsystem/rightwrist" => Some(NODE_RIGHT_WRIST),
             "/tracking/vrsystem/rightwrist/pose" => Some(NODE_RIGHT_WRIST_POSE),
-            _ if !self.tracking => None,
             "/tracking/vrsystem/head" => Some(NODE_HEAD),
             "/tracking/vrsystem/head/pose" => Some(NODE_HEAD_POSE),
+            _ if !self.tracking => None,
             "/tracking/trackers" => Some(NODE_TRACKERS),
             "/tracking/trackers/head" => Some(NODE_TRACKER_HEAD),
             "/tracking/trackers/head/position" => Some(NODE_TRACKER_HEAD_POSITION),
@@ -927,10 +927,14 @@ mod tests {
             assert!(!root.contains("VALUE"));
             assert_eq!(nodes.lookup("/avatar/"), avatar.then_some(NODE_AVATAR));
             assert_eq!(nodes.lookup("/tracking").is_some(), avatar || tracking);
-            assert_eq!(root.contains(NODE_HEAD), tracking);
+            assert_eq!(
+                nodes.lookup("/tracking/vrsystem/head"),
+                (avatar || tracking).then_some(NODE_HEAD)
+            );
             assert_eq!(root.contains(NODE_TRACKERS), tracking);
             assert_eq!(nodes.lookup("/tracking/trackers").is_some(), tracking);
             for (path, pose) in [
+                ("/tracking/vrsystem/head/pose", NODE_HEAD_POSE),
                 ("/tracking/vrsystem/leftwrist/pose", NODE_LEFT_WRIST_POSE),
                 ("/tracking/vrsystem/rightwrist/pose", NODE_RIGHT_WRIST_POSE),
             ] {
@@ -942,10 +946,6 @@ mod tests {
                     );
                 }
             }
-            assert_eq!(
-                nodes.lookup("/tracking/vrsystem/head/pose").is_some(),
-                tracking
-            );
             for (path, tag) in [("/avatar/change", "s"), ("/avatar/eyeheight", "f")] {
                 let leaf = format!(r#"{{"FULL_PATH":"{path}","ACCESS":2,"TYPE":"{tag}"}}"#);
                 assert_eq!(root.contains(&leaf), avatar);
