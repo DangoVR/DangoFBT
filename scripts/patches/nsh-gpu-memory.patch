@@ -20,7 +20,7 @@
          atomic::{AtomicBool, AtomicUsize, Ordering},
          mpsc,
      },
-@@ -73,8 +71,7 @@
+@@ -73,19 +71,22 @@
  }
  
  /// Opens the device views render with: a high-performance adapter, the
@@ -30,7 +30,6 @@
  fn open_device() -> Option<Device> {
      let order = crate::shader::backend_order();
      let mut last = None;
-@@ -81,11 +78,15 @@
      for (i, &backends) in order.iter().enumerate() {
          let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
              backends,
@@ -63,15 +62,15 @@
              label: Some("nsh GPU views"),
 -            required_features: adapter.features() - wgpu::Features::all_experimental_mask(),
 -            required_limits: adapter.limits(),
-+            required_limits: wgpu::Limits {
-+                max_non_sampler_bindings: limits.max_non_sampler_bindings.min(4096),
-+                ..wgpu::Limits::downlevel_defaults().using_resolution(limits)
-+            },
 -            // The default (`Performance`) reserves memory in blocks of 64 MB
 -            // and more; a view's buffers and textures rarely fill one, and
 -            // drivers that bill a block when it is reserved (Android phones)
 -            // count all of it against the app.
 -            memory_hints: wgpu::MemoryHints::MemoryUsage,
++            required_limits: wgpu::Limits {
++                max_non_sampler_bindings: limits.max_non_sampler_bindings.min(4096),
++                ..wgpu::Limits::downlevel_defaults().using_resolution(limits)
++            },
 +            memory_hints: wgpu::MemoryHints::Manual {
 +                suballocated_device_memory_block_size: (4 << 20)..(16 << 20),
 +            },
@@ -127,7 +126,7 @@
              None
          }
      };
-@@ -772,33 +776,66 @@
+@@ -772,33 +776,73 @@
  /// The render thread: takes the main thread's commands, renders the views
  /// due when asked, until the [`GpuViews`] goes.
  fn run(
@@ -153,26 +152,26 @@
 -                let _ = device.device.poll(wgpu::PollType::Poll);
 +    let mut active: Option<Arc<Device>> = None;
 +    loop {
-+        // Keep the device across page transitions, but not for a hidden sidebar.
++        // Drain work from the last view before parking the device across page changes.
 +        let first = if let Some(device) = active.as_ref().filter(|_| views.is_empty()) {
-+            let pending = pending_gpu_done.load(Ordering::Acquire) != 0
-+                && !device.lost.load(Ordering::Acquire);
-+            let timeout = if pending {
++            let status = device.device.poll(wgpu::PollType::Poll);
++            let pending = matches!(status, Ok(wgpu::PollStatus::Poll))
++                || pending_gpu_done.load(Ordering::Acquire) != 0;
++            let timeout = if device.lost.load(Ordering::Acquire) {
++                Duration::ZERO
++            } else if pending {
 +                Duration::from_millis(16)
 +            } else {
-+                Duration::from_secs(10)
++                Duration::from_secs(30)
 +            };
 +            match rx.recv_timeout(timeout) {
 +                Ok(cmd) => Some(cmd),
 +                Err(mpsc::RecvTimeoutError::Disconnected) => break,
-+                Err(mpsc::RecvTimeoutError::Timeout) if pending => {
-+                    let _ = device.device.poll(wgpu::PollType::Poll);
-+                    continue;
-+                }
++                Err(mpsc::RecvTimeoutError::Timeout) if pending && !timeout.is_zero() => continue,
 +                Err(mpsc::RecvTimeoutError::Timeout) => {
 +                    *published.lock().unwrap_or_else(PoisonError::into_inner) = None;
 +                    active = None;
-+                    pending_gpu_done = Arc::new(AtomicUsize::new(0));
++                    pending_gpu_done = Arc::default();
 +                    continue;
 +                }
              }
@@ -197,7 +196,14 @@
          let mut frame = false;
          for command in std::iter::once(first).chain(rx.try_iter()) {
 -            frame |= apply(&mut views, device, command, wake);
-+            if active.is_none() && views.is_empty() && matches!(command, Command::Set(..)) {
++            if views.is_empty()
++                && matches!(command, Command::Set(..))
++                && active.as_ref().is_none_or(|d| d.lost.load(Ordering::Acquire))
++            {
++                // A callback from a lost device must not decrement its replacement's count.
++                if active.take().is_some() {
++                    pending_gpu_done = Arc::default();
++                }
 +                active = open_device().map(Arc::new);
 +                *published.lock().unwrap_or_else(PoisonError::into_inner) =
 +                    Some(active.as_ref().map(Arc::downgrade).unwrap_or_default());
@@ -209,7 +215,7 @@
              for view in views.values() {
                  view.shared.due.store(false, Ordering::Release);
              }
-@@ -1164,12 +1201,13 @@
+@@ -1164,12 +1208,13 @@
              if new {
                  return true;
              }
