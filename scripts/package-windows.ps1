@@ -392,17 +392,20 @@ if (Test-Path -LiteralPath $issPath -PathType Leaf) {
         $issContent = $issContent -replace '(\[Run\]\r?\n)', "`$1$runBlock`r`n"
     }
 
-    if ($issContent -notmatch '\[InstallDelete\]') {
-        $installDeleteEntries = @(
-            "Type: files; Name: `"{app}\drivers\$bundledDriverId\resources\icons\*.png`"",
-            "Type: filesandordirs; Name: `"{app}\drivers\slimevr_rust`"",
-            "Type: files; Name: `"{app}\slimevr-bindings-provider.exe`"",
-            "Type: files; Name: `"{app}\SlimeVR-Rust-Tools.cmd`""
-        ) -join "`r`n"
-        $issContent = $issContent -replace '(\[Code\]\r?\n)', "[InstallDelete]`r`n$installDeleteEntries`r`n`r`n`$1"
-    }
+    $installDeleteEntries = @(
+        "Type: files; Name: `"{app}\drivers\$bundledDriverId\resources\icons\*.png`"",
+        "Type: filesandordirs; Name: `"{app}\drivers\slimevr_rust`"",
+        "Type: files; Name: `"{app}\slimevr-bindings-provider.exe`"",
+        "Type: files; Name: `"{app}\SlimeVR-Rust-Tools.cmd`""
+    )
     $deleteDxc = $dxcFiles | ForEach-Object { "Type: files; Name: `"{app}\$_`"" }
-    $issContent = $issContent -replace '\[InstallDelete\]', ("[InstallDelete]`r`n" + ($deleteDxc -join "`r`n"))
+    if ($issContent -notmatch '\[InstallDelete\]') {
+        $issContent = $issContent -replace '(\[Code\]\r?\n)', "[InstallDelete]`r`n`r`n`$1"
+    }
+    if ($issContent -notmatch 'drivers\\slimevr_rust') {
+        $allDeletes = ($installDeleteEntries + $deleteDxc) -join "`r`n"
+        $issContent = $issContent -replace '\[InstallDelete\]', "[InstallDelete]`r`n$allDeletes"
+    }
 
     if ($issContent -notmatch '\[UninstallRun\]') {
         $issContent = $issContent -replace '(\[Code\]\r?\n)', "[UninstallRun]`r`nFilename: `"powershell.exe`"; Parameters: `"-NoProfile -ExecutionPolicy Bypass -File `"`"`{app}\steamvr-driver.ps1`"`" -Action unregister -DriverDir `"`"`{app}\drivers\$bundledDriverId`"`"`"; RunOnceId: `"UnregisterDangoFbtDriver`"; Check: ShouldUnregisterDriver; Flags: runhidden waituntilterminated`r`n`r`n`$1"

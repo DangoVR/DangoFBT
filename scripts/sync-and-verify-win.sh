@@ -68,7 +68,9 @@ run_ps() {
 step "Windows cargo clippy & test (sequential, isolated %TEMP%)"
 run_ps 600 "
   cargo.exe clippy --workspace --all-targets -- -D warnings
+  if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
   cargo.exe clippy --manifest-path ext\\slimevr-native\\Cargo.toml --all-targets -- -D warnings
+  if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
   \$origTemp = \$env:TEMP
   \$cargoTmp = Join-Path \$origTemp ('svt-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
   New-Item -ItemType Directory -Force -Path \$cargoTmp | Out-Null
@@ -78,7 +80,9 @@ run_ps 600 "
     \$env:DANGOFBT_BIND_LOOPBACK = '1'
     \$env:SLIMEVR_BIND_LOOPBACK = '1'
     cargo.exe test --workspace
+    if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
     cargo.exe test --manifest-path ext\\slimevr-native\\Cargo.toml
+    if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
   } finally {
     \$env:TEMP = \$origTemp
     \$env:TMP = \$origTemp
@@ -89,6 +93,7 @@ run_ps 600 "
 step "Windows nsh check & isolated nsh test"
 run_ps 300 "
   nsh.exe check .
+  if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
   \$origTemp = \$env:TEMP
   \$tmp = Join-Path \$origTemp ('svn-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
   \$appData = Join-Path \$tmp 'appdata'
@@ -108,6 +113,7 @@ run_ps 300 "
     \$env:DANGOFBT_UDP_PORT = '0'
     \$env:SLIMEVR_UDP_PORT = '0'
     nsh.exe test .
+    if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
   } finally {
     \$env:TEMP = \$origTemp
     \$env:TMP = \$origTemp
