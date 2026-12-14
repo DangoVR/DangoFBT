@@ -2,6 +2,14 @@
 
 Windows and Linux releases that support SteamVR will ship our Rust bindings provider and our OpenVR tracker driver together. Users need SteamVR, but do not need to install SlimeVR Server, the SlimeVR installer, or either upstream component. Installing and enabling SteamVR integration is optional; VRChat OSC, VMC and BVH do not need it. Implement the bindings provider first. It can be tested independently of the driver rewrite.
 
+## Using VRChat OSC with SteamVR
+
+Leave **Receive avatar information** on and **Send trackers over OSC** off in **Settings → VRChat OSC** to use SteamVR trackers and see VRChat's avatar ID and eye height. Enable OSC in VRChat's Action Menu. If the avatar was already loaded, its ID may not appear until VRChat sends another change event.
+
+**Use OSC only** stops the driver's virtual trackers without disconnecting headset or controller input. **Use SteamVR only** stops OSC tracker output, including yaw alignment, without disabling avatar information. Both choices preserve per-bone assignments and VMC. In manual mode, check the assignments for the selected output.
+
+If both outputs are enabled, automatic routing gives SteamVR priority for shared body parts while the driver is connected. Manual mode warns before sending a body part twice. The app checks its own routes, not trackers from other SteamVR drivers or OSC senders.
+
 ## Windows socket conflicts
 
 A file named `%TEMP%\SlimeVRRpc` can cause Windows error `10048` even when no server is running. SlimeVR-Rust reuses the default path after removing a confirmed stale socket. If an ordinary file blocks that path, it leaves the file intact and listens on `%TEMP%\slimevr-rust\SlimeVRRpc`. The `desktop-ipc` log shows the listening path.
