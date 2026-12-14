@@ -133,6 +133,7 @@ pub trait DriverHost: Send + Sync {
     fn add_virtual_tracker(&self, bone: Bone, serial: &str, tracker_role: &str) -> bool;
     fn update_virtual_pose(&self, bone: Bone, pose: &DriverPose);
     fn update_virtual_battery(&self, bone: Bone, battery_pct: f32, charging: bool);
+    fn update_tracker_models(&self, models: solarxr::TrackerModels);
     fn get_raw_poses(&self, out: &mut Vec<FeederPoseSample>) -> Option<u64>;
     fn get_device_meta(&self, device_index: u32) -> Option<FeederDeviceMeta>;
     fn get_chaperone_sources(&self) -> (Option<String>, Option<PathBuf>);
@@ -317,6 +318,8 @@ pub struct DriverCore {
     source_reference_generation: Option<u64>,
     reference_generation: u64,
     pose_time_negotiated: bool,
+    models_negotiated: bool,
+    pub(crate) pending_models: Option<solarxr::TrackerModels>,
     fallback: FallbackEngine,
 }
 
@@ -343,6 +346,8 @@ impl DriverCore {
             source_reference_generation: None,
             reference_generation: 0,
             pose_time_negotiated: false,
+            models_negotiated: false,
+            pending_models: None,
             fallback: FallbackEngine::new(),
         }
     }
@@ -594,6 +599,8 @@ impl DriverCore {
     pub fn on_disconnected_with_hold(&mut self, keep_output: bool) -> CoreActions {
         self.handshake_accepted = false;
         self.pose_time_negotiated = false;
+        self.models_negotiated = false;
+        self.pending_models = None;
         self.pending_handshake_available = false;
         self.body_part_mask = 0;
         self.unresolved_universe = None;
@@ -701,6 +708,9 @@ impl DriverCore {
                     }
                 }
                 DecodedDriverMessage::HandshakeResponse { status, extensions } => {
+                    self.models_negotiated =
+                        status == HandshakeStatus::Accepted && extensions.has_tracker_models_v1();
+                    self.pending_models = Some(solarxr::TrackerModels::default());
                     if status == HandshakeStatus::Accepted {
                         self.handshake_accepted = true;
                         self.pose_time_negotiated = extensions.has_pose_time_v1();
@@ -728,6 +738,11 @@ impl DriverCore {
                                 actions.pose_updates.push((bone, state.staged_pose));
                             }
                         }
+                    }
+                }
+                DecodedDriverMessage::TrackerModels(models) => {
+                    if self.models_negotiated {
+                        self.pending_models = Some(models);
                     }
                 }
                 DecodedDriverMessage::FallbackEligibilityUpdate(update) => {
@@ -1251,7 +1266,9 @@ fn build_handshake_request() -> Vec<u8> {
                 angular_velocity: true,
             }),
             extensions: DriverExtensions::slimevr_rust(
-                DRIVER_EXT_FALLBACK_V1 | DRIVER_EXT_POSE_TIME_V1,
+                DRIVER_EXT_FALLBACK_V1
+                    | DRIVER_EXT_POSE_TIME_V1
+                    | solarxr::DRIVER_EXT_TRACKER_MODELS_V1,
             ),
         },
     }])
@@ -1291,6 +1308,42 @@ fn apply_tracker_status(state: &mut VirtualTrackerState, status: TrackerStatus) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tracker_models_require_negotiation_and_clear_on_legacy_reconnect() {
+        let mut core = DriverCore::new();
+        let send = |core: &mut DriverCore, message| {
+            core.handle_server_bundle(&solarxr::encode_driver_messages(&[
+                solarxr::DriverOutgoing {
+                    reply_to: None,
+                    message,
+                },
+            ]));
+        };
+        let handshake = |extensions| solarxr::DriverMessage::HandshakeResponse {
+            status: HandshakeStatus::Accepted,
+            extensions,
+        };
+        let models = solarxr::TrackerModels {
+            wifi: 1 << Bone::Hip.solarxr_body_part_id(),
+            hid: 1 << Bone::RightFoot.solarxr_body_part_id(),
+        };
+        let update = solarxr::DriverMessage::TrackerModels(models);
+        send(&mut core, update);
+        assert_eq!(core.pending_models, None);
+        send(
+            &mut core,
+            handshake(DriverExtensions::slimevr_rust(
+                solarxr::DRIVER_EXT_TRACKER_MODELS_V1,
+            )),
+        );
+        send(&mut core, update);
+        assert_eq!(core.pending_models.take(), Some(models));
+        core.on_disconnected();
+        send(&mut core, handshake(DriverExtensions::NONE));
+        send(&mut core, update);
+        assert_eq!(core.pending_models, Some(solarxr::TrackerModels::default()));
+    }
 
     #[test]
     fn on_disconnected_with_hold_keeps_connected_pose_and_zeroes_velocities() {

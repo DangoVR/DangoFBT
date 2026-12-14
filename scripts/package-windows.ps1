@@ -123,6 +123,14 @@ if (Test-Path -LiteralPath $driverStage) {
 New-Item -ItemType Directory -Path (Join-Path $driverStage "bin\win64") -Force | Out-Null
 Copy-Item -LiteralPath "crates\slimevr-openvr-driver\resources\driver.vrdrivermanifest" -Destination (Join-Path $driverStage "driver.vrdrivermanifest") -Force
 Copy-Item -LiteralPath "crates\slimevr-openvr-driver\resources\resources" -Destination (Join-Path $driverStage "resources") -Recurse -Force
+foreach ($model in "virtual_tracker", "wifi_tracker", "hid_tracker") {
+    foreach ($ext in "obj", "mtl", "png") {
+        $resource = Join-Path $driverStage "resources\rendermodels\$model\$model.$ext"
+        if (!(Test-Path -LiteralPath $resource -PathType Leaf) -or !(Get-Item -LiteralPath $resource).Length) {
+            throw "Missing OpenVR render model resource: $resource"
+        }
+    }
+}
 Copy-Item -LiteralPath $driverDll -Destination (Join-Path $driverStage "bin\win64\driver_slimevr_rust.dll") -Force
 
 if (Test-Path -LiteralPath "third_party\openvr\LICENSE" -PathType Leaf) {

@@ -132,6 +132,11 @@ rm -rf "$driver_stage"
 mkdir -p "$driver_stage/bin/linux64"
 install -m 644 "crates/slimevr-openvr-driver/resources/driver.vrdrivermanifest" "$driver_stage/driver.vrdrivermanifest"
 cp -R "crates/slimevr-openvr-driver/resources/resources" "$driver_stage/resources"
+for model in virtual_tracker wifi_tracker hid_tracker; do
+  for file in "$driver_stage/resources/rendermodels/$model/$model".{obj,mtl,png}; do
+    [ -s "$file" ] || { echo "Missing OpenVR render model resource: $file" >&2; exit 1; }
+  done
+done
 install -m 755 "$driver_lib" "$driver_stage/bin/linux64/driver_slimevr_rust.so"
 
 if [ -f "third_party/openvr/LICENSE" ]; then

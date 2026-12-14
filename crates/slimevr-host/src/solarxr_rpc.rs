@@ -756,6 +756,7 @@ pub(crate) struct DriverPeer {
     trackers: HashMap<u16, DriverTrackerState>,
     tracker_by_hw: HashMap<Box<str>, u16>,
     last_bone_battery: HashMap<Bone, (u8, bool)>,
+    last_models: solarxr::TrackerModels,
     last_battery_overview_rev: Option<slimevr_domain::Revision>,
     last_routing: Option<OwnedBoneRouting>,
     last_routing_key: Option<(u64, slimevr_domain::Revision, u64)>,
@@ -795,6 +796,7 @@ impl DriverPeer {
             trackers: HashMap::new(),
             tracker_by_hw: HashMap::new(),
             last_bone_battery: HashMap::new(),
+            last_models: solarxr::TrackerModels::default(),
             last_battery_overview_rev: None,
             last_routing: None,
             last_routing_key: None,
@@ -917,12 +919,15 @@ impl DriverPeer {
                         self.bone_mask = bone_mask;
                         if self.allow_extensions {
                             negotiated = extensions.negotiate(DriverExtensions::slimevr_rust(
-                                DRIVER_EXT_FALLBACK_V1 | DRIVER_EXT_POSE_TIME_V1,
+                                DRIVER_EXT_FALLBACK_V1
+                                    | DRIVER_EXT_POSE_TIME_V1
+                                    | solarxr::DRIVER_EXT_TRACKER_MODELS_V1,
                             ));
                         }
                         self.negotiated_extensions = negotiated;
                         self.last_pose_seq = 0;
                         self.last_bone_battery.clear();
+                        self.last_models = solarxr::TrackerModels::default();
                         self.last_battery_overview_rev = None;
                         self.last_routing = None;
                         self.last_routing_key = None;
@@ -1366,15 +1371,27 @@ impl DriverPeer {
 
         if let Some((pose, fallback)) = latest {
             let mut battery_updates = Vec::new();
+            let mut models = None;
             if self.last_battery_overview_rev != Some(overview_rev) {
                 self.last_battery_overview_rev = Some(overview_rev);
-                collect_bone_batteries(
+                let current = collect_bone_metadata(
                     &overview,
                     &mut self.last_bone_battery,
                     &mut battery_updates,
+                    self.negotiated_extensions.has_tracker_models_v1(),
                 );
+                if current != self.last_models {
+                    self.last_models = current;
+                    models = Some(current);
+                }
             }
             let mut outgoing = Vec::with_capacity(2 + battery_updates.len());
+            if let Some(models) = models {
+                outgoing.push(DriverOutgoing {
+                    reply_to: None,
+                    message: DriverMessage::TrackerModels(models),
+                });
+            }
             let mut sync_meta = None;
             let mut fallback_hands = [None; 2];
             if ext_fallback {
@@ -1653,13 +1670,44 @@ const DRIVER_BATTERY_CHAINS: &[(Bone, &[Bone])] = &[
     (Bone::RightHand, &[Bone::RightHand, Bone::RightLowerArm]),
 ];
 
-fn collect_bone_batteries(
+fn collect_bone_metadata(
     overview: &slimevr_state::OverviewSnapshot,
     cache: &mut HashMap<Bone, (u8, bool)>,
     out: &mut Vec<(Bone, u8, bool)>,
-) {
+    include_models: bool,
+) -> solarxr::TrackerModels {
+    let mut models = solarxr::TrackerModels::default();
+    let mut seen = 0u64;
     let mut by_part: HashMap<Bone, (f32, Option<f32>)> = HashMap::new();
     for tracker in &overview.trackers {
+        // Unlike battery fallback chains, only an unambiguous direct assignment identifies hardware.
+        if include_models
+            && tracker.status.active().is_some()
+            && let Some(bone) = tracker.assigned_bone
+        {
+            let bit = 1u64 << bone.solarxr_body_part_id();
+            if seen & bit != 0 {
+                models.wifi &= !bit;
+                models.hid &= !bit;
+            } else {
+                seen |= bit;
+                match &tracker.identity {
+                    TrackerIdentity::Persistent(
+                        HardwareTrackerId::HidRadio { .. } | HardwareTrackerId::HidRadioV3 { .. },
+                    ) => models.hid |= bit,
+                    TrackerIdentity::Persistent(HardwareTrackerId::Udp { .. })
+                        if tracker.hardware.as_ref().is_some_and(|hw| {
+                            // SolarXR SLIMEVR_LEGACY, DEV, SLIMEVR and V1_2 on ESP8266/32/C3.
+                            matches!(hw.board_type, 1 | 2 | 9 | 22)
+                                && matches!(hw.mcu_type, 1 | 2 | 6)
+                        }) =>
+                    {
+                        models.wifi |= bit;
+                    }
+                    _ => {}
+                }
+            }
+        }
         if matches!(
             tracker.identity,
             TrackerIdentity::Persistent(HardwareTrackerId::Driver { .. })
@@ -1686,6 +1734,7 @@ fn collect_bone_batteries(
             out.push((bone, level, charging));
         }
     }
+    models
 }
 
 fn capture_driver_settings(engine: &EngineHandle, allow_fallback: bool) -> DriverSettingsData {

@@ -86,6 +86,7 @@ typedef struct CHostCallbacks {
         const char* tracker_role);
     void (*update_virtual_pose)(void* ctx, uint8_t body_part, const CDriverPose* pose);
     void (*update_virtual_battery)(void* ctx, uint8_t body_part, float battery_pct, uint8_t charging);
+    void (*update_tracker_models)(void* ctx, uint64_t wifi, uint64_t hid);
     uint32_t (*get_raw_poses)(
         void* ctx,
         CFeederPoseSample* out_poses,

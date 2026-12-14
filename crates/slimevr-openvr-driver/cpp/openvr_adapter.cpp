@@ -35,7 +35,17 @@ constexpr const char* kDriverId = "slimevr_rust";
 constexpr const char* kSettingsSection = "driver_slimevr_rust";
 constexpr const char* kManufacturer = "SlimeVR-Rust";
 constexpr const char* kModelNumber = "SlimeVR-Rust Virtual Tracker";
-constexpr const char* kRenderModel = "{slimevr_rust}/rendermodels/virtual_tracker";
+struct TrackerModels {
+    uint64_t wifi = 0;
+    uint64_t hid = 0;
+
+    const char* for_part(uint8_t part) const {
+        const uint64_t bit = 1ULL << part;
+        if (wifi & bit) return "{slimevr_rust}/rendermodels/wifi_tracker";
+        if (hid & bit) return "{slimevr_rust}/rendermodels/hid_tracker";
+        return "{slimevr_rust}/rendermodels/virtual_tracker";
+    }
+};
 constexpr const char* kInputProfile = "{slimevr_rust}/input/slimevr_rust_tracker_profile.json";
 constexpr const char* kViveInputProfile = "{htc}/input/vive_tracker_profile.json";
 
@@ -458,8 +468,8 @@ vr::DriverPose_t to_openvr_pose(const CDriverPose& src) {
 
 class VirtualTrackerDevice final : public vr::ITrackedDeviceServerDriver {
 public:
-    VirtualTrackerDevice(uint8_t body_part, SlimeVrDriverRuntime* runtime)
-        : body_part_(body_part), runtime_(runtime) {}
+    VirtualTrackerDevice(uint8_t body_part, SlimeVrDriverRuntime* runtime, const char* model)
+        : body_part_(body_part), runtime_(runtime), model_(model) {}
 
     vr::TrackedDeviceIndex_t object_id() const {
         return object_id_.load(std::memory_order_acquire);
@@ -478,7 +488,10 @@ public:
                 props->TrackedDeviceToPropertyContainer(unObjectId);
             props->SetStringProperty(container, vr::Prop_ManufacturerName_String, kManufacturer);
             props->SetStringProperty(container, vr::Prop_ModelNumber_String, kModelNumber);
-            props->SetStringProperty(container, vr::Prop_RenderModelName_String, kRenderModel);
+            {
+                std::lock_guard<std::mutex> lock(model_mutex_);
+                props->SetStringProperty(container, vr::Prop_RenderModelName_String, model_);
+            }
 
             bool emulate_vives = false;
             if (auto* settings = vr::VRSettings(); settings != nullptr) {
@@ -530,6 +543,18 @@ public:
         return to_openvr_pose(raw);
     }
 
+    void set_model(const char* model) {
+        std::lock_guard<std::mutex> lock(model_mutex_);
+        if (model == model_) return;
+        model_ = model;
+        const auto id = object_id();
+        if (id != vr::k_unTrackedDeviceIndexInvalid) {
+            auto* props = vr::VRProperties();
+            props->SetStringProperty(props->TrackedDeviceToPropertyContainer(id),
+                                     vr::Prop_RenderModelName_String, model_);
+        }
+    }
+
     void update_battery_if_changed(
         vr::CVRPropertyHelpers* props,
         vr::PropertyContainerHandle_t container,
@@ -563,6 +588,8 @@ private:
 
     uint8_t body_part_;
     SlimeVrDriverRuntime* runtime_;
+    std::mutex model_mutex_;
+    const char* model_;
     std::atomic<vr::TrackedDeviceIndex_t> object_id_{vr::k_unTrackedDeviceIndexInvalid};
     bool battery_initialized_ = false;
     bool last_charging_ = false;
@@ -581,6 +608,7 @@ public:
         callbacks.add_virtual_tracker = &OpenVrProvider::cb_add_virtual_tracker;
         callbacks.update_virtual_pose = &OpenVrProvider::cb_update_virtual_pose;
         callbacks.update_virtual_battery = &OpenVrProvider::cb_update_virtual_battery;
+        callbacks.update_tracker_models = &OpenVrProvider::cb_update_tracker_models;
         callbacks.get_raw_poses = &OpenVrProvider::cb_get_raw_poses;
         callbacks.get_device_meta = &OpenVrProvider::cb_get_device_meta;
         callbacks.get_chaperone_sources = &OpenVrProvider::cb_get_chaperone_sources;
@@ -630,6 +658,7 @@ public:
         {
             std::lock_guard<std::mutex> lock(devices_mutex_);
             devices_.clear();
+            models_ = {};
         }
         g_own_virtual_mask.store(0, std::memory_order_release);
         cached_candidates_.clear();
@@ -777,7 +806,8 @@ private:
             if (self->devices_.find(body_part) != self->devices_.end()) {
                 return 1;
             }
-            auto dev = std::make_unique<VirtualTrackerDevice>(body_part, self->runtime_);
+            auto dev = std::make_unique<VirtualTrackerDevice>(
+                body_part, self->runtime_, self->models_.for_part(body_part));
             raw_ptr = dev.get();
             self->devices_.emplace(body_part, std::move(dev));
         }
@@ -1094,6 +1124,15 @@ private:
             ++count;
         }
         cb(user_data, out, count);
+    }
+
+    static void cb_update_tracker_models(void* ctx, uint64_t wifi, uint64_t hid) {
+        auto* self = static_cast<OpenVrProvider*>(ctx);
+        std::lock_guard<std::mutex> lock(self->devices_mutex_);
+        self->models_ = {wifi, hid};
+        for (auto& [part, device] : self->devices_) {
+            device->set_model(self->models_.for_part(part));
+        }
     }
 
     static void cb_update_virtual_battery(
@@ -1499,6 +1538,7 @@ private:
     uint64_t last_universe_poll_ns_ = 0;
     uint64_t reference_generation_ = 0;
     std::mutex devices_mutex_;
+    TrackerModels models_;
     std::unordered_map<uint8_t, std::unique_ptr<VirtualTrackerDevice>> devices_;
 };
 
@@ -1508,6 +1548,10 @@ OpenVrProvider& global_provider() {
 }
 
 }  // namespace
+
+extern "C" const char* adapter_test_render_model(uint8_t part, uint64_t wifi, uint64_t hid) {
+    return TrackerModels{wifi, hid}.for_part(part);
+}
 
 extern "C" int adapter_test_feeder_slot_deactivation() {
     return OpenVrProvider::test_feeder_slot_deactivation();

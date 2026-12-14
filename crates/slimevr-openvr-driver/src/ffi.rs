@@ -197,6 +197,7 @@ pub struct CHostCallbacks {
         extern "C" fn(ctx: *mut c_void, body_part: u8, pose: *const CDriverPose),
     pub update_virtual_battery:
         extern "C" fn(ctx: *mut c_void, body_part: u8, battery_pct: f32, charging: u8),
+    pub update_tracker_models: extern "C" fn(ctx: *mut c_void, wifi: u64, hid: u64),
     pub get_raw_poses: extern "C" fn(
         ctx: *mut c_void,
         out_poses: *mut CFeederPoseSample,
@@ -290,6 +291,10 @@ impl DriverHost for FfiHost {
             battery_pct,
             u8::from(charging),
         );
+    }
+
+    fn update_tracker_models(&self, models: slimevr_protocol::solarxr::TrackerModels) {
+        (self.cb.update_tracker_models)(self.cb.ctx, models.wifi, models.hid);
     }
 
     fn get_raw_poses(&self, out: &mut Vec<FeederPoseSample>) -> Option<u64> {
@@ -591,6 +596,8 @@ unsafe extern "C" {
     ) -> *mut c_void;
     #[cfg(test)]
     fn adapter_test_feeder_slot_deactivation() -> c_int;
+    #[cfg(test)]
+    fn adapter_test_render_model(part: u8, wifi: u64, hid: u64) -> *const c_char;
 }
 
 /// OpenVR driver entry point exported from `driver_slimevr_rust.{so,dll}`.
@@ -611,6 +618,59 @@ pub unsafe extern "C" fn HmdDriverFactory(
 #[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
 mod tests {
     use super::adapter_test_feeder_slot_deactivation;
+
+    #[test]
+    fn tracker_models_resolve_to_textured_triangles() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/resources");
+        for (part, expected) in [
+            (7, "wifi_tracker"),
+            (8, "hid_tracker"),
+            (9, "virtual_tracker"),
+        ] {
+            // SAFETY: The adapter returns static, NUL-terminated OpenVR property strings.
+            let model = unsafe {
+                std::ffi::CStr::from_ptr(super::adapter_test_render_model(part, 1 << 7, 1 << 8))
+            };
+            let relative = model
+                .to_str()
+                .unwrap()
+                .strip_prefix("{slimevr_rust}/")
+                .unwrap();
+            let dir = root.join(relative);
+            assert_eq!(dir.file_name().unwrap(), expected);
+            let path = dir.join(expected);
+            let obj = std::fs::read_to_string(path.with_extension("obj")).unwrap();
+            let mtl = std::fs::read_to_string(path.with_extension("mtl")).unwrap();
+            assert!(obj.contains(&format!("mtllib {expected}.mtl")));
+            assert!(mtl.contains(&format!("map_Kd {expected}.png")));
+            let png = std::fs::read(path.with_extension("png")).unwrap();
+            assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+            let mut counts = [0usize; 3];
+            let mut faces = 0;
+            for line in obj.lines() {
+                let mut fields = line.split_whitespace();
+                match fields.next() {
+                    Some("v") => counts[0] += 1,
+                    Some("vt") => counts[1] += 1,
+                    Some("vn") => counts[2] += 1,
+                    Some("f") => {
+                        for _ in 0..3 {
+                            let mut indices = fields.next().unwrap().split('/');
+                            for max in counts {
+                                let i = indices.next().unwrap().parse::<usize>().unwrap();
+                                assert!((1..=max).contains(&i));
+                            }
+                            assert!(indices.next().is_none());
+                        }
+                        assert!(fields.next().is_none());
+                        faces += 1;
+                    }
+                    _ => {}
+                }
+            }
+            assert!(faces > 0);
+        }
+    }
 
     #[test]
     fn cpp_feeder_slot_cache_emits_disconnect_sample_after_deactivation_event() {

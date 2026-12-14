@@ -17,6 +17,7 @@ use slimevr_openvr_driver::roles::{
     DEVICE_CLASS_HMD,
 };
 use slimevr_openvr_driver::runtime::DriverRuntime;
+use slimevr_protocol::solarxr::TrackerModels;
 
 #[derive(Default)]
 struct MockState {
@@ -24,6 +25,7 @@ struct MockState {
     poses: HashMap<Bone, DriverPose>,
     pose_update_counts: HashMap<Bone, usize>,
     batteries: HashMap<Bone, (f32, bool)>,
+    models: TrackerModels,
     feeder_poses: Vec<FeederPoseSample>,
     feeder_metas: HashMap<u32, FeederDeviceMeta>,
     universe_id: Option<u64>,
@@ -79,6 +81,10 @@ impl DriverHost for MockOpenVrHost {
             .unwrap()
             .batteries
             .insert(bone, (battery_pct, charging));
+    }
+
+    fn update_tracker_models(&self, models: TrackerModels) {
+        self.state.lock().unwrap().models = models;
     }
 
     fn get_raw_poses(&self, out: &mut Vec<FeederPoseSample>) -> Option<u64> {
@@ -284,6 +290,8 @@ fn virtual_trackers_feeder_blacklist_and_reconnect_work_end_to_end() {
             meta: TrackerHardwareMeta {
                 manufacturer: Some("Test".into()),
                 model: Some("TestIMU".into()),
+                board_type: 9,
+                mcu_type: 1,
                 intended_role: Some(Bone::Hip),
                 ..TrackerHardwareMeta::default()
             },
@@ -360,7 +368,8 @@ fn virtual_trackers_feeder_blacklist_and_reconnect_work_end_to_end() {
             .trackers
             .iter()
             .any(|t| format!("{:?}", t.identity).contains("LHR-CTRL-L1"));
-        has_hip && has_pose && has_battery && has_hmd && has_ctrl
+        let wifi_hip = st.models.wifi == 1 << Bone::Hip.solarxr_body_part_id();
+        has_hip && has_pose && has_battery && has_hmd && has_ctrl && wifi_hip
     });
     assert!(
         received,
@@ -442,14 +451,13 @@ fn virtual_poses_dispatch_without_run_frame_while_batteries_wait() {
         "driver should complete SolarXR handshake"
     );
 
-    let ingress = server.mint_ingress(TransportOrigin::Udp);
+    let ingress = server.mint_ingress(TransportOrigin::HidV3);
     let channel = LiveChannel {
         session: ingress.open_session().unwrap(),
         channel: ChannelIndex(1),
     };
-    let identity = TrackerIdentity::Persistent(HardwareTrackerId::Udp {
-        device_mac_or_host: "11:22:33:44:55:67".into(),
-        sensor_index: 0,
+    let identity = TrackerIdentity::Persistent(HardwareTrackerId::HidRadioV3 {
+        hardware_id: [1, 2, 3, 4, 5, 6, 7, 8],
     });
     ingress
         .push_lifecycle(IngressEvent::TrackerRegistered {
@@ -518,6 +526,7 @@ fn virtual_poses_dispatch_without_run_frame_while_batteries_wait() {
                     .get(&Bone::Hip)
                     .is_some_and(|pose| pose.device_is_connected && pose.pose_is_valid)
                 && state.batteries.get(&Bone::Hip) == Some(&(0.75, false))
+                && state.models.hid == 1 << Bone::Hip.solarxr_body_part_id()
         }),
         "Hip tracker should activate with an initial pose and battery"
     );
@@ -595,6 +604,23 @@ fn virtual_poses_dispatch_without_run_frame_while_batteries_wait() {
         host.state.lock().unwrap().batteries.get(&Bone::Hip),
         Some(&(0.5, false)),
         "RunFrame should flush the latest battery"
+    );
+
+    let _ = server
+        .handle()
+        .submit_command(Command::AssignTracker {
+            tracker: tracker.unwrap(),
+            bone: None,
+            epoch,
+        })
+        .unwrap()
+        .wait_blocking();
+    assert!(
+        wait_until(Duration::from_secs(2), || {
+            runtime.run_frame(true);
+            host.state.lock().unwrap().models == TrackerModels::default()
+        }),
+        "removing the physical assignment should restore the generic model"
     );
 
     runtime.cleanup();
@@ -824,6 +850,10 @@ fn fallback_negotiation_status_and_virtual_hand_suppression_work_end_to_end() {
             self.state.lock().unwrap().inner.poses.insert(bone, *pose);
         }
 
+        fn update_tracker_models(&self, models: TrackerModels) {
+            self.state.lock().unwrap().inner.models = models;
+        }
+
         fn update_virtual_battery(&self, bone: Bone, battery_pct: f32, charging: bool) {
             self.state
                 .lock()
@@ -1042,6 +1072,9 @@ fn generic_tracker_reaches_engine_without_run_frame_after_readiness() {
         fn update_virtual_pose(&self, bone: Bone, pose: &DriverPose) {
             self.inner.update_virtual_pose(bone, pose);
         }
+        fn update_tracker_models(&self, models: TrackerModels) {
+            self.inner.update_tracker_models(models);
+        }
         fn update_virtual_battery(&self, bone: Bone, battery_pct: f32, charging: bool) {
             self.inner
                 .update_virtual_battery(bone, battery_pct, charging);
@@ -1175,6 +1208,9 @@ fn unresolved_nonzero_universe_id_throttles_chaperone_queries_and_resolves_immed
         }
         fn update_virtual_pose(&self, bone: Bone, pose: &DriverPose) {
             self.inner.update_virtual_pose(bone, pose);
+        }
+        fn update_tracker_models(&self, models: TrackerModels) {
+            self.inner.update_tracker_models(models);
         }
         fn update_virtual_battery(&self, bone: Bone, battery_pct: f32, charging: bool) {
             self.inner

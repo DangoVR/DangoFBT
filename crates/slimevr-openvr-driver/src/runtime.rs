@@ -264,14 +264,16 @@ impl DriverRuntime {
                 None
             };
             let wants_cand = hmd_ready && core.wants_fallback_hook();
-            if !wants_cand && drained_native.is_empty() && core.fallback().has_idle_fast_path() {
-                (handshake, false, Some(core.take_pending_adds()))
-            } else {
-                (handshake, wants_cand, None)
-            }
+            let adds =
+                (!wants_cand && drained_native.is_empty() && core.fallback().has_idle_fast_path())
+                    .then(|| (core.pending_models.take(), core.take_pending_adds()));
+            (handshake, wants_cand, adds)
         };
 
-        if let Some(pending_adds) = fast_idle {
+        if let Some((models, pending_adds)) = fast_idle {
+            if let Some(models) = models {
+                self.shared.host.update_tracker_models(models);
+            }
             let _ = self
                 .shared
                 .host
@@ -305,7 +307,7 @@ impl DriverRuntime {
 
         let hook_status = self.shared.host.sync_fallback_hook(pre_hook);
 
-        let (submissions, fb_actions, pending_adds, post_hook) = {
+        let (submissions, fb_actions, models, pending_adds, post_hook) = {
             let Ok(mut core) = self.shared.core.lock() else {
                 return;
             };
@@ -314,13 +316,16 @@ impl DriverRuntime {
             // already in effect before any `TrackedDeviceAdded` call runs.
             let adds = core.take_pending_adds();
             let next_hook = core.fallback_hook_sync();
-            (subs, acts, adds, next_hook)
+            (subs, acts, core.pending_models.take(), adds, next_hook)
         };
 
         if let Some(bundle) = handshake_bundle {
             self.shared.enqueue_outbound(bundle);
         }
         self.shared.dispatch_actions(fb_actions, None);
+        if let Some(models) = models {
+            self.shared.host.update_tracker_models(models);
+        }
 
         for (bone, serial, role) in pending_adds {
             self.shared.host.add_virtual_tracker(bone, serial, role);

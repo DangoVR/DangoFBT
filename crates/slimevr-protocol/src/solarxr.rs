@@ -695,6 +695,16 @@ pub const DRIVER_EXT_FALLBACK_V1: u32 = 1 << 0;
 /// Negotiated same-host OpenVR retrieval timestamps and reference generations.
 pub const DRIVER_EXT_POSE_TIME_V1: u32 = 1 << 1;
 
+pub const DRIVER_EXT_TRACKER_MODELS_V1: u32 = 1 << 2;
+const DRIVER_MSG_TRACKER_MODELS: u8 = 242;
+
+/// Complete assignment snapshot keyed by SolarXR body-part ID. Unset bits use the generic model.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TrackerModels {
+    pub wifi: u64,
+    pub hid: u64,
+}
+
 /// Private high-ID `DriverMessage` kind for Server -> Driver fallback eligibility updates.
 pub const DRIVER_MSG_FALLBACK_ELIGIBILITY_UPDATE: u8 = 240;
 
@@ -750,6 +760,12 @@ impl DriverExtensions {
     pub const fn has_pose_time_v1(self) -> bool {
         self.namespace == SLIMEVR_RUST_EXTENSION_NAMESPACE
             && (self.flags & DRIVER_EXT_POSE_TIME_V1) != 0
+    }
+
+    #[must_use]
+    pub const fn has_tracker_models_v1(self) -> bool {
+        self.namespace == SLIMEVR_RUST_EXTENSION_NAMESPACE
+            && (self.flags & DRIVER_EXT_TRACKER_MODELS_V1) != 0
     }
 }
 
@@ -1054,6 +1070,7 @@ pub enum DriverMessage<'a> {
         battery_level: u8,
         charging: bool,
     },
+    TrackerModels(TrackerModels),
     FallbackEligibilityUpdate(FallbackEligibilityUpdateData),
 }
 
@@ -1099,6 +1116,7 @@ pub enum DecodedDriverMessage {
         battery_level: u8,
         charging: bool,
     },
+    TrackerModels(TrackerModels),
     FallbackEligibilityUpdate(FallbackEligibilityUpdateData),
 }
 
@@ -2153,6 +2171,10 @@ fn encode_driver_headers(b: &mut FbBuilder, messages: &[DriverOutgoing<'_>]) -> 
                         b.table([Byte(part), Byte(battery_level), Byte(u8::from(charging))]),
                     )
                 }
+                DriverMessage::TrackerModels(models) => (
+                    DRIVER_MSG_TRACKER_MODELS,
+                    b.table([Quad(models.wifi), Quad(models.hid)]),
+                ),
                 DriverMessage::FallbackEligibilityUpdate(data) => {
                     let encode_hand = |b: &mut FbBuilder, hand: HandFallbackEligibility| {
                         let (has_ticket, full_gen, opened, expires) =
@@ -2809,6 +2831,10 @@ pub fn decode_driver_messages(payload: &[u8]) -> Result<Vec<DecodedDriverOutgoin
                     charging: table.u8(2)? != 0,
                 }
             }
+            DRIVER_MSG_TRACKER_MODELS => DecodedDriverMessage::TrackerModels(TrackerModels {
+                wifi: table.u64(0)?.unwrap_or_default(),
+                hid: table.u64(1)?.unwrap_or_default(),
+            }),
             DRIVER_MSG_FALLBACK_ELIGIBILITY_UPDATE => {
                 let decode_hand = |t: Table<'_>| -> Result<HandFallbackEligibility, DecodeError> {
                     let has_ticket = t.u8(2)? != 0;
