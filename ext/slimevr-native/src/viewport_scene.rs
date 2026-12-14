@@ -794,7 +794,7 @@ mod tests {
     }
 
     #[test]
-    fn chooser_step_follows_forward_travel_without_reversing_or_jumping() {
+    fn chooser_step_advances_over_planted_feet_and_holds_before_repeating() {
         let mut scene = Scene::default();
         scene.configure(r#"{"guideMotion":"Step","guideLoop":true,"guidePlaying":true}"#);
         let target = preview_target_spec(300.0, 180.0, 1.0).unwrap();
@@ -804,23 +804,30 @@ mod tests {
             *scene.pose()
         };
         let start = sample(0);
-        let lead = sample(900);
-        let follow = sample(2700);
-        let end = sample(3550);
-        let repeat = sample(4500);
+        let lead = sample(800);
+        let split = sample(1600);
+        let follow = sample(2400);
+        let end = sample(3200);
         let head = Bone::Head.index();
         let left = Bone::LeftFoot.index();
         let right = Bone::RightFoot.index();
         assert!(lead.bones[head].head.0[0] > 0.05);
         assert!(follow.bones[head].head.0[0] < -0.05);
-        for pose in [lead, follow] {
-            assert_eq!(pose.bones[head].head.0[2], 0.0);
-            assert!(pose.bones[left].head.0[2] < pose.bones[right].head.0[2]);
-        }
         assert!(lead.bones[left].head.0[1] > lead.bones[right].head.0[1]);
         assert!(follow.bones[right].head.0[1] > follow.bones[left].head.0[1]);
-        assert!(end.visually_matches(&start));
-        assert!(repeat.visually_matches(&lead));
+        for pose in [&lead, &split] {
+            assert!(pose.bones[right].head.distance(start.bones[right].head) < 0.001);
+        }
+        for pose in [&split, &follow] {
+            assert!(pose.bones[left].head.distance(end.bones[left].head) < 0.001);
+        }
+        for bone in [head, left, right] {
+            let travel = start.bones[bone].head.0[2] - end.bones[bone].head.0[2];
+            assert!((travel - 0.36).abs() < 0.001);
+        }
+        assert!(sample(3550).visually_matches(&end));
+        assert!(sample(3600).visually_matches(&start));
+        assert!(sample(4400).visually_matches(&lead));
     }
 
     #[test]

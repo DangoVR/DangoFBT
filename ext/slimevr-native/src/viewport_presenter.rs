@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use slimevr_domain::{BONE_COUNT, Bone, PoseFrame};
+use slimevr_domain::{BONE_COUNT, PoseFrame};
 use slimevr_host::EngineHandle;
 use slimevr_state::TrackerSummary;
 use slimevr_viewport::camera::{GuideView, OrbitCamera};
@@ -269,11 +269,13 @@ impl ViewportPresenter {
             if let Some(last) = last {
                 *elapsed += now.saturating_duration_since(last);
             }
-            let t = (elapsed.as_secs_f64() % 3.6 / 3.6) as f32;
-            // Pose clips hold from 0.42 onward. Mirror the descent to stand back up.
+            let seconds = (elapsed.as_secs_f64() % 3.6) as f32;
             if motion == GuideMotion::Step {
-                t
+                // Hold the landing for 0.4 s, then cut to the start without walking backward.
+                (seconds / 3.2).min(1.0)
             } else {
+                // Pose clips hold from 0.42 onward. Mirror the descent to stand back up.
+                let t = seconds / 3.6;
                 t.min(1.0 - t)
             }
         } else {
@@ -287,15 +289,7 @@ impl ViewportPresenter {
             };
             (now.saturating_duration_since(start).as_secs_f32() / 4.8).min(1.0)
         };
-        let mut next = motion.sample(phase);
-        if self.loop_elapsed.is_some() && motion == GuideMotion::Step {
-            // Follow forward travel only, keeping the lateral weight transfer visible.
-            let z = next.bones[Bone::Head.index()].head.0[2];
-            for bone in &mut next.bones {
-                bone.head.0[2] -= z;
-                bone.tail.0[2] -= z;
-            }
-        }
+        let next = motion.sample(phase);
         if self
             .staged
             .as_ref()
