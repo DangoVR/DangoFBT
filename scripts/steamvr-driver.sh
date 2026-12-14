@@ -57,7 +57,7 @@ openvrpaths="${XDG_CONFIG_HOME:-$HOME/.config}/openvr/openvrpaths.vrpath"
 
 read_driver_info() {
   python3 - "$openvrpaths" "$BUNDLED_ID" "$LEGACY_ID" <<'PY'
-import json, os, sys
+import json, sys
 from pathlib import Path
 
 openvrpaths = Path(sys.argv[1])
@@ -78,15 +78,12 @@ def manifest_name(d: str) -> str | None:
     if not p.is_file():
         return None
     try:
-        return str(json.loads(p.read_text(encoding="utf-8")).get("name", ""))
+        return str(json.loads(p.read_text(encoding="utf-8-sig")).get("name", "")).lower()
     except Exception:
         return None
 
 if openvrpaths.is_file():
-    try:
-        data = json.loads(openvrpaths.read_text(encoding="utf-8"))
-    except Exception:
-        data = {}
+    data = json.loads(openvrpaths.read_text(encoding="utf-8-sig"))
     for rt in data.get("runtime", []) or []:
         if not rt:
             continue
@@ -112,57 +109,80 @@ if openvrpaths.is_file():
         if not entry:
             continue
         name = manifest_name(entry)
-        leaf = Path(entry).name
+        leaf = Path(entry).name.lower()
         if name == bundled_id or (name is None and leaf == bundled_id):
             out["dango"].append(entry)
         elif name == legacy_id or (name is None and leaf == legacy_id):
             out["legacy"].append(entry)
-        elif name is not None and name.lower() == "slimevr":
+        elif name == "slimevr":
             out["official"].append(entry)
 
 print(json.dumps(out))
 PY
 }
 
-set_vrsettings_enable() {
-  local settings_path="$1"
-  local drv_id="$2"
-  local enable_val="$3"
-  [ -n "$settings_path" ] || return 0
-  python3 - "$settings_path" "$drv_id" "$enable_val" <<'PY'
-import json, sys
+set_drivers() {
+  python3 - "$settings_path" "$@" <<'PY'
+import http.client, json, sys
 from pathlib import Path
 
+def steamvr(endpoint, payload=None):
+    conn = http.client.HTTPConnection("127.0.0.1", 27062, timeout=0.8)
+    headers = {"Referer": "http://127.0.0.1:27062/dashboard/index.html"}
+    try:
+        if payload is None:
+            conn.request("GET", endpoint, headers=headers)
+        else:
+            headers["Content-Type"] = "application/json"
+            conn.request("POST", endpoint, json.dumps(payload, separators=(",", ":")), headers)
+        response = conn.getresponse()
+        if 200 <= response.status < 300:
+            return json.load(response)
+    except (OSError, http.client.HTTPException, ValueError):
+        return None
+    finally:
+        conn.close()
+
+def accepted(reply):
+    return reply is True or (isinstance(reply, dict) and not reply.get("error")
+                             and reply.get("success", True) and reply.get("ok", True))
+
+report = steamvr("/drivers/list.json")
+drivers = report.get("drivers") if isinstance(report, dict) else None
+changes = {}
+write_settings = False
+for driver, value in zip(sys.argv[2::2], sys.argv[3::2]):
+    enable = value == "true"
+    changes[f"driver_{driver}"] = enable
+    if isinstance(drivers, list):
+        unblocked = not enable or accepted(steamvr("/drivers/unblock", {"driver": driver}))
+        reply = steamvr("/drivers/setenable", {"driver": driver, "enable": enable})
+        if unblocked and accepted(reply) and any(
+            isinstance(d, dict) and isinstance(d.get("manifest"), dict)
+            and d["manifest"].get("name") == driver for d in drivers
+        ):
+            continue
+    write_settings = True
+
+if not write_settings:
+    sys.exit(0)
+if not sys.argv[1]:
+    sys.exit("Cannot locate steamvr.vrsettings")
 path = Path(sys.argv[1])
-driver_id = sys.argv[2]
-enable = sys.argv[3].lower() == "true"
+raw = path.read_text(encoding="utf-8-sig") if path.exists() else ""
+data = json.loads(raw) if raw.strip() else {}
+if not isinstance(data, dict):
+    sys.exit(f"Expected a JSON object in {path}")
+for target, enable in changes.items():
+    key = next((k for k in data if k.lower() == target), target)
+    section = data.setdefault(key, {})
+    if not isinstance(section, dict):
+        sys.exit(f"Invalid {key} section in {path}")
+    section["enable"] = enable
+    if enable and "blocked_by_safe_mode" in section:
+        section["blocked_by_safe_mode"] = False
 
 path.parent.mkdir(parents=True, exist_ok=True)
-data = {}
-if path.is_file():
-    try:
-        raw = path.read_text(encoding="utf-8").strip()
-        if raw:
-            data = json.loads(raw)
-    except Exception:
-        data = {}
-if not isinstance(data, dict):
-    data = {}
-
-target_key = f"driver_{driver_id}"
-for k in list(data.keys()):
-    if k.lower() == target_key.lower():
-        target_key = k
-        break
-
-sec = data.get(target_key)
-if not isinstance(sec, dict):
-    sec = {}
-sec["enable"] = enable
-if enable and "blocked_by_safe_mode" in sec:
-    sec["blocked_by_safe_mode"] = False
-data[target_key] = sec
-
 path.write_text(json.dumps(data, indent=3) + "\n", encoding="utf-8")
 PY
 }
@@ -249,91 +269,68 @@ if [ "$action" = "status" ]; then
 fi
 
 if [ "$action" = "switch-official" ]; then
-  set_vrsettings_enable "$settings_path" "slimevr" "true"
-  set_vrsettings_enable "$settings_path" "$BUNDLED_ID" "false"
-  set_vrsettings_enable "$settings_path" "$LEGACY_ID" "false"
+  set_drivers slimevr true "$BUNDLED_ID" false "$LEGACY_ID" false
   echo "Switched SteamVR settings to official 'slimevr' (enabled) and disabled '$BUNDLED_ID'/'$LEGACY_ID'."
   exit 0
 fi
 
-if [ "$action" = "switch-dango" ] || [ "$action" = "switch-rust" ]; then
-  if [ -f "$driver_dir/driver.vrdrivermanifest" ] && [ -n "$vrpathreg" ] && [ -x "$vrpathreg" ]; then
+if [ "$action" = "register" ] || [ "$action" = "unregister" ]; then
+  if [ "$action" = "register" ]; then
     assert_managed_dir "$driver_dir" 1 0
-    abs_dir="$(cd "$(dirname "$driver_dir")" && pwd)/$(basename "$driver_dir")"
-    for legacy in "${legacy_paths[@]}"; do
-      [ -n "$legacy" ] || continue
-      "$vrpathreg" removedriver "$legacy"
-      echo "Unregistered legacy $LEGACY_ID driver: $legacy"
-    done
-    "$vrpathreg" adddriver "$abs_dir"
+  else
+    assert_managed_dir "$driver_dir" 0 1
   fi
-  set_vrsettings_enable "$settings_path" "$BUNDLED_ID" "true"
-  set_vrsettings_enable "$settings_path" "$LEGACY_ID" "false"
-  set_vrsettings_enable "$settings_path" "slimevr" "false"
-  echo "Switched SteamVR settings to '$BUNDLED_ID' (enabled) and disabled official 'slimevr'."
-  exit 0
-fi
-
-if [ "$action" = "register" ]; then
-  assert_managed_dir "$driver_dir" 1 0
   if [ "$found" != "1" ]; then
-    echo "SteamVR not detected ($openvrpaths not found); skipping register."
+    echo "SteamVR not detected ($openvrpaths not found); skipping $action."
     exit 0
   fi
   if [ -z "$vrpathreg" ] || [ ! -x "$vrpathreg" ]; then
-    echo "SteamVR vrpathreg not found; skipping register."
+    echo "SteamVR vrpathreg not found; skipping $action."
     exit 0
   fi
-  abs_dir="$(cd "$(dirname "$driver_dir")" && pwd)/$(basename "$driver_dir")"
-  for legacy in "${legacy_paths[@]}"; do
-    [ -n "$legacy" ] || continue
-    "$vrpathreg" removedriver "$legacy"
-    echo "Unregistered legacy $LEGACY_ID driver: $legacy"
-  done
-  for old in "${dango_paths[@]}"; do
-    [ -n "$old" ] || continue
-    if [ "$old" != "$abs_dir" ]; then
-      "$vrpathreg" removedriver "$old"
-    fi
-  done
-  "$vrpathreg" adddriver "$abs_dir"
-  echo "Registered SteamVR driver: $abs_dir"
-  set_vrsettings_enable "$settings_path" "$BUNDLED_ID" "true"
-  set_vrsettings_enable "$settings_path" "$LEGACY_ID" "false"
-  if [ "$keep_official" = "0" ] && [ "${#official_paths[@]}" -gt 0 ]; then
-    set_vrsettings_enable "$settings_path" "slimevr" "false"
-    echo "Enabled '$BUNDLED_ID' and disabled official 'slimevr' in SteamVR settings."
-  else
-    echo "Enabled '$BUNDLED_ID' in SteamVR settings."
-  fi
-  exit 0
 fi
 
 if [ "$action" = "unregister" ]; then
-  assert_managed_dir "$driver_dir" 0 1
-  if [ "$found" != "1" ]; then
-    echo "SteamVR not detected ($openvrpaths not found); skipping unregister."
-    exit 0
-  fi
-  if [ -z "$vrpathreg" ] || [ ! -x "$vrpathreg" ]; then
-    echo "SteamVR vrpathreg not found; skipping unregister."
-    exit 0
-  fi
-  abs_dir="$(cd "$(dirname "$driver_dir")" 2>/dev/null && pwd)/$(basename "$driver_dir")"
   declare -A seen=()
-  for target in "$abs_dir" "${dango_paths[@]}" "${legacy_paths[@]}"; do
-    [ -n "$target" ] || continue
+  for target in "${dango_paths[@]}" "${legacy_paths[@]}"; do
     if [ -z "${seen[$target]+x}" ]; then
       seen[$target]=1
       "$vrpathreg" removedriver "$target"
       echo "Unregistered SteamVR driver: $target"
     fi
   done
-  set_vrsettings_enable "$settings_path" "$BUNDLED_ID" "false"
-  set_vrsettings_enable "$settings_path" "$LEGACY_ID" "false"
-  if [ "$restore_official" = "1" ] && [ "${#official_paths[@]}" -gt 0 ]; then
-    set_vrsettings_enable "$settings_path" "slimevr" "true"
-    echo "Re-enabled official 'slimevr' driver in SteamVR settings."
+  changes=("$BUNDLED_ID" false "$LEGACY_ID" false)
+  if [ "$restore_official" = "1" ]; then
+    changes+=(slimevr true)
   fi
-  exit 0
+else
+  if [ -f "$driver_dir/driver.vrdrivermanifest" ] && [ -x "$vrpathreg" ]; then
+    if [ "$action" != "register" ]; then
+      assert_managed_dir "$driver_dir" 1 0
+    fi
+    abs_dir="$(cd "$driver_dir" && pwd)"
+    current=()
+    for old in "${dango_paths[@]}"; do
+      if [[ "$old" =~ ^"$abs_dir"/*$ ]]; then
+        current+=("$old")
+      fi
+    done
+    for old in "${legacy_paths[@]}" "${dango_paths[@]}"; do
+      if [ "${#current[@]}" = "1" ] && [ "$old" = "${current[0]}" ]; then
+        continue
+      fi
+      "$vrpathreg" removedriver "$old"
+      echo "Unregistered SteamVR driver: $old"
+    done
+    if [ "${#current[@]}" != "1" ]; then
+      "$vrpathreg" adddriver "$abs_dir"
+      echo "Registered SteamVR driver: $abs_dir"
+    fi
+  fi
+  changes=("$BUNDLED_ID" true "$LEGACY_ID" false)
+  if [ "$action" != "register" ] || [ "$keep_official" = "0" ]; then
+    changes+=(slimevr false)
+  fi
 fi
+set_drivers "${changes[@]}"
+echo "Updated SteamVR driver settings."

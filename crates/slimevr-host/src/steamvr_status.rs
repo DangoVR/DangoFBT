@@ -264,6 +264,15 @@ pub fn fetch_steamvr_drivers() -> Result<SteamVrDriversReport, String> {
 
 /// Fetches SteamVR's registered driver list from `addr` (exposed for deterministic tests).
 pub fn fetch_steamvr_drivers_at(addr: SocketAddr) -> Result<SteamVrDriversReport, String> {
+    Ok(fetch_driver_list(addr)?.report)
+}
+
+struct DriverList {
+    report: SteamVrDriversReport,
+    legacy_installed: bool,
+}
+
+fn fetch_driver_list(addr: SocketAddr) -> Result<DriverList, String> {
     let (status, body) = http_request(addr, "GET", "/drivers/list.json", None)?;
     if !(200..300).contains(&status) {
         return Err(format!("SteamVR web server returned HTTP {status}"));
@@ -271,57 +280,77 @@ pub fn fetch_steamvr_drivers_at(addr: SocketAddr) -> Result<SteamVrDriversReport
     parse_driver_list_json(&body)
 }
 
-/// Unblocks and enables the preferred installed SteamVR driver (`dangofbt` when
-/// installed, otherwise `slimevr`), disabling the other provider if both are enabled so
-/// SteamVR does not emit duplicate virtual trackers.
+/// Prefers `dangofbt` over `slimevr` and disables the other provider and `slimevr_rust`.
 pub fn enable_steamvr_driver() -> Result<(), String> {
     enable_steamvr_driver_auto_at(STEAMVR_WEB_ADDR)
 }
 
 /// Auto-selects and enables the preferred installed SteamVR driver against `addr`.
 pub fn enable_steamvr_driver_auto_at(addr: SocketAddr) -> Result<(), String> {
-    if let Ok(report) = fetch_steamvr_drivers_at(addr) {
-        if report.bundled_installed {
-            return select_steamvr_driver_at(addr, SteamVrDriverProvider::Bundled);
+    use SteamVrDriverProvider::{Bundled, Upstream};
+
+    let list = fetch_driver_list(addr).ok();
+    let target = match list.as_ref() {
+        Some(list) if list.report.bundled_installed => Bundled,
+        Some(list) if list.report.upstream_installed => Upstream,
+        _ => {
+            if enable_steamvr_driver_at(addr, BUNDLED_DRIVER_ID).is_ok() {
+                return disable_competitors(addr, Bundled, list.as_ref());
+            }
+            Upstream
         }
-        if report.upstream_installed {
-            return select_steamvr_driver_at(addr, SteamVrDriverProvider::Upstream);
-        }
-    }
-    enable_steamvr_driver_at(addr, BUNDLED_DRIVER_ID)
-        .or_else(|_| enable_steamvr_driver_at(addr, UPSTREAM_DRIVER_ID))
+    };
+    enable_steamvr_driver_at(addr, target.driver_id())?;
+    disable_competitors(addr, target, list.as_ref())
 }
 
-/// Enables `target` and disables the opposite provider if both are installed and enabled,
-/// without uninstalling or modifying the other driver's installation.
+/// Applies an explicit choice even when SteamVR hasn't loaded the new registration yet.
 pub fn select_steamvr_driver_at(
     addr: SocketAddr,
     target: SteamVrDriverProvider,
 ) -> Result<(), String> {
-    enable_steamvr_driver_at(addr, target.driver_id())?;
-    if let Ok(report) = fetch_steamvr_drivers_at(addr) {
-        let other_active = match target.other() {
-            SteamVrDriverProvider::Bundled => report.bundled_installed && report.bundled_enabled,
-            SteamVrDriverProvider::Upstream => report.upstream_installed && report.upstream_enabled,
-        };
-        if other_active {
-            disable_steamvr_driver_at(addr, target.other().driver_id())?;
-        }
-    }
-    Ok(())
+    let enabled = enable_steamvr_driver_at(addr, target.driver_id());
+    let list = fetch_driver_list(addr).ok();
+    enabled.and(disable_competitors(addr, target, list.as_ref()))
+}
+
+fn disable_competitors(
+    addr: SocketAddr,
+    target: SteamVrDriverProvider,
+    list: Option<&DriverList>,
+) -> Result<(), String> {
+    let other = target.other();
+    let installed = list.map(|list| match other {
+        SteamVrDriverProvider::Bundled => list.report.bundled_installed,
+        SteamVrDriverProvider::Upstream => list.report.upstream_installed,
+    });
+    let opposite = disable_driver(addr, other.driver_id(), installed);
+    let legacy = disable_driver(
+        addr,
+        LEGACY_BUNDLED_DRIVER_ID,
+        list.map(|list| list.legacy_installed),
+    );
+    opposite.and(legacy)
 }
 
 /// Disables `driver` via SteamVR's local web helper without uninstalling it.
 pub fn disable_steamvr_driver_at(addr: SocketAddr, driver: &str) -> Result<(), String> {
+    disable_driver(addr, driver, Some(true))
+}
+
+fn disable_driver(addr: SocketAddr, driver: &str, installed: Option<bool>) -> Result<(), String> {
     let escaped = json_escape(driver);
     let body = format!(r#"{{"driver":"{escaped}","enable":false}}"#);
     let (status, _) = http_request(addr, "POST", "/drivers/setenable", Some(&body))?;
-    if !(200..300).contains(&status) {
-        return Err(format!(
-            "failed to disable SteamVR driver \"{driver}\" (HTTP {status})"
-        ));
+    if (200..300).contains(&status)
+        || (status == 404 && installed != Some(true))
+        || (driver == LEGACY_BUNDLED_DRIVER_ID && installed == Some(false))
+    {
+        return Ok(());
     }
-    Ok(())
+    Err(format!(
+        "failed to disable SteamVR driver \"{driver}\" (HTTP {status})"
+    ))
 }
 
 /// Unblocks and enables `driver` against `addr` (exposed for deterministic tests).
@@ -450,7 +479,7 @@ pub(crate) fn json_escape(input: &str) -> String {
 }
 
 /// Minimal pure-std RFC 8259 parser for SteamVR's `/drivers/list.json` schema.
-fn parse_driver_list_json(body: &str) -> Result<SteamVrDriversReport, String> {
+fn parse_driver_list_json(body: &str) -> Result<DriverList, String> {
     let mut p = MiniJson::new(body);
     let root = p
         .parse_value(0)
@@ -541,7 +570,7 @@ fn parse_driver_list_json(body: &str) -> Result<SteamVrDriversReport, String> {
         && !upstream_ready
         && (bundled_blocked || legacy_blocked || upstream_blocked);
 
-    Ok(SteamVrDriversReport {
+    let report = SteamVrDriversReport {
         slimevr_installed: any_installed,
         slimevr_blocked_by_safe_mode: any_blocked,
         slimevr_enabled: any_enabled,
@@ -554,6 +583,10 @@ fn parse_driver_list_json(body: &str) -> Result<SteamVrDriversReport, String> {
         upstream_enabled,
         active_provider,
         conflict_both_enabled,
+    };
+    Ok(DriverList {
+        report,
+        legacy_installed,
     })
 }
 
@@ -743,50 +776,87 @@ mod tests {
     use std::net::TcpListener;
     use std::thread;
 
-    #[test]
-    fn parses_driver_list_and_posts_unblock_and_enable() {
+    const UNBLOCK_DANGO: &str = r#"POST /drivers/unblock {"driver":"dangofbt"}"#;
+    const UNBLOCK_OFFICIAL: &str = r#"POST /drivers/unblock {"driver":"slimevr"}"#;
+    const ENABLE_DANGO: &str = r#"POST /drivers/setenable {"driver":"dangofbt","enable":true}"#;
+    const ENABLE_OFFICIAL: &str = r#"POST /drivers/setenable {"driver":"slimevr","enable":true}"#;
+    const DISABLE_DANGO: &str = r#"POST /drivers/setenable {"driver":"dangofbt","enable":false}"#;
+    const DISABLE_OFFICIAL: &str = r#"POST /drivers/setenable {"driver":"slimevr","enable":false}"#;
+    const DISABLE_LEGACY: &str =
+        r#"POST /drivers/setenable {"driver":"slimevr_rust","enable":false}"#;
+    const EMPTY_LIST: &str = r#"{"jsonid":"vr_driver_list","drivers":[]}"#;
+
+    fn with_web_helper<T>(
+        list: &str,
+        expected_posts: &[(&str, u16)],
+        action: impl FnOnce(SocketAddr) -> T,
+    ) -> T {
+        use std::io::{BufRead, BufReader};
+
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let addr = listener.local_addr().unwrap();
+        thread::scope(|scope| {
+            let server = scope.spawn(|| {
+                let mut posts = expected_posts.iter();
+                for stream in listener.incoming() {
+                    let mut stream = stream.unwrap();
+                    let mut reader = BufReader::new(&stream);
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap() == 0 {
+                        break;
+                    }
+                    let method_path = line.strip_suffix(" HTTP/1.1\r\n").unwrap();
+                    let mut length = 0;
+                    let mut referer = false;
+                    for header in reader.by_ref().lines() {
+                        let header = header.unwrap();
+                        if header.is_empty() {
+                            break;
+                        }
+                        if let Some(len) = header.strip_prefix("Content-Length: ") {
+                            length = len.parse().unwrap();
+                        }
+                        referer |= header == "Referer: http://127.0.0.1:27062/dashboard/index.html";
+                    }
+                    assert!(referer);
+                    let (status, body) = if method_path == "GET /drivers/list.json" {
+                        (200, list)
+                    } else {
+                        let mut payload = vec![0; length];
+                        reader.read_exact(&mut payload).unwrap();
+                        let payload = String::from_utf8(payload).unwrap();
+                        let &(expected, status) = posts.next().expect("unexpected POST");
+                        assert_eq!(format!("{method_path} {payload}"), expected);
+                        (status, "{}")
+                    };
+                    write!(
+                        stream,
+                        "HTTP/1.1 {status} Test\r\nContent-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .unwrap();
+                }
+                assert_eq!(posts.len(), 0, "missing POSTs: {:?}", posts.as_slice());
+            });
+            let result = action(addr);
+            drop(TcpStream::connect(addr).unwrap());
+            server.join().unwrap();
+            result
+        })
+    }
 
-        let server = thread::spawn(move || {
-            // 1. GET /drivers/list.json
-            let (mut s1, _) = listener.accept().unwrap();
-            let mut req1 = [0u8; 1024];
-            let n1 = s1.read(&mut req1).unwrap();
-            let req1_str = String::from_utf8_lossy(&req1[..n1]);
-            assert!(req1_str.starts_with("GET /drivers/list.json HTTP/1.1"));
-            assert!(req1_str.contains("Referer: http://127.0.0.1:27062/dashboard/index.html"));
-            let body = r#"{"jsonid":"vr_driver_list","drivers":[{"blocked_by_safe_mode":true,"enabled":false,"manifest":{"name":"slimevr","directory":"C:/slimevr"}},{"blocked_by_safe_mode":false,"enabled":true,"manifest":{"name":"standable","directory":"C:/standable"}}]}"#;
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            s1.write_all(resp.as_bytes()).unwrap();
-            drop(s1);
-
-            // 2. POST /drivers/unblock
-            let (mut s2, _) = listener.accept().unwrap();
-            let mut req2 = [0u8; 1024];
-            let n2 = s2.read(&mut req2).unwrap();
-            let req2_str = String::from_utf8_lossy(&req2[..n2]);
-            assert!(req2_str.starts_with("POST /drivers/unblock HTTP/1.1"));
-            assert!(req2_str.contains(r#"{"driver":"slimevr"}"#));
-            s2.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
-                .unwrap();
-            drop(s2);
-
-            // 3. POST /drivers/setenable
-            let (mut s3, _) = listener.accept().unwrap();
-            let mut req3 = [0u8; 1024];
-            let n3 = s3.read(&mut req3).unwrap();
-            let req3_str = String::from_utf8_lossy(&req3[..n3]);
-            assert!(req3_str.starts_with("POST /drivers/setenable HTTP/1.1"));
-            assert!(req3_str.contains(r#"{"driver":"slimevr","enable":true}"#));
-            s3.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
-                .unwrap();
-        });
-
-        let report = fetch_steamvr_drivers_at(addr).unwrap();
+    #[test]
+    fn parses_driver_list_and_posts_unblock_and_enable() {
+        let body = r#"{"jsonid":"vr_driver_list","drivers":[{"blocked_by_safe_mode":true,"enabled":false,"manifest":{"name":"slimevr","directory":"C:/slimevr"}},{"blocked_by_safe_mode":false,"enabled":true,"manifest":{"name":"standable","directory":"C:/standable"}}]}"#;
+        let report = with_web_helper(
+            body,
+            &[(UNBLOCK_OFFICIAL, 200), (ENABLE_OFFICIAL, 200)],
+            |addr| {
+                let report = fetch_steamvr_drivers_at(addr)?;
+                enable_steamvr_driver_at(addr, "slimevr").map(|()| report)
+            },
+        )
+        .unwrap();
         assert_eq!(
             report,
             SteamVrDriversReport {
@@ -804,14 +874,103 @@ mod tests {
                 conflict_both_enabled: false,
             }
         );
-        enable_steamvr_driver_at(addr, "slimevr").unwrap();
-        server.join().unwrap();
     }
 
     #[test]
-    fn recognizes_bundled_driver_and_disables_conflicting_upstream_on_select() {
+    fn explicit_selection_disables_both_competitors_even_without_list_entries() {
+        with_web_helper(
+            EMPTY_LIST,
+            &[
+                (UNBLOCK_DANGO, 200),
+                (ENABLE_DANGO, 200),
+                (DISABLE_OFFICIAL, 200),
+                (DISABLE_LEGACY, 400),
+            ],
+            |addr| select_steamvr_driver_at(addr, SteamVrDriverProvider::Bundled),
+        )
+        .unwrap();
+
+        with_web_helper(
+            "invalid",
+            &[
+                (UNBLOCK_OFFICIAL, 200),
+                (ENABLE_OFFICIAL, 200),
+                (DISABLE_DANGO, 200),
+                (DISABLE_LEGACY, 404),
+            ],
+            |addr| select_steamvr_driver_at(addr, SteamVrDriverProvider::Upstream),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn explicit_selection_disables_competitors_when_new_driver_is_unknown() {
+        let error = with_web_helper(
+            EMPTY_LIST,
+            &[
+                (UNBLOCK_DANGO, 200),
+                (ENABLE_DANGO, 404),
+                (DISABLE_OFFICIAL, 200),
+                (DISABLE_LEGACY, 404),
+            ],
+            |addr| select_steamvr_driver_at(addr, SteamVrDriverProvider::Bundled),
+        )
+        .unwrap_err();
+        assert!(error.contains("dangofbt"));
+    }
+
+    #[test]
+    fn installed_competitor_errors_propagate_after_both_disable_attempts() {
+        let list = r#"{"jsonid":"vr_driver_list","drivers":[{"manifest":{"name":"slimevr"}},{"manifest":{"name":"slimevr_rust"}}]}"#;
+        for (official, legacy, failed) in [(500, 200, "slimevr"), (200, 404, "slimevr_rust")] {
+            let error = with_web_helper(
+                list,
+                &[
+                    (UNBLOCK_DANGO, 200),
+                    (ENABLE_DANGO, 200),
+                    (DISABLE_OFFICIAL, official),
+                    (DISABLE_LEGACY, legacy),
+                ],
+                |addr| select_steamvr_driver_at(addr, SteamVrDriverProvider::Bundled),
+            )
+            .unwrap_err();
+            assert!(error.contains(&format!("\"{failed}\"")));
+        }
+    }
+
+    #[test]
+    fn auto_falls_back_only_on_enable_failure_and_disables_competitors() {
+        with_web_helper(
+            EMPTY_LIST,
+            &[
+                (UNBLOCK_DANGO, 404),
+                (UNBLOCK_OFFICIAL, 200),
+                (ENABLE_OFFICIAL, 200),
+                (DISABLE_DANGO, 404),
+                (DISABLE_LEGACY, 404),
+            ],
+            enable_steamvr_driver_auto_at,
+        )
+        .unwrap();
+
+        let error = with_web_helper(
+            "invalid",
+            &[
+                (UNBLOCK_DANGO, 200),
+                (ENABLE_DANGO, 200),
+                (DISABLE_OFFICIAL, 500),
+                (DISABLE_LEGACY, 404),
+            ],
+            enable_steamvr_driver_auto_at,
+        )
+        .unwrap_err();
+        assert!(error.contains("500"));
+    }
+
+    #[test]
+    fn recognizes_bundled_and_legacy_driver_conflicts() {
         let body = r#"{"jsonid":"vr_driver_list","drivers":[{"blocked_by_safe_mode":false,"enabled":true,"manifest":{"name":"dangofbt","directory":"C:/app/drivers/dangofbt"}},{"blocked_by_safe_mode":false,"enabled":true,"manifest":{"name":"slimevr","directory":"C:/slimevr"}}]}"#;
-        let report = parse_driver_list_json(body).unwrap();
+        let report = parse_driver_list_json(body).unwrap().report;
         assert!(report.slimevr_installed);
         assert!(report.slimevr_enabled);
         assert!(!report.slimevr_blocked_by_safe_mode);
@@ -821,7 +980,7 @@ mod tests {
         assert!(report.conflict_both_enabled);
 
         let only_bundled = r#"{"jsonid":"vr_driver_list","drivers":[{"blocked_by_safe_mode":false,"enabled":true,"manifest":{"name":"dangofbt","directory":"/opt/dangofbt"}}]}"#;
-        let bundled_report = parse_driver_list_json(only_bundled).unwrap();
+        let bundled_report = parse_driver_list_json(only_bundled).unwrap().report;
         assert!(bundled_report.slimevr_installed);
         assert!(bundled_report.slimevr_enabled);
         assert!(!bundled_report.conflict_both_enabled);
@@ -831,7 +990,7 @@ mod tests {
         );
 
         let only_legacy = r#"{"jsonid":"vr_driver_list","drivers":[{"blocked_by_safe_mode":false,"enabled":true,"manifest":{"name":"slimevr_rust","directory":"/opt/slimevr_rust"}}]}"#;
-        let legacy_report = parse_driver_list_json(only_legacy).unwrap();
+        let legacy_report = parse_driver_list_json(only_legacy).unwrap().report;
         assert!(legacy_report.slimevr_installed);
         assert!(legacy_report.slimevr_enabled);
         assert!(!legacy_report.bundled_installed);
@@ -842,7 +1001,7 @@ mod tests {
         assert!(!legacy_report.conflict_both_enabled);
 
         let bundled_and_legacy = r#"{"jsonid":"vr_driver_list","drivers":[{"blocked_by_safe_mode":false,"enabled":true,"manifest":{"name":"dangofbt","directory":"/opt/dangofbt"}},{"blocked_by_safe_mode":false,"enabled":true,"manifest":{"name":"slimevr_rust","directory":"/opt/slimevr_rust"}}]}"#;
-        let dup_report = parse_driver_list_json(bundled_and_legacy).unwrap();
+        let dup_report = parse_driver_list_json(bundled_and_legacy).unwrap().report;
         assert!(dup_report.bundled_installed);
         assert!(dup_report.conflict_both_enabled);
     }

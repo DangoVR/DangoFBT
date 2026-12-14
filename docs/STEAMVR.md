@@ -2,6 +2,12 @@
 
 Windows and Linux releases that support SteamVR will ship our Rust bindings provider and our OpenVR tracker driver together. Users need SteamVR, but do not need to install SlimeVR Server, the SlimeVR installer, or either upstream component. Installing and enabling SteamVR integration is optional; VRChat OSC, VMC and BVH do not need it. Implement the bindings provider first. It can be tested independently of the driver rewrite.
 
+## Switching tracker drivers
+
+On Windows and native Linux, registering `dangofbt` removes old `slimevr_rust` registrations and disables both `slimevr_rust` and the `slimevr` driver. SteamVR keeps the SlimeVR driver files and registration. Use **Settings → Maintenance** to switch back, or run `steamvr-driver.ps1 -Action switch-official` on Windows or `steamvr-driver.sh switch-official` on Linux. Restart SteamVR after switching.
+
+The Windows uninstaller restores the SlimeVR driver. For manual removal, use `unregister` with `-RestoreOfficial` or `--restore-official`. If you manage the SlimeVR driver's enabled state separately, pass `-KeepOfficialEnabled` or `--keep-official-enabled` when registering. Enabling both drivers can produce duplicate trackers.
+
 ## Using VRChat OSC with SteamVR
 
 Leave **Receive avatar information** on and **OSC trackers** off in **Settings → VRChat OSC** to use SteamVR trackers and see VRChat's avatar ID and eye height. Enable OSC in VRChat's Action Menu. If the avatar was already loaded, its ID may not appear until VRChat sends another change event.
@@ -31,7 +37,7 @@ Start SteamVR once to create `openvrpaths.vrpath`. Close SteamVR, launch DangoFB
 | Native | `$XDG_CONFIG_HOME/openvr` on the host, normally `~/.config/openvr` |
 | Flatpak | `~/.var/app/com.valvesoftware.Steam/.config/openvr` or `~/.var/app/com.valvesoftware.Steam/config/openvr` |
 
-**Settings → Maintenance** distinguishes registration from the enabled state reported by a running SteamVR instance. If both drivers are registered, enable only one in SteamVR. Automatic registration leaves the SlimeVR driver unchanged.
+Automatic Flatpak registration leaves the SlimeVR driver unchanged. **Register** in **Settings → Maintenance** also asks a running SteamVR instance to enable `dangofbt` and disable `slimevr` and `slimevr_rust`. If SteamVR was closed, check that only one driver is enabled after starting it.
 
 Choose **Unregister** before uninstalling or to stop automatic registration for both installations. **Register** restores it. Restart SteamVR after changing registrations. The Flatpak needs write access to the OpenVR directories, not the full Steam library or host command execution.
 

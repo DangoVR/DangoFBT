@@ -393,8 +393,8 @@ if (Test-Path -LiteralPath $issPath -PathType Leaf) {
     }
 
     $installDeleteEntries = @(
-        "Type: files; Name: `"{app}\drivers\$bundledDriverId\resources\icons\*.png`"",
-        "Type: filesandordirs; Name: `"{app}\drivers\slimevr_rust`"",
+        "Type: files; Name: `"{app}\drivers\$bundledDriverId\resources\icons\*.png`"; Tasks: steamvr_install",
+        "Type: filesandordirs; Name: `"{app}\drivers\slimevr_rust`"; Tasks: steamvr_install or steamvr_remove",
         "Type: files; Name: `"{app}\slimevr-bindings-provider.exe`"",
         "Type: files; Name: `"{app}\SlimeVR-Rust-Tools.cmd`""
     )
@@ -408,7 +408,7 @@ if (Test-Path -LiteralPath $issPath -PathType Leaf) {
     }
 
     if ($issContent -notmatch '\[UninstallRun\]') {
-        $issContent = $issContent -replace '(\[Code\]\r?\n)', "[UninstallRun]`r`nFilename: `"powershell.exe`"; Parameters: `"-NoProfile -ExecutionPolicy Bypass -File `"`"`{app}\steamvr-driver.ps1`"`" -Action unregister -DriverDir `"`"`{app}\drivers\$bundledDriverId`"`"`"; RunOnceId: `"UnregisterDangoFbtDriver`"; Check: ShouldUnregisterDriver; Flags: runhidden waituntilterminated`r`n`r`n`$1"
+        $issContent = $issContent -replace '(\[Code\]\r?\n)', "[UninstallRun]`r`nFilename: `"powershell.exe`"; Parameters: `"-NoProfile -ExecutionPolicy Bypass -File `"`"`{app}\steamvr-driver.ps1`"`" -Action unregister -RestoreOfficial -DriverDir `"`"`{app}\drivers\$bundledDriverId`"`"`"; RunOnceId: `"UnregisterDangoFbtDriver`"; Check: ShouldUnregisterDriver; Flags: runhidden waituntilterminated`r`n`r`n`$1"
     }
 
     if ($issContent -notmatch 'function NeedsAdminSetup') {
@@ -463,7 +463,8 @@ begin
   if (CurPageID = wpSelectTasks) and (not DefaultDriverTaskApplied) then
   begin
     DefaultDriverTaskApplied := True;
-    if not FileExists(ExpandConstant('{app}\drivers\$bundledDriverId\driver.vrdrivermanifest')) then
+    if not FileExists(ExpandConstant('{app}\drivers\$bundledDriverId\driver.vrdrivermanifest'))
+      or DirExists(ExpandConstant('{app}\drivers\slimevr_rust')) then
     begin
       for I := 0 to WizardForm.TasksList.Items.Count - 1 do
       begin
