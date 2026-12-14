@@ -268,6 +268,16 @@ fn read_header(connection: &mut HttpConnection<'_>) -> Result<Header, FrameError
     })
 }
 
+fn is_peer_close(connection: &HttpConnection<'_>, error: &io::Error) -> bool {
+    !connection.is_stopping()
+        && matches!(
+            error.kind(),
+            io::ErrorKind::UnexpectedEof
+                | io::ErrorKind::ConnectionReset
+                | io::ErrorKind::ConnectionAborted
+        )
+}
+
 fn try_write_frame(
     connection: &mut HttpConnection<'_>,
     opcode: u8,
@@ -279,9 +289,7 @@ fn try_write_frame(
     }
     match write_frame(connection, opcode, payload) {
         Ok(()) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::ConnectionAborted => {
-            Err(FrameError::Io(error))
-        }
+        Err(error) if connection.is_stopping() => Err(FrameError::Io(error)),
         Err(_) => {
             *write_failed_at = Some(Instant::now());
             Ok(())
@@ -331,14 +339,7 @@ fn exchange(
             match connection.has_incoming(remaining) {
                 Ok(true) => {}
                 Ok(false) => break Ok(()),
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset
-                    ) =>
-                {
-                    break Ok(());
-                }
+                Err(error) if is_peer_close(connection, &error) => break Ok(()),
                 Err(error) => break Err(FrameError::Io(error)),
             }
         } else {
@@ -395,11 +396,7 @@ fn exchange(
         let Header { fin, opcode, len } = match read_header(connection) {
             Ok(header) => header,
             Err(FrameError::Io(error))
-                if write_failed_at.is_some()
-                    && matches!(
-                        error.kind(),
-                        io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset
-                    ) =>
+                if write_failed_at.is_some() && is_peer_close(connection, &error) =>
             {
                 break Ok(());
             }
@@ -482,11 +479,7 @@ fn exchange(
     let should_finish_reset = matches!(&outcome, Ok(()))
         || matches!(
             &outcome,
-            Err(FrameError::Io(error))
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset
-                )
+            Err(FrameError::Io(error)) if is_peer_close(connection, error)
         );
     if should_finish_reset {
         finish_detached_reset(connection, engine, session.take_pending_reset());

@@ -15,6 +15,7 @@ pub(crate) use desktop_ipc::DesktopIpc;
 
 const IPC_POLL: Duration = Duration::from_millis(4);
 const IPC_IDLE_POLL: Duration = Duration::from_millis(50);
+const INITIAL_ANNOUNCE_DELAY: Duration = Duration::from_millis(15);
 const MAX_QUEUED_OUTPUT: usize = slimevr_protocol::ipc::DESKTOP_IPC_MAX_FRAME_BYTES * 2;
 const MAX_READS_PER_EXCHANGE: usize = 16;
 const WRITE_FAILED_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
@@ -179,7 +180,7 @@ pub(crate) fn run_desktop_ipc<S: Read + Write>(
     mut accept: impl FnMut() -> io::Result<S>,
     mut wait: impl FnMut(&[&S], &[PollInterest], Option<Duration>) -> io::Result<()>,
 ) -> io::Result<()> {
-    use slimevr_protocol::ipc::{self, FrameDecoder};
+    use slimevr_protocol::ipc::FrameDecoder;
 
     let _active_guard = DesktopIpcActiveGuard(control);
 
@@ -208,26 +209,21 @@ pub(crate) fn run_desktop_ipc<S: Read + Write>(
                     control
                         .logs()
                         .info("desktop-ipc", "Desktop IPC client connected");
-                    let mut driver = crate::solarxr_rpc::DriverPeer::with_registry_and_extensions(
+                    let driver = crate::solarxr_rpc::DriverPeer::with_registry_and_extensions(
                         driver_ingress.clone(),
                         Arc::clone(&driver_registry),
                         true,
                     );
-                    let mut output = Vec::new();
-                    let enabled = engine.persistent_snapshot().settings().driver_enabled();
-                    let announce = driver.sync_enabled(enabled);
-                    if !announce.is_empty() {
-                        let _ = ipc::encode(&announce, &mut output);
-                    }
                     clients.push(DesktopIpcClient {
                         stream,
                         decoder: FrameDecoder::new(),
                         session: crate::solarxr_rpc::Session::default(),
                         driver,
-                        output,
+                        output: Vec::new(),
                         written: 0,
                         read_eof: false,
                         write_failed_at: None,
+                        initial_announce_at: Some(Instant::now() + INITIAL_ANNOUNCE_DELAY),
                     });
                 }
                 Err(error) if transient(&error) => break,
@@ -313,11 +309,13 @@ pub(crate) fn run_desktop_ipc<S: Read + Write>(
                     WRITE_FAILED_DRAIN_TIMEOUT
                         .saturating_sub(now.saturating_duration_since(failed_at))
                 });
-                match (feed_wait, drain_wait) {
-                    (Some(a), Some(b)) => Some(a.min(b)),
-                    (Some(a), None) | (None, Some(a)) => Some(a),
-                    (None, None) => None,
-                }
+                let announce_wait = client
+                    .initial_announce_at
+                    .map(|at| at.saturating_duration_since(now));
+                [feed_wait, drain_wait, announce_wait]
+                    .into_iter()
+                    .flatten()
+                    .min()
             })
             .chain(
                 detached_reset
@@ -353,6 +351,7 @@ struct DesktopIpcClient<S> {
     written: usize,
     read_eof: bool,
     write_failed_at: Option<Instant>,
+    initial_announce_at: Option<Instant>,
 }
 
 impl<S> DesktopIpcClient<S> {
@@ -456,7 +455,15 @@ impl<S: Read + Write> DesktopIpcClient<S> {
             }
         }
 
-        if !self.read_eof && self.write_failed_at.is_none() && self.written == self.output.len() {
+        let announce_ready = self.initial_announce_at.is_none_or(|at| now >= at);
+        if announce_ready {
+            self.initial_announce_at = None;
+        }
+        if announce_ready
+            && !self.read_eof
+            && self.write_failed_at.is_none()
+            && self.written == self.output.len()
+        {
             let outgoing = self.driver.poll_outgoing(engine);
             if !outgoing.is_empty() && ipc::encode(&outgoing, &mut self.output).is_err() {
                 return ExchangeAction::CloseError;
@@ -935,6 +942,7 @@ mod tests {
             written: 0,
             read_eof: false,
             write_failed_at: None,
+            initial_announce_at: None,
         };
         let mut scratch = [0u8; 8192];
 
@@ -988,6 +996,7 @@ mod tests {
             written: 0,
             read_eof: false,
             write_failed_at: None,
+            initial_announce_at: None,
         };
         let mut scratch = [0u8; 8192];
 
@@ -1025,6 +1034,7 @@ mod tests {
             written: 0,
             read_eof: false,
             write_failed_at: Some(Instant::now() - WRITE_FAILED_DRAIN_TIMEOUT),
+            initial_announce_at: None,
         };
         assert_eq!(
             zombie.exchange(&mut scratch, &engine, &[]),
