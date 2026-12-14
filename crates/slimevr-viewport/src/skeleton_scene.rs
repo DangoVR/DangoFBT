@@ -293,15 +293,14 @@ fn place_mount(
     let half_depth = case_size_m(mount.model)[2] * 0.5;
     let (sin, cos) = mount.yaw_deg.to_radians().sin_cos();
     if matches!(bone, LeftFoot | RightFoot) {
-        // Output +Y points heelward, +Z down. The toe endpoint includes ankle
-        // drop; the fitted foot's instep is 49 mm above it at 62% of the span.
+        // The tongue's crown is measured from the toe plane, not the ankle.
         let length = (-dot(span, up)).max(0.0);
         let contact = add(
-            add(state.head.0, scale(up, -0.62 * length)),
-            scale(back, dot(span, back).max(0.0) - 0.049 * p.stature),
+            add(state.head.0, scale(up, -0.42 * length)),
+            scale(back, dot(span, back).max(0.0) - 0.076 * p.stature),
         );
         // Yaw spins the case in the instep plane. At ±180° its top edge faces the heel.
-        let (slope, rise) = 35.0_f32.to_radians().sin_cos();
+        let (slope, rise) = 18.0_f32.to_radians().sin_cos();
         let heelward = sub(scale(up, rise), scale(back, slope));
         let outward = sub(scale(up, -slope), scale(back, rise));
         return MountPlacement {
@@ -331,7 +330,13 @@ fn place_mount(
             (0.75, (0.041 + 0.008 * lateral) * p.hips)
         }
         LeftShoulder | RightShoulder => (0.5, 0.09 * p.stature),
-        LeftUpperArm | RightUpperArm => (0.5, 0.044 * p.shoulders),
+        // Distance to the tangent plane of each elliptical sleeve, after profile scaling.
+        LeftUpperArm | RightUpperArm => {
+            (0.72, (0.046 * sin).hypot(0.048 * cos) * 0.87 * p.shoulders)
+        }
+        LeftLowerArm | RightLowerArm => {
+            (0.78, (0.031 * sin).hypot(0.039 * cos) * 0.89 * p.shoulders)
+        }
         _ => (0.5, 0.051 * p.stature),
     };
     let anchor = add(state.head.0, scale(span, fraction));
@@ -747,8 +752,6 @@ mod tests {
             (Hip, 90.0, [-1.0, 0.0, 0.0]),
             (Hip, -90.0, [1.0, 0.0, 0.0]),
             (Hip, 180.0, [0.0, 0.0, -1.0]),
-            (LeftUpperArm, 90.0, [0.0, 1.0, 0.0]),
-            (RightLowerArm, -90.0, [0.0, 1.0, 0.0]),
         ] {
             let placement = place_mount(&pose, bone, hid(yaw), &p);
             assert_near(math::dot(placement.outward, expected), 1.0);
@@ -759,6 +762,24 @@ mod tests {
             assert_near(math::dot(placement.outward, placement.up), 0.0);
         }
 
+        for (bone, yaw, fraction, side, front) in [
+            (LeftUpperArm, 90.0, 0.72, 0.04002, 0.04176),
+            (RightUpperArm, -90.0, 0.72, 0.04002, 0.04176),
+            (LeftLowerArm, 90.0, 0.78, 0.02759, 0.03471),
+            (RightLowerArm, -90.0, 0.78, 0.02759, 0.03471),
+        ] {
+            let state = pose.bones[bone.index()];
+            let span = math::sub(state.tail.0, state.head.0);
+            let anchor = math::add(state.head.0, math::scale(span, fraction));
+            let strap = place_mount(&pose, bone, hid(yaw), &p);
+            assert_near(strap.outward[1], 1.0);
+            assert_near(math::dot(strap.outward, strap.up), 0.0);
+            assert_near(strap.center[0], anchor[0]);
+            assert_near(strap.center[1] - anchor[1], side + 0.005);
+            let forward = place_mount(&pose, bone, hid(180.0), &p);
+            assert_near(anchor[2] - forward.center[2], front + 0.005);
+        }
+
         let arm = LeftUpperArm.index();
         let before = pose;
         pose.mounts[arm] = Some(hid(90.0));
@@ -767,7 +788,7 @@ mod tests {
         let lowered = place_mount(&pose, LeftUpperArm, hid(90.0), &p);
         assert_near(lowered.outward[0], -1.0);
         let contact = lowered.center[0] + 0.005;
-        assert_near(contact, pose.bones[arm].head.0[0] - 0.044);
+        assert_near(contact, pose.bones[arm].head.0[0] - 0.04002);
     }
 
     #[test]
@@ -816,10 +837,10 @@ mod tests {
         let standing = place_mount(&pose, bone, hid(180.0), &p);
         let contact = sub(standing.center, scale(standing.outward, 0.005));
         let toe = pose.bones[bone.index()].tail.0;
-        assert_near(contact[1] - toe[1], 0.049);
-        assert_near(contact[2] - toe[2], 0.0494);
-        assert!(standing.up[1] > 0.5 && standing.up[2] > 0.8);
-        assert!(standing.outward[1] > 0.8 && standing.outward[2] < -0.5);
+        assert_near(contact[1] - toe[1], 0.076);
+        assert_near(contact[2] - toe[2], 0.0754);
+        assert_near(standing.up[1].atan2(standing.up[2]).to_degrees(), 18.0);
+        assert!(standing.outward[1] > 0.95 && standing.outward[2] < -0.30);
         assert_near(dot(standing.up, standing.outward), 0.0);
         for yaw in [0.0_f32, 90.0, -90.0, 135.0] {
             let spun = place_mount(&pose, bone, hid(yaw), &p);
