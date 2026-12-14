@@ -809,6 +809,9 @@ impl EngineHandle {
     /// Returns this host's primary non-loopback LAN IPv4 address when discoverable without sending traffic.
     #[must_use]
     pub fn local_ip(&self) -> Option<IpAddr> {
+        if self.inner.control.bind_loopback_only {
+            return None;
+        }
         let probe = |dest: &str| -> Option<IpAddr> {
             let socket = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
             socket.connect(dest).ok()?;

@@ -132,7 +132,10 @@ fn start_test_server(config_dir: PathBuf) -> RunningServer {
     opts.solarxr_ws_port = None;
     opts.enable_hid = false;
     opts.enable_desktop_ipc = true;
-    RunningServer::start(opts).expect("start RunningServer with desktop IPC")
+    opts.bind_loopback_only = true;
+    let server = RunningServer::start(opts).expect("start RunningServer with desktop IPC");
+    assert!(server.udp_local_addr().ip().is_loopback());
+    server
 }
 
 fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {

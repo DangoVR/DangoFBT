@@ -75,6 +75,7 @@ run_ps 600 "
   try {
     \$env:TEMP = \$cargoTmp
     \$env:TMP = \$cargoTmp
+    \$env:SLIMEVR_BIND_LOOPBACK = '1'
     cargo.exe test --workspace
     cargo.exe test --manifest-path ext\\slimevr-native\\Cargo.toml
   } finally {

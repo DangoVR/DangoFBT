@@ -553,11 +553,11 @@ struct MdnsResponder {
 }
 
 impl MdnsResponder {
-    fn bind_shared(port: u16) -> io::Result<UdpSocket> {
+    fn bind_shared(addr: SocketAddrV4) -> io::Result<UdpSocket> {
         let socket = Socket::new(Domain::IPV4, Type::DGRAM, None)?;
         // VRChat, the system responder and other OSC apps share multicast port 5353.
         socket.set_reuse_address(true)?;
-        socket.bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port).into())?;
+        socket.bind(&addr.into())?;
         Ok(socket.into())
     }
 
@@ -567,7 +567,7 @@ impl MdnsResponder {
         let SocketAddr::V4(local) = route.local_addr()? else {
             return Err(io::Error::other("mDNS needs an IPv4 route"));
         };
-        let socket = Self::bind_shared(mdns::PORT)?;
+        let socket = Self::bind_shared(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, mdns::PORT))?;
         socket.join_multicast_v4(&mdns::MULTICAST_ADDRESS, local.ip())?;
         socket.set_multicast_ttl_v4(255)?;
         socket.set_nonblocking(true)?;
@@ -679,9 +679,12 @@ mod tests {
 
     #[test]
     fn mdns_can_coexist_with_another_responder() {
-        let first = MdnsResponder::bind_shared(0).unwrap();
+        let first = MdnsResponder::bind_shared(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)).unwrap();
         let addr = first.local_addr().unwrap();
-        let second = MdnsResponder::bind_shared(addr.port()).unwrap();
+        assert!(addr.ip().is_loopback());
+        let second =
+            MdnsResponder::bind_shared(SocketAddrV4::new(Ipv4Addr::LOCALHOST, addr.port()))
+                .unwrap();
         assert_eq!(second.local_addr().unwrap(), addr);
     }
 

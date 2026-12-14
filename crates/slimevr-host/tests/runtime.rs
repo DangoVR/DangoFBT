@@ -1257,6 +1257,8 @@ fn vrchat_avatar_info_uses_advertised_input_without_tracking_or_reset_output() {
     };
     let initial = engine.vrchat_osc_status();
     assert!(initial.enabled && initial.input_port.is_some());
+    assert!(server.oscquery_addr().unwrap().ip().is_loopback());
+    assert!(engine.local_ip().is_none());
     set("vrcAvatarInfo", "false");
     eventually("default listener stopped", || {
         server.oscquery_addr().is_none().then_some(())
