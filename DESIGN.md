@@ -31,6 +31,7 @@ Every state transition uses native NSH transitions/springs and honors system `re
 | Settings Quick Search (`Mod+K`) | `Dialog` scale `0.96 -> 1.0` + fade | `150ms` ease-out | Instant focus |
 | Settings appearance / language selection | Existing `Select` popup motion; update text in place | Control closes without layout animation; keep keyboard focus |
 | Settings overscroll pull-to-switch | Damped `translateY` offset (max `40px`, deadzone `40px` wheel / `14px` touch) + `h-1.5` threshold bar | `150ms` ease-out release snap-back | Release snap-back disabled (`motion-reduce:transition-none`); threshold bar updates directly |
+| Mounting method and preparation | Shared button feedback and wizard slide. Hold the standing example during full reset, then show the selected movement when ready. | Existing wizard timing; follow the configured reset delay | Static pose and numeric countdown |
 | Step mounting and AutoBone examples | Live 3D movement, replay on request | Step mounting shows a 2 → 1 countdown before a repeat or a supplementary movement. Play one 4.8 s example per attempt. | Keep the countdown and show the key pose. Replay remains available. |
 | Body proportions export format | Existing `Select` popup and selected label; button hover/press use shared controls | Existing control motion | Existing reduced-motion control behavior |
 | Body proportions save-location picker | Native system save dialog | Platform-owned | Platform-owned |
