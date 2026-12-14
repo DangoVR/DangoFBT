@@ -24,7 +24,7 @@ function createTestStore() {
       return () => { deliverOverview = null; };
     },
     onUiState(listener) {
-      listener({ bvhRecording: false, themeId: "slime", locale: "en", fastMode: false });
+      listener({ bvhRecording: false, themeId: "dango-dark", locale: "en", fastMode: false });
       return () => {};
     },
     async dispatchCommand() {

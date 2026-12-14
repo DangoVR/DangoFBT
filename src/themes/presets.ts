@@ -2,9 +2,8 @@ import { batch, platform, setColorScheme, setTheme } from "nsh";
 import defaultTheme from "../../theme.json";
 import { resolveSansFontStack, WINDOWS_MONO_STACK, type SlimeFontId } from "./fonts";
 
-// index.scss owns the shipped RGB values, not the older Tailwind palette samples.
-// Use its main page (70), card/modal (60), raised button (50), and inset (80)
-// surfaces. Accent 30 is the primary action; 50 is the selection wash.
+// Semantic surface hierarchy: main page (background), card/modal (surface),
+// raised controls & borders (secondary), inset wells (muted), and active wash (accent).
 type Palette = {
   background: string;
   foreground: string;
@@ -23,11 +22,15 @@ type Palette = {
   warningText?: string;
   special: string;
   scrim: string;
+  lock?: string;
+  assignLeft?: string;
+  assignRight?: string;
 };
 
 type SemanticColors = Readonly<typeof defaultTheme.cssVars.dark>;
 
 function palette(colors: Palette, appearance: "light" | "dark" = "dark") {
+  const defaults = appearance === "light" ? defaultTheme.cssVars.light : defaultTheme.cssVars.dark;
   const tokens: SemanticColors = {
     background: colors.background,
     foreground: colors.foreground,
@@ -52,121 +55,104 @@ function palette(colors: Palette, appearance: "light" | "dark" = "dark") {
     "warning-text": colors.warningText ?? colors.warning,
     special: colors.special,
     scrim: colors.scrim,
-    lock: appearance === "light" ? defaultTheme.cssVars.light.lock : defaultTheme.cssVars.dark.lock,
-    "assign-left": defaultTheme.cssVars.dark["assign-left"],
-    "assign-right": defaultTheme.cssVars.dark["assign-right"],
+    lock: colors.lock ?? defaults.lock,
+    "assign-left": colors.assignLeft ?? defaults["assign-left"],
+    "assign-right": colors.assignRight ?? defaults["assign-right"],
   };
   return { appearance, colors: tokens };
 }
 
-/** SlimeVR's user-selectable palettes, keyed by their upstream settings IDs. */
+/** DangoFBT's four original user-selectable palettes. */
 export const SLIMEVR_THEMES = {
-  slime: palette({
-    background: "#081e30", foreground: "#ffffff", surface: "#112d43",
-    primary: "#65459a", primaryForeground: "#ffffff", secondary: "#1a3d59",
-    muted: "#00101c", mutedForeground: "#78a4c6", accent: "#2e2145",
-    destructive: "#df6d8c", input: "#608aab", ring: "#bb8ae5",
-    success: "#50e897", warning: "#ffe135", special: "#a44fed", scrim: "#000509",
+  "dango-dark": palette({
+    background: "#21252B", foreground: "#FFF9F2", surface: "#2A3038",
+    primary: "#36D9D9", primaryForeground: "#11181C", secondary: "#363E49",
+    muted: "#181B20", mutedForeground: "#A8B3C2", accent: "#234147",
+    destructive: "#FF6B8B", input: "#6F7D91", ring: "#36D9D9",
+    success: "#7ED99A", warning: "#FFE07D", special: "#FFB7C5", scrim: "#0C0E12",
+    lock: "#F5B749", assignLeft: "#5AC8FA", assignRight: "#FF6B8B",
   }),
-  space: palette({
-    background: "#19181a", foreground: "#ffffff", surface: "#282729",
-    primary: "#65459a", primaryForeground: "#ffffff", secondary: "#373538",
-    muted: "#09090a", mutedForeground: "#9b969e", accent: "#2c2042",
-    destructive: "#df6d8c", input: "#817e85", ring: "#bb8ae5",
-    success: "#50e897", warning: "#ffe135", special: "#a44fed", scrim: "#040404",
-  }),
+  hanami: palette({
+    background: "#FFF9F2", foreground: "#21252B", surface: "#FFFDF6",
+    primary: "#128080", primaryForeground: "#FFFDF6", secondary: "#E8DDD2",
+    muted: "#F4EAE0", mutedForeground: "#555D69", accent: "#FADCE3",
+    destructive: "#C42B4F", input: "#6C7480", ring: "#128080",
+    success: "#3B7A33", warning: "#8F6200", special: "#C73860", scrim: "#FFFDF6",
+    lock: "#B4690E", assignLeft: "#1472B8", assignRight: "#C93B6B",
+  }, "light"),
+  daikazoku: palette({
+    background: "#F6F3FA", foreground: "#232230", surface: "#FFFDF9",
+    primary: "#C2416E", primaryForeground: "#FFFDF9", secondary: "#E0D8EE",
+    muted: "#ECE6F5", mutedForeground: "#57556B", accent: "#DCEBFA",
+    destructive: "#BE254A", input: "#6A6782", ring: "#2B6CB0",
+    success: "#2B7A56", warning: "#8A6500", special: "#7557A6", scrim: "#FAF8FD",
+    lock: "#B4690E", assignLeft: "#2B74B8", assignRight: "#C2416E",
+  }, "light"),
   oled: palette({
-    background: "#101011", foreground: "#ffffff", surface: "#242426",
-    primary: "#48316e", primaryForeground: "#ffffff", secondary: "#29292b",
-    muted: "#000000", mutedForeground: "#bcb8bf", accent: "#1b1329",
-    destructive: "#df6d8c", input: "#979399", ring: "#aa7dd1",
-    success: "#4de393", warning: "#ffe135", special: "#8c43cc", scrim: "#000000",
-  }),
-  light: palette({
-    background: "#efefef", foreground: "#000000", surface: "#fafafa",
-    primary: "#b075eb", primaryForeground: "#000000", secondary: "#d0d0d0",
-    muted: "#e7e7e7", mutedForeground: "#474747", accent: "#d5a6ff",
-    destructive: "#640421", input: "#525252", ring: "#432e4d",
-    success: "#008037", warning: "#8c6e00", special: "#a44fed", scrim: "#fefefe",
-  }, "light"),
-  fire: palette({
-    background: "#270d0d", foreground: "#ffffff", surface: "#3c1414",
-    primary: "#8f4015", primaryForeground: "#ffffff", secondary: "#521b1b",
-    muted: "#140707", mutedForeground: "#ce6b6b", accent: "#3d1906",
-    destructive: "#f26188", input: "#c14444", ring: "#e37d46",
-    success: "#3eb575", warning: "#ffde36", special: "#e07431", scrim: "#060202",
-  }),
-  citrus: palette({
-    background: "#102b10", foreground: "#ffffff", surface: "#194d19",
-    primary: "#8c842a", primaryForeground: "#020602", secondary: "#226623",
-    muted: "#071407", mutedForeground: "#71d971", accent: "#403c13",
-    destructive: "#df6d8c", input: "#47cc47", ring: "#ded468",
-    success: "#50e897", warning: "#ffe135", special: "#dedd9b", scrim: "#020602",
-  }),
-  trans: palette({
-    background: "#f0a5b4", foreground: "#1d1d1d", surface: "#fdf9fd",
-    primary: "#ff94a9", primaryForeground: "#1d1d1d", secondary: "#eee9ee",
-    muted: "#58c8f5", mutedForeground: "#095470", accent: "#f0a5b4",
-    destructive: "#df6d8c", input: "#095470", ring: "#622e44",
-    success: "#00ad48", warning: "#f0c432", special: "#a73dd9", scrim: "#000204",
-    warningText: "#584000",
-  }, "light"),
-  asexual: palette({
-    background: "#1e1e1e", foreground: "#ffffff", surface: "#3c3c3c",
-    primary: "#961496", primaryForeground: "#ffffff", secondary: "#5a5a5a",
-    muted: "#0f0f0f", mutedForeground: "#e6e6e6", accent: "#4b004b",
-    destructive: "#dc286e", input: "#c8c8c8", ring: "#e673e6",
-    success: "#64e60a", warning: "#dcc832", special: "#d921d9", scrim: "#000000",
-  }),
-  snep: palette({
-    background: "#37282f", foreground: "#ffffff", surface: "#48363e",
-    primary: "#b8467f", primaryForeground: "#ffffff", secondary: "#614d56",
-    muted: "#261b20", mutedForeground: "#f0deec", accent: "#5b1b3a",
-    destructive: "#df3654", input: "#d2c6cb", ring: "#ffcce5",
-    success: "#8bdf23", warning: "#ffbb3e", special: "#ffcce5", scrim: "#000000",
-  }),
-  fox: palette({
-    background: "#1b1a1a", foreground: "#ffffff", surface: "#2e2c2c",
-    primary: "#a63f03", primaryForeground: "#ffffff", secondary: "#3d3b3b",
-    muted: "#0c0b0b", mutedForeground: "#e6dcdc", accent: "#3b1906",
-    destructive: "#dc286e", input: "#c7bfbf", ring: "#eb712a",
-    success: "#64e60a", warning: "#f0c732", special: "#e35922", scrim: "#040404",
+    background: "#000000", foreground: "#F5F2EC", surface: "#14171C",
+    primary: "#28B8B8", primaryForeground: "#071112", secondary: "#242A33",
+    muted: "#0A0C0F", mutedForeground: "#9DA7B5", accent: "#172B2E",
+    destructive: "#F26483", input: "#6E7B8F", ring: "#FFB7C5",
+    success: "#6ED08C", warning: "#F5D36C", special: "#FFB7C5", scrim: "#000000",
+    lock: "#F0AE3E", assignLeft: "#5AC8FA", assignRight: "#FF6B8B",
   }),
 } as const;
 
 export type SlimeThemeId = keyof typeof SLIMEVR_THEMES;
 
-/** Split-diagonal circular swatch previews for the Appearance settings picker. */
+export const DEFAULT_THEME_ID: SlimeThemeId = "dango-dark";
+
+/** Normalizes current and legacy persisted theme IDs into a valid DangoFBT theme ID. */
+export function normalizeThemeId(raw: unknown): SlimeThemeId {
+  if (raw === "dango-dark" || raw === "hanami" || raw === "daikazoku" || raw === "oled") {
+    return raw;
+  }
+  if (raw === "light" || raw === "trans") {
+    return "hanami";
+  }
+  return DEFAULT_THEME_ID;
+}
+
+/** Multi-band circular swatch previews for the Appearance settings picker. */
 export const THEME_SWATCH_GRADIENTS: Readonly<Record<SlimeThemeId, string>> = {
-  slime: "linear-gradient(135deg, #a44fed 0% 50%, #112d43 50% 100%)",
-  space: "linear-gradient(135deg, #a44fed 0% 50%, #19181a 50% 100%)",
-  oled: "linear-gradient(135deg, #8c43cc 0% 50%, #000000 50% 100%)",
-  light: "linear-gradient(135deg, #b075eb 0% 50%, #efefef 50% 100%)",
-  fire: "linear-gradient(135deg, #e07431 0% 50%, #992c2c 50% 100%)",
-  citrus: "linear-gradient(135deg, #ded468 0% 50%, #47cc47 50% 100%)",
-  trans: "linear-gradient(135deg, #58c8f5 0% 34%, #f0a5b4 34% 67%, #fdf9fd 67% 100%)",
-  asexual: "linear-gradient(135deg, #1e1e1e 0% 25%, #8a8a8a 25% 50%, #ffffff 50% 75%, #961496 75% 100%)",
-  snep: "linear-gradient(135deg, #37282f 0% 34%, #78274d 34% 67%, #ffcce5 67% 100%)",
-  fox: "linear-gradient(135deg, #ffffff 0% 34%, #d95a00 34% 67%, #1b1a1a 67% 100%)",
+  "dango-dark": "linear-gradient(135deg, #21252B 0% 45%, #36D9D9 45% 75%, #FFB7C5 75% 100%)",
+  hanami: "linear-gradient(135deg, #FFB7C5 0% 34%, #FFFDF6 34% 67%, #8FAF62 67% 100%)",
+  daikazoku: "linear-gradient(135deg, #F7C1CC 0% 20%, #A5CBEB 20% 40%, #FFF2B2 40% 60%, #C2E5D0 60% 80%, #D7C8E8 80% 100%)",
+  oled: "linear-gradient(135deg, #000000 0% 55%, #28B8B8 55% 82%, #FFB7C5 82% 100%)",
 };
 
-/** Upstream 10-color per-tracker telemetry palette (series-colors.ts). */
+/** 10-color colorblind-safe DangoFBT telemetry series palette. */
 export const TELEMETRY_SERIES_COLORS: readonly string[] = [
-  "#9085e9", "#c98500", "#00a3e0", "#199e70", "#3987e5",
-  "#d95926", "#d55181", "#008300", "#e66767", "#e59400",
+  "#36D9D9", "#FF6B8B", "#8FAF62", "#5AA9E6", "#F4B942",
+  "#B392DC", "#E87D4B", "#2EA88A", "#E685B5", "#7A8FC9",
 ];
 
-/** Upstream XYZ axis colors for IMU live graphs (TrackerImuGraphs.tsx). */
+/** XYZ axis colors for IMU live graphs. */
 export const TELEMETRY_AXIS_COLORS = {
-  x: "#e66767",
-  y: "#199e70",
-  z: "#3987e5",
+  x: "#FF6B8B",
+  y: "#7ED99A",
+  z: "#5AA9E6",
 } as const;
 
-export const TELEMETRY_GRID_STROKE = "rgba(255, 255, 255, 0.08)";
-export const TELEMETRY_CROSSHAIR_STROKE = "rgba(255, 255, 255, 0.45)";
+const LIGHT_TELEMETRY_STROKES = {
+  grid: "rgba(33, 37, 43, 0.12)",
+  crosshair: "rgba(33, 37, 43, 0.50)",
+} as const;
 
-/** Upstream duration ramp for loss gap event bars (yellow -> orange -> red -> magenta). */
+const DARK_TELEMETRY_STROKES = {
+  grid: "rgba(255, 249, 242, 0.10)",
+  crosshair: "rgba(255, 249, 242, 0.45)",
+} as const;
+
+/** Returns canvas grid and crosshair stroke colors with crisp contrast for light and dark themes. */
+export function telemetryStrokes(appearance: "light" | "dark"): { readonly grid: string; readonly crosshair: string } {
+  return appearance === "light" ? LIGHT_TELEMETRY_STROKES : DARK_TELEMETRY_STROKES;
+}
+
+export const TELEMETRY_GRID_STROKE = DARK_TELEMETRY_STROKES.grid;
+export const TELEMETRY_CROSSHAIR_STROKE = DARK_TELEMETRY_STROKES.crosshair;
+
+/** Duration ramp for loss gap event bars (yellow -> orange -> red -> magenta). */
 export function gapDurationColor(durationMs: number): string {
   if (durationMs <= 30) return "hsl(48, 95%, 52%)";
   if (durationMs <= 200) {
@@ -202,7 +188,7 @@ export function applySlimeTheme(
   themeId: SlimeThemeId,
   options?: { font?: SlimeFontId; fallbackFont?: string; uiScalePercent?: number; locale?: string },
 ) {
-  const preset = SLIMEVR_THEMES[themeId];
+  const preset = SLIMEVR_THEMES[normalizeThemeId(themeId)];
   const theme: Record<string, string | number> = {
     ...defaultTheme.cssVars.theme,
     ...scaledTypeTokens(options?.uiScalePercent, options?.locale),

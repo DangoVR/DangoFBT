@@ -324,7 +324,7 @@ function parseLogs(raw: unknown): readonly LogEntry[] {
       ? obj.level as LogLevel
       : "info";
     if (typeof obj.id !== "string" || typeof obj.message !== "string") continue;
-    const source = typeof obj.source === "string" ? obj.source : "slimevr";
+    const source = typeof obj.source === "string" ? obj.source : "server";
     entries.push({
       id: obj.id,
       timestamp: typeof obj.timestamp === "string" ? obj.timestamp : "",

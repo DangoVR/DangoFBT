@@ -1,5 +1,5 @@
 import { batch, computed, signal, untracked, type Signal } from "nsh";
-import { SLIMEVR_THEMES } from "../themes/presets";
+import { DEFAULT_THEME_ID, normalizeThemeId } from "../themes/presets";
 import {
   trackerKeyId,
   type AssignmentSwap, type Bone, type CommandReceipt, type DongleSummary, type FluentArgs, type OverviewDelta,
@@ -93,7 +93,7 @@ export function createEngineStore(bridge: SlimeNativeBridge): EngineStore {
   const steamvrRunning = signal(false);
   const steamvrExitSeq = signal(0);
   const linuxUdevRulesMissing = signal(false);
-  const themeId = signal<UiState["themeId"]>("slime");
+  const themeId = signal<UiState["themeId"]>(DEFAULT_THEME_ID);
   const locale = signal("en");
   const fastMode = signal(true);
   let disposed = false;
@@ -146,7 +146,7 @@ export function createEngineStore(bridge: SlimeNativeBridge): EngineStore {
       if (typeof state.steamvrRunning === "boolean") steamvrRunning.set(state.steamvrRunning);
       if (typeof state.steamvrExitSeq === "number") steamvrExitSeq.set(state.steamvrExitSeq);
       if (typeof state.linuxUdevRulesMissing === "boolean") linuxUdevRulesMissing.set(state.linuxUdevRulesMissing);
-      themeId.set(Object.hasOwn(SLIMEVR_THEMES, state.themeId) ? state.themeId : "slime");
+      themeId.set(normalizeThemeId(state.themeId));
       locale.set(state.locale);
       fastMode.set(state.fastMode);
     });

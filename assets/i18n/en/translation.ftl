@@ -1,6 +1,6 @@
--app-name = SlimeVR-Rust
--bundled-driver-name = slimevr_rust
--bindings-provider-name = slimevr-bindings-provider
+-app-name = DangoFBT
+-bundled-driver-name = dangofbt
+-bindings-provider-name = dangofbt-bindings-provider
 
 # Please developers (not translators) don't reuse a key inside another key
 # or concat text with a translation string in the code, use the appropriate
@@ -2632,7 +2632,7 @@ installer-task-steamvr_keep = Keep existing SteamVR driver unchanged (safe while
 installer-task-steamvr_install = Install / update & enable { -bundled-driver-name } driver (disables SlimeVR driver if present)
 installer-task-steamvr_remove = Unregister / remove { -bundled-driver-name } driver from SteamVR
 installer-task-steamvr_official = Enable the SlimeVR driver and disable { -bundled-driver-name }
-installer-task-firewall = Add / update Windows Firewall exceptions (UDP 6969/35903/8266, TCP 21110, app)
+installer-task-firewall = Add / update Windows Firewall exceptions (UDP 6969/35903/8266, TCP 21115/21110, app)
 installer-task-esp_ch340 = Install ESP USB driver: CH340 / CH341 (NodeMCU v3 / Wemos / SlimeVR)
 installer-task-esp_cp210x = Install ESP USB driver: CP210x (NodeMCU v2 / Silicon Labs UART)
 installer-task-esp_ch343 = Install ESP USB driver: CH343 / CH9102x (ESP32-C3/S3 / newer boards)
@@ -2672,7 +2672,7 @@ settings-interface-sounds-slot-mounting_reset = Mounting reset
 settings-interface-sounds-slot-countdown = Countdown tick
 settings-interface-sounds-slot-tracking_pause = Pause tracking
 settings-interface-sounds-slot-tracking_play = Resume tracking
-settings-interface-sounds-slot-mew = Reset chime (mew)
+settings-interface-sounds-slot-mew = Reset chime
 tracker-status-fallback = Fallback
 tracker-detail-drift_rate = Yaw drift rate
 tracker-detail-mounting_axis_offset = Mounting axis offset

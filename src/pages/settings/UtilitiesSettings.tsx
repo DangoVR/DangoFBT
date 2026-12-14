@@ -16,6 +16,7 @@ import {
 } from "../../lib/serialLogParser";
 import { createAction, SettingsError, type ScrollableSettingsFormProps } from "./SettingsControls";
 import type { SerialCommand, SerialLine, SerialState } from "./settingsBackend";
+import { normalizeThemeId, SLIMEVR_THEMES } from "../../themes/presets";
 
 const serialLabels: Record<SerialCommand, string> = {
   reboot: "settings-serial-reboot",
@@ -176,11 +177,11 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
   });
 
   const palette = computed<AnsiPaletteOptions>(() => {
-    const theme = props.store.themeId();
+    const theme = normalizeThemeId(props.store.themeId());
     return {
       defaultFg: token("foreground"),
       defaultBg: token("muted"),
-      lightTheme: theme === "light",
+      lightTheme: SLIMEVR_THEMES[theme].appearance === "light",
     };
   });
 

@@ -1,5 +1,14 @@
 import { expect, test } from "nsh/test";
-import { createAudioController, perceptualVolume, resetSoundTypeOf, synthesizeXylophoneWav, type SoundHandle } from "../desktop/audio";
+import {
+  createAudioController,
+  CUSTOM_SOUND_SLOTS,
+  perceptualVolume,
+  resetSoundTypeOf,
+  SOUND_CUE_KEYS,
+  synthesizeSoundCue,
+  synthesizeXylophoneWav,
+  type SoundHandle,
+} from "../desktop/audio";
 import { countConnectedTrackers, formatNshShortcut } from "../desktop/trayAndLifecycle";
 import { conflictsOnBone, handSlotClass } from "../lib/trackerDisplay";
 import type { EngineStore, TrackerKeyId, TrackerSummary } from "../store";
@@ -39,7 +48,7 @@ function mockStore(overrides: Partial<EngineStore> = {}): EngineStore {
     revisions: () => ({ accepted: 1, applied: 1, durable: 1 }),
     trackingPaused: () => false,
     bvhRecording: () => false,
-    themeId: () => "slime",
+    themeId: () => "dango-dark",
     locale: () => "en",
     fastMode: () => false,
     availableLocales: () => ["en", "zh-Hans"],
@@ -588,7 +597,7 @@ test("audio invalidateSlot disposes stale load, readCustomSound errors fall back
   let throwRead = false;
   let nullRead = false;
   const loadedSources: (string | Uint8Array)[] = [];
-  const defaultPlays: string[] = [];
+  const defaultPlays: (string | Uint8Array)[] = [];
 
   const controller = createAudioController({
     enabled: () => true,
@@ -606,7 +615,7 @@ test("audio invalidateSlot disposes stale load, readCustomSound errors fall back
           firstLoadStarted.resolve();
           return firstLoadDeferred.promise;
         }
-        if (source instanceof Uint8Array) {
+        if (source instanceof Uint8Array && source.length < 44) {
           return Promise.reject(new Error("corrupt custom wav"));
         }
         return Promise.resolve({
@@ -655,6 +664,26 @@ test("audio invalidateSlot disposes stale load, readCustomSound errors fall back
   expect(fallbackPlayed).toBe(4);
   expect(new Set(defaultPlays.slice(-2)).size).toBe(2);
   controller.dispose();
+});
+
+test("pure-code DangoFBT sound cues synthesize valid 24kHz PCM WAVs and expose chime custom slot", () => {
+  expect(CUSTOM_SOUND_SLOTS).toContain("chime");
+  expect((CUSTOM_SOUND_SLOTS as readonly string[])).not.toContain("mew");
+  for (const key of SOUND_CUE_KEYS) {
+    const wav = synthesizeSoundCue(key);
+    expect(wav.byteLength).toBeGreaterThan(44);
+    expect(String.fromCharCode(wav[0]!, wav[1]!, wav[2]!, wav[3]!)).toBe("RIFF");
+    expect(String.fromCharCode(wav[8]!, wav[9]!, wav[10]!, wav[11]!)).toBe("WAVE");
+    const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+    expect(view.getUint32(24, true)).toBe(24_000);
+    expect(view.getUint16(34, true)).toBe(16);
+    let peak = 0;
+    for (let offset = 44; offset + 1 < wav.byteLength; offset += 2) {
+      peak = Math.max(peak, Math.abs(view.getInt16(offset, true)));
+    }
+    expect(peak).toBeGreaterThan(1000);
+    expect(synthesizeSoundCue(key)).toBe(wav);
+  }
 });
 
 test("liveSettingsBackend exposes driverFallbackStatus and checks epoch on atomic fallback patch", async () => {

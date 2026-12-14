@@ -6,7 +6,7 @@ import { defaultHomeLayout, getPlatformCapabilities, type PlatformCapabilities }
 import { LocaleSelect } from "../../components/LocaleSelect";
 import { CHECKLIST_STEPS } from "../../store";
 import { SLIMEVR_FONTS, type SlimeFontId } from "../../themes/fonts";
-import { applySlimeTheme, SLIMEVR_THEMES, THEME_SWATCH_GRADIENTS, type SlimeThemeId } from "../../themes/presets";
+import { applySlimeTheme, DEFAULT_THEME_ID, SLIMEVR_THEMES, THEME_SWATCH_GRADIENTS, type SlimeThemeId } from "../../themes/presets";
 import { Button, Collapsible, Dialog, Icon, IconButton, Input, RichLocalizedText, Select, Switch, Tooltip } from "../../ui";
 import {
   createAction,
@@ -420,8 +420,10 @@ export function ProfilesSettings(props: SettingsFormProps) {
 }
 
 const themeTitles: Record<SlimeThemeId, string> = {
-  slime: "Slime", space: "Space", oled: "OLED", light: "Light", fire: "Fire", citrus: "Citrus",
-  trans: "Trans", asexual: "Asexual", snep: "Snow leopard", fox: "Fox",
+  "dango-dark": "Midnight Dango",
+  hanami: "Hanami Dango",
+  daikazoku: "Dango Daikazoku",
+  oled: "OLED Night",
 };
 const themeList = (Object.keys(SLIMEVR_THEMES) as SlimeThemeId[]).map((id) => ({
   id,
@@ -467,10 +469,10 @@ export function AppearanceSettings(props: SettingsFormProps) {
           description={t("settings-general-interface-theme-description")}
           resetControl={(
             <SettingResetButton
-              modified={props.store.themeId() !== "slime"}
+              modified={props.store.themeId() !== DEFAULT_THEME_ID}
               disabled={form.pending()}
               label={form.resetLabel()}
-              onReset={() => selectTheme("slime")}
+              onReset={() => selectTheme(DEFAULT_THEME_ID)}
             />
           )}
           below={(
@@ -601,7 +603,7 @@ const SOUND_SLOT_LABELS: Readonly<Record<CustomSoundSlot, string>> = {
   countdown: "settings-interface-sounds-slot-countdown",
   "tracking-pause": "settings-interface-sounds-slot-tracking_pause",
   "tracking-play": "settings-interface-sounds-slot-tracking_play",
-  mew: "settings-interface-sounds-slot-mew",
+  chime: "settings-interface-sounds-slot-mew",
 };
 
 export function BehaviorSettings(

@@ -19,7 +19,7 @@ function ManualFixture() {
       return () => {};
     },
     onUiState(listener) {
-      listener({ bvhRecording: false, themeId: "slime", locale: "en", fastMode: false });
+      listener({ bvhRecording: false, themeId: "dango-dark", locale: "en", fastMode: false });
       return () => {};
     },
     async dispatchCommand() { throw new Error("Unexpected global command"); },

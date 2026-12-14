@@ -1,18 +1,4 @@
 import { Sound } from "nsh";
-import fullInit from "../../assets/sounds-wav/full-reset/init-full-reset-with-tail.wav";
-import fullClick1 from "../../assets/sounds-wav/full-reset/full-click-1.wav";
-import fullClick2 from "../../assets/sounds-wav/full-reset/full-click-2.wav";
-import fullClick3 from "../../assets/sounds-wav/full-reset/full-click-3.wav";
-import fullEnd from "../../assets/sounds-wav/full-reset/end-full-reset-with-tail.wav";
-import yawEnd from "../../assets/sounds-wav/yaw-reset/yaw-reset.wav";
-import mountInit from "../../assets/sounds-wav/mounting-reset/init-mounting-reset-with-tail.wav";
-import mountClick1 from "../../assets/sounds-wav/mounting-reset/mount-click-1.wav";
-import mountClick2 from "../../assets/sounds-wav/mounting-reset/mount-click-2.wav";
-import mountClick3 from "../../assets/sounds-wav/mounting-reset/mount-click-3.wav";
-import mountEnd from "../../assets/sounds-wav/mounting-reset/end-mounting-reset-with-tail.wav";
-import mew from "../../assets/sounds-wav/mew.wav";
-import trackingPause from "../../assets/sounds-wav/tracking/pause.wav";
-import trackingPlay from "../../assets/sounds-wav/tracking/play.wav";
 import type { ResetKind } from "../store";
 
 export type ResetSoundType = "full" | "yaw" | "mounting";
@@ -24,7 +10,7 @@ export const CUSTOM_SOUND_SLOTS = [
   "countdown",
   "tracking-pause",
   "tracking-play",
-  "mew",
+  "chime",
 ] as const;
 
 export type CustomSoundSlot = (typeof CUSTOM_SOUND_SLOTS)[number];
@@ -43,39 +29,53 @@ export interface AudioFeedbackSettings {
   soundApi?: SoundApi;
 }
 
-const SOUND_ASSETS = {
-  fullInit,
-  fullClick1,
-  fullClick2,
-  fullClick3,
-  fullEnd,
-  yawEnd,
-  mountInit,
-  mountClick1,
-  mountClick2,
-  mountClick3,
-  mountEnd,
-  mew,
-  trackingPause,
-  trackingPlay,
-} as const;
+type CueTimbre = "marimba" | "woodblock" | "bell" | "chime";
 
-type SoundAssetKey = keyof typeof SOUND_ASSETS;
+interface SoundCueSpec {
+  readonly notesHz: readonly number[];
+  readonly durationSec: number;
+  readonly noteOffsetSec: number;
+  readonly timbre: CueTimbre;
+}
 
-const FULL_TICKS: readonly SoundAssetKey[] = ["fullClick1", "fullClick2", "fullClick3"];
-const MOUNT_TICKS: readonly SoundAssetKey[] = ["mountClick1", "mountClick2", "mountClick3"];
+const SOUND_CUES = {
+  fullInit: { notesHz: [392.0, 523.25], durationSec: 0.24, noteOffsetSec: 0.06, timbre: "marimba" },
+  fullClick1: { notesHz: [523.25], durationSec: 0.08, noteOffsetSec: 0, timbre: "woodblock" },
+  fullClick2: { notesHz: [587.33], durationSec: 0.08, noteOffsetSec: 0, timbre: "woodblock" },
+  fullClick3: { notesHz: [659.25], durationSec: 0.08, noteOffsetSec: 0, timbre: "woodblock" },
+  fullEnd: { notesHz: [523.25, 659.25, 783.99, 1174.66], durationSec: 0.42, noteOffsetSec: 0.045, timbre: "bell" },
+  yawEnd: { notesHz: [659.25, 987.77], durationSec: 0.26, noteOffsetSec: 0.055, timbre: "chime" },
+  mountInit: { notesHz: [440.0, 659.25], durationSec: 0.22, noteOffsetSec: 0.06, timbre: "marimba" },
+  mountClick1: { notesHz: [587.33], durationSec: 0.08, noteOffsetSec: 0, timbre: "woodblock" },
+  mountClick2: { notesHz: [659.25], durationSec: 0.08, noteOffsetSec: 0, timbre: "woodblock" },
+  mountClick3: { notesHz: [739.99], durationSec: 0.08, noteOffsetSec: 0, timbre: "woodblock" },
+  mountEnd: { notesHz: [587.33, 739.99, 880.0], durationSec: 0.34, noteOffsetSec: 0.05, timbre: "bell" },
+  trackingPause: { notesHz: [659.25, 493.88], durationSec: 0.24, noteOffsetSec: 0.065, timbre: "marimba" },
+  trackingPlay: { notesHz: [493.88, 659.25], durationSec: 0.24, noteOffsetSec: 0.065, timbre: "chime" },
+  chime: { notesHz: [783.99, 987.77, 1174.66], durationSec: 0.30, noteOffsetSec: 0.05, timbre: "chime" },
+} as const satisfies Record<string, SoundCueSpec>;
 
-/** Matches upstream SlimeVR perceptual volume curve (`min(1, v^e + 0.05)` when > 0). */
+export type SoundCueKey = keyof typeof SOUND_CUES;
+
+export const SOUND_CUE_KEYS = Object.keys(SOUND_CUES) as readonly SoundCueKey[];
+
+const FULL_TICKS: readonly SoundCueKey[] = ["fullClick1", "fullClick2", "fullClick3"];
+const MOUNT_TICKS: readonly SoundCueKey[] = ["mountClick1", "mountClick2", "mountClick3"];
+
+const synthesizedCueCache = new Map<SoundCueKey, Uint8Array>();
+
+/** Perceptual volume curve (`min(1, v^e + 0.05)` when > 0). */
 export function perceptualVolume(volumePercent: number): number {
   const clamped = Math.max(0, Math.min(100, volumePercent)) / 100;
   if (clamped <= 0) return 0;
   return Math.min(1, Math.pow(clamped, Math.E) + 0.05);
 }
 
-/** Synthesizes a short 16-bit mono PCM WAV xylophone triad without WebAudio. */
-export function synthesizeXylophoneWav(frequenciesHz: readonly number[], durationSec = 0.28): Uint8Array {
-  const sampleRate = 24_000;
-  const numSamples = Math.max(1, Math.floor(sampleRate * durationSec));
+function encodePcm16MonoWav(
+  sampleRate: number,
+  numSamples: number,
+  renderSample: (t: number) => number,
+): Uint8Array {
   const dataSize = numSamples * 2;
   const buffer = new ArrayBuffer(44 + dataSize);
   const view = new DataView(buffer);
@@ -96,22 +96,85 @@ export function synthesizeXylophoneWav(frequenciesHz: readonly number[], duratio
   writeStr(36, "data");
   view.setUint32(40, dataSize, true);
 
-  const noteCount = Math.max(1, frequenciesHz.length);
-  const noteOffsetSec = 0.055;
+  const fadeOutSamples = Math.min(Math.floor(sampleRate * 0.008), Math.floor(numSamples / 4));
   for (let i = 0; i < numSamples; i++) {
     const t = i / sampleRate;
-    let mixed = 0;
-    for (let n = 0; n < frequenciesHz.length; n++) {
-      const local = t - n * noteOffsetSec;
-      if (local < 0) continue;
-      const env = Math.exp(-local * 14) * Math.min(1, local / 0.004);
-      const freq = frequenciesHz[n]!;
-      mixed += env * (Math.sin(2 * Math.PI * freq * local) + 0.25 * Math.sin(2 * Math.PI * freq * 2 * local));
+    let sample = renderSample(t);
+    const remaining = numSamples - 1 - i;
+    if (fadeOutSamples > 0 && remaining < fadeOutSamples) {
+      sample *= remaining / fadeOutSamples;
     }
-    const clamped = Math.max(-1, Math.min(1, mixed / noteCount * 0.65));
+    const clamped = Math.max(-1, Math.min(1, sample));
     view.setInt16(44 + i * 2, Math.round(clamped * 32_767), true);
   }
   return new Uint8Array(buffer);
+}
+
+function synthesizeCuePcm(spec: SoundCueSpec): Uint8Array {
+  const sampleRate = 24_000;
+  const numSamples = Math.max(1, Math.floor(sampleRate * spec.durationSec));
+  const noteCount = Math.max(1, spec.notesHz.length);
+  const gain = spec.timbre === "woodblock" ? 0.62 : 0.68;
+
+  return encodePcm16MonoWav(sampleRate, numSamples, (t) => {
+    let mixed = 0;
+    for (let n = 0; n < spec.notesHz.length; n++) {
+      const local = t - n * spec.noteOffsetSec;
+      if (local < 0) continue;
+      const freq = spec.notesHz[n]!;
+      const phase = 2 * Math.PI * freq * local;
+      switch (spec.timbre) {
+        case "marimba": {
+          const attack = Math.min(1, local / 0.003);
+          const env = Math.exp(-local * 13) * attack;
+          const mallet = Math.exp(-local * 55) * 0.14 * Math.sin(phase * 4);
+          mixed += env * (Math.sin(phase) + 0.18 * Math.sin(phase * 2)) + mallet;
+          break;
+        }
+        case "woodblock": {
+          const attack = Math.min(1, local / 0.0015);
+          const env = Math.exp(-local * 42) * attack;
+          mixed += env * (Math.sin(phase) + 0.22 * Math.sin(phase * 2.756));
+          break;
+        }
+        case "bell": {
+          const attack = Math.min(1, local / 0.0035);
+          const env = Math.exp(-local * 9.5) * attack;
+          const shimmer = Math.exp(-local * 18) * 0.10 * Math.sin(phase * 3);
+          mixed += env * (Math.sin(phase) + 0.28 * Math.sin(phase * 2)) + shimmer;
+          break;
+        }
+        case "chime": {
+          const attack = Math.min(1, local / 0.003);
+          const env = Math.exp(-local * 12) * attack;
+          const sparkle = Math.exp(-local * 22) * 0.08 * Math.sin(phase * 3);
+          mixed += env * (Math.sin(phase) + 0.25 * Math.sin(phase * 2)) + sparkle;
+          break;
+        }
+      }
+    }
+    return (mixed / Math.sqrt(noteCount)) * gain;
+  });
+}
+
+/** Lazily synthesizes and caches a 24 kHz 16-bit mono PCM WAV for a DangoFBT sound cue. */
+export function synthesizeSoundCue(key: SoundCueKey): Uint8Array {
+  let wav = synthesizedCueCache.get(key);
+  if (!wav) {
+    wav = synthesizeCuePcm(SOUND_CUES[key]);
+    synthesizedCueCache.set(key, wav);
+  }
+  return wav;
+}
+
+/** Synthesizes a short 16-bit mono PCM WAV xylophone triad without WebAudio. */
+export function synthesizeXylophoneWav(frequenciesHz: readonly number[], durationSec = 0.28): Uint8Array {
+  return synthesizeCuePcm({
+    notesHz: frequenciesHz,
+    durationSec,
+    noteOffsetSec: 0.055,
+    timbre: "marimba",
+  });
 }
 
 const TAP_CHORDS_HZ: readonly (readonly number[])[] = [
@@ -144,7 +207,7 @@ export interface SlimeAudioController {
   dispose(): void;
 }
 
-function slotForAsset(key: SoundAssetKey): CustomSoundSlot | null {
+function slotForCue(key: SoundCueKey): CustomSoundSlot | null {
   switch (key) {
     case "fullEnd":
       return "full-reset";
@@ -163,15 +226,15 @@ function slotForAsset(key: SoundAssetKey): CustomSoundSlot | null {
       return "tracking-pause";
     case "trackingPlay":
       return "tracking-play";
-    case "mew":
-      return "mew";
+    case "chime":
+      return "chime";
     case "fullInit":
     case "mountInit":
       return null;
   }
 }
 
-function defaultAssetForSlot(slot: CustomSoundSlot): SoundAssetKey {
+function defaultCueForSlot(slot: CustomSoundSlot): SoundCueKey {
   switch (slot) {
     case "full-reset":
       return "fullEnd";
@@ -185,8 +248,8 @@ function defaultAssetForSlot(slot: CustomSoundSlot): SoundAssetKey {
       return "trackingPause";
     case "tracking-play":
       return "trackingPlay";
-    case "mew":
-      return "mew";
+    case "chime":
+      return "chime";
   }
 }
 
@@ -212,7 +275,7 @@ export function createAudioController(settings: AudioFeedbackSettings): SlimeAud
   async function loadCached(
     id: string,
     resolveSource: () => Promise<string | Uint8Array> | string | Uint8Array,
-    fallbackSource?: string | Uint8Array,
+    fallbackSource?: () => string | Uint8Array,
   ): Promise<SoundHandle | null> {
     if (disposed) return null;
     const gen = generationOf(id);
@@ -231,15 +294,18 @@ export function createAudioController(settings: AudioFeedbackSettings): SlimeAud
           source = null;
         }
         if (disposed || generationOf(id) !== gen) return null;
-        const target = source ?? fallbackSource;
+        const resolvedFallback = source === null && fallbackSource ? fallbackSource() : undefined;
+        const target = source ?? resolvedFallback;
         if (!target) return null;
         let sound: SoundHandle;
         try {
           sound = await soundApi.load(target);
         } catch {
-          if (!fallbackSource || target === fallbackSource) return null;
+          if (!fallbackSource) return null;
+          const retryTarget = resolvedFallback ?? fallbackSource();
+          if (target === retryTarget) return null;
           if (disposed || generationOf(id) !== gen) return null;
-          sound = await soundApi.load(fallbackSource);
+          sound = await soundApi.load(retryTarget);
         }
         if (disposed || generationOf(id) !== gen) {
           try { sound.dispose(); } catch { /* ignore */ }
@@ -260,7 +326,7 @@ export function createAudioController(settings: AudioFeedbackSettings): SlimeAud
   function playSource(
     id: string,
     resolveSource: () => Promise<string | Uint8Array> | string | Uint8Array,
-    fallbackSource?: string | Uint8Array,
+    fallbackSource?: () => string | Uint8Array,
     ignoreEnabled = false,
   ) {
     if (disposed || (!ignoreEnabled && !settings.enabled())) return;
@@ -279,16 +345,16 @@ export function createAudioController(settings: AudioFeedbackSettings): SlimeAud
     });
   }
 
-  function playAsset(key: SoundAssetKey, ignoreEnabled = false) {
-    const slot = slotForAsset(key);
-    const fallback = SOUND_ASSETS[key];
+  function playCue(key: SoundCueKey, ignoreEnabled = false) {
+    const slot = slotForCue(key);
+    const fallback = () => synthesizeSoundCue(key);
     if (!slot || !settings.readCustomSound || customAbsent.has(slot)) {
-      playSource(key, () => fallback, fallback, ignoreEnabled);
+      playSource(key, fallback, fallback, ignoreEnabled);
       return;
     }
     const cacheId = `slot:${slot}`;
     if (loaded.has(cacheId)) {
-      playSource(cacheId, () => fallback, fallback, ignoreEnabled);
+      playSource(cacheId, fallback, fallback, ignoreEnabled);
       return;
     }
     if (disposed || (!ignoreEnabled && !settings.enabled())) return;
@@ -304,7 +370,7 @@ export function createAudioController(settings: AudioFeedbackSettings): SlimeAud
           playSource(cacheId, () => customBytes, fallback, ignoreEnabled);
         } else {
           customAbsent.add(slot);
-          playSource(key, () => fallback, fallback, ignoreEnabled);
+          playSource(key, fallback, fallback, ignoreEnabled);
         }
       });
   }
@@ -323,8 +389,8 @@ export function createAudioController(settings: AudioFeedbackSettings): SlimeAud
 
   return {
     playResetInit(kind) {
-      if (kind === "full") playAsset("fullInit");
-      else if (kind === "mounting") playAsset("mountInit");
+      if (kind === "full") playCue("fullInit");
+      else if (kind === "mounting") playCue("mountInit");
     },
     playResetTick(kind, second) {
       const ticks = kind === "full" ? FULL_TICKS : kind === "mounting" ? MOUNT_TICKS : null;
@@ -332,24 +398,24 @@ export function createAudioController(settings: AudioFeedbackSettings): SlimeAud
       const cycle = ticks.length * 2 - 2;
       const pos = (second - 1) % cycle;
       const index = pos < ticks.length ? pos : cycle - pos;
-      playAsset(ticks[index]!);
+      playCue(ticks[index]!);
     },
     playResetEnd(kind) {
       if (kind === "full") {
-        playAsset("fullEnd");
-        playAsset("mew");
+        playCue("fullEnd");
+        playCue("chime");
       } else if (kind === "yaw") {
-        playAsset("yawEnd");
+        playCue("yawEnd");
       } else {
-        playAsset("mountEnd");
-        playAsset("mew");
+        playCue("mountEnd");
+        playCue("chime");
       }
     },
     playStepFailure() {
       playSource("step-failed", () => synthesizeXylophoneWav([440, 330, 220], 0.45));
     },
     playTrackingPause(paused) {
-      playAsset(paused ? "trackingPause" : "trackingPlay");
+      playCue(paused ? "trackingPause" : "trackingPlay");
     },
     playTapSetupCue() {
       const idx = tapIndex;
@@ -358,7 +424,7 @@ export function createAudioController(settings: AudioFeedbackSettings): SlimeAud
       playSource(`tap:${idx}`, () => wav);
     },
     previewSlot(slot) {
-      playAsset(defaultAssetForSlot(slot), true);
+      playCue(defaultCueForSlot(slot), true);
     },
     invalidateSlot,
     dispose() {

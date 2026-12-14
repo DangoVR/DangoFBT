@@ -21,7 +21,7 @@ function mockStore(): EngineStore {
     revisions: () => ({ accepted: 1, applied: 1, durable: 1 }),
     trackingPaused: () => false,
     bvhRecording: () => false,
-    themeId: () => "slime",
+    themeId: () => "dango-dark",
     locale: () => "en",
     fastMode: () => false,
     availableLocales: () => ["en", "zh-Hans"],
@@ -120,7 +120,7 @@ test("createNativeSettingsBackend skips inactive log polling, gates by revision,
     listLogFiles: () => {
       listFilesCalls += 1;
       return [
-        { id: "openvr_driver:slimevr-openvr-driver.log", name: "slimevr-openvr-driver.log", source: "openvr_driver", sizeBytes: 1024 },
+        { id: "openvr_driver:dangofbt-openvr-driver.log", name: "dangofbt-openvr-driver.log", source: "openvr_driver", sizeBytes: 1024 },
       ];
     },
   });

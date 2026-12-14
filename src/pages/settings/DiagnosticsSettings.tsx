@@ -179,7 +179,8 @@ export function AboutSettings(props: { store: SettingsFormProps["store"]; settin
                 variant={selectedLicenseId() === item.id ? "primary" : "secondary"}
                 size="sm"
                 selected={selectedLicenseId() === item.id}
-                label={item.spdx}
+                accessibilityLabel={item.name}
+                label={item.shortName}
                 onPress={() => selectLicense(item.id)}
               />
             ))}

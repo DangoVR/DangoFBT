@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test";
 import { platform, token } from "nsh";
 import { NativeI18n } from "slimevr-native";
 import { APP_NAME } from "../brand";
-import { applySlimeTheme, scaledTypeTokens } from "../themes/presets";
+import { applySlimeTheme, DEFAULT_THEME_ID, normalizeThemeId, scaledTypeTokens, SLIMEVR_THEMES, telemetryStrokes } from "../themes/presets";
 import { resolveSansFontStack, SLIMEVR_FONTS, WINDOWS_MONO_STACK } from "../themes/fonts";
 import defaultTheme from "../../theme.json";
 import { createResetFeedbackObserver, type ResetSoundType } from "../desktop";
@@ -26,7 +26,7 @@ function createMockStore() {
       return () => { overviewRef.current = null; };
     },
     onUiState(listener) {
-      listener({ bvhRecording: false, themeId: "slime", locale: "en", fastMode: false });
+      listener({ bvhRecording: false, themeId: "dango-dark", locale: "en", fastMode: false });
       return () => {};
     },
     async dispatchCommand(command) {
@@ -344,7 +344,7 @@ test("createLiveTrackerDetailSource exposes HMD/positional boneOffsets and dispa
       return () => { overviewRef.current = null; };
     },
     onUiState(listener) {
-      listener({ bvhRecording: false, themeId: "slime", locale: "en", fastMode: false });
+      listener({ bvhRecording: false, themeId: "dango-dark", locale: "en", fastMode: false });
       return () => {};
     },
     async dispatchCommand() {
@@ -422,7 +422,7 @@ test("driver HMD and controllers prefer model name over serial number while pres
       return () => { overviewRef.current = null; };
     },
     onUiState(listener) {
-      listener({ bvhRecording: false, themeId: "slime", locale: "en", fastMode: false });
+      listener({ bvhRecording: false, themeId: "dango-dark", locale: "en", fastMode: false });
       return () => {};
     },
     async dispatchCommand() {
@@ -522,7 +522,7 @@ test("scaledTypeTokens and applySlimeTheme round scaled font tokens and apply CJ
   expect(scaledTypeTokens(250)["type-base"]).toBe("24px");
   expect(scaledTypeTokens(20)["type-base"]).toBe("13px");
 
-  applySlimeTheme("slime", { uiScalePercent: 125 });
+  applySlimeTheme("dango-dark", { uiScalePercent: 125 });
   expect(token("type-sm")).toBe(18);
   expect(token("type-base")).toBe(20);
   expect(token("font-sans")).toBe("Noto Sans SC UI");
@@ -536,13 +536,13 @@ test("scaledTypeTokens and applySlimeTheme round scaled font tokens and apply CJ
   const mono = platform.os === "windows" ? "Cascadia Mono" : "monospace";
   expect(token("font-mono")).toBe(mono);
 
-  applySlimeTheme("slime", { font: "Lexend" });
+  applySlimeTheme("dango-dark", { font: "Lexend" });
   expect(token("font-sans")).toBe("Lexend");
   expect(token("font-mono")).toBe(mono);
   expect(SLIMEVR_FONTS.Lexend).toContain("Lexend");
   expect(SLIMEVR_FONTS.Lexend).toContain("Noto Sans CJK SC");
 
-  applySlimeTheme("slime", { uiScalePercent: 100, locale: "zh-Hans" });
+  applySlimeTheme("dango-dark", { uiScalePercent: 100, locale: "zh-Hans" });
   expect(token("type-xs")).toBe(12);
   expect(token("type-sm")).toBe(14);
 
@@ -558,8 +558,29 @@ test("scaledTypeTokens and applySlimeTheme round scaled font tokens and apply CJ
   expect(scaledTypeTokens(100, "ko")["type-sm"]).toBe("14px");
   expect(scaledTypeTokens(100, "en")["type-sm"]).toBe("14px");
 
-  applySlimeTheme("slime", { uiScalePercent: 100, locale: "en" });
+  applySlimeTheme("dango-dark", { uiScalePercent: 100, locale: "en" });
   expect(token("type-sm")).toBe(14);
+
+  expect(DEFAULT_THEME_ID).toBe("dango-dark");
+  expect(Object.keys(SLIMEVR_THEMES)).toEqual(["dango-dark", "hanami", "daikazoku", "oled"]);
+  expect(normalizeThemeId("dango-dark")).toBe("dango-dark");
+  expect(normalizeThemeId("hanami")).toBe("hanami");
+  expect(normalizeThemeId("daikazoku")).toBe("daikazoku");
+  expect(normalizeThemeId("oled")).toBe("oled");
+  expect(normalizeThemeId("light")).toBe("hanami");
+  expect(normalizeThemeId("trans")).toBe("hanami");
+  expect(normalizeThemeId("slime")).toBe("dango-dark");
+  expect(normalizeThemeId("fox")).toBe("dango-dark");
+  expect(normalizeThemeId("")).toBe("dango-dark");
+  expect(normalizeThemeId(null)).toBe("dango-dark");
+  expect(normalizeThemeId(undefined)).toBe("dango-dark");
+
+  const lightStrokes = telemetryStrokes("light");
+  const darkStrokes = telemetryStrokes("dark");
+  expect(lightStrokes.grid).not.toBe(darkStrokes.grid);
+  expect(lightStrokes.crosshair).not.toBe(darkStrokes.crosshair);
+  expect(lightStrokes.grid).toContain("33, 37, 43");
+  expect(darkStrokes.grid).toContain("255, 249, 242");
 
   expect(resolveSansFontStack("Lexend", "Sarasa Gothic SC, Inter")).toContain('"Sarasa Gothic SC", Inter');
   expect(resolveSansFontStack("poppins", "  ")).toBe(SLIMEVR_FONTS.poppins);

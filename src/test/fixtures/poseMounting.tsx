@@ -21,7 +21,7 @@ function PoseFixture() {
       return () => {};
     },
     onUiState(listener) {
-      listener({ bvhRecording: false, themeId: "slime", locale: "zh-Hans", fastMode: false });
+      listener({ bvhRecording: false, themeId: "dango-dark", locale: "zh-Hans", fastMode: false });
       return () => {};
     },
     async dispatchCommand(command) {

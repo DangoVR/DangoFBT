@@ -1,7 +1,7 @@
 import { cleanup, computed, createMotion, effect, Image, keymap, LayoutAnimation, platform, reduceMotion, Scroll, signal, Text, View, type JSX } from "nsh";
 import logo from "../../../assets/logo.svg";
-import slimeGirl from "../../../assets/images/slime-girl.webp";
-import slimes from "../../../assets/images/slimes.webp";
+import dangoMascotHero from "../../../assets/images/dango-mascot-hero.webp";
+import dangoFamily from "../../../assets/images/dango-family.webp";
 import regularTracker from "../../../assets/images/trackers/v1_2_slime.webp";
 import butterflyTracker from "../../../assets/images/trackers/butterfly_slime.webp";
 import foreheadTracker from "../../../assets/images/quiz/quiz_mocap-pos_forehead.webp";
@@ -275,8 +275,8 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
             </View>
             <Button testID="onboarding-start" variant="primary" icon="arrow-right" label={t("onboarding-home-start")} onPress={start} />
             <View class="w-full flex-row justify-center gap-4">
-              <Image src={slimeGirl} class="h-48 flex-1 object-contain" accessible={false} />
-              <Image src={slimes} class="h-48 flex-1 object-contain" accessible={false} />
+              <Image src={dangoMascotHero} class="h-48 flex-1 object-contain" accessible={false} />
+              <Image src={dangoFamily} class="h-48 flex-1 object-contain" accessible={false} />
             </View>
           </WizardContent>
         );

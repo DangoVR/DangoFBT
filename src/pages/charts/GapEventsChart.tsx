@@ -1,7 +1,7 @@
-import { Canvas, computed, signal, Text, View } from "nsh";
+import { Canvas, colorScheme, computed, signal, Text, View } from "nsh";
 import type { Translate } from "../../store";
 import type { GapEvent, GapLane } from "../../store/telemetry";
-import { gapDurationColor, TELEMETRY_CROSSHAIR_STROKE, TELEMETRY_GRID_STROKE, TELEMETRY_SERIES_COLORS } from "../../themes/presets";
+import { gapDurationColor, TELEMETRY_SERIES_COLORS, telemetryStrokes } from "../../themes/presets";
 import { Card, CardTitle } from "../../ui";
 import type { ChartWindow } from "./TimeSeriesChart";
 
@@ -15,6 +15,7 @@ export interface GapEventsChartProps {
   cursor?: number | null;
   onCursorChange?: (fraction: number | null) => void;
   emptyLabel?: string;
+  appearance?: "light" | "dark";
   t?: Translate;
 }
 
@@ -133,7 +134,8 @@ export function GapEventsChart(props: GapEventsChartProps) {
                 const rows = lanes();
                 const start = startMs();
                 const span = duration();
-                cx.strokeStyle = TELEMETRY_GRID_STROKE;
+                const strokes = telemetryStrokes(props.appearance ?? colorScheme());
+                cx.strokeStyle = strokes.grid;
                 cx.lineWidth = 1;
                 cx.beginPath();
                 for (let i = 0; i <= rows.length; i++) {
@@ -153,7 +155,7 @@ export function GapEventsChart(props: GapEventsChartProps) {
                 }
                 const position = cursor();
                 if (position !== null) {
-                  cx.strokeStyle = TELEMETRY_CROSSHAIR_STROKE;
+                  cx.strokeStyle = strokes.crosshair;
                   cx.lineWidth = 1.5;
                   cx.beginPath();
                   cx.moveTo(position * size.width, 0);

@@ -54,7 +54,7 @@ function SteamVrLifecycleFixture() {
     },
     onUiState(listener) {
       pushUiState = listener;
-      listener({ bvhRecording: false, steamvrRunning: false, steamvrExitSeq: 0, themeId: "slime", locale: "en", fastMode: false });
+      listener({ bvhRecording: false, steamvrRunning: false, steamvrExitSeq: 0, themeId: "dango-dark", locale: "en", fastMode: false });
       return () => { pushUiState = null; };
     },
     dispatchCommand: async () => ({ kind: "Applied", acceptedRev: 1 }),
@@ -104,7 +104,7 @@ function SteamVrLifecycleFixture() {
             label="emit-steamvr-exit"
             onPress={() => {
               exitSeq += 1;
-              pushUiState?.({ bvhRecording: false, steamvrRunning: false, steamvrExitSeq: exitSeq, themeId: "slime", locale: "en", fastMode: false });
+              pushUiState?.({ bvhRecording: false, steamvrRunning: false, steamvrExitSeq: exitSeq, themeId: "dango-dark", locale: "en", fastMode: false });
             }}
           />
           <Button

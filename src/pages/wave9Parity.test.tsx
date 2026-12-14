@@ -11,7 +11,7 @@ import { gapDurationColor } from "../themes/presets";
 
 function createTestStore() {
   let deliverOverview: ((delta: OverviewDelta) => void) | null = null;
-  let deliverUi: ((state: { bvhRecording: boolean; themeId: "slime"; locale: string; fastMode: boolean }) => void) | null = null;
+  let deliverUi: ((state: { bvhRecording: boolean; themeId: "dango-dark"; locale: string; fastMode: boolean }) => void) | null = null;
   const dispatched: unknown[] = [];
   const bridge: SlimeNativeBridge = {
     onOverview(listener) {
@@ -20,7 +20,7 @@ function createTestStore() {
     },
     onUiState(listener) {
       deliverUi = listener;
-      listener({ bvhRecording: false, themeId: "slime", locale: "en", fastMode: false });
+      listener({ bvhRecording: false, themeId: "dango-dark", locale: "en", fastMode: false });
       return () => { deliverUi = null; };
     },
     async dispatchCommand(command) {
@@ -35,7 +35,7 @@ function createTestStore() {
     store,
     dispatched,
     pushOverview: (delta: OverviewDelta) => deliverOverview?.(delta),
-    setFastMode: (fastMode: boolean) => deliverUi?.({ bvhRecording: false, themeId: "slime", locale: "en", fastMode }),
+    setFastMode: (fastMode: boolean) => deliverUi?.({ bvhRecording: false, themeId: "dango-dark", locale: "en", fastMode }),
   };
 }
 

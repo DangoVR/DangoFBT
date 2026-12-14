@@ -16,7 +16,7 @@ const INITIAL_LOGS: readonly LogEntry[] = [
     message: "first-entry",
   },
   {
-    id: "ext:openvr_driver:slimevr-openvr-driver.log:1",
+    id: "ext:openvr_driver:dangofbt-openvr-driver.log:1",
     timestamp: "2026-11-28T12:00:02.000Z",
     source: "openvr_driver",
     origin: "openvr_driver",
@@ -35,8 +35,8 @@ const INITIAL_LOGS: readonly LogEntry[] = [
 
 const LOG_FILES: readonly LogFileItem[] = [
   {
-    id: "openvr_driver:slimevr-openvr-driver.log",
-    name: "slimevr-openvr-driver.log",
+    id: "openvr_driver:dangofbt-openvr-driver.log",
+    name: "dangofbt-openvr-driver.log",
     source: "openvr_driver",
     sizeBytes: 2048,
   },

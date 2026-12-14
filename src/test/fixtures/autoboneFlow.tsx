@@ -22,7 +22,7 @@ function fixtureStore(): EngineStore {
     revisions: () => ({ accepted: 1, applied: 1, durable: 1 }),
     trackingPaused: () => false,
     bvhRecording: () => false,
-    themeId: () => "slime",
+    themeId: () => "dango-dark",
     locale: () => "en",
     fastMode: () => false,
     availableLocales: () => ["en", "zh-Hans"],

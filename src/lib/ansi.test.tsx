@@ -54,7 +54,7 @@ function createMockStore(
     onUiState(listener) {
       listener({
         bvhRecording: false,
-        themeId: "slime",
+        themeId: "dango-dark",
         locale: "en",
         fastMode: false,
       });

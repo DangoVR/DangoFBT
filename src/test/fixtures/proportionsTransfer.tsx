@@ -20,7 +20,7 @@ const writes = signal<readonly { path: string; format: ProportionsFormat }[]>([]
 const pickerOpen = signal(false);
 let epoch = 3;
 let overviewListener: ((delta: OverviewDelta) => void) | null = null;
-let uiState: UiState = { bvhRecording: false, themeId: "slime", locale: "en", fastMode: false };
+let uiState: UiState = { bvhRecording: false, themeId: "dango-dark", locale: "en", fastMode: false };
 let uiStateListener: ((state: UiState) => void) | null = null;
 let exportPath: string | null = "/tmp/body-proportions.json";
 let importFile: string | null = JSON.stringify(legacyProportions);

@@ -1,6 +1,6 @@
-import { Canvas, computed, effect, signal, Text, token, View, type JSX } from "nsh";
+import { Canvas, colorScheme, computed, effect, signal, Text, token, View, type JSX } from "nsh";
 import type { Translate } from "../../store";
-import { TELEMETRY_CROSSHAIR_STROKE, TELEMETRY_GRID_STROKE } from "../../themes/presets";
+import { telemetryStrokes } from "../../themes/presets";
 import { Card, CardTitle, Tabs } from "../../ui";
 import { latestSampleValue, minMaxBuckets, sampleAt, type ChartSample } from "./samples";
 
@@ -72,6 +72,7 @@ export interface TimeSeriesChartProps {
   /** Hide default bottom legend when parent renders a custom table tooltip. */
   hideFooterLegend?: boolean;
   emptyLabel?: string;
+  appearance?: "light" | "dark";
   t?: Translate;
 }
 
@@ -281,7 +282,8 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
               const end = props.endMs;
               const start = startMs();
               const pixelsPerMs = size.width / (windowSec() * 1000);
-              cx.strokeStyle = TELEMETRY_GRID_STROKE;
+              const strokes = telemetryStrokes(props.appearance ?? colorScheme());
+              cx.strokeStyle = strokes.grid;
               cx.lineWidth = 1;
               cx.beginPath();
               for (let i = 1; i < 4; i++) {
@@ -352,7 +354,7 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
               const position = cursor();
               if (position !== null && hasSamples()) {
                 cx.setLineDash([]);
-                cx.strokeStyle = TELEMETRY_CROSSHAIR_STROKE;
+                cx.strokeStyle = strokes.crosshair;
                 cx.lineWidth = 1.5;
                 cx.beginPath();
                 cx.moveTo(position * size.width, 0);

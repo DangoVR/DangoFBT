@@ -1,4 +1,4 @@
-import { APP_NAME } from "../../brand";
+import { APP_NAME, HOMEPAGE_URL, ORG_NAME, REPO_URL } from "../../brand";
 
 export type LicenseCategory = "project" | "upstream";
 
@@ -21,9 +21,10 @@ export const OPEN_SOURCE_LICENSES: readonly LicenseNotice[] = [
     name: `${APP_NAME} — MIT License`,
     shortName: "MIT",
     spdx: "MIT",
-    copyright: `${APP_NAME} Contributors`,
+    copyright: `${ORG_NAME} and ${APP_NAME} Contributors`,
     body: [
-      `${APP_NAME} — MIT License`,
+      `${APP_NAME} by ${ORG_NAME} — MIT License`,
+      `${HOMEPAGE_URL} | ${REPO_URL}`,
       "",
       `This independent Rust / NSH implementation (${APP_NAME}) is dual-licensed`,
       "under the MIT License and the Apache License, Version 2.0, at your option.",
@@ -53,9 +54,10 @@ export const OPEN_SOURCE_LICENSES: readonly LicenseNotice[] = [
     name: `${APP_NAME} — Apache License 2.0`,
     shortName: "Apache-2.0",
     spdx: "Apache-2.0",
-    copyright: `${APP_NAME} Contributors`,
+    copyright: `${ORG_NAME} and ${APP_NAME} Contributors`,
     body: [
-      `${APP_NAME} — Apache License, Version 2.0`,
+      `${APP_NAME} by ${ORG_NAME} — Apache License, Version 2.0`,
+      `${HOMEPAGE_URL} | ${REPO_URL}`,
       "http://www.apache.org/licenses/LICENSE-2.0",
       "",
       `This independent Rust / NSH implementation (${APP_NAME}) is dual-licensed`,
@@ -75,6 +77,24 @@ export const OPEN_SOURCE_LICENSES: readonly LicenseNotice[] = [
       "distributed under the License is distributed on an \"AS IS\" BASIS,",
       "WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.",
       "See LICENSE-APACHE in the repository root for the complete license text.",
+    ].join("\n"),
+  },
+  {
+    id: "project-assets",
+    category: "project",
+    name: `${APP_NAME} — Original Artwork, Tracker Models & Audio`,
+    shortName: `${APP_NAME} Assets`,
+    spdx: "MIT / Apache-2.0",
+    copyright: `${ORG_NAME} and ${APP_NAME} Contributors`,
+    body: [
+      `${APP_NAME} Original Artwork, Tracker Models & Synthesized Audio`,
+      `${HOMEPAGE_URL} | ${REPO_URL}`,
+      "",
+      "Original application icons, illustrations, body/hand/foot assignment figures,",
+      "procedural tracker models, and pure-code synthesized",
+      "PCM audio cues are created for",
+      `${APP_NAME} by ${ORG_NAME} and ${APP_NAME} Contributors and dual-licensed`,
+      "under MIT OR Apache-2.0. See assets/CREDITS.md for the full asset inventory.",
     ].join("\n"),
   },
   {

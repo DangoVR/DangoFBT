@@ -23,7 +23,7 @@ function StepMountingFixture() {
     },
     onUiState(listener) {
       uiListener = listener;
-      listener({ bvhRecording: false, themeId: "slime", locale, fastMode: false });
+      listener({ bvhRecording: false, themeId: "dango-dark", locale, fastMode: false });
       return () => { uiListener = undefined; };
     },
     async dispatchCommand(command) {
@@ -46,7 +46,7 @@ function StepMountingFixture() {
   host.on<boolean>("standalone", (next) => standalone.set(next));
   host.on<string>("locale", (next) => {
     locale = next;
-    uiListener?.({ bvhRecording: false, themeId: "slime", locale, fastMode: false });
+    uiListener?.({ bvhRecording: false, themeId: "dango-dark", locale, fastMode: false });
   });
   const cancel = () => state.set({ ...state(), status: "Canceled", bones: [] });
 
