@@ -94,10 +94,12 @@ enum ExchangeAction {
     CloseError,
 }
 
-/// Resolves the socket path used by SolarXR desktop clients.
-pub fn desktop_ipc_socket_path(config_dir: &std::path::Path) -> std::path::PathBuf {
-    if let Some(dir) = std::env::var_os("SLIMEVR_SOCKET_DIR").filter(|dir| !dir.is_empty()) {
-        return std::path::PathBuf::from(dir).join(slimevr_protocol::DESKTOP_IPC_SOCKET_NAME);
+fn desktop_ipc_socket_dir(config_dir: &std::path::Path) -> std::path::PathBuf {
+    if let Some(dir) = std::env::var_os("DANGOFBT_SOCKET_DIR")
+        .filter(|dir| !dir.is_empty())
+        .or_else(|| std::env::var_os("SLIMEVR_SOCKET_DIR").filter(|dir| !dir.is_empty()))
+    {
+        return std::path::PathBuf::from(dir);
     }
     #[cfg(windows)]
     let _ = config_dir;
@@ -136,7 +138,27 @@ pub fn desktop_ipc_socket_path(config_dir: &std::path::Path) -> std::path::PathB
     let directory = std::env::var_os("XDG_RUNTIME_DIR")
         .filter(|dir| !dir.is_empty())
         .map_or_else(|| config_dir.to_owned(), std::path::PathBuf::from);
-    directory.join(slimevr_protocol::DESKTOP_IPC_SOCKET_NAME)
+    directory
+}
+
+/// Resolves the primary desktop IPC socket path (`DangoFBTRpc`).
+pub fn desktop_ipc_socket_path(config_dir: &std::path::Path) -> std::path::PathBuf {
+    desktop_ipc_socket_dir(config_dir).join(slimevr_protocol::DESKTOP_IPC_SOCKET_NAME)
+}
+
+/// Resolves the legacy SlimeVR-compatible desktop IPC socket path (`SlimeVRRpc`).
+pub fn desktop_ipc_compat_socket_path(config_dir: &std::path::Path) -> std::path::PathBuf {
+    desktop_ipc_socket_dir(config_dir).join(slimevr_protocol::SLIMEVR_COMPAT_IPC_SOCKET_NAME)
+}
+
+pub(crate) fn is_ipc_compat_disabled() -> bool {
+    std::env::var_os("DANGOFBT_DISABLE_SLIMEVR_IPC_COMPAT").is_some_and(|val| !val.is_empty())
+}
+
+#[cfg(windows)]
+pub(crate) fn has_explicit_socket_dir_env() -> bool {
+    std::env::var_os("DANGOFBT_SOCKET_DIR").is_some_and(|dir| !dir.is_empty())
+        || std::env::var_os("SLIMEVR_SOCKET_DIR").is_some_and(|dir| !dir.is_empty())
 }
 
 fn sync_keep_output_marker(socket_path: &std::path::Path, keep_output: bool) {
@@ -149,7 +171,7 @@ fn sync_keep_output_marker(socket_path: &std::path::Path, keep_output: bool) {
 }
 
 pub(crate) fn run_desktop_ipc<S: Read + Write>(
-    socket_path: &std::path::Path,
+    socket_paths: &[&std::path::Path],
     control: &Control,
     engine: &EngineHandle,
     driver_ingress: IngressPort,
@@ -175,7 +197,9 @@ pub(crate) fn run_desktop_ipc<S: Read + Write>(
             .settings()
             .driver_keep_output_on_exit();
         if last_keep_output != Some(keep_output) {
-            sync_keep_output_marker(socket_path, keep_output);
+            for path in socket_paths {
+                sync_keep_output_marker(path, keep_output);
+            }
             last_keep_output = Some(keep_output);
         }
         loop {
@@ -487,8 +511,12 @@ mod desktop_ipc {
     use std::path::{Path, PathBuf};
     use std::time::Duration;
 
-    use super::{PollInterest, desktop_ipc_socket_path, run_desktop_ipc};
+    use super::{
+        PollInterest, desktop_ipc_compat_socket_path, desktop_ipc_socket_path,
+        is_ipc_compat_disabled, run_desktop_ipc,
+    };
     use crate::runtime::Control;
+    use crate::udp_server::transient;
     use crate::{EngineHandle, IngressPort};
 
     const POLLIN: c_short = 0x0001;
@@ -514,18 +542,21 @@ mod desktop_ipc {
         reason = "Unix poll(2) wait over live listener and client descriptors"
     )]
     fn wait_ready(
-        listener: &UnixListener,
+        listeners: &[&UnixListener],
         clients: &[&UnixStream],
         interests: &[PollInterest],
         wake_fd: Option<std::os::fd::RawFd>,
         timeout: Option<Duration>,
     ) -> io::Result<()> {
-        let mut fds = Vec::with_capacity(1 + clients.len() + usize::from(wake_fd.is_some()));
-        fds.push(PollFd {
-            fd: listener.as_raw_fd(),
-            events: POLLIN,
-            revents: 0,
-        });
+        let mut fds =
+            Vec::with_capacity(listeners.len() + clients.len() + usize::from(wake_fd.is_some()));
+        for listener in listeners {
+            fds.push(PollFd {
+                fd: listener.as_raw_fd(),
+                events: POLLIN,
+                revents: 0,
+            });
+        }
         if let Some(fd) = wake_fd {
             fds.push(PollFd {
                 fd,
@@ -574,36 +605,76 @@ mod desktop_ipc {
         }
     }
 
-    pub(crate) struct DesktopIpc {
+    struct BoundUnixListener {
         listener: UnixListener,
         path: SocketPath,
     }
 
+    fn bind_unix_listener(path: PathBuf) -> io::Result<BoundUnixListener> {
+        let listener = match UnixListener::bind(&path) {
+            Ok(listener) => listener,
+            Err(error)
+                if error.kind() == io::ErrorKind::AddrInUse
+                    && fs::symlink_metadata(&path)
+                        .is_ok_and(|meta| meta.file_type().is_socket())
+                    && UnixStream::connect(&path)
+                        .is_err_and(|error| error.kind() == io::ErrorKind::ConnectionRefused) =>
+            {
+                fs::remove_file(&path)?;
+                UnixListener::bind(&path)?
+            }
+            Err(error) => return Err(error),
+        };
+        let path = SocketPath(path);
+        listener.set_nonblocking(true)?;
+        Ok(BoundUnixListener { listener, path })
+    }
+
+    pub(crate) struct DesktopIpc {
+        primary: BoundUnixListener,
+        compat: Option<BoundUnixListener>,
+        compat_error: Option<String>,
+    }
+
     impl DesktopIpc {
         pub(crate) fn bind(directory: &Path) -> io::Result<Self> {
-            let path = desktop_ipc_socket_path(directory);
-            let listener = match UnixListener::bind(&path) {
-                Ok(listener) => listener,
-                Err(error)
-                    if error.kind() == io::ErrorKind::AddrInUse
-                        && fs::symlink_metadata(&path)
-                            .is_ok_and(|meta| meta.file_type().is_socket())
-                        && UnixStream::connect(&path).is_err_and(|error| {
-                            error.kind() == io::ErrorKind::ConnectionRefused
-                        }) =>
-                {
-                    fs::remove_file(&path)?;
-                    UnixListener::bind(&path)?
-                }
-                Err(error) => return Err(error),
+            let primary_path = desktop_ipc_socket_path(directory);
+            let compat_path = desktop_ipc_compat_socket_path(directory);
+            Self::bind_paths(
+                primary_path,
+                (!is_ipc_compat_disabled()).then_some(compat_path),
+            )
+        }
+
+        pub(crate) fn bind_paths(
+            primary_path: PathBuf,
+            compat_path: Option<PathBuf>,
+        ) -> io::Result<Self> {
+            let primary = bind_unix_listener(primary_path)?;
+            let (compat, compat_error) = match compat_path {
+                Some(path) if path != primary.path.0 => match bind_unix_listener(path) {
+                    Ok(bound) => (Some(bound), None),
+                    Err(error) => (None, Some(error.to_string())),
+                },
+                _ => (None, None),
             };
-            let path = SocketPath(path);
-            listener.set_nonblocking(true)?;
-            Ok(Self { listener, path })
+            Ok(Self {
+                primary,
+                compat,
+                compat_error,
+            })
         }
 
         pub(crate) fn path(&self) -> &Path {
-            &self.path.0
+            &self.primary.path.0
+        }
+
+        pub(crate) fn compat_path(&self) -> Option<&Path> {
+            self.compat.as_ref().map(|bound| bound.path.0.as_path())
+        }
+
+        pub(crate) fn compat_error(&self) -> Option<&str> {
+            self.compat_error.as_deref()
         }
 
         pub(crate) fn run(
@@ -613,20 +684,44 @@ mod desktop_ipc {
             driver_ingress: IngressPort,
             driver_registry: std::sync::Arc<crate::solarxr_rpc::DriverRegistry>,
         ) -> io::Result<()> {
+            let mut socket_paths = Vec::with_capacity(2);
+            socket_paths.push(self.primary.path.0.as_path());
+            let mut listeners = Vec::with_capacity(2);
+            listeners.push(&self.primary.listener);
+            if let Some(compat) = &self.compat {
+                socket_paths.push(compat.path.0.as_path());
+                listeners.push(&compat.listener);
+            }
             run_desktop_ipc(
-                self.path(),
+                &socket_paths,
                 control,
                 engine,
                 driver_ingress,
                 driver_registry,
-                || {
-                    let (stream, _) = self.listener.accept()?;
-                    stream.set_nonblocking(true)?;
-                    Ok(stream)
+                || match self.primary.listener.accept() {
+                    Ok((stream, _)) => {
+                        stream.set_nonblocking(true)?;
+                        Ok(stream)
+                    }
+                    Err(error) if transient(&error) => {
+                        if let Some(compat) = &self.compat {
+                            match compat.listener.accept() {
+                                Ok((stream, _)) => {
+                                    stream.set_nonblocking(true)?;
+                                    Ok(stream)
+                                }
+                                Err(compat_err) if transient(&compat_err) => Err(compat_err),
+                                Err(_) => Err(error),
+                            }
+                        } else {
+                            Err(error)
+                        }
+                    }
+                    Err(error) => Err(error),
                 },
                 |clients, interests, timeout| {
                     wait_ready(
-                        &self.listener,
+                        &listeners,
                         clients,
                         interests,
                         control.desktop_ipc_wake_fd(),
@@ -664,7 +759,7 @@ mod desktop_ipc {
                 scope.spawn(move || {
                     ready_tx.send(()).unwrap();
                     let result = wait_ready(
-                        listener,
+                        &[listener],
                         &[],
                         &[],
                         Some(poll_waker.raw_fd()),
@@ -750,6 +845,7 @@ mod tests {
             config_dir: dir.clone(),
             udp_tracker_port: 0,
             solarxr_ws_port: None,
+            solarxr_ws_compat_port: None,
             enable_desktop_ipc: false,
             enable_hid: false,
             auto_allow_unknown_udp: true,

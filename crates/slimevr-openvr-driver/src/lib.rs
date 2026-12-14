@@ -1,4 +1,4 @@
-//! Bundled OpenVR tracker driver for SlimeVR-Rust.
+//! Bundled OpenVR tracker driver for DangoFBT.
 //!
 //! Architecture: Rust owns the SolarXR `AF_UNIX` client, coordinate/universe transforms,
 //! virtual tracker state machine, feeder pose loop, and reconnect lifecycle. A thin C++
@@ -19,20 +19,20 @@ pub mod runtime;
 pub mod short_occlusion;
 
 /// Distinct SteamVR driver ID matching `driver.vrdrivermanifest` and `driver_<id>` binary.
-pub const DRIVER_ID: &str = "slimevr_rust";
+pub const DRIVER_ID: &str = "dangofbt";
 
 /// SteamVR settings section key for this driver.
-pub const DRIVER_SETTINGS_SECTION: &str = "driver_slimevr_rust";
+pub const DRIVER_SETTINGS_SECTION: &str = "driver_dangofbt";
 
 /// SolarXR `HandshakeRequest.driver_name` matching SteamVR convention so the host
 /// `DriverRegistry` prevents duplicate active SteamVR tracker drivers.
 pub const HANDSHAKE_DRIVER_NAME: &str = "SteamVR";
 
 /// Manufacturer property reported for virtual trackers.
-pub const TRACKER_MANUFACTURER: &str = "SlimeVR-Rust";
+pub const TRACKER_MANUFACTURER: &str = "DangoVR";
 
 /// Model number property reported for virtual trackers.
-pub const TRACKER_MODEL: &str = "SlimeVR-Rust Virtual Tracker";
+pub const TRACKER_MODEL: &str = "DangoFBT Virtual Tracker";
 
 /// Maximum OpenVR tracked device slots (`vr::k_unMaxTrackedDeviceCount`).
 pub const MAX_TRACKED_DEVICES: usize = 64;

@@ -2,13 +2,13 @@
     "source": "builtin",
     "applications": [
         {
-            "app_key": "io.slimevr-rust.bindings-provider",
+            "app_key": "dev.dangovr.dangofbt.bindings-provider",
             "is_dashboard_overlay": false,
             "action_manifest_path": "action_manifest.json",
             "strings": {
                 "en_us": {
-                    "name": "SlimeVR-Rust Bindings Provider",
-                    "description": "SteamVR Input bindings helper for SlimeVR-Rust"
+                    "name": "DangoFBT Bindings Provider",
+                    "description": "SteamVR Input bindings helper for DangoFBT"
                 }
             }
         }

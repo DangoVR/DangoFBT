@@ -116,8 +116,8 @@ pub(super) fn run_steamvr_driver_action(action: &str) -> Result<String, String> 
         };
         match action {
             "register" | "unregister" => installation.set_registered(action == "register")?,
-            "switch_rust" | "switch_official" => {
-                let provider = if action == "switch_rust" {
+            "switch_dango" | "switch_rust" | "switch_official" => {
+                let provider = if matches!(action, "switch_dango" | "switch_rust") {
                     installation.set_registered(true)?;
                     SteamVrDriverProvider::Bundled
                 } else {
@@ -145,7 +145,7 @@ pub(super) fn run_steamvr_driver_action(action: &str) -> Result<String, String> 
             let _ = set_steamvr_driver_enabled_any(BUNDLED_DRIVER_ID, false, settings);
             Ok(format!("Unregistered {} entry(ies)", removed.len()))
         }
-        "switch_rust" => {
+        "switch_dango" | "switch_rust" => {
             if paths.bundled_dir.is_some() && paths.bundled_registered_paths.is_empty() {
                 let _ = register_bundled_driver_clean()?;
             }

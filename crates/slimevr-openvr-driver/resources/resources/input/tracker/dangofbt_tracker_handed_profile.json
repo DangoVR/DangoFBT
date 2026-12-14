@@ -1,9 +1,9 @@
 {
   "jsonid": "input_profile",
-  "controller_type": "slimevr_rust_tracker_handed",
+  "controller_type": "dangofbt_tracker_handed",
   "override_device_class": "TrackedDeviceClass_Controller",
   "device_class": "TrackedDeviceClass_GenericTracker",
-  "driver_name": "slimevr_rust",
+  "driver_name": "dangofbt",
   "input_bindingui_mode": "controller_handed",
   "hand_priority": -1,
   "input_bindingui_left": {

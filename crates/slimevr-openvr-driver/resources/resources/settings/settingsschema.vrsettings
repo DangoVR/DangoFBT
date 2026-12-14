@@ -1,10 +1,10 @@
 [
   {
-    "title": "SlimeVR-Rust",
+    "title": "DangoFBT",
     "show_without_hmd": true,
     "values": [
       {
-        "name": "/settings/driver_slimevr_rust/emulateVives",
+        "name": "/settings/driver_dangofbt/emulateVives",
         "control": "toggle",
         "label": "Compatibility Mode",
         "on_label": "Enabled",

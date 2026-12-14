@@ -700,7 +700,7 @@ impl Peer {
                     if matches!(self.board_type, 1 | 2 | 9 | 22 | 25 | 26) {
                         "SlimeVR"
                     } else {
-                        "SlimeVR Wi-Fi"
+                        "Wi-Fi Tracker"
                     }
                     .into(),
                 ),
@@ -992,6 +992,7 @@ mod tests {
             config_dir: dir.clone(),
             udp_tracker_port: 0,
             solarxr_ws_port: None,
+            solarxr_ws_compat_port: None,
             enable_desktop_ipc: false,
             enable_hid: false,
             auto_allow_unknown_udp: false,
@@ -1147,6 +1148,7 @@ mod tests {
             config_dir: dir.clone(),
             udp_tracker_port: 0,
             solarxr_ws_port: None,
+            solarxr_ws_compat_port: None,
             enable_desktop_ipc: false,
             enable_hid: false,
             auto_allow_unknown_udp: true,
@@ -1237,6 +1239,7 @@ mod tests {
             config_dir: dir.clone(),
             udp_tracker_port: 0,
             solarxr_ws_port: None,
+            solarxr_ws_compat_port: None,
             enable_desktop_ipc: false,
             enable_hid: false,
             auto_allow_unknown_udp: true,
@@ -1332,6 +1335,7 @@ mod tests {
             config_dir: dir.clone(),
             udp_tracker_port: 0,
             solarxr_ws_port: None,
+            solarxr_ws_compat_port: None,
             enable_desktop_ipc: false,
             enable_hid: false,
             auto_allow_unknown_udp: true,

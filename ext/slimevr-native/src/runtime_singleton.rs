@@ -1,8 +1,8 @@
 //! Process-wide host shared by Native Shell sessions and the native viewport.
 
 use std::env;
-use std::path::PathBuf;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, Once};
 
 use serde::Serialize;
 use slimevr_host::{EngineHandle, HostOptions, RunningServer, StartupError};
@@ -20,10 +20,10 @@ pub struct StartupFailure {
 }
 
 impl StartupFailure {
-    fn invalid_env(message: String) -> Self {
+    fn invalid_env(endpoint: &str, message: String) -> Self {
         Self {
             stage: "config-load".to_owned(),
-            endpoint: "SLIMEVR_UDP_PORT".to_owned(),
+            endpoint: endpoint.to_owned(),
             addr_in_use: false,
             message,
         }
@@ -184,31 +184,139 @@ pub fn shutdown_runtime() -> Result<(), String> {
     }
 }
 
-fn start() -> Result<RunningServer, StartupFailure> {
-    let udp_tracker_port = match env::var("SLIMEVR_UDP_PORT") {
-        Ok(port) => port.parse::<u16>().map_err(|error| {
-            StartupFailure::invalid_env(format!("invalid SLIMEVR_UDP_PORT: {error}"))
-        })?,
-        Err(env::VarError::NotPresent) => DEFAULT_UDP_PORT,
-        Err(error) => {
-            return Err(StartupFailure::invalid_env(format!(
-                "invalid SLIMEVR_UDP_PORT: {error}"
-            )));
+fn read_env_pair(
+    primary: &'static str,
+    fallback: &'static str,
+) -> Result<Option<(&'static str, String)>, (&'static str, env::VarError)> {
+    match env::var(primary) {
+        Ok(value) => Ok(Some((primary, value))),
+        Err(env::VarError::NotPresent) => match env::var(fallback) {
+            Ok(value) => Ok(Some((fallback, value))),
+            Err(env::VarError::NotPresent) => Ok(None),
+            Err(error) => Err((fallback, error)),
+        },
+        Err(error) => Err((primary, error)),
+    }
+}
+
+fn env_flag_present(primary: &str, fallback: &str) -> bool {
+    env::var_os(primary).is_some() || env::var_os(fallback).is_some()
+}
+
+fn explicit_config_dir_override() -> Option<PathBuf> {
+    env::var_os("DANGOFBT_CONFIG_DIR")
+        .filter(|dir| !dir.is_empty())
+        .or_else(|| env::var_os("SLIMEVR_CONFIG_DIR").filter(|dir| !dir.is_empty()))
+        .map(PathBuf::from)
+}
+
+fn legacy_config_sources(config_dir: &Path) -> Vec<PathBuf> {
+    let mut sources = Vec::new();
+    let mut push_unique = |path: PathBuf| {
+        if path != config_dir && !sources.contains(&path) {
+            sources.push(path);
         }
     };
+
+    if let Some(parent) = config_dir.parent() {
+        push_unique(parent.join("slimevr-rust"));
+    }
+
+    #[cfg(target_os = "linux")]
+    if env::var_os("FLATPAK_ID").is_some() {
+        if let Some(home) = env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+        {
+            push_unique(home.join(".var/app/io.slimevr_rust.SlimeVR/config/slimevr-rust"));
+            let host_cfg = env::var_os("HOST_XDG_CONFIG_HOME")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .unwrap_or_else(|| home.join(".config"));
+            push_unique(host_cfg.join("slimevr-rust"));
+        } else if let Some(host_cfg) = env::var_os("HOST_XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+        {
+            push_unique(host_cfg.join("slimevr-rust"));
+        }
+    }
+
+    sources
+}
+
+fn start() -> Result<RunningServer, StartupFailure> {
+    let udp_tracker_port = match read_env_pair("DANGOFBT_UDP_PORT", "SLIMEVR_UDP_PORT") {
+        Ok(Some((name, port))) => port.parse::<u16>().map_err(|error| {
+            StartupFailure::invalid_env(name, format!("invalid {name}: {error}"))
+        })?,
+        Ok(None) => DEFAULT_UDP_PORT,
+        Err((name, error)) => {
+            return Err(StartupFailure::invalid_env(
+                name,
+                format!("invalid {name}: {error}"),
+            ));
+        }
+    };
+    let solarxr_ws_port = match read_env_pair("DANGOFBT_SOLARXR_WS_PORT", "SLIMEVR_SOLARXR_WS_PORT")
+    {
+        Ok(Some((name, port))) if !port.trim().is_empty() => {
+            Some(port.trim().parse::<u16>().map_err(|error| {
+                StartupFailure::invalid_env(name, format!("invalid {name}: {error}"))
+            })?)
+        }
+        Ok(_) => None,
+        Err((name, error)) => {
+            return Err(StartupFailure::invalid_env(
+                name,
+                format!("invalid {name}: {error}"),
+            ));
+        }
+    };
+    let solarxr_ws_compat_port =
+        solarxr_ws_port.map(|_| slimevr_protocol::SLIMEVR_COMPAT_SOLARXR_WS_PORT);
+
+    let has_explicit_config_dir = explicit_config_dir_override().is_some();
     let config_dir = config_dir();
+    if !has_explicit_config_dir {
+        let legacy_sources = legacy_config_sources(&config_dir);
+        let _ =
+            slimevr_host::config_migration::migrate_legacy_config_dir(&config_dir, &legacy_sources);
+    }
+
+    let disable_ipc = env_flag_present("DANGOFBT_DISABLE_IPC", "SLIMEVR_DISABLE_IPC");
+    #[cfg(not(target_os = "android"))]
+    if !disable_ipc {
+        #[cfg(target_os = "linux")]
+        let is_flatpak = crate::flatpak_driver::Installation::detect().is_some();
+        #[cfg(not(target_os = "linux"))]
+        let is_flatpak = false;
+        if !is_flatpak {
+            static LEGACY_DRIVER_MIGRATED: Once = Once::new();
+            LEGACY_DRIVER_MIGRATED.call_once(|| {
+                let _ = slimevr_host::steamvr_driver::migrate_legacy_steamvr_driver();
+            });
+        }
+    }
+
     let options = HostOptions {
         bindings_provider_auto_start: !cfg!(target_os = "android")
             && saved_bindings_provider_auto_start(&config_dir),
         config_dir,
         udp_tracker_port,
-        auto_allow_unknown_udp: env::var_os("SLIMEVR_STRICT_UDP_PAIRING").is_none(),
-        solarxr_ws_port: None,
-        enable_desktop_ipc: !cfg!(target_os = "android")
-            && env::var_os("SLIMEVR_DISABLE_IPC").is_none(),
-        enable_oscquery: env::var_os("SLIMEVR_ENABLE_OSCQUERY").is_some(),
-        enable_hid: !cfg!(target_os = "android") && env::var_os("SLIMEVR_DISABLE_HID").is_none(),
-        bind_loopback_only: env::var_os("SLIMEVR_BIND_LOOPBACK").is_some(),
+        auto_allow_unknown_udp: !env_flag_present(
+            "DANGOFBT_STRICT_UDP_PAIRING",
+            "SLIMEVR_STRICT_UDP_PAIRING",
+        ),
+        solarxr_ws_port,
+        solarxr_ws_compat_port,
+        enable_desktop_ipc: !cfg!(target_os = "android") && !disable_ipc,
+        enable_oscquery: env_flag_present("DANGOFBT_ENABLE_OSCQUERY", "SLIMEVR_ENABLE_OSCQUERY"),
+        enable_hid: !cfg!(target_os = "android")
+            && !env_flag_present("DANGOFBT_DISABLE_HID", "SLIMEVR_DISABLE_HID"),
+        bind_loopback_only: env_flag_present("DANGOFBT_BIND_LOOPBACK", "SLIMEVR_BIND_LOOPBACK"),
     };
     RunningServer::start(options).map_err(StartupFailure::from_host_error)
 }
@@ -224,13 +332,13 @@ fn saved_bindings_provider_auto_start(config_dir: &std::path::Path) -> bool {
 }
 
 pub(crate) fn config_dir() -> PathBuf {
-    if let Some(dir) = env::var_os("SLIMEVR_CONFIG_DIR") {
-        return PathBuf::from(dir);
+    if let Some(dir) = explicit_config_dir_override() {
+        return dir;
     }
     #[cfg(target_os = "android")]
     {
         if let Some(dir) = crate::android_platform::files_dir() {
-            return dir.join("slimevr-rust");
+            return dir.join("dangofbt");
         }
     }
     let nonempty_path = |name| {
@@ -246,7 +354,7 @@ pub(crate) fn config_dir() -> PathBuf {
     } else {
         None
     };
-    base.unwrap_or_else(env::temp_dir).join("slimevr-rust")
+    base.unwrap_or_else(env::temp_dir).join("dangofbt")
 }
 
 #[cfg(test)]

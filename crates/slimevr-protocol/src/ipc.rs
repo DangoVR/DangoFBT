@@ -1,11 +1,15 @@
-//! Little-endian length framing for the desktop `SlimeVRRpc` stream.
+//! Little-endian length framing for the desktop `DangoFBTRpc` / `SlimeVRRpc` stream.
 
 use crate::DecodeError;
 
-pub const DESKTOP_IPC_SOCKET_NAME: &str = "SlimeVRRpc";
+/// Primary desktop IPC socket name used by DangoFBT.
+pub const DESKTOP_IPC_SOCKET_NAME: &str = "DangoFBTRpc";
+/// Legacy SlimeVR-compatible desktop IPC socket name.
+pub const SLIMEVR_COMPAT_IPC_SOCKET_NAME: &str = "SlimeVRRpc";
 /// Subdirectory used when a non-socket file blocks the default Windows endpoint.
-#[cfg(windows)]
-pub const WINDOWS_IPC_FALLBACK_DIR: &str = "slimevr-rust";
+pub const WINDOWS_IPC_FALLBACK_DIR: &str = "dangofbt";
+/// Legacy Windows fallback subdirectory used by older SlimeVR-Rust builds.
+pub const LEGACY_WINDOWS_IPC_FALLBACK_DIR: &str = "slimevr-rust";
 /// Maximum total frame length, including the four-byte header.
 pub const DESKTOP_IPC_MAX_FRAME_BYTES: usize = 256 * 1024;
 const HEADER: usize = 4;

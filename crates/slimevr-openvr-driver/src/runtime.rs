@@ -207,17 +207,17 @@ impl DriverRuntime {
             default_chap_path,
         });
 
-        shared.log(LOG_INFO, "slimevr-openvr-driver runtime starting");
+        shared.log(LOG_INFO, "dangofbt-openvr-driver runtime starting");
 
         let ipc_shared = Arc::clone(&shared);
         let ipc_thread = thread::Builder::new()
-            .name("slimevr-drv-rx".to_owned())
+            .name("dangofbt-drv-rx".to_owned())
             .spawn(move || run_ipc_loop(ipc_shared))
             .ok();
 
         let feeder_shared = Arc::clone(&shared);
         let feeder_thread = thread::Builder::new()
-            .name("slimevr-drv-feed".to_owned())
+            .name("dangofbt-drv-feed".to_owned())
             .spawn(move || run_feeder_loop(feeder_shared))
             .ok();
 
@@ -472,7 +472,7 @@ impl DriverRuntime {
             shared.log(LOG_WARN, &format!("capture flush error: {err}"));
         }
         self.shared
-            .log(LOG_INFO, "slimevr-openvr-driver runtime stopped");
+            .log(LOG_INFO, "dangofbt-openvr-driver runtime stopped");
     }
 }
 
@@ -509,7 +509,7 @@ fn run_ipc_loop(shared: Arc<SharedState>) {
 
         shared.log(
             LOG_INFO,
-            &format!("connected to SlimeVRRpc at {}", connected_path.display()),
+            &format!("connected to DangoFBT IPC at {}", connected_path.display()),
         );
         if let Ok(mut guard) = shared.active_writer.lock() {
             *guard = Some(writer.clone());
@@ -526,7 +526,7 @@ fn run_ipc_loop(shared: Arc<SharedState>) {
             match reader.poll_frames(|frame| received_frames.push(frame.to_vec())) {
                 Ok(true) => {}
                 Ok(false) => {
-                    shared.log(LOG_INFO, "SlimeVRRpc closed by server");
+                    shared.log(LOG_INFO, "DangoFBT IPC closed by server");
                     break;
                 }
                 Err(err) => {

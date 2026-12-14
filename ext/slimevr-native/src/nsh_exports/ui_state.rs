@@ -116,9 +116,13 @@ pub(super) const DEFAULT_PREFERENCE_KEYS: [&str; 4] =
 
 pub(super) fn normalized_preference(key: &str, value: JsonValue) -> JsonValue {
     match key {
-        "themeId" if !value.as_str().is_some_and(|theme| !theme.trim().is_empty()) => {
-            json!("slime")
-        }
+        "themeId" => match value.as_str().map(str::trim) {
+            Some("dango-dark" | "hanami" | "daikazoku" | "oled") => {
+                JsonValue::String(value.as_str().unwrap_or("dango-dark").trim().to_owned())
+            }
+            Some("light" | "trans") => json!("hanami"),
+            _ => json!("dango-dark"),
+        },
         "locale" => {
             let requested = value.as_str();
             match requested.and_then(|locale| supported_locale(locale, &I18N_STORE.0)) {
@@ -143,6 +147,14 @@ pub(super) fn load_preferences(config: &ConfigStore) -> Map<String, JsonValue> {
     for key in DEFAULT_PREFERENCE_KEYS {
         let value = preferences.remove(key).unwrap_or_default();
         preferences.insert(key.to_owned(), normalized_preference(key, value));
+    }
+    if let Some(sounds) = preferences
+        .get_mut("customSounds")
+        .and_then(JsonValue::as_object_mut)
+        && !sounds.contains_key("chime")
+        && let Some(legacy) = sounds.get("mew").cloned()
+    {
+        sounds.insert("chime".to_owned(), legacy);
     }
     preferences
 }
@@ -191,7 +203,11 @@ pub(super) fn has_slimevr_udev_rules_in_dirs(dirs: &[&std::path::Path]) -> bool 
             }
             if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
                 let lower = name.to_ascii_lowercase();
-                if lower.contains("slimevr") || lower.contains("slimenrf") {
+                if lower.contains("dangofbt")
+                    || lower.contains("dangovr")
+                    || lower.contains("slimevr")
+                    || lower.contains("slimenrf")
+                {
                     return true;
                 }
             }
@@ -474,8 +490,14 @@ pub(super) const CHECKLIST_NAMES: [&str; 15] = [
 ];
 
 pub(super) fn configured_sentry_dsn() -> Option<String> {
-    std::env::var("SLIMEVR_SENTRY_DSN")
+    std::env::var("DANGOFBT_SENTRY_DSN")
         .ok()
         .map(|raw| raw.trim().to_owned())
         .filter(|dsn| !dsn.is_empty())
+        .or_else(|| {
+            std::env::var("SLIMEVR_SENTRY_DSN")
+                .ok()
+                .map(|raw| raw.trim().to_owned())
+                .filter(|dsn| !dsn.is_empty())
+        })
 }

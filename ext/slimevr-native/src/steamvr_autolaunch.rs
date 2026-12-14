@@ -1,10 +1,10 @@
-//! SteamVR application manifest & auto-launch management for `SlimeVR-Rust`.
+//! SteamVR application manifest & auto-launch management for `DangoFBT`.
 //!
-//! Registers `SlimeVR-Rust` as an independent SteamVR startup overlay application
-//! (`io.slimevr-rust.server`) without touching SlimeVR's app keys or files.
-//! When SteamVR is running and `slimevr-bindings-provider` is available, updates go
+//! Registers `DangoFBT` as an independent SteamVR startup overlay application
+//! (`dev.dangovr.dangofbt.server`) without touching SlimeVR's app keys or files.
+//! When SteamVR is running and `dangofbt-bindings-provider` is available, updates go
 //! live through OpenVR's `IVRApplications` interface; otherwise `appconfig.json`
-//! and `vrappconfig/io.slimevr-rust.server.vrappconfig` are updated directly on disk.
+//! and `vrappconfig/dev.dangovr.dangofbt.server.vrappconfig` are updated directly on disk.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,10 +14,13 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value as JsonValue, json};
 
-/// Independent SteamVR application key for `SlimeVR-Rust`.
-pub const SERVER_APP_KEY: &str = "io.slimevr-rust.server";
+/// Independent SteamVR application key for `DangoFBT`.
+pub const SERVER_APP_KEY: &str = "dev.dangovr.dangofbt.server";
 
-/// Manifest filename materialized inside SlimeVR-Rust's config directory.
+/// Legacy SteamVR application key from pre-rebrand `SlimeVR-Rust` builds (auto-migrated).
+pub const LEGACY_SERVER_APP_KEY: &str = "io.slimevr-rust.server";
+
+/// Manifest filename materialized inside DangoFBT's config directory.
 pub const SERVER_MANIFEST_FILENAME: &str = "steamvr-app.vrmanifest";
 
 const HELPER_TIMEOUT: Duration = Duration::from_secs(5);
@@ -74,22 +77,30 @@ fn entry_is_server_manifest_leaf(entry: &str) -> bool {
     }
 }
 
+fn steamvr_config_dir_override() -> Option<PathBuf> {
+    std::env::var_os("DANGOFBT_STEAMVR_CONFIG_DIR")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("SLIMEVR_STEAMVR_CONFIG_DIR").filter(|v| !v.is_empty()))
+        .map(PathBuf::from)
+}
+
+fn ipc_disabled_env() -> bool {
+    std::env::var_os("DANGOFBT_DISABLE_IPC").is_some_and(|v| !v.is_empty())
+        || std::env::var_os("SLIMEVR_DISABLE_IPC").is_some_and(|v| !v.is_empty())
+}
+
 fn resolve_steamvr_config_dir() -> Option<PathBuf> {
-    if let Some(override_dir) = std::env::var_os("SLIMEVR_STEAMVR_CONFIG_DIR") {
-        let dir = PathBuf::from(override_dir);
-        if !dir.as_os_str().is_empty() {
-            return Some(dir);
-        }
+    if let Some(dir) = steamvr_config_dir_override() {
+        return Some(dir);
     }
-    if std::env::var_os("SLIMEVR_DISABLE_IPC").is_some_and(|v| !v.is_empty()) {
+    if ipc_disabled_env() {
         return None;
     }
     slimevr_host::steamvr_driver::inspect_steamvr_driver_paths().steamvr_config_dir
 }
 
 fn is_isolated_test_mode() -> bool {
-    std::env::var_os("SLIMEVR_STEAMVR_CONFIG_DIR").is_none()
-        && std::env::var_os("SLIMEVR_DISABLE_IPC").is_some_and(|v| !v.is_empty())
+    steamvr_config_dir_override().is_none() && ipc_disabled_env()
 }
 
 /// Builds the `.vrmanifest` JSON payload for `SlimeVR-Rust`.
@@ -137,7 +148,7 @@ pub fn write_server_manifest(manifest_path: &Path, exe_path: &Path) -> Result<()
         .map_err(|err| format!("could not write {}: {err}", manifest_path.display()))
 }
 
-fn manifest_contains_server_key(path: &Path) -> bool {
+fn manifest_contains_key(path: &Path, expected_key: &str) -> bool {
     let Ok(raw) = fs::read_to_string(path) else {
         return false;
     };
@@ -151,26 +162,34 @@ fn manifest_contains_server_key(path: &Path) -> bool {
         app.as_object()
             .and_then(|obj| obj.get("app_key"))
             .and_then(JsonValue::as_str)
-            == Some(SERVER_APP_KEY)
+            == Some(expected_key)
     })
 }
 
-fn vrappconfig_path(steamvr_config_dir: &Path) -> PathBuf {
+fn vrappconfig_path_for(steamvr_config_dir: &Path, app_key: &str) -> PathBuf {
     steamvr_config_dir
         .join("vrappconfig")
-        .join(format!("{SERVER_APP_KEY}.vrappconfig"))
+        .join(format!("{app_key}.vrappconfig"))
 }
 
-/// Reads whether `SlimeVR-Rust` is currently enabled to auto-launch with SteamVR.
-#[must_use]
-pub fn read_autolaunch_in(steamvr_config_dir: &Path, manifest_path: &Path) -> bool {
-    let Ok(raw_cfg) = fs::read_to_string(vrappconfig_path(steamvr_config_dir)) else {
+fn vrappconfig_path(steamvr_config_dir: &Path) -> PathBuf {
+    vrappconfig_path_for(steamvr_config_dir, SERVER_APP_KEY)
+}
+
+fn vrappconfig_autolaunch_enabled(steamvr_config_dir: &Path, app_key: &str) -> bool {
+    let Ok(raw_cfg) = fs::read_to_string(vrappconfig_path_for(steamvr_config_dir, app_key)) else {
         return false;
     };
     let Ok(JsonValue::Object(cfg_obj)) = serde_json::from_str::<JsonValue>(&raw_cfg) else {
         return false;
     };
-    if cfg_obj.get("autolaunch").and_then(JsonValue::as_bool) != Some(true) {
+    cfg_obj.get("autolaunch").and_then(JsonValue::as_bool) == Some(true)
+}
+
+/// Reads whether `DangoFBT` is currently enabled to auto-launch with SteamVR.
+#[must_use]
+pub fn read_autolaunch_in(steamvr_config_dir: &Path, manifest_path: &Path) -> bool {
+    if !vrappconfig_autolaunch_enabled(steamvr_config_dir, SERVER_APP_KEY) {
         return false;
     }
 
@@ -190,7 +209,33 @@ pub fn read_autolaunch_in(steamvr_config_dir: &Path, manifest_path: &Path) -> bo
         if path_matches_entry(entry, manifest_path) {
             return true;
         }
-        entry_is_server_manifest_leaf(entry) && manifest_contains_server_key(Path::new(entry))
+        entry_is_server_manifest_leaf(entry)
+            && manifest_contains_key(Path::new(entry), SERVER_APP_KEY)
+    })
+}
+
+fn read_legacy_autolaunch_in(steamvr_config_dir: &Path) -> bool {
+    if !vrappconfig_autolaunch_enabled(steamvr_config_dir, LEGACY_SERVER_APP_KEY) {
+        return false;
+    }
+    let Ok(raw_appcfg) = fs::read_to_string(steamvr_config_dir.join("appconfig.json")) else {
+        return false;
+    };
+    let Ok(JsonValue::Object(appcfg_obj)) = serde_json::from_str::<JsonValue>(&raw_appcfg) else {
+        return false;
+    };
+    let Some(JsonValue::Array(paths)) = appcfg_obj.get("manifest_paths") else {
+        return false;
+    };
+    paths.iter().any(|item| {
+        let Some(entry) = item.as_str() else {
+            return false;
+        };
+        if !entry_is_server_manifest_leaf(entry) {
+            return false;
+        }
+        let path = Path::new(entry);
+        !path.exists() || manifest_contains_key(path, LEGACY_SERVER_APP_KEY)
     })
 }
 
@@ -263,12 +308,20 @@ pub fn update_appconfig_manifest_paths(
         .map_err(|err| format!("could not write {}: {err}", appconfig_path.display()))
 }
 
-/// Writes `vrappconfig/io.slimevr-rust.server.vrappconfig` preserving `"last_launch_time"`.
+/// Writes `vrappconfig/dev.dangovr.dangofbt.server.vrappconfig` preserving `"last_launch_time"`.
 pub fn write_vrappconfig_autolaunch(
     steamvr_config_dir: &Path,
     enabled: bool,
 ) -> Result<(), String> {
-    let path = vrappconfig_path(steamvr_config_dir);
+    write_vrappconfig_autolaunch_for(steamvr_config_dir, SERVER_APP_KEY, enabled)
+}
+
+fn write_vrappconfig_autolaunch_for(
+    steamvr_config_dir: &Path,
+    app_key: &str,
+    enabled: bool,
+) -> Result<(), String> {
+    let path = vrappconfig_path_for(steamvr_config_dir, app_key);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .map_err(|err| format!("could not create {}: {err}", parent.display()))?;
@@ -381,6 +434,9 @@ pub fn sync_autolaunch_in(
         }
         update_appconfig_manifest_paths(&cfg_dir.join("appconfig.json"), manifest_path)?;
         write_vrappconfig_autolaunch(cfg_dir, true)?;
+        if vrappconfig_autolaunch_enabled(cfg_dir, LEGACY_SERVER_APP_KEY) {
+            let _ = write_vrappconfig_autolaunch_for(cfg_dir, LEGACY_SERVER_APP_KEY, false);
+        }
         return Ok(());
     }
 
@@ -388,7 +444,9 @@ pub fn sync_autolaunch_in(
         return Ok(());
     };
     let appcfg = vrappconfig_path(cfg_dir);
+    let legacy_enabled = vrappconfig_autolaunch_enabled(cfg_dir, LEGACY_SERVER_APP_KEY);
     let has_registration = appcfg.is_file()
+        || legacy_enabled
         || manifest_path.is_file()
         || appconfig_has_exact_manifest(cfg_dir, manifest_path);
     if !has_registration {
@@ -398,12 +456,48 @@ pub fn sync_autolaunch_in(
         && let Some(bin) = helper_bin.filter(|p| p.is_file())
         && try_configure_live_via_helper(bin, manifest_path, false).is_ok()
     {
+        if legacy_enabled {
+            let _ = write_vrappconfig_autolaunch_for(cfg_dir, LEGACY_SERVER_APP_KEY, false);
+        }
         return Ok(());
     }
     if appcfg.is_file() || appconfig_has_exact_manifest(cfg_dir, manifest_path) {
         write_vrappconfig_autolaunch(cfg_dir, false)?;
     }
+    if legacy_enabled {
+        write_vrappconfig_autolaunch_for(cfg_dir, LEGACY_SERVER_APP_KEY, false)?;
+    }
     Ok(())
+}
+
+/// Reads effective SteamVR auto-launch state in `steamvr_config_dir`, refreshing the manifest
+/// or migrating a legacy `io.slimevr-rust.server` auto-launch registration when enabled.
+pub fn read_and_refresh_autolaunch_in(
+    steamvr_config_dir: &Path,
+    manifest_path: &Path,
+    exe_path: &Path,
+) -> Result<bool, String> {
+    let enabled = read_autolaunch_in(steamvr_config_dir, manifest_path);
+    if enabled {
+        let _ = write_server_manifest(manifest_path, exe_path);
+        if !appconfig_has_exact_manifest(steamvr_config_dir, manifest_path) {
+            let _ = update_appconfig_manifest_paths(
+                &steamvr_config_dir.join("appconfig.json"),
+                manifest_path,
+            );
+        }
+        return Ok(true);
+    }
+
+    if read_legacy_autolaunch_in(steamvr_config_dir) {
+        write_server_manifest(manifest_path, exe_path)?;
+        update_appconfig_manifest_paths(&steamvr_config_dir.join("appconfig.json"), manifest_path)?;
+        write_vrappconfig_autolaunch(steamvr_config_dir, true)?;
+        write_vrappconfig_autolaunch_for(steamvr_config_dir, LEGACY_SERVER_APP_KEY, false)?;
+        return Ok(true);
+    }
+
+    Ok(false)
 }
 
 /// Reads effective SteamVR auto-launch state and refreshes the manifest binary path when enabled.
@@ -418,17 +512,7 @@ pub fn read_and_refresh_autolaunch(
         return Ok(None);
     };
     let manifest_path = config_dir.join(SERVER_MANIFEST_FILENAME);
-    let enabled = read_autolaunch_in(&steamvr_config_dir, &manifest_path);
-    if enabled {
-        let _ = write_server_manifest(&manifest_path, exe_path);
-        if !appconfig_has_exact_manifest(&steamvr_config_dir, &manifest_path) {
-            let _ = update_appconfig_manifest_paths(
-                &steamvr_config_dir.join("appconfig.json"),
-                &manifest_path,
-            );
-        }
-    }
-    Ok(Some(enabled))
+    read_and_refresh_autolaunch_in(&steamvr_config_dir, &manifest_path, exe_path).map(Some)
 }
 
 /// Synchronizes SteamVR auto-launch setting using host discovery paths.
@@ -629,6 +713,93 @@ mod tests {
             manifest_json["applications"][0][key].as_str().unwrap(),
             normalize_steamvr_path(&new_exe)
         );
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn read_and_refresh_migrates_legacy_slimevr_rust_autolaunch() {
+        let tmp = unique_dir("dangofbt-steamvr-migrate");
+        let steamvr_cfg = tmp.join("steamvr_cfg");
+        let legacy_app_cfg = tmp.join("slimevr-rust");
+        let new_app_cfg = tmp.join("dangofbt");
+        fs::create_dir_all(steamvr_cfg.join("vrappconfig")).unwrap();
+        fs::create_dir_all(&legacy_app_cfg).unwrap();
+        fs::create_dir_all(&new_app_cfg).unwrap();
+
+        let legacy_manifest = legacy_app_cfg.join(SERVER_MANIFEST_FILENAME);
+        fs::write(
+            &legacy_manifest,
+            serde_json::to_string_pretty(&json!({
+                "source": "builtin",
+                "applications": [{
+                    "app_key": LEGACY_SERVER_APP_KEY,
+                    "launch_type": "binary",
+                    "is_dashboard_overlay": true,
+                }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        fs::write(
+            steamvr_cfg.join("appconfig.json"),
+            serde_json::to_string_pretty(&json!({
+                "jsonid": "AppConfig",
+                "manifest_paths": [
+                    "/opt/other/steamapps.vrmanifest",
+                    normalize_steamvr_path(&legacy_manifest)
+                ]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        fs::write(
+            vrappconfig_path_for(&steamvr_cfg, LEGACY_SERVER_APP_KEY),
+            serde_json::to_string_pretty(&json!({
+                "autolaunch": true,
+                "last_launch_time": "1700000123"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let new_exe = tmp.join("bin").join("DangoFBT");
+        fs::create_dir_all(new_exe.parent().unwrap()).unwrap();
+        fs::write(&new_exe, b"binary").unwrap();
+        let new_manifest = new_app_cfg.join(SERVER_MANIFEST_FILENAME);
+
+        assert!(!read_autolaunch_in(&steamvr_cfg, &new_manifest));
+        assert!(read_and_refresh_autolaunch_in(&steamvr_cfg, &new_manifest, &new_exe).unwrap());
+        assert!(read_autolaunch_in(&steamvr_cfg, &new_manifest));
+
+        let migrated_manifest: JsonValue =
+            serde_json::from_str(&fs::read_to_string(&new_manifest).unwrap()).unwrap();
+        assert_eq!(
+            migrated_manifest["applications"][0]["app_key"],
+            SERVER_APP_KEY
+        );
+
+        let updated_appcfg: JsonValue =
+            serde_json::from_str(&fs::read_to_string(steamvr_cfg.join("appconfig.json")).unwrap())
+                .unwrap();
+        let paths = updated_appcfg["manifest_paths"].as_array().unwrap();
+        assert_eq!(paths.len(), 2);
+        assert_eq!(paths[0], "/opt/other/steamapps.vrmanifest");
+        assert_eq!(paths[1], normalize_steamvr_path(&new_manifest));
+
+        let new_vrapp: JsonValue =
+            serde_json::from_str(&fs::read_to_string(vrappconfig_path(&steamvr_cfg)).unwrap())
+                .unwrap();
+        assert_eq!(new_vrapp["autolaunch"], true);
+
+        let legacy_vrapp: JsonValue = serde_json::from_str(
+            &fs::read_to_string(vrappconfig_path_for(&steamvr_cfg, LEGACY_SERVER_APP_KEY)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(legacy_vrapp["autolaunch"], false);
+        assert_eq!(legacy_vrapp["last_launch_time"], "1700000123");
 
         let _ = fs::remove_dir_all(&tmp);
     }

@@ -1,8 +1,8 @@
-//! Standalone SteamVR Input bindings provider for SlimeVR-Rust.
+//! Standalone SteamVR Input bindings provider for DangoFBT.
 //!
 //! Connects to OpenVR as a background application with an independent app key,
 //! polls the five utility actions at ~30 Hz, and dispatches rising edges over
-//! the desktop `SlimeVRRpc` SolarXR IPC socket.
+//! the desktop SolarXR IPC socket (`DangoFBTRpc` / `SlimeVRRpc`).
 
 pub mod ipc;
 pub mod openvr;
@@ -18,7 +18,7 @@ use slimevr_protocol::solarxr::{
 };
 
 /// Independent branded SteamVR application key (never a SlimeVR key or Steam App ID).
-pub const APP_KEY: &str = "io.slimevr-rust.bindings-provider";
+pub const APP_KEY: &str = "dev.dangovr.dangofbt.bindings-provider";
 
 /// OpenVR action set path defined in `resources/action_manifest.json`.
 pub const ACTION_SET_PATH: &str = "/actions/main";
@@ -215,7 +215,7 @@ impl<B: OpenVrBackend, T: RpcTransport> BindingsRunner<B, T> {
         if !self.connected && self.transport.reconnect().is_ok() {
             self.connected = true;
             let _ = self.transport.drain_unsolicited();
-            log_stdout_info("Reconnected to SlimeVRRpc IPC");
+            log_stdout_info("Reconnected to DangoFBT IPC");
         }
 
         if self.backend.update_action_state().is_err() {

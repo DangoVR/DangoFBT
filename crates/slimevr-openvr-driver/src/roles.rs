@@ -95,10 +95,13 @@ pub fn feeder_body_part(device_class: i32, controller_role_hint: i32, controller
 }
 
 /// Returns `true` when `tracking_system` belongs to virtual tracker drivers that must
-/// never be fed back into SlimeVR as physical input.
+/// never be fed back into DangoFBT as physical input.
 #[must_use]
 pub fn is_blacklisted_tracking_system(tracking_system: &str) -> bool {
-    matches!(tracking_system, "slimevr_rust" | "slimevr" | "standable")
+    matches!(
+        tracking_system,
+        "dangovr" | "dangofbt" | "slimevr_rust" | "slimevr" | "standable"
+    )
 }
 
 #[cfg(test)]
@@ -159,6 +162,8 @@ mod tests {
             feeder_body_part(DEVICE_CLASS_GENERIC_TRACKER, 0, "unknown"),
             0
         );
+        assert!(is_blacklisted_tracking_system("dangovr"));
+        assert!(is_blacklisted_tracking_system("dangofbt"));
         assert!(is_blacklisted_tracking_system("slimevr_rust"));
         assert!(is_blacklisted_tracking_system("slimevr"));
         assert!(is_blacklisted_tracking_system("standable"));

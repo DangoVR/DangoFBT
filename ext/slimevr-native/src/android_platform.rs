@@ -21,8 +21,8 @@ use slimevr_host::hid_receiver::{
 use slimevr_host::{EngineHandle, RunningServer};
 use slimevr_protocol::hid::HID_REPORT_SIZE;
 
-const SERVICE_CLASS: &str = "io.slimevrrust.android.TrackingForegroundService";
-const USB_BRIDGE_CLASS: &str = "io.slimevrrust.android.UsbOtgBridge";
+const SERVICE_CLASS: &str = "dev.dangovr.dangofbt.android.TrackingForegroundService";
+const USB_BRIDGE_CLASS: &str = "dev.dangovr.dangofbt.android.UsbOtgBridge";
 const USB_SCAN_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Returns a local reference to the Android application `Context` registered by NSH in `ndk-context`.
@@ -310,7 +310,7 @@ impl AndroidUsbOtgSupervisor {
             Arc::new(HidReceiverLoop::new(server).with_empty_read_limit(None));
         let thread_stop = Arc::clone(&stop);
         let scanner = thread::Builder::new()
-            .name("slimevr-android-usb-otg".into())
+            .name("dangofbt-android-usb-otg".into())
             .spawn(move || {
                 run_usb_otg_scanner(engine, receiver_loop, direct_tracker_loop, thread_stop);
             })
@@ -375,7 +375,7 @@ fn run_usb_otg_scanner(
             };
             let key = dev.device_name.clone();
             if let Ok(handle) = thread::Builder::new()
-                .name("slimevr-android-hid".into())
+                .name("dangofbt-android-hid".into())
                 .spawn(move || {
                     run_usb_hid_worker(dev, receiver, thread_stop, global_stop);
                 })

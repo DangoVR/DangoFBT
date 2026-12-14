@@ -1,8 +1,8 @@
 {
   "jsonid": "input_profile",
-  "controller_type": "slimevr_rust_tracker_left_elbow",
+  "controller_type": "dangofbt_tracker_right_knee",
   "device_class": "TrackedDeviceClass_GenericTracker",
-  "driver_name": "slimevr_rust",
+  "driver_name": "dangofbt",
   "input_bindingui_mode": "single_device",
   "input_bindingui_right": {
     "image": "{htc}/icons/vive_tracker.svg"

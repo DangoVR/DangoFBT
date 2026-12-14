@@ -9,7 +9,10 @@ use crate::i18n::{FluentI18n, FluentValue, UiLocaleSpan, load_with_fallback};
 use super::NativeI18n;
 
 pub(super) fn discover_i18n_override_dir() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("SLIMEVR_I18N_DIR").filter(|v| !v.is_empty()) {
+    if let Some(dir) = std::env::var_os("DANGOFBT_I18N_DIR")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("SLIMEVR_I18N_DIR").filter(|v| !v.is_empty()))
+    {
         let path = PathBuf::from(dir);
         if path.is_dir() {
             return Some(path);
@@ -150,26 +153,28 @@ pub(super) fn default_locale() -> String {
             .ok()
             .filter(|value| !value.trim().is_empty())
     };
-    let requested = read_env("SLIMEVR_LOCALE").or_else(|| {
-        #[cfg(windows)]
-        {
-            windows_locale().or_else(|| read_env("LANG"))
-        }
-        #[cfg(target_os = "android")]
-        {
-            crate::android_platform::system_locale_tag().or_else(|| {
+    let requested = read_env("DANGOFBT_LOCALE")
+        .or_else(|| read_env("SLIMEVR_LOCALE"))
+        .or_else(|| {
+            #[cfg(windows)]
+            {
+                windows_locale().or_else(|| read_env("LANG"))
+            }
+            #[cfg(target_os = "android")]
+            {
+                crate::android_platform::system_locale_tag().or_else(|| {
+                    ["LC_ALL", "LC_MESSAGES", "LANG"]
+                        .into_iter()
+                        .find_map(read_env)
+                })
+            }
+            #[cfg(all(not(windows), not(target_os = "android")))]
+            {
                 ["LC_ALL", "LC_MESSAGES", "LANG"]
                     .into_iter()
                     .find_map(read_env)
-            })
-        }
-        #[cfg(all(not(windows), not(target_os = "android")))]
-        {
-            ["LC_ALL", "LC_MESSAGES", "LANG"]
-                .into_iter()
-                .find_map(read_env)
-        }
-    });
+            }
+        });
     requested
         .as_deref()
         .and_then(|locale| supported_locale(locale, &I18N_STORE.0))

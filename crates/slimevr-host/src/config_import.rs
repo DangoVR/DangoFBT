@@ -1107,6 +1107,7 @@ knownDevices:
             config_dir: target_dir.0.clone(),
             udp_tracker_port: 0,
             solarxr_ws_port: None,
+            solarxr_ws_compat_port: None,
             enable_desktop_ipc: false,
             enable_hid: false,
             auto_allow_unknown_udp: false,

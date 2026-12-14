@@ -10,11 +10,15 @@ use std::ptr;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use slimevr_protocol::DESKTOP_IPC_SOCKET_NAME;
-use slimevr_protocol::ipc::WINDOWS_IPC_FALLBACK_DIR;
+use slimevr_protocol::ipc::{LEGACY_WINDOWS_IPC_FALLBACK_DIR, WINDOWS_IPC_FALLBACK_DIR};
+use slimevr_protocol::{DESKTOP_IPC_SOCKET_NAME, SLIMEVR_COMPAT_IPC_SOCKET_NAME};
 
-use crate::bridges::{PollInterest, desktop_ipc_socket_path, run_desktop_ipc};
+use crate::bridges::{
+    PollInterest, desktop_ipc_compat_socket_path, desktop_ipc_socket_path,
+    has_explicit_socket_dir_env, is_ipc_compat_disabled, run_desktop_ipc,
+};
 use crate::runtime::Control;
+use crate::udp_server::transient;
 use crate::{EngineHandle, IngressPort};
 
 const AF_UNIX: u16 = 1;
@@ -327,20 +331,14 @@ impl Drop for SocketPath {
     }
 }
 
-pub(crate) struct DesktopIpc {
+struct BoundWinListener {
     // Close the listener before removing the reparse point.
     listener: Socket,
     path: SocketPath,
 }
 
-impl DesktopIpc {
-    pub(crate) fn bind(directory: &Path) -> io::Result<Self> {
-        let allow_fallback =
-            std::env::var_os("SLIMEVR_SOCKET_DIR").is_none_or(|dir| dir.is_empty());
-        Self::bind_path(desktop_ipc_socket_path(directory), allow_fallback)
-    }
-
-    fn bind_path(path: PathBuf, allow_fallback: bool) -> io::Result<Self> {
+impl BoundWinListener {
+    fn bind_path(path: PathBuf, fallback_dir: Option<&str>) -> io::Result<Self> {
         let address = SocketAddress::from_path(&path)?;
         let listener = Socket::new()?;
         let listener = match listener.bind(&address) {
@@ -352,10 +350,10 @@ impl DesktopIpc {
             {
                 drop(listener);
                 if !is_socket_file(&path) {
-                    if !allow_fallback {
+                    let Some(dir_name) = fallback_dir else {
                         return Err(error);
-                    }
-                    return Self::bind_fallback(&path);
+                    };
+                    return Self::bind_fallback(&path, dir_name);
                 }
                 fs::remove_file(&path)?;
                 let listener = Socket::new()?;
@@ -364,30 +362,84 @@ impl DesktopIpc {
             }
             Err(error) => return Err(error),
         };
-        let ipc = Self {
+        let bound = Self {
             listener,
             path: SocketPath(path),
         };
-        ipc.listener.listen()?;
-        ipc.listener.set_nonblocking()?;
-        Ok(ipc)
+        bound.listener.listen()?;
+        bound.listener.set_nonblocking()?;
+        Ok(bound)
     }
 
-    fn bind_fallback(primary: &Path) -> io::Result<Self> {
-        let directory = primary.with_file_name(WINDOWS_IPC_FALLBACK_DIR);
+    fn bind_fallback(primary: &Path, fallback_dir: &str) -> io::Result<Self> {
+        let socket_name = primary
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or(DESKTOP_IPC_SOCKET_NAME);
+        let directory = primary.with_file_name(fallback_dir);
         fs::create_dir_all(&directory)
-            .and_then(|()| Self::bind_path(directory.join(DESKTOP_IPC_SOCKET_NAME), false))
+            .and_then(|()| Self::bind_path(directory.join(socket_name), None))
             .map_err(|error| {
-                let path = directory.join(DESKTOP_IPC_SOCKET_NAME);
+                let path = directory.join(socket_name);
                 io::Error::new(
                     error.kind(),
                     format!("fallback IPC endpoint {}: {error}", path.display()),
                 )
             })
     }
+}
+
+pub(crate) struct DesktopIpc {
+    primary: BoundWinListener,
+    compat: Option<BoundWinListener>,
+    compat_error: Option<String>,
+}
+
+impl DesktopIpc {
+    pub(crate) fn bind(directory: &Path) -> io::Result<Self> {
+        let allow_fallback = !has_explicit_socket_dir_env();
+        let primary_path = desktop_ipc_socket_path(directory);
+        let compat_path =
+            (!is_ipc_compat_disabled()).then(|| desktop_ipc_compat_socket_path(directory));
+        Self::bind_paths(primary_path, compat_path, allow_fallback)
+    }
+
+    fn bind_paths(
+        primary_path: PathBuf,
+        compat_path: Option<PathBuf>,
+        allow_fallback: bool,
+    ) -> io::Result<Self> {
+        let primary = BoundWinListener::bind_path(
+            primary_path,
+            allow_fallback.then_some(WINDOWS_IPC_FALLBACK_DIR),
+        )?;
+        let (compat, compat_error) = match compat_path {
+            Some(path) if path != primary.path.0 => match BoundWinListener::bind_path(
+                path,
+                allow_fallback.then_some(LEGACY_WINDOWS_IPC_FALLBACK_DIR),
+            ) {
+                Ok(bound) => (Some(bound), None),
+                Err(error) => (None, Some(error.to_string())),
+            },
+            _ => (None, None),
+        };
+        Ok(Self {
+            primary,
+            compat,
+            compat_error,
+        })
+    }
 
     pub(crate) fn path(&self) -> &Path {
-        &self.path.0
+        &self.primary.path.0
+    }
+
+    pub(crate) fn compat_path(&self) -> Option<&Path> {
+        self.compat.as_ref().map(|bound| bound.path.0.as_path())
+    }
+
+    pub(crate) fn compat_error(&self) -> Option<&str> {
+        self.compat_error.as_deref()
     }
 
     pub(crate) fn run(
@@ -397,16 +449,38 @@ impl DesktopIpc {
         driver_ingress: IngressPort,
         driver_registry: std::sync::Arc<crate::solarxr_rpc::DriverRegistry>,
     ) -> io::Result<()> {
+        let mut socket_paths = Vec::with_capacity(2);
+        socket_paths.push(self.primary.path.0.as_path());
+        let mut listeners = Vec::with_capacity(2);
+        listeners.push(&self.primary.listener);
+        if let Some(compat) = &self.compat {
+            socket_paths.push(compat.path.0.as_path());
+            listeners.push(&compat.listener);
+        }
         run_desktop_ipc(
-            self.path(),
+            &socket_paths,
             control,
             engine,
             driver_ingress,
             driver_registry,
-            || self.listener.accept(),
+            || match self.primary.listener.accept() {
+                Ok(stream) => Ok(stream),
+                Err(error) if transient(&error) => {
+                    if let Some(compat) = &self.compat {
+                        match compat.listener.accept() {
+                            Ok(stream) => Ok(stream),
+                            Err(compat_err) if transient(&compat_err) => Err(compat_err),
+                            Err(_) => Err(error),
+                        }
+                    } else {
+                        Err(error)
+                    }
+                }
+                Err(error) => Err(error),
+            },
             |clients, interests, timeout| {
                 poll_sockets(
-                    &self.listener,
+                    &listeners,
                     clients,
                     interests,
                     control.desktop_ipc_wake_socket(),
@@ -418,18 +492,21 @@ impl DesktopIpc {
 }
 
 fn poll_sockets(
-    listener: &Socket,
+    listeners: &[&Socket],
     clients: &[&WinUnixStream],
     interests: &[PollInterest],
     wake_socket: Option<usize>,
     timeout: Option<Duration>,
 ) -> io::Result<()> {
-    let mut fds = Vec::with_capacity(1 + clients.len() + usize::from(wake_socket.is_some()));
-    fds.push(WsaPollFd {
-        fd: listener.raw,
-        events: POLLIN,
-        revents: 0,
-    });
+    let mut fds =
+        Vec::with_capacity(listeners.len() + clients.len() + usize::from(wake_socket.is_some()));
+    for listener in listeners {
+        fds.push(WsaPollFd {
+            fd: listener.raw,
+            events: POLLIN,
+            revents: 0,
+        });
+    }
     if let Some(fd) = wake_socket {
         fds.push(WsaPollFd {
             fd,
@@ -473,8 +550,8 @@ fn poll_sockets(
 #[cfg(test)]
 mod tests {
     use super::{
-        DESKTOP_IPC_SOCKET_NAME, DesktopIpc, Socket, SocketAddress, WINDOWS_IPC_FALLBACK_DIR,
-        connect_desktop_ipc, poll_sockets,
+        BoundWinListener, DESKTOP_IPC_SOCKET_NAME, DesktopIpc, SLIMEVR_COMPAT_IPC_SOCKET_NAME,
+        Socket, SocketAddress, WINDOWS_IPC_FALLBACK_DIR, connect_desktop_ipc, poll_sockets,
     };
     use crate::bridges::DesktopIpcWaker;
     use std::fs;
@@ -498,7 +575,7 @@ mod tests {
         let path = directory.0.join("sock");
 
         fs::write(&path, b"normal file").unwrap();
-        assert!(DesktopIpc::bind_path(path.clone(), false).is_err());
+        assert!(BoundWinListener::bind_path(path.clone(), None).is_err());
         assert_eq!(fs::read(&path).unwrap(), b"normal file");
         fs::remove_file(&path).unwrap();
 
@@ -512,9 +589,9 @@ mod tests {
             "socket should remain after an unclean shutdown"
         );
 
-        let ipc = DesktopIpc::bind_path(path.clone(), true).unwrap();
+        let ipc = DesktopIpc::bind_paths(path.clone(), None, true).unwrap();
         assert_eq!(ipc.path(), path);
-        assert!(DesktopIpc::bind_path(path.clone(), true).is_err());
+        assert!(DesktopIpc::bind_paths(path.clone(), None, true).is_err());
         connect_desktop_ipc(&path).unwrap();
         drop(ipc);
         assert!(
@@ -529,14 +606,16 @@ mod tests {
         fs::create_dir(&directory).unwrap();
         let directory = TempDir(directory);
         let path = directory.0.join(DESKTOP_IPC_SOCKET_NAME);
+        let compat = directory.0.join(SLIMEVR_COMPAT_IPC_SOCKET_NAME);
         let fallback = directory
             .0
             .join(WINDOWS_IPC_FALLBACK_DIR)
             .join(DESKTOP_IPC_SOCKET_NAME);
         fs::write(&path, b"normal file").unwrap();
-        let bind = || DesktopIpc::bind_path(path.clone(), true);
+        let bind = || DesktopIpc::bind_paths(path.clone(), Some(compat.clone()), true);
         let ipc = bind().unwrap();
         assert_eq!(ipc.path(), fallback);
+        assert_eq!(ipc.compat_path(), Some(compat.as_path()));
         let occupied = || {
             let error = bind().err().expect("fallback already occupied");
             assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
@@ -544,8 +623,10 @@ mod tests {
         };
         occupied();
         connect_desktop_ipc(&fallback).unwrap();
+        connect_desktop_ipc(&compat).unwrap();
         drop(ipc);
         assert!(!fallback.exists());
+        assert!(!compat.exists());
 
         let stale = Socket::new().unwrap();
         stale
@@ -569,18 +650,18 @@ mod tests {
         let directory = std::env::temp_dir().join(format!("svr-wake-{}", std::process::id()));
         fs::create_dir(&directory).unwrap();
         let directory = TempDir(directory);
-        let ipc = DesktopIpc::bind_path(directory.0.join("sock"), false).unwrap();
+        let ipc = DesktopIpc::bind_paths(directory.0.join("sock"), None, false).unwrap();
         let waker = DesktopIpcWaker::new().unwrap();
         waker.set_active(true);
         std::thread::scope(|scope| {
             let (ready_tx, ready_rx) = mpsc::channel();
             let (done_tx, done_rx) = mpsc::channel();
-            let listener = &ipc.listener;
+            let listener = &ipc.primary.listener;
             let poll_waker = &waker;
             scope.spawn(move || {
                 ready_tx.send(()).unwrap();
                 let result = poll_sockets(
-                    listener,
+                    &[listener],
                     &[],
                     &[],
                     Some(poll_waker.raw_socket()),

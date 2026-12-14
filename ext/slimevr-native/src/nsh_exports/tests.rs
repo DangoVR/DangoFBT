@@ -420,7 +420,7 @@ fn serializes_tracker_statuses_and_initial_ui_state() {
             "steamvrExitSeq": 0,
             "stepAttemptId": 0,
             "linuxUdevRulesMissing": state.linux_udev_rules_missing,
-            "themeId": "slime",
+            "themeId": "dango-dark",
             "locale": state.locale,
             "fastMode": true,
         })
@@ -547,6 +547,7 @@ fn active_engine_settings_profiles_and_devices_round_trip() {
         config_dir: directory.0.clone(),
         udp_tracker_port: 0,
         solarxr_ws_port: None,
+        solarxr_ws_compat_port: None,
         enable_desktop_ipc: false,
         enable_hid: false,
         auto_allow_unknown_udp: false,
@@ -828,6 +829,7 @@ fn wave8_exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
         config_dir: directory.0.clone(),
         udp_tracker_port: 0,
         solarxr_ws_port: None,
+        solarxr_ws_compat_port: None,
         enable_desktop_ipc: false,
         enable_hid: false,
         auto_allow_unknown_udp: false,
@@ -1099,6 +1101,12 @@ fn wave8_exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
     // Server + external OpenVR driver logs & clear_logs() watermark
     let ext_logs_dir = directory.0.join("logs");
     fs::create_dir_all(&ext_logs_dir).unwrap();
+    let ext_dango_driver = ext_logs_dir.join("dangofbt-openvr-driver.log");
+    fs::write(
+        &ext_dango_driver,
+        b"[2026-11-28 11:59:58.000Z] [INFO] dango driver earliest\n",
+    )
+    .unwrap();
     let ext_rust_driver = ext_logs_dir.join("slimevr-rust-openvr-driver.log");
     fs::write(
         &ext_rust_driver,
@@ -1123,6 +1131,10 @@ fn wave8_exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
     assert_eq!(ext_entry["origin"], "openvr_driver");
     assert_eq!(ext_entry["timestamp"], "2026-11-28 12:00:00.123456+0000");
     assert_eq!(ext_entry["level"], "warn");
+    let dango_idx = arr
+        .iter()
+        .position(|e| e["message"] == "dango driver earliest")
+        .expect("dangofbt-openvr-driver.log line included");
     let early_idx = arr
         .iter()
         .position(|e| e["message"] == "rust driver early")
@@ -1135,7 +1147,7 @@ fn wave8_exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
         .iter()
         .position(|e| e["message"] == "rust driver future")
         .unwrap();
-    assert!(early_idx < initial_idx && initial_idx < future_idx);
+    assert!(dango_idx < early_idx && early_idx < initial_idx && initial_idx < future_idx);
     let mut seen_ids = std::collections::HashSet::new();
     for item in arr {
         assert!(seen_ids.insert(item["id"].as_str().unwrap().to_owned()));
@@ -1203,9 +1215,9 @@ fn preferences_round_trip_and_restore_ui_and_rate() {
         session.get_preferences()["setupWizardHandled"],
         json!(false)
     );
-    session.set_theme_id("fox".into());
+    session.set_theme_id("hanami".into());
     session
-        .set_preference("themeId".into(), json!("fox"))
+        .set_preference("themeId".into(), json!("hanami"))
         .unwrap();
     session.set_locale("zh-Hans".into());
     session
@@ -1223,7 +1235,7 @@ fn preferences_round_trip_and_restore_ui_and_rate() {
         session.set_preference(key.to_owned(), value).unwrap();
     }
     let expected = json!({
-        "themeId": "fox", "locale": "zh-Hans", "fastMode": true,
+        "themeId": "hanami", "locale": "zh-Hans", "fastMode": true,
         "font": "system", "uiScalePercent": 115, "setupWizardHandled": true,
     });
     assert_eq!(session.get_preferences(), expected);
@@ -1235,7 +1247,7 @@ fn preferences_round_trip_and_restore_ui_and_rate() {
     let restored = directory.session();
     assert_eq!(restored.get_preferences(), expected);
     assert_eq!(restored.ui.borrow().locale, "zh-Hans");
-    assert_eq!(restored.ui.borrow().theme_id, "fox");
+    assert_eq!(restored.ui.borrow().theme_id, "hanami");
     assert!(restored.ui.borrow().fast_mode);
     assert_eq!(restored.overview.borrow().bridge.rate(), OverviewRate::Fast);
     let raw = restored.read_raw_config().unwrap();
@@ -1264,7 +1276,7 @@ fn preferences_normalize_invalid_values_and_leave_ui_unchanged_on_write_failure(
     assert_eq!(
         previous,
         json!({
-            "themeId": "slime", "locale": default_locale(), "fastMode": true,
+            "themeId": "dango-dark", "locale": default_locale(), "fastMode": true,
             "homeLayout": "table", "setupWizardHandled": false,
         })
     );
@@ -1282,17 +1294,17 @@ fn preferences_normalize_invalid_values_and_leave_ui_unchanged_on_write_failure(
     // Failed GUI reset must not clear in-memory preferences before disk write succeeds,
     // so a subsequent unrelated preference save preserves other keys.
     session
-        .set_preference("themeId".into(), json!("fox"))
+        .set_preference("themeId".into(), json!("daikazoku"))
         .unwrap_err();
     session.config = ConfigStore::new(&directory.0);
     session
-        .set_preference("themeId".into(), json!("fox"))
+        .set_preference("themeId".into(), json!("daikazoku"))
         .unwrap();
     assert!(session.get_preferences()["homeLayout"] == json!("table"));
 
     session.config = ConfigStore::new(directory.0.join("ui_preferences.json"));
     assert!(session.reset_settings("gui".into()).is_err());
-    assert_eq!(session.get_preferences()["themeId"], json!("fox"));
+    assert_eq!(session.get_preferences()["themeId"], json!("daikazoku"));
     assert_eq!(session.get_preferences()["homeLayout"], json!("table"));
 
     session.config = ConfigStore::new(&directory.0);
@@ -1302,7 +1314,7 @@ fn preferences_normalize_invalid_values_and_leave_ui_unchanged_on_write_failure(
     let persisted: JsonValue =
         serde_json::from_str(&fs::read_to_string(directory.0.join("ui_preferences.json")).unwrap())
             .unwrap();
-    assert_eq!(persisted["themeId"], json!("fox"));
+    assert_eq!(persisted["themeId"], json!("daikazoku"));
     assert_eq!(persisted["homeLayout"], json!("table"));
     assert_eq!(persisted["fastMode"], json!(true));
 }
@@ -1401,14 +1413,14 @@ fn reset_settings_all_does_not_clear_gui_preferences_when_server_reset_fails() {
     let directory = TestConfigDir::new();
     let mut session = directory.session();
     session
-        .set_preference("themeId".into(), json!("fox"))
+        .set_preference("themeId".into(), json!("oled"))
         .unwrap();
     session
         .set_preference("fastMode".into(), json!(true))
         .unwrap();
 
     assert!(session.reset_settings("all".into()).is_err());
-    assert_eq!(session.get_preferences()["themeId"], json!("fox"));
+    assert_eq!(session.get_preferences()["themeId"], json!("oled"));
     assert_eq!(session.get_preferences()["fastMode"], json!(true));
 }
 
@@ -1420,6 +1432,7 @@ fn external_pause_and_resume_commands_publish_tracking_paused_in_overview_json()
         config_dir: directory.0.clone(),
         udp_tracker_port: 0,
         solarxr_ws_port: None,
+        solarxr_ws_compat_port: None,
         enable_desktop_ipc: false,
         enable_hid: false,
         auto_allow_unknown_udp: false,
@@ -1681,4 +1694,76 @@ fn linux_udev_rule_detection_checks_filename_and_slimenrf_vid_pid() {
     let dir_by_name = TestConfigDir::new();
     fs::write(dir_by_name.0.join("60-slimevr.rules"), "# slimevr").unwrap();
     assert!(has_slimevr_udev_rules_in_dirs(&[dir_by_name.0.as_path()]));
+
+    let dir_dango = TestConfigDir::new();
+    fs::write(dir_dango.0.join("99-dangofbt.rules"), "# dangofbt").unwrap();
+    assert!(has_slimevr_udev_rules_in_dirs(&[dir_dango.0.as_path()]));
+
+    let dir_dangovr = TestConfigDir::new();
+    fs::write(dir_dangovr.0.join("99-dangovr.rules"), "# dangovr").unwrap();
+    assert!(has_slimevr_udev_rules_in_dirs(&[dir_dangovr.0.as_path()]));
+}
+
+#[test]
+fn theme_preference_normalizes_legacy_themes_and_keeps_dango_themes() {
+    use super::ui_state::normalized_preference;
+
+    for (raw, expected) in [
+        (json!("dango-dark"), "dango-dark"),
+        (json!("hanami"), "hanami"),
+        (json!("daikazoku"), "daikazoku"),
+        (json!("oled"), "oled"),
+        (json!("light"), "hanami"),
+        (json!("trans"), "hanami"),
+        (json!("slime"), "dango-dark"),
+        (json!("space"), "dango-dark"),
+        (json!("fox"), "dango-dark"),
+        (json!(""), "dango-dark"),
+        (JsonValue::Null, "dango-dark"),
+    ] {
+        assert_eq!(
+            normalized_preference("themeId", raw.clone()),
+            json!(expected),
+            "themeId={raw:?}"
+        );
+    }
+}
+
+#[test]
+fn custom_sound_chime_falls_back_to_legacy_mew_sound_and_clears_both() {
+    let directory = TestConfigDir::new();
+    let sounds_dir = directory.0.join("sounds");
+    fs::create_dir_all(&sounds_dir).unwrap();
+    let legacy_wav = b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x44\xAC\x00\x00\x88\x58\x01\x00\x02\x00\x10\x00data\x00\x00\x00\x00";
+    let legacy_file = sounds_dir.join("mew-12345.wav");
+    fs::write(&legacy_file, legacy_wav).unwrap();
+    fs::write(
+        directory.0.join("ui_preferences.json"),
+        serde_json::to_vec(&json!({
+            "customSounds": {
+                "mew": {
+                    "fileName": "bell.wav",
+                    "storedFile": "mew-12345.wav"
+                }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let mut session = directory.session();
+    assert_eq!(
+        session.get_preferences()["customSounds"]["chime"]["fileName"],
+        json!("bell.wav")
+    );
+    assert_eq!(
+        session.read_custom_sound("chime".into()).unwrap(),
+        Some(legacy_wav.to_vec())
+    );
+
+    let cleared = session.clear_custom_sound("chime".into()).unwrap();
+    assert!(cleared["customSounds"].get("chime").is_none());
+    assert!(cleared["customSounds"].get("mew").is_none());
+    assert!(!legacy_file.exists());
+    assert_eq!(session.read_custom_sound("chime".into()).unwrap(), None);
 }

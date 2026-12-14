@@ -1,4 +1,4 @@
-//! Standalone headless SlimeVR server.
+//! Standalone headless DangoFBT server.
 
 use std::io;
 use std::path::PathBuf;
@@ -11,9 +11,15 @@ use slimevr_host::{HostOptions, RunningServer};
 static STOP: AtomicBool = AtomicBool::new(false);
 
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let Some(options) = options()? else {
+    let Some((options, disable_ipc_compat)) = parse_args()? else {
         return Ok(());
     };
+    if disable_ipc_compat {
+        // SAFETY: Called in single-threaded main() before RunningServer spawns worker threads.
+        unsafe {
+            std::env::set_var("DANGOFBT_DISABLE_SLIMEVR_IPC_COMPAT", "1");
+        }
+    }
     register_shutdown_handler()?;
     let server = RunningServer::start(options)?;
     while !STOP.load(Ordering::Relaxed) {
@@ -22,8 +28,9 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     server.shutdown()
 }
 
-fn options() -> io::Result<Option<HostOptions>> {
+fn parse_args() -> io::Result<Option<(HostOptions, bool)>> {
     let mut options = HostOptions::desktop_default(PathBuf::from("config"));
+    let mut disable_ipc_compat = false;
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
         match arg.to_str() {
@@ -39,9 +46,22 @@ fn options() -> io::Result<Option<HostOptions>> {
                     .and_then(|port| port.to_str()?.parse().ok())
                     .ok_or_else(|| invalid_arg("--udp-port requires a port between 0 and 65535"))?;
             }
+            Some("--ws-port") => {
+                let port = args
+                    .next()
+                    .and_then(|port| port.to_str()?.parse().ok())
+                    .ok_or_else(|| invalid_arg("--ws-port requires a port between 0 and 65535"))?;
+                options.solarxr_ws_port = Some(port);
+            }
             Some("--no-ipc") => options.enable_desktop_ipc = false,
+            Some("--no-compat") => {
+                options.solarxr_ws_compat_port = None;
+                disable_ipc_compat = true;
+            }
             Some("--help" | "-h") => {
-                println!("Usage: slimevr-server [--config-dir PATH] [--udp-port PORT] [--no-ipc]");
+                println!(
+                    "Usage: dangofbt-server [--config-dir PATH] [--udp-port PORT] [--ws-port PORT] [--no-ipc] [--no-compat]"
+                );
                 return Ok(None);
             }
             _ => {
@@ -52,7 +72,7 @@ fn options() -> io::Result<Option<HostOptions>> {
             }
         }
     }
-    Ok(Some(options))
+    Ok(Some((options, disable_ipc_compat)))
 }
 
 fn invalid_arg(message: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Error {

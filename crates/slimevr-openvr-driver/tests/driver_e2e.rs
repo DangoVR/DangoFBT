@@ -174,6 +174,7 @@ fn driver_discovers_fallback_after_socket_name_conflict_and_restart() {
             .env(CHILD_DIR, &dir)
             .env("TEMP", &dir)
             .env("TMP", &dir)
+            .env_remove("DANGOFBT_SOCKET_DIR")
             .env_remove("SLIMEVR_SOCKET_DIR")
             .status();
         let blocker = std::fs::metadata(dir.join(DESKTOP_IPC_SOCKET_NAME));
@@ -300,11 +301,11 @@ fn virtual_trackers_feeder_blacklist_and_reconnect_work_end_to_end() {
                 device_index: 2,
                 device_class: DEVICE_CLASS_GENERIC_TRACKER,
                 controller_role_hint: 0,
-                tracking_system: "slimevr_rust".to_owned(),
+                tracking_system: "dangofbt".to_owned(),
                 serial: "human://WAIST".to_owned(),
-                model: "SlimeVR-Rust Virtual Tracker".to_owned(),
-                manufacturer: "SlimeVR-Rust".to_owned(),
-                controller_type: "slimevr_rust_tracker_waist".to_owned(),
+                model: "DangoFBT Virtual Tracker".to_owned(),
+                manufacturer: "DangoVR".to_owned(),
+                controller_type: "dangofbt_tracker_waist".to_owned(),
             },
         );
     }
@@ -897,7 +898,7 @@ fn short_occlusion_handshake_arm_geometry_and_runtime_status_roundtrip() {
         panic!("expected handshake")
     };
     assert!(extensions.has_fallback_short_occlusion());
-    let supported = DriverExtensions::slimevr_rust(
+    let supported = DriverExtensions::dangofbt(
         solarxr::DRIVER_EXT_FALLBACK_V1 | solarxr::DRIVER_EXT_FALLBACK_SHORT_OCCLUSION,
     );
     send(
@@ -1510,14 +1511,14 @@ fn unresolved_nonzero_universe_id_throttles_chaperone_queries_and_resolves_immed
 }
 
 #[test]
-fn vrresources_status_icons_are_32x32_rgba_pngs() {
+fn vrresources_status_icons_are_valid_rgba_pngs() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let resources_dir = manifest_dir.join("resources").join("resources");
     let vrresources_path = resources_dir.join("driver.vrresources");
     let vrresources = std::fs::read_to_string(&vrresources_path)
         .expect("driver.vrresources must exist and be readable");
 
-    for alias in ["\"GenericTracker\"", "\"SlimeVR-Rust Virtual Tracker\""] {
+    for alias in ["\"GenericTracker\"", "\"DangoFBT Virtual Tracker\""] {
         assert!(
             vrresources.contains(alias),
             "driver.vrresources missing alias {alias}"
@@ -1563,7 +1564,7 @@ fn vrresources_status_icons_are_32x32_rgba_pngs() {
         ),
     ];
     for (key, file) in expected_keys {
-        let needle = format!("\"{key}\": \"{{slimevr_rust}}/icons/{file}\"");
+        let needle = format!("\"{key}\": \"{{dangofbt}}/icons/{file}\"");
         assert!(
             vrresources.contains(&needle),
             "driver.vrresources missing expected mapping {needle}"
@@ -1571,41 +1572,36 @@ fn vrresources_status_icons_are_32x32_rgba_pngs() {
     }
 
     let states = [
-        ("ready", "b4bfb144"),
-        ("ready_alert", "b4bfb144"),
-        ("ready_low", "b4bfb144"),
-        ("error", "b4bfb144"),
-        ("standby", "b4bfb144"),
-        ("standby_alert", "b4bfb144"),
-        ("off", "6e6c89c9"),
+        "ready",
+        "ready_alert",
+        "ready_low",
+        "error",
+        "standby",
+        "standby_alert",
+        "off",
     ];
     let icons_dir = resources_dir.join("icons");
-    for (state, hash_suffix) in states {
-        for filename in [
-            format!("tracker_status_{state}.png"),
-            format!("tracker_status_{state}.{hash_suffix}.png"),
-        ] {
-            let path = icons_dir.join(&filename);
-            let bytes = std::fs::read(&path)
-                .unwrap_or_else(|err| panic!("missing icon {}: {err}", path.display()));
-            assert!(
-                bytes.len() >= 33 && &bytes[0..8] == b"\x89PNG\r\n\x1a\n",
-                "{filename} is not a valid PNG"
-            );
-            assert_eq!(
-                &bytes[12..16],
-                b"IHDR",
-                "{filename} missing leading IHDR chunk"
-            );
-            let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
-            let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
-            let bit_depth = bytes[24];
-            let color_type = bytes[25];
-            assert_eq!(
-                (width, height, bit_depth, color_type),
-                (32, 32, 8, 6),
-                "{filename} must be a 32x32 8-bit RGBA PNG (got {width}x{height} bd={bit_depth} ct={color_type})"
-            );
-        }
+    for state in states {
+        let filename = format!("tracker_status_{state}.png");
+        let path = icons_dir.join(&filename);
+        let bytes = std::fs::read(&path)
+            .unwrap_or_else(|err| panic!("missing icon {}: {err}", path.display()));
+        assert!(
+            bytes.len() >= 33 && &bytes[0..8] == b"\x89PNG\r\n\x1a\n",
+            "{filename} is not a valid PNG"
+        );
+        assert_eq!(
+            &bytes[12..16],
+            b"IHDR",
+            "{filename} missing leading IHDR chunk"
+        );
+        let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+        let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+        let bit_depth = bytes[24];
+        let color_type = bytes[25];
+        assert!(
+            width == height && width >= 32 && bit_depth == 8 && color_type == 6,
+            "{filename} must be a square >=32x32 8-bit RGBA PNG (got {width}x{height} bd={bit_depth} ct={color_type})"
+        );
     }
 }

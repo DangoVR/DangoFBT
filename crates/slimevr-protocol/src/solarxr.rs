@@ -686,7 +686,10 @@ pub enum AddTrackerStatus {
     Error = 2,
 }
 
-/// Fixed non-zero namespace identifying SlimeVR-Rust negotiated driver extensions (`"SLRS"`).
+/// Fixed non-zero namespace identifying DangoFBT negotiated driver extensions (`"DGFB"`).
+pub const DANGOFBT_EXTENSION_NAMESPACE: u32 = 0x4447_4642;
+
+/// Fixed non-zero namespace identifying legacy SlimeVR-Rust negotiated driver extensions (`"SLRS"`).
 pub const SLIMEVR_RUST_EXTENSION_NAMESPACE: u32 = 0x534C_5253;
 
 /// Negotiated driver extension bit for Controller Tracking Fallback v1.
@@ -725,6 +728,22 @@ impl DriverExtensions {
         namespace: 0,
     };
 
+    const fn is_known_namespace(namespace: u32) -> bool {
+        namespace == DANGOFBT_EXTENSION_NAMESPACE || namespace == SLIMEVR_RUST_EXTENSION_NAMESPACE
+    }
+
+    #[must_use]
+    pub const fn dangofbt(flags: u32) -> Self {
+        if flags == 0 {
+            Self::NONE
+        } else {
+            Self {
+                flags,
+                namespace: DANGOFBT_EXTENSION_NAMESPACE,
+            }
+        }
+    }
+
     #[must_use]
     pub const fn slimevr_rust(flags: u32) -> Self {
         if flags == 0 {
@@ -739,12 +758,16 @@ impl DriverExtensions {
 
     #[must_use]
     pub const fn negotiate(self, other: Self) -> Self {
-        if self.namespace != 0 && self.namespace == other.namespace {
+        let namespaces_compatible = self.namespace != 0
+            && (self.namespace == other.namespace
+                || (Self::is_known_namespace(self.namespace)
+                    && Self::is_known_namespace(other.namespace)));
+        if namespaces_compatible {
             let flags = self.flags & other.flags;
             if flags != 0 {
                 return Self {
                     flags,
-                    namespace: self.namespace,
+                    namespace: other.namespace,
                 };
             }
         }
@@ -753,8 +776,7 @@ impl DriverExtensions {
 
     #[must_use]
     pub const fn has_fallback_v1(self) -> bool {
-        self.namespace == SLIMEVR_RUST_EXTENSION_NAMESPACE
-            && (self.flags & DRIVER_EXT_FALLBACK_V1) != 0
+        Self::is_known_namespace(self.namespace) && (self.flags & DRIVER_EXT_FALLBACK_V1) != 0
     }
 
     #[must_use]
@@ -764,14 +786,12 @@ impl DriverExtensions {
 
     #[must_use]
     pub const fn has_pose_time_v1(self) -> bool {
-        self.namespace == SLIMEVR_RUST_EXTENSION_NAMESPACE
-            && (self.flags & DRIVER_EXT_POSE_TIME_V1) != 0
+        Self::is_known_namespace(self.namespace) && (self.flags & DRIVER_EXT_POSE_TIME_V1) != 0
     }
 
     #[must_use]
     pub const fn has_tracker_models_v1(self) -> bool {
-        self.namespace == SLIMEVR_RUST_EXTENSION_NAMESPACE
-            && (self.flags & DRIVER_EXT_TRACKER_MODELS_V1) != 0
+        Self::is_known_namespace(self.namespace) && (self.flags & DRIVER_EXT_TRACKER_MODELS_V1) != 0
     }
 }
 
@@ -4822,5 +4842,59 @@ mod tests {
             matches!(&decoded[0].message, DecodedDriverMessage::SkeletonUpdate { bones, sync: Some(meta), fallback_hands, .. }
             if bones.is_empty() && *meta == sync && fallback_hands[0].bone == Bone::LeftHand)
         );
+    }
+
+    #[test]
+    fn driver_extensions_cross_negotiate_dangofbt_and_slimevr_rust_namespaces() {
+        let all_flags = DRIVER_EXT_FALLBACK_V1
+            | DRIVER_EXT_FALLBACK_SHORT_OCCLUSION
+            | DRIVER_EXT_POSE_TIME_V1
+            | DRIVER_EXT_TRACKER_MODELS_V1;
+        let dgfb = DriverExtensions::dangofbt(all_flags);
+        let slrs_subset =
+            DriverExtensions::slimevr_rust(DRIVER_EXT_FALLBACK_V1 | DRIVER_EXT_POSE_TIME_V1);
+
+        assert_eq!(dgfb.namespace, DANGOFBT_EXTENSION_NAMESPACE);
+        assert_eq!(slrs_subset.namespace, SLIMEVR_RUST_EXTENSION_NAMESPACE);
+        assert!(dgfb.has_fallback_v1());
+        assert!(dgfb.has_fallback_short_occlusion());
+        assert!(dgfb.has_pose_time_v1());
+        assert!(dgfb.has_tracker_models_v1());
+        assert!(slrs_subset.has_fallback_v1());
+        assert!(slrs_subset.has_pose_time_v1());
+        assert!(!slrs_subset.has_tracker_models_v1());
+
+        // New host (DGFB) negotiating with legacy driver (SLRS) replies with peer's SLRS namespace.
+        let host_to_legacy = dgfb.negotiate(slrs_subset);
+        assert_eq!(host_to_legacy, slrs_subset);
+        assert!(host_to_legacy.has_fallback_v1());
+        assert!(host_to_legacy.has_pose_time_v1());
+        assert!(!host_to_legacy.has_tracker_models_v1());
+
+        // Legacy host (SLRS) negotiating with new driver (DGFB) replies with peer's DGFB namespace.
+        let legacy_to_new = slrs_subset.negotiate(dgfb);
+        assert_eq!(
+            legacy_to_new,
+            DriverExtensions::dangofbt(DRIVER_EXT_FALLBACK_V1 | DRIVER_EXT_POSE_TIME_V1)
+        );
+        assert!(legacy_to_new.has_fallback_v1());
+        assert!(legacy_to_new.has_pose_time_v1());
+
+        // Same-namespace DGFB <-> DGFB keeps DGFB.
+        assert_eq!(dgfb.negotiate(dgfb), dgfb);
+
+        // Unknown namespace never cross-negotiates with DGFB or SLRS.
+        let unknown = DriverExtensions {
+            flags: DRIVER_EXT_FALLBACK_V1,
+            namespace: 0x554E_4B4E,
+        };
+        assert_eq!(dgfb.negotiate(unknown), DriverExtensions::NONE);
+        assert_eq!(slrs_subset.negotiate(unknown), DriverExtensions::NONE);
+        assert!(!unknown.has_fallback_v1());
+        assert!(!unknown.has_pose_time_v1());
+        assert!(!unknown.has_tracker_models_v1());
+
+        // Zero flags produce NONE.
+        assert_eq!(DriverExtensions::dangofbt(0), DriverExtensions::NONE);
     }
 }

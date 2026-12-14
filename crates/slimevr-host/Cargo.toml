@@ -1,6 +1,6 @@
 [package]
 name = "slimevr-host"
-description = "In-process SlimeVR tracking runtime, transport bridges, and headless CLI."
+description = "In-process DangoFBT tracking runtime, transport bridges, and headless CLI."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,8 +9,8 @@ license.workspace = true
 workspace = true
 
 [[bin]]
-name = "slimevr-server"
-path = "src/bin/slimevr-server.rs"
+name = "dangofbt-server"
+path = "src/bin/dangofbt-server.rs"
 
 [features]
 default = []

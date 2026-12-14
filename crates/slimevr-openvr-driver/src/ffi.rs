@@ -607,7 +607,7 @@ unsafe extern "C" {
     fn adapter_test_render_model(part: u8, wifi: u64, hid: u64) -> *const c_char;
 }
 
-/// OpenVR driver entry point exported from `driver_slimevr_rust.{so,dll}`.
+/// OpenVR driver entry point exported from `driver_dangofbt.{so,dll}`.
 ///
 /// # Safety
 /// Called by SteamVR's `vrserver` with a NUL-terminated `interface_name` and optional
@@ -638,11 +638,7 @@ mod tests {
             let model = unsafe {
                 std::ffi::CStr::from_ptr(super::adapter_test_render_model(part, 1 << 7, 1 << 8))
             };
-            let relative = model
-                .to_str()
-                .unwrap()
-                .strip_prefix("{slimevr_rust}/")
-                .unwrap();
+            let relative = model.to_str().unwrap().strip_prefix("{dangofbt}/").unwrap();
             let dir = root.join(relative);
             assert_eq!(dir.file_name().unwrap(), expected);
             let path = dir.join(expected);

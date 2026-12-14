@@ -6,6 +6,7 @@ pub mod bindings_provider;
 pub mod brand;
 mod bridges;
 pub mod config_import;
+pub mod config_migration;
 pub mod discord_rpc;
 pub mod esp_ota;
 pub mod firmware_manager;
@@ -36,13 +37,14 @@ pub use bindings_provider::{
     BINDINGS_PROVIDER_BIN_NAME, BindingsProviderCommand, BindingsProviderHealth,
     BindingsProviderState, BindingsProviderSupervisor, discover_bindings_provider_binary,
 };
-pub use bridges::{BvhRecordingStatus, desktop_ipc_socket_path};
+pub use bridges::{BvhRecordingStatus, desktop_ipc_compat_socket_path, desktop_ipc_socket_path};
 pub use config_import::{
     DiscoveredOfficialConfig, OfficialImportMode, OfficialImportResult,
     apply_official_config_bundle, discover_official_configs, discover_official_configs_in_dirs,
     import_official_config_from_path, import_official_config_from_str, load_official_config_path,
 };
-pub use discord_rpc::{DiscordActivity, DiscordPresenceClient, SLIMEVR_DISCORD_CLIENT_ID};
+pub use config_migration::{MIGRATION_MARKER_FILE, MigrationOutcome, migrate_legacy_config_dir};
+pub use discord_rpc::{DANGOFBT_DISCORD_CLIENT_ID_ENV, DiscordActivity, DiscordPresenceClient};
 pub use firmware_manager::{
     FirmwareJobSnapshot, FirmwareManager, FirmwareOtaTarget, FirmwareTargetInfo,
     FirmwareTargetMethod, FirmwareTransferStage, StagedFirmwareImage,

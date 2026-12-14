@@ -16,8 +16,11 @@ const CONNECT_TIMEOUT: Duration = Duration::from_millis(400);
 const IO_TIMEOUT: Duration = Duration::from_millis(600);
 const MAX_HTTP_BYTES: usize = 256 * 1024;
 
-/// Distinct SteamVR driver ID shipped by SlimeVR-Rust.
-pub const BUNDLED_DRIVER_ID: &str = "slimevr_rust";
+/// Distinct SteamVR driver ID shipped by DangoFBT.
+pub const BUNDLED_DRIVER_ID: &str = "dangofbt";
+
+/// Legacy SteamVR driver ID shipped by older SlimeVR-Rust releases.
+pub const LEGACY_BUNDLED_DRIVER_ID: &str = "slimevr_rust";
 
 /// Upstream SlimeVR OpenVR driver ID.
 pub const UPSTREAM_DRIVER_ID: &str = "slimevr";
@@ -49,8 +52,8 @@ impl SteamVrDriverProvider {
     }
 }
 
-/// Parsed SteamVR driver inspection result for bundled (`slimevr_rust`), upstream (`slimevr`),
-/// and Standable drivers.
+/// Parsed SteamVR driver inspection result for bundled (`dangofbt`), legacy (`slimevr_rust`),
+/// upstream (`slimevr`), and Standable drivers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SteamVrDriversReport {
     pub slimevr_installed: bool,
@@ -268,7 +271,7 @@ pub fn fetch_steamvr_drivers_at(addr: SocketAddr) -> Result<SteamVrDriversReport
     parse_driver_list_json(&body)
 }
 
-/// Unblocks and enables the preferred installed SteamVR driver (`slimevr_rust` when
+/// Unblocks and enables the preferred installed SteamVR driver (`dangofbt` when
 /// installed, otherwise `slimevr`), disabling the other provider if both are enabled so
 /// SteamVR does not emit duplicate virtual trackers.
 pub fn enable_steamvr_driver() -> Result<(), String> {
@@ -495,6 +498,7 @@ fn parse_driver_list_json(body: &str) -> Result<SteamVrDriversReport, String> {
     };
 
     let bundled = find_driver(BUNDLED_DRIVER_ID);
+    let legacy_bundled = find_driver(LEGACY_BUNDLED_DRIVER_ID);
     let upstream = find_driver(UPSTREAM_DRIVER_ID);
     let standable = find_driver("standable");
     let bool_field = |obj: &[(String, MiniVal)], key: &str, default: bool| {
@@ -507,25 +511,35 @@ fn parse_driver_list_json(body: &str) -> Result<SteamVrDriversReport, String> {
     let bundled_blocked = bundled.is_some_and(|obj| bool_field(obj, "blocked_by_safe_mode", false));
     let bundled_enabled = bundled.is_some_and(|obj| bool_field(obj, "enabled", true));
 
+    let legacy_installed = legacy_bundled.is_some();
+    let legacy_blocked =
+        legacy_bundled.is_some_and(|obj| bool_field(obj, "blocked_by_safe_mode", false));
+    let legacy_enabled = legacy_bundled.is_some_and(|obj| bool_field(obj, "enabled", true));
+
     let upstream_installed = upstream.is_some();
     let upstream_blocked =
         upstream.is_some_and(|obj| bool_field(obj, "blocked_by_safe_mode", false));
     let upstream_enabled = upstream.is_some_and(|obj| bool_field(obj, "enabled", true));
 
     let bundled_ready = bundled_installed && bundled_enabled && !bundled_blocked;
+    let legacy_ready = legacy_installed && legacy_enabled && !legacy_blocked;
     let upstream_ready = upstream_installed && upstream_enabled && !upstream_blocked;
-    let active_provider = if bundled_ready {
+    let active_provider = if bundled_ready || legacy_ready {
         Some(SteamVrDriverProvider::Bundled)
     } else if upstream_ready {
         Some(SteamVrDriverProvider::Upstream)
     } else {
         None
     };
-    let conflict_both_enabled = bundled_ready && upstream_ready;
+    let conflict_both_enabled =
+        ((bundled_ready || legacy_ready) && upstream_ready) || (bundled_ready && legacy_ready);
 
-    let any_installed = bundled_installed || upstream_installed;
-    let any_enabled = !any_installed || bundled_enabled || upstream_enabled;
-    let any_blocked = !bundled_ready && !upstream_ready && (bundled_blocked || upstream_blocked);
+    let any_installed = bundled_installed || legacy_installed || upstream_installed;
+    let any_enabled = !any_installed || bundled_enabled || legacy_enabled || upstream_enabled;
+    let any_blocked = !bundled_ready
+        && !legacy_ready
+        && !upstream_ready
+        && (bundled_blocked || legacy_blocked || upstream_blocked);
 
     Ok(SteamVrDriversReport {
         slimevr_installed: any_installed,
@@ -796,7 +810,7 @@ mod tests {
 
     #[test]
     fn recognizes_bundled_driver_and_disables_conflicting_upstream_on_select() {
-        let body = r#"{"jsonid":"vr_driver_list","drivers":[{"blocked_by_safe_mode":false,"enabled":true,"manifest":{"name":"slimevr_rust","directory":"C:/app/drivers/slimevr_rust"}},{"blocked_by_safe_mode":false,"enabled":true,"manifest":{"name":"slimevr","directory":"C:/slimevr"}}]}"#;
+        let body = r#"{"jsonid":"vr_driver_list","drivers":[{"blocked_by_safe_mode":false,"enabled":true,"manifest":{"name":"dangofbt","directory":"C:/app/drivers/dangofbt"}},{"blocked_by_safe_mode":false,"enabled":true,"manifest":{"name":"slimevr","directory":"C:/slimevr"}}]}"#;
         let report = parse_driver_list_json(body).unwrap();
         assert!(report.slimevr_installed);
         assert!(report.slimevr_enabled);
@@ -806,7 +820,7 @@ mod tests {
         assert_eq!(report.active_provider, Some(SteamVrDriverProvider::Bundled));
         assert!(report.conflict_both_enabled);
 
-        let only_bundled = r#"{"jsonid":"vr_driver_list","drivers":[{"blocked_by_safe_mode":false,"enabled":true,"manifest":{"name":"slimevr_rust","directory":"/opt/slimevr_rust"}}]}"#;
+        let only_bundled = r#"{"jsonid":"vr_driver_list","drivers":[{"blocked_by_safe_mode":false,"enabled":true,"manifest":{"name":"dangofbt","directory":"/opt/dangofbt"}}]}"#;
         let bundled_report = parse_driver_list_json(only_bundled).unwrap();
         assert!(bundled_report.slimevr_installed);
         assert!(bundled_report.slimevr_enabled);
@@ -815,6 +829,22 @@ mod tests {
             bundled_report.active_provider,
             Some(SteamVrDriverProvider::Bundled)
         );
+
+        let only_legacy = r#"{"jsonid":"vr_driver_list","drivers":[{"blocked_by_safe_mode":false,"enabled":true,"manifest":{"name":"slimevr_rust","directory":"/opt/slimevr_rust"}}]}"#;
+        let legacy_report = parse_driver_list_json(only_legacy).unwrap();
+        assert!(legacy_report.slimevr_installed);
+        assert!(legacy_report.slimevr_enabled);
+        assert!(!legacy_report.bundled_installed);
+        assert_eq!(
+            legacy_report.active_provider,
+            Some(SteamVrDriverProvider::Bundled)
+        );
+        assert!(!legacy_report.conflict_both_enabled);
+
+        let bundled_and_legacy = r#"{"jsonid":"vr_driver_list","drivers":[{"blocked_by_safe_mode":false,"enabled":true,"manifest":{"name":"dangofbt","directory":"/opt/dangofbt"}},{"blocked_by_safe_mode":false,"enabled":true,"manifest":{"name":"slimevr_rust","directory":"/opt/slimevr_rust"}}]}"#;
+        let dup_report = parse_driver_list_json(bundled_and_legacy).unwrap();
+        assert!(dup_report.bundled_installed);
+        assert!(dup_report.conflict_both_enabled);
     }
 
     #[test]

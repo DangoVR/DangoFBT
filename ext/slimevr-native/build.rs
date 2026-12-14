@@ -122,6 +122,8 @@ fn emit_git_rerun_watches(git_dir: &Path, common_dir: &Path) {
 }
 
 fn emit_build_metadata(manifest_dir: &Path) {
+    println!("cargo:rerun-if-env-changed=DANGOFBT_BUILD_GIT_SHA");
+    println!("cargo:rerun-if-env-changed=DANGOFBT_BUILD_TIME_UTC");
     println!("cargo:rerun-if-env-changed=SLIMEVR_BUILD_GIT_SHA");
     println!("cargo:rerun-if-env-changed=SLIMEVR_BUILD_TIME_UTC");
     println!("cargo:rerun-if-changed=../../nsh.json");
@@ -130,7 +132,7 @@ fn emit_build_metadata(manifest_dir: &Path) {
     let app_name = nsh_json
         .as_deref()
         .and_then(|json| extract_json_string_field(json, "name"))
-        .unwrap_or_else(|| "SlimeVR-Rust".to_owned());
+        .unwrap_or_else(|| "DangoFBT".to_owned());
     let app_version = nsh_json
         .as_deref()
         .and_then(|json| extract_json_string_field(json, "version"))
@@ -146,10 +148,16 @@ fn emit_build_metadata(manifest_dir: &Path) {
         println!("cargo:rerun-if-changed=../../.slimevr-git-sha");
     }
 
-    let git_sha = env::var("SLIMEVR_BUILD_GIT_SHA")
+    let git_sha = env::var("DANGOFBT_BUILD_GIT_SHA")
         .ok()
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
+        .or_else(|| {
+            env::var("SLIMEVR_BUILD_GIT_SHA")
+                .ok()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+        })
         .or_else(|| {
             git_dirs.as_ref()?;
             Command::new("git")
@@ -170,10 +178,16 @@ fn emit_build_metadata(manifest_dir: &Path) {
         })
         .unwrap_or_else(|| "unknown".to_owned());
 
-    let build_time = env::var("SLIMEVR_BUILD_TIME_UTC")
+    let build_time = env::var("DANGOFBT_BUILD_TIME_UTC")
         .ok()
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
+        .or_else(|| {
+            env::var("SLIMEVR_BUILD_TIME_UTC")
+                .ok()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+        })
         .unwrap_or_else(|| format_utc_iso_secs(SystemTime::now()));
 
     println!("cargo:rustc-env=SLIMEVR_BUILD_GIT_SHA={git_sha}");

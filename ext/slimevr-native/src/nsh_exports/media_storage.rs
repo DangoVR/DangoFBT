@@ -16,8 +16,11 @@ pub(super) const CUSTOM_SOUND_SLOTS: [&str; 7] = [
     "countdown",
     "tracking-pause",
     "tracking-play",
-    "mew",
+    "chime",
 ];
+
+/// Legacy slot name from pre-rebrand configs migrated into `"chime"`.
+pub(super) const LEGACY_CHIME_SLOT: &str = "mew";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -36,19 +39,22 @@ pub(super) fn is_safe_storage_id(id: &str) -> bool {
 }
 
 pub(super) fn is_valid_slot_sound_filename(slot: &str, name: &str) -> bool {
-    let Some(rest) = name.strip_prefix(slot) else {
-        return false;
+    let matches_prefix = |prefix: &str| -> bool {
+        let Some(rest) = name.strip_prefix(prefix) else {
+            return false;
+        };
+        let Some((stem, ext)) = rest.rsplit_once('.') else {
+            return false;
+        };
+        if !matches!(ext, "wav" | "ogg" | "flac" | "mp3") {
+            return false;
+        }
+        stem.is_empty()
+            || stem.strip_prefix('-').is_some_and(|digits| {
+                !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+            })
     };
-    let Some((stem, ext)) = rest.rsplit_once('.') else {
-        return false;
-    };
-    if !matches!(ext, "wav" | "ogg" | "flac" | "mp3") {
-        return false;
-    }
-    stem.is_empty()
-        || stem
-            .strip_prefix('-')
-            .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+    matches_prefix(slot) || (slot == "chime" && matches_prefix(LEGACY_CHIME_SLOT))
 }
 
 pub(super) fn vrm_library_dir(config: &ConfigStore) -> PathBuf {

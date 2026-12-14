@@ -14,7 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const MAX_LOG_ENTRIES: usize = 2000;
 const MAX_SESSION_LOG_FILES: usize = 10;
 const LOG_WRITER_QUEUE_CAPACITY: usize = 1024;
-const SESSION_LOG_PREFIX: &str = "slimevr-session-";
+const SESSION_LOG_PREFIX: &str = "dangofbt-session-";
 
 /// Severity level for structured host log entries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -100,7 +100,7 @@ impl LogWriter {
     fn spawn(path: PathBuf, file: File) -> Option<Self> {
         let (tx, rx) = mpsc::sync_channel::<LogFileCmd>(LOG_WRITER_QUEUE_CAPACITY);
         let thread = thread::Builder::new()
-            .name("slimevr-log-writer".into())
+            .name("dangofbt-log-writer".into())
             .spawn(move || run_writer(file, rx))
             .ok()?;
         Some(Self {
@@ -210,7 +210,7 @@ impl ServerLogBuffer {
         self.revision.load(Ordering::Acquire)
     }
 
-    /// Creates a log buffer that also streams entries into `<config_dir>/logs/slimevr-session-<utc>.log`.
+    /// Creates a log buffer that also streams entries into `<config_dir>/logs/dangofbt-session-<utc>.log`.
     #[must_use]
     pub fn with_log_dir(config_dir: &Path) -> Self {
         let mut buffer = Self::default();
@@ -318,7 +318,7 @@ impl ServerLogBuffer {
             .collect()
     }
 
-    /// Writes entries meeting `min_level` to `<config_dir>/logs/slimevr-<utc>.log`.
+    /// Writes entries meeting `min_level` to `<config_dir>/logs/dangofbt-<utc>.log`.
     pub fn export_to_dir(
         &self,
         config_dir: &Path,
@@ -328,10 +328,10 @@ impl ServerLogBuffer {
         let logs_dir = config_dir.join("logs");
         fs::create_dir_all(&logs_dir)?;
         let stamp = format_utc_filename_stamp(SystemTime::now());
-        let mut path = logs_dir.join(format!("slimevr-{stamp}.log"));
+        let mut path = logs_dir.join(format!("dangofbt-{stamp}.log"));
         let mut suffix = 1u32;
         while path.exists() {
-            path = logs_dir.join(format!("slimevr-{stamp}-{suffix}.log"));
+            path = logs_dir.join(format!("dangofbt-{stamp}-{suffix}.log"));
             suffix += 1;
         }
         let entries = self.snapshot();
@@ -435,9 +435,9 @@ fn prune_old_session_logs(logs_dir: &Path, keep: usize) {
 const MAX_EXTERNAL_TAIL_BYTES: u64 = 64 * 1024;
 const MAX_VIEWED_LOG_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_VIEWED_LOG_LINES: usize = 10_000;
-const CRASH_LOG_PREFIX: &str = "slimevr-crash-";
+const CRASH_LOG_PREFIX: &str = "dangofbt-crash-";
 const MAX_CRASH_LOG_FILES: usize = 10;
-const EXPORT_LOG_PREFIX: &str = "slimevr-export-";
+const EXPORT_LOG_PREFIX: &str = "dangofbt-export-";
 
 /// Metadata for a saved or external log file visible in the Logs settings page.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -503,7 +503,8 @@ fn candidate_external_log_dirs(config_dir: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-const EXTERNAL_LOG_SPECS: [(&str, &str); 3] = [
+const EXTERNAL_LOG_SPECS: [(&str, &str); 4] = [
+    ("dangofbt-openvr-driver.log", "openvr_driver"),
     ("slimevr-rust-openvr-driver.log", "openvr_driver"),
     ("slimevr-openvr-driver.log", "openvr_driver"),
     (
@@ -881,7 +882,7 @@ pub fn export_log_bundle(
     Ok(out_path)
 }
 
-/// Writes a local crash report into `<config_dir>/logs/slimevr-crash-<unix_secs>.log` and prunes
+/// Writes a local crash report into `<config_dir>/logs/dangofbt-crash-<unix_secs>.log` and prunes
 /// older crash files beyond `MAX_CRASH_LOG_FILES`.
 pub fn write_crash_report(
     config_dir: &Path,

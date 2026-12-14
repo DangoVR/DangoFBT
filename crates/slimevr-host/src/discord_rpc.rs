@@ -3,6 +3,7 @@
 //! Zero background threads or open pipes when disabled (`discordPresence == false`).
 
 use std::io::{self, Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -10,8 +11,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::server_logs::{LogLevel, ServerLogBuffer};
 use crate::steamvr_status::json_escape;
 
-/// SlimeVR Discord Application Client ID (matches upstream `presence.ts`).
-pub const SLIMEVR_DISCORD_CLIENT_ID: &str = "1237970689009647639";
+/// Environment variable supplying the Discord Application Client ID for Rich Presence.
+pub const DANGOFBT_DISCORD_CLIENT_ID_ENV: &str = "DANGOFBT_DISCORD_CLIENT_ID";
 
 const OP_HANDSHAKE: u32 = 0;
 const OP_FRAME: u32 = 1;
@@ -40,6 +41,7 @@ type WorkerSlot = Option<Arc<(Mutex<SharedState>, Condvar)>>;
 pub struct DiscordPresenceClient {
     active: Mutex<WorkerSlot>,
     logs: Mutex<Option<Arc<ServerLogBuffer>>>,
+    missing_client_id_logged: AtomicBool,
 }
 
 impl std::fmt::Debug for DiscordPresenceClient {
@@ -55,12 +57,20 @@ impl Default for DiscordPresenceClient {
     }
 }
 
+fn configured_discord_client_id() -> Option<String> {
+    std::env::var(DANGOFBT_DISCORD_CLIENT_ID_ENV)
+        .ok()
+        .map(|val| val.trim().to_owned())
+        .filter(|val| !val.is_empty())
+}
+
 impl DiscordPresenceClient {
     #[must_use]
     pub fn new() -> Self {
         Self {
             active: Mutex::new(None),
             logs: Mutex::new(None),
+            missing_client_id_logged: AtomicBool::new(false),
         }
     }
 
@@ -100,6 +110,29 @@ impl DiscordPresenceClient {
             return;
         };
 
+        let Some(client_id) = configured_discord_client_id() else {
+            if let Some(shared) = active.take() {
+                let (lock, cvar) = &*shared;
+                let mut state = lock.lock().expect("discord presence state poisoned");
+                state.desired = None;
+                state.stopping = true;
+                cvar.notify_all();
+            }
+            if !self.missing_client_id_logged.swap(true, Ordering::AcqRel)
+                && let Some(logs) = logs
+            {
+                logs.info(
+                    "discord",
+                    format!(
+                        "Discord Rich Presence inactive: set {DANGOFBT_DISCORD_CLIENT_ID_ENV} to enable"
+                    ),
+                );
+            }
+            return;
+        };
+        self.missing_client_id_logged
+            .store(false, Ordering::Release);
+
         if let Some(shared) = active.as_ref() {
             let (lock, cvar) = &**shared;
             let mut state = lock.lock().expect("discord presence state poisoned");
@@ -123,8 +156,8 @@ impl DiscordPresenceClient {
         ));
         let worker_shared = Arc::clone(&shared);
         if thread::Builder::new()
-            .name("slimevr-discord-rpc".into())
-            .spawn(move || run_worker(worker_shared))
+            .name("dangofbt-discord-rpc".into())
+            .spawn(move || run_worker(worker_shared, client_id))
             .is_ok()
         {
             *active = Some(shared);
@@ -174,7 +207,7 @@ fn wait_backoff(shared: &(Mutex<SharedState>, Condvar), duration: Duration) {
     }
 }
 
-fn run_worker(shared: Arc<(Mutex<SharedState>, Condvar)>) {
+fn run_worker(shared: Arc<(Mutex<SharedState>, Condvar)>, client_id: String) {
     let start_unix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -206,7 +239,7 @@ fn run_worker(shared: Arc<(Mutex<SharedState>, Condvar)>) {
         };
 
         if conn.is_none() {
-            match connect_and_handshake(SLIMEVR_DISCORD_CLIENT_ID) {
+            match connect_and_handshake(&client_id) {
                 Ok((stream, endpoint)) => {
                     conn = Some(stream);
                     last_sent = None;
@@ -230,7 +263,7 @@ fn run_worker(shared: Arc<(Mutex<SharedState>, Condvar)>) {
         }
 
         if let Some(stream) = conn.as_mut() {
-            let nonce = format!("slimevr-{nonce_seq}");
+            let nonce = format!("dangofbt-{nonce_seq}");
             nonce_seq = nonce_seq.wrapping_add(1);
             match send_activity(stream, pid, start_unix, &activity, &nonce) {
                 Ok(()) => {
@@ -457,13 +490,14 @@ mod tests {
 
     #[test]
     fn discord_ipc_frame_round_trips_handshake_ping_pong_and_set_activity() {
+        const TEST_CLIENT_ID: &str = "1000000000000000000";
         let mut wire = Vec::new();
-        let hs = format!(r#"{{"v":1,"client_id":"{SLIMEVR_DISCORD_CLIENT_ID}"}}"#);
+        let hs = format!(r#"{{"v":1,"client_id":"{TEST_CLIENT_ID}"}}"#);
         write_ipc_frame(&mut wire, OP_HANDSHAKE, &hs).unwrap();
         let mut reader = Cursor::new(wire);
         let (op, val) = read_ipc_frame(&mut reader).unwrap();
         assert_eq!(op, OP_HANDSHAKE);
-        assert!(val.contains(SLIMEVR_DISCORD_CLIENT_ID));
+        assert!(val.contains(TEST_CLIENT_ID));
         assert!(val.contains(r#""v":1"#));
 
         struct MockPipe {
@@ -574,5 +608,30 @@ mod tests {
         assert!(err.to_string().contains("ERROR"));
         let payload2 = std::str::from_utf8(&err_pipe.writes[0][8..]).unwrap();
         assert!(payload2.contains(r#""state":"Using 3 trackers""#));
+    }
+
+    #[test]
+    fn unset_client_id_logs_once_and_does_not_spawn_worker() {
+        if configured_discord_client_id().is_some() {
+            return;
+        }
+        let logs = Arc::new(ServerLogBuffer::with_capacity(16));
+        let client = DiscordPresenceClient::new();
+        client.set_log_buffer(Some(Arc::clone(&logs)));
+        let activity = DiscordActivity {
+            state_text: "Using 5 trackers".into(),
+            large_image_text: "DangoFBT".into(),
+        };
+        client.set_activity(Some(activity.clone()));
+        client.set_activity(Some(activity));
+
+        assert!(client.active.lock().unwrap().is_none());
+        let entries = logs.snapshot();
+        let notices: Vec<_> = entries
+            .iter()
+            .filter(|e| e.source.as_ref() == "discord" && e.level == LogLevel::Info)
+            .collect();
+        assert_eq!(notices.len(), 1);
+        assert!(notices[0].message.contains(DANGOFBT_DISCORD_CLIENT_ID_ENV));
     }
 }

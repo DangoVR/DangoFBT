@@ -35,7 +35,11 @@ pub(super) fn discover_app_directory() -> Option<std::path::PathBuf> {
 pub(super) fn discover_maintenance_tools_launcher() -> Option<std::path::PathBuf> {
     let dir = discover_app_directory()?;
     let primary = format!("{}-Tools.cmd", env!("SLIMEVR_APP_NAME"));
-    for name in [primary.as_str(), "SlimeVR-Rust-Tools.cmd"] {
+    for name in [
+        primary.as_str(),
+        "DangoFBT-Tools.cmd",
+        "SlimeVR-Rust-Tools.cmd",
+    ] {
         let cand = dir.join(name);
         if cand.is_file() {
             return Some(cand);
@@ -393,7 +397,12 @@ pub(super) fn has_slimevr_udev_rules_in(dirs: &[&std::path::Path]) -> bool {
         for entry in entries.flatten() {
             let name = entry.file_name();
             let lower = name.to_string_lossy().to_ascii_lowercase();
-            if lower.contains("slimevr") && lower.ends_with(".rules") {
+            if (lower.contains("dangofbt")
+                || lower.contains("dangovr")
+                || lower.contains("slimevr")
+                || lower.contains("slimenrf"))
+                && lower.ends_with(".rules")
+            {
                 return true;
             }
         }

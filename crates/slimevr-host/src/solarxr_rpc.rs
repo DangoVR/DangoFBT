@@ -914,12 +914,13 @@ impl DriverPeer {
                         self.registry.register_driver(self.peer_id, name.to_owned());
                         self.bone_mask = bone_mask;
                         if self.allow_extensions {
-                            negotiated = extensions.negotiate(DriverExtensions::slimevr_rust(
+                            negotiated = DriverExtensions::dangofbt(
                                 DRIVER_EXT_FALLBACK_V1
                                     | solarxr::DRIVER_EXT_FALLBACK_SHORT_OCCLUSION
                                     | DRIVER_EXT_POSE_TIME_V1
                                     | solarxr::DRIVER_EXT_TRACKER_MODELS_V1,
-                            ));
+                            )
+                            .negotiate(extensions);
                         }
                         self.negotiated_extensions = negotiated;
                         self.last_pose_seq = 0;
@@ -1661,7 +1662,11 @@ fn is_own_virtual_tracker(hardware_id: &str, display_name: Option<&str>) -> bool
     hardware_id.starts_with("human://")
         || matches!(
             display_name,
-            Some("SlimeVR Virtual Tracker" | "SlimeVR-Rust Virtual Tracker")
+            Some(
+                "DangoFBT Virtual Tracker"
+                    | "SlimeVR Virtual Tracker"
+                    | "SlimeVR-Rust Virtual Tracker"
+            )
         )
 }
 
@@ -2712,6 +2717,7 @@ mod tests {
             config_dir: dir.clone(),
             udp_tracker_port: 0,
             solarxr_ws_port: None,
+            solarxr_ws_compat_port: None,
             enable_desktop_ipc: false,
             enable_hid: false,
             auto_allow_unknown_udp: false,
@@ -2780,6 +2786,7 @@ mod tests {
             config_dir: dir.clone(),
             udp_tracker_port: 0,
             solarxr_ws_port: None,
+            solarxr_ws_compat_port: None,
             enable_desktop_ipc: false,
             enable_hid: false,
             auto_allow_unknown_udp: false,
@@ -2839,6 +2846,7 @@ mod tests {
             config_dir: dir.clone(),
             udp_tracker_port: 0,
             solarxr_ws_port: None,
+            solarxr_ws_compat_port: None,
             enable_desktop_ipc: false,
             enable_hid: false,
             auto_allow_unknown_udp: false,
@@ -3270,7 +3278,8 @@ mod tests {
     #[test]
     fn linux_socket_path_falls_back_to_temp_dir_when_env_unset() {
         let config_dir = std::path::Path::new("/nonexistent/config");
-        if std::env::var_os("SLIMEVR_SOCKET_DIR").is_none()
+        if std::env::var_os("DANGOFBT_SOCKET_DIR").is_none()
+            && std::env::var_os("SLIMEVR_SOCKET_DIR").is_none()
             && std::env::var_os("PRESSURE_VESSEL_RUNTIME").is_none()
             && std::env::var_os("XDG_RUNTIME_DIR").is_none()
         {
@@ -3299,6 +3308,7 @@ mod tests {
             config_dir: dir.clone(),
             udp_tracker_port: 0,
             solarxr_ws_port: None,
+            solarxr_ws_compat_port: None,
             enable_desktop_ipc: false,
             enable_hid: false,
             auto_allow_unknown_udp: false,
@@ -3468,6 +3478,7 @@ mod tests {
             config_dir: dir.clone(),
             udp_tracker_port: 0,
             solarxr_ws_port: None,
+            solarxr_ws_compat_port: None,
             enable_desktop_ipc: false,
             enable_hid: false,
             auto_allow_unknown_udp: false,

@@ -1344,7 +1344,7 @@ fn build_handshake_request() -> Vec<u8> {
                 linear_velocity: true,
                 angular_velocity: true,
             }),
-            extensions: DriverExtensions::slimevr_rust(
+            extensions: DriverExtensions::dangofbt(
                 DRIVER_EXT_FALLBACK_V1
                     | solarxr::DRIVER_EXT_FALLBACK_SHORT_OCCLUSION
                     | DRIVER_EXT_POSE_TIME_V1
@@ -1518,7 +1518,7 @@ mod tests {
         assert_eq!(core.pending_models, None);
         send(
             &mut core,
-            handshake(DriverExtensions::slimevr_rust(
+            handshake(DriverExtensions::dangofbt(
                 solarxr::DRIVER_EXT_TRACKER_MODELS_V1,
             )),
         );
@@ -1762,7 +1762,7 @@ mod tests {
             reply_to: None,
             message: solarxr::DriverMessage::HandshakeResponse {
                 status: HandshakeStatus::Accepted,
-                extensions: DriverExtensions::slimevr_rust(DRIVER_EXT_POSE_TIME_V1),
+                extensions: DriverExtensions::dangofbt(DRIVER_EXT_POSE_TIME_V1),
             },
         }]);
         core.handle_server_bundle(&handshake);

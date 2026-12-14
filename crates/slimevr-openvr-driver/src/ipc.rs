@@ -1,18 +1,26 @@
-//! Cross-platform `AF_UNIX` client for SolarXR `SlimeVRRpc` with length-prefixed framing.
+//! Cross-platform `AF_UNIX` client for SolarXR desktop IPC (`DangoFBTRpc` / `SlimeVRRpc`) with length-prefixed framing.
 
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use slimevr_protocol::DESKTOP_IPC_SOCKET_NAME;
 use slimevr_protocol::ipc::{self, FrameDecoder};
+use slimevr_protocol::{DESKTOP_IPC_SOCKET_NAME, SLIMEVR_COMPAT_IPC_SOCKET_NAME};
 
-/// Returns candidate `SlimeVRRpc` socket paths in connection priority order.
+/// Returns candidate desktop IPC socket paths in connection priority order
+/// (primary `DangoFBTRpc` paths first, then compatibility `SlimeVRRpc` paths).
 #[must_use]
 pub fn candidate_socket_paths() -> Vec<PathBuf> {
-    if let Some(dir) = std::env::var_os("SLIMEVR_SOCKET_DIR").filter(|v| !v.is_empty()) {
-        return vec![PathBuf::from(dir).join(DESKTOP_IPC_SOCKET_NAME)];
+    if let Some(dir) = std::env::var_os("DANGOFBT_SOCKET_DIR")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("SLIMEVR_SOCKET_DIR").filter(|v| !v.is_empty()))
+    {
+        let dir = PathBuf::from(dir);
+        return vec![
+            dir.join(DESKTOP_IPC_SOCKET_NAME),
+            dir.join(SLIMEVR_COMPAT_IPC_SOCKET_NAME),
+        ];
     }
 
     let mut paths = Vec::new();
@@ -24,39 +32,74 @@ pub fn candidate_socket_paths() -> Vec<PathBuf> {
 
     #[cfg(unix)]
     {
-        if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
-            let runtime = PathBuf::from(dir);
+        let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from);
+        let home = std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from);
+        let data_home = std::env::var_os("XDG_DATA_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from);
+        let temp_dir = std::env::temp_dir();
+
+        // Primary DangoFBTRpc socket locations.
+        if let Some(runtime) = &runtime {
             push_unique(runtime.join(DESKTOP_IPC_SOCKET_NAME));
             #[cfg(target_os = "linux")]
             push_unique(
                 runtime
-                    .join("app/io.slimevr_rust.SlimeVR")
+                    .join("app/dev.dangovr.DangoFBT")
                     .join(DESKTOP_IPC_SOCKET_NAME),
             );
         }
         #[cfg(target_os = "linux")]
-        if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
-            let steam = PathBuf::from(home).join(".var/app/com.valvesoftware.Steam");
+        if let Some(home) = &home {
+            let steam = home.join(".var/app/com.valvesoftware.Steam");
             for config in [".config/openvr", "config/openvr"] {
                 push_unique(steam.join(config).join(DESKTOP_IPC_SOCKET_NAME));
             }
         }
-        if let Some(dir) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+        push_unique(temp_dir.join(DESKTOP_IPC_SOCKET_NAME));
+
+        // Compatibility SlimeVRRpc socket locations.
+        if let Some(runtime) = &runtime {
+            push_unique(runtime.join(SLIMEVR_COMPAT_IPC_SOCKET_NAME));
+            #[cfg(target_os = "linux")]
+            {
+                push_unique(
+                    runtime
+                        .join("app/dev.dangovr.DangoFBT")
+                        .join(SLIMEVR_COMPAT_IPC_SOCKET_NAME),
+                );
+                push_unique(
+                    runtime
+                        .join("app/io.slimevr_rust.SlimeVR")
+                        .join(SLIMEVR_COMPAT_IPC_SOCKET_NAME),
+                );
+            }
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(home) = &home {
+            let steam = home.join(".var/app/com.valvesoftware.Steam");
+            for config in [".config/openvr", "config/openvr"] {
+                push_unique(steam.join(config).join(SLIMEVR_COMPAT_IPC_SOCKET_NAME));
+            }
+        }
+        if let Some(dir) = &data_home {
             push_unique(
-                PathBuf::from(dir)
-                    .join("dev.slimevr.SlimeVR")
-                    .join(DESKTOP_IPC_SOCKET_NAME),
+                dir.join("dev.slimevr.SlimeVR")
+                    .join(SLIMEVR_COMPAT_IPC_SOCKET_NAME),
             );
-        } else if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+        } else if let Some(home) = &home {
             push_unique(
-                PathBuf::from(home)
-                    .join(".local")
+                home.join(".local")
                     .join("share")
                     .join("dev.slimevr.SlimeVR")
-                    .join(DESKTOP_IPC_SOCKET_NAME),
+                    .join(SLIMEVR_COMPAT_IPC_SOCKET_NAME),
             );
         }
-        push_unique(std::env::temp_dir().join(DESKTOP_IPC_SOCKET_NAME));
+        push_unique(temp_dir.join(SLIMEVR_COMPAT_IPC_SOCKET_NAME));
     }
 
     #[cfg(windows)]
@@ -66,14 +109,37 @@ pub fn candidate_socket_paths() -> Vec<PathBuf> {
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
             .filter(|dir| *dir != system_temp);
-        let dirs = temp.iter().chain(std::iter::once(&system_temp));
-        for dir in dirs.clone() {
+        let dirs: Vec<&Path> = temp
+            .iter()
+            .map(PathBuf::as_path)
+            .chain(std::iter::once(system_temp.as_path()))
+            .collect();
+
+        // Primary DangoFBTRpc socket locations.
+        for dir in &dirs {
             push_unique(dir.join(DESKTOP_IPC_SOCKET_NAME));
         }
-        for dir in dirs {
+        for dir in &dirs {
             push_unique(
                 dir.join(ipc::WINDOWS_IPC_FALLBACK_DIR)
                     .join(DESKTOP_IPC_SOCKET_NAME),
+            );
+        }
+
+        // Compatibility SlimeVRRpc socket locations.
+        for dir in &dirs {
+            push_unique(dir.join(SLIMEVR_COMPAT_IPC_SOCKET_NAME));
+        }
+        for dir in &dirs {
+            push_unique(
+                dir.join(ipc::WINDOWS_IPC_FALLBACK_DIR)
+                    .join(SLIMEVR_COMPAT_IPC_SOCKET_NAME),
+            );
+        }
+        for dir in &dirs {
+            push_unique(
+                dir.join(ipc::LEGACY_WINDOWS_IPC_FALLBACK_DIR)
+                    .join(SLIMEVR_COMPAT_IPC_SOCKET_NAME),
             );
         }
     }
@@ -375,5 +441,29 @@ mod windows_unix_socket {
                 closesocket(self.0);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn candidate_socket_paths_prioritize_dangofbt_before_slimevr_compat() {
+        let paths = candidate_socket_paths();
+        let primary_pos = paths
+            .iter()
+            .position(|p| p.file_name().and_then(|n| n.to_str()) == Some(DESKTOP_IPC_SOCKET_NAME))
+            .expect("primary DangoFBTRpc path must be present");
+        let compat_pos = paths
+            .iter()
+            .position(|p| {
+                p.file_name().and_then(|n| n.to_str()) == Some(SLIMEVR_COMPAT_IPC_SOCKET_NAME)
+            })
+            .expect("compat SlimeVRRpc path must be present");
+        assert!(
+            primary_pos < compat_pos,
+            "DangoFBTRpc must precede SlimeVRRpc: {paths:?}"
+        );
     }
 }

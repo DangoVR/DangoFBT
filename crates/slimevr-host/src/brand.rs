@@ -3,6 +3,9 @@
 //! Protocol-level compatibility identifiers (such as `SlimeVRRpc`, upstream `"slimevr"`
 //! OpenVR driver ID, UDP magic, and official hardware board names) remain fixed elsewhere.
 
+/// Organization / publisher name.
+pub const ORG_NAME: &str = "DangoVR";
+
 /// Human-readable application display name from `nsh.json`.
 pub const APP_NAME: &str = env!("SLIMEVR_APP_NAME");
 
@@ -16,7 +19,7 @@ pub const APP_VERSION: &str = env!("SLIMEVR_APP_VERSION");
 pub const BUNDLED_DRIVER_ID: &str = crate::steamvr_status::BUNDLED_DRIVER_ID;
 
 /// Companion SteamVR input bindings provider name.
-pub const BINDINGS_PROVIDER_NAME: &str = "slimevr-bindings-provider";
+pub const BINDINGS_PROVIDER_NAME: &str = "dangofbt-bindings-provider";
 
 /// Log filename written by the companion bindings provider.
-pub const BINDINGS_PROVIDER_LOG_FILE: &str = "slimevr-bindings-provider.log";
+pub const BINDINGS_PROVIDER_LOG_FILE: &str = "dangofbt-bindings-provider.log";

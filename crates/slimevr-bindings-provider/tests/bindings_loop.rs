@@ -272,8 +272,10 @@ fn resources_use_independent_app_key_and_materialize() {
     assert!(action_manifest.exists());
     let vrmanifest = std::fs::read_to_string(dir.join("manifest.vrmanifest")).unwrap();
     assert!(vrmanifest.contains(APP_KEY));
+    assert!(vrmanifest.contains("DangoFBT"));
     assert!(!vrmanifest.contains("3245490"));
     assert!(!vrmanifest.contains("dev.slimevr.BindingsProvider"));
+    assert!(!vrmanifest.contains("io.slimevr-rust.bindings-provider"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

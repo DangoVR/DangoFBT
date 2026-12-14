@@ -5,10 +5,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::Value;
 
-const DRIVER_NAME: &str = "slimevr_rust";
+const DRIVER_NAME: &str = "dangofbt";
+const LEGACY_DRIVER_NAME: &str = "slimevr_rust";
 const MANIFEST: &str = "driver.vrdrivermanifest";
-const OWNER_FILE: &str = ".slimevr-rust-flatpak";
-const OWNER: &[u8] = b"io.slimevr_rust.SlimeVR\n";
+const OWNER_FILE: &str = ".dangofbt-flatpak";
+const LEGACY_OWNER_FILE: &str = ".slimevr-rust-flatpak";
+const OWNER: &[u8] = b"dev.dangovr.DangoFBT\n";
+const LEGACY_OWNER: &[u8] = b"io.slimevr_rust.SlimeVR\n";
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 /// Repairs a host-visible driver copy and changes only its managed OpenVR registrations.
@@ -47,6 +50,7 @@ pub(super) fn reconcile(registry: &Path, source: &Path, register: bool) -> Resul
         .parent()
         .ok_or_else(|| format!("no parent for {}", registry.display()))?;
     let destination = directory.join(DRIVER_NAME);
+    let legacy_destination = directory.join(LEGACY_DRIVER_NAME);
     let destination_text = destination
         .to_str()
         .ok_or_else(|| format!("driver path is not UTF-8: {}", destination.display()))?;
@@ -62,7 +66,7 @@ pub(super) fn reconcile(registry: &Path, source: &Path, register: bool) -> Resul
             let Some(path) = value.as_str() else {
                 return true;
             };
-            if !is_managed(path, &destination) {
+            if !is_managed(path, &destination, &legacy_destination) {
                 return true;
             }
             if register && Path::new(path) == destination && !retained {
@@ -94,13 +98,39 @@ pub(super) fn reconcile(registry: &Path, source: &Path, register: bool) -> Resul
                 .map_err(|err| format!("write {}: {err}", registry.display()))
         })?;
     }
+    if register {
+        cleanup_legacy_flatpak_driver_dir(&legacy_destination);
+    }
     Ok(())
 }
 
-fn is_managed(path: &str, destination: &Path) -> bool {
+fn cleanup_legacy_flatpak_driver_dir(legacy_destination: &Path) {
+    let Ok(meta) = fs::symlink_metadata(legacy_destination) else {
+        return;
+    };
+    if !meta.is_dir() || meta.file_type().is_symlink() {
+        return;
+    }
+    let legacy_owner_path = legacy_destination.join(LEGACY_OWNER_FILE);
+    if matches!(
+        read_optional(&legacy_owner_path),
+        Ok(Some(bytes)) if bytes == LEGACY_OWNER
+    ) {
+        let _ = fs::remove_dir_all(legacy_destination);
+    }
+}
+
+fn is_managed(path: &str, destination: &Path, legacy_destination: &Path) -> bool {
     let path = Path::new(path);
     path == destination
+        || path == legacy_destination
+        || path == Path::new("/app/bin/drivers/dangofbt")
         || path == Path::new("/app/bin/drivers/slimevr_rust")
+        || (path.is_absolute()
+            && path.ends_with("files/bin/drivers/dangofbt")
+            && path
+                .components()
+                .any(|component| component.as_os_str() == "dev.dangovr.DangoFBT"))
         || (path.is_absolute()
             && path.ends_with("files/bin/drivers/slimevr_rust")
             && path
@@ -128,7 +158,7 @@ fn synchronize(source: &Path, destination: &Path) -> Result<(), String> {
             return Err(format!("driver directory required: {}", path.display()));
         }
     }
-    let library = source.join("bin/linux64/driver_slimevr_rust.so");
+    let library = source.join("bin/linux64/driver_dangofbt.so");
     if !fs::metadata(&library)
         .map_err(|err| format!("inspect {}: {err}", library.display()))?
         .is_file()
@@ -285,7 +315,7 @@ fn atomic_replace(
     write: impl FnOnce(&mut File) -> Result<(), String>,
 ) -> Result<(), String> {
     let temporary_path = path.with_file_name(format!(
-        ".slimevr-rust-{}-{}.tmp",
+        ".dangofbt-{}-{}.tmp",
         std::process::id(),
         NEXT_TEMP.fetch_add(1, Ordering::Relaxed),
     ));
@@ -345,17 +375,17 @@ mod tests {
                 NEXT_TEMP.fetch_add(1, Ordering::Relaxed),
             ));
             fs::create_dir(&root).unwrap();
-            let source = root.join("package/slimevr_rust");
+            let source = root.join("package/dangofbt");
             fs::create_dir_all(source.join("bin/linux64")).unwrap();
             fs::create_dir_all(source.join("resources/input")).unwrap();
             fs::create_dir_all(source.join("resources/icons")).unwrap();
             fs::write(
                 source.join(MANIFEST),
-                br#"{"name":"slimevr_rust","alwaysActivate":true}"#,
+                br#"{"name":"dangofbt","alwaysActivate":true}"#,
             )
             .unwrap();
             fs::write(
-                source.join("bin/linux64/driver_slimevr_rust.so"),
+                source.join("bin/linux64/driver_dangofbt.so"),
                 b"old driver image",
             )
             .unwrap();
@@ -464,7 +494,7 @@ mod tests {
         assert_eq!(fixture.read_registry(), expected);
         for name in [
             MANIFEST,
-            "bin/linux64/driver_slimevr_rust.so",
+            "bin/linux64/driver_dangofbt.so",
             "resources/input/profile.json",
             "resources/icons/tracker.png",
         ] {
@@ -512,7 +542,9 @@ mod tests {
         drivers.extend([
             json!(fixture.destination),
             json!(fixture.destination),
+            json!("/app/bin/drivers/dangofbt"),
             json!("/app/bin/drivers/slimevr_rust"),
+            json!("/var/lib/flatpak/app/dev.dangovr.DangoFBT/x86_64/stable/xyz/files/bin/drivers/dangofbt"),
             json!("/var/lib/flatpak/app/io.slimevr_rust.SlimeVR/x86_64/stable/abc/files/bin/drivers/slimevr_rust"),
             json!("/home/test/.local/share/flatpak/app/io.slimevr_rust.SlimeVR/x86_64/stable/def/files/bin/drivers/slimevr_rust"),
         ]);
@@ -548,12 +580,7 @@ mod tests {
             b"keep me"
         );
         assert_eq!(
-            fs::read(
-                fixture
-                    .destination
-                    .join("bin/linux64/driver_slimevr_rust.so")
-            )
-            .unwrap(),
+            fs::read(fixture.destination.join("bin/linux64/driver_dangofbt.so")).unwrap(),
             b"old driver image",
         );
     }
@@ -658,7 +685,7 @@ mod tests {
                 fs::write(&path, br#"{"name":"slimevr"}"#).unwrap();
                 path
             } else {
-                let path = fixture.source.join("bin/linux64/driver_slimevr_rust.so");
+                let path = fixture.source.join("bin/linux64/driver_dangofbt.so");
                 fs::remove_file(&path).unwrap();
                 path
             };
@@ -673,12 +700,7 @@ mod tests {
     #[test]
     fn copy_errors_name_the_path_and_do_not_add_a_registration() {
         let fixture = Fixture::new();
-        fs::create_dir_all(
-            fixture
-                .destination
-                .join("bin/linux64/driver_slimevr_rust.so"),
-        )
-        .unwrap();
+        fs::create_dir_all(fixture.destination.join("bin/linux64/driver_dangofbt.so")).unwrap();
         fs::copy(
             fixture.source.join(MANIFEST),
             fixture.destination.join(MANIFEST),
@@ -690,7 +712,7 @@ mod tests {
             error.contains(
                 fixture
                     .destination
-                    .join("bin/linux64/driver_slimevr_rust.so")
+                    .join("bin/linux64/driver_dangofbt.so")
                     .to_str()
                     .unwrap()
             ),
@@ -705,7 +727,7 @@ mod tests {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
         let fixture = Fixture::new();
-        let library_name = "bin/linux64/driver_slimevr_rust.so";
+        let library_name = "bin/linux64/driver_dangofbt.so";
         fs::set_permissions(
             fixture.source.join(library_name),
             Permissions::from_mode(0o755),
@@ -764,6 +786,56 @@ mod tests {
         assert_eq!(
             fs::read(fixture.destination.join(MANIFEST)).unwrap(),
             fs::read(fixture.source.join(MANIFEST)).unwrap(),
+        );
+    }
+
+    #[test]
+    fn migrates_legacy_flatpak_slimevr_rust_driver_and_respects_owner_marker() {
+        // 1. Legacy Flatpak-owned `slimevr_rust` directory is unregistered and removed on register,
+        //    while official `/opt/slimevr` is left untouched.
+        let fixture = Fixture::new();
+        let legacy_dir = fixture.registry.parent().unwrap().join(LEGACY_DRIVER_NAME);
+        fs::create_dir_all(&legacy_dir).unwrap();
+        fs::write(legacy_dir.join(LEGACY_OWNER_FILE), LEGACY_OWNER).unwrap();
+        fs::write(legacy_dir.join(MANIFEST), br#"{"name":"slimevr_rust"}"#).unwrap();
+        let mut value = fixture.read_registry();
+        value["external_drivers"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!(legacy_dir));
+        fixture.write_registry(value);
+
+        fixture.register();
+        assert_eq!(
+            fixture.read_registry()["external_drivers"],
+            json!(["/opt/slimevr", "/opt/another-driver", fixture.destination]),
+        );
+        assert!(
+            !legacy_dir.exists(),
+            "Flatpak-owned legacy slimevr_rust dir should be removed after migration"
+        );
+
+        // 2. Unowned `slimevr_rust` directory without `.slimevr-rust-flatpak` must NOT be deleted.
+        let unowned = Fixture::new();
+        let unowned_legacy_dir = unowned.registry.parent().unwrap().join(LEGACY_DRIVER_NAME);
+        fs::create_dir_all(&unowned_legacy_dir).unwrap();
+        fs::write(unowned_legacy_dir.join("keep.txt"), b"manual").unwrap();
+        let mut value = unowned.read_registry();
+        value["external_drivers"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!(unowned_legacy_dir));
+        unowned.write_registry(value);
+
+        unowned.register();
+        assert_eq!(
+            unowned.read_registry()["external_drivers"],
+            json!(["/opt/slimevr", "/opt/another-driver", unowned.destination]),
+        );
+        assert_eq!(
+            fs::read(unowned_legacy_dir.join("keep.txt")).unwrap(),
+            b"manual",
+            "legacy slimevr_rust dir without owner marker must remain untouched on disk"
         );
     }
 }

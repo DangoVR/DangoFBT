@@ -1,5 +1,5 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
-//! Standalone SteamVR Input bindings provider binary for SlimeVR-Rust.
+//! Standalone SteamVR Input bindings provider binary for DangoFBT.
 
 use std::env;
 use std::io::{self, Write};
@@ -136,10 +136,11 @@ where
     }
 
     let ipc_path = ipc_path.ok_or_else(|| {
-        "missing --ipc-path <path> (or SLIMEVR_IPC_PATH environment variable)".to_string()
+        "missing --ipc-path <path> (or DANGOFBT_IPC_PATH / SLIMEVR_IPC_PATH environment variable)"
+            .to_string()
     })?;
     let resources_dir =
-        resources_dir.unwrap_or_else(|| env::temp_dir().join("slimevr-rust-bindings-provider"));
+        resources_dir.unwrap_or_else(|| env::temp_dir().join("dangofbt-bindings-provider"));
 
     Ok(CliMode::RunProvider {
         ipc_path,
@@ -149,10 +150,11 @@ where
 }
 
 fn parse_args() -> Result<CliMode, String> {
-    parse_args_from(
-        env::args_os().skip(1),
-        env::var_os("SLIMEVR_IPC_PATH").map(PathBuf::from),
-    )
+    let env_ipc_path = env::var_os("DANGOFBT_IPC_PATH")
+        .filter(|v| !v.is_empty())
+        .or_else(|| env::var_os("SLIMEVR_IPC_PATH").filter(|v| !v.is_empty()))
+        .map(PathBuf::from);
+    parse_args_from(env::args_os().skip(1), env_ipc_path)
 }
 
 fn configure_app_key_env() {
@@ -237,7 +239,7 @@ fn main() -> ExitCode {
     let (transport, initially_connected) = match IpcClient::connect(&ipc_path) {
         Ok(client) => {
             log_info(&format!(
-                "Connected to SlimeVRRpc IPC ({})",
+                "Connected to DangoFBT IPC ({})",
                 ipc_path.display()
             ));
             (client, true)
@@ -277,7 +279,7 @@ mod tests {
                 "--manifest",
                 "/tmp/steamvr-app.vrmanifest",
                 "--app-key",
-                "io.slimevr-rust.server",
+                "dev.dangovr.dangofbt.server",
                 "--autolaunch",
                 "true",
             ],
@@ -288,7 +290,7 @@ mod tests {
             parsed,
             CliMode::ConfigureAutoLaunch {
                 manifest: Some(PathBuf::from("/tmp/steamvr-app.vrmanifest")),
-                app_key: "io.slimevr-rust.server".to_owned(),
+                app_key: "dev.dangovr.dangofbt.server".to_owned(),
                 enabled: true,
                 openvr_lib: None,
             }
@@ -301,10 +303,18 @@ mod tests {
 
     #[test]
     fn parses_provider_cli_arguments() {
-        let parsed = parse_args_from(["--ipc-path", "/tmp/SlimeVRRpc"], None).unwrap();
+        let parsed = parse_args_from(["--ipc-path", "/tmp/DangoFBTRpc"], None).unwrap();
         match parsed {
-            CliMode::RunProvider { ipc_path, .. } => {
-                assert_eq!(ipc_path, PathBuf::from("/tmp/SlimeVRRpc"));
+            CliMode::RunProvider {
+                ipc_path,
+                resources_dir,
+                ..
+            } => {
+                assert_eq!(ipc_path, PathBuf::from("/tmp/DangoFBTRpc"));
+                assert_eq!(
+                    resources_dir.file_name().and_then(|n| n.to_str()),
+                    Some("dangofbt-bindings-provider")
+                );
             }
             CliMode::ConfigureAutoLaunch { .. } => panic!("unexpected configure mode"),
         }

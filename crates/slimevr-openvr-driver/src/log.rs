@@ -13,7 +13,7 @@ pub const LOG_INFO: u8 = 2;
 pub const LOG_WARN: u8 = 3;
 pub const LOG_ERROR: u8 = 4;
 
-/// Thread-safe driver logger writing to `slimevr-rust-openvr-driver.log`.
+/// Thread-safe driver logger writing to `dangofbt-openvr-driver.log`.
 pub struct DriverLogger {
     file: Mutex<Option<File>>,
 }
@@ -25,7 +25,7 @@ impl std::fmt::Debug for DriverLogger {
 }
 
 impl DriverLogger {
-    /// Opens the default driver log file (`<config_dir>/logs/slimevr-rust-openvr-driver.log`).
+    /// Opens the default driver log file (`<config_dir>/logs/dangofbt-openvr-driver.log`).
     #[must_use]
     pub fn open_default() -> Self {
         let file = default_log_dir().and_then(|dir| {
@@ -33,7 +33,7 @@ impl DriverLogger {
             OpenOptions::new()
                 .create(true)
                 .append(true)
-                .open(dir.join("slimevr-rust-openvr-driver.log"))
+                .open(dir.join("dangofbt-openvr-driver.log"))
                 .ok()
         });
         Self {
@@ -60,14 +60,17 @@ impl DriverLogger {
 }
 
 fn default_log_dir() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("SLIMEVR_CONFIG_DIR").filter(|v| !v.is_empty()) {
+    if let Some(dir) = std::env::var_os("DANGOFBT_CONFIG_DIR")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("SLIMEVR_CONFIG_DIR").filter(|v| !v.is_empty()))
+    {
         return Some(PathBuf::from(dir).join("logs"));
     }
     #[cfg(windows)]
     {
         std::env::var_os("APPDATA")
             .filter(|v| !v.is_empty())
-            .map(|dir| PathBuf::from(dir).join("slimevr-rust").join("logs"))
+            .map(|dir| PathBuf::from(dir).join("dangofbt").join("logs"))
     }
     #[cfg(not(windows))]
     {
@@ -79,7 +82,7 @@ fn default_log_dir() -> Option<PathBuf> {
                     .filter(|v| !v.is_empty())
                     .map(|home| PathBuf::from(home).join(".config"))
             })?;
-        Some(base.join("slimevr-rust").join("logs"))
+        Some(base.join("dangofbt").join("logs"))
     }
 }
 

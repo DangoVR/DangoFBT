@@ -1,4 +1,4 @@
-//! Lifecycle supervision for the standalone `slimevr-bindings-provider` companion process.
+//! Lifecycle supervision for the standalone `dangofbt-bindings-provider` companion process.
 //!
 //! Launches at most one packaged child when desktop IPC and SteamVR integration are enabled
 //! and `vrserver` is running, passes `RunningServer::ipc_path()`, stops and reaps the child
@@ -23,10 +23,10 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Executable basename of the standalone bindings provider binary.
 #[cfg(windows)]
-pub const BINDINGS_PROVIDER_BIN_NAME: &str = "slimevr-bindings-provider.exe";
+pub const BINDINGS_PROVIDER_BIN_NAME: &str = "dangofbt-bindings-provider.exe";
 /// Executable basename of the standalone bindings provider binary.
 #[cfg(not(windows))]
-pub const BINDINGS_PROVIDER_BIN_NAME: &str = "slimevr-bindings-provider";
+pub const BINDINGS_PROVIDER_BIN_NAME: &str = "dangofbt-bindings-provider";
 
 /// Current lifecycle state of the bindings provider companion process.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,11 +66,15 @@ impl Default for BindingsProviderHealth {
     }
 }
 
-/// Discovers the packaged `slimevr-bindings-provider` executable from `SLIMEVR_BINDINGS_PROVIDER_BIN`
+/// Discovers the packaged `dangofbt-bindings-provider` executable from
+/// `DANGOFBT_BINDINGS_PROVIDER_BIN` / `SLIMEVR_BINDINGS_PROVIDER_BIN`
 /// or alongside the current executable.
 #[must_use]
 pub fn discover_bindings_provider_binary() -> Option<PathBuf> {
-    if let Some(override_path) = std::env::var_os("SLIMEVR_BINDINGS_PROVIDER_BIN") {
+    if let Some(override_path) = std::env::var_os("DANGOFBT_BINDINGS_PROVIDER_BIN")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("SLIMEVR_BINDINGS_PROVIDER_BIN").filter(|v| !v.is_empty()))
+    {
         let path = PathBuf::from(override_path);
         if path.is_file() {
             return Some(path);
@@ -340,7 +344,7 @@ impl BindingsProviderSupervisor {
                 if let Some(logs) = &self.logs {
                     if let Some(stdout) = child.stdout.take() {
                         spawn_log_reader(
-                            "slimevr-bp-stdout",
+                            "dangofbt-bp-stdout",
                             stdout,
                             LogLevel::Info,
                             Arc::clone(logs),
@@ -348,7 +352,7 @@ impl BindingsProviderSupervisor {
                     }
                     if let Some(stderr) = child.stderr.take() {
                         spawn_log_reader(
-                            "slimevr-bp-stderr",
+                            "dangofbt-bp-stderr",
                             stderr,
                             LogLevel::Error,
                             Arc::clone(logs),

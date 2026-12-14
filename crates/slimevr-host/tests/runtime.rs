@@ -50,6 +50,7 @@ impl TempDir {
             config_dir: self.0.clone(),
             udp_tracker_port: 0,
             solarxr_ws_port: None,
+            solarxr_ws_compat_port: None,
             enable_desktop_ipc: false,
             enable_hid: false,
             auto_allow_unknown_udp: true,
@@ -2503,4 +2504,318 @@ fn keep_output_on_exit_handoff_consumed_once_and_restores_staggered_hid_trackers
         );
         server.shutdown().unwrap();
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn desktop_ipc_dual_listener_serves_primary_and_compat_and_handles_occupied_or_disabled() {
+    use slimevr_protocol::ipc;
+    use std::os::unix::net::{UnixListener, UnixStream};
+
+    const CHILD_MODE: &str = "DANGOFBT_IPC_DUAL_TEST_MODE";
+
+    fn read_bundle(stream: &mut impl Read) -> Vec<u8> {
+        let mut header = [0; 4];
+        stream.read_exact(&mut header).unwrap();
+        let len = u32::from_le_bytes(header) as usize;
+        assert!((4..=ipc::DESKTOP_IPC_MAX_FRAME_BYTES).contains(&len));
+        let mut payload = vec![0; len - 4];
+        stream.read_exact(&mut payload).unwrap();
+        payload
+    }
+
+    fn write_bundle(stream: &mut impl Write, payload: &[u8]) {
+        let mut frame = Vec::new();
+        ipc::encode(payload, &mut frame).unwrap();
+        stream.write_all(&frame).unwrap();
+    }
+
+    fn connect_unix(path: &std::path::Path) -> UnixStream {
+        let stream = UnixStream::connect(path).unwrap();
+        stream.set_read_timeout(Some(TIMEOUT)).unwrap();
+        stream.set_write_timeout(Some(TIMEOUT)).unwrap();
+        stream
+    }
+
+    match std::env::var(CHILD_MODE).ok().as_deref() {
+        None => {
+            for mode in ["dual", "occupied", "disabled"] {
+                let sock_dir = TempDir::new();
+                let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+                cmd.args([
+                    "--exact",
+                    "desktop_ipc_dual_listener_serves_primary_and_compat_and_handles_occupied_or_disabled",
+                    "--nocapture",
+                ])
+                .env(CHILD_MODE, mode)
+                .env("DANGOFBT_SOCKET_DIR", sock_dir.path())
+                .env_remove("SLIMEVR_SOCKET_DIR")
+                .env_remove("DANGOFBT_DISABLE_SLIMEVR_IPC_COMPAT");
+                if mode == "disabled" {
+                    cmd.env("DANGOFBT_DISABLE_SLIMEVR_IPC_COMPAT", "1");
+                }
+                let output = cmd.output().unwrap();
+                assert!(
+                    output.status.success(),
+                    "dual IPC child mode '{mode}' failed:\n{}\n{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr),
+                );
+            }
+        }
+        Some("dual") => {
+            let dir = TempDir::new();
+            let server = RunningServer::start(HostOptions {
+                enable_desktop_ipc: true,
+                ..dir.options()
+            })
+            .unwrap();
+            let primary_path = server.ipc_path().unwrap().to_owned();
+            let compat_path = server
+                .ipc_compat_path()
+                .expect("compat SlimeVRRpc listener should be active")
+                .to_owned();
+            assert_eq!(
+                primary_path.file_name().and_then(|n| n.to_str()),
+                Some(slimevr_protocol::DESKTOP_IPC_SOCKET_NAME)
+            );
+            assert_eq!(
+                compat_path.file_name().and_then(|n| n.to_str()),
+                Some(slimevr_protocol::SLIMEVR_COMPAT_IPC_SOCKET_NAME)
+            );
+
+            // Connect one client to primary DangoFBTRpc and one to compat SlimeVRRpc.
+            let mut primary_client = connect_unix(&primary_path);
+            let mut compat_client = connect_unix(&compat_path);
+            let _ = read_bundle(&mut primary_client);
+            let _ = read_bundle(&mut compat_client);
+
+            // Both endpoints serve SolarXR RPC heartbeats.
+            write_bundle(&mut primary_client, &wire_fixture(HEARTBEAT_REWRITE));
+            assert_heartbeat(&read_bundle(&mut primary_client), WireVersion::Rewrite);
+            write_bundle(&mut compat_client, &wire_fixture(HEARTBEAT_LEGACY));
+            assert_heartbeat(&read_bundle(&mut compat_client), WireVersion::Legacy);
+
+            // Both endpoints share the same DriverRegistry: duplicate driver name on compat is rejected.
+            let hs = solarxr::encode_driver_requests(&[solarxr::DriverIncoming {
+                tx_id: Some(1),
+                message: solarxr::DriverRequest::HandshakeRequest {
+                    driver_name: "SteamVR",
+                    bone_mask: None,
+                    extensions: solarxr::DriverExtensions::dangofbt(
+                        solarxr::DRIVER_EXT_FALLBACK_V1,
+                    ),
+                },
+            }]);
+            write_bundle(&mut primary_client, &hs);
+            let reply1 =
+                solarxr::decode_driver_messages(&read_bundle(&mut primary_client)).unwrap();
+            assert!(matches!(
+                reply1[0].message,
+                solarxr::DecodedDriverMessage::HandshakeResponse {
+                    status: solarxr::HandshakeStatus::Accepted,
+                    ..
+                }
+            ));
+
+            write_bundle(&mut compat_client, &hs);
+            let reply2 = solarxr::decode_driver_messages(&read_bundle(&mut compat_client)).unwrap();
+            assert!(matches!(
+                reply2[0].message,
+                solarxr::DecodedDriverMessage::HandshakeResponse {
+                    status: solarxr::HandshakeStatus::RejectedDuplicate,
+                    ..
+                }
+            ));
+
+            server.shutdown().unwrap();
+            assert!(!primary_path.exists());
+            assert!(!compat_path.exists());
+        }
+        Some("occupied") => {
+            let dir = TempDir::new();
+            let compat_path = slimevr_host::desktop_ipc_compat_socket_path(dir.path());
+            let _foreign = UnixListener::bind(&compat_path).unwrap();
+
+            let server = RunningServer::start(HostOptions {
+                enable_desktop_ipc: true,
+                ..dir.options()
+            })
+            .unwrap();
+            let primary_path = server.ipc_path().unwrap().to_owned();
+            assert!(
+                server.ipc_compat_path().is_none(),
+                "occupied SlimeVRRpc should not fail startup and should leave compat_path None"
+            );
+
+            let mut client = connect_unix(&primary_path);
+            let _ = read_bundle(&mut client);
+            write_bundle(&mut client, &wire_fixture(HEARTBEAT_REWRITE));
+            assert_heartbeat(&read_bundle(&mut client), WireVersion::Rewrite);
+
+            server.shutdown().unwrap();
+            assert!(!primary_path.exists());
+            assert!(
+                compat_path.exists(),
+                "shutdown must never unlink a foreign SlimeVRRpc socket"
+            );
+        }
+        Some("disabled") => {
+            let dir = TempDir::new();
+            let compat_path = slimevr_host::desktop_ipc_compat_socket_path(dir.path());
+            let server = RunningServer::start(HostOptions {
+                enable_desktop_ipc: true,
+                ..dir.options()
+            })
+            .unwrap();
+            assert!(server.ipc_path().is_some());
+            assert!(server.ipc_compat_path().is_none());
+            assert!(!compat_path.exists());
+            server.shutdown().unwrap();
+        }
+        Some(other) => panic!("unexpected mode: {other}"),
+    }
+}
+
+#[test]
+fn solarxr_ws_dual_port_serves_both_shares_driver_registry_and_ignores_compat_addr_in_use() {
+    use std::net::TcpListener;
+
+    const UPGRADE: &[u8] = b"GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n\
+        Connection: keep-alive, Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+        Sec-WebSocket-Version: 13\r\n\r\n";
+    const MASK: [u8; 4] = [0x37, 0xfa, 0x21, 0x3d];
+
+    fn send_ws_binary(stream: &mut BufReader<TcpStream>, payload: &[u8]) {
+        let mut out = Vec::with_capacity(payload.len() + 14);
+        out.push(0x82);
+        let len = payload.len();
+        match len {
+            0..=125 => out.push(0x80 | len as u8),
+            126..=65_535 => {
+                out.push(0xfe);
+                out.extend_from_slice(&(len as u16).to_be_bytes());
+            }
+            _ => {
+                out.push(0xff);
+                out.extend_from_slice(&(len as u64).to_be_bytes());
+            }
+        }
+        out.extend_from_slice(&MASK);
+        out.extend(
+            payload
+                .iter()
+                .enumerate()
+                .map(|(i, byte)| byte ^ MASK[i % 4]),
+        );
+        stream.get_mut().write_all(&out).unwrap();
+    }
+
+    fn connect_ws(addr: SocketAddr) -> BufReader<TcpStream> {
+        let mut stream = connect_tcp(addr);
+        stream.write_all(UPGRADE).unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut response = String::new();
+        loop {
+            let start = response.len();
+            assert_ne!(reader.read_line(&mut response).unwrap(), 0);
+            if &response[start..] == "\r\n" {
+                break;
+            }
+        }
+        assert!(response.starts_with("HTTP/1.1 101 Switching Protocols\r\n"));
+        reader
+    }
+
+    fn read_ws_binary(stream: &mut BufReader<TcpStream>) -> Vec<u8> {
+        let mut header = [0; 2];
+        stream.read_exact(&mut header).unwrap();
+        assert_eq!(header[0], 0x82);
+        let len = match header[1] {
+            len @ 0..=125 => u64::from(len),
+            126 => {
+                let mut len = [0; 2];
+                stream.read_exact(&mut len).unwrap();
+                u64::from(u16::from_be_bytes(len))
+            }
+            127 => {
+                let mut len = [0; 8];
+                stream.read_exact(&mut len).unwrap();
+                u64::from_be_bytes(len)
+            }
+            other => panic!("unexpected ws len byte: {other}"),
+        };
+        let mut data = vec![0; len as usize];
+        stream.read_exact(&mut data).unwrap();
+        data
+    }
+
+    // 1. Both primary and compat WS ports bind, serve requests, and share DriverRegistry.
+    let dir = TempDir::new();
+    let server = RunningServer::start(HostOptions {
+        solarxr_ws_port: Some(0),
+        solarxr_ws_compat_port: Some(0),
+        ..dir.options()
+    })
+    .unwrap();
+    let primary_addr = server.solarxr_ws_addr().expect("primary WS bound");
+    let compat_addr = server.solarxr_ws_compat_addr().expect("compat WS bound");
+    assert_ne!(primary_addr.port(), compat_addr.port());
+
+    let mut primary_ws = connect_ws(primary_addr);
+    let mut compat_ws = connect_ws(compat_addr);
+    send_ws_binary(&mut primary_ws, &wire_fixture(HEARTBEAT_REWRITE));
+    assert_heartbeat(&read_ws_binary(&mut primary_ws), WireVersion::Rewrite);
+    send_ws_binary(&mut compat_ws, &wire_fixture(HEARTBEAT_LEGACY));
+    assert_heartbeat(&read_ws_binary(&mut compat_ws), WireVersion::Legacy);
+
+    let hs = solarxr::encode_driver_requests(&[solarxr::DriverIncoming {
+        tx_id: Some(1),
+        message: solarxr::DriverRequest::HandshakeRequest {
+            driver_name: "Monado",
+            bone_mask: None,
+            extensions: solarxr::DriverExtensions::NONE,
+        },
+    }]);
+    send_ws_binary(&mut primary_ws, &hs);
+    let accepted = solarxr::decode_driver_messages(&read_ws_binary(&mut primary_ws)).unwrap();
+    assert!(matches!(
+        accepted[0].message,
+        solarxr::DecodedDriverMessage::HandshakeResponse {
+            status: solarxr::HandshakeStatus::Accepted,
+            ..
+        }
+    ));
+
+    send_ws_binary(&mut compat_ws, &hs);
+    let dup = solarxr::decode_driver_messages(&read_ws_binary(&mut compat_ws)).unwrap();
+    assert!(matches!(
+        dup[0].message,
+        solarxr::DecodedDriverMessage::HandshakeResponse {
+            status: solarxr::HandshakeStatus::RejectedDuplicate,
+            ..
+        }
+    ));
+    server.shutdown().unwrap();
+
+    // 2. If compat WS port is already occupied (AddrInUse), startup still succeeds on primary.
+    let blocker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let occupied_port = blocker.local_addr().unwrap().port();
+    let dir2 = TempDir::new();
+    let server2 = RunningServer::start(HostOptions {
+        solarxr_ws_port: Some(0),
+        solarxr_ws_compat_port: Some(occupied_port),
+        ..dir2.options()
+    })
+    .unwrap();
+    let primary_addr2 = server2.solarxr_ws_addr().expect("primary WS bound");
+    assert!(
+        server2.solarxr_ws_compat_addr().is_none(),
+        "occupied compat WS port must be skipped without failing startup"
+    );
+    let mut primary_ws2 = connect_ws(primary_addr2);
+    send_ws_binary(&mut primary_ws2, &wire_fixture(HEARTBEAT_REWRITE));
+    assert_heartbeat(&read_ws_binary(&mut primary_ws2), WireVersion::Rewrite);
+    server2.shutdown().unwrap();
+    drop(blocker);
 }

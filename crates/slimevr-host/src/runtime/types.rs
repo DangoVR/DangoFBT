@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use slimevr_domain::{CommandError, CommandReceipt};
-use slimevr_protocol::{DEFAULT_SOLARXR_WS_PORT, DEFAULT_UDP_TRACKER_PORT};
+use slimevr_protocol::{
+    DEFAULT_SOLARXR_WS_PORT, DEFAULT_UDP_TRACKER_PORT, SLIMEVR_COMPAT_SOLARXR_WS_PORT,
+};
 
 /// Upper bound on a temporary Wi-Fi device pairing window.
 pub const WIFI_DISCOVERY_WINDOW: Duration = Duration::from_secs(5);
@@ -200,6 +202,8 @@ pub struct HostOptions {
     pub config_dir: PathBuf,
     pub udp_tracker_port: u16,
     pub solarxr_ws_port: Option<u16>,
+    /// Optional legacy SlimeVR-compatible SolarXR WebSocket port (e.g. `21110`), bound non-fatally.
+    pub solarxr_ws_compat_port: Option<u16>,
     pub enable_desktop_ipc: bool,
     /// Discover and stream SlimeNRF USB receivers when built with HID support.
     pub enable_hid: bool,
@@ -207,7 +211,7 @@ pub struct HostOptions {
     pub auto_allow_unknown_udp: bool,
     /// Advertise the default VRChat OSC input using OSCQuery HTTP and mDNS.
     pub enable_oscquery: bool,
-    /// Auto-start `slimevr-bindings-provider` while SteamVR is running.
+    /// Auto-start `dangofbt-bindings-provider` while SteamVR is running.
     pub bindings_provider_auto_start: bool,
     /// Bind runtime network listeners to loopback only (used in automated tests).
     pub bind_loopback_only: bool,
@@ -221,6 +225,7 @@ impl HostOptions {
             config_dir,
             udp_tracker_port: DEFAULT_UDP_TRACKER_PORT,
             solarxr_ws_port: Some(DEFAULT_SOLARXR_WS_PORT),
+            solarxr_ws_compat_port: Some(SLIMEVR_COMPAT_SOLARXR_WS_PORT),
             enable_desktop_ipc: true,
             enable_hid: true,
             auto_allow_unknown_udp: true,

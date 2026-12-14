@@ -46,6 +46,9 @@ struct BoundEndpoints {
     udp_addr: SocketAddr,
     solarxr_ws: Option<TcpListener>,
     solarxr_ws_addr: Option<SocketAddr>,
+    solarxr_ws_compat: Option<TcpListener>,
+    solarxr_ws_compat_addr: Option<SocketAddr>,
+    solarxr_ws_compat_error: Option<(u16, String)>,
     ipc: Option<bridges::DesktopIpc>,
     bind_loopback_only: bool,
     udp_port_pinned: bool,
@@ -80,8 +83,9 @@ fn bind_network_endpoints(
     options: &HostOptions,
     snapshot: &PersistentSnapshot,
 ) -> HostResult<BoundEndpoints> {
-    let bind_loopback_only =
-        options.bind_loopback_only || std::env::var_os("SLIMEVR_BIND_LOOPBACK").is_some();
+    let bind_loopback_only = options.bind_loopback_only
+        || std::env::var_os("DANGOFBT_BIND_LOOPBACK").is_some()
+        || std::env::var_os("SLIMEVR_BIND_LOOPBACK").is_some();
     let bind_host = if bind_loopback_only {
         "127.0.0.1"
     } else {
@@ -89,6 +93,7 @@ fn bind_network_endpoints(
     };
     let udp_port_pinned = options.udp_tracker_port == 0
         || options.udp_tracker_port != DEFAULT_UDP_TRACKER_PORT
+        || std::env::var_os("DANGOFBT_UDP_PORT").is_some()
         || std::env::var_os("SLIMEVR_UDP_PORT").is_some();
     let initial_udp_port = if udp_port_pinned {
         options.udp_tracker_port
@@ -121,6 +126,26 @@ fn bind_network_endpoints(
             })
         })
         .transpose()?;
+    let ws_compat_disabled =
+        std::env::var_os("DANGOFBT_DISABLE_SLIMEVR_WS_COMPAT").is_some_and(|val| !val.is_empty());
+    let (solarxr_ws_compat, solarxr_ws_compat_addr, solarxr_ws_compat_error) =
+        if !ws_compat_disabled
+            && let Some(primary_port) = options.solarxr_ws_port
+            && let Some(compat_port) = options.solarxr_ws_compat_port
+            && (compat_port == 0
+                || (compat_port != primary_port
+                    && solarxr_ws_addr.is_none_or(|addr| addr.port() != compat_port)))
+        {
+            match bridges::bind_tcp(compat_port, bind_loopback_only) {
+                Ok(listener) => match listener.local_addr() {
+                    Ok(addr) => (Some(listener), Some(addr), None),
+                    Err(err) => (None, None, Some((compat_port, err.to_string()))),
+                },
+                Err(err) => (None, None, Some((compat_port, err.to_string()))),
+            }
+        } else {
+            (None, None, None)
+        };
     let ipc = options
         .enable_desktop_ipc
         .then(|| {
@@ -140,6 +165,9 @@ fn bind_network_endpoints(
         udp_addr,
         solarxr_ws,
         solarxr_ws_addr,
+        solarxr_ws_compat,
+        solarxr_ws_compat_addr,
+        solarxr_ws_compat_error,
         ipc,
         bind_loopback_only,
         udp_port_pinned,
@@ -172,6 +200,19 @@ fn log_startup_banner(
     if let Some(ws_addr) = endpoints.solarxr_ws_addr {
         logs.info("solarxr-ws", format!("Listening on {ws_addr}"));
     }
+    if let Some(compat_addr) = endpoints.solarxr_ws_compat_addr {
+        logs.info(
+            "solarxr-ws",
+            format!("Listening on SlimeVR compat {compat_addr}"),
+        );
+    } else if let Some((port, err)) = &endpoints.solarxr_ws_compat_error {
+        logs.info(
+            "solarxr-ws",
+            format!(
+                "SlimeVR compat WebSocket port {port} unavailable ({err}); continuing on primary port"
+            ),
+        );
+    }
     if let Some(ipc) = &endpoints.ipc {
         #[cfg(windows)]
         {
@@ -190,6 +231,21 @@ fn log_startup_banner(
             "desktop-ipc",
             format!("Listening on {}", ipc.path().display()),
         );
+        if let Some(compat_path) = ipc.compat_path() {
+            logs.info(
+                "desktop-ipc",
+                format!("Listening on SlimeVR compat {}", compat_path.display()),
+            );
+        } else if let Some(err) = ipc.compat_error() {
+            let compat = bridges::desktop_ipc_compat_socket_path(config_dir);
+            logs.info(
+                "desktop-ipc",
+                format!(
+                    "SlimeVR compat IPC {} unavailable ({err}); continuing on primary socket",
+                    compat.display()
+                ),
+            );
+        }
     }
 }
 
@@ -269,7 +325,9 @@ pub struct RunningServer {
     pub(super) handle: EngineHandle,
     udp_addr: SocketAddr,
     solarxr_ws_addr: Option<SocketAddr>,
+    solarxr_ws_compat_addr: Option<SocketAddr>,
     ipc_path: Option<PathBuf>,
+    ipc_compat_path: Option<PathBuf>,
     workers: Vec<Worker>,
 }
 
@@ -382,8 +440,13 @@ impl RunningServer {
             handle,
             udp_addr: endpoints.udp_addr,
             solarxr_ws_addr: endpoints.solarxr_ws_addr,
+            solarxr_ws_compat_addr: endpoints.solarxr_ws_compat_addr,
             ipc_path: endpoints.ipc.as_ref().map(|ipc| ipc.path().to_owned()),
-            workers: Vec::with_capacity(9 + usize::from(enable_hid)),
+            ipc_compat_path: endpoints
+                .ipc
+                .as_ref()
+                .and_then(|ipc| ipc.compat_path().map(Path::to_path_buf)),
+            workers: Vec::with_capacity(10 + usize::from(enable_hid)),
         };
         if let Some(worker) = autobone_worker {
             server.workers.push(worker);
@@ -396,6 +459,7 @@ impl RunningServer {
             pose,
             endpoints.udp,
             endpoints.solarxr_ws,
+            endpoints.solarxr_ws_compat,
             endpoints.ipc,
             enable_hid,
         )?;
@@ -415,6 +479,7 @@ impl RunningServer {
         pose: PosePool,
         udp: UdpSocket,
         solarxr_ws: Option<TcpListener>,
+        solarxr_ws_compat: Option<TcpListener>,
         ipc: Option<bridges::DesktopIpc>,
         enable_hid: bool,
     ) -> HostResult<()> {
@@ -448,7 +513,7 @@ impl RunningServer {
             pending_replies: Vec::new(),
         };
         self.spawn_core_workers(store, jobs, core, solver, recorder)?;
-        self.spawn_transport_workers(udp, forgotten_devices, ipc, solarxr_ws)?;
+        self.spawn_transport_workers(udp, forgotten_devices, ipc, solarxr_ws, solarxr_ws_compat)?;
         self.spawn_supervisor_and_observers(options, snapshot, bridge_changes, enable_hid)?;
         Ok(())
     }
@@ -476,6 +541,7 @@ impl RunningServer {
         forgotten_devices: Receiver<Box<str>>,
         ipc: Option<bridges::DesktopIpc>,
         solarxr_ws: Option<TcpListener>,
+        solarxr_ws_compat: Option<TcpListener>,
     ) -> HostResult<()> {
         let udp_ingress = self.mint_ingress(TransportOrigin::Udp);
         let udp_control = Arc::clone(&self.handle.inner.control);
@@ -501,6 +567,22 @@ impl RunningServer {
             self.spawn("slimevr-solarxr-ws", move || {
                 solarxr_ws::run(ws, &control, &engine, driver_ingress, driver_registry)
                     .map_err(Into::into)
+            })?;
+        }
+        if let Some(ws_compat) = solarxr_ws_compat {
+            let control = Arc::clone(&self.handle.inner.control);
+            let engine = self.handle();
+            let driver_ingress = self.mint_ingress(TransportOrigin::Driver);
+            let driver_registry = Arc::clone(&driver_registry);
+            self.spawn("dangofbt-solarxr-ws-compat", move || {
+                solarxr_ws::run(
+                    ws_compat,
+                    &control,
+                    &engine,
+                    driver_ingress,
+                    driver_registry,
+                )
+                .map_err(Into::into)
             })?;
         }
         Ok(())
@@ -537,6 +619,7 @@ impl RunningServer {
         #[cfg(not(feature = "hid"))]
         let _ = enable_hid;
         if options.enable_desktop_ipc
+            && std::env::var_os("DANGOFBT_DISABLE_HOST_CHECKLIST").is_none()
             && std::env::var_os("SLIMEVR_DISABLE_HOST_CHECKLIST").is_none()
         {
             let engine = self.handle();
@@ -578,6 +661,12 @@ impl RunningServer {
         self.solarxr_ws_addr
     }
 
+    /// Returns the legacy SlimeVR-compatible SolarXR WebSocket listener address when bound.
+    #[must_use]
+    pub const fn solarxr_ws_compat_addr(&self) -> Option<SocketAddr> {
+        self.solarxr_ws_compat_addr
+    }
+
     /// Returns the OSCQuery HTTP listener address when enabled.
     #[must_use]
     pub fn oscquery_addr(&self) -> Option<SocketAddr> {
@@ -589,10 +678,16 @@ impl RunningServer {
             .expect("OSCQuery address lock poisoned")
     }
 
-    /// The bound `SlimeVRRpc` path, when desktop IPC is enabled.
+    /// The bound primary `DangoFBTRpc` path, when desktop IPC is enabled.
     #[must_use]
     pub fn ipc_path(&self) -> Option<&Path> {
         self.ipc_path.as_deref()
+    }
+
+    /// The bound legacy `SlimeVRRpc` compatibility path, when desktop IPC compat is active.
+    #[must_use]
+    pub fn ipc_compat_path(&self) -> Option<&Path> {
+        self.ipc_compat_path.as_deref()
     }
 
     /// Adds a VRChat input listener and pose sender. Returns the bound input address.

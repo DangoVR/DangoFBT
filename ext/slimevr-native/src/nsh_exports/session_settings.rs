@@ -33,10 +33,10 @@ use super::formatters::{
     parse_routing_output, profile_is_user, routing_cell_str, vrc_warning_json,
 };
 use super::media_storage::{
-    CUSTOM_SOUND_SLOTS, MAX_CUSTOM_SOUND_BYTES, MAX_VRM_LIBRARY_ENTRIES, VRM_LIBRARY_LOCK,
-    VrmLibraryEntry, custom_sounds_dir, detect_audio_extension, is_safe_storage_id,
-    is_valid_slot_sound_filename, load_vrm_library, save_vrm_library, vrm_display_name,
-    vrm_library_dir,
+    CUSTOM_SOUND_SLOTS, LEGACY_CHIME_SLOT, MAX_CUSTOM_SOUND_BYTES, MAX_VRM_LIBRARY_ENTRIES,
+    VRM_LIBRARY_LOCK, VrmLibraryEntry, custom_sounds_dir, detect_audio_extension,
+    is_safe_storage_id, is_valid_slot_sound_filename, load_vrm_library, save_vrm_library,
+    vrm_display_name, vrm_library_dir,
 };
 use super::os_dialogs::open_directory_in_os;
 use super::ui_state::{
@@ -211,12 +211,16 @@ impl SlimeEngineSession {
     }
 
     pub(super) fn set_theme_id_impl(&mut self, theme_id: String) {
+        let normalized = normalized_preference("themeId", JsonValue::String(theme_id))
+            .as_str()
+            .expect("normalized theme")
+            .to_owned();
         let changed = {
             let mut ui = self.ui.borrow_mut();
-            if ui.theme_id == theme_id {
+            if ui.theme_id == normalized {
                 false
             } else {
-                ui.theme_id = theme_id;
+                ui.theme_id = normalized;
                 true
             }
         };
@@ -1262,6 +1266,17 @@ impl SlimeEngineSession {
             .and_then(|entry| entry.get("storedFile"))
             .and_then(JsonValue::as_str)
             .map(str::to_owned);
+        let prev_legacy_file = if slot == "chime" {
+            self.preferences
+                .get("customSounds")
+                .and_then(JsonValue::as_object)
+                .and_then(|map| map.get(LEGACY_CHIME_SLOT))
+                .and_then(|entry| entry.get("storedFile"))
+                .and_then(JsonValue::as_str)
+                .map(str::to_owned)
+        } else {
+            None
+        };
 
         let mut sounds = self
             .preferences
@@ -1269,6 +1284,9 @@ impl SlimeEngineSession {
             .and_then(JsonValue::as_object)
             .cloned()
             .unwrap_or_default();
+        if slot == "chime" {
+            sounds.remove(LEGACY_CHIME_SLOT);
+        }
         sounds.insert(
             slot.clone(),
             json!({
@@ -1286,6 +1304,12 @@ impl SlimeEngineSession {
             && is_valid_slot_sound_filename(&slot, &prev)
         {
             let _ = fs::remove_file(dir.join(prev));
+        }
+        if let Some(prev_legacy) = prev_legacy_file
+            && prev_legacy != stored_file
+            && is_valid_slot_sound_filename(LEGACY_CHIME_SLOT, &prev_legacy)
+        {
+            let _ = fs::remove_file(dir.join(prev_legacy));
         }
         result
     }
@@ -1305,12 +1329,27 @@ impl SlimeEngineSession {
                 .and_then(JsonValue::as_str)
                 .map(str::to_owned)
         });
+        let prev_legacy_file = if slot == "chime" {
+            sounds.remove(LEGACY_CHIME_SLOT).and_then(|prev| {
+                prev.get("storedFile")
+                    .and_then(JsonValue::as_str)
+                    .map(str::to_owned)
+            })
+        } else {
+            None
+        };
         let result = self.set_preference_impl("customSounds".into(), JsonValue::Object(sounds));
-        if result.is_ok()
-            && let Some(stored_file) = prev_file
-            && is_valid_slot_sound_filename(&slot, &stored_file)
-        {
-            let _ = fs::remove_file(custom_sounds_dir(&self.config).join(stored_file));
+        if result.is_ok() {
+            if let Some(stored_file) = prev_file
+                && is_valid_slot_sound_filename(&slot, &stored_file)
+            {
+                let _ = fs::remove_file(custom_sounds_dir(&self.config).join(stored_file));
+            }
+            if let Some(stored_file) = prev_legacy_file
+                && is_valid_slot_sound_filename(LEGACY_CHIME_SLOT, &stored_file)
+            {
+                let _ = fs::remove_file(custom_sounds_dir(&self.config).join(stored_file));
+            }
         }
         result
     }
@@ -1319,24 +1358,35 @@ impl SlimeEngineSession {
         if !CUSTOM_SOUND_SLOTS.contains(&slot.as_str()) {
             return Err(format!("unknown sound slot: {slot}"));
         }
-        let Some(stored_file) = self
+        let sounds = self
             .preferences
             .get("customSounds")
-            .and_then(JsonValue::as_object)
-            .and_then(|map| map.get(&slot))
-            .and_then(|entry| entry.get("storedFile"))
-            .and_then(JsonValue::as_str)
-        else {
-            return Ok(None);
+            .and_then(JsonValue::as_object);
+        let dir = custom_sounds_dir(&self.config);
+        let try_slot = |candidate_slot: &str| -> Result<Option<Vec<u8>>, String> {
+            let Some(stored_file) = sounds
+                .and_then(|map| map.get(candidate_slot))
+                .and_then(|entry| entry.get("storedFile"))
+                .and_then(JsonValue::as_str)
+            else {
+                return Ok(None);
+            };
+            if !is_valid_slot_sound_filename(candidate_slot, stored_file) {
+                return Ok(None);
+            }
+            match fs::read(dir.join(stored_file)) {
+                Ok(bytes) => Ok(Some(bytes)),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(err) => Err(err.to_string()),
+            }
         };
-        if !is_valid_slot_sound_filename(&slot, stored_file) {
-            return Ok(None);
+        if let Some(bytes) = try_slot(&slot)? {
+            return Ok(Some(bytes));
         }
-        match fs::read(custom_sounds_dir(&self.config).join(stored_file)) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(err) => Err(err.to_string()),
+        if slot == "chime" {
+            return try_slot(LEGACY_CHIME_SLOT);
         }
+        Ok(None)
     }
 
     pub(super) fn get_vrc_warnings_impl(&self) -> JsonValue {

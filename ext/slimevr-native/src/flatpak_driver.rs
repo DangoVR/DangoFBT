@@ -10,9 +10,11 @@ use std::sync::Mutex;
 
 use serde_json::{Value, json};
 use slimevr_host::steamvr_driver::{SteamVrDriverPathsReport, manifest_driver_name};
-use slimevr_host::steamvr_status::{BUNDLED_DRIVER_ID, UPSTREAM_DRIVER_ID};
+use slimevr_host::steamvr_status::{
+    BUNDLED_DRIVER_ID, LEGACY_BUNDLED_DRIVER_ID, UPSTREAM_DRIVER_ID,
+};
 
-const SOURCE: &str = "/app/bin/drivers/slimevr_rust";
+const SOURCE: &str = "/app/bin/drivers/dangofbt";
 static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
 
 pub(crate) struct Installation {
@@ -23,7 +25,7 @@ pub(crate) struct Installation {
 
 impl Installation {
     pub(crate) fn detect() -> Option<Self> {
-        if env::var_os("FLATPAK_ID")? != "io.slimevr_rust.SlimeVR" {
+        if env::var_os("FLATPAK_ID")? != "dev.dangovr.DangoFBT" {
             return None;
         }
         let home = PathBuf::from(env::var_os("HOME")?);
@@ -112,6 +114,12 @@ impl Installation {
                 if path == deployed && name.as_deref() == Some(BUNDLED_DRIVER_ID) {
                     registered = true;
                     paths.bundled_registered_paths.push(deployed.clone());
+                } else if name
+                    .as_deref()
+                    .or_else(|| path.file_name()?.to_str())
+                    .is_some_and(|id| id.eq_ignore_ascii_case(LEGACY_BUNDLED_DRIVER_ID))
+                {
+                    paths.legacy_bundled_registered_paths.push(path.to_owned());
                 } else if name
                     .as_deref()
                     .or_else(|| path.file_name()?.to_str())

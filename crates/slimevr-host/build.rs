@@ -32,11 +32,11 @@ fn main() {
     let app_name = nsh_json
         .as_deref()
         .and_then(|json| extract_json_string_field(json, "name"))
-        .unwrap_or_else(|| "SlimeVR-Rust".to_owned());
+        .unwrap_or_else(|| "DangoFBT".to_owned());
     let app_id = nsh_json
         .as_deref()
         .and_then(|json| extract_json_string_field(json, "id"))
-        .unwrap_or_else(|| "io.slimevr-rust.app".to_owned());
+        .unwrap_or_else(|| "dev.dangovr.dangofbt".to_owned());
     let app_version = nsh_json
         .as_deref()
         .and_then(|json| extract_json_string_field(json, "version"))

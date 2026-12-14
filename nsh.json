@@ -1,6 +1,6 @@
 {
-  "name": "SlimeVR-Rust",
-  "id": "io.slimevr-rust.app",
+  "name": "DangoFBT",
+  "id": "dev.dangovr.dangofbt",
   "version": "0.1.0",
   "build": 1,
   "icon": "assets/icon.png",
@@ -26,10 +26,10 @@
       "POST_NOTIFICATIONS"
     ],
     "libraries": [
-      "android/libs/slimevr-android-glue.jar"
+      "android/libs/dangofbt-android-glue.jar"
     ],
     "application": [
-      "<service android:name=\"io.slimevrrust.android.TrackingForegroundService\" android:exported=\"false\" android:foregroundServiceType=\"dataSync\"/>"
+      "<service android:name=\"dev.dangovr.dangofbt.android.TrackingForegroundService\" android:exported=\"false\" android:foregroundServiceType=\"dataSync\"/>"
     ]
   },
   "dependencies": {

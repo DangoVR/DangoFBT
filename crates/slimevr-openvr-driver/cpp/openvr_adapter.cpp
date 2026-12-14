@@ -31,22 +31,22 @@
 
 namespace {
 
-constexpr const char* kDriverId = "slimevr_rust";
-constexpr const char* kSettingsSection = "driver_slimevr_rust";
-constexpr const char* kManufacturer = "SlimeVR-Rust";
-constexpr const char* kModelNumber = "SlimeVR-Rust Virtual Tracker";
+constexpr const char* kDriverId = "dangofbt";
+constexpr const char* kSettingsSection = "driver_dangofbt";
+constexpr const char* kManufacturer = "DangoVR";
+constexpr const char* kModelNumber = "DangoFBT Virtual Tracker";
 struct TrackerModels {
     uint64_t wifi = 0;
     uint64_t hid = 0;
 
     const char* for_part(uint8_t part) const {
         const uint64_t bit = 1ULL << part;
-        if (wifi & bit) return "{slimevr_rust}/rendermodels/wifi_tracker";
-        if (hid & bit) return "{slimevr_rust}/rendermodels/hid_tracker";
-        return "{slimevr_rust}/rendermodels/virtual_tracker";
+        if (wifi & bit) return "{dangofbt}/rendermodels/wifi_tracker";
+        if (hid & bit) return "{dangofbt}/rendermodels/hid_tracker";
+        return "{dangofbt}/rendermodels/virtual_tracker";
     }
 };
-constexpr const char* kInputProfile = "{slimevr_rust}/input/slimevr_rust_tracker_profile.json";
+constexpr const char* kInputProfile = "{dangofbt}/input/dangofbt_tracker_profile.json";
 constexpr const char* kViveInputProfile = "{htc}/input/vive_tracker_profile.json";
 
 constexpr uint8_t kHookDisabled = 0;
@@ -302,7 +302,7 @@ void log_fn(void* /*ctx*/, uint8_t /*level*/, const char* msg) {
         return;
     }
     if (auto* log = vr::VRDriverLog(); log != nullptr) {
-        std::string line = "[slimevr_rust] ";
+        std::string line = "[dangofbt] ";
         line.append(msg);
         line.push_back('\n');
         log->Log(line.c_str());
@@ -451,8 +451,9 @@ bool is_blacklisted_controller_system(const std::string& system) {
     for (unsigned char c : system) {
         lower.push_back(static_cast<char>(std::tolower(c)));
     }
-    return lower == "slimevr" || lower == "slimevr_rust" || lower == "slimevr-rust" ||
-           lower == "slimevr_feeder";
+    return lower == "dangofbt" || lower == "dangovr" || lower == "slimevr" ||
+           lower == "slimevr_rust" || lower == "slimevr-rust" || lower == "slimevr_feeder" ||
+           lower == "standable";
 }
 
 vr::DriverPose_t to_openvr_pose(const CDriverPose& src) {
