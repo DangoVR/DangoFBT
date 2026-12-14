@@ -159,7 +159,7 @@ export function AutoMountingPage(props: AutoMountingPageProps) {
         <View class={stacked() ? "gap-2" : "flex-row gap-2"} onLayout={({ bounds }) => width.set(bounds.size.width)}>
           <View class={stacked() ? "w-full" : "min-w-0 flex-1"}>
             <StepMotionGuide motion={fullReset() ? "Stand" : target()} hold={clock()?.pose === target()}
-              views={views()} viewHeight={panelHeight()} label={instruction()} replayLabel={t("step_mounting-replay")} />
+              views={views()} viewHeight={panelHeight()} label={instruction()} t={t} />
           </View>
           <If when={props.skeletonSlot}>
             <View class="min-w-0 gap-1" style={stacked() ? undefined : { width: panelWidth() }}>

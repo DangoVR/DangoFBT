@@ -954,6 +954,7 @@ export function App(props: AppProps) {
       {() => (
         <Viewport3D
           testID={`viewport-skeleton-${preset}`}
+          t={store.t}
           resetCamera={reset?.()}
           class="min-h-0 flex-1 w-full"
           scene="skeleton"
@@ -1379,6 +1380,7 @@ export function App(props: AppProps) {
             <If when={windowVisible()}>
               <Viewport3D
                 testID="viewport-imu"
+                t={store.t}
                 class="h-52 w-full"
                 scene="imu"
                 trackerKey={`${tracker.slot}:${tracker.generation}`}

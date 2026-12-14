@@ -1,5 +1,6 @@
 import { colorScheme, host, mount, setColorScheme, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
+import { NativeI18n } from "slimevr-native";
 import { Button } from "../../ui";
 import { StepMotionGuide } from "./StepMotionGuide";
 
@@ -29,7 +30,7 @@ mount(() => (
       </View>
       <View class="w-full max-w-96 self-center gap-2">
         <Text class="text-(length:--type-base) text-foreground">{labels[motion()]}</Text>
-        <StepMotionGuide motion={motion()} label={labels[motion()]} replayLabel="Replay example" />
+        <StepMotionGuide motion={motion()} label={labels[motion()]} t={(key, args) => NativeI18n.format("en", key, args)} />
       </View>
     </View>
   </Window>

@@ -2052,6 +2052,8 @@ preview-disable_render = Disable rendering
 preview-disabled_render = Rendering disabled
 preview-render_mode = Change rendering mode
 preview-reset_camera = Reset camera
+preview-tracking = 3D tracking preview
+preview-camera_controls = Use the arrow keys to rotate the view, Shift and the arrow keys to pan, and plus and minus to zoom. Press Home to reset the camera.
 
 toolbar-mounting_calibration = Mounting Calibration
 toolbar-mounting_calibration-pick_method = Pick mounting method

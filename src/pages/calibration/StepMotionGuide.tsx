@@ -1,5 +1,6 @@
 import { cleanup, effect, reduceMotion, signal, Text, View } from "nsh";
 import { Viewport3D, type GuideMotion } from "../../components/Viewport3D";
+import type { Translate } from "../../store";
 import { Button } from "../../ui";
 
 export interface StepMotionGuideProps {
@@ -9,7 +10,7 @@ export interface StepMotionGuideProps {
   views?: readonly { angle: "front" | "side" | "feet"; label: string }[];
   viewHeight?: number;
   label: string;
-  replayLabel: string;
+  t: Translate;
 }
 
 const playbackMs = 4_800;
@@ -42,7 +43,7 @@ function MotionPlayback(props: StepMotionGuideProps & { explicitReplay: boolean 
       testID={`motion-guide-${playing() ? "playback" : "keyframes"}-${props.motion}`}
     >
       <If when={props.views} else={
-        <Viewport3D class="w-full h-full" scene="skeleton" guideMotion={props.motion} guidePlaying={playing()} />
+        <Viewport3D t={props.t} class="w-full h-full" scene="skeleton" guideMotion={props.motion} guidePlaying={playing()} />
       }>
         {(views) => (
           <Each of={views()} key={(view) => view.angle}>
@@ -50,7 +51,7 @@ function MotionPlayback(props: StepMotionGuideProps & { explicitReplay: boolean 
               <View class="min-w-0 flex-1 gap-1">
                 <Text class="self-center font-medium text-foreground">{view().label}</Text>
                 <View class="w-full" style={{ height: props.viewHeight }} testID={`guide-view-${view().angle}`}>
-                  <Viewport3D class="w-full h-full" scene="skeleton" guideMotion={props.motion}
+                  <Viewport3D t={props.t} class="w-full h-full" scene="skeleton" guideMotion={props.motion}
                     guideRun={run} guideView={view().angle} guidePlaying={playing()} />
                 </View>
               </View>
@@ -75,7 +76,7 @@ function MotionExample(props: StepMotionGuideProps) {
           class="self-center"
           size="sm"
           variant="ghost"
-          label={props.replayLabel}
+          label={props.t("step_mounting-replay")}
           disabled={props.hold}
           onPress={() => replay.update((run) => run + 1)}
         />

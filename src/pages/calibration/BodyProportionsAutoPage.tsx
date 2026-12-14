@@ -351,7 +351,7 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
             <Text accessibilityLiveRegion="polite" class="text-(length:--type-lg) font-semibold text-foreground">
               {direction()}
             </Text>
-            <StepMotionGuide motion={cueMotion[cue()]} label={direction()} replayLabel={t("step_mounting-replay")} />
+            <StepMotionGuide t={t} motion={cueMotion[cue()]} label={direction()} />
             <Progress
               value={Math.min(100, Math.max(0, rec().progressRatio * 100))}
               accessibilityLabel={t("calibration-autobone-recording-title")}

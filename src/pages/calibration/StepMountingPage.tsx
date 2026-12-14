@@ -144,7 +144,7 @@ function StepMountingProgress(props: { state: StepMountingState | (() => StepMou
             <Text class="text-muted-foreground">{props.t("step_mounting-keep-facing")}</Text>
           </View>
           <View class="w-full sm:w-64 sm:shrink-0">
-            <StepMotionGuide motion={motion()} retry={current().retry} label={motionDescription()} replayLabel={props.t("step_mounting-replay")} />
+            <StepMotionGuide t={props.t} motion={motion()} retry={current().retry} label={motionDescription()} />
           </View>
         </View>
       </If>
@@ -274,7 +274,7 @@ export function StepMountingPage(props: StepMountingPageProps) {
           <Text class="text-foreground">{t("step_mounting-space")}</Text>
           <View class="min-w-0 gap-4 sm:flex-row sm:items-center">
             <View class="w-full sm:w-56 sm:shrink-0">
-              <StepMotionGuide motion="Step" label={t("step_mounting-motion-Step-description")} replayLabel={t("step_mounting-replay")} />
+              <StepMotionGuide t={t} motion="Step" label={t("step_mounting-motion-Step-description")} />
             </View>
             <View class="min-w-0 flex-1 gap-2">
               <If when={props.quick !== false} else={

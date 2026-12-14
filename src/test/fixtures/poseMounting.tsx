@@ -44,7 +44,7 @@ function PoseFixture() {
     <View class="flex-1 bg-background">
       <AutoMountingPage store={store} router={router} alonePage armsPose={settings().armsPose}
         mountingFeet={settings().mountingFeet} countdownMs={settings().countdownMs}
-        skeletonSlot={() => <Viewport3D class="min-h-0 flex-1 w-full" scene="skeleton" cameraPreset="default" />} />
+        skeletonSlot={() => <Viewport3D t={store.t} class="min-h-0 flex-1 w-full" scene="skeleton" cameraPreset="default" />} />
       <If when={reset()}><Text testID="reset-target">{reset()}</Text></If>
     </View>
   );

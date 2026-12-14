@@ -1,5 +1,6 @@
 import { cleanup, computed, effect, gpuView, signal, View, type KeyEvent, type MouseEvent, type TouchPoint, type ViewProps } from "nsh";
 import { SoftwareViewport } from "slimevr-native";
+import type { Translate } from "../store/types";
 
 export type GuideMotion =
   | "Stand" | "Step" | "Bend" | "Heels" | "Arms" | "Lean" | "HingeShift"
@@ -8,6 +9,7 @@ export type GuideMotion =
 type Availability = { backend: "gpu" | "projected-fallback" };
 
 interface ViewportProps extends Pick<ViewProps, "class" | "testID" | "style"> {
+  t: Translate;
   scene: "skeleton" | "imu";
   guideMotion?: GuideMotion;
   guideView?: "front" | "side" | "feet";
@@ -165,8 +167,8 @@ export function Viewport3D(props: ViewportProps) {
       config={config()}
       onAvailability={availability}
       onLayout={({ bounds }) => size.set(bounds.size)}
-      accessibilityLabel="3D tracking preview"
-      accessibilityDescription="Arrow keys orbit, Shift and arrows pan, plus and minus zoom, Home resets the camera."
+      accessibilityLabel={props.t("preview-tracking")}
+      accessibilityDescription={props.t("preview-camera_controls")}
       focusable
       captureKeys={["left", "right", "up", "down", "shift+left", "shift+right", "shift+up", "shift+down", "home", "=", "-", "shift+="]}
       onKeyDown={camera.keyDown}
