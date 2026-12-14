@@ -1605,3 +1605,94 @@ fn vrresources_status_icons_are_valid_rgba_pngs() {
         );
     }
 }
+
+#[test]
+fn openvr_rendermodel_objs_face_negative_z_with_outward_ccw_winding() {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let models_dir = manifest_dir
+        .join("resources")
+        .join("resources")
+        .join("rendermodels");
+
+    for name in ["wifi_tracker", "virtual_tracker", "hid_tracker"] {
+        let path = models_dir.join(name).join(format!("{name}.obj"));
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|err| panic!("missing rendermodel {}: {err}", path.display()));
+        let mut verts: Vec<[f64; 3]> = Vec::new();
+        let mut uvs: Vec<[f64; 2]> = Vec::new();
+        let mut normals: Vec<[f64; 3]> = Vec::new();
+        let mut front_faces = 0usize;
+        let mut rear_faces = 0usize;
+
+        for line in text.lines() {
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            match parts.as_slice() {
+                ["v", x, y, z] => {
+                    verts.push([x.parse().unwrap(), y.parse().unwrap(), z.parse().unwrap()])
+                }
+                ["vt", u, v] => uvs.push([u.parse().unwrap(), v.parse().unwrap()]),
+                ["vn", x, y, z] => {
+                    normals.push([x.parse().unwrap(), y.parse().unwrap(), z.parse().unwrap()])
+                }
+                ["f", a, b, c] => {
+                    let parse = |tok: &str| {
+                        let mut it = tok.split('/');
+                        let vi: usize = it.next().unwrap().parse::<usize>().unwrap() - 1;
+                        let ti: usize = it.next().unwrap().parse::<usize>().unwrap() - 1;
+                        let ni: usize = it.next().unwrap().parse::<usize>().unwrap() - 1;
+                        (verts[vi], uvs[ti], normals[ni])
+                    };
+                    let (pa, ta, na) = parse(a);
+                    let (pb, tb, nb) = parse(b);
+                    let (pc, tc, nc) = parse(c);
+                    let ab = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
+                    let ac = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]];
+                    let cross = [
+                        ab[1] * ac[2] - ab[2] * ac[1],
+                        ab[2] * ac[0] - ab[0] * ac[2],
+                        ab[0] * ac[1] - ab[1] * ac[0],
+                    ];
+                    let len =
+                        (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt();
+                    assert!(len > 0.0, "{name}: degenerate triangle");
+                    let avg_n = [
+                        (na[0] + nb[0] + nc[0]) / 3.0,
+                        (na[1] + nb[1] + nc[1]) / 3.0,
+                        (na[2] + nb[2] + nc[2]) / 3.0,
+                    ];
+                    let dot =
+                        (cross[0] * avg_n[0] + cross[1] * avg_n[1] + cross[2] * avg_n[2]) / len;
+                    assert!(
+                        dot > 0.9,
+                        "{name}: triangle winding disagrees with vertex normal (dot={dot})"
+                    );
+                    let avg_u = (ta[0] + tb[0] + tc[0]) / 3.0;
+                    let avg_z = (pa[2] + pb[2] + pc[2]) / 3.0;
+                    if na[2] == -1.0 && nb[2] == -1.0 && nc[2] == -1.0 {
+                        // Front face with LED/emblem must point along OpenVR forward (-Z).
+                        assert!(avg_z < 0.0, "{name}: -Z cap expected at z < 0, got {avg_z}");
+                        assert!(
+                            avg_u < 0.75,
+                            "{name}: -Z cap must map to front face atlas, got u={avg_u}"
+                        );
+                        front_faces += 1;
+                    } else if na[2] == 1.0 && nb[2] == 1.0 && nc[2] == 1.0 {
+                        // Plain rear cap must point toward body (+Z).
+                        assert!(avg_z > 0.0, "{name}: +Z cap expected at z > 0, got {avg_z}");
+                        assert!(
+                            avg_u > 244.0 / 256.0,
+                            "{name}: +Z cap must map to plain rear swatch, got u={avg_u}"
+                        );
+                        rear_faces += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert!(
+            front_faces > 0,
+            "{name}: expected textured -Z front cap faces"
+        );
+        assert!(rear_faces > 0, "{name}: expected plain +Z rear cap faces");
+    }
+}
