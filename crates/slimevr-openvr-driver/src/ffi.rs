@@ -122,6 +122,7 @@ pub struct CFullDriverPose {
     pub will_drift_in_yaw: u8,
     pub should_apply_head_model: u8,
     pub device_is_connected: u8,
+    pub is_deactivation_synthetic: u8,
 }
 
 impl From<&FullDriverPose> for CFullDriverPose {
@@ -143,6 +144,7 @@ impl From<&FullDriverPose> for CFullDriverPose {
             will_drift_in_yaw: u8::from(pose.will_drift_in_yaw),
             should_apply_head_model: u8::from(pose.should_apply_head_model),
             device_is_connected: u8::from(pose.device_is_connected),
+            is_deactivation_synthetic: 0,
         }
     }
 }
@@ -556,9 +558,14 @@ pub unsafe extern "C" fn slimevr_driver_hook_native_pose(
     }
     let rx_ns = os_monotonic_ns();
     // SAFETY: Caller guarantees `pose` is valid and non-null.
-    let full = FullDriverPose::from(unsafe { *pose });
+    let raw = unsafe { *pose };
     // SAFETY: Caller guarantees `runtime` is live (guarded by C++ inflight counter).
-    unsafe { &*runtime }.push_native_controller_pose(device_index, full, rx_ns);
+    unsafe { &*runtime }.push_native_controller_pose_tagged(
+        device_index,
+        raw.into(),
+        rx_ns,
+        raw.is_deactivation_synthetic != 0,
+    );
 }
 
 /// Copies the latest staged pose for `body_part` into `out_pose`.

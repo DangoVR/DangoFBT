@@ -6,6 +6,7 @@
 //! (`IServerTrackedDeviceProvider` and `ITrackedDeviceServerDriver`) and forwards plain
 //! `#[repr(C)]` data across the ABI boundary.
 
+pub mod capture;
 pub mod chaperone;
 pub mod core;
 pub mod fallback;
@@ -15,6 +16,7 @@ pub mod log;
 pub mod math;
 pub mod roles;
 pub mod runtime;
+pub mod short_occlusion;
 
 /// Distinct SteamVR driver ID matching `driver.vrdrivermanifest` and `driver_<id>` binary.
 pub const DRIVER_ID: &str = "slimevr_rust";

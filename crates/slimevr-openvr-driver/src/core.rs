@@ -158,7 +158,7 @@ pub trait DriverHost: Send + Sync {
 #[derive(Debug, Default)]
 pub struct DecodedServerBundle {
     routings: Vec<DecodedBoneRouting>,
-    messages: Vec<DecodedDriverOutgoing>,
+    pub(crate) messages: Vec<DecodedDriverOutgoing>,
 }
 
 /// Owned feeder requests prepared under `DriverCore` lock for off-lock FlatBuffer encoding.
@@ -322,6 +322,8 @@ pub struct DriverCore {
     models_negotiated: bool,
     pub(crate) pending_models: Option<solarxr::TrackerModels>,
     fallback: FallbackEngine,
+    capture_enabled: bool,
+    pub(crate) capture_bindings: crate::capture::CaptureBindings,
 }
 
 impl Default for DriverCore {
@@ -350,6 +352,8 @@ impl DriverCore {
             models_negotiated: false,
             pending_models: None,
             fallback: FallbackEngine::new(),
+            capture_enabled: false,
+            capture_bindings: Default::default(),
         }
     }
 
@@ -362,15 +366,36 @@ impl DriverCore {
         &mut self.fallback
     }
 
+    pub fn set_observation_capture(&mut self, enabled: bool) {
+        self.capture_enabled = enabled;
+    }
+
+    #[must_use]
+    pub const fn is_observation_capture_enabled(&self) -> bool {
+        self.capture_enabled
+    }
+
     #[must_use]
     pub const fn wants_fallback_hook(&self) -> bool {
-        self.steamvr_ready && self.handshake_accepted && self.fallback.is_fallback_enabled()
+        self.steamvr_ready
+            && (self.capture_enabled
+                || (self.handshake_accepted && self.fallback.is_fallback_enabled()))
     }
 
     #[must_use]
     pub fn fallback_hook_sync(&self) -> FallbackHookSync {
         if !self.wants_fallback_hook() && !self.fallback.has_pending_revocations() {
             return FallbackHookSync::default();
+        }
+        if self.capture_enabled
+            && !self.fallback.is_fallback_enabled()
+            && !self.fallback.has_pending_revocations()
+        {
+            return FallbackHookSync {
+                arm_hook: true,
+                managed_indices: self.fallback.managed_device_indices(),
+                ..FallbackHookSync::default()
+            };
         }
         FallbackHookSync {
             arm_hook: true,
@@ -1363,6 +1388,47 @@ fn apply_tracker_status(state: &mut VirtualTrackerState, status: TrackerStatus) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_without_handshake_observes_loss_without_overriding() {
+        let mut core = DriverCore::new();
+        assert!(!core.is_observation_capture_enabled());
+        core.set_observation_capture(true);
+        assert!(!core.wants_fallback_hook());
+        core.on_steamvr_ready();
+        core.update_controller_candidates(&[ControllerCandidate {
+            side: 0,
+            device_index: 1,
+            serial: "left".into(),
+            connected: true,
+        }]);
+        let mut sample = crate::fallback::tests::native(1, 100);
+        for connected in [true, false] {
+            sample.pose.device_is_connected = connected;
+            sample.pose.pose_is_valid = connected;
+            let (subs, _) = core.step_fallback(sample.rx_ns, FallbackHookStatus::Active, &[sample]);
+            assert!(subs.is_empty());
+            assert_eq!(
+                core.fallback_hook_sync(),
+                FallbackHookSync {
+                    arm_hook: true,
+                    managed_indices: [Some(1), None],
+                    suppress_native: [false; 2],
+                    intercept_loss: [false; 2],
+                }
+            );
+            for side in 0..2 {
+                assert!(!core.fallback().is_virtual_hand_suppressed(side));
+            }
+            assert!(
+                core.fallback()
+                    .feeder_native_override(1, sample.rx_ns)
+                    .is_none()
+            );
+            sample.seq += 1;
+            sample.rx_ns += 1;
+        }
+    }
 
     #[test]
     fn fallback_requires_dedicated_hands_and_disables_only_after_handback() {

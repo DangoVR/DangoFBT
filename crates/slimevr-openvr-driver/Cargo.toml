@@ -20,4 +20,6 @@ slimevr-protocol = { workspace = true }
 cc = "1.12"
 
 [dev-dependencies]
+slimevr-engine = { path = "../slimevr-engine" }
 slimevr-host = { path = "../slimevr-host" }
+slimevr-solver = { path = "../slimevr-solver" }

@@ -8,7 +8,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use slimevr_domain::{BONE_COUNT, Bone};
+use slimevr_protocol::solarxr::DecodedDriverMessage;
 
+use crate::capture::ObservationRecorder;
 use crate::chaperone::{default_chaperone_path_from, default_openvrpaths_path, search_universes};
 use crate::core::{
     CoreActions, DriverCore, DriverHost, DriverPose, FallbackHookSync, FeederPoseSample,
@@ -47,6 +49,7 @@ struct SharedState {
     fallback_mailbox: Mutex<Vec<NativePoseSample>>,
     mailbox_has_samples: AtomicBool,
     native_seq: AtomicU64,
+    recorder: Option<ObservationRecorder>,
     stop: AtomicBool,
     wake_lock: Mutex<u64>,
     wake_cv: Condvar,
@@ -165,12 +168,32 @@ impl DriverRuntime {
     /// Starts background IPC and feeder worker threads.
     #[must_use]
     pub fn start(host: Arc<dyn DriverHost>, socket_override: Option<PathBuf>) -> Self {
+        Self::start_inner(host, socket_override, ObservationRecorder::from_env())
+    }
+
+    #[must_use]
+    pub fn start_with_capture(host: Arc<dyn DriverHost>, capture_path: Option<PathBuf>) -> Self {
+        Self::start_inner(
+            host,
+            None,
+            capture_path.and_then(|path| ObservationRecorder::open(path).ok()),
+        )
+    }
+
+    fn start_inner(
+        host: Arc<dyn DriverHost>,
+        socket_override: Option<PathBuf>,
+        recorder: Option<ObservationRecorder>,
+    ) -> Self {
+        let mut core = DriverCore::new();
+        core.set_observation_capture(recorder.is_some());
         let default_chap_path =
             default_openvrpaths_path().and_then(|p| default_chaperone_path_from(&p));
         let shared = Arc::new(SharedState {
             host,
             logger: DriverLogger::open_default(),
-            core: Mutex::new(DriverCore::new()),
+            core: Mutex::new(core),
+            recorder,
             pending_batteries: Mutex::new(PendingVirtualBatteries::default()),
             fallback_mailbox: Mutex::new(Vec::with_capacity(16)),
             mailbox_has_samples: AtomicBool::new(false),
@@ -209,6 +232,16 @@ impl DriverRuntime {
     ///
     /// Acquires only the leaf `fallback_mailbox` mutex (never `core`, never OpenVR APIs).
     pub fn push_native_controller_pose(&self, device_index: u32, pose: FullDriverPose, rx_ns: u64) {
+        self.push_native_controller_pose_tagged(device_index, pose, rx_ns, false);
+    }
+
+    pub fn push_native_controller_pose_tagged(
+        &self,
+        device_index: u32,
+        pose: FullDriverPose,
+        rx_ns: u64,
+        is_deactivation_synthetic: bool,
+    ) {
         let seq = self.shared.native_seq.fetch_add(1, Ordering::Relaxed) + 1;
         let sample = NativePoseSample {
             device_index,
@@ -217,7 +250,11 @@ impl DriverRuntime {
             pose,
         };
         if let Ok(mut box_vec) = self.shared.fallback_mailbox.lock() {
-            if box_vec.len() >= MAX_MAILBOX_SAMPLES {
+            let full = box_vec.len() >= MAX_MAILBOX_SAMPLES;
+            if let Some(recorder) = &self.shared.recorder {
+                recorder.record_native_callback(sample, is_deactivation_synthetic, full);
+            }
+            if full {
                 // Keep disconnects/invalid poses; drop oldest normal sample for this device if full.
                 if let Some(pos) = box_vec
                     .iter()
@@ -301,6 +338,9 @@ impl DriverRuntime {
             };
             if wants_candidates {
                 core.update_controller_candidates_with_native(&candidates, &drained_native, now_ns);
+                if let Some(recorder) = &self.shared.recorder {
+                    core.capture_bindings.update(recorder, now_ns, candidates);
+                }
             }
             core.fallback_hook_sync()
         };
@@ -407,6 +447,10 @@ impl DriverRuntime {
 
     /// Stops all worker threads, shuts down the active socket, and joins before returning.
     pub fn cleanup(&mut self) {
+        self.shutdown();
+    }
+
+    pub fn shutdown(&mut self) {
         self.shared.stop.store(true, Ordering::Release);
         if let Ok(guard) = self.shared.active_writer.lock()
             && let Some(writer) = guard.as_ref()
@@ -420,6 +464,12 @@ impl DriverRuntime {
         }
         if let Some(handle) = self.ipc_thread.take() {
             let _ = handle.join();
+        }
+        if let Some(shared) = Arc::get_mut(&mut self.shared)
+            && let Some(mut recorder) = shared.recorder.take()
+            && let Err(err) = recorder.shutdown()
+        {
+            shared.log(LOG_WARN, &format!("capture flush error: {err}"));
         }
         self.shared
             .log(LOG_INFO, "slimevr-openvr-driver runtime stopped");
@@ -489,7 +539,22 @@ fn run_ipc_loop(shared: Arc<SharedState>) {
 
             for frame in received_frames {
                 // Decode incoming FlatBuffer outside `core.lock()` so `RunFrame` never blocks on parsing.
+                let rx_ns = shared.recorder.as_ref().map(|_| os_monotonic_ns());
                 let decoded = DriverCore::decode_server_bundle(&frame);
+                if let (Some(recorder), Some(rx_ns)) = (&shared.recorder, rx_ns) {
+                    for message in &decoded.messages {
+                        if let DecodedDriverMessage::SkeletonUpdate {
+                            sync,
+                            fallback_arms,
+                            ..
+                        } = &message.message
+                        {
+                            for &arm in fallback_arms {
+                                recorder.record_arm_anchor(rx_ns, *sync, arm);
+                            }
+                        }
+                    }
+                }
                 let (actions, became_ready) = {
                     let Ok(mut core) = shared.core.lock() else {
                         break;
@@ -634,5 +699,87 @@ fn feed_poses(shared: &SharedState, writer: &IpcWriter, poses: &mut Vec<FeederPo
     {
         shared.log(LOG_WARN, &format!("IPC feeder send error: {err}"));
         writer.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ControllerCandidate, FeederDeviceMeta};
+    use slimevr_protocol::solarxr::{FallbackHookStatus, TrackerModels};
+
+    struct CaptureHost;
+
+    impl DriverHost for CaptureHost {
+        fn add_virtual_tracker(&self, _: Bone, _: &str, _: &str) -> bool {
+            false
+        }
+        fn update_virtual_pose(&self, _: Bone, _: &DriverPose) {}
+        fn update_virtual_battery(&self, _: Bone, _: f32, _: bool) {}
+        fn update_tracker_models(&self, _: TrackerModels) {}
+        fn get_raw_poses(&self, _: &mut Vec<FeederPoseSample>) -> Option<u64> {
+            None
+        }
+        fn get_device_meta(&self, _: u32) -> Option<FeederDeviceMeta> {
+            None
+        }
+        fn get_chaperone_sources(&self) -> (Option<String>, Option<PathBuf>) {
+            (None, None)
+        }
+        fn log(&self, _: u8, _: &str) {}
+        fn submit_controller_pose(&self, _: u32, _: &FullDriverPose) {
+            panic!("observation submitted a pose");
+        }
+        fn sync_fallback_hook(&self, sync: FallbackHookSync) -> FallbackHookStatus {
+            assert!(sync.arm_hook);
+            assert_eq!(sync.managed_indices, [Some(1), None]);
+            assert_eq!(sync.suppress_native, [false; 2]);
+            assert_eq!(sync.intercept_loss, [false; 2]);
+            FallbackHookStatus::Active
+        }
+        fn get_controller_candidates(&self) -> Vec<ControllerCandidate> {
+            vec![ControllerCandidate {
+                side: 0,
+                device_index: 1,
+                serial: "A\"\\\n".into(),
+                connected: true,
+            }]
+        }
+    }
+
+    #[test]
+    fn capture_burst_before_run_frame_keeps_every_callback_and_marks_placeholder() {
+        let path =
+            std::env::temp_dir().join(format!("slimevr-capture-{}.jsonl", std::process::id()));
+        let mut runtime = DriverRuntime::start_inner(
+            Arc::new(CaptureHost),
+            Some(path.with_extension("unused-socket")),
+            Some(ObservationRecorder::open(&path).expect("capture file")),
+        );
+        runtime.run_frame(true);
+        let pose = crate::fallback::tests::native(1, 1).pose;
+        for t in 1..=MAX_MAILBOX_SAMPLES as u64 {
+            runtime.push_native_controller_pose(1, pose, t);
+        }
+        runtime.push_native_controller_pose_tagged(1, FullDriverPose::default(), 100, true);
+        runtime.run_frame(true);
+        runtime.shutdown();
+        let json = std::fs::read_to_string(&path).expect("flushed capture");
+        std::fs::remove_file(path).expect("remove capture");
+        let mut lines = json.lines();
+        let meta = lines.next().expect("candidates");
+        assert!(meta.contains(r#""binding_revision":1"#));
+        assert!(meta.contains(r#""serial":"A\"\\\u000a""#));
+        for seq in 1..=MAX_MAILBOX_SAMPLES {
+            let line = lines.next().expect("provider callback");
+            assert!(line.contains(&format!(
+                r#""rx_ns":{seq},"seq":{seq},"device_index":1,"is_deactivation_synthetic":false"#
+            )));
+        }
+        let disc = lines.next().expect("deactivation");
+        assert!(disc.contains(
+            r#""is_deactivation_synthetic":true,"dropped_total":0,"mailbox_dropped_total":1"#
+        ));
+        assert_eq!(lines.next(), None);
     }
 }

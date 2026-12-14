@@ -183,6 +183,7 @@ CFullDriverPose from_openvr_pose(const vr::DriverPose_t& src) {
     dst.will_drift_in_yaw = src.willDriftInYaw ? 1 : 0;
     dst.should_apply_head_model = src.shouldApplyHeadModel ? 1 : 0;
     dst.device_is_connected = src.deviceIsConnected ? 1 : 0;
+    dst.is_deactivation_synthetic = 0;
     return dst;
 }
 
@@ -749,6 +750,7 @@ public:
                                     static_cast<int32_t>(vr::TrackingResult_Uninitialized);
                                 disc.device_is_connected = 0;
                                 disc.pose_is_valid = 0;
+                                disc.is_deactivation_synthetic = 1;
                                 slimevr_driver_hook_native_pose(
                                     runtime_, event.trackedDeviceIndex, &disc);
                             }

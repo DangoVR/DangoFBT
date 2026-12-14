@@ -1005,8 +1005,10 @@ version = "0.1.0"
 dependencies = [
  "cc",
  "slimevr-domain",
+ "slimevr-engine",
  "slimevr-host",
  "slimevr-protocol",
+ "slimevr-solver",
 ]
 
 [[package]]

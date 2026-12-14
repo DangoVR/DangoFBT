@@ -67,6 +67,7 @@ typedef struct CFullDriverPose {
     uint8_t will_drift_in_yaw;
     uint8_t should_apply_head_model;
     uint8_t device_is_connected;
+    uint8_t is_deactivation_synthetic;
 } CFullDriverPose;
 
 typedef struct CControllerCandidate {
