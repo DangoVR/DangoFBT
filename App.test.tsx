@@ -117,7 +117,7 @@ test("the final VR runtime choice completes setup and the next launch opens Home
   preferences.setPreference("setupWizardHandled", false);
   preferences.dispose();
 
-  const launch = () => open("./App.tsx", { width: 1280, height: 800, platform: "linux" });
+  const launch = () => open("./App.tsx", { width: 1280, height: 800, platform: "linux", reducedMotion: false });
   const app = await launch();
   const text = (key: string) => `text:${NativeI18n.format(locale, key)}`;
   const next = () => app.press(`id:onboarding-stepper >> ${text("onboarding-continue")}`);
@@ -131,11 +131,17 @@ test("the final VR runtime choice completes setup and the next launch opens Home
   await next();
   await app.waitFor("id:mounting-choose-manual");
   expect(app.shows("id:step-headset-requirement")).toBe(true);
-  await app.press("id:replay-motion-guide-Step");
-  await app.waitFor("id:motion-guide-playback-Step");
-  expect(app.shows("id:mounting-choose-pose")).toBe(true);
-  await app.press(`id:mounting-preview-pose >> ${text("step_mounting-replay")}`);
-  expect(app.shows("id:motion-guide-playback-Step")).toBe(true);
+  await app.press("id:mounting-pause-step");
+  await app.waitFor("id:mounting-resume-step");
+  await app.press("id:mounting-pause-pose");
+  await app.press("id:mounting-resume-step");
+  expect(app.shows("id:mounting-pause-step")).toBe(true);
+  expect(app.shows("id:mounting-resume-pose")).toBe(true);
+  for (const method of ["step", "pose", "manual"]) {
+    const button = app.layout(`id:mounting-choose-${method}`)!;
+    expect(button.width).toBeGreaterThanOrEqual(140);
+    expect(button.height).toBeGreaterThanOrEqual(48);
+  }
   expect(app.shows("id:mounting-preview-manual")).toBe(false);
   expect(app.shows(text("step_mounting-motion-Step-description"))).toBe(true);
   expect(app.shows(text("onboarding-manual_mounting-description"))).toBe(true);

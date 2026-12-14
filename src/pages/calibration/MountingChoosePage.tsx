@@ -1,8 +1,8 @@
-import { Text, View } from "nsh";
-import type { OnboardingRoute } from "../../store";
+import { effect, reduceMotion, signal, Text, View, type JSX } from "nsh";
+import { Viewport3D, type GuideMotion } from "../../components/Viewport3D";
+import type { OnboardingRoute, Translate } from "../../store";
 import { Button, Card, CardTitle, Icon, type IconName } from "../../ui";
 import { CalibrationError, CalibrationLayout, createCalibrationAction, goBack, poseInstruction, poseMotion, type CalibrationPageProps } from "./CalibrationLayout";
-import { StepMotionGuide } from "./StepMotionGuide";
 
 export type MountingMethod = "Step" | "Pose" | "Manual";
 
@@ -18,9 +18,56 @@ const methods = [
   { id: "Manual", label: "manual", route: "/onboarding/mounting/manual", icon: "sliders" },
 ] as const satisfies readonly { id: MountingMethod; label: string; route: OnboardingRoute; icon: IconName }[];
 
+function MethodPreview(props: {
+  t: Translate;
+  method: typeof methods[number];
+  motion?: GuideMotion;
+  instruction: string;
+  narrow: boolean;
+  children: JSX.Element;
+}) {
+  const playing = signal(!reduceMotion());
+  effect(() => {
+    if (reduceMotion()) playing.set(false);
+  });
+  const toggle = () => props.t(playing() ? "widget-skeleton_visualizer-pause" : "widget-skeleton_visualizer-resume");
+
+  return (
+    <View class={props.narrow ? "gap-2" : "shrink-0 flex-row items-center justify-end gap-4"}>
+      <If when={props.motion}>
+        {(motion) => (
+          <View
+            testID={`mounting-preview-${props.method.label}`}
+            class={props.narrow ? "h-56 w-full" : "h-56 w-60"}
+            accessible role="image" accessibilityLabel={props.instruction}
+          >
+            <Viewport3D t={props.t} class="h-full w-full" scene="skeleton" guideMotion={motion()} guideLoop guidePlaying={playing()} />
+          </View>
+        )}
+      </If>
+      <View class={props.narrow ? "gap-2" : "w-40 gap-2"}>
+        {props.children}
+        <If when={props.motion}>
+          <Button
+            testID={`mounting-${playing() ? "pause" : "resume"}-${props.method.label}`}
+            size="lg"
+            variant="ghost"
+            icon={playing() ? "pause" : "play"}
+            label={toggle()}
+            accessibilityLabel={`${props.t(`mounting_method-${props.method.label}`)}: ${toggle()}`}
+            onPress={() => playing.update((value) => !value)}
+          />
+        </If>
+      </View>
+    </View>
+  );
+}
+
 export function MountingChoosePage(props: MountingChoosePageProps) {
   const t = props.store.t;
   const selection = createCalibrationAction();
+  const width = signal(0);
+  const stacked = () => width() < 740;
 
   async function choose(method: typeof methods[number]) {
     if (props.onSelectMethod && !await selection.run(() => props.onSelectMethod?.(method.id), t("calibration-mounting-select_error"))) return;
@@ -36,12 +83,12 @@ export function MountingChoosePage(props: MountingChoosePageProps) {
   }
 
   return (
-    <CalibrationLayout title={t("onboarding-choose_mounting")} description={t("mounting_method-preparation")}>
-      <Card class="gap-0 p-0">
+    <CalibrationLayout wide title={t("onboarding-choose_mounting")} description={t("mounting_method-preparation")}>
+      <Card class="gap-0 p-0" onLayout={({ bounds }) => width.set(bounds.size.width)}>
         <Each of={methods} key={(method) => method.id}>
           {(method) => (
-            <View class={`min-w-0 gap-3 px-4 sm:flex-row sm:items-center sm:gap-4 ${method().id === "Step" ? "" : "border-t border-border"} ${method().id === "Manual" ? "py-4" : "py-2"}`}>
-              <View class="min-w-0 gap-2 sm:flex-1">
+            <View class={`min-w-0 gap-4 px-4 ${stacked() ? "" : "flex-row items-center"} ${method().id === "Step" ? "" : "border-t border-border"} ${stacked() || method().id === "Manual" ? "py-4" : "py-1"}`}>
+              <View class={stacked() ? "gap-2" : "min-w-0 flex-1 gap-2"}>
                 <View class="flex-row items-center gap-2">
                   <Icon name={method().icon} size={20} tone="primary" />
                   <CardTitle class="min-w-0 flex-1">{t(`mounting_method-${method().label}`)}</CardTitle>
@@ -54,24 +101,25 @@ export function MountingChoosePage(props: MountingChoosePageProps) {
                 </If>
                 <Text class="text-(length:--type-sm) leading-relaxed text-muted-foreground">{instruction(method().id)}</Text>
               </View>
-              <If when={method().id !== "Manual"}>
-                <View testID={`mounting-preview-${method().label}`} class="w-full sm:w-48 sm:shrink-0">
-                  <StepMotionGuide
-                    t={t}
-                    motion={method().id === "Step" ? "Step" : poseMotion(props.armsPose, props.mountingFeet)}
-                    label={instruction(method().id)}
-                  />
-                </View>
-              </If>
-              <Button
-                testID={`mounting-choose-${method().label}`}
-                variant={method().id === "Step" ? "primary" : "secondary"}
-                label={t("mounting_method-select")}
-                accessibilityLabel={t(`mounting_method-${method().label}`)}
-                accessibilityHint={instruction(method().id)}
-                disabled={selection.busy()}
-                onPress={() => { void choose(method()); }}
-              />
+              <MethodPreview
+                t={t}
+                method={method()}
+                motion={method().id === "Pose" ? poseMotion(props.armsPose, props.mountingFeet) : method().id === "Step" ? "Step" : undefined}
+                instruction={instruction(method().id)}
+                narrow={width() < 464}
+              >
+                <Button
+                  testID={`mounting-choose-${method().label}`}
+                  variant={method().id === "Step" ? "primary" : "secondary"}
+                  size="lg"
+                  class="min-h-14 text-(length:--type-lg) font-semibold"
+                  label={t("mounting_method-select")}
+                  accessibilityLabel={t(`mounting_method-${method().label}`)}
+                  accessibilityHint={instruction(method().id)}
+                  disabled={selection.busy()}
+                  onPress={() => { void choose(method()); }}
+                />
+              </MethodPreview>
             </View>
           )}
         </Each>

@@ -15,6 +15,7 @@ interface ViewportProps extends Pick<ViewProps, "class" | "testID" | "style"> {
   guideView?: "front" | "side" | "feet";
   guideRun?: number;
   guidePlaying?: boolean;
+  guideLoop?: boolean;
   styleMode?: "mesh" | "lines";
   cameraPreset?: "sidebar" | "vr-mode" | "manual" | "scaled" | "default";
   trackerKey?: string;
@@ -145,7 +146,7 @@ export function Viewport3D(props: ViewportProps) {
   });
   const config = computed(() => JSON.stringify({
     scene: props.scene, guideMotion: props.guideMotion, guideView: props.guideView,
-    guideRun: props.guideRun, guidePlaying: props.guidePlaying, styleMode: props.styleMode,
+    guideRun: props.guideRun, guidePlaying: props.guidePlaying, guideLoop: props.guideLoop, styleMode: props.styleMode,
     cameraPreset: props.cameraPreset, trackerKey: props.trackerKey, imuModel: props.imuModel,
     paused: props.paused, throttled: props.throttled, ...size(), ...camera.state(),
   }));

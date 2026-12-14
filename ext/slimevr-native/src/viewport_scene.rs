@@ -34,6 +34,7 @@ struct Config<'a> {
     guide_motion: Option<&'a str>,
     guide_view: Option<&'a str>,
     guide_run: Option<f64>,
+    guide_loop: bool,
     guide_playing: bool,
     style_mode: Option<&'a str>,
     camera_preset: Option<&'a str>,
@@ -165,6 +166,7 @@ impl Scene {
         }
         reset |= self.presenter.set_guide_view(next.guide_view);
         self.dirty |= self.presenter.set_guide_run(next.guide_run);
+        self.dirty |= self.presenter.set_guide_loop(next.guide_loop);
         self.dirty |= self.presenter.set_guide_playing(next.guide_playing);
         self.dirty |= reset
             || self.size != [next.width, next.height]
@@ -789,6 +791,86 @@ mod tests {
         assert_eq!(scene.cadence(), None);
         scene.refresh(now + 3 * FRAME_INTERVAL, target);
         assert!(!scene.refresh(now + Duration::from_secs(2), target));
+    }
+
+    #[test]
+    fn chooser_step_follows_forward_travel_without_reversing_or_jumping() {
+        let mut scene = Scene::default();
+        scene.configure(r#"{"guideMotion":"Step","guideLoop":true,"guidePlaying":true}"#);
+        let target = preview_target_spec(300.0, 180.0, 1.0).unwrap();
+        let now = Instant::now();
+        let mut sample = |ms| {
+            scene.refresh(now + Duration::from_millis(ms), target);
+            *scene.pose()
+        };
+        let start = sample(0);
+        let lead = sample(900);
+        let follow = sample(2700);
+        let end = sample(3550);
+        let repeat = sample(4500);
+        let head = Bone::Head.index();
+        let left = Bone::LeftFoot.index();
+        let right = Bone::RightFoot.index();
+        assert!(lead.bones[head].head.0[0] > 0.05);
+        assert!(follow.bones[head].head.0[0] < -0.05);
+        for pose in [lead, follow] {
+            assert_eq!(pose.bones[head].head.0[2], 0.0);
+            assert!(pose.bones[left].head.0[2] < pose.bones[right].head.0[2]);
+        }
+        assert!(lead.bones[left].head.0[1] > lead.bones[right].head.0[1]);
+        assert!(follow.bones[right].head.0[1] > follow.bones[left].head.0[1]);
+        assert!(end.visually_matches(&start));
+        assert!(repeat.visually_matches(&lead));
+    }
+
+    #[test]
+    fn chooser_pose_starts_still_then_loops_and_resumes_the_displayed_sample() {
+        use slimevr_viewport::guide::GuideMotion;
+
+        let mut scene = Scene::default();
+        let still = r#"{"guideMotion":"PoseSideTiptoe","guideLoop":true}"#;
+        let play = r#"{"guideMotion":"PoseSideTiptoe","guideLoop":true,"guidePlaying":true}"#;
+        let target = preview_target_spec(300.0, 180.0, 1.0).unwrap();
+        let now = Instant::now();
+        let at = |ms| now + Duration::from_millis(ms);
+        let motion = GuideMotion::PoseSideTiptoe;
+        let peak = motion.sample(motion.key_phase());
+        scene.configure(still);
+        assert_eq!(scene.cadence(), None);
+        scene.refresh(now, target);
+        assert!(scene.pose().visually_matches(&peak));
+        scene.configure(play);
+        assert_eq!(scene.cadence(), Some(FRAME_INTERVAL));
+        scene.refresh(at(1000), target);
+        assert!(scene.pose().visually_matches(&motion.sample(0.0)));
+        scene.refresh(at(1900), target);
+        let midway = *scene.pose();
+        assert!(midway.visually_matches(&motion.sample(0.25)));
+        scene.refresh(at(2600), target);
+        assert!(scene.pose().visually_matches(&peak));
+        scene.refresh(at(3000), target);
+        assert!(scene.pose().visually_matches(&peak));
+        scene.refresh(at(3700), target);
+        assert!(scene.pose().visually_matches(&midway));
+        scene.configure(still);
+        assert_eq!(scene.cadence(), None);
+        scene.refresh(at(3900), target);
+        assert!(scene.pose().visually_matches(&midway));
+        assert!(!scene.refresh(at(50_000), target));
+        scene.configure(play);
+        scene.refresh(at(60_000), target);
+        assert!(scene.pose().visually_matches(&midway));
+        scene.refresh(at(60_900), target);
+        assert!(scene.pose().visually_matches(&motion.sample(0.0)));
+        scene.refresh(at(61_800), target);
+        assert!(scene.pose().visually_matches(&midway));
+        scene.configure(r#"{"guideMotion":"PoseBack","guideLoop":true,"guidePlaying":true}"#);
+        scene.refresh(at(62_000), target);
+        assert!(
+            scene
+                .pose()
+                .visually_matches(&GuideMotion::PoseBack.sample(0.0))
+        );
     }
 
     #[test]

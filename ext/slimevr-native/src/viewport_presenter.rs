@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use slimevr_domain::{BONE_COUNT, PoseFrame};
+use slimevr_domain::{BONE_COUNT, Bone, PoseFrame};
 use slimevr_host::EngineHandle;
 use slimevr_state::TrackerSummary;
 use slimevr_viewport::camera::{GuideView, OrbitCamera};
@@ -139,6 +139,7 @@ pub struct ViewportPresenter {
     shared_run: Option<Arc<GuideRun>>,
     guide_playing: bool,
     guide_started: Option<Instant>,
+    loop_elapsed: Option<Duration>,
 }
 
 impl ViewportPresenter {
@@ -197,6 +198,19 @@ impl ViewportPresenter {
             return false;
         }
         self.guide_run = run;
+        if self.loop_elapsed.is_some() {
+            self.staged = None;
+        }
+        self.reset_guide_clock();
+        self.guide.is_some()
+    }
+
+    pub(crate) fn set_guide_loop(&mut self, looping: bool) -> bool {
+        if self.loop_elapsed.is_some() == looping {
+            return false;
+        }
+        self.loop_elapsed = looping.then_some(Duration::ZERO);
+        self.staged = None;
         self.reset_guide_clock();
         self.guide.is_some()
     }
@@ -205,6 +219,9 @@ impl ViewportPresenter {
         self.shared_run = None;
         self.guide_started = None;
         self.last_refresh = None;
+        if let Some(elapsed) = &mut self.loop_elapsed {
+            *elapsed = Duration::ZERO;
+        }
     }
 
     pub(crate) fn set_guide_playing(&mut self, playing: bool) -> bool {
@@ -212,7 +229,12 @@ impl ViewportPresenter {
             return false;
         }
         self.guide_playing = playing;
-        self.reset_guide_clock();
+        if self.loop_elapsed.is_none() {
+            self.reset_guide_clock();
+        } else {
+            // Resume from the displayed sample without counting the pause.
+            self.last_refresh = None;
+        }
         true
     }
 
@@ -225,13 +247,36 @@ impl ViewportPresenter {
         let Some(motion) = self.guide else {
             return false;
         };
-        if self.last_refresh.is_some_and(|last| {
-            !self.guide_playing || now.saturating_duration_since(last) < POSE_INTERVAL
-        }) {
+        if !self.guide_playing {
+            let frozen = if self.loop_elapsed.is_some() {
+                self.staged.is_some()
+            } else {
+                self.last_refresh.is_some()
+            };
+            if frozen {
+                return false;
+            }
+        } else if self
+            .last_refresh
+            .is_some_and(|last| now.saturating_duration_since(last) < POSE_INTERVAL)
+        {
             return false;
         }
-        self.last_refresh = Some(now);
-        let phase = if self.guide_playing {
+        let last = self.last_refresh.replace(now);
+        let phase = if !self.guide_playing {
+            motion.key_phase()
+        } else if let Some(elapsed) = &mut self.loop_elapsed {
+            if let Some(last) = last {
+                *elapsed += now.saturating_duration_since(last);
+            }
+            let t = (elapsed.as_secs_f64() % 3.6 / 3.6) as f32;
+            // Pose clips hold from 0.42 onward. Mirror the descent to stand back up.
+            if motion == GuideMotion::Step {
+                t
+            } else {
+                t.min(1.0 - t)
+            }
+        } else {
             let start = match self.guide_run {
                 Some(id) => {
                     self.shared_run
@@ -241,10 +286,16 @@ impl ViewportPresenter {
                 None => *self.guide_started.get_or_insert(now),
             };
             (now.saturating_duration_since(start).as_secs_f32() / 4.8).min(1.0)
-        } else {
-            motion.key_phase()
         };
-        let next = motion.sample(phase);
+        let mut next = motion.sample(phase);
+        if self.loop_elapsed.is_some() && motion == GuideMotion::Step {
+            // Follow forward travel only, keeping the lateral weight transfer visible.
+            let z = next.bones[Bone::Head.index()].head.0[2];
+            for bone in &mut next.bones {
+                bone.head.0[2] -= z;
+                bone.tail.0[2] -= z;
+            }
+        }
         if self
             .staged
             .as_ref()
@@ -469,15 +520,22 @@ mod tests {
         assert!(presenter.refresh_guide(now + Duration::from_secs(2)));
         let start = *presenter.staged_pose(generation).unwrap();
         assert!(!start.visually_matches(&peak));
-        assert!(presenter.refresh_guide(now + Duration::from_secs(4)));
+        assert!(presenter.refresh_guide(now + Duration::from_millis(3200)));
         assert!(
-            !presenter
+            presenter
                 .staged_pose(generation)
                 .unwrap()
-                .visually_matches(&start)
+                .visually_matches(&GuideMotion::Step.sample(0.25))
+        );
+        assert!(presenter.refresh_guide(now + Duration::from_secs(8)));
+        assert!(
+            presenter
+                .staged_pose(generation)
+                .unwrap()
+                .visually_matches(&GuideMotion::Step.sample(1.0))
         );
         assert!(presenter.set_guide_playing(false));
-        presenter.refresh_guide(now + Duration::from_secs(5));
+        presenter.refresh_guide(now + Duration::from_secs(9));
         assert!(
             presenter
                 .staged_pose(generation)
