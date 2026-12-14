@@ -393,7 +393,7 @@ if (Test-Path -LiteralPath $issPath -PathType Leaf) {
     }
 
     $installDeleteEntries = @(
-        "Type: files; Name: `"{app}\drivers\$bundledDriverId\resources\icons\*.png`"; Tasks: steamvr_install",
+        "Type: files; Name: `"{app}\drivers\$bundledDriverId\resources\icons\*.png`"",
         "Type: filesandordirs; Name: `"{app}\drivers\slimevr_rust`"; Tasks: steamvr_install or steamvr_remove",
         "Type: files; Name: `"{app}\slimevr-bindings-provider.exe`"",
         "Type: files; Name: `"{app}\SlimeVR-Rust-Tools.cmd`""

@@ -1582,27 +1582,29 @@ fn vrresources_status_icons_are_valid_rgba_pngs() {
     ];
     let icons_dir = resources_dir.join("icons");
     for state in states {
-        let filename = format!("tracker_status_{state}.png");
-        let path = icons_dir.join(&filename);
-        let bytes = std::fs::read(&path)
-            .unwrap_or_else(|err| panic!("missing icon {}: {err}", path.display()));
-        assert!(
-            bytes.len() >= 33 && &bytes[0..8] == b"\x89PNG\r\n\x1a\n",
-            "{filename} is not a valid PNG"
-        );
-        assert_eq!(
-            &bytes[12..16],
-            b"IHDR",
-            "{filename} missing leading IHDR chunk"
-        );
-        let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
-        let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
-        let bit_depth = bytes[24];
-        let color_type = bytes[25];
-        assert!(
-            width == height && width >= 32 && bit_depth == 8 && color_type == 6,
-            "{filename} must be a square >=32x32 8-bit RGBA PNG (got {width}x{height} bd={bit_depth} ct={color_type})"
-        );
+        for (suffix, expected_px) in [("", 32u32), ("_2x", 64u32)] {
+            let filename = format!("tracker_status_{state}{suffix}.png");
+            let path = icons_dir.join(&filename);
+            let bytes = std::fs::read(&path)
+                .unwrap_or_else(|err| panic!("missing icon {}: {err}", path.display()));
+            assert!(
+                bytes.len() >= 33 && &bytes[0..8] == b"\x89PNG\r\n\x1a\n",
+                "{filename} is not a valid PNG"
+            );
+            assert_eq!(
+                &bytes[12..16],
+                b"IHDR",
+                "{filename} missing leading IHDR chunk"
+            );
+            let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+            let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+            let bit_depth = bytes[24];
+            let color_type = bytes[25];
+            assert!(
+                width == expected_px && height == expected_px && bit_depth == 8 && color_type == 6,
+                "{filename} must be an exact {expected_px}x{expected_px} 8-bit RGBA PNG for SteamVR (got {width}x{height} bd={bit_depth} ct={color_type})"
+            );
+        }
     }
 }
 
