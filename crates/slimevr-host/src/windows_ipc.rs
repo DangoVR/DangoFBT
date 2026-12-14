@@ -10,8 +10,8 @@ use std::ptr;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use slimevr_protocol::DESKTOP_IPC_SOCKET_NAME;
 use slimevr_protocol::ipc::{LEGACY_WINDOWS_IPC_FALLBACK_DIR, WINDOWS_IPC_FALLBACK_DIR};
-use slimevr_protocol::{DESKTOP_IPC_SOCKET_NAME, SLIMEVR_COMPAT_IPC_SOCKET_NAME};
 
 use crate::bridges::{
     PollInterest, desktop_ipc_compat_socket_path, desktop_ipc_socket_path,
@@ -550,10 +550,11 @@ fn poll_sockets(
 #[cfg(test)]
 mod tests {
     use super::{
-        BoundWinListener, DESKTOP_IPC_SOCKET_NAME, DesktopIpc, SLIMEVR_COMPAT_IPC_SOCKET_NAME,
-        Socket, SocketAddress, WINDOWS_IPC_FALLBACK_DIR, connect_desktop_ipc, poll_sockets,
+        BoundWinListener, DESKTOP_IPC_SOCKET_NAME, DesktopIpc, Socket, SocketAddress,
+        WINDOWS_IPC_FALLBACK_DIR, connect_desktop_ipc, poll_sockets,
     };
     use crate::bridges::DesktopIpcWaker;
+    use slimevr_protocol::SLIMEVR_COMPAT_IPC_SOCKET_NAME;
     use std::fs;
     use std::path::PathBuf;
     use std::sync::mpsc;

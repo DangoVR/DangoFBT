@@ -44,11 +44,11 @@ fn steamvr_maintenance_json(engine: Option<&slimevr_host::EngineHandle>) -> Json
     };
 
     #[cfg(target_os = "linux")]
-    let sandbox = crate::flatpak_driver::Installation::detect().map(|app| app.inspect());
+    let (paths, flatpak) = crate::flatpak_driver::Installation::detect()
+        .map(|app| app.inspect())
+        .unwrap_or_else(|| (inspect_steamvr_driver_paths(), JsonValue::Null));
     #[cfg(not(target_os = "linux"))]
-    let sandbox = None;
-    let (paths, flatpak) =
-        sandbox.unwrap_or_else(|| (inspect_steamvr_driver_paths(), JsonValue::Null));
+    let (paths, flatpak) = (inspect_steamvr_driver_paths(), JsonValue::Null);
     // Flatpak cannot enumerate vrserver in another PID namespace.
     let process_visible = is_steamvr_process_running();
     let live_report = if process_visible || !flatpak.is_null() {
