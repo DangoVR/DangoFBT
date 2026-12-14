@@ -164,7 +164,7 @@ def check_repo(root: Path = REPO_ROOT) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Check SlimeVR-Rust UI and crate boundaries.")
+    parser = argparse.ArgumentParser(description="Check DangoFBT UI and crate boundaries.")
     parser.add_argument("--root", type=Path, default=REPO_ROOT, help="Repository root to check.")
     args = parser.parse_args(argv)
 

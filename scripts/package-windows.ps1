@@ -1,12 +1,13 @@
 <#
 .SYNOPSIS
-Packages SlimeVR for Windows and bundles `slimevr-bindings-provider.exe` alongside `SlimeVR.exe`.
+Packages DangoFBT for Windows and bundles `dangofbt-bindings-provider.exe` alongside `DangoFBT.exe`.
 
 .DESCRIPTION
-Runs `nsh package . --target windows`, builds `slimevr-bindings-provider` in release mode,
-stages it (plus optional `openvr_api.dll` from `$env:SLIMEVR_OPENVR_LIB` or
-`third_party\openvr\win64\openvr_api.dll`) into `.nsh\out\SlimeVR`, rebuilds `.nsh\out\SlimeVR.zip`,
-and compiles `.nsh\out\SlimeVR.iss` if Inno Setup (`ISCC.exe`) is installed.
+Runs `nsh package . --target windows`, builds `slimevr-bindings-provider` (`dangofbt-bindings-provider.exe`)
+and `slimevr-openvr-driver` in release mode, stages them (plus optional `openvr_api.dll` from
+`$env:DANGOFBT_OPENVR_LIB` / `$env:SLIMEVR_OPENVR_LIB` or `third_party\openvr\win64\openvr_api.dll`)
+into `.nsh\out\DangoFBT`, rebuilds `.nsh\out\DangoFBT.zip`, and compiles `.nsh\out\DangoFBT.iss`
+if Inno Setup (`ISCC.exe`) is installed.
 #>
 [CmdletBinding()]
 param(
@@ -18,12 +19,21 @@ param(
 $ErrorActionPreference = "Stop"
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot ".."))
 
-if ([string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_TIME_UTC)) {
-    $env:SLIMEVR_BUILD_TIME_UTC = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
+if ([string]::IsNullOrWhiteSpace($env:DANGOFBT_BUILD_TIME_UTC)) {
+    if (-not [string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_TIME_UTC)) {
+        $env:DANGOFBT_BUILD_TIME_UTC = $env:SLIMEVR_BUILD_TIME_UTC
+    } else {
+        $env:DANGOFBT_BUILD_TIME_UTC = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
+    }
 }
-if ([string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_GIT_SHA)) {
+if ([string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_TIME_UTC)) {
+    $env:SLIMEVR_BUILD_TIME_UTC = $env:DANGOFBT_BUILD_TIME_UTC
+}
+if ([string]::IsNullOrWhiteSpace($env:DANGOFBT_BUILD_GIT_SHA)) {
     $resolvedSha = $null
-    if ((Test-Path -LiteralPath ".git") -and (Get-Command git -ErrorAction SilentlyContinue)) {
+    if (-not [string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_GIT_SHA)) {
+        $resolvedSha = $env:SLIMEVR_BUILD_GIT_SHA.Trim()
+    } elseif ((Test-Path -LiteralPath ".git") -and (Get-Command git -ErrorAction SilentlyContinue)) {
         $gitOut = (& git rev-parse --short HEAD 2>$null)
         if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($gitOut)) {
             $resolvedSha = $gitOut.Trim()
@@ -35,11 +45,12 @@ if ([string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_GIT_SHA)) {
         }
     }
     if (-not [string]::IsNullOrWhiteSpace($resolvedSha)) {
+        $env:DANGOFBT_BUILD_GIT_SHA = $resolvedSha
         $env:SLIMEVR_BUILD_GIT_SHA = $resolvedSha
     }
 }
-$displaySha = if ([string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_GIT_SHA)) { "unknown" } else { $env:SLIMEVR_BUILD_GIT_SHA }
-Write-Host "build metadata: gitSha=$displaySha buildTime=$($env:SLIMEVR_BUILD_TIME_UTC)" -ForegroundColor DarkGray
+$displaySha = if ([string]::IsNullOrWhiteSpace($env:DANGOFBT_BUILD_GIT_SHA)) { "unknown" } else { $env:DANGOFBT_BUILD_GIT_SHA }
+Write-Host "build metadata: gitSha=$displaySha buildTime=$($env:DANGOFBT_BUILD_TIME_UTC)" -ForegroundColor DarkGray
 
 & "$PSScriptRoot\prepare-nsh-gpu.ps1" -CargoExe $CargoExe
 Write-Host "`n== $NshExe package . --target windows --out $OutDir" -ForegroundColor Cyan
@@ -56,7 +67,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $metadata = (& $CargoExe metadata --format-version 1 --no-deps) | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-$helperBin = Join-Path $metadata.target_directory "release\slimevr-bindings-provider.exe"
+$helperBin = Join-Path $metadata.target_directory "release\dangofbt-bindings-provider.exe"
 $driverDll = Join-Path $metadata.target_directory "release\slimevr_openvr_driver.dll"
 if (-not (Test-Path -LiteralPath $helperBin -PathType Leaf)) {
     throw "Missing built binary: $helperBin"
@@ -72,7 +83,7 @@ if ([string]::IsNullOrWhiteSpace($appName)) {
 }
 
 $repoRoot = (Get-Location).Path
-$bundledDriverId = "slimevr_rust"
+$bundledDriverId = "dangofbt"
 $steamvrStatusRs = Join-Path $repoRoot "crates\slimevr-host\src\steamvr_status.rs"
 if (Test-Path -LiteralPath $steamvrStatusRs -PathType Leaf) {
     $statusText = Get-Content -LiteralPath $steamvrStatusRs -Raw
@@ -80,7 +91,7 @@ if (Test-Path -LiteralPath $steamvrStatusRs -PathType Leaf) {
         $bundledDriverId = $Matches[1]
     }
 }
-$bindingsProviderName = "slimevr-bindings-provider"
+$bindingsProviderName = "dangofbt-bindings-provider"
 $brandRs = Join-Path $repoRoot "crates\slimevr-host\src\brand.rs"
 if (Test-Path -LiteralPath $brandRs -PathType Leaf) {
     $brandText = Get-Content -LiteralPath $brandRs -Raw
@@ -94,10 +105,10 @@ if (-not (Test-Path -LiteralPath $appDir -PathType Container)) {
     throw "Missing staged Windows app directory: $appDir"
 }
 
-Write-Host "`n== stage slimevr-bindings-provider.exe, tools, and slimevr_rust OpenVR driver into $appDir" -ForegroundColor Cyan
-Copy-Item -LiteralPath $helperBin -Destination (Join-Path $appDir "slimevr-bindings-provider.exe") -Force
+Write-Host "`n== stage $bindingsProviderName.exe, tools, and $bundledDriverId OpenVR driver into $appDir" -ForegroundColor Cyan
+Copy-Item -LiteralPath $helperBin -Destination (Join-Path $appDir "$bindingsProviderName.exe") -Force
 Copy-Item -LiteralPath "scripts\steamvr-driver.ps1" -Destination (Join-Path $appDir "steamvr-driver.ps1") -Force
-Copy-Item -LiteralPath "scripts\SlimeVR-Rust-Tools.cmd" -Destination (Join-Path $appDir "$appName-Tools.cmd") -Force
+Copy-Item -LiteralPath "scripts\DangoFBT-Tools.cmd" -Destination (Join-Path $appDir "$appName-Tools.cmd") -Force
 
 $toolsStage = Join-Path $appDir "tools"
 New-Item -ItemType Directory -Path $toolsStage -Force | Out-Null
@@ -105,7 +116,7 @@ foreach ($toolScript in @("windows-tools-menu.ps1", "windows-firewall.ps1", "esp
     Copy-Item -LiteralPath (Join-Path "scripts" $toolScript) -Destination (Join-Path $toolsStage $toolScript) -Force
 }
 
-$espSrc = $env:SLIMEVR_ESP_DRIVERS_DIR
+$espSrc = if (-not [string]::IsNullOrWhiteSpace($env:DANGOFBT_ESP_DRIVERS_DIR)) { $env:DANGOFBT_ESP_DRIVERS_DIR } else { $env:SLIMEVR_ESP_DRIVERS_DIR }
 if ([string]::IsNullOrWhiteSpace($espSrc) -and (Test-Path -LiteralPath "third_party\esp-drivers" -PathType Container)) {
     $espSrc = "third_party\esp-drivers"
 }
@@ -116,7 +127,7 @@ if (-not [string]::IsNullOrWhiteSpace($espSrc) -and (Test-Path -LiteralPath $esp
     Write-Host "staged offline ESP drivers: $espStage"
 }
 
-$driverStage = Join-Path $appDir "drivers\slimevr_rust"
+$driverStage = Join-Path $appDir "drivers\$bundledDriverId"
 if (Test-Path -LiteralPath $driverStage) {
     Remove-Item -LiteralPath $driverStage -Recurse -Force
 }
@@ -131,24 +142,24 @@ foreach ($model in "virtual_tracker", "wifi_tracker", "hid_tracker") {
         }
     }
 }
-Copy-Item -LiteralPath $driverDll -Destination (Join-Path $driverStage "bin\win64\driver_slimevr_rust.dll") -Force
+Copy-Item -LiteralPath $driverDll -Destination (Join-Path $driverStage "bin\win64\driver_$bundledDriverId.dll") -Force
 
 if (Test-Path -LiteralPath "third_party\openvr\LICENSE" -PathType Leaf) {
     Copy-Item -LiteralPath "third_party\openvr\LICENSE" -Destination (Join-Path $appDir "LICENSE-OPENVR.txt") -Force
 }
 
-$openvrSrc = $env:SLIMEVR_OPENVR_LIB
+$openvrSrc = if (-not [string]::IsNullOrWhiteSpace($env:DANGOFBT_OPENVR_LIB)) { $env:DANGOFBT_OPENVR_LIB } else { $env:SLIMEVR_OPENVR_LIB }
 if ([string]::IsNullOrWhiteSpace($openvrSrc) -and (Test-Path -LiteralPath "third_party\openvr\win64\openvr_api.dll" -PathType Leaf)) {
     $openvrSrc = "third_party\openvr\win64\openvr_api.dll"
 }
 if (-not [string]::IsNullOrWhiteSpace($openvrSrc)) {
     if (-not (Test-Path -LiteralPath $openvrSrc -PathType Leaf)) {
-        throw "SLIMEVR_OPENVR_LIB not found: $openvrSrc"
+        throw "OpenVR runtime not found: $openvrSrc"
     }
     Copy-Item -LiteralPath $openvrSrc -Destination (Join-Path $appDir "openvr_api.dll") -Force
     Write-Host "staged OpenVR runtime: $(Join-Path $appDir 'openvr_api.dll')"
 } else {
-    Write-Host "note: openvr_api.dll not staged (set SLIMEVR_OPENVR_LIB to bundle it alongside slimevr-bindings-provider.exe)"
+    Write-Host "note: openvr_api.dll not staged (set DANGOFBT_OPENVR_LIB to bundle it alongside $bindingsProviderName.exe)"
 }
 
 # GpuView uses Windows' FXC. NSH stages DXC for any app with the shader feature.
@@ -159,7 +170,7 @@ foreach ($file in $dxcFiles) {
 }
 
 $zipPath = Join-Path $OutDir "$appName.zip"
-Write-Host "`n== rebuild $zipPath with bundled slimevr-bindings-provider.exe" -ForegroundColor Cyan
+Write-Host "`n== rebuild $zipPath with bundled $bindingsProviderName.exe" -ForegroundColor Cyan
 if (Test-Path -LiteralPath $zipPath) {
     Remove-Item -LiteralPath $zipPath -Force
 }
@@ -258,12 +269,13 @@ if (Test-Path -LiteralPath $issPath -PathType Leaf) {
         $issContent = $issContent -replace '(?m)^(CloseApplications=.*\r?\n)', "`$1CloseApplicationsFilter=$appName.exe,$bindingsProviderName.exe`r`n"
     }
 
-    # Split [Files] so drivers\slimevr_rust\* is ONLY touched when steamvr_install is selected
+    # Split [Files] so drivers\$bundledDriverId\* is ONLY touched when steamvr_install is selected
     $escapedApp = [regex]::Escape($appName)
-    if ($issContent -notmatch 'Excludes:\s*"drivers\\slimevr_rust\\\*"') {
+    $escapedDriverId = [regex]::Escape($bundledDriverId)
+    if ($issContent -notmatch "Excludes:\s*`"drivers\\$escapedDriverId\\\*`"") {
         $issContent = $issContent -replace "(?m)^Source:\s*`"$escapedApp\\\*`";\s*DestDir:\s*`"\{app\}`";\s*Flags:\s*ignoreversion recursesubdirs createallsubdirs\r?$", (
-            "Source: `"$appName\*`"; Excludes: `"drivers\slimevr_rust\*`"; DestDir: `"{app}`"; Flags: ignoreversion recursesubdirs createallsubdirs`r`n" +
-            "Source: `"$appName\drivers\slimevr_rust\*`"; DestDir: `"{app}\drivers\slimevr_rust`"; Tasks: steamvr_install; Flags: ignoreversion recursesubdirs createallsubdirs"
+            "Source: `"$appName\*`"; Excludes: `"drivers\$bundledDriverId\*`"; DestDir: `"{app}`"; Flags: ignoreversion recursesubdirs createallsubdirs`r`n" +
+            "Source: `"$appName\drivers\$bundledDriverId\*`"; DestDir: `"{app}\drivers\$bundledDriverId`"; Tasks: steamvr_install; Flags: ignoreversion recursesubdirs createallsubdirs"
         )
     }
 
@@ -372,22 +384,28 @@ if (Test-Path -LiteralPath $issPath -PathType Leaf) {
     # Inject [Run] entries (non-admin driver actions + single on-demand elevated runner)
     if ($issContent -notmatch 'steamvr-driver\.ps1.*-Action register') {
         $runBlock = @(
-            'Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\steamvr-driver.ps1"" -Action register -DriverDir ""{app}\drivers\slimevr_rust"""; Tasks: steamvr_install; Flags: runhidden waituntilterminated',
-            'Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\steamvr-driver.ps1"" -Action unregister -DriverDir ""{app}\drivers\slimevr_rust"""; Tasks: steamvr_remove; Flags: runhidden waituntilterminated',
-            'Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\steamvr-driver.ps1"" -Action switch-official -DriverDir ""{app}\drivers\slimevr_rust"""; Tasks: steamvr_official; Flags: runhidden waituntilterminated',
+            "Filename: `"powershell.exe`"; Parameters: `"-NoProfile -ExecutionPolicy Bypass -File `"`"{app}\steamvr-driver.ps1`"`" -Action register -DriverDir `"`"{app}\drivers\$bundledDriverId`"`"`"; Tasks: steamvr_install; Flags: runhidden waituntilterminated",
+            "Filename: `"powershell.exe`"; Parameters: `"-NoProfile -ExecutionPolicy Bypass -File `"`"{app}\steamvr-driver.ps1`"`" -Action unregister -DriverDir `"`"{app}\drivers\$bundledDriverId`"`"`"; Tasks: steamvr_remove; Flags: runhidden waituntilterminated",
+            "Filename: `"powershell.exe`"; Parameters: `"-NoProfile -ExecutionPolicy Bypass -File `"`"{app}\steamvr-driver.ps1`"`" -Action switch-official -DriverDir `"`"{app}\drivers\$bundledDriverId`"`"`"; Tasks: steamvr_official; Flags: runhidden waituntilterminated",
             'Filename: "powershell.exe"; Parameters: "{code:GetAdminSetupParams}"; Verb: "runas"; Check: NeedsAdminSetup; Flags: shellexec waituntilterminated'
         ) -join "`r`n"
         $issContent = $issContent -replace '(\[Run\]\r?\n)', "`$1$runBlock`r`n"
     }
 
     if ($issContent -notmatch '\[InstallDelete\]') {
-        $issContent = $issContent -replace '(\[Code\]\r?\n)', "[InstallDelete]`r`nType: files; Name: `"{app}\drivers\slimevr_rust\resources\icons\*.png`"`r`n`r`n`$1"
+        $installDeleteEntries = @(
+            "Type: files; Name: `"{app}\drivers\$bundledDriverId\resources\icons\*.png`"",
+            "Type: filesandordirs; Name: `"{app}\drivers\slimevr_rust`"",
+            "Type: files; Name: `"{app}\slimevr-bindings-provider.exe`"",
+            "Type: files; Name: `"{app}\SlimeVR-Rust-Tools.cmd`""
+        ) -join "`r`n"
+        $issContent = $issContent -replace '(\[Code\]\r?\n)', "[InstallDelete]`r`n$installDeleteEntries`r`n`r`n`$1"
     }
     $deleteDxc = $dxcFiles | ForEach-Object { "Type: files; Name: `"{app}\$_`"" }
     $issContent = $issContent -replace '\[InstallDelete\]', ("[InstallDelete]`r`n" + ($deleteDxc -join "`r`n"))
 
     if ($issContent -notmatch '\[UninstallRun\]') {
-        $issContent = $issContent -replace '(\[Code\]\r?\n)', "[UninstallRun]`r`nFilename: `"powershell.exe`"; Parameters: `"-NoProfile -ExecutionPolicy Bypass -File `"`"`{app}\steamvr-driver.ps1`"`" -Action unregister -DriverDir `"`"`{app}\drivers\slimevr_rust`"`"`"; RunOnceId: `"UnregisterSlimeVrRustDriver`"; Check: ShouldUnregisterDriver; Flags: runhidden waituntilterminated`r`n`r`n`$1"
+        $issContent = $issContent -replace '(\[Code\]\r?\n)', "[UninstallRun]`r`nFilename: `"powershell.exe`"; Parameters: `"-NoProfile -ExecutionPolicy Bypass -File `"`"`{app}\steamvr-driver.ps1`"`" -Action unregister -DriverDir `"`"`{app}\drivers\$bundledDriverId`"`"`"; RunOnceId: `"UnregisterDangoFbtDriver`"; Check: ShouldUnregisterDriver; Flags: runhidden waituntilterminated`r`n`r`n`$1"
     }
 
     if ($issContent -notmatch 'function NeedsAdminSetup') {
@@ -397,7 +415,8 @@ var
 
 function ShouldUnregisterDriver: Boolean;
 begin
-  Result := DirExists(ExpandConstant('{app}\drivers\slimevr_rust'));
+  Result := DirExists(ExpandConstant('{app}\drivers\$bundledDriverId'))
+    or DirExists(ExpandConstant('{app}\drivers\slimevr_rust'));
 end;
 
 function NeedsAdminSetup: Boolean;
@@ -441,7 +460,7 @@ begin
   if (CurPageID = wpSelectTasks) and (not DefaultDriverTaskApplied) then
   begin
     DefaultDriverTaskApplied := True;
-    if not FileExists(ExpandConstant('{app}\drivers\slimevr_rust\driver.vrdrivermanifest')) then
+    if not FileExists(ExpandConstant('{app}\drivers\$bundledDriverId\driver.vrdrivermanifest')) then
     begin
       for I := 0 to WizardForm.TasksList.Items.Count - 1 do
       begin

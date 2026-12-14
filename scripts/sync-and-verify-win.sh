@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Syncs the Linux repo to the Windows mirror, stamps
+# Syncs the DangoFBT Linux repo to the Windows mirror, stamps
 # .slimevr-git-sha, and sequentially runs Windows clippy, tests, isolated nsh
 # checks/tests, and package-windows.ps1 from WSL.
 #
@@ -75,6 +75,7 @@ run_ps 600 "
   try {
     \$env:TEMP = \$cargoTmp
     \$env:TMP = \$cargoTmp
+    \$env:DANGOFBT_BIND_LOOPBACK = '1'
     \$env:SLIMEVR_BIND_LOOPBACK = '1'
     cargo.exe test --workspace
     cargo.exe test --manifest-path ext\\slimevr-native\\Cargo.toml
@@ -98,9 +99,13 @@ run_ps 300 "
     \$env:TMP = \$tmp
     \$env:APPDATA = \$appData
     \$env:LOCALAPPDATA = \$localAppData
+    \$env:DANGOFBT_BIND_LOOPBACK = '1'
     \$env:SLIMEVR_BIND_LOOPBACK = '1'
+    \$env:DANGOFBT_DISABLE_IPC = '1'
     \$env:SLIMEVR_DISABLE_IPC = '1'
+    \$env:DANGOFBT_DISABLE_HID = '1'
     \$env:SLIMEVR_DISABLE_HID = '1'
+    \$env:DANGOFBT_UDP_PORT = '0'
     \$env:SLIMEVR_UDP_PORT = '0'
     nsh.exe test .
   } finally {

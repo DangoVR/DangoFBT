@@ -1,7 +1,7 @@
-<#
+﻿<#
 .SYNOPSIS
-Interactive UTF-8 console menu for portable and installed SlimeVR-Rust builds:
-manage SteamVR OpenVR drivers, switch between slimevr_rust and slimevr,
+Interactive UTF-8 console menu for portable and installed DangoFBT builds:
+manage SteamVR OpenVR drivers, switch between dangofbt and slimevr,
 configure Windows Firewall rules, and install ESP USB-to-Serial drivers.
 #>
 [CmdletBinding()]
@@ -15,7 +15,7 @@ $OutputEncoding = $utf8NoBom
 $isZh = (Get-UICulture).Name -like "zh*"
 $appDir = Split-Path -Parent $PSScriptRoot
 $driverScript = Join-Path $appDir "steamvr-driver.ps1"
-$driverDir = Join-Path $appDir "drivers\slimevr_rust"
+$driverDir = Join-Path $appDir "drivers\dangofbt"
 $fwScript = Join-Path $PSScriptRoot "windows-firewall.ps1"
 $espScript = Join-Path $PSScriptRoot "esp-drivers.ps1"
 
@@ -32,11 +32,11 @@ while ($true) {
     Clear-Host
     if ($isZh) {
         Write-Host "============================================================" -ForegroundColor Cyan
-        Write-Host "  SlimeVR-Rust 驱动与系统工具 (便携版 / 安装版通用)" -ForegroundColor Cyan
+        Write-Host "  DangoFBT 驱动与系统工具 (便携版 / 安装版通用)" -ForegroundColor Cyan
         Write-Host "============================================================" -ForegroundColor Cyan
     } else {
         Write-Host "============================================================" -ForegroundColor Cyan
-        Write-Host "  SlimeVR-Rust Driver & System Tools (Portable / Installed)" -ForegroundColor Cyan
+        Write-Host "  DangoFBT Driver & System Tools (Portable / Installed)" -ForegroundColor Cyan
         Write-Host "============================================================" -ForegroundColor Cyan
     }
     Write-Host ""
@@ -51,20 +51,20 @@ while ($true) {
     Write-Host ""
     Write-Host "------------------------------------------------------------"
     if ($isZh) {
-        Write-Host "  [1] 安装 / 注册并启用 slimevr_rust SteamVR 驱动 (无需管理员)"
-        Write-Host "  [2] 移除 / 注销 slimevr_rust SteamVR 驱动 (无需管理员)"
-        Write-Host "  [3] 切换为 slimevr_rust 驱动 (启用 Rust、禁用 SlimeVR)"
-        Write-Host "  [4] 切换回slimevr 驱动 (启用 SlimeVR、禁用 Rust)"
+        Write-Host "  [1] 安装 / 注册并启用 dangofbt SteamVR 驱动 (无需管理员)"
+        Write-Host "  [2] 移除 / 注销 dangofbt SteamVR 驱动 (无需管理员)"
+        Write-Host "  [3] 切换为 dangofbt 驱动 (启用 DangoFBT、禁用 SlimeVR)"
+        Write-Host "  [4] 切换回slimevr 驱动 (启用 SlimeVR、禁用 DangoFBT)"
         Write-Host "  [5] 添加 / 更新 Windows 防火墙例外 [按需请求管理员]"
         Write-Host "  [6] 移除 Windows 防火墙例外 [按需请求管理员]"
         Write-Host "  [7] 安装 ESP USB 串口驱动 (CH340 / CP210x / CH343) [按需请求管理员]"
         Write-Host "  [8] 刷新状态"
         Write-Host "  [0] 退出"
     } else {
-        Write-Host "  [1] Register & enable slimevr_rust SteamVR driver (no admin)"
-        Write-Host "  [2] Unregister / remove slimevr_rust SteamVR driver (no admin)"
-        Write-Host "  [3] Switch to slimevr_rust driver (enable Rust, disable SlimeVR)"
-        Write-Host "  [4] Switch back to slimevr driver (enable SlimeVR, disable Rust)"
+        Write-Host "  [1] Register & enable dangofbt SteamVR driver (no admin)"
+        Write-Host "  [2] Unregister / remove dangofbt SteamVR driver (no admin)"
+        Write-Host "  [3] Switch to dangofbt driver (enable DangoFBT, disable SlimeVR)"
+        Write-Host "  [4] Switch back to slimevr driver (enable SlimeVR, disable DangoFBT)"
         Write-Host "  [5] Add / update Windows Firewall exceptions [Admin on demand]"
         Write-Host "  [6] Remove Windows Firewall exceptions [Admin on demand]"
         Write-Host "  [7] Install ESP USB-to-Serial drivers (CH340 / CP210x / CH343) [Admin on demand]"
@@ -91,7 +91,7 @@ while ($true) {
             Pause-Step
         }
         "3" {
-            & $driverScript -Action switch-rust -DriverDir $driverDir
+            & $driverScript -Action switch-dango -DriverDir $driverDir
             Pause-Step
         }
         "4" {

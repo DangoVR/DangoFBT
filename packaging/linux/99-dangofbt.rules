@@ -1,8 +1,8 @@
-# SlimeVR-Rust USB HID receiver and serial tracker access rules
-# Install to /etc/udev/rules.d/99-slimevr-rust.rules and run:
+# DangoFBT USB HID receiver and serial tracker access rules
+# Install to /etc/udev/rules.d/99-dangofbt.rules and run:
 #   sudo udevadm control --reload-rules && sudo udevadm trigger
 
-# SlimeVR nRF52/nRF54 HID receivers (pid.codes 1209:7690, 1209:7692)
+# SlimeNRF nRF52/nRF54 HID receivers and direct trackers (pid.codes 1209:7690, 1209:7692)
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="7690", MODE="0660", TAG+="uaccess"
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="7692", MODE="0660", TAG+="uaccess"
 SUBSYSTEM=="tty", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="7690", MODE="0660", TAG+="uaccess"

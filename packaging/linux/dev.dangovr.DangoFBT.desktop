@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=DangoFBT
+Comment=Open-source full-body VR tracking server by DangoVR
+Exec=DangoFBT
+Icon=dev.dangovr.DangoFBT
+Terminal=false
+Categories=Utility;Game;
+StartupWMClass=DangoFBT

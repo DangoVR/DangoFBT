@@ -15,7 +15,7 @@ import i18n_tool  # noqa: E402
 
 class I18nToolTests(unittest.TestCase):
     def test_parse_and_roundtrip_attributes_multiline_and_selects(self) -> None:
-        src = """\ufeff-app-name = SlimeVR-Rust
+        src = """\ufeff-app-name = DangoFBT
 
 ## Section
 simple = Hello world
@@ -83,6 +83,17 @@ plural = { $amount ->
         self.assertTrue(any("-app-name" in e for e in errs))
         self.assertTrue(any("SlimeVR" in e for e in errs))
 
+        for leaked in (
+            "DangoFBT",
+            "dangofbt",
+            "dangofbt-bindings-provider",
+            "SlimeVR-Rust",
+            "slimevr_rust",
+            "slimevr-bindings-provider",
+        ):
+            leak_errs = i18n_tool.validate_entry("some-key", "fr", f"Using {leaked}", "Using { -app-name }")
+            self.assertTrue(any(leaked in e for e in leak_errs), f"Expected leak error for {leaked}: {leak_errs}")
+
         en_tags = '<b>Warning:</b> See <docs path="a/b.html">docs</docs>.'
         self.assertEqual(
             i18n_tool.validate_entry(
@@ -132,7 +143,7 @@ plural = { $amount ->
         self.assertEqual(reparsed, en_parsed)
 
     def test_empty_stubs_serialize_empty_and_remain_untranslated(self) -> None:
-        en_src = """-app-name = SlimeVR-Rust
+        en_src = """-app-name = DangoFBT
 
 ## Section
 translated = Hello

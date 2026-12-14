@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
-Packages SlimeVR-Rust as an Android APK using the installed Android SDK, NDK, and `nsh.exe`.
+Packages DangoFBT as an Android APK using the installed Android SDK, NDK, and `nsh.exe`.
 
 .DESCRIPTION
 Auto-detects ANDROID_HOME (`%LOCALAPPDATA%\Android\Sdk`) and ANDROID_NDK_HOME (latest under `ndk\`),
-compiles `android\libs\slimevr-android-glue.jar` if missing or stale, stamps build metadata, and
+compiles `android\libs\dangofbt-android-glue.jar` if missing or stale, stamps build metadata, and
 runs `nsh.exe package . --target android`.
 #>
 [CmdletBinding()]
@@ -12,7 +12,7 @@ param(
     [string]$Abi = "arm64-v8a,x86_64",
     [string]$OutDir = ".nsh\out",
     [string]$NshExe = "nsh.exe",
-    [string]$AndroidId = "io.slimevrrust.app",
+    [string]$AndroidId = "dev.dangovr.dangofbt",
     [switch]$Run,
     [switch]$VerboseNsh
 )
@@ -64,12 +64,21 @@ if ([string]::IsNullOrWhiteSpace($env:LIBCLANG_PATH)) {
     }
 }
 
-if ([string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_TIME_UTC)) {
-    $env:SLIMEVR_BUILD_TIME_UTC = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
+if ([string]::IsNullOrWhiteSpace($env:DANGOFBT_BUILD_TIME_UTC)) {
+    if (-not [string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_TIME_UTC)) {
+        $env:DANGOFBT_BUILD_TIME_UTC = $env:SLIMEVR_BUILD_TIME_UTC
+    } else {
+        $env:DANGOFBT_BUILD_TIME_UTC = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
+    }
 }
-if ([string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_GIT_SHA)) {
+if ([string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_TIME_UTC)) {
+    $env:SLIMEVR_BUILD_TIME_UTC = $env:DANGOFBT_BUILD_TIME_UTC
+}
+if ([string]::IsNullOrWhiteSpace($env:DANGOFBT_BUILD_GIT_SHA)) {
     $resolvedSha = $null
-    if ((Test-Path -LiteralPath ".git") -and (Get-Command git -ErrorAction SilentlyContinue)) {
+    if (-not [string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_GIT_SHA)) {
+        $resolvedSha = $env:SLIMEVR_BUILD_GIT_SHA.Trim()
+    } elseif ((Test-Path -LiteralPath ".git") -and (Get-Command git -ErrorAction SilentlyContinue)) {
         $gitOut = (& git rev-parse --short HEAD 2>$null)
         if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($gitOut)) {
             $resolvedSha = $gitOut.Trim()
@@ -81,6 +90,7 @@ if ([string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_GIT_SHA)) {
         }
     }
     if (-not [string]::IsNullOrWhiteSpace($resolvedSha)) {
+        $env:DANGOFBT_BUILD_GIT_SHA = $resolvedSha
         $env:SLIMEVR_BUILD_GIT_SHA = $resolvedSha
     }
 }

@@ -1,13 +1,14 @@
 <#
 .SYNOPSIS
-Manages the bundled `slimevr_rust` OpenVR driver with SteamVR via `vrpathreg.exe` and
-switches between `slimevr_rust` and official `slimevr` in SteamVR settings without
-ever unregistering or modifying the official `slimevr` driver installation.
+Manages the bundled `dangofbt` OpenVR driver with SteamVR via `vrpathreg.exe`,
+auto-migrates legacy `slimevr_rust` registrations, and switches between `dangofbt`
+and official `slimevr` in SteamVR settings without ever unregistering or modifying
+the official `slimevr` driver installation.
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("register", "unregister", "switch-rust", "switch-official", "status")]
+    [ValidateSet("register", "unregister", "switch-dango", "switch-rust", "switch-official", "status")]
     [string]$Action,
     [string]$DriverDir = "",
     [switch]$KeepOfficialEnabled,
@@ -22,8 +23,11 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding $false
 [Console]::OutputEncoding = $utf8NoBom
 $OutputEncoding = $utf8NoBom
 
+$BundledDriverId = "dangofbt"
+$LegacyDriverId = "slimevr_rust"
+
 if ([string]::IsNullOrWhiteSpace($DriverDir)) {
-    $DriverDir = Join-Path $PSScriptRoot "drivers\slimevr_rust"
+    $DriverDir = Join-Path $PSScriptRoot "drivers\$BundledDriverId"
 }
 if ([string]::IsNullOrWhiteSpace($OpenVrPathsFile)) {
     $OpenVrPathsFile = Join-Path $env:LOCALAPPDATA "openvr\openvrpaths.vrpath"
@@ -92,41 +96,46 @@ function Get-ManifestDriverName {
     }
 }
 
-function Assert-SlimeVrRustDir {
+function Assert-ManagedDriverDir {
     param(
         [string]$Dir,
-        [bool]$RequireManifest
+        [bool]$RequireManifest,
+        [bool]$AllowLegacy = $false
     )
+    $allowed = if ($AllowLegacy) { @($BundledDriverId, $LegacyDriverId) } else { @($BundledDriverId) }
     $name = Get-ManifestDriverName -Dir $Dir
     if ($null -ne $name) {
-        if ($name -ne "slimevr_rust") {
-            throw "Refusing to $Action driver '$name' (only 'slimevr_rust' is managed)"
+        if ($allowed -notcontains $name) {
+            throw "Refusing to $Action driver '$name' (only $($allowed -join ', ') managed)"
         }
         return
     }
     if ($RequireManifest) {
         throw "Missing driver.vrdrivermanifest in $Dir"
     }
-    if ((Split-Path -Leaf $Dir) -ne "slimevr_rust") {
-        throw "Refusing to $Action non-slimevr_rust directory: $Dir"
+    $leaf = Split-Path -Leaf $Dir
+    if ($allowed -notcontains $leaf) {
+        throw "Refusing to $Action unmanaged driver directory: $Dir"
     }
 }
 
 function Get-RegisteredDrivers {
     param($PathsData)
-    $rustPaths = New-Object System.Collections.Generic.List[string]
+    $dangoPaths = New-Object System.Collections.Generic.List[string]
+    $legacyRustPaths = New-Object System.Collections.Generic.List[string]
     $officialPaths = New-Object System.Collections.Generic.List[string]
 
     if ($null -ne $PathsData -and $null -ne $PathsData.external_drivers) {
         foreach ($entry in @($PathsData.external_drivers)) {
             if ([string]::IsNullOrWhiteSpace($entry)) { continue }
             $name = Get-ManifestDriverName -Dir $entry
-            if ($name -eq "slimevr_rust") {
-                $rustPaths.Add($entry)
+            $leaf = Split-Path -Leaf $entry
+            if ($name -eq $BundledDriverId -or ($null -eq $name -and $leaf -eq $BundledDriverId)) {
+                $dangoPaths.Add($entry)
+            } elseif ($name -eq $LegacyDriverId -or ($null -eq $name -and $leaf -eq $LegacyDriverId)) {
+                $legacyRustPaths.Add($entry)
             } elseif ($null -ne $name -and $name.Equals("slimevr", [System.StringComparison]::OrdinalIgnoreCase)) {
                 $officialPaths.Add($entry)
-            } elseif ($null -eq $name -and (Split-Path -Leaf $entry) -eq "slimevr_rust") {
-                $rustPaths.Add($entry)
             }
         }
     }
@@ -142,8 +151,9 @@ function Get-RegisteredDrivers {
     }
 
     return [PSCustomObject]@{
-        RustPaths     = @($rustPaths)
-        OfficialPaths = @($officialPaths)
+        DangoPaths      = @($dangoPaths)
+        LegacyRustPaths = @($legacyRustPaths)
+        OfficialPaths   = @($officialPaths)
     }
 }
 
@@ -306,8 +316,12 @@ if ($Action -eq "status") {
     Write-Host "SteamVR running: $(if ($running) { 'Yes' } else { 'No' })"
     Write-Host "openvrpaths.vrpath: $OpenVrPathsFile ($(if (Test-Path -LiteralPath $OpenVrPathsFile) { 'found' } else { 'not found' }))"
     Write-Host "steamvr.vrsettings: $(if ($settingsPath) { $settingsPath } else { 'not found' })"
-    Write-Host "slimevr_rust registered: $(if ($drivers.RustPaths.Count -gt 0) { $drivers.RustPaths -join '; ' } else { 'No' })"
-    Write-Host "slimevr_rust setting: $(Get-SteamVrDriverStateDisk -SettingsPath $settingsPath -DriverId 'slimevr_rust')"
+    Write-Host "$BundledDriverId registered: $(if ($drivers.DangoPaths.Count -gt 0) { $drivers.DangoPaths -join '; ' } else { 'No' })"
+    Write-Host "$BundledDriverId setting: $(Get-SteamVrDriverStateDisk -SettingsPath $settingsPath -DriverId $BundledDriverId)"
+    if ($drivers.LegacyRustPaths.Count -gt 0) {
+        Write-Host "legacy $LegacyDriverId registered: $($drivers.LegacyRustPaths -join '; ')"
+        Write-Host "legacy $LegacyDriverId setting: $(Get-SteamVrDriverStateDisk -SettingsPath $settingsPath -DriverId $LegacyDriverId)"
+    }
     Write-Host "slimevr detected: $(if ($drivers.OfficialPaths.Count -gt 0) { $drivers.OfficialPaths -join '; ' } else { 'No' })"
     Write-Host "slimevr setting: $(Get-SteamVrDriverStateDisk -SettingsPath $settingsPath -DriverId 'slimevr')"
     exit 0
@@ -315,30 +329,36 @@ if ($Action -eq "status") {
 
 if ($Action -eq "switch-official") {
     $mode1 = Set-SteamVrDriverEnable -SettingsPath $settingsPath -DriverId "slimevr" -Enable $true
-    $mode2 = Set-SteamVrDriverEnable -SettingsPath $settingsPath -DriverId "slimevr_rust" -Enable $false
+    $mode2 = Set-SteamVrDriverEnable -SettingsPath $settingsPath -DriverId $BundledDriverId -Enable $false
+    $null = Set-SteamVrDriverEnable -SettingsPath $settingsPath -DriverId $LegacyDriverId -Enable $false
     if ($drivers.OfficialPaths.Count -eq 0) {
         Write-Warning "SlimeVR driver was not detected in SteamVR config; settings were still updated."
     }
-    Write-Host "Switched SteamVR settings to official 'slimevr' (enabled) and disabled 'slimevr_rust' (via $mode1/$mode2)."
+    Write-Host "Switched SteamVR settings to official 'slimevr' (enabled) and disabled '$BundledDriverId'/'$LegacyDriverId' (via $mode1/$mode2)."
     if (Test-SteamVrRunning) {
         Write-Host "Note: Restart SteamVR for driver changes to take effect."
     }
     exit 0
 }
 
-if ($Action -eq "switch-rust") {
+if ($Action -eq "switch-dango" -or $Action -eq "switch-rust") {
     if ((Test-Path -LiteralPath (Join-Path $DriverDir "driver.vrdrivermanifest") -PathType Leaf) -and $vrpathreg) {
         $resolved = (Resolve-Path -LiteralPath $DriverDir).Path
-        $alreadyRegistered = $drivers.RustPaths | Where-Object { $_.Equals($resolved, [System.StringComparison]::OrdinalIgnoreCase) }
+        foreach ($legacy in $drivers.LegacyRustPaths) {
+            & $vrpathreg removedriver $legacy
+            Write-Host "Migrated (unregistered legacy): $legacy"
+        }
+        $alreadyRegistered = $drivers.DangoPaths | Where-Object { $_.Equals($resolved, [System.StringComparison]::OrdinalIgnoreCase) }
         if (-not $alreadyRegistered) {
-            Assert-SlimeVrRustDir -Dir $DriverDir -RequireManifest $true
+            Assert-ManagedDriverDir -Dir $DriverDir -RequireManifest $true -AllowLegacy $false
             & $vrpathreg adddriver $resolved
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         }
     }
-    $mode1 = Set-SteamVrDriverEnable -SettingsPath $settingsPath -DriverId "slimevr_rust" -Enable $true
+    $mode1 = Set-SteamVrDriverEnable -SettingsPath $settingsPath -DriverId $BundledDriverId -Enable $true
+    $null = Set-SteamVrDriverEnable -SettingsPath $settingsPath -DriverId $LegacyDriverId -Enable $false
     $mode2 = Set-SteamVrDriverEnable -SettingsPath $settingsPath -DriverId "slimevr" -Enable $false
-    Write-Host "Switched SteamVR settings to 'slimevr_rust' (enabled) and disabled official 'slimevr' (via $mode1/$mode2)."
+    Write-Host "Switched SteamVR settings to '$BundledDriverId' (enabled) and disabled official 'slimevr' (via $mode1/$mode2)."
     if (Test-SteamVrRunning) {
         Write-Host "Note: Restart SteamVR for driver changes to take effect."
     }
@@ -346,7 +366,7 @@ if ($Action -eq "switch-rust") {
 }
 
 if ($Action -eq "register") {
-    Assert-SlimeVrRustDir -Dir $DriverDir -RequireManifest $true
+    Assert-ManagedDriverDir -Dir $DriverDir -RequireManifest $true -AllowLegacy $false
     if (-not $pathsData) {
         Write-Host "SteamVR not detected ($OpenVrPathsFile not found); skipping register."
         exit 0
@@ -356,7 +376,11 @@ if ($Action -eq "register") {
         exit 0
     }
     $resolvedDir = (Resolve-Path -LiteralPath $DriverDir).Path
-    foreach ($old in $drivers.RustPaths) {
+    foreach ($legacy in $drivers.LegacyRustPaths) {
+        & $vrpathreg removedriver $legacy
+        Write-Host "Unregistered legacy $LegacyDriverId driver: $legacy"
+    }
+    foreach ($old in $drivers.DangoPaths) {
         if (-not $old.Equals($resolvedDir, [System.StringComparison]::OrdinalIgnoreCase)) {
             & $vrpathreg removedriver $old
         }
@@ -365,18 +389,19 @@ if ($Action -eq "register") {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     Write-Host "Registered SteamVR driver: $resolvedDir"
 
-    $null = Set-SteamVrDriverEnable -SettingsPath $settingsPath -DriverId "slimevr_rust" -Enable $true
+    $null = Set-SteamVrDriverEnable -SettingsPath $settingsPath -DriverId $BundledDriverId -Enable $true
+    $null = Set-SteamVrDriverEnable -SettingsPath $settingsPath -DriverId $LegacyDriverId -Enable $false
     if (-not $KeepOfficialEnabled -and $drivers.OfficialPaths.Count -gt 0) {
         $null = Set-SteamVrDriverEnable -SettingsPath $settingsPath -DriverId "slimevr" -Enable $false
-        Write-Host "Enabled 'slimevr_rust' and disabled official 'slimevr' in SteamVR settings."
+        Write-Host "Enabled '$BundledDriverId' and disabled official 'slimevr' in SteamVR settings."
     } else {
-        Write-Host "Enabled 'slimevr_rust' in SteamVR settings."
+        Write-Host "Enabled '$BundledDriverId' in SteamVR settings."
     }
     exit 0
 }
 
 if ($Action -eq "unregister") {
-    Assert-SlimeVrRustDir -Dir $DriverDir -RequireManifest $false
+    Assert-ManagedDriverDir -Dir $DriverDir -RequireManifest $false -AllowLegacy $true
     if (-not $pathsData) {
         Write-Host "SteamVR not detected ($OpenVrPathsFile not found); skipping unregister."
         exit 0
@@ -388,15 +413,19 @@ if ($Action -eq "unregister") {
     $resolvedDir = if (Test-Path -LiteralPath $DriverDir) { (Resolve-Path -LiteralPath $DriverDir).Path } else { $DriverDir }
     $targets = New-Object System.Collections.Generic.HashSet[string]([System.StringComparer]::OrdinalIgnoreCase)
     [void]$targets.Add($resolvedDir)
-    foreach ($existing in $drivers.RustPaths) {
+    foreach ($existing in $drivers.DangoPaths) {
         [void]$targets.Add($existing)
+    }
+    foreach ($legacy in $drivers.LegacyRustPaths) {
+        [void]$targets.Add($legacy)
     }
     foreach ($t in $targets) {
         & $vrpathreg removedriver $t
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         Write-Host "Unregistered SteamVR driver: $t"
     }
-    $null = Set-SteamVrDriverEnable -SettingsPath $settingsPath -DriverId "slimevr_rust" -Enable $false
+    $null = Set-SteamVrDriverEnable -SettingsPath $settingsPath -DriverId $BundledDriverId -Enable $false
+    $null = Set-SteamVrDriverEnable -SettingsPath $settingsPath -DriverId $LegacyDriverId -Enable $false
     if ($RestoreOfficial -and $drivers.OfficialPaths.Count -gt 0) {
         $null = Set-SteamVrDriverEnable -SettingsPath $settingsPath -DriverId "slimevr" -Enable $true
         Write-Host "Re-enabled official 'slimevr' driver in SteamVR settings."

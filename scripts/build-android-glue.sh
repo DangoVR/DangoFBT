@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Compiles android/java/src into android/libs/slimevr-android-glue.jar against an installed Android SDK android.jar.
+# Compiles android/java/src into android/libs/dangofbt-android-glue.jar against an installed Android SDK android.jar.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 src_dir="$repo_root/android/java/src"
-out_jar="$repo_root/android/libs/slimevr-android-glue.jar"
+out_jar="$repo_root/android/libs/dangofbt-android-glue.jar"
 
 find_android_jar() {
   local candidates=()

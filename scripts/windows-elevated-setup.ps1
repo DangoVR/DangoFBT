@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Single elevated entry point invoked on demand by the Inno Setup installer when
+Single elevated entry point invoked on demand by the DangoFBT Inno Setup installer when
 the user selects optional Windows Firewall exceptions and/or ESP USB drivers.
 #>
 [CmdletBinding()]

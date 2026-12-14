@@ -116,7 +116,7 @@ if (-not (Test-IsAdmin)) {
 
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $baseUrl = "https://raw.githubusercontent.com/SlimeVR/SlimeVR-Installer/main/windows/web"
-$tempRoot = Join-Path $env:TEMP ("slimevr-rust-esp-drivers-" + [guid]::NewGuid().ToString("N"))
+$tempRoot = Join-Path $env:TEMP ("dangofbt-esp-drivers-" + [guid]::NewGuid().ToString("N"))
 $hadError = $false
 
 try {

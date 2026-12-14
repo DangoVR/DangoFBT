@@ -1,4 +1,4 @@
-package io.slimevrrust.android;
+package dev.dangovr.dangofbt.android;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -25,21 +25,21 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Exit action that shuts down the Rust runtime and terminates the process.
  */
 public final class TrackingForegroundService extends Service {
-    private static final String TAG = "SlimeVRService";
-    private static final String CHANNEL_ID = "slimevr_tracking";
-    private static final int NOTIFICATION_ID = 0x534C5652;
+    private static final String TAG = "DangoFBTService";
+    private static final String CHANNEL_ID = "dangofbt_tracking";
+    private static final int NOTIFICATION_ID = 0x44474642;
     private static final int REQUEST_OPEN_APP = 0;
     private static final int REQUEST_EXIT_APP = 1;
 
-    private static final String ACTION_START = "io.slimevrrust.android.ACTION_START_TRACKING";
-    private static final String ACTION_UPDATE = "io.slimevrrust.android.ACTION_UPDATE_TRACKING";
-    private static final String ACTION_STOP = "io.slimevrrust.android.ACTION_STOP_TRACKING";
-    private static final String ACTION_EXIT = "io.slimevrrust.android.ACTION_EXIT_APP";
+    private static final String ACTION_START = "dev.dangovr.dangofbt.android.ACTION_START_TRACKING";
+    private static final String ACTION_UPDATE = "dev.dangovr.dangofbt.android.ACTION_UPDATE_TRACKING";
+    private static final String ACTION_STOP = "dev.dangovr.dangofbt.android.ACTION_STOP_TRACKING";
+    private static final String ACTION_EXIT = "dev.dangovr.dangofbt.android.ACTION_EXIT_APP";
 
     private static volatile boolean running = false;
     private static volatile boolean nativeExitHookRegistered = false;
     private static volatile int connectedTrackerCount = 0;
-    private static volatile String notificationTitle = "SlimeVR-Rust";
+    private static volatile String notificationTitle = "DangoFBT";
     private static volatile String notificationBody = "Tracking service active";
     private static volatile String exitActionLabel = "Exit";
     private static final AtomicBoolean exiting = new AtomicBoolean(false);
@@ -253,7 +253,7 @@ public final class TrackingForegroundService extends Service {
             } finally {
                 System.exit(0);
             }
-        }, "slimevr-android-exit");
+        }, "dangofbt-android-exit");
         shutdownThread.setDaemon(true);
         shutdownThread.start();
     }
@@ -268,10 +268,10 @@ public final class TrackingForegroundService extends Service {
         }
         NotificationChannel channel = new NotificationChannel(
             CHANNEL_ID,
-            "SlimeVR Tracking",
+            "DangoFBT Tracking",
             NotificationManager.IMPORTANCE_LOW
         );
-        channel.setDescription("Shows connected SlimeVR trackers and keeps background tracking running.");
+        channel.setDescription("Shows connected trackers and keeps background tracking running.");
         channel.setShowBadge(false);
         manager.createNotificationChannel(channel);
     }
@@ -329,7 +329,7 @@ public final class TrackingForegroundService extends Service {
             if (pm != null && wakeLock == null) {
                 PowerManager.WakeLock lock = pm.newWakeLock(
                     PowerManager.PARTIAL_WAKE_LOCK,
-                    "SlimeVR-Rust:Tracking"
+                    "DangoFBT:Tracking"
                 );
                 lock.setReferenceCounted(false);
                 lock.acquire();
@@ -341,7 +341,7 @@ public final class TrackingForegroundService extends Service {
         try {
             WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
             if (wm != null && multicastLock == null) {
-                WifiManager.MulticastLock lock = wm.createMulticastLock("SlimeVR-Rust:Multicast");
+                WifiManager.MulticastLock lock = wm.createMulticastLock("DangoFBT:Multicast");
                 lock.setReferenceCounted(false);
                 lock.acquire();
                 multicastLock = lock;

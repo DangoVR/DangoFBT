@@ -31,6 +31,9 @@ BRAND_LEAK_PATTERNS = (
     ("SlimeVR-Rust", re.compile(r"SlimeVR-Rust")),
     ("slimevr_rust", re.compile(r"\bslimevr_rust\b")),
     ("slimevr-bindings-provider", re.compile(r"\bslimevr-bindings-provider\b")),
+    ("DangoFBT", re.compile(r"\bDangoFBT\b")),
+    ("dangofbt", re.compile(r"\bdangofbt\b")),
+    ("dangofbt-bindings-provider", re.compile(r"\bdangofbt-bindings-provider\b")),
 )
 IDENT_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
 FLUENT_FUNC_RE = re.compile(r"^[A-Z][A-Z0-9_]*\s*\(")
@@ -613,9 +616,10 @@ def validate_entry(
         errors.append(f"markup tags mismatch (expected {dict(en_tags)}, got {dict(loc_tags)})")
 
     # Brand leak checks
-    for label, rx in BRAND_LEAK_PATTERNS:
-        if rx.search(value):
-            errors.append(f"hardcoded brand string {label!r} (must use Fluent term)")
+    if not key.startswith("-"):
+        for label, rx in BRAND_LEAK_PATTERNS:
+            if rx.search(value):
+                errors.append(f"hardcoded brand string {label!r} (must use Fluent term)")
 
     if "-app-name" in en_features.terms and "SlimeVR" not in en_value and re.search(r"slimevr", value, re.I):
         errors.append("hardcoded 'SlimeVR' where English uses { -app-name }")
@@ -1252,7 +1256,7 @@ def cmd_report(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="SlimeVR-Rust Fluent i18n helper tool")
+    parser = argparse.ArgumentParser(description="DangoFBT Fluent i18n helper tool")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_check = sub.add_parser("check", help="Validate locale catalogs, placeholders, brands, and code keys")

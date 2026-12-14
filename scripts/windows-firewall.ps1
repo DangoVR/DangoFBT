@@ -1,14 +1,15 @@
 <#
 .SYNOPSIS
-Manages Windows Firewall rules for SlimeVR-Rust using native NetSecurity cmdlets
-(zero netsh OEM/GBK garbling) and on-demand UAC elevation.
+Manages Windows Firewall rules for DangoFBT using native NetSecurity cmdlets
+(zero netsh OEM/GBK garbling) and on-demand UAC elevation, cleaning up any legacy
+SlimeVR-Rust firewall rules automatically.
 #>
 [CmdletBinding()]
 param(
     [ValidateSet("add", "remove", "status")]
     [string]$Action = "status",
     [string]$AppExe = "",
-    [string]$GroupName = "SlimeVR-Rust",
+    [string]$GroupName = "DangoFBT",
     [switch]$NoElevate
 )
 
@@ -16,6 +17,8 @@ $ErrorActionPreference = "Stop"
 $utf8NoBom = New-Object System.Text.UTF8Encoding $false
 [Console]::OutputEncoding = $utf8NoBom
 $OutputEncoding = $utf8NoBom
+
+$LegacyGroupName = "SlimeVR-Rust"
 
 function Test-IsAdmin {
     $id = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -30,7 +33,7 @@ function Resolve-AppExe {
     $roots = @($PSScriptRoot, (Split-Path -Parent $PSScriptRoot))
     foreach ($root in $roots) {
         if ([string]::IsNullOrWhiteSpace($root)) { continue }
-        $cand = Join-Path $root "SlimeVR-Rust.exe"
+        $cand = Join-Path $root "DangoFBT.exe"
         if (Test-Path -LiteralPath $cand -PathType Leaf) {
             return (Resolve-Path -LiteralPath $cand).Path
         }
@@ -38,26 +41,32 @@ function Resolve-AppExe {
     return ""
 }
 
-$ruleNames = @(
-    "$GroupName-App-In",
-    "$GroupName-App-Out",
-    "$GroupName-UDP-6969-In",
-    "$GroupName-UDP-6969-Out",
-    "$GroupName-UDP-35903-In",
-    "$GroupName-UDP-35903-Out",
-    "$GroupName-TCP-21110-In",
-    "$GroupName-TCP-21110-Out",
-    "$GroupName-UDP-8266-In",
-    "$GroupName-UDP-8266-Out"
-)
+function Get-RuleNamesForGroup {
+    param([string]$Group)
+    return @(
+        "$Group-App-In",
+        "$Group-App-Out",
+        "$Group-UDP-6969-In",
+        "$Group-UDP-6969-Out",
+        "$Group-UDP-35903-In",
+        "$Group-UDP-35903-Out",
+        "$Group-TCP-21115-In",
+        "$Group-TCP-21115-Out",
+        "$Group-TCP-21110-In",
+        "$Group-TCP-21110-Out",
+        "$Group-UDP-8266-In",
+        "$Group-UDP-8266-Out"
+    )
+}
 
-function Get-ExistingManagedRules {
+function Get-ExistingRulesForGroup {
+    param([string]$Group)
     $found = @()
     try {
-        $byGroup = Get-NetFirewallRule -Group $GroupName -ErrorAction SilentlyContinue
+        $byGroup = Get-NetFirewallRule -Group $Group -ErrorAction SilentlyContinue
         if ($byGroup) { $found += $byGroup }
     } catch {}
-    foreach ($name in $ruleNames) {
+    foreach ($name in (Get-RuleNamesForGroup -Group $Group)) {
         try {
             $r = Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue
             if ($r) { $found += $r }
@@ -67,13 +76,19 @@ function Get-ExistingManagedRules {
 }
 
 if ($Action -eq "status") {
-    $rules = Get-ExistingManagedRules
+    $rules = Get-ExistingRulesForGroup -Group $GroupName
     if ($rules.Count -eq 0) {
         Write-Host "Firewall rules ($GroupName): Not configured"
     } else {
         Write-Host "Firewall rules ($GroupName): $($rules.Count) rule(s) active"
         foreach ($r in $rules) {
             Write-Host "  - $($r.Name) ($($r.Direction), $($r.Action))"
+        }
+    }
+    if ($GroupName -ne $LegacyGroupName) {
+        $legacyRules = Get-ExistingRulesForGroup -Group $LegacyGroupName
+        if ($legacyRules.Count -gt 0) {
+            Write-Host "Legacy firewall rules ($LegacyGroupName): $($legacyRules.Count) rule(s) still present (will be cleaned on add/remove)"
         }
     }
     exit 0
@@ -106,16 +121,24 @@ if (-not (Test-IsAdmin)) {
 }
 
 function Remove-ManagedRules {
-    $rules = Get-ExistingManagedRules
-    foreach ($r in $rules) {
-        Remove-NetFirewallRule -Name $r.Name -ErrorAction SilentlyContinue
+    $total = 0
+    $groups = @($GroupName)
+    if ($GroupName -ne $LegacyGroupName) {
+        $groups += $LegacyGroupName
     }
-    return $rules.Count
+    foreach ($grp in $groups) {
+        $rules = Get-ExistingRulesForGroup -Group $grp
+        foreach ($r in $rules) {
+            Remove-NetFirewallRule -Name $r.Name -ErrorAction SilentlyContinue
+            $total++
+        }
+    }
+    return $total
 }
 
 if ($Action -eq "remove") {
     $removed = Remove-ManagedRules
-    Write-Host "Removed $removed Windows Firewall rule(s) for $GroupName."
+    Write-Host "Removed $removed Windows Firewall rule(s) for $GroupName (including any legacy $LegacyGroupName rules)."
     exit 0
 }
 
@@ -129,15 +152,16 @@ if ($Action -eq "add") {
     }
 
     $portSpecs = @(
-        @{ Name = "$GroupName-UDP-6969";  Label = "$GroupName UDP 6969 (Wi-Fi Trackers)"; Protocol = "UDP"; Port = 6969 },
-        @{ Name = "$GroupName-UDP-35903"; Label = "$GroupName UDP 35903 (Discovery)";     Protocol = "UDP"; Port = 35903 },
-        @{ Name = "$GroupName-TCP-21110"; Label = "$GroupName TCP 21110 (SolarXR WS)";    Protocol = "TCP"; Port = 21110 },
-        @{ Name = "$GroupName-UDP-8266";  Label = "$GroupName UDP 8266 (ESP OTA)";        Protocol = "UDP"; Port = 8266 }
+        @{ Name = "$GroupName-UDP-6969";  Label = "$GroupName UDP 6969 (Wi-Fi Trackers)";     Protocol = "UDP"; Port = 6969 },
+        @{ Name = "$GroupName-UDP-35903"; Label = "$GroupName UDP 35903 (Discovery)";         Protocol = "UDP"; Port = 35903 },
+        @{ Name = "$GroupName-TCP-21115"; Label = "$GroupName TCP 21115 (SolarXR WS)";        Protocol = "TCP"; Port = 21115 },
+        @{ Name = "$GroupName-TCP-21110"; Label = "$GroupName TCP 21110 (SlimeVR Compat WS)"; Protocol = "TCP"; Port = 21110 },
+        @{ Name = "$GroupName-UDP-8266";  Label = "$GroupName UDP 8266 (ESP OTA)";            Protocol = "UDP"; Port = 8266 }
     )
     foreach ($spec in $portSpecs) {
         New-NetFirewallRule -Name "$($spec.Name)-In"  -DisplayName "$($spec.Label) Inbound"  -Group $GroupName -Direction Inbound  -Action Allow -Protocol $spec.Protocol -LocalPort $spec.Port -Profile Private,Domain | Out-Null
         New-NetFirewallRule -Name "$($spec.Name)-Out" -DisplayName "$($spec.Label) Outbound" -Group $GroupName -Direction Outbound -Action Allow -Protocol $spec.Protocol -LocalPort $spec.Port -Profile Private,Domain | Out-Null
     }
-    Write-Host "Configured Windows Firewall exceptions for $GroupName (UDP 6969, 35903, 8266; TCP 21110)."
+    Write-Host "Configured Windows Firewall exceptions for $GroupName (UDP 6969, 35903, 8266; TCP 21115, 21110)."
     exit 0
 }

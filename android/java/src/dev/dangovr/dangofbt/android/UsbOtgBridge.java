@@ -1,4 +1,4 @@
-package io.slimevrrust.android;
+package dev.dangovr.dangofbt.android;
 
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
@@ -26,8 +26,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Android USB Host (OTG) bridge for SlimeNRF HID receivers and direct trackers.
  */
 public final class UsbOtgBridge {
-    private static final String TAG = "SlimeVRUsbOtg";
-    private static final String ACTION_USB_PERMISSION = "io.slimevrrust.android.USB_PERMISSION";
+    private static final String TAG = "DangoFBTUsbOtg";
+    private static final String ACTION_USB_PERMISSION = "dev.dangovr.dangofbt.android.USB_PERMISSION";
 
     private static final int SLIMENRF_VID = 0x1209;
     private static final int SLIMENRF_RECEIVER_PID = 0x7690;

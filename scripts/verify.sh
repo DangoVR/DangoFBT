@@ -73,13 +73,16 @@ if [ "$run_nsh" = 1 ]; then
   step "nsh check . ($(nsh --version))"
   nsh check .
 
-  # SLIMEVR_CONFIG_DIR keeps the live ~/.config/slimevr-rust ui_preferences.json
-  # out of the headless run.
-  config_dir="$(mktemp -d "${TMPDIR:-/tmp}/slimevr-verify.XXXXXX")"
+  # DANGOFBT_CONFIG_DIR / SLIMEVR_CONFIG_DIR keeps the live ~/.config/dangofbt
+  # ui_preferences.json out of the headless run.
+  config_dir="$(mktemp -d "${TMPDIR:-/tmp}/dangofbt-verify.XXXXXX")"
   trap 'rm -rf "$config_dir"' EXIT
   step "nsh test . (config: $config_dir)"
-  SLIMEVR_CONFIG_DIR="$config_dir" SLIMEVR_DISABLE_IPC=1 SLIMEVR_DISABLE_HID=1 \
-    SLIMEVR_UDP_PORT=0 SLIMEVR_BIND_LOOPBACK=1 nsh test .
+  DANGOFBT_CONFIG_DIR="$config_dir" SLIMEVR_CONFIG_DIR="$config_dir" \
+    DANGOFBT_DISABLE_IPC=1 SLIMEVR_DISABLE_IPC=1 \
+    DANGOFBT_DISABLE_HID=1 SLIMEVR_DISABLE_HID=1 \
+    DANGOFBT_UDP_PORT=0 SLIMEVR_UDP_PORT=0 \
+    DANGOFBT_BIND_LOOPBACK=1 SLIMEVR_BIND_LOOPBACK=1 nsh test .
 fi
 
 if [ "$run_package" = 1 ]; then
