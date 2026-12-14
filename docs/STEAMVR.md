@@ -2,6 +2,12 @@
 
 Windows and Linux releases that support SteamVR will ship our Rust bindings provider and our OpenVR tracker driver together. Users need SteamVR, but do not need to install SlimeVR Server, the SlimeVR installer, or either upstream component. Installing and enabling SteamVR integration is optional; VRChat OSC, VMC and BVH do not need it. Implement the bindings provider first. It can be tested independently of the driver rewrite.
 
+## Windows socket conflicts
+
+A file named `%TEMP%\SlimeVRRpc` can cause Windows error `10048` even when no server is running. SlimeVR-Rust reuses the default path after removing a confirmed stale socket. If an ordinary file blocks that path, it leaves the file intact and listens on `%TEMP%\slimevr-rust\SlimeVRRpc`. The `desktop-ipc` log shows the listening path.
+
+The bundled driver finds both paths. Restart SteamVR after updating the driver. For a client that only checks the default path, close the server, rename the conflicting ordinary file, then restart the server. A running listener still blocks startup. Setting `SLIMEVR_SOCKET_DIR` restricts discovery and binding to that directory.
+
 ## Flatpak on Linux
 
 Start SteamVR once to create `openvrpaths.vrpath`. Close SteamVR, launch SlimeVR-Rust, then start SteamVR again. If you use Steam in both environments, run SteamVR once in each. SlimeVR-Rust checks each existing registry on startup and installs or repairs the driver in a `slimevr_rust` directory beside it.
