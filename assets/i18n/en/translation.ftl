@@ -1471,7 +1471,7 @@ onboarding-assign_trackers-warning-required = { $count ->
 }
 
 ## Tracker mounting method choose
-onboarding-choose_mounting = What mounting calibration method to use?
+onboarding-choose_mounting = Choose a mounting method
 # Multiline text
 onboarding-choose_mounting-description = Mounting orientation corrects for the placement of trackers on your body.
 
@@ -1479,6 +1479,7 @@ onboarding-choose_mounting-description = Mounting orientation corrects for the p
 mounting_method_modal-title = How do you want to calibrate your trackers?
 mounting_method_modal-description = Mounting orientation corrects for the placement of trackers on your body. You can change this later in the settings.
 # Italicized text
+mounting_method-preparation = Before step or pose calibration, stand upright and run a full reset.
 mounting_method-recommended = Recommended
 mounting_method-select = Select
 mounting_method-step = Step mounting
@@ -1632,7 +1633,7 @@ onboarding-automatic_mounting-preparation-title = Preparation
 onboarding-automatic_mounting-preparation-v2-step-0 = 1. Press the "Full Reset" button.
 onboarding-automatic_mounting-preparation-v2-step-1 = 2. Stand upright with your arms to your sides. Make sure to look forward.
 onboarding-automatic_mounting-preparation-v2-step-2 = 3. Hold the position until the 3s timer ends.
-onboarding-automatic_mounting-preparation-v2-done = Looks like you've already performed a full reset recently!
+onboarding-automatic_mounting-preparation-v2-done = Your full reset is still valid. Reset again if you moved any trackers.
 onboarding-automatic_mounting-preparation-example-front = Stand upright, legs parallel, arms at your sides, looking forward.
 onboarding-automatic_mounting-preparation-example-side = From the side, stay straight and don't lean.
 onboarding-automatic_mounting-preparation-example-wrong = Don't spread your legs or arms.

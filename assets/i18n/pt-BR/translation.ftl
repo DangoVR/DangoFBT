@@ -1445,6 +1445,7 @@ mounting_method_modal-title = Como você deseja calibrar seus rastreadores?
 mounting_method_modal-description = A orientação de montagem corrige o posicionamento dos rastreadores no seu corpo. Você pode alterar isso mais tarde nas configurações.
 
 # Italicized text
+mounting_method-preparation = Antes de calibrar com um passo ou uma pose, fique de pé com as costas retas e faça uma redefinição completa.
 mounting_method-recommended = Recomendado
 mounting_method-select = Selecionar
 mounting_method-step = Montagem por passo

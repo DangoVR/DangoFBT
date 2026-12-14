@@ -2,6 +2,27 @@ import { expect, open, test } from "nsh/test";
 
 const fixture = "../../test/fixtures/poseMounting.tsx";
 
+test("Pose mounting waits for a confirmed full reset and stops when readiness expires", async () => {
+  const app = await open(fixture, { width: 900, height: 800, platform: "linux", reducedMotion: true, host: {} });
+  await app.host.send("settings", { mountingAvailability: "NeedsFullReset", fullResetDelayMs: 0 });
+  await app.waitFor("id:motion-guide-keyframes-Stand");
+  expect(app.enabled("id:start-pose-mounting")).toBe(false);
+  await app.press("id:mounting-prep-full-reset");
+  await app.waitFor("text:Full");
+  expect(app.enabled("id:start-pose-mounting")).toBe(false);
+  await app.host.send("settings", { mountingAvailability: "Available" });
+  await app.waitFor("id:motion-guide-keyframes-PoseBack");
+  expect(app.enabled("id:mounting-prep-full-reset")).toBe(true);
+  await app.press("id:start-pose-mounting");
+  await app.waitFor("id:start-pose-mounting-countdown");
+  await app.host.send("settings", { mountingAvailability: "NeedsFullReset" });
+  await app.waitFor("id:motion-guide-keyframes-Stand");
+  expect(app.shows("id:start-pose-mounting-countdown")).toBe(false);
+  expect(app.enabled("id:start-pose-mounting")).toBe(false);
+  await app.host.send("settings", { mountingAvailability: "NoTrackers" });
+  expect(app.shows("id:mounting-prep-full-reset")).toBe(false);
+});
+
 test("The skier follows the configured arms and heels and holds still during mounting", async () => {
   const app = await open(fixture, { width: 900, height: 800, platform: "linux", reducedMotion: true, host: {} });
   await app.waitFor("id:motion-guide-keyframes-PoseBack");

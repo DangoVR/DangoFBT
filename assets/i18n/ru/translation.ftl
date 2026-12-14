@@ -1477,6 +1477,7 @@ mounting_method_modal-title = Как вы хотите откалиброват�
 mounting_method_modal-description = Калибровка ориентации крепления учитывает то, как трекеры расположены на вашем теле. Вы сможете изменить это позже в настройках.
 
 # Italicized text
+mounting_method-preparation = Перед калибровкой шагом или позой встаньте прямо и выполните полный сброс.
 mounting_method-recommended = Рекомендуется
 mounting_method-select = Выбрать
 mounting_method-step = Калибровка шагом

@@ -1444,6 +1444,7 @@ mounting_method_modal-title = Wie möchten Sie Ihre Tracker kalibrieren?
 mounting_method_modal-description = Die Ausrichtung der Befestigung korrigiert, wie die Tracker an Ihrem Körper angebracht sind. Sie können dies später in den Einstellungen ändern.
 
 # Italicized text
+mounting_method-preparation = Stell dich vor der Schritt- oder Posenkalibrierung aufrecht hin und führe einen vollständigen Reset aus.
 mounting_method-recommended = Empfohlen
 mounting_method-select = Auswählen
 mounting_method-step = Schritt-Ausrichtung

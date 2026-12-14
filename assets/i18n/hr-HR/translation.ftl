@@ -1455,6 +1455,7 @@ mounting_method_modal-title = Kako želite kalibrirati svoje trackere?
 mounting_method_modal-description = Orijentacija postavljanja ispravlja položaj trackera na vašem tijelu. To možete promijeniti kasnije u postavkama.
 
 # Italicized text
+mounting_method-preparation = Prije kalibracije korakom ili pozom stanite uspravno i izvršite potpuno ponovno postavljanje.
 mounting_method-recommended = Preporučeno
 mounting_method-select = Odaberi
 mounting_method-step = Postavljanje korakom

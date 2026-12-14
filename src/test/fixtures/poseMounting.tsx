@@ -5,7 +5,7 @@ import { Viewport3D } from "../../components/Viewport3D";
 import { AutoMountingPage, type AutoMountingPageProps } from "../../pages/calibration/AutoMountingPage";
 import { createEngineStore, createRouter, type TrackerSummary } from "../../store";
 
-type PoseSettings = Pick<AutoMountingPageProps, "armsPose" | "mountingFeet" | "countdownMs">;
+type PoseSettings = Pick<AutoMountingPageProps, "armsPose" | "mountingFeet" | "countdownMs" | "mountingAvailability" | "fullResetDelayMs">;
 
 function PoseFixture() {
   const settings = signal<PoseSettings>({});
@@ -44,6 +44,7 @@ function PoseFixture() {
     <View class="flex-1 bg-background">
       <AutoMountingPage store={store} router={router} alonePage armsPose={settings().armsPose}
         mountingFeet={settings().mountingFeet} countdownMs={settings().countdownMs}
+        mountingAvailability={settings().mountingAvailability ?? "Available"} fullResetDelayMs={settings().fullResetDelayMs}
         skeletonSlot={() => <Viewport3D t={store.t} class="min-h-0 flex-1 w-full" scene="skeleton" cameraPreset="default" />} />
       <If when={reset()}><Text testID="reset-target">{reset()}</Text></If>
     </View>

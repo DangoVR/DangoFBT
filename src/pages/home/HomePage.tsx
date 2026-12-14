@@ -497,9 +497,12 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
                           {props.store.t(`mounting_method-${card().id}-description`)}
                         </Text>
                         <If when={card().id === "step"}>
-                          <Text class="text-(length:--type-xs) text-muted-foreground">
-                            {props.store.t("mounting_method-step-needs_positional_head")}
-                          </Text>
+                          <View class="flex-row items-center gap-2">
+                            <Icon name="headset" size={18} tone="foreground" />
+                            <Text class="min-w-0 flex-1 text-(length:--type-sm) font-medium text-foreground">
+                              {props.store.t("calibration-mounting-blocker-positional_head")}
+                            </Text>
+                          </View>
                         </If>
                       </View>
                       <Button

@@ -1445,6 +1445,7 @@ mounting_method_modal-title = Takipçilerinizi nasıl kalibre etmek istersiniz?
 mounting_method_modal-description = Takma yönü, takipçilerin vücudunuza yerleştirilme açısını düzeltir. Bunu daha sonra ayarlardan değiştirebilirsiniz.
 
 # Italicized text
+mounting_method-preparation = Adım veya poz ile kalibrasyondan önce dik durun ve tam sıfırlama yapın.
 mounting_method-recommended = Önerilen
 mounting_method-select = Seç
 mounting_method-step = Adım ile takma yönü

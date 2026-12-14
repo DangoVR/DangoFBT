@@ -130,6 +130,9 @@ test("the final VR runtime choice completes setup and the next launch opens Home
   await app.waitFor("id:body-figure-stage");
   await next();
   await app.waitFor("id:mounting-choose-manual");
+  expect(app.shows("id:step-headset-requirement")).toBe(true);
+  expect(app.shows(text("step_mounting-motion-Step-description"))).toBe(true);
+  expect(app.shows(text("onboarding-manual_mounting-description"))).toBe(true);
   expect(app.shows("id:onboarding-skip")).toBe(true);
   app.onDialog((dialog) => dialog.buttons[0] ?? null); // Continue setup
   await app.keyboard.press("escape");

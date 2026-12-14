@@ -1444,6 +1444,7 @@ mounting_method_modal-title = Hur vill du kalibrera dina spårare?
 mounting_method_modal-description = Monteringsriktning korrigerar för spårarnas placering på din kropp. Du kan ändra detta senare i inställningarna.
 
 # Italicized text
+mounting_method-preparation = Stå upprätt och gör en fullständig återställning före kalibrering med steg eller pose.
 mounting_method-recommended = Rekommenderas
 mounting_method-select = Välj
 mounting_method-step = Stegmontering

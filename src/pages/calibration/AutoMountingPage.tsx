@@ -4,7 +4,7 @@ import { FEET_BONES, hasFeetTrackers } from "../../lib/trackerDisplay";
 import { StepMotionGuide } from "./StepMotionGuide";
 import { createResetCountdown, type ResetCountdownAudio } from "../../lib/resetCountdown";
 import { Button, Card, Progress } from "../../ui";
-import { CalibrationError, CalibrationLayout, createCalibrationAction, goBack, goNext, MountingPreparation, mountingBlocker, type CalibrationPageProps, type MountingAvailability } from "./CalibrationLayout";
+import { CalibrationError, CalibrationLayout, createCalibrationAction, goBack, goNext, MountingPreparation, poseInstruction, type CalibrationPageProps, type MountingAvailability } from "./CalibrationLayout";
 
 export interface AutoMountingPageProps extends CalibrationPageProps {
   mountingAvailability?: MountingAvailability;
@@ -15,8 +15,6 @@ export interface AutoMountingPageProps extends CalibrationPageProps {
   audio?: ResetCountdownAudio;
   skeletonSlot?: JSX.Element | (() => JSX.Element);
 }
-
-const armInstruction = { Back: "back", Forward: "forward", Side: "tpose_up" } as const;
 
 /** Give the user time to hold the pose, then request the immediate native reset. */
 export function AutoMountingPage(props: AutoMountingPageProps) {
@@ -29,15 +27,13 @@ export function AutoMountingPage(props: AutoMountingPageProps) {
     : `Pose${props.armsPose ?? "Back"}${props.mountingFeet ? "Tiptoe" : ""}`);
   const fullReset = () => fullResetCountdown.counting() !== null;
   const locked = () => action.busy() || clock() !== null || fullReset();
+  const preparing = () => fullReset() || props.mountingAvailability !== "Available";
   const completedTarget = signal<GuideMotion | null>(null);
   const completed = () => completedTarget() === target();
   const instruction = computed(() => {
-    if (fullReset()) return props.store.t("onboarding-automatic_mounting-preparation-example-front");
+    if (preparing()) return props.store.t("onboarding-automatic_mounting-preparation-example-front");
     if (feetOnly()) return props.store.t("onboarding-automatic_mounting-mounting_reset-feet-step-0");
-    return props.store.t("onboarding-automatic_mounting-mounting_reset-step-0", {
-      arms: armInstruction[props.armsPose ?? "Back"],
-      feet: props.mountingFeet ? "tiptoe" : "flat",
-    });
+    return poseInstruction(props.store.t, props.armsPose, props.mountingFeet);
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
@@ -63,8 +59,12 @@ export function AutoMountingPage(props: AutoMountingPageProps) {
     action.error.set(null);
   });
 
+  effect(() => {
+    if (props.mountingAvailability !== "Available") cancelCountdown();
+  });
+
   async function calibrate(pose: GuideMotion) {
-    if (disposed || pose !== target() || mountingBlocker(props.mountingAvailability)) return;
+    if (disposed || pose !== target() || preparing()) return;
     const applied = await action.run(() => props.store.requestReset(pose === "PoseFeet"
       ? { kind: "MountingPose", parts: FEET_BONES }
       : { kind: "MountingPose" }), props.store.t("calibration-mounting-calibrate_error"));
@@ -72,7 +72,7 @@ export function AutoMountingPage(props: AutoMountingPageProps) {
   }
 
   function startCountdown() {
-    if (locked() || mountingBlocker(props.mountingAvailability)) return;
+    if (locked() || preparing()) return;
     const pose = target();
     action.error.set(null);
     completedTarget.set(null);
@@ -120,7 +120,7 @@ export function AutoMountingPage(props: AutoMountingPageProps) {
     const front = { angle: "front", label: t("calibration-mounting-front") } as const;
     const side = { angle: "side", label: t("calibration-mounting-side") } as const;
     const feet = { angle: "feet", label: t("calibration-mounting-feet_detail") } as const;
-    if (fullReset() || (!feetOnly() && !props.mountingFeet)) return [front, side];
+    if (preparing() || (!feetOnly() && !props.mountingFeet)) return [front, side];
     return [front, side, feet];
   });
   const width = signal(0);
@@ -128,37 +128,35 @@ export function AutoMountingPage(props: AutoMountingPageProps) {
   const panelWidth = () => Math.floor((width() + 8) / (views().length + (props.skeletonSlot && !stacked() ? 1 : 0))) - 8;
   const panelHeight = () => Math.min(280, Math.max(72, Math.floor(panelWidth() / 1.1)));
   return (
-    <CalibrationLayout wide title={t("mounting_method-pose")} description={t("onboarding-automatic_mounting-description")}>
+    <CalibrationLayout wide title={t("mounting_method-pose")}>
       <Card>
-        <View class="flex-row flex-wrap items-center justify-between gap-2">
-          <MountingPreparation
-            store={props.store}
-            availability={props.mountingAvailability}
-            disabled={action.busy() || clock() !== null}
-            fullResetCountdownSeconds={fullResetCountdown.counting()?.secondsLeft ?? null}
-            onFullReset={triggerFullReset}
-          />
-          <If when={separateFeet()}>
-            <View class="flex-row gap-1">
-              <Button testID="pose-body" label={t("toolbar-mounting_calibration-default")} selected={!feetOnly()}
-                variant={feetOnly() ? "secondary" : "primary"} disabled={locked()} onPress={() => feetOnly.set(false)} />
-              <Button testID="pose-feet" label={t("toolbar-mounting_calibration-feet")} selected={feetOnly()}
-                variant={feetOnly() ? "primary" : "secondary"} disabled={locked()} onPress={() => feetOnly.set(true)} />
-            </View>
-          </If>
-        </View>
-        <View class="gap-1">
-          <If when={!fullReset() && !feetOnly()}>
-            <Text class="font-medium text-foreground">{t("calibration-mounting-alignment")}</Text>
-          </If>
-          <Text class="text-foreground" accessibilityLiveRegion="polite">{instruction()}</Text>
-          <If when={!fullReset()}>
+        <MountingPreparation
+          store={props.store}
+          availability={props.mountingAvailability}
+          disabled={action.busy() || clock() !== null}
+          fullResetCountdownSeconds={fullResetCountdown.counting()?.secondsLeft ?? null}
+          onFullReset={triggerFullReset}
+        />
+        <If when={!preparing() && separateFeet()}>
+          <View class="flex-row flex-wrap gap-1">
+            <Button testID="pose-body" label={t("toolbar-mounting_calibration-default")} selected={!feetOnly()}
+              variant={feetOnly() ? "secondary" : "primary"} disabled={locked()} onPress={() => feetOnly.set(false)} />
+            <Button testID="pose-feet" label={t("toolbar-mounting_calibration-feet")} selected={feetOnly()}
+              variant={feetOnly() ? "primary" : "secondary"} disabled={locked()} onPress={() => feetOnly.set(true)} />
+          </View>
+        </If>
+        <If when={!preparing()}>
+          <View class="gap-1">
+            <If when={!feetOnly()}>
+              <Text class="font-medium text-foreground">{t("calibration-mounting-alignment")}</Text>
+            </If>
+            <Text class="text-foreground" accessibilityLiveRegion="polite">{instruction()}</Text>
             <Text class="text-muted-foreground">{t("calibration-mounting-auto_hint")}</Text>
-          </If>
-        </View>
+          </View>
+        </If>
         <View class={stacked() ? "gap-2" : "flex-row gap-2"} onLayout={({ bounds }) => width.set(bounds.size.width)}>
           <View class={stacked() ? "w-full" : "min-w-0 flex-1"}>
-            <StepMotionGuide motion={fullReset() ? "Stand" : target()} hold={clock()?.pose === target()}
+            <StepMotionGuide motion={preparing() ? "Stand" : target()} hold={clock()?.pose === target()}
               views={views()} viewHeight={panelHeight()} label={instruction()} t={t} />
           </View>
           <If when={props.skeletonSlot}>
@@ -189,7 +187,7 @@ export function AutoMountingPage(props: AutoMountingPageProps) {
               label={t(completed() ? "onboarding-automatic_mounting-done-restart"
                 : feetOnly() ? "reset-mounting-feet" : "onboarding-automatic_mounting-mounting_reset-title")}
               busy={action.busy()}
-              disabled={mountingBlocker(props.mountingAvailability) !== null || fullResetCountdown.counting() !== null}
+              disabled={preparing()}
               onPress={startCountdown}
             />
           }>
@@ -207,7 +205,9 @@ export function AutoMountingPage(props: AutoMountingPageProps) {
           </If>
         </View>
       </Card>
-      <Button class="self-start" icon="arrow-left" label={t("onboarding-previous_step")} onPress={() => { cancelCountdown(); goBack(props, "/onboarding/mounting/choose"); }} />
+      <If when={props.alonePage}>
+        <Button class="self-start" icon="arrow-left" label={t("onboarding-previous_step")} onPress={() => goBack(props, "/onboarding/mounting/choose")} />
+      </If>
     </CalibrationLayout>
   );
 }

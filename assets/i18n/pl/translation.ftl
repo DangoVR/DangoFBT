@@ -1470,6 +1470,7 @@ mounting_method_modal-title = Jak chcesz skalibrować swoje trackery?
 mounting_method_modal-description = Orientacja mocowania koryguje ułożenie trackerów na Twoim ciele. Możesz to później zmienić w ustawieniach.
 
 # Italicized text
+mounting_method-preparation = Przed kalibracją krokiem lub pozą stań prosto i wykonaj pełny reset.
 mounting_method-recommended = Zalecane
 mounting_method-select = Wybierz
 mounting_method-step = Kalibracja krokiem

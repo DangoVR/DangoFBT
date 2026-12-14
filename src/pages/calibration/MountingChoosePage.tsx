@@ -1,16 +1,14 @@
-import { cleanup, effect, keymap, Text, View } from "nsh";
-import { confirmWizardSkip } from "../../lib/confirmWizardSkip";
+import { Text, View } from "nsh";
 import type { OnboardingRoute } from "../../store";
-import { Badge, Button, Card, CardHeader, type IconName } from "../../ui";
-import { CalibrationError, CalibrationLayout, createCalibrationAction, goBack, type CalibrationPageProps } from "./CalibrationLayout";
+import { Button, Card, CardTitle, Icon, type IconName } from "../../ui";
+import { CalibrationError, CalibrationLayout, createCalibrationAction, goBack, poseInstruction, type CalibrationPageProps } from "./CalibrationLayout";
 
 export type MountingMethod = "Step" | "Pose" | "Manual";
 
 export interface MountingChoosePageProps extends CalibrationPageProps {
-  /** Persist the chosen mounting method before opening its instructions. */
   onSelectMethod?: (method: MountingMethod) => void | Promise<void>;
-  /** Records a confirmed skip when this page is part of the full wizard. */
-  onWizardSkip?: () => void;
+  armsPose?: "Back" | "Forward" | "Side";
+  mountingFeet?: boolean;
 }
 
 const methods = [
@@ -19,65 +17,59 @@ const methods = [
   { id: "Manual", label: "manual", route: "/onboarding/mounting/manual", icon: "sliders" },
 ] as const satisfies readonly { id: MountingMethod; label: string; route: OnboardingRoute; icon: IconName }[];
 
-/** Choose a mounting method and navigate to its calibration workflow. */
 export function MountingChoosePage(props: MountingChoosePageProps) {
-  const t = (key: string) => props.store.t(key);
+  const t = props.store.t;
   const selection = createCalibrationAction();
-  const canSkip = () => !props.alonePage && props.onWizardSkip !== undefined;
-
-  async function skip() {
-    await selection.run(async () => {
-      if (!await confirmWizardSkip(props.store) || props.router.route() !== "/onboarding/mounting/choose") return;
-      props.onWizardSkip?.();
-      props.router.navigate("/", { replace: true });
-    }, t("onboarding-save_error"));
-  }
-
-  effect(() => {
-    if (!canSkip() || selection.busy()) return;
-    cleanup(keymap.bind("escape", () => { void skip(); }, { overFocused: true }));
-  });
 
   async function choose(method: typeof methods[number]) {
     if (props.onSelectMethod && !await selection.run(() => props.onSelectMethod?.(method.id), t("calibration-mounting-select_error"))) return;
     props.router.navigate(method.route);
   }
 
+  function instruction(method: MountingMethod) {
+    switch (method) {
+      case "Step": return t("step_mounting-motion-Step-description");
+      case "Pose": return poseInstruction(t, props.armsPose, props.mountingFeet);
+      case "Manual": return t("onboarding-manual_mounting-description");
+    }
+  }
+
   return (
-    <CalibrationLayout title={t("onboarding-choose_mounting")} description={t("onboarding-choose_mounting-description")}>
-      <View class="gap-3">
+    <CalibrationLayout title={t("onboarding-choose_mounting")} description={t("mounting_method-preparation")}>
+      <Card class="gap-0 p-0">
         <Each of={methods} key={(method) => method.id}>
           {(method) => (
-            <Card>
-              <CardHeader>
+            <View class={`min-w-0 gap-3 p-4 sm:flex-row sm:items-center sm:gap-5 ${method().id === "Step" ? "" : "border-t border-border"}`}>
+              <View class="min-w-0 gap-2 sm:flex-1">
+                <View class="flex-row items-center gap-2">
+                  <Icon name={method().icon} size={20} tone="primary" />
+                  <CardTitle class="min-w-0 flex-1">{t(`mounting_method-${method().label}`)}</CardTitle>
+                </View>
                 <If when={method().id === "Step"}>
-                  <Badge class="self-start" label={t("mounting_method-recommended")} status="info" />
+                  <View class="flex-row items-center gap-2" testID="step-headset-requirement">
+                    <Icon name="headset" size={20} tone="foreground" />
+                    <Text class="min-w-0 flex-1 font-medium text-foreground">{t("calibration-mounting-blocker-positional_head")}</Text>
+                  </View>
                 </If>
-                <Text class="text-muted-foreground">{t(`mounting_method-${method().label}-description`)}</Text>
-                <If when={method().id === "Step"}>
-                  <Text class="text-(length:--type-sm) text-muted-foreground">{t("mounting_method-step-needs_positional_head")}</Text>
-                </If>
-              </CardHeader>
+                <Text class="text-(length:--type-sm) leading-relaxed text-muted-foreground">{instruction(method().id)}</Text>
+              </View>
               <Button
                 testID={`mounting-choose-${method().label}`}
-                class="self-start"
                 variant={method().id === "Step" ? "primary" : "secondary"}
-                icon={method().icon}
-                label={t(`mounting_method-${method().label}`)}
+                label={t("mounting_method-select")}
+                accessibilityLabel={t(`mounting_method-${method().label}`)}
+                accessibilityHint={instruction(method().id)}
                 disabled={selection.busy()}
                 onPress={() => { void choose(method()); }}
               />
-            </Card>
+            </View>
           )}
         </Each>
-      </View>
+      </Card>
       <CalibrationError message={selection.error()} />
-      <View class="flex-row flex-wrap justify-between gap-2">
-        <Button icon="arrow-left" label={t("onboarding-previous_step")} onPress={() => goBack(props, props.alonePage ? "/" : "/onboarding/trackers-assign")} />
-        <If when={canSkip()}>
-          <Button testID="onboarding-skip" variant="ghost" label={t("onboarding-skip")} disabled={selection.busy()} onPress={skip} />
-        </If>
-      </View>
+      <If when={props.alonePage}>
+        <Button class="self-start" icon="arrow-left" label={t("onboarding-previous_step")} onPress={() => goBack(props, "/")} />
+      </If>
     </CalibrationLayout>
   );
 }

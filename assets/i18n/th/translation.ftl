@@ -1403,6 +1403,7 @@ mounting_method_modal-title = คุณต้องการปรับเท�
 mounting_method_modal-description = ทิศทางการติดตั้งใช้สำหรับปรับแก้ตำแหน่งและทิศทางของแทร็กเกอร์ที่สวมใส่บนร่างกาย คุณสามารถเปลี่ยนค่านี้ภายหลังได้ในการตั้งค่า
 
 # Italicized text
+mounting_method-preparation = ยืนตัวตรงและรีเซ็ตแบบเต็มก่อนปรับเทียบด้วยการก้าวหรือการจัดท่า
 mounting_method-recommended = แนะนำ
 mounting_method-select = เลือก
 mounting_method-step = การติดตั้งแบบก้าวเดิน

@@ -4,6 +4,32 @@ import type { StepMountingState } from "./StepMountingPage";
 
 const fixture = "../../test/fixtures/stepMounting.tsx";
 
+test("Pose readiness follows full reset expiry independently of positional head tracking", () => {
+  let mountingAvailable = false;
+  let availability = "NeedsPositionalHead";
+  const live = createLiveProportionsAdapter({
+    store: { profileEpoch: () => 1 },
+    getUserProportions: () => ({ mountingAvailable, stepMounting: { status: "None", availability } }),
+    setUserHeight: () => null,
+    setBoneProportions: () => null,
+    cancelHeightCalibration: () => null,
+    cancelStepMounting: () => null,
+  });
+  live.refresh();
+  expect(live.poseAvailability()).toBe("NeedsFullReset");
+  mountingAvailable = true;
+  live.refresh();
+  expect(live.poseAvailability()).toBe("Available");
+  expect(live.stepMounting()?.availability).toBe("NeedsPositionalHead");
+  mountingAvailable = false;
+  live.refresh();
+  expect(live.poseAvailability()).toBe("NeedsFullReset");
+  availability = "NoTrackers";
+  live.refresh();
+  expect(live.poseAvailability()).toBe("NoTrackers");
+  live.dispose();
+});
+
 test("Step progress refreshes the next motion and pending body parts without a phase change", () => {
   let step: StepMountingState = { algorithm: "Enhanced", status: "NeedMoreMovement", attemptId: 4, motion: "Bend", needsFullReset: false,
     availability: "Available", bones: [{ bone: "LeftUpperLeg", issue: "Ready" }, { bone: "LeftFoot", issue: "Weak" }] };
@@ -174,6 +200,11 @@ test("Step readiness blocks missing trackers, positional head and stale full-res
   expect(app.enabled("id:start-step-mounting")).toBe(false);
   expect(app.shows("id:mounting-prep-full-reset")).toBe(true);
   await app.host.send("state", { status: "None", attemptId: 0, availability: "Available", needsFullReset: false });
+  expect(app.enabled("id:start-step-mounting")).toBe(true);
+  await app.press("id:mounting-prep-full-reset");
+  await app.waitFor("id:motion-guide-keyframes-Stand");
+  expect(app.enabled("id:start-step-mounting")).toBe(false);
+  await app.press("id:mounting-prep-full-reset");
   expect(app.enabled("id:start-step-mounting")).toBe(true);
 });
 

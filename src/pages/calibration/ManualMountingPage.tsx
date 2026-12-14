@@ -203,7 +203,7 @@ export function MountingEditor(props: {
           </Text>
           <Text class="text-(length:--type-sm) text-muted-foreground">{props.t(props.bindGamepad ? "calibration-mounting-manual-gamepad_hint" : "calibration-mounting-manual-hint")}</Text>
           <Text class="font-medium text-foreground">{props.t("calibration-mounting-manual-custom_yaw")}</Text>
-          <NumberInput value={yaw()} min={-180} max={180} step={1} disabled={!enabled()} accessibilityLabel={props.t("calibration-mounting-manual-custom_yaw")} onChange={(event) => yaw.set(event.value)} />
+          <NumberInput value={yaw()} min={-180} max={180} step={2} disabled={!enabled()} accessibilityLabel={props.t("calibration-mounting-manual-custom_yaw")} onChange={(event) => yaw.set(event.value)} />
           <Checkbox
             testID="mounting-fixed"
             class="self-stretch"
@@ -283,7 +283,9 @@ export function ManualMountingPage(props: ManualMountingPageProps) {
         </If>
       </Card>
       <View class="flex-row flex-wrap gap-2">
-        <Button variant="ghost" icon="arrow-left" label={t("onboarding-previous_step")} onPress={() => goBack(props, "/onboarding/mounting/choose")} />
+        <If when={props.alonePage}>
+          <Button variant="ghost" icon="arrow-left" label={t("onboarding-previous_step")} onPress={() => goBack(props, "/onboarding/mounting/choose")} />
+        </If>
         <Button label={t("navbar-trackers_assign")} onPress={() => props.router.navigate("/onboarding/trackers-assign")} />
         <Button variant="primary" label={t(props.alonePage ? "onboarding-automatic_mounting-return-home" : "onboarding-manual_mounting-next")} onPress={() => goNext(props, "/onboarding/body-proportions/scaled")} />
       </View>

@@ -1445,6 +1445,7 @@ mounting_method_modal-title = Come vuoi calibrare i tuoi tracker?
 mounting_method_modal-description = L'orientamento di montaggio corregge il posizionamento dei tracker sul corpo. Puoi modificarlo in seguito nelle impostazioni.
 
 # Italicized text
+mounting_method-preparation = Prima della calibrazione con passo o posa, mettiti in piedi con la schiena dritta ed esegui un ripristino completo.
 mounting_method-recommended = Consigliato
 mounting_method-select = Seleziona
 mounting_method-step = Montaggio con passo

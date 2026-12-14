@@ -1394,6 +1394,7 @@ mounting_method_modal-title = トラッカーの装着向きをどのように�
 mounting_method_modal-description = 装着向きは体に装着したトラッカーの向きを補正します。後から設定で変更することもできます。
 
 # Italicized text
+mounting_method-preparation = ステップまたはポーズで校正する前に、まっすぐ立ってフルリセットを行ってください。
 mounting_method-recommended = 推奨
 mounting_method-select = 選択
 mounting_method-step = ステップキャリブレーション

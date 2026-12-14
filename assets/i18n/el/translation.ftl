@@ -1445,6 +1445,7 @@ mounting_method_modal-title = Πώς θέλετε να βαθμονομήσετ�
 mounting_method_modal-description = Ο προσανατολισμός τοποθέτησης διορθώνει τη θέση των ανιχνευτών πάνω στο σώμα σας. Μπορείτε να το αλλάξετε αργότερα στις ρυθμίσεις.
 
 # Italicized text
+mounting_method-preparation = Σταθείτε όρθιοι και κάντε πλήρη επαναφορά πριν από τη βαθμονόμηση με βήμα ή στάση.
 mounting_method-recommended = Προτεινόμενη
 mounting_method-select = Επιλογή
 mounting_method-step = Τοποθέτηση με βήμα

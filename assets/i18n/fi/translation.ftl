@@ -1446,6 +1446,7 @@ mounting_method_modal-title = Miten haluat kalibroida jäljittimesi?
 mounting_method_modal-description = Asennussuunta korjaa jäljittimien sijoittelun kehossasi. Voit muuttaa tätä myöhemmin asetuksista.
 
 # Italicized text
+mounting_method-preparation = Seiso suorassa ja tee täysi nollaus ennen askel- tai asentokalibrointia.
 mounting_method-recommended = Suositeltu
 mounting_method-select = Valitse
 mounting_method-step = Askelkalibrointi

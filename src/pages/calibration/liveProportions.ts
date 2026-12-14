@@ -109,6 +109,7 @@ export interface UserProportionsSnapshot {
   readonly armFromControllersAvailable?: boolean;
   readonly measurements: readonly ProportionMeasurement[];
   readonly heightCalibration: HeightCalibrationState | null;
+  readonly poseAvailability?: MountingAvailability;
   readonly stepMounting: StepMountingState | null;
   readonly autobone: AutoBoneState | null;
 }
@@ -138,6 +139,7 @@ export interface LiveProportionsHandle {
   armFromControllersAvailable: () => boolean;
   measurements: () => readonly ProportionMeasurement[] | null;
   heightCalibration: () => HeightCalibrationState | null;
+  poseAvailability: () => MountingAvailability | undefined;
   stepMounting: () => StepMountingState | null;
   autobone: () => AutoBoneState | null;
   onApplyHeight: (event: { heightMetres: number; epoch?: ProfileEpoch | null }) => Promise<void>;
@@ -416,6 +418,8 @@ export function parseUserProportionsSnapshot(raw: unknown): UserProportionsSnaps
     armFromControllersAvailable,
     measurements,
     heightCalibration,
+    poseAvailability: stepMounting?.availability === "NoTrackers" ? "NoTrackers"
+      : obj.mountingAvailable === true ? "Available" : "NeedsFullReset",
     stepMounting,
     autobone,
   };
@@ -638,6 +642,7 @@ function sameSnapshot(a: UserProportionsSnapshot | null, b: UserProportionsSnaps
     && a.customProportions === b.customProportions
     && Boolean(a.armFromControllersAvailable) === Boolean(b.armFromControllersAvailable)
     && sameHeightCalibration(a.heightCalibration, b.heightCalibration)
+    && a.poseAvailability === b.poseAvailability
     && sameStepMounting(a.stepMounting, b.stepMounting)
     && sameAutoBone(a.autobone, b.autobone)
     && sameMeasurements(a.measurements, b.measurements);
@@ -720,6 +725,7 @@ export function createLiveProportionsAdapter(adapter: NativeProportionsAdapter):
     armFromControllersAvailable: () => snapshot()?.armFromControllersAvailable === true,
     measurements: () => snapshot()?.measurements ?? null,
     heightCalibration: () => snapshot()?.heightCalibration ?? null,
+    poseAvailability: () => snapshot()?.poseAvailability,
     stepMounting: () => snapshot()?.stepMounting ?? null,
     autobone: () => snapshot()?.autobone ?? null,
 

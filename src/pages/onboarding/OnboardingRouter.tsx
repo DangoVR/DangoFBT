@@ -30,7 +30,7 @@ export type OnboardingOutcome = { readonly kind: "skipped" } | {
 };
 
 export type OnboardingHandoffRoute = "/onboarding/trackers-assign" | "/onboarding/firmware-tool"
-  | "/onboarding/mounting/auto" | "/onboarding/mounting/step" | "/onboarding/mounting/manual"
+  | "/onboarding/mounting/choose" | "/onboarding/mounting/auto" | "/onboarding/mounting/step" | "/onboarding/mounting/manual"
   | "/onboarding/body-proportions/auto" | "/onboarding/body-proportions/manual" | "/onboarding/body-proportions/scaled";
 
 export interface OnboardingHandoff {
@@ -99,12 +99,6 @@ const setOptions = [
   { value: "wifi-slime", label: "wifi", image: null, icon: "wifi" },
   { value: "dongle-slime", label: "dongle", image: null, icon: "radio" },
 ] as const satisfies readonly { value: SlimeSet; label: string; image: typeof regularTracker | null; icon: IconName }[];
-
-const mountingOptions = [
-  { key: "step", route: "/onboarding/mounting/step", icon: "activity" },
-  { key: "pose", route: "/onboarding/mounting/auto", icon: "reset" },
-  { key: "manual", route: "/onboarding/mounting/manual", icon: "sliders" },
-] as const satisfies readonly { key: string; route: OnboardingRoute; icon: IconName }[];
 
 function WizardContent(props: { children?: JSX.Element; centered?: boolean }) {
   return (
@@ -381,27 +375,6 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
         );
       case "/onboarding/connect-trackers":
         return <WifiProvisioningStep store={props.store} router={props.router} provisionWifi={props.provisionWifi} />;
-      case "/onboarding/mounting/choose":
-        return (
-          <WizardContent>
-            <Text role="header" class="text-(length:--type-xl) font-semibold text-foreground">{t("onboarding-choose_mounting")}</Text>
-            <Text class="text-muted-foreground">{t("onboarding-choose_mounting-description")}</Text>
-            <View class={props.router.breakpoints().settingsTwoColumn ? "flex-row gap-4" : "gap-4"}>
-              <Each of={mountingOptions} key={(option) => option.key}>
-                {(option) => (
-                  <Card class="flex-1 min-w-0">
-                    <Icon name={option().icon} size={28} tone="primary" />
-                    <CardHeader>
-                      <CardTitle>{t(`mounting_method-${option().key}`)}</CardTitle>
-                      <CardDescription>{t(`mounting_method-${option().key}-description`)}</CardDescription>
-                    </CardHeader>
-                    <Button label={t("mounting_method-select")} variant={option().key === "step" ? "primary" : "secondary"} class="self-start" onPress={() => navigate(option().route)} />
-                  </Card>
-                )}
-              </Each>
-            </View>
-          </WizardContent>
-        );
       case "/onboarding/quiz/usage":
         return (
           <WizardContent>
@@ -499,6 +472,7 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
           </WizardContent>
         );
       case "/onboarding/trackers-assign": return handoff(current, "/onboarding/mounting/choose");
+      case "/onboarding/mounting/choose":
       case "/onboarding/mounting/auto":
       case "/onboarding/mounting/step":
       case "/onboarding/mounting/manual": return handoff(current, "/onboarding/body-proportions/scaled");

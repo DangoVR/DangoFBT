@@ -1416,6 +1416,7 @@ mounting_method_modal-title = Bạn muốn hiệu chỉnh hướng gắn tracker
 mounting_method_modal-description = Hướng gắn giúp hiệu chỉnh lại chiều đặt của tracker trên cơ thể bạn. Bạn có thể thay đổi cách này sau trong phần cài đặt.
 
 # Italicized text
+mounting_method-preparation = Trước khi hiệu chỉnh bằng bước chân hoặc tư thế, hãy đứng thẳng và đặt lại toàn bộ.
 mounting_method-recommended = Khuyên dùng
 mounting_method-select = Chọn
 mounting_method-step = Hiệu chỉnh bước đi

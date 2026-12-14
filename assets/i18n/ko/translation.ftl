@@ -1407,6 +1407,7 @@ mounting_method_modal-title = 트래커 장착 방향을 어떻게 캘리브레�
 mounting_method_modal-description = 장착 방향은 신체에 착용한 트래커의 방향을 보정합니다. 나중에 설정에서 변경할 수 있습니다.
 
 # Italicized text
+mounting_method-preparation = 걸음 또는 자세 보정 전에 똑바로 서서 전체 초기화를 실행하세요.
 mounting_method-recommended = 권장
 mounting_method-select = 선택
 mounting_method-step = 스텝 장착 방향

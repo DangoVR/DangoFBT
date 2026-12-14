@@ -3,7 +3,7 @@ import { createResetCountdown, type ResetCountdownAudio } from "../../lib/resetC
 import { formatHeadingDegrees } from "../../lib/trackerDisplay";
 import type { Bone, Translate } from "../../store";
 import { Button, Card, Dialog } from "../../ui";
-import { CalibrationError, CalibrationLayout, createCalibrationAction, goBack, goNext, MountingPreparation, mountingBlocker, type CalibrationPageProps, type MountingAvailability } from "./CalibrationLayout";
+import { CalibrationError, CalibrationLayout, createCalibrationAction, goBack, goNext, MountingPreparation, type CalibrationPageProps, type MountingAvailability } from "./CalibrationLayout";
 import { StepMotionGuide } from './StepMotionGuide';
 
 export type StepMotion = "Stand" | "Step" | "Bend" | "Heels" | "Arms" | "Lean";
@@ -227,6 +227,7 @@ export function StepMountingPage(props: StepMountingPageProps) {
   const status = () => current()?.status;
   const successful = () => isTerminal(status()) && appliedCount(current()) > 0;
   const counting = () => fullResetCountdown.counting() !== null;
+  const preparing = () => counting() || availability() !== "Available";
 
   effect(() => {
     const state = props.stepMounting;
@@ -239,7 +240,7 @@ export function StepMountingPage(props: StepMountingPageProps) {
   });
 
   async function start() {
-    if (running() || counting() || availability() === undefined || mountingBlocker(availability())) return;
+    if (running() || preparing()) return;
     requestedAfter.set(props.stepMounting?.attemptId ?? 0);
     if (!await action.run(() => props.store.requestReset({ kind: "MountingStep" }), t("step_mounting-error-start"))) requestedAfter.set(null);
   }
@@ -270,7 +271,19 @@ export function StepMountingPage(props: StepMountingPageProps) {
     <CalibrationLayout title={t("onboarding-step_mounting-title")}
       description={props.quick !== false ? t("settings-general-step_mounting_algorithm-quick") : t("step_mounting-intro")}>
       <Card>
-        <If when={!running() && !current()}>
+        <If when={!running()}>
+          <MountingPreparation
+            store={props.store}
+            availability={availability()}
+            disabled={action.busy()}
+            fullResetCountdownSeconds={fullResetCountdown.counting()?.secondsLeft ?? null}
+            onFullReset={triggerFullReset}
+          />
+        </If>
+        <If when={!running() && preparing() && (counting() || availability() === "NeedsFullReset")}>
+          <StepMotionGuide t={t} motion="Stand" label={t("onboarding-automatic_mounting-preparation-example-front")} />
+        </If>
+        <If when={!running() && !preparing() && !current()}>
           <Text class="text-foreground">{t("step_mounting-space")}</Text>
           <View class="min-w-0 gap-4 sm:flex-row sm:items-center">
             <View class="w-full sm:w-56 sm:shrink-0">
@@ -294,19 +307,8 @@ export function StepMountingPage(props: StepMountingPageProps) {
             </View>
           </View>
         </If>
-        <If when={!running()}>
-          <If when={availability() !== undefined} else={<Text class="text-muted-foreground">{t("step_mounting-checking")}</Text>}>
-            <MountingPreparation
-              store={props.store}
-              availability={availability()}
-              disabled={action.busy()}
-              fullResetCountdownSeconds={fullResetCountdown.counting()?.secondsLeft ?? null}
-              onFullReset={triggerFullReset}
-            />
-          </If>
-          <If when={availability() === "Available" && !successful()}>
-            <Text testID="step-mounting-ready" class="text-muted-foreground">{t("step_mounting-ready")}</Text>
-          </If>
+        <If when={!running() && !preparing() && !successful()}>
+          <Text testID="step-mounting-ready" class="text-muted-foreground">{t("step_mounting-ready")}</Text>
         </If>
         <If when={running() && props.onCancelStepMounting}>
           <Button class="self-start" label={t("step_mounting-cancel")} busy={action.busy()} onPress={() => { void cancel(); }} />
@@ -326,7 +328,7 @@ export function StepMountingPage(props: StepMountingPageProps) {
               variant={successful() ? "secondary" : "primary"}
               label={successful() ? t("step_mounting-start-new") : status()?.startsWith("Error") ? t("step_mounting-retry") : t("calibration-mounting-step_start")}
               busy={action.busy()}
-              disabled={counting() || availability() === undefined || mountingBlocker(availability()) !== null}
+              disabled={preparing()}
               onPress={() => { void start(); }}
             />
           </If>
@@ -336,7 +338,9 @@ export function StepMountingPage(props: StepMountingPageProps) {
         </View>
       </Card>
       {typeof props.skeletonSlot === "function" ? props.skeletonSlot() : props.skeletonSlot}
-      <Button class="self-start" disabled={running()} icon="arrow-left" label={t("onboarding-previous_step")} onPress={() => goBack(props, "/onboarding/mounting/choose")} />
+      <If when={props.alonePage}>
+        <Button class="self-start" disabled={running()} icon="arrow-left" label={t("onboarding-previous_step")} onPress={() => goBack(props, "/onboarding/mounting/choose")} />
+      </If>
     </CalibrationLayout>
   );
 }

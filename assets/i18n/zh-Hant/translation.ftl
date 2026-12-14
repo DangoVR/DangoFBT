@@ -1412,6 +1412,7 @@ mounting_method_modal-title = 你要如何進行追蹤器的校正？
 mounting_method_modal-description = 配戴校正會校正追蹤器配戴在身上時的位置，這個設定之後可以在設定頁面中修改。
 
 # Italicized text
+mounting_method-preparation = 跨步和姿勢校準前，請先站直並執行完整重設。
 mounting_method-recommended = 推薦使用
 mounting_method-select = 選擇
 mounting_method-step = 踏步配戴校正

@@ -1446,6 +1446,7 @@ mounting_method_modal-title = Kuidas soovite oma jälgijaid kalibreerida?
 mounting_method_modal-description = Paigaldussuund korrigeerib jälgijate asetust teie kehal. Saate seda hiljem seadetes muuta.
 
 # Italicized text
+mounting_method-preparation = Enne sammu või asendi järgi kalibreerimist seisa sirgelt ja tee täielik lähtestamine.
 mounting_method-recommended = Soovitatav
 mounting_method-select = Vali
 mounting_method-step = Sammuga paigaldus

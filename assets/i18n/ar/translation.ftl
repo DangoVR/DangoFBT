@@ -1493,6 +1493,7 @@ mounting_method_modal-title = كيف تريد معايرة متعقباتك؟
 mounting_method_modal-description = يُصحح اتجاه التركيب وضعية أجهزة التعقب على جسمك. يمكنك تغيير ذلك لاحقًا في الإعدادات.
 
 # Italicized text
+mounting_method-preparation = قف باستقامة ونفّذ إعادة ضبط كاملة قبل المعايرة بالخطوة أو بالوضعية.
 mounting_method-recommended = موصى به
 mounting_method-select = اختيار
 mounting_method-step = التركيب بالخطوة

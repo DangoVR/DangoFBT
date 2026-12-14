@@ -213,7 +213,7 @@ export function App(props: AppProps) {
     : createNativeBridge((command, receipt) => {
         if (command.kind === "StartHeightCalibration") {
           proportionsRef?.refresh();
-        } else if (command.kind === "Reset" && command.reset.kind === "MountingStep") {
+        } else if (command.kind === "Reset" && (command.reset.kind === "Full" || command.reset.kind === "MountingStep")) {
           proportionsRef?.refresh();
         }
         if (audioDispatchGuard > 0 || !audioRef || receipt.kind !== "Applied") return;
@@ -605,7 +605,8 @@ export function App(props: AppProps) {
         active: () =>
           windowVisible()
           && (currentRoute().startsWith("/onboarding/body-proportions")
-            || currentRoute() === "/onboarding/mounting/step"),
+            || currentRoute() === "/onboarding/mounting/step"
+            || currentRoute() === "/onboarding/mounting/auto"),
         getUserProportions: () => nativeHandle.session.getUserProportions(),
         onQuickStepCue: (cue) => {
           if (cue === "ready") audio.playResetInit("mounting");
@@ -1010,12 +1011,25 @@ export function App(props: AppProps) {
         );
       case "/onboarding/firmware-tool":
         return <FirmwareToolPage backend={firmware?.toolBackend} t={store.t} />;
+      case "/onboarding/mounting/choose":
+        return (
+          <MountingChoosePage
+            store={store}
+            router={router}
+            alonePage={handoff.alonePage}
+            armsPose={mapArmsPose(settings?.values?.()?.armsMountingResetMode)}
+            mountingFeet={settings?.values?.()?.resetMountingFeet === true}
+            onSelectMethod={selectMountingMethod}
+            onBack={handoff.back}
+          />
+        );
       case "/onboarding/mounting/auto":
         return (
           <AutoMountingPage
             store={store}
             router={router}
             alonePage={handoff.alonePage}
+            mountingAvailability={proportions?.poseAvailability()}
             armsPose={mapArmsPose(settings?.values?.()?.armsMountingResetMode)}
             mountingFeet={settings?.values?.()?.resetMountingFeet === true}
             countdownMs={(settings?.values?.()?.mountingResetDelaySeconds ?? 3) * 1000}
@@ -1048,6 +1062,7 @@ export function App(props: AppProps) {
           <ManualMountingPage
             store={store}
             router={router}
+            alonePage={handoff.alonePage}
             mountingYawDeg={mountingAdapter?.mountingYawDeg}
             onSetMountingYaw={mountingAdapter?.onSetMountingYaw}
             onBack={handoff.back}
@@ -1308,19 +1323,6 @@ export function App(props: AppProps) {
 
   const renderActiveRoute = () => {
     if (isOnboarding()) {
-      if (currentRoute() === "/onboarding/mounting/choose") {
-        return (
-          <MountingChoosePage
-            store={store}
-            router={router}
-            alonePage={router.alonePage()}
-            onSelectMethod={selectMountingMethod}
-            onWizardSkip={markOnboardingHandled}
-            onBack={() => router.goBack()}
-            onNext={() => router.navigate("/onboarding/body-proportions/scaled")}
-          />
-        );
-      }
       return (
         <OnboardingRouter
           store={store}

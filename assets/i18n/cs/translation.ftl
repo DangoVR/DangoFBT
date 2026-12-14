@@ -1473,6 +1473,7 @@ mounting_method_modal-title = Jak chcete nakalibrovat své trackery?
 mounting_method_modal-description = Orientace nasazení koriguje způsob umístění trackerů na vašem těle. Toto nastavení můžete později změnit.
 
 # Italicized text
+mounting_method-preparation = Před kalibrací krokem nebo postojem se postavte rovně a proveďte úplný reset.
 mounting_method-recommended = Doporučeno
 mounting_method-select = Vybrat
 mounting_method-step = Kalibrace krokem

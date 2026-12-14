@@ -1470,6 +1470,7 @@ mounting_method_modal-title = Kaip norite sukalibruoti savo seklius?
 mounting_method_modal-description = Tvirtinimo kryptis pakoreguoja seklių padėtį ant jūsų kūno. Vėliau tai galėsite pakeisti nustatymuose.
 
 # Italicized text
+mounting_method-preparation = Prieš kalibruodami žingsniu arba poza atsistokite tiesiai ir atlikite visišką atstatymą.
 mounting_method-recommended = Rekomenduojama
 mounting_method-select = Pasirinkti
 mounting_method-step = Kalibravimas žingsniu

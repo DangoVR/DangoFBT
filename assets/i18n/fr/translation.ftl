@@ -1446,6 +1446,7 @@ mounting_method_modal-title = Comment souhaitez-vous étalonner vos capteurs ?
 mounting_method_modal-description = L'orientation de montage corrige le positionnement des capteurs sur votre corps. Vous pourrez modifier cela plus tard dans les paramètres.
 
 # Italicized text
+mounting_method-preparation = Avant de calibrer par un pas ou une pose, tenez-vous debout, le dos droit, et effectuez une réinitialisation complète.
 mounting_method-recommended = Recommandé
 mounting_method-select = Sélectionner
 mounting_method-step = Montage par pas

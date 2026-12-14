@@ -1397,7 +1397,7 @@ onboarding-assign_trackers-warning = 已分配“{ $part }”，但您还需要�
 onboarding-assign_trackers-warning-required = { $parts } 仍需要分配追踪器
 
 ## Tracker mounting method choose
-onboarding-choose_mounting = 使用哪种方法校准佩戴朝向？
+onboarding-choose_mounting = 选择佩戴校准方式
 
 # Multiline text
 onboarding-choose_mounting-description = 佩戴方向校准用于确定您身上的追踪器的朝向。
@@ -1407,6 +1407,7 @@ mounting_method_modal-title = 您希望如何校准追踪器佩戴方向？
 mounting_method_modal-description = 佩戴方向校准用于修正追踪器绑在身上的朝向，稍后也可在设置中更改。
 
 # Italicized text
+mounting_method-preparation = 跨步和姿势校准前，请先站直并执行完整重置。
 mounting_method-recommended = 推荐
 mounting_method-select = 选择
 mounting_method-step = 跨步校准
@@ -1525,7 +1526,7 @@ settings-general-fk_settings-constraint_mode-classic-description = 与上游 Sli
 
 ## Tracker manual mounting setup
 onboarding-manual_mounting = 手动佩戴
-onboarding-manual_mounting-description = 单击每个追踪器并选择它们的佩戴方式
+onboarding-manual_mounting-description = 逐个选择追踪器，指定佩戴方向或输入角度。
 onboarding-manual_mounting-next = 下一步
 onboarding-manual_mounting-automatic-title = 自动校准方向
 onboarding-manual_mounting-automatic-description = 这些追踪器已通过佩戴校准设定方向。选择其中一项即可手动调整其朝向。
@@ -1558,7 +1559,7 @@ onboarding-automatic_mounting-preparation-title = 准备
 onboarding-automatic_mounting-preparation-v2-step-0 = 1. 按下“完全重置”按钮。
 onboarding-automatic_mounting-preparation-v2-step-1 = 2. 站直并向前看，双臂放在身体两侧。
 onboarding-automatic_mounting-preparation-v2-step-2 = 3. 保持姿势，直到 3 秒计时结束。
-onboarding-automatic_mounting-preparation-v2-done = 您刚刚似乎已经执行过一次完整重置！
+onboarding-automatic_mounting-preparation-v2-done = 完整重置仍有效。如果移动过追踪器，请站直后再重置一次。
 onboarding-automatic_mounting-preparation-example-front = 站直，双腿平行，双臂自然垂于身体两侧，目视前方。
 onboarding-automatic_mounting-preparation-example-side = 从侧面看保持身体笔直，不要前倾或后仰。
 onboarding-automatic_mounting-preparation-example-wrong = 请勿张开双腿或双臂。
@@ -2210,7 +2211,7 @@ calibration-autobone-failure-Cancelled = AutoBone 校准已取消。
 calibration-autobone-failure-WorkerFailed = AutoBone 后台计算发生意外失败。
 calibration-mounting-blocker-full_reset = 请站直并目视前方，在开始佩戴校准前先执行一次完整重置。
 calibration-mounting-blocker-no_trackers = 在开始佩戴校准前，请先连接并分配至少一个活跃追踪器。
-calibration-mounting-blocker-positional_head = 跨步校准需要支持位置追踪的头显或头部追踪器。
+calibration-mounting-blocker-positional_head = 跨步校准需要支持位置追踪的 VR 头显或头部追踪器。
 calibration-mounting-auto_hint = 开始倒计时并保持姿势直到倒计时结束。
 calibration-mounting-front = 正面
 calibration-mounting-side = 侧面

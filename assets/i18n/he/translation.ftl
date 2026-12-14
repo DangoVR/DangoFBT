@@ -1445,6 +1445,7 @@ mounting_method_modal-title = איך תרצו לכייל את העוקבים ש�
 mounting_method_modal-description = כיוון ההרכבה מתקן את אופן מיקום העוקבים על גופכם. תוכלו לשנות זאת מאוחר יותר בהגדרות.
 
 # Italicized text
+mounting_method-preparation = לפני כיול בצעד או בתנוחה, יש לעמוד זקוף ולבצע איפוס מלא.
 mounting_method-recommended = מומלץ
 mounting_method-select = בחירה
 mounting_method-step = כיול הרכבה בצעד

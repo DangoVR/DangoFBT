@@ -1,5 +1,5 @@
 import { cleanup, Scroll, signal, Text, View, type JSX } from "nsh";
-import type { AppRouter, EngineStore, RouteId } from "../../store";
+import type { AppRouter, EngineStore, RouteId, Translate } from "../../store";
 import { Button } from "../../ui";
 
 export interface CalibrationPageProps {
@@ -72,12 +72,20 @@ export function createCalibrationAction() {
 
 export type MountingAvailability = "Available" | "NeedsFullReset" | "NoTrackers" | "NeedsPositionalHead";
 
-export function mountingBlocker(availability: MountingAvailability | undefined, t?: (key: string) => string) {
+export function poseInstruction(t: Translate, armsPose: "Back" | "Forward" | "Side" = "Back", mountingFeet = false) {
+  return t("onboarding-automatic_mounting-mounting_reset-step-0", {
+    arms: { Back: "back", Forward: "forward", Side: "tpose_up" }[armsPose],
+    feet: mountingFeet ? "tiptoe" : "flat",
+  });
+}
+
+function preparationMessage(availability: MountingAvailability | undefined, t: Translate) {
   switch (availability) {
-    case "NeedsFullReset": return t ? t("calibration-mounting-blocker-full_reset") : "Stand upright, look straight ahead, and run a full reset before starting mounting calibration.";
-    case "NoTrackers": return t ? t("calibration-mounting-blocker-no_trackers") : "Connect and assign at least one active tracker before calibrating mounting.";
-    case "NeedsPositionalHead": return t ? t("calibration-mounting-blocker-positional_head") : "Step mounting requires a headset or head tracker with position tracking.";
-    default: return null;
+    case "NeedsFullReset": return t("calibration-mounting-blocker-full_reset");
+    case "NoTrackers": return t("calibration-mounting-blocker-no_trackers");
+    case "NeedsPositionalHead": return t("calibration-mounting-blocker-positional_head");
+    case "Available": return t("onboarding-automatic_mounting-preparation-v2-done");
+    default: return t("step_mounting-checking");
   }
 }
 
@@ -90,16 +98,19 @@ export function MountingPreparation(props: {
 }) {
   const counting = () => props.fullResetCountdownSeconds != null && props.fullResetCountdownSeconds > 0;
   return (
-    <View class="gap-2">
-      <If when={mountingBlocker(props.availability, props.store.t)}>
-        {(blocker) => <Text class="text-muted-foreground">{blocker()}</Text>}
-      </If>
-      <If when={props.availability === undefined || props.availability === "NeedsFullReset"}>
+    <View class="min-w-0 gap-2">
+      <Text class="font-semibold text-foreground">{props.store.t("onboarding-automatic_mounting-preparation-title")}</Text>
+      <Text class="text-foreground" accessibilityLiveRegion="polite">
+        {counting() ? props.store.t("onboarding-automatic_mounting-preparation-example-front")
+          : preparationMessage(props.availability, props.store.t)}
+      </Text>
+      <If when={counting() || (props.availability !== undefined && props.availability !== "NoTrackers")}>
         <Button
+          variant={props.availability === "NeedsFullReset" && !counting() ? "primary" : "secondary"}
           testID="mounting-prep-full-reset"
           class={`self-start ${counting() ? "border-2 border-ring" : ""}`.trim()}
           label={counting() ? `${props.fullResetCountdownSeconds}s` : props.store.t("reset-full")}
-          accessibilityLabel={props.store.t("reset-full")}
+          accessibilityLabel={props.store.t(counting() ? "step_mounting-cancel" : "reset-full")}
           icon={counting() ? undefined : "reset"}
           disabled={props.disabled}
           accessibilityHint={props.store.t("calibration-mounting-stand_upright_hint")}

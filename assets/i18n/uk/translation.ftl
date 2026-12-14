@@ -1475,6 +1475,7 @@ mounting_method_modal-title = Як ви хочете відкалібруват�
 mounting_method_modal-description = Орієнтація кріплення коригує положення трекерів на вашому тілі. Ви зможете змінити це пізніше в налаштуваннях.
 
 # Italicized text
+mounting_method-preparation = Перед калібруванням кроком або позою станьте прямо та виконайте повне скидання.
 mounting_method-recommended = Рекомендовано
 mounting_method-select = Вибрати
 mounting_method-step = Калібрування кроком

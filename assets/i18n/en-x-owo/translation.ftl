@@ -1448,6 +1448,7 @@ mounting_method_modal-title = How do you wanna cawibwate youw twackews?
 mounting_method_modal-description = Mounting owientation cowwects fow teh pwacement of twackews on youw body. You can change dis watew in settings!
 
 # Italicized text
+mounting_method-preparation = Befowe step ow pose cawibwation, stand upwight and wun a fuww weset.
 mounting_method-recommended = Wecommended
 mounting_method-select = Sewect
 mounting_method-step = Step mounting
