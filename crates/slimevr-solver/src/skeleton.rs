@@ -658,7 +658,9 @@ impl SkeletonSolver {
                     frame,
                 );
             }
-            if !self.leg_tweaks_suppressed && self.options.floor_clip {
+            let clip_floor = !self.leg_tweaks_suppressed && self.options.floor_clip;
+            let floor_only = LEGS.map(|[_, shin, _]| clip_floor && targets[shin.index()].is_none());
+            if clip_floor {
                 leg_tweaks::floor_clip(
                     &mut targets,
                     &self.geometry,
@@ -683,6 +685,7 @@ impl SkeletonSolver {
                 &targets,
                 root,
                 kinematics::IkState {
+                    floor_only,
                     constrained: true,
                     constraint_mode: if self.options.enforce_constraints {
                         self.options.constraint_mode
@@ -747,7 +750,7 @@ impl SkeletonSolver {
                     self.options.constraint_mode,
                 );
             }
-            if !self.leg_tweaks_suppressed && self.options.floor_clip {
+            if clip_floor {
                 let mut post_targets = [None; BONE_COUNT];
                 if leg_tweaks::floor_clip(
                     &mut post_targets,
@@ -769,6 +772,7 @@ impl SkeletonSolver {
                         &post_targets,
                         root,
                         kinematics::IkState {
+                            floor_only: positional_legs.map(|fixed| !fixed),
                             constrained: true,
                             constraint_mode: if self.options.enforce_constraints {
                                 self.options.constraint_mode
@@ -1060,6 +1064,133 @@ mod tests {
         let root = Point::new(0.25, 1.8, -0.1);
         solver.set_position(Bone::Head, root);
         assert_eq!(solver.step(pose_time(4), dt)[0].head, root);
+    }
+
+    #[test]
+    fn planted_feet_do_not_twitch_across_small_lateral_ik_corrections() {
+        let mut s = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+        for bone in LEGS.into_iter().flatten() {
+            s.set_rotation(bone, pose_time(0), Orientation::IDENTITY);
+        }
+        let mut rest = [Point::ORIGIN; 2];
+        for ms in (0..=600).step_by(2) {
+            let x = if ms < 200 {
+                0.0
+            } else {
+                0.003 * ((ms - 200) as f32 * std::f32::consts::TAU / 200.0).sin()
+            };
+            s.set_position(Bone::Head, Point::new(x, s.eye_height, 0.0));
+            let pose = s.step(pose_time(ms), Duration::from_millis(2));
+            for (side, [_, _, foot]) in LEGS.into_iter().enumerate() {
+                let toe = pose[foot.index()].tail;
+                if ms == 0 {
+                    rest[side] = toe;
+                }
+                let drift = (toe - rest[side]).project_xz().length();
+                assert!(drift < 0.0001, "{foot:?} drift at {ms} ms: {drift} m");
+            }
+        }
+    }
+
+    #[test]
+    fn planted_feet_hold_while_torso_and_legs_lean_side_to_side() {
+        for tracked_feet in [false, true] {
+            let mut s = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+            let mut rest = [Point::ORIGIN; 2];
+            for ms in (0..=2200).step_by(4) {
+                let lean = match ms {
+                    0..=200 => 0.0,
+                    201..=600 => (ms - 200) as f32 / 400.0,
+                    601..=1000 => 1.0,
+                    1001..=1800 => 1.0 - (ms - 1000) as f32 / 400.0,
+                    _ => -1.0,
+                };
+                let tilt = -6.0_f32.to_radians() * lean;
+                let roll = Orientation::from_axis_angle(Vector::Z, tilt);
+                let at = pose_time(ms);
+                s.set_position(
+                    Bone::Head,
+                    Point::new(0.18 * lean, s.eye_height - 1.2 * (1.0 - tilt.cos()), 0.0),
+                );
+                s.set_rotation(Bone::Head, at, roll);
+                s.set_rotation(Bone::UpperChest, at, roll);
+                s.set_rotation(Bone::Hip, at, Orientation::IDENTITY);
+                for [thigh, shin, foot] in LEGS {
+                    s.set_rotation(thigh, at, roll);
+                    s.set_rotation(shin, at, roll);
+                    if tracked_feet {
+                        s.set_rotation(foot, at, Orientation::IDENTITY);
+                    }
+                }
+                let pose = s.step(at, Duration::from_millis(4));
+                for (side, [thigh, _, foot]) in LEGS.into_iter().enumerate() {
+                    let ankle = pose[foot.index()].head;
+                    if ms == 0 {
+                        rest[side] = ankle;
+                    }
+                    let drift = (ankle - rest[side]).project_xz().length();
+                    assert!(
+                        drift < 0.008,
+                        "{foot:?} tracked={tracked_feet} at {ms} ms: {drift} m"
+                    );
+                    if ms == 1000 || ms == 2200 {
+                        let travel = (pose[thigh.index()].tail - rest[side]).0[0];
+                        assert!(travel * lean > 0.04, "{thigh:?} knee travel: {travel} m");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn supine_shin_and_foot_motion_keep_both_tracked_thighs_level() {
+        let pitch = |degrees: f32| Orientation::from_axis_angle(Vector::X, degrees.to_radians());
+        for (shin_pitch, foot_pitch) in [(78.0, Some(90.0)), (81.0, Some(60.0)), (78.0, None)] {
+            for [thigh, shin, foot] in LEGS {
+                let mut s = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+                s.set_position(Bone::Head, Point::new(0.0, 0.135, 0.0));
+                for bone in [Bone::Head, Bone::UpperChest, Bone::Hip]
+                    .into_iter()
+                    .chain(LEGS.into_iter().flatten())
+                {
+                    if bone != foot || foot_pitch.is_some() {
+                        s.set_rotation(bone, pose_time(0), pitch(90.0));
+                    }
+                }
+                let geo = s.geometry[foot.index()];
+                let dt = Duration::from_millis(4);
+                let knee = s.step(pose_time(0), dt)[thigh.index()].tail;
+                for ms in (4..=400).step_by(4) {
+                    let at = pose_time(ms);
+                    let t = (ms as f32 / 250.0).min(1.0);
+                    s.set_rotation(shin, at, pitch(90.0 + t * (shin_pitch - 90.0)));
+                    if let Some(degrees) = foot_pitch {
+                        s.set_rotation(foot, at, pitch(90.0 + t * (degrees - 90.0)));
+                    }
+                    let pose = s.step(at, dt);
+                    let foot_state = &pose[foot.index()];
+                    let contact = geo.collider.lowest_contact(foot_state, geo.tail);
+                    let diff = pose[thigh.index()].tail.distance(knee);
+                    assert!(diff < 0.001, "{thigh:?} knee moved {diff} m at {ms} ms");
+                    assert!(contact.min_y >= -0.001, "{foot:?} below floor at {ms} ms");
+                    if ms == 400 {
+                        assert!(
+                            contact.min_y < 0.001,
+                            "{foot:?} heel height: {} m",
+                            contact.min_y
+                        );
+                    }
+                    if foot_pitch.is_none() {
+                        assert!(
+                            foot_state
+                                .rotation
+                                .angle_between(pose[shin.index()].rotation)
+                                < 1e-4
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

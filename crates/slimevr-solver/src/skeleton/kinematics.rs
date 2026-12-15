@@ -146,6 +146,7 @@ const TARGET_CHAINS: &[(Bone, &[Bone])] = {
 };
 
 pub(super) struct IkState<'a> {
+    pub(super) floor_only: [bool; 2],
     pub(super) constrained: bool,
     pub(super) constraint_mode: JointConstraintMode,
     pub(super) last_poles: &'a mut [Option<Vector<WorldSpace>>; 4],
@@ -179,7 +180,11 @@ pub(super) fn solve_targets(
         last_poles: ik.last_poles,
         raw_hand_rotations: ik.raw_hand_rotations,
     };
-    ccd.solve(goals[..count].iter().flatten().copied(), 0.002);
+    ccd.solve(
+        goals[..count].iter().flatten().copied(),
+        0.002,
+        ik.floor_only,
+    );
 }
 
 fn limb_pole_index(upper: Bone) -> Option<usize> {
@@ -208,6 +213,7 @@ impl Ccd<'_> {
         &mut self,
         goals: impl Iterator<Item = (Bone, &'a [Bone], Position)> + Clone,
         threshold: f32,
+        floor_only: [bool; 2],
     ) {
         let mut goals = goals.peekable();
         if goals.peek().is_none() {
@@ -237,11 +243,14 @@ impl Ccd<'_> {
         let mut right_lower_solved = false;
         for (end, chain, target) in goals.clone() {
             if chain.len() == 2 {
-                let knee_hint = match end {
-                    Bone::LeftLowerLeg => left_knee_hint,
-                    Bone::RightLowerLeg => right_knee_hint,
-                    _ => None,
+                let (knee_hint, floor_lift) = match end {
+                    Bone::LeftLowerLeg => (left_knee_hint, floor_only[0]),
+                    Bone::RightLowerLeg => (right_knee_hint, floor_only[1]),
+                    _ => (None, false),
                 };
+                if floor_lift && knee_hint.is_none() && self.lift_shin(chain[0], end, target) {
+                    continue;
+                }
                 if self.solve_two_bone_analytical(chain[0], chain[1], target, knee_hint) {
                     match end {
                         Bone::LeftLowerLeg => left_lower_solved = true,
@@ -343,6 +352,58 @@ impl Ccd<'_> {
         }
     }
 
+    fn lift_shin(&mut self, thigh: Bone, shin: Bone, target: Position) -> bool {
+        let upper = &self.bones[thigh.index()];
+        let lower = &self.bones[shin.index()];
+        let delta = target - lower.tail;
+        if !self.inputs[thigh.index()].rotation_active
+            || delta.0[1] <= 0.0
+            || delta.project_xz() != Vector::ZERO
+            || (upper.tail - upper.head).0[1].abs() > 0.5 * upper.length.0
+            || (lower.tail - lower.head).0[1].abs() > 0.5 * lower.length.0
+            || self.inputs[Bone::UpperChest.index()]
+                .rotation
+                .rotate_vector(Vector::Y)
+                .0[1]
+                .abs()
+                > 0.5
+        {
+            return false;
+        }
+
+        // An inherited foot pivots with the shin, so lift the heel rather than the ankle.
+        let mut lever = self.geometry[shin.index()].tail;
+        let foot = shin.children()[0].index();
+        if !self.inputs[foot].rotation_active
+            && self.bones[foot].rotation.angle_between(lower.rotation) < 1e-4
+        {
+            let geo = &self.geometry[foot];
+            let contact = geo.collider.lowest_contact(&self.bones[foot], geo.tail);
+            if contact.min_y < lower.tail.0[1] {
+                lever = lever + contact.local_contact;
+            }
+        }
+        let span = lower.rotation.rotate_vector(lever);
+        let y = span.0[1] + delta.0[1];
+        let radius_sq = lever.length_sq() - y * y;
+        if radius_sq < 0.0 {
+            return false;
+        }
+        let goal = span
+            .project_xz()
+            .normalize_or_zero()
+            .scale(radius_sq.sqrt())
+            + Vector::Y.scale(y);
+        let swing = Rotation::<WorldSpace, WorldSpace>::from_two_vectors(span, goal);
+        let rotation = self.constrained_rotation(shin, swing * lower.rotation);
+        if rotation.rotate_vector(lever).0[1] < y - 1e-5 {
+            return false;
+        }
+        self.inputs[shin.index()].rotation = rotation;
+        build_subtree(self.bones, self.geometry, self.inputs, self.root, shin);
+        true
+    }
+
     fn solve_two_bone_analytical(
         &mut self,
         upper: Bone,
@@ -393,7 +454,10 @@ impl Ccd<'_> {
             let cur_perp = (fk_upper - d_dir.scale(fk_upper.dot(d_dir))).normalize_or_zero();
             cur_perp.length_sq() > 1e-6 && cur_perp.dot(hint_dir) > 0.9995
         });
-        if e_pos.distance(target) <= 0.002 && knee_aligned {
+        let ankle = matches!(lower, Bone::LeftLowerLeg | Bone::RightLowerLeg);
+        let error = e_pos.distance(target);
+        let tolerance = if ankle { 1e-5 } else { 0.002 };
+        if knee_aligned && error <= tolerance {
             return true;
         }
 
@@ -519,7 +583,11 @@ impl Ccd<'_> {
             self.last_poles[idx] = Some(pole);
         }
 
-        let k_target = h_pos + d_dir.scale(a) + pole.scale(h);
+        let mut k_target = h_pos + d_dir.scale(a) + pole.scale(h);
+        // Even sub-millimetre ankle corrections matter for a planted foot. Ease in the knee pole.
+        if ankle && knee_hint.is_none() && error < 0.002 {
+            k_target = k_pos.lerp(k_target, error / 0.002);
+        }
         let old_upper = self.inputs[upper.index()].rotation;
         let mut new_upper =
             Rotation::<WorldSpace, WorldSpace>::from_two_vectors(fk_upper, k_target - h_pos)
@@ -1335,6 +1403,7 @@ mod tests {
             targets,
             root,
             IkState {
+                floor_only: [false; 2],
                 constrained,
                 constraint_mode,
                 last_poles: &mut last_poles,
@@ -1372,6 +1441,7 @@ mod tests {
         .solve(
             std::iter::once((end, chain, root + (target - Position::ORIGIN))),
             0.01,
+            [false; 2],
         );
         assert!(
             bones[end.index()]
@@ -1763,6 +1833,54 @@ mod tests {
     }
 
     #[test]
+    fn supine_floor_lift_keeps_tracked_knee_but_position_goals_preserve_reach() {
+        let geometry = Bone::ALL.map(|b| Geometry::new(SkeletonProportions::DEFAULT, b));
+        let thigh = Bone::LeftUpperLeg.index();
+        let shin = Bone::LeftLowerLeg.index();
+        let supine = Orientation::from_axis_angle(Vector::X, 90.0_f32.to_radians());
+        for (lying, floor_only) in [(true, true), (true, false), (false, true)] {
+            let mut bones = [BoneState::DEFAULT; BONE_COUNT];
+            let mut inputs = [InputSample::default(); BONE_COUNT];
+            if lying {
+                inputs[Bone::UpperChest.index()].rotation = supine;
+                inputs[Bone::Hip.index()].rotation = supine;
+            }
+            for bone in [Bone::LeftUpperLeg, Bone::LeftLowerLeg] {
+                inputs[bone.index()].rotation = supine;
+                inputs[bone.index()].rotation_active = true;
+            }
+            inputs[shin].rotation = Orientation::from_axis_angle(Vector::X, 78.0_f32.to_radians());
+            build_all(&mut bones, &geometry, &inputs, Position::ORIGIN);
+            let knee = bones[thigh].tail;
+            let target = bones[shin].tail + Vector::Y.scale(0.06);
+            let mut targets = [None; BONE_COUNT];
+            targets[shin] = Some(target);
+            super::solve_targets(
+                &mut bones,
+                &geometry,
+                &mut inputs,
+                &targets,
+                Position::ORIGIN,
+                IkState {
+                    floor_only: [floor_only, false],
+                    constrained: true,
+                    constraint_mode: JointConstraintMode::Anatomical,
+                    last_poles: &mut [None; 4],
+                    raw_hand_rotations: [None; 2],
+                },
+            );
+            let ankle = bones[shin].tail;
+            if lying && floor_only {
+                assert_eq!(bones[thigh].tail, knee);
+                assert!((ankle.0[1] - target.0[1]).abs() < 1e-5);
+                assert!((ankle.distance(knee) - geometry[shin].length.0).abs() < 1e-5);
+            } else {
+                assert!(ankle.distance(target) < 0.002);
+            }
+        }
+    }
+
+    #[test]
     fn analytical_two_bone_leg_ik_preserves_outward_imu_knee_plane() {
         let mut bones = [BoneState::DEFAULT; BONE_COUNT];
         let mut inputs = [InputSample::default(); BONE_COUNT];
@@ -2140,6 +2258,7 @@ mod tests {
                 &targets,
                 Position::ORIGIN,
                 IkState {
+                    floor_only: [false; 2],
                     constrained: true,
                     constraint_mode: JointConstraintMode::Anatomical,
                     last_poles: &mut last_poles,
