@@ -58,7 +58,9 @@ try {
     & $NshExe package . --target windows --out $OutDir
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {
-    Remove-Item target/nsh-gpu.toml
+    if (Test-Path -LiteralPath "target\nsh-gpu.toml") {
+        Remove-Item -LiteralPath "target\nsh-gpu.toml" -Force
+    }
 }
 
 Write-Host "`n== build SteamVR helpers and driver" -ForegroundColor Cyan
