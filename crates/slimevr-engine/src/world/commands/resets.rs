@@ -33,7 +33,7 @@ impl World {
         sink: &mut impl EngineSink,
     ) -> Result<Change, CommandError> {
         if matches!(kind, ResetKind::MountingStep) {
-            if self.autobone_busy() {
+            if self.calibration.height_in_progress || self.autobone_busy() {
                 return Err(CommandError::Busy);
             }
             self.invalidate_autobone(AutoBoneFailure::Cancelled, false, sink);
@@ -90,7 +90,10 @@ impl World {
         at: MonoTime,
         sink: &mut impl EngineSink,
     ) -> Result<Change, CommandError> {
-        if self.calibration.height_in_progress || self.autobone_busy() {
+        if self.calibration.height_in_progress
+            || self.calibration.resets.lifecycle() == ResetLifecycle::Running
+            || self.autobone_busy()
+        {
             return Err(CommandError::Busy);
         }
         self.invalidate_autobone(AutoBoneFailure::Cancelled, false, sink);
@@ -114,6 +117,9 @@ impl World {
         kind: &ResetKind,
         solver: &mut SkeletonSolver,
     ) -> Result<Change, CommandError> {
+        if self.calibration.height_in_progress {
+            return Err(CommandError::Busy);
+        }
         if matches!(kind, ResetKind::ClearMounting) {
             self.calibration.step_sides = None;
             self.glove.cancel();

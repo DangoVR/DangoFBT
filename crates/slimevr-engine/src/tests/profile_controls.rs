@@ -438,12 +438,34 @@ fn height_status_tracks_cancel_and_a_fresh_measurement_from_floor_to_headset() {
         rig.core.calibration_status().height_status,
         HeightCalibrationStatus::WaitingForRise
     );
-    for at in (336..=944).step_by(16) {
+    let edit = Command::SetUserEyeHeight {
+        eye_height_metres: 1.58,
+        epoch: ProfileEpoch(0),
+    };
+    let blocked = rig.advance(
+        321,
+        [
+            command(4, Command::Reset(ResetKind::Full)),
+            command(5, Command::Reset(ResetKind::MountingStep)),
+            command(6, edit.clone()),
+        ],
+    );
+    for ticket in 4..=6 {
+        assert_eq!(reply(&blocked, ticket), Err(CommandError::Busy));
+    }
+    for at in (3328..4336).step_by(16) {
         rig.advance(at, [positioned(head, at, 1.7, Rotation::IDENTITY)]);
     }
+    let out = rig.advance(4336, [positioned(head, 4336, 1.7, Rotation::IDENTITY)]);
+    assert!((saved(&out).user().user_height - 1.65).abs() < 1e-5);
     let status = rig.core.calibration_status();
     assert_eq!(status.height_status, HeightCalibrationStatus::Done);
     assert!((status.height_result_metres.unwrap() - 1.65).abs() < 1e-5);
+    let out = rig.edit(4400, edit);
+    assert_eq!(saved(&out).user().user_height, 1.58);
+    let status = rig.core.calibration_status();
+    assert_eq!(status.height_status, HeightCalibrationStatus::None);
+    assert_eq!(status.height_result_metres, None);
 }
 
 #[test]
@@ -497,6 +519,8 @@ fn step_mounting_can_be_cancelled_during_the_wait_for_movement() {
         status.step_mounting_status,
         StepMountingStatus::WaitingForMovement
     );
+    let blocked = rig.advance(3, [command(4, Command::StartHeightCalibration)]);
+    assert_eq!(reply(&blocked, 4), Err(CommandError::Busy));
     rig.advance(4, [command(3, Command::CancelStepMounting)]);
     let status = rig.core.calibration_status();
     assert_eq!(status.step_mounting_lifecycle, ResetLifecycle::Canceled);

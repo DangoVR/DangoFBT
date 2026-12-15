@@ -42,10 +42,15 @@ struct Stability {
     filtered: Option<Point<WorldSpace>>,
     energy: f32,
     since: Option<MonoTime>,
+    last: Option<MonoTime>,
 }
 
 impl Stability {
     fn update(&mut self, at: MonoTime, point: Point<WorldSpace>, threshold: f32) -> Duration {
+        if self.last.and_then(|last| at.checked_since(last)) > Some(Duration::from_millis(100)) {
+            *self = Self::default();
+        }
+        self.last = Some(at);
         let filtered = self.filtered.unwrap_or(point).lerp(point, 0.1);
         self.filtered = Some(filtered);
         self.energy = 0.9 * self.energy + 0.1 * (point - filtered).length_sq();
@@ -110,24 +115,19 @@ impl HeightCalibration {
             return;
         }
         self.last_controller_sample = Some(at);
+        self.status = RecordingFloor;
         let y = sample.position.0[1];
         if y > 0.10 {
-            self.floor = Option::None;
             self.stability = Stability::default();
             return;
         }
         let forward = sample.rotation.rotate_vector(Vector::Z.scale(-1.0));
         if -forward.0[1] < 0.5 {
-            self.floor = Option::None;
             self.status = WaitingForControllerPitch;
             self.stability = Stability::default();
             return;
         }
         let settled = self.stability.update(at, sample.position, 0.005);
-        if self.stability.since.is_none() {
-            self.floor = Option::None;
-            return;
-        }
         if settled >= Duration::from_millis(300) {
             self.floor = Some(self.stability.filtered.map_or(y, |point| point.0[1]));
             self.status = WaitingForRise;
@@ -155,7 +155,10 @@ impl HeightCalibration {
         let Some(floor) = self.floor else { return };
         let height = sample.position.0[1] - floor;
         self.height = height;
-        if height <= 1.18 {
+        let since_floor = self
+            .last_controller_sample
+            .and_then(|t| at.checked_since(t));
+        if since_floor < Some(Duration::from_secs(3)) || height <= 1.18 {
             self.status = WaitingForRise;
             self.stability = Stability::default();
         } else if sample.rotation.rotate_vector(Vector::Y).0[1] < 0.965_925_8 {
@@ -163,10 +166,13 @@ impl HeightCalibration {
             self.stability = Stability::default();
         } else {
             self.status = RecordingHeight;
-            if self.stability.update(at, sample.position, 0.003) >= Duration::from_millis(600) {
-                self.status = if height < 1.3 {
+            // Natural horizontal sway does not change standing eye height.
+            let vertical = Point::new(0.0, height, 0.0);
+            if self.stability.update(at, vertical, 0.003) >= Duration::from_secs(1) {
+                self.height = self.stability.filtered.map_or(height, |point| point.0[1]);
+                self.status = if self.height < 1.3 {
                     ErrorTooSmall
-                } else if height > 2.0 {
+                } else if self.height > 2.0 {
                     ErrorTooHigh
                 } else {
                     Done
@@ -1348,25 +1354,31 @@ mod tests {
         assert_eq!(cal.status(), RecordingFloor);
         cal.observe_controller(at(32), head(0.05));
         assert_eq!(cal.status(), WaitingForControllerPitch);
-        for ms in (48..=352).step_by(16) {
+        cal.observe_controller(at(48), down(0.5));
+        assert_eq!(cal.status(), RecordingFloor);
+        for ms in (64..=368).step_by(16) {
             cal.observe_controller(at(ms), down(0.05));
         }
         assert_eq!(cal.status(), WaitingForRise);
-        cal.observe_head(at(368), head(0.5));
+        for ms in (384..=3360).step_by(16) {
+            cal.observe_head(at(ms), head(1.42));
+        }
         assert_eq!(cal.status(), WaitingForRise);
         cal.observe_head(
-            at(384),
+            at(3376),
             HeightObservation {
                 rotation: Rotation::from_two_vectors(Vector::Y, Vector::X),
                 ..head(1.7)
             },
         );
         assert_eq!(cal.status(), WaitingForForwardLook);
-        for ms in (400..=1008).step_by(16) {
+        for ms in (3392..=4384).step_by(16) {
             cal.observe_head(at(ms), head(1.7));
         }
+        assert_eq!(cal.status(), RecordingHeight);
+        cal.observe_head(at(4400), head(1.705));
         assert_eq!(cal.status(), Done);
-        assert_eq!(cal.result(), Some(Metres(1.7 - 0.05)));
+        assert!((cal.result().unwrap().0 - 1.65).abs() < 0.001);
         cal.advance(at(31_000));
         assert_eq!(cal.status(), Done);
     }
@@ -1388,12 +1400,23 @@ mod tests {
             cal.observe_controller(at(320), down(0.0));
             assert_eq!(cal.status(), RecordingFloor);
             cal.observe_controller(at(624), down(0.0));
+            assert_eq!(cal.status(), RecordingFloor);
+            for ms in (640..=928).step_by(16) {
+                cal.observe_controller(at(ms), down(0.0));
+            }
             assert_eq!(cal.status(), WaitingForRise);
-            cal.observe_head(at(640), head(height));
-            cal.observe_head(at(1200), head(height + 0.3));
-            cal.observe_head(at(1248), head(height));
+            cal.observe_head(at(3928), head(height));
+            cal.observe_head(at(5000), head(height));
             assert_eq!(cal.status(), RecordingHeight);
-            cal.observe_head(at(1856), head(height));
+            for ms in (5016..=5800).step_by(16) {
+                cal.observe_head(at(ms), head(height));
+            }
+            cal.observe_head(at(5816), head(height + 0.3));
+            for ms in (5832..=6824).step_by(16) {
+                cal.observe_head(at(ms), head(height));
+            }
+            assert_eq!(cal.status(), RecordingHeight);
+            cal.observe_head(at(6840), head(height));
             assert_eq!(cal.status(), expected);
             assert_eq!(cal.result(), Option::None);
         }
@@ -1410,7 +1433,7 @@ mod tests {
             cal.observe_controller(at(ms), down(0.02));
         }
         assert_eq!(cal.status(), WaitingForRise);
-        for ms in (384..=1024).step_by(16) {
+        for ms in (3360..=4368).step_by(16) {
             cal.observe_head(at(ms), head(1.72));
         }
         assert_eq!(cal.status(), Done);
@@ -1432,7 +1455,7 @@ mod tests {
             cal.observe_controller(at(ms), down(y));
         }
         assert_eq!(cal.status(), WaitingForRise);
-        for ms in (368..=1008).step_by(16) {
+        for ms in (3328..=4336).step_by(16) {
             cal.observe_head(at(ms), head(1.70));
         }
         assert_eq!(cal.status(), Done);

@@ -459,6 +459,7 @@ impl World {
         let changed = before_height != self.profiles.user.user_height
             || before_proportions != self.profiles.user.proportions;
         if changed {
+            self.calibration.height.cancel();
             self.fallback.invalidate_both();
             solver.set_proportions(self.profiles.user.skeleton_proportions());
             self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);

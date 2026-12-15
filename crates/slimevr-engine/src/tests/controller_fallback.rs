@@ -981,7 +981,7 @@ fn automatic_height_completion_invalidates_both_fallback_windows() {
         );
         core.advance(ring.seal(ms(at)), &mut out);
     }
-    for at in (364..=972).step_by(16) {
+    for at in (364..=4364).step_by(16) {
         sample_both_arms(&mut ring, at);
         core.advance(ring.seal(ms(at)), &mut out);
     }

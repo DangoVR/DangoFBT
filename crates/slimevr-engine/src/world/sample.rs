@@ -1538,6 +1538,9 @@ impl World {
         adjusted_position: Option<Point<WorldSpace>>,
         rotation: Option<Orientation>,
     ) {
+        if !self.calibration.height_in_progress || sample.position.is_none() {
+            return;
+        }
         let prev_height = self.calibration.height.status();
         if bone == Bone::Head {
             if let (Some(position), Some(rotation)) = (adjusted_position, rotation) {
@@ -1547,7 +1550,6 @@ impl World {
                     .observe_head(sample.captured_at.0, observation);
             }
         } else if matches!(bone, Bone::LeftHand | Bone::RightHand)
-            && (sample.position.is_some() || sample.rotation.is_some())
             && let Some((lowest_key, observation)) = self.lowest_hand_observation()
             && lowest_key == key
         {

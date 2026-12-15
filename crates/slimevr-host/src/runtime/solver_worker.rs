@@ -760,8 +760,35 @@ fn sync_solver_snapshots(
             .lock()
             .expect("calibration status lock poisoned");
         if *slot != calibration {
-            *slot = calibration;
+            let previous = std::mem::replace(&mut *slot, calibration);
+            let phase = slot.autobone.phase;
+            let failure = slot.autobone.failure;
+            let job = slot.autobone.job_id;
+            let height = slot.height_status;
             drop(slot);
+            if previous.autobone.phase != phase {
+                if let Some(rec) = previous.autobone.recording {
+                    inner.logs.info("calibration", format!(
+                        "AutoBone: {:.1}s, {} synced frames, headset travel {:.1} cm, smaller knee range {:.1}°",
+                        rec.elapsed_secs, rec.usable_frames, rec.hmd_excursion_m * 100.0, rec.knee_excursion_deg,
+                    ));
+                }
+                if let Some(reason) = failure {
+                    inner.logs.warn(
+                        "calibration",
+                        format!("AutoBone {job:?} failed: {reason:?}"),
+                    );
+                } else {
+                    inner
+                        .logs
+                        .info("calibration", format!("AutoBone {job:?}: {phase:?}"));
+                }
+            }
+            if height != previous.height_status {
+                inner
+                    .logs
+                    .info("calibration", format!("Height measurement: {height:?}"));
+            }
             if let Some(observer) = inner.calibration_observer.get() {
                 observer.unpark();
             }

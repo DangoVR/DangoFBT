@@ -16,7 +16,9 @@ use slimevr_state::AutoBoneProportionPatch;
 
 use super::World;
 use super::commands::Change;
-use super::timed_history::{ALIGN_LAG, MAX_BRACKET_SPAN, STATIONARY_MAX_ANGLE_DEG, TimedHistory};
+use super::timed_history::{
+    ALIGN_LAG, MAX_BRACKET_SPAN, MAX_STATIONARY_HOLD, STATIONARY_MAX_ANGLE_DEG, TimedHistory,
+};
 use crate::{
     AsyncOutcome, AutoBonePhase, AutoBoneRecordingProgressSnapshot, AutoBoneStatusSnapshot,
     CommandError, EngineEffect, EngineSink,
@@ -27,14 +29,15 @@ const HISTORY_PRUNE_AGE: Duration = Duration::from_millis(320);
 const FRESH_SOURCE_WINDOW: Duration = Duration::from_millis(2000);
 const IDLE_READINESS_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const RECORDING_STATUS_THROTTLE: Duration = Duration::from_millis(200);
-const START_NEUTRAL_SECS: u64 = 2;
-const END_NEUTRAL_MILLIS: u64 = 1500;
-const TOTAL_RECORDING_SECS: u64 = 20;
+const NEUTRAL_DURATION: Duration = Duration::from_secs(4);
+const TOTAL_DURATION: Duration = Duration::from_secs(40);
+const EARLY_FINISH_AFTER: Duration = Duration::from_secs(24);
 const DROPOUT_TIMEOUT: Duration = Duration::from_secs(1);
 const MAX_HMD_TELEPORT_STEP_M: f32 = 0.15;
 const EARLY_FINISH_HMD_EXCURSION_M: f32 = 0.16;
 const EARLY_FINISH_KNEE_EXCURSION_DEG: f32 = 22.0;
-const EARLY_FINISH_MIN_FRAMES: usize = 60;
+const MOTION_WINDOW: usize = 10;
+const MIN_NEUTRAL_FRAMES: usize = 8;
 const FREEZE_SLOT_THRESHOLD: u32 = 4;
 const FREEZE_MIN_LEG_ROT_DEG: f32 = 3.0;
 
@@ -73,6 +76,7 @@ pub(super) struct ActiveRecording {
     manual_end_neutral_at: Option<MonoTime>,
     max_stop_at: MonoTime,
     last_valid_frame_at: MonoTime,
+    waiting_for_heartbeat: bool,
     last_status_bump_at: MonoTime,
     initial_proportions: SkeletonProportions,
     head_offset_z: f32,
@@ -89,11 +93,60 @@ pub(super) struct ActiveRecording {
     prev_emitted_raw_head: Option<Point<WorldSpace>>,
     prev_emitted_legs: Option<[Rotation<BoneSpace, WorldSpace>; 4]>,
     freeze_streak: u32,
-    min_hmd_y: Option<f32>,
-    max_hmd_y: Option<f32>,
-    knee_range: [(f32, f32); 2],
+    motion: MotionCoverage,
     neutral_since: Option<MonoTime>,
     last_snapshot: Option<AutoBoneRecordingProgressSnapshot>,
+}
+
+#[derive(Debug, Default)]
+struct MotionCoverage {
+    head_range: Option<(f32, f32)>,
+    knee_range: [Option<(f32, f32)>; 2],
+    deep_windows: usize,
+}
+
+impl MotionCoverage {
+    fn observe(&mut self, frames: &[AutoBoneFrame]) {
+        let first = &frames[0];
+        let last = &frames[frames.len() - 1];
+        if last.pose_time.0.checked_since(first.pose_time.0) > Some(Duration::from_millis(240)) {
+            return;
+        }
+
+        // Match the solver's 200 ms posture averages and leg axes, not shin twist.
+        let mut head = 0.0;
+        let mut knees = [0.0; 2];
+        for frame in frames {
+            head += frame.head_position.0[1];
+            for (sum, upper) in knees.iter_mut().zip([IDX_L_UL, IDX_R_UL]) {
+                let thigh = frame.rotations[upper].rotate_vector(Vector::Y);
+                let shin = frame.rotations[upper + 1].rotate_vector(Vector::Y);
+                *sum += thigh.dot(shin).clamp(-1.0, 1.0).acos().to_degrees();
+            }
+        }
+        let update = |range: &mut Option<(f32, f32)>, sum: f32| {
+            let value = sum / frames.len() as f32;
+            let (lo, hi) = range.get_or_insert((value, value));
+            *lo = lo.min(value);
+            *hi = hi.max(value);
+            value
+        };
+        let y = update(&mut self.head_range, head);
+        let angles = [0, 1].map(|i| update(&mut self.knee_range[i], knees[i]));
+        if last.sub_phase == AutoBoneRecordingSubPhase::Moving
+            && self
+                .head_range
+                .is_some_and(|(_, hi)| hi - y >= EARLY_FINISH_HMD_EXCURSION_M)
+            && angles
+                .into_iter()
+                .zip(self.knee_range)
+                .all(|(angle, range)| {
+                    range.is_some_and(|(lo, _)| angle - lo >= EARLY_FINISH_KNEE_EXCURSION_DEG)
+                })
+        {
+            self.deep_windows += 1;
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -334,20 +387,20 @@ impl World {
                 if rec.job != job {
                     return Err(CommandError::NotFound);
                 }
-                let can_finish = rec.last_snapshot.as_ref().is_some_and(|s| {
-                    s.can_finish_early && s.sub_phase == AutoBoneRecordingSubPhase::Moving
-                });
+                rec.refresh_snapshot(at);
+                let can_finish = rec
+                    .last_snapshot
+                    .as_ref()
+                    .is_some_and(|s| s.can_finish_early);
                 if !can_finish {
                     return Err(CommandError::Precondition(
                         "AutoBone movement coverage is not ready to finish early",
                     ));
                 }
                 let t_align = MonoTime::from_elapsed(at.as_duration().saturating_sub(ALIGN_LAG));
-                if rec.manual_end_neutral_at.is_none() {
-                    rec.manual_end_neutral_at = Some(t_align);
-                    rec.refresh_snapshot(at);
-                    self.bump_calibration_status();
-                }
+                rec.manual_end_neutral_at = Some(t_align);
+                rec.refresh_snapshot(at);
+                self.bump_calibration_status();
                 Ok(Change::Transient)
             }
             AutoBoneCommand::Cancel { job } => match &self.autobone.autobone {
@@ -411,6 +464,9 @@ impl World {
                     .user
                     .apply_autobone_proportions(patch, ready.updated_eye_height)
                     .map_err(|_| CommandError::Precondition("invalid AutoBone proportions"))?;
+                if ready.updated_eye_height.is_some() {
+                    self.calibration.height.cancel();
+                }
                 if changed {
                     self.fallback.invalidate_both();
                     solver.set_proportions(self.profiles.user.skeleton_proportions());
@@ -573,14 +629,8 @@ impl World {
                     .is_some_and(|span| span > MAX_BRACKET_SPAN)
                 && rot.angle_between(prev_rot).to_degrees() > STATIONARY_MAX_ANGLE_DEG
             {
-                let before = rec.frames.len();
-                rec.frames
-                    .retain(|frame| frame.pose_time <= prev_t || frame.pose_time >= pose_time);
-                let purged = before.saturating_sub(rec.frames.len()) as u32;
-                if purged > 0 {
-                    rec.dropped_unsynced_slots = rec.dropped_unsynced_slots.saturating_add(purged);
-                    rec.refresh_snapshot(at);
-                }
+                rec.discard_hold(ab_idx, prev_t, pose_time);
+                rec.refresh_snapshot(at);
             }
             rec.rot_history[ab_idx].push(pose_time, rot, prune_before);
         }
@@ -597,29 +647,25 @@ impl World {
         let AutoBoneWorldState::Recording(rec) = &mut self.autobone.autobone else {
             return;
         };
-        if let Some(channel) = channel {
-            if rec.head_lock.1 == channel {
+        for (idx, lock) in rec.bone_locks.iter().enumerate() {
+            let Some((key, bound)) = *lock else { continue };
+            if !channel.map_or_else(|| session_keys.contains(&key), |ch| ch == bound) {
+                continue;
+            }
+            rec.rot_history[idx].clear();
+            rec.accel_history[idx].clear();
+            if rec.required_mask & (1 << idx) == 0 {
+                continue;
+            }
+            rec.neutral_since = None;
+            if idx == IDX_HEAD {
                 rec.head_pos_history.clear();
                 rec.last_raw_head_pos = None;
-            }
-            for (idx, lock) in rec.bone_locks.iter().enumerate() {
-                if lock.is_some_and(|(_, ch)| ch == channel) {
-                    rec.rot_history[idx].clear();
-                    rec.accel_history[idx].clear();
-                }
-            }
-        } else {
-            for &key in session_keys {
-                if rec.head_lock.0 == key {
-                    rec.head_pos_history.clear();
-                    rec.last_raw_head_pos = None;
-                }
-                for (idx, lock) in rec.bone_locks.iter().enumerate() {
-                    if lock.is_some_and(|(k, _)| k == key) {
-                        rec.rot_history[idx].clear();
-                        rec.accel_history[idx].clear();
-                    }
-                }
+            } else if self.inputs.get(&key).is_some_and(|input| {
+                input.origin == TransportOrigin::HidV3
+                    && input.status() == TrackerStatus::Active(ActiveStatus::Ok)
+            }) {
+                rec.waiting_for_heartbeat = true;
             }
         }
     }
@@ -725,21 +771,24 @@ impl World {
         let mut raw_rots: [Option<Rotation<BoneSpace, WorldSpace>>; 13] = [None; 13];
         let mut fresh_mask: u16 = 0;
         for (ab_idx, hist) in rec.rot_history.iter().enumerate() {
+            let Some((key, _)) = rec.bone_locks[ab_idx] else {
+                continue;
+            };
+            if !self
+                .trackers
+                .get(key)
+                .is_some_and(|row| row.status == TrackerStatus::Active(ActiveStatus::Ok))
+            {
+                continue;
+            }
             if ab_idx == IDX_HEAD {
                 if let Some((r0, r1, alpha)) = hist.bracket(t_align) {
                     raw_rots[ab_idx] = Some(r0.slerp(r1, alpha));
                     fresh_mask |= 1 << ab_idx;
                 }
-            } else {
-                let allow_hold = rec.bone_locks[ab_idx].is_some_and(|(key, _)| {
-                    self.trackers
-                        .get(key)
-                        .is_some_and(|row| row.status == TrackerStatus::Active(ActiveStatus::Ok))
-                });
-                if let Some(rot) = hist.sample_body_rotation(t_align, allow_hold) {
-                    raw_rots[ab_idx] = Some(rot);
-                    fresh_mask |= 1 << ab_idx;
-                }
+            } else if let Some(rot) = hist.sample_body_rotation(t_align, true) {
+                raw_rots[ab_idx] = Some(rot);
+                fresh_mask |= 1 << ab_idx;
             }
         }
 
@@ -761,11 +810,7 @@ impl World {
             .unwrap_or([0.0; 3]);
         let world_offset =
             head_rot.rotate_vector(Vector::new(head_offset[0], head_offset[1], head_offset[2]));
-        let head_position = Point::new(
-            raw_head_pos.0[0] + world_offset.0[0],
-            raw_head_pos.0[1] + world_offset.0[1],
-            raw_head_pos.0[2] + world_offset.0[2],
-        );
+        let head_position = raw_head_pos + world_offset;
 
         let cur_legs = [
             raw_rots[IDX_L_UL].expect("L_UL"),
@@ -796,6 +841,7 @@ impl World {
         rec.prev_emitted_raw_head = Some(raw_head_pos);
         rec.prev_emitted_legs = Some(cur_legs);
         rec.last_valid_frame_at = at;
+        rec.waiting_for_heartbeat = false;
 
         let pre_impute_foot_rotations = [raw_rots[IDX_L_FOOT], raw_rots[IDX_R_FOOT]];
         let accel_at = |idx: usize| -> Option<f32> {
@@ -807,20 +853,6 @@ impl World {
         let foot_accel_sq = [accel_at(IDX_L_FOOT), accel_at(IDX_R_FOOT)];
         let rotations = impute_autobone_frame(&raw_rots, solver_options);
 
-        // Track excursion stats for UI readiness and Finish Early gating.
-        let hy = head_position.0[1];
-        rec.min_hmd_y = Some(rec.min_hmd_y.map_or(hy, |m| m.min(hy)));
-        rec.max_hmd_y = Some(rec.max_hmd_y.map_or(hy, |m| m.max(hy)));
-        let l_knee = rotations[IDX_L_UL]
-            .angle_between(rotations[IDX_L_LL])
-            .to_degrees();
-        let r_knee = rotations[IDX_R_UL]
-            .angle_between(rotations[IDX_R_LL])
-            .to_degrees();
-        for ((lo, hi), angle) in rec.knee_range.iter_mut().zip([l_knee, r_knee]) {
-            *lo = lo.min(angle);
-            *hi = hi.max(angle);
-        }
         // Returning to the initial stance is independent of the user's configured bone lengths.
         let neutral = rec.frames.first().is_some_and(|start| {
             start.sub_phase == AutoBoneRecordingSubPhase::StartNeutral
@@ -854,6 +886,10 @@ impl World {
             foot_accel_sq,
             sub_phase,
         });
+        if rec.frames.len().is_multiple_of(MOTION_WINDOW) {
+            rec.motion
+                .observe(&rec.frames[rec.frames.len() - MOTION_WINDOW..]);
+        }
         rec.refresh_snapshot(at);
     }
 
@@ -879,11 +915,29 @@ impl World {
             return;
         }
 
+        // A sequence gap clears the IMU history. Wait for the next resting heartbeat
+        // without emitting any frames across the gap or extending the HMD timeout.
+        let waiting_for_heartbeat = |rec: &ActiveRecording| {
+            let recent = |time: PoseTime| {
+                at.checked_since(time.0)
+                    .is_some_and(|age| age <= MAX_BRACKET_SPAN)
+            };
+            rec.waiting_for_heartbeat
+                && rec
+                    .head_pos_history
+                    .latest()
+                    .is_some_and(|(t, _)| recent(t))
+                && rec.rot_history[IDX_HEAD]
+                    .latest()
+                    .is_some_and(|(t, _)| recent(t))
+        };
+
         let action = match &mut self.autobone.autobone {
             AutoBoneWorldState::Recording(rec) => {
                 if let Some(elapsed) = at.checked_since(rec.last_valid_frame_at)
                     && elapsed >= DROPOUT_TIMEOUT
                     && at.checked_since(rec.started_at) >= Some(DROPOUT_TIMEOUT + ALIGN_LAG)
+                    && (elapsed >= MAX_STATIONARY_HOLD + ALIGN_LAG || !waiting_for_heartbeat(rec))
                 {
                     Err(AutoBoneFailure::MissingTrackers)
                 } else if at >= rec.drain_stop_at() {
@@ -1050,12 +1104,9 @@ impl World {
             }
         }
 
-        let auto_end_neutral_at = MonoTime::from_elapsed(
-            at.as_duration() + Duration::from_secs(TOTAL_RECORDING_SECS)
-                - Duration::from_millis(END_NEUTRAL_MILLIS),
-        );
-        let max_stop_at =
-            MonoTime::from_elapsed(at.as_duration() + Duration::from_secs(TOTAL_RECORDING_SECS));
+        let max_stop_at = MonoTime::from_elapsed(at.as_duration() + TOTAL_DURATION);
+        let auto_end_neutral_at =
+            MonoTime::from_elapsed(max_stop_at.as_duration() - NEUTRAL_DURATION);
 
         let mut rec = ActiveRecording {
             job,
@@ -1067,6 +1118,7 @@ impl World {
             manual_end_neutral_at: None,
             max_stop_at,
             last_valid_frame_at: at,
+            waiting_for_heartbeat: false,
             last_status_bump_at: at,
             initial_proportions: self.profiles.user.skeleton_proportions(),
             head_offset_z,
@@ -1077,15 +1129,15 @@ impl World {
             last_raw_head_pos,
             rot_history,
             accel_history,
-            frames: Vec::with_capacity(1024),
+            frames: Vec::with_capacity(
+                (TOTAL_DURATION.as_millis() / RECORD_INTERVAL.as_millis()) as usize,
+            ),
             stutter_count: 0,
             dropped_unsynced_slots: 0,
             prev_emitted_raw_head: None,
             prev_emitted_legs: None,
             freeze_streak: 0,
-            min_hmd_y: None,
-            max_hmd_y: None,
-            knee_range: [(f32::INFINITY, 0.0); 2],
+            motion: MotionCoverage::default(),
             neutral_since: None,
             last_snapshot: None,
         };
@@ -1095,10 +1147,37 @@ impl World {
 }
 
 impl ActiveRecording {
+    fn discard_hold(&mut self, idx: usize, before: PoseTime, after: PoseTime) {
+        let start = self.frames.partition_point(|f| f.pose_time <= before);
+        let end = self.frames.partition_point(|f| f.pose_time < after);
+        if start == end {
+            return;
+        }
+        if matches!(idx, IDX_L_FOOT | IDX_R_FOOT) {
+            let side = usize::from(idx == IDX_R_FOOT);
+            for frame in &mut self.frames[start..end] {
+                frame.fresh_sensor_mask &= !(1 << idx);
+                frame.pre_impute_foot_rotations[side] = None;
+                frame.foot_accel_sq[side] = None;
+                frame.rotations[idx] = frame.rotations[idx - 1];
+            }
+            return;
+        }
+
+        self.frames.drain(start..end);
+        self.dropped_unsynced_slots += (end - start) as u32;
+        self.motion = MotionCoverage::default();
+        for window in self.frames.as_chunks::<MOTION_WINDOW>().0 {
+            self.motion.observe(window);
+        }
+        self.neutral_since = None;
+        self.prev_emitted_raw_head = None;
+        self.prev_emitted_legs = None;
+        self.freeze_streak = 0;
+    }
+
     fn moving_started_at(&self) -> MonoTime {
-        MonoTime::from_elapsed(
-            self.started_at.as_duration() + Duration::from_secs(START_NEUTRAL_SECS),
-        )
+        MonoTime::from_elapsed(self.started_at.as_duration() + NEUTRAL_DURATION)
     }
 
     fn end_neutral_started_at(&self) -> MonoTime {
@@ -1107,14 +1186,8 @@ impl ActiveRecording {
     }
 
     fn target_stop_at(&self) -> MonoTime {
-        let stop = MonoTime::from_elapsed(
-            self.end_neutral_started_at().as_duration() + Duration::from_millis(END_NEUTRAL_MILLIS),
-        );
-        if stop < self.max_stop_at {
-            stop
-        } else {
-            self.max_stop_at
-        }
+        MonoTime::from_elapsed(self.end_neutral_started_at().as_duration() + NEUTRAL_DURATION)
+            .min(self.max_stop_at)
     }
 
     fn drain_stop_at(&self) -> MonoTime {
@@ -1125,12 +1198,12 @@ impl ActiveRecording {
         let total_dur = self
             .target_stop_at()
             .checked_since(self.started_at)
-            .unwrap_or(Duration::from_secs(TOTAL_RECORDING_SECS));
-        let elapsed_dur = at.checked_since(self.started_at).unwrap_or_default();
+            .unwrap_or(TOTAL_DURATION);
+        let t_align = MonoTime::from_elapsed(at.as_duration().saturating_sub(ALIGN_LAG));
+        let elapsed_dur = t_align.checked_since(self.started_at).unwrap_or_default();
         let total_secs = total_dur.as_secs_f32().max(0.1);
         let elapsed_secs = elapsed_dur.as_secs_f32().min(total_secs);
         let progress_ratio = (elapsed_secs / total_secs).clamp(0.0, 1.0);
-        let t_align = MonoTime::from_elapsed(at.as_duration().saturating_sub(ALIGN_LAG));
         let sub_phase = if t_align < self.moving_started_at() {
             AutoBoneRecordingSubPhase::StartNeutral
         } else if t_align < self.end_neutral_started_at() {
@@ -1138,20 +1211,17 @@ impl ActiveRecording {
         } else {
             AutoBoneRecordingSubPhase::EndNeutral
         };
-        let hmd_excursion_m = match (self.min_hmd_y, self.max_hmd_y) {
-            (Some(lo), Some(hi)) => (hi - lo).max(0.0),
-            _ => 0.0,
-        };
-        let knee_excursion_deg = self
-            .knee_range
-            .into_iter()
-            .map(|(lo, hi)| (hi - lo).max(0.0))
-            .fold(f32::INFINITY, f32::min);
+        let excursion = |range: Option<(f32, f32)>| range.map_or(0.0, |(lo, hi)| hi - lo);
+        let hmd_excursion_m = excursion(self.motion.head_range);
+        let [left, right] = self.motion.knee_range.map(excursion);
+        let knee_excursion_deg = left.min(right);
         let can_finish_early = sub_phase == AutoBoneRecordingSubPhase::Moving
-            && self.manual_end_neutral_at.is_none()
-            && self.frames.len() >= EARLY_FINISH_MIN_FRAMES
-            && hmd_excursion_m >= EARLY_FINISH_HMD_EXCURSION_M
-            && knee_excursion_deg >= EARLY_FINISH_KNEE_EXCURSION_DEG
+            && elapsed_dur >= EARLY_FINISH_AFTER
+            && self.motion.deep_windows >= 2
+            && self
+                .frames
+                .get(MIN_NEUTRAL_FRAMES - 1)
+                .is_some_and(|frame| frame.sub_phase == AutoBoneRecordingSubPhase::StartNeutral)
             && self.neutral_since.is_some_and(|since| {
                 self.frames.last().is_some_and(|frame| {
                     frame.pose_time.0.checked_since(since) >= Some(Duration::from_millis(300))

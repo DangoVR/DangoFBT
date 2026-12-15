@@ -52,6 +52,7 @@ impl World {
             self.calibration.resets.lifecycle(),
             self.calibration.resets.step_mounting.status(),
             self.calibration.resets.step_mounting.progress(),
+            self.calibration.height.status(),
         );
         let previous_epoch = self.profiles.epoch;
         let change = self.execute_command(at, ticket_id, command, solver, sink);
@@ -60,6 +61,7 @@ impl World {
                 self.calibration.resets.lifecycle(),
                 self.calibration.resets.step_mounting.status(),
                 self.calibration.resets.step_mounting.progress(),
+                self.calibration.height.status(),
             )
         {
             self.bump_calibration_status();
@@ -115,6 +117,13 @@ impl World {
         sink: &mut impl EngineSink,
     ) -> Result<Change, CommandError> {
         match command {
+            Command::SetUserEyeHeight { .. }
+            | Command::SetBoneProportions { .. }
+            | Command::CalibrateArmProportionsFromControllers { .. }
+                if self.calibration.height_in_progress =>
+            {
+                Err(CommandError::Busy)
+            }
             Command::CalibrateGlove { phase, epoch } => {
                 self.check_epoch(*epoch)?;
                 self.calibrate_glove(at, *phase, solver)
@@ -351,6 +360,7 @@ impl World {
                     self.fallback.invalidate_both();
                     if let Some(floor) = self.calibration.height.floor() {
                         solver.set_floor_level(floor);
+                        self.handoff_record_floor_level(floor.0);
                     }
                     save = true;
                 }
