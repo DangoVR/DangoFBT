@@ -610,6 +610,151 @@ fn skeletal_hand_follows_a_single_finger_through_ipc_until_disconnect() {
 }
 
 #[test]
+fn skeletal_hand_tracks_one_imu_per_digit_and_optional_distals_through_ipc() {
+    let _guard = IPC_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = temp_test_dir("sparse-hand");
+    let server = start_test_server(dir.clone());
+    let handle = server.handle();
+    let host = MockOpenVrHost::new();
+    let mut runtime =
+        DriverRuntime::start(host.clone(), Some(server.ipc_path().unwrap().to_owned()));
+    let ingress = server.mint_ingress(TransportOrigin::HidV3);
+    let glove = ingress.open_session().unwrap();
+    let extras = ingress.open_session().unwrap();
+    let sensors = [
+        (1, glove, Bone::LeftHand),
+        (2, glove, Bone::LeftThumbMetacarpal),
+        (3, glove, Bone::LeftIndexProximal),
+        (4, glove, Bone::LeftMiddleProximal),
+        (5, glove, Bone::LeftRingProximal),
+        (6, glove, Bone::LeftLittleProximal),
+        (7, extras, Bone::LeftThumbDistal),
+        (8, extras, Bone::LeftIndexDistal),
+    ]
+    .map(|(id, session, bone)| {
+        let channel = LiveChannel {
+            session,
+            channel: ChannelIndex(u16::from(id)),
+        };
+        let identity = TrackerIdentity::Persistent(HardwareTrackerId::HidRadioV3 {
+            hardware_id: [id; 8],
+        });
+        ingress
+            .push_lifecycle(IngressEvent::TrackerRegistered {
+                channel,
+                identity: identity.clone(),
+                meta: TrackerHardwareMeta::default(),
+            })
+            .unwrap();
+        (channel, identity, bone)
+    });
+    let timeout = Duration::from_secs(3);
+    assert!(wait_until(timeout, || handle
+        .overview_snapshot()
+        .trackers
+        .len()
+        == sensors.len()));
+    let overview = handle.overview_snapshot();
+    let epoch = overview.profile_epoch;
+    let submit = |cmd| handle.submit_command(cmd).unwrap().wait_blocking().unwrap();
+    for (_, identity, bone) in &sensors {
+        let tracker = overview
+            .trackers
+            .iter()
+            .find(|t| &t.identity == identity)
+            .unwrap()
+            .key;
+        submit(Command::AssignTracker {
+            tracker,
+            bone: Some(*bone),
+            epoch,
+        });
+        submit(Command::ManualMounting {
+            tracker,
+            mounting: slimevr_domain::Rotation::IDENTITY,
+        });
+    }
+    submit(Command::SetBoneRouting {
+        bones: Box::new([Bone::LeftHand]),
+        output: slimevr_domain::RoutingOutput::Driver,
+        enabled: true,
+        epoch,
+    });
+
+    let one: u16 = 0x8000 | 0b001_001_001_001_001;
+    let two = one | 0b100_100;
+    let await_pose = |angles: &[f32], expected, matches: &dyn Fn(&HandFrame) -> bool| {
+        assert!(
+            wait_until(timeout, || {
+                let now = ingress.now();
+                for ((channel, _, bone), &angle) in sensors.iter().zip(angles) {
+                    let (s, c) = (angle * 0.5).sin_cos();
+                    let rotation = match bone {
+                        Bone::LeftThumbMetacarpal | Bone::LeftThumbDistal => [-s, 0.0, 0.0, c],
+                        _ => [0.0, 0.0, s, c],
+                    };
+                    ingress
+                        .try_push_sample(
+                            *channel,
+                            RawSample {
+                                captured_at: now,
+                                pose_time: PoseTime(now.0),
+                                rotation: Some(RawRotation::from_wire_xyzw(rotation)),
+                                position: None,
+                                accel_mps2: None,
+                                mag_ut: None,
+                            },
+                        )
+                        .unwrap();
+                }
+                runtime.run_frame(true);
+                let coverage = handle
+                    .with_latest_pose_and_fallback(|slot| slot.map(|(_, meta)| meta.hand_coverage));
+                let [left, right] = host.state.lock().unwrap().hands;
+                assert!(right.is_none());
+                if let Some(frame) = left {
+                    assert_eq!(frame.coverage & !two, 0);
+                    return coverage == Some([expected, 0])
+                        && frame.coverage == expected
+                        && matches(&frame);
+                }
+                false
+            }),
+            "missing sparse hand pose with mask {expected:#06x}"
+        );
+    };
+    let inferred_distals = [4usize, 9, 14, 19, 24];
+    await_pose(&[0.0; 6], one, &|frame| {
+        inferred_distals
+            .iter()
+            .all(|&i| frame.bones[i].orientation[0].abs() > 0.999)
+    });
+    let bent = [0.0, 0.35, 0.52, 0.52, 0.52, 0.52];
+    let curled = |frame: &HandFrame| {
+        inferred_distals
+            .iter()
+            .all(|&i| frame.bones[i].orientation[0].abs() < 0.999)
+    };
+    await_pose(&bent, one, &curled);
+    await_pose(
+        &[0.0, 0.35, 0.52, 0.52, 0.52, 0.52, 0.35, 0.52],
+        two,
+        &|frame| {
+            [4usize, 9]
+                .into_iter()
+                .all(|i| frame.bones[i].orientation[0].abs() > 0.999)
+        },
+    );
+    ingress
+        .push_lifecycle(IngressEvent::SessionClosed { session: extras })
+        .unwrap();
+    await_pose(&bent, one, &curled);
+    runtime.cleanup();
+    server.shutdown().unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn virtual_poses_dispatch_without_run_frame_while_batteries_wait() {
     let _guard = IPC_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = temp_test_dir("immediate-pose");

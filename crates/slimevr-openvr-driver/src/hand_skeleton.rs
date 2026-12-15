@@ -149,6 +149,20 @@ fn wxyz(rotation: Local) -> [f32; 4] {
     [w, x, y, z]
 }
 
+fn plausible_hinge(local: Local, thumb: bool) -> bool {
+    // OpenVR curls both hands about +Z. The oblique thumb rest frame adds up to 4° of swing.
+    let (max_bend, max_swing) = if thumb {
+        (100_f32, 7_f32)
+    } else {
+        (110_f32, 3_f32)
+    };
+    let [x, y, z, w] = local.xyzw();
+    let bend = z * w.signum();
+    x * x + y * y <= (0.5 * max_swing.to_radians()).sin().powi(2)
+        && bend >= -2.5_f32.to_radians().tan() * w.abs()
+        && bend <= (0.5 * max_bend.to_radians()).tan() * w.abs()
+}
+
 fn mix_hand(coverage: u16, solved: &HandSkeleton, native: &HandSkeleton) -> Option<HandSkeleton> {
     if coverage & 0x7fff == 0 {
         return None;
@@ -159,15 +173,14 @@ fn mix_hand(coverage: u16, solved: &HandSkeleton, native: &HandSkeleton) -> Opti
     let wrist = native[1].rotation()?;
     let mut out = *native;
     for (digit, start) in [2, 7, 12, 17, 22].into_iter().enumerate() {
-        let mut solved_parent = Local::IDENTITY;
-        let mut merged_parent = Local::IDENTITY;
-        let mut position = Vector::ZERO;
-        // Only the thumb's metacarpal has a sensor. Tips never do.
+        // Slot zero is the wrist for the thumb and the native metacarpal for long fingers.
+        let mut target = [Local::IDENTITY; 4];
+        let mut merged = [Local::IDENTITY; 4];
         let base = if digit == 0 { start } else { start - 1 };
+        let mask = (coverage >> (3 * digit)) & 7;
+        let mut gap = 1;
         for index in base..=start + 3 {
             let estimate = solved[index].rotation()?;
-            let measured = (start..start + 3).contains(&index)
-                && coverage & (1 << (3 * digit + index - start)) != 0;
             let local = native[index]
                 .rotation()
                 .filter(|_| index == base || native[index].offset() != Vector::ZERO)
@@ -178,20 +191,45 @@ fn mix_hand(coverage: u16, solved: &HandSkeleton, native: &HandSkeleton) -> Opti
             if index == start + 3 {
                 break;
             }
-            position = position + merged_parent.rotate_vector(out[index].offset());
-            solved_parent = solved_parent * estimate;
-            if measured {
-                // The IMU fixes orientation in wrist space, even when the controller supplies the parent.
-                out[index].orientation = wxyz(merged_parent.inverse() * solved_parent);
-                merged_parent = solved_parent;
-            } else {
-                merged_parent = merged_parent * local;
+            if index < start {
+                target[0] = estimate;
+                merged[0] = local;
+                continue;
             }
+            let slot = index + 1 - start;
+            target[slot] = target[slot - 1] * estimate;
+            if mask & (1 << (slot - 1)) == 0 {
+                merged[slot] = merged[slot - 1] * local;
+                continue;
+            }
+
+            // Walk back only until the native chain can reach the wrist-relative IMU pose.
+            let mut child = slot;
+            loop {
+                merged[child] = target[child];
+                let relative = merged[child - 1].inverse() * target[child];
+                let bone = start + child - 1;
+                if child == gap || plausible_hinge(relative, digit == 0) {
+                    out[bone].orientation = wxyz(relative);
+                    break;
+                }
+                out[bone].orientation = solved[bone].orientation;
+                child -= 1;
+            }
+            gap = slot + 1;
+        }
+        let mut position = if base < start {
+            out[base].offset()
+        } else {
+            Vector::ZERO
+        };
+        for (parent, joint) in merged.iter().zip(&out[start..start + 3]) {
+            position = position + parent.rotate_vector(joint.offset());
         }
         let [x, y, z] = (native[1].offset() + wrist.rotate_vector(position)).0;
         out[26 + digit] = BoneTransform {
             position: [x, y, z, 1.0],
-            orientation: wxyz(wrist * merged_parent),
+            orientation: wxyz(wrist * merged[3]),
         };
     }
     Some(out)
@@ -230,6 +268,9 @@ pub(crate) unsafe extern "C" fn slimevr_driver_mix_hand(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use slimevr_domain::{BoneState, MonoTime, PoseTime};
+    use slimevr_solver::SkeletonSolver;
+    use std::time::Duration;
 
     fn sample(hand: Bone, curl: f32) -> Vec<DriverBonePose> {
         let proportions = SkeletonProportions::DEFAULT;
@@ -359,11 +400,10 @@ mod tests {
     #[test]
     fn sparse_imus_preserve_wrist_relative_rotation_under_native_parents() {
         for hand in [Bone::LeftHand, Bone::RightHand] {
-            let solved = hand_skeleton(hand, &sample(hand, 0.74)).unwrap();
-            let mut native = hand_skeleton(hand, &sample(hand, 0.12)).unwrap();
+            let solved = hand_skeleton(hand, &sample(hand, 0.5)).unwrap();
+            let mut native = hand_skeleton(hand, &sample(hand, 0.25)).unwrap();
             native[1].position = [-0.034, 0.036, 0.165, 1.0];
             native[1].orientation = wxyz(Local::from_euler_yxz(0.7, 0.3, -0.1));
-            native[6].orientation = wxyz(Local::from_euler_yxz(-0.4, 0.1, -0.8));
             native[8].position[0] *= 1.2;
             let mixed = mix_hand(0x8000 | (1 << 4) | (1 << 2), &solved, &native).unwrap();
             for i in 0..26 {
@@ -391,12 +431,96 @@ mod tests {
         }
     }
 
+    fn solved_hand(hand: Bone, states: &[BoneState]) -> (Joint, HandSkeleton) {
+        let mut poses = sample(hand, 0.0);
+        for pose in &mut poses {
+            let state = states[pose.bone.index()];
+            pose.head = Some(state.head.0);
+            pose.tail = Some(state.tail.0);
+            pose.rotation = Some(state.rotation.xyzw());
+            pose.orientation = Some(state.output_orientation.xyzw());
+        }
+        let (root, _) = Joint::decode(&poses[0]).unwrap();
+        (root, hand_skeleton(hand, &poses).unwrap())
+    }
+
+    #[test]
+    fn sparse_fists_reconcile_only_incompatible_native_parents() {
+        for (hand, sign) in [(Bone::LeftHand, 1.0), (Bone::RightHand, -1.0)] {
+            let wrist = Rotation::<BoneSpace, WorldSpace>::from_euler_yxz(0.4, -0.9, 0.6);
+            let time = PoseTime(MonoTime::ZERO);
+            let index = hand.children()[1];
+            let mid = index.children()[0];
+            let distal = mid.children()[0];
+            for (mask, sideways) in [
+                (0b010, false),
+                (0b100, false),
+                (0b101, false),
+                (0b100, true),
+            ] {
+                let mut solver = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+                solver.set_rotation(hand, time, wrist);
+                for (slot, (bone, degrees)) in [(index, 70_f32), (mid, 165.0), (distal, 225.0)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    if mask & (1 << slot) != 0 {
+                        solver.set_rotation(
+                            bone,
+                            time,
+                            wrist * Local::from_axis_angle(Vector::Z, sign * degrees.to_radians()),
+                        );
+                    }
+                }
+                let (root, solved) = solved_hand(hand, solver.step(time, Duration::from_millis(2)));
+                let mut native = hand_skeleton(hand, &sample(hand, 0.08)).unwrap();
+                native[1].position = [-0.034, 0.036, 0.165, 1.0];
+                native[1].orientation = wxyz(Local::from_euler_yxz(0.7, 0.3, -0.1));
+                native[8].position[0] *= 1.2;
+                if sideways {
+                    let curled = hand_skeleton(hand, &sample(hand, 68_f32.to_radians())).unwrap();
+                    native[7] = curled[7];
+                    native[8].orientation =
+                        wxyz(Local::from_euler_yxz(0.4, 0.0, 95_f32.to_radians()));
+                }
+                let mixed = mix_hand(mask << 3, &solved, &native).unwrap();
+                if sideways {
+                    assert_eq!(mixed[7], native[7]);
+                }
+                assert_eq!(mixed[..7], native[..7]);
+                assert_eq!(mixed[10..26], native[10..26]);
+                if mask == 0b010 {
+                    assert_eq!(mixed[9], native[9]);
+                }
+                let wrist = compose(root, mixed[1]);
+                let mut joint = compose(wrist, mixed[6]);
+                let mut expected = compose(wrist, solved[6]);
+                for i in 7..=9 {
+                    assert_eq!(mixed[i].position, native[i].position);
+                    joint = compose(joint, mixed[i]);
+                    expected = compose(expected, solved[i]);
+                    if mask & (1 << (i - 7)) != 0 {
+                        assert!(joint.rot.angle_between(expected.rot) < 0.002);
+                    }
+                    if i > 7 {
+                        let [w, x, y, z] = mixed[i].orientation;
+                        let flexion = 2.0 * (z * w.signum()).atan2(w.abs()).to_degrees();
+                        assert!(
+                            (0.0..=110.1).contains(&flexion),
+                            "{hand:?} {mask:b} {i}: {flexion}"
+                        );
+                        assert!(x.hypot(y) < 0.027);
+                    }
+                }
+                let aux = compose(root, mixed[27]);
+                assert!(aux.pos.distance(joint.pos) < 1e-5);
+                assert!(aux.rot.angle_between(joint.rot) < 0.002);
+            }
+        }
+    }
+
     #[test]
     fn constrained_pinch_reaches_both_standalone_and_mixed_hands() {
-        use slimevr_domain::{BoneState, MonoTime, PoseTime};
-        use slimevr_solver::SkeletonSolver;
-        use std::time::Duration;
-
         for (hand, sign) in [(Bone::LeftHand, 1.0), (Bone::RightHand, -1.0)] {
             let mut solver = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
             let time = PoseTime(MonoTime::ZERO);
@@ -421,15 +545,7 @@ mod tests {
                 }
             }
             let states = solver.step(time, Duration::from_millis(2));
-            let mut poses = sample(hand, 0.0);
-            for pose in &mut poses {
-                let state = states[pose.bone.index()];
-                pose.head = Some(state.head.0);
-                pose.tail = Some(state.tail.0);
-                pose.rotation = Some(state.rotation.xyzw());
-                pose.orientation = Some(state.output_orientation.xyzw());
-            }
-            let solved = hand_skeleton(hand, &poses).unwrap();
+            let (root, solved) = solved_hand(hand, states);
             let native = hand_skeleton(hand, &sample(hand, 0.6)).unwrap();
             let mut mixed = native;
             // SAFETY: The three arrays are disjoint and each contains 31 transforms.
@@ -437,7 +553,6 @@ mod tests {
                 slimevr_driver_mix_hand(0x3f, solved.as_ptr(), native.as_ptr(), mixed.as_mut_ptr())
             };
             assert_eq!(status, 1);
-            let (root, _) = Joint::decode(&poses[0]).unwrap();
             for frame in [&solved, &mixed] {
                 let wrist = compose(root, frame[1]);
                 let tip = |chain: &[BoneTransform]| {
@@ -449,8 +564,9 @@ mod tests {
                     thumb.distance(index) < 1e-5,
                     "{hand:?}: {thumb:?} vs {index:?}"
                 );
-                assert!(thumb.distance(states[poses[3].bone.index()].tail) < 1e-5);
-                assert!(index.distance(states[poses[6].bone.index()].tail) < 1e-5);
+                let distal = |finger: Bone| finger.children()[0].children()[0];
+                assert!(thumb.distance(states[distal(hand.children()[0]).index()].tail) < 1e-5);
+                assert!(index.distance(states[distal(hand.children()[1]).index()].tail) < 1e-5);
             }
         }
     }
