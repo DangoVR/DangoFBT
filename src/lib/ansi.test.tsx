@@ -181,6 +181,7 @@ test("SerialSettings plain-text formatter strips Zephyr SGR codes and subscribes
         ports: [{ id: "COM5", label: "COM5 — SlimeNRF Receiver", commands: ["reboot", "wifi-scan"] }],
         selection: null,
         openedPort: { id: "COM5", label: "COM5 — SlimeNRF Receiver", commands: ["reboot", "wifi-scan"] },
+        reconnecting: false,
         lines: initialLines,
       };
       listener(snapshot);

@@ -2059,6 +2059,7 @@ dependencies = [
  "slimevr-solver",
  "slimevr-state",
  "socket2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

@@ -4,7 +4,7 @@ import { createEngineStore, createRouter, type UiLocaleSpan } from "../../../sto
 import { MainLayout } from "../../shell";
 import { SettingsLayout } from "../SettingsLayout";
 import { SerialSettings } from "../UtilitiesSettings";
-import type { SerialPort, SettingsBackend } from "../settingsBackend";
+import type { SerialPort, SerialState, SettingsBackend } from "../settingsBackend";
 
 function SerialConsoleFixture() {
   const store = createEngineStore({
@@ -23,15 +23,45 @@ function SerialConsoleFixture() {
   const router = createRouter(route, windowSize().width);
   const receiver: SerialPort = {
     id: "/dev/cu.usbmodemSLIMENRF00123456789",
-    label: "/dev/cu.usbmodemSLIMENRF00123456789 — SlimeNRF Receiver USB Serial Interface (VID:1209 PID:7690)",
+    label: "SlimeNRF Receiver USB Serial Interface — /dev/cu.usbmodemSLIMENRF00123456789 (VID:1209 PID:7690)",
     commands: [],
   };
+  const tracker: SerialPort = {
+    id: "COM4",
+    label: "COM4 — SlimeNRF Tracker ProMicro (VID:1209 PID:7692)",
+    commands: ["reboot"],
+  };
+  let snapshot: SerialState = {
+    ports: [receiver, tracker], selection: null, openedPort: receiver, reconnecting: false, lines: [],
+  };
+  let notify: (state: SerialState) => void;
+  function publish(change: Partial<SerialState>) {
+    snapshot = { ...snapshot, ...change };
+    notify(snapshot);
+  }
   const settings: SettingsBackend = {
     observeSerial(listener) {
-      listener({ ports: [receiver], selection: null, openedPort: receiver, lines: [] });
+      notify = listener;
+      notify(snapshot);
       return () => {};
     },
-    selectSerialPort: async () => {},
+    async selectSerialPort(selection) {
+      const openedPort = selection === null ? receiver : snapshot.ports.find((port) => port.id === selection);
+      if (!openedPort) throw new Error("Port unavailable");
+      publish({ selection, openedPort, reconnecting: false });
+    },
+    async disconnectSerial() {
+      publish({ selection: null, openedPort: null, reconnecting: false });
+    },
+    async sendSerialRawCommand(port, command) {
+      if (port !== tracker.id || command !== "reboot") throw new Error("Unexpected command");
+      publish({ ports: [receiver], openedPort: null, reconnecting: true, lines: [{ id: "1", text: "Rebooting nRF" }] });
+      setTimeout(() => publish({
+        ports: [receiver, tracker],
+        openedPort: snapshot.reconnecting ? tracker : snapshot.openedPort,
+        reconnecting: false,
+      }), 2000);
+    },
   };
 
   return (

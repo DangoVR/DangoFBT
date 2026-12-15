@@ -137,8 +137,7 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
   const commandHistory = signal<readonly string[]>([]);
   const historyIndex = signal<number | null>(null);
   const commandsOpen = signal(false);
-  const lastSelection = signal("auto");
-  const manuallyDisconnected = signal(false);
+  const lastSelection = signal<{ value: string; title: string } | null>(null);
   const autoScroll = signal(true);
   const pausedSnapshot = signal<readonly SerialLine[] | null>(null);
   const clearedAfterNumericId = signal<number | null>(null);
@@ -312,11 +311,16 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
     return Boolean(port?.commands.includes("wifi-scan") && props.settings?.sendSerialWifi);
   });
 
+  const selectedValue = () => {
+    const id = state()?.selection;
+    return id ? `port:${id}` : lastSelection()?.value ?? "auto";
+  };
+
   function selectPort(value: string | null) {
     const select = props.settings?.selectSerialPort;
-    if (!select || !value || !ports().some((option) => option.value === value)) return;
-    lastSelection.set(value);
-    manuallyDisconnected.set(false);
+    const option = ports().find((item) => item.value === value);
+    if (!select || !option || !value) return;
+    lastSelection.set(option);
     clearedAfterNumericId.set(null);
     clearedIds.set(new Set());
     pausedSnapshot.set(null);
@@ -326,13 +330,17 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
   function disconnectPort() {
     const disconnect = props.settings?.disconnectSerial;
     if (!disconnect) return;
-    manuallyDisconnected.set(true);
     void action.run(() => disconnect());
   }
 
-  function reconnectPort() {
-    const target = ports().some((option) => option.value === lastSelection()) ? lastSelection() : "auto";
-    selectPort(target);
+  function connectionLabel() {
+    const snapshot = state();
+    if (sessionError()) return t("settings-serial-connection_failed");
+    if (!props.settings?.observeSerial) return t("settings-driver-status-badge-unavailable");
+    if (!snapshot) return t("settings-serial-opening");
+    if (snapshot.reconnecting) return t("settings-serial-connection_lost");
+    if (!snapshot.openedPort) return t("settings-diagnostics-reason-disconnected");
+    return snapshot.selection ? t("settings-driver-status-badge-connected") : snapshot.openedPort.label;
   }
 
   function submitCustomCommand() {
@@ -481,24 +489,25 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
         <View testID="serial-console-toolbar" class="flex-row flex-wrap items-center gap-2">
           <Select
             size="sm"
-            class="w-60 max-w-full"
+            class="w-80 max-w-full"
             accessibilityLabel={t("settings-serial-serial_select")}
             items={ports()}
-            value={state()?.selection ? `port:${state()?.selection}` : "auto"}
+            value={selectedValue()}
+            placeholder={lastSelection()?.title}
             disabled={!props.settings?.selectSerialPort || state() === null || action.pending()}
             onChange={({ value }) => selectPort(value)}
           />
           <If when={props.settings?.disconnectSerial}>
             <If
-              when={Boolean(state()?.openedPort) || !manuallyDisconnected()}
+              when={state()?.openedPort || state()?.reconnecting}
               else={
                 <Button
                   testID="serial-console-connect"
                   size="sm"
                   variant="primary"
                   label={t("settings-serial-connect")}
-                  disabled={!props.settings?.selectSerialPort || state() === null || action.pending()}
-                  onPress={reconnectPort}
+                  disabled={!props.settings?.selectSerialPort || state() === null || action.pending() || !ports().some((p) => p.value === selectedValue())}
+                  onPress={() => selectPort(selectedValue())}
                 />
               }
             >
@@ -506,7 +515,7 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
                 testID="serial-console-disconnect"
                 size="sm"
                 variant="secondary"
-                label={t("settings-serial-disconnect")}
+                label={t(state()?.reconnecting ? "settings-serial-send_command-warning-cancel" : "settings-serial-disconnect")}
                 disabled={state() === null || action.pending()}
                 onPress={disconnectPort}
               />
@@ -515,21 +524,10 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
           {/* Wrap the connection details together; only the port label can give up space. */}
           <View class="min-w-0 max-w-full flex-row items-center gap-2">
             <Badge
-              class="min-w-0 max-w-64 shrink"
+              class={state()?.openedPort ? "min-w-0 max-w-64 shrink" : "min-w-0 shrink"}
               textClass="min-w-0 shrink"
-              label={
-                state()?.openedPort?.label ??
-                t(
-                  sessionError()
-                    ? "settings-serial-connection_failed"
-                    : !props.settings?.observeSerial
-                      ? "settings-driver-status-badge-unavailable"
-                      : state()
-                        ? "tracker-status-disconnected"
-                        : "settings-serial-opening",
-                )
-              }
-              status={sessionError() ? "error" : state()?.openedPort ? "ok" : "disconnected"}
+              label={connectionLabel()}
+              status={sessionError() ? "error" : state()?.openedPort ? "ok" : state()?.reconnecting ? "timed-out" : "disconnected"}
             />
             <Text class="shrink-0 font-mono text-(length:--type-xs) tabular-nums text-muted-foreground">
               {t("settings-serial-baud", { baud: "115200" })}
@@ -582,7 +580,7 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
                     ? "settings-serial-unavailable"
                     : parsedRows().length > 0 && searchQuery().trim().length > 0
                       ? "settings-logs-matches_empty"
-                      : state()?.openedPort
+                      : state()?.openedPort || state()?.reconnecting
                         ? "settings-serial-waiting_output"
                         : "settings-serial-connect_tracker",
                 )}
@@ -748,10 +746,12 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
 
         <View class="flex-row flex-wrap items-center justify-between gap-2 border-t border-border px-3 py-2">
           <View class="min-w-0 flex-row items-center gap-2">
-            <Badge
-              label={t(pausedSnapshot() !== null ? "settings-logs-status-paused" : "settings-logs-status-live")}
-              status={pausedSnapshot() !== null ? "warning" : state()?.openedPort ? "ok" : "disconnected"}
-            />
+            <If when={state()?.openedPort || pausedSnapshot() !== null}>
+              <Badge
+                label={t(pausedSnapshot() !== null ? "settings-logs-status-paused" : "settings-logs-status-live")}
+                status={pausedSnapshot() !== null ? "warning" : "ok"}
+              />
+            </If>
             <Text class="font-mono text-(length:--type-xs) tabular-nums text-muted-foreground">
               {visibleRows().length === parsedRows().length
                 ? t("settings-logs-lines", { total: parsedRows().length })

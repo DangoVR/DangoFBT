@@ -1,5 +1,42 @@
 import { expect, open, test } from "nsh/test";
 
+test("reboot keeps the selected tracker while its port is absent and lets the user cancel recovery", async () => {
+  const app = await open("./fixtures/serialConsole.tsx", {
+    width: 1200, height: 800, platform: "windows", clock: {},
+  });
+  const tracker = "text:COM4 — SlimeNRF Tracker ProMicro (VID:1209 PID:7692)";
+  const input = "id:serial-console-command-input";
+  await app.press("label:Select a serial port");
+  await app.press(tracker);
+  await app.waitFor("text:Connected");
+
+  async function reboot() {
+    await app.type(input, "reboot");
+    await app.press("id:serial-console-command-send");
+    await app.waitFor("text:Connection to serial lost. Reconnecting...");
+    expect(app.shows(tracker)).toBe(true);
+    expect(app.shows("text:Disconnect")).toBe(false);
+    expect(app.enabled(input)).toBe(false);
+  }
+
+  await reboot();
+  await app.clock!.runFor(2100);
+  expect(app.shows("text:Connected")).toBe(true);
+  expect(app.enabled(input)).toBe(true);
+
+  await reboot();
+  await app.press("text:Cancel");
+  await app.waitFor("text:Disconnected");
+  expect(app.enabled("id:serial-console-connect")).toBe(false);
+  await app.clock!.runFor(2100);
+  await app.press("id:serial-console-connect");
+  await app.waitFor("text:Connected");
+  expect(app.shows(tracker)).toBe(true);
+  await app.press("id:serial-console-disconnect");
+  await app.waitFor("text:Disconnected");
+  expect(app.shows("id:serial-console-connect")).toBe(true);
+});
+
 test("long USB receiver labels leave room for the baud readout", async () => {
   const app = await open("./fixtures/serialConsole.tsx", {
     width: 1200,

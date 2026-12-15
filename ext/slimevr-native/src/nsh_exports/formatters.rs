@@ -41,6 +41,7 @@ pub(super) fn serial_json(snapshot: SerialConsoleSnapshot) -> JsonValue {
         ),
         ("selection", snapshot.selection.into()),
         ("openedPort", snapshot.opened_port.map(port_json).into()),
+        ("reconnecting", snapshot.reconnecting.into()),
         (
             "lines",
             JsonValue::Array(

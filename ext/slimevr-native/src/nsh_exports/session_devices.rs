@@ -159,6 +159,7 @@ impl SlimeEngineSession {
             ("ports", JsonValue::Array(Vec::new())),
             ("selection", JsonValue::Null),
             ("openedPort", JsonValue::Null),
+            ("reconnecting", false.into()),
             ("lines", JsonValue::Array(Vec::new())),
             (
                 "wifiScan",

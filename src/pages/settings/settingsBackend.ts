@@ -156,6 +156,7 @@ export interface SerialState {
   /** Selection is null for Auto; openedPort identifies the actual device. */
   selection: string | null;
   openedPort: SerialPort | null;
+  reconnecting: boolean;
   lines: readonly SerialLine[];
 }
 

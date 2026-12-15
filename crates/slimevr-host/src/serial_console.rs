@@ -13,6 +13,8 @@ use serialport::{SerialPort, SerialPortType};
 use slimevr_protocol::serial_ota::{SerialCommand, SerialDeviceKind};
 
 const IO_TIMEOUT: Duration = Duration::from_millis(100);
+const RECONNECT_INTERVAL: Duration = Duration::from_secs(1);
+const RECONNECT_WINDOW: Duration = Duration::from_secs(12);
 const MAX_LINES: usize = 500;
 // A device that emits binary data or never terminates a line must not grow the reader buffer.
 const MAX_LINE_BYTES: usize = 4096;
@@ -135,6 +137,7 @@ pub struct SerialConsoleSnapshot {
     /// `None` means automatic selection, even when a device is open.
     pub selection: Option<String>,
     pub opened_port: Option<SerialPortInfo>,
+    pub reconnecting: bool,
     pub lines: Vec<(u64, String)>,
     pub line_timestamps_ms: Vec<u64>,
     pub wifi_scan: WifiScanSnapshot,
@@ -180,24 +183,45 @@ fn encode_command(kind: SerialDeviceKind, command: &str) -> Result<&'static str,
         .ok_or_else(|| format!("unsupported serial command: {command}"))
 }
 
+fn product_name<'a>(product: &'a str, id: &str) -> Option<&'a str> {
+    let product = product.trim();
+    let name = product
+        .strip_suffix(')')
+        .and_then(|s| s.strip_suffix(id))
+        .and_then(|s| s.strip_suffix('('))
+        .map(str::trim_end)
+        .unwrap_or(product);
+    if name.is_empty()
+        || name == id
+        || name == "USB 串行设备"
+        || name.eq_ignore_ascii_case("USB Serial Device")
+        || name.eq_ignore_ascii_case("USB Serial Port")
+    {
+        return None;
+    }
+    Some(name)
+}
+
 fn describe_port(id: String, usb: Option<(u16, u16, Option<&str>)>) -> SerialPortInfo {
     let (vid, pid, kind, label) = if let Some((vid, pid, product)) = usb {
         let kind = SerialDeviceKind::from_usb_ids(vid, pid);
         let name = product
-            .filter(|value| !value.is_empty())
+            .and_then(|value| product_name(value, &id))
             .unwrap_or(match kind {
                 SerialDeviceKind::SlimeNrfReceiver => "SlimeNRF Receiver",
                 SerialDeviceKind::SlimeNrfTracker => "SlimeNRF Tracker",
                 SerialDeviceKind::NativeUsbNrf => "Native nRF USB",
                 SerialDeviceKind::EspBridge => "ESP serial bridge",
-                SerialDeviceKind::Other => "USB serial port",
+                SerialDeviceKind::Other => "",
             });
-        (
-            Some(vid),
-            Some(pid),
-            kind,
-            format!("{id} — {name} (VID:{vid:04X} PID:{pid:04X})"),
-        )
+        let label = if name.is_empty() {
+            format!("{id} (VID:{vid:04X} PID:{pid:04X})")
+        } else if id.starts_with('/') {
+            format!("{name} — {id} (VID:{vid:04X} PID:{pid:04X})")
+        } else {
+            format!("{id} — {name} (VID:{vid:04X} PID:{pid:04X})")
+        };
+        (Some(vid), Some(pid), kind, label)
     } else {
         (None, None, SerialDeviceKind::Other, id.clone())
     };
@@ -212,7 +236,12 @@ fn describe_port(id: String, usb: Option<(u16, u16, Option<&str>)>) -> SerialPor
 }
 
 fn scan_ports() -> serialport::Result<Vec<SerialPortInfo>> {
-    let mut ports: Vec<_> = serialport::available_ports()?
+    let mut ports = serialport::available_ports()?;
+    // serialport already reads the USB product from sysfs on Linux and IOKit on macOS.
+    #[cfg(windows)]
+    crate::windows_serial::resolve_usb_products(&mut ports);
+    ports.sort_unstable_by(|a, b| a.port_name.cmp(&b.port_name));
+    Ok(ports
         .into_iter()
         .map(|port| match port.port_type {
             SerialPortType::UsbPort(usb) => describe_port(
@@ -221,9 +250,7 @@ fn scan_ports() -> serialport::Result<Vec<SerialPortInfo>> {
             ),
             _ => describe_port(port.port_name, None),
         })
-        .collect();
-    ports.sort_unstable_by(|a, b| a.id.cmp(&b.id));
-    Ok(ports)
+        .collect())
 }
 
 /// Lists serial ports without opening them. Returns an empty list if discovery is unavailable.
@@ -1138,12 +1165,19 @@ fn spawn_reader(
         .spawn(move || read_lines(input, &stop, &lines))
 }
 
-#[derive(Debug)]
 struct OpenPort {
     info: SerialPortInfo,
-    writer: Box<dyn SerialPort>,
+    writer: Box<dyn Write + Send>,
     stop: Arc<AtomicBool>,
     reader: JoinHandle<io::Result<()>>,
+}
+
+impl std::fmt::Debug for OpenPort {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenPort")
+            .field("info", &self.info)
+            .finish_non_exhaustive()
+    }
 }
 
 impl OpenPort {
@@ -1164,12 +1198,56 @@ impl OpenPort {
         })
     }
 
-    fn close(self) -> io::Result<()> {
+    fn close(self) -> (SerialPortInfo, io::Result<()>) {
         self.stop.store(true, Ordering::Relaxed);
         drop(self.writer);
-        self.reader
+        let result = self
+            .reader
             .join()
-            .map_err(|_| io::Error::other("serial reader panicked"))?
+            .unwrap_or_else(|_| Err(io::Error::other("serial reader panicked")));
+        (self.info, result)
+    }
+}
+
+#[derive(Debug)]
+struct Recovery {
+    target: SerialPortInfo,
+    retry_at: Instant,
+    deadline: Instant,
+    reason: String,
+}
+
+impl Recovery {
+    fn retry(
+        &mut self,
+        now: Instant,
+        ports: &[SerialPortInfo],
+        open: impl FnOnce(&SerialPortInfo) -> serialport::Result<OpenPort>,
+    ) -> Result<Option<OpenPort>, String> {
+        if now >= self.deadline {
+            return Err(format!(
+                "cannot reconnect {}: {}",
+                self.target.id, self.reason
+            ));
+        }
+        if now < self.retry_at {
+            return Ok(None);
+        }
+        let Some(port) = ports.iter().find(|port| port.same_device(&self.target)) else {
+            return Ok(None);
+        };
+        self.retry_at = now + RECONNECT_INTERVAL;
+        match open(port) {
+            Ok(open) => Ok(Some(open)),
+            Err(err) if err.kind() == serialport::ErrorKind::InvalidInput => {
+                Err(format!("cannot reconnect {}: {err}", port.id))
+            }
+            // The OS may enumerate a returning port before it accepts opens or DCB changes.
+            Err(err) => {
+                self.reason = err.description;
+                Ok(None)
+            }
+        }
     }
 }
 
@@ -1179,6 +1257,7 @@ pub struct SerialConsoleManager {
     baud: Option<u32>,
     selection: Option<String>,
     opened: Option<OpenPort>,
+    recovery: Option<Recovery>,
     // A manual start or disappearance from enumeration makes a failed port eligible again.
     failed: Vec<SerialPortInfo>,
     scan_error: Option<String>,
@@ -1211,7 +1290,8 @@ impl SerialConsoleManager {
         }
         self.baud = Some(baud);
         self.selection = selection.map(str::to_owned);
-        self.reap();
+        self.reap(Instant::now(), None);
+        self.recovery = None;
         self.failed.clear();
         match ports {
             Ok(ports) => {
@@ -1269,19 +1349,40 @@ impl SerialConsoleManager {
 
     /// Lists ports without opening any until started, then also reconciles hotplug and reader exit.
     pub fn poll(&mut self) -> SerialConsoleSnapshot {
-        self.expire_lease_if_needed(Instant::now());
-        self.reap();
-        match self.discover() {
-            Ok(ports) => self.poll_ports(ports),
-            Err(_) => self.snapshot(Vec::new()),
-        }
+        let ports = self.discover().ok();
+        self.poll_ports(ports, Instant::now(), OpenPort::open)
     }
 
-    fn poll_ports(&mut self, ports: Vec<SerialPortInfo>) -> SerialConsoleSnapshot {
+    fn poll_ports(
+        &mut self,
+        ports: Option<Vec<SerialPortInfo>>,
+        now: Instant,
+        open: impl FnOnce(&SerialPortInfo, u32, &Arc<Mutex<LineRing>>) -> serialport::Result<OpenPort>,
+    ) -> SerialConsoleSnapshot {
+        self.expire_lease_if_needed(now);
+        self.reap(now, ports.as_deref());
         if let Some(baud) = self.baud {
-            let _ = self.reconcile(&ports, baud);
+            if self.opened.is_some() {
+                // A handle that dies before the next poll must not restart the retry window.
+                if self.recovery.as_ref().is_some_and(|r| now >= r.retry_at) {
+                    self.recovery = None;
+                }
+            } else if let Some(recovery) = &mut self.recovery {
+                match recovery.retry(now, ports.as_deref().unwrap_or_default(), |port| {
+                    open(port, baud, &self.lines)
+                }) {
+                    Ok(open) => self.opened = open,
+                    Err(err) => {
+                        self.baud = None;
+                        self.recovery = None;
+                        self.record(err);
+                    }
+                }
+            } else if let Some(ports) = &ports {
+                let _ = self.reconcile(ports, baud);
+            }
         }
-        self.snapshot(ports)
+        self.snapshot(ports.unwrap_or_default())
     }
 
     fn discover(&mut self) -> Result<Vec<SerialPortInfo>, String> {
@@ -1341,18 +1442,29 @@ impl SerialConsoleManager {
         Ok(())
     }
 
-    fn reap(&mut self) {
-        if let Some(open) = &self.opened
-            && open.reader.is_finished()
-        {
-            self.failed.push(open.info.clone());
-            self.close_port();
+    fn reap(&mut self, now: Instant, ports: Option<&[SerialPortInfo]>) {
+        if let Some(open) = self.opened.take_if(|open| {
+            open.reader.is_finished()
+                || ports.is_some_and(|ports| !ports.iter().any(|p| p.same_device(&open.info)))
+        }) {
+            let (target, result) = open.close();
+            self.recovery = Some(Recovery {
+                target,
+                retry_at: now + RECONNECT_INTERVAL,
+                deadline: self
+                    .recovery
+                    .as_ref()
+                    .map_or(now + RECONNECT_WINDOW, |r| r.deadline),
+                reason: result
+                    .err()
+                    .map_or_else(|| "port disappeared".into(), |err| err.to_string()),
+            });
         }
     }
 
     fn close_port(&mut self) {
         if let Some(open) = self.opened.take()
-            && let Err(err) = open.close()
+            && let (_, Err(err)) = open.close()
         {
             self.record(format!("serial reader stopped: {err}"));
         }
@@ -1371,6 +1483,7 @@ impl SerialConsoleManager {
             ports,
             selection: self.selection.clone(),
             opened_port: self.opened.as_ref().map(|open| open.info.clone()),
+            reconnecting: self.opened.is_none() && self.recovery.is_some(),
             lines: ring
                 .entries
                 .iter()
@@ -1382,7 +1495,7 @@ impl SerialConsoleManager {
     }
 
     fn opened(&mut self, id: &str) -> Result<&mut OpenPort, String> {
-        self.reap();
+        self.reap(Instant::now(), None);
         self.opened
             .as_mut()
             .filter(|open| open.info.id == id)
@@ -1436,6 +1549,7 @@ impl SerialConsoleManager {
         self.baud = None;
         self.selection = None;
         self.lease_deadline = None;
+        self.recovery = None;
         self.close_port();
         self.failed.clear();
         let ports = self.discover().unwrap_or_default();
@@ -1469,6 +1583,7 @@ impl SerialConsoleManager {
         self.baud = None;
         self.selection = None;
         self.lease_deadline = None;
+        self.recovery = None;
         self.close_port();
         self.failed.clear();
         self.scan_error = None;
@@ -1493,6 +1608,40 @@ fn record_sent_command(ring: &mut LineRing, command_line: &str, starts_wifi_scan
 mod tests {
     use super::*;
     use SerialDeviceKind::{EspBridge, NativeUsbNrf, Other, SlimeNrfReceiver, SlimeNrfTracker};
+
+    #[test]
+    fn serial_labels_show_the_product_and_each_port_once() {
+        let tracker = describe_port(
+            "COM4".into(),
+            Some((0x1209, 0x7692, Some(" SlimeNRF Tracker ProMicro "))),
+        );
+        assert_eq!(
+            tracker.label,
+            "COM4 — SlimeNRF Tracker ProMicro (VID:1209 PID:7692)"
+        );
+        for product in ["USB 串行设备 (COM4)", "USB Serial Device (COM4)", "  "] {
+            let port = describe_port("COM4".into(), Some((0x1209, 0x7692, Some(product))));
+            assert_eq!(port.label, "COM4 — SlimeNRF Tracker (VID:1209 PID:7692)");
+        }
+        for id in ["COM5", "COM30"] {
+            let friendly_name = format!("Receiver SK ({id})");
+            let port = describe_port(id.into(), Some((0x1209, 0x7690, Some(&friendly_name))));
+            assert_eq!(
+                port.label,
+                format!("{id} — Receiver SK (VID:1209 PID:7690)")
+            );
+        }
+        for id in ["/dev/ttyACM0", "/dev/cu.usbmodem1234"] {
+            let port = describe_port(id.into(), Some((0x1209, 0x7690, Some("Receiver SK"))));
+            assert_eq!(
+                port.label,
+                format!("Receiver SK — {id} (VID:1209 PID:7690)")
+            );
+        }
+        let unknown = describe_port("COM1".into(), Some((0x1209, 0x7691, None)));
+        assert_eq!(unknown.label, "COM1 (VID:1209 PID:7691)");
+        assert_eq!(describe_port("COM1".into(), None).label, "COM1");
+    }
 
     #[test]
     fn usb_identity_controls_advertised_commands_and_labels() {
@@ -1673,7 +1822,7 @@ mod tests {
             describe_port("A".into(), Some((0x1209, 0x7690, None))),
             describe_port("B".into(), Some((0x10c4, 0xea60, None))),
         ];
-        let snapshot = manager.poll_ports(ports);
+        let snapshot = manager.poll_ports(Some(ports), Instant::now(), OpenPort::open);
         assert_eq!(snapshot.ports[0].kind, SlimeNrfReceiver);
         assert_eq!(snapshot.ports[1].kind, EspBridge);
         assert!(snapshot.selection.is_none() && snapshot.opened_port.is_none());
@@ -1701,6 +1850,150 @@ mod tests {
         assert_eq!(ring.entries.len(), 1);
         assert_eq!(ring.entries[0].0, 1);
         assert_eq!(ring.entries[0].2, "new device ready");
+    }
+
+    fn tracker() -> SerialPortInfo {
+        describe_port("COM4".into(), Some((0x1209, 0x7692, None)))
+    }
+
+    fn pipe_port(info: &SerialPortInfo, lines: &Arc<Mutex<LineRing>>) -> OpenPort {
+        let (input, writer) = io::pipe().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        OpenPort {
+            info: info.clone(),
+            writer: Box::new(writer),
+            reader: spawn_reader(input, Arc::clone(&stop), Arc::clone(lines)).unwrap(),
+            stop,
+        }
+    }
+
+    #[test]
+    fn reader_failure_retries_the_same_auto_device_without_observing_unplug() {
+        let mut manager = SerialConsoleManager::default();
+        manager.baud = Some(115200);
+        let reader = thread::spawn(|| Err(io::Error::from_raw_os_error(22)));
+        while !reader.is_finished() {
+            thread::yield_now();
+        }
+        manager.opened = Some(OpenPort {
+            info: tracker(),
+            writer: Box::new(io::sink()),
+            stop: Arc::new(AtomicBool::new(false)),
+            reader,
+        });
+        let ports = || {
+            Some(vec![
+                describe_port("COM30".into(), Some((0x1209, 0x7690, None))),
+                tracker(),
+                describe_port("COM5".into(), Some((0x1209, 0x7690, None))),
+            ])
+        };
+        let now = Instant::now();
+        let lost = manager.poll_ports(ports(), now, |_, _, _| panic!("reopened too soon"));
+        assert!(lost.opened_port.is_none() && lost.reconnecting);
+        assert!(lost.lines.is_empty());
+        assert!(manager.send_raw_command("COM4", "reboot").is_err());
+        assert!(manager.send_command("COM4", "reboot").is_err());
+
+        let retry = now + RECONNECT_INTERVAL;
+        let waiting = manager.poll_ports(ports(), retry, |port, _, _| {
+            assert_eq!(port, &tracker());
+            Err(io::Error::from(io::ErrorKind::NotFound).into())
+        });
+        assert!(waiting.reconnecting && waiting.lines.is_empty());
+        manager.poll_ports(ports(), retry + RECONNECT_INTERVAL / 2, |_, _, _| {
+            panic!("no cooldown")
+        });
+        let connected =
+            manager.poll_ports(ports(), retry + RECONNECT_INTERVAL, |port, baud, lines| {
+                assert_eq!(baud, 115200);
+                Ok(pipe_port(port, lines))
+            });
+        assert_eq!(connected.opened_port, Some(tracker()));
+        assert!(!connected.reconnecting && connected.selection.is_none());
+    }
+
+    #[test]
+    fn vanished_tracker_ignores_reused_port_and_times_out_to_passive_discovery() {
+        let mut manager = SerialConsoleManager::default();
+        manager.baud = Some(115200);
+        manager.selection = Some("COM4".into());
+        manager.opened = Some(pipe_port(&tracker(), &manager.lines));
+        let now = Instant::now();
+        let lost = manager.poll_ports(Some(vec![]), now, OpenPort::open);
+        assert!(lost.opened_port.is_none() && lost.reconnecting);
+        let receiver = describe_port("COM4".into(), Some((0x1209, 0x7690, None)));
+        let waiting =
+            manager.poll_ports(Some(vec![receiver]), now + RECONNECT_INTERVAL, |_, _, _| {
+                panic!("wrong PID")
+            });
+        assert!(waiting.reconnecting);
+        let deadline = now + RECONNECT_WINDOW;
+        let expired = manager.poll_ports(None, deadline, OpenPort::open);
+        assert!(!expired.reconnecting && expired.opened_port.is_none());
+        assert_eq!(expired.selection.as_deref(), Some("COM4"));
+        assert!(expired.lines[0].1.contains("cannot reconnect COM4"));
+        assert!(manager.baud.is_none());
+        let passive = manager.poll_ports(
+            Some(vec![tracker()]),
+            deadline + RECONNECT_INTERVAL,
+            OpenPort::open,
+        );
+        assert_eq!(passive.lines, expired.lines);
+        assert!(passive.opened_port.is_none());
+    }
+
+    #[test]
+    fn permanent_reopen_error_stops_auto_and_reports_the_cause_once() {
+        let mut manager = SerialConsoleManager::default();
+        manager.baud = Some(115200);
+        manager.opened = Some(pipe_port(&tracker(), &manager.lines));
+        let now = Instant::now();
+        manager.poll_ports(Some(vec![]), now, OpenPort::open);
+        let failed = manager.poll_ports(
+            Some(vec![tracker()]),
+            now + RECONNECT_INTERVAL,
+            |_, _, _| {
+                Err(serialport::Error::new(
+                    serialport::ErrorKind::InvalidInput,
+                    "unsupported baud",
+                ))
+            },
+        );
+        assert!(manager.baud.is_none() && !failed.reconnecting);
+        assert_eq!(failed.lines.len(), 1);
+        assert!(failed.lines[0].1.contains("unsupported baud"));
+        let next = manager.poll_ports(
+            Some(vec![tracker()]),
+            now + RECONNECT_INTERVAL * 2,
+            OpenPort::open,
+        );
+        assert_eq!(next.lines, failed.lines);
+    }
+
+    #[test]
+    fn stop_and_lease_expiration_cancel_recovery() {
+        for expire in [false, true] {
+            let mut manager = SerialConsoleManager::default();
+            manager.baud = Some(115200);
+            manager.selection = Some("COM4".into());
+            manager.opened = Some(pipe_port(&tracker(), &manager.lines));
+            let now = Instant::now();
+            let lost = manager.poll_ports(Some(vec![]), now, OpenPort::open);
+            assert!(lost.reconnecting);
+            if expire {
+                manager.lease_deadline = Some(now + RECONNECT_INTERVAL);
+            } else {
+                manager.stop();
+            }
+            let stopped = manager.poll_ports(
+                Some(vec![tracker()]),
+                now + RECONNECT_INTERVAL,
+                |_, _, _| panic!("cancelled"),
+            );
+            assert!(stopped.opened_port.is_none() && !stopped.reconnecting);
+            assert!(stopped.selection.is_none() && manager.baud.is_none());
+        }
     }
 
     #[test]
@@ -1830,7 +2123,10 @@ mod tests {
     fn disconnect_releases_session_while_preserving_retained_lines() {
         let mut manager = SerialConsoleManager::default();
         manager.baud = Some(115200);
-        manager.selection = Some("COM9".into());
+        manager.selection = Some("COM4".into());
+        manager.opened = Some(pipe_port(&tracker(), &manager.lines));
+        manager.reap(Instant::now(), Some(&[]));
+        assert!(manager.recovery.is_some());
         manager
             .lines
             .lock()
@@ -1838,7 +2134,7 @@ mod tests {
             .push("retained console line".into());
 
         let snap = manager.disconnect();
-        assert!(snap.opened_port.is_none());
+        assert!(snap.opened_port.is_none() && !snap.reconnecting);
         assert!(snap.selection.is_none());
         assert!(manager.baud.is_none());
         assert_eq!(snap.lines.len(), 1);
