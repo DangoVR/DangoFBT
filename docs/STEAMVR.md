@@ -24,13 +24,23 @@ For a font and transparency check without SteamVR, use `.\dangofbt-overlay.exe -
 
 ## Hand and finger tracking
 
-Use the bundled driver with an application that reads [SteamVR Skeletal Input](https://github.com/ValveSoftware/openvr/wiki/Hand-Skeleton). Disconnect the controller on the side you want to track. If it reconnects, the glove yields that hand to the controller.
+You can use finger sensors while holding a compatible controller, use a glove on its own, or do one of each. The bundled driver switches each hand independently when a controller connects or disconnects.
 
 1. Assign a wrist tracker and at least one finger sensor on the same side. Run **Full Reset**. For pose mounting, use **Fingers** within two minutes. **Toes** is a separate action and does not change foot mounting.
 2. Open **Glove calibration** on Home or in VR Mode. Hold your fingers straight through the first countdown, then make a fist for the second. The fit uses the wrist as its reference. Repeat after moving the sensors. Clearing the fit restores the standard finger response.
 3. Turn off controller tracking fallback. In **Settings → Bone Routing → Arms**, enable **SteamVR / Monado** for **Left hand** or **Right hand** and confirm. The fingers follow their hand. Do not enable a separate tracker for each joint.
 
-The bundled driver sends a 31-bone skeleton for each routed hand with live finger data. It estimates missing joints. This does not add finger channels to VRChat OSC.
+**With a controller**, DangoFBT replaces only measured finger rotations in the controller's [31-bone skeleton](https://github.com/ValveSoftware/openvr/wiki/Hand-Skeleton). The controller keeps its position, wrist pose, buttons, sticks, vibration and tracking level. Missing joints use controller data first, then estimates. Pausing, removing the route or losing the last finger sensor releases the skeleton back to the controller.
+
+Mixed tracking requires a Windows or Linux x64 controller driver that registers a hand skeleton through OpenVR `IVRDriverInput_003` or `_004` after the DangoFBT driver loads. If `vrserver.txt` reports **No left controller skeleton registered** or **No right controller skeleton registered**, try starting SteamVR with the controller off, then turn it on. A controller without a compatible skeleton keeps its original input. Turn it off to use the standalone glove.
+
+**Without a controller**, DangoFBT supplies a virtual hand. One or more live finger sensors give **Partial** tracking. **Full** requires live rotations from the wrist IMU and all 15 finger segments on that hand. A stale or missing segment drops the hand to Partial. If all finger data stops, the virtual skeleton disconnects.
+
+### VRChat finger tracking
+
+Use VRChat in SteamVR mode. The bundled hand profile binds the raw pose and `SkeletonLeftHand` / `SkeletonRightHand` actions. For a physical controller, keep its own VRChat bindings, including the skeleton action for that side. You do not need OSC or custom avatar parameters for fingers.
+
+VRChat uses the `WithoutController` skeleton to animate the avatar. With **Full** tracking, [VRChat detects pinches](https://creators.vrchat.com/platforms/pc/steamvr-drivers/) from the fingertip positions. In **Settings → Controls → Accurate**, check that your thumb and index finger meet when you pinch. Face your left palm toward your head and pinch your left thumb and index finger to open the menu. Avoid binding an extra click to that gesture.
 
 ## Using VRChat OSC with SteamVR
 
