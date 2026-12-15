@@ -1,4 +1,4 @@
-import { cleanup, mount, windowSize } from "nsh";
+import { cleanup, mount, platform, windowSize } from "nsh";
 import { NativeI18n } from "slimevr-native";
 import { createEngineStore, createRouter, type UiLocaleSpan } from "../../../store";
 import { MainLayout } from "../../shell";
@@ -32,7 +32,11 @@ function SerialConsoleFixture() {
     commands: ["reboot"],
   };
   let snapshot: SerialState = {
-    ports: [receiver, tracker], selection: null, openedPort: receiver, reconnecting: false, lines: [],
+    ports: [receiver, tracker],
+    selection: null,
+    openedPort: platform.os === "macos" ? receiver : null,
+    reconnecting: false,
+    lines: [],
   };
   let notify: (state: SerialState) => void;
   function publish(change: Partial<SerialState>) {
@@ -46,8 +50,10 @@ function SerialConsoleFixture() {
       return () => {};
     },
     async selectSerialPort(selection) {
-      const openedPort = selection === null ? receiver : snapshot.ports.find((port) => port.id === selection);
-      if (!openedPort) throw new Error("Port unavailable");
+      const openedPort = selection === null
+        ? snapshot.ports.length === 1 ? snapshot.ports[0] : null
+        : snapshot.ports.find((port) => port.id === selection);
+      if (openedPort === undefined) throw new Error("Port unavailable");
       publish({ selection, openedPort, reconnecting: false });
     },
     async disconnectSerial() {

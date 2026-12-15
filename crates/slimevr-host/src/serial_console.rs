@@ -1251,6 +1251,17 @@ impl Recovery {
     }
 }
 
+fn console_candidate<'a>(
+    ports: &'a [SerialPortInfo],
+    selection: Option<&str>,
+) -> Option<&'a SerialPortInfo> {
+    match (selection, ports) {
+        (Some(id), _) => ports.iter().find(|port| port.id == id),
+        (None, [port]) if port.kind != SerialDeviceKind::Other => Some(port),
+        _ => None,
+    }
+}
+
 /// Discovers system ports passively and owns at most one explicitly started console session.
 #[derive(Debug, Default)]
 pub struct SerialConsoleManager {
@@ -1259,14 +1270,14 @@ pub struct SerialConsoleManager {
     opened: Option<OpenPort>,
     recovery: Option<Recovery>,
     // A manual start or disappearance from enumeration makes a failed port eligible again.
-    failed: Vec<SerialPortInfo>,
+    failed: Option<SerialPortInfo>,
     scan_error: Option<String>,
     lease_deadline: Option<Instant>,
     lines: Arc<Mutex<LineRing>>,
 }
 
 impl SerialConsoleManager {
-    /// Starts observing a specific system port, or the first recognized device in Auto.
+    /// Auto opens a recognized device only when it is the sole listed port.
     /// Auto remains usable when no device opens; an opening error appears in the console.
     pub fn start(
         &mut self,
@@ -1274,12 +1285,17 @@ impl SerialConsoleManager {
         baud: u32,
     ) -> Result<SerialConsoleSnapshot, String> {
         let ports = self.discover();
-        let initial = ports.as_ref().ok().and_then(|ports| {
-            ports.iter().find(|port| match selection {
-                Some(id) => port.id == id,
-                None => port.kind != SerialDeviceKind::Other,
-            })
-        });
+        self.start_ports(selection, baud, ports, OpenPort::open)
+    }
+
+    fn start_ports(
+        &mut self,
+        selection: Option<&str>,
+        baud: u32,
+        ports: Result<Vec<SerialPortInfo>, String>,
+        open: impl FnOnce(&SerialPortInfo, u32, &Arc<Mutex<LineRing>>) -> serialport::Result<OpenPort>,
+    ) -> Result<SerialConsoleSnapshot, String> {
+        let initial = console_candidate(ports.as_deref().unwrap_or_default(), selection);
         // Reject unsafe settings before disturbing a running session, including idle Auto.
         open_lines(
             initial.map_or(SerialDeviceKind::Other, |port| port.kind),
@@ -1292,24 +1308,22 @@ impl SerialConsoleManager {
         self.selection = selection.map(str::to_owned);
         self.reap(Instant::now(), None);
         self.recovery = None;
-        self.failed.clear();
-        match ports {
-            Ok(ports) => {
-                let result = self.reconcile(&ports, baud);
-                if let Some(id) = selection {
-                    result?;
-                    if self.opened.is_none() {
-                        return Err(format!("serial port {id} is not available"));
-                    }
-                }
-                Ok(self.snapshot(ports))
-            }
-            Err(err) if selection.is_some() => {
+        self.failed = None;
+        if let Err(err) = ports {
+            if selection.is_some() {
                 self.close_port();
-                Err(err)
+                return Err(err);
             }
-            Err(_) => Ok(self.snapshot(Vec::new())),
+            return Ok(self.snapshot(Vec::new()));
         }
+        let result = self.reconcile(initial, baud, open);
+        if let Some(id) = selection {
+            result?;
+            if self.opened.is_none() {
+                return Err(format!("serial port {id} is not available"));
+            }
+        }
+        Ok(self.snapshot(ports?))
     }
 
     /// Starts a console session governed by the upstream 15-second remote keepalive lease.
@@ -1379,7 +1393,10 @@ impl SerialConsoleManager {
                     }
                 }
             } else if let Some(ports) = &ports {
-                let _ = self.reconcile(ports, baud);
+                self.failed
+                    .take_if(|failed| !ports.iter().any(|port| port.same_device(failed)));
+                let candidate = console_candidate(ports, self.selection.as_deref());
+                let _ = self.reconcile(candidate, baud, open);
             }
         }
         self.snapshot(ports.unwrap_or_default())
@@ -1402,44 +1419,43 @@ impl SerialConsoleManager {
         }
     }
 
-    fn reconcile(&mut self, ports: &[SerialPortInfo], baud: u32) -> Result<(), String> {
-        self.failed
-            .retain(|failed| ports.iter().any(|p| p.same_device(failed)));
-        let is_eligible = |selection: Option<&str>, port: &SerialPortInfo| match selection {
-            Some(id) => id == port.id,
-            None => port.kind != SerialDeviceKind::Other,
+    fn reconcile(
+        &mut self,
+        candidate: Option<&SerialPortInfo>,
+        baud: u32,
+        open: impl FnOnce(&SerialPortInfo, u32, &Arc<Mutex<LineRing>>) -> serialport::Result<OpenPort>,
+    ) -> Result<(), String> {
+        let Some(port) = candidate else {
+            self.close_port();
+            return Ok(());
         };
-        if let Some(current) = &self.opened
-            && is_eligible(self.selection.as_deref(), &current.info)
-            && ports.iter().any(|p| p.same_device(&current.info))
+        if self
+            .opened
+            .as_ref()
+            .is_some_and(|current| current.info.same_device(port))
         {
             return Ok(());
         }
         self.close_port();
-        let mut last_error = None;
-        for candidate in ports {
-            if !is_eligible(self.selection.as_deref(), candidate)
-                || self.failed.iter().any(|f| candidate.same_device(f))
-            {
-                continue;
+        if self
+            .failed
+            .as_ref()
+            .is_some_and(|failed| failed.same_device(port))
+        {
+            return Ok(());
+        }
+        match open(port, baud, &self.lines) {
+            Ok(open) => {
+                self.opened = Some(open);
+                Ok(())
             }
-            match OpenPort::open(candidate, baud, &self.lines) {
-                Ok(open) => {
-                    self.opened = Some(open);
-                    return Ok(());
-                }
-                Err(err) => {
-                    self.failed.push(candidate.clone());
-                    let message = format!("cannot open {}: {err}", candidate.id);
-                    self.record(message.clone());
-                    last_error = Some(message);
-                }
+            Err(err) => {
+                self.failed = Some(port.clone());
+                let message = format!("cannot open {}: {err}", port.id);
+                self.record(message.clone());
+                Err(message)
             }
         }
-        if let Some(message) = last_error {
-            return Err(message);
-        }
-        Ok(())
     }
 
     fn reap(&mut self, now: Instant, ports: Option<&[SerialPortInfo]>) {
@@ -1551,7 +1567,7 @@ impl SerialConsoleManager {
         self.lease_deadline = None;
         self.recovery = None;
         self.close_port();
-        self.failed.clear();
+        self.failed = None;
         let ports = self.discover().unwrap_or_default();
         self.snapshot(ports)
     }
@@ -1585,7 +1601,7 @@ impl SerialConsoleManager {
         self.lease_deadline = None;
         self.recovery = None;
         self.close_port();
-        self.failed.clear();
+        self.failed = None;
         self.scan_error = None;
         self.clear();
     }
@@ -1822,11 +1838,11 @@ mod tests {
             describe_port("A".into(), Some((0x1209, 0x7690, None))),
             describe_port("B".into(), Some((0x10c4, 0xea60, None))),
         ];
-        let snapshot = manager.poll_ports(Some(ports), Instant::now(), OpenPort::open);
+        let snapshot = manager.poll_ports(Some(ports), Instant::now(), |_, _, _| panic!("stopped"));
         assert_eq!(snapshot.ports[0].kind, SlimeNrfReceiver);
         assert_eq!(snapshot.ports[1].kind, EspBridge);
         assert!(snapshot.selection.is_none() && snapshot.opened_port.is_none());
-        assert!(snapshot.lines.is_empty() && manager.failed.is_empty());
+        assert!(snapshot.lines.is_empty() && manager.failed.is_none());
     }
 
     #[test]
@@ -1997,44 +2013,112 @@ mod tests {
     }
 
     #[test]
-    fn auto_skips_unidentified_ports_and_suppresses_failures_until_unplug() {
+    fn auto_waits_for_a_single_recognized_port_and_keeps_it_on_hotplug() {
         let mut manager = SerialConsoleManager::default();
-        let ports = [
-            describe_port("A".into(), None),
-            describe_port("B".into(), Some((0x1209, 0x7690, None))),
-        ];
-        manager.reconcile(&ports[..1], 115200).unwrap();
-        assert!(manager.opened.is_none());
-        // The forbidden baud fails before system I/O. It also exercises the open-error lifecycle.
-        assert!(manager.reconcile(&ports, 1200).is_err());
-        manager.reconcile(&ports, 1200).unwrap();
-        assert_eq!(manager.snapshot(Vec::new()).lines.len(), 1);
-        manager.reconcile(&ports[..1], 1200).unwrap();
-        assert!(manager.reconcile(&ports, 1200).is_err());
-        manager.selection = Some("A".into());
-        assert!(manager.reconcile(&ports, 1200).is_err());
-        assert!(manager.send_command("B", "dfu").is_err());
-        assert!(manager.set_wifi("A", "network", "password").is_err());
+        let now = Instant::now();
+        let other = || describe_port("COM5".into(), None);
+        let receiver = || describe_port("COM30".into(), Some((0x1209, 0x7690, None)));
+        for ports in [
+            vec![],
+            vec![other()],
+            vec![receiver(), tracker()],
+            vec![tracker(), other()],
+        ] {
+            let idle = manager
+                .start_ports(None, 115200, Ok(ports.clone()), |_, _, _| {
+                    panic!("unexpected open")
+                })
+                .unwrap();
+            assert_eq!(idle.ports, ports);
+            assert!(idle.opened_port.is_none() && !idle.reconnecting && idle.lines.is_empty());
+            let polled = manager.poll_ports(Some(ports), now, |_, _, _| panic!("unexpected open"));
+            assert_eq!(polled, idle);
+        }
+        let connected = manager.poll_ports(Some(vec![tracker()]), now, |port, baud, lines| {
+            assert_eq!(baud, 115200);
+            Ok(pipe_port(port, lines))
+        });
+        assert_eq!(connected.opened_port, Some(tracker()));
+        let retained = manager.poll_ports(Some(vec![receiver(), tracker()]), now, |_, _, _| {
+            panic!("already connected")
+        });
+        assert_eq!(retained.opened_port, Some(tracker()));
     }
 
     #[test]
-    fn auto_reconcile_tries_all_eligible_candidates_in_one_pass() {
+    fn manual_selection_opens_any_listed_port_and_auto_waits_again() {
         let mut manager = SerialConsoleManager::default();
-        let ports = [
-            describe_port("A".into(), None),
-            describe_port("B".into(), Some((0x1209, 0x7690, None))),
-            describe_port("C".into(), Some((0x1209, 0x7692, None))),
-        ];
-        // Both recognized ports fail 1200-baud validation before OS I/O; auto mode must advance
-        // past the first failure and attempt every remaining eligible port in a single pass.
-        assert!(manager.reconcile(&ports, 1200).is_err());
-        assert_eq!(manager.failed.len(), 2);
-        assert_eq!(manager.failed[0].id, "B");
-        assert_eq!(manager.failed[1].id, "C");
-        assert_eq!(manager.snapshot(Vec::new()).lines.len(), 2);
-        // Subsequent polls suppress both failed ports until unplugged.
-        manager.reconcile(&ports, 1200).unwrap();
-        assert_eq!(manager.snapshot(Vec::new()).lines.len(), 2);
+        let other = || describe_port("COM5".into(), None);
+        let ports = || Ok(vec![tracker(), other()]);
+        for port in [other(), tracker()] {
+            let manual = manager
+                .start_ports(Some(&port.id), 115200, ports(), |info, _, lines| {
+                    Ok(pipe_port(info, lines))
+                })
+                .unwrap();
+            assert_eq!(manual.opened_port, Some(port));
+            let auto = manager
+                .start_ports(None, 115200, ports(), |_, _, _| panic!("ambiguous"))
+                .unwrap();
+            assert!(auto.selection.is_none() && auto.opened_port.is_none() && !auto.reconnecting);
+        }
+    }
+
+    #[test]
+    fn auto_preflight_does_not_use_an_esp_bridge_among_multiple_ports_for_1200_baud() {
+        let mut manager = SerialConsoleManager::default();
+        let esp = describe_port("COM30".into(), Some((0x10c4, 0xea60, None)));
+        let connected = manager
+            .start_ports(None, 1200, Ok(vec![esp.clone()]), |info, _, lines| {
+                Ok(pipe_port(info, lines))
+            })
+            .unwrap();
+        assert_eq!(connected.opened_port, Some(esp.clone()));
+        let result = manager.start_ports(None, 1200, Ok(vec![esp, tracker()]), |_, _, _| {
+            panic!("unsafe")
+        });
+        assert!(result.unwrap_err().contains("1200"));
+        assert_eq!(
+            manager.snapshot(Vec::new()).opened_port,
+            connected.opened_port
+        );
+    }
+
+    #[test]
+    fn failed_open_waits_for_unplug_or_manual_retry() {
+        let mut manager = SerialConsoleManager::default();
+        let now = Instant::now();
+        let busy = |_: &SerialPortInfo, _: u32, _: &Arc<Mutex<LineRing>>| {
+            Err(io::Error::from(io::ErrorKind::PermissionDenied).into())
+        };
+        let failed = manager
+            .start_ports(None, 115200, Ok(vec![tracker()]), busy)
+            .unwrap();
+        assert!(failed.opened_port.is_none());
+        assert_eq!(failed.lines.len(), 1);
+        assert!(failed.lines[0].1.contains("cannot open COM4"));
+        for ports in [
+            vec![tracker(), describe_port("COM5".into(), None)],
+            vec![tracker()],
+        ] {
+            let waiting =
+                manager.poll_ports(Some(ports), now, |_, _, _| panic!("still plugged in"));
+            assert_eq!(waiting.lines, failed.lines);
+        }
+        manager.poll_ports(Some(vec![]), now, |_, _, _| panic!("unplugged"));
+        let retried = manager.poll_ports(Some(vec![tracker()]), now, busy);
+        assert_eq!(retried.lines.len(), 2);
+        assert!(manager.send_command("COM4", "dfu").is_err());
+        assert!(manager.set_wifi("COM4", "network", "password").is_err());
+        let manual = manager
+            .start_ports(
+                Some("COM4"),
+                115200,
+                Ok(vec![tracker()]),
+                |info, _, lines| Ok(pipe_port(info, lines)),
+            )
+            .unwrap();
+        assert_eq!(manual.opened_port, Some(tracker()));
     }
 
     #[test]

@@ -315,6 +315,13 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
     const id = state()?.selection;
     return id ? `port:${id}` : lastSelection()?.value ?? "auto";
   };
+  const needsPortSelection = computed(() => selectedValue() === "auto" && (state()?.ports.length ?? 0) > 1);
+  const canConnect = () => {
+    const selected = selectedValue();
+    return selected === "auto"
+      ? state()?.ports.length === 1
+      : ports().some((port) => port.value === selected);
+  };
 
   function selectPort(value: string | null) {
     const select = props.settings?.selectSerialPort;
@@ -339,7 +346,9 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
     if (!props.settings?.observeSerial) return t("settings-driver-status-badge-unavailable");
     if (!snapshot) return t("settings-serial-opening");
     if (snapshot.reconnecting) return t("settings-serial-connection_lost");
-    if (!snapshot.openedPort) return t("settings-diagnostics-reason-disconnected");
+    if (!snapshot.openedPort) {
+      return t(needsPortSelection() ? "settings-serial-serial_select" : "settings-diagnostics-reason-disconnected");
+    }
     return snapshot.selection ? t("settings-driver-status-badge-connected") : snapshot.openedPort.label;
   }
 
@@ -506,7 +515,7 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
                   size="sm"
                   variant="primary"
                   label={t("settings-serial-connect")}
-                  disabled={!props.settings?.selectSerialPort || state() === null || action.pending() || !ports().some((p) => p.value === selectedValue())}
+                  disabled={!props.settings?.selectSerialPort || action.pending() || !canConnect()}
                   onPress={() => selectPort(selectedValue())}
                 />
               }
@@ -582,7 +591,9 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
                       ? "settings-logs-matches_empty"
                       : state()?.openedPort || state()?.reconnecting
                         ? "settings-serial-waiting_output"
-                        : "settings-serial-connect_tracker",
+                        : needsPortSelection()
+                          ? "settings-serial-no_port"
+                          : "settings-serial-connect_tracker",
                 )}
               </Text>
             </View>

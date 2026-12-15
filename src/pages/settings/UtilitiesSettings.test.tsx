@@ -1,12 +1,38 @@
 import { expect, open, test } from "nsh/test";
 
+const tracker = "text:COM4 — SlimeNRF Tracker ProMicro (VID:1209 PID:7692)";
+const portSelect = "label:Select a serial port";
+
+test("Auto waits for a port choice on startup and after switching back from a manual connection", async () => {
+  const app = await open("./fixtures/serialConsole.tsx", {
+    width: 1200, height: 800, platform: "linux",
+  });
+  function expectWaiting() {
+    expect(app.shows("id:serial-console-toolbar >> text:Auto")).toBe(true);
+    expect(app.shows("id:serial-console-toolbar >> text:Select a serial port")).toBe(true);
+    expect(app.shows("text:No serial device selected")).toBe(true);
+    expect(app.enabled("id:serial-console-connect")).toBe(false);
+    expect(app.enabled("id:serial-console-command-input")).toBe(false);
+  }
+
+  expectWaiting();
+  await app.press(portSelect);
+  await app.press(tracker);
+  await app.waitFor("text:Connected");
+  expect(app.enabled("id:serial-console-command-input")).toBe(true);
+
+  await app.press(portSelect);
+  await app.press("text:Auto");
+  await app.waitFor("text:No serial device selected");
+  expectWaiting();
+});
+
 test("reboot keeps the selected tracker while its port is absent and lets the user cancel recovery", async () => {
   const app = await open("./fixtures/serialConsole.tsx", {
     width: 1200, height: 800, platform: "windows", clock: {},
   });
-  const tracker = "text:COM4 — SlimeNRF Tracker ProMicro (VID:1209 PID:7692)";
   const input = "id:serial-console-command-input";
-  await app.press("label:Select a serial port");
+  await app.press(portSelect);
   await app.press(tracker);
   await app.waitFor("text:Connected");
 
@@ -34,7 +60,8 @@ test("reboot keeps the selected tracker while its port is absent and lets the us
   expect(app.shows(tracker)).toBe(true);
   await app.press("id:serial-console-disconnect");
   await app.waitFor("text:Disconnected");
-  expect(app.shows("id:serial-console-connect")).toBe(true);
+  expect(app.shows(tracker)).toBe(true);
+  expect(app.enabled("id:serial-console-connect")).toBe(true);
 });
 
 test("long USB receiver labels leave room for the baud readout", async () => {
@@ -46,6 +73,8 @@ test("long USB receiver labels leave room for the baud readout", async () => {
   const toolbar = "id:serial-console-toolbar";
   const baudSelector = `${toolbar} >> text:115200 baud`;
   expect(app.shows(`${toolbar} >> text:Auto`)).toBe(true);
+  expect(app.shows("id:serial-console-disconnect")).toBe(true);
+  expect(app.shows("text:No serial device selected")).toBe(false);
   const portSelector = `${toolbar} >> text:/SlimeNRF Receiver USB Serial Interface/`;
 
   function checkToolbar() {
