@@ -1,4 +1,5 @@
 mod colliders;
+mod glove;
 mod input;
 mod kinematics;
 mod leg_tweaks;
@@ -11,6 +12,7 @@ use slimevr_domain::{
     Point, PoseTime, Rotation, SkeletonProportions, Vector, WorldSpace,
 };
 
+pub use self::glove::GloveSegment;
 use self::input::{Input, InputSample};
 use self::kinematics::{Geometry, HandVelocityHistory, VelocityHistory};
 use self::leg_tweaks::{Localizer, SkatingCorrection, SkatingFrame};
@@ -188,6 +190,7 @@ pub struct SkeletonSolver {
     supine_foot_twists: [Option<crate::resets::SupineFootTwist>; 2],
     hand_imu_inputs: [Input; 2],
     hand_controller_active: [bool; 2],
+    glove: Vec<GloveSegment>,
     seed_rotations: [Orientation; BONE_COUNT],
     fk_velocity: VelocityHistory,
     ik_velocity: VelocityHistory,
@@ -241,6 +244,7 @@ impl SkeletonSolver {
             supine_foot_twists: [None; 2],
             hand_imu_inputs: [Input::default(), Input::default()],
             hand_controller_active: [false; 2],
+            glove: Vec::new(),
             seed_rotations,
             fk_velocity: VelocityHistory::default(),
             ik_velocity: VelocityHistory::default(),
@@ -576,6 +580,7 @@ impl SkeletonSolver {
                 .then_some(samples[Bone::RightFoot.index()].rotation),
         ];
         self.last_had_explicit_head_position = samples[Bone::Head.index()].position.is_some();
+        self.apply_glove(&mut samples);
         input::impute(&mut samples, &self.options);
 
         let explicit_head = samples[Bone::Head.index()].position;

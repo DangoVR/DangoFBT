@@ -2,6 +2,7 @@ mod autobone;
 mod continuous_calibration;
 mod controller_fallback;
 mod fallback_and_health;
+mod glove;
 mod heading_drift;
 mod ingress;
 mod mounting;

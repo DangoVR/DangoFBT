@@ -2,6 +2,7 @@ mod actions;
 mod devices;
 mod error;
 mod global;
+mod glove;
 mod io;
 mod json;
 mod profile_controls;
@@ -19,6 +20,7 @@ pub use actions::{MountingMethod, TrackerActionConfig, TrackerActionEntry, Track
 pub use devices::{DevicesConfig, DongleConfig, JointAxesConfig, TrackerConfig};
 pub use error::ConfigError;
 pub use global::{ErrorReportingConfig, GlobalConfig};
+pub use glove::GloveConfig;
 pub use profile_controls::{AutoBoneProportionPatch, KeybindConfig};
 pub use settings::{
     FALLBACK_DEADZONE_MAX_M, FALLBACK_DEADZONE_MIN_M, FALLBACK_INTERP_MIN_GAP_M,

@@ -890,21 +890,12 @@ fn impute_fingers(inputs: &mut [InputSample; BONE_COUNT]) {
 }
 
 pub(super) fn impute_hand_fingers(inputs: &mut [InputSample; BONE_COUNT], hand: Bone) {
-    const CURL: [f32; 3] = [1.0, 2.12, 3.03];
+    use super::glove::{CURL, curl_axis};
     const SIDE: [f32; 3] = [1.0, 1.04, 1.10];
     const ORDER: [[usize; 2]; 3] = [[1, 2], [2, 0], [1, 0]];
-    let sign = if hand.side() == slimevr_domain::BoneSide::Left {
-        1.0
-    } else {
-        -1.0
-    };
     let hand_rotation = inputs[hand.index()].rotation;
     for (finger, &proximal) in hand.children().iter().enumerate() {
-        let axis = if finger == 0 {
-            Vector::X.scale(-1.0)
-        } else {
-            Vector::Z.scale(sign)
-        };
+        let axis = curl_axis(hand, finger == 0);
         let intermediate = proximal.children()[0];
         let distal = intermediate.children()[0];
         let chain = [proximal, intermediate, distal];

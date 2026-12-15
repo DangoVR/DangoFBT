@@ -3,6 +3,7 @@
 mod autobone;
 mod commands;
 mod fallback;
+mod glove;
 mod handoff;
 mod heading;
 mod ingress;
@@ -212,6 +213,7 @@ pub(crate) struct World {
     checklist: TrackingChecklist,
     host_checklist: crate::HostChecklistFacts,
     calibration: CalibrationState,
+    glove: glove::GloveState,
     fallback: fallback::FallbackWorldState,
     handoff: handoff::SessionHandoffState,
     autobone: AutoBoneRuntime,
@@ -254,6 +256,7 @@ impl World {
             checklist: TrackingChecklist::default(),
             host_checklist: crate::HostChecklistFacts::default(),
             calibration: CalibrationState::from_snapshot(snapshot),
+            glove: glove::GloveState::default(),
             fallback: fallback::FallbackWorldState::default(),
             handoff: handoff::SessionHandoffState::default(),
             autobone: AutoBoneRuntime::default(),

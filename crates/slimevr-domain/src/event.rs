@@ -365,8 +365,19 @@ pub enum AutoBoneCommand {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GlovePhase {
+    Open,
+    Fist,
+    Clear,
+}
+
 #[derive(Debug, Clone)]
 pub enum Command {
+    CalibrateGlove {
+        phase: GlovePhase,
+        epoch: ProfileEpoch,
+    },
     AssignTracker {
         tracker: TrackerKey,
         epoch: ProfileEpoch,

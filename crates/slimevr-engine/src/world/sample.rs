@@ -244,6 +244,9 @@ impl World {
                 input.clear_last_sent();
             }
         }
+        if status != TrackerStatus::Active(ActiveStatus::Ok) {
+            self.glove.invalidate(key);
+        }
         if !now_present {
             if let Some(bone) = bone
                 && !is_wrist_controller
@@ -520,6 +523,7 @@ impl World {
         let Some(bone) = bone else {
             return;
         };
+        self.sync_glove_bone(bone, solver);
         if let Some(side) = hand_side_for_bone(bone) {
             self.sync_wrist_bone(bone, side, solver);
             return;

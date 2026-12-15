@@ -17,7 +17,7 @@ pub use event::{
     DriverSettingsPatch, FALLBACK_OBS_HAND, FALLBACK_OBS_LOWER_ARM, FALLBACK_OBS_SHOULDER,
     FALLBACK_OBS_TORSO, FALLBACK_OBS_UPPER_ARM, FallbackArmAnchor, FallbackCalibrationWindow,
     FallbackChainTier, FallbackFrameMeta, FallbackHandAvailability, FallbackHandMeta,
-    FallbackReducedHandMeta, FusionBackend, FusionRestState, IngressEvent,
+    FallbackReducedHandMeta, FusionBackend, FusionRestState, GlovePhase, IngressEvent,
     MAX_FALLBACK_DEP_CHANNELS, PoseFrame, ROUTE_DRIVER, ROUTE_VMC, ROUTE_VRCHAT, RawSample,
     ResetKind, RoutingOutput, TrackerCalibrationEvent, TrackerCalibrationKind,
     TrackerCalibrationOutcome, TrackerEventSource, TrackerFirmwareEvent, TrackerFirmwareEventKind,

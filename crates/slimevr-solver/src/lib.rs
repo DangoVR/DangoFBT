@@ -27,5 +27,6 @@ pub use resets::{
     TrackerCalibration, YawResetSmoothing,
 };
 pub use skeleton::{
-    AUTOBONE_BONES, JointConstraintMode, SkeletonOptions, SkeletonSolver, impute_autobone_frame,
+    AUTOBONE_BONES, GloveSegment, JointConstraintMode, SkeletonOptions, SkeletonSolver,
+    impute_autobone_frame,
 };

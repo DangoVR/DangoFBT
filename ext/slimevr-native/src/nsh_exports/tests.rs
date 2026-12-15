@@ -8,7 +8,7 @@ use nsh_core::JsonValue;
 use serde_json::json;
 use slimevr_domain::{
     ActiveStatus, Bone, Command, CommandReceipt, DongleHardwareMeta, DongleId, EphemeralOrigin,
-    HardwareTrackerId, JobId, ProfileEpoch, ResetKind, Revision, SkeletonProportions,
+    GlovePhase, HardwareTrackerId, JobId, ProfileEpoch, ResetKind, Revision, SkeletonProportions,
     TrackerHardwareMeta, TrackerIdentity, TrackerKey, TrackerStatus,
 };
 use slimevr_host::{AutoBonePhase, AutoBoneStatusSnapshot, LogLevel, TelemetrySample};
@@ -297,6 +297,16 @@ fn tracker_identity_json_round_trip() {
 #[test]
 fn parses_all_engine_commands() {
     let parse = |command| parse_command(command).unwrap();
+    for (action, expected) in [
+        ("open", GlovePhase::Open),
+        ("fist", GlovePhase::Fist),
+        ("clear", GlovePhase::Clear),
+    ] {
+        let command = parse(json!({"kind":"CalibrateGlove", "phase":action, "epoch":7}));
+        assert!(
+            matches!(command, Command::CalibrateGlove { phase, epoch: ProfileEpoch(7) } if phase == expected)
+        );
+    }
     for (wire, expected) in [
         (json!({ "kind": "Full" }), ResetKind::Full),
         (json!({ "kind": "Yaw" }), ResetKind::Yaw),

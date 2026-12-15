@@ -323,6 +323,7 @@ impl World {
     }
 
     pub(super) fn step_source_gap(&mut self, key: TrackerKey, reason: StepGap) {
+        self.glove.invalidate(key);
         self.clear_step_side_pair(key);
         let prev = self.calibration.resets.step_mounting.progress();
         let status = self.calibration.resets.step_mounting.status();

@@ -75,6 +75,8 @@ impl World {
             }
             self.revisions.accepted_revision = self.changed();
             if self.profiles.epoch != previous_epoch {
+                self.glove = Default::default();
+                self.sync_glove(solver);
                 for &key in self.inputs.keys() {
                     if self.trackers.has_active_mounting(key)
                         && let Some(row) = self.trackers.telemetry_mut(key)
@@ -113,6 +115,10 @@ impl World {
         sink: &mut impl EngineSink,
     ) -> Result<Change, CommandError> {
         match command {
+            Command::CalibrateGlove { phase, epoch } => {
+                self.check_epoch(*epoch)?;
+                self.calibrate_glove(at, *phase, solver)
+            }
             Command::AssignTracker {
                 tracker,
                 epoch,

@@ -5,8 +5,8 @@ use nsh_core::JsonValue;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::json;
 use slimevr_domain::{
-    ActiveStatus, Bone, Command, CommandReceipt, EphemeralOrigin, HardwareTrackerId, ProfileEpoch,
-    ResetKind, TrackerIdentity, TrackerKey, TrackerStatus,
+    ActiveStatus, Bone, Command, CommandReceipt, EphemeralOrigin, GlovePhase, HardwareTrackerId,
+    ProfileEpoch, ResetKind, TrackerIdentity, TrackerKey, TrackerStatus,
 };
 use slimevr_state::{
     DongleSummary, ResetFeedbackEvent, ResetFeedbackKind, TrackerSummary, TrackerWarmupState,
@@ -121,8 +121,21 @@ impl From<WireReset> for ResetKind {
 }
 
 #[derive(Deserialize)]
+#[serde(remote = "GlovePhase", rename_all = "lowercase")]
+enum GlovePhaseDef {
+    Open,
+    Fist,
+    Clear,
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "kind")]
 enum WireCommand {
+    CalibrateGlove {
+        #[serde(with = "GlovePhaseDef")]
+        phase: GlovePhase,
+        epoch: u64,
+    },
     Reset {
         reset: WireReset,
     },
@@ -184,6 +197,10 @@ pub(super) fn parse_command(value: JsonValue) -> Result<Command, String> {
         .map_err(|error| format!("invalid engine command: {error}"))?;
     Ok(match command {
         WireCommand::Reset { reset } => Command::Reset(reset.into()),
+        WireCommand::CalibrateGlove { phase, epoch } => Command::CalibrateGlove {
+            phase,
+            epoch: ProfileEpoch(epoch),
+        },
         WireCommand::AssignTracker {
             tracker,
             epoch,

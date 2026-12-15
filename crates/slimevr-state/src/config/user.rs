@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
-use slimevr_domain::{Metres, SkeletonProportions};
+use super::glove::{self, GloveConfig};
+use slimevr_domain::{Bone, Metres, SkeletonProportions};
 
 use super::error::ConfigError;
 use super::json::{
@@ -16,6 +17,7 @@ pub struct UserProfile {
     pub(super) version: i32,
     pub user_height: f32,
     pub proportions: BTreeMap<String, f32>,
+    pub glove: BTreeMap<Bone, GloveConfig>,
 }
 
 impl Default for UserProfile {
@@ -24,6 +26,7 @@ impl Default for UserProfile {
             version: Self::VERSION,
             user_height: DEFAULT_USER_HEIGHT,
             proportions: proportions_at(DEFAULT_USER_HEIGHT),
+            glove: BTreeMap::new(),
         }
     }
 }
@@ -79,6 +82,7 @@ impl UserProfile {
             version,
             user_height,
             proportions,
+            glove: glove::parse(take_object(&mut fields, "glove")?)?,
         })
     }
 
@@ -88,11 +92,15 @@ impl UserProfile {
             .iter()
             .map(|(name, &value)| Ok((name.clone(), float(value)?)))
             .collect::<Result<crate::codec::Object, ConfigError>>()?;
-        Ok(encode_object(object([
+        let mut fields = object([
             ("version", self.version.into()),
             ("userHeight", float(self.user_height)?),
             ("proportions", crate::codec::Value::Object(proportions)),
-        ])))
+        ]);
+        if !self.glove.is_empty() {
+            fields.insert("glove".to_owned(), glove::encode(&self.glove)?);
+        }
+        Ok(encode_object(fields))
     }
 
     /// Merges height and proportions onto `self` without wiping existing entries absent from
@@ -101,6 +109,12 @@ impl UserProfile {
         if imported.user_height.is_finite() && imported.user_height >= MIN_USER_HEIGHT {
             self.user_height = imported.user_height;
         }
+        self.glove.extend(
+            imported
+                .glove
+                .iter()
+                .map(|(&bone, config)| (bone, config.clone())),
+        );
         for (key, &value) in &imported.proportions {
             if value.is_finite() {
                 self.proportions.insert(key.clone(), value);

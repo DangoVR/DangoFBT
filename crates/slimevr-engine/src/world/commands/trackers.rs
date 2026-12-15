@@ -319,6 +319,7 @@ impl World {
         }
         self.invalidate_step_for_edit(tracker);
         solver.clear_supine_foot_reset();
+        self.glove.invalidate(tracker);
         let physical = self.trackers.hand_slot_class(tracker) == Some(HandSlotClass::Physical)
             || swap_with.is_some_and(|key| {
                 self.trackers.hand_slot_class(key) == Some(HandSlotClass::Physical)
@@ -328,6 +329,9 @@ impl World {
             .trackers
             .assign(tracker, bone, revision)
             .expect("assignment target is registered");
+        if let Some(other) = displaced {
+            self.glove.invalidate(other);
+        }
         let second = if let Some(other) = swap_with {
             self.trackers
                 .assign(other, prev, revision)
@@ -548,6 +552,7 @@ impl World {
         self.trackers
             .set_mounting_fixed(tracker, fixed, revision)
             .expect("mounting target is registered");
+        self.glove.invalidate(tracker);
         self.sync_bone(bone, solver);
         Ok(change)
     }

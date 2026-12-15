@@ -64,6 +64,7 @@ impl World {
         solver.set_paused(paused);
         if paused {
             self.fallback.clear_pending_windows();
+            self.glove.cancel();
             self.invalidate_autobone(AutoBoneFailure::InterruptedByPause, true, sink);
         } else {
             solver.reset_filters();
@@ -115,6 +116,7 @@ impl World {
     ) -> Result<Change, CommandError> {
         if matches!(kind, ResetKind::ClearMounting) {
             self.calibration.step_sides = None;
+            self.glove.cancel();
             self.calibration.resets.apply(at, kind, &mut []);
             return Ok(self.clear_mounting(solver));
         }
@@ -167,6 +169,7 @@ impl World {
                 ));
             }
         }
+        self.glove.cancel();
         if matches!(kind, ResetKind::MountingStep) {
             self.begin_step_inputs(at);
             return Ok(Change::Transient);

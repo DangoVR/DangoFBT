@@ -74,6 +74,8 @@ impl World {
                 sink,
             );
             self.reconcile_imported_trackers(solver);
+            self.glove = Default::default();
+            self.sync_glove(solver);
 
             let snapshot = Box::new(PersistentSnapshot::from_profiles(
                 self.revisions.accepted_revision,
