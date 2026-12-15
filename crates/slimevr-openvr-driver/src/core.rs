@@ -24,7 +24,8 @@ use crate::roles::{
     DEVICE_CLASS_GENERIC_TRACKER, DEVICE_CLASS_INVALID, feeder_body_part,
     is_blacklisted_tracking_system, openvr_tracker_role, serial_for_bone,
 };
-use crate::{HANDSHAKE_DRIVER_NAME, MAX_TRACKED_DEVICES};
+use crate::skeletal_output::{HANDS, HandOutput};
+use crate::{HANDSHAKE_DRIVER_NAME, HandSkeleton, MAX_TRACKED_DEVICES};
 
 /// OpenVR `ETrackingResult` values matching `openvr_driver.h`.
 pub const TRACKING_RESULT_UNINITIALIZED: i32 = 1;
@@ -133,6 +134,8 @@ pub struct FallbackHookSync {
 pub trait DriverHost: Send + Sync {
     fn add_virtual_tracker(&self, bone: Bone, serial: &str, tracker_role: &str) -> bool;
     fn update_virtual_pose(&self, bone: Bone, pose: &DriverPose);
+    /// `None` withdraws the controller without freeing its SteamVR device slot.
+    fn update_skeletal_hand(&self, side: usize, frame: Option<(&DriverPose, &HandSkeleton)>);
     fn update_virtual_battery(&self, bone: Bone, battery_pct: f32, charging: bool);
     fn update_tracker_models(&self, models: solarxr::TrackerModels);
     fn get_raw_poses(&self, out: &mut Vec<FeederPoseSample>) -> Option<u64>;
@@ -320,6 +323,9 @@ pub struct DriverCore {
     reference_generation: u64,
     pose_time_negotiated: bool,
     models_negotiated: bool,
+    skeletal_negotiated: bool,
+    skeletal_sides: u8,
+    pub(crate) hands: [HandOutput; 2],
     pub(crate) pending_models: Option<solarxr::TrackerModels>,
     fallback: FallbackEngine,
     capture_enabled: bool,
@@ -350,6 +356,9 @@ impl DriverCore {
             reference_generation: 0,
             pose_time_negotiated: false,
             models_negotiated: false,
+            skeletal_negotiated: false,
+            skeletal_sides: 0,
+            hands: Default::default(),
             pending_models: None,
             fallback: FallbackEngine::new(),
             capture_enabled: false,
@@ -625,6 +634,7 @@ impl DriverCore {
         self.handshake_accepted = false;
         self.pose_time_negotiated = false;
         self.models_negotiated = false;
+        self.reset_skeletal_hands(false);
         self.pending_models = None;
         self.pending_handshake_available = false;
         self.body_part_mask = 0;
@@ -737,11 +747,13 @@ impl DriverCore {
                 self.virtual_trackers.remove(bone);
                 false
             });
+            self.sync_virtual_hand_suppression(&mut actions);
         }
 
         for msg in decoded.messages {
             match msg.message {
                 DecodedDriverMessage::HandshakeAvailable => {
+                    self.reset_skeletal_hands(false);
                     self.fallback.set_negotiated(false);
                     if self.steamvr_ready {
                         actions.outbound_bundles.push(build_handshake_request());
@@ -750,6 +762,9 @@ impl DriverCore {
                     }
                 }
                 DecodedDriverMessage::HandshakeResponse { status, extensions } => {
+                    self.reset_skeletal_hands(
+                        status == HandshakeStatus::Accepted && extensions.has_skeletal_hands_v1(),
+                    );
                     self.models_negotiated =
                         status == HandshakeStatus::Accepted && extensions.has_tracker_models_v1();
                     self.pending_models = Some(solarxr::TrackerModels::default());
@@ -778,6 +793,12 @@ impl DriverCore {
                                 actions.pose_updates.push((bone, state.staged_pose));
                             }
                         }
+                    }
+                }
+                DecodedDriverMessage::SkeletalHands { sides } => {
+                    if self.skeletal_negotiated {
+                        self.skeletal_sides = sides & 3;
+                        self.sync_virtual_hand_suppression(&mut actions);
                     }
                 }
                 DecodedDriverMessage::TrackerModels(models) => {
@@ -907,6 +928,13 @@ impl DriverCore {
                                         fallback_revision: sync.fallback_revision,
                                     },
                                 );
+                            }
+                        }
+                    }
+                    if self.skeletal_sides != 0 {
+                        for (side, hand) in HANDS.into_iter().enumerate() {
+                            if self.skeletal_enabled(side, hand) {
+                                self.hands[side].stage(hand, &bones, universe);
                             }
                         }
                     }
@@ -1299,19 +1327,48 @@ impl DriverCore {
         bit < 64 && (self.body_part_mask & (1u64 << bit)) != 0
     }
 
+    fn reset_skeletal_hands(&mut self, negotiated: bool) {
+        self.skeletal_negotiated = negotiated;
+        self.skeletal_sides = 0;
+        for hand in &mut self.hands {
+            hand.withdraw();
+        }
+    }
+
+    fn skeletal_enabled(&self, side: usize, hand: Bone) -> bool {
+        self.skeletal_sides & (1 << side) != 0
+            && self.is_bone_enabled(hand)
+            && !self.fallback.is_virtual_hand_suppressed(side)
+            && !self.fallback.suppress_native_sides()[side]
+    }
+
     fn is_virtual_hand_suppressed_bone(&self, bone: Bone) -> bool {
-        hand_side_for_bone(bone).is_some_and(|side| self.fallback.is_virtual_hand_suppressed(side))
+        hand_side_for_bone(bone).is_some_and(|side| {
+            self.fallback.is_virtual_hand_suppressed(side)
+                || self.skeletal_sides & (1 << side) != 0
+                || self.hands[side].connected()
+        })
     }
 
     fn sync_virtual_hand_suppression(&mut self, actions: &mut CoreActions) {
-        if self.fallback.is_fallback_enabled() {
-            self.pending_adds
-                .retain(|(bone, _, _)| !matches!(bone, Bone::LeftHand | Bone::RightHand));
-        }
-        for (side, bone) in [(0usize, Bone::LeftHand), (1usize, Bone::RightHand)] {
-            if self.fallback.is_virtual_hand_suppressed(side)
-                && let Some(state) = self.virtual_trackers.get_mut(&bone)
-            {
+        for (side, bone) in HANDS.into_iter().enumerate() {
+            if !self.skeletal_enabled(side, bone) {
+                self.hands[side].withdraw();
+            }
+            if !self.is_virtual_hand_suppressed_bone(bone) {
+                continue;
+            }
+            if let Some(index) = self.pending_adds.iter().position(|(b, _, _)| *b == bone) {
+                self.pending_adds.remove(index);
+                if let Some(battery) = self
+                    .virtual_trackers
+                    .remove(&bone)
+                    .and_then(|state| state.pending_battery)
+                {
+                    self.queued_bone_battery.insert(bone, battery);
+                }
+            }
+            if let Some(state) = self.virtual_trackers.get_mut(&bone) {
                 state.fresh_pose_staged = false;
                 if apply_tracker_status(state, TrackerStatus::Disconnected) && state.activated {
                     actions.pose_updates.push((bone, state.staged_pose));
@@ -1348,7 +1405,8 @@ fn build_handshake_request() -> Vec<u8> {
                 DRIVER_EXT_FALLBACK_V1
                     | solarxr::DRIVER_EXT_FALLBACK_SHORT_OCCLUSION
                     | DRIVER_EXT_POSE_TIME_V1
-                    | solarxr::DRIVER_EXT_TRACKER_MODELS_V1,
+                    | solarxr::DRIVER_EXT_TRACKER_MODELS_V1
+                    | solarxr::DRIVER_EXT_SKELETAL_HANDS_V1,
             ),
         },
     }])

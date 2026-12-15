@@ -6,12 +6,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use slimevr_domain::{
-    ActiveStatus, AutoBoneCommand, BONE_COUNT, Bone, BoneSpace, CaptureTime, ChannelIndex, Command,
-    DriverSettingsPatch, FallbackChainTier, FallbackFrameMeta, FallbackHandAvailability,
-    FallbackReducedHandMeta, HardwareTrackerId, ImuModelKind, IngressEvent, JobId, LiveChannel,
-    MonoTime, Point, PoseTime, ROUTE_DRIVER, ROUTE_VMC, ROUTE_VRCHAT, RawRotation, RawSample,
-    ResetKind, Rotation, RoutingOutput as StateRoutingOutput, SensorSpace, SessionId,
-    TrackerHardwareMeta, TrackerIdentity, TrackerStatus, Vector, WorldSpace,
+    ActiveStatus, AutoBoneCommand, BONE_COUNT, Bone, BoneRegion, BoneSpace, CaptureTime,
+    ChannelIndex, Command, DriverSettingsPatch, FallbackChainTier, FallbackFrameMeta,
+    FallbackHandAvailability, FallbackReducedHandMeta, HardwareTrackerId, ImuModelKind,
+    IngressEvent, JobId, LiveChannel, MonoTime, Point, PoseTime, ROUTE_DRIVER, ROUTE_VMC,
+    ROUTE_VRCHAT, RawRotation, RawSample, ResetKind, Rotation, RoutingOutput as StateRoutingOutput,
+    SensorSpace, SessionId, TrackerHardwareMeta, TrackerIdentity, TrackerStatus, Vector,
+    WorldSpace,
 };
 use slimevr_engine::{AutoBonePhase, AutoBoneStatusSnapshot};
 use slimevr_protocol::solarxr::{
@@ -762,6 +763,7 @@ pub(crate) struct DriverPeer {
     tracker_by_hw: HashMap<Box<str>, u16>,
     last_bone_battery: HashMap<Bone, (u8, bool)>,
     last_models: solarxr::TrackerModels,
+    skeletal_hands: Option<u8>,
     last_battery_overview_rev: Option<slimevr_domain::Revision>,
     last_routing: Option<OwnedBoneRouting>,
     last_routing_key: Option<(u64, slimevr_domain::Revision, u64, bool)>,
@@ -804,6 +806,7 @@ impl DriverPeer {
             tracker_by_hw: HashMap::new(),
             last_bone_battery: HashMap::new(),
             last_models: solarxr::TrackerModels::default(),
+            skeletal_hands: None,
             last_battery_overview_rev: None,
             last_routing: None,
             last_routing_key: None,
@@ -918,7 +921,8 @@ impl DriverPeer {
                                 DRIVER_EXT_FALLBACK_V1
                                     | solarxr::DRIVER_EXT_FALLBACK_SHORT_OCCLUSION
                                     | DRIVER_EXT_POSE_TIME_V1
-                                    | solarxr::DRIVER_EXT_TRACKER_MODELS_V1,
+                                    | solarxr::DRIVER_EXT_TRACKER_MODELS_V1
+                                    | solarxr::DRIVER_EXT_SKELETAL_HANDS_V1,
                             )
                             .negotiate(extensions);
                         }
@@ -926,6 +930,7 @@ impl DriverPeer {
                         self.last_pose_seq = 0;
                         self.last_bone_battery.clear();
                         self.last_models = solarxr::TrackerModels::default();
+                        self.skeletal_hands = None;
                         self.last_battery_overview_rev = None;
                         self.last_routing = None;
                         self.last_routing_key = None;
@@ -1491,9 +1496,24 @@ impl DriverPeer {
             engine.calibration_status().tracked_physical_bones,
             settings.settings().vrchat_osc_enabled() && engine.vrchat_osc_output().is_some(),
         );
+        let mut hands_update = None;
         let routing_changed = if self.last_routing_key != Some(routing_key) {
             self.last_routing_key = Some(routing_key);
             let routing = OwnedBoneRouting::capture(engine, true);
+            if self.negotiated_extensions.has_skeletal_hands_v1() {
+                let sides = if settings.settings().driver_controller_tracking_fallback() {
+                    0
+                } else {
+                    skeletal_hand_sides(&overview, routing_key.2, &routing.route_masks)
+                };
+                if self.skeletal_hands != Some(sides) {
+                    self.skeletal_hands = Some(sides);
+                    hands_update = Some(DriverOutgoing {
+                        reply_to: None,
+                        message: DriverMessage::SkeletalHands { sides },
+                    });
+                }
+            }
             if self.last_routing.as_ref() != Some(&routing) {
                 self.last_routing = Some(routing);
                 true
@@ -1514,11 +1534,15 @@ impl DriverPeer {
         } else {
             None
         };
-        let mask = if settings.settings().driver_send_velocity() {
+        let mut mask = if settings.settings().driver_send_velocity() {
             raw_mask
         } else {
             raw_mask.without_velocity()
         };
+        if self.skeletal_hands.is_some_and(|sides| sides != 0) {
+            mask.rotation = true;
+            mask.head_position = true;
+        }
         let route_entries = routing_changed
             .then(|| {
                 self.last_routing
@@ -1589,10 +1613,11 @@ impl DriverPeer {
             }
             let send_skeleton = tracker_output || wire_driver_settings.controller_tracking_fallback;
             let mut outgoing = if send_skeleton {
-                Vec::with_capacity(2 + battery_updates.len())
+                Vec::with_capacity(2 + battery_updates.len() + usize::from(hands_update.is_some()))
             } else {
                 Vec::new()
             };
+            outgoing.extend(hands_update);
             if let Some(models) = models {
                 outgoing.push(DriverOutgoing {
                     reply_to: None,
@@ -1625,8 +1650,12 @@ impl DriverPeer {
                 Vec::new()
             };
         }
-        if !rpc_msgs.is_empty() {
-            return solarxr::encode_driver_bundle(WireVersion::Rewrite, &rpc_msgs, &[]);
+        if !rpc_msgs.is_empty() || hands_update.is_some() {
+            return solarxr::encode_driver_bundle(
+                WireVersion::Rewrite,
+                &rpc_msgs,
+                hands_update.as_slice(),
+            );
         }
         Vec::new()
     }
@@ -1803,6 +1832,38 @@ const DRIVER_BATTERY_CHAINS: &[(Bone, &[Bone])] = &[
     (Bone::LeftHand, &[Bone::LeftHand, Bone::LeftLowerArm]),
     (Bone::RightHand, &[Bone::RightHand, Bone::RightLowerArm]),
 ];
+
+fn skeletal_hand_sides(
+    overview: &slimevr_state::OverviewSnapshot,
+    physical: u64,
+    routes: &[u8; BONE_COUNT],
+) -> u8 {
+    if overview.tracking_paused {
+        return 0;
+    }
+    let mut sides = 0;
+    for tracker in &overview.trackers {
+        let Some(bone) = tracker.assigned_bone else {
+            continue;
+        };
+        if physical & (1 << bone.index()) == 0
+            || tracker.status != TrackerStatus::Active(ActiveStatus::Ok)
+            || tracker.rotation_xyzw.is_none()
+            || tracker.fallback_active
+        {
+            continue;
+        }
+        let (hand, bit) = match bone.region() {
+            BoneRegion::LeftHand => (Bone::LeftHand, 1),
+            BoneRegion::RightHand => (Bone::RightHand, 2),
+            _ => continue,
+        };
+        if bone != hand && routes[hand.index()] & ROUTE_DRIVER != 0 {
+            sides |= bit;
+        }
+    }
+    sides
+}
 
 fn collect_bone_metadata(
     overview: &slimevr_state::OverviewSnapshot,
@@ -3091,6 +3152,135 @@ mod tests {
         drop(peer);
         server.shutdown().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn skeletal_hands_require_negotiation_a_live_finger_and_the_matching_hand_route() {
+        use solarxr::DecodedDriverMessage::{SkeletalHands, SkeletonUpdate};
+
+        let (dir, server) = routing_server();
+        let engine = server.handle();
+        let epoch = engine.latest_overview().profile_epoch;
+        let apply = |command| engine.submit(command).unwrap().wait_blocking().unwrap();
+        let route = |bone, enabled| {
+            apply(Command::SetBoneRouting {
+                bones: Box::new([bone]),
+                output: StateRoutingOutput::Driver,
+                enabled,
+                epoch,
+            });
+        };
+        let mut peer = DriverPeer::with_registry_and_extensions(
+            server.mint_ingress(slimevr_domain::TransportOrigin::Driver),
+            Arc::new(DriverRegistry::new()),
+            true,
+        );
+        let connect = |peer: &mut DriverPeer, extensions| {
+            let request = solarxr::encode_driver_requests(&[DriverIncoming {
+                tx_id: None,
+                message: DriverRequest::HandshakeRequest {
+                    driver_name: "SteamVR",
+                    bone_mask: Some(BoneMask {
+                        body_part: true,
+                        orientation: true,
+                        tail_position: true,
+                        ..BoneMask::default()
+                    }),
+                    extensions,
+                },
+            }]);
+            peer.handle_incoming(&request, &engine, |_| false);
+        };
+        let poll = |peer: &mut DriverPeer| {
+            let bytes = peer.poll_outgoing(&engine);
+            if bytes.is_empty() {
+                Vec::new()
+            } else {
+                solarxr::decode_driver_messages(&bytes).unwrap()
+            }
+        };
+        let sides = |messages: &[solarxr::DecodedDriverOutgoing]| {
+            messages.iter().find_map(|m| match m.message {
+                SkeletalHands { sides } => Some(sides),
+                _ => None,
+            })
+        };
+        let ext = DriverExtensions::dangofbt(solarxr::DRIVER_EXT_SKELETAL_HANDS_V1);
+        route(Bone::RightHand, true);
+        connect(&mut peer, ext);
+        assert_eq!(sides(&poll(&mut peer)), Some(0));
+
+        let hid = server.mint_ingress(slimevr_domain::TransportOrigin::HidV3);
+        let channel = LiveChannel {
+            session: hid.open_session().unwrap(),
+            channel: ChannelIndex(1),
+        };
+        hid.push_lifecycle(IngressEvent::TrackerRegistered {
+            channel,
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::HidRadioV3 {
+                hardware_id: [7; 8],
+            }),
+            meta: TrackerHardwareMeta::default(),
+        })
+        .unwrap();
+        let now = hid.now();
+        hid.try_push_sample(
+            channel,
+            RawSample {
+                captured_at: now,
+                pose_time: PoseTime(now.0),
+                rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.1, 0.995])),
+                position: None,
+                accel_mps2: None,
+                mag_ut: None,
+            },
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let tracker = loop {
+            if let Some(row) = engine.overview_snapshot().trackers.first()
+                && row.rotation_xyzw.is_some()
+            {
+                break row.key;
+            }
+            assert!(Instant::now() < deadline, "expected a live HID finger");
+            std::thread::sleep(Duration::from_millis(2));
+        };
+        apply(Command::AssignTracker {
+            tracker,
+            epoch,
+            bone: Some(Bone::LeftThumbDistal),
+        });
+        assert_eq!(sides(&poll(&mut peer)), None);
+        route(Bone::LeftHand, true);
+        let mut announced = false;
+        loop {
+            let messages = poll(&mut peer);
+            if let Some(bits) = sides(&messages) {
+                assert_eq!(bits, 1);
+                assert!(!announced);
+                announced = true;
+            }
+            if announced
+                && messages.iter().any(|m| {
+                    matches!(&m.message,
+                SkeletonUpdate { bones, .. } if bones.iter().any(|b|
+                    b.bone == Bone::LeftThumbDistal && b.head.is_some() && b.rotation.is_some()))
+                })
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline, "expected left thumb geometry");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        route(Bone::LeftHand, false);
+        assert_eq!(sides(&poll(&mut peer)), Some(0));
+        route(Bone::LeftHand, true);
+        connect(&mut peer, DriverExtensions::NONE);
+        assert_eq!(sides(&poll(&mut peer)), None);
+        drop(peer);
+        server.shutdown().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

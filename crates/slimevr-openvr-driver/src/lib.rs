@@ -11,12 +11,14 @@ pub mod chaperone;
 pub mod core;
 pub mod fallback;
 pub mod ffi;
+mod hand_skeleton;
 pub mod ipc;
 pub mod log;
 pub mod math;
 pub mod roles;
 pub mod runtime;
 pub mod short_occlusion;
+mod skeletal_output;
 
 /// Distinct SteamVR driver ID matching `driver.vrdrivermanifest` and `driver_<id>` binary.
 pub const DRIVER_ID: &str = "dangofbt";
@@ -43,5 +45,6 @@ pub use crate::core::{
 pub use crate::fallback::{
     ControllerCandidate, ControllerPoseSubmission, FallbackEngine, NativePoseSample,
 };
+pub use crate::hand_skeleton::{BoneTransform, HandSkeleton};
 pub use crate::math::{FullDriverPose, UniverseTranslation};
 pub use crate::runtime::DriverRuntime;

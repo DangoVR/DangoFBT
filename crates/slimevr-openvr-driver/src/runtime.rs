@@ -128,6 +128,18 @@ impl SharedState {
         }
     }
 
+    fn flush_hand(&self, side: usize, blocked: bool) {
+        let update = self
+            .core
+            .lock()
+            .ok()
+            .and_then(|mut core| core.hands[side].take_update(blocked));
+        if let Some(frame) = update {
+            self.host
+                .update_skeletal_hand(side, frame.as_ref().map(|f| (&f.pose, &f.bones)));
+        }
+    }
+
     fn flush_pending_batteries_on_main_thread(&self) {
         let batteries = {
             let Ok(mut pending) = self.pending_batteries.lock() else {
@@ -291,7 +303,7 @@ impl DriverRuntime {
             Vec::new()
         };
 
-        let (handshake_bundle, wants_candidates, fast_idle) = {
+        let (handshake_bundle, wants_candidates, hands_pending, fast_idle) = {
             let Ok(mut core) = self.shared.core.lock() else {
                 return;
             };
@@ -304,8 +316,25 @@ impl DriverRuntime {
             let adds =
                 (!wants_cand && drained_native.is_empty() && core.fallback().has_idle_fast_path())
                     .then(|| (core.pending_models.take(), core.take_pending_adds()));
-            (handshake, wants_cand, adds)
+            (
+                handshake,
+                wants_cand,
+                core.hands.iter().any(|hand| hand.needs_frame()),
+                adds,
+            )
         };
+
+        let candidates = if wants_candidates || hands_pending {
+            self.shared.host.get_controller_candidates()
+        } else {
+            Vec::new()
+        };
+        if hands_pending {
+            for side in 0..2 {
+                let occupied = candidates.iter().any(|c| c.side == side && c.connected);
+                self.shared.flush_hand(side, occupied);
+            }
+        }
 
         if let Some((models, pending_adds)) = fast_idle {
             if let Some(models) = models {
@@ -324,12 +353,6 @@ impl DriverRuntime {
             self.shared.flush_pending_batteries_on_main_thread();
             return;
         }
-
-        let candidates = if wants_candidates {
-            self.shared.host.get_controller_candidates()
-        } else {
-            Vec::new()
-        };
 
         let now_ns = os_monotonic_ns();
         let pre_hook = {
@@ -464,6 +487,9 @@ impl DriverRuntime {
         }
         if let Some(handle) = self.ipc_thread.take() {
             let _ = handle.join();
+        }
+        for side in 0..2 {
+            self.shared.flush_hand(side, true);
         }
         if let Some(shared) = Arc::get_mut(&mut self.shared)
             && let Some(mut recorder) = shared.recorder.take()
@@ -703,6 +729,9 @@ fn feed_poses(shared: &SharedState, writer: &IpcWriter, poses: &mut Vec<FeederPo
 }
 
 #[cfg(test)]
+mod skeletal_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::{ControllerCandidate, FeederDeviceMeta};
@@ -715,6 +744,9 @@ mod tests {
             false
         }
         fn update_virtual_pose(&self, _: Bone, _: &DriverPose) {}
+        fn update_skeletal_hand(&self, _: usize, _: Option<(&DriverPose, &crate::HandSkeleton)>) {
+            panic!("observation submitted a skeletal hand");
+        }
         fn update_virtual_battery(&self, _: Bone, _: f32, _: bool) {}
         fn update_tracker_models(&self, _: TrackerModels) {}
         fn get_raw_poses(&self, _: &mut Vec<FeederPoseSample>) -> Option<u64> {

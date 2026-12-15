@@ -700,7 +700,9 @@ pub const DRIVER_EXT_POSE_TIME_V1: u32 = 1 << 1;
 
 pub const DRIVER_EXT_TRACKER_MODELS_V1: u32 = 1 << 2;
 pub const DRIVER_EXT_FALLBACK_SHORT_OCCLUSION: u32 = 1 << 3;
+pub const DRIVER_EXT_SKELETAL_HANDS_V1: u32 = 1 << 4;
 const DRIVER_MSG_TRACKER_MODELS: u8 = 242;
+const DRIVER_MSG_SKELETAL_HANDS: u8 = 243;
 
 /// Complete assignment snapshot keyed by SolarXR body-part ID. Unset bits use the generic model.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -792,6 +794,11 @@ impl DriverExtensions {
     #[must_use]
     pub const fn has_tracker_models_v1(self) -> bool {
         Self::is_known_namespace(self.namespace) && (self.flags & DRIVER_EXT_TRACKER_MODELS_V1) != 0
+    }
+
+    #[must_use]
+    pub const fn has_skeletal_hands_v1(self) -> bool {
+        Self::is_known_namespace(self.namespace) && (self.flags & DRIVER_EXT_SKELETAL_HANDS_V1) != 0
     }
 }
 
@@ -1144,6 +1151,10 @@ pub enum DriverMessage<'a> {
         charging: bool,
     },
     TrackerModels(TrackerModels),
+    /// Active skeletal input sides (bit 0 left, bit 1 right). Geometry rides in SkeletonUpdate.
+    SkeletalHands {
+        sides: u8,
+    },
     FallbackEligibilityUpdate(FallbackEligibilityUpdateData),
 }
 
@@ -1197,6 +1208,10 @@ pub enum DecodedDriverMessage {
         charging: bool,
     },
     TrackerModels(TrackerModels),
+    /// Active skeletal input sides (bit 0 left, bit 1 right). Geometry rides in SkeletonUpdate.
+    SkeletalHands {
+        sides: u8,
+    },
     FallbackEligibilityUpdate(FallbackEligibilityUpdateData),
 }
 
@@ -2283,6 +2298,9 @@ fn encode_driver_headers(b: &mut FbBuilder, messages: &[DriverOutgoing<'_>]) -> 
                     DRIVER_MSG_TRACKER_MODELS,
                     b.table([Quad(models.wifi), Quad(models.hid)]),
                 ),
+                DriverMessage::SkeletalHands { sides } => {
+                    (DRIVER_MSG_SKELETAL_HANDS, b.table([Byte(sides)]))
+                }
                 DriverMessage::FallbackEligibilityUpdate(data) => {
                     let encode_hand = |b: &mut FbBuilder, hand: HandFallbackEligibility| {
                         let (has_ticket, full_gen, opened, expires) =
@@ -2999,6 +3017,9 @@ pub fn decode_driver_messages(payload: &[u8]) -> Result<Vec<DecodedDriverOutgoin
                 wifi: table.u64(0)?.unwrap_or_default(),
                 hid: table.u64(1)?.unwrap_or_default(),
             }),
+            DRIVER_MSG_SKELETAL_HANDS => DecodedDriverMessage::SkeletalHands {
+                sides: table.u8(0)?,
+            },
             DRIVER_MSG_FALLBACK_ELIGIBILITY_UPDATE => {
                 let decode_hand = |t: Table<'_>| -> Result<HandFallbackEligibility, DecodeError> {
                     let has_ticket = t.u8(2)? != 0;
@@ -4849,7 +4870,8 @@ mod tests {
         let all_flags = DRIVER_EXT_FALLBACK_V1
             | DRIVER_EXT_FALLBACK_SHORT_OCCLUSION
             | DRIVER_EXT_POSE_TIME_V1
-            | DRIVER_EXT_TRACKER_MODELS_V1;
+            | DRIVER_EXT_TRACKER_MODELS_V1
+            | DRIVER_EXT_SKELETAL_HANDS_V1;
         let dgfb = DriverExtensions::dangofbt(all_flags);
         let slrs_subset =
             DriverExtensions::slimevr_rust(DRIVER_EXT_FALLBACK_V1 | DRIVER_EXT_POSE_TIME_V1);
@@ -4860,6 +4882,7 @@ mod tests {
         assert!(dgfb.has_fallback_short_occlusion());
         assert!(dgfb.has_pose_time_v1());
         assert!(dgfb.has_tracker_models_v1());
+        assert!(dgfb.has_skeletal_hands_v1());
         assert!(slrs_subset.has_fallback_v1());
         assert!(slrs_subset.has_pose_time_v1());
         assert!(!slrs_subset.has_tracker_models_v1());
@@ -4870,6 +4893,7 @@ mod tests {
         assert!(host_to_legacy.has_fallback_v1());
         assert!(host_to_legacy.has_pose_time_v1());
         assert!(!host_to_legacy.has_tracker_models_v1());
+        assert!(!host_to_legacy.has_skeletal_hands_v1());
 
         // Legacy host (SLRS) negotiating with new driver (DGFB) replies with peer's DGFB namespace.
         let legacy_to_new = slrs_subset.negotiate(dgfb);

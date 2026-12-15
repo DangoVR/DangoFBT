@@ -512,6 +512,11 @@ export function RoutingSettings(props: SettingsFormProps) {
                           <Icon name={isOpen() ? "chevron-up" : "chevron-down"} size={16} tone="muted-foreground" />
                         </Button>
                         <If when={isOpen()}>
+                          <If when={capabilities.steamvr && group().id === "fingers"}>
+                            <Text class="px-4 py-2 text-(length:--type-sm) text-muted-foreground">
+                              {t("settings-routing-skeletal_hands")}
+                            </Text>
+                          </If>
                           <Each of={group().rows} key={(row) => row.id}>
                             {(row, rIdx) => (
                               <View class={`flex-row items-center px-4 py-1.5 ${rIdx() > 0 ? "border-t border-border/40" : ""}`}>

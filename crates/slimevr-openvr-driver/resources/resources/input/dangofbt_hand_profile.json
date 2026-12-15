@@ -1,0 +1,33 @@
+{
+  "jsonid": "input_profile",
+  "controller_type": "dangofbt_hand",
+  "device_class": "TrackedDeviceClass_Controller",
+  "driver_name": "dangofbt",
+  "input_bindingui_mode": "controller_handed",
+  "hand_priority": -1,
+  "input_bindingui_left": {
+    "image": "{dangofbt}/icons/glove.svg",
+    "transform": "scale(-1,1)"
+  },
+  "input_bindingui_right": {
+    "image": "{dangofbt}/icons/glove.svg"
+  },
+  "input_source": {
+    "/pose/raw": {
+      "type": "pose",
+      "binding_image_point": [64, 142]
+    },
+    "/input/skeleton/left": {
+      "type": "skeleton",
+      "skeleton": "/skeleton/hand/left",
+      "side": "left",
+      "binding_image_point": [64, 88]
+    },
+    "/input/skeleton/right": {
+      "type": "skeleton",
+      "skeleton": "/skeleton/hand/right",
+      "side": "right",
+      "binding_image_point": [64, 88]
+    }
+  }
+}

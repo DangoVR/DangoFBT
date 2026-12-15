@@ -7,6 +7,7 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -47,6 +48,7 @@ struct TrackerModels {
     }
 };
 constexpr const char* kInputProfile = "{dangofbt}/input/dangofbt_tracker_profile.json";
+constexpr const char* kHandProfile = "{dangofbt}/input/dangofbt_hand_profile.json";
 constexpr const char* kViveInputProfile = "{htc}/input/vive_tracker_profile.json";
 
 constexpr uint8_t kHookDisabled = 0;
@@ -488,7 +490,131 @@ vr::DriverPose_t to_openvr_pose(const CDriverPose& src) {
     return dst;
 }
 
-class VirtualTrackerDevice final : public vr::ITrackedDeviceServerDriver {
+void publish_virtual_pose(vr::TrackedDeviceIndex_t id, const vr::DriverPose_t& pose) {
+    if (auto* host = vr::VRServerDriverHost(); host != nullptr) {
+        const PoseUpdatedFn orig = g_orig_pose_updated.load(std::memory_order_acquire);
+        if (orig != nullptr) {
+            orig(host, id, pose, sizeof(pose));
+        } else {
+            host->TrackedDevicePoseUpdated(id, pose, sizeof(pose));
+        }
+    }
+}
+
+class VirtualDevice : public vr::ITrackedDeviceServerDriver {
+public:
+    void EnterStandby() override {}
+    void* GetComponent(const char*) override { return nullptr; }
+    void DebugRequest(const char*, char* response, uint32_t size) override {
+        if (response != nullptr && size > 0) response[0] = '\0';
+    }
+};
+
+using HandBones = std::array<vr::VRBoneTransform_t, 31>;
+
+void copy_hand_bones(HandBones& dst, const CBoneTransform* src) {
+    static_assert(sizeof(CBoneTransform) == sizeof(vr::VRBoneTransform_t));
+    static_assert(offsetof(CBoneTransform, orientation_wxyz) == offsetof(vr::VRBoneTransform_t, orientation));
+    std::memcpy(dst.data(), src, dst.size() * sizeof(CBoneTransform));
+}
+
+template <typename Input>
+bool submit_hand_bones(Input& input, vr::VRInputComponentHandle_t handle, const HandBones& bones) {
+    for (auto range : {vr::VRSkeletalMotionRange_WithController,
+                       vr::VRSkeletalMotionRange_WithoutController}) {
+        if (input.UpdateSkeletonComponent(handle, range, bones.data(),
+                static_cast<uint32_t>(bones.size())) != vr::VRInputError_None) {
+            return false;
+        }
+    }
+    return true;
+}
+
+class SkeletalHandDevice final : public VirtualDevice {
+public:
+    explicit SkeletalHandDevice(bool left) : left_(left) {}
+
+    vr::EVRInitError Activate(uint32_t id) override {
+        auto* props = vr::VRProperties();
+        auto* input = vr::VRDriverInput();
+        if (!props || !input) return vr::VRInitError_Driver_Failed;
+        const auto container = props->TrackedDeviceToPropertyContainer(id);
+        props->SetStringProperty(container, vr::Prop_TrackingSystemName_String, kDriverId);
+        props->SetStringProperty(container, vr::Prop_ManufacturerName_String, kManufacturer);
+        props->SetStringProperty(container, vr::Prop_ModelNumber_String, "DangoFBT Glove");
+        props->SetStringProperty(container, vr::Prop_ControllerType_String, "dangofbt_hand");
+        props->SetStringProperty(container, vr::Prop_InputProfilePath_String, kHandProfile);
+        props->SetInt32Property(container, vr::Prop_ControllerRoleHint_Int32,
+            left_ ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
+        props->SetInt32Property(container, vr::Prop_ControllerHandSelectionPriority_Int32, -1);
+
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto error = input->CreateSkeletonComponent(
+            container, left_ ? "/input/skeleton/left" : "/input/skeleton/right",
+            left_ ? "/skeleton/hand/left" : "/skeleton/hand/right",
+            "/pose/raw", vr::VRSkeletalTracking_Partial, nullptr, 0, &handle_);
+        if (error != vr::VRInputError_None || handle_ == vr::k_ulInvalidInputComponentHandle) {
+            log_fn(nullptr, 2, "CreateSkeletonComponent failed for DangoFBT glove");
+            return vr::VRInitError_Driver_Failed;
+        }
+        id_ = id;
+        if (id < 64) g_own_virtual_mask.fetch_or(1ULL << id, std::memory_order_acq_rel);
+        publish();
+        return vr::VRInitError_None;
+    }
+
+    void Deactivate() override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (id_ < 64) g_own_virtual_mask.fetch_and(~(1ULL << id_), std::memory_order_acq_rel);
+        id_ = vr::k_unTrackedDeviceIndexInvalid;
+        handle_ = vr::k_ulInvalidInputComponentHandle;
+    }
+
+    vr::DriverPose_t GetPose() override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return pose_;
+    }
+
+    void update(const CDriverPose* pose, const CBoneTransform* bones) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (pose && bones) {
+            pose_ = to_openvr_pose(*pose);
+            copy_hand_bones(bones_, bones);
+        } else {
+            pose_.deviceIsConnected = false;
+            pose_.poseIsValid = false;
+            pose_.result = vr::TrackingResult_Uninitialized;
+        }
+        if (id_ != vr::k_unTrackedDeviceIndexInvalid) publish();
+    }
+
+private:
+    void publish() {
+        if (pose_.deviceIsConnected) {
+            auto* input = vr::VRDriverInput();
+            if (!input || !submit_hand_bones(*input, handle_, bones_)) {
+                if (!failed_) log_fn(nullptr, 2, "UpdateSkeletonComponent failed for DangoFBT glove");
+                failed_ = true;
+                pose_.deviceIsConnected = false;
+                pose_.poseIsValid = false;
+                pose_.result = vr::TrackingResult_Uninitialized;
+            } else {
+                failed_ = false;
+            }
+        }
+        publish_virtual_pose(id_, pose_);
+    }
+
+    const bool left_;
+    std::mutex mutex_;
+    vr::TrackedDeviceIndex_t id_ = vr::k_unTrackedDeviceIndexInvalid;
+    vr::VRInputComponentHandle_t handle_ = vr::k_ulInvalidInputComponentHandle;
+    vr::DriverPose_t pose_{};
+    HandBones bones_{};
+    bool failed_ = false;
+};
+
+class VirtualTrackerDevice final : public VirtualDevice {
 public:
     VirtualTrackerDevice(uint8_t body_part, SlimeVrDriverRuntime* runtime, const char* model)
         : body_part_(body_part), runtime_(runtime), model_(model) {}
@@ -544,20 +670,6 @@ public:
         slimevr_driver_on_device_deactivated(runtime_, body_part_);
     }
 
-    void EnterStandby() override {}
-
-    void* GetComponent(const char* /*pchComponentNameAndVersion*/) override {
-        return nullptr;
-    }
-
-    void DebugRequest(
-        const char* /*pchRequest*/,
-        char* pchResponseBuffer,
-        uint32_t unResponseBufferSize) override {
-        if (pchResponseBuffer != nullptr && unResponseBufferSize >= 1) {
-            pchResponseBuffer[0] = '\0';
-        }
-    }
 
     vr::DriverPose_t GetPose() override {
         CDriverPose raw{};
@@ -629,6 +741,7 @@ public:
         callbacks.log_fn = &log_fn;
         callbacks.add_virtual_tracker = &OpenVrProvider::cb_add_virtual_tracker;
         callbacks.update_virtual_pose = &OpenVrProvider::cb_update_virtual_pose;
+        callbacks.update_skeletal_hand = &OpenVrProvider::cb_update_skeletal_hand;
         callbacks.update_virtual_battery = &OpenVrProvider::cb_update_virtual_battery;
         callbacks.update_tracker_models = &OpenVrProvider::cb_update_tracker_models;
         callbacks.get_raw_poses = &OpenVrProvider::cb_get_raw_poses;
@@ -680,6 +793,8 @@ public:
         {
             std::lock_guard<std::mutex> lock(devices_mutex_);
             devices_.clear();
+            hands_ = {};
+            registration_failed_ = {};
             models_ = {};
         }
         g_own_virtual_mask.store(0, std::memory_order_release);
@@ -856,14 +971,30 @@ private:
         if (object_id == vr::k_unTrackedDeviceIndexInvalid) {
             return;
         }
-        if (auto* host = vr::VRServerDriverHost(); host != nullptr) {
-            const vr::DriverPose_t vr_pose = to_openvr_pose(*pose);
-            const PoseUpdatedFn orig = g_orig_pose_updated.load(std::memory_order_acquire);
-            if (orig != nullptr) {
-                orig(host, object_id, vr_pose, sizeof(vr::DriverPose_t));
-            } else {
-                host->TrackedDevicePoseUpdated(object_id, vr_pose, sizeof(vr::DriverPose_t));
-            }
+        publish_virtual_pose(object_id, to_openvr_pose(*pose));
+    }
+
+    static void cb_update_skeletal_hand(
+        void* ctx, uint8_t side, const CDriverPose* pose, const CBoneTransform* bones) {
+        auto* self = static_cast<OpenVrProvider*>(ctx);
+        if (!self || side >= self->hands_.size()) return;
+        auto& hand = self->hands_[side];
+        if (!pose) self->registration_failed_[side] = false;
+        if (self->registration_failed_[side]) return;
+        if (hand) {
+            hand->update(pose, bones);
+            return;
+        }
+        auto* host = vr::VRServerDriverHost();
+        if (!host || !pose || !bones) return;
+        hand = std::make_unique<SkeletalHandDevice>(side == 0);
+        // TrackedDeviceAdded may activate immediately or after a later RunFrame.
+        hand->update(pose, bones);
+        const char* serial = side == 0 ? "dangofbt://GLOVE_LEFT" : "dangofbt://GLOVE_RIGHT";
+        if (!host->TrackedDeviceAdded(serial, vr::TrackedDeviceClass_Controller, hand.get())) {
+            log_fn(nullptr, 2, "SteamVR rejected DangoFBT glove registration");
+            self->registration_failed_[side] = true;
+            hand.reset();
         }
     }
 
@@ -1551,6 +1682,8 @@ private:
     std::mutex devices_mutex_;
     TrackerModels models_;
     std::unordered_map<uint8_t, std::unique_ptr<VirtualTrackerDevice>> devices_;
+    std::array<std::unique_ptr<SkeletalHandDevice>, 2> hands_;
+    std::array<bool, 2> registration_failed_{};
 };
 
 OpenVrProvider& global_provider() {
@@ -1562,6 +1695,24 @@ OpenVrProvider& global_provider() {
 
 extern "C" const char* adapter_test_render_model(uint8_t part, uint64_t wifi, uint64_t hid) {
     return TrackerModels{wifi, hid}.for_part(part);
+}
+
+extern "C" int adapter_test_hand_ranges(const CBoneTransform* src) {
+    struct Input {
+        int ranges = 0;
+        vr::EVRInputError UpdateSkeletonComponent(vr::VRInputComponentHandle_t handle,
+            vr::EVRSkeletalMotionRange range, const vr::VRBoneTransform_t* bones, uint32_t count) {
+            if (handle != 42 || count != 31 || bones[30].position.v[2] != 0.125f ||
+                bones[30].orientation.w != 0.8f || bones[30].orientation.y != 0.6f) {
+                return vr::VRInputError_InvalidParam;
+            }
+            ranges |= (1 << range);
+            return vr::VRInputError_None;
+        }
+    } input;
+    HandBones bones;
+    copy_hand_bones(bones, src);
+    return submit_hand_bones(input, 42, bones) ? input.ranges : 0;
 }
 
 extern "C" int adapter_test_feeder_slot_deactivation() {

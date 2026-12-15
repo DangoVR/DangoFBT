@@ -9,6 +9,7 @@ use slimevr_domain::{
     RawRotation, RawSample, TrackerHardwareMeta, TrackerIdentity, TransportOrigin,
 };
 use slimevr_host::{HostOptions, RunningServer};
+use slimevr_openvr_driver::HandSkeleton;
 use slimevr_openvr_driver::core::{
     DriverHost, DriverPose, FeederDeviceMeta, FeederPoseSample, TRACKING_RESULT_RUNNING_OK,
 };
@@ -24,6 +25,7 @@ struct MockState {
     added: HashMap<Bone, (String, String)>,
     poses: HashMap<Bone, DriverPose>,
     pose_update_counts: HashMap<Bone, usize>,
+    hands: [Option<HandSkeleton>; 2],
     batteries: HashMap<Bone, (f32, bool)>,
     models: TrackerModels,
     feeder_poses: Vec<FeederPoseSample>,
@@ -73,6 +75,10 @@ impl DriverHost for MockOpenVrHost {
         let mut state = self.state.lock().unwrap();
         state.poses.insert(bone, *pose);
         *state.pose_update_counts.entry(bone).or_default() += 1;
+    }
+
+    fn update_skeletal_hand(&self, side: usize, frame: Option<(&DriverPose, &HandSkeleton)>) {
+        self.state.lock().unwrap().hands[side] = frame.map(|(_, bones)| *bones);
     }
 
     fn update_virtual_battery(&self, bone: Bone, battery_pct: f32, charging: bool) {
@@ -483,6 +489,102 @@ fn virtual_trackers_feeder_blacklist_and_reconnect_work_end_to_end() {
     );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn skeletal_hand_follows_a_single_finger_through_ipc_until_disconnect() {
+    let _guard = IPC_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = temp_test_dir("finger");
+    let server = start_test_server(dir.clone());
+    let handle = server.handle();
+    let host = MockOpenVrHost::new();
+    let mut runtime =
+        DriverRuntime::start(host.clone(), Some(server.ipc_path().unwrap().to_owned()));
+    let ingress = server.mint_ingress(TransportOrigin::HidV3);
+    let channel = LiveChannel {
+        session: ingress.open_session().unwrap(),
+        channel: ChannelIndex(1),
+    };
+    ingress
+        .push_lifecycle(IngressEvent::TrackerRegistered {
+            channel,
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::HidRadioV3 {
+                hardware_id: [53; 8],
+            }),
+            meta: TrackerHardwareMeta::default(),
+        })
+        .unwrap();
+    let rotate = |angle: f32| {
+        let now = ingress.now();
+        let (s, c) = (angle * 0.5).sin_cos();
+        ingress
+            .try_push_sample(
+                channel,
+                RawSample {
+                    captured_at: now,
+                    pose_time: PoseTime(now.0),
+                    rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, s, c])),
+                    position: None,
+                    accel_mps2: None,
+                    mag_ut: None,
+                },
+            )
+            .unwrap();
+    };
+    rotate(0.0);
+    let timeout = Duration::from_secs(3);
+    assert!(wait_until(timeout, || !handle
+        .overview_snapshot()
+        .trackers
+        .is_empty()));
+    let overview = handle.overview_snapshot();
+    let epoch = overview.profile_epoch;
+    for cmd in [
+        Command::AssignTracker {
+            tracker: overview.trackers[0].key,
+            bone: Some(Bone::LeftIndexProximal),
+            epoch,
+        },
+        Command::SetBoneRouting {
+            bones: Box::new([Bone::LeftHand]),
+            output: slimevr_domain::RoutingOutput::Driver,
+            enabled: true,
+            epoch,
+        },
+    ] {
+        handle.submit_command(cmd).unwrap().wait_blocking().unwrap();
+    }
+    let left = || {
+        runtime.run_frame(true);
+        let state = host.state.lock().unwrap();
+        assert!(state.hands[1].is_none());
+        state.hands[0]
+    };
+    assert!(wait_until(timeout, || left().is_some()), "no left hand");
+    let initial = left().unwrap()[7].orientation;
+    rotate(0.9);
+    assert!(
+        wait_until(timeout, || left().is_some_and(|bones| {
+            bones[7]
+                .orientation
+                .iter()
+                .zip(initial)
+                .any(|(a, b)| (a - b).abs() > 0.1)
+        })),
+        "index motion did not reach SteamVR"
+    );
+    ingress
+        .push_lifecycle(IngressEvent::SessionClosed {
+            session: channel.session,
+        })
+        .unwrap();
+    assert!(
+        wait_until(timeout, || left().is_none()),
+        "stale hand after disconnect"
+    );
+    runtime.cleanup();
+    server.shutdown().unwrap();
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -898,6 +1000,7 @@ fn short_occlusion_handshake_arm_geometry_and_runtime_status_roundtrip() {
         panic!("expected handshake")
     };
     assert!(extensions.has_fallback_short_occlusion());
+    assert!(extensions.has_skeletal_hands_v1());
     let supported = DriverExtensions::dangofbt(
         solarxr::DRIVER_EXT_FALLBACK_V1 | solarxr::DRIVER_EXT_FALLBACK_SHORT_OCCLUSION,
     );
@@ -1041,6 +1144,10 @@ fn fallback_negotiation_status_and_virtual_hand_suppression_work_end_to_end() {
 
         fn update_virtual_pose(&self, bone: Bone, pose: &DriverPose) {
             self.state.lock().unwrap().inner.poses.insert(bone, *pose);
+        }
+
+        fn update_skeletal_hand(&self, _: usize, _: Option<(&DriverPose, &HandSkeleton)>) {
+            panic!("controller fallback must exclude skeletal controllers");
         }
 
         fn update_tracker_models(&self, models: TrackerModels) {
@@ -1268,6 +1375,9 @@ fn generic_tracker_reaches_engine_without_run_frame_after_readiness() {
         fn update_tracker_models(&self, models: TrackerModels) {
             self.inner.update_tracker_models(models);
         }
+        fn update_skeletal_hand(&self, side: usize, frame: Option<(&DriverPose, &HandSkeleton)>) {
+            self.inner.update_skeletal_hand(side, frame);
+        }
         fn update_virtual_battery(&self, bone: Bone, battery_pct: f32, charging: bool) {
             self.inner
                 .update_virtual_battery(bone, battery_pct, charging);
@@ -1404,6 +1514,9 @@ fn unresolved_nonzero_universe_id_throttles_chaperone_queries_and_resolves_immed
         }
         fn update_tracker_models(&self, models: TrackerModels) {
             self.inner.update_tracker_models(models);
+        }
+        fn update_skeletal_hand(&self, side: usize, frame: Option<(&DriverPose, &HandSkeleton)>) {
+            self.inner.update_skeletal_hand(side, frame);
         }
         fn update_virtual_battery(&self, bone: Bone, battery_pct: f32, charging: bool) {
             self.inner

@@ -197,6 +197,12 @@ pub struct CHostCallbacks {
     ) -> u8,
     pub update_virtual_pose:
         extern "C" fn(ctx: *mut c_void, body_part: u8, pose: *const CDriverPose),
+    pub update_skeletal_hand: extern "C" fn(
+        ctx: *mut c_void,
+        side: u8,
+        pose: *const CDriverPose,
+        bones: *const crate::BoneTransform,
+    ),
     pub update_virtual_battery:
         extern "C" fn(ctx: *mut c_void, body_part: u8, battery_pct: f32, charging: u8),
     pub update_tracker_models: extern "C" fn(ctx: *mut c_void, wifi: u64, hid: u64),
@@ -284,6 +290,28 @@ impl DriverHost for FfiHost {
     fn update_virtual_pose(&self, bone: Bone, pose: &DriverPose) {
         let c_pose = CDriverPose::from(pose);
         (self.cb.update_virtual_pose)(self.cb.ctx, bone.solarxr_body_part_id(), &c_pose);
+    }
+
+    fn update_skeletal_hand(
+        &self,
+        side: usize,
+        frame: Option<(&DriverPose, &crate::HandSkeleton)>,
+    ) {
+        if let Some((pose, bones)) = frame {
+            (self.cb.update_skeletal_hand)(
+                self.cb.ctx,
+                side as u8,
+                &CDriverPose::from(pose),
+                bones.as_ptr(),
+            );
+        } else {
+            (self.cb.update_skeletal_hand)(
+                self.cb.ctx,
+                side as u8,
+                std::ptr::null(),
+                std::ptr::null(),
+            );
+        }
     }
 
     fn update_virtual_battery(&self, bone: Bone, battery_pct: f32, charging: bool) {
@@ -451,7 +479,7 @@ impl DriverHost for FfiHost {
             }
         }
 
-        let mut out = Vec::with_capacity(2);
+        let mut out = Vec::new();
         (self.cb.get_controller_candidates)(
             self.cb.ctx,
             receive_candidates,
@@ -604,6 +632,8 @@ unsafe extern "C" {
     #[cfg(test)]
     fn adapter_test_feeder_slot_deactivation() -> c_int;
     #[cfg(test)]
+    fn adapter_test_hand_ranges(bones: *const crate::BoneTransform) -> c_int;
+    #[cfg(test)]
     fn adapter_test_render_model(part: u8, wifi: u64, hid: u64) -> *const c_char;
 }
 
@@ -625,6 +655,19 @@ pub unsafe extern "C" fn HmdDriverFactory(
 #[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
 mod tests {
     use super::adapter_test_feeder_slot_deactivation;
+
+    #[test]
+    fn skeletal_hand_wxyz_and_aux_bones_reach_both_openvr_motion_ranges() {
+        let mut bones: crate::HandSkeleton = [crate::BoneTransform {
+            position: [0.0, 0.0, 0.0, 1.0],
+            orientation: [1.0, 0.0, 0.0, 0.0],
+        }; 31];
+        bones[30].position[2] = 0.125;
+        bones[30].orientation = [0.8, 0.0, 0.6, 0.0];
+        // SAFETY: The adapter reads exactly 31 repr(C) transforms during this call.
+        let ranges = unsafe { super::adapter_test_hand_ranges(bones.as_ptr()) };
+        assert_eq!(ranges, 3);
+    }
 
     #[test]
     fn tracker_models_resolve_to_textured_triangles() {

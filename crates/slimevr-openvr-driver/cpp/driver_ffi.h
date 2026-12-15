@@ -23,6 +23,11 @@ typedef struct CDriverPose {
     uint8_t should_apply_head_model;
 } CDriverPose;
 
+typedef struct CBoneTransform {
+    float position[4];
+    float orientation_wxyz[4];
+} CBoneTransform;
+
 typedef struct CFeederPoseSample {
     uint32_t device_index;
     int32_t device_class;
@@ -86,6 +91,7 @@ typedef struct CHostCallbacks {
         const char* serial,
         const char* tracker_role);
     void (*update_virtual_pose)(void* ctx, uint8_t body_part, const CDriverPose* pose);
+    void (*update_skeletal_hand)(void* ctx, uint8_t side, const CDriverPose* pose, const CBoneTransform* bones);
     void (*update_virtual_battery)(void* ctx, uint8_t body_part, float battery_pct, uint8_t charging);
     void (*update_tracker_models)(void* ctx, uint64_t wifi, uint64_t hid);
     uint32_t (*get_raw_poses)(
