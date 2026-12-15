@@ -582,7 +582,10 @@ impl SkatingCorrection {
             let shin_bone = &bones[shin.index()];
             let thigh_y = (thigh.tail - thigh.head).normalize_or_zero().0[1];
             let shin_y = (shin_bone.tail - shin_bone.head).normalize_or_zero().0[1];
-            if targets[shin.index()].is_some() || (thigh_y > -0.4 && shin_y > -0.4) {
+            if targets[shin.index()].is_some()
+                || (thigh_y > -0.4 && shin_y > -0.4)
+                || super::kinematics::heel_lift_weight(thigh, shin_bone) > 0.0
+            {
                 *contact = SkateContact::default();
                 continue;
             }

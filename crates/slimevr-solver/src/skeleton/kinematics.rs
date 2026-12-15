@@ -197,6 +197,36 @@ fn limb_pole_index(upper: Bone) -> Option<usize> {
     }
 }
 
+const ANATOMICAL_KNEE_EXTENSION_DEG: f32 = 10.0;
+const CLASSIC_KNEE_EXTENSION_DEG: f32 = 6.0;
+
+// A seated heel can reach the floor with both segments sloping down from the hip.
+pub(super) fn heel_lift_weight(upper: &BoneState, lower: &BoneState) -> f32 {
+    let thigh = upper.tail - upper.head;
+    let shin = lower.tail - lower.head;
+    if thigh.0[1].abs() >= 0.8 * upper.length.0 || shin.0[1].abs() >= 0.9 * lower.length.0 {
+        return 0.0;
+    }
+    let alignment = thigh.dot(shin) / (upper.length.0 * lower.length.0);
+    let weight = super::remap(thigh.0[1].abs() / upper.length.0, 0.6, 0.8, 1.0, 0.0)
+        * super::remap(shin.0[1].abs() / lower.length.0, 0.6, 0.9, 1.0, 0.0)
+        * super::remap(alignment, 0.5, 30.0_f32.to_radians().cos(), 0.0, 1.0);
+    weight * weight * (3.0 - 2.0 * weight)
+}
+
+fn lift_to_height(span: Displacement, y: f32) -> Option<Rotation<WorldSpace, WorldSpace>> {
+    let radius_sq = span.length_sq() - y * y;
+    if radius_sq < 0.0 {
+        return None;
+    }
+    let goal = span
+        .project_xz()
+        .normalize_or_zero()
+        .scale(radius_sq.sqrt())
+        + Vector::Y.scale(y);
+    Some(Rotation::from_two_vectors(span, goal))
+}
+
 struct Ccd<'a> {
     bones: &'a mut [BoneState; BONE_COUNT],
     geometry: &'a [Geometry; BONE_COUNT],
@@ -359,6 +389,19 @@ impl Ccd<'_> {
         if !self.inputs[thigh.index()].rotation_active
             || delta.0[1] <= 0.0
             || delta.project_xz() != Vector::ZERO
+        {
+            return false;
+        }
+        let weight = heel_lift_weight(upper, lower);
+        if weight == 0.0
+            && ((upper.tail - upper.head).0[1].abs() > 0.5 * upper.length.0
+                || (lower.tail - lower.head).0[1].abs() > 0.5 * lower.length.0
+                || self.inputs[Bone::UpperChest.index()]
+                    .rotation
+                    .rotate_vector(Vector::Y)
+                    .0[1]
+                    .abs()
+                    > 0.5)
         {
             return false;
         }
