@@ -417,7 +417,7 @@ fn autobone_support_str(support: BoneSupport) -> &'static str {
     }
 }
 
-fn autobone_failure_str(failure: AutoBoneFailure) -> &'static str {
+pub(super) fn autobone_failure_str(failure: AutoBoneFailure) -> &'static str {
     match failure {
         AutoBoneFailure::WorkerUnavailable => "WorkerUnavailable",
         AutoBoneFailure::MissingTrackers => "MissingTrackers",
@@ -507,9 +507,32 @@ fn autobone_readiness_json(readiness: &slimevr_solver::AutoBoneReadiness) -> Jso
     ])
 }
 
+pub(super) fn recording_cue(
+    rec: &slimevr_host::AutoBoneRecordingProgressSnapshot,
+) -> (&'static str, u32) {
+    use AutoBoneRecordingSubPhase::*;
+    let elapsed = rec.elapsed_secs;
+    let (cue, until) = match rec.sub_phase {
+        StartNeutral => ("startNeutral", 4.0),
+        EndNeutral => ("endNeutral", rec.total_secs),
+        Moving if elapsed < 12.0 => ("knees", 12.0),
+        Moving if elapsed < 18.0 => ("left", 18.0),
+        Moving if elapsed < 24.0 => ("right", 24.0),
+        Moving if elapsed < 32.0 => {
+            let needs_depth = rec.hmd_excursion_m < 0.16 || rec.knee_excursion_deg < 22.0;
+            (if needs_depth { "lower" } else { "repeat" }, 32.0)
+        }
+        Moving => ("return", rec.total_secs - 4.0),
+    };
+    (cue, (until - elapsed).ceil().max(1.0) as u32)
+}
+
 fn autobone_recording_json(rec: &slimevr_host::AutoBoneRecordingProgressSnapshot) -> JsonValue {
+    let (cue, seconds) = recording_cue(rec);
     wire_object([
         ("subPhase", autobone_subphase_str(rec.sub_phase).into()),
+        ("cue", cue.into()),
+        ("cueSeconds", json!(seconds)),
         ("elapsedSecs", json!(rec.elapsed_secs)),
         ("totalSecs", json!(rec.total_secs)),
         ("progressRatio", json!(rec.progress_ratio)),

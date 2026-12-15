@@ -17,7 +17,9 @@ const VR_EVENT_QUIT: u32 = 700;
 const HMD: u32 = 0;
 const STANDING: i32 = 1;
 const PANEL_WIDTH: f32 = 1.133_333;
-const PANEL_Y: f32 = -0.30 + 0.5 * PANEL_WIDTH * HEADROOM as f32 / WIDTH as f32;
+// The transparent space above the cue belongs to the demonstrator, not the text panel.
+const CENTER_Y: f32 = 0.5 * PANEL_WIDTH * HEADROOM as f32 / WIDTH as f32;
+const PANEL_Y: f32 = CENTER_Y - 0.30;
 const PANEL_Z: f32 = -1.50;
 const INPUT_NONE: i32 = 0;
 const IS_PREMULTIPLIED: i32 = 1 << 21;
@@ -119,6 +121,7 @@ pub(super) struct Overlay {
     system: *const SystemTable,
     api: *const OverlayTable,
     input: Option<Input>,
+    panel_y: f32,
     handle: u64,
     submitted: Option<ID3D11Texture2D>,
 }
@@ -134,7 +137,7 @@ fn check(operation: &str, error: i32) -> Result<(), String> {
 }
 
 impl Overlay {
-    pub(super) fn connect() -> Result<Self, String> {
+    pub(super) fn connect(centered: bool) -> Result<Self, String> {
         let path = std::env::current_exe()
             .map_err(|e| format!("locate overlay executable: {e}"))?
             .with_file_name("openvr_api.dll");
@@ -210,18 +213,19 @@ impl Overlay {
                 ),
             )?;
         }
+        let panel_y = if centered { CENTER_Y } else { PANEL_Y };
         let overlay = Self {
             _session: session,
             system,
             api,
             input,
+            panel_y,
             handle,
             submitted: None,
         };
-        // HMD space is +Y up, -Z forward. Leave the game visible at eye level.
         let transform = [
             [1.0, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, PANEL_Y],
+            [0.0, 1.0, 0.0, panel_y],
             [0.0, 0.0, 1.0, PANEL_Z],
         ];
         // SAFETY: The overlay owns the handle and session. The matrix matches HmdMatrix34_t.
@@ -259,7 +263,7 @@ impl Overlay {
             }
             (system.poses)(STANDING, 0.0, &mut head, 1);
         }
-        input.sample(&head)
+        input.sample(&head, self.panel_y)
     }
 
     pub(super) fn adapter_index(&self) -> Result<u32, String> {

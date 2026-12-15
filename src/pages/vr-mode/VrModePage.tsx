@@ -21,7 +21,7 @@ export interface VrModePageProps {
   mountingKind?: "MountingStep" | "MountingPose";
 }
 
-type Action = ResetKind["kind"] | "pause" | "bvh" | "recenter" | "height";
+type Action = ResetKind["kind"] | "pause" | "bvh" | "recenter";
 
 function countBits(mask: number): number {
   let value = mask >>> 0;
@@ -215,9 +215,15 @@ export function VrModePage(props: VrModePageProps) {
             testID="vr-mode-height-calibration" size="lg" class="min-h-12 min-w-12" icon="ruler"
             variant="secondary"
             label={props.store.t("onboarding-user_height-title")}
-            busy={activeAction() === "height"}
-            disabled={activeAction() != null}
-            onPress={() => { void run("height", () => props.store.startHeightCalibration()); }}
+            disabled={activeAction() != null || resetCountdown.counting() !== null}
+            onPress={() => props.router.navigate("/onboarding/body-proportions/scaled")}
+          />
+          <Button
+            testID="vr-mode-autobone" size="lg" class="min-h-12 min-w-12"
+            variant="secondary"
+            label={props.store.t("calibration-proportions-autobone")}
+            disabled={activeAction() != null || resetCountdown.counting() !== null}
+            onPress={() => props.router.navigate("/onboarding/body-proportions/auto")}
           />
         </View>
         <If when={!pathDialog() && (error() ?? props.store.bvhError?.() ?? null)}>

@@ -19,6 +19,8 @@ pub enum Motion {
     Stand,
     Step,
     Bend,
+    ReachLeft,
+    ReachRight,
     Heels,
     Arms,
     Lean,

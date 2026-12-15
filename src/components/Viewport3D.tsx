@@ -4,6 +4,7 @@ import type { Translate } from "../store/types";
 
 export type GuideMotion =
   | "Stand" | "Step" | "Bend" | "Heels" | "Arms" | "Lean" | "HingeShift"
+  | "ReachLeft" | "ReachRight"
   | "PoseFeet" | `Pose${"Back" | "Forward" | "Side"}${"" | "Tiptoe"}`;
 
 type Availability = { backend: "gpu" | "projected-fallback" };

@@ -4,13 +4,15 @@ import { NativeI18n } from "slimevr-native";
 import { Button } from "../../ui";
 import { StepMotionGuide } from "./StepMotionGuide";
 
-const motions = ["Stand", "Step", "Bend", "Heels", "Arms", "Lean", "HingeShift"] as const;
+const motions = ["Stand", "Step", "Bend", "ReachLeft", "ReachRight", "Heels", "Arms", "Lean", "HingeShift"] as const;
 type Motion = typeof motions[number];
 const motion = signal<Motion>("Step");
 const labels = {
   Stand: "Stand upright with both feet flat and arms down. Stay still.",
   Step: NativeI18n.format("en", "step_mounting-motion-Step-description", null),
   HingeShift: "Hinge at the hips, straighten up and shift your weight without stepping.",
+  ReachLeft: "Turn slightly left and bend forward toward your left knee, then stand upright. Keep both feet flat.",
+  ReachRight: "Turn slightly right and bend forward toward your right knee, then stand upright. Keep both feet flat.",
   Bend: "Make a shallow knee bend with your hips back, knees forward and feet flat, then stand upright. Stay still.",
   Heels: "Lift both heels, keeping your toes on the floor, then lower your heels. Stay still.",
   Arms: "Raise both straight arms forward and up, then lower them to your sides. Stay still.",

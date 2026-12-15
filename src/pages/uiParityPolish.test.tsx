@@ -961,3 +961,21 @@ test("BodyAssignmentPage renders separate Controller and Fallback wrist occupant
   await app.press("id:scaled-arms-from-controllers");
   await app.waitFor("text:armUpdates:2");
 });
+
+test("height measurement requires live devices and keeps manual height after cancellation", async () => {
+  const app = await open("../test/fixtures/assignmentAndArms.tsx", { width: 1380, height: 960, platform: "linux" });
+  await app.host.send("armAvailable", false);
+  await app.press("id:tab-scaled-props");
+  await app.waitFor("calibration-height-devices_required");
+  await app.press("id:height-step-plus-small");
+  await app.waitFor("text:1.73 m");
+  await app.host.send("armAvailable", true);
+  await app.press("id:start-height-calibration");
+  await app.waitFor("onboarding-user_height-calibration-RECORDING_FLOOR");
+  expect(app.shows("id:scaled-full-reset")).toBe(false);
+  expect(app.shows("id:height-step-plus-small")).toBe(false);
+  await app.press("id:cancel-height-calibration");
+  await app.waitFor("text:1.73 m");
+  expect(app.shows("calibration-height-no_progress")).toBe(false);
+  expect(app.shows("id:scaled-full-reset")).toBe(true);
+});

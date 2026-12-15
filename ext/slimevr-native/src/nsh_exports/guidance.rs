@@ -1,3 +1,6 @@
+mod proportions;
+
+pub(crate) use proportions::Measurement;
 use slimevr_domain::Bone;
 use slimevr_host::{CalibrationStatusSnapshot, StepSwapStatus};
 use slimevr_overlay::{Action, Button, Motion, Panel, Prompt};
@@ -49,6 +52,7 @@ pub(crate) fn complete(status: &CalibrationStatusSnapshot) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Screen {
     Guidance,
+    Measurement(Measurement),
     Complete,
     Countdown(Action, u32),
     Canceled,
@@ -89,6 +93,7 @@ pub(crate) fn panel(
     };
     let mut motion = None;
     let prompt = match screen {
+        Screen::Measurement(measurement) => return measurement.panel(status, locale),
         Screen::Guidance => {
             let prompt = prompt(status, locale)?;
             if active(status)
@@ -325,6 +330,116 @@ fn result(status: &CalibrationStatusSnapshot, locale: &str) -> Prompt {
 mod tests {
     use super::*;
     use slimevr_solver::StepProgress;
+
+    #[test]
+    fn height_guidance_follows_the_sensor_and_closes_without_starting_another_measurement() {
+        use slimevr_domain::Command;
+        use slimevr_solver::HeightCalibrationStatus as H;
+        let mut s = guided();
+        s.step_mounting_lifecycle = ResetLifecycle::Idle;
+        s.height_status = H::RecordingFloor;
+        s.arm_from_controllers_available = true;
+        let run = Measurement::starting(&s).unwrap();
+        let show =
+            |s: &CalibrationStatusSnapshot| panel(s, "zh-Hans", Screen::Measurement(run)).unwrap();
+        assert!(show(&s).prompt.detail.contains("地面"));
+        assert!(matches!(
+            run.command(&s, Action::Exit),
+            Some(Command::CancelHeightCalibration)
+        ));
+        s.height_status = H::WaitingForRise;
+        assert!(show(&s).prompt.detail.contains("站直"));
+        s.height_status = H::ErrorTimeout;
+        assert!(matches!(
+            run.command(&s, Action::Retry),
+            Some(Command::StartHeightCalibration)
+        ));
+        s.height_status = H::Done;
+        s.height_result_metres = Some(1.435824);
+        assert!(show(&s).prompt.title.contains("153.4"));
+        assert_eq!(show(&s).buttons.len(), 1);
+        assert!(run.command(&s, Action::Exit).is_none());
+        s.height_status = H::None;
+        assert!(panel(&s, "en", Screen::Measurement(run)).is_none());
+    }
+
+    #[test]
+    fn recording_guidance_tracks_phase_time_and_retries_only_the_failed_job() {
+        use slimevr_domain::{AutoBoneCommand, Command, JobId, ProfileEpoch};
+        use slimevr_host::{AutoBonePhase, AutoBoneRecordingProgressSnapshot};
+        use slimevr_solver::{AutoBoneFailure, AutoBoneReadiness, AutoBoneRecordingSubPhase::*};
+        let mut s = guided();
+        s.step_mounting_lifecycle = ResetLifecycle::Idle;
+        s.autobone.job_id = Some(JobId(7.try_into().unwrap()));
+        s.autobone.epoch = Some(ProfileEpoch(4));
+        s.autobone.phase = AutoBonePhase::Recording;
+        s.autobone.recording = Some(AutoBoneRecordingProgressSnapshot {
+            sub_phase: StartNeutral,
+            elapsed_secs: 0.0,
+            total_secs: 40.0,
+            progress_ratio: 0.0,
+            hmd_excursion_m: 0.0,
+            knee_excursion_deg: 0.0,
+            can_finish_early: false,
+            usable_frames: 0,
+            preserve_user_height: false,
+        });
+        let run = Measurement::starting(&s).unwrap();
+        let screen = Screen::Measurement(run);
+        for (elapsed, phase, seconds, motion, text) in [
+            (0., StartNeutral, 4, Motion::Stand, "目视前方"),
+            (4., Moving, 8, Motion::Bend, "浅蹲"),
+            (12., Moving, 6, Motion::ReachLeft, "左膝"),
+            (18., Moving, 6, Motion::ReachRight, "右膝"),
+            (24., Moving, 8, Motion::Bend, "蹲低"),
+            (32., Moving, 4, Motion::Stand, "原地"),
+            (37., EndNeutral, 3, Motion::Stand, "静止"),
+        ] {
+            let rec = s.autobone.recording.as_mut().unwrap();
+            rec.sub_phase = phase;
+            rec.elapsed_secs = elapsed;
+            let cue = panel(&s, "zh-Hans", screen).unwrap();
+            assert_eq!(cue.prompt.title, format!("还剩 {seconds} 秒"));
+            assert!(cue.prompt.detail.contains(text), "{cue:?}");
+            assert_eq!(cue.motion, Some(motion));
+        }
+        let rec = s.autobone.recording.as_mut().unwrap();
+        rec.elapsed_secs = 27.0;
+        rec.total_secs = 29.0;
+        assert_eq!(panel(&s, "en", screen).unwrap().prompt.title, "2 s left");
+        s.autobone.recording = None;
+        s.autobone.phase = AutoBonePhase::Processing;
+        assert!(panel(&s, "en", screen).unwrap().motion.is_none());
+        s.autobone.phase = AutoBonePhase::Ready;
+        let ready = panel(&s, "en", screen).unwrap();
+        assert!(ready.prompt.detail.contains("DangoFBT"));
+        assert!(run.command(&s, Action::Exit).is_none());
+        s.autobone.phase = AutoBonePhase::Failed;
+        s.autobone.failure = Some(AutoBoneFailure::ContactInconsistent);
+        assert_eq!(panel(&s, "en", screen).unwrap().buttons.len(), 1);
+        s.autobone.readiness = AutoBoneReadiness {
+            worker_available: true,
+            has_head_position: true,
+            has_head_rotation: true,
+            has_torso: true,
+            has_legs: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            panel(&s, "en", screen).unwrap().buttons[0].action,
+            Action::Retry
+        );
+        assert!(matches!(
+            run.command(&s, Action::Retry),
+            Some(Command::AutoBone(AutoBoneCommand::StartRecording {
+                preserve_user_height: false,
+                epoch: ProfileEpoch(4)
+            }))
+        ));
+        s.autobone.job_id = Some(JobId(8.try_into().unwrap()));
+        assert!(run.command(&s, Action::Retry).is_none());
+        assert!(panel(&s, "zh-Hans", screen).is_none());
+    }
 
     #[test]
     fn guidance_shows_only_actionable_controls_and_current_motion() {

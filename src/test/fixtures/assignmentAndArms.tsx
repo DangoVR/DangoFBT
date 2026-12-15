@@ -2,7 +2,7 @@ import { host, mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { BodyAssignmentPage, type TapSetupEvent } from "../../pages/assignment/BodyAssignmentPage";
 import { BodyProportionsManualPage, type ProportionsUpdate } from "../../pages/calibration/BodyProportionsManualPage";
-import { BodyProportionsScaledPage } from "../../pages/calibration/BodyProportionsScaledPage";
+import { BodyProportionsScaledPage, type HeightCalibrationState } from "../../pages/calibration/BodyProportionsScaledPage";
 import { createEngineStore, createRouter, trackerKeyId, type Bone, type OverviewDelta, type SlimeNativeBridge, type TrackerSummary } from "../../store";
 import { Button } from "../../ui";
 
@@ -10,6 +10,8 @@ const overviewRef: { current: ((delta: OverviewDelta) => void) | null } = { curr
 const armUpdates = signal(0);
 const delayMs = signal(2_000);
 const armAvailable = signal(true);
+const height = signal(1.72);
+const calibration = signal<HeightCalibrationState>({ status: "None" });
 let latestTapSetup: TapSetupEvent | null = null;
 const initialTrackers: TrackerSummary[] = [
   {
@@ -71,6 +73,7 @@ const bridge: SlimeNativeBridge = {
     return () => {};
   },
   async dispatchCommand(command) {
+    if (command.kind === "StartHeightCalibration") calibration.set({ status: "RecordingFloor" });
     if (command.kind === "AssignTracker" || command.kind === "SwapTrackerAssignments") {
       currentTrackers = currentTrackers.map((tr) => {
         const key = trackerKeyId(tr.key);
@@ -164,7 +167,10 @@ function AssignmentAndArmsFixture() {
         <BodyProportionsScaledPage
           store={store}
           router={router}
-          heightMetres={1.72}
+          heightMetres={height()}
+          heightCalibration={calibration()}
+          onApplyHeight={({ heightMetres }) => { height.set(heightMetres); }}
+          onCancelHeightCalibration={() => { calibration.set({ status: "None" }); }}
           armFromControllersAvailable={armAvailable()}
           onChangeProportions={handleChangeProportions}
           fullResetDelayMs={() => delayMs()}

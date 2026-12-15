@@ -55,8 +55,12 @@ fn animations_enabled() -> bool {
 }
 
 #[cfg(windows)]
-fn present(mut update: Update, live: Option<feed::Subscription>) -> Result<(), String> {
-    let mut overlay = openvr::Overlay::connect()?;
+fn present(
+    mut update: Update,
+    live: Option<feed::Subscription>,
+    centered: bool,
+) -> Result<(), String> {
+    let mut overlay = openvr::Overlay::connect(centered)?;
     let mut renderer = render::Renderer::new(overlay.adapter_index()?)?;
     let mut scene = renderer.prepare(&update.panel)?;
     let mut started = Instant::now();
@@ -167,6 +171,8 @@ fn present(mut update: Update, live: Option<feed::Subscription>) -> Result<(), S
 fn run() -> Result<(), String> {
     use std::ffi::OsString;
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let centered = args.first().is_some_and(|arg| arg == "--centered");
+    let args = &args[usize::from(centered)..];
     let example = |args: &[OsString]| match args {
         [title, detail] => Ok(Panel {
             prompt: Prompt {
@@ -181,7 +187,7 @@ fn run() -> Result<(), String> {
         }
         _ => Err("provide TITLE DETAIL or a panel on stdin".to_owned()),
     };
-    match args.as_slice() {
+    match args {
         [mode, path, rest @ ..] if mode == "--preview" => {
             let mut renderer = render::Renderer::new(0)?;
             let scene = renderer.prepare(&example(rest)?)?;
@@ -194,7 +200,7 @@ fn run() -> Result<(), String> {
                 revision: 1,
                 panel: example(rest)?,
             };
-            present(update, None)
+            present(update, None, centered)
         }
         [] if !io::stdin().is_terminal() => {
             let feed = feed::subscribe(BufReader::new(io::stdin()))
@@ -206,11 +212,14 @@ fn run() -> Result<(), String> {
                 .and_then(|f| f.latest(Instant::now()))
                 .cloned();
             if let Some(update) = first {
-                present(update, Some(feed))?;
+                present(update, Some(feed), centered)?;
             }
             Ok(())
         }
-        _ => Err("usage: dangofbt-overlay [--preview FILE.png | --show] [TITLE DETAIL]".into()),
+        _ => Err(
+            "usage: dangofbt-overlay [--centered] [--preview FILE.png | --show] [TITLE DETAIL]"
+                .into(),
+        ),
     }
 }
 

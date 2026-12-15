@@ -50,9 +50,12 @@ impl Supervisor {
                 let mut followed = None;
                 while !stopping.load(Ordering::Acquire) {
                     let status = engine.calibration_status();
-                    if guidance::active(&status) && followed != Some(status.step_attempt_id) {
+                    if let Some(run) = guidance::Measurement::starting(&status) {
+                        follow(&engine, &exe, status.step_attempt_id, Some(run), &stopping);
+                    } else if guidance::active(&status) && followed != Some(status.step_attempt_id)
+                    {
                         followed = Some(status.step_attempt_id);
-                        follow(&engine, &exe, status.step_attempt_id, &stopping);
+                        follow(&engine, &exe, status.step_attempt_id, None, &stopping);
                     } else if !stopping.load(Ordering::Acquire) {
                         thread::park();
                     }
@@ -76,7 +79,13 @@ impl Drop for Supervisor {
     }
 }
 
-fn follow(engine: &EngineHandle, exe: &Path, attempt: u64, stop: &AtomicBool) {
+fn follow(
+    engine: &EngineHandle,
+    exe: &Path,
+    attempt: u64,
+    measurement: Option<guidance::Measurement>,
+    stop: &AtomicBool,
+) {
     let locale = guidance::locale();
     let mut child: Option<OverlayProcess> = None;
     let mut pid = None;
@@ -84,15 +93,19 @@ fn follow(engine: &EngineHandle, exe: &Path, attempt: u64, stop: &AtomicBool) {
     let mut retry_at = probe_at;
     let mut send_at = probe_at;
     let mut session = actions::Session::new(engine, attempt);
+    session.measurement = measurement;
     let mut last_status = None;
     let mut message = Message::default();
     while !stop.load(Ordering::Acquire) {
         let status = engine.calibration_status();
         let now = Instant::now();
-        let Some(save) = session.current(engine, &status) else {
+        let Some(screen) = session.view(engine, &status, now) else {
             return;
         };
-        let active = guidance::active(&status);
+        let active = match measurement {
+            Some(run) => run.running(&status),
+            None => guidance::active(&status),
+        };
         if !active && child.is_none() {
             return;
         }
@@ -113,7 +126,11 @@ fn follow(engine: &EngineHandle, exe: &Path, attempt: u64, stop: &AtomicBool) {
             }
             probe_at = now + PROCESS_CHECK;
             if active && child.is_none() && pid.is_some() && now >= retry_at {
-                match OverlayProcess::spawn(Command::new(exe)) {
+                let mut command = Command::new(exe);
+                if measurement.is_some() {
+                    command.arg("--centered");
+                }
+                match OverlayProcess::spawn(command) {
                     Ok(process) => {
                         child = Some(process);
                         send_at = now;
@@ -132,9 +149,6 @@ fn follow(engine: &EngineHandle, exe: &Path, attempt: u64, stop: &AtomicBool) {
             }
         }
         let wake_at = if let Some(process) = &mut child {
-            let Some(screen) = session.screen(&status, save, now) else {
-                return;
-            };
             let advertised = message.update.as_ref().map_or(0, |u| u.revision);
             if last_status
                 .as_ref()

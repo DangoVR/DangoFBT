@@ -18,6 +18,8 @@ pub enum GuideMotion {
     Stand,
     Step,
     Bend,
+    ReachLeft,
+    ReachRight,
     Heels,
     Arms,
     Lean,
@@ -47,6 +49,8 @@ impl GuideMotion {
             "Stand" => Self::Stand,
             "Step" => Self::Step,
             "Bend" => Self::Bend,
+            "ReachLeft" => Self::ReachLeft,
+            "ReachRight" => Self::ReachRight,
             "Heels" => Self::Heels,
             "Arms" => Self::Arms,
             "Lean" => Self::Lean,
@@ -75,7 +79,12 @@ impl GuideMotion {
         let t = phase.clamp(0.0, 1.0);
         let enter = ease(t, 0.08, 0.42);
         let amount = match self {
-            Self::Bend | Self::Heels | Self::Arms | Self::Lean => enter - ease(t, 0.58, 0.92),
+            Self::Bend
+            | Self::Heels
+            | Self::Arms
+            | Self::Lean
+            | Self::ReachLeft
+            | Self::ReachRight => enter - ease(t, 0.58, 0.92),
             _ => enter,
         };
         let mut ankles = [Vector::<WorldSpace>::new(0.0, RIG.foot_distance, -RIG.foot_shift); 2];
@@ -129,6 +138,14 @@ impl GuideMotion {
                 torso = pitch(-0.25 * amount);
                 level_gaze = self != Self::Bend;
             }
+            Self::ReachLeft | Self::ReachRight => {
+                let yaw = if self == Self::ReachLeft { 0.52 } else { -0.52 };
+                hip.0[1] -= 0.065 * amount;
+                hip.0[2] += 0.045 * amount;
+                pelvis = Some(Turn::IDENTITY);
+                torso = Turn::from_axis_angle(Vector::Y, yaw * amount)
+                    * Rotation::from_axis_angle(Vector::X, -0.42 * amount);
+            }
             Self::Lean | Self::HingeShift => {
                 let angle = if self == Self::Lean {
                     0.47 * amount
@@ -162,8 +179,12 @@ impl GuideMotion {
         let reach = RIG.upper_leg + RIG.lower_leg;
         hip.0[1] -= reach - (reach * reach - hip.0[0] * hip.0[0]).sqrt();
         let legs = ankles.map(|ankle| leg(ankle - (hip - Point::ORIGIN)));
-        let head = hip
+        let mut head = hip
             + torso.rotate_vector(Vector::Y.scale(RIG.eye_height().0 - reach - RIG.foot_distance));
+        if let Some(pelvis) = pelvis {
+            let span = RIG.tail_offset(Bone::Hip);
+            head = head + (torso.rotate_vector(span) - pelvis.rotate_vector(span));
+        }
         let mut arm_spread = 0.12;
         let mut upper = Turn::IDENTITY;
         let mut forearm = None;
@@ -182,6 +203,14 @@ impl GuideMotion {
         }
         let [left, right] = [-arm_spread, arm_spread].map(|angle| {
             let spread = Turn::from_axis_angle(Vector::Z, angle);
+            if matches!(self, Self::ReachLeft | Self::ReachRight) {
+                if (angle < 0.0) == (self == Self::ReachLeft) {
+                    let inward = Turn::from_axis_angle(Vector::Z, angle * (1.0 - 2.0 * amount));
+                    return [inward * Rotation::from_axis_angle(Vector::X, 0.16 * amount); 2];
+                }
+                let bend = Rotation::from_axis_angle(Vector::X, 0.65 * amount);
+                return [spread, spread * bend];
+            }
             let upper = if self == Self::Step {
                 pitch(arm_swing.copysign(angle))
             } else {
@@ -276,9 +305,11 @@ mod tests {
 
     #[test]
     fn clips_keep_rig_lengths_and_ground_contact() {
-        for clip in [Stand, Step, Bend, Heels, Arms, Lean, HingeShift]
-            .into_iter()
-            .chain(MOUNTING)
+        for clip in [
+            Stand, Step, Bend, ReachLeft, ReachRight, Heels, Arms, Lean, HingeShift,
+        ]
+        .into_iter()
+        .chain(MOUNTING)
         {
             for frame in 0..=100 {
                 let pose = clip.sample(frame as f32 / 100.0);
@@ -415,6 +446,46 @@ mod tests {
         assert!(z(RightHand) < z(LeftHand) - 0.15);
         for hand in [LeftHand, RightHand] {
             assert!((end[hand.index()].tail.0[2] - end[Hip.index()].tail.0[2]).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn squat_and_reaches_return_to_standing_without_moving_either_foot() {
+        let standing = Stand.sample(0.0).bones;
+        for clip in [Bend, ReachLeft, ReachRight] {
+            assert_eq!(GuideMotion::parse(&format!("{clip:?}")), Some(clip));
+            for t in [0.0, 1.0] {
+                assert_eq!(clip.sample(t).bones, standing);
+            }
+            for frame in 0..=100 {
+                let bones = clip.sample(frame as f32 / 100.0).bones;
+                for foot in [LeftFoot.index(), RightFoot.index()] {
+                    assert!(bones[foot].head.distance(standing[foot].head) < 1e-5);
+                    assert!(bones[foot].tail.distance(standing[foot].tail) < 1e-5);
+                }
+            }
+        }
+        let squat = Bend.sample(Bend.key_phase()).bones;
+        let drop = standing[Hip.index()].tail.0[1] - squat[Hip.index()].tail.0[1];
+        assert!((0.16..0.25).contains(&drop));
+        assert!(squat[Hip.index()].tail.0[2] > 0.08);
+    }
+
+    #[test]
+    fn held_reaches_turn_and_bend_toward_the_named_knee() {
+        for (clip, side, hand, knee) in [
+            (ReachLeft, -1.0, LeftHand, LeftLowerLeg),
+            (ReachRight, 1.0, RightHand, RightLowerLeg),
+        ] {
+            let bones = clip.sample(clip.key_phase()).bones;
+            let head = bones[Head.index()].head;
+            assert!(head.0[0] * side > 0.1);
+            assert!((-0.3..-0.15).contains(&head.0[2]));
+            let shoulders = bones[RightShoulder.index()].tail - bones[LeftShoulder.index()].tail;
+            assert!(shoulders.0[2] * side > 0.12);
+            let palm = bones[hand.index()].tail;
+            let knee = bones[knee.index()].head;
+            assert!(palm.0[1] > knee.0[1] && palm.distance(knee) < 0.28);
         }
     }
 

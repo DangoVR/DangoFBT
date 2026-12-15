@@ -106,6 +106,8 @@ impl Guide {
             Motion::Stand => GuideMotion::Stand,
             Motion::Step => GuideMotion::Step,
             Motion::Bend => GuideMotion::Bend,
+            Motion::ReachLeft => GuideMotion::ReachLeft,
+            Motion::ReachRight => GuideMotion::ReachRight,
             Motion::Heels => GuideMotion::Heels,
             Motion::Arms => GuideMotion::Arms,
             Motion::Lean => GuideMotion::Lean,

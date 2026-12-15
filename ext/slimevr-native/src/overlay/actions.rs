@@ -34,6 +34,7 @@ struct Countdown {
 }
 
 pub(super) struct Session {
+    pub(super) measurement: Option<guidance::Measurement>,
     attempt: u64,
     profile: ProfileEpoch,
     last_reset: Option<ResetFeedbackEvent>,
@@ -47,6 +48,7 @@ impl Session {
     pub(super) fn new(engine: &EngineHandle, attempt: u64) -> Self {
         let overview = engine.overview_snapshot();
         Self {
+            measurement: None,
             attempt,
             profile: overview.profile_epoch,
             last_reset: overview.last_reset,
@@ -55,6 +57,39 @@ impl Session {
             countdown: None,
             finish: None,
         }
+    }
+
+    pub(super) fn view(
+        &mut self,
+        engine: &EngineHandle,
+        status: &CalibrationStatusSnapshot,
+        now: Instant,
+    ) -> Option<Screen> {
+        if let Some(run) = self.measurement {
+            if guidance::active(status)
+                || guidance::Measurement::starting(status).is_some_and(|current| current != run)
+                || engine.overview_snapshot().profile_epoch != self.profile
+            {
+                return None;
+            }
+            if run.running(status) {
+                self.finish = None;
+            } else {
+                let dwell = self.finish.get_or_insert(ResultDwell {
+                    since: now,
+                    close_at_revision: None,
+                });
+                if now.duration_since(dwell.since) >= RESULT_DWELL {
+                    return None;
+                }
+            }
+            return Some(Screen::Measurement(run));
+        }
+        if guidance::Measurement::starting(status).is_some() {
+            return None;
+        }
+        let save = self.current(engine, status)?;
+        self.screen(status, save, now)
     }
 
     pub(super) fn current(
@@ -172,9 +207,24 @@ impl Session {
         click: Option<Click>,
         now: Instant,
     ) -> bool {
-        if self.current(engine, status).is_none()
-            || engine.latest_pose_age().is_none_or(|age| age >= EXPIRES)
-        {
+        if engine.latest_pose_age().is_none_or(|age| age >= EXPIRES) {
+            return false;
+        }
+        if let Some(run) = self.measurement {
+            let Some(click) = click else { return true };
+            let latest = engine.calibration_status();
+            if engine.overview_snapshot().profile_epoch != self.profile {
+                return false;
+            }
+            if run.running(&latest) != run.running(status) {
+                return true;
+            }
+            let Some(command) = run.command(&latest, click.action) else {
+                return click.action != Action::Exit;
+            };
+            return !apply(engine, command);
+        }
+        if self.current(engine, status).is_none() {
             return false;
         }
         let manual = Some(ResultDwell {
@@ -256,7 +306,7 @@ fn apply(engine: &EngineHandle, command: Command) -> bool {
         .submit_command(command)
         .and_then(|ticket| ticket.wait_blocking())
     {
-        Ok(CommandReceipt::Applied { .. }) => true,
+        Ok(CommandReceipt::Applied { .. } | CommandReceipt::JobStarted { .. }) => true,
         other => {
             engine.push_log(
                 LogLevel::Warn,

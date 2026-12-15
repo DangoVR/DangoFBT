@@ -1560,9 +1560,9 @@ fn autobone_status_json_serializes_ready_recording_and_failure_states() {
         epoch: Some(ProfileEpoch(3)),
         recording: Some(AutoBoneRecordingProgressSnapshot {
             sub_phase: AutoBoneRecordingSubPhase::Moving,
-            elapsed_secs: 8.5,
-            total_secs: 20.0,
-            progress_ratio: 0.425,
+            elapsed_secs: 33.5,
+            total_secs: 40.0,
+            progress_ratio: 0.8375,
             usable_frames: 400,
             hmd_excursion_m: 0.24,
             knee_excursion_deg: 36.0,
@@ -1584,6 +1584,8 @@ fn autobone_status_json_serializes_ready_recording_and_failure_states() {
     assert_eq!(rec_json["epoch"], json!(3));
     assert_eq!(rec_json["readiness"]["isReady"], json!(true));
     assert_eq!(rec_json["recording"]["subPhase"], "moving");
+    assert_eq!(rec_json["recording"]["cue"], "return");
+    assert_eq!(rec_json["recording"]["cueSeconds"], 3);
     assert_eq!(rec_json["recording"]["canFinishEarly"], json!(true));
 
     let base = SkeletonProportions::DEFAULT;

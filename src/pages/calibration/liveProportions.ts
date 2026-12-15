@@ -47,8 +47,12 @@ export interface AutoBoneReadiness {
   readonly isReady: boolean;
 }
 
+const AUTOBONE_CUES = ["startNeutral", "knees", "left", "right", "lower", "repeat", "return", "endNeutral"] as const;
+
 export interface AutoBoneRecordingProgress {
   readonly subPhase: AutoBoneRecordingSubPhase;
+  readonly cue: typeof AUTOBONE_CUES[number];
+  readonly cueSeconds: number;
   readonly elapsedSecs: number;
   readonly totalSecs: number;
   readonly progressRatio: number;
@@ -232,13 +236,18 @@ function parseAutoBoneState(raw: unknown): AutoBoneState | null {
   let recording: AutoBoneRecordingProgress | null = null;
   if (obj.recording && typeof obj.recording === "object") {
     const rec = obj.recording as Record<string, unknown>;
+    const cue = AUTOBONE_CUES.find((value) => value === rec.cue);
+    const cueSeconds = asFiniteNumber(rec.cueSeconds);
+    if (!cue || cueSeconds === null || !Number.isInteger(cueSeconds) || cueSeconds < 0) return null;
     const subPhase = typeof rec.subPhase === "string" && VALID_AUTOBONE_SUBPHASES.has(rec.subPhase as AutoBoneRecordingSubPhase)
       ? rec.subPhase as AutoBoneRecordingSubPhase
       : "startNeutral";
     recording = {
       subPhase,
+      cue,
+      cueSeconds,
       elapsedSecs: asFiniteNumber(rec.elapsedSecs) ?? 0,
-      totalSecs: asFiniteNumber(rec.totalSecs) ?? 20,
+      totalSecs: asFiniteNumber(rec.totalSecs) ?? 40,
       progressRatio: asFiniteNumber(rec.progressRatio) ?? 0,
       usableFrames: asFiniteNumber(rec.usableFrames) ?? 0,
       hmdExcursionMetres: asFiniteNumber(rec.hmdExcursionMetres) ?? 0,
@@ -613,6 +622,8 @@ function sameAutoBone(a: AutoBoneState | null, b: AutoBoneState | null): boolean
   if (a.recording && b.recording) {
     if (
       a.recording.subPhase !== b.recording.subPhase
+      || a.recording.cue !== b.recording.cue
+      || a.recording.cueSeconds !== b.recording.cueSeconds
       || a.recording.elapsedSecs !== b.recording.elapsedSecs
       || a.recording.totalSecs !== b.recording.totalSecs
       || a.recording.progressRatio !== b.recording.progressRatio

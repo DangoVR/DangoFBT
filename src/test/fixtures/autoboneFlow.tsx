@@ -62,6 +62,7 @@ const readyFlags = {
 
 function makeState(phase: AutoBoneState["phase"], opts?: { recording?: Partial<AutoBoneRecordingProgress>; failure?: AutoBoneState["failure"] }): AutoBoneState {
   const elapsedSecs = opts?.recording?.elapsedSecs ?? 1;
+  const totalSecs = opts?.recording?.totalSecs ?? 40;
   return {
     availability: "available",
     phase,
@@ -70,10 +71,12 @@ function makeState(phase: AutoBoneState["phase"], opts?: { recording?: Partial<A
     readiness: readyFlags,
     recording: phase === "recording"
       ? {
-          subPhase: elapsedSecs < 2 ? "startNeutral" : "moving",
+          subPhase: opts?.recording ? "moving" : "startNeutral",
+          cue: "startNeutral",
+          cueSeconds: 3,
           elapsedSecs,
-          totalSecs: 20,
-          progressRatio: elapsedSecs / 20,
+          totalSecs,
+          progressRatio: elapsedSecs / totalSecs,
           usableFrames: elapsedSecs * 40,
           hmdExcursionMetres: 0.01,
           kneeExcursionDeg: 2,
@@ -125,12 +128,18 @@ function AutoBoneFlowFixture() {
         })} />
         <Button testID="ab-set-idle" label="idle" onPress={() => state.set(makeState("idle"))} />
         <Button testID="ab-set-ready" label="ready" onPress={() => state.set(makeState("ready"))} />
-        <Button testID="ab-set-failed" label="failed" onPress={() => state.set(makeState("failed", { failure: "HmdTrackingUnstable" }))} />
-        <Button testID="ab-set-knees" label="knees" onPress={() => state.set(makeState("recording", { recording: { elapsedSecs: 3 } }))} />
-        <Button testID="ab-set-lower" label="lower" onPress={() => state.set(makeState("recording", { recording: { elapsedSecs: 5, kneeExcursionDeg: 25 } }))} />
-        <Button testID="ab-set-lean" label="lean" onPress={() => state.set(makeState("recording", { recording: { elapsedSecs: 8, kneeExcursionDeg: 32, hmdExcursionMetres: 0.23 } }))} />
-        <Button testID="ab-set-return" label="return" onPress={() => state.set(makeState("recording", { recording: { elapsedSecs: 16, kneeExcursionDeg: 32, hmdExcursionMetres: 0.23 } }))} />
-        <Button testID="ab-set-early" label="early" onPress={() => state.set(makeState("recording", { recording: { elapsedSecs: 17, kneeExcursionDeg: 32, hmdExcursionMetres: 0.23, canFinishEarly: true } }))} />
+        <Button testID="ab-set-failed" label="failed" onPress={() => state.set(makeState("failed"))} />
+        <Button testID="ab-set-lost" label="lost" onPress={() => state.set({
+          ...makeState("failed", { failure: "HmdTrackingUnstable" }),
+          readiness: { ...readyFlags, hasHeadPosition: false, isReady: false },
+        })} />
+        <Button testID="ab-set-knees" label="knees" onPress={() => state.set(makeState("recording", { recording: { cue: "knees", cueSeconds: 8, elapsedSecs: 4 } }))} />
+        <Button testID="ab-set-left" label="left" onPress={() => state.set(makeState("recording", { recording: { cue: "left", cueSeconds: 6, elapsedSecs: 12 } }))} />
+        <Button testID="ab-set-right" label="right" onPress={() => state.set(makeState("recording", { recording: { cue: "right", cueSeconds: 5, elapsedSecs: 19 } }))} />
+        <Button testID="ab-set-lower" label="lower" onPress={() => state.set(makeState("recording", { recording: { cue: "lower", cueSeconds: 8, elapsedSecs: 24 } }))} />
+        <Button testID="ab-set-repeat" label="repeat" onPress={() => state.set(makeState("recording", { recording: { cue: "repeat", cueSeconds: 4, elapsedSecs: 28, kneeExcursionDeg: 32, hmdExcursionMetres: 0.23 } }))} />
+        <Button testID="ab-set-return" label="return" onPress={() => state.set(makeState("recording", { recording: { cue: "return", cueSeconds: 4, elapsedSecs: 32, kneeExcursionDeg: 32, hmdExcursionMetres: 0.23, canFinishEarly: true } }))} />
+        <Button testID="ab-set-processing" label="processing" onPress={() => state.set(makeState("processing"))} />
       </View>
       <View testID="ab-last-action" class="min-h-0 flex-1">
         <BodyProportionsAutoPage
@@ -144,7 +153,10 @@ function AutoBoneFlowFixture() {
           }}
           onFinishAutoBone={async (jobId) => {
             lastLog.set(`finish:${jobId}`);
-            state.set(makeState("processing"));
+            state.set(makeState("recording", { recording: {
+              subPhase: "endNeutral", cue: "endNeutral", cueSeconds: 4, elapsedSecs: 32, totalSecs: 36,
+              kneeExcursionDeg: 32, hmdExcursionMetres: 0.23,
+            } }));
           }}
           onCancelAutoBone={async (jobId) => {
             lastLog.set(`cancel:${jobId}`);

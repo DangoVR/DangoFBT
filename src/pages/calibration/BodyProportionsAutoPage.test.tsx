@@ -27,8 +27,10 @@ function makeRawAutoBone(phase: "idle" | "recording" | "processing" | "ready" | 
     recording: phase === "recording"
       ? {
           subPhase: "moving",
-          elapsedSecs: 6.0,
-          totalSecs: 20.0,
+          cue: "left",
+          cueSeconds: 6,
+          elapsedSecs: 12.0,
+          totalSecs: 40.0,
           progressRatio: 0.3,
           usableFrames: 250,
           hmdExcursionMetres: 0.22,
@@ -64,10 +66,19 @@ function makeRawAutoBone(phase: "idle" | "recording" | "processing" | "ready" | 
   };
 }
 
+test("AutoBone rejects missing or invalid recording cues instead of guessing a movement", () => {
+  const raw = makeRawAutoBone("recording");
+  for (const fields of [{ cue: undefined }, { cue: "moving" }, { cueSeconds: undefined }, { cueSeconds: 1.5 }, { cueSeconds: -1 }]) {
+    const autobone = { ...raw, recording: { ...raw.recording, ...fields } };
+    expect(parseUserProportionsSnapshot({ autobone })?.autobone).toBeNull();
+  }
+});
+
 test("createLiveProportionsAdapter parses autobone snapshots, preserves reference equality, and forwards actions", async () => {
   const calls: string[] = [];
   let currentPhase: "idle" | "recording" | "processing" | "ready" | "failed" = "idle";
   let currentStep = 0;
+  const recording = makeRawAutoBone("recording").recording!;
 
   const buildPayload = () => ({
     eyeHeightMetres: 1.59,
@@ -76,7 +87,7 @@ test("createLiveProportionsAdapter parses autobone snapshots, preserves referenc
     measurements: [{ bone: "NECK", metres: 0.10, minMetres: 0.02, maxMetres: 0.30 }],
     heightCalibration: { status: "None" },
     stepMounting: { status: "None" },
-    autobone: makeRawAutoBone(currentPhase, currentStep),
+    autobone: { ...makeRawAutoBone(currentPhase, currentStep), recording: currentPhase === "recording" ? recording : null },
   });
 
   const parsed = parseUserProportionsSnapshot(buildPayload());
@@ -120,6 +131,14 @@ test("createLiveProportionsAdapter parses autobone snapshots, preserves referenc
 
   await handle.onStartAutoBone({ preserveUserHeight: false, epoch: 7 });
   expect(handle.autobone()?.phase).toBe("recording");
+  expect(handle.autobone()?.recording?.cue).toBe("left");
+  expect(handle.autobone()?.recording?.cueSeconds).toBe(6);
+  recording.cueSeconds = 5;
+  handle.refresh();
+  expect(handle.autobone()?.recording?.cueSeconds).toBe(5);
+  recording.cue = "right";
+  handle.refresh();
+  expect(handle.autobone()?.recording?.cue).toBe("right");
   await handle.onFinishAutoBone(11);
   expect(handle.autobone()?.phase).toBe("processing");
   expect(handle.autobone()?.processing?.step).toBe(5);
@@ -141,6 +160,7 @@ test("BodyProportionsAutoPage drives idle, recording, processing, ready, apply, 
     width: 960,
     height: 820,
     platform: "linux",
+    reducedMotion: true,
   });
 
   await app.waitFor("id:autobone-start");
@@ -159,20 +179,30 @@ test("BodyProportionsAutoPage drives idle, recording, processing, ready, apply, 
   expect(app.accessibility("id:ab-log-probe")?.name).toBe("start:false:5");
 
   await app.waitFor("text:calibration-autobone-recording-phase-startNeutral");
-  await app.press("id:ab-set-knees");
-  await app.waitFor("text:calibration-autobone-recording-knees");
-  await app.press("id:ab-set-lower");
-  await app.waitFor("text:calibration-autobone-recording-lower");
-  await app.press("id:ab-set-lean");
-  await app.waitFor("text:calibration-autobone-recording-phase-moving");
-  await app.press("id:ab-set-return");
-  await app.waitFor("text:calibration-autobone-recording-return");
+  await app.waitFor("id:motion-guide-keyframes-Stand");
+  await app.waitFor("text:calibration-autobone-cue-timer:seconds=3");
   expect(app.accessibility("id:autobone-finish")?.disabled).toBe(true);
-  await app.press("id:ab-set-early");
-  await app.wait(60);
+  for (const [cue, motion, seconds] of [
+    ["knees", "Bend", 8],
+    ["left", "ReachLeft", 6],
+    ["right", "ReachRight", 5],
+    ["lower", "Bend", 8],
+    ["repeat", "Bend", 4],
+    ["return", "Stand", 4],
+  ]) {
+    await app.press(`id:ab-set-${cue}`);
+    await app.waitFor(`text:calibration-autobone-recording-${cue}`);
+    await app.waitFor(`text:calibration-autobone-cue-timer:seconds=${seconds}`);
+    await app.waitFor(`id:motion-guide-keyframes-${motion}`);
+  }
+  await app.waitFor("text:calibration-autobone-recording-timer:elapsed=32.0,total=40");
   expect(app.accessibility("id:autobone-finish")?.disabled).toBe(false);
   await app.press("id:autobone-finish");
-  await app.waitFor("id:autobone-cancel");
+  await app.waitFor("text:calibration-autobone-recording-phase-endNeutral");
+  await app.waitFor("text:calibration-autobone-recording-timer:elapsed=32.0,total=36");
+  expect(app.accessibility("id:autobone-finish")?.disabled).toBe(true);
+  await app.press("id:ab-set-processing");
+  await app.waitFor("text:calibration-autobone-processing-title");
   expect(app.accessibility("id:ab-log-probe")?.name).toBe("finish:42");
 
   // Transition to Ready -> apply -> Applied feedback.
@@ -184,9 +214,16 @@ test("BodyProportionsAutoPage drives idle, recording, processing, ready, apply, 
   await app.waitFor("id:autobone-start");
   expect(app.accessibility("id:ab-log-probe")?.name).toBe("apply:42:5");
 
-  // Failed state -> Dismiss back to Idle.
+  await app.waitFor("text:calibration-autobone-applied");
   await app.press("id:ab-set-failed");
-  await app.waitFor("id:autobone-dismiss");
+  await app.waitFor("text:calibration-autobone-failure-InsufficientMovement");
+  expect(app.shows("text:calibration-autobone-applied")).toBe(false);
+  await app.press("id:autobone-retry");
+  await app.waitFor("text:calibration-autobone-recording-phase-startNeutral");
+  expect(app.accessibility("id:ab-log-probe")?.name).toBe("start:false:5");
+  await app.press("id:ab-set-lost");
+  await app.waitFor("text:calibration-autobone-failure-HmdTrackingUnstable");
+  expect(app.accessibility("id:autobone-retry")?.disabled).toBe(true);
   await app.press("id:autobone-dismiss");
   await app.waitFor("id:autobone-start");
   expect(app.accessibility("id:ab-log-probe")?.name).toBe("cancel:42");

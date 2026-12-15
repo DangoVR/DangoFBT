@@ -32,6 +32,7 @@ fn completed() -> (Session, CalibrationStatusSnapshot) {
         autobone: Default::default(),
     };
     let session = Session {
+        measurement: None,
         attempt: 1,
         profile: ProfileEpoch(1),
         last_reset: None,

@@ -3,7 +3,7 @@ use std::mem::{offset_of, size_of};
 use std::path::Path;
 use std::time::Duration;
 
-use super::{PANEL_WIDTH, PANEL_Y, PANEL_Z, STANDING, Slot};
+use super::{PANEL_WIDTH, PANEL_Z, STANDING, Slot};
 use crate::pointer::{HEIGHT, Ray, WIDTH};
 
 const PANEL_HEIGHT: f32 = PANEL_WIDTH * HEIGHT as f32 / WIDTH as f32;
@@ -126,7 +126,7 @@ impl Input {
         })
     }
 
-    pub(super) fn sample(&self, head: &TrackedPose) -> Option<[Option<Ray>; 2]> {
+    pub(super) fn sample(&self, head: &TrackedPose, panel_y: f32) -> Option<[Option<Ray>; 2]> {
         if !head.valid || !head.connected {
             return None;
         }
@@ -159,22 +159,22 @@ impl Input {
                     return None;
                 }
             }
-            ray(&head.transform, &aim, &click)
+            ray(&head.transform, &aim, &click, panel_y)
         }))
     }
 }
 
-fn ray(head: &Matrix, aim: &PoseAction, click: &Digital) -> Option<Ray> {
+fn ray(head: &Matrix, aim: &PoseAction, click: &Digital, panel_y: f32) -> Option<Ray> {
     if !aim.active || !aim.pose.valid || !aim.pose.connected || !click.active {
         return None;
     }
     Some(Ray {
-        point: project(head, &aim.pose.transform),
+        point: project(head, &aim.pose.transform, panel_y),
         down: click.down,
     })
 }
 
-fn project(head: &Matrix, tip: &Matrix) -> Option<[f32; 2]> {
+fn project(head: &Matrix, tip: &Matrix, panel_y: f32) -> Option<[f32; 2]> {
     // Invert the rigid HMD transform by projecting onto its basis columns. Tip points down -Z.
     let local = |axis: usize| {
         let mut origin = 0.0;
@@ -193,12 +193,13 @@ fn project(head: &Matrix, tip: &Matrix) -> Option<[f32; 2]> {
     let (x, dx) = local(0);
     let (y, dy) = local(1);
     let u = 0.5 + (x + distance * dx) / PANEL_WIDTH;
-    let v = 0.5 - (y + distance * dy - PANEL_Y) / PANEL_HEIGHT;
+    let v = 0.5 - (y + distance * dy - panel_y) / PANEL_HEIGHT;
     ((0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v)).then_some([u, v])
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::{CENTER_Y, PANEL_Y};
     use super::*;
 
     // Facing world -X with a translated tracking origin.
@@ -207,6 +208,19 @@ mod tests {
         [0.0, 1.0, 0.0, 1.6],
         [-1.0, 0.0, 0.0, 3.0],
     ];
+
+    #[test]
+    fn centered_panel_tracks_the_gaze_axis_and_trigger() {
+        let [u, v] = project(&HEAD, &HEAD, CENTER_Y).unwrap();
+        assert!((u - 0.5).abs() < 0.001);
+        assert!((v * HEIGHT as f32 - (crate::pointer::HEADROOM + 250) as f32).abs() < 0.5);
+        let mut tip = HEAD;
+        tip[1][3] -= 0.115;
+        let [u, v] = project(&HEAD, &tip, CENTER_Y).unwrap();
+        let [left, top, right, bottom] = crate::pointer::bounds(0, 1);
+        assert!((left..right).contains(&(u * WIDTH as f32)));
+        assert!((top..bottom).contains(&(v * HEIGHT as f32)));
+    }
 
     #[test]
     fn original_lower_right_aim_still_clicks_exit() {
@@ -219,7 +233,7 @@ mod tests {
         tip[2][3] = 2.716667;
         tip[0][2] = 0.9961;
         tip[1][2] = 0.0882;
-        let point = project(&HEAD, &tip);
+        let point = project(&HEAD, &tip, PANEL_Y);
         let [u, v] = point.unwrap();
         assert!((u - 0.75).abs() < 0.001);
         assert!((v * HEIGHT as f32 - 735.0).abs() < 0.5);
@@ -234,10 +248,10 @@ mod tests {
         assert_eq!(sample(false).1, Some(Action::Exit));
 
         tip[0][2] = -1.0;
-        assert!(project(&HEAD, &tip).is_none());
+        assert!(project(&HEAD, &tip, PANEL_Y).is_none());
         tip[0][2] = 1.0;
         tip[0][3] = 0.4;
-        assert!(project(&HEAD, &tip).is_none());
+        assert!(project(&HEAD, &tip, PANEL_Y).is_none());
     }
 
     #[test]
@@ -258,13 +272,13 @@ mod tests {
             ..Default::default()
         };
         aim.pose.transform[1][3] = 1.9;
-        let miss = ray(&HEAD, &aim, &click).unwrap();
+        let miss = ray(&HEAD, &aim, &click, PANEL_Y).unwrap();
         assert!(miss.down && miss.point.is_none());
         click.active = false;
         click.down = false;
-        assert!(ray(&HEAD, &aim, &click).is_none());
+        assert!(ray(&HEAD, &aim, &click, PANEL_Y).is_none());
         click.active = true;
         aim.pose.valid = false;
-        assert!(ray(&HEAD, &aim, &click).is_none());
+        assert!(ray(&HEAD, &aim, &click, PANEL_Y).is_none());
     }
 }
