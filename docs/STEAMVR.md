@@ -8,6 +8,20 @@ On Windows and native Linux, registering `dangofbt` removes old `slimevr_rust` r
 
 The Windows uninstaller restores the SlimeVR driver. For manual removal, use `unregister` with `-RestoreOfficial` or `--restore-official`. If you manage the SlimeVR driver's enabled state separately, pass `-KeepOfficialEnabled` or `--keep-official-enabled` when registering. Enabling both drivers can produce duplicate trackers.
 
+## Guided calibration in a headset on Windows
+
+Start SteamVR and open DangoFBT. Under **Settings → Resets**, choose **Step mounting → Guided**. Clear space for a step, do a full reset and start mounting calibration. Keep facing forward. The text follows the headset, so you can close the dashboard and minimize DangoFBT. Wait for the movement cue before moving. Guided instructions explain each motion and how to check the result.
+
+Only Guided uses the overlay. It takes no controller input. Cancelling removes the prompt. Results stay visible for five seconds. If the prompt disappears, stop moving and check the desktop before continuing. Losing the overlay does not cancel calibration.
+
+To check placement without starting a calibration, run this in PowerShell from the packaged app folder with SteamVR running. The sample disappears after ten seconds.
+
+```powershell
+.\dangofbt-overlay.exe --show "DangoFBT" "Can you read this with the dashboard closed?"
+```
+
+For a font and transparency check without SteamVR, use `.\dangofbt-overlay.exe --preview cue.png "DangoFBT" "保持静止"`. This writes a PNG from the same renderer on the default adapter. It does not test headset placement or compositor blending.
+
 ## Using VRChat OSC with SteamVR
 
 Leave **Receive avatar information** on and **OSC trackers** off in **Settings → VRChat OSC** to use SteamVR trackers and see VRChat's avatar ID and eye height. Enable OSC in VRChat's Action Menu. If the avatar was already loaded, its ID may not appear until VRChat sends another change event.
