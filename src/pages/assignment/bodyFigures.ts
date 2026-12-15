@@ -69,15 +69,15 @@ const handRegions = (side: Side): readonly Region[] => [
 ];
 
 const footRegions = (side: Side): readonly Region[] => [
-  { id: "foot", label: `body_part-${side.toUpperCase()}_FOOT`, side, points: [point(`${side}Foot`, 52, 136)] },
+  { id: "foot", label: `body_part-${side.toUpperCase()}_FOOT`, side, points: [point(`${side}Foot`, 45, 144)] },
   { id: "toes", label: "onboarding-assign_trackers-tab-toes", side, points: [
-    point(`${side}BigToe`, 23, 238), point(`${side}IndexToe`, 46, 238), point(`${side}MiddleToe`, 63, 232),
-    point(`${side}RingToe`, 78, 224), point(`${side}LittleToe`, 91, 210),
+    point(`${side}BigToe`, 22, 218), point(`${side}IndexToe`, 40, 218), point(`${side}MiddleToe`, 54, 214),
+    point(`${side}RingToe`, 66, 208), point(`${side}LittleToe`, 76, 200),
   ] },
 ];
 
 export const figures = {
   body: { src: body, width: 182, height: 392, regions: [...center, ...right, ...left] },
   fingers: { src: hand, width: 262, height: 428, regions: { Left: handRegions("Left"), Right: handRegions("Right") } },
-  toes: { src: foot, width: 105, height: 260, regions: { Left: footRegions("Left"), Right: footRegions("Right") } },
+  toes: { src: foot, width: 90, height: 240, regions: { Left: footRegions("Left"), Right: footRegions("Right") } },
 };
