@@ -44,13 +44,13 @@ To test both hands without changing calibration, pipe a sample panel to `--show`
 
 You can use finger sensors while holding a compatible controller, use a glove on its own, or do one of each. The bundled driver switches each hand independently when a controller connects or disconnects.
 
-1. Assign a wrist tracker and at least one finger sensor on the same side. Run **Full Reset**. For pose mounting, use **Fingers** within two minutes. **Toes** is a separate action and does not change foot mounting.
-2. Open **Glove calibration** on Home or in VR Mode. Hold your fingers straight through the first countdown, then make a fist for the second. The fit uses the wrist as its reference. Repeat after moving the sensors. Clearing the fit restores the standard finger response.
-3. Turn off controller tracking fallback. In **Settings → Bone Routing → Arms**, enable **SteamVR / Monado** for **Left hand** or **Right hand** and confirm. The fingers follow their hand. Do not enable a separate tracker for each joint.
+1. Check that your tracked controller or wrist IMU is assigned to the correct hand. Assign at least one finger sensor on that side. Run **Full Reset**. For pose mounting, use **Fingers** within two minutes. **Toes** is a separate action and does not change foot mounting.
+2. Open **Glove calibration** on Home or in VR Mode. Hold your fingers straight through the first countdown, then make a fist for the second. A tracked controller takes priority as the wrist reference. Keep the same reference through both captures. Repeat after moving the sensors or changing the reference. Clearing the fit restores the standard finger response.
+3. In **Settings → Bone Routing → Arms**, enable **SteamVR / Monado** for **Left hand** or **Right hand** and confirm. You can do this with automatic routing and **Controller Tracking Fallback** enabled. The fingers follow their hand. Do not enable a separate tracker for each joint.
 
 ### Choosing sensor positions
 
-**One IMU per finger:** Start with the middle segment of each long finger (**Intermediate**) and the thumb segment between the palm and tip (**Proximal**). With a wrist IMU, that takes six trackers per hand. Assign each sensor to the segment it actually sits on. DangoFBT estimates the other two segments from the bend relative to the wrist. The fingers spread at the base, and the calibrated thumb turns toward the palm as you close your hand.
+**One IMU per finger:** Start with the middle segment of each long finger (**Intermediate**) and the thumb segment between the palm and tip (**Proximal**). That takes five IMUs per hand with a controller, or six with a wrist IMU instead. Assign each sensor to the segment it actually sits on. DangoFBT estimates the other two segments from the bend relative to the wrist. The fingers spread at the base, and the calibrated thumb turns toward the palm as you close your hand.
 
 **Two IMUs per finger:** Add a second sensor to the segment you need to move independently. For example, a sensor on the tip (**Distal**) distinguishes a bent fingertip from a straight one at the same knuckle angle. You can add it to just the thumb and index finger. Repeat glove calibration after changing the layout. Both measured segments guide the missing one. If a sensor stops sending rotations for more than 200 ms, the remaining sensor drives the estimate until updates resume.
 
@@ -58,9 +58,18 @@ You can use finger sensors while holding a compatible controller, use a glove on
 
 **With a controller**, DangoFBT combines the measured rotations with the controller's [31-bone skeleton](https://github.com/ValveSoftware/openvr/wiki/Hand-Skeleton). Missing joints use controller data first. If a measured segment would have to bend or twist beyond its joint limit, the driver adjusts the unmeasured joints leading to it on that finger. The controller keeps its position, wrist pose, buttons, sticks, vibration and tracking level. Pausing, removing the route or losing the last finger sensor releases the skeleton back to the controller.
 
-Mixed tracking requires a Windows or Linux x64 controller driver that registers a hand skeleton through OpenVR `IVRDriverInput_003` or `_004` after the DangoFBT driver loads. If `vrserver.txt` reports **No left controller skeleton registered** or **No right controller skeleton registered**, try starting SteamVR with the controller off, then turn it on. A controller without a compatible skeleton keeps its original input. Turn it off to use the standalone glove.
+Mixed tracking requires a Windows or Linux x64 controller driver that registers a hand skeleton through OpenVR `IVRDriverInput_003` or `_004` after the DangoFBT driver loads. If `vrserver.txt` reports **No left controller skeleton registered** or **No right controller skeleton registered**, try starting SteamVR with the controller off, then turn it on. A controller without a compatible skeleton keeps its original input.
 
 **Without a controller**, DangoFBT supplies a virtual hand. One or two IMUs per finger give **Partial** tracking. **Full** requires live rotations from the wrist IMU and all 15 finger segments on that hand. A stale or missing segment drops the hand to Partial. If all finger data stops, the virtual skeleton disconnects.
+
+### Controller tracking fallback
+
+With **Controller Tracking Fallback** on, losing optical tracking and disconnecting a controller have different effects:
+
+- **Controller connected but out of view:** Fingers calibrated against the controller use the last known alignment with the wrist IMU, or the forearm IMU if the wrist is unavailable. Without either reference, those joints return to controller input until tracking recovers.
+- **Controller position:** Finger sensors alone cannot recover position. Upper-arm and forearm IMUs without a wrist IMU provide short occlusion support for up to 250 ms with just the headset as a reference, or 500 ms with a torso IMU. Add a wrist IMU for full arm fallback.
+- **Controller disconnected:** A virtual hand takes over only if a wrist IMU and at least one finger sensor are live on that side. Without a wrist IMU, finger output on that side waits for the controller to reconnect.
+- **Controller reconnected:** The virtual hand steps aside and finger tracking returns to the controller. The other hand keeps its own input source.
 
 ### VRChat finger tracking
 
