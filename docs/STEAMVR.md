@@ -8,11 +8,20 @@ On Windows and native Linux, registering `dangofbt` removes old `slimevr_rust` r
 
 The Windows uninstaller restores the SlimeVR driver. For manual removal, use `unregister` with `-RestoreOfficial` or `--restore-official`. If you manage the SlimeVR driver's enabled state separately, pass `-KeepOfficialEnabled` or `--keep-official-enabled` when registering. Enabling both drivers can produce duplicate trackers.
 
+## Measure height and fine-tune proportions in SteamVR
+
+On Windows, start SteamVR and open **VR Mode** in DangoFBT. Choose **Height** or **AutoBone** and start the measurement. The instructions follow the center of your view, even with the dashboard closed.
+
+- **Height:** Point one tracked controller down and rest its tip on the floor. Wait for the cue to stand up. Rise slowly, look straight ahead and hold still for a second. Check the result before fine-tuning. Scaling to a new height replaces custom lengths.
+- **AutoBone:** Keep both heels down. Follow the 40-second routine and the countdown for each movement. Review the estimated lengths in DangoFBT before applying them.
+
+Aim either controller at **Cancel** and release the trigger to stop. If the measurement fails, the panel shows the reason and offers **Try again** when the devices are ready.
+
 ## Guided calibration in a headset on Windows
 
 Start SteamVR and open DangoFBT. Under **Settings → Resets**, choose **Step mounting → Guided**. Clear space for a step, do a full reset and start mounting calibration. Keep facing forward. The text follows the headset, so you can close the dashboard and minimize DangoFBT. Wait for the movement cue before moving. Guided instructions explain each motion and how to check the result.
 
-Only Guided opens the panel. The 3D example plays once and holds a key pose. With Windows animations off, it shows that pose immediately. No controller input is needed to follow the instructions.
+For step mounting, only Guided opens the panel. Its instructions sit below eye level so you can see where to step. The 3D example plays once and holds a key pose. With Windows animations off, it shows that pose immediately. No controller input is needed to follow the instructions.
 
 Point either controller at a button. Press and release the trigger while the same button is highlighted. Moving off the button cancels the press. The game can also receive the trigger, so use the controls when it is safe to do so.
 
