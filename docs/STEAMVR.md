@@ -12,7 +12,7 @@ The Windows uninstaller restores the SlimeVR driver. For manual removal, use `un
 
 On Windows, start SteamVR and open **VR Mode** in DangoFBT. Choose **Height** or **AutoBone** and start the measurement. The instructions follow the center of your view, even with the dashboard closed.
 
-- **Height:** Point one tracked controller down and rest its tip on the floor. Wait for the cue to stand up. Rise slowly, look straight ahead and hold still for a second. Check the result before fine-tuning. Scaling to a new height replaces custom lengths.
+- **Height:** Rest either controller on the floor for half a second, flat or tip down. Keep it in view of the headset cameras if they track your controllers. When the picture changes, stand up slowly, look straight ahead and hold still for a second. If the picture never changes, check the floor level in SteamVR and make sure the controller stays tracked near the floor. Scaling to a new height replaces custom lengths.
 - **AutoBone:** Keep both heels down. Follow the 40-second routine and the countdown for each movement. Review the estimated lengths in DangoFBT before applying them.
 
 Aim either controller at **Cancel** and release the trigger to stop. If the measurement fails, the panel shows the reason and offers **Try again** when the devices are ready.
