@@ -1,7 +1,8 @@
 use slimevr_overlay::{Action, Button};
 
 pub(crate) const WIDTH: u32 = 1600;
-pub(crate) const HEIGHT: u32 = 500;
+pub(crate) const HEADROOM: u32 = 360;
+pub(crate) const HEIGHT: u32 = 500 + HEADROOM;
 const BUTTON_WIDTH: f32 = 456.0;
 const GAP: f32 = 32.0;
 
@@ -9,7 +10,8 @@ const GAP: f32 = 32.0;
 pub(super) fn bounds(index: usize, count: usize) -> [f32; 4] {
     let stride = BUTTON_WIDTH + GAP;
     let left = (WIDTH as f32 - stride * count as f32 + GAP) * 0.5 + stride * index as f32;
-    [left, 362.0, left + BUTTON_WIDTH, 464.0]
+    let offset = HEADROOM as f32;
+    [left, offset + 362.0, left + BUTTON_WIDTH, offset + 464.0]
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -93,7 +95,7 @@ mod tests {
 
     fn aim(x: f32, down: bool) -> Ray {
         Ray {
-            point: Some([x, 0.8]),
+            point: Some([x, (HEADROOM + 400) as f32 / HEIGHT as f32]),
             down,
         }
     }

@@ -120,10 +120,10 @@ impl Guide {
             };
         }
         let viewport = D3D11_VIEWPORT {
-            TopLeftX: 24.0,
-            TopLeftY: 18.0,
-            Width: 360.0,
-            Height: 360.0,
+            TopLeftX: -136.0,
+            TopLeftY: 36.0,
+            Width: 720.0,
+            Height: 720.0,
             MinDepth: 0.0,
             MaxDepth: 1.0,
         };

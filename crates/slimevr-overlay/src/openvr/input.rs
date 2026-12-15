@@ -209,15 +209,30 @@ mod tests {
     ];
 
     #[test]
-    fn tip_projects_into_lower_right_of_head_relative_panel() {
+    fn original_lower_right_aim_still_clicks_exit() {
+        use crate::pointer::Pointer;
+        use slimevr_overlay::{Action, Button};
+
         let mut tip = HEAD;
         tip[0][3] = 1.5;
         tip[1][3] = 1.3;
         tip[2][3] = 2.716667;
         tip[0][2] = 0.9961;
         tip[1][2] = 0.0882;
-        let [u, v] = project(&HEAD, &tip).unwrap();
-        assert!((u - 0.75).abs() < 0.001 && (v - 0.75).abs() < 0.001);
+        let point = project(&HEAD, &tip);
+        let [u, v] = point.unwrap();
+        assert!((u - 0.75).abs() < 0.001);
+        assert!((v * HEIGHT as f32 - 735.0).abs() < 0.5);
+        let buttons = [Action::Retry, Action::FullReset, Action::Exit].map(|action| Button {
+            action,
+            label: String::new(),
+        });
+        let mut pointer = Pointer::default();
+        let mut sample = |down| pointer.sample([Some(Ray { point, down }), None], &buttons);
+        sample(false);
+        sample(true);
+        assert_eq!(sample(false).1, Some(Action::Exit));
+
         tip[0][2] = -1.0;
         assert!(project(&HEAD, &tip).is_none());
         tip[0][2] = 1.0;
@@ -242,6 +257,7 @@ mod tests {
             down: true,
             ..Default::default()
         };
+        aim.pose.transform[1][3] = 1.9;
         let miss = ray(&HEAD, &aim, &click).unwrap();
         assert!(miss.down && miss.point.is_none());
         click.active = false;

@@ -9,7 +9,7 @@ use windows::core::{Interface, Owned, PCSTR, PCWSTR};
 
 mod input;
 
-use crate::pointer::Ray;
+use crate::pointer::{HEADROOM, Ray, WIDTH};
 use input::{Input, TrackedPose};
 
 const VR_APPLICATION_OVERLAY: i32 = 2;
@@ -17,7 +17,7 @@ const VR_EVENT_QUIT: u32 = 700;
 const HMD: u32 = 0;
 const STANDING: i32 = 1;
 const PANEL_WIDTH: f32 = 1.133_333;
-const PANEL_Y: f32 = -0.30;
+const PANEL_Y: f32 = -0.30 + 0.5 * PANEL_WIDTH * HEADROOM as f32 / WIDTH as f32;
 const PANEL_Z: f32 = -1.50;
 const INPUT_NONE: i32 = 0;
 const IS_PREMULTIPLIED: i32 = 1 << 21;

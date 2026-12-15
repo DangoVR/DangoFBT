@@ -12,8 +12,9 @@ use windows::core::{Interface, w};
 use windows_numerics::Vector2;
 
 use crate::guide::Guide;
-use crate::pointer::{Cursor, HEIGHT, WIDTH, bounds};
+use crate::pointer::{Cursor, HEADROOM, HEIGHT, WIDTH, bounds};
 
+pub(super) const GUIDE_RIGHT: u32 = 480;
 const TEXT_WIDTH: f32 = 1080.0;
 const TEXT_HEIGHT: f32 = 282.0;
 const GAP: f32 = 12.0;
@@ -184,7 +185,7 @@ impl Renderer {
         } = &self.frames[slot];
         let text = &scene.text;
         let plain = scene.buttons.is_empty() && scene.motion.is_none();
-        let center_y = if plain { HEIGHT as f32 / 2.0 } else { 185.0 };
+        let center_y = HEADROOM as f32 + if plain { 250.0 } else { 185.0 };
         let top = center_y - text.height * 0.5;
         let panel = if plain {
             rounded(
@@ -197,7 +198,10 @@ impl Renderer {
                 32.0,
             )
         } else {
-            rounded([12.0, 10.0, 1588.0, 490.0], 36.0)
+            rounded(
+                [12.0, HEADROOM as f32 + 10.0, 1588.0, HEIGHT as f32 - 10.0],
+                36.0,
+            )
         };
         // SAFETY: The D2D target is idle before the guide writes the same D3D11 surface.
         unsafe {
@@ -205,6 +209,26 @@ impl Renderer {
             target.Clear(None);
             brush.SetColor(&CANVAS);
             target.FillRoundedRectangle(&panel, brush);
+            if scene.motion.is_some() {
+                // Replace the top-left corner rather than blending two translucent fills.
+                let cap = rounded(
+                    [
+                        panel.rect.left,
+                        10.0,
+                        GUIDE_RIGHT as f32,
+                        panel.rect.top + 2.0 * panel.radiusY,
+                    ],
+                    panel.radiusX,
+                );
+                let clip = D2D_RECT_F {
+                    bottom: panel.rect.top + panel.radiusY,
+                    ..cap.rect
+                };
+                target.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
+                target.Clear(None);
+                target.FillRoundedRectangle(&cap, brush);
+                target.PopAxisAlignedClip();
+            }
             let mut origin = Vector2 {
                 X: (WIDTH as f32 - text.width) * 0.5
                     + if scene.motion.is_some() { 176.0 } else { 0.0 },
