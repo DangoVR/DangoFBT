@@ -433,7 +433,9 @@ pub(super) fn impute(inputs: &mut [InputSample; BONE_COUNT], options: &SkeletonO
         inherit(inputs, bone, source);
     }
     impute_arms(inputs);
-    impute_fingers(inputs);
+    for hand in [Bone::LeftHand, Bone::RightHand] {
+        super::fingers::impute_hand_fingers(inputs, hand);
+    }
     impute_toes(inputs);
     if options.enforce_constraints {
         super::kinematics::constrain_observations(inputs, options.constraint_mode);
@@ -879,52 +881,6 @@ fn impute_arms(inputs: &mut [InputSample; BONE_COUNT]) {
                     })
                 });
             }
-        }
-    }
-}
-
-fn impute_fingers(inputs: &mut [InputSample; BONE_COUNT]) {
-    for hand in [Bone::LeftHand, Bone::RightHand] {
-        impute_hand_fingers(inputs, hand);
-    }
-}
-
-pub(super) fn impute_hand_fingers(inputs: &mut [InputSample; BONE_COUNT], hand: Bone) {
-    use super::glove::{CURL, curl_axis};
-    const SIDE: [f32; 3] = [1.0, 1.04, 1.10];
-    const ORDER: [[usize; 2]; 3] = [[1, 2], [2, 0], [1, 0]];
-    let hand_rotation = inputs[hand.index()].rotation;
-    for (finger, &proximal) in hand.children().iter().enumerate() {
-        let axis = curl_axis(hand, finger == 0);
-        let intermediate = proximal.children()[0];
-        let distal = intermediate.children()[0];
-        let chain = [proximal, intermediate, distal];
-        for (i, bone) in chain.into_iter().enumerate() {
-            if inputs[bone.index()].rotation_active {
-                continue;
-            }
-            let other = ORDER[i]
-                .into_iter()
-                .find(|&j| inputs[chain[j].index()].rotation_active);
-            inputs[bone.index()].rotation = if let Some(j) = other {
-                let target = inputs[chain[j].index()].rotation;
-                let local = hand_rotation.inverse() * target;
-                let [x, y, z, w] = local.xyzw();
-                let bend = Vector::new(x, y, z).dot(axis) * w;
-                if bend < 0.0 {
-                    hand_rotation.slerp(target, SIDE[i] / SIDE[j])
-                } else {
-                    blend_swing_twist(
-                        hand_rotation,
-                        target,
-                        axis,
-                        CURL[i] / CURL[j],
-                        SIDE[i] / SIDE[j],
-                    )
-                }
-            } else {
-                hand_rotation * super::LocalRotation::from_axis_angle(axis, 0.15 * CURL[i])
-            };
         }
     }
 }

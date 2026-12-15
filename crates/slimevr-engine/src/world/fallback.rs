@@ -144,6 +144,7 @@ impl World {
         &mut self,
         at: MonoTime,
         solver: &SkeletonSolver,
+        hand_coverage: [u16; 2],
     ) -> FallbackFrameMeta {
         let deps = solver.last_hand_dependencies();
         let head_ok = self.has_fresh_positional_head(at, solver);
@@ -159,7 +160,7 @@ impl World {
         FallbackFrameMeta {
             full_reset_generation: self.fallback.full_reset_generation,
             tracking_paused: self.paused,
-            hand_coverage: self.hand_coverage(at),
+            hand_coverage,
             left,
             right,
             fallback_hands: solver.last_fallback_hands(),

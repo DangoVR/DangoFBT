@@ -111,6 +111,40 @@ fn hand_coverage_reports_only_fresh_measured_segments_on_each_pose() {
 }
 
 #[test]
+fn stalled_second_imu_yields_to_inference_and_resumes_at_the_same_angle() {
+    let bones = [
+        Bone::LeftHand,
+        Bone::LeftIndexProximal,
+        Bone::LeftIndexDistal,
+    ];
+    let (mut core, mut ring) = fixture(&bones, UserProfile::default());
+    let mut out = Collect::default();
+    let observed = |out: &Collect| {
+        let bones = &out.poses.last().unwrap().bones;
+        let tip = bones[Bone::LeftIndexDistal.index()].rotation;
+        (out.fallback_metas.last().unwrap().hand_coverage[0], tip)
+    };
+    pose(&mut ring, 0, 0.0, &[0.0, 0.75]);
+    core.advance(ring.seal(ms(0)), &mut out);
+    let (two, measured) = observed(&out);
+    assert_eq!(two, 0x8028);
+
+    pose(&mut ring, 190, 0.0, &[0.0]);
+    core.advance(ring.seal(ms(200)), &mut out);
+    assert_eq!(observed(&out), (two, measured));
+    core.advance(ring.seal(ms(220)), &mut out);
+    let (one, inferred) = observed(&out);
+    assert_eq!(one, 0x8008);
+    assert!(inferred.angle_between(measured) > 0.5);
+    let pose = &out.poses.last().unwrap().bones;
+    assert!(inferred.angle_between(pose[Bone::LeftIndexProximal.index()].rotation) < 1e-4);
+
+    admit(&mut ring, 230, sample(channel(1, 3), 230, 0.75));
+    core.advance(ring.seal(ms(240)), &mut out);
+    assert_eq!(observed(&out), (two, measured));
+}
+
+#[test]
 fn hand_coverage_respects_driver_output_and_controller_fallback() {
     let (mut core, mut ring) = fixture(&[Bone::RightThumbMetacarpal], UserProfile::default());
     let mut out = Collect::default();
@@ -162,14 +196,14 @@ fn glove_calibration_survives_reload_and_clear_restores_measured_pose() {
     core.advance(ring.seal(ms(0)), &mut out);
     let frame = &out.poses.last().unwrap().bones;
     let wrist = frame[Bone::LeftHand.index()].rotation;
-    for (bone, angle) in [
-        (Bone::LeftIndexProximal, 0.49),
-        (Bone::LeftIndexIntermediate, 1.0388),
-        (Bone::LeftIndexDistal, 1.4847),
+    for (bone, degrees) in [
+        (Bone::LeftIndexProximal, 30.0_f32),
+        (Bone::LeftIndexIntermediate, 80.0),
+        (Bone::LeftIndexDistal, 105.0),
     ] {
         let local = wrist.inverse() * frame[bone.index()].rotation;
         assert!(
-            local.angle_between(Rotation::from_axis_angle(Vector::Z, angle)) < 1e-4,
+            local.angle_between(Rotation::from_axis_angle(Vector::Z, degrees.to_radians())) < 1e-4,
             "{bone:?}: {local:?}"
         );
     }

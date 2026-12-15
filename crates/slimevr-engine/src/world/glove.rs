@@ -8,7 +8,7 @@ use slimevr_solver::{GloveSegment, ResetLifecycle, SkeletonSolver};
 use slimevr_state::GloveConfig;
 
 use super::commands::Change;
-use super::step_mounting::fresh_rotation;
+use super::step_mounting::{MAX_SENSOR_AGE, fresh_rotation};
 use super::tracker_input::TrackerInput;
 use super::{OK, Orientation, World, is_output_transport};
 
@@ -78,19 +78,16 @@ impl World {
         input.yaw_smoothing.is_none().then_some(rotation)
     }
 
-    pub(super) fn hand_coverage(&self, at: MonoTime) -> [u16; 2] {
+    pub(crate) fn prepare_hand_inputs(
+        &mut self,
+        at: MonoTime,
+        solver: &mut SkeletonSolver,
+    ) -> [u16; 2] {
         let settings = &self.profiles.settings;
-        if self.paused
-            || !settings.driver_enabled()
-            || !settings.driver_tracker_output()
-            || settings.driver_controller_tracking_fallback()
-        {
-            return [0; 2];
-        }
-        let measured = |key| {
-            self.live_hand_rotation(key, at)
-                .is_some_and(|(input, _)| !is_output_transport(input.origin))
-        };
+        let publish = !self.paused
+            && settings.driver_enabled()
+            && settings.driver_tracker_output()
+            && !settings.driver_controller_tracking_fallback();
         let mut coverage = [0; 2];
         for (side, first) in [Bone::LeftThumbMetacarpal, Bone::RightThumbMetacarpal]
             .into_iter()
@@ -101,11 +98,30 @@ impl World {
                 let bit = candidates.trailing_zeros();
                 candidates &= candidates - 1;
                 let bone = Bone::ALL[first.index() + bit as usize];
-                if self.trackers.assigned_to(bone).is_some_and(measured) {
+                let Some(key) = self.trackers.assigned_to(bone) else {
+                    continue;
+                };
+                if self.last_rotation_at[bone.index()]
+                    .and_then(|stamp| at.checked_since(stamp.0))
+                    .is_some_and(|age| age > MAX_SENSOR_AGE)
+                {
+                    if let Some(input) = self.inputs.get_mut(&key)
+                        && input.last_sent_rotation.is_some()
+                    {
+                        // A resumed IMU can send the exact same orientation as its last packet.
+                        input.clear_last_sent();
+                        solver.clear_input(bone);
+                    }
+                } else if publish && self.live_hand_rotation(key, at).is_some() {
                     coverage[side] |= 1 << bit;
                 }
             }
-            if self.trackers.hand_imu(side).is_some_and(measured) {
+            if publish
+                && self.trackers.hand_imu(side).is_some_and(|key| {
+                    self.live_hand_rotation(key, at)
+                        .is_some_and(|(input, _)| !is_output_transport(input.origin))
+                })
+            {
                 coverage[side] |= 1 << 15;
             }
         }

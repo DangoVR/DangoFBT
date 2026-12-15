@@ -1,4 +1,5 @@
 mod colliders;
+mod fingers;
 mod glove;
 mod input;
 mod kinematics;

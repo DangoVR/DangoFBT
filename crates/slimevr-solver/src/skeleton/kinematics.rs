@@ -325,13 +325,13 @@ impl Ccd<'_> {
             }
             if !self.inputs[hand.index()].rotation_active {
                 self.inputs[hand.index()].rotation = self.inputs[lower.index()].rotation;
-                super::input::impute_hand_fingers(self.inputs, hand);
+                super::fingers::impute_hand_fingers(self.inputs, hand);
                 build_subtree(self.bones, self.geometry, self.inputs, self.root, hand);
             } else {
                 let base_hand =
                     self.raw_hand_rotations[side_idx].unwrap_or(self.inputs[hand.index()].rotation);
                 self.inputs[hand.index()].rotation = self.constrained_rotation(hand, base_hand);
-                super::input::impute_hand_fingers(self.inputs, hand);
+                super::fingers::impute_hand_fingers(self.inputs, hand);
                 if self.constrained {
                     for &proximal in hand.children() {
                         let intermediate = proximal.children()[0];

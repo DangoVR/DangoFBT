@@ -203,8 +203,11 @@ impl TrackingCore {
             .and_then(|last| at.checked_since(last))
             .unwrap_or(self.interval);
         self.sequence += 1;
+        let hand_coverage = self.world.prepare_hand_inputs(at, &mut self.solver);
         let bones = *self.solver.step(PoseTime(at), dt);
-        let fallback_meta = self.world.snapshot_fallback_meta(at, &self.solver);
+        let fallback_meta = self
+            .world
+            .snapshot_fallback_meta(at, &self.solver, hand_coverage);
         self.world.step_heading_slot(at, &mut self.solver, sink);
         self.world
             .sample_autobone_slot(at, &self.solver.options, sink);

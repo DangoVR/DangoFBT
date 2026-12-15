@@ -13,7 +13,7 @@ use slimevr_solver::{
 use super::tracker_input::TrackerInput;
 use super::{OK, World, tracker_key_id};
 
-const MAX_SENSOR_AGE: Duration = Duration::from_millis(200);
+pub(super) const MAX_SENSOR_AGE: Duration = Duration::from_millis(200);
 const NEUTRAL_WINDOW: Duration = Duration::from_millis(300);
 
 /// Engine observation that triggered a solver discontinuity.
