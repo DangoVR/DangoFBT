@@ -1154,6 +1154,7 @@ pub enum DriverMessage<'a> {
     /// Active skeletal input sides (bit 0 left, bit 1 right). Geometry rides in SkeletonUpdate.
     SkeletalHands {
         sides: u8,
+        coverage: [u16; 2],
     },
     FallbackEligibilityUpdate(FallbackEligibilityUpdateData),
 }
@@ -1211,6 +1212,7 @@ pub enum DecodedDriverMessage {
     /// Active skeletal input sides (bit 0 left, bit 1 right). Geometry rides in SkeletonUpdate.
     SkeletalHands {
         sides: u8,
+        coverage: [u16; 2],
     },
     FallbackEligibilityUpdate(FallbackEligibilityUpdateData),
 }
@@ -2298,9 +2300,10 @@ fn encode_driver_headers(b: &mut FbBuilder, messages: &[DriverOutgoing<'_>]) -> 
                     DRIVER_MSG_TRACKER_MODELS,
                     b.table([Quad(models.wifi), Quad(models.hid)]),
                 ),
-                DriverMessage::SkeletalHands { sides } => {
-                    (DRIVER_MSG_SKELETAL_HANDS, b.table([Byte(sides)]))
-                }
+                DriverMessage::SkeletalHands { sides, coverage } => (
+                    DRIVER_MSG_SKELETAL_HANDS,
+                    b.table([Byte(sides), Short(coverage[0]), Short(coverage[1])]),
+                ),
                 DriverMessage::FallbackEligibilityUpdate(data) => {
                     let encode_hand = |b: &mut FbBuilder, hand: HandFallbackEligibility| {
                         let (has_ticket, full_gen, opened, expires) =
@@ -3019,6 +3022,10 @@ pub fn decode_driver_messages(payload: &[u8]) -> Result<Vec<DecodedDriverOutgoin
             }),
             DRIVER_MSG_SKELETAL_HANDS => DecodedDriverMessage::SkeletalHands {
                 sides: table.u8(0)?,
+                coverage: [
+                    table.u16(1)?.unwrap_or_default(),
+                    table.u16(2)?.unwrap_or_default(),
+                ],
             },
             DRIVER_MSG_FALLBACK_ELIGIBILITY_UPDATE => {
                 let decode_hand = |t: Table<'_>| -> Result<HandFallbackEligibility, DecodeError> {
@@ -3470,6 +3477,31 @@ mod tests {
                 FeedRequest::StartDataFeed { count: 2 },
                 FeedRequest::CloseDataFeed
             ],
+        );
+    }
+
+    #[test]
+    fn skeletal_hands_keep_legacy_sides_and_optional_measurements() {
+        let mut b = FbBuilder::new();
+        let legacy = b.table([Byte(2)]);
+        let header = b.table([Absent, Absent, Byte(DRIVER_MSG_SKELETAL_HANDS), Ref(legacy)]);
+        let bytes = b.finish_bundle(&[], &[], &[header]);
+        assert_eq!(
+            decode_driver_messages(&bytes).unwrap()[0].message,
+            DecodedDriverMessage::SkeletalHands {
+                sides: 2,
+                coverage: [0; 2]
+            }
+        );
+
+        let coverage = [u16::MAX, 0x4010];
+        let bytes = encode_driver_messages(&[DriverOutgoing {
+            reply_to: None,
+            message: DriverMessage::SkeletalHands { sides: 3, coverage },
+        }]);
+        assert_eq!(
+            decode_driver_messages(&bytes).unwrap()[0].message,
+            DecodedDriverMessage::SkeletalHands { sides: 3, coverage }
         );
     }
 

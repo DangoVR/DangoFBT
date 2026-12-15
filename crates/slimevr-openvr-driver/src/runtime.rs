@@ -128,15 +128,14 @@ impl SharedState {
         }
     }
 
-    fn flush_hand(&self, side: usize, blocked: bool) {
+    fn flush_hand(&self, side: usize, controller: Option<u32>, now: Instant) {
         let update = self
             .core
             .lock()
             .ok()
-            .and_then(|mut core| core.hands[side].take_update(blocked));
+            .and_then(|mut core| core.hands[side].take_update(controller, now));
         if let Some(frame) = update {
-            self.host
-                .update_skeletal_hand(side, frame.as_ref().map(|f| (&f.pose, &f.bones)));
+            self.host.update_skeletal_hand(side, frame.as_ref());
         }
     }
 
@@ -330,9 +329,13 @@ impl DriverRuntime {
             Vec::new()
         };
         if hands_pending {
+            let now = Instant::now();
             for side in 0..2 {
-                let occupied = candidates.iter().any(|c| c.side == side && c.connected);
-                self.shared.flush_hand(side, occupied);
+                let controller = candidates
+                    .iter()
+                    .find(|c| c.side == side && c.connected)
+                    .map(|c| c.device_index);
+                self.shared.flush_hand(side, controller, now);
             }
         }
 
@@ -488,8 +491,13 @@ impl DriverRuntime {
         if let Some(handle) = self.ipc_thread.take() {
             let _ = handle.join();
         }
+        if let Ok(mut core) = self.shared.core.lock() {
+            for hand in &mut core.hands {
+                hand.withdraw();
+            }
+        }
         for side in 0..2 {
-            self.shared.flush_hand(side, true);
+            self.shared.flush_hand(side, None, Instant::now());
         }
         if let Some(shared) = Arc::get_mut(&mut self.shared)
             && let Some(mut recorder) = shared.recorder.take()
@@ -744,7 +752,7 @@ mod tests {
             false
         }
         fn update_virtual_pose(&self, _: Bone, _: &DriverPose) {}
-        fn update_skeletal_hand(&self, _: usize, _: Option<(&DriverPose, &crate::HandSkeleton)>) {
+        fn update_skeletal_hand(&self, _: usize, _: Option<&crate::HandFrame>) {
             panic!("observation submitted a skeletal hand");
         }
         fn update_virtual_battery(&self, _: Bone, _: f32, _: bool) {}

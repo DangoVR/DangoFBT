@@ -159,6 +159,7 @@ impl World {
         FallbackFrameMeta {
             full_reset_generation: self.fallback.full_reset_generation,
             tracking_paused: self.paused,
+            hand_coverage: self.hand_coverage(at),
             left,
             right,
             fallback_hands: solver.last_fallback_hands(),

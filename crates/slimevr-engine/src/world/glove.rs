@@ -9,7 +9,8 @@ use slimevr_state::GloveConfig;
 
 use super::commands::Change;
 use super::step_mounting::fresh_rotation;
-use super::{OK, Orientation, World};
+use super::tracker_input::TrackerInput;
+use super::{OK, Orientation, World, is_output_transport};
 
 type Local = Rotation<BoneSpace, BoneSpace>;
 const MISSING: CommandError =
@@ -53,14 +54,14 @@ fn side(bone: Bone) -> Option<usize> {
 }
 
 impl World {
-    fn glove_rotation(&self, key: TrackerKey, at: MonoTime) -> Option<Orientation> {
+    fn live_hand_rotation(
+        &self,
+        key: TrackerKey,
+        at: MonoTime,
+    ) -> Option<(&TrackerInput, Orientation)> {
         let row = self.trackers.get(key)?;
         let input = self.inputs.get(&key)?;
-        if row.status != OK
-            || row.fallback_active
-            || input.yaw_smoothing.is_some()
-            || !fresh_rotation(input, at)
-        {
+        if row.status != OK || row.fallback_active || !fresh_rotation(input, at) {
             return None;
         }
         let raw = input.raw?.1.observed_xyzw();
@@ -69,7 +70,46 @@ impl World {
         {
             return None;
         }
-        input.calibrated
+        Some((input, input.calibrated?))
+    }
+
+    fn glove_rotation(&self, key: TrackerKey, at: MonoTime) -> Option<Orientation> {
+        let (input, rotation) = self.live_hand_rotation(key, at)?;
+        input.yaw_smoothing.is_none().then_some(rotation)
+    }
+
+    pub(super) fn hand_coverage(&self, at: MonoTime) -> [u16; 2] {
+        let settings = &self.profiles.settings;
+        if self.paused
+            || !settings.driver_enabled()
+            || !settings.driver_tracker_output()
+            || settings.driver_controller_tracking_fallback()
+        {
+            return [0; 2];
+        }
+        let measured = |key| {
+            self.live_hand_rotation(key, at)
+                .is_some_and(|(input, _)| !is_output_transport(input.origin))
+        };
+        let mut coverage = [0; 2];
+        for (side, first) in [Bone::LeftThumbMetacarpal, Bone::RightThumbMetacarpal]
+            .into_iter()
+            .enumerate()
+        {
+            let mut candidates = (self.telemetry.tracked_physical_bones >> first.index()) & 0x7fff;
+            while candidates != 0 {
+                let bit = candidates.trailing_zeros();
+                candidates &= candidates - 1;
+                let bone = Bone::ALL[first.index() + bit as usize];
+                if self.trackers.assigned_to(bone).is_some_and(measured) {
+                    coverage[side] |= 1 << bit;
+                }
+            }
+            if self.trackers.hand_imu(side).is_some_and(measured) {
+                coverage[side] |= 1 << 15;
+            }
+        }
+        coverage
     }
 
     fn glove_sample(&self, bone: Bone, at: MonoTime) -> Option<(Pair, Local, MonoTime)> {

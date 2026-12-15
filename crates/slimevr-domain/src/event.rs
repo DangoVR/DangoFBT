@@ -634,6 +634,8 @@ pub struct FallbackReducedHandMeta {
 pub struct FallbackFrameMeta {
     pub full_reset_generation: u64,
     pub tracking_paused: bool,
+    /// Direct measurements per hand: thumb through little finger, base to tip (bits 0–14), wrist IMU (15).
+    pub hand_coverage: [u16; 2],
     pub left: FallbackHandMeta,
     pub right: FallbackHandMeta,
     /// Un-leaded fallback hand bone states `[LeftHand, RightHand]`.

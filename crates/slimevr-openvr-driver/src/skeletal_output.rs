@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use slimevr_domain::Bone;
 use slimevr_protocol::solarxr::DriverBonePose;
 
@@ -7,10 +9,16 @@ use crate::math::{UniverseTranslation, quat_normalize};
 
 pub(crate) const HANDS: [Bone; 2] = [Bone::LeftHand, Bone::RightHand];
 
-#[derive(Debug)]
-pub(crate) struct HandFrame {
-    pub(crate) pose: DriverPose,
-    pub(crate) bones: HandSkeleton,
+const HAND_TIMEOUT: Duration = Duration::from_millis(200);
+
+#[derive(Debug, Clone, Copy)]
+pub struct HandFrame {
+    pub pose: DriverPose,
+    pub bones: HandSkeleton,
+    /// Three bits per digit from thumb to little finger, plus the wrist in bit 15.
+    pub coverage: u16,
+    /// Only the selected controller's skeleton is writable. None selects a virtual hand.
+    pub controller_index: Option<u32>,
 }
 
 impl HandFrame {
@@ -18,6 +26,7 @@ impl HandFrame {
         hand: Bone,
         bones: &[DriverBonePose],
         universe: Option<UniverseTranslation>,
+        coverage: u16,
     ) -> Option<Self> {
         let wrist = bones.iter().find(|b| b.bone == hand)?;
         let [x, y, z, w] = wrist.rotation?;
@@ -37,15 +46,18 @@ impl HandFrame {
         Some(Self {
             pose,
             bones: hand_skeleton(hand, bones)?,
+            coverage,
+            controller_index: None,
         })
     }
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct HandOutput {
-    pending: Option<HandFrame>,
+    latest: Option<(Instant, HandFrame)>,
+    coverage: u16,
     connected: bool,
-    disconnect: bool,
+    dirty: bool,
 }
 
 impl HandOutput {
@@ -54,7 +66,15 @@ impl HandOutput {
     }
 
     pub(crate) fn needs_frame(&self) -> bool {
-        self.connected || self.pending.is_some()
+        self.connected || self.latest.is_some()
+    }
+
+    pub(crate) fn set_coverage(&mut self, coverage: u16) {
+        if self.coverage != coverage {
+            // A newly measured joint must not promote a cached estimate to a real sample.
+            self.withdraw();
+            self.coverage = coverage;
+        }
     }
 
     pub(crate) fn stage(
@@ -63,27 +83,40 @@ impl HandOutput {
         bones: &[DriverBonePose],
         universe: Option<UniverseTranslation>,
     ) {
-        self.pending = HandFrame::new(hand, bones, universe);
-        self.disconnect = self.pending.is_none() && self.connected;
+        self.latest = HandFrame::new(hand, bones, universe, self.coverage)
+            .map(|frame| (Instant::now(), frame));
+        self.dirty = true;
     }
 
     pub(crate) fn withdraw(&mut self) {
-        self.pending = None;
-        self.disconnect = self.connected;
+        self.latest = None;
     }
 
-    /// Outer None skips unchanged frames. Inner None disconnects a published hand.
-    pub(crate) fn take_update(&mut self, blocked: bool) -> Option<Option<HandFrame>> {
-        if blocked {
+    /// Outer None skips unchanged frames. Inner None restores native input or disconnects the hand.
+    pub(crate) fn take_update(
+        &mut self,
+        controller_index: Option<u32>,
+        now: Instant,
+    ) -> Option<Option<HandFrame>> {
+        if self
+            .latest
+            .as_ref()
+            .is_some_and(|(at, _)| now.saturating_duration_since(*at) >= HAND_TIMEOUT)
+        {
             self.withdraw();
         }
-        if self.disconnect {
-            self.connected = false;
-            self.disconnect = false;
-            return Some(None);
+        // Older peers publish complete solved poses but cannot identify measured joints.
+        if let Some((_, frame)) = &mut self.latest
+            && (controller_index.is_none() || frame.coverage & 0x7fff != 0)
+        {
+            if !self.dirty && self.connected && frame.controller_index == controller_index {
+                return None;
+            }
+            frame.controller_index = controller_index;
+            self.connected = true;
+            self.dirty = false;
+            return Some(Some(*frame));
         }
-        let frame = self.pending.take()?;
-        self.connected = true;
-        Some(Some(frame))
+        std::mem::take(&mut self.connected).then_some(None)
     }
 }

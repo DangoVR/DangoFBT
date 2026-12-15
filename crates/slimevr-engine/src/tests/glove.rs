@@ -84,6 +84,62 @@ fn pose(ring: &mut AdmissionRing, at: u64, wrist: f32, fingers: &[f32]) {
 }
 
 #[test]
+fn hand_coverage_reports_only_fresh_measured_segments_on_each_pose() {
+    let mut bones = vec![Bone::LeftHand];
+    bones.extend_from_slice(
+        &Bone::ALL[Bone::LeftThumbMetacarpal.index()..=Bone::LeftLittleDistal.index()],
+    );
+    bones.extend([Bone::RightIndexIntermediate, Bone::RightLittleDistal]);
+    let (mut core, mut ring) = fixture(&bones, UserProfile::default());
+    let mut out = Collect::default();
+    pose(&mut ring, 0, 0.2, &[0.1; 17]);
+    core.advance(ring.seal(ms(0)), &mut out);
+    assert_eq!(
+        out.fallback_metas.last().unwrap().hand_coverage,
+        [0xffff, 0x4010]
+    );
+
+    admit(&mut ring, 10, command(1, Command::SetPauseTracking(true)));
+    core.advance(ring.seal(ms(30)), &mut out);
+    assert_eq!(out.fallback_metas.last().unwrap().hand_coverage, [0; 2]);
+    admit(&mut ring, 40, command(2, Command::SetPauseTracking(false)));
+    admit(&mut ring, 220, sample(channel(1, 4), 220, 0.4));
+    core.advance(ring.seal(ms(250)), &mut out);
+    assert_eq!(out.fallback_metas.last().unwrap().hand_coverage, [4, 0]);
+    core.advance(ring.seal(ms(460)), &mut out);
+    assert_eq!(out.fallback_metas.last().unwrap().hand_coverage, [0; 2]);
+}
+
+#[test]
+fn hand_coverage_respects_driver_output_and_controller_fallback() {
+    let (mut core, mut ring) = fixture(&[Bone::RightThumbMetacarpal], UserProfile::default());
+    let mut out = Collect::default();
+    admit(&mut ring, 0, sample(channel(1, 1), 0, 0.2));
+    core.advance(ring.seal(ms(0)), &mut out);
+    assert_eq!(out.fallback_metas.last().unwrap().hand_coverage, [0, 1]);
+    for (at, key, value, expected) in [
+        (10, "driverTrackerOutput", false, [0, 0]),
+        (50, "driverTrackerOutput", true, [0, 1]),
+        (90, "driverControllerTrackingFallback", true, [0, 0]),
+    ] {
+        admit(
+            &mut ring,
+            at,
+            command(
+                at,
+                Command::SetEngineSetting {
+                    key: key.into(),
+                    json: value.to_string().into(),
+                },
+            ),
+        );
+        core.advance(ring.seal(ms(at + 30)), &mut out);
+        reply(&out).unwrap();
+        assert_eq!(out.fallback_metas.last().unwrap().hand_coverage, expected);
+    }
+}
+
+#[test]
 fn glove_calibration_survives_reload_and_clear_restores_measured_pose() {
     let bones = [
         Bone::LeftHand,

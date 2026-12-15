@@ -5,6 +5,12 @@
   "driver_name": "dangofbt",
   "input_bindingui_mode": "controller_handed",
   "hand_priority": -1,
+  "default_bindings": [
+    {
+      "app_key": "steam.app.438100",
+      "binding_url": "vrchat_bindings_dangofbt_hand.json"
+    }
+  ],
   "input_bindingui_left": {
     "image": "{dangofbt}/icons/glove.svg",
     "transform": "scale(-1,1)"

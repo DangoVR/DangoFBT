@@ -6,13 +6,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use slimevr_domain::{
-    ActiveStatus, AutoBoneCommand, BONE_COUNT, Bone, BoneRegion, BoneSpace, CaptureTime,
-    ChannelIndex, Command, DriverSettingsPatch, FallbackChainTier, FallbackFrameMeta,
-    FallbackHandAvailability, FallbackReducedHandMeta, HardwareTrackerId, ImuModelKind,
-    IngressEvent, JobId, LiveChannel, MonoTime, Point, PoseTime, ROUTE_DRIVER, ROUTE_VMC,
-    ROUTE_VRCHAT, RawRotation, RawSample, ResetKind, Rotation, RoutingOutput as StateRoutingOutput,
-    SensorSpace, SessionId, TrackerHardwareMeta, TrackerIdentity, TrackerStatus, Vector,
-    WorldSpace,
+    ActiveStatus, AutoBoneCommand, BONE_COUNT, Bone, BoneSpace, CaptureTime, ChannelIndex, Command,
+    DriverSettingsPatch, FallbackChainTier, FallbackFrameMeta, FallbackHandAvailability,
+    FallbackReducedHandMeta, HardwareTrackerId, ImuModelKind, IngressEvent, JobId, LiveChannel,
+    MonoTime, Point, PoseTime, ROUTE_DRIVER, ROUTE_VMC, ROUTE_VRCHAT, RawRotation, RawSample,
+    ResetKind, Rotation, RoutingOutput as StateRoutingOutput, SensorSpace, SessionId,
+    TrackerHardwareMeta, TrackerIdentity, TrackerStatus, Vector, WorldSpace,
 };
 use slimevr_engine::{AutoBonePhase, AutoBoneStatusSnapshot};
 use slimevr_protocol::solarxr::{
@@ -763,7 +762,7 @@ pub(crate) struct DriverPeer {
     tracker_by_hw: HashMap<Box<str>, u16>,
     last_bone_battery: HashMap<Bone, (u8, bool)>,
     last_models: solarxr::TrackerModels,
-    skeletal_hands: Option<u8>,
+    skeletal_hands: Option<[u16; 2]>,
     last_battery_overview_rev: Option<slimevr_domain::Revision>,
     last_routing: Option<OwnedBoneRouting>,
     last_routing_key: Option<(u64, slimevr_domain::Revision, u64, bool)>,
@@ -1496,24 +1495,9 @@ impl DriverPeer {
             engine.calibration_status().tracked_physical_bones,
             settings.settings().vrchat_osc_enabled() && engine.vrchat_osc_output().is_some(),
         );
-        let mut hands_update = None;
         let routing_changed = if self.last_routing_key != Some(routing_key) {
             self.last_routing_key = Some(routing_key);
             let routing = OwnedBoneRouting::capture(engine, true);
-            if self.negotiated_extensions.has_skeletal_hands_v1() {
-                let sides = if settings.settings().driver_controller_tracking_fallback() {
-                    0
-                } else {
-                    skeletal_hand_sides(&overview, routing_key.2, &routing.route_masks)
-                };
-                if self.skeletal_hands != Some(sides) {
-                    self.skeletal_hands = Some(sides);
-                    hands_update = Some(DriverOutgoing {
-                        reply_to: None,
-                        message: DriverMessage::SkeletalHands { sides },
-                    });
-                }
-            }
             if self.last_routing.as_ref() != Some(&routing) {
                 self.last_routing = Some(routing);
                 true
@@ -1539,10 +1523,6 @@ impl DriverPeer {
         } else {
             raw_mask.without_velocity()
         };
-        if self.skeletal_hands.is_some_and(|sides| sides != 0) {
-            mask.rotation = true;
-            mask.head_position = true;
-        }
         let route_entries = routing_changed
             .then(|| {
                 self.last_routing
@@ -1594,6 +1574,32 @@ impl DriverPeer {
         } else {
             None
         };
+
+        let mut hands_update = None;
+        if self.negotiated_extensions.has_skeletal_hands_v1()
+            && let Some(routing) = &self.last_routing
+        {
+            let coverage = routed_hand_coverage(
+                latest.as_ref().map(|(_, _, _, frame)| frame.hand_coverage),
+                self.skeletal_hands.unwrap_or_default(),
+                &routing.route_masks,
+                tracker_output
+                    && !settings.settings().driver_controller_tracking_fallback()
+                    && !overview.tracking_paused,
+            );
+            let sides = u8::from(coverage[0] != 0) | (u8::from(coverage[1] != 0) << 1);
+            if self.skeletal_hands != Some(coverage) {
+                self.skeletal_hands = Some(coverage);
+                hands_update = Some(DriverOutgoing {
+                    reply_to: None,
+                    message: DriverMessage::SkeletalHands { sides, coverage },
+                });
+            }
+            if sides != 0 {
+                mask.rotation = true;
+                mask.head_position = true;
+            }
+        }
 
         if let Some((pose_sequence, solved_at, pose, fallback)) = latest {
             let mut battery_updates = Vec::new();
@@ -1833,36 +1839,23 @@ const DRIVER_BATTERY_CHAINS: &[(Bone, &[Bone])] = &[
     (Bone::RightHand, &[Bone::RightHand, Bone::RightLowerArm]),
 ];
 
-fn skeletal_hand_sides(
-    overview: &slimevr_state::OverviewSnapshot,
-    physical: u64,
+fn routed_hand_coverage(
+    measured: Option<[u16; 2]>,
+    previous: [u16; 2],
     routes: &[u8; BONE_COUNT],
-) -> u8 {
-    if overview.tracking_paused {
-        return 0;
+    enabled: bool,
+) -> [u16; 2] {
+    if !enabled {
+        return [0; 2];
     }
-    let mut sides = 0;
-    for tracker in &overview.trackers {
-        let Some(bone) = tracker.assigned_bone else {
-            continue;
-        };
-        if physical & (1 << bone.index()) == 0
-            || tracker.status != TrackerStatus::Active(ActiveStatus::Ok)
-            || tracker.rotation_xyzw.is_none()
-            || tracker.fallback_active
-        {
-            continue;
-        }
-        let (hand, bit) = match bone.region() {
-            BoneRegion::LeftHand => (Bone::LeftHand, 1),
-            BoneRegion::RightHand => (Bone::RightHand, 2),
-            _ => continue,
-        };
-        if bone != hand && routes[hand.index()] & ROUTE_DRIVER != 0 {
-            sides |= bit;
+    // Without a new pose we can withdraw a side, but never activate one.
+    let mut coverage = measured.unwrap_or(previous);
+    for (bits, hand) in coverage.iter_mut().zip([Bone::LeftHand, Bone::RightHand]) {
+        if *bits & 0x7fff == 0 || routes[hand.index()] & ROUTE_DRIVER == 0 {
+            *bits = 0;
         }
     }
-    sides
+    coverage
 }
 
 fn collect_bone_metadata(
@@ -3155,6 +3148,26 @@ mod tests {
     }
 
     #[test]
+    fn skeletal_hands_update_segments_and_withdraw_without_a_pose() {
+        let mut routes = [0; BONE_COUNT];
+        routes[Bone::LeftHand.index()] = ROUTE_DRIVER;
+        routes[Bone::RightHand.index()] = ROUTE_DRIVER;
+        let previous = [0xffff, 0x0004];
+        let mixed = routed_hand_coverage(Some([0x8008, 0x0010]), previous, &routes, true);
+        assert_eq!(mixed, [0x8008, 0x0010]);
+        assert_eq!(
+            routed_hand_coverage(Some([0x8000, 0]), mixed, &routes, true),
+            [0; 2]
+        );
+        assert_eq!(routed_hand_coverage(None, mixed, &routes, false), [0; 2]);
+        routes[Bone::LeftHand.index()] = ROUTE_VMC;
+        let right = routed_hand_coverage(None, mixed, &routes, true);
+        assert_eq!(right, [0, 0x0010]);
+        routes[Bone::LeftHand.index()] = ROUTE_DRIVER;
+        assert_eq!(routed_hand_coverage(None, right, &routes, true), right);
+    }
+
+    #[test]
     fn skeletal_hands_require_negotiation_a_live_finger_and_the_matching_hand_route() {
         use solarxr::DecodedDriverMessage::{SkeletalHands, SkeletonUpdate};
 
@@ -3201,7 +3214,7 @@ mod tests {
         };
         let sides = |messages: &[solarxr::DecodedDriverOutgoing]| {
             messages.iter().find_map(|m| match m.message {
-                SkeletalHands { sides } => Some(sides),
+                SkeletalHands { sides, .. } => Some(sides),
                 _ => None,
             })
         };
@@ -3253,24 +3266,52 @@ mod tests {
         });
         assert_eq!(sides(&poll(&mut peer)), None);
         route(Bone::LeftHand, true);
-        let mut announced = false;
         loop {
             let messages = poll(&mut peer);
-            if let Some(bits) = sides(&messages) {
-                assert_eq!(bits, 1);
-                assert!(!announced);
-                announced = true;
-            }
-            if announced
-                && messages.iter().any(|m| {
-                    matches!(&m.message,
-                SkeletonUpdate { bones, .. } if bones.iter().any(|b|
-                    b.bone == Bone::LeftThumbDistal && b.head.is_some() && b.rotation.is_some()))
-                })
-            {
+            if let Some(index) = messages.iter().position(|m| {
+                matches!(
+                    m.message,
+                    SkeletalHands {
+                        sides: 1,
+                        coverage: [4, 0]
+                    }
+                )
+            }) {
+                assert!(messages[index + 1..].iter().any(|m| matches!(&m.message,
+                    SkeletonUpdate { bones, .. } if bones.iter().any(|b|
+                        b.bone == Bone::LeftThumbDistal && b.head.is_some() && b.rotation.is_some()))));
                 break;
             }
             assert!(Instant::now() < deadline, "expected left thumb geometry");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        apply(Command::AssignTracker {
+            tracker,
+            epoch,
+            bone: Some(Bone::LeftIndexProximal),
+        });
+        loop {
+            let messages = poll(&mut peer);
+            if let Some(index) = messages.iter().position(|m| {
+                matches!(
+                    m.message,
+                    SkeletalHands {
+                        sides: 1,
+                        coverage: [8, 0]
+                    }
+                )
+            }) {
+                assert!(
+                    messages[index + 1..]
+                        .iter()
+                        .any(|m| matches!(m.message, SkeletonUpdate { .. }))
+                );
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "expected changed coverage on the same side"
+            );
             std::thread::sleep(Duration::from_millis(2));
         }
         route(Bone::LeftHand, false);

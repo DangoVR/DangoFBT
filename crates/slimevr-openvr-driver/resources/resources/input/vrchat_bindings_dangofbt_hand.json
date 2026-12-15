@@ -1,0 +1,32 @@
+{
+  "action_manifest_version": 0,
+  "app_key": "steam.app.438100",
+  "category": "steamvr_input",
+  "controller_type": "dangofbt_hand",
+  "name": "DangoFBT Hands for VRChat",
+  "bindings": {
+    "/actions/global": {
+      "poses": [
+        {
+          "output": "/actions/global/in/pose",
+          "path": "/user/hand/left/pose/raw"
+        },
+        {
+          "output": "/actions/global/in/pose",
+          "path": "/user/hand/right/pose/raw"
+        }
+      ],
+      "skeleton": [
+        {
+          "output": "/actions/global/in/skeletonlefthand",
+          "path": "/user/hand/left/input/skeleton/left"
+        },
+        {
+          "output": "/actions/global/in/skeletonrighthand",
+          "path": "/user/hand/right/input/skeleton/right"
+        }
+      ],
+      "sources": []
+    }
+  }
+}

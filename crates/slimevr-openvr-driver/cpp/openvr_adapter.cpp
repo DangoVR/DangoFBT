@@ -2,6 +2,7 @@
 
 #include <openvr_driver.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cctype>
@@ -299,6 +300,8 @@ bool query_linux_page_prot(uintptr_t addr, int* out_prot) {
 }
 #endif
 
+#endif
+
 void log_fn(void* /*ctx*/, uint8_t /*level*/, const char* msg) {
     if (msg == nullptr) {
         return;
@@ -311,138 +314,65 @@ void log_fn(void* /*ctx*/, uint8_t /*level*/, const char* msg) {
     }
 }
 
-bool ensure_pose_hook_installed(vr::IVRServerDriverHost* host) {
-    if (g_hook_installed.load(std::memory_order_acquire)) {
-        return true;
-    }
-    if (host == nullptr) {
-        return false;
-    }
-    std::lock_guard<std::mutex> lock(g_hook_install_mutex);
-    if (g_hook_installed.load(std::memory_order_acquire)) {
-        return true;
-    }
-
-    void** vtable = *reinterpret_cast<void***>(host);
-    if (vtable == nullptr) {
-        return false;
-    }
-    void** slot = &vtable[kPoseUpdatedVtableSlot];
-    void* current_fn = *slot;
-    if (current_fn == nullptr) {
-        return false;
-    }
-    if (current_fn == reinterpret_cast<void*>(&hooked_pose_updated)) {
-        g_hook_installed.store(true, std::memory_order_release);
-        return true;
-    }
-
+#if defined(_WIN64) || (defined(__linux__) && defined(__x86_64__))
+bool replace_callback(void** slot, void* expected, void* replacement) {
 #if defined(_WIN64)
-    MEMORY_BASIC_INFORMATION mbi{};
-    if (VirtualQuery(slot, &mbi, sizeof(mbi)) == 0 || mbi.State != MEM_COMMIT) {
-        return false;
-    }
     DWORD old_protect = 0;
-    if (!VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &old_protect)) {
-        return false;
-    }
-    g_orig_pose_updated.store(reinterpret_cast<PoseUpdatedFn>(current_fn), std::memory_order_release);
-    void* prev = InterlockedExchangePointer(slot, reinterpret_cast<void*>(&hooked_pose_updated));
-    if (prev != current_fn && prev != nullptr) {
-        g_orig_pose_updated.store(reinterpret_cast<PoseUpdatedFn>(prev), std::memory_order_release);
-    }
+    if (!VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &old_protect)) return false;
+    const bool changed = InterlockedCompareExchangePointer(slot, replacement, expected) == expected;
     DWORD unused_protect = 0;
     if (!VirtualProtect(slot, sizeof(void*), old_protect, &unused_protect)) {
-        log_fn(nullptr, 3, "Warning: VirtualProtect failed to restore pose hook page permissions");
+        log_fn(nullptr, 3, "VirtualProtect failed to restore OpenVR callback page permissions");
     }
-    g_hooked_vtable_slot.store(slot, std::memory_order_release);
-    g_hook_installed.store(true, std::memory_order_release);
-    return true;
-#elif defined(__linux__) && defined(__x86_64__)
-    const long page_size_l = sysconf(_SC_PAGESIZE);
-    if (page_size_l <= 0) {
-        return false;
+#else
+    const long page_size = sysconf(_SC_PAGESIZE);
+    if (page_size <= 0) return false;
+    const auto addr = reinterpret_cast<uintptr_t>(slot);
+    auto* page = reinterpret_cast<void*>(addr & ~(static_cast<uintptr_t>(page_size) - 1));
+    int prot = 0;
+    if (!query_linux_page_prot(addr, &prot) ||
+        mprotect(page, page_size, PROT_READ | PROT_WRITE) != 0) return false;
+    const bool changed = __atomic_compare_exchange_n(
+        slot, &expected, replacement, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+    if (mprotect(page, page_size, prot) != 0) {
+        log_fn(nullptr, 3, "mprotect failed to restore OpenVR callback page permissions");
     }
-    const uintptr_t page_size = static_cast<uintptr_t>(page_size_l);
-    const uintptr_t slot_addr = reinterpret_cast<uintptr_t>(slot);
-    const uintptr_t page_start = slot_addr & ~(page_size - 1);
-    int orig_prot = PROT_READ;
-    if (!query_linux_page_prot(slot_addr, &orig_prot)) {
-        return false;
-    }
-    if (mprotect(reinterpret_cast<void*>(page_start), page_size, PROT_READ | PROT_WRITE) != 0) {
-        return false;
-    }
-    g_orig_pose_updated.store(reinterpret_cast<PoseUpdatedFn>(current_fn), std::memory_order_release);
-    void* prev = __atomic_exchange_n(
-        slot,
-        reinterpret_cast<void*>(&hooked_pose_updated),
-        __ATOMIC_ACQ_REL);
-    if (prev != current_fn && prev != nullptr) {
-        g_orig_pose_updated.store(reinterpret_cast<PoseUpdatedFn>(prev), std::memory_order_release);
-    }
-    if (mprotect(reinterpret_cast<void*>(page_start), page_size, orig_prot) != 0) {
-        log_fn(nullptr, 3, "Warning: mprotect failed to restore pose hook page permissions");
-    }
-    g_hooked_vtable_slot.store(slot, std::memory_order_release);
-    g_hook_installed.store(true, std::memory_order_release);
-    return true;
 #endif
+    return changed;
+}
+
+bool ensure_pose_hook_installed(vr::IVRServerDriverHost* host) {
+    if (g_hook_installed.load(std::memory_order_acquire)) return true;
+    if (!host) return false;
+    std::lock_guard<std::mutex> lock(g_hook_install_mutex);
+    if (g_hook_installed.load(std::memory_order_acquire)) return true;
+    void** vtable = *reinterpret_cast<void***>(host);
+    if (!vtable) return false;
+    void** slot = &vtable[kPoseUpdatedVtableSlot];
+    void* current = *slot;
+    if (!current) return false;
+    auto* hook = reinterpret_cast<void*>(&hooked_pose_updated);
+    if (current != hook) {
+        g_orig_pose_updated.store(reinterpret_cast<PoseUpdatedFn>(current), std::memory_order_release);
+        if (!replace_callback(slot, current, hook)) {
+            g_orig_pose_updated.store(nullptr, std::memory_order_release);
+            return false;
+        }
+    }
+    g_hooked_vtable_slot.store(slot, std::memory_order_release);
+    g_hook_installed.store(true, std::memory_order_release);
+    return true;
 }
 
 void try_restore_pose_hook_on_cleanup() {
     std::lock_guard<std::mutex> lock(g_hook_install_mutex);
-    if (!g_hook_installed.load(std::memory_order_acquire)) {
-        return;
-    }
     void** slot = g_hooked_vtable_slot.load(std::memory_order_acquire);
     PoseUpdatedFn orig = g_orig_pose_updated.load(std::memory_order_acquire);
-    if (slot == nullptr || orig == nullptr) {
-        return;
-    }
-    if (*slot != reinterpret_cast<void*>(&hooked_pose_updated)) {
-        // Another hook chained on top; stay resident as lock-free passthrough.
-        return;
-    }
-#if defined(_WIN64)
-    DWORD old_protect = 0;
-    if (VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &old_protect)) {
-        InterlockedCompareExchangePointer(
-            slot,
-            reinterpret_cast<void*>(orig),
-            reinterpret_cast<void*>(&hooked_pose_updated));
-        DWORD unused_protect = 0;
-        if (!VirtualProtect(slot, sizeof(void*), old_protect, &unused_protect)) {
-            log_fn(nullptr, 3, "Warning: VirtualProtect failed to restore pose hook page permissions");
-        }
+    auto* hook = reinterpret_cast<void*>(&hooked_pose_updated);
+    if (slot && orig && *slot == hook && replace_callback(slot, hook, reinterpret_cast<void*>(orig))) {
         g_hook_installed.store(false, std::memory_order_release);
         g_hooked_vtable_slot.store(nullptr, std::memory_order_release);
     }
-#elif defined(__linux__) && defined(__x86_64__)
-    const long page_size_l = sysconf(_SC_PAGESIZE);
-    if (page_size_l > 0) {
-        const uintptr_t page_size = static_cast<uintptr_t>(page_size_l);
-        const uintptr_t slot_addr = reinterpret_cast<uintptr_t>(slot);
-        const uintptr_t page_start = slot_addr & ~(page_size - 1);
-        int orig_prot = PROT_READ;
-        if (query_linux_page_prot(slot_addr, &orig_prot) &&
-            mprotect(reinterpret_cast<void*>(page_start), page_size, PROT_READ | PROT_WRITE) == 0) {
-            void* expected = reinterpret_cast<void*>(&hooked_pose_updated);
-            __atomic_compare_exchange_n(
-                slot,
-                &expected,
-                reinterpret_cast<void*>(orig),
-                false,
-                __ATOMIC_ACQ_REL,
-                __ATOMIC_ACQUIRE);
-            if (mprotect(reinterpret_cast<void*>(page_start), page_size, orig_prot) != 0) {
-                log_fn(nullptr, 3, "Warning: mprotect failed to restore pose hook page permissions");
-            }
-            g_hook_installed.store(false, std::memory_order_release);
-            g_hooked_vtable_slot.store(nullptr, std::memory_order_release);
-        }
-    }
-#endif
 }
 
 #endif  // defined(_WIN64) || (defined(__linux__) && defined(__x86_64__))
@@ -530,9 +460,257 @@ bool submit_hand_bones(Input& input, vr::VRInputComponentHandle_t handle, const 
     return true;
 }
 
+using CreateSkeletonFn = vr::EVRInputError (*)(void*, vr::PropertyContainerHandle_t,
+    const char*, const char*, const char*, vr::EVRSkeletalTrackingLevel,
+    const vr::VRBoneTransform_t*, uint32_t, vr::VRInputComponentHandle_t*);
+using UpdateSkeletonFn = vr::EVRInputError (*)(void*, vr::VRInputComponentHandle_t,
+    vr::EVRSkeletalMotionRange, const vr::VRBoneTransform_t*, uint32_t);
+
+// A legacy input interface may forward through the current one on the same thread.
+thread_local bool bypass_skeleton = false;
+struct SkeletonBypass {
+    bool previous = bypass_skeleton;
+    SkeletonBypass() { bypass_skeleton = true; }
+    ~SkeletonBypass() { bypass_skeleton = previous; }
+};
+
+class NativeHands {
+    struct Route {
+        vr::PropertyContainerHandle_t container = vr::k_ulInvalidPropertyContainer;
+        uint16_t coverage = 0;
+        std::array<CBoneTransform, 31> measured{};
+    };
+    struct Frame {
+        HandBones native{};
+        bool valid = false;
+        bool mixed = false;
+    };
+    struct Stream {
+        void* input;
+        UpdateSkeletonFn submit;
+        vr::PropertyContainerHandle_t container;
+        vr::VRInputComponentHandle_t handle;
+        uint8_t side;
+        Frame ranges[2]{};
+
+        vr::EVRInputError send(vr::EVRSkeletalMotionRange range, const vr::VRBoneTransform_t* bones,
+                               const Route& route) {
+            auto& frame = ranges[range];
+            SkeletonBypass bypass;
+            if (container == route.container && route.coverage) {
+                HandBones mixed;
+                if (slimevr_driver_mix_hand(route.coverage, route.measured.data(),
+                        reinterpret_cast<const CBoneTransform*>(bones),
+                        reinterpret_cast<CBoneTransform*>(mixed.data())) &&
+                    submit(input, handle, range, mixed.data(), 31) == vr::VRInputError_None) {
+                    frame.mixed = true;
+                    return vr::VRInputError_None;
+                }
+            }
+            const auto error = submit(input, handle, range, bones, 31);
+            if (error == vr::VRInputError_None) frame.mixed = false;
+            return error;
+        }
+
+        void refresh(const Route& route) {
+            for (auto range : {vr::VRSkeletalMotionRange_WithController,
+                               vr::VRSkeletalMotionRange_WithoutController}) {
+                auto& frame = ranges[range];
+                if (frame.valid && (frame.mixed || route.container == container)) {
+                    send(range, frame.native.data(), route);
+                }
+            }
+        }
+    };
+
+    std::mutex mutex_;
+    std::vector<Stream> streams_;
+    Route routes_[2];
+    bool accepting_ = false;
+
+public:
+    void start() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        accepting_ = true;
+    }
+
+    void stop() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        accepting_ = false;
+        for (auto& route : routes_) {
+            route.container = vr::k_ulInvalidPropertyContainer;
+            route.coverage = 0;
+        }
+        for (auto& stream : streams_) stream.refresh(routes_[stream.side]);
+        streams_.clear();
+    }
+
+    vr::EVRInputError create(CreateSkeletonFn create_fn, UpdateSkeletonFn submit, void* input,
+        vr::PropertyContainerHandle_t container, const char* name, const char* path, const char* base,
+        vr::EVRSkeletalTrackingLevel level, const vr::VRBoneTransform_t* grip, uint32_t count,
+        vr::VRInputComponentHandle_t* handle) {
+        SkeletonBypass bypass;
+        const auto error = create_fn(input, container, name, path, base, level, grip, count, handle);
+        if (error != vr::VRInputError_None || !path || !handle ||
+            *handle == vr::k_ulInvalidInputComponentHandle ||
+            container == vr::k_ulInvalidPropertyContainer) return error;
+        uint8_t side;
+        if (std::strcmp(path, "/skeleton/hand/left") == 0) side = 0;
+        else if (std::strcmp(path, "/skeleton/hand/right") == 0) side = 1;
+        else return error;
+
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!accepting_) return error;
+        for (auto it = streams_.begin(); it != streams_.end();) {
+            const bool same_handle = it->input == input && it->handle == *handle;
+            const bool same_hand = it->container == container && it->side == side;
+            if (same_handle && same_hand) return error;
+            if (same_handle || same_hand) {
+                if (!same_handle) it->refresh(Route{});
+                it = streams_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        streams_.push_back(Stream{input, submit, container, *handle, side});
+        return error;
+    }
+
+    vr::EVRInputError update(UpdateSkeletonFn submit, void* input, vr::VRInputComponentHandle_t handle,
+        vr::EVRSkeletalMotionRange range, const vr::VRBoneTransform_t* bones, uint32_t count) {
+        if (bones && count == 31 && (range == vr::VRSkeletalMotionRange_WithController ||
+                                     range == vr::VRSkeletalMotionRange_WithoutController)) {
+            // Serialize native sends with RunFrame replay so withdrawal is the last write.
+            std::lock_guard<std::mutex> lock(mutex_);
+            for (auto& stream : streams_) {
+                if (stream.handle != handle || stream.input != input) continue;
+                const auto error = stream.send(range, bones, routes_[stream.side]);
+                if (error == vr::VRInputError_None) {
+                    auto& frame = stream.ranges[range];
+                    std::memcpy(frame.native.data(), bones, sizeof(HandBones));
+                    frame.valid = true;
+                }
+                return error;
+            }
+        }
+        SkeletonBypass bypass;
+        return submit(input, handle, range, bones, count);
+    }
+
+    // Report a missing component only when switching to a new physical target.
+    bool route(uint8_t side, vr::PropertyContainerHandle_t container,
+               const CBoneTransform* bones, uint16_t coverage) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto& route = routes_[side];
+        const bool enabled = accepting_ && container != vr::k_ulInvalidPropertyContainer &&
+                             bones && (coverage & 0x7fff);
+        if (!enabled && !route.coverage) return true;
+        bool available = !enabled || route.container == container;
+        route.container = enabled ? container : vr::k_ulInvalidPropertyContainer;
+        route.coverage = enabled ? coverage : 0;
+        if (enabled) std::memcpy(route.measured.data(), bones, sizeof(route.measured));
+        for (auto& stream : streams_) {
+            if (stream.side != side) continue;
+            if (stream.container == container) available = true;
+            stream.refresh(route);
+        }
+        return available;
+    }
+
+    void detach(vr::PropertyContainerHandle_t container) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (auto& route : routes_) {
+            if (route.container == container) {
+                route.container = vr::k_ulInvalidPropertyContainer;
+                route.coverage = 0;
+            }
+        }
+        streams_.erase(std::remove_if(streams_.begin(), streams_.end(),
+            [container](const Stream& stream) { return stream.container == container; }),
+            streams_.end());
+    }
+};
+
+NativeHands native_hands;
+
+template <int Version, NativeHands& hands = native_hands>
+struct SkeletonCallbacks {
+    static inline std::atomic<CreateSkeletonFn> original_create{};
+    static inline std::atomic<UpdateSkeletonFn> original_update{};
+    static inline void** table = nullptr;
+
+    static vr::EVRInputError create(void* input, vr::PropertyContainerHandle_t container,
+        const char* name, const char* path, const char* base, vr::EVRSkeletalTrackingLevel level,
+        const vr::VRBoneTransform_t* grip, uint32_t count, vr::VRInputComponentHandle_t* handle) {
+        const auto fn = original_create.load();
+        if (bypass_skeleton) return fn(input, container, name, path, base, level, grip, count, handle);
+        return hands.create(fn, original_update.load(), input, container, name, path, base,
+                            level, grip, count, handle);
+    }
+
+    static vr::EVRInputError update(void* input, vr::VRInputComponentHandle_t handle,
+        vr::EVRSkeletalMotionRange range, const vr::VRBoneTransform_t* bones, uint32_t count) {
+        const auto fn = original_update.load();
+        if (bypass_skeleton) return fn(input, handle, range, bones, count);
+        return hands.update(fn, input, handle, range, bones, count);
+    }
+
+#if defined(_WIN64) || (defined(__linux__) && defined(__x86_64__))
+    // IVRDriverInput_003 and _004 share slots 5 and 6. _002 lacks the tracking-level argument.
+    static void install(void* input) {
+        if (!input || table) return;
+        auto** slots = *reinterpret_cast<void***>(input);
+        if (!slots || !slots[5] || !slots[6]) return;
+        original_create.store(reinterpret_cast<CreateSkeletonFn>(slots[5]));
+        original_update.store(reinterpret_cast<UpdateSkeletonFn>(slots[6]));
+        if (!replace_callback(slots + 6, reinterpret_cast<void*>(original_update.load()),
+                              reinterpret_cast<void*>(&update))) return;
+        table = slots;
+        if (!replace_callback(slots + 5, reinterpret_cast<void*>(original_create.load()),
+                              reinterpret_cast<void*>(&create))) uninstall();
+    }
+
+    static void uninstall() {
+        if (!table) return;
+        if (table[5] == reinterpret_cast<void*>(&create)) {
+            replace_callback(table + 5, reinterpret_cast<void*>(&create),
+                             reinterpret_cast<void*>(original_create.load()));
+        }
+        if (table[6] == reinterpret_cast<void*>(&update)) {
+            replace_callback(table + 6, reinterpret_cast<void*>(&update),
+                             reinterpret_cast<void*>(original_update.load()));
+        }
+        table = nullptr;
+    }
+#endif
+};
+
+void start_native_hands(vr::IVRDriverContext* context) {
+#if defined(_WIN64) || (defined(__linux__) && defined(__x86_64__))
+    native_hands.start();
+    auto* current = vr::VRDriverInput();
+    vr::EVRInitError error = vr::VRInitError_None;
+    void* legacy = context->GetGenericInterface("IVRDriverInput_003", &error);
+    SkeletonCallbacks<4>::install(current);
+    if (legacy && error == vr::VRInitError_None &&
+        *reinterpret_cast<void***>(legacy) != SkeletonCallbacks<4>::table) {
+        SkeletonCallbacks<3>::install(legacy);
+    }
+#endif
+}
+
+void stop_native_hands() {
+    native_hands.stop();
+#if defined(_WIN64) || (defined(__linux__) && defined(__x86_64__))
+    SkeletonCallbacks<3>::uninstall();
+    SkeletonCallbacks<4>::uninstall();
+#endif
+}
+
 class SkeletalHandDevice final : public VirtualDevice {
 public:
-    explicit SkeletalHandDevice(bool left) : left_(left) {}
+    SkeletalHandDevice(bool left, bool full)
+        : left_(left), level_(full ? vr::VRSkeletalTracking_Full : vr::VRSkeletalTracking_Partial) {}
 
     vr::EVRInitError Activate(uint32_t id) override {
         auto* props = vr::VRProperties();
@@ -549,10 +727,11 @@ public:
         props->SetInt32Property(container, vr::Prop_ControllerHandSelectionPriority_Int32, -1);
 
         std::lock_guard<std::mutex> lock(mutex_);
+        SkeletonBypass bypass;
         const auto error = input->CreateSkeletonComponent(
             container, left_ ? "/input/skeleton/left" : "/input/skeleton/right",
             left_ ? "/skeleton/hand/left" : "/skeleton/hand/right",
-            "/pose/raw", vr::VRSkeletalTracking_Partial, nullptr, 0, &handle_);
+            "/pose/raw", level_, nullptr, 0, &handle_);
         if (error != vr::VRInputError_None || handle_ == vr::k_ulInvalidInputComponentHandle) {
             log_fn(nullptr, 2, "CreateSkeletonComponent failed for DangoFBT glove");
             return vr::VRInitError_Driver_Failed;
@@ -592,6 +771,7 @@ private:
     void publish() {
         if (pose_.deviceIsConnected) {
             auto* input = vr::VRDriverInput();
+            SkeletonBypass bypass;
             if (!input || !submit_hand_bones(*input, handle_, bones_)) {
                 if (!failed_) log_fn(nullptr, 2, "UpdateSkeletonComponent failed for DangoFBT glove");
                 failed_ = true;
@@ -606,12 +786,51 @@ private:
     }
 
     const bool left_;
+    const vr::EVRSkeletalTrackingLevel level_;
     std::mutex mutex_;
     vr::TrackedDeviceIndex_t id_ = vr::k_unTrackedDeviceIndexInvalid;
     vr::VRInputComponentHandle_t handle_ = vr::k_ulInvalidInputComponentHandle;
     vr::DriverPose_t pose_{};
     HandBones bones_{};
     bool failed_ = false;
+};
+
+struct StandaloneHand {
+    std::array<std::unique_ptr<SkeletalHandDevice>, 2> devices;
+    SkeletalHandDevice* active = nullptr;
+    bool rejected[2]{};
+
+    void withdraw() {
+        if (active) active->update(nullptr, nullptr);
+        active = nullptr;
+        rejected[0] = rejected[1] = false;
+    }
+
+    template <typename Host>
+    void update(Host& host, uint8_t side, const CDriverPose* pose,
+                const CBoneTransform* bones, uint16_t coverage) {
+        const bool full = coverage == UINT16_MAX;
+        auto& hand = devices[full];
+        if (active && active != hand.get()) withdraw();
+        if (rejected[full]) return;
+        if (!hand) {
+            hand = std::make_unique<SkeletalHandDevice>(side == 0, full);
+            // TrackedDeviceAdded can activate the device synchronously.
+            hand->update(pose, bones);
+            const char* serial = side == 0
+                ? (full ? "dangofbt://GLOVE_LEFT_FULL" : "dangofbt://GLOVE_LEFT")
+                : (full ? "dangofbt://GLOVE_RIGHT_FULL" : "dangofbt://GLOVE_RIGHT");
+            if (!host.TrackedDeviceAdded(serial, vr::TrackedDeviceClass_Controller, hand.get())) {
+                log_fn(nullptr, 2, "SteamVR rejected DangoFBT glove registration");
+                rejected[full] = true;
+                hand.reset();
+                return;
+            }
+        } else {
+            hand->update(pose, bones);
+        }
+        active = hand.get();
+    }
 };
 
 class VirtualTrackerDevice final : public VirtualDevice {
@@ -734,6 +953,7 @@ class OpenVrProvider final : public vr::IServerTrackedDeviceProvider {
 public:
     vr::EVRInitError Init(vr::IVRDriverContext* pDriverContext) override {
         VR_INIT_SERVER_DRIVER_CONTEXT(pDriverContext);
+        start_native_hands(pDriverContext);
 
         hmd_ready_ = false;
         CHostCallbacks callbacks{};
@@ -753,6 +973,7 @@ public:
 
         runtime_ = slimevr_driver_init(&callbacks);
         if (runtime_ == nullptr) {
+            stop_native_hands();
             VR_CLEANUP_SERVER_DRIVER_CONTEXT();
             return vr::VRInitError_Driver_Failed;
         }
@@ -790,11 +1011,13 @@ public:
             slimevr_driver_cleanup(runtime_);
             runtime_ = nullptr;
         }
+        stop_native_hands();
+        for (auto& hand : hands_) hand.withdraw();
         {
             std::lock_guard<std::mutex> lock(devices_mutex_);
             devices_.clear();
             hands_ = {};
-            registration_failed_ = {};
+            controller_containers_ = {};
             models_ = {};
         }
         g_own_virtual_mask.store(0, std::memory_order_release);
@@ -845,6 +1068,12 @@ public:
                     }
                     if (event.eventType == vr::VREvent_TrackedDeviceDeactivated &&
                         event.trackedDeviceIndex < vr::k_unMaxTrackedDeviceCount) {
+                        auto& container = controller_containers_[event.trackedDeviceIndex];
+                        if (!container && props) {
+                            container = props->TrackedDeviceToPropertyContainer(event.trackedDeviceIndex);
+                        }
+                        if (container) native_hands.detach(container);
+                        container = vr::k_ulInvalidPropertyContainer;
                         const uint64_t bit = 1ULL << event.trackedDeviceIndex;
                         g_device_host[event.trackedDeviceIndex].store(
                             nullptr, std::memory_order_release);
@@ -974,28 +1203,33 @@ private:
         publish_virtual_pose(object_id, to_openvr_pose(*pose));
     }
 
-    static void cb_update_skeletal_hand(
-        void* ctx, uint8_t side, const CDriverPose* pose, const CBoneTransform* bones) {
+    static void cb_update_skeletal_hand(void* ctx, uint8_t side, const CDriverPose* pose,
+        const CBoneTransform* bones, uint16_t coverage, uint32_t controller_index) {
         auto* self = static_cast<OpenVrProvider*>(ctx);
         if (!self || side >= self->hands_.size()) return;
         auto& hand = self->hands_[side];
-        if (!pose) self->registration_failed_[side] = false;
-        if (self->registration_failed_[side]) return;
-        if (hand) {
-            hand->update(pose, bones);
+        if (!pose || !bones || controller_index != vr::k_unTrackedDeviceIndexInvalid) {
+            hand.withdraw();
+            auto container = vr::k_ulInvalidPropertyContainer;
+            if (pose && bones && controller_index < vr::k_unMaxTrackedDeviceCount &&
+                !(g_own_virtual_mask.load() & (1ULL << controller_index))) {
+                for (const auto& candidate : self->cached_candidates_) {
+                    if (candidate.device_index == controller_index && candidate.side == side &&
+                        candidate.connected) {
+                        container = self->controller_containers_[controller_index];
+                        break;
+                    }
+                }
+            }
+            if (!native_hands.route(side, container, bones, coverage)) {
+                log_fn(nullptr, 2, side == 0
+                    ? "No left controller skeleton registered; keeping native input"
+                    : "No right controller skeleton registered; keeping native input");
+            }
             return;
         }
-        auto* host = vr::VRServerDriverHost();
-        if (!host || !pose || !bones) return;
-        hand = std::make_unique<SkeletalHandDevice>(side == 0);
-        // TrackedDeviceAdded may activate immediately or after a later RunFrame.
-        hand->update(pose, bones);
-        const char* serial = side == 0 ? "dangofbt://GLOVE_LEFT" : "dangofbt://GLOVE_RIGHT";
-        if (!host->TrackedDeviceAdded(serial, vr::TrackedDeviceClass_Controller, hand.get())) {
-            log_fn(nullptr, 2, "SteamVR rejected DangoFBT glove registration");
-            self->registration_failed_[side] = true;
-            hand.reset();
-        }
+        native_hands.route(side, vr::k_ulInvalidPropertyContainer, nullptr, 0);
+        if (auto* host = vr::VRServerDriverHost()) hand.update(*host, side, pose, bones, coverage);
     }
 
     static void cb_submit_controller_pose(
@@ -1188,6 +1422,7 @@ private:
                 dev_class != vr::TrackedDeviceClass_Controller) {
                 continue;
             }
+            controller_containers_[index] = container;
             const std::string tracking_system =
                 props->GetStringProperty(container, vr::Prop_TrackingSystemName_String, &err);
             if (err == vr::TrackedProp_Success &&
@@ -1682,8 +1917,8 @@ private:
     std::mutex devices_mutex_;
     TrackerModels models_;
     std::unordered_map<uint8_t, std::unique_ptr<VirtualTrackerDevice>> devices_;
-    std::array<std::unique_ptr<SkeletalHandDevice>, 2> hands_;
-    std::array<bool, 2> registration_failed_{};
+    std::array<StandaloneHand, 2> hands_;
+    std::array<vr::PropertyContainerHandle_t, vr::k_unMaxTrackedDeviceCount> controller_containers_{};
 };
 
 OpenVrProvider& global_provider() {
@@ -1713,6 +1948,106 @@ extern "C" int adapter_test_hand_ranges(const CBoneTransform* src) {
     HandBones bones;
     copy_hand_bones(bones, src);
     return submit_hand_bones(input, 42, bones) ? input.ranges : 0;
+}
+
+extern "C" int adapter_test_mixed_hands() {
+    static NativeHands hands;
+    using Callbacks = SkeletonCallbacks<0, hands>;
+    struct Input {
+        vr::VRInputComponentHandle_t next = 42;
+        vr::VRInputComponentHandle_t last = 0;
+        int writes = 0;
+        HandBones ranges[2]{};
+    } input;
+    Callbacks::original_create = [](void* ctx, vr::PropertyContainerHandle_t, const char*,
+        const char*, const char*, vr::EVRSkeletalTrackingLevel level,
+        const vr::VRBoneTransform_t*, uint32_t, vr::VRInputComponentHandle_t* handle) {
+        if (level != vr::VRSkeletalTracking_Estimated) return vr::VRInputError_InvalidParam;
+        *handle = static_cast<Input*>(ctx)->next;
+        return vr::VRInputError_None;
+    };
+    Callbacks::original_update = [](void* ctx, vr::VRInputComponentHandle_t handle,
+        vr::EVRSkeletalMotionRange range, const vr::VRBoneTransform_t* bones, uint32_t count) {
+        if (count != 31) return vr::VRInputError_InvalidParam;
+        auto& out = *static_cast<Input*>(ctx);
+        ++out.writes;
+        out.last = handle;
+        std::memcpy(out.ranges[range].data(), bones, sizeof(HandBones));
+        return vr::VRInputError_None;
+    };
+    auto register_left = [&](vr::PropertyContainerHandle_t container) {
+        vr::VRInputComponentHandle_t handle = 0;
+        return Callbacks::create(&input, container, "/input/skeleton/left", "/skeleton/hand/left",
+            "/pose/raw", vr::VRSkeletalTracking_Estimated, nullptr, 0, &handle) ==
+            vr::VRInputError_None && handle == input.next;
+    };
+    HandBones native{};
+    for (auto& bone : native) {
+        bone.orientation.w = 1.0f;
+        bone.position.v[0] = 0.02f;
+        bone.position.v[3] = 1.0f;
+    }
+    std::array<CBoneTransform, 31> measured;
+    std::memcpy(measured.data(), native.data(), sizeof(native));
+    measured[2].orientation_wxyz[0] = 0.8f;
+    measured[2].orientation_wxyz[3] = 0.6f;
+    auto send = [&](vr::VRInputComponentHandle_t handle, vr::EVRSkeletalMotionRange range, float x) {
+        native[1].position.v[0] = x;
+        return Callbacks::update(&input, handle, range, native.data(), 31) == vr::VRInputError_None;
+    };
+    const auto with = vr::VRSkeletalMotionRange_WithController;
+    const auto without = vr::VRSkeletalMotionRange_WithoutController;
+    auto mixed = [&](int range) {
+        return std::abs(input.ranges[range][2].orientation.z - 0.6f) < 0.0001f;
+    };
+    hands.start();
+    if (!register_left(10) || !send(42, with, 1) || !send(42, without, 2)) return 0;
+    hands.route(1, 10, measured.data(), 1);
+    if (hands.route(0, 11, measured.data(), 1)) return 0;
+    hands.route(0, 10, measured.data(), 0x8000);
+    if (input.writes != 2 || mixed(0) || mixed(1)) return 0;
+    if (!register_left(10)) return 0;
+    hands.route(0, 10, measured.data(), 1);
+    if (input.writes != 4 || !mixed(0) || !mixed(1) ||
+        input.ranges[0][1].position.v[0] != 1 || input.ranges[1][1].position.v[0] != 2) return 0;
+    if (!send(42, without, 3) || !mixed(1) || !send(43, with, 4) || mixed(0)) return 0;
+    hands.route(0, 0, nullptr, 0);
+    if (input.writes != 8 || input.last != 42 || mixed(0) || mixed(1) ||
+        input.ranges[0][1].position.v[0] != 1 || input.ranges[1][1].position.v[0] != 3) return 0;
+    hands.route(0, 10, measured.data(), 1);
+    input.next = 43;
+    if (!register_left(10) || mixed(0) || mixed(1)) return 0;
+    if (!send(42, with, 5) || mixed(0) || !send(43, with, 6) || !mixed(0)) return 0;
+    hands.detach(10);
+    if (!register_left(12) || !send(43, with, 7) || mixed(0)) return 0;
+    hands.route(0, 12, measured.data(), 1);
+    if (!mixed(0)) return 0;
+    hands.stop();
+    if (mixed(0) || input.ranges[0][1].position.v[0] != 7) return 0;
+
+    struct Host {
+        int count = 0;
+        const char* serials[2]{};
+        bool TrackedDeviceAdded(const char* serial, vr::ETrackedDeviceClass,
+                                vr::ITrackedDeviceServerDriver*) {
+            if (count < 2) serials[count] = serial;
+            ++count;
+            return true;
+        }
+    } host;
+    StandaloneHand hand;
+    CDriverPose pose{};
+    pose.device_is_connected = 1;
+    hand.update(host, 0, &pose, measured.data(), 0x7fff);
+    hand.update(host, 0, &pose, measured.data(), UINT16_MAX);
+    if (host.count != 2 || !std::strcmp(host.serials[0], host.serials[1]) ||
+        hand.devices[0]->GetPose().deviceIsConnected ||
+        !hand.devices[1]->GetPose().deviceIsConnected) return 0;
+    hand.update(host, 0, &pose, measured.data(), 1);
+    if (host.count != 2 || !hand.devices[0]->GetPose().deviceIsConnected ||
+        hand.devices[1]->GetPose().deviceIsConnected) return 0;
+    hand.withdraw();
+    return !hand.devices[0]->GetPose().deviceIsConnected;
 }
 
 extern "C" int adapter_test_feeder_slot_deactivation() {

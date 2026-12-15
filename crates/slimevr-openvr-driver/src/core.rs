@@ -25,7 +25,7 @@ use crate::roles::{
     is_blacklisted_tracking_system, openvr_tracker_role, serial_for_bone,
 };
 use crate::skeletal_output::{HANDS, HandOutput};
-use crate::{HANDSHAKE_DRIVER_NAME, HandSkeleton, MAX_TRACKED_DEVICES};
+use crate::{HANDSHAKE_DRIVER_NAME, HandFrame, MAX_TRACKED_DEVICES};
 
 /// OpenVR `ETrackingResult` values matching `openvr_driver.h`.
 pub const TRACKING_RESULT_UNINITIALIZED: i32 = 1;
@@ -134,8 +134,8 @@ pub struct FallbackHookSync {
 pub trait DriverHost: Send + Sync {
     fn add_virtual_tracker(&self, bone: Bone, serial: &str, tracker_role: &str) -> bool;
     fn update_virtual_pose(&self, bone: Bone, pose: &DriverPose);
-    /// `None` withdraws the controller without freeing its SteamVR device slot.
-    fn update_skeletal_hand(&self, side: usize, frame: Option<(&DriverPose, &HandSkeleton)>);
+    /// `None` restores the native skeleton or disconnects the standalone hand.
+    fn update_skeletal_hand(&self, side: usize, frame: Option<&HandFrame>);
     fn update_virtual_battery(&self, bone: Bone, battery_pct: f32, charging: bool);
     fn update_tracker_models(&self, models: solarxr::TrackerModels);
     fn get_raw_poses(&self, out: &mut Vec<FeederPoseSample>) -> Option<u64>;
@@ -795,9 +795,12 @@ impl DriverCore {
                         }
                     }
                 }
-                DecodedDriverMessage::SkeletalHands { sides } => {
+                DecodedDriverMessage::SkeletalHands { sides, coverage } => {
                     if self.skeletal_negotiated {
                         self.skeletal_sides = sides & 3;
+                        for (hand, measured) in self.hands.iter_mut().zip(coverage) {
+                            hand.set_coverage(measured);
+                        }
                         self.sync_virtual_hand_suppression(&mut actions);
                     }
                 }
@@ -1331,6 +1334,7 @@ impl DriverCore {
         self.skeletal_negotiated = negotiated;
         self.skeletal_sides = 0;
         for hand in &mut self.hands {
+            hand.set_coverage(0);
             hand.withdraw();
         }
     }

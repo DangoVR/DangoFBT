@@ -202,6 +202,8 @@ pub struct CHostCallbacks {
         side: u8,
         pose: *const CDriverPose,
         bones: *const crate::BoneTransform,
+        coverage: u16,
+        controller_index: u32,
     ),
     pub update_virtual_battery:
         extern "C" fn(ctx: *mut c_void, body_part: u8, battery_pct: f32, charging: u8),
@@ -292,26 +294,16 @@ impl DriverHost for FfiHost {
         (self.cb.update_virtual_pose)(self.cb.ctx, bone.solarxr_body_part_id(), &c_pose);
     }
 
-    fn update_skeletal_hand(
-        &self,
-        side: usize,
-        frame: Option<(&DriverPose, &crate::HandSkeleton)>,
-    ) {
-        if let Some((pose, bones)) = frame {
-            (self.cb.update_skeletal_hand)(
-                self.cb.ctx,
-                side as u8,
-                &CDriverPose::from(pose),
-                bones.as_ptr(),
-            );
-        } else {
-            (self.cb.update_skeletal_hand)(
-                self.cb.ctx,
-                side as u8,
-                std::ptr::null(),
-                std::ptr::null(),
-            );
-        }
+    fn update_skeletal_hand(&self, side: usize, frame: Option<&crate::HandFrame>) {
+        let pose = frame.map(|f| CDriverPose::from(&f.pose));
+        (self.cb.update_skeletal_hand)(
+            self.cb.ctx,
+            side as u8,
+            pose.as_ref().map_or(std::ptr::null(), std::ptr::from_ref),
+            frame.map_or(std::ptr::null(), |f| f.bones.as_ptr()),
+            frame.map_or(0, |f| f.coverage),
+            frame.and_then(|f| f.controller_index).unwrap_or(u32::MAX),
+        );
     }
 
     fn update_virtual_battery(&self, bone: Bone, battery_pct: f32, charging: bool) {
@@ -634,6 +626,8 @@ unsafe extern "C" {
     #[cfg(test)]
     fn adapter_test_hand_ranges(bones: *const crate::BoneTransform) -> c_int;
     #[cfg(test)]
+    fn adapter_test_mixed_hands() -> c_int;
+    #[cfg(test)]
     fn adapter_test_render_model(part: u8, wifi: u64, hid: u64) -> *const c_char;
 }
 
@@ -667,6 +661,12 @@ mod tests {
         // SAFETY: The adapter reads exactly 31 repr(C) transforms during this call.
         let ranges = unsafe { super::adapter_test_hand_ranges(bones.as_ptr()) };
         assert_eq!(ranges, 3);
+    }
+
+    #[test]
+    fn mixed_hands_restore_the_controllers_own_skeleton() {
+        // SAFETY: The test uses an isolated input device and has no external pointers.
+        assert_eq!(unsafe { super::adapter_test_mixed_hands() }, 1);
     }
 
     #[test]

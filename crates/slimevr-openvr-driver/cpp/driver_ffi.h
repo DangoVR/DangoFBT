@@ -91,7 +91,10 @@ typedef struct CHostCallbacks {
         const char* serial,
         const char* tracker_role);
     void (*update_virtual_pose)(void* ctx, uint8_t body_part, const CDriverPose* pose);
-    void (*update_skeletal_hand)(void* ctx, uint8_t side, const CDriverPose* pose, const CBoneTransform* bones);
+    // A null pose withdraws the hand. UINT32_MAX selects a standalone virtual hand.
+    void (*update_skeletal_hand)(
+        void* ctx, uint8_t side, const CDriverPose* pose, const CBoneTransform* bones,
+        uint16_t coverage, uint32_t controller_index);
     void (*update_virtual_battery)(void* ctx, uint8_t body_part, float battery_pct, uint8_t charging);
     void (*update_tracker_models)(void* ctx, uint64_t wifi, uint64_t hid);
     uint32_t (*get_raw_poses)(
@@ -135,6 +138,11 @@ void slimevr_driver_hook_native_pose(
     SlimeVrDriverRuntime* runtime,
     uint32_t device_index,
     const CFullDriverPose* pose);
+
+// Three distinct 31-bone arrays. Zero leaves the controller's original input in effect.
+uint8_t slimevr_driver_mix_hand(
+    uint16_t coverage, const CBoneTransform* measured,
+    const CBoneTransform* native_bones, CBoneTransform* out_bones);
 
 void* adapter_hmd_driver_factory(const char* interface_name, int* return_code);
 

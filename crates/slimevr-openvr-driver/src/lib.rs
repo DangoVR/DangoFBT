@@ -48,3 +48,4 @@ pub use crate::fallback::{
 pub use crate::hand_skeleton::{BoneTransform, HandSkeleton};
 pub use crate::math::{FullDriverPose, UniverseTranslation};
 pub use crate::runtime::DriverRuntime;
+pub use crate::skeletal_output::HandFrame;
