@@ -9,6 +9,8 @@ use slimevr_solver::{AccelerationSample, StepMounting, StepMountingAlgorithm};
 
 #[path = "replay_step/batch.rs"]
 mod batch;
+#[path = "replay_step/guided.rs"]
+mod guided;
 use batch::{Outcome, Variation};
 
 type Result<T, E = Box<dyn std::error::Error>> = std::result::Result<T, E>;
@@ -35,7 +37,7 @@ struct Counts {
 }
 
 fn replay(input: impl BufRead, out: impl Write) -> Result<()> {
-    simulate(input, out, None, Variation::Baseline).map(drop)
+    simulate(input, out, None, Variation::Baseline, None).map(drop)
 }
 
 fn simulate(
@@ -43,6 +45,7 @@ fn simulate(
     mut out: impl Write,
     mode: Option<StepMountingAlgorithm>,
     variation: Variation,
+    mut guided: Option<&mut guided::Report>,
 ) -> Result<Outcome> {
     let names: BTreeMap<_, _> = Bone::ALL
         .into_iter()
@@ -69,6 +72,9 @@ fn simulate(
     if selected.is_empty() {
         return Err("missing selected trackers".into());
     }
+    if let Some(report) = &mut guided {
+        report.algorithm = algorithm;
+    }
     let algorithm = mode.unwrap_or(algorithm);
     let mut step = StepMounting::default();
     step.start_with_trackers(
@@ -83,7 +89,11 @@ fn simulate(
     let mut elapsed = 0;
     let mut extra = 0;
     let mut row = 1;
+    let mut head_admission = None;
     let mut prev = (step.status(), step.progress());
+    if let Some(report) = &mut guided {
+        report.free(start, prev.0, prev.1);
+    }
     loop {
         line.clear();
         if input.read_line(&mut line)? == 0 {
@@ -108,7 +118,12 @@ fn simulate(
                 let live = next()?;
                 if live == "None" {
                     incomplete = incomplete.or(Some("Canceled"));
-                    step.cancel();
+                    if guided.is_none() {
+                        step.cancel();
+                    }
+                }
+                if let Some(report) = &mut guided {
+                    report.terminal = Some(guided::status(live)?);
                 }
                 writeln!(
                     out,
@@ -134,9 +149,13 @@ fn simulate(
         let seconds = (i128::from(ns) - i128::from(start)) as f64 * 1e-9;
         match kind {
             "raw" => {
-                let s = &mut stats[bone(next()?)?.index()];
+                let b = bone(next()?)?;
+                let s = &mut stats[b.index()];
                 let _captured: u64 = next()?.parse()?;
                 let pose: u64 = next()?.parse()?;
+                if guided.is_some() && b == Bone::Head {
+                    head_admission = Some((pose, ns));
+                }
                 s.max_age = s.max_age.max(ns.saturating_sub(pose));
                 if !next()?.is_empty() {
                     s.rotations += 1;
@@ -150,6 +169,10 @@ fn simulate(
                 continue;
             }
             "live" => {
+                if let Some(report) = &mut guided {
+                    report.live(ns, [next()?, next()?, next()?, next()?], &step, &selected)?;
+                    continue;
+                }
                 writeln!(
                     out,
                     "{seconds:7.3} live    {}",
@@ -164,11 +187,11 @@ fn simulate(
             }
             "pose" => {
                 let b = bone(next()?)?;
-                step.observe_tracker_pose(
-                    b as u64,
-                    at,
-                    rotation([next()?, next()?, next()?, next()?])?,
-                );
+                let q = rotation([next()?, next()?, next()?, next()?])?;
+                step.observe_tracker_pose(b as u64, at, q);
+                if let Some(report) = &mut guided {
+                    report.observe(b, at, q);
+                }
                 stats[b.index()].poses += 1;
             }
             "accel" => {
@@ -188,6 +211,9 @@ fn simulate(
             "gap" => {
                 let b = bone(next()?)?;
                 step.tracker_gap(b as u64);
+                if let Some(report) = &mut guided {
+                    report.gap(b);
+                }
                 let s = &mut stats[b.index()];
                 s.gaps += 1;
                 let reason = next()?;
@@ -213,6 +239,15 @@ fn simulate(
         }
         if now != prev {
             let (status, p) = now;
+            if let Some(report) = &mut guided {
+                let transition = match head_admission {
+                    Some((pose, admitted)) if kind == "head" && pose == ns => admitted,
+                    _ => ns,
+                };
+                report.free(transition, status, p);
+                prev = now;
+                continue;
+            }
             write!(
                 out,
                 "{seconds:7.3} replay  {status:?} {:?} {} {}",
@@ -442,7 +477,17 @@ fn rejected_head_stream_replays_from_the_host_file() {
 
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
-    let path = args.next().ok_or("usage: replay_step <recording.tsv>")?;
+    let path = args
+        .next()
+        .ok_or("usage: replay_step [--guided-windows] <recording.tsv>")?;
+    if path == "--guided-windows" {
+        let usage = "usage: replay_step --guided-windows <recording.tsv>";
+        let file = args.next().ok_or(usage)?;
+        if args.next().is_some() {
+            return Err(usage.into());
+        }
+        return guided::run(BufReader::new(File::open(file)?), io::stdout().lock());
+    }
     if path == "--batch" {
         return batch::run(args, io::stdout().lock());
     }

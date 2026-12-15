@@ -199,7 +199,7 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>, mut out: impl Write)
                 ("Quick", StepMountingAlgorithm::Quick),
                 ("Guided", StepMountingAlgorithm::Enhanced),
             ] {
-                let result = simulate(&data[..], io::sink(), Some(algorithm), variation)
+                let result = simulate(&data[..], io::sink(), Some(algorithm), variation, None)
                     .map_err(|e| format!("{file}: {e}"))?;
                 if result.selected.len() != reference.angles.len() {
                     return Err(
@@ -353,6 +353,7 @@ mod tests {
                 io::sink(),
                 Some(StepMountingAlgorithm::Enhanced),
                 variation,
+                None,
             )
             .unwrap()
         };
