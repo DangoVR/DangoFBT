@@ -544,13 +544,12 @@ settings-routing-row-right_fingers = أصابع اليد اليمنى
 settings-routing-group-toes = أصابع القدم
 settings-routing-row-left_toes = أصابع القدم اليسرى
 settings-routing-row-right_toes = أصابع القدم اليمنى
-settings-routing-hands-warning = <b>تحذير:</b> يؤدي توجيه يديك إلى SteamVR/Monado إلى استبدال إدخال وحدات التحكم الحقيقية.
-    لا تفعل ذلك إلا إذا كنت تريد أن تتتبّع أجهزة تتبع { -app-name } يديك.
+settings-routing-hands-warning = عند توصيل وحدة تحكم متوافقة، يوفّر { -app-name } بيانات مفاصل الأصابع المتتبّعة. إذا لم تكن هناك وحدة تحكم متصلة، تحلّ يد افتراضية محلّها.
 
-    هل تريد توجيه اليدين إلى هناك على أي حال؟
+    <b>هل تريد توجيه بيانات هذه اليد إلى SteamVR؟</b>
 settings-routing-hands-warning-cancel = إلغاء
 settings-routing-hands-warning-done = توجيه اليدين
-settings-routing-skeletal_hands = لتتبّع الأصابع، وجّه بيانات اليد المعنية إلى SteamVR وافصل وحدة التحكم الخاصة بها. لوحدة التحكم المتصلة الأولوية على القفاز.
+settings-routing-skeletal_hands = لتتبّع الأصابع، وجّه بيانات اليد إلى SteamVR. تظل عناصر التحكم في وحدة التحكم المتوافقة فعّالة، وتوفّر الوحدة بيانات المفاصل غير المتتبّعة.
 settings-routing-virtual_hand_suppressed-note = يتم إيقاف مخرجات متتبع اليد الافتراضي مؤقتاً لليدين اللتين يديرهما التتبع الاحتياطي لوحدة التحكم لتجنب تكرار وضعيات اليد في SteamVR.
 
 ## SteamVR / Monado output settings

@@ -541,13 +541,12 @@ settings-routing-row-right_fingers = Højre fingre
 settings-routing-group-toes = Tæer
 settings-routing-row-left_toes = Venstre tæer
 settings-routing-row-right_toes = Højre tæer
-settings-routing-hands-warning = <b>Advarsel:</b> Hvis du router dine hænder til SteamVR/Monado, erstattes inputtet fra dine rigtige controllere.
-    Gør kun dette, hvis du vil have { -app-name }-trackere til at tracke dine hænder.
+settings-routing-hands-warning = Når en kompatibel controller er tilsluttet, leverer { -app-name } data for de fingerled, der spores. Uden en controller bruges en virtuel hånd i stedet.
 
-    Vil du route hænder dertil alligevel?
+    <b>Vil du sende denne hånds data til SteamVR?</b>
 settings-routing-hands-warning-cancel = Annuller
 settings-routing-hands-warning-done = Rout hænder
-settings-routing-skeletal_hands = For at spore fingrene skal du route hånden til SteamVR og frakoble dens controller. En tilsluttet controller har forrang frem for handsken.
+settings-routing-skeletal_hands = Send håndens data til SteamVR for at spore fingrene. På kompatible controllere virker knapperne som før, og controlleren leverer data for de led, der ikke spores.
 settings-routing-virtual_hand_suppressed-note = Output fra virtuel håndtracker er midlertidigt sat på pause for hænder, der styres af reservesporing af controllere, for at undgå duplikerede håndpositurer i SteamVR.
 
 ## SteamVR / Monado output settings

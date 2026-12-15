@@ -540,13 +540,12 @@ settings-routing-row-right_fingers = Sağ el parmakları
 settings-routing-group-toes = Ayak parmakları
 settings-routing-row-left_toes = Sol ayak parmakları
 settings-routing-row-right_toes = Sağ ayak parmakları
-settings-routing-hands-warning = <b>Uyarı:</b> Ellerinizi SteamVR/Monado'ya yönlendirmek gerçek kontrolcülerinizden gelen girdinin yerini alır.
-    Bunu yalnızca { -app-name } takipçilerinin ellerinizi takip etmesini istiyorsanız yapın.
+settings-routing-hands-warning = Uyumlu bir kontrolcü bağlıyken { -app-name } takip edilen parmak eklemlerinin verilerini sağlar. Kontrolcü yoksa yerine sanal bir el kullanılır.
 
-    Eller yine de oraya yönlendirilsin mi?
+    <b>Bu el SteamVR'a yönlendirilsin mi?</b>
 settings-routing-hands-warning-cancel = İptal
 settings-routing-hands-warning-done = Elleri yönlendir
-settings-routing-skeletal_hands = Parmak takibi için ilgili eli SteamVR'a yönlendirin ve o elin kontrolcüsünün bağlantısını kesin. Bağlı bir kontrolcü eldivene göre önceliklidir.
+settings-routing-skeletal_hands = Parmak takibi için eli SteamVR'a yönlendirin. Uyumlu kontrolcülerin işlevleri korunur ve bu kontrolcüler takip edilmeyen eklemlerin verilerini sağlar.
 settings-routing-virtual_hand_suppressed-note = SteamVR'da yinelenen el pozlarını önlemek için Kontrolcü Takip Yedeği tarafından yönetilen ellerde sanal el takipçisi çıkışı geçici olarak duraklatılır.
 
 ## SteamVR / Monado output settings

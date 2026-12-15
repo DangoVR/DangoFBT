@@ -540,13 +540,12 @@ settings-routing-row-right_fingers = Dedos da mão direita
 settings-routing-group-toes = Dedos dos pés
 settings-routing-row-left_toes = Dedos do pé esquerdo
 settings-routing-row-right_toes = Dedos do pé direito
-settings-routing-hands-warning = <b>Aviso:</b> Rotear suas mãos para o SteamVR/Monado substitui a entrada dos seus controles reais.
-    Faça isso apenas se quiser que os rastreadores do { -app-name } rastreiem suas mãos.
+settings-routing-hands-warning = Quando há um controle compatível conectado, o { -app-name } fornece os dados das articulações dos dedos que estão sendo rastreadas. Sem um controle, uma mão virtual ocupa o lugar dele.
 
-    Rotear as mãos mesmo assim?
+    <b>Enviar os dados desta mão ao SteamVR?</b>
 settings-routing-hands-warning-cancel = Cancelar
 settings-routing-hands-warning-done = Rotear mãos
-settings-routing-skeletal_hands = Para rastrear os dedos, envie os dados dessa mão ao SteamVR e desconecte o controle correspondente. Quando conectado, o controle tem prioridade sobre a luva.
+settings-routing-skeletal_hands = Para rastrear os dedos, envie os dados da mão ao SteamVR. Os controles compatíveis mantêm suas funções e fornecem dados das articulações não rastreadas.
 settings-routing-virtual_hand_suppressed-note = A saída do rastreador virtual de mão é pausada temporariamente nas mãos gerenciadas pelo fallback de rastreamento dos controles para evitar poses duplicadas da mão no SteamVR.
 
 ## SteamVR / Monado output settings

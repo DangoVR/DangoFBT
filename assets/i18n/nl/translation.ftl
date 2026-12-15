@@ -539,13 +539,12 @@ settings-routing-row-right_fingers = Rechtervingers
 settings-routing-group-toes = Tenen
 settings-routing-row-left_toes = Linkertenen
 settings-routing-row-right_toes = Rechtertenen
-settings-routing-hands-warning = <b>Waarschuwing:</b> Als je je handen naar SteamVR/Monado routeert, vervangt dit de invoer van je echte controllers.
-    Doe dit alleen als je wilt dat { -app-name }-trackers je handen volgen.
+settings-routing-hands-warning = Als er een compatibele controller is verbonden, levert { -app-name } gegevens voor de vingergewrichten die worden gevolgd. Zonder controller neemt een virtuele hand zijn plaats in.
 
-    Handen toch daarheen routeren?
+    <b>De gegevens van deze hand naar SteamVR sturen?</b>
 settings-routing-hands-warning-cancel = Annuleren
 settings-routing-hands-warning-done = Handen routeren
-settings-routing-skeletal_hands = Routeer de hand naar SteamVR en koppel de bijbehorende controller los om de vingers te volgen. Een verbonden controller heeft voorrang op de handschoen.
+settings-routing-skeletal_hands = Stuur de handgegevens naar SteamVR om de vingers te volgen. Compatibele controllers blijven bedienbaar en leveren gegevens voor gewrichten die niet worden gevolgd.
 settings-routing-virtual_hand_suppressed-note = Uitvoer van de virtuele handtracker is tijdelijk gepauzeerd voor handen die worden beheerd door controllertracking-terugval om dubbele handposes in SteamVR te voorkomen.
 
 ## SteamVR / Monado output settings

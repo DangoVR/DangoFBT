@@ -536,13 +536,12 @@ settings-routing-row-right_fingers = นิ้วมือขวา
 settings-routing-group-toes = นิ้วเท้า
 settings-routing-row-left_toes = นิ้วเท้าซ้าย
 settings-routing-row-right_toes = นิ้วเท้าขวา
-settings-routing-hands-warning = <b>คำเตือน:</b> การกำหนดเส้นทางมือของคุณไปยัง SteamVR/Monado จะแทนที่อินพุตจากคอนโทรลเลอร์จริงของคุณ
-    ให้ทำเช่นนี้เฉพาะเมื่อคุณต้องการให้แทร็กเกอร์ของ { -app-name } ติดตามมือของคุณเท่านั้น
+settings-routing-hands-warning = เมื่อเชื่อมต่อคอนโทรลเลอร์ที่รองรับ { -app-name } จะส่งข้อมูลข้อนิ้วที่ติดตาม หากไม่ได้เชื่อมต่อคอนโทรลเลอร์ ระบบจะใช้มือเสมือนแทน
 
-    ต้องการกำหนดเส้นทางมือไปที่นั่นต่อไปหรือไม่?
+    <b>ต้องการส่งข้อมูลมือข้างนี้ไปยัง SteamVR หรือไม่?</b>
 settings-routing-hands-warning-cancel = ยกเลิก
 settings-routing-hands-warning-done = กำหนดเส้นทางมือ
-settings-routing-skeletal_hands = หากต้องการติดตามนิ้วมือ ให้ส่งข้อมูลมือข้างนั้นไปยัง SteamVR และตัดการเชื่อมต่อคอนโทรลเลอร์ข้างเดียวกัน หากยังเชื่อมต่ออยู่ ระบบจะใช้คอนโทรลเลอร์แทนถุงมือ
+settings-routing-skeletal_hands = หากต้องการติดตามนิ้วมือ ให้ส่งข้อมูลมือข้างนั้นไปยัง SteamVR คอนโทรลเลอร์ที่รองรับยังใช้ควบคุมได้ตามปกติและส่งข้อมูลข้อต่อที่ไม่ได้ติดตาม
 settings-routing-virtual_hand_suppressed-note = ระบบจะหยุดส่งข้อมูลแทร็กเกอร์มือเสมือนชั่วคราวสำหรับมือที่ถูกควบคุมโดยระบบสำรองการติดตามคอนโทรลเลอร์ เพื่อป้องกันท่าทางมือซ้ำซ้อนใน SteamVR
 
 ## SteamVR / Monado output settings

@@ -537,13 +537,12 @@ settings-routing-row-right_fingers = Ngón tay phải
 settings-routing-group-toes = Ngón chân
 settings-routing-row-left_toes = Ngón chân trái
 settings-routing-row-right_toes = Ngón chân phải
-settings-routing-hands-warning = <b>Cảnh báo:</b> Định tuyến bàn tay đến SteamVR/Monado sẽ thay thế tín hiệu từ tay cầm thật của bạn.
-    Chỉ làm điều này nếu bạn muốn bộ theo dõi { -app-name } theo dõi bàn tay của bạn.
+settings-routing-hands-warning = Khi có tay cầm tương thích kết nối, { -app-name } cung cấp dữ liệu cho các khớp ngón tay được theo dõi. Nếu không có tay cầm, hệ thống sẽ dùng bàn tay ảo thay thế.
 
-    Vẫn định tuyến bàn tay đến đó chứ?
+    <b>Gửi dữ liệu bàn tay này đến SteamVR?</b>
 settings-routing-hands-warning-cancel = Hủy
 settings-routing-hands-warning-done = Định tuyến bàn tay
-settings-routing-skeletal_hands = Để theo dõi ngón tay, hãy định tuyến bàn tay đó đến SteamVR và ngắt kết nối tay cầm cùng bên. Khi còn kết nối, tay cầm được ưu tiên hơn găng tay.
+settings-routing-skeletal_hands = Để theo dõi ngón tay, hãy gửi dữ liệu bàn tay đến SteamVR. Tay cầm tương thích vẫn giữ các chức năng điều khiển và cung cấp dữ liệu cho các khớp không được theo dõi.
 settings-routing-virtual_hand_suppressed-note = Đầu ra tracker bàn tay ảo sẽ tạm dừng trên các tay đang được Dự phòng theo dõi tay cầm quản lý để tránh trùng lặp tư thế tay trong SteamVR.
 
 ## SteamVR / Monado output settings

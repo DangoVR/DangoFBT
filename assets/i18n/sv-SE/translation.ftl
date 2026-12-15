@@ -541,13 +541,12 @@ settings-routing-row-right_fingers = Höger fingrar
 settings-routing-group-toes = Tår
 settings-routing-row-left_toes = Vänster tår
 settings-routing-row-right_toes = Höger tår
-settings-routing-hands-warning = <b>Varning:</b> Att dirigera dina händer till SteamVR/Monado ersätter indata från dina riktiga handkontroller.
-    Gör bara detta om du vill att spårare i { -app-name } ska spåra dina händer.
+settings-routing-hands-warning = När en kompatibel handkontroll är ansluten skickar { -app-name } data för de fingerleder som spåras. Utan handkontroll används en virtuell hand i stället.
 
-    Vill du dirigera händerna dit ändå?
+    <b>Vill du skicka data för den här handen till SteamVR?</b>
 settings-routing-hands-warning-cancel = Avbryt
 settings-routing-hands-warning-done = Dirigera händer
-settings-routing-skeletal_hands = För att spåra fingrarna behöver du dirigera handen till SteamVR och koppla från dess handkontroll. En ansluten handkontroll har företräde framför handsken.
+settings-routing-skeletal_hands = Skicka handens data till SteamVR för att spåra fingrarna. Kompatibla handkontroller behåller sina funktioner och skickar data för leder som inte spåras.
 settings-routing-virtual_hand_suppressed-note = Utdata från virtuell handtracker pausas tillfälligt på händer som hanteras av reservspårning för handkontroller för att undvika dubbla handposer i SteamVR.
 
 ## SteamVR / Monado output settings

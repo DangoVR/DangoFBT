@@ -544,13 +544,12 @@ settings-routing-row-right_fingers = Dešinės rankos pirštai
 settings-routing-group-toes = Kojų pirštai
 settings-routing-row-left_toes = Kairės kojos pirštai
 settings-routing-row-right_toes = Dešinės kojos pirštai
-settings-routing-hands-warning = <b>Įspėjimas:</b> nukreipus rankas į SteamVR / Monado, bus pakeista tikrų valdiklių įvestis.
-    Tai darykite tik tuo atveju, jei norite, kad jūsų rankas sektų { -app-name } sekikliai.
+settings-routing-hands-warning = Kai prijungtas suderinamas valdiklis, { -app-name } teikia sekamų pirštų sąnarių duomenis. Jei valdiklio nėra, vietoj jo naudojama virtuali ranka.
 
-    Vis tiek nukreipti rankas ten?
+    <b>Nukreipti šios rankos duomenis į „SteamVR“?</b>
 settings-routing-hands-warning-cancel = Atšaukti
 settings-routing-hands-warning-done = Nukreipti rankas
-settings-routing-skeletal_hands = Jei norite sekti pirštus, nukreipkite tos rankos duomenis į „SteamVR“ ir atjunkite jos valdiklį. Prijungtam valdikliui teikiama pirmenybė prieš pirštinę.
+settings-routing-skeletal_hands = Norėdami sekti pirštus, nukreipkite rankos duomenis į „SteamVR“. Suderinamo valdiklio valdymo elementai veikia kaip įprastai, o valdiklis teikia nesekamų sąnarių duomenis.
 settings-routing-virtual_hand_suppressed-note = Virtualaus rankos sekiklio išvestis laikinai pristabdoma tose rankose, kurias valdo Valdiklio sekimo atsarginis režimas, kad SteamVR nesidubliuotų rankų pozos.
 
 ## SteamVR / Monado output settings

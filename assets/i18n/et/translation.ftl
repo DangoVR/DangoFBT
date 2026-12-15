@@ -541,13 +541,12 @@ settings-routing-row-right_fingers = Parema käe sõrmed
 settings-routing-group-toes = Varbad
 settings-routing-row-left_toes = Vasaku jala varbad
 settings-routing-row-right_toes = Parema jala varbad
-settings-routing-hands-warning = <b>Hoiatus:</b> Käte suunamine SteamVR-i/Monadosse asendab sinu päris kontrollerite sisendi.
-    Tee seda ainult siis, kui soovid, et { -app-name }-i jälgijad jälgiksid sinu käsi.
+settings-routing-hands-warning = Kui ühendatud on ühilduv kontroller, edastab { -app-name } jälgitavate sõrmeliigeste andmed. Kui kontrollerit pole, kasutatakse selle asemel virtuaalset kätt.
 
-    Kas suunata käed ikkagi sinna?
+    <b>Kas suunata selle käe andmed SteamVR-i?</b>
 settings-routing-hands-warning-cancel = Tühista
 settings-routing-hands-warning-done = Suuna käed
-settings-routing-skeletal_hands = Sõrmede jälgimiseks suuna selle käe andmed SteamVR-i ja katkesta vastava kontrolleri ühendus. Ühendatud kontrolleril on kinda ees eelis.
+settings-routing-skeletal_hands = Sõrmede jälgimiseks suuna käe andmed SteamVR-i. Ühilduva kontrolleri juhtnupud töötavad edasi ja kontroller edastab andmed nende liigeste kohta, mida ei jälgita.
 settings-routing-virtual_hand_suppressed-note = Virtuaalse käejälgija väljund peatatakse ajutiselt kätel, mida haldab Kontrolleri jälgimise varurežiim, et vältida SteamVR-is topelt käeasendeid.
 
 ## SteamVR / Monado output settings

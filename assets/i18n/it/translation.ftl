@@ -539,13 +539,12 @@ settings-routing-row-right_fingers = Dita mano destra
 settings-routing-group-toes = Dita dei piedi
 settings-routing-row-left_toes = Dita piede sinistro
 settings-routing-row-right_toes = Dita piede destro
-settings-routing-hands-warning = <b>Avviso:</b> l'instradamento delle mani verso SteamVR/Monado sostituisce l'input dei controller fisici.
-    Fallo solo se desideri che i tracker { -app-name } traccino le tue mani.
+settings-routing-hands-warning = Se è collegato un controller compatibile, { -app-name } fornisce i dati delle articolazioni delle dita tracciate. Se non c'è un controller, una mano virtuale ne prende il posto.
 
-    Instradare comunque le mani lì?
+    <b>Inviare i dati di questa mano a SteamVR?</b>
 settings-routing-hands-warning-cancel = Annulla
 settings-routing-hands-warning-done = Instrada mani
-settings-routing-skeletal_hands = Per tracciare le dita, invia i dati della mano a SteamVR e scollega il relativo controller. Se collegato, il controller ha la precedenza sul guanto.
+settings-routing-skeletal_hands = Per tracciare le dita, invia i dati della mano a SteamVR. I controller compatibili mantengono i propri comandi e forniscono i dati delle articolazioni non tracciate.
 settings-routing-virtual_hand_suppressed-note = L'output del tracker mano virtuale viene temporaneamente messo in pausa sulle mani gestite dal fallback del tracciamento controller per evitare pose della mano duplicate in SteamVR.
 
 ## SteamVR / Monado output settings

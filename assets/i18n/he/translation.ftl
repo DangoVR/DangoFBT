@@ -541,13 +541,12 @@ settings-routing-row-right_fingers = אצבעות יד ימין
 settings-routing-group-toes = בהונות
 settings-routing-row-left_toes = בהונות רגל שמאל
 settings-routing-row-right_toes = בהונות רגל ימין
-settings-routing-hands-warning = <b>אזהרה:</b> ניתוב הידיים ל-SteamVR/Monado מחליף את הקלט מהבקרים האמיתיים שלך.
-    עשו זאת רק אם ברצונכם שגששי { -app-name } יעקבו אחר הידיים שלכם.
+settings-routing-hands-warning = כשמחובר בקר תואם, { -app-name } מספק נתונים על מפרקי האצבעות שבמעקב. אם אין בקר, יד וירטואלית תופסת את מקומו.
 
-    לנתב לשם את הידיים בכל זאת?
+    <b>לנתב את נתוני היד הזו ל-SteamVR?</b>
 settings-routing-hands-warning-cancel = ביטול
 settings-routing-hands-warning-done = נתב ידיים
-settings-routing-skeletal_hands = למעקב אחר האצבעות, נתב את היד הרצויה ל-SteamVR ונתק את הבקר של אותה יד. לבקר מחובר יש עדיפות על פני הכפפה.
+settings-routing-skeletal_hands = למעקב אחר האצבעות, נתבו את נתוני היד ל-SteamVR. אמצעי השליטה בבקר תואם ממשיכים לפעול, והבקר מספק נתונים על המפרקים שאינם במעקב.
 settings-routing-virtual_hand_suppressed-note = פלט עוקב היד הווירטואלי מושהה זמנית בידיים המנוהלות על ידי גיבוי מעקב הבקרים כדי למנוע תנוחות יד כפולות ב-SteamVR.
 
 ## SteamVR / Monado output settings

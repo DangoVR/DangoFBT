@@ -543,13 +543,12 @@ settings-routing-row-right_fingers = Wight fingews
 settings-routing-group-toes = Toes
 settings-routing-row-left_toes = Weft toes
 settings-routing-row-right_toes = Wight toes
-settings-routing-hands-warning = <b>Wawning:</b> Wouting youw hands to SteamVR/Monado wepwaces the input fwom youw weaw contwowwews.
-    Onwy do this if you want { -app-name } twackews to twack youw hands.
+settings-routing-hands-warning = When a compatibwe contwowwew is connected, { -app-name } suppwies data fow the twacked fingew joints. Without a contwowwew, a viwtuaw pawb takes its pwace.
 
-    Woute hands thewe anyway?
+    <b>Woute this pawb to SteamVR?</b>
 settings-routing-hands-warning-cancel = cancew
 settings-routing-hands-warning-done = Woute hands
-settings-routing-skeletal_hands = Fow fingew twacking, woute that pawb to SteamVR and disconnect its contwowwew. A connected contwowwew takes pwiowity ovew the gwove uwu.
+settings-routing-skeletal_hands = Woute a pawb to SteamVR fow fingew twacking. Compatibwe contwowwews keep theiw contwows and suppwy data fow untwacked joints uwu.
 settings-routing-virtual_hand_suppressed-note = Viwtuaw pawb twackew output is tempowawiwy paused on pawbs managed by Contwowwew Twacking Fawwback to avoid dupwicate pawb poses in SteamVR uwu.
 
 ## SteamVR / Monado output settings

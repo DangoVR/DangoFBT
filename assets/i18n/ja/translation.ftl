@@ -518,13 +518,12 @@ settings-routing-row-right_fingers = 右手の指
 settings-routing-group-toes = 足指
 settings-routing-row-left_toes = 左足の指
 settings-routing-row-right_toes = 右足の指
-settings-routing-hands-warning = <b>警告：</b>手を SteamVR / Monado にルーティングすると、実際のコントローラーからの入力が置き換えられます。
-    { -app-name } トラッカーで手をトラッキングしたい場合にのみ実行してください。
+settings-routing-hands-warning = 対応コントローラーの接続時は、トラッキング中の指の関節データを { -app-name } が提供します。コントローラーが接続されていない場合は、代わりに仮想の手を使用します。
 
-    このまま手をルーティングしますか？
+    <b>この手を SteamVR にルーティングしますか？</b>
 settings-routing-hands-warning-cancel = キャンセル
 settings-routing-hands-warning-done = 手をルーティング
-settings-routing-skeletal_hands = 指をトラッキングするには、対象の手を SteamVR にルーティングし、その手のコントローラーの接続を切ってください。接続中のコントローラーはグローブより優先されます。
+settings-routing-skeletal_hands = 指をトラッキングするには、対象の手を SteamVR にルーティングしてください。対応コントローラーは引き続き操作でき、トラッキングしていない関節のデータを補います。
 settings-routing-virtual_hand_suppressed-note = SteamVR での手のポーズ重複を防ぐため、コントローラートラッキングフォールバックが管理している手の仮想ハンドトラッカー出力は一時停止されます。
 
 ## SteamVR / Monado output settings

@@ -549,13 +549,12 @@ settings-routing-row-right_fingers = Prsty pravé ruky
 settings-routing-group-toes = Prsty u nohou
 settings-routing-row-left_toes = Prsty levé nohy
 settings-routing-row-right_toes = Prsty pravé nohy
-settings-routing-hands-warning = <b>Upozornění:</b> Směrování rukou do SteamVR/Monado nahradí vstup z vašich skutečných ovladačů.
-    Použijte to pouze v případě, že chcete ruce sledovat pomocí trackerů { -app-name }.
+settings-routing-hands-warning = Když je připojen kompatibilní ovladač, { -app-name } dodává data o sledovaných kloubech prstů. Bez ovladače se místo něj použije virtuální ruka.
 
-    Přesto tam ruce směrovat?
+    <b>Směrovat data této ruky do SteamVR?</b>
 settings-routing-hands-warning-cancel = Zrušit
 settings-routing-hands-warning-done = Směrovat ruce
-settings-routing-skeletal_hands = Pro sledování prstů zapněte výstup dané ruky do SteamVR a odpojte její ovladač. Připojený ovladač má přednost před rukavicí.
+settings-routing-skeletal_hands = Pro sledování prstů směrujte data ruky do SteamVR. Ovládací prvky kompatibilního ovladače zůstanou funkční a ovladač dodá data o nesledovaných kloubech.
 settings-routing-virtual_hand_suppressed-note = Výstup virtuálního trackeru ruky je dočasně pozastaven u rukou spravovaných záložním sledováním ovladačů, aby se předešlo duplicitním pózám rukou ve SteamVR.
 
 ## SteamVR / Monado output settings

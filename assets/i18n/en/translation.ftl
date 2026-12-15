@@ -572,13 +572,12 @@ settings-routing-row-right_fingers = Right fingers
 settings-routing-group-toes = Toes
 settings-routing-row-left_toes = Left toes
 settings-routing-row-right_toes = Right toes
-settings-routing-hands-warning = <b>Warning:</b> Routing your hands to SteamVR/Monado replaces the input from your real controllers.
-    Only do this if you want { -app-name } trackers to track your hands.
+settings-routing-hands-warning = When a compatible controller is connected, { -app-name } supplies data for the tracked finger joints. Without a controller, a virtual hand takes its place.
 
-    Route hands there anyway?
+    <b>Route this hand to SteamVR?</b>
 settings-routing-hands-warning-cancel = Cancel
 settings-routing-hands-warning-done = Route hands
-settings-routing-skeletal_hands = For finger tracking, route that hand to SteamVR and disconnect its controller. A connected controller takes priority over the glove.
+settings-routing-skeletal_hands = Route a hand to SteamVR for finger tracking. Compatible controllers keep their controls and supply data for untracked joints.
 settings-routing-virtual_hand_suppressed-note = Virtual hand tracker output is temporarily paused on hands managed by Controller Tracking Fallback to avoid duplicate hand poses in SteamVR.
 
 ## SteamVR / Monado output settings

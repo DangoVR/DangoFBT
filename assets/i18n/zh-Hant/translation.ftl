@@ -538,13 +538,12 @@ settings-routing-row-right_fingers = 右手手指
 settings-routing-group-toes = 腳趾
 settings-routing-row-left_toes = 左腳腳趾
 settings-routing-row-right_toes = 右腳腳趾
-settings-routing-hands-warning = <b>警告：</b>將手部路由至 SteamVR / Monado 會取代真實控制器的輸入。
-    僅在您想使用 { -app-name } 追蹤器來追蹤手部時才這麼做。
+settings-routing-hands-warning = 連接相容的控制器時，{ -app-name } 會提供已追蹤的手指關節資料。未連接控制器時，SteamVR 會改用虛擬手。
 
-    仍要將手部路由至該處嗎？
+    <b>要將這隻手的資料傳送至 SteamVR 嗎？</b>
 settings-routing-hands-warning-cancel = 取消
 settings-routing-hands-warning-done = 路由手部追蹤器
-settings-routing-skeletal_hands = 要在 SteamVR 中追蹤手指，請將對應手部路由至 SteamVR，並中斷同側控制器的連線。控制器連線時優先於手套。
+settings-routing-skeletal_hands = 將這隻手的資料傳送至 SteamVR 以追蹤手指。相容的控制器仍可正常操作，並為未追蹤的關節提供資料。
 settings-routing-virtual_hand_suppressed-note = 控制器追蹤回退接管期間，對應手部的虛擬手部追蹤器輸出會暫時停用，以避免 SteamVR 中出現重複手部姿態。
 
 ## SteamVR / Monado output settings

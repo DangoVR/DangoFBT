@@ -537,13 +537,12 @@ settings-routing-row-right_fingers = 오른손 손가락
 settings-routing-group-toes = 발가락
 settings-routing-row-left_toes = 왼발 발가락
 settings-routing-row-right_toes = 오른발 발가락
-settings-routing-hands-warning = <b>경고:</b> 손을 SteamVR/Monado로 라우팅하면 실제 컨트롤러 입력이 대체됩니다.
-    { -app-name } 트래커로 손을 추적하려는 경우에만 사용하세요.
+settings-routing-hands-warning = 호환 컨트롤러가 연결되어 있으면 { -app-name }에서 트래킹 중인 손가락 관절의 데이터를 제공합니다. 컨트롤러가 없으면 대신 가상 손을 사용합니다.
 
-    그래도 손을 이 출력으로 라우팅할까요?
+    <b>이 손을 SteamVR로 라우팅할까요?</b>
 settings-routing-hands-warning-cancel = 취소
 settings-routing-hands-warning-done = 손 라우팅
-settings-routing-skeletal_hands = 손가락을 트래킹하려면 해당 손을 SteamVR로 라우팅하고 그 손의 컨트롤러 연결을 해제하세요. 컨트롤러가 연결되어 있으면 장갑보다 우선합니다.
+settings-routing-skeletal_hands = 손가락을 트래킹하려면 해당 손을 SteamVR로 라우팅하세요. 호환 컨트롤러는 기존 조작 기능을 유지하고 트래킹되지 않는 관절의 데이터를 제공합니다.
 settings-routing-virtual_hand_suppressed-note = SteamVR에서 손 포즈가 중복되는 것을 방지하기 위해, 컨트롤러 트래킹 폴백이 관리하는 손의 가상 손 트래커 출력이 일시 중단됩니다.
 
 ## SteamVR / Monado output settings

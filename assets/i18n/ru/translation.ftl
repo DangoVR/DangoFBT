@@ -550,13 +550,12 @@ settings-routing-row-right_fingers = Пальцы правой руки
 settings-routing-group-toes = Пальцы ног
 settings-routing-row-left_toes = Пальцы левой ноги
 settings-routing-row-right_toes = Пальцы правой ноги
-settings-routing-hands-warning = <b>Внимание:</b> маршрутизация рук в SteamVR/Monado заменит ввод с ваших реальных контроллеров.
-    Делайте это только в том случае, если хотите отслеживать руки трекерами { -app-name }.
+settings-routing-hands-warning = Если подключён совместимый контроллер, { -app-name } передаёт данные об отслеживаемых суставах пальцев. Если контроллера нет, его место занимает виртуальная кисть.
 
-    Всё равно маршрутизировать руки туда?
+    <b>Передавать данные этой кисти в SteamVR?</b>
 settings-routing-hands-warning-cancel = Отмена
 settings-routing-hands-warning-done = Маршрутизировать руки
-settings-routing-skeletal_hands = Чтобы отслеживать пальцы, включите передачу данных этой кисти в SteamVR и отключите соответствующий контроллер. Подключённый контроллер имеет приоритет перед перчаткой.
+settings-routing-skeletal_hands = Чтобы отслеживать пальцы, включите передачу данных кисти в SteamVR. Совместимые контроллеры сохраняют функции управления и передают данные о суставах, которые не отслеживаются.
 settings-routing-virtual_hand_suppressed-note = Вывод виртуального трекера кисти временно приостановлен для рук, которыми управляет резервное отслеживание контроллеров, чтобы избежать дублирования поз рук в SteamVR.
 
 ## SteamVR / Monado output settings

@@ -541,13 +541,12 @@ settings-routing-row-right_fingers = Oikean käden sormet
 settings-routing-group-toes = Varpaat
 settings-routing-row-left_toes = Vasemman jalan varpaat
 settings-routing-row-right_toes = Oikean jalan varpaat
-settings-routing-hands-warning = <b>Varoitus:</b> Käsien reitittäminen SteamVR:ään tai Monadoon korvaa oikeiden ohjaintesi syötteen.
-    Tee näin vain, jos haluat { -app-name }-jäljittimien jäljittävän käsiäsi.
+settings-routing-hands-warning = Kun yhteensopiva ohjain on yhdistetty, { -app-name } välittää seurattavien sorminivelten tiedot. Jos ohjainta ei ole, sen tilalla käytetään virtuaalista kättä.
 
-    Reititetäänkö kädet sinne silti?
+    <b>Reititetäänkö tämä käsi SteamVR:ään?</b>
 settings-routing-hands-warning-cancel = Peruuta
 settings-routing-hands-warning-done = Reititä kädet
-settings-routing-skeletal_hands = Ota sormiseuranta käyttöön reitittämällä käsi SteamVR:ään ja katkaisemalla kyseisen käden ohjaimen yhteys. Jos ohjain on yhdistetty, sitä käytetään käsineen sijaan.
+settings-routing-skeletal_hands = Reititä käsi SteamVR:ään sormien seurantaa varten. Yhteensopivan ohjaimen toiminnot säilyvät, ja ohjain välittää tiedot nivelistä, joita ei seurata.
 settings-routing-virtual_hand_suppressed-note = Virtuaalisen käsiseurantalaitteen tuloste keskeytetään tilapäisesti käsissä, joita hallitsee ohjainseurannan varatila, jotta SteamVR:ssä vältetään päällekkäiset käsien asennot.
 
 ## SteamVR / Monado output settings

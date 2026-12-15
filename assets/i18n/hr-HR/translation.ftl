@@ -542,13 +542,12 @@ settings-routing-row-right_fingers = Prsti desne ruke
 settings-routing-group-toes = Nožni prsti
 settings-routing-row-left_toes = Lijevi nožni prsti
 settings-routing-row-right_toes = Desni nožni prsti
-settings-routing-hands-warning = <b>Upozorenje:</b> Usmjeravanje šaka na SteamVR/Monado zamjenjuje unos s vaših stvarnih kontrolera.
-    Učinite to samo ako želite da { -app-name } trackeri prate vaše šake.
+settings-routing-hands-warning = Kad je povezan kompatibilan kontroler, { -app-name } šalje podatke o zglobovima prstiju koji se prate. Ako nema kontrolera, umjesto njega koristi se virtualna šaka.
 
-    Svejedno usmjeriti šake tamo?
+    <b>Usmjeriti podatke ove šake u SteamVR?</b>
 settings-routing-hands-warning-cancel = Odustani
 settings-routing-hands-warning-done = Usmjeri šake
-settings-routing-skeletal_hands = Za praćenje prstiju usmjerite podatke te šake u SteamVR i odspojite pripadajući kontroler. Povezani kontroler ima prednost pred rukavicom.
+settings-routing-skeletal_hands = Za praćenje prstiju usmjerite podatke šake u SteamVR. Kompatibilni kontroleri zadržavaju svoje funkcije i šalju podatke o zglobovima koji se ne prate.
 settings-routing-virtual_hand_suppressed-note = Izlaz virtualnog trackera šake privremeno je pauziran na rukama kojima upravlja Zamjensko praćenje kontrolera kako bi se izbjegle dvostruke poze ruku u SteamVR-u.
 
 ## SteamVR / Monado output settings

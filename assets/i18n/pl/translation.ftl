@@ -543,13 +543,12 @@ settings-routing-row-right_fingers = Palce prawej dłoni
 settings-routing-group-toes = Palce stóp
 settings-routing-row-left_toes = Palce lewej stopy
 settings-routing-row-right_toes = Palce prawej stopy
-settings-routing-hands-warning = <b>Uwaga:</b> Przekierowanie dłoni do SteamVR/Monado zastępuje sygnał z rzeczywistych kontrolerów.
-    Zrób to tylko wtedy, gdy chcesz, aby trackery { -app-name } śledziły Twoje dłonie.
+settings-routing-hands-warning = Gdy podłączony jest zgodny kontroler, { -app-name } dostarcza dane o śledzonych stawach palców. Jeśli nie ma kontrolera, jego miejsce zajmuje wirtualna dłoń.
 
-    Czy mimo to przekierować tam dłonie?
+    <b>Przesyłać dane tej dłoni do SteamVR?</b>
 settings-routing-hands-warning-cancel = Anuluj
 settings-routing-hands-warning-done = Przekieruj dłonie
-settings-routing-skeletal_hands = Aby śledzić palce, włącz przesyłanie danych tej dłoni do SteamVR i odłącz jej kontroler. Podłączony kontroler ma pierwszeństwo przed rękawicą.
+settings-routing-skeletal_hands = Aby śledzić palce, prześlij dane dłoni do SteamVR. Zgodne kontrolery zachowują swoje funkcje i dostarczają dane o stawach, które nie są śledzone.
 settings-routing-virtual_hand_suppressed-note = Wysyłanie danych wirtualnego trackera dłoni jest tymczasowo wstrzymane dla rąk obsługiwanych przez zastępcze śledzenie kontrolerów, aby uniknąć zduplikowanych póz dłoni w SteamVR.
 
 ## SteamVR / Monado output settings
