@@ -1,5 +1,47 @@
 import { Image, token } from "nsh";
 
+type IconSpec = string | {
+  readonly dim?: string;
+  readonly dimFill?: string;
+  readonly fill?: string;
+  readonly stroke?: string;
+  readonly dimWidth?: number;
+  readonly dimOpacity?: number;
+  readonly dimFillOpacity?: number;
+  readonly strokeWidth?: number;
+};
+
+// Shared 24-point geometry fragments for cohesive body-part and Wi-Fi icon families.
+const TORSO_SILHOUETTE =
+  "M12 1.8a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 1 0 0-3.5Z"
+  + "M9.4 6.8h5.2l2.8 1a1.9 1.9 0 0 1 1.2 2.2l-.7 3.2a6 6 0 0 0 0 2.6l.6 3a1.6 1.6 0 0 1-1.6 2H7.1a1.6 1.6 0 0 1-1.6-2l.6-3a6 6 0 0 0 0-2.6l-.7-3.2a1.9 1.9 0 0 1 1.2-2.2Z";
+const PELVIS_BAR =
+  "M6.8 2.8h10.4a1.5 1.5 0 0 1 1.5 1.5v.2a1.5 1.5 0 0 1-1.5 1.5H6.8a1.5 1.5 0 0 1-1.5-1.5v-.2a1.5 1.5 0 0 1 1.5-1.5Z";
+const THIGH_L =
+  "M6.3 6.9h4.3c.6 0 1 .5 1 1.1l-.4 4.2c0 .6-.5 1-1.1 1H7.2c-.6 0-1-.4-1.1-1l-.5-4.2c0-.6.4-1.1.7-1.1Z";
+const THIGH_R =
+  "M13.4 6.9h4.3c.3 0 .7.5.7 1.1l-.5 4.2c-.1.6-.5 1-1.1 1h-2.9c-.6 0-1.1-.4-1.1-1l-.4-4.2c0-.6.4-1.1 1-1.1Z";
+const SHIN_L =
+  "M7 14.1h3.2c.6 0 1 .5.9 1.1l-.4 3.1c-.1.6-.5 1-1.1 1H7.5c-.6 0-1-.4-1-1l-.4-3.1c-.1-.6.3-1.1.9-1.1Z";
+const SHIN_R =
+  "M13.8 14.1H17c.6 0 1 .5.9 1.1l-.4 3.1c0 .6-.4 1-1 1h-2.1c-.6 0-1-.4-1.1-1l-.4-3.1c-.1-.6.3-1.1.9-1.1Z";
+const ANKLE_L = "M5.4 20.9a.9.9 0 0 1 .9-.9h3.8a.9.9 0 0 1 0 1.8H6.3a.9.9 0 0 1-.9-.9Z";
+const ANKLE_R = "M13.9 20.9a.9.9 0 0 1 .9-.9h3.8a.9.9 0 0 1 0 1.8h-3.8a.9.9 0 0 1-.9-.9Z";
+const FOOT_L =
+  "M8.3 3.2c1.4 0 2.3 1.2 2.3 3.2 0 2.4-.5 4.7-1.1 6.1-.3.7-.9 1.1-1.7 1.1-1.1 0-2-.7-2.4-1.8-.6-1.5-1-3.4-1-5.1 0-2.1 1.6-3.5 3.9-3.5Z"
+  + "M7.8 15.1c1.3 0 2.2 1 2.2 2.5 0 1.7-.9 3.1-2.3 3.1s-2.3-1.3-2.3-3c0-1.6 1-2.6 2.4-2.6Z";
+const FOOT_R =
+  "M15.7 3.2c-1.4 0-2.3 1.2-2.3 3.2 0 2.4.5 4.7 1.1 6.1.3.7.9 1.1 1.7 1.1 1.1 0 2-.7 2.4-1.8.6-1.5 1-3.4 1-5.1 0-2.1-1.6-3.5-3.9-3.5Z"
+  + "M16.2 15.1c-1.3 0-2.2 1-2.2 2.5 0 1.7.9 3.1 2.3 3.1s2.3-1.3 2.3-3c0-1.6-1-2.6-2.4-2.6Z";
+const ARMS_SILHOUETTE =
+  "M12 3.5a2.1 2.1 0 1 0 0 4.2 2.1 2.1 0 1 0 0-4.2Z"
+  + "M8.6 10.2c1.1-.5 2.2-.7 3.4-.7s2.3.2 3.4.7l-.7 8.8H9.3Z"
+  + "M8.2 10.4 5 14.3 3.2 19.6M15.8 10.4 19 14.3 20.8 19.6";
+const WIFI_ARC_1 = "M9.05 15.37a3.7 3.7 0 0 1 5.91 0";
+const WIFI_ARC_2 = "M6.09 13.15a7.4 7.4 0 0 1 11.82 0";
+const WIFI_ARC_3 = "M3.14 10.92a11.1 11.1 0 0 1 17.73 0";
+const WIFI_DOT = "M12 16.45a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5Z";
+
 // A 24-point line grid with round caps and 2-point strokes throughout.
 const paths = {
   "activity": "M3 12h4l3-7 4 14 3-7h4",
@@ -14,6 +56,80 @@ const paths = {
   "battery-0": "M5 7h13a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Zm18 3v4",
   "battery-1": "M5 7h13a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Zm18 3v4M7 10v4",
   "battery-2": "M5 7h13a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Zm18 3v4M7 10v4m4-4v4",
+  "battery-charging": "M8 7H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h1.5M16.5 7H18a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H15M23 10v4M12.5 7 9.5 12h4l-3 5",
+  "body": "M12 3.8a2.1 2.1 0 1 0 0 4.2 2.1 2.1 0 1 0 0-4.2ZM6.2 10.8h11.6M12 10.8v4.6m0 0-3 5.4M12 15.4l3 5.4",
+  "body-fingers-left": {
+    dim: "M6.5 12v3a4 4 0 0 0 4 4h2a4 4 0 0 0 3.2-1.6l2.5-3.2a1.2 1.2 0 0 0-1.9-1.5L15 14",
+    dimWidth: 1.6,
+    stroke: "M7.5 11.5V7.5M10.2 11V5.5M12.8 11V6M15.3 11.5V8",
+  },
+  "body-fingers-right": {
+    dim: "M17.5 12v3a4 4 0 0 1-4 4h-2a4 4 0 0 1-3.2-1.6l-2.5-3.2a1.2 1.2 0 0 1 1.9-1.5L9 14",
+    dimWidth: 1.6,
+    stroke: "M16.5 11.5V7.5M13.8 11V5.5M11.2 11V6M8.7 11.5V8",
+  },
+  "body-foot-left": { dimFill: FOOT_R, dimFillOpacity: 0.32, fill: FOOT_L },
+  "body-foot-right": { dimFill: FOOT_L, dimFillOpacity: 0.32, fill: FOOT_R },
+  "body-hand-left": {
+    dim: "M6.8 12.2V8.2a1.1 1.1 0 0 1 2.2 0V11m0-4.5a1.1 1.1 0 0 1 2.2 0V11m0-4.8a1.1 1.1 0 0 1 2.2 0V11m0-3.2a1.1 1.1 0 0 1 2.2 0v5l1.4-1.3a1.1 1.1 0 0 1 1.6 1.5l-3.1 3.8a3.6 3.6 0 0 1-2.8 1.3H9.8a3 3 0 0 1-3-3Z",
+    dimWidth: 1.6,
+    fill: "M7.5 17.8h6.4a1.3 1.3 0 0 1 1.3 1.3v.8a1.3 1.3 0 0 1-1.3 1.3H7.5a1.3 1.3 0 0 1-1.3-1.3v-.8a1.3 1.3 0 0 1 1.3-1.3Z",
+  },
+  "body-hand-right": {
+    dim: "M17.2 12.2V8.2a1.1 1.1 0 0 0-2.2 0V11m0-4.5a1.1 1.1 0 0 0-2.2 0V11m0-4.8a1.1 1.1 0 0 0-2.2 0V11m0-3.2a1.1 1.1 0 0 0-2.2 0v5l-1.4-1.3a1.1 1.1 0 0 0-1.6 1.5l3.1 3.8a3.6 3.6 0 0 0 2.8 1.3h.9a3 3 0 0 0 3-3Z",
+    dimWidth: 1.6,
+    fill: "M10.1 17.8h6.4a1.3 1.3 0 0 1 1.3 1.3v.8a1.3 1.3 0 0 1-1.3 1.3h-6.4a1.3 1.3 0 0 1-1.3-1.3v-.8a1.3 1.3 0 0 1 1.3-1.3Z",
+  },
+  "body-hip": {
+    dim: TORSO_SILHOUETTE,
+    dimWidth: 1.6,
+    fill: "M6.9 17.3h10.2a1.1 1.1 0 0 1 1.1 1.4l-.3 1.2a1.3 1.3 0 0 1-1.3 1H7.4a1.3 1.3 0 0 1-1.3-1l-.3-1.2a1.1 1.1 0 0 1 1.1-1.4Z",
+  },
+  "body-lower-arm-left": { dim: ARMS_SILHOUETTE, dimWidth: 1.6, stroke: "M4.9 14.9 3.2 19.5", strokeWidth: 3.1 },
+  "body-lower-arm-right": { dim: ARMS_SILHOUETTE, dimWidth: 1.6, stroke: "M19.1 14.9 20.8 19.5", strokeWidth: 3.1 },
+  "body-lower-chest": {
+    dim: TORSO_SILHOUETTE,
+    dimWidth: 1.6,
+    fill: "M7.6 11h8.8a1.1 1.1 0 0 1 1.1 1.3l-.2 1.3a1.1 1.1 0 0 1-1.1.9H7.8a1.1 1.1 0 0 1-1.1-.9l-.2-1.3A1.1 1.1 0 0 1 7.6 11Z",
+  },
+  "body-lower-leg-left": { dimFill: PELVIS_BAR + THIGH_L + THIGH_R + SHIN_R + ANKLE_L + ANKLE_R, fill: SHIN_L },
+  "body-lower-leg-right": { dimFill: PELVIS_BAR + THIGH_L + THIGH_R + SHIN_L + ANKLE_L + ANKLE_R, fill: SHIN_R },
+  "body-lower-waist": {
+    dim: TORSO_SILHOUETTE,
+    dimWidth: 1.6,
+    fill: "M7.6 15.5h8.8a1 1 0 0 1 1 1v.8a1 1 0 0 1-1 1H7.6a1 1 0 0 1-1-1v-.8a1 1 0 0 1 1-1Z",
+  },
+  "body-neck": {
+    dim: "M12 2.8a3.2 3.2 0 1 0 0 6.4 3.2 3.2 0 1 0 0-6.4ZM4.5 20.5c.8-3.6 3.5-5.5 7.5-5.5s6.7 1.9 7.5 5.5",
+    dimWidth: 1.7,
+    fill: "M9 10.6h6a1.4 1.4 0 0 1 1.4 1.4v1.1a1.4 1.4 0 0 1-1.4 1.4H9a1.4 1.4 0 0 1-1.4-1.4V12A1.4 1.4 0 0 1 9 10.6Z",
+  },
+  "body-shoulder-left": { dim: ARMS_SILHOUETTE, dimWidth: 1.6, stroke: "M9.4 9.7 6.8 10.6", strokeWidth: 3.3 },
+  "body-shoulder-right": { dim: ARMS_SILHOUETTE, dimWidth: 1.6, stroke: "M14.6 9.7 17.2 10.6", strokeWidth: 3.3 },
+  "body-toe-left": {
+    dimFill: FOOT_L + FOOT_R,
+    dimFillOpacity: 0.32,
+    fill: "M8.3 3.2c1.4 0 2.3 1.2 2.3 3.2 0 .6-.1 1.2-.2 1.7H4.6c-.1-.5-.2-1-.2-1.4 0-2.1 1.6-3.5 3.9-3.5Z",
+  },
+  "body-toe-right": {
+    dimFill: FOOT_L + FOOT_R,
+    dimFillOpacity: 0.32,
+    fill: "M15.7 3.2c-1.4 0-2.3 1.2-2.3 3.2 0 .6.1 1.2.2 1.7h5.8c.1-.5.2-1 .2-1.4 0-2.1-1.6-3.5-3.9-3.5Z",
+  },
+  "body-upper-arm-left": { dim: ARMS_SILHOUETTE, dimWidth: 1.6, stroke: "M7.2 11.6 4.8 14.6", strokeWidth: 3.1 },
+  "body-upper-arm-right": { dim: ARMS_SILHOUETTE, dimWidth: 1.6, stroke: "M16.8 11.6 19.2 14.6", strokeWidth: 3.1 },
+  "body-upper-chest": {
+    dim: TORSO_SILHOUETTE,
+    dimWidth: 1.6,
+    fill: "M7.1 8.1h9.8a1.2 1.2 0 0 1 1.1 1.5l-.3 1.4a1.1 1.1 0 0 1-1.1.9H7.4a1.1 1.1 0 0 1-1.1-.9L6 9.6a1.2 1.2 0 0 1 1.1-1.5Z",
+  },
+  "body-upper-leg-left": { dimFill: PELVIS_BAR + THIGH_R + SHIN_L + SHIN_R + ANKLE_L + ANKLE_R, fill: THIGH_L },
+  "body-upper-leg-right": { dimFill: PELVIS_BAR + THIGH_L + SHIN_L + SHIN_R + ANKLE_L + ANKLE_R, fill: THIGH_R },
+  "body-upper-waist": {
+    dim: TORSO_SILHOUETTE,
+    dimWidth: 1.6,
+    fill: "M8 13.5h8a1 1 0 0 1 1 1v.8a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1v-.8a1 1 0 0 1 1-1Z",
+  },
   "bone": "M8.5 10.5 13.5 5.5a3 3 0 1 1 5-3 3 3 0 1 1 3 5l-5 5a3 3 0 1 1-5 3 3 3 0 1 1-3-5Z",
   "bug": "M8 9h8v6a4 4 0 0 1-8 0V9Zm1-3a3 3 0 0 1 6 0v3H9V6ZM4 13h4m8 0h4M5 8l3 2m11-2-3 2M5 18l3-2m11 2-3-2",
   "camera": "M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3ZM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z",
@@ -70,28 +186,49 @@ const paths = {
   "upload": "M12 15V3m-5 5 5-5 5 5M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4",
   "usb": "M11 7a1 1 0 1 1-2 0 1 1 0 0 1 2 0ZM5 20a1 1 0 1 1-2 0 1 1 0 0 1 2 0ZM4.7 19.3 19 5m2-2-3 1 2 2 1-3ZM9.26 7.68 5 12l2 5m3-3 5 2 3.5-3.5M18 12l1-1 1 1-1 1Z",
   "user": "M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z",
-  "wifi": "M3.14 10.92a11.1 11.1 0 0 1 17.73 0M6.09 13.15a7.4 7.4 0 0 1 11.82 0M9.05 15.37a3.7 3.7 0 0 1 5.91 0M12 16.45a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5Z",
-  "wifi-0": "M12 16.45a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5Z",
-  "wifi-1": "M9.05 15.37a3.7 3.7 0 0 1 5.91 0M12 16.45a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5Z",
-  "wifi-2": "M6.09 13.15a7.4 7.4 0 0 1 11.82 0M9.05 15.37a3.7 3.7 0 0 1 5.91 0M12 16.45a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5Z",
-  "wifi-off": "M3.14 10.92A11.1 11.1 0 0 1 5.48 8.62M10.84 6.56A11.1 11.1 0 0 1 20.86 10.92M6.09 13.15A7.4 7.4 0 0 1 10.21 10.42M15.01 10.84A7.4 7.4 0 0 1 17.91 13.15M9.05 15.37A3.7 3.7 0 0 1 13.14 14.08M3 5l18 15M12 16.45a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5Z",
+  "wifi": { stroke: WIFI_ARC_3 + WIFI_ARC_2 + WIFI_ARC_1, strokeWidth: 1.9, fill: WIFI_DOT },
+  "wifi-0": { dim: WIFI_ARC_3 + WIFI_ARC_2 + WIFI_ARC_1, dimWidth: 1.9, dimOpacity: 0.26, fill: WIFI_DOT },
+  "wifi-1": { dim: WIFI_ARC_3 + WIFI_ARC_2, dimWidth: 1.9, dimOpacity: 0.26, stroke: WIFI_ARC_1, strokeWidth: 1.9, fill: WIFI_DOT },
+  "wifi-2": { dim: WIFI_ARC_3, dimWidth: 1.9, dimOpacity: 0.26, stroke: WIFI_ARC_2 + WIFI_ARC_1, strokeWidth: 1.9, fill: WIFI_DOT },
+  "wifi-off": {
+    stroke: "M3.14 10.92A11.1 11.1 0 0 1 5.48 8.62M10.84 6.56A11.1 11.1 0 0 1 20.86 10.92M6.09 13.15A7.4 7.4 0 0 1 10.21 10.42M15.01 10.84A7.4 7.4 0 0 1 17.91 13.15M9.05 15.37A3.7 3.7 0 0 1 13.14 14.08M3 5l18 15",
+    strokeWidth: 1.9,
+    fill: WIFI_DOT,
+  },
   "wrench": "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984Z",
   "zap": "M13 2 3 14h9l-1 8 10-12h-9l1-8Z",
-} as const;
+} as const satisfies Record<string, IconSpec>;
 
 export type IconName = keyof typeof paths;
 export type IconTone = "foreground" | "muted-foreground" | "primary" | "primary-foreground" |
   "secondary-foreground" | "accent-foreground" | "ring" | "success" | "warning" | "warning-text" | "destructive" | "special" | "lock";
 
-function svgSource(path: string) {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
+function svgSource(spec: IconSpec) {
+  if (typeof spec === "string") {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${spec}"/></svg>`;
+    return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+  }
+  const layers: string[] = [];
+  if (spec.dimFill) {
+    layers.push(`<path d="${spec.dimFill}" fill="currentColor" fill-opacity="${spec.dimFillOpacity ?? 0.34}" stroke="none"/>`);
+  }
+  if (spec.dim) {
+    layers.push(`<path d="${spec.dim}" stroke="currentColor" stroke-opacity="${spec.dimOpacity ?? 0.38}" stroke-width="${spec.dimWidth ?? 1.7}"/>`);
+  }
+  if (spec.fill) {
+    layers.push(`<path d="${spec.fill}" fill="currentColor" stroke="none"/>`);
+  }
+  if (spec.stroke) {
+    layers.push(`<path d="${spec.stroke}" stroke="currentColor" stroke-width="${spec.strokeWidth ?? 2}"/>`);
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round">${layers.join("")}</svg>`;
   return `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
 
-const sources = new Map(Object.entries(paths).map(([name, path]) => [name, svgSource(path)]));
+const sources = new Map(Object.entries(paths).map(([name, spec]) => [name, svgSource(spec)]));
 
 export function batteryLevelIcon(pct: number | null | undefined, charging: boolean): IconName {
-  if (charging) return "zap";
+  if (charging) return "battery-charging";
   if (pct == null || !Number.isFinite(pct)) return "battery-0";
   const clamped = Math.min(1, Math.max(0, pct));
   if (clamped < 0.15) return "battery-0";

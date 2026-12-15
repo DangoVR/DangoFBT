@@ -578,7 +578,7 @@ export function HomePage(props: HomePageProps) {
       return [{
         id: "body-order",
         label: props.store.t("home-sort-body_part"),
-        icon: "tracker" as const,
+        icon: "body" as const,
         trackerKeys,
       }];
     }

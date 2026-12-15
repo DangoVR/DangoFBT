@@ -70,7 +70,7 @@ function createMockStore() {
   return store;
 }
 
-test("trackerGlyphIcon selects headset for HMD, controller for VR hands, and tracker for physical IMUs", () => {
+test("trackerGlyphIcon selects body-part glyphs for assigned trackers, headset/controller for VR devices, and tracker when unassigned", () => {
   const base: TrackerSummary = {
     key: { slot: 0, generation: 1 },
     rowRevision: 1,
@@ -79,12 +79,33 @@ test("trackerGlyphIcon selects headset for HMD, controller for VR hands, and tra
     tps: 100,
   };
 
-  expect(trackerGlyphIcon({ ...base, assignedBone: "Hip" })).toBe("tracker");
   expect(trackerGlyphIcon({ ...base, assignedBone: null })).toBe("tracker");
   expect(trackerGlyphIcon({ ...base, assignedBone: "Head" })).toBe("headset");
-  // Physical wrist fallback IMUs remain tracker icons rather than masquerading as VR controllers.
-  expect(trackerGlyphIcon({ ...base, assignedBone: "LeftHand" })).toBe("tracker");
-  expect(trackerGlyphIcon({ ...base, assignedBone: "RightHand" })).toBe("tracker");
+  expect(trackerGlyphIcon({ ...base, assignedBone: "Neck" })).toBe("body-neck");
+  expect(trackerGlyphIcon({ ...base, assignedBone: "UpperChest" })).toBe("body-upper-chest");
+  expect(trackerGlyphIcon({ ...base, assignedBone: "LowerChest" })).toBe("body-lower-chest");
+  expect(trackerGlyphIcon({ ...base, assignedBone: "UpperWaist" })).toBe("body-upper-waist");
+  expect(trackerGlyphIcon({ ...base, assignedBone: "LowerWaist" })).toBe("body-lower-waist");
+  expect(trackerGlyphIcon({ ...base, assignedBone: "Hip" })).toBe("body-hip");
+  expect(trackerGlyphIcon({ ...base, assignedBone: "LeftUpperLeg" })).toBe("body-upper-leg-left");
+  expect(trackerGlyphIcon({ ...base, assignedBone: "RightUpperLeg" })).toBe("body-upper-leg-right");
+  expect(trackerGlyphIcon({ ...base, assignedBone: "LeftLowerLeg" })).toBe("body-lower-leg-left");
+  expect(trackerGlyphIcon({ ...base, assignedBone: "RightLowerLeg" })).toBe("body-lower-leg-right");
+  expect(trackerGlyphIcon({ ...base, assignedBone: "LeftFoot" })).toBe("body-foot-left");
+  expect(trackerGlyphIcon({ ...base, assignedBone: "RightFoot" })).toBe("body-foot-right");
+  expect(trackerGlyphIcon({ ...base, assignedBone: "LeftBigToe" })).toBe("body-toe-left");
+  expect(trackerGlyphIcon({ ...base, assignedBone: "RightLittleToe" })).toBe("body-toe-right");
+  expect(trackerGlyphIcon({ ...base, assignedBone: "LeftShoulder" })).toBe("body-shoulder-left");
+  expect(trackerGlyphIcon({ ...base, assignedBone: "RightShoulder" })).toBe("body-shoulder-right");
+  expect(trackerGlyphIcon({ ...base, assignedBone: "LeftUpperArm" })).toBe("body-upper-arm-left");
+  expect(trackerGlyphIcon({ ...base, assignedBone: "RightUpperArm" })).toBe("body-upper-arm-right");
+  expect(trackerGlyphIcon({ ...base, assignedBone: "LeftLowerArm" })).toBe("body-lower-arm-left");
+  expect(trackerGlyphIcon({ ...base, assignedBone: "RightLowerArm" })).toBe("body-lower-arm-right");
+  expect(trackerGlyphIcon({ ...base, assignedBone: "LeftThumbDistal" })).toBe("body-fingers-left");
+  expect(trackerGlyphIcon({ ...base, assignedBone: "RightIndexProximal" })).toBe("body-fingers-right");
+  // Physical wrist fallback IMUs use left/right hand-wrist glyphs rather than VR controller icons.
+  expect(trackerGlyphIcon({ ...base, assignedBone: "LeftHand" })).toBe("body-hand-left");
+  expect(trackerGlyphIcon({ ...base, assignedBone: "RightHand" })).toBe("body-hand-right");
 
   const unassignedHmd: TrackerSummary = {
     ...base,
@@ -101,7 +122,8 @@ test("trackerGlyphIcon selects headset for HMD, controller for VR hands, and tra
   expect(trackerGlyphIcon(unassignedHmd)).toBe("headset");
   expect(trackerGlyphIcon(unassignedCtrl)).toBe("controller");
   expect(trackerGlyphIcon({ ...unassignedCtrl, assignedBone: "LeftHand" })).toBe("controller");
-  expect(trackerGlyphIcon({ ...viveBodyTracker, assignedBone: "Hip" })).toBe("tracker");
+  expect(trackerGlyphIcon({ ...viveBodyTracker, assignedBone: "Hip" })).toBe("body-hip");
+  expect(trackerGlyphIcon({ ...viveBodyTracker, assignedBone: null })).toBe("tracker");
 
   // Assignment device icon distinguishes physical wrist fallback IMUs, external VR controllers, and generic Vive/OSC body trackers.
   expect(assignmentDeviceIcon({ ...base, assignedBone: "LeftHand" })).toBe("tracker");

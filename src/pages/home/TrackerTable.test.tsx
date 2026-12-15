@@ -122,7 +122,7 @@ test("column order helpers normalize, parse, serialize, and reorder columns", ()
 });
 
 test("battery and signal icons and tones scale dynamically with level", () => {
-  expect(batteryIcon({ batteryPct: 0.9, batteryVolts: 4.35 })).toBe("zap");
+  expect(batteryIcon({ batteryPct: 0.9, batteryVolts: 4.35 })).toBe("battery-charging");
   expect(batteryTone({ batteryPct: 0.9, batteryVolts: 4.35 })).toBe("success");
   expect(batteryIcon({ batteryPct: 1.0, batteryVolts: 4.15 })).toBe("battery");
   expect(batteryTone({ batteryPct: 1.0, batteryVolts: 4.15 })).toBe("success");

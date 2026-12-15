@@ -162,10 +162,44 @@ function isExternalHeadsetId(tracker: Pick<TrackerSummary, "identity">): boolean
   return false;
 }
 
-/** Matches device role icon: HMD -> headset, external VR controllers -> controller, physical IMUs & generic body trackers -> tracker. */
+/** Abstract body-part icon highlighting the assigned anatomical region. */
+export function bodyPartIcon(bone: Bone): IconName {
+  switch (bone) {
+    case "Head": return "headset";
+    case "Neck": return "body-neck";
+    case "UpperChest": return "body-upper-chest";
+    case "LowerChest": return "body-lower-chest";
+    case "UpperWaist": return "body-upper-waist";
+    case "LowerWaist": return "body-lower-waist";
+    case "Hip": return "body-hip";
+    case "LeftUpperLeg": return "body-upper-leg-left";
+    case "RightUpperLeg": return "body-upper-leg-right";
+    case "LeftLowerLeg": return "body-lower-leg-left";
+    case "RightLowerLeg": return "body-lower-leg-right";
+    case "LeftFoot": return "body-foot-left";
+    case "RightFoot": return "body-foot-right";
+    case "LeftShoulder": return "body-shoulder-left";
+    case "RightShoulder": return "body-shoulder-right";
+    case "LeftUpperArm": return "body-upper-arm-left";
+    case "RightUpperArm": return "body-upper-arm-right";
+    case "LeftLowerArm": return "body-lower-arm-left";
+    case "RightLowerArm": return "body-lower-arm-right";
+    case "LeftHand": return "body-hand-left";
+    case "RightHand": return "body-hand-right";
+    default:
+      if (bone.endsWith("Toe")) {
+        return bone.startsWith("Left") ? "body-toe-left" : "body-toe-right";
+      }
+      return bone.startsWith("Left") ? "body-fingers-left" : "body-fingers-right";
+  }
+}
+
+/** Matches assigned body-part icon (keeping VR controllers distinct on wrists) and falls back to hardware role for unassigned trackers. */
 export function trackerGlyphIcon(tracker: TrackerSummary): IconName {
-  if (tracker.assignedBone === "Head") return "headset";
-  if (isWristBone(tracker.assignedBone) && handSlotClass(tracker) === "external") return "controller";
+  if (tracker.assignedBone) {
+    if (isWristBone(tracker.assignedBone) && handSlotClass(tracker) === "external") return "controller";
+    return bodyPartIcon(tracker.assignedBone);
+  }
   if (isExternalHeadsetId(tracker)) return "headset";
   if (isExternalControllerId(tracker)) return "controller";
   return "tracker";
