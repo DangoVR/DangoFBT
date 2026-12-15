@@ -88,6 +88,7 @@ impl World {
     pub(super) fn cmd_start_height_calibration(
         &mut self,
         at: MonoTime,
+        solver: &SkeletonSolver,
         sink: &mut impl EngineSink,
     ) -> Result<Change, CommandError> {
         if self.calibration.height_in_progress
@@ -97,7 +98,10 @@ impl World {
             return Err(CommandError::Busy);
         }
         self.invalidate_autobone(AutoBoneFailure::Cancelled, false, sink);
-        self.calibration.height.start(at);
+        let floor = solver
+            .floor_level_calibrated()
+            .then(|| solver.floor_level());
+        self.calibration.height.start(at, floor);
         self.calibration.height_in_progress = true;
         Ok(Change::Transient)
     }

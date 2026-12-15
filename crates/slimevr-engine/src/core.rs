@@ -290,6 +290,13 @@ impl TrackingCore {
         self.world.calibration_status()
     }
 
+    /// Raw controller positions and freshness for a floor-contact timeout.
+    #[must_use]
+    pub fn height_contact_diagnostics(&self) -> String {
+        self.world
+            .height_contact_diagnostics(self.solver.floor_level().0)
+    }
+
     /// Drain after each advance. A batch can cancel and restart mounting several times.
     pub fn take_step_recording(&mut self) -> Option<crate::StepRecording> {
         self.world.take_step_recording()

@@ -283,7 +283,7 @@ impl World {
             Command::UndoStepSwap { attempt_id } => {
                 self.undo_step_swap(at, *attempt_id, solver, sink)
             }
-            Command::StartHeightCalibration => self.cmd_start_height_calibration(at, sink),
+            Command::StartHeightCalibration => self.cmd_start_height_calibration(at, solver, sink),
             Command::CancelHeightCalibration => self.cmd_cancel_height_calibration(),
             Command::StartBvhRecording { path } => self.cmd_start_bvh_recording(path, sink),
             Command::StopBvhRecording => self.cmd_stop_bvh_recording(sink),

@@ -14,7 +14,7 @@ mod window;
 pub use diagnostics::{StepAxisReport, StepMotionWindow};
 use window::{Movement, StepPose};
 
-/// One position/orientation pair from the headset or lowest positional controller.
+/// One position/orientation pair from the headset.
 #[derive(Debug, Clone, Copy)]
 pub struct HeightObservation {
     pub position: Point<WorldSpace>,
@@ -39,21 +39,22 @@ pub enum HeightCalibrationStatus {
 
 #[derive(Debug, Default)]
 struct Stability {
-    filtered: Option<Point<WorldSpace>>,
+    filtered: Option<f32>,
     energy: f32,
     since: Option<MonoTime>,
     last: Option<MonoTime>,
 }
 
 impl Stability {
-    fn update(&mut self, at: MonoTime, point: Point<WorldSpace>, threshold: f32) -> Duration {
+    fn update(&mut self, at: MonoTime, y: f32, threshold: f32) -> Duration {
         if self.last.and_then(|last| at.checked_since(last)) > Some(Duration::from_millis(100)) {
             *self = Self::default();
         }
         self.last = Some(at);
-        let filtered = self.filtered.unwrap_or(point).lerp(point, 0.1);
+        let previous = self.filtered.unwrap_or(y);
+        let filtered = previous + 0.1 * (y - previous);
         self.filtered = Some(filtered);
-        self.energy = 0.9 * self.energy + 0.1 * (point - filtered).length_sq();
+        self.energy = 0.9 * self.energy + 0.1 * (y - filtered).powi(2);
         if self.energy > threshold * threshold {
             *self = Self::default();
             return Duration::ZERO;
@@ -68,7 +69,10 @@ impl Stability {
 pub struct HeightCalibration {
     status: HeightCalibrationStatus,
     started: Option<MonoTime>,
-    last_controller_sample: Option<MonoTime>,
+    controllers: [Stability; 2],
+    upward: [bool; 2],
+    floor_reference: Option<Metres>,
+    floor_at: Option<MonoTime>,
     last_head_sample: Option<MonoTime>,
     floor: Option<f32>,
     height: f32,
@@ -80,10 +84,11 @@ impl HeightCalibration {
     pub const SAMPLE_INTERVAL: Duration = Duration::from_millis(16);
 
     /// Starts a new measurement from the floor phase.
-    pub fn start(&mut self, at: MonoTime) {
+    pub fn start(&mut self, at: MonoTime, floor_reference: Option<Metres>) {
         *self = Self {
             status: HeightCalibrationStatus::RecordingFloor,
             started: Some(at),
+            floor_reference,
             ..Self::default()
         };
     }
@@ -101,37 +106,66 @@ impl HeightCalibration {
         }
     }
 
-    /// Accepts the lowest positional controller's snapshot at the source period.
-    pub fn observe_controller(&mut self, at: MonoTime, sample: HeightObservation) {
+    /// Raw tracking origin in metres, before wrist offsets. Each hand has its own dwell.
+    pub fn observe_controller(&mut self, at: MonoTime, side: usize, y: f32, forward_y: f32) {
         use HeightCalibrationStatus::*;
         self.advance(at);
-        if !matches!(self.status, RecordingFloor | WaitingForControllerPitch) {
+        if !matches!(self.status, RecordingFloor | WaitingForControllerPitch)
+            || self.started.is_none_or(|start| at < start)
+        {
             return;
         }
-        if self.last_controller_sample.is_some_and(|prev| {
+        let Some(window) = self.controllers.get_mut(side) else {
+            return;
+        };
+        if window.last.is_some_and(|prev| {
             at.checked_since(prev)
                 .is_none_or(|dt| dt < Self::SAMPLE_INTERVAL)
         }) {
             return;
         }
-        self.last_controller_sample = Some(at);
+        // Full resets infer the floor from eye height; never extend the gate to desk height.
+        const MAX_ORIGIN: f32 = 0.18;
+        let reference = self
+            .floor_reference
+            .map(|level| level.0)
+            .filter(|&level| level.abs() <= 0.25)
+            .unwrap_or(0.0);
+        let near_floor =
+            y.is_finite() && (y <= MAX_ORIGIN || (reference..=reference + MAX_ORIGIN).contains(&y));
+        // SteamVR controller poses already include up to 26° of wrist pitch.
+        self.upward[side] = near_floor && forward_y > 70.0_f32.to_radians().sin();
+        if !near_floor || self.upward[side] {
+            *window = Stability {
+                last: Some(at),
+                ..Stability::default()
+            };
+            let other = 1 - side;
+            let recent = self.controllers[other]
+                .last
+                .and_then(|last| at.checked_since(last))
+                .is_some_and(|age| age <= Duration::from_millis(100));
+            self.status = if recent && self.controllers[other].since.is_some() {
+                RecordingFloor
+            } else if self.upward[side] || (recent && self.upward[other]) {
+                WaitingForControllerPitch
+            } else {
+                RecordingFloor
+            };
+            return;
+        }
         self.status = RecordingFloor;
-        let y = sample.position.0[1];
-        if y > 0.10 {
-            self.stability = Stability::default();
-            return;
-        }
-        let forward = sample.rotation.rotate_vector(Vector::Z.scale(-1.0));
-        if -forward.0[1] < 0.5 {
-            self.status = WaitingForControllerPitch;
-            self.stability = Stability::default();
-            return;
-        }
-        let settled = self.stability.update(at, sample.position, 0.005);
-        if settled >= Duration::from_millis(300) {
-            self.floor = Some(self.stability.filtered.map_or(y, |point| point.0[1]));
+        if window.update(at, y, 0.010) >= Duration::from_millis(300) {
+            let origin = window.filtered.unwrap_or(y);
+            // Prefer tracking-space zero over a large reset offset when the grip fits both.
+            let floor = if origin <= MAX_ORIGIN && reference.abs() > 0.05 {
+                0.0
+            } else {
+                reference
+            };
+            self.floor = Some(floor.min(origin));
+            self.floor_at = Some(at);
             self.status = WaitingForRise;
-            self.stability = Stability::default();
         }
     }
 
@@ -155,9 +189,7 @@ impl HeightCalibration {
         let Some(floor) = self.floor else { return };
         let height = sample.position.0[1] - floor;
         self.height = height;
-        let since_floor = self
-            .last_controller_sample
-            .and_then(|t| at.checked_since(t));
+        let since_floor = self.floor_at.and_then(|t| at.checked_since(t));
         if since_floor < Some(Duration::from_secs(3)) || height <= 1.18 {
             self.status = WaitingForRise;
             self.stability = Stability::default();
@@ -166,10 +198,8 @@ impl HeightCalibration {
             self.stability = Stability::default();
         } else {
             self.status = RecordingHeight;
-            // Natural horizontal sway does not change standing eye height.
-            let vertical = Point::new(0.0, height, 0.0);
-            if self.stability.update(at, vertical, 0.003) >= Duration::from_secs(1) {
-                self.height = self.stability.filtered.map_or(height, |point| point.0[1]);
+            if self.stability.update(at, height, 0.003) >= Duration::from_secs(1) {
+                self.height = self.stability.filtered.unwrap_or(height);
                 self.status = if self.height < 1.3 {
                     ErrorTooSmall
                 } else if self.height > 2.0 {
@@ -1338,26 +1368,18 @@ mod tests {
         }
     }
 
-    fn down(y: f32) -> HeightObservation {
-        HeightObservation {
-            rotation: Rotation::from_two_vectors(Vector::Z.scale(-1.0), Vector::Y.scale(-1.0)),
-            ..head(y)
-        }
-    }
-
     #[test]
-    fn height_requires_floor_direction_rise_and_level_head() {
+    fn height_requires_floor_contact_rise_and_level_head() {
         use HeightCalibrationStatus::*;
         let mut cal = HeightCalibration::default();
-        cal.start(at(0));
-        cal.observe_controller(at(16), down(0.5));
-        assert_eq!(cal.status(), RecordingFloor);
-        cal.observe_controller(at(32), head(0.05));
+        cal.start(at(0), Option::None);
+        cal.observe_controller(at(16), 0, 0.5, 0.0);
+        cal.observe_controller(at(32), 0, 0.05, 1.0);
         assert_eq!(cal.status(), WaitingForControllerPitch);
-        cal.observe_controller(at(48), down(0.5));
+        cal.observe_controller(at(48), 0, 0.5, 1.0);
         assert_eq!(cal.status(), RecordingFloor);
         for ms in (64..=368).step_by(16) {
-            cal.observe_controller(at(ms), down(0.05));
+            cal.observe_controller(at(ms), 0, 0.05, -1.0);
         }
         assert_eq!(cal.status(), WaitingForRise);
         for ms in (384..=3360).step_by(16) {
@@ -1378,9 +1400,63 @@ mod tests {
         assert_eq!(cal.status(), RecordingHeight);
         cal.observe_head(at(4400), head(1.705));
         assert_eq!(cal.status(), Done);
-        assert!((cal.result().unwrap().0 - 1.65).abs() < 0.001);
+        assert!((cal.result().unwrap().0 - 1.70).abs() < 0.001);
         cal.advance(at(31_000));
         assert_eq!(cal.status(), Done);
+    }
+
+    #[test]
+    fn height_rejects_stale_samples_and_never_combines_short_contact_from_each_hand() {
+        let mut cal = HeightCalibration::default();
+        cal.start(at(400), None);
+        for ms in (0..=576).step_by(16) {
+            cal.observe_controller(at(ms), 0, 0.12, 0.0);
+        }
+        for ms in (592..=768).step_by(16) {
+            cal.observe_controller(at(ms), 1, 0.12, 0.0);
+        }
+        assert_eq!(cal.status(), HeightCalibrationStatus::RecordingFloor);
+        for ms in (784..=912).step_by(16) {
+            cal.observe_controller(at(ms), 0, 0.90, 0.0);
+            cal.observe_controller(at(ms), 1, 0.12, 0.0);
+        }
+        assert_eq!(cal.status(), HeightCalibrationStatus::WaitingForRise);
+    }
+
+    #[test]
+    fn height_distinguishes_tracking_centres_from_floor_and_remeasures_on_restart() {
+        let mut cal = HeightCalibration::default();
+        for (reference, origin, floor) in [
+            (None, 0.049, 0.0),
+            (None, 0.051, 0.0),
+            (None, 0.18, 0.0),
+            (Some(Metres(0.04)), 0.02, 0.02),
+            (Some(Metres(0.13)), 0.15, 0.0),
+            (Some(Metres(0.13)), 0.26, 0.13),
+            (Some(Metres(0.02)), 0.14, 0.02),
+            (Some(Metres(0.20)), 0.32, 0.20),
+            (None, -0.15, -0.15),
+        ] {
+            cal.start(at(0), reference);
+            assert_eq!(cal.result(), None);
+            for ms in (0..=304).step_by(16) {
+                cal.observe_controller(at(ms), 1, origin, 0.0);
+            }
+            assert_eq!(cal.status(), HeightCalibrationStatus::WaitingForRise);
+            for ms in (3312..=4320).step_by(16) {
+                cal.observe_head(at(ms), head(1.68 + floor));
+            }
+            assert_eq!(cal.floor(), Some(Metres(floor)));
+            assert!((cal.result().unwrap().0 - 1.68).abs() < 1e-5);
+        }
+        for y in [0.70, 1.05] {
+            cal.start(at(0), Some(Metres(y)));
+            for ms in (0..=400).step_by(16) {
+                cal.observe_controller(at(ms), 0, y, 0.0);
+            }
+            assert_eq!(cal.status(), HeightCalibrationStatus::RecordingFloor);
+            assert_eq!(cal.result(), None);
+        }
     }
 
     #[test]
@@ -1388,21 +1464,15 @@ mod tests {
         use HeightCalibrationStatus::*;
         for (height, expected) in [(1.2, ErrorTooSmall), (2.2, ErrorTooHigh)] {
             let mut cal = HeightCalibration::default();
-            cal.start(at(0));
-            cal.observe_controller(at(16), down(0.0));
-            cal.observe_controller(
-                at(280),
-                HeightObservation {
-                    position: Point::new(1.0, 0.0, 0.0),
-                    ..down(0.0)
-                },
-            );
-            cal.observe_controller(at(320), down(0.0));
+            cal.start(at(0), Option::None);
+            cal.observe_controller(at(16), 0, 0.0, 0.0);
+            cal.observe_controller(at(280), 0, 0.0, 0.0);
+            cal.observe_controller(at(320), 0, 0.0, 0.0);
             assert_eq!(cal.status(), RecordingFloor);
-            cal.observe_controller(at(624), down(0.0));
+            cal.observe_controller(at(624), 0, 0.0, 0.0);
             assert_eq!(cal.status(), RecordingFloor);
             for ms in (640..=928).step_by(16) {
-                cal.observe_controller(at(ms), down(0.0));
+                cal.observe_controller(at(ms), 0, 0.0, 0.0);
             }
             assert_eq!(cal.status(), WaitingForRise);
             cal.observe_head(at(3928), head(height));
@@ -1426,11 +1496,10 @@ mod tests {
     fn height_discards_early_low_outlier_after_movement_reset() {
         use HeightCalibrationStatus::*;
         let mut cal = HeightCalibration::default();
-        cal.start(at(0));
-        // Early low outlier (-0.25 m) followed by movement reset before settling at true 0.02 m floor.
-        cal.observe_controller(at(16), down(-0.25));
+        cal.start(at(0), Some(Metres(0.02)));
+        cal.observe_controller(at(16), 0, -0.25, 0.0);
         for ms in (32..=368).step_by(16) {
-            cal.observe_controller(at(ms), down(0.02));
+            cal.observe_controller(at(ms), 0, 0.02, 0.0);
         }
         assert_eq!(cal.status(), WaitingForRise);
         for ms in (3360..=4368).step_by(16) {
@@ -1448,11 +1517,11 @@ mod tests {
     fn height_window_uses_filtered_mean_rather_than_small_negative_noise() {
         use HeightCalibrationStatus::*;
         let mut cal = HeightCalibration::default();
-        cal.start(at(0));
+        cal.start(at(0), Option::None);
         // Zero floor with one small -3 mm noise dip that stays inside the stability threshold.
         for ms in (16..=352).step_by(16) {
             let y = if ms == 160 { -0.003 } else { 0.0 };
-            cal.observe_controller(at(ms), down(y));
+            cal.observe_controller(at(ms), 0, y, 0.0);
         }
         assert_eq!(cal.status(), WaitingForRise);
         for ms in (3328..=4336).step_by(16) {
@@ -1469,7 +1538,7 @@ mod tests {
     #[test]
     fn calibration_times_out_without_samples_and_can_restart() {
         let mut height = HeightCalibration::default();
-        height.start(at(0));
+        height.start(at(0), None);
         height.advance(at(30_000));
         assert_eq!(height.status(), HeightCalibrationStatus::ErrorTimeout);
         height.cancel();
@@ -3001,22 +3070,11 @@ mod tests {
     #[test]
     fn height_calibration_enforces_fixed_sample_interval() {
         let mut cal = HeightCalibration::default();
-        cal.start(at(0));
-        let floor_ctrl = HeightObservation {
-            position: Point::new(0.0, 0.02, 0.0),
-            rotation: Rotation::from_euler_yxz(-std::f32::consts::FRAC_PI_2, 0.0, 0.0),
-        };
-        cal.observe_controller(at(0), floor_ctrl);
-        // Sub-16ms sample (too high) must be ignored.
-        cal.observe_controller(
-            at(5),
-            HeightObservation {
-                position: Point::new(0.0, 0.5, 0.0),
-                rotation: floor_ctrl.rotation,
-            },
-        );
+        cal.start(at(0), None);
+        cal.observe_controller(at(0), 0, 0.02, 0.0);
+        cal.observe_controller(at(5), 0, 0.5, 0.0);
         for ms in (16..=320).step_by(16) {
-            cal.observe_controller(at(ms), floor_ctrl);
+            cal.observe_controller(at(ms), 0, 0.02, 0.0);
         }
         assert_eq!(cal.status(), HeightCalibrationStatus::WaitingForRise);
     }

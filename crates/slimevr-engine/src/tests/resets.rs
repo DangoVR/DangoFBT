@@ -274,7 +274,7 @@ fn yaw_reset_smooth_time_steps_quadratic_ease_and_completes() {
 }
 
 #[test]
-fn height_calibration_uses_lowest_positional_hand_across_both_controllers() {
+fn height_calibration_accepts_a_flat_controller_beside_an_upward_controller() {
     let mut core = engine();
     let mut out = Collect::default();
     let mut ring = AdmissionRing::new(64, 4);
@@ -318,18 +318,39 @@ fn height_calibration_uses_lowest_positional_hand_across_both_controllers() {
     admit(&mut ring, 0, command(1, Command::StartHeightCalibration));
     core.advance(ring.seal(ms(0)), &mut out);
 
-    let down =
-        Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(-std::f32::consts::FRAC_PI_2, 0.0, 0.0);
+    let upward = Rotation::from_euler_yxz(std::f32::consts::FRAC_PI_2, 0.0, 0.0);
+    let flat = Rotation::from_euler_yxz(26.0_f32.to_radians(), 0.0, 0.0);
     for t in (16..=400).step_by(16) {
-        // Left hand is held high (y = 1.1), right hand is on the floor (y = 0.02, pointing down).
         admit(
             &mut ring,
             t,
             sample_pose(
                 left_ch,
                 t,
-                Some(Rotation::IDENTITY),
-                Some(slimevr_domain::Point::new(-0.3, 1.1, 0.0)),
+                Some(upward),
+                Some(slimevr_domain::Point::new(-0.3, 0.09, 0.0)),
+            ),
+        );
+        core.advance(ring.seal(ms(t)), &mut out);
+    }
+    assert_eq!(
+        core.calibration_status().height_status,
+        slimevr_solver::HeightCalibrationStatus::WaitingForControllerPitch
+    );
+    for t in (416..=800).step_by(16) {
+        let jitter = if t % 32 == 0 { 0.007 } else { -0.007 };
+        admit(
+            &mut ring,
+            t,
+            sample_pose(
+                left_ch,
+                t,
+                Some(upward),
+                Some(slimevr_domain::Point::new(
+                    -0.3,
+                    if t < 736 { 0.09 } else { 1.1 },
+                    0.0,
+                )),
             ),
         );
         admit(
@@ -338,8 +359,8 @@ fn height_calibration_uses_lowest_positional_hand_across_both_controllers() {
             sample_pose(
                 right_ch,
                 t,
-                Some(down),
-                Some(slimevr_domain::Point::new(0.3, 0.02, 0.0)),
+                Some(flat),
+                Some(slimevr_domain::Point::new(0.3, 0.14 + jitter, jitter * 8.0)),
             ),
         );
         core.advance(ring.seal(ms(t)), &mut out);
@@ -623,5 +644,22 @@ fn height_calibration_ignores_stalled_lower_controller_on_other_hand_updates() {
         core.calibration_status().height_status,
         HeightCalibrationStatus::WaitingForRise,
         "stalled LeftHand sample was falsely stabilized using RightHand timestamps"
+    );
+    for at in (416..=720).step_by(16) {
+        admit(
+            &mut ring,
+            at,
+            sample_pose(
+                right,
+                at,
+                None,
+                Some(slimevr_domain::Point::new(0.0, 0.12, 0.0)),
+            ),
+        );
+        core.advance(ring.seal(ms(at)), &mut out);
+    }
+    assert_eq!(
+        core.calibration_status().height_status,
+        HeightCalibrationStatus::WaitingForRise
     );
 }

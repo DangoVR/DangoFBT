@@ -785,9 +785,26 @@ fn sync_solver_snapshots(
                 }
             }
             if height != previous.height_status {
-                inner
-                    .logs
-                    .info("calibration", format!("Height measurement: {height:?}"));
+                use slimevr_solver::HeightCalibrationStatus as Height;
+                if height == Height::ErrorTimeout
+                    && matches!(
+                        previous.height_status,
+                        Height::RecordingFloor | Height::WaitingForControllerPitch
+                    )
+                {
+                    inner.logs.warn(
+                        "calibration",
+                        format!(
+                            "Height measurement: {height:?} during {:?}; {}",
+                            previous.height_status,
+                            core.height_contact_diagnostics()
+                        ),
+                    );
+                } else {
+                    inner
+                        .logs
+                        .info("calibration", format!("Height measurement: {height:?}"));
+                }
             }
             if let Some(observer) = inner.calibration_observer.get() {
                 observer.unpark();

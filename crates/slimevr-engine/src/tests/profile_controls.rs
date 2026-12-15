@@ -457,15 +457,71 @@ fn height_status_tracks_cancel_and_a_fresh_measurement_from_floor_to_headset() {
         rig.advance(at, [positioned(head, at, 1.7, Rotation::IDENTITY)]);
     }
     let out = rig.advance(4336, [positioned(head, 4336, 1.7, Rotation::IDENTITY)]);
-    assert!((saved(&out).user().user_height - 1.65).abs() < 1e-5);
+    assert!((saved(&out).user().user_height - 1.70).abs() < 1e-5);
     let status = rig.core.calibration_status();
     assert_eq!(status.height_status, HeightCalibrationStatus::Done);
-    assert!((status.height_result_metres.unwrap() - 1.65).abs() < 1e-5);
+    assert!((status.height_result_metres.unwrap() - 1.70).abs() < 1e-5);
     let out = rig.edit(4400, edit);
     assert_eq!(saved(&out).user().user_height, 1.58);
     let status = rig.core.calibration_status();
     assert_eq!(status.height_status, HeightCalibrationStatus::None);
     assert_eq!(status.height_result_metres, None);
+}
+
+#[test]
+fn height_uses_fresh_raw_controller_samples_before_wrist_offset_and_saves_head_height() {
+    let mut rig = Rig::new();
+    let head = channel(1, 0);
+    let hand = channel(1, 1);
+    rig.advance(
+        0,
+        [
+            open(head, TransportOrigin::Driver),
+            driver_tracker(head, "HMD", Bone::Head),
+            driver_tracker(hand, "controller-right", Bone::RightHand),
+        ],
+    );
+    let overview = rig.core.project_overview();
+    let controller = overview
+        .trackers
+        .iter()
+        .find(|row| row.assigned_bone == Some(Bone::RightHand))
+        .unwrap();
+    rig.edit(
+        1,
+        Command::SetTrackerBoneOffset {
+            tracker: controller.key,
+            epoch: overview.profile_epoch,
+            bone: Bone::RightHand,
+            offset: [0.0, 0.10, 0.0],
+        },
+    );
+    rig.advance(2, [command(5, Command::StartHeightCalibration)]);
+    let tilted = Rotation::from_euler_yxz(0.4, 0.0, 0.0);
+    for at in (320..=640).step_by(16) {
+        rig.advance(at, [positioned(hand, at - 300, 0.13, tilted)]);
+    }
+    assert_eq!(
+        rig.core.calibration_status().height_status,
+        HeightCalibrationStatus::RecordingFloor
+    );
+    for at in (656..=960).step_by(16) {
+        rig.advance(at, [positioned(hand, at, 0.13, tilted)]);
+    }
+    assert_eq!(
+        rig.core.calibration_status().height_status,
+        HeightCalibrationStatus::WaitingForRise
+    );
+    for at in (3960..4968).step_by(16) {
+        rig.advance(at, [positioned(head, at, 1.72, Rotation::IDENTITY)]);
+    }
+    let out = rig.advance(4968, [positioned(head, 4968, 1.72, Rotation::IDENTITY)]);
+    assert_eq!(
+        rig.core.calibration_status().height_status,
+        HeightCalibrationStatus::Done
+    );
+    assert_eq!(rig.core.floor_level(), Metres(0.0));
+    assert!((saved(&out).user().user_height - 1.72).abs() < 1e-5);
 }
 
 #[test]

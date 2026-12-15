@@ -785,6 +785,9 @@ impl World {
             self.sync_status(key, solver);
         }
         if let Some(bone) = active_bone {
+            if self.calibration.height_in_progress && obs.status == super::OK {
+                self.observe_calibration(at, key, bone, sample, &obs);
+            }
             self.apply_sample_to_bone(at, key, bone, was_active, sample, &obs, solver);
         }
         self.observe_step_sample(at, key, sample);
@@ -1087,13 +1090,6 @@ impl World {
                 input.last_sent_acceleration = Some(acceleration);
             }
         }
-        self.observe_calibration(
-            key,
-            bone,
-            sample,
-            obs.resolved_position.map(|(_, position)| position),
-            obs.calibrated,
-        );
         let ab_raw_pos = sample.position.map(|pos| (sample.pose_time, pos));
         let ab_rot = obs
             .calibrated
@@ -1196,13 +1192,6 @@ impl World {
             }
         }
 
-        self.observe_calibration(
-            key,
-            bone,
-            sample,
-            obs.resolved_position.map(|(_, position)| position),
-            obs.calibrated,
-        );
         let ab_raw_pos = sample.position.map(|pos| (sample.pose_time, pos));
         let ab_rot = obs
             .calibrated
@@ -1510,52 +1499,74 @@ impl World {
         (overview, checklist)
     }
 
-    fn lowest_hand_observation(&self) -> Option<(TrackerKey, HeightObservation)> {
-        [0usize, 1usize]
-            .into_iter()
-            .filter_map(|side| {
-                let key = self.trackers.hand_controller(side)?;
-                if !self.is_wrist_controller_usable(key) {
-                    return None;
-                }
-                let input = self.inputs.get(&key)?;
-                let (_, position) = input.position?;
-                let rotation = input.calibrated?;
-                Some((key, HeightObservation { position, rotation }))
-            })
-            .min_by(|(_, a), (_, b)| a.position.0[1].total_cmp(&b.position.0[1]))
+    pub(crate) fn height_contact_diagnostics(&self, floor: f32) -> String {
+        use std::fmt::Write;
+
+        let mut message = format!("floor reference={floor:.3} m");
+        for (side, role) in ["left", "right"].into_iter().enumerate() {
+            let _ = write!(message, "; {role}: ");
+            let Some(key) = self.trackers.hand_controller(side) else {
+                message.push_str("no controller");
+                continue;
+            };
+            let Some(input) = self.inputs.get(&key) else {
+                message.push_str("disconnected");
+                continue;
+            };
+            let _ = write!(message, "{:?} {:?}", input.origin, input.status());
+            if let Some((_, position)) = input.raw_position {
+                let y = position.0[1];
+                let fresh = super::step_mounting::fresh_position(input, self.last_engine_at);
+                let _ = write!(
+                    message,
+                    " raw y={y:.3} m, delta={:.3} m, fresh={fresh}",
+                    y - floor
+                );
+            } else {
+                message.push_str(" no position");
+            }
+        }
+        message
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "forwards precomputed sample calibration inputs"
-    )]
     fn observe_calibration(
         &mut self,
+        at: MonoTime,
         key: TrackerKey,
         bone: Bone,
         sample: &RawSample,
-        adjusted_position: Option<Point<WorldSpace>>,
-        rotation: Option<Orientation>,
+        obs: &ObservedSample,
     ) {
-        if !self.calibration.height_in_progress || sample.position.is_none() {
+        let Some(position) = sample.position else {
+            return;
+        };
+        let input = &self.inputs[&key];
+        if !super::step_mounting::fresh_position(input, at) {
             return;
         }
         let prev_height = self.calibration.height.status();
         if bone == Bone::Head {
-            if let (Some(position), Some(rotation)) = (adjusted_position, rotation) {
-                let observation = HeightObservation { position, rotation };
-                self.calibration
-                    .height
-                    .observe_head(sample.captured_at.0, observation);
+            if let (Some((_, position)), Some(rotation)) = (obs.resolved_position, obs.calibrated)
+                && super::step_mounting::fresh_rotation(input, at)
+            {
+                self.calibration.height.observe_head(
+                    sample.captured_at.0,
+                    HeightObservation { position, rotation },
+                );
             }
-        } else if matches!(bone, Bone::LeftHand | Bone::RightHand)
-            && let Some((lowest_key, observation)) = self.lowest_hand_observation()
-            && lowest_key == key
+        } else if let Some(side) = hand_side_for_bone(bone)
+            && self.trackers.hand_controller(side) == Some(key)
         {
-            self.calibration
-                .height
-                .observe_controller(sample.captured_at.0, observation);
+            let forward_y = obs
+                .latest_raw_attitude
+                .filter(|_| super::step_mounting::fresh_rotation(input, at))
+                .map_or(0.0, |rotation| -rotation.rotate_vector(Vector::Z).0[1]);
+            self.calibration.height.observe_controller(
+                sample.captured_at.0,
+                side,
+                position.0[1],
+                forward_y,
+            );
         }
         if self.calibration.height.status() != prev_height {
             self.bump_calibration_status();
