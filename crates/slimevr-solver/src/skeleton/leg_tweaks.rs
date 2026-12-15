@@ -393,8 +393,9 @@ pub(super) fn floor_clip(
 struct LockedFootContact {
     local_contact: Vector<BoneSpace>,
     world_anchor: Position,
-    lateral_reach: f32,
+    reach: Displacement,
     torso: Displacement,
+    supporting: bool,
 }
 
 #[derive(Debug)]
@@ -468,7 +469,12 @@ impl SkateContact {
     ) -> f32 {
         let Some(lock) = &mut self.locked else {
             if self.offset != Vector::ZERO {
-                self.offset = self.offset.scale((-dt / 0.055).exp());
+                let decay = if self.locking_since.is_some() {
+                    0.018
+                } else {
+                    0.055
+                };
+                self.offset = self.offset.scale((-dt / decay).exp());
                 if self.offset.length_sq() < 0.001 * 0.001 {
                     self.offset = Vector::ZERO;
                 }
@@ -484,10 +490,7 @@ impl SkateContact {
             }
             return distance;
         }
-        // Settle just inside the hold radius so noise cannot repeatedly restart recovery.
-        const SETTLED: f32 = 0.011;
-        if distance <= SETTLED || (distance <= HOLD_RADIUS && self.drift_since.is_none()) {
-            self.drift_since = None;
+        if distance <= HOLD_RADIUS && self.drift_since.is_none() {
             return distance;
         }
 
@@ -495,12 +498,14 @@ impl SkateContact {
         if elapsed(now, *self.drift_since.get_or_insert(now)) >= 0.040 {
             let rate =
                 remap(distance, HOLD_RADIUS, 0.040, 4.0, 7.0) * remap(strength, 0.0, 1.0, 1.2, 0.8);
-            remaining = (remaining * (-rate * dt).exp()).max(SETTLED);
-            if remaining <= SETTLED {
-                self.drift_since = None;
-            }
+            remaining *= (-rate * dt).exp();
         }
-        self.offset = error.scale(remaining / distance);
+        if remaining < 0.001 {
+            self.offset = Vector::ZERO;
+            self.drift_since = None;
+        } else {
+            self.offset = error.scale(remaining / distance);
+        }
         lock.world_anchor = lock.world_anchor + (self.offset - error);
         distance
     }
@@ -540,13 +545,8 @@ impl SkatingCorrection {
         let com = center_of_mass(bones);
         let positions =
             LEGS.map(|[_, shin, _]| targets[shin.index()].unwrap_or(bones[shin.index()].tail));
-        let hip_right = bones[Bone::Hip.index()]
-            .rotation
-            .rotate_vector(Vector::X)
-            .project_xz()
-            .normalize_or_zero();
         let reaches = LEGS.map(|[thigh, shin, _]| {
-            (bones[shin.index()].tail - bones[thigh.index()].head).dot(hip_right)
+            (bones[shin.index()].tail - bones[thigh.index()].head).project_xz()
         });
         let errors = [0, 1].map(|side| {
             let Some(lock) = &self.0[side].locked else {
@@ -557,33 +557,49 @@ impl SkatingCorrection {
             (lock.world_anchor - current).project_xz()
         });
         let torso = bones[Bone::Head.index()].head - bones[Bone::Hip.index()].tail;
+        let torso_horizontal = bones[Bone::UpperChest.index()]
+            .rotation
+            .rotate_vector(Vector::Y)
+            .0[1]
+            .abs()
+            < 0.5;
+        let quiet = LEGS.map(|[_, _, foot]| {
+            let input = &inputs[foot.index()];
+            input.rotation_active
+                && input.acceleration_active
+                && input.acceleration.length_sq() <= accel_threshold * accel_threshold
+                && bones[foot.index()].angular_velocity.length_sq() < 1.0
+        });
         // Both FK ankles inherit headset translation. Only their difference measures
         // a change in stance, even when the legs stay vertical during a lean.
         let mismatch = (errors[0] - errors[1]).length_sq();
-        let weight_shift = if let [Some(left), Some(right)] =
+        let stationary = self
+            .0
+            .each_ref()
+            .map(|c| c.locked.is_some() && c.velocity.length_sq() < 0.010 * 0.010);
+        let shared_shift = if let [Some(left), Some(right)] =
             self.0.each_ref().map(|c| c.locked.as_ref())
             && errors[0].dot(errors[1]) > 0.0
+            && mismatch <= 0.040 * 0.040
             && (mismatch <= 4.0 * HOLD_RADIUS * HOLD_RADIUS
                 || mismatch < errors[0].length_sq().min(errors[1].length_sq()))
             && LEGS
                 .iter()
                 .all(|[_, shin, _]| targets[shin.index()].is_none())
         {
-            let left_delta = reaches[0] - left.lateral_reach;
-            let right_delta = reaches[1] - right.lateral_reach;
-            let legs_lean = left_delta * right_delta > 0.0
-                && left_delta.abs().min(right_delta.abs()) > HOLD_RADIUS * 0.5;
+            let left_delta = reaches[0] - left.reach;
+            let right_delta = reaches[1] - right.reach;
+            let legs_lean = left_delta.dot(right_delta) > 0.0
+                && left_delta.length_sq().min(right_delta.length_sq())
+                    > 0.25 * HOLD_RADIUS * HOLD_RADIUS;
             let torso_lean = [left, right].iter().all(|lock| {
                 (torso - lock.torso).project_xz().length_sq() > HOLD_RADIUS * HOLD_RADIUS
             });
-            let quiet_feet = LEGS.iter().all(|[_, _, foot]| {
-                let input = &inputs[foot.index()];
-                input.rotation_active
-                    && input.acceleration_active
-                    && input.acceleration.length_sq() < 0.5 * 0.5
-                    && bones[foot.index()].angular_velocity.length_sq() < 1.0
-            });
-            quiet_feet || legs_lean || torso_lean
+            legs_lean
+                || torso_lean
+                || (quiet == [true; 2]
+                    && self.0.iter().all(|c| c.drift_since.is_none())
+                    && errors.iter().all(|e| e.length_sq() <= MAX_DRAG * MAX_DRAG))
         } else {
             false
         };
@@ -597,7 +613,7 @@ impl SkatingCorrection {
             let thigh_y = (thigh.tail - thigh.head).normalize_or_zero().0[1];
             let shin_y = (shin_bone.tail - shin_bone.head).normalize_or_zero().0[1];
             if targets[shin.index()].is_some()
-                || (thigh_y > -0.4 && shin_y > -0.4)
+                || (thigh_y > -0.4 && (shin_y > -0.4 || torso_horizontal))
                 || super::kinematics::heel_lift_weight(thigh, shin_bone) > 0.0
             {
                 *contact = SkateContact::default();
@@ -612,11 +628,8 @@ impl SkatingCorrection {
             let sole_height = current_world_contact.0[1] - floor;
 
             let lift = remap(thigh_y, -0.85, 0.4, 1.0, 0.0);
-            let distance_multiplier = if distances[side] > 0.0 {
-                ((1.0 + average) * (average / distances[side])).min(3.0)
-            } else {
-                1.0
-            };
+            let pressure = (average + HOLD_RADIUS) / (distances[side] + HOLD_RADIUS);
+            let distance_multiplier = ((1.0 + average) * pressure).clamp(1.0, 2.0);
             let ankle_multiplier = if inputs[foot_index].acceleration_active {
                 1.0
             } else {
@@ -633,8 +646,23 @@ impl SkatingCorrection {
                 time,
                 position,
                 foot_bone.rotation,
-                foot_contact.local_contact,
+                contact
+                    .locked
+                    .map_or(foot_contact.local_contact, |lock| lock.local_contact),
             );
+            let weight_shift = contact.locked.as_mut().is_some_and(|lock| {
+                let returning = contact.velocity.dot(errors[side]) > 0.0;
+                let independent_slide =
+                    contact.sliding && stationary[1 - side] && mismatch > HOLD_RADIUS * HOLD_RADIUS;
+                lock.supporting = !independent_slide
+                    && (shared_shift
+                        || (lock.supporting
+                            && errors[side].length_sq() > HOLD_RADIUS * HOLD_RADIUS
+                            && quiet[side]
+                            && (!contact.sliding || returning)
+                            && errors[side].length_sq() <= MAX_DRAG * MAX_DRAG));
+                lock.supporting
+            });
             let distance = contact.update_offset(time, dt, errors[side], strength, weight_shift);
             let sliding_distance = if contact.sliding && !weight_shift {
                 distance
@@ -643,7 +671,7 @@ impl SkatingCorrection {
             };
             let grounded = if let Some(lock) = contact.locked {
                 // Bending shortens the vertical head-to-hip span, raising both FK ankles.
-                let shortening = if weight_shift {
+                let shortening = if weight_shift || quiet[side] {
                     (lock.torso.0[1] - torso.0[1]).clamp(0.0, 0.020)
                 } else {
                     0.0
@@ -672,11 +700,13 @@ impl SkatingCorrection {
                         let travel = (current - origin).project_xz();
                         let limit = SLIDE_SPEED * span;
                         if travel.length_sq() <= limit * limit {
+                            contact.offset = Vector::ZERO;
                             contact.locked = Some(LockedFootContact {
                                 local_contact: foot_contact.local_contact,
-                                world_anchor: current_world_contact + contact.offset,
-                                lateral_reach: reaches[side],
+                                world_anchor: current_world_contact,
+                                reach: reaches[side],
                                 torso,
+                                supporting: false,
                             });
                         }
                         contact.locking_since = None;
@@ -1011,15 +1041,20 @@ mod tests {
         }
     }
 
-    #[test]
-    fn quiet_foot_imus_do_not_hide_an_independent_slide() {
-        let geometry = default_geometry();
-        let mut skating = SkatingCorrection::default();
+    fn tracked_feet() -> [InputSample; BONE_COUNT] {
         let mut inputs = [InputSample::default(); BONE_COUNT];
         for [_, _, foot] in LEGS {
             inputs[foot.index()].rotation_active = true;
             inputs[foot.index()].acceleration_active = true;
         }
+        inputs
+    }
+
+    #[test]
+    fn quiet_foot_imus_do_not_hide_an_independent_slide() {
+        let geometry = default_geometry();
+        let mut skating = SkatingCorrection::default();
+        let inputs = tracked_feet();
         for ms in (0_u64..=1100).step_by(2) {
             let slide = ms.saturating_sub(300) as f32 * 0.0001;
             let pose = stance(0.0, [-slide, 0.0]);
@@ -1030,6 +1065,96 @@ mod tests {
                 assert!(targets[left].is_none_or(|p| p.distance(pose[left].tail) < 0.002));
                 let right = targets[Bone::RightLowerLeg.index()].unwrap();
                 assert!((right.0[0] - 0.1).abs() < 1e-5);
+            }
+        }
+    }
+
+    #[test]
+    fn skating_holds_close_feet_through_rocking_and_returns_to_stance() {
+        let geometry = default_geometry();
+        let mut skating = SkatingCorrection::default();
+        let mut inputs = tracked_feet();
+        for ms in (0_u64..=2400).step_by(2) {
+            let phase = ms.saturating_sub(200).min(2000) as f32 * std::f32::consts::TAU / 2000.0;
+            let x = 0.045 * (2.0 * phase).sin();
+            let z = 0.055 * phase.sin();
+            let mut pose = stance(x, [0.05 + x, -0.05 + x]);
+            let floor = 0.107;
+            let bend = 0.020 * phase.sin().abs();
+            pose[Bone::Head.index()].head = Point::new(x, 1.6 - bend, z);
+            pose[Bone::Hip.index()].tail = Point::new(x, 1.0, z);
+            let mut targets = [None; BONE_COUNT];
+            for [_, shin, foot] in LEGS {
+                let ankle = pose[shin.index()].tail + Vector::new(0.0, floor + 2.5 * bend, z);
+                pose[shin.index()].tail = ankle;
+                pose[foot.index()].head = ankle;
+                inputs[foot.index()].acceleration = Vector::X.scale(1.1);
+            }
+            skating.apply(
+                &mut targets,
+                &geometry,
+                &inputs,
+                &pose,
+                SkatingFrame { floor, ..frame(ms) },
+            );
+            if ms >= 200 {
+                for (side, [_, shin, _]) in LEGS.into_iter().enumerate() {
+                    let ankle = targets[shin.index()].expect("planted sole");
+                    assert!(
+                        (ankle.0[0] - [-0.05, 0.05][side]).abs() < 1e-5,
+                        "{ms}: {ankle:?}"
+                    );
+                    assert!(ankle.0[2].abs() < 1e-5, "{ms}: {ankle:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn skating_releases_only_the_sliding_foot_during_a_lean() {
+        let geometry = default_geometry();
+        let inputs = tracked_feet();
+        for moving in [0, 1] {
+            let mut skating = SkatingCorrection::default();
+            for ms in (0_u64..=1200).step_by(2) {
+                let lean = ms.saturating_sub(200).min(300) as f32 / 300.0;
+                let slide = ms.saturating_sub(600).min(350) as f32 * 0.0001;
+                let mut ankles = [0.05 * lean; 2];
+                ankles[moving] += slide;
+                let pose = stance(0.12 * lean, ankles);
+                let mut targets = [None; BONE_COUNT];
+                skating.apply(&mut targets, &geometry, &inputs, &pose, frame(ms));
+                if ms >= 200 {
+                    let support = LEGS[1 - moving][1].index();
+                    let x = targets[support].expect("support ankle").0[0];
+                    assert!((x - [-0.1, 0.1][1 - moving]).abs() < 1e-5, "{ms}: {x}");
+                }
+                if ms == 900 {
+                    assert!(skating.0[moving].locked.is_none());
+                }
+                if ms == 1200 {
+                    let shin = LEGS[moving][1].index();
+                    assert!(targets[shin].unwrap().distance(pose[shin].tail) < 1e-5);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn skating_recovers_a_rigid_shift_beyond_the_drag_limit_with_quiet_imus() {
+        let geometry = default_geometry();
+        let inputs = tracked_feet();
+        let mut skating = SkatingCorrection::default();
+        for ms in (0..=1600).step_by(2) {
+            let shift = if ms < 200 { 0.0 } else { 0.12 };
+            let pose = stance(shift, [shift; 2]);
+            let mut targets = [None; BONE_COUNT];
+            skating.apply(&mut targets, &geometry, &inputs, &pose, frame(ms));
+            if ms == 1600 {
+                for [_, shin, _] in LEGS {
+                    let raw = pose[shin.index()].tail;
+                    assert!(targets[shin.index()].unwrap_or(raw).distance(raw) < 0.001);
+                }
             }
         }
     }
@@ -1135,7 +1260,7 @@ mod tests {
             } else if ms >= 518 {
                 let remaining = x - target.unwrap().0[0];
                 assert!(skating.0[0].locked.is_some());
-                assert!((0.002..0.007).contains(&remaining), "remaining={remaining}");
+                assert!(remaining.abs() < 1e-6, "remaining={remaining}");
             }
         }
     }
@@ -1193,6 +1318,33 @@ mod tests {
         for time in [0, 100, 250] {
             skating.apply(&mut targets, &geometry, &inputs, &pose, frame(time));
             assert_eq!(targets[shin.index()], None);
+        }
+    }
+
+    #[test]
+    fn skating_drops_standing_anchors_when_lying_with_raised_knees() {
+        let geometry = default_geometry();
+        let mut skating = SkatingCorrection::default();
+        let inputs = [InputSample::default(); BONE_COUNT];
+        for ms in [0, 120, 122, 250, 400, 402, 530] {
+            let lying = (122..=400).contains(&ms);
+            let mut pose = stance(0.0, [0.03, -0.03]);
+            if lying {
+                pose[Bone::UpperChest.index()].rotation =
+                    Rotation::from_axis_angle(Vector::X, std::f32::consts::FRAC_PI_2);
+                for [thigh, shin, _] in LEGS {
+                    let ankle = pose[shin.index()].tail;
+                    let knee = ankle + Vector::new(0.0, 0.32, 0.27);
+                    let hip = ankle + Vector::new(0.0, 0.06, 0.59);
+                    pose[thigh.index()] = BoneState::new(hip, knee, Rotation::IDENTITY);
+                    pose[shin.index()] = BoneState::new(knee, ankle, Rotation::IDENTITY);
+                }
+            }
+            let mut targets = [None; BONE_COUNT];
+            skating.apply(&mut targets, &geometry, &inputs, &pose, frame(ms));
+            for [_, shin, _] in LEGS {
+                assert_eq!(targets[shin.index()].is_some(), matches!(ms, 120 | 530));
+            }
         }
     }
 

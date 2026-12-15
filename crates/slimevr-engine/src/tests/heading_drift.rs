@@ -2279,6 +2279,74 @@ fn supine_yaw_reset_centres_both_feet_once_and_releases_on_standing() {
 }
 
 #[test]
+fn supine_yaw_reset_survives_knees_folding_out_and_feet_returning_together() {
+    let bones = [
+        Bone::UpperChest,
+        Bone::Hip,
+        Bone::LeftUpperLeg,
+        Bone::RightUpperLeg,
+        Bone::LeftLowerLeg,
+        Bone::RightLowerLeg,
+        Bone::LeftFoot,
+        Bone::RightFoot,
+    ];
+    let (mut core, mut ring, head, imus) = setup_rig(true, true, &bones);
+    let mut sink = LastPoseSink::default();
+    let flat = yaw_rot(0.7) * Rotation::from_axis_angle(Vector::X, std::f32::consts::FRAC_PI_2);
+    for tick in 2..=200 {
+        let at = tick * 20;
+        admit(
+            &mut ring,
+            at,
+            sample_hmd(head.unwrap(), at, flat, Point::new(0.0, 0.8, 0.0)),
+        );
+        let fold = (1.0 - (tick as f32 - 90.0).abs() / 40.0).max(0.0);
+        let turn = if tick > 160 { 0.18 } else { 0.0 };
+        for (i, &(bone, ch, _)) in imus.iter().enumerate() {
+            // Stagger 10 Hz reports over the 50 Hz HMD trajectory.
+            if tick % 5 != i as u64 % 5 {
+                continue;
+            }
+            let side = if i % 2 == 0 { 1.0 } else { -1.0 };
+            let rotation = match bone {
+                Bone::LeftUpperLeg | Bone::RightUpperLeg => {
+                    yaw_rot(side * 0.25 * fold) * flat * Rotation::from_axis_angle(Vector::X, fold)
+                }
+                Bone::LeftLowerLeg | Bone::RightLowerLeg => {
+                    yaw_rot(-side * 0.65 * fold)
+                        * flat
+                        * Rotation::from_axis_angle(Vector::X, -fold)
+                }
+                Bone::LeftFoot | Bone::RightFoot => flat * yaw_rot(side * (0.25 + turn)),
+                _ => flat,
+            };
+            admit(
+                &mut ring,
+                at,
+                sample_rot(ch, at, rotation, Some(Vector::ZERO)),
+            );
+        }
+        if tick == 20 {
+            admit(&mut ring, at, command(300, Command::Reset(ResetKind::Yaw)));
+        }
+        core.advance(ring.seal(ms(at)), &mut sink);
+        let frame = sink.last.as_ref().unwrap();
+        if tick == 90 {
+            let thigh = frame.bones[Bone::LeftUpperLeg.index()].rotation;
+            assert!(thigh.rotate_vector(Vector::Y).0[1] < -0.65);
+        }
+        if matches!(tick, 45 | 155 | 200) {
+            for (bone, side) in [(Bone::LeftFoot, 1.0), (Bone::RightFoot, -1.0)] {
+                let foot = frame.bones[bone.index()].output_orientation;
+                let toe = foot.rotate_vector(Vector::Y.scale(-1.0));
+                let expected = (flat * yaw_rot(side * turn)).rotate_vector(Vector::Z.scale(-1.0));
+                assert!(toe.dot(expected) > 0.999, "{tick}: {bone:?} {toe:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn supine_yaw_reset_centres_inherited_feet_without_turning_the_shins() {
     let bones = [
         Bone::Hip,

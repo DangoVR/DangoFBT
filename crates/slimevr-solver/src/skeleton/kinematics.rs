@@ -630,7 +630,14 @@ impl Ccd<'_> {
                 }
             };
             let fk_bend_perp = fk_bend - d_dir.scale(fk_bend.dot(d_dir));
-            let trust = ((fk_bend_perp.length() - 0.01) / 0.04).clamp(0.0, 1.0);
+            // Hyperextension points opposite the knee pole. Blending toward it swings
+            // the knee sideways when floor contact shortens an almost straight leg.
+            let bend = if ankle {
+                fk_bend_perp.dot(fallback_perp)
+            } else {
+                fk_bend_perp.length()
+            };
+            let trust = ((bend - 0.01) / 0.04).clamp(0.0, 1.0);
             if trust <= 0.0 {
                 fallback_perp
             } else if trust >= 1.0 {

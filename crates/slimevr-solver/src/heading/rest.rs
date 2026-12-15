@@ -20,7 +20,7 @@ const REST_TORSO_FW_EXIT_TILT_RAD: f32 = 5.2_f32.to_radians();
 const REST_RATE_WINDOW_MIN_S: f32 = 0.16;
 const REST_MIN_EXIT_RATE_RAD_S: f32 = 1.5_f32.to_radians();
 const REST_MAX_ABSORB_RATE_RAD_S: f32 = 1.5_f32.to_radians();
-const LYING_MAX_RESIDUAL_RAD: f32 = 3.5_f32.to_radians();
+const REST_MAX_RESIDUAL_RAD: f32 = 3.5_f32.to_radians();
 const LYING_SMOOTH_S: f32 = 4.0;
 const LYING_COMMON_DWELL: Duration = Duration::from_millis(2250);
 const HEAD_MOTION_WINDOW: Duration = Duration::from_secs(1);
@@ -373,16 +373,13 @@ impl RestDetector {
             Bone::LeftUpperLeg | Bone::RightUpperLeg | Bone::LeftLowerLeg | Bone::RightLowerLeg
         ) && matrix[1][1].abs() < super::LEG_HORIZONTAL_MAX_UP_Y;
         let smooth = lying_rest || horizontal_leg;
-        if smooth && self.pending_absorb_rad.abs() > LYING_MAX_RESIDUAL_RAD {
+        if self.pending_absorb_rad.abs() > REST_MAX_RESIDUAL_RAD {
             self.exit_resting(at, raw, false);
             return 0.0;
         }
         let requested = if smooth {
             self.pending_absorb_rad * dt_s / (LYING_SMOOTH_S + dt_s)
         } else {
-            self.pending_absorb_rad = self
-                .pending_absorb_rad
-                .clamp(-win_jitter_tol, win_jitter_tol);
             self.pending_absorb_rad
         };
         let step = requested.clamp(-max_absorb, max_absorb);
@@ -768,6 +765,32 @@ mod tests {
                 !rig.detector.is_resting(),
                 "head-supported turn stayed locked"
             );
+        }
+    }
+
+    #[test]
+    fn asymmetric_foot_rocking_does_not_ratchet_rest_heading() {
+        for lying in [false, true] {
+            for (bone, sign) in [(Bone::LeftFoot, 1.0), (Bone::RightFoot, -1.0)] {
+                let mut rig = Rig::new(bone, lying);
+                rig.warm(20, false);
+                for tick in 1_u64..=1000 {
+                    // A fast push and slower release return to the same heading every two seconds.
+                    let phase = tick % 100;
+                    let rock = if phase <= 12 {
+                        0.64 * phase as f32 / 12.0
+                    } else {
+                        0.64 * 60_u64.saturating_sub(phase) as f32 / 48.0
+                    };
+                    let drift = 0.12 * tick as f32 * 0.02;
+                    rig.observe(2000 + tick * 20, sign * rock + drift, 0.0, None, None);
+                    if phase == 0 {
+                        assert!(rig.detector.is_resting());
+                        let error = rig.delta.to_degrees() + drift;
+                        assert!(error.abs() < 0.02, "{bone:?} lying={lying}: {error} deg");
+                    }
+                }
+            }
         }
     }
 
