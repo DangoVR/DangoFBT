@@ -312,7 +312,8 @@ impl RestDetector {
         }
 
         self.anchor = Some((at, raw));
-        let heading = planar_angle(base_world.to_mat3(), self.resting_axis);
+        let matrix = base_world.to_mat3();
+        let heading = planar_angle(matrix, self.resting_axis);
         let prev_heading = Angle::from_radians(self.last_raw_heading_rad);
         self.last_raw_heading_rad = heading.radians();
 
@@ -366,13 +367,17 @@ impl RestDetector {
         let max_absorb =
             (3.0 * prior_rate_rad_s).clamp(0.4_f32.to_radians(), REST_MAX_ABSORB_RATE_RAD_S) * dt_s;
         self.pending_absorb_rad -= d_raw;
-        // Clipping half a breathing cycle discards real drift. Keep the full residual
-        // while lying down, but abandon the reference on sustained rotation.
-        if lying_rest && self.pending_absorb_rad.abs() > LYING_MAX_RESIDUAL_RAD {
+        // Clipping only the faster half of a tremor turns a closed cycle into lasting yaw.
+        let horizontal_leg = matches!(
+            bone,
+            Bone::LeftUpperLeg | Bone::RightUpperLeg | Bone::LeftLowerLeg | Bone::RightLowerLeg
+        ) && matrix[1][1].abs() < super::LEG_HORIZONTAL_MAX_UP_Y;
+        let smooth = lying_rest || horizontal_leg;
+        if smooth && self.pending_absorb_rad.abs() > LYING_MAX_RESIDUAL_RAD {
             self.exit_resting(at, raw, false);
             return 0.0;
         }
-        let requested = if lying_rest {
+        let requested = if smooth {
             self.pending_absorb_rad * dt_s / (LYING_SMOOTH_S + dt_s)
         } else {
             self.pending_absorb_rad = self

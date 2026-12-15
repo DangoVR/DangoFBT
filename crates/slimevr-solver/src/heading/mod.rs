@@ -29,6 +29,7 @@ const LEG_BONES: [Bone; 6] = [
     Bone::RightFoot,
 ];
 const LEG_SETTLE_S: f64 = 1.0;
+const LEG_HORIZONTAL_MAX_UP_Y: f32 = 0.50;
 const PIVOT_RATE_RAD_S: f32 = 1.0;
 // Tibial twist during flexion adds to world yaw even without a change of support.
 const SHIN_PIVOT_RATE_RAD_S: f32 = 1.5;
@@ -533,7 +534,6 @@ impl HeadingEstimator {
         kinematics_fresh: &[bool; BONE_COUNT],
         global_enabled: bool,
     ) {
-        const ANKLE_LYING_MIN_SHIN_UP_Y: f32 = 0.50;
         for kind in JointKind::ALL {
             let (parent, child) = kind.bones();
             let p_idx = parent.index();
@@ -543,7 +543,7 @@ impl HeadingEstimator {
             let ankle_lying = global_enabled
                 && matches!(kind, JointKind::LeftAnkle | JointKind::RightAnkle)
                 && base_rots[p_idx]
-                    .is_some_and(|qp| qp.to_mat3()[1][1].abs() < ANKLE_LYING_MIN_SHIN_UP_Y);
+                    .is_some_and(|qp| qp.to_mat3()[1][1].abs() < LEG_HORIZONTAL_MAX_UP_Y);
             let input = if ankle_lying {
                 None
             } else {
@@ -998,6 +998,54 @@ mod tests {
             for bone in [Bone::LeftFoot, Bone::LeftUpperLeg, Bone::RightUpperLeg] {
                 let yaw = out[bone.index()].yaw_rad.to_degrees();
                 assert!(yaw.abs() < 0.1, "{bone:?}: {yaw} deg at {tick}");
+            }
+        }
+    }
+
+    #[test]
+    fn horizontal_leg_tremor_does_not_accumulate_yaw_or_hide_drift() {
+        let legs = [
+            Bone::LeftUpperLeg,
+            Bone::LeftLowerLeg,
+            Bone::RightUpperLeg,
+            Bone::RightLowerLeg,
+        ];
+        let flat = Orientation::from_euler_yxz(std::f32::consts::FRAC_PI_2, 0.0, 0.0);
+        for hip in [flat, Orientation::IDENTITY] {
+            let mut est = HeadingEstimator::new();
+            for tick in 0..=2500_u64 {
+                let elapsed = tick.saturating_sub(100);
+                let phase = elapsed % 100;
+                // A quick outward twitch and a slower return, both below the motion veto.
+                let twitch = if elapsed >= 1600 {
+                    0.0
+                } else if phase <= 12 {
+                    0.64 * phase as f32 / 12.0
+                } else {
+                    0.64 * 60_u64.saturating_sub(phase) as f32 / 48.0
+                };
+                let drift = 0.12 * elapsed.saturating_sub(1600) as f32 * 0.02;
+                let mut snaps = [snap(Bone::Hip, hip, 0.0, true); 5];
+                for (i, bone) in legs.into_iter().enumerate() {
+                    let yaw = if i < 2 { 9.0 + twitch } else { -4.0 - twitch };
+                    let measured = if i == 3 { yaw + drift } else { yaw };
+                    let rot = yaw_rotation(measured.to_radians()) * flat;
+                    snaps[i + 1] = snap(bone, rot, 0.2, false);
+                }
+                let out = est.step(ms(tick * 20), &snaps, SkeletonProportions::DEFAULT, true);
+                if tick >= 100 {
+                    for bone in legs {
+                        let state = out[bone.index()];
+                        assert!(state.resting, "{bone:?} at {tick}");
+                        let bias = if bone == Bone::RightLowerLeg {
+                            drift
+                        } else {
+                            0.0
+                        };
+                        let error = state.yaw_rad.to_degrees() + bias;
+                        assert!(error.abs() < 0.55, "{bone:?} at {tick}: {error} deg");
+                    }
+                }
             }
         }
     }
