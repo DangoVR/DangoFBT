@@ -44,11 +44,19 @@ You can use finger sensors while holding a compatible controller, use a glove on
 2. Open **Glove calibration** on Home or in VR Mode. Hold your fingers straight through the first countdown, then make a fist for the second. The fit uses the wrist as its reference. Repeat after moving the sensors. Clearing the fit restores the standard finger response.
 3. Turn off controller tracking fallback. In **Settings → Bone Routing → Arms**, enable **SteamVR / Monado** for **Left hand** or **Right hand** and confirm. The fingers follow their hand. Do not enable a separate tracker for each joint.
 
-**With a controller**, DangoFBT replaces only measured finger rotations in the controller's [31-bone skeleton](https://github.com/ValveSoftware/openvr/wiki/Hand-Skeleton). The controller keeps its position, wrist pose, buttons, sticks, vibration and tracking level. Missing joints use controller data first, then estimates. Pausing, removing the route or losing the last finger sensor releases the skeleton back to the controller.
+### Choosing sensor positions
+
+**One IMU per finger:** Start with the middle segment of each long finger (**Intermediate**) and the thumb segment between the palm and tip (**Proximal**). With a wrist IMU, that takes six trackers per hand. Assign each sensor to the segment it actually sits on. DangoFBT estimates the other two segments from the bend relative to the wrist. The fingers spread at the base, and the calibrated thumb turns toward the palm as you close your hand.
+
+**Two IMUs per finger:** Add a second sensor to the segment you need to move independently. For example, a sensor on the tip (**Distal**) distinguishes a bent fingertip from a straight one at the same knuckle angle. You can add it to just the thumb and index finger. Repeat glove calibration after changing the layout. Both measured segments guide the missing one. If a sensor stops sending rotations for more than 200 ms, the remaining sensor drives the estimate until updates resume.
+
+### SteamVR output
+
+**With a controller**, DangoFBT combines the measured rotations with the controller's [31-bone skeleton](https://github.com/ValveSoftware/openvr/wiki/Hand-Skeleton). Missing joints use controller data first. If a measured segment would have to bend or twist beyond its joint limit, the driver adjusts the unmeasured joints leading to it on that finger. The controller keeps its position, wrist pose, buttons, sticks, vibration and tracking level. Pausing, removing the route or losing the last finger sensor releases the skeleton back to the controller.
 
 Mixed tracking requires a Windows or Linux x64 controller driver that registers a hand skeleton through OpenVR `IVRDriverInput_003` or `_004` after the DangoFBT driver loads. If `vrserver.txt` reports **No left controller skeleton registered** or **No right controller skeleton registered**, try starting SteamVR with the controller off, then turn it on. A controller without a compatible skeleton keeps its original input. Turn it off to use the standalone glove.
 
-**Without a controller**, DangoFBT supplies a virtual hand. One or more live finger sensors give **Partial** tracking. **Full** requires live rotations from the wrist IMU and all 15 finger segments on that hand. A stale or missing segment drops the hand to Partial. If all finger data stops, the virtual skeleton disconnects.
+**Without a controller**, DangoFBT supplies a virtual hand. One or two IMUs per finger give **Partial** tracking. **Full** requires live rotations from the wrist IMU and all 15 finger segments on that hand. A stale or missing segment drops the hand to Partial. If all finger data stops, the virtual skeleton disconnects.
 
 ### VRChat finger tracking
 
