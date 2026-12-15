@@ -2,6 +2,7 @@ mod accel_procrustes;
 mod closed_chain;
 mod filter;
 mod joint_2dof;
+mod lying_chest;
 mod rest;
 mod seated;
 
@@ -93,13 +94,19 @@ pub struct HeadingOutput {
     pub cleared_stale_distal: bool,
 }
 
+#[derive(Debug, Clone, Default)]
+struct ChestDrift {
+    seated: seated::SeatedChest,
+    lying: lying_chest::LyingChest,
+}
+
 /// Estimates heading from rest, observable joint motion and synchronized torso translation.
 /// Stationary-endpoint displacement is diagnostic only: a foot can slide without rotating.
 #[derive(Debug, Clone)]
 pub struct HeadingEstimator {
     filter: HeadingFilter,
     rest: [RestDetector; BONE_COUNT],
-    seated_chest: [seated::SeatedChest; 2],
+    chest_drift: [ChestDrift; 2],
     joints: Joint2DofManager,
     closed_chain: ClosedChainManager,
     accel_procrustes: AccelProcrustesManager,
@@ -114,7 +121,7 @@ impl Default for HeadingEstimator {
         Self {
             filter: HeadingFilter::default(),
             rest: std::array::from_fn(|_| RestDetector::default()),
-            seated_chest: Default::default(),
+            chest_drift: Default::default(),
             joints: Joint2DofManager::default(),
             closed_chain: ClosedChainManager::default(),
             accel_procrustes: AccelProcrustesManager::default(),
@@ -140,7 +147,7 @@ impl HeadingEstimator {
         self.joints.reset_all();
         self.closed_chain.reset_all();
         self.accel_procrustes.reset_all();
-        self.seated_chest = Default::default();
+        self.chest_drift = Default::default();
         self.prev_raw_yaw = [None; BONE_COUNT];
         self.prev_base_world = [None; BONE_COUNT];
         self.last_step_at = None;
@@ -156,7 +163,7 @@ impl HeadingEstimator {
         self.joints.reset_runtime_all(clear_raw_ring);
         self.closed_chain.reset_all();
         self.accel_procrustes.reset_all();
-        self.seated_chest = Default::default();
+        self.chest_drift = Default::default();
         self.prev_raw_yaw = [None; BONE_COUNT];
         self.prev_base_world = [None; BONE_COUNT];
         self.last_step_at = None;
@@ -181,7 +188,7 @@ impl HeadingEstimator {
         self.joints.reset_bone_runtime(bone, true);
         self.closed_chain.reset_bone(bone);
         self.accel_procrustes.reset_bone(bone);
-        self.invalidate_seated_reference(bone);
+        self.invalidate_chest_reference(bone);
     }
 
     /// Invalidates all estimator state AND calibrated joint axes for `bone` (on Mounting Reset,
@@ -195,20 +202,20 @@ impl HeadingEstimator {
         self.joints.reset_bone_mounting(bone, clear_raw_ring);
         self.closed_chain.reset_bone(bone);
         self.accel_procrustes.reset_bone(bone);
-        self.invalidate_seated_reference(bone);
+        self.invalidate_chest_reference(bone);
     }
 
-    fn invalidate_seated_reference(&mut self, bone: Bone) {
-        if matches!(
-            bone,
-            Bone::Head
-                | Bone::Hip
-                | Bone::UpperChest
-                | Bone::LowerChest
-                | Bone::LeftUpperLeg
-                | Bone::RightUpperLeg
-        ) {
-            self.seated_chest = Default::default();
+    fn invalidate_chest_reference(&mut self, bone: Bone) {
+        match bone {
+            Bone::Head | Bone::Hip | Bone::UpperChest | Bone::LowerChest => {
+                self.chest_drift = Default::default();
+            }
+            Bone::LeftUpperLeg | Bone::RightUpperLeg => {
+                for chest in &mut self.chest_drift {
+                    chest.seated = Default::default();
+                }
+            }
+            _ => {}
         }
     }
 
@@ -231,7 +238,7 @@ impl HeadingEstimator {
         self.joints.reset_bone_runtime(bone, true);
         self.closed_chain.reset_bone(bone);
         self.accel_procrustes.reset_bone(bone);
-        self.invalidate_seated_reference(bone);
+        self.invalidate_chest_reference(bone);
     }
 
     /// Drops stale derivative, closed-chain, and Procrustes windows across all bones after
@@ -246,7 +253,7 @@ impl HeadingEstimator {
         self.joints.reset_runtime_all(true);
         self.closed_chain.reset_all();
         self.accel_procrustes.reset_all();
-        self.seated_chest = Default::default();
+        self.chest_drift = Default::default();
         self.last_step_at = None;
     }
 
@@ -344,7 +351,7 @@ impl HeadingEstimator {
         }
 
         if !global_enabled {
-            self.seated_chest = Default::default();
+            self.chest_drift = Default::default();
             self.step_joints(dt_s, &snap_by_bone, &base_rots, &kinematics_fresh, false);
             self.populate_joint_outputs(&mut out);
             return out;
@@ -455,22 +462,39 @@ impl HeadingEstimator {
         }
 
         for (detector, chest) in self
-            .seated_chest
+            .chest_drift
             .iter_mut()
             .zip([Bone::UpperChest, Bone::LowerChest])
         {
-            let Some(slot) = bone_slots[chest.index()] else {
+            let idx = chest.index();
+            let Some(slot) =
+                bone_slots[idx].filter(|_| snap_by_bone[idx].is_some_and(|s| s.firmware_moving))
+            else {
                 *detector = Default::default();
                 continue;
             };
-            let delta = detector.update(
-                at,
-                chest,
-                &snap_by_bone,
-                &base_rots,
-                &obs_fresh,
-                &resting_bones,
-            );
+            // NotRest still vetoes a lock. Only the active posture may contribute a slow correction.
+            let delta = if lying {
+                detector.seated = Default::default();
+                detector.lying.update(
+                    at,
+                    chest,
+                    &snap_by_bone,
+                    &base_rots,
+                    &obs_fresh,
+                    &resting_bones,
+                )
+            } else {
+                detector.lying = Default::default();
+                detector.seated.update(
+                    at,
+                    chest,
+                    &snap_by_bone,
+                    &base_rots,
+                    &obs_fresh,
+                    &resting_bones,
+                )
+            };
             if delta != 0.0 {
                 self.filter.apply_rest_absorption(slot, f64::from(delta));
             }
@@ -791,6 +815,103 @@ mod tests {
             } else {
                 assert!(peak < 0.1, "{case}: false correction {peak}");
             }
+        }
+    }
+
+    #[test]
+    fn lying_chest_tracks_drift_across_yaw_wrap_without_flattening_breaths() {
+        for (bone, side, rate, period) in [
+            (Bone::UpperChest, false, 0.0_f32, 5.7),
+            (Bone::UpperChest, false, 0.20, 4.4),
+            (Bone::LowerChest, true, -0.12, 3.3),
+        ] {
+            let mut estimator = HeadingEstimator::new();
+            let tilt = |a: f32| {
+                if side {
+                    Orientation::from_euler_yxz(0.0, 0.0, (89.0 + a).to_radians())
+                } else {
+                    Orientation::from_euler_yxz((76.0 + a).to_radians(), 0.0, 0.0)
+                }
+            };
+            let start: f32 = if side { -84.0 } else { 177.0 };
+            let hips = yaw_rotation((start - 8.0).to_radians()) * tilt(0.0);
+            let mut head = snap(Bone::Head, hips, 0.0, true);
+            head.position = Some(Point::new(0.0, 0.72, -0.2));
+            let mut hip = snap(Bone::Hip, hips, 0.15, false);
+            if side {
+                hip.status = ActiveStatus::Sleeping;
+                hip.rotation_fresh = false;
+                hip.kinematics_fresh = false;
+            }
+            let mut worst = 0.0_f32;
+            for tick in 0..=6000 {
+                let t = tick as f32 * 0.02;
+                let (breath, sway) = (std::f32::consts::TAU * t / period + 1.1).sin_cos();
+                let drift = rate * t.min(100.0);
+                if !side {
+                    let pelvis = yaw_rotation((-0.1 * t).to_radians()) * hips;
+                    hip.raw = RawRotation::from_wire_xyzw(pelvis.xyzw());
+                }
+                let q =
+                    yaw_rotation((start + drift + 1.5 * breath).to_radians()) * tilt(3.0 * sway);
+                let mut chest = snap(bone, q, 0.15, false);
+                chest.firmware_moving = true;
+                let state = estimator.step(
+                    ms(tick * 20),
+                    &[head, hip, chest],
+                    SkeletonProportions::DEFAULT,
+                    true,
+                )[bone.index()];
+                assert!(!state.resting);
+                if t > 30.0 {
+                    worst = worst.max((drift + state.yaw_rad.to_degrees()).abs());
+                }
+            }
+            let limit = if rate == 0.0 { 0.65 } else { 2.0 };
+            assert!(worst < limit, "{bone:?} {rate}°/s: peak error {worst}°");
+        }
+    }
+
+    #[test]
+    fn lying_chest_rejects_shared_turns_active_twists_and_missing_references() {
+        for case in ["turn", "twist", "no head", "lost hip", "gaps", "impacts"] {
+            let mut estimator = HeadingEstimator::new();
+            let mut peak = 0.0_f32;
+            let flat = Orientation::from_euler_yxz(1.35, 0.0, 0.0);
+            for tick in 0..=1800 {
+                let t = tick as f32 * 0.02;
+                let yaw = if case == "twist" {
+                    4.0 * t.min(6.0)
+                } else {
+                    0.20 * t
+                };
+                let common = if case == "turn" { yaw } else { 0.0 };
+                let body = yaw_rotation(common.to_radians()) * flat;
+                let mut head = snap(Bone::Head, body, 0.0, true);
+                head.position = Some(Point::new(0.0, 0.72, -0.2));
+                head.rotation_fresh = case != "no head";
+                let mut hip = snap(Bone::Hip, body, 0.15, false);
+                hip.rotation_fresh = case != "lost hip";
+                let mut chest = snap(
+                    Bone::UpperChest,
+                    yaw_rotation(yaw.to_radians()) * flat,
+                    0.15,
+                    false,
+                );
+                chest.firmware_moving = true;
+                chest.impact = case == "impacts" && tick % 100 == 0;
+                if case == "gaps" && tick % 100 == 0 {
+                    estimator.on_continuity_gap(Bone::Head);
+                }
+                let out = estimator.step(
+                    ms(tick * 20),
+                    &[head, hip, chest],
+                    SkeletonProportions::DEFAULT,
+                    true,
+                );
+                peak = peak.max(out[Bone::UpperChest.index()].yaw_rad.abs().to_degrees());
+            }
+            assert!(peak < 0.2, "{case}: spurious correction {peak}°");
         }
     }
 

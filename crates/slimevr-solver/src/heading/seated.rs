@@ -46,8 +46,7 @@ impl SeatedChest {
         let sample = || {
             let sensor = snapshots[chest.index()]?;
             let head = snapshots[Bone::Head.index()]?;
-            if !sensor.firmware_moving
-                || !fresh[chest.index()]
+            if !fresh[chest.index()]
                 || sensor.impact
                 || sensor
                     .accel_mps2

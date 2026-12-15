@@ -2870,41 +2870,26 @@ fn twenty_eight_tps_resting_upper_chest_and_shin_stay_locked_under_breathing_and
     );
 }
 
-#[test]
-fn seated_typing_corrects_not_rest_chest_drift_but_preserves_twist_and_turn() {
+fn report_moving_chest_and_resting_hip(
+    ring: &mut AdmissionRing,
+    chest: LiveChannel,
+    hip: LiveChannel,
+) {
     use slimevr_domain::{
         TrackerEventSource, TrackerFirmwareEvent, TrackerFirmwareEventKind, TrackerRestDetail,
         TrackerRestState,
     };
 
-    let bones = [
-        Bone::UpperChest,
-        Bone::Hip,
-        Bone::LeftUpperLeg,
-        Bone::RightUpperLeg,
+    let states = [
+        (chest, TrackerRestState::NotRest),
+        (hip, TrackerRestState::Rest),
     ];
-    let (mut core, mut ring, hmd, imus) = setup_rig(true, true, &bones);
-    let hmd = hmd.unwrap();
-    let mut sink = LastPoseSink::default();
-    let pose = |pitch: f32, yaw: f32, roll: f32| {
-        Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(
-            pitch.to_radians(),
-            yaw.to_radians(),
-            roll.to_radians(),
-        )
-    };
-    let head = pose(-11.0, 1.0, 0.0);
-    let hip = pose(33.0, 1.0, 7.0);
-    let thighs = [pose(63.0, -27.0, -22.0), pose(59.0, -10.0, -6.0)];
-    for (i, state) in [TrackerRestState::NotRest, TrackerRestState::Rest]
-        .into_iter()
-        .enumerate()
-    {
+    for (i, (channel, state)) in states.into_iter().enumerate() {
         admit(
-            &mut ring,
+            ring,
             40,
             WorldInput::Ingress(IngressEvent::TrackerEvent {
-                channel: imus[i].1,
+                channel,
                 captured_at: CaptureTime(ms(40)),
                 event: TrackerFirmwareEvent {
                     source: TrackerEventSource::Tracker,
@@ -2918,6 +2903,114 @@ fn seated_typing_corrects_not_rest_chest_drift_but_preserves_twist_and_turn() {
             }),
         );
     }
+}
+
+fn pose_deg(pitch: f32, yaw: f32, roll: f32) -> Rotation<WorldSpace, WorldSpace> {
+    Rotation::from_euler_yxz(pitch.to_radians(), yaw.to_radians(), roll.to_radians())
+}
+
+#[test]
+fn supine_breathing_corrects_not_rest_chest_drift_without_absorbing_rollover() {
+    let (mut core, mut ring, hmd, imus) = setup_rig(true, true, &[Bone::UpperChest, Bone::Hip]);
+    let hmd = hmd.unwrap();
+    let mut sink = LastPoseSink::default();
+    let head = pose_deg(68.0, 4.0, 0.0);
+    let hip = pose_deg(73.0, 0.0, 0.0);
+    report_moving_chest_and_resting_hip(&mut ring, imus[0].1, imus[1].1);
+
+    let mut correction_before_roll = None;
+    for tick in 0..=120_u64 * 90 {
+        let at = 40 + tick * 1_000 / 90;
+        admit(
+            &mut ring,
+            at,
+            sample_hmd(hmd, at, head, Point::new(0.0, 0.65, 0.0)),
+        );
+        if tick % 3 != 0 {
+            core.advance(ring.seal(ms(at)), &mut sink);
+            continue;
+        }
+        let t = tick as f32 / 90.0;
+        let (breath, sway) = (std::f32::consts::TAU * t / 4.37).sin_cos();
+        let drift = -0.12 * (t - 10.0).clamp(0.0, 90.0);
+        let roll = 45.0 * ((t - 100.0) / 2.0).clamp(0.0, 1.0);
+        let physical =
+            pose_deg(75.0 + 2.4 * breath, -7.0 + 1.4 * breath, 0.0) * yaw_rot(roll.to_radians());
+        let chest = yaw_rot(drift.to_radians()) * physical;
+        let accel = Vector::new(0.02 * sway, 0.03 * breath, 0.04 * breath);
+        admit(&mut ring, at, sample_rot(imus[0].1, at, chest, Some(accel)));
+        if tick % 90 == 0 {
+            admit(
+                &mut ring,
+                at,
+                sample_rot(imus[1].1, at, hip, Some(Vector::ZERO)),
+            );
+        }
+        core.advance(ring.seal(ms(at)), &mut sink);
+
+        if tick % 9 != 0 {
+            continue;
+        }
+        let overview = core.project_overview();
+        let row = |bone| {
+            overview
+                .trackers
+                .iter()
+                .find(|r| r.assigned_bone == Some(bone))
+                .unwrap()
+        };
+        let chest = row(Bone::UpperChest);
+        assert!(
+            !chest.continuous_calibration_locked,
+            "NotRest locked at {t}s"
+        );
+        let hip_yaw = row(Bone::Hip).continuous_calibration_yaw_deg.unwrap();
+        assert!(
+            hip_yaw.abs() < 0.5,
+            "stationary hip corrected {hip_yaw}° at {t}s"
+        );
+        let correction = chest.continuous_calibration_yaw_deg.unwrap();
+        if t >= 60.0 {
+            assert!(
+                (correction + drift).abs() < 2.0,
+                "at {t}s, chest drift {drift}°, correction {correction}°"
+            );
+        }
+        if t >= 100.0 {
+            let before = *correction_before_roll.get_or_insert(correction);
+            assert!(
+                (correction - before).abs() < 1.0,
+                "rollover changed correction from {before}° to {correction}° at {t}s"
+            );
+        }
+        if t >= 103.0 {
+            let solved = sink.last.unwrap().bones[Bone::UpperChest.index()].rotation;
+            let m = physical.to_mat3();
+            let expected = m[0][2].atan2(m[2][2]);
+            let error = signed_angle_diff_deg(quat_to_world_yaw_rad(solved), expected);
+            assert!(
+                error.abs() < 2.5,
+                "rolled chest heading off by {error}° at {t}s"
+            );
+        }
+    }
+}
+
+#[test]
+fn seated_typing_corrects_not_rest_chest_drift_but_preserves_twist_and_turn() {
+    let bones = [
+        Bone::UpperChest,
+        Bone::Hip,
+        Bone::LeftUpperLeg,
+        Bone::RightUpperLeg,
+    ];
+    let (mut core, mut ring, hmd, imus) = setup_rig(true, true, &bones);
+    let hmd = hmd.unwrap();
+    let mut sink = LastPoseSink::default();
+    let head = pose_deg(-11.0, 1.0, 0.0);
+    let hip = pose_deg(33.0, 1.0, 7.0);
+    let thighs = [pose_deg(63.0, -27.0, -22.0), pose_deg(59.0, -10.0, -6.0)];
+    report_moving_chest_and_resting_hip(&mut ring, imus[0].1, imus[1].1);
 
     let mut correction_before_turn = None;
     for elapsed in (0..=189_000_u64).step_by(12) {
@@ -2936,7 +3029,7 @@ fn seated_typing_corrects_not_rest_chest_drift_but_preserves_twist_and_turn() {
         let turn = 10.0 * (t - 156.0).clamp(0.0, 3.0);
         let physical_yaw = -12.0 + turn;
         let raw_yaw = physical_yaw + drift;
-        let chest = pose(-12.0 + 0.8 * breath, raw_yaw, -1.0 + 0.4 * sway);
+        let chest = pose_deg(-12.0 + 0.8 * breath, raw_yaw, -1.0 + 0.4 * sway);
         let accel = Vector::new(0.04 * sway, 0.02 * breath, 0.03 * breath);
         admit(&mut ring, at, sample_rot(imus[0].1, at, chest, Some(accel)));
         if elapsed % 120 == 0 {
