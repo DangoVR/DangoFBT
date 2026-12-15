@@ -1013,6 +1013,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "slimevr-overlay"
+version = "0.1.0"
+dependencies = [
+ "png",
+ "serde",
+ "serde_json",
+ "windows",
+ "windows-numerics",
+]
+
+[[package]]
 name = "slimevr-protocol"
 version = "0.1.0"
 dependencies = [

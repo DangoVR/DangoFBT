@@ -65,6 +65,8 @@ impl StartupFailure {
 
 enum ServerState {
     Running {
+        #[cfg(windows)]
+        overlay: Option<crate::overlay::Supervisor>,
         server: RunningServer,
         #[cfg(target_os = "android")]
         usb_otg: crate::android_platform::AndroidUsbOtgSupervisor,
@@ -87,6 +89,10 @@ fn start_state() -> ServerState {
             #[cfg(target_os = "android")]
             let usb_otg = crate::android_platform::AndroidUsbOtgSupervisor::start(&server);
             ServerState::Running {
+                #[cfg(windows)]
+                overlay: server
+                    .ipc_path()
+                    .and_then(|_| crate::overlay::Supervisor::start(&server)),
                 server,
                 #[cfg(target_os = "android")]
                 usb_otg,
@@ -145,17 +151,9 @@ pub fn shutdown_runtime() -> Result<(), String> {
     let taken = {
         let mut guard = SERVER.lock().expect("runtime server lock poisoned");
         match guard.take() {
-            Some(ServerState::Running {
-                server,
-                #[cfg(target_os = "android")]
-                usb_otg,
-            }) => {
+            Some(running @ ServerState::Running { .. }) => {
                 *guard = Some(ServerState::ShuttingDown);
-                #[cfg(target_os = "android")]
-                let out = Some((server, usb_otg));
-                #[cfg(not(target_os = "android"))]
-                let out = Some(server);
-                out
+                Some(running)
             }
             other => {
                 *guard = other;
@@ -163,16 +161,21 @@ pub fn shutdown_runtime() -> Result<(), String> {
             }
         }
     };
-    if let Some(running) = taken {
+    if let Some(ServerState::Running {
+        server,
+        #[cfg(windows)]
+        overlay,
         #[cfg(target_os = "android")]
-        let server = {
-            let (server, usb_otg) = running;
+        usb_otg,
+    }) = taken
+    {
+        #[cfg(windows)]
+        drop(overlay);
+        #[cfg(target_os = "android")]
+        {
             usb_otg.stop();
             crate::android_platform::stop_foreground_service();
-            server
-        };
-        #[cfg(not(target_os = "android"))]
-        let server = running;
+        }
         let out = server.shutdown().map_err(|error| error.to_string());
         let mut guard = SERVER.lock().expect("runtime server lock poisoned");
         if matches!(guard.as_ref(), Some(ServerState::ShuttingDown)) {

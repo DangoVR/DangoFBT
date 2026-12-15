@@ -1,6 +1,8 @@
 //! NSH `#[module]` and `#[class]` exports bridging `ext/slimevr-native` into TSX (`slimevr-native`).
 
 mod formatters;
+#[cfg(any(windows, test))]
+pub(crate) mod guidance;
 mod i18n_glue;
 mod media_storage;
 mod os_dialogs;

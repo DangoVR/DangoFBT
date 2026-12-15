@@ -11,6 +11,8 @@ mod flatpak_driver;
 mod gpu_viewport;
 pub mod i18n;
 pub mod nsh_exports;
+#[cfg(windows)]
+mod overlay;
 pub mod runtime_singleton;
 pub mod steamvr_autolaunch;
 pub mod viewport_presenter;

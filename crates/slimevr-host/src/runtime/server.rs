@@ -404,6 +404,7 @@ impl RunningServer {
                 overview: Mutex::new((core.overview_revision(), Arc::new(overview))),
                 checklist: Mutex::new(initial_checklist),
                 calibration_status: Mutex::new(calibration_status),
+                calibration_observer: Default::default(),
                 connection_health: Mutex::new(connection_health),
                 profile_catalog: Mutex::new(profile_catalog),
                 topology: Mutex::new(BridgeTopologyLog::new(

@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
-Packages DangoFBT for Windows and bundles `dangofbt-bindings-provider.exe` alongside `DangoFBT.exe`.
+Packages DangoFBT for Windows with the SteamVR input and Guided calibration helpers.
 
 .DESCRIPTION
-Runs `nsh package . --target windows`, builds `slimevr-bindings-provider` (`dangofbt-bindings-provider.exe`)
-and `slimevr-openvr-driver` in release mode, stages them (plus optional `openvr_api.dll` from
+Runs `nsh package . --target windows`, builds both helpers and the OpenVR driver in release
+mode, stages them (plus optional `openvr_api.dll` from
 `$env:DANGOFBT_OPENVR_LIB` / `$env:SLIMEVR_OPENVR_LIB` or `third_party\openvr\win64\openvr_api.dll`)
 into `.nsh\out\DangoFBT`, rebuilds `.nsh\out\DangoFBT.zip`, and compiles `.nsh\out\DangoFBT.iss`
 if Inno Setup (`ISCC.exe`) is installed.
@@ -61,13 +61,14 @@ try {
     Remove-Item target/nsh-gpu.toml
 }
 
-Write-Host "`n== $CargoExe build --release -p slimevr-bindings-provider -p slimevr-openvr-driver" -ForegroundColor Cyan
-& $CargoExe build --release -p slimevr-bindings-provider -p slimevr-openvr-driver
+Write-Host "`n== build SteamVR helpers and driver" -ForegroundColor Cyan
+& $CargoExe build --release -p slimevr-bindings-provider -p slimevr-overlay -p slimevr-openvr-driver
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $metadata = (& $CargoExe metadata --format-version 1 --no-deps) | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $helperBin = Join-Path $metadata.target_directory "release\dangofbt-bindings-provider.exe"
+$overlayBin = Join-Path $metadata.target_directory "release\dangofbt-overlay.exe"
 $driverDll = Join-Path $metadata.target_directory "release\slimevr_openvr_driver.dll"
 if (-not (Test-Path -LiteralPath $helperBin -PathType Leaf)) {
     throw "Missing built binary: $helperBin"
@@ -105,8 +106,9 @@ if (-not (Test-Path -LiteralPath $appDir -PathType Container)) {
     throw "Missing staged Windows app directory: $appDir"
 }
 
-Write-Host "`n== stage $bindingsProviderName.exe, tools, and $bundledDriverId OpenVR driver into $appDir" -ForegroundColor Cyan
+Write-Host "`n== stage SteamVR helpers, tools, and $bundledDriverId OpenVR driver into $appDir" -ForegroundColor Cyan
 Copy-Item -LiteralPath $helperBin -Destination (Join-Path $appDir "$bindingsProviderName.exe") -Force
+Copy-Item -LiteralPath $overlayBin -Destination $appDir -Force
 Copy-Item -LiteralPath "scripts\steamvr-driver.ps1" -Destination (Join-Path $appDir "steamvr-driver.ps1") -Force
 Copy-Item -LiteralPath "scripts\DangoFBT-Tools.cmd" -Destination (Join-Path $appDir "$appName-Tools.cmd") -Force
 
@@ -170,7 +172,7 @@ foreach ($file in $dxcFiles) {
 }
 
 $zipPath = Join-Path $OutDir "$appName.zip"
-Write-Host "`n== rebuild $zipPath with bundled $bindingsProviderName.exe" -ForegroundColor Cyan
+Write-Host "`n== rebuild $zipPath with bundled SteamVR helpers" -ForegroundColor Cyan
 if (Test-Path -LiteralPath $zipPath) {
     Remove-Item -LiteralPath $zipPath -Force
 }
@@ -266,7 +268,7 @@ if (Test-Path -LiteralPath $issPath -PathType Leaf) {
         $issContent = $issContent -replace '(?m)^(WizardStyle=.*\r?\n)', "`$1ShowLanguageDialog=yes`r`nLanguageDetectionMethod=uilanguage`r`n"
     }
     if ($issContent -notmatch '(?m)^CloseApplicationsFilter=') {
-        $issContent = $issContent -replace '(?m)^(CloseApplications=.*\r?\n)', "`$1CloseApplicationsFilter=$appName.exe,$bindingsProviderName.exe`r`n"
+        $issContent = $issContent -replace '(?m)^(CloseApplications=.*\r?\n)', "`$1CloseApplicationsFilter=$appName.exe,$bindingsProviderName.exe,dangofbt-overlay.exe`r`n"
     }
 
     # Split [Files] so drivers\$bundledDriverId\* is ONLY touched when steamvr_install is selected

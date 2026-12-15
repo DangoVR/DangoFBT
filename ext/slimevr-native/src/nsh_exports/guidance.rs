@@ -1,0 +1,328 @@
+use slimevr_domain::Bone;
+use slimevr_host::{CalibrationStatusSnapshot, StepSwapStatus};
+use slimevr_overlay::Prompt;
+use slimevr_solver::{
+    ResetLifecycle, StepIssue, StepMotion, StepMountingAlgorithm, StepMountingStatus as Stage,
+};
+
+use super::i18n_glue::I18N_STORE;
+use crate::i18n::FluentValue::Number;
+
+#[cfg(windows)]
+pub(crate) fn locale() -> String {
+    let config = slimevr_state::ConfigStore::new(crate::runtime_singleton::config_dir());
+    let mut preferences = super::ui_state::load_preferences(&config);
+    let Some(serde_json::Value::String(locale)) = preferences.remove("locale") else {
+        unreachable!("load_preferences normalizes the locale")
+    };
+    locale
+}
+
+pub(crate) fn active(status: &CalibrationStatusSnapshot) -> bool {
+    status.step_progress.algorithm == StepMountingAlgorithm::Enhanced
+        && status.step_mounting_lifecycle == ResetLifecycle::Running
+        && matches!(
+            status.step_mounting_status,
+            Stage::WaitingForMovement
+                | Stage::NeedMoreMovement
+                | Stage::Recording
+                | Stage::Processing
+        )
+}
+
+pub(crate) fn prompt(status: &CalibrationStatusSnapshot, locale: &str) -> Option<Prompt> {
+    let progress = &status.step_progress;
+    if progress.algorithm != StepMountingAlgorithm::Enhanced
+        || matches!(
+            status.step_mounting_lifecycle,
+            ResetLifecycle::Idle | ResetLifecycle::Canceled
+        )
+    {
+        return None;
+    }
+    let t = |key: &str| I18N_STORE.1.format(locale, key, &[]);
+    let pair = |title, detail| Prompt {
+        title: t(title),
+        detail: t(detail),
+    };
+    let running = active(status);
+    if running {
+        if !status.step_has_positional_head {
+            return Some(pair(
+                "step_mounting-checking",
+                "mounting_method-step-needs_positional_head",
+            ));
+        }
+        if !status.step_has_trackers {
+            return Some(pair("step_mounting-checking", "reset-error-no_trackers"));
+        }
+    }
+    let failure = |reason| pair("calibration-mounting-calibrate_error", reason);
+    Some(match status.step_mounting_status {
+        Stage::None => return None,
+        Stage::ErrorHeadTracking => failure("step_mounting-status-ERROR_HEAD_TRACKING"),
+        Stage::ErrorNoData => failure("step_mounting-status-ERROR_NO_DATA"),
+        Stage::ErrorThresholdExceeded => failure("step_mounting-error-directions"),
+        Stage::ErrorTimeout => failure("step_mounting-status-ERROR_TIMEOUT"),
+        Stage::Done | Stage::Partial => result(status, locale),
+        _ if !running => return None,
+        Stage::Recording => pair(
+            "step_mounting-status-RECORDING",
+            "step_mounting-instructions-RECORDING",
+        ),
+        Stage::Processing => pair(
+            "step_mounting-status-PROCESSING",
+            "step_mounting-instructions-PROCESSING",
+        ),
+        Stage::WaitingForMovement | Stage::NeedMoreMovement => {
+            let motion = progress.motion;
+            let motion_title = || t(&format!("step_mounting-motion-{motion:?}-title"));
+            let repeat = progress.retry > 0;
+            if progress.prepare_seconds > 0 {
+                let cue = t(if repeat {
+                    "step_mounting-prepare-repeat"
+                } else {
+                    "step_mounting-prepare-next"
+                });
+                Prompt {
+                    title: I18N_STORE.1.format(
+                        locale,
+                        "step_mounting-countdown",
+                        &[("seconds", Number(progress.prepare_seconds.into()))],
+                    ),
+                    detail: format!("{cue} · {}", motion_title()),
+                }
+            } else if motion == StepMotion::Step
+                && status.step_mounting_status == Stage::NeedMoreMovement
+            {
+                Prompt {
+                    title: motion_title(),
+                    detail: t("step_mounting-motion-Step-again"),
+                }
+            } else {
+                Prompt {
+                    title: if repeat {
+                        t("step_mounting-repeat-now")
+                    } else {
+                        motion_title()
+                    },
+                    detail: t(&format!("step_mounting-motion-{motion:?}-description")),
+                }
+            }
+        }
+    })
+}
+
+fn result(status: &CalibrationStatusSnapshot, locale: &str) -> Prompt {
+    let t = |key: &str| I18N_STORE.1.format(locale, key, &[]);
+    if status.step_swap == Some(StepSwapStatus::Swapped) {
+        return Prompt {
+            title: t("step_mounting-verify-title"),
+            detail: t("step_mounting-side-swapped"),
+        };
+    }
+    let mut total = 0;
+    let mut applied = 0;
+    let mut unchanged = String::new();
+    for bone in Bone::ALL {
+        let Some(issue) = status.step_progress.bones[bone.index()] else {
+            continue;
+        };
+        total += 1;
+        if matches!(issue, StepIssue::Applied | StepIssue::AppliedEstimate) {
+            applied += 1;
+            continue;
+        }
+        let mut key = String::from("body_part-");
+        for (i, c) in format!("{bone:?}").chars().enumerate() {
+            if i != 0 && c.is_ascii_uppercase() {
+                key.push('_');
+            }
+            key.push(c.to_ascii_uppercase());
+        }
+        if !unchanged.is_empty() {
+            unchanged.push_str(" · ");
+        }
+        unchanged.push_str(&t(&key));
+    }
+    let mut detail = if applied == 0 {
+        t("step_mounting-result-none")
+    } else {
+        I18N_STORE.1.format(
+            locale,
+            if applied == total {
+                "step_mounting-result-applied"
+            } else {
+                "step_mounting-result-partial"
+            },
+            &[
+                ("applied", Number(applied.into())),
+                ("total", Number(total.into())),
+            ],
+        )
+    };
+    if !unchanged.is_empty() {
+        detail.push('\n');
+        detail.push_str(&unchanged);
+    }
+    if status.step_swap.is_some() {
+        detail.push('\n');
+        detail.push_str(&t("step_mounting-side-warning"));
+    }
+    Prompt {
+        title: t(
+            if applied == total && applied > 0 && status.step_swap.is_none() {
+                "step_mounting-status-DONE"
+            } else {
+                "step_mounting-body-results"
+            },
+        ),
+        detail,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slimevr_solver::StepProgress;
+
+    fn guided() -> CalibrationStatusSnapshot {
+        CalibrationStatusSnapshot {
+            mounting_available: true,
+            arm_from_controllers_available: false,
+            height_status: Default::default(),
+            height_result_metres: None,
+            step_mounting_lifecycle: ResetLifecycle::Running,
+            step_mounting_status: Stage::WaitingForMovement,
+            step_progress: StepProgress {
+                algorithm: StepMountingAlgorithm::Enhanced,
+                ..Default::default()
+            },
+            step_applied_yaw_deg: [None; slimevr_domain::BONE_COUNT],
+            step_attempt_id: 1,
+            step_swap: None,
+            step_mounting_needs_full: false,
+            step_has_positional_head: true,
+            step_has_trackers: true,
+            driver_connected: true,
+            tracked_physical_bones: 0,
+            last_tap_setup: None,
+            autobone: Default::default(),
+        }
+    }
+
+    #[test]
+    fn guided_only_and_never_after_cancellation() {
+        let mut s = guided();
+        for algorithm in [StepMountingAlgorithm::Classic, StepMountingAlgorithm::Quick] {
+            s.step_progress.algorithm = algorithm;
+            assert!(!active(&s));
+            assert!(prompt(&s, "en").is_none());
+        }
+        s.step_progress.algorithm = StepMountingAlgorithm::Enhanced;
+        s.step_mounting_lifecycle = ResetLifecycle::Canceled;
+        assert!(!active(&s));
+        assert!(prompt(&s, "en").is_none());
+    }
+
+    #[test]
+    fn countdown_precedes_retry_and_short_step_allows_safe_reverse() {
+        let mut s = guided();
+        assert!(active(&s));
+        assert_eq!(
+            prompt(&s, "en").unwrap().title,
+            "Stand upright and hold still"
+        );
+        s.step_mounting_status = Stage::NeedMoreMovement;
+        s.step_progress.motion = StepMotion::Bend;
+        s.step_progress.prepare_seconds = 2;
+        let next = prompt(&s, "zh-Hans").unwrap();
+        assert_eq!(next.title, "保持静止，2 秒后开始");
+        assert_eq!(next.detail, "下一个动作 · 浅屈膝一次");
+        s.step_progress.retry = 1;
+        s.step_progress.prepare_seconds = 1;
+        let retry = prompt(&s, "zh-Hans").unwrap();
+        assert_eq!(retry.title, "保持静止，1 秒后开始");
+        assert!(retry.detail.contains("请准备再做一次"));
+        s.step_progress.prepare_seconds = 0;
+        let now = prompt(&s, "zh-Hans").unwrap();
+        assert_eq!(now.title, "现在请再做一次");
+        assert!(now.detail.contains("脚跟贴地"));
+        s.step_progress.motion = StepMotion::Step;
+        let short = prompt(&s, "en").unwrap();
+        assert!(short.detail.contains("too short"));
+        assert!(short.detail.contains("backward if safe"));
+    }
+
+    #[test]
+    fn recording_and_tracking_loss_replace_motion_even_during_retry() {
+        let mut s = guided();
+        s.step_progress.motion = StepMotion::Step;
+        assert!(prompt(&s, "en").unwrap().detail.contains("left foot"));
+        s.step_mounting_status = Stage::Recording;
+        assert!(prompt(&s, "en").unwrap().detail.contains("Keep still"));
+        s.step_mounting_status = Stage::NeedMoreMovement;
+        s.step_progress.retry = 1;
+        s.step_has_positional_head = false;
+        let lost = prompt(&s, "en").unwrap();
+        assert_eq!(
+            lost.detail,
+            "Needs a headset or a tracker with position tracking."
+        );
+        assert!(!lost.title.contains("step"));
+        s.step_mounting_lifecycle = ResetLifecycle::Failed;
+        s.step_mounting_status = Stage::ErrorHeadTracking;
+        assert!(!active(&s));
+        assert!(
+            prompt(&s, "en")
+                .unwrap()
+                .detail
+                .contains("wait for stable tracking")
+        );
+    }
+
+    #[test]
+    fn terminal_counts_only_applied_parts_and_names_unchanged_parts() {
+        let mut s = guided();
+        s.step_mounting_lifecycle = ResetLifecycle::Done;
+        s.step_mounting_status = Stage::Partial;
+        s.step_progress.bones[Bone::LeftUpperLeg.index()] = Some(StepIssue::AppliedEstimate);
+        s.step_progress.bones[Bone::RightFoot.index()] = Some(StepIssue::ReadyEstimate);
+        s.step_progress.bones[Bone::LeftFoot.index()] = Some(StepIssue::Unavailable);
+        assert!(!active(&s));
+        let partial = prompt(&s, "zh-Hans").unwrap();
+        assert!(partial.detail.contains("3 个部位中的 1 个"));
+        assert!(partial.detail.contains("左脚") && partial.detail.contains("右脚"));
+        assert!(!partial.detail.contains("左大腿"));
+        s.step_progress.bones[Bone::LeftUpperLeg.index()] = Some(StepIssue::Ready);
+        assert!(
+            prompt(&s, "en")
+                .unwrap()
+                .detail
+                .contains("No mounting changes were applied")
+        );
+    }
+
+    #[test]
+    fn swapped_assignments_require_a_reset_instead_of_claiming_success() {
+        let mut s = guided();
+        s.step_mounting_lifecycle = ResetLifecycle::Done;
+        s.step_mounting_status = Stage::Done;
+        s.step_progress.bones[Bone::RightFoot.index()] = Some(StepIssue::Applied);
+        assert!(prompt(&s, "en").unwrap().detail.contains("1 of 1"));
+        s.step_swap = Some(StepSwapStatus::Suggested);
+        assert!(
+            prompt(&s, "en")
+                .unwrap()
+                .detail
+                .contains("Right moved first")
+        );
+        s.step_mounting_status = Stage::Partial;
+        s.step_progress.bones[Bone::RightFoot.index()] = Some(StepIssue::Unavailable);
+        s.step_swap = Some(StepSwapStatus::Swapped);
+        assert_eq!(
+            prompt(&s, "zh-Hans").unwrap().detail,
+            "已对调左右两侧。请先完整重置，再重新校准。"
+        );
+    }
+}

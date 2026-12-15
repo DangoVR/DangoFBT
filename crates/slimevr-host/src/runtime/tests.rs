@@ -24,6 +24,43 @@ mod checklist_observer_tests {
     }
 
     #[test]
+    fn calibration_observer_reads_the_new_snapshot_on_wake() {
+        let dir = unique_dir("slimevr-calibration-wake");
+        let server = RunningServer::start(HostOptions {
+            config_dir: dir.clone(),
+            udp_tracker_port: 0,
+            solarxr_ws_port: None,
+            solarxr_ws_compat_port: None,
+            enable_desktop_ipc: false,
+            enable_hid: false,
+            auto_allow_unknown_udp: false,
+            enable_oscquery: false,
+            bindings_provider_auto_start: false,
+            bind_loopback_only: true,
+        })
+        .expect("start server");
+
+        let engine = server.handle();
+        let observer = engine.clone();
+        let worker = thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                thread::park_timeout(deadline.saturating_duration_since(Instant::now()));
+                assert!(Instant::now() < deadline, "no calibration wake");
+                if observer.calibration_status().driver_connected {
+                    break;
+                }
+            }
+        });
+        assert!(engine.wake_on_calibration_change(worker.thread().clone()));
+        let ingress = server.mint_ingress(TransportOrigin::Driver);
+        ingress.open_session().expect("open driver session");
+        worker.join().expect("observe driver connection");
+        server.shutdown().expect("shutdown server");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn checklist_observer_wait_ignores_high_rate_solver_batches_and_wakes_on_stop() {
         let dir = unique_dir("slimevr-env-wait");
         let server = RunningServer::start(HostOptions {

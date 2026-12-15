@@ -666,6 +666,26 @@ impl EngineHandle {
             .step_attempt_id
     }
 
+    /// Registers one observer for this server's lifetime. Read the snapshot after
+    /// registration and after each wake, since consecutive changes may coalesce.
+    #[must_use]
+    pub fn wake_on_calibration_change(&self, thread: std::thread::Thread) -> bool {
+        self.inner.calibration_observer.set(thread).is_ok()
+    }
+
+    /// Age of the last solve, even when the calibration phase hasn't changed.
+    #[must_use]
+    pub fn latest_pose_age(&self) -> Option<Duration> {
+        let solved_at = self.with_latest_pose(|pose| pose.map(|frame| frame.solved_at.0))?;
+        Some(
+            self.inner
+                .control
+                .now()
+                .checked_since(solved_at)
+                .unwrap_or_default(),
+        )
+    }
+
     /// Returns the latest calibration jobs and tracked physical bone mask.
     #[must_use]
     pub fn calibration_status(&self) -> CalibrationStatusSnapshot {

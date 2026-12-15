@@ -4,7 +4,7 @@ use std::num::NonZeroU64;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use slimevr_domain::{CommandError, JobId, MonoTime, ProfileEpoch, Revision};
@@ -50,6 +50,7 @@ pub(super) struct EngineShared {
     pub(super) overview: Mutex<(Revision, Arc<OverviewSnapshot>)>,
     pub(super) checklist: Mutex<ChecklistSnapshot>,
     pub(super) calibration_status: Mutex<CalibrationStatusSnapshot>,
+    pub(super) calibration_observer: OnceLock<std::thread::Thread>,
     pub(super) connection_health: Mutex<ConnectionHealthSnapshot>,
     pub(super) profile_catalog: Mutex<ProfileCatalog>,
     pub(super) topology: Mutex<BridgeTopologyLog>,

@@ -761,6 +761,10 @@ fn sync_solver_snapshots(
             .expect("calibration status lock poisoned");
         if *slot != calibration {
             *slot = calibration;
+            drop(slot);
+            if let Some(observer) = inner.calibration_observer.get() {
+                observer.unpark();
+            }
         }
     }
     let health_rev = core.connection_health_revision();
