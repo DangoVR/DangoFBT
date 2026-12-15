@@ -524,6 +524,7 @@ settings-routing-hands-warning = <b>警告：</b>手を SteamVR / Monado にル�
     このまま手をルーティングしますか？
 settings-routing-hands-warning-cancel = キャンセル
 settings-routing-hands-warning-done = 手をルーティング
+settings-routing-skeletal_hands = 指をトラッキングするには、対象の手を SteamVR にルーティングし、その手のコントローラーの接続を切ってください。接続中のコントローラーはグローブより優先されます。
 settings-routing-virtual_hand_suppressed-note = SteamVR での手のポーズ重複を防ぐため、コントローラートラッキングフォールバックが管理している手の仮想ハンドトラッカー出力は一時停止されます。
 
 ## SteamVR / Monado output settings
@@ -2229,6 +2230,21 @@ calibration-mounting-blocker-full_reset = 装着向きキャリブレーショ�
 calibration-mounting-blocker-no_trackers = 装着向きキャリブレーションを行う前に、有効なトラッカーを少なくとも 1 つ接続して割り当ててください。
 calibration-mounting-blocker-positional_head = ステップ装着キャリブレーションには、位置トラッキング対応のヘッドセットまたは頭部トラッカーが必要です。
 calibration-mounting-auto_hint = カウントダウンを開始し、終了するまでポーズを保ってください。
+calibration-mounting-fingers = 手首を曲げず、前腕から指先までが一直線になるように指を伸ばしてください。
+calibration-mounting-toes = 足の指は丸めず、まっすぐ伸ばして床につけてください。
+glove_calibration-title = グローブのキャリブレーション
+glove_calibration-prepare = 先にフルリセットを実行し、指のトラッカーの装着向きをキャリブレーションしてください。次の2ステップでは、どちらもトラッキング中のすべての手を使います。
+glove_calibration-trackers = 同じ手の手首にトラッカーを1台、指に少なくとも1台接続してください。各トラッカーの割り当てとトラッキング状態を確認してください。
+glove_calibration-open-hint = 1/2：手を開いて指を伸ばし、カウントダウンが終わるまで動かさないでください。
+glove_calibration-open = 手を開いたポーズを記録
+glove_calibration-fist-hint = 2/2：手を握り、カウントダウンが終わるまでそのままにしてください。これでキャリブレーションが保存されます。
+glove_calibration-fist = 手を握ったポーズを記録して保存
+glove_calibration-clear-hint = このプロファイルに保存した両手のグローブのキャリブレーションを削除しますか？両方のポーズをもう一度記録する必要があります。
+glove_calibration-clear = キャリブレーションを削除
+glove_calibration-cleared = グローブのキャリブレーションを削除しました。
+glove_calibration-saved = グローブのキャリブレーションを適用しました。一時トラッカーでは、このセッション中のみ有効です。
+glove_calibration-recapture = 手を開いたポーズをもう一度記録してください。両方のポーズで同じトラッカーを使ってください。
+glove_calibration-bend = 指の曲げ方が足りません。もっと強く手を握って、もう一度お試しください。
 calibration-mounting-front = 正面
 calibration-mounting-side = 側面
 calibration-mounting-feet_detail = 足元の拡大

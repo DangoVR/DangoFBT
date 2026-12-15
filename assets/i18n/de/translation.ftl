@@ -545,6 +545,7 @@ settings-routing-hands-warning = <b>Warnung:</b> Wenn Sie Ihre Hände an SteamVR
     Hände trotzdem dorthin weiterleiten?
 settings-routing-hands-warning-cancel = Abbruch
 settings-routing-hands-warning-done = Hände weiterleiten
+settings-routing-skeletal_hands = Leiten Sie die Hand für das Fingertracking an SteamVR weiter und trennen Sie den zugehörigen Controller. Ein verbundener Controller hat Vorrang vor dem Handschuh.
 settings-routing-virtual_hand_suppressed-note = Die Ausgabe des virtuellen Hand-Trackers wird bei Händen, die vom Controller-Tracking-Fallback verwaltet werden, vorübergehend pausiert, um doppelte Handposen in SteamVR zu vermeiden.
 
 ## SteamVR / Monado output settings
@@ -2290,6 +2291,21 @@ calibration-mounting-blocker-full_reset = Stehen Sie aufrecht, blicken Sie gerad
 calibration-mounting-blocker-no_trackers = Verbinden Sie mindestens einen aktiven Tracker und weisen Sie ihn zu, bevor Sie die Ausrichtung kalibrieren.
 calibration-mounting-blocker-positional_head = Die Schritt-Ausrichtung erfordert ein Headset oder einen Kopf-Tracker mit Positions-Tracking.
 calibration-mounting-auto_hint = Starten Sie den Countdown und halten Sie die Pose, bis er endet.
+calibration-mounting-fingers = Halten Sie die Handgelenke gerade und strecken Sie die Finger in Verlängerung der Unterarme aus.
+calibration-mounting-toes = Lassen Sie die Zehen flach auf dem Boden liegen. Krümmen Sie sie nicht.
+glove_calibration-title = Handschuhkalibrierung
+glove_calibration-prepare = Führen Sie zuerst einen vollständigen Reset durch und kalibrieren Sie die Ausrichtung der Finger-Tracker. Beide Schritte erfassen alle getrackten Hände.
+glove_calibration-trackers = Verbinden Sie einen Handgelenk-Tracker und mindestens einen Finger-Tracker an derselben Hand. Prüfen Sie die Zuordnung und den Tracking-Status der Tracker.
+glove_calibration-open-hint = 1 von 2. Öffnen Sie die Hände und strecken Sie die Finger. Halten Sie die Hände still, bis der Countdown endet.
+glove_calibration-open = Offene Hände erfassen
+glove_calibration-fist-hint = 2 von 2. Ballen Sie die Hände zu Fäusten und halten Sie diese Position, bis der Countdown endet. Dann wird die Kalibrierung gespeichert.
+glove_calibration-fist = Fäuste erfassen und speichern
+glove_calibration-clear-hint = Gespeicherte Handschuhkalibrierung für beide Hände aus diesem Profil löschen? Sie müssen beide Posen erneut erfassen.
+glove_calibration-clear = Kalibrierung löschen
+glove_calibration-cleared = Handschuhkalibrierung gelöscht.
+glove_calibration-saved = Handschuhkalibrierung angewendet. Bei temporären Trackern gilt sie nur für diese Sitzung.
+glove_calibration-recapture = Erfassen Sie die offenen Hände erneut. Verwenden Sie für beide Posen dieselben Tracker.
+glove_calibration-bend = Sie haben die Finger nicht weit genug gebeugt. Ballen Sie die Fäuste fester und versuchen Sie es erneut.
 calibration-mounting-front = Von vorn
 calibration-mounting-side = Von der Seite
 calibration-mounting-feet_detail = Füße im Detail

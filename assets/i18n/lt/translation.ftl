@@ -550,6 +550,7 @@ settings-routing-hands-warning = <b>Įspėjimas:</b> nukreipus rankas į SteamVR
     Vis tiek nukreipti rankas ten?
 settings-routing-hands-warning-cancel = Atšaukti
 settings-routing-hands-warning-done = Nukreipti rankas
+settings-routing-skeletal_hands = Jei norite sekti pirštus, nukreipkite tos rankos duomenis į „SteamVR“ ir atjunkite jos valdiklį. Prijungtam valdikliui teikiama pirmenybė prieš pirštinę.
 settings-routing-virtual_hand_suppressed-note = Virtualaus rankos sekiklio išvestis laikinai pristabdoma tose rankose, kurias valdo Valdiklio sekimo atsarginis režimas, kad SteamVR nesidubliuotų rankų pozos.
 
 ## SteamVR / Monado output settings
@@ -2353,6 +2354,21 @@ calibration-mounting-blocker-full_reset = Prieš pradėdami tvirtinimo kalibravi
 calibration-mounting-blocker-no_trackers = Prieš kalibruodami tvirtinimą, prijunkite ir priskirkite bent vieną aktyvų sekiklį.
 calibration-mounting-blocker-positional_head = Žingsnio kalibravimui reikalingi VR akiniai arba galvos sekiklis su padėties sekimu.
 calibration-mounting-auto_hint = Pradėkite atgalinį skaičiavimą ir išlaikykite pozą, kol jis baigsis.
+calibration-mounting-fingers = Laikykite riešus tiesiai ir ištieskite pirštus taip, kad jie būtų vienoje linijoje su dilbiais.
+calibration-mounting-toes = Laikykite kojų pirštus ištiestus ant grindų. Nerieskite jų.
+glove_calibration-title = Pirštinių kalibravimas
+glove_calibration-prepare = Pirmiausia atlikite pilną atstatymą ir sukalibruokite pirštų sekiklių tvirtinimą. Abiejuose tolesniuose žingsniuose naudojamos visos sekamos rankos.
+glove_calibration-trackers = Prijunkite riešo sekiklį ir bent vieną tos pačios rankos piršto sekiklį. Patikrinkite jų priskyrimą ir sekimo būseną.
+glove_calibration-open-hint = 1 iš 2. Atgniaužkite plaštakas ir ištieskite pirštus. Nejudėkite, kol baigsis atgalinis skaičiavimas.
+glove_calibration-open = Užfiksuoti atgniaužtas plaštakas
+glove_calibration-fist-hint = 2 iš 2. Sugniaužkite kumščius ir laikykite juos sugniaužtus, kol baigsis atgalinis skaičiavimas. Taip išsaugosite kalibravimą.
+glove_calibration-fist = Užfiksuoti kumščius ir išsaugoti
+glove_calibration-clear-hint = Pašalinti šiame profilyje išsaugotą abiejų rankų pirštinių kalibravimą? Abi pozas reikės užfiksuoti iš naujo.
+glove_calibration-clear = Ištrinti kalibravimą
+glove_calibration-cleared = Pirštinių kalibravimas ištrintas.
+glove_calibration-saved = Pirštinių kalibravimas pritaikytas. Laikiniesiems sekikliams jis galios tik iki šio seanso pabaigos.
+glove_calibration-recapture = Dar kartą užfiksuokite atgniaužtas plaštakas. Abiem pozoms naudokite tuos pačius sekiklius.
+glove_calibration-bend = Pirštai buvo per mažai sulenkti. Stipriau sugniaužkite kumščius ir bandykite dar kartą.
 calibration-mounting-front = Iš priekio
 calibration-mounting-side = Iš šono
 calibration-mounting-feet_detail = Pėdos iš arti

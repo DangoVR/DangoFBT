@@ -555,6 +555,7 @@ settings-routing-hands-warning = <b>Upozornění:</b> Směrování rukou do Stea
     Přesto tam ruce směrovat?
 settings-routing-hands-warning-cancel = Zrušit
 settings-routing-hands-warning-done = Směrovat ruce
+settings-routing-skeletal_hands = Pro sledování prstů zapněte výstup dané ruky do SteamVR a odpojte její ovladač. Připojený ovladač má přednost před rukavicí.
 settings-routing-virtual_hand_suppressed-note = Výstup virtuálního trackeru ruky je dočasně pozastaven u rukou spravovaných záložním sledováním ovladačů, aby se předešlo duplicitním pózám rukou ve SteamVR.
 
 ## SteamVR / Monado output settings
@@ -2337,6 +2338,21 @@ calibration-mounting-blocker-full_reset = Před zahájením kalibrace uchycení 
 calibration-mounting-blocker-no_trackers = Před kalibrací uchycení připojte a přiřaďte alespoň jeden aktivní tracker.
 calibration-mounting-blocker-positional_head = Kalibrace uchycení krokem vyžaduje headset nebo hlavový tracker se sledováním polohy.
 calibration-mounting-auto_hint = Spusťte odpočet a udržte pózu až do jeho konce.
+calibration-mounting-fingers = Držte zápěstí rovně a natáhněte prsty v jedné linii s předloktím.
+calibration-mounting-toes = Položte prsty nohou rovně na podlahu. Nekrčte je.
+glove_calibration-title = Kalibrace rukavic
+glove_calibration-prepare = Nejprve proveďte úplný reset a zkalibrujte uchycení trackerů na prstech. Oba následující kroky se týkají všech sledovaných rukou.
+glove_calibration-trackers = Připojte tracker na zápěstí a alespoň jeden tracker na prstu téže ruky. Zkontrolujte jejich přiřazení a stav sledování.
+glove_calibration-open-hint = 1 ze 2. Rozevřete ruce a narovnejte prsty. Zůstaňte bez pohybu až do konce odpočtu.
+glove_calibration-open = Zaznamenat rozevřené ruce
+glove_calibration-fist-hint = 2 ze 2. Sevřete ruce v pěst a vydržte do konce odpočtu. Tím se kalibrace uloží.
+glove_calibration-fist = Zaznamenat pěsti a uložit
+glove_calibration-clear-hint = Odstranit z tohoto profilu uloženou kalibraci rukavic pro obě ruce? Obě pózy bude nutné zaznamenat znovu.
+glove_calibration-clear = Vymazat kalibraci
+glove_calibration-cleared = Kalibrace rukavic byla vymazána.
+glove_calibration-saved = Kalibrace rukavic byla použita. U dočasných trackerů platí jen do konce této relace.
+glove_calibration-recapture = Znovu zaznamenejte rozevřené ruce. Pro obě pózy použijte stejné trackery.
+glove_calibration-bend = Prsty nebyly dostatečně ohnuté. Sevřete pěsti pevněji a zkuste to znovu.
 calibration-mounting-front = Zepředu
 calibration-mounting-side = Z boku
 calibration-mounting-feet_detail = Detail chodidel

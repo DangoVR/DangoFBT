@@ -543,6 +543,7 @@ settings-routing-hands-warning = <b>Cảnh báo:</b> Định tuyến bàn tay đ
     Vẫn định tuyến bàn tay đến đó chứ?
 settings-routing-hands-warning-cancel = Hủy
 settings-routing-hands-warning-done = Định tuyến bàn tay
+settings-routing-skeletal_hands = Để theo dõi ngón tay, hãy định tuyến bàn tay đó đến SteamVR và ngắt kết nối tay cầm cùng bên. Khi còn kết nối, tay cầm được ưu tiên hơn găng tay.
 settings-routing-virtual_hand_suppressed-note = Đầu ra tracker bàn tay ảo sẽ tạm dừng trên các tay đang được Dự phòng theo dõi tay cầm quản lý để tránh trùng lặp tư thế tay trong SteamVR.
 
 ## SteamVR / Monado output settings
@@ -2255,6 +2256,21 @@ calibration-mounting-blocker-full_reset = Đứng thẳng, nhìn thẳng về ph
 calibration-mounting-blocker-no_trackers = Kết nối và gán ít nhất một bộ theo dõi đang hoạt động trước khi hiệu chỉnh hướng đeo.
 calibration-mounting-blocker-positional_head = Hiệu chỉnh hướng đeo theo bước yêu cầu kính VR hoặc bộ theo dõi đầu có hỗ trợ theo dõi vị trí.
 calibration-mounting-auto_hint = Bắt đầu đếm ngược và giữ nguyên tư thế cho đến khi kết thúc.
+calibration-mounting-fingers = Giữ thẳng cổ tay và duỗi các ngón tay thẳng hàng với cẳng tay.
+calibration-mounting-toes = Duỗi thẳng các ngón chân và đặt sát sàn. Đừng co ngón chân.
+glove_calibration-title = Hiệu chỉnh găng tay
+glove_calibration-prepare = Trước tiên, hãy đặt lại toàn bộ và hiệu chỉnh hướng đeo tracker ngón tay. Cả hai bước sau đều sử dụng tất cả các bàn tay đang được theo dõi.
+glove_calibration-trackers = Kết nối một tracker cổ tay và ít nhất một tracker ngón tay trên cùng một bàn tay. Kiểm tra vị trí được gán và trạng thái theo dõi của từng tracker.
+glove_calibration-open-hint = Bước 1/2. Mở bàn tay và duỗi thẳng các ngón tay. Giữ yên cho đến khi đếm ngược kết thúc.
+glove_calibration-open = Ghi tư thế mở bàn tay
+glove_calibration-fist-hint = Bước 2/2. Nắm tay lại và giữ nguyên cho đến khi đếm ngược kết thúc. Hệ thống sẽ lưu kết quả hiệu chỉnh ở bước này.
+glove_calibration-fist = Ghi tư thế nắm tay và lưu
+glove_calibration-clear-hint = Xóa dữ liệu hiệu chỉnh găng tay của cả hai tay đã lưu trong hồ sơ này? Bạn sẽ cần ghi lại cả hai tư thế.
+glove_calibration-clear = Xóa dữ liệu hiệu chỉnh
+glove_calibration-cleared = Đã xóa dữ liệu hiệu chỉnh găng tay.
+glove_calibration-saved = Đã áp dụng hiệu chỉnh găng tay. Tracker tạm thời chỉ giữ kết quả hiệu chỉnh trong phiên này.
+glove_calibration-recapture = Ghi lại tư thế mở bàn tay. Dùng cùng một bộ tracker cho cả hai tư thế.
+glove_calibration-bend = Các ngón tay chưa gập đủ. Hãy nắm tay chặt hơn rồi thử lại.
 calibration-mounting-front = Mặt trước
 calibration-mounting-side = Mặt bên
 calibration-mounting-feet_detail = Cận cảnh bàn chân

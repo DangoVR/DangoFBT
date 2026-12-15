@@ -545,6 +545,7 @@ settings-routing-hands-warning = <b>Waarschuwing:</b> Als je je handen naar Stea
     Handen toch daarheen routeren?
 settings-routing-hands-warning-cancel = Annuleren
 settings-routing-hands-warning-done = Handen routeren
+settings-routing-skeletal_hands = Routeer de hand naar SteamVR en koppel de bijbehorende controller los om de vingers te volgen. Een verbonden controller heeft voorrang op de handschoen.
 settings-routing-virtual_hand_suppressed-note = Uitvoer van de virtuele handtracker is tijdelijk gepauzeerd voor handen die worden beheerd door controllertracking-terugval om dubbele handposes in SteamVR te voorkomen.
 
 ## SteamVR / Monado output settings
@@ -2299,6 +2300,21 @@ calibration-mounting-blocker-full_reset = Ga rechtop staan, kijk recht vooruit e
 calibration-mounting-blocker-no_trackers = Verbind en wijs ten minste één actieve tracker toe voordat je de montage kalibreert.
 calibration-mounting-blocker-positional_head = Stapmontage vereist een headset of hoofdtracker met positionele tracking.
 calibration-mounting-auto_hint = Start het aftellen en houd de houding aan tot het voorbij is.
+calibration-mounting-fingers = Houd je polsen recht en strek je vingers in het verlengde van je onderarmen.
+calibration-mounting-toes = Houd je tenen plat op de vloer. Krom ze niet.
+glove_calibration-title = Handschoenkalibratie
+glove_calibration-prepare = Voer eerst een volledige reset uit en kalibreer de montage van de vingertrackers. Beide stappen hieronder gelden voor alle handen die worden gevolgd.
+glove_calibration-trackers = Sluit een polstracker en minstens één vingertracker op dezelfde hand aan. Controleer de toewijzingen en de trackingstatus van de trackers.
+glove_calibration-open-hint = 1 van 2. Open je handen en strek je vingers. Houd je handen stil tot het aftellen is afgelopen.
+glove_calibration-open = Open handen vastleggen
+glove_calibration-fist-hint = 2 van 2. Maak vuisten en houd ze gebald tot het aftellen is afgelopen. De kalibratie wordt dan opgeslagen.
+glove_calibration-fist = Vuisten vastleggen en opslaan
+glove_calibration-clear-hint = De opgeslagen handschoenkalibratie voor beide handen uit dit profiel verwijderen? Je moet beide houdingen opnieuw vastleggen.
+glove_calibration-clear = Kalibratie wissen
+glove_calibration-cleared = Handschoenkalibratie gewist.
+glove_calibration-saved = Handschoenkalibratie toegepast. Tijdelijke trackers behouden de kalibratie alleen voor deze sessie.
+glove_calibration-recapture = Leg je open handen opnieuw vast. Gebruik voor beide houdingen dezelfde trackers.
+glove_calibration-bend = Je hebt je vingers niet ver genoeg gebogen. Bal je vuisten steviger en probeer het opnieuw.
 calibration-mounting-front = Vooraanzicht
 calibration-mounting-side = Zijaanzicht
 calibration-mounting-feet_detail = Voeten van dichtbij

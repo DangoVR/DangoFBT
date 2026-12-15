@@ -546,6 +546,7 @@ settings-routing-hands-warning = <b>Uyarı:</b> Ellerinizi SteamVR/Monado'ya yö
     Eller yine de oraya yönlendirilsin mi?
 settings-routing-hands-warning-cancel = İptal
 settings-routing-hands-warning-done = Elleri yönlendir
+settings-routing-skeletal_hands = Parmak takibi için ilgili eli SteamVR'a yönlendirin ve o elin kontrolcüsünün bağlantısını kesin. Bağlı bir kontrolcü eldivene göre önceliklidir.
 settings-routing-virtual_hand_suppressed-note = SteamVR'da yinelenen el pozlarını önlemek için Kontrolcü Takip Yedeği tarafından yönetilen ellerde sanal el takipçisi çıkışı geçici olarak duraklatılır.
 
 ## SteamVR / Monado output settings
@@ -2304,6 +2305,21 @@ calibration-mounting-blocker-full_reset = Takma kalibrasyonuna başlamadan önce
 calibration-mounting-blocker-no_trackers = Takma kalibrasyonu yapmadan önce en az bir etkin takipçi bağlayın ve atayın.
 calibration-mounting-blocker-positional_head = Adımlı takma kalibrasyonu, konum takipli bir başlık veya kafa takipçisi gerektirir.
 calibration-mounting-auto_hint = Geri sayımı başlatın ve bitene kadar pozu koruyun.
+calibration-mounting-fingers = Bileklerinizi düz tutun ve parmaklarınızı ön kollarınızla aynı doğrultuda uzatın.
+calibration-mounting-toes = Ayak parmaklarınızı kıvırmadan yere düz basın.
+glove_calibration-title = Eldiven kalibrasyonu
+glove_calibration-prepare = Önce tam sıfırlama yapın ve parmak takipçilerinin takma kalibrasyonunu tamamlayın. Aşağıdaki iki adımda da takip edilen tüm eller kullanılır.
+glove_calibration-trackers = Aynı elde bir bilek takipçisi ve en az bir parmak takipçisi bağlayın. Her birinin hangi bölgeye atandığını ve takip durumunu kontrol edin.
+glove_calibration-open-hint = Adım 1/2. Ellerinizi açın ve parmaklarınızı düz tutun. Geri sayım bitene kadar kıpırdamayın.
+glove_calibration-open = Açık el pozunu kaydet
+glove_calibration-fist-hint = Adım 2/2. Ellerinizi yumruk yapın ve geri sayım bitene kadar bu pozu koruyun. Bu adımda kalibrasyon kaydedilir.
+glove_calibration-fist = Yumruk pozunu al ve kaydet
+glove_calibration-clear-hint = Bu profilde her iki el için kayıtlı eldiven kalibrasyonu silinsin mi? Her iki pozu da yeniden kaydetmeniz gerekecek.
+glove_calibration-clear = Kalibrasyonu sil
+glove_calibration-cleared = Eldiven kalibrasyonu silindi.
+glove_calibration-saved = Eldiven kalibrasyonu uygulandı. Geçici takipçiler kalibrasyonu yalnızca bu oturum boyunca korur.
+glove_calibration-recapture = Açık el pozunu yeniden kaydedin. Her iki poz için de aynı takipçileri kullanın.
+glove_calibration-bend = Parmaklarınız yeterince bükülmedi. Yumruklarınızı daha sıkı kapatıp tekrar deneyin.
 calibration-mounting-front = Önden
 calibration-mounting-side = Yandan
 calibration-mounting-feet_detail = Ayaklar yakından

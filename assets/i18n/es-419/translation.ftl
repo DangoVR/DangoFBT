@@ -547,6 +547,7 @@ settings-routing-hands-warning = <b>Advertencia:</b> Enrutar tus manos a SteamVR
     ¿Enrutar las manos de todos modos?
 settings-routing-hands-warning-cancel = Cancelar
 settings-routing-hands-warning-done = Enrutar manos
+settings-routing-skeletal_hands = Para seguir los dedos, envía los datos de esa mano a SteamVR y desconecta su control. Si el control está conectado, tiene prioridad sobre el guante.
 settings-routing-virtual_hand_suppressed-note = La salida del rastreador de mano virtual se pausa temporalmente en las manos administradas por el respaldo de seguimiento de controles para evitar poses de mano duplicadas en SteamVR.
 
 ## SteamVR / Monado output settings
@@ -2305,6 +2306,21 @@ calibration-mounting-blocker-full_reset = Párate derecho, mira hacia adelante y
 calibration-mounting-blocker-no_trackers = Conecta y asigna al menos un rastreador activo antes de calibrar el montaje.
 calibration-mounting-blocker-positional_head = El montaje por paso requiere un visor o rastreador de cabeza con seguimiento de posición.
 calibration-mounting-auto_hint = Inicia la cuenta regresiva y mantén la pose hasta que termine.
+calibration-mounting-fingers = Mantén las muñecas rectas y extiende los dedos en línea con los antebrazos.
+calibration-mounting-toes = Mantén los dedos de los pies estirados y apoyados en el piso. No los dobles.
+glove_calibration-title = Calibración de los guantes
+glove_calibration-prepare = Primero haz un reinicio completo y calibra el montaje de los rastreadores de los dedos. Ambos pasos incluyen todas las manos con seguimiento.
+glove_calibration-trackers = Conecta un rastreador de muñeca y al menos uno de dedo en la misma mano. Revisa sus asignaciones y el estado del seguimiento.
+glove_calibration-open-hint = 1 de 2. Abre las manos y estira los dedos. No te muevas hasta que termine la cuenta regresiva.
+glove_calibration-open = Capturar manos abiertas
+glove_calibration-fist-hint = 2 de 2. Cierra los puños y mantenlos así hasta que termine la cuenta regresiva. Se guardará la calibración.
+glove_calibration-fist = Capturar puños y guardar
+glove_calibration-clear-hint = ¿Quieres borrar la calibración de los guantes de ambas manos guardada en este perfil? Tendrás que volver a capturar las dos poses.
+glove_calibration-clear = Borrar calibración
+glove_calibration-cleared = Se borró la calibración de los guantes.
+glove_calibration-saved = Se aplicó la calibración de los guantes. Los rastreadores temporales solo la conservan durante esta sesión.
+glove_calibration-recapture = Vuelve a capturar las manos abiertas. Usa los mismos rastreadores para las dos poses.
+glove_calibration-bend = No doblaste los dedos lo suficiente. Aprieta más los puños y vuelve a intentarlo.
 calibration-mounting-front = De frente
 calibration-mounting-side = De lado
 calibration-mounting-feet_detail = Detalle de los pies

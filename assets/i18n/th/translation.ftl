@@ -542,6 +542,7 @@ settings-routing-hands-warning = <b>คำเตือน:</b> การกำ�
     ต้องการกำหนดเส้นทางมือไปที่นั่นต่อไปหรือไม่?
 settings-routing-hands-warning-cancel = ยกเลิก
 settings-routing-hands-warning-done = กำหนดเส้นทางมือ
+settings-routing-skeletal_hands = หากต้องการติดตามนิ้วมือ ให้ส่งข้อมูลมือข้างนั้นไปยัง SteamVR และตัดการเชื่อมต่อคอนโทรลเลอร์ข้างเดียวกัน หากยังเชื่อมต่ออยู่ ระบบจะใช้คอนโทรลเลอร์แทนถุงมือ
 settings-routing-virtual_hand_suppressed-note = ระบบจะหยุดส่งข้อมูลแทร็กเกอร์มือเสมือนชั่วคราวสำหรับมือที่ถูกควบคุมโดยระบบสำรองการติดตามคอนโทรลเลอร์ เพื่อป้องกันท่าทางมือซ้ำซ้อนใน SteamVR
 
 ## SteamVR / Monado output settings
@@ -2238,6 +2239,21 @@ calibration-mounting-blocker-full_reset = ยืนตัวตรง มอง�
 calibration-mounting-blocker-no_trackers = เชื่อมต่อและกำหนดตัวติดตามที่ใช้งานอยู่อย่างน้อยหนึ่งตัวก่อนปรับเทียบการสวมใส่
 calibration-mounting-blocker-positional_head = การปรับเทียบการสวมใส่แบบก้าวเดินต้องใช้ชุดหูฟัง VR หรือตัวติดตามศีรษะที่รองรับการติดตามตำแหน่ง
 calibration-mounting-auto_hint = เริ่มนับถอยหลังและค้างท่าไว้จนกว่าจะหมดเวลา
+calibration-mounting-fingers = รักษาข้อมือให้ตรงและเหยียดนิ้วมือให้อยู่ในแนวเดียวกับแขนท่อนล่าง
+calibration-mounting-toes = เหยียดนิ้วเท้าให้ตรงแนบพื้น อย่าจิกนิ้วเท้า
+glove_calibration-title = ปรับเทียบถุงมือ
+glove_calibration-prepare = รีเซ็ตทั้งหมดแล้วปรับเทียบทิศทางการสวมแทร็กเกอร์นิ้วมือก่อน ทั้งสองขั้นตอนต่อไปนี้ใช้มือทุกข้างที่กำลังติดตามอยู่
+glove_calibration-trackers = เชื่อมต่อแทร็กเกอร์ข้อมือ 1 ตัวและแทร็กเกอร์นิ้วมืออย่างน้อย 1 ตัวที่มือข้างเดียวกัน ตรวจสอบตำแหน่งที่กำหนดและสถานะการติดตามของแต่ละตัว
+glove_calibration-open-hint = ขั้นที่ 1 จาก 2 แบมือและเหยียดนิ้วให้ตรง ค้างไว้นิ่ง ๆ จนจบการนับถอยหลัง
+glove_calibration-open = บันทึกท่าแบมือ
+glove_calibration-fist-hint = ขั้นที่ 2 จาก 2 กำมือค้างไว้จนจบการนับถอยหลัง ระบบจะบันทึกค่าปรับเทียบเมื่อจบขั้นตอนนี้
+glove_calibration-fist = บันทึกท่ากำมือและค่าปรับเทียบ
+glove_calibration-clear-hint = ล้างค่าปรับเทียบถุงมือทั้งสองข้างที่บันทึกไว้ในโปรไฟล์นี้หรือไม่ คุณจะต้องบันทึกทั้งสองท่าใหม่
+glove_calibration-clear = ล้างค่าปรับเทียบ
+glove_calibration-cleared = ล้างค่าปรับเทียบถุงมือแล้ว
+glove_calibration-saved = ใช้ค่าปรับเทียบถุงมือแล้ว แทร็กเกอร์ชั่วคราวจะเก็บค่านี้ไว้เฉพาะในเซสชันนี้
+glove_calibration-recapture = บันทึกท่าแบมืออีกครั้ง โดยใช้แทร็กเกอร์ชุดเดียวกันสำหรับทั้งสองท่า
+glove_calibration-bend = คุณงอนิ้วไม่มากพอ ให้กำมือแน่นขึ้นแล้วลองอีกครั้ง
 calibration-mounting-front = ด้านหน้า
 calibration-mounting-side = ด้านข้าง
 calibration-mounting-feet_detail = ภาพขยายเท้า

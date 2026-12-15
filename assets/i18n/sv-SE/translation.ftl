@@ -547,6 +547,7 @@ settings-routing-hands-warning = <b>Varning:</b> Att dirigera dina händer till 
     Vill du dirigera händerna dit ändå?
 settings-routing-hands-warning-cancel = Avbryt
 settings-routing-hands-warning-done = Dirigera händer
+settings-routing-skeletal_hands = För att spåra fingrarna behöver du dirigera handen till SteamVR och koppla från dess handkontroll. En ansluten handkontroll har företräde framför handsken.
 settings-routing-virtual_hand_suppressed-note = Utdata från virtuell handtracker pausas tillfälligt på händer som hanteras av reservspårning för handkontroller för att undvika dubbla handposer i SteamVR.
 
 ## SteamVR / Monado output settings
@@ -2301,6 +2302,21 @@ calibration-mounting-blocker-full_reset = Stå rakt, titta rakt fram och kör en
 calibration-mounting-blocker-no_trackers = Anslut och tilldela minst en aktiv spårare innan du kalibrerar monteringen.
 calibration-mounting-blocker-positional_head = Stegmontering kräver ett headset eller en huvudspårare med positionsspårning.
 calibration-mounting-auto_hint = Starta nedräkningen och håll posen tills den tar slut.
+calibration-mounting-fingers = Håll handlederna raka och sträck ut fingrarna i linje med underarmarna.
+calibration-mounting-toes = Håll tårna platt mot golvet utan att kröka dem.
+glove_calibration-title = Handskkalibrering
+glove_calibration-prepare = Gör först en fullständig återställning och kalibrera fingerspårarnas montering. Båda stegen nedan gäller alla händer som spåras.
+glove_calibration-trackers = Anslut en handledsspårare och minst en fingerspårare på samma hand. Kontrollera spårarnas tilldelningar och spårningsstatus.
+glove_calibration-open-hint = 1 av 2. Öppna händerna och sträck ut fingrarna. Håll händerna stilla tills nedräkningen är klar.
+glove_calibration-open = Registrera öppna händer
+glove_calibration-fist-hint = 2 av 2. Knyt händerna och håll dem knutna tills nedräkningen är klar. Då sparas kalibreringen.
+glove_calibration-fist = Registrera knutna händer och spara
+glove_calibration-clear-hint = Vill du ta bort den sparade handskkalibreringen för båda händerna i den här profilen? Du måste registrera båda poserna igen.
+glove_calibration-clear = Rensa kalibrering
+glove_calibration-cleared = Handskkalibreringen har rensats.
+glove_calibration-saved = Handskkalibreringen har tillämpats. Tillfälliga spårare behåller den bara under den här sessionen.
+glove_calibration-recapture = Registrera de öppna händerna igen. Använd samma spårare för båda poserna.
+glove_calibration-bend = Du böjde inte fingrarna tillräckligt. Knyt händerna hårdare och försök igen.
 calibration-mounting-front = Framifrån
 calibration-mounting-side = Från sidan
 calibration-mounting-feet_detail = Fötter i närbild

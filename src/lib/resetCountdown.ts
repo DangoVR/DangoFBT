@@ -1,5 +1,16 @@
 import { cleanup, signal } from "nsh";
 import type { ResetSoundType } from "../desktop/audio";
+import type { Translate } from "../store/types";
+
+export function formatResetError(t: Translate, kind: string, cause: unknown): string {
+  const raw = cause instanceof Error ? cause.message : String(cause);
+  if (raw.includes("full reset required")) {
+    return t(kind === "Yaw" ? "reset-error-yaw-need_full_reset" : "reset-error-mounting-need_full_reset");
+  }
+  if (raw.includes("no active trackers")) return t("reset-error-no_trackers");
+  if (raw.includes("positional head tracker required")) return t("reset-error-need_positional_head");
+  return raw;
+}
 
 export interface ResetCountdownAudio {
   playResetInit(kind: ResetSoundType): void;
@@ -20,12 +31,12 @@ export interface ActiveCountdown<K extends string> {
  */
 export function createResetCountdown<K extends string>() {
   const counting = signal<ActiveCountdown<K> | null>(null);
-  let timer: ReturnType<typeof setInterval> | null = null;
+  let timer: number | null = null;
   let disposed = false;
 
   function cancel() {
     if (timer !== null) {
-      clearInterval(timer);
+      clearTimeout(timer);
       timer = null;
     }
     counting.set(null);
@@ -47,31 +58,31 @@ export function createResetCountdown<K extends string>() {
       return false;
     }
     cancel();
-    const ms = Math.max(0, delayMs);
-    if (ms <= 0) {
+    const durationMs = Math.max(0, delayMs);
+    if (durationMs <= 0) {
       onComplete();
       return true;
     }
-    const totalSeconds = Math.max(1, Math.ceil(ms / 1000));
-    const durationMs = totalSeconds * 1000;
-    counting.set({ kind, secondsLeft: totalSeconds, durationMs });
+    const totalSeconds = Math.ceil(durationMs / 1000);
+    const deadline = performance.now() + durationMs;
     if (options?.soundType) options.audio?.playResetInit(options.soundType);
-    let elapsedSec = 0;
-    timer = setInterval(() => {
-      if (disposed) {
-        cancel();
-        return;
-      }
-      elapsedSec += 1;
-      const remainingSec = totalSeconds - elapsedSec;
-      if (remainingSec > 0) {
-        if (options?.soundType) options.audio?.playResetTick(options.soundType, elapsedSec);
-        counting.set({ kind, secondsLeft: remainingSec, durationMs });
-      } else {
+    function tick() {
+      if (disposed) return;
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) {
         cancel();
         onComplete();
+        return;
       }
-    }, 1000);
+      const secondsLeft = Math.ceil(remaining / 1000);
+      timer = setTimeout(tick, remaining - (secondsLeft - 1) * 1000);
+      if (counting()?.secondsLeft === secondsLeft) return;
+      if (secondsLeft < totalSeconds && options?.soundType) {
+        options.audio?.playResetTick(options.soundType, totalSeconds - secondsLeft);
+      }
+      counting.set({ kind, secondsLeft, durationMs });
+    }
+    tick();
     return true;
   }
 

@@ -290,7 +290,10 @@ export interface AssignmentSwap {
   readonly epoch: ProfileEpoch;
 }
 
+export type GlovePhase = "open" | "fist" | "clear";
+
 export type EngineCommand =
+  | { readonly kind: "CalibrateGlove"; readonly phase: GlovePhase; readonly epoch: ProfileEpoch }
   | { readonly kind: "Reset"; readonly reset: ResetKind }
   | { readonly kind: "AssignTracker"; readonly tracker: TrackerKey; readonly epoch: ProfileEpoch; readonly bone: Bone | null }
   | ({ readonly kind: "SwapTrackerAssignments" } & AssignmentSwap)

@@ -550,6 +550,7 @@ settings-routing-hands-warning = <b>تحذير:</b> يؤدي توجيه يديك
     هل تريد توجيه اليدين إلى هناك على أي حال؟
 settings-routing-hands-warning-cancel = إلغاء
 settings-routing-hands-warning-done = توجيه اليدين
+settings-routing-skeletal_hands = لتتبّع الأصابع، وجّه بيانات اليد المعنية إلى SteamVR وافصل وحدة التحكم الخاصة بها. لوحدة التحكم المتصلة الأولوية على القفاز.
 settings-routing-virtual_hand_suppressed-note = يتم إيقاف مخرجات متتبع اليد الافتراضي مؤقتاً لليدين اللتين يديرهما التتبع الاحتياطي لوحدة التحكم لتجنب تكرار وضعيات اليد في SteamVR.
 
 ## SteamVR / Monado output settings
@@ -2392,6 +2393,21 @@ calibration-mounting-blocker-full_reset = قف منتصبًا، وانظر مب�
 calibration-mounting-blocker-no_trackers = قم بتوصيل وتعيين متتبع نشط واحد على الأقل قبل معايرة التثبيت.
 calibration-mounting-blocker-positional_head = تتطلب معايرة التثبيت بالخطوة نظارة رأس أو متتبع رأس يدعم تتبع الموضع.
 calibration-mounting-auto_hint = ابدأ العد التنازلي وحافظ على الوضعية حتى ينتهي.
+calibration-mounting-fingers = أبقِ معصميك مستقيمين ومدّ أصابعك على استقامة واحدة مع ساعديك.
+calibration-mounting-toes = أبقِ أصابع قدميك ممدودة وملامسة للأرض دون ثنيها.
+glove_calibration-title = معايرة القفازات
+glove_calibration-prepare = نفّذ إعادة تعيين كاملة أولًا ثم عاير اتجاه تثبيت متتبعات الأصابع. تشمل كلتا الخطوتين التاليتين جميع الأيدي التي يجري تتبّعها.
+glove_calibration-trackers = وصّل متتبعًا للمعصم ومتتبعًا واحدًا على الأقل للأصابع في اليد نفسها. تحقّق من الموضع المعيّن لكل متتبع ومن حالة التتبّع.
+glove_calibration-open-hint = الخطوة 1 من 2. افتح يديك ومدّ أصابعك. ابقَ ثابتًا حتى ينتهي العد التنازلي.
+glove_calibration-open = تسجيل وضعية اليدين المفتوحتين
+glove_calibration-fist-hint = الخطوة 2 من 2. اقبض يديك وأبقهما مغلقتين حتى ينتهي العد التنازلي. تُحفظ المعايرة في هذه الخطوة.
+glove_calibration-fist = تسجيل وضعية القبضتين وحفظ المعايرة
+glove_calibration-clear-hint = هل تريد مسح معايرة القفازات المحفوظة لكلتا اليدين في هذا الملف الشخصي؟ ستحتاج إلى تسجيل الوضعيتين من جديد.
+glove_calibration-clear = مسح المعايرة
+glove_calibration-cleared = مُسحت معايرة القفازات.
+glove_calibration-saved = طُبّقت معايرة القفازات. تحتفظ المتتبعات المؤقتة بها لهذه الجلسة فقط.
+glove_calibration-recapture = سجّل وضعية اليدين المفتوحتين من جديد. استخدم المتتبعات نفسها لكلتا الوضعيتين.
+glove_calibration-bend = لم تثنِ أصابعك بما يكفي. أحكم قبضتيك وحاول مرة أخرى.
 calibration-mounting-front = من الأمام
 calibration-mounting-side = من الجانب
 calibration-mounting-feet_detail = لقطة مقرّبة للقدمين

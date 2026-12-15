@@ -547,6 +547,7 @@ settings-routing-hands-warning = <b>Varoitus:</b> Käsien reitittäminen SteamVR
     Reititetäänkö kädet sinne silti?
 settings-routing-hands-warning-cancel = Peruuta
 settings-routing-hands-warning-done = Reititä kädet
+settings-routing-skeletal_hands = Ota sormiseuranta käyttöön reitittämällä käsi SteamVR:ään ja katkaisemalla kyseisen käden ohjaimen yhteys. Jos ohjain on yhdistetty, sitä käytetään käsineen sijaan.
 settings-routing-virtual_hand_suppressed-note = Virtuaalisen käsiseurantalaitteen tuloste keskeytetään tilapäisesti käsissä, joita hallitsee ohjainseurannan varatila, jotta SteamVR:ssä vältetään päällekkäiset käsien asennot.
 
 ## SteamVR / Monado output settings
@@ -2305,6 +2306,21 @@ calibration-mounting-blocker-full_reset = Seiso suorassa, katso suoraan eteenpä
 calibration-mounting-blocker-no_trackers = Yhdistä ja määritä vähintään yksi aktiivinen seurain ennen kiinnityksen kalibrointia.
 calibration-mounting-blocker-positional_head = Askelkiinnitys edellyttää VR-laseja tai pääseurainta, jossa on sijainninseuranta.
 calibration-mounting-auto_hint = Käynnistä ajastin ja pidä asento, kunnes lähtölaskenta päättyy.
+calibration-mounting-fingers = Pidä ranteet suorina ja ojenna sormet kyynärvarsien suuntaisesti.
+calibration-mounting-toes = Pidä varpaat suorina lattiaa vasten. Älä kipristä niitä.
+glove_calibration-title = Käsineiden kalibrointi
+glove_calibration-prepare = Tee ensin täysinollaus ja kalibroi sormiseurainten kiinnitys. Molemmat vaiheet koskevat kaikkia seurattavia käsiä.
+glove_calibration-trackers = Yhdistä ranneseurain ja vähintään yksi saman käden sormiseurain. Tarkista seurainten määritykset ja seurannan tila.
+glove_calibration-open-hint = 1/2. Avaa kädet ja suorista sormet. Pidä kädet paikallaan, kunnes lähtölaskenta päättyy.
+glove_calibration-open = Tallenna avoimien käsien asento
+glove_calibration-fist-hint = 2/2. Purista kädet nyrkkiin ja pidä ne nyrkissä, kunnes lähtölaskenta päättyy. Kalibrointi tallentuu silloin.
+glove_calibration-fist = Tallenna nyrkkien asento ja kalibrointi
+glove_calibration-clear-hint = Poistetaanko molempien käsien tallennettu käsinekalibrointi tästä profiilista? Molemmat asennot on tallennettava uudelleen.
+glove_calibration-clear = Poista kalibrointi
+glove_calibration-cleared = Käsinekalibrointi poistettu.
+glove_calibration-saved = Käsinekalibrointi otettu käyttöön. Tilapäiset seuraimet säilyttävät sen vain tämän istunnon ajan.
+glove_calibration-recapture = Tallenna avoimien käsien asento uudelleen. Käytä samoja seuraimia kummassakin asennossa.
+glove_calibration-bend = Sormet eivät taipuneet tarpeeksi. Purista kädet tiukemmin nyrkkiin ja yritä uudelleen.
 calibration-mounting-front = Edestä
 calibration-mounting-side = Sivulta
 calibration-mounting-feet_detail = Jalkaterät läheltä

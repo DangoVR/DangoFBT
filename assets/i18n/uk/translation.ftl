@@ -554,6 +554,7 @@ settings-routing-hands-warning = <b>Попередження:</b> маршрут
     Усе одно маршрутизувати руки?
 settings-routing-hands-warning-cancel = Скасувати
 settings-routing-hands-warning-done = Маршрутизувати руки
+settings-routing-skeletal_hands = Щоб відстежувати пальці, увімкніть передавання даних цієї кисті до SteamVR і від’єднайте відповідний контролер. Підключений контролер має пріоритет над рукавичкою.
 settings-routing-virtual_hand_suppressed-note = Вивід віртуального трекера кисті тимчасово призупинено для рук, якими керує резервне відстеження контролерів, щоб уникнути дублювання поз рук у SteamVR.
 
 ## SteamVR / Monado output settings
@@ -2346,6 +2347,21 @@ calibration-mounting-blocker-full_reset = Станьте рівно, дивіт�
 calibration-mounting-blocker-no_trackers = Підключіть і призначте принаймні один активний трекер перед калібруванням кріплення.
 calibration-mounting-blocker-positional_head = Калібрування кріплення кроком потребує шолома або трекера голови з відстеженням позиції.
 calibration-mounting-auto_hint = Запустіть зворотний відлік і утримуйте позу до його завершення.
+calibration-mounting-fingers = Тримайте зап’ястки прямо й витягніть пальці в одну лінію з передпліччями.
+calibration-mounting-toes = Випряміть пальці ніг і притисніть їх до підлоги. Не підгинайте їх.
+glove_calibration-title = Калібрування рукавичок
+glove_calibration-prepare = Спочатку виконайте повне скидання й відкалібруйте кріплення трекерів на пальцях. Обидва наступні кроки охоплюють усі кисті, що відстежуються.
+glove_calibration-trackers = Підключіть трекер зап’ястка й принаймні один трекер пальця на тій самій руці. Перевірте їхнє призначення та стан відстеження.
+glove_calibration-open-hint = 1 із 2. Розкрийте долоні й випряміть пальці. Не рухайтеся до кінця зворотного відліку.
+glove_calibration-open = Записати розкриті долоні
+glove_calibration-fist-hint = 2 із 2. Стисніть кулаки й не розтискайте їх до кінця зворотного відліку. Після цього калібрування збережеться.
+glove_calibration-fist = Записати стиснуті кулаки й зберегти
+glove_calibration-clear-hint = Видалити з цього профілю збережене калібрування рукавичок для обох рук? Обидві пози доведеться записати заново.
+glove_calibration-clear = Видалити калібрування
+glove_calibration-cleared = Калібрування рукавичок видалено.
+glove_calibration-saved = Калібрування рукавичок застосовано. Для тимчасових трекерів воно діє лише до кінця поточного сеансу.
+glove_calibration-recapture = Знову запишіть розкриті долоні. Для обох поз використовуйте ті самі трекери.
+glove_calibration-bend = Пальці зігнуті недостатньо. Стисніть кулаки міцніше й спробуйте ще раз.
 calibration-mounting-front = Спереду
 calibration-mounting-side = Збоку
 calibration-mounting-feet_detail = Стопи зблизька

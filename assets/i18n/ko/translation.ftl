@@ -543,6 +543,7 @@ settings-routing-hands-warning = <b>경고:</b> 손을 SteamVR/Monado로 라우�
     그래도 손을 이 출력으로 라우팅할까요?
 settings-routing-hands-warning-cancel = 취소
 settings-routing-hands-warning-done = 손 라우팅
+settings-routing-skeletal_hands = 손가락을 트래킹하려면 해당 손을 SteamVR로 라우팅하고 그 손의 컨트롤러 연결을 해제하세요. 컨트롤러가 연결되어 있으면 장갑보다 우선합니다.
 settings-routing-virtual_hand_suppressed-note = SteamVR에서 손 포즈가 중복되는 것을 방지하기 위해, 컨트롤러 트래킹 폴백이 관리하는 손의 가상 손 트래커 출력이 일시 중단됩니다.
 
 ## SteamVR / Monado output settings
@@ -2244,6 +2245,21 @@ calibration-mounting-blocker-full_reset = 장착 방향 캘리브레이션을 �
 calibration-mounting-blocker-no_trackers = 장착 방향 캘리브레이션을 하기 전에 활성 트래커를 하나 이상 연결하고 할당하세요.
 calibration-mounting-blocker-positional_head = 스텝 장착 캘리브레이션을 사용하려면 위치 추적이 가능한 헤드셋 또는 머리 트래커가 필요합니다.
 calibration-mounting-auto_hint = 카운트다운을 시작하고 끝날 때까지 자세를 유지하세요.
+calibration-mounting-fingers = 손목을 곧게 펴고 손가락이 팔뚝과 일직선이 되도록 뻗으세요.
+calibration-mounting-toes = 발가락을 구부리지 말고 곧게 펴서 바닥에 붙이세요.
+glove_calibration-title = 장갑 캘리브레이션
+glove_calibration-prepare = 먼저 전체 초기화를 실행하고 손가락 트래커의 장착 방향을 보정하세요. 다음 두 단계 모두 트래킹 중인 모든 손을 사용합니다.
+glove_calibration-trackers = 같은 손에 손목 트래커 1개와 손가락 트래커 1개 이상을 연결하세요. 각 트래커의 할당과 트래킹 상태를 확인하세요.
+glove_calibration-open-hint = 1/2단계. 손을 펼치고 손가락을 곧게 펴세요. 카운트다운이 끝날 때까지 움직이지 마세요.
+glove_calibration-open = 손을 편 자세 기록
+glove_calibration-fist-hint = 2/2단계. 주먹을 쥐고 카운트다운이 끝날 때까지 유지하세요. 이 단계가 끝나면 캘리브레이션이 저장됩니다.
+glove_calibration-fist = 주먹 쥔 자세 기록 및 저장
+glove_calibration-clear-hint = 이 프로필에 저장된 양손의 장갑 캘리브레이션을 삭제할까요? 두 자세를 모두 다시 기록해야 합니다.
+glove_calibration-clear = 캘리브레이션 삭제
+glove_calibration-cleared = 장갑 캘리브레이션을 삭제했습니다.
+glove_calibration-saved = 장갑 캘리브레이션을 적용했습니다. 임시 트래커에서는 이번 세션 동안만 유지됩니다.
+glove_calibration-recapture = 손을 편 자세를 다시 기록하세요. 두 자세 모두 같은 트래커를 사용하세요.
+glove_calibration-bend = 손가락이 충분히 구부러지지 않았습니다. 주먹을 더 꽉 쥐고 다시 시도하세요.
 calibration-mounting-front = 정면
 calibration-mounting-side = 측면
 calibration-mounting-feet_detail = 발 확대

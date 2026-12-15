@@ -549,6 +549,7 @@ settings-routing-hands-warning = <b>Wawning:</b> Wouting youw hands to SteamVR/M
     Woute hands thewe anyway?
 settings-routing-hands-warning-cancel = cancew
 settings-routing-hands-warning-done = Woute hands
+settings-routing-skeletal_hands = Fow fingew twacking, woute that pawb to SteamVR and disconnect its contwowwew. A connected contwowwew takes pwiowity ovew the gwove uwu.
 settings-routing-virtual_hand_suppressed-note = Viwtuaw pawb twackew output is tempowawiwy paused on pawbs managed by Contwowwew Twacking Fawwback to avoid dupwicate pawb poses in SteamVR uwu.
 
 ## SteamVR / Monado output settings
@@ -2307,6 +2308,21 @@ calibration-mounting-blocker-full_reset = Stand upwight, wook stwaight ahead, an
 calibration-mounting-blocker-no_trackers = Connect and assign at weast one active twackew befowe cawibwating mounting owo.
 calibration-mounting-blocker-positional_head = Step mounting wequiwes a headset ow head twackew with position twacking uwu.
 calibration-mounting-auto_hint = Stawt the countdown and howd the pose untiw it ends owo.
+calibration-mounting-fingers = Keep youw wwists stwaight and stwetch youw fingews out in wine with youw foweawms owo.
+calibration-mounting-toes = Keep youw toes stwaight against the fwoow. Don’t cuww them uwu.
+glove_calibration-title = Gwove cawibwation
+glove_calibration-prepare = Do a fuww weset and cawibwate fingew mounting fiwst. Both steps bewow use aww twacked pawbs uwu.
+glove_calibration-trackers = Connect a wwist twackew and at weast one fingew twackew on the same pawb. Check theiw assignments and twacking status owo.
+glove_calibration-open-hint = 1 of 2. Open youw pawbs and stwaighten youw fingews. Howd stiww untiw the countdown ends uwu.
+glove_calibration-open = Captuwe open pawbs
+glove_calibration-fist-hint = 2 of 2. Make a fist and howd it untiw the countdown ends. This saves the cawibwation owo.
+glove_calibration-fist = Captuwe fists and save
+glove_calibration-clear-hint = Wemove saved gwove cawibwation fow both pawbs in this pwofiwe? You’ww need to captuwe both poses again uwu.
+glove_calibration-clear = Cweaw cawibwation
+glove_calibration-cleared = Gwove cawibwation cweawed uwu.
+glove_calibration-saved = Gwove cawibwation appwied. Tempowawy twackews keep it onwy fow this session owo.
+glove_calibration-recapture = Captuwe youw open pawbs again with the same twackews fow both poses uwu.
+glove_calibration-bend = Youw fingews didn’t bend faw enough. Cwose youw fists mowe tightwy and twy again owo.
 calibration-mounting-front = Fwont
 calibration-mounting-side = Side
 calibration-mounting-feet_detail = Foot cwose-up

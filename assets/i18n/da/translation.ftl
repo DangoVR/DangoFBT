@@ -547,6 +547,7 @@ settings-routing-hands-warning = <b>Advarsel:</b> Hvis du router dine hænder ti
     Vil du route hænder dertil alligevel?
 settings-routing-hands-warning-cancel = Annuller
 settings-routing-hands-warning-done = Rout hænder
+settings-routing-skeletal_hands = For at spore fingrene skal du route hånden til SteamVR og frakoble dens controller. En tilsluttet controller har forrang frem for handsken.
 settings-routing-virtual_hand_suppressed-note = Output fra virtuel håndtracker er midlertidigt sat på pause for hænder, der styres af reservesporing af controllere, for at undgå duplikerede håndpositurer i SteamVR.
 
 ## SteamVR / Monado output settings
@@ -2305,6 +2306,21 @@ calibration-mounting-blocker-full_reset = Stå oprejst, kig lige frem, og kør e
 calibration-mounting-blocker-no_trackers = Tilslut og tildel mindst én aktiv tracker, før du kalibrerer montering.
 calibration-mounting-blocker-positional_head = Skridtmontering kræver et headset eller en hovedtracker med positionssporing.
 calibration-mounting-auto_hint = Start nedtællingen, og hold positionen, indtil den slutter.
+calibration-mounting-fingers = Hold håndleddene lige, og stræk fingrene i forlængelse af underarmene.
+calibration-mounting-toes = Hold tæerne fladt mod gulvet uden at krumme dem.
+glove_calibration-title = Kalibrering af handsker
+glove_calibration-prepare = Udfør først en fuld nulstilling, og kalibrer fingertrackernes montering. Begge trin nedenfor bruger alle hænder, der spores.
+glove_calibration-trackers = Tilslut en håndledstracker og mindst én fingertracker på samme hånd. Tjek deres tildelinger og sporingsstatus.
+glove_calibration-open-hint = 1 af 2. Åbn hænderne, og stræk fingrene. Hold hænderne i ro, indtil nedtællingen slutter.
+glove_calibration-open = Registrer åbne hænder
+glove_calibration-fist-hint = 2 af 2. Knyt hænderne, og hold dem knyttede, indtil nedtællingen slutter. Så gemmes kalibreringen.
+glove_calibration-fist = Registrer knyttede hænder og gem
+glove_calibration-clear-hint = Vil du slette den gemte handskekalibrering for begge hænder i denne profil? Du skal registrere begge stillinger igen.
+glove_calibration-clear = Slet kalibrering
+glove_calibration-cleared = Handskekalibreringen er slettet.
+glove_calibration-saved = Handskekalibreringen er anvendt. Midlertidige trackere beholder den kun i denne session.
+glove_calibration-recapture = Registrer de åbne hænder igen. Brug de samme trackere til begge stillinger.
+glove_calibration-bend = Du bøjede ikke fingrene nok. Knyt hænderne hårdere, og prøv igen.
 calibration-mounting-front = Forfra
 calibration-mounting-side = Fra siden
 calibration-mounting-feet_detail = Fødder tæt på

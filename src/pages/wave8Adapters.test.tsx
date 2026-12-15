@@ -58,6 +58,7 @@ function mockStore(overrides: Partial<EngineStore> = {}): EngineStore {
     t: (key) => key,
     tRich: (key) => [{ kind: "Text", text: key }],
     requestReset: async () => ({ kind: "Applied", acceptedRev: 1 }),
+    calibrateGlove: async () => { throw new Error("Unexpected glove calibration"); },
     assignTracker: async () => ({ kind: "Applied", acceptedRev: 1 }),
     swapTrackerAssignments: async () => { throw new Error("Unexpected assignment swap"); },
     setPauseTracking: async () => ({ kind: "Applied", acceptedRev: 1 }),

@@ -548,6 +548,7 @@ settings-routing-hands-warning = <b>Upozorenje:</b> Usmjeravanje šaka na SteamV
     Svejedno usmjeriti šake tamo?
 settings-routing-hands-warning-cancel = Odustani
 settings-routing-hands-warning-done = Usmjeri šake
+settings-routing-skeletal_hands = Za praćenje prstiju usmjerite podatke te šake u SteamVR i odspojite pripadajući kontroler. Povezani kontroler ima prednost pred rukavicom.
 settings-routing-virtual_hand_suppressed-note = Izlaz virtualnog trackera šake privremeno je pauziran na rukama kojima upravlja Zamjensko praćenje kontrolera kako bi se izbjegle dvostruke poze ruku u SteamVR-u.
 
 ## SteamVR / Monado output settings
@@ -2330,6 +2331,21 @@ calibration-mounting-blocker-full_reset = Stanite uspravno, gledajte ravno napri
 calibration-mounting-blocker-no_trackers = Povežite i dodijelite barem jedan aktivni tracker prije kalibracije postavljanja.
 calibration-mounting-blocker-positional_head = Kalibracija korakom zahtijeva headset ili tracker za glavu s praćenjem položaja.
 calibration-mounting-auto_hint = Pokrenite odbrojavanje i zadržite pozu dok ne završi.
+calibration-mounting-fingers = Držite zapešća ravno i ispružite prste u ravnini s podlakticama.
+calibration-mounting-toes = Držite nožne prste ispružene na podu. Nemojte ih savijati.
+glove_calibration-title = Kalibracija rukavica
+glove_calibration-prepare = Najprije pokrenite potpuno resetiranje i kalibrirajte položaj trackera na prstima. Oba koraka u nastavku obuhvaćaju sve praćene šake.
+glove_calibration-trackers = Povežite tracker za zapešće i barem jedan tracker za prst na istoj ruci. Provjerite njihove dodjele i status praćenja.
+glove_calibration-open-hint = 1 od 2. Otvorite šake i ispružite prste. Mirujte do kraja odbrojavanja.
+glove_calibration-open = Snimi otvorene šake
+glove_calibration-fist-hint = 2 od 2. Stisnite šake i držite ih stisnutima do kraja odbrojavanja. Time se sprema kalibracija.
+glove_calibration-fist = Snimi stisnute šake i spremi
+glove_calibration-clear-hint = Želite li iz ovog profila ukloniti spremljenu kalibraciju rukavica za obje ruke? Morat ćete ponovno snimiti obje poze.
+glove_calibration-clear = Izbriši kalibraciju
+glove_calibration-cleared = Kalibracija rukavica je izbrisana.
+glove_calibration-saved = Kalibracija rukavica je primijenjena. Privremeni trackeri zadržavaju je samo do kraja ove sesije.
+glove_calibration-recapture = Ponovno snimite otvorene šake. Za obje poze upotrijebite iste trackere.
+glove_calibration-bend = Prsti nisu bili dovoljno savijeni. Jače stisnite šake i pokušajte ponovno.
 calibration-mounting-front = Sprijeda
 calibration-mounting-side = Sa strane
 calibration-mounting-feet_detail = Stopala izbliza

@@ -543,6 +543,7 @@ settings-routing-hands-warning = <b>警告：</b>将手部骨骼路由至 SteamV
     仍要将手部路由至此处吗？
 settings-routing-hands-warning-cancel = 取消
 settings-routing-hands-warning-done = 路由手部
+settings-routing-skeletal_hands = 要在 SteamVR 中追踪手指，请将对应手部路由至 SteamVR，并断开同侧手柄。手柄连接时优先于手套。
 settings-routing-virtual_hand_suppressed-note = 手柄追踪回退接管期间，对应手部的虚拟手部追踪器输出会暂时停用，以避免 SteamVR 中出现重复手部姿态。
 
 ## SteamVR / Monado output settings
@@ -2238,6 +2239,21 @@ calibration-mounting-blocker-full_reset = 请站直并目视前方，在开始�
 calibration-mounting-blocker-no_trackers = 在开始佩戴校准前，请先连接并分配至少一个活跃追踪器。
 calibration-mounting-blocker-positional_head = 跨步校准需要支持位置追踪的 VR 头显或头部追踪器。
 calibration-mounting-auto_hint = 开始倒计时并保持姿势直到倒计时结束。
+calibration-mounting-fingers = 手腕保持平直，手指沿前臂方向伸直。
+calibration-mounting-toes = 脚趾伸直贴地，不要蜷曲。
+glove_calibration-title = 手套校准
+glove_calibration-prepare = 请先执行完整重置，再校准手指佩戴方向。接下来的两步会同时采集所有正在追踪的手。
+glove_calibration-trackers = 同一只手需要手腕和至少一个指节的追踪数据。请检查追踪器的连接和分配。
+glove_calibration-open-hint = 第 1 步，共 2 步。张开手，伸直手指，保持到倒计时结束。
+glove_calibration-open = 采集张手姿势
+glove_calibration-fist-hint = 第 2 步，共 2 步。握紧拳头，保持到倒计时结束。采集成功后会保存校准结果。
+glove_calibration-fist = 采集握拳姿势并保存
+glove_calibration-clear-hint = 清除当前用户双手的手套校准数据？清除后需要重新采集两种姿势。
+glove_calibration-clear = 清除校准
+glove_calibration-cleared = 已清除手套校准数据。
+glove_calibration-saved = 已应用手套校准。临时追踪器的校准仅在本次会话中有效。
+glove_calibration-recapture = 请重新采集张手姿势，两次采集使用同一组追踪器。
+glove_calibration-bend = 手指弯曲幅度不足。请握紧拳头后重试。
 calibration-mounting-front = 正面
 calibration-mounting-side = 侧面
 calibration-mounting-feet_detail = 脚部特写

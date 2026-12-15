@@ -556,6 +556,7 @@ settings-routing-hands-warning = <b>Внимание:</b> маршрутизац
     Всё равно маршрутизировать руки туда?
 settings-routing-hands-warning-cancel = Отмена
 settings-routing-hands-warning-done = Маршрутизировать руки
+settings-routing-skeletal_hands = Чтобы отслеживать пальцы, включите передачу данных этой кисти в SteamVR и отключите соответствующий контроллер. Подключённый контроллер имеет приоритет перед перчаткой.
 settings-routing-virtual_hand_suppressed-note = Вывод виртуального трекера кисти временно приостановлен для рук, которыми управляет резервное отслеживание контроллеров, чтобы избежать дублирования поз рук в SteamVR.
 
 ## SteamVR / Monado output settings
@@ -2365,6 +2366,21 @@ calibration-mounting-blocker-full_reset = Встаньте прямо, смот�
 calibration-mounting-blocker-no_trackers = Подключите и назначьте хотя бы один активный трекер перед калибровкой крепления.
 calibration-mounting-blocker-positional_head = Для калибровки шагом требуется шлем или головной трекер с позиционным отслеживанием.
 calibration-mounting-auto_hint = Запустите обратный отсчёт и удерживайте позу до его завершения.
+calibration-mounting-fingers = Держите запястья прямо и вытяните пальцы в одну линию с предплечьями.
+calibration-mounting-toes = Выпрямите пальцы ног и прижмите их к полу. Не подгибайте их.
+glove_calibration-title = Калибровка перчаток
+glove_calibration-prepare = Сначала выполните полный сброс и откалибруйте крепление трекеров на пальцах. В обоих следующих шагах участвуют все отслеживаемые кисти.
+glove_calibration-trackers = Подключите трекер запястья и хотя бы один трекер пальца на той же руке. Проверьте их назначение и состояние отслеживания.
+glove_calibration-open-hint = 1 из 2. Раскройте ладони и выпрямите пальцы. Не двигайтесь до конца обратного отсчёта.
+glove_calibration-open = Записать раскрытые ладони
+glove_calibration-fist-hint = 2 из 2. Сожмите кулаки и не разжимайте их до конца обратного отсчёта. После этого калибровка сохранится.
+glove_calibration-fist = Записать сжатые кулаки и сохранить
+glove_calibration-clear-hint = Удалить из этого профиля сохранённую калибровку перчаток для обеих рук? Обе позы придётся записать заново.
+glove_calibration-clear = Удалить калибровку
+glove_calibration-cleared = Калибровка перчаток удалена.
+glove_calibration-saved = Калибровка перчаток применена. Для временных трекеров она действует только до конца текущего сеанса.
+glove_calibration-recapture = Заново запишите раскрытые ладони. Для обеих поз используйте одни и те же трекеры.
+glove_calibration-bend = Пальцы согнуты недостаточно. Сожмите кулаки крепче и попробуйте ещё раз.
 calibration-mounting-front = Спереди
 calibration-mounting-side = Сбоку
 calibration-mounting-feet_detail = Стопы крупным планом

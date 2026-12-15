@@ -1,12 +1,13 @@
-import { cleanup, computed, LayoutAnimation, reduceMotion, Scroll, signal, Text, View, type JSX } from "nsh";
+import { cleanup, computed, effect, LayoutAnimation, reduceMotion, Scroll, signal, Text, View, type JSX } from "nsh";
 import type { ResetSoundType } from "../../desktop/audio";
 import type { AppRouter, EngineStore, TrackerKeyId, TrackerSummary } from "../../store";
-import { FEET_BONES, hasFeetTrackers } from "../../lib/trackerDisplay";
+import { hasMountingGroup, mountingParts, type MountingGroup } from "../../lib/trackerDisplay";
+import { GloveCalibration } from "../../components";
 import { Badge, Button, Card, CardTitle, Dialog, Icon, IconButton, Select, Tooltip, type IconName } from "../../ui";
 import type { TrackerDetailsLookup } from "./TrackerCard";
 import { TrackerTable, type HomeTableColumns, type HomeTableColumnWidths, type HomeTableDataColumnId, type SortKey, type SortState, type TrackerGroup, type TrackerLayout } from "./TrackerTable";
 import { createTrackerVelocityTracker } from "../../lib/trackerVelocity";
-import { createResetCountdown } from "../../lib/resetCountdown";
+import { createResetCountdown, formatResetError } from "../../lib/resetCountdown";
 
 const transports = ["hid", "wifi", "driver", "vrc", "vmc"] as const;
 type Transport = typeof transports[number];
@@ -169,7 +170,7 @@ const resetActions = [
   { id: "full", kind: "Full", label: "reset-full", icon: "reset" },
   { id: "yaw", kind: "Yaw", label: "reset-yaw", icon: "reset" },
 ] as const;
-type HomeReset = typeof resetActions[number]["kind"] | "MountingPose" | "MountingFeet" | "MountingStep";
+type HomeReset = typeof resetActions[number]["kind"] | "MountingPose" | MountingGroup | "MountingStep";
 type MountingChoice = "step" | "pose" | "manual";
 
 const MOUNTING_CARDS: readonly { id: MountingChoice; icon: IconName; recommended?: boolean }[] = [
@@ -183,7 +184,9 @@ function resetSoundOf(kind: HomeReset): ResetSoundType | null {
     case "Full": return "full";
     case "Yaw": return "yaw";
     case "MountingPose":
-    case "MountingFeet": return "mounting";
+    case "feet":
+    case "toes":
+    case "fingers": return "mounting";
     case "MountingStep": return null;
   }
 }
@@ -208,7 +211,15 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
     }
     return false;
   });
-  const showFeetButton = computed(() => activeMethod() === "pose" && !readProp(props.resetMountingFeet) && hasFeetTrackers(props.store));
+  const showFeetButton = computed(() => activeMethod() === "pose" && !readProp(props.resetMountingFeet) && hasMountingGroup(props.store, "feet"));
+  const fingers = computed(() => hasMountingGroup(props.store, "fingers"));
+  const toes = computed(() => hasMountingGroup(props.store, "toes"));
+  effect(() => {
+    const kind = counting()?.kind;
+    if ((kind === "feet" && !showFeetButton()) || (kind === "fingers" && !fingers()) || (kind === "toes" && !toes())) {
+      countdown.cancel();
+    }
+  });
 
   function markFinished(kind: HomeReset) {
     if (finishTimer !== null) clearTimeout(finishTimer);
@@ -228,33 +239,19 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
     }
   });
 
-  function formatResetError(kind: HomeReset, cause: unknown): string {
-    const raw = cause instanceof Error ? cause.message : String(cause);
-    if (raw.includes("full reset required")) {
-      return props.store.t(kind === "Yaw" ? "reset-error-yaw-need_full_reset" : "reset-error-mounting-need_full_reset");
-    }
-    if (raw.includes("no active trackers")) {
-      return props.store.t("reset-error-no_trackers");
-    }
-    if (raw.includes("positional head tracker required")) {
-      return props.store.t("reset-error-need_positional_head");
-    }
-    return raw;
-  }
-
   async function executeReset(kind: HomeReset) {
     if (pending() !== null) return;
     pending.set(kind);
     error.set(null);
     try {
-      if (kind === "MountingFeet") {
-        await props.store.requestReset({ kind: "MountingPose", parts: FEET_BONES });
+      if (kind === "feet" || kind === "fingers" || kind === "toes") {
+        await props.store.requestReset({ kind: "MountingPose", parts: mountingParts[kind] });
       } else {
         await props.store.requestReset({ kind });
       }
       if (kind !== "MountingStep") markFinished(kind);
     } catch (cause) {
-      error.set(formatResetError(kind, cause));
+      error.set(formatResetError(props.store.t, kind, cause));
     } finally {
       pending.set(null);
     }
@@ -266,7 +263,9 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
       case "Full": return Math.max(0, overrides?.full ?? 3_000);
       case "Yaw": return Math.max(0, overrides?.yaw ?? 0);
       case "MountingPose":
-      case "MountingFeet": return Math.max(0, overrides?.mounting ?? 3_000);
+      case "feet":
+      case "toes":
+      case "fingers": return Math.max(0, overrides?.mounting ?? 3_000);
       case "MountingStep": return 0;
     }
   }
@@ -363,6 +362,26 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
 
   const compactLayout = () => props.router.breakpoints().compactShell;
 
+  function groupButton(group: MountingGroup, icon: IconName) {
+    const label = () => props.store.t(`toolbar-mounting_calibration-${group}`);
+    const active = () => counting()?.kind === group;
+    return (
+      <Button
+        testID={`reset-mounting-${group}`}
+        variant="card" size="sm" class={`${buttonClass(group)} min-h-12 min-w-24`}
+        accessibilityLabel={label()} icon={active() ? undefined : icon}
+        busy={pending() === group} disabled={buttonDisabled(group)}
+        onPress={() => reset(group)}
+      >
+        <Text class={active()
+          ? "text-center text-(length:--type-base) font-bold tabular-nums text-foreground"
+          : "min-w-0 shrink text-center text-(length:--type-sm) font-semibold"}>
+          {active() ? `${counting()!.secondsLeft}s` : label()}
+        </Text>
+      </Button>
+    );
+  }
+
   return (
     <View testID="home-reset-strip" class="gap-1.5 sm:gap-2">
       <View class={compactLayout() ? "flex-col gap-1.5" : "flex-row items-end gap-2"}>
@@ -433,31 +452,20 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
                   : primaryMountingLabel()}
               </Text>
             </Button>
-            <If when={showFeetButton()}>
-              <Button
-                testID="reset-mounting-feet"
-                variant="card" size="sm" class={buttonClass("MountingFeet")}
-                accessibilityLabel={props.store.t("toolbar-mounting_calibration-feet")}
-                icon={counting()?.kind === "MountingFeet" ? undefined : "bone"}
-                busy={pending() === "MountingFeet"}
-                disabled={buttonDisabled("MountingFeet")}
-                tooltip={!hasAssignedTrackers() ? <Tooltip label={props.store.t("reset-error-no_trackers")} /> : undefined}
-                onPress={() => reset("MountingFeet")}
-              >
-                <Text
-                  class={counting()?.kind === "MountingFeet"
-                    ? "text-center text-(length:--type-base) font-bold tabular-nums text-foreground"
-                    : "text-center text-(length:--type-sm) font-semibold"}
-                >
-                  {counting()?.kind === "MountingFeet"
-                    ? `${counting()!.secondsLeft}s`
-                    : props.store.t("toolbar-mounting_calibration-feet")}
-                </Text>
-              </Button>
-            </If>
+            <If when={showFeetButton()}>{groupButton("feet", "bone")}</If>
           </View>
         </View>
       </View>
+      <If when={fingers() || toes()}>
+        <View class="flex-row flex-wrap gap-2">
+          <If when={fingers()}>{groupButton("fingers", "body-fingers-left")}</If>
+          <If when={toes()}>{groupButton("toes", "body-toe-left")}</If>
+          <If when={fingers()}>
+            <GloveCalibration store={props.store} audio={props.audio} delayMs={props.resetDelaysMs?.().mounting}
+              disabled={pending() !== null || counting() !== null} />
+          </If>
+        </View>
+      </If>
       <If when={error()}>{(message) => <Text class="text-(length:--type-sm) text-destructive">{message()}</Text>}</If>
 
       <Dialog

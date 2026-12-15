@@ -45,12 +45,27 @@ export function handSlotClass(tracker: Pick<TrackerSummary, "identity">): HandSl
   return id.origin === "VrChatOsc" || id.origin === "Vmc" ? "external" : "physical";
 }
 
-export const FEET_BONES: readonly Bone[] = ["LeftFoot", "RightFoot"];
+const sides = ["Left", "Right"] as const;
+const digits = ["Index", "Middle", "Ring", "Little"] as const;
 
-export function hasFeetTrackers(store: EngineStore) {
+export const mountingParts: Record<"feet" | "fingers" | "toes", readonly Bone[]> = {
+  feet: ["LeftFoot", "RightFoot"],
+  fingers: sides.flatMap<Bone>((side) => [
+    `${side}ThumbMetacarpal`, `${side}ThumbProximal`, `${side}ThumbDistal`,
+    ...digits.flatMap<Bone>((finger) => [
+      `${side}${finger}Proximal`, `${side}${finger}Intermediate`, `${side}${finger}Distal`,
+    ]),
+  ]),
+  toes: sides.flatMap<Bone>((side) => [
+    `${side}BigToe`, ...digits.map<Bone>((digit) => `${side}${digit}Toe`),
+  ]),
+};
+export type MountingGroup = keyof typeof mountingParts;
+
+export function hasMountingGroup(store: EngineStore, group: MountingGroup) {
   return store.trackerKeys().some((key) => {
     const bone = store.tracker(key)?.assignedBone;
-    return bone != null && FEET_BONES.includes(bone);
+    return bone != null && mountingParts[group].includes(bone);
   });
 }
 

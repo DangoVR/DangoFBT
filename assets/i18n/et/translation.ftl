@@ -547,6 +547,7 @@ settings-routing-hands-warning = <b>Hoiatus:</b> Käte suunamine SteamVR-i/Monad
     Kas suunata käed ikkagi sinna?
 settings-routing-hands-warning-cancel = Tühista
 settings-routing-hands-warning-done = Suuna käed
+settings-routing-skeletal_hands = Sõrmede jälgimiseks suuna selle käe andmed SteamVR-i ja katkesta vastava kontrolleri ühendus. Ühendatud kontrolleril on kinda ees eelis.
 settings-routing-virtual_hand_suppressed-note = Virtuaalse käejälgija väljund peatatakse ajutiselt kätel, mida haldab Kontrolleri jälgimise varurežiim, et vältida SteamVR-is topelt käeasendeid.
 
 ## SteamVR / Monado output settings
@@ -2309,6 +2310,21 @@ calibration-mounting-blocker-full_reset = Seisa sirgelt, vaata otse ette ja tee 
 calibration-mounting-blocker-no_trackers = Ühenda ja määra enne kinnituse kalibreerimist vähemalt üks aktiivne jälgija.
 calibration-mounting-blocker-positional_head = Sammuga kinnituse kalibreerimine nõuab asukohajälgimisega VR-prille või peajälgijat.
 calibration-mounting-auto_hint = Alusta loendust ja hoia asendit selle lõpuni.
+calibration-mounting-fingers = Hoia randmed sirged ja siruta sõrmed küünarvartega ühele joonele.
+calibration-mounting-toes = Hoia varbad sirgelt vastu põrandat. Ära tõmba neid kõverasse.
+glove_calibration-title = Kinnaste kalibreerimine
+glove_calibration-prepare = Tee esmalt täielik lähtestamine ja kalibreeri sõrmejälgijate kinnitus. Mõlemad järgmised sammud hõlmavad kõiki jälgitavaid käsi.
+glove_calibration-trackers = Ühenda randmejälgija ja vähemalt üks sama käe sõrmejälgija. Kontrolli nende määranguid ja jälgimise olekut.
+glove_calibration-open-hint = 1/2. Ava käed ja siruta sõrmed välja. Püsi loenduse lõpuni paigal.
+glove_calibration-open = Jäädvusta avatud käed
+glove_calibration-fist-hint = 2/2. Suru käed rusikasse ja hoia neid nii loenduse lõpuni. See salvestab kalibreeringu.
+glove_calibration-fist = Jäädvusta rusikad ja salvesta
+glove_calibration-clear-hint = Kas kustutada sellest profiilist mõlema käe kinnaste salvestatud kalibreering? Mõlemad asendid tuleb uuesti jäädvustada.
+glove_calibration-clear = Kustuta kalibreering
+glove_calibration-cleared = Kinnaste kalibreering on kustutatud.
+glove_calibration-saved = Kinnaste kalibreering on rakendatud. Ajutistel jälgijatel säilib see ainult selle seansi lõpuni.
+glove_calibration-recapture = Jäädvusta avatud käed uuesti. Kasuta mõlema asendi jaoks samu jälgijaid.
+glove_calibration-bend = Sõrmed ei paindunud piisavalt. Suru käed tugevamalt rusikasse ja proovi uuesti.
 calibration-mounting-front = Eest
 calibration-mounting-side = Küljelt
 calibration-mounting-feet_detail = Labajalad lähedalt

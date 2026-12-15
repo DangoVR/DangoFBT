@@ -578,6 +578,7 @@ settings-routing-hands-warning = <b>Warning:</b> Routing your hands to SteamVR/M
     Route hands there anyway?
 settings-routing-hands-warning-cancel = Cancel
 settings-routing-hands-warning-done = Route hands
+settings-routing-skeletal_hands = For finger tracking, route that hand to SteamVR and disconnect its controller. A connected controller takes priority over the glove.
 settings-routing-virtual_hand_suppressed-note = Virtual hand tracker output is temporarily paused on hands managed by Controller Tracking Fallback to avoid duplicate hand poses in SteamVR.
 
 ## SteamVR / Monado output settings
@@ -2369,6 +2370,21 @@ calibration-mounting-blocker-full_reset = Stand upright, look straight ahead, an
 calibration-mounting-blocker-no_trackers = Connect and assign at least one active tracker before calibrating mounting.
 calibration-mounting-blocker-positional_head = Step mounting requires a headset or head tracker with position tracking.
 calibration-mounting-auto_hint = Start the countdown and hold the pose until it ends.
+calibration-mounting-fingers = Keep your wrists straight and extend your fingers in line with your forearms.
+calibration-mounting-toes = Keep your toes straight against the floor. Don’t curl them.
+glove_calibration-title = Glove calibration
+glove_calibration-prepare = Run a full reset and calibrate finger mounting first. Both steps below use all tracked hands.
+glove_calibration-trackers = Connect a wrist tracker and at least one finger tracker on the same hand. Check their assignments and tracking status.
+glove_calibration-open-hint = 1 of 2. Open your hands and straighten your fingers. Hold still until the countdown ends.
+glove_calibration-open = Capture open hands
+glove_calibration-fist-hint = 2 of 2. Make a fist and hold it until the countdown ends. This saves the calibration.
+glove_calibration-fist = Capture fists and save
+glove_calibration-clear-hint = Remove saved glove calibration for both hands in this profile? You’ll need to capture both poses again.
+glove_calibration-clear = Clear calibration
+glove_calibration-cleared = Glove calibration cleared.
+glove_calibration-saved = Glove calibration applied. Temporary trackers keep it only for this session.
+glove_calibration-recapture = Capture your open hands again with the same trackers for both poses.
+glove_calibration-bend = Your fingers didn’t bend far enough. Close your fists more tightly and try again.
 calibration-mounting-front = Front
 calibration-mounting-side = Side
 calibration-mounting-feet_detail = Foot close-up

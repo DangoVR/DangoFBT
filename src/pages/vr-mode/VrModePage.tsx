@@ -1,6 +1,7 @@
-import { computed, Scroll, signal, Text, View, type JSX } from "nsh";
-import { ResetActionBar, type ResetActionId, type ResetCountdown } from "../../components";
-import { createResetCountdown, type ResetCountdownAudio, type ResetDelaysMs } from "../../lib/resetCountdown";
+import { computed, effect, Scroll, signal, Text, View, type JSX } from "nsh";
+import { GloveCalibration, ResetActionBar, type ResetActionId, type ResetCountdown } from "../../components";
+import { hasMountingGroup } from "../../lib/trackerDisplay";
+import { createResetCountdown, formatResetError, type ResetCountdownAudio, type ResetDelaysMs } from "../../lib/resetCountdown";
 import type { AppRouter, EngineStore, ResetKind } from "../../store";
 import { Badge, Button, Dialog, Input } from "../../ui";
 
@@ -20,7 +21,7 @@ export interface VrModePageProps {
   mountingKind?: "MountingStep" | "MountingPose";
 }
 
-type Action = "reset" | "pause" | "bvh" | "recenter" | "height";
+type Action = ResetKind["kind"] | "pause" | "bvh" | "recenter" | "height";
 
 function countBits(mask: number): number {
   let value = mask >>> 0;
@@ -63,7 +64,7 @@ export function VrModePage(props: VrModePageProps) {
     try {
       await command();
     } catch (cause) {
-      error.set(cause instanceof Error ? cause.message : String(cause));
+      error.set(formatResetError(props.store.t, kind, cause));
     } finally {
       activeAction.set(null);
     }
@@ -99,18 +100,14 @@ export function VrModePage(props: VrModePageProps) {
     });
   }
 
-  function actionIdFor(reset: ResetKind): ResetActionId {
-    switch (reset.kind) {
-      case "Full": return "full";
-      case "Yaw": return "yaw";
-      case "MountingStep": return "mounting";
-      case "MountingPose":
-        if (!reset.parts) return "mounting";
-        if (reset.parts.length === 2 && reset.parts.includes("LeftFoot") && reset.parts.includes("RightFoot")) return "feet";
-        return "fingers";
-      default: return "mounting";
+  const groups = computed(() => (["feet", "fingers", "toes"] as const)
+    .filter((id) => hasMountingGroup(props.store, id)));
+  effect(() => {
+    const kind = resetCountdown.counting()?.kind;
+    if ((kind === "feet" || kind === "fingers" || kind === "toes") && !groups().includes(kind)) {
+      resetCountdown.cancel();
     }
-  }
+  });
 
   function delayMsFor(reset: ResetKind): number {
     const overrides = props.resetDelaysMs?.();
@@ -123,14 +120,13 @@ export function VrModePage(props: VrModePageProps) {
     }
   }
 
-  function triggerReset(reset: ResetKind) {
+  function triggerReset(reset: ResetKind, actionId: ResetActionId) {
     if (activeAction() != null) return;
-    const actionId = actionIdFor(reset);
     const soundType = reset.kind === "Full" ? "full" : reset.kind === "Yaw" ? "yaw" : reset.kind === "MountingPose" ? "mounting" : null;
     resetCountdown.start(
       actionId,
       delayMsFor(reset),
-      () => { void run("reset", () => props.store.requestReset(reset)); },
+      () => { void run(reset.kind, () => props.store.requestReset(reset)); },
       { audio: props.audio, soundType },
     );
   }
@@ -178,12 +174,17 @@ export function VrModePage(props: VrModePageProps) {
         <ResetActionBar
           t={props.store.t}
           mountingKind={props.mountingKind}
+          groups={groups()}
           largeTargets
           countdown={barCountdown()}
           disabled={activeAction() != null}
           onReset={triggerReset}
         />
         <View class="flex-row flex-wrap gap-2">
+          <If when={groups().includes("fingers")}>
+            <GloveCalibration store={props.store} audio={props.audio} delayMs={props.resetDelaysMs?.().mounting}
+              disabled={activeAction() !== null || resetCountdown.counting() !== null} />
+          </If>
           <Button
             testID="vr-mode-pause" size="lg" class="min-h-12 min-w-12" variant="primary"
             icon={props.store.trackingPaused() ? "play" : "pause"}

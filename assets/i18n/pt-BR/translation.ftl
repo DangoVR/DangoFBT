@@ -546,6 +546,7 @@ settings-routing-hands-warning = <b>Aviso:</b> Rotear suas mãos para o SteamVR/
     Rotear as mãos mesmo assim?
 settings-routing-hands-warning-cancel = Cancelar
 settings-routing-hands-warning-done = Rotear mãos
+settings-routing-skeletal_hands = Para rastrear os dedos, envie os dados dessa mão ao SteamVR e desconecte o controle correspondente. Quando conectado, o controle tem prioridade sobre a luva.
 settings-routing-virtual_hand_suppressed-note = A saída do rastreador virtual de mão é pausada temporariamente nas mãos gerenciadas pelo fallback de rastreamento dos controles para evitar poses duplicadas da mão no SteamVR.
 
 ## SteamVR / Monado output settings
@@ -2294,6 +2295,21 @@ calibration-mounting-blocker-full_reset = Fique em pé ereto, olhe para frente e
 calibration-mounting-blocker-no_trackers = Conecte e atribua pelo menos um rastreador ativo antes de calibrar a montagem.
 calibration-mounting-blocker-positional_head = A montagem por passo requer um headset ou rastreador de cabeça com rastreamento de posição.
 calibration-mounting-auto_hint = Inicie a contagem regressiva e mantenha a pose até o fim.
+calibration-mounting-fingers = Mantenha os pulsos retos e estenda os dedos em linha com os antebraços.
+calibration-mounting-toes = Mantenha os dedos dos pés esticados e apoiados no chão. Não os dobre.
+glove_calibration-title = Calibração das luvas
+glove_calibration-prepare = Primeiro, faça uma redefinição completa e calibre a montagem dos rastreadores dos dedos. As duas etapas incluem todas as mãos rastreadas.
+glove_calibration-trackers = Conecte um rastreador de pulso e pelo menos um de dedo na mesma mão. Confira as atribuições e o status do rastreamento.
+glove_calibration-open-hint = 1 de 2. Abra as mãos e estique os dedos. Não se mexa até o fim da contagem regressiva.
+glove_calibration-open = Capturar mãos abertas
+glove_calibration-fist-hint = 2 de 2. Feche as mãos e mantenha os punhos cerrados até o fim da contagem regressiva. A calibração será salva.
+glove_calibration-fist = Capturar punhos cerrados e salvar
+glove_calibration-clear-hint = Apagar a calibração das luvas salva neste perfil para as duas mãos? Você precisará capturar as duas poses novamente.
+glove_calibration-clear = Apagar calibração
+glove_calibration-cleared = Calibração das luvas apagada.
+glove_calibration-saved = Calibração das luvas aplicada. Os rastreadores temporários só a mantêm durante esta sessão.
+glove_calibration-recapture = Capture as mãos abertas novamente. Use os mesmos rastreadores nas duas poses.
+glove_calibration-bend = Você não dobrou os dedos o suficiente. Aperte mais os punhos e tente de novo.
 calibration-mounting-front = De frente
 calibration-mounting-side = De lado
 calibration-mounting-feet_detail = Detalhe dos pés

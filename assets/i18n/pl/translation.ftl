@@ -549,6 +549,7 @@ settings-routing-hands-warning = <b>Uwaga:</b> Przekierowanie dłoni do SteamVR/
     Czy mimo to przekierować tam dłonie?
 settings-routing-hands-warning-cancel = Anuluj
 settings-routing-hands-warning-done = Przekieruj dłonie
+settings-routing-skeletal_hands = Aby śledzić palce, włącz przesyłanie danych tej dłoni do SteamVR i odłącz jej kontroler. Podłączony kontroler ma pierwszeństwo przed rękawicą.
 settings-routing-virtual_hand_suppressed-note = Wysyłanie danych wirtualnego trackera dłoni jest tymczasowo wstrzymane dla rąk obsługiwanych przez zastępcze śledzenie kontrolerów, aby uniknąć zduplikowanych póz dłoni w SteamVR.
 
 ## SteamVR / Monado output settings
@@ -2330,6 +2331,21 @@ calibration-mounting-blocker-full_reset = Stań prosto, patrz przed siebie i wyk
 calibration-mounting-blocker-no_trackers = Podłącz i przypisz co najmniej jeden aktywny tracker przed kalibracją mocowania.
 calibration-mounting-blocker-positional_head = Kalibracja krokiem wymaga gogli lub trackera głowy ze śledzeniem pozycji.
 calibration-mounting-auto_hint = Uruchom odliczanie i utrzymuj pozę do jego zakończenia.
+calibration-mounting-fingers = Trzymaj nadgarstki prosto i wyciągnij palce w jednej linii z przedramionami.
+calibration-mounting-toes = Trzymaj palce stóp płasko na podłodze. Nie podkurczaj ich.
+glove_calibration-title = Kalibracja rękawic
+glove_calibration-prepare = Najpierw wykonaj pełny reset i skalibruj mocowanie trackerów na palcach. Oba poniższe kroki obejmują wszystkie śledzone dłonie.
+glove_calibration-trackers = Podłącz tracker nadgarstka i co najmniej jeden tracker palca tej samej dłoni. Sprawdź ich przypisanie i stan śledzenia.
+glove_calibration-open-hint = 1 z 2. Otwórz dłonie i wyprostuj palce. Nie ruszaj się do końca odliczania.
+glove_calibration-open = Zarejestruj otwarte dłonie
+glove_calibration-fist-hint = 2 z 2. Zaciśnij pięści i trzymaj je tak do końca odliczania. Kalibracja zostanie wtedy zapisana.
+glove_calibration-fist = Zarejestruj pięści i zapisz
+glove_calibration-clear-hint = Usunąć z tego profilu zapisaną kalibrację rękawic dla obu dłoni? Obie pozy trzeba będzie zarejestrować ponownie.
+glove_calibration-clear = Usuń kalibrację
+glove_calibration-cleared = Usunięto kalibrację rękawic.
+glove_calibration-saved = Zastosowano kalibrację rękawic. W przypadku tymczasowych trackerów zachowa się ona tylko do końca tej sesji.
+glove_calibration-recapture = Ponownie zarejestruj otwarte dłonie. Użyj tych samych trackerów do obu póz.
+glove_calibration-bend = Palce były za słabo zgięte. Zaciśnij pięści mocniej i spróbuj ponownie.
 calibration-mounting-front = Z przodu
 calibration-mounting-side = Z boku
 calibration-mounting-feet_detail = Zbliżenie na stopy

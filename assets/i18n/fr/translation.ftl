@@ -547,6 +547,7 @@ settings-routing-hands-warning = <b>Avertissement :</b> Le routage de vos mains 
     Router tout de même les mains vers cette sortie ?
 settings-routing-hands-warning-cancel = Annuler
 settings-routing-hands-warning-done = Router les mains
+settings-routing-skeletal_hands = Pour suivre les doigts de cette main, envoyez ses données à SteamVR et déconnectez le contrôleur correspondant. Un contrôleur connecté a priorité sur le gant.
 settings-routing-virtual_hand_suppressed-note = La sortie du tracker virtuel de main est temporairement mise en pause sur les mains gérées par le secours de suivi des contrôleurs afin d'éviter les poses de main en double dans SteamVR.
 
 ## SteamVR / Monado output settings
@@ -2299,6 +2300,21 @@ calibration-mounting-blocker-full_reset = Tenez-vous droit, regardez droit devan
 calibration-mounting-blocker-no_trackers = Connectez et attribuez au moins un tracker actif avant d'étalonner le montage.
 calibration-mounting-blocker-positional_head = Le montage par pas nécessite un casque ou un tracker de tête avec suivi de position.
 calibration-mounting-auto_hint = Démarrez le compte à rebours et maintenez la posture jusqu'à la fin.
+calibration-mounting-fingers = Gardez les poignets droits et tendez les doigts dans le prolongement des avant-bras.
+calibration-mounting-toes = Gardez les orteils à plat sur le sol, sans les recroqueviller.
+glove_calibration-title = Étalonnage des gants
+glove_calibration-prepare = Effectuez d’abord une réinitialisation complète, puis étalonnez le montage des trackers de doigts. Les deux étapes prennent en compte toutes les mains suivies.
+glove_calibration-trackers = Connectez un tracker de poignet et au moins un tracker de doigt sur la même main. Vérifiez leur attribution et l’état du suivi.
+glove_calibration-open-hint = 1 sur 2. Ouvrez les mains et tendez les doigts. Ne bougez plus jusqu’à la fin du compte à rebours.
+glove_calibration-open = Capturer les mains ouvertes
+glove_calibration-fist-hint = 2 sur 2. Serrez les poings jusqu’à la fin du compte à rebours. L’étalonnage sera alors enregistré.
+glove_calibration-fist = Capturer les poings et enregistrer
+glove_calibration-clear-hint = Effacer l’étalonnage des gants enregistré dans ce profil pour les deux mains ? Vous devrez capturer à nouveau les deux poses.
+glove_calibration-clear = Effacer l’étalonnage
+glove_calibration-cleared = Étalonnage des gants effacé.
+glove_calibration-saved = Étalonnage des gants appliqué. Les trackers temporaires ne le conservent que pour cette session.
+glove_calibration-recapture = Capturez à nouveau vos mains ouvertes. Utilisez les mêmes trackers pour les deux poses.
+glove_calibration-bend = Vous n’avez pas assez plié les doigts. Serrez davantage les poings et réessayez.
 calibration-mounting-front = De face
 calibration-mounting-side = De profil
 calibration-mounting-feet_detail = Gros plan sur les pieds

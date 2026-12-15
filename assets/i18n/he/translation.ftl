@@ -547,6 +547,7 @@ settings-routing-hands-warning = <b>אזהרה:</b> ניתוב הידיים ל-S
     לנתב לשם את הידיים בכל זאת?
 settings-routing-hands-warning-cancel = ביטול
 settings-routing-hands-warning-done = נתב ידיים
+settings-routing-skeletal_hands = למעקב אחר האצבעות, נתב את היד הרצויה ל-SteamVR ונתק את הבקר של אותה יד. לבקר מחובר יש עדיפות על פני הכפפה.
 settings-routing-virtual_hand_suppressed-note = פלט עוקב היד הווירטואלי מושהה זמנית בידיים המנוהלות על ידי גיבוי מעקב הבקרים כדי למנוע תנוחות יד כפולות ב-SteamVR.
 
 ## SteamVR / Monado output settings
@@ -2304,6 +2305,21 @@ calibration-mounting-blocker-full_reset = עמוד זקוף, הבט ישר קד�
 calibration-mounting-blocker-no_trackers = חבר והקצה לפחות גשש פעיל אחד לפני כיול ההרכבה.
 calibration-mounting-blocker-positional_head = כיול הרכבה בצעד דורש משקפי VR או גשש ראש עם מעקב מיקום.
 calibration-mounting-auto_hint = התחל את הספירה לאחור והחזק את התנוחה עד לסיומה.
+calibration-mounting-fingers = שמור על פרקי ידיים ישרים ומתח את האצבעות בקו ישר עם האמות.
+calibration-mounting-toes = השאר את אצבעות הרגליים ישרות וצמודות לרצפה. אל תכופף אותן.
+glove_calibration-title = כיול כפפות
+glove_calibration-prepare = תחילה בצע איפוס מלא וכייל את כיוון ההרכבה של עוקבי האצבעות. שני השלבים הבאים חלים על כל הידיים שבמעקב.
+glove_calibration-trackers = חבר עוקב לפרק כף היד ולפחות עוקב אצבע אחד באותה יד. בדוק את השיוך ואת מצב המעקב של כל עוקב.
+glove_calibration-open-hint = שלב 1 מתוך 2. פתח את כפות הידיים וישר את האצבעות. הישאר ללא תנועה עד לסיום הספירה לאחור.
+glove_calibration-open = קליטת תנוחת כפות ידיים פתוחות
+glove_calibration-fist-hint = שלב 2 מתוך 2. קמוץ את הידיים לאגרופים והחזק כך עד לסיום הספירה לאחור. הכיול יישמר בסיום השלב.
+glove_calibration-fist = קליטת תנוחת אגרופים ושמירת הכיול
+glove_calibration-clear-hint = למחוק את כיול הכפפות שנשמר לשתי הידיים בפרופיל הזה? יהיה עליך לבצע שוב את שתי התנוחות לצורך כיול.
+glove_calibration-clear = מחיקת הכיול
+glove_calibration-cleared = כיול הכפפות נמחק.
+glove_calibration-saved = כיול הכפפות הוחל. עוקבים זמניים שומרים את הכיול רק למשך ההפעלה הנוכחית.
+glove_calibration-recapture = בצע שוב את תנוחת כפות הידיים הפתוחות לצורך קליטה. השתמש באותם עוקבים בשתי התנוחות.
+glove_calibration-bend = האצבעות לא התכופפו מספיק. קמוץ את האגרופים חזק יותר ונסה שוב.
 calibration-mounting-front = מלפנים
 calibration-mounting-side = מהצד
 calibration-mounting-feet_detail = תקריב כפות הרגליים

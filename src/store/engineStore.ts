@@ -2,7 +2,7 @@ import { batch, computed, signal, untracked, type Signal } from "nsh";
 import { DEFAULT_THEME_ID, normalizeThemeId } from "../themes/presets";
 import {
   trackerKeyId,
-  type AssignmentSwap, type Bone, type CommandReceipt, type DongleSummary, type FluentArgs, type OverviewDelta,
+  type AssignmentSwap, type Bone, type CommandReceipt, type DongleSummary, type FluentArgs, type GlovePhase, type OverviewDelta,
   type OverviewRevisions, type ProfileEpoch, type ResetKind, type Revision, type SlimeNativeBridge,
   type Stop, type TrackerKey, type TrackerKeyId, type TrackerSummary,
   type ThemeId, type Translate, type UiLocaleSpan, type UiState,
@@ -43,6 +43,7 @@ export interface EngineStore {
   t: Translate;
   tRich: (key: string, args?: FluentArgs) => readonly UiLocaleSpan[];
   requestReset: (reset: ResetKind) => Promise<CommandReceipt>;
+  calibrateGlove: (phase: GlovePhase, epoch: ProfileEpoch) => Promise<CommandReceipt>;
   /** For a retained assignment draft, pass the epoch captured when the draft was opened. */
   assignTracker: (tracker: TrackerKey, bone: Bone | null, epoch?: ProfileEpoch | null) => Promise<CommandReceipt>;
   swapTrackerAssignments: (swap: AssignmentSwap) => Promise<CommandReceipt>;
@@ -192,6 +193,7 @@ export function createEngineStore(bridge: SlimeNativeBridge): EngineStore {
     t: (key: string, args?: FluentArgs) => bridge.format(locale(), key, args),
     tRich: (key: string, args?: FluentArgs) => bridge.formatRich(locale(), key, args),
     requestReset: (reset: ResetKind) => bridge.dispatchCommand({ kind: "Reset", reset }),
+    calibrateGlove: (phase, epoch) => bridge.dispatchCommand({ kind: "CalibrateGlove", phase, epoch }),
     async assignTracker(tracker: TrackerKey, bone: Bone | null, epoch = profileEpoch()) {
       if (epoch === null) throw new Error("The active profile has not loaded.");
       return bridge.dispatchCommand({ kind: "AssignTracker", tracker, epoch, bone });
