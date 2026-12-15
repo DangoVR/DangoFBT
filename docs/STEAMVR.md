@@ -20,7 +20,11 @@ Point either controller at a button. Press and release the trigger while the sam
 - **Full Reset** stops the attempt and resets your standing reference after the countdown. Face forward, lower your arms and stand still. Select **Try again** when you are ready to recalibrate.
 - **Exit** cancels a running attempt or dismisses the result. DangoFBT and the game stay open.
 
-The countdown uses your mounting or full reset delay, with a minimum of three seconds. **Cancel** stops the countdown without resuming an interrupted measurement. The results panel closes after 20 seconds. If the prompt disappears during a measurement, stop moving and check the desktop. Losing the overlay does not itself cancel the measurement.
+The countdown uses your mounting or full reset delay, with a minimum of three seconds. **Cancel** stops the countdown without resuming an interrupted measurement.
+
+When calibration succeeds for every part and there is no left/right warning, the panel briefly shows **Done!** and closes automatically. If saving mounting resets is enabled, DangoFBT waits for the save to finish. Otherwise the calibration applies to the current session.
+
+Partial results and warnings keep the controls available for up to 20 seconds. If the save is still pending after three seconds, the controls return. If the prompt disappears during a measurement, stop moving and check the desktop. Losing the overlay does not itself cancel the measurement.
 
 To check placement without starting a calibration, run this in PowerShell from the packaged app folder with SteamVR running. The sample disappears after ten seconds.
 
