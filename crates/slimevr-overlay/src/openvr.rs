@@ -7,9 +7,18 @@ use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::core::{Interface, Owned, PCSTR, PCWSTR};
 
+mod input;
+
+use crate::pointer::Ray;
+use input::{Input, TrackedPose};
+
 const VR_APPLICATION_OVERLAY: i32 = 2;
 const VR_EVENT_QUIT: u32 = 700;
 const HMD: u32 = 0;
+const STANDING: i32 = 1;
+const PANEL_WIDTH: f32 = 1.133_333;
+const PANEL_Y: f32 = -0.30;
+const PANEL_Z: f32 = -1.50;
 const INPUT_NONE: i32 = 0;
 const IS_PREMULTIPLIED: i32 = 1 << 21;
 const TEXTURE_DIRECTX: i32 = 0;
@@ -30,9 +39,13 @@ type Slot = *const c_void;
 struct SystemTable {
     _before_dxgi: [Slot; 7],
     dxgi_output_info: unsafe extern "system" fn(*mut i32),
-    _before_poll: [Slot; 21],
+    _before_poses: [Slot; 3],
+    poses: unsafe extern "system" fn(i32, f32, *mut TrackedPose, u32),
+    _before_poll: [Slot; 17],
     poll_next_event: unsafe extern "system" fn(*mut Event, u32) -> bool,
-    _before_ack: [Slot; 14],
+    _before_available: [Slot; 9],
+    input_available: unsafe extern "system" fn() -> bool,
+    _before_ack: [Slot; 4],
     acknowledge_quit_exiting: unsafe extern "system" fn(),
 }
 
@@ -51,11 +64,14 @@ struct OverlayTable {
     _before_show: [Slot; 7],
     show: unsafe extern "system" fn(u64) -> i32,
     hide: unsafe extern "system" fn(u64) -> i32,
-    _before_input: [Slot; 5],
+    visible: unsafe extern "system" fn(u64) -> bool,
+    _before_input: [Slot; 4],
     set_input: unsafe extern "system" fn(u64, i32) -> i32,
     _before_texture: [Slot; 9],
     set_texture: unsafe extern "system" fn(u64, *const Texture) -> i32,
     clear_texture: unsafe extern "system" fn(u64) -> i32,
+    _before_dashboard: [Slot; 6],
+    dashboard_visible: unsafe extern "system" fn() -> bool,
 }
 
 #[repr(C)]
@@ -76,10 +92,14 @@ struct Event {
 
 const _: () = {
     assert!(size_of::<Event>() == 64 && offset_of!(Event, data) == 16);
+    assert!(offset_of!(SystemTable, poses) == 11 * size_of::<Slot>());
+    assert!(offset_of!(SystemTable, input_available) == 39 * size_of::<Slot>());
     assert!(offset_of!(SystemTable, poll_next_event) == 29 * size_of::<Slot>());
     assert!(offset_of!(SystemTable, acknowledge_quit_exiting) == 44 * size_of::<Slot>());
     assert!(offset_of!(OverlayTable, set_relative) == 35 * size_of::<Slot>());
     assert!(offset_of!(OverlayTable, set_texture) == 60 * size_of::<Slot>());
+    assert!(offset_of!(OverlayTable, visible) == 45 * size_of::<Slot>());
+    assert!(offset_of!(OverlayTable, dashboard_visible) == 68 * size_of::<Slot>());
 };
 
 struct Session {
@@ -98,6 +118,7 @@ pub(super) struct Overlay {
     _session: Session,
     system: *const SystemTable,
     api: *const OverlayTable,
+    input: Option<Input>,
     handle: u64,
     submitted: Option<ID3D11Texture2D>,
 }
@@ -163,6 +184,20 @@ impl Overlay {
         };
         let system = table(c"FnTable:IVRSystem_023")?.cast::<SystemTable>();
         let api = table(c"FnTable:IVROverlay_028")?.cast::<OverlayTable>();
+        let input = table(c"FnTable:IVRInput_010")
+            .and_then(|ptr| {
+                // SAFETY: The session owns IVRInput_010 through the last pointer sample.
+                unsafe {
+                    Input::connect(
+                        ptr.cast(),
+                        &path.with_file_name("input").join("actions.json"),
+                    )
+                }
+            })
+            .inspect_err(|error| {
+                eprintln!("DangoFBT Guided: controller input unavailable: {error}")
+            })
+            .ok();
         let mut handle = 0;
         // SAFETY: IVROverlay_028 matches OverlayTable; CreateOverlay borrows both strings.
         unsafe {
@@ -179,14 +214,15 @@ impl Overlay {
             _session: session,
             system,
             api,
+            input,
             handle,
             submitted: None,
         };
         // HMD space is +Y up, -Z forward. Leave the game visible at eye level.
         let transform = [
             [1.0, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, -0.30],
-            [0.0, 0.0, 1.0, -1.50],
+            [0.0, 1.0, 0.0, PANEL_Y],
+            [0.0, 0.0, 1.0, PANEL_Z],
         ];
         // SAFETY: The overlay owns the handle and session. The matrix matches HmdMatrix34_t.
         unsafe {
@@ -196,13 +232,34 @@ impl Overlay {
                 "SetOverlayFlag",
                 (api.set_flag)(handle, IS_PREMULTIPLIED, true),
             )?;
-            check("SetOverlayWidthInMeters", (api.set_width)(handle, 0.85))?;
+            check(
+                "SetOverlayWidthInMeters",
+                (api.set_width)(handle, PANEL_WIDTH),
+            )?;
             check(
                 "SetOverlayTransformTrackedDeviceRelative",
                 (api.set_relative)(handle, HMD, &transform),
             )?;
         }
         Ok(overlay)
+    }
+
+    pub(super) fn pointers(&self) -> Option<[Option<Ray>; 2]> {
+        let input = self.input.as_ref()?;
+        let mut head = TrackedPose::default();
+        // SAFETY: The session owns both tables. One pose requests only device 0 (HMD).
+        unsafe {
+            let api = &*self.api;
+            let system = &*self.system;
+            if !(api.visible)(self.handle)
+                || (api.dashboard_visible)()
+                || !(system.input_available)()
+            {
+                return None;
+            }
+            (system.poses)(STANDING, 0.0, &mut head, 1);
+        }
+        input.sample(&head)
     }
 
     pub(super) fn adapter_index(&self) -> Result<u32, String> {

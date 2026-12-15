@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
 
-use slimevr_overlay::{EXPIRES, Prompt, Update};
+use slimevr_overlay::{EXPIRES, Update};
 
 /// The renderer may still be opening the device when a retry or cancellation arrives.
 pub(super) struct Feed {
@@ -17,7 +17,7 @@ impl Feed {
             return false;
         }
         if next.revision == self.current.revision {
-            if next.prompt == self.current.prompt {
+            if next.panel == self.current.panel {
                 self.received = now;
             }
             return false;
@@ -27,9 +27,8 @@ impl Feed {
         true
     }
 
-    pub(super) fn latest(&self, now: Instant) -> Option<(u64, &Prompt)> {
-        (now.duration_since(self.received) < EXPIRES)
-            .then_some((self.current.revision, &self.current.prompt))
+    pub(super) fn latest(&self, now: Instant) -> Option<&Update> {
+        (now.duration_since(self.received) < EXPIRES).then_some(&self.current)
     }
 }
 
@@ -38,9 +37,9 @@ fn decode(line: io::Result<String>) -> io::Result<Update> {
     serde_json::from_str(&line).map_err(io::Error::other)
 }
 
-pub(super) fn subscribe(
-    input: impl BufRead + Send + 'static,
-) -> io::Result<Arc<Mutex<Option<Feed>>>> {
+pub(super) type Subscription = Arc<Mutex<Option<Feed>>>;
+
+pub(super) fn subscribe(input: impl BufRead + Send + 'static) -> io::Result<Subscription> {
     let mut lines = input.lines().map(decode);
     let current = lines.next().ok_or(io::ErrorKind::UnexpectedEof)??;
     let feed = Arc::new(Mutex::new(Some(Feed {
@@ -73,16 +72,20 @@ pub(super) fn subscribe(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use slimevr_overlay::HEARTBEAT;
+    use slimevr_overlay::{HEARTBEAT, Panel, Prompt};
 
     fn start(now: Instant) -> Feed {
         Feed {
             current: Update {
                 attempt: 4,
                 revision: 1,
-                prompt: Prompt {
-                    title: "Hold still".into(),
-                    detail: String::new(),
+                panel: Panel {
+                    prompt: Prompt {
+                        title: "Hold still".into(),
+                        detail: String::new(),
+                    },
+                    motion: None,
+                    buttons: Vec::new(),
                 },
             },
             received: now,
@@ -96,7 +99,7 @@ mod tests {
         let first = feed.current.clone();
         let mut next = first.clone();
         next.revision = 3;
-        next.prompt.title = "抬起脚跟".into();
+        next.panel.prompt.title = "抬起脚跟".into();
         assert!(feed.accept(next, now));
         assert!(!feed.accept(first.clone(), now + HEARTBEAT));
         assert!(!feed.accept(
@@ -107,7 +110,10 @@ mod tests {
             },
             now + HEARTBEAT
         ));
-        assert_eq!(feed.latest(now + HEARTBEAT).unwrap().1.title, "抬起脚跟");
+        assert_eq!(
+            feed.latest(now + HEARTBEAT).unwrap().panel.prompt.title,
+            "抬起脚跟"
+        );
         assert!(feed.latest(now + EXPIRES).is_none());
     }
 

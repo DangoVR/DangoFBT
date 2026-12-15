@@ -1,4 +1,6 @@
-use std::io::{self, Write};
+mod actions;
+
+use std::io::{self, Read, Write};
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
@@ -10,14 +12,15 @@ use std::time::{Duration, Instant};
 
 use slimevr_host::steamvr_status::steamvr_process_pid;
 use slimevr_host::{EngineHandle, LogLevel, RunningServer};
-use slimevr_overlay::{EXPIRES, HEARTBEAT, Prompt, Update};
+use slimevr_overlay::{Click, EXPIRES, HEARTBEAT, Panel, Update};
 use windows::Win32::Foundation::HANDLE;
-use windows::Win32::System::Pipes::{PIPE_NOWAIT, SetNamedPipeHandleState};
+use windows::Win32::System::Pipes::{PIPE_NOWAIT, PeekNamedPipe, SetNamedPipeHandleState};
 
 use crate::nsh_exports::guidance;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-const RESULT_DWELL: Duration = Duration::from_secs(5);
+const RESULT_DWELL: Duration = Duration::from_secs(20);
+const CLICK_POLL: Duration = Duration::from_millis(40);
 const PROCESS_CHECK: Duration = Duration::from_secs(1);
 const RETRY_DELAY: Duration = Duration::from_secs(3);
 
@@ -44,9 +47,11 @@ impl Supervisor {
                 if !engine.wake_on_calibration_change(thread::current()) {
                     return;
                 }
+                let mut followed = None;
                 while !stopping.load(Ordering::Acquire) {
                     let status = engine.calibration_status();
-                    if guidance::active(&status) {
+                    if guidance::active(&status) && followed != Some(status.step_attempt_id) {
+                        followed = Some(status.step_attempt_id);
                         follow(&engine, &exe, status.step_attempt_id, &stopping);
                     } else if !stopping.load(Ordering::Acquire) {
                         thread::park();
@@ -78,30 +83,26 @@ fn follow(engine: &EngineHandle, exe: &Path, attempt: u64, stop: &AtomicBool) {
     let mut probe_at = Instant::now();
     let mut retry_at = probe_at;
     let mut send_at = probe_at;
-    let mut finish_at = None;
+    let mut session = actions::Session::new(engine, attempt);
     let mut last_status = None;
     let mut message = Message::default();
     while !stop.load(Ordering::Acquire) {
         let status = engine.calibration_status();
         let now = Instant::now();
-        if status.step_attempt_id != attempt {
+        if !session.current(engine, &status) {
             return;
         }
         let active = guidance::active(&status);
-        if !active && (child.is_none() || now >= *finish_at.get_or_insert(now + RESULT_DWELL)) {
+        if !active && child.is_none() {
             return;
         }
-        if last_status.as_ref() != Some(&status) {
-            let Some(prompt) = guidance::prompt(&status, &locale) else {
-                return;
-            };
-            if message.set(attempt, prompt) {
-                send_at = now;
-            }
-            last_status = Some(status);
-        }
-        if engine.latest_pose_age().is_none_or(|age| age >= EXPIRES) {
+        if engine.latest_pose_age().is_none_or(|age| age >= EXPIRES)
+            || (child.is_some() && now >= send_at + (EXPIRES - HEARTBEAT))
+        {
             child = None;
+            if !active {
+                return;
+            }
             probe_at = now + HEARTBEAT;
         } else if now >= probe_at {
             let current = steamvr_process_pid();
@@ -130,26 +131,62 @@ fn follow(engine: &EngineHandle, exe: &Path, attempt: u64, stop: &AtomicBool) {
                 }
             }
         }
-        if let Some(process) = &mut child
-            && now >= send_at
-        {
-            if let Err(err) = process.send(&message.line) {
-                engine.push_log(
-                    LogLevel::Warn,
-                    "overlay",
-                    format!("Guided overlay disconnected: {err}"),
-                );
-                child = None;
-                retry_at = now + RETRY_DELAY;
+        let wake_at = if let Some(process) = &mut child {
+            let Some(screen) = session.screen(&status, now) else {
+                return;
+            };
+            let advertised = message.update.as_ref().map_or(0, |u| u.revision);
+            if last_status
+                .as_ref()
+                .is_none_or(|(last, view)| last != &status || *view != screen)
+            {
+                let Some(panel) = guidance::panel(&status, &locale, screen) else {
+                    return;
+                };
+                if message.set(attempt, panel) {
+                    send_at = now;
+                }
+                last_status = Some((status, screen));
             }
-            send_at = now + HEARTBEAT;
-        }
-        let wake_at = if child.is_some() {
-            send_at.min(probe_at)
+            let update = message.update.as_ref().expect("current panel");
+            let exchange = process
+                .receive(|click| click.revision <= advertised && session.accepts(update, click))
+                .and_then(|click| {
+                    if now >= send_at {
+                        process.send(&message.line)?;
+                        send_at = now + HEARTBEAT;
+                    }
+                    Ok(click)
+                });
+            match exchange {
+                Ok(click) if click.is_some() || session.due(now) => {
+                    if stop.load(Ordering::Acquire)
+                        || !process.partial.is_empty() && session.due(now)
+                    {
+                        return;
+                    }
+                    let (current, _) = last_status.as_ref().expect("current snapshot");
+                    if !session.advance(engine, current, click, now) {
+                        return;
+                    }
+                    continue;
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    engine.push_log(
+                        LogLevel::Warn,
+                        "overlay",
+                        format!("Guided overlay disconnected: {err}"),
+                    );
+                    child = None;
+                    retry_at = now + RETRY_DELAY;
+                    continue;
+                }
+            }
+            send_at.min(probe_at).min(now + CLICK_POLL)
         } else {
             probe_at
         };
-        let wake_at = finish_at.map_or(wake_at, |end| wake_at.min(end));
         if !stop.load(Ordering::Acquire) {
             thread::park_timeout(wake_at.saturating_duration_since(Instant::now()));
         }
@@ -163,19 +200,15 @@ struct Message {
 }
 
 impl Message {
-    fn set(&mut self, attempt: u64, prompt: Prompt) -> bool {
-        if self
-            .update
-            .as_ref()
-            .is_some_and(|last| last.prompt == prompt)
-        {
+    fn set(&mut self, attempt: u64, panel: Panel) -> bool {
+        if self.update.as_ref().is_some_and(|last| last.panel == panel) {
             return false;
         }
         let revision = self.update.as_ref().map_or(1, |last| last.revision + 1);
         let update = Update {
             attempt,
             revision,
-            prompt,
+            panel,
         };
         self.line.clear();
         serde_json::to_writer(&mut self.line, &update)
@@ -186,17 +219,22 @@ impl Message {
     }
 }
 
-struct OverlayProcess(Child);
+struct OverlayProcess {
+    child: Child,
+    partial: Vec<u8>,
+}
 
 impl OverlayProcess {
     fn spawn(mut command: Command) -> io::Result<Self> {
-        let process = Self(
-            command
+        let process = Self {
+            child: command
                 .creation_flags(CREATE_NO_WINDOW)
                 .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
                 .spawn()?,
-        );
-        let stdin = process.0.stdin.as_ref().expect("piped stdin");
+            partial: Vec::new(),
+        };
+        let stdin = process.child.stdin.as_ref().expect("piped stdin");
         // SAFETY: the child owns this writable pipe handle throughout the call.
         unsafe {
             SetNamedPipeHandleState(
@@ -210,17 +248,65 @@ impl OverlayProcess {
         Ok(process)
     }
 
-    fn send(&mut self, line: &[u8]) -> io::Result<()> {
-        if let Some(status) = self.0.try_wait()? {
+    fn receive(&mut self, accepts: impl Fn(Click) -> bool) -> io::Result<Option<Click>> {
+        let stdout = self.child.stdout.as_mut().expect("piped stdout");
+        let mut input = [0; 512];
+        let mut click = None;
+        loop {
+            let mut available = 0;
+            // SAFETY: stdout owns the handle and available lives through the call.
+            unsafe {
+                PeekNamedPipe(
+                    HANDLE(stdout.as_raw_handle()),
+                    None,
+                    0,
+                    None,
+                    Some(&mut available),
+                    None,
+                )
+            }
+            .map_err(io::Error::other)?;
+            if available == 0 {
+                break;
+            }
+            let len = input.len().min(available as usize);
+            let read = stdout.read(&mut input[..len])?;
+            if read == 0 {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            for &byte in &input[..read] {
+                if byte == b'\n' {
+                    if let Ok(event) = serde_json::from_slice(&self.partial)
+                        && accepts(event)
+                    {
+                        click = Some(event);
+                    }
+                    self.partial.clear();
+                } else if self.partial.len() < input.len() {
+                    self.partial.push(byte);
+                } else {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+            }
+        }
+        if let Some(status) = self.child.try_wait()? {
             return Err(io::Error::other(format!("exited with {status}")));
         }
-        self.0.stdin.as_mut().expect("piped stdin").write_all(line)
+        Ok(click)
+    }
+
+    fn send(&mut self, line: &[u8]) -> io::Result<()> {
+        self.child
+            .stdin
+            .as_mut()
+            .expect("piped stdin")
+            .write_all(line)
     }
 
     fn wait_for_exit(&mut self, timeout: Duration) -> io::Result<Option<ExitStatus>> {
         let deadline = Instant::now() + timeout;
         loop {
-            let status = self.0.try_wait()?;
+            let status = self.child.try_wait()?;
             if status.is_some() || Instant::now() >= deadline {
                 return Ok(status);
             }
@@ -231,9 +317,9 @@ impl OverlayProcess {
 
 impl Drop for OverlayProcess {
     fn drop(&mut self) {
-        drop(self.0.stdin.take());
+        drop(self.child.stdin.take());
         let grace = Duration::from_millis(200);
-        if !matches!(self.wait_for_exit(grace), Ok(Some(_))) && self.0.kill().is_ok() {
+        if !matches!(self.wait_for_exit(grace), Ok(Some(_))) && self.child.kill().is_ok() {
             let _ = self.wait_for_exit(grace);
         }
     }
@@ -242,6 +328,7 @@ impl Drop for OverlayProcess {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use slimevr_overlay::{Action, Prompt};
 
     #[test]
     fn stalled_reader_cannot_block_overlay_shutdown() {
@@ -261,7 +348,11 @@ mod tests {
         let packet = [b' '; 1024];
         assert!((0..1024).any(|_| child.send(&packet).is_err()));
         assert!(
-            child.0.try_wait().expect("check stalled reader").is_none(),
+            child
+                .child
+                .try_wait()
+                .expect("check stalled reader")
+                .is_none(),
             "write blocked until the reader quit"
         );
     }
@@ -276,8 +367,24 @@ mod tests {
                 let update: Update = serde_json::from_str(&line).expect("decode prompt");
                 assert_eq!(update.attempt, 12);
                 assert_eq!(update.revision, revision);
-                assert_eq!(update.prompt.title, title);
-                assert_eq!(update.prompt.detail, "左\n右");
+                assert_eq!(update.panel.prompt.title, title);
+                assert_eq!(update.panel.prompt.detail, "左\n右");
+                if revision == 2 {
+                    let event = Click {
+                        attempt: 12,
+                        revision,
+                        action: Action::Retry,
+                    };
+                    let mut output = io::stdout().lock();
+                    writeln!(output).unwrap();
+                    let line = serde_json::to_vec(&event).unwrap();
+                    output.write_all(&line[..4]).unwrap();
+                    output.flush().unwrap();
+                    assert_eq!(lines.next().unwrap().unwrap(), "continue");
+                    output.write_all(&line[4..]).unwrap();
+                    writeln!(output).unwrap();
+                    output.flush().unwrap();
+                }
             }
             assert!(lines.next().is_none());
             std::process::exit(42);
@@ -295,18 +402,45 @@ mod tests {
         for title in ["Ready", "Ready", "Retry"] {
             message.set(
                 12,
-                Prompt {
-                    title: title.into(),
-                    detail: "左\n右".into(),
+                Panel {
+                    prompt: Prompt {
+                        title: title.into(),
+                        detail: "左\n右".into(),
+                    },
+                    motion: None,
+                    buttons: vec![],
                 },
             );
             child.send(&message.line).expect("send prompt");
         }
-        drop(child.0.stdin.take());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !child.partial.starts_with(b"{") {
+            assert!(child.receive(|_| true).unwrap().is_none());
+            assert!(Instant::now() < deadline, "missing first half of click");
+            thread::sleep(Duration::from_millis(10));
+        }
+        child.send(b"continue\n").unwrap();
+        loop {
+            if let Some(click) = child.receive(|_| true).unwrap() {
+                assert_eq!(
+                    click,
+                    Click {
+                        attempt: 12,
+                        revision: 2,
+                        action: Action::Retry
+                    }
+                );
+                break;
+            }
+            assert!(Instant::now() < deadline, "missing click");
+            thread::sleep(Duration::from_millis(10));
+        }
+        drop(child.child.stdin.take());
         let status = child
             .wait_for_exit(Duration::from_secs(5))
             .expect("check reader")
             .expect("reader did not receive EOF");
         assert_eq!(status.code(), Some(42));
+        assert!(child.receive(|_| true).is_err());
     }
 }

@@ -1,6 +1,6 @@
 use slimevr_domain::Bone;
 use slimevr_host::{CalibrationStatusSnapshot, StepSwapStatus};
-use slimevr_overlay::Prompt;
+use slimevr_overlay::{Action, Button, Motion, Panel, Prompt};
 use slimevr_solver::{
     ResetLifecycle, StepIssue, StepMotion, StepMountingAlgorithm, StepMountingStatus as Stage,
 };
@@ -30,7 +30,123 @@ pub(crate) fn active(status: &CalibrationStatusSnapshot) -> bool {
         )
 }
 
-pub(crate) fn prompt(status: &CalibrationStatusSnapshot, locale: &str) -> Option<Prompt> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Screen {
+    Guidance,
+    Countdown(Action, u32),
+    Canceled,
+    ResetDone,
+    Error(Action),
+}
+
+pub(crate) fn available(status: &CalibrationStatusSnapshot, action: Action) -> bool {
+    match action {
+        Action::Retry | Action::FullReset => {
+            status.step_has_positional_head
+                && status.step_has_trackers
+                && (action == Action::FullReset || !status.step_mounting_needs_full)
+        }
+        Action::Exit => true,
+        Action::Cancel => false,
+    }
+}
+
+fn label(action: Action) -> &'static str {
+    match action {
+        Action::Retry => "step_mounting-retry",
+        Action::FullReset => "reset-full",
+        Action::Exit => "android-notification-exit",
+        Action::Cancel => "step_mounting-cancel",
+    }
+}
+
+pub(crate) fn panel(
+    status: &CalibrationStatusSnapshot,
+    locale: &str,
+    screen: Screen,
+) -> Option<Panel> {
+    let t = |key: &str| I18N_STORE.1.format(locale, key, &[]);
+    let button = |action| Button {
+        action,
+        label: t(label(action)),
+    };
+    let mut motion = None;
+    let prompt = match screen {
+        Screen::Guidance => {
+            let prompt = prompt(status, locale)?;
+            if active(status)
+                && available(status, Action::FullReset)
+                && status.step_progress.prepare_seconds == 0
+                && matches!(
+                    status.step_mounting_status,
+                    Stage::WaitingForMovement | Stage::NeedMoreMovement
+                )
+            {
+                motion = Some(match status.step_progress.motion {
+                    StepMotion::Stand => Motion::Stand,
+                    StepMotion::Step => Motion::Step,
+                    StepMotion::Bend => Motion::Bend,
+                    StepMotion::Heels => Motion::Heels,
+                    StepMotion::Arms => Motion::Arms,
+                    StepMotion::Lean => Motion::Lean,
+                });
+            }
+            prompt
+        }
+        Screen::Countdown(action, seconds) => {
+            return Some(Panel {
+                prompt: Prompt {
+                    title: I18N_STORE.1.format(
+                        locale,
+                        "step_mounting-countdown",
+                        &[("seconds", Number(seconds.into()))],
+                    ),
+                    detail: t(label(action)),
+                },
+                motion: None,
+                buttons: vec![button(Action::Cancel)],
+            });
+        }
+        Screen::Error(action) => Prompt {
+            title: t(label(action)),
+            detail: t(match action {
+                Action::Retry => "step_mounting-error-start",
+                Action::FullReset => "step_mounting-error-reset",
+                _ => "step_mounting-error-cancel",
+            }),
+        },
+        Screen::Canceled | Screen::ResetDone => Prompt {
+            title: t(if screen == Screen::ResetDone {
+                "reset-full"
+            } else {
+                "step_mounting-title"
+            }),
+            detail: t(if !status.step_has_positional_head {
+                "mounting_method-step-needs_positional_head"
+            } else if !status.step_has_trackers {
+                "reset-error-no_trackers"
+            } else if status.step_mounting_needs_full {
+                "reset-error-mounting-need_full_reset"
+            } else if screen == Screen::ResetDone {
+                "step_mounting-status-DONE"
+            } else {
+                "calibration-mounting-step_canceled"
+            }),
+        },
+    };
+    let buttons = [Action::Retry, Action::FullReset, Action::Exit]
+        .into_iter()
+        .filter(|&action| available(status, action))
+        .map(button)
+        .collect();
+    Some(Panel {
+        prompt,
+        motion,
+        buttons,
+    })
+}
+
+fn prompt(status: &CalibrationStatusSnapshot, locale: &str) -> Option<Prompt> {
     let progress = &status.step_progress;
     if progress.algorithm != StepMountingAlgorithm::Enhanced
         || matches!(
@@ -185,6 +301,70 @@ fn result(status: &CalibrationStatusSnapshot, locale: &str) -> Prompt {
 mod tests {
     use super::*;
     use slimevr_solver::StepProgress;
+
+    #[test]
+    fn guidance_shows_only_actionable_controls_and_current_motion() {
+        let mut s = guided();
+        s.step_progress.motion = StepMotion::Bend;
+        let show = |s: &CalibrationStatusSnapshot| panel(s, "en", Screen::Guidance).unwrap();
+        let live = show(&s);
+        assert_eq!(live.motion, Some(Motion::Bend));
+        assert_eq!(
+            live.buttons
+                .iter()
+                .map(|b| b.label.as_str())
+                .collect::<Vec<_>>(),
+            ["Try again", "Full Reset", "Exit"]
+        );
+        s.step_progress.prepare_seconds = 1;
+        assert_eq!(show(&s).motion, None);
+        s.step_progress.prepare_seconds = 0;
+        s.step_mounting_status = Stage::Recording;
+        assert_eq!(show(&s).motion, None);
+        s.step_mounting_status = Stage::WaitingForMovement;
+        s.step_has_trackers = false;
+        let lost = show(&s);
+        assert_eq!(lost.motion, None);
+        assert_eq!(
+            lost.buttons.iter().map(|b| b.action).collect::<Vec<_>>(),
+            [Action::Exit]
+        );
+        s.step_has_trackers = true;
+        s.step_mounting_needs_full = true;
+        assert_eq!(
+            show(&s)
+                .buttons
+                .iter()
+                .map(|b| b.action)
+                .collect::<Vec<_>>(),
+            [Action::FullReset, Action::Exit]
+        );
+        let pending = panel(&s, "zh-Hans", Screen::Countdown(Action::FullReset, 3)).unwrap();
+        assert_eq!(pending.motion, None);
+        assert_eq!(pending.prompt.title, "保持静止，3 秒后开始");
+        assert_eq!(
+            pending.buttons.iter().map(|b| b.action).collect::<Vec<_>>(),
+            [Action::Cancel]
+        );
+        assert!(
+            panel(&s, "en", Screen::Canceled)
+                .unwrap()
+                .prompt
+                .detail
+                .contains("full reset")
+        );
+        assert_eq!(
+            panel(&s, "en", Screen::Error(Action::Retry))
+                .unwrap()
+                .prompt
+                .detail,
+            "Couldn’t start mounting calibration."
+        );
+        s.step_mounting_needs_full = false;
+        let reset = panel(&s, "en", Screen::ResetDone).unwrap();
+        assert_eq!(reset.prompt.detail, "Done!");
+        assert_eq!(reset.buttons[0].action, Action::Retry);
+    }
 
     fn guided() -> CalibrationStatusSnapshot {
         CalibrationStatusSnapshot {

@@ -1,7 +1,7 @@
 use std::fs::File;
 use std::path::Path;
 
-use slimevr_overlay::Prompt;
+use slimevr_overlay::{Action, Motion, Panel, Prompt};
 use windows::Win32::Graphics::Direct2D::{Common::*, *};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
 use windows::Win32::Graphics::Direct3D11::*;
@@ -11,10 +11,11 @@ use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, IDXGISur
 use windows::core::{Interface, w};
 use windows_numerics::Vector2;
 
-const WIDTH: u32 = 1200;
-const HEIGHT: u32 = 360;
-const TEXT_WIDTH: f32 = WIDTH as f32 - 160.0;
-const TEXT_HEIGHT: f32 = HEIGHT as f32 - 96.0;
+use crate::guide::Guide;
+use crate::pointer::{Cursor, HEIGHT, WIDTH, bounds};
+
+const TEXT_WIDTH: f32 = 1080.0;
+const TEXT_HEIGHT: f32 = 282.0;
 const GAP: f32 = 12.0;
 const TITLE_SIZE: f32 = 64.0;
 const DETAIL_SIZE: f32 = 48.0;
@@ -22,6 +23,8 @@ const DETAIL_SIZE: f32 = 48.0;
 const CANVAS: D2D1_COLOR_F = color(0x21252b, 0.94);
 const PRIMARY: D2D1_COLOR_F = color(0x36d9d9, 1.0);
 const INK: D2D1_COLOR_F = color(0xfff9f2, 1.0);
+const BUTTON: D2D1_COLOR_F = color(0x39414a, 1.0);
+const DARK: D2D1_COLOR_F = color(0x10191c, 1.0);
 
 const fn color(rgb: u32, a: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
@@ -37,6 +40,20 @@ pub(super) struct Renderer {
     context: ID3D11DeviceContext,
     d2d: ID2D1Factory,
     write: IDWriteFactory,
+    frames: Vec<Surface>,
+    guide: Option<Guide>,
+}
+
+struct Surface {
+    target: ID2D1RenderTarget,
+    brush: ID2D1SolidColorBrush,
+    texture: ID3D11Texture2D,
+}
+
+pub(super) struct Scene {
+    text: Layout,
+    motion: Option<Motion>,
+    buttons: Vec<(Action, IDWriteTextLayout, f32)>,
 }
 
 impl Renderer {
@@ -71,12 +88,49 @@ impl Renderer {
                     .map_err(|e| format!("create Direct2D factory: {e}"))?,
                 write: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)
                     .map_err(|e| format!("create DirectWrite factory: {e}"))?,
+                frames: Vec::with_capacity(3),
+                guide: None,
             })
         }
     }
 
-    pub(super) fn draw(&self, prompt: &Prompt) -> Result<ID3D11Texture2D, String> {
-        let text = Layout::fit(&self.write, prompt)?;
+    pub(super) fn prepare(&mut self, panel: &Panel) -> Result<Scene, String> {
+        let text = Layout::fit(&self.write, &panel.prompt, panel.motion.is_some())?;
+        let mut buttons = Vec::with_capacity(panel.buttons.len());
+        for (index, button) in panel.buttons.iter().enumerate() {
+            let [left, _, right, _] = bounds(index, panel.buttons.len());
+            let width = right - left - 32.0;
+            let label = paragraph(
+                &self.write,
+                &button.label,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                44.0,
+                width,
+            )?;
+            let mut height = 0.0;
+            for size in (22..=44).rev().step_by(2) {
+                let (w, h) = measure(&label, 44.0, size as f32 / 44.0)?;
+                if w <= width && h <= 88.0 {
+                    height = h;
+                    break;
+                }
+            }
+            if height == 0.0 {
+                return Err(format!("button label does not fit: {}", button.label));
+            }
+            buttons.push((button.action, label, height));
+        }
+        if panel.motion.is_some() && self.guide.is_none() {
+            self.guide = Some(Guide::new(&self.device)?);
+        }
+        Ok(Scene {
+            text,
+            buttons,
+            motion: panel.motion,
+        })
+    }
+
+    fn surface(&self) -> Result<Surface, String> {
         let texture = self.texture(
             D3D11_USAGE_DEFAULT,
             (D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE).0 as u32,
@@ -94,7 +148,7 @@ impl Renderer {
             dpiY: 96.0,
             ..Default::default()
         };
-        // SAFETY: The target and all its brushes are local to this draw on the renderer thread.
+        // SAFETY: Only the renderer thread uses these surfaces or their brushes.
         unsafe {
             let target = self
                 .d2d
@@ -103,38 +157,127 @@ impl Renderer {
             let brush = target
                 .CreateSolidColorBrush(&CANVAS, None)
                 .map_err(|e| format!("create cue brush: {e}"))?;
-            let top = (HEIGHT as f32 - text.height) * 0.5;
-            let panel = D2D1_ROUNDED_RECT {
-                rect: D2D_RECT_F {
-                    left: 16.0,
-                    top: top - 32.0,
-                    right: WIDTH as f32 - 16.0,
-                    bottom: HEIGHT as f32 - top + 32.0,
-                },
-                radiusX: 32.0,
-                radiusY: 32.0,
-            };
             target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            Ok(Surface {
+                target,
+                brush,
+                texture,
+            })
+        }
+    }
+
+    pub(super) fn draw(
+        &mut self,
+        scene: &Scene,
+        slot: usize,
+        phase: f32,
+        cursor: Cursor,
+    ) -> Result<ID3D11Texture2D, String> {
+        // Advance the ring only after OpenVR has accepted a replacement texture.
+        if slot == self.frames.len() {
+            self.frames.push(self.surface()?);
+        }
+        let Surface {
+            target,
+            brush,
+            texture,
+        } = &self.frames[slot];
+        let text = &scene.text;
+        let plain = scene.buttons.is_empty() && scene.motion.is_none();
+        let center_y = if plain { HEIGHT as f32 / 2.0 } else { 185.0 };
+        let top = center_y - text.height * 0.5;
+        let panel = if plain {
+            rounded(
+                [
+                    216.0,
+                    top - 32.0,
+                    1384.0,
+                    center_y + text.height * 0.5 + 32.0,
+                ],
+                32.0,
+            )
+        } else {
+            rounded([12.0, 10.0, 1588.0, 490.0], 36.0)
+        };
+        // SAFETY: The D2D target is idle before the guide writes the same D3D11 surface.
+        unsafe {
             target.BeginDraw();
             target.Clear(None);
-            target.FillRoundedRectangle(&panel, &brush);
+            brush.SetColor(&CANVAS);
+            target.FillRoundedRectangle(&panel, brush);
             let mut origin = Vector2 {
-                X: (WIDTH as f32 - TEXT_WIDTH) * 0.5,
+                X: (WIDTH as f32 - text.width) * 0.5
+                    + if scene.motion.is_some() { 176.0 } else { 0.0 },
                 Y: top,
             };
             brush.SetColor(&PRIMARY);
-            target.DrawTextLayout(origin, &text.title, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
-            if let Some(detail) = text.detail {
+            target.DrawTextLayout(origin, &text.title, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+            if let Some(detail) = &text.detail {
                 origin.Y += text.title_height + GAP;
                 brush.SetColor(&INK);
-                target.DrawTextLayout(origin, &detail, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                target.DrawTextLayout(origin, detail, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+            }
+            for (index, (action, label, height)) in scene.buttons.iter().enumerate() {
+                let rect @ [left, y, _, bottom] = bounds(index, scene.buttons.len());
+                let shape = rounded(rect, 22.0);
+                let hovering = cursor.hover == Some(index);
+                let primary = matches!(action, Action::Retry | Action::Cancel);
+                brush.SetColor(if hovering && cursor.pressed {
+                    &INK
+                } else if primary {
+                    &PRIMARY
+                } else {
+                    &BUTTON
+                });
+                target.FillRoundedRectangle(&shape, brush);
+                if hovering {
+                    let outline = rounded([left - 7.0, y - 7.0, rect[2] + 7.0, bottom + 7.0], 28.0);
+                    brush.SetColor(&INK);
+                    target.DrawRoundedRectangle(&outline, brush, 5.0, None);
+                }
+                brush.SetColor(if primary || (hovering && cursor.pressed) {
+                    &DARK
+                } else {
+                    &INK
+                });
+                let at = Vector2 {
+                    X: left + 16.0,
+                    Y: (y + bottom - height) * 0.5,
+                };
+                target.DrawTextLayout(at, label, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
             }
             target
                 .EndDraw(None, None)
-                .map_err(|e| format!("draw Guided cue: {e}"))?;
+                .map_err(|e| format!("draw Guided panel: {e}"))?;
+        }
+        if let (Some(motion), Some(guide)) = (scene.motion, &mut self.guide) {
+            guide.draw(&self.context, texture, motion, phase)?;
+        }
+        // SAFETY: Paint the ray tips last so they remain visible over the model.
+        unsafe {
+            if cursor.points.iter().any(Option::is_some) {
+                target.BeginDraw();
+                for [x, y] in cursor.points.into_iter().flatten() {
+                    let tip = D2D1_ELLIPSE {
+                        point: Vector2 {
+                            X: x as f32,
+                            Y: y as f32,
+                        },
+                        radiusX: 12.0,
+                        radiusY: 12.0,
+                    };
+                    brush.SetColor(&INK);
+                    target.FillEllipse(&tip, brush);
+                    brush.SetColor(&DARK);
+                    target.DrawEllipse(&tip, brush, 4.0, None);
+                }
+                target
+                    .EndDraw(None, None)
+                    .map_err(|e| format!("draw controller cursor: {e}"))?;
+            }
             self.context.Flush();
         }
-        Ok(texture)
+        Ok(texture.clone())
     }
 
     fn texture(
@@ -202,20 +345,36 @@ impl Renderer {
     }
 }
 
+fn rounded([left, top, right, bottom]: [f32; 4], radius: f32) -> D2D1_ROUNDED_RECT {
+    D2D1_ROUNDED_RECT {
+        rect: D2D_RECT_F {
+            left,
+            top,
+            right,
+            bottom,
+        },
+        radiusX: radius,
+        radiusY: radius,
+    }
+}
+
 struct Layout {
     title: IDWriteTextLayout,
     detail: Option<IDWriteTextLayout>,
     title_height: f32,
+    width: f32,
     height: f32,
 }
 
 impl Layout {
-    fn fit(write: &IDWriteFactory, prompt: &Prompt) -> Result<Self, String> {
+    fn fit(write: &IDWriteFactory, prompt: &Prompt, with_model: bool) -> Result<Self, String> {
+        let available = if with_model { TEXT_WIDTH } else { 1104.0 };
         let title = paragraph(
             write,
             &prompt.title,
             DWRITE_FONT_WEIGHT_SEMI_BOLD,
             TITLE_SIZE,
+            available,
         )?;
         let detail = (!prompt.detail.is_empty())
             .then(|| {
@@ -224,6 +383,7 @@ impl Layout {
                     &prompt.detail,
                     DWRITE_FONT_WEIGHT_NORMAL,
                     DETAIL_SIZE,
+                    available,
                 )
             })
             .transpose()?;
@@ -237,11 +397,12 @@ impl Layout {
                 }
                 None => (title_width, title_height),
             };
-            if width <= TEXT_WIDTH && height <= TEXT_HEIGHT {
+            if width <= available && height <= TEXT_HEIGHT {
                 return Ok(Self {
                     title,
                     detail,
                     title_height,
+                    width: available,
                     height,
                 });
             }
@@ -255,6 +416,7 @@ fn paragraph(
     text: &str,
     weight: DWRITE_FONT_WEIGHT,
     size: f32,
+    width: f32,
 ) -> Result<IDWriteTextLayout, String> {
     let wide: Vec<_> = text.encode_utf16().collect();
     // SAFETY: DirectWrite copies the UTF-16 slice. The system collection supplies script
@@ -278,7 +440,7 @@ fn paragraph(
             .SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK)
             .map_err(|e| format!("wrap cue text: {e}"))?;
         write
-            .CreateTextLayout(&wide, &format, TEXT_WIDTH, TEXT_HEIGHT)
+            .CreateTextLayout(&wide, &format, width, TEXT_HEIGHT)
             .map_err(|e| format!("lay out cue text: {e}"))
     }
 }
@@ -320,7 +482,7 @@ mod tests {
         // SAFETY: Only DirectWrite is used. All hit-test outputs live through the call.
         unsafe {
             let write = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).unwrap();
-            let layout = Layout::fit(&write, &prompt).unwrap();
+            let layout = Layout::fit(&write, &prompt, true).unwrap();
             let mut hit = DWRITE_HIT_TEST_METRICS::default();
             let (mut x, mut y) = (0.0, 0.0);
             layout

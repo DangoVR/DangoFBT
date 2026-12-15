@@ -1,0 +1,19 @@
+{
+  "action_sets": [{ "name": "/actions/guided", "usage": "single" }],
+  "actions": [
+    { "name": "/actions/guided/in/aim", "type": "pose" },
+    { "name": "/actions/guided/in/click", "type": "boolean" }
+  ],
+  "default_bindings": [
+    { "controller_type": "generic", "binding_url": "generic.json" },
+    { "controller_type": "knuckles", "binding_url": "knuckles.json" },
+    { "controller_type": "oculus_touch", "binding_url": "oculus_touch.json" },
+    { "controller_type": "vive_controller", "binding_url": "vive_controller.json" }
+  ],
+  "localization": [{
+    "language_tag": "en_US",
+    "/actions/guided": "DangoFBT Guided",
+    "/actions/guided/in/aim": "Point at the panel",
+    "/actions/guided/in/click": "Select"
+  }]
+}

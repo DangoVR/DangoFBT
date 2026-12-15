@@ -109,6 +109,9 @@ if (-not (Test-Path -LiteralPath $appDir -PathType Container)) {
 Write-Host "`n== stage SteamVR helpers, tools, and $bundledDriverId OpenVR driver into $appDir" -ForegroundColor Cyan
 Copy-Item -LiteralPath $helperBin -Destination (Join-Path $appDir "$bindingsProviderName.exe") -Force
 Copy-Item -LiteralPath $overlayBin -Destination $appDir -Force
+$inputDir = Join-Path $appDir "input"
+New-Item -ItemType Directory -Path $inputDir -Force | Out-Null
+Copy-Item -Path "crates\slimevr-overlay\resources\input\*.json" -Destination $inputDir -Force
 Copy-Item -LiteralPath "scripts\steamvr-driver.ps1" -Destination (Join-Path $appDir "steamvr-driver.ps1") -Force
 Copy-Item -LiteralPath "scripts\DangoFBT-Tools.cmd" -Destination (Join-Path $appDir "$appName-Tools.cmd") -Force
 

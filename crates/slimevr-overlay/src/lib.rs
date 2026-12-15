@@ -14,10 +14,49 @@ pub struct Prompt {
     pub detail: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Motion {
+    Stand,
+    Step,
+    Bend,
+    Heels,
+    Arms,
+    Lean,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Action {
+    Retry,
+    FullReset,
+    Exit,
+    Cancel,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Button {
+    pub action: Action,
+    pub label: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Panel {
+    pub prompt: Prompt,
+    pub motion: Option<Motion>,
+    pub buttons: Vec<Button>,
+}
+
+/// Only the host can execute a command, and only for the panel the user saw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Click {
+    pub attempt: u64,
+    pub revision: u64,
+    pub action: Action,
+}
+
 /// A heartbeat repeats the current revision without requesting a redraw.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Update {
     pub attempt: u64,
     pub revision: u64,
-    pub prompt: Prompt,
+    pub panel: Panel,
 }
