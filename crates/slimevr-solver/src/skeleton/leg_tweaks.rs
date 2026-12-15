@@ -243,18 +243,14 @@ pub(super) fn foot_attitude(
         let plant_range = 0.10 + 0.10 * squat_lean;
         let t = (sole_height / plant_range).clamp(0.0, 1.0);
         let height_weight = 1.0 - t * t * (3.0 - 2.0 * t);
-        // On the back, an extended leg rests on the heel, not on a flat sole.
+        // An extended leg can rest on its heel even with the torso upright.
         let face_up = -inputs[Bone::UpperChest.index()]
             .rotation
             .rotate_vector(Vector::Z)
             .0[1];
-        let support = remap(
-            face_up,
-            0.55,
-            0.85,
-            1.0,
-            remap(ankle_down, 0.5, 0.75, 0.0, 1.0),
-        );
+        let heel_support =
+            remap(face_up, 0.55, 0.85, 0.0, 1.0).max(remap(-knee_forward_m, 0.10, 0.22, 0.0, 1.0));
+        let support = 1.0 - heel_support * remap(ankle_down, 0.5, 0.75, 1.0, 0.0);
         let ratio =
             support * height_weight * remap(ankle_down, 0.12, 0.32, 0.0, 1.0).max(squat_lean);
         if ratio > 0.0 {
@@ -295,7 +291,11 @@ pub(super) fn separate_feet(
     for [thigh, shin, _] in LEGS {
         let thigh_dir = (bones[thigh.index()].tail - bones[thigh.index()].head).normalize_or_zero();
         let shin_dir = (bones[shin.index()].tail - bones[shin.index()].head).normalize_or_zero();
-        if thigh_dir.0[1] >= -0.5 || shin_dir.0[1] >= -0.5 {
+        if thigh_dir.0[1] >= -0.5
+            || shin_dir.0[1] >= -0.5
+            || super::kinematics::heel_lift_weight(&bones[thigh.index()], &bones[shin.index()])
+                > 0.0
+        {
             return;
         }
     }
@@ -399,7 +399,7 @@ struct LockedFootContact {
 #[derive(Debug)]
 struct SkateContact {
     locked: Option<LockedFootContact>,
-    locking_since: Option<MonoTime>,
+    locking_since: Option<(MonoTime, Position, Vector<BoneSpace>)>,
     unlocking_since: Option<MonoTime>,
     drift_since: Option<MonoTime>,
     offset: Displacement,
@@ -532,7 +532,8 @@ impl SkatingCorrection {
             strength,
         } = frame;
         let time = at.0;
-        let accel_threshold = remap(strength, 0.0, 1.0, 0.5, 1.5);
+        let accel_threshold =
+            remap(strength, 0.0, 0.5, 0.5, 1.3) + remap(strength, 0.5, 1.0, 0.0, 0.2);
         let lock_warmup = remap(strength, 0.0, 1.0, 0.150, 0.080);
         let release_warmup = remap(strength, 0.0, 1.0, 0.030, 0.050);
         let com = center_of_mass(bones);
@@ -626,23 +627,34 @@ impl SkatingCorrection {
             let grounded = if contact.locked.is_some() {
                 sole_height <= SOLE_UNLOCK_HEIGHT && sliding_distance < HOLD_RADIUS
             } else {
-                sole_height <= SOLE_LOCK_HEIGHT
-                    && contact.velocity.length_sq() <= SLIDE_SPEED * SLIDE_SPEED
+                sole_height <= SOLE_LOCK_HEIGHT && !contact.sliding
             };
+            let acceleration = inputs[foot_index].acceleration.length();
             let should_lock = grounded
-                && inputs[foot_index].acceleration.length() <= threshold * hysteresis
+                && acceleration <= threshold * hysteresis
                 && ang_speed <= ANGULAR_VEL_LOCK_THRESHOLD * hysteresis;
 
             if should_lock != contact.locked.is_some() {
                 if should_lock {
-                    let started = *contact.locking_since.get_or_insert(time);
+                    let (started, origin, local) = *contact.locking_since.get_or_insert((
+                        time,
+                        current_world_contact,
+                        foot_contact.local_contact,
+                    ));
                     contact.unlocking_since = None;
-                    if elapsed(time, started) > lock_warmup {
-                        contact.locked = Some(LockedFootContact {
-                            local_contact: foot_contact.local_contact,
-                            world_anchor: current_world_contact + contact.offset,
-                            lateral_reach: reaches[side],
-                        });
+                    let span = elapsed(time, started);
+                    if span > lock_warmup {
+                        // A vibrating sole can exceed slide speed for one sample and return.
+                        let current = position + foot_bone.rotation.rotate_vector(local);
+                        let travel = (current - origin).project_xz();
+                        let limit = SLIDE_SPEED * span;
+                        if travel.length_sq() <= limit * limit {
+                            contact.locked = Some(LockedFootContact {
+                                local_contact: foot_contact.local_contact,
+                                world_anchor: current_world_contact + contact.offset,
+                                lateral_reach: reaches[side],
+                            });
+                        }
                         contact.locking_since = None;
                     }
                 } else {
@@ -650,7 +662,7 @@ impl SkatingCorrection {
                     contact.locking_since = None;
                     let fast_release = sole_height > 0.060
                         || sliding_distance >= MAX_DRAG
-                        || inputs[foot_index].acceleration.length() > threshold * 2.5
+                        || acceleration > threshold * 2.5
                         || ang_speed > ANGULAR_VEL_FAST_RELEASE;
                     let effective_warmup = if fast_release {
                         release_warmup * 0.5
@@ -912,6 +924,70 @@ mod tests {
     }
 
     #[test]
+    fn skating_acquires_vibrating_soles_and_holds_through_sway_at_default_strength() {
+        let geometry = default_geometry();
+        for (strength, jitter) in [(0.5, 0.00015), (0.8, 0.00015), (0.5, 0.0015)] {
+            let mut skating = SkatingCorrection::default();
+            let mut inputs = [InputSample::default(); BONE_COUNT];
+            for ms in (0_u64..=640).step_by(4) {
+                let phase = std::f32::consts::TAU * ms as f32 / 64.0;
+                let sway = ms.saturating_sub(240) as f32 / 400.0;
+                let pose = stance(0.15 * sway, [0.055 * sway + jitter * phase.cos(); 2]);
+                for [_, _, foot] in LEGS {
+                    let input = &mut inputs[foot.index()];
+                    input.acceleration_active = true;
+                    input.acceleration = Vector::X.scale(-1.45 * phase.cos() * (1.0 - sway));
+                }
+                let mut targets = [None; BONE_COUNT];
+                let tick = SkatingFrame {
+                    strength,
+                    dt: 0.004,
+                    ..frame(ms)
+                };
+                skating.apply(&mut targets, &geometry, &inputs, &pose, tick);
+                if ms >= 160 {
+                    for (side, [_, shin, _]) in LEGS.into_iter().enumerate() {
+                        let x = targets[shin.index()].expect("planted sole").0[0];
+                        assert!((x - [-0.1, 0.1][side]).abs() < 0.002, "ms={ms} x={x}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn skating_strength_distinguishes_sustained_acceleration_but_yields_to_slides() {
+        let geometry = default_geometry();
+        let [_, shin, foot] = LEGS[0];
+        for (strength, locks) in [(0.2, false), (0.5, false), (0.8, true)] {
+            let mut skating = SkatingCorrection::default();
+            let mut inputs = [InputSample::default(); BONE_COUNT];
+            inputs[foot.index()].acceleration_active = true;
+            for ms in (0_u64..=800).step_by(4) {
+                let x = ms.saturating_sub(300) as f32 * 0.0001;
+                let pose = stance(0.0, [x, 0.0]);
+                inputs[foot.index()].acceleration =
+                    Vector::X.scale(if ms < 160 { 1.56 } else { 0.0 });
+                let mut targets = [None; BONE_COUNT];
+                let tick = SkatingFrame {
+                    strength,
+                    dt: 0.004,
+                    ..frame(ms)
+                };
+                skating.apply(&mut targets, &geometry, &inputs, &pose, tick);
+                if ms == 156 {
+                    assert_eq!(targets[shin.index()].is_some(), locks);
+                } else if ms == 300 {
+                    assert!(targets[shin.index()].is_some());
+                } else if ms >= 700 {
+                    let raw = pose[shin.index()].tail;
+                    assert!(targets[shin.index()].is_none_or(|p| p.distance(raw) < 0.002));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn skating_holds_both_soles_through_lateral_weight_shifts() {
         let geometry = default_geometry();
         let inputs = [InputSample::default(); BONE_COUNT];
@@ -1074,6 +1150,27 @@ mod tests {
     }
 
     #[test]
+    fn skating_releases_a_seated_extended_leg_even_with_the_heel_on_the_floor() {
+        let geometry = default_geometry();
+        let mut skating = SkatingCorrection::default();
+        let inputs = [InputSample::default(); BONE_COUNT];
+        let mut pose = stance(0.0, [0.0; 2]);
+        let [thigh, shin, _] = LEGS[0];
+        for ms in [0, 120, 124, 260] {
+            if ms >= 124 {
+                let ankle = pose[shin.index()].tail;
+                let segment = Vector::new(0.0, 0.19, 0.41);
+                let knee = ankle + segment;
+                pose[shin.index()] = BoneState::new(knee, ankle, Rotation::IDENTITY);
+                pose[thigh.index()] = BoneState::new(knee + segment, knee, Rotation::IDENTITY);
+            }
+            let mut targets = [None; BONE_COUNT];
+            skating.apply(&mut targets, &geometry, &inputs, &pose, frame(ms));
+            assert_eq!(targets[shin.index()].is_some(), ms == 120);
+        }
+    }
+
+    #[test]
     fn skating_uses_higher_threshold_without_foot_acceleration() {
         let geometry = default_geometry();
         let mut inputs = [InputSample::default(); BONE_COUNT];
@@ -1085,14 +1182,15 @@ mod tests {
             Rotation::IDENTITY,
         );
         pose[shin.index()].tail = Point::new(0.0, 0.07, 0.0);
-        inputs[foot.index()].acceleration = Vector::X.scale(1.15);
+        inputs[foot.index()].acceleration = Vector::X.scale(1.45);
 
         let mut without_accel = SkatingCorrection::default();
         let mut with_accel = SkatingCorrection::default();
-        let mut targets = [None; BONE_COUNT];
         for time in [0, 116] {
+            let mut targets = [None; BONE_COUNT];
             inputs[foot.index()].acceleration_active = false;
             without_accel.apply(&mut targets, &geometry, &inputs, &pose, frame(time));
+            targets = [None; BONE_COUNT];
             inputs[foot.index()].acceleration_active = true;
             with_accel.apply(&mut targets, &geometry, &inputs, &pose, frame(time));
         }

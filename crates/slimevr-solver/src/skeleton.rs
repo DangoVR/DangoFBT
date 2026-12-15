@@ -1206,6 +1206,124 @@ mod tests {
     }
 
     #[test]
+    fn supine_thigh_dips_do_not_reverse_or_spread_the_knees_at_the_extension_limit() {
+        let pitch = |degrees: f32| Orientation::from_axis_angle(Vector::X, degrees.to_radians());
+        for tracked_feet in [false, true] {
+            let mut s = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+            s.set_position(Bone::Head, Point::new(0.0, 0.08, 0.0));
+            for bone in [Bone::Head, Bone::UpperChest, Bone::Hip] {
+                s.set_rotation(bone, pose_time(0), pitch(90.0));
+            }
+            let mut rest = [Point::ORIGIN; 2];
+            let feet = LEGS.map(|[_, _, foot]| s.geometry[foot.index()]);
+            let mut prev = 0.0;
+            for ms in (0_u64..=2000).step_by(4) {
+                let at = pose_time(ms);
+                let phase = std::f32::consts::TAU * ms as f32 / 200.0;
+                let dip = 1.5 * (1.0 - phase.cos());
+                for (side, [thigh, shin, foot]) in LEGS.into_iter().enumerate() {
+                    // Turn the toes out about each leg's own axis, keeping both thighs parallel.
+                    let twist = LocalRotation::from_axis_angle(Vector::Y, [0.44, -0.44][side]);
+                    let motion = if side == 1 || ms >= 400 { dip } else { 0.0 };
+                    s.set_rotation(thigh, at, pitch(86.0 - motion) * twist);
+                    s.set_rotation(shin, at, pitch(85.0) * twist);
+                    if tracked_feet {
+                        s.set_rotation(foot, at, pitch(85.0) * twist);
+                    }
+                }
+                let pose = s.step(at, Duration::from_millis(4));
+                for (side, [thigh, shin, foot]) in LEGS.into_iter().enumerate() {
+                    let upper = pose[thigh.index()];
+                    let knee = upper.tail - upper.head;
+                    let ankle = pose[shin.index()].tail;
+                    if ms == 0 {
+                        rest[side] = ankle;
+                    }
+                    assert!(knee.0[0].abs() < 0.001, "{thigh:?} at {ms}: {knee:?}");
+                    let lateral = (ankle - rest[side]).0[0];
+                    assert!(lateral.abs() < 0.005, "{shin:?} at {ms}: {lateral} m");
+                    let geo = feet[side];
+                    let heel = geo.collider.lowest_contact(&pose[foot.index()], geo.tail);
+                    assert!(heel.min_y >= -0.001, "{foot:?} at {ms}: {}", heel.min_y);
+                    if side == 1 {
+                        let y = knee.0[1];
+                        if ms > 0 {
+                            assert!((y - prev).abs() < 0.003, "knee jump at {ms}: {prev} to {y}");
+                        }
+                        if ms % 200 == 100 {
+                            assert!(y < -0.035, "knee rose during dip at {ms}: {y}");
+                        }
+                        prev = y;
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn seated_heel_contact_preserves_forward_extension_and_intentional_abduction() {
+        for tracked_feet in [false, true] {
+            let mut s = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+            let mut previous_knee = Point::ORIGIN;
+            for ms in (0..=1800).step_by(4) {
+                let at = pose_time(ms);
+                let ramp = |start: f32| ((ms as f32 - start) / 400.0).clamp(0.0, 1.0);
+                let sit = ramp(200.0);
+                let extend = ramp(600.0);
+                let spread = ramp(1200.0);
+                s.set_position(
+                    Bone::Head,
+                    Point::new(0.0, s.eye_height * (1.0 - sit) + 1.09 * sit, 0.0),
+                );
+                for bone in [Bone::Head, Bone::UpperChest, Bone::Hip] {
+                    s.set_rotation(bone, at, Orientation::IDENTITY);
+                }
+                for (sign, [thigh, shin, foot]) in [1.0, -1.0].into_iter().zip(LEGS) {
+                    let heading = Orientation::from_axis_angle(Vector::Y, sign * spread * 0.32);
+                    let leg = |t| {
+                        heading
+                            * LocalRotation::from_axis_angle(Vector::X, t * 66.0_f32.to_radians())
+                            * LocalRotation::from_axis_angle(Vector::Y, sign * 0.44)
+                    };
+                    s.set_rotation(thigh, at, leg(sit));
+                    s.set_rotation(shin, at, leg(extend));
+                    if tracked_feet {
+                        s.set_rotation(foot, at, leg(extend));
+                    }
+                }
+                let pose = s.step(at, Duration::from_millis(4));
+                let knee = pose[Bone::RightUpperLeg.index()].tail;
+                if ms > 600 {
+                    let travel = knee.distance(previous_knee);
+                    assert!(travel < 0.015, "knee jumped {travel} m at {ms} ms");
+                }
+                previous_knee = knee;
+                if (1100..=1200).contains(&ms) || ms >= 1700 {
+                    for (sign, [thigh, shin, foot]) in [-1.0, 1.0].into_iter().zip(LEGS) {
+                        let upper = pose[thigh.index()];
+                        let knee = (upper.tail - upper.head).0[0] * sign;
+                        if !tracked_feet {
+                            let toe_up = pose[foot.index()]
+                                .rotation
+                                .rotate_vector(Vector::Z.scale(-1.0));
+                            assert!(toe_up.0[1] > 0.7, "{foot:?} flattened at {ms}");
+                        }
+                        let ankle = (pose[shin.index()].tail - upper.head).0[0] * sign;
+                        if ms <= 1200 {
+                            assert!(
+                                knee.abs() < 0.002 && ankle.abs() < 0.015,
+                                "{thigh:?}: {knee}, {ankle}"
+                            );
+                        } else {
+                            assert!(knee > 0.10 && ankle > 0.20, "{thigh:?}: {knee}, {ankle}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn skating_lock_releases_knees_and_ankles_after_a_lateral_head_shift() {
         let mut corrected = solver();
         let mut baseline = solver();
