@@ -12,7 +12,15 @@ The Windows uninstaller restores the SlimeVR driver. For manual removal, use `un
 
 Start SteamVR and open DangoFBT. Under **Settings → Resets**, choose **Step mounting → Guided**. Clear space for a step, do a full reset and start mounting calibration. Keep facing forward. The text follows the headset, so you can close the dashboard and minimize DangoFBT. Wait for the movement cue before moving. Guided instructions explain each motion and how to check the result.
 
-Only Guided uses the overlay. It takes no controller input. Cancelling removes the prompt. Results stay visible for five seconds. If the prompt disappears, stop moving and check the desktop before continuing. Losing the overlay does not cancel calibration.
+Only Guided opens the panel. The 3D example plays once and holds a key pose. With Windows animations off, it shows that pose immediately. No controller input is needed to follow the instructions.
+
+Point either controller at a button. Press and release the trigger while the same button is highlighted. Moving off the button cancels the press. The game can also receive the trigger, so use the controls when it is safe to do so.
+
+- **Try again** stops the current attempt and starts a new one after the countdown.
+- **Full Reset** stops the attempt and resets your standing reference after the countdown. Face forward, lower your arms and stand still. Select **Try again** when you are ready to recalibrate.
+- **Exit** cancels a running attempt or dismisses the result. DangoFBT and the game stay open.
+
+The countdown uses your mounting or full reset delay, with a minimum of three seconds. **Cancel** stops the countdown without resuming an interrupted measurement. The results panel closes after 20 seconds. If the prompt disappears during a measurement, stop moving and check the desktop. Losing the overlay does not itself cancel the measurement.
 
 To check placement without starting a calibration, run this in PowerShell from the packaged app folder with SteamVR running. The sample disappears after ten seconds.
 
@@ -21,6 +29,12 @@ To check placement without starting a calibration, run this in PowerShell from t
 ```
 
 For a font and transparency check without SteamVR, use `.\dangofbt-overlay.exe --preview cue.png "DangoFBT" "保持静止"`. This writes a PNG from the same renderer on the default adapter. It does not test headset placement or compositor blending.
+
+To test both hands without changing calibration, pipe a sample panel to `--show`. It prints the selected action and closes on selection or after 30 seconds. Use `--preview cue.png` instead of `--show` to save the key pose without SteamVR.
+
+```powershell
+'{"prompt":{"title":"Controller test","detail":"Point and release the trigger."},"motion":"Step","buttons":[{"action":"Retry","label":"Try again"},{"action":"FullReset","label":"Full Reset"},{"action":"Exit","label":"Exit"}]}' | .\dangofbt-overlay.exe --show
+```
 
 ## Hand and finger tracking
 
