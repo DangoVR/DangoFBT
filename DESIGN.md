@@ -48,6 +48,7 @@ Every state transition uses native NSH transitions/springs and honors system `re
 | Tracker Group / Collapsible expand-collapse | `Collapsible` spring height + chevron rotation | Spring (`damping: 22, stiffness: 260`) | Instant height toggle |
 | Dialog / Sheet / Popover open & dismiss | `Dialog` / `Sheet` detent spring + backdrop fade | `180ms` enter / `140ms` exit | `100ms` opacity fade |
 | Reset Countdown (`Full` / `Yaw` / `Mounting`) | Native `AnimatedValue` ring progress + synced PCM marimba/chime cue | Exact server countdown `ms` | Numeric countdown + progress bar |
+| Finger and toe mounting; glove calibration | Use the mounting countdown for each group. The glove dialog keeps instructions in place during open-hand and fist capture and shows failures next to the retry action. | Shared button, dialog and countdown timing | Static instructions and numeric countdown |
 | Onboarding 17-step wizard progression | `NavStack` / step slide + progress bar interpolation | `220ms` ease-out | Cross-fade `100ms` |
 | Settings Quick Search (`Mod+K`) | `Dialog` scale `0.96 -> 1.0` + fade | `150ms` ease-out | Instant focus |
 | Settings appearance / language selection | Existing `Select` popup motion; update text in place | Control closes without layout animation; keep keyboard focus |

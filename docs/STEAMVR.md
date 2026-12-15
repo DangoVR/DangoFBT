@@ -22,6 +22,16 @@ To check placement without starting a calibration, run this in PowerShell from t
 
 For a font and transparency check without SteamVR, use `.\dangofbt-overlay.exe --preview cue.png "DangoFBT" "保持静止"`. This writes a PNG from the same renderer on the default adapter. It does not test headset placement or compositor blending.
 
+## Hand and finger tracking
+
+Use the bundled driver with an application that reads [SteamVR Skeletal Input](https://github.com/ValveSoftware/openvr/wiki/Hand-Skeleton). Disconnect the controller on the side you want to track. If it reconnects, the glove yields that hand to the controller.
+
+1. Assign a wrist tracker and at least one finger sensor on the same side. Run **Full Reset**. For pose mounting, use **Fingers** within two minutes. **Toes** is a separate action and does not change foot mounting.
+2. Open **Glove calibration** on Home or in VR Mode. Hold your fingers straight through the first countdown, then make a fist for the second. The fit uses the wrist as its reference. Repeat after moving the sensors. Clearing the fit restores the standard finger response.
+3. Turn off controller tracking fallback. In **Settings → Bone Routing → Arms**, enable **SteamVR / Monado** for **Left hand** or **Right hand** and confirm. The fingers follow their hand. Do not enable a separate tracker for each joint.
+
+The bundled driver sends a 31-bone skeleton for each routed hand with live finger data. It estimates missing joints. This does not add finger channels to VRChat OSC.
+
 ## Using VRChat OSC with SteamVR
 
 Leave **Receive avatar information** on and **OSC trackers** off in **Settings → VRChat OSC** to use SteamVR trackers and see VRChat's avatar ID and eye height. Enable OSC in VRChat's Action Menu. If the avatar was already loaded, its ID may not appear until VRChat sends another change event.
