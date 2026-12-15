@@ -7,6 +7,10 @@ use std::time::Duration;
 use slimevr_domain::{BONE_COUNT, Bone, BoneSpace, MonoTime, Point, Rotation, Vector, WorldSpace};
 use slimevr_solver::{AccelerationSample, StepMounting, StepMountingAlgorithm};
 
+#[path = "replay_step/batch.rs"]
+mod batch;
+use batch::{Outcome, Variation};
+
 type Result<T, E = Box<dyn std::error::Error>> = std::result::Result<T, E>;
 
 fn rotation(q: [&str; 4]) -> Result<Rotation<BoneSpace, WorldSpace>> {
@@ -30,7 +34,16 @@ struct Counts {
     max_age: u64,
 }
 
-fn replay(mut input: impl BufRead, mut out: impl Write) -> Result<()> {
+fn replay(input: impl BufRead, out: impl Write) -> Result<()> {
+    simulate(input, out, None, Variation::Baseline).map(drop)
+}
+
+fn simulate(
+    mut input: impl BufRead,
+    mut out: impl Write,
+    mode: Option<StepMountingAlgorithm>,
+    variation: Variation,
+) -> Result<Outcome> {
     let names: BTreeMap<_, _> = Bone::ALL
         .into_iter()
         .map(|b| (format!("{b:?}"), b))
@@ -56,15 +69,19 @@ fn replay(mut input: impl BufRead, mut out: impl Write) -> Result<()> {
     if selected.is_empty() {
         return Err("missing selected trackers".into());
     }
+    let algorithm = mode.unwrap_or(algorithm);
     let mut step = StepMounting::default();
     step.start_with_trackers(
-        MonoTime::from_elapsed(Duration::from_nanos(start)),
+        variation.time(start, false),
         algorithm,
         selected.iter().map(|&b| (b, b as u64)),
     );
     writeln!(out, "Attempt {attempt} · {algorithm:?} · elapsed seconds")?;
     let mut stats = [Counts::default(); BONE_COUNT];
     let mut ended = false;
+    let mut incomplete = Some("MissingEnd");
+    let mut elapsed = 0;
+    let mut extra = 0;
     let mut row = 1;
     let mut prev = (step.status(), step.progress());
     loop {
@@ -83,12 +100,15 @@ fn replay(mut input: impl BufRead, mut out: impl Write) -> Result<()> {
         match kind {
             "#raw" => continue,
             "end" => {
-                if second != "complete" {
-                    return Err("truncated recording: no complete replay possible".into());
-                }
+                incomplete = match second {
+                    "complete" => None,
+                    "truncated" if mode.is_some() => Some("Truncated"),
+                    _ => return Err("truncated recording: no complete replay possible".into()),
+                };
                 let live = next()?;
                 if live == "None" {
-                    step.cancel()
+                    incomplete = incomplete.or(Some("Canceled"));
+                    step.cancel();
                 }
                 writeln!(
                     out,
@@ -110,7 +130,7 @@ fn replay(mut input: impl BufRead, mut out: impl Write) -> Result<()> {
             _ => {}
         }
         let ns: u64 = second.parse()?;
-        let at = MonoTime::from_elapsed(Duration::from_nanos(ns));
+        let at = variation.time(ns, kind == "head");
         let seconds = (i128::from(ns) - i128::from(start)) as f64 * 1e-9;
         match kind {
             "raw" => {
@@ -155,6 +175,10 @@ fn replay(mut input: impl BufRead, mut out: impl Write) -> Result<()> {
                 let b = bone(next()?)?;
                 let acceleration =
                     Vector::new(next()?.parse()?, next()?.parse()?, next()?.parse()?);
+                let acceleration = match variation {
+                    Variation::AccelScale(scale) => acceleration.scale(scale),
+                    _ => acceleration,
+                };
                 step.observe_tracker_acceleration(
                     b as u64,
                     AccelerationSample { at, acceleration },
@@ -179,6 +203,14 @@ fn replay(mut input: impl BufRead, mut out: impl Write) -> Result<()> {
             _ => return Err(format!("unknown event on line {row}: {kind}").into()),
         }
         let now = (step.status(), step.progress());
+        if batch::active(prev.0) {
+            elapsed = elapsed.max(ns.saturating_sub(start));
+            if now.0 == slimevr_solver::StepMountingStatus::NeedMoreMovement
+                && (prev.1.motion, prev.1.retry) != (now.1.motion, now.1.retry)
+            {
+                extra += 1;
+            }
+        }
         if now != prev {
             let (status, p) = now;
             write!(
@@ -190,11 +222,25 @@ fn replay(mut input: impl BufRead, mut out: impl Write) -> Result<()> {
                 if let Some(issue) = p.bones[b.index()] {
                     write!(out, " {b:?}={issue:?}")?;
                 }
+                if p.reversed[b.index()] {
+                    write!(out, " reversed={b:?}")?;
+                }
             }
             writeln!(out)?;
             prev = now;
         }
     }
+    let outcome = Outcome {
+        selected,
+        step,
+        incomplete,
+        elapsed: Duration::from_nanos(elapsed),
+        extra,
+    };
+    if mode.is_some() {
+        return Ok(outcome);
+    }
+    let step = &outcome.step;
     if !ended {
         return Err("incomplete recording: missing end row".into());
     }
@@ -203,7 +249,7 @@ fn replay(mut input: impl BufRead, mut out: impl Write) -> Result<()> {
         "Replay fit: {:?} (before live device availability checks)",
         step.status()
     )?;
-    for b in std::iter::once(Bone::Head).chain(selected) {
+    for b in std::iter::once(Bone::Head).chain(outcome.selected.iter().copied()) {
         let s = stats[b.index()];
         write!(
             out,
@@ -216,15 +262,14 @@ fn replay(mut input: impl BufRead, mut out: impl Write) -> Result<()> {
             s.longest_interval as f64 / 1e6,
             s.max_age as f64 / 1e6
         )?;
-        if let Some(fit) = step.result(b) {
-            let [_, y, _, w] = fit.heading_alignment.xyzw();
-            write!(out, " correction={:.2}°", (2.0 * y.atan2(w)).to_degrees())?;
+        if let Some(angle) = outcome.correction(b) {
+            write!(out, " correction={angle:.2}°")?;
         } else if let Some(issue) = step.progress().bones[b.index()] {
             write!(out, " {issue:?}")?;
         }
         writeln!(out)?;
     }
-    Ok(())
+    Ok(outcome)
 }
 
 #[cfg(test)]
@@ -396,8 +441,10 @@ fn rejected_head_stream_replays_from_the_host_file() {
 }
 
 fn main() -> Result<()> {
-    let path = std::env::args_os()
-        .nth(1)
-        .ok_or("usage: replay_step <recording.tsv>")?;
+    let mut args = std::env::args_os().skip(1);
+    let path = args.next().ok_or("usage: replay_step <recording.tsv>")?;
+    if path == "--batch" {
+        return batch::run(args, io::stdout().lock());
+    }
     replay(BufReader::new(File::open(path)?), io::stdout().lock())
 }
