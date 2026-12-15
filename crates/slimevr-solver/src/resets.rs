@@ -259,6 +259,11 @@ impl ResetsManager {
         {
             return NeedsFullReset;
         }
+        if let Some(parts) = mounting_parts(kind)
+            && !trackers.iter().any(|tracker| targeted_imu(tracker, parts))
+        {
+            return NoTrackers;
+        }
         if matches!(kind, ResetKind::MountingStep) {
             if !trackers.iter().any(|t| {
                 t.bone == Some(Bone::Head)
@@ -503,6 +508,17 @@ impl ResetsManager {
             })
             .max_by_key(|(_, t)| (t.calibration.reliable_reference, reference_priority(t.bone)))
             .map(|(index, _)| index);
+        if let Some(parts) = mounting_parts(kind) {
+            // A group uses the existing reference frame, even if the reference itself is an IMU.
+            let rotation = reference.map_or(Basis::IDENTITY, |index| {
+                let t = &trackers[index];
+                t.calibration.calibrated(t.raw, 0.0).into_space()
+            });
+            for tracker in trackers.iter_mut().filter(|t| targeted_imu(t, parts)) {
+                reset_tracker(tracker, Some(rotation), kind, self.options, at, 0.0);
+            }
+            return;
+        }
         let rotation = if let Some(index) = reference {
             let tracker = &mut trackers[index];
             let old = tracker.calibration.heading_correction;
@@ -516,7 +532,7 @@ impl ResetsManager {
                 .then(|| tracker.calibration.heading_correction * old.inverse());
             if let Some(delta) = delta {
                 for (other, tracker) in trackers.iter_mut().enumerate() {
-                    if other != index {
+                    if other != index && included(tracker.bone, kind, self.options.mounting_feet) {
                         tracker.calibration.heading_correction =
                             tracker.calibration.heading_correction * delta;
                         tracker.calibration.heading_alignment =
@@ -1195,12 +1211,23 @@ fn reference_priority(bone: Option<Bone>) -> i8 {
     }
 }
 
+fn mounting_parts(kind: &ResetKind) -> Option<&[Bone]> {
+    match kind {
+        ResetKind::MountingPose { parts: Some(parts) } if !parts.is_empty() => Some(parts),
+        _ => None,
+    }
+}
+
+fn targeted_imu(tracker: &ResetTracker, parts: &[Bone]) -> bool {
+    tracker.position.is_none()
+        && !tracker.calibration.reliable_reference
+        && tracker.status == TrackerStatus::Active(ActiveStatus::Ok)
+        && tracker.bone.is_some_and(|bone| parts.contains(&bone))
+}
+
 fn included(bone: Option<Bone>, kind: &ResetKind, mounting_feet: bool) -> bool {
-    let ResetKind::MountingPose { parts } = kind else {
+    if !matches!(kind, ResetKind::MountingPose { .. }) {
         return true;
-    };
-    if let Some(parts) = parts.as_deref().filter(|parts| !parts.is_empty()) {
-        return bone.is_some_and(|bone| parts.contains(&bone));
     }
     match bone {
         Some(Bone::LeftFoot | Bone::RightFoot) => mounting_feet,
@@ -1567,6 +1594,42 @@ mod tests {
         manager.apply(at(3), &ResetKind::ClearMounting, &mut trackers);
         assert_eq!(trackers[0].calibration.heading_alignment, Basis::IDENTITY);
         assert_eq!(trackers[1].calibration.heading_alignment, yaw(0.8));
+    }
+
+    #[test]
+    fn finger_mounting_reads_the_positional_reference_without_realigning_it_or_other_bones() {
+        let mut manager = ResetsManager::default();
+        let mut trackers = [
+            tracker(Bone::LeftHand, yaw(0.7)),
+            tracker(Bone::Hip, yaw(-0.4)),
+            tracker(Bone::LeftIndexProximal, Basis::IDENTITY),
+            tracker(Bone::RightIndexProximal, Basis::IDENTITY),
+        ];
+        trackers[0].position = Some(Point::ORIGIN);
+        manager.apply(at(0), &ResetKind::Full, &mut trackers);
+        let before = trackers;
+        trackers[0].raw = RawRotation::from_wire_xyzw(Basis::from_euler_yxz(0.5, 0.3, 0.0).xyzw());
+        trackers[3].status = TrackerStatus::Active(ActiveStatus::TimedOut);
+        let kind = ResetKind::MountingPose {
+            parts: Some(Box::new([
+                Bone::LeftIndexProximal,
+                Bone::RightIndexProximal,
+            ])),
+        };
+        assert_eq!(
+            manager.apply(at(2), &kind, &mut trackers),
+            ResetAvailability::Available
+        );
+        assert!(trackers[2].mounting_applied);
+        for index in [0, 1, 3] {
+            assert_eq!(trackers[index].calibration, before[index].calibration);
+            assert!(!trackers[index].mounting_applied);
+        }
+        trackers[2].status = TrackerStatus::Disconnected;
+        assert_eq!(
+            manager.apply(at(3), &kind, &mut trackers),
+            ResetAvailability::NoTrackers
+        );
     }
 
     #[test]

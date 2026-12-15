@@ -302,6 +302,270 @@ fn mounting_angle_updates_without_samples_and_expires_on_clear_or_reassignment()
 }
 
 #[test]
+fn digit_mounting_keeps_fingers_toes_and_body_separate_after_full_and_yaw() {
+    use slimevr_state::PersistentSnapshot;
+
+    const FINGERS: [Bone; 6] = [
+        Bone::LeftThumbMetacarpal,
+        Bone::LeftIndexIntermediate,
+        Bone::LeftLittleDistal,
+        Bone::RightThumbDistal,
+        Bone::RightMiddleProximal,
+        Bone::RightRingIntermediate,
+    ];
+    const TOES: [Bone; 4] = [
+        Bone::LeftBigToe,
+        Bone::LeftLittleToe,
+        Bone::RightBigToe,
+        Bone::RightIndexToe,
+    ];
+    const BODY: [Bone; 4] = [
+        Bone::LeftHand,
+        Bone::RightHand,
+        Bone::LeftFoot,
+        Bone::RightFoot,
+    ];
+    let bones = || FINGERS.into_iter().chain(TOES).chain(BODY);
+    let fixed = |bone| matches!(bone, Bone::RightRingIntermediate | Bone::LeftLittleToe);
+    let id = |bone: Bone| HardwareTrackerId::HidRadioV3 {
+        hardware_id: [bone.index() as u8; 8],
+    };
+    let ch = |bone: Bone| {
+        channel(
+            if BODY.contains(&bone) { 2 } else { 1 },
+            bone.index() as u16,
+        )
+    };
+    let settings = SettingsProfile::from_json(
+        r#"{"resetsConfig":{"saveMountingReset":true,"resetMountingFeet":true}}"#,
+    )
+    .unwrap();
+    let initial = PersistentSnapshot::from_profiles(
+        slimevr_domain::Revision(0),
+        Default::default(),
+        settings,
+        Default::default(),
+        Default::default(),
+    );
+    let mut core = TrackingCore::with_snapshot(
+        SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]),
+        &initial,
+    );
+    let mut ring = AdmissionRing::new(64, 8);
+    let mut out = Collect::default();
+    admit(
+        &mut ring,
+        0,
+        open(ch(Bone::LeftThumbMetacarpal), TransportOrigin::HidV3),
+    );
+    admit(
+        &mut ring,
+        0,
+        open(ch(Bone::LeftHand), TransportOrigin::HidV3),
+    );
+    for bone in bones() {
+        admit(&mut ring, 0, registered(ch(bone), id(bone), None));
+    }
+    core.advance(ring.seal(ms(0)), &mut out);
+    let overview = core.project_overview();
+    let epoch = overview.profile_epoch;
+    for bone in bones() {
+        let identity = TrackerIdentity::Persistent(id(bone));
+        let tracker = overview
+            .trackers
+            .iter()
+            .find(|row| row.identity == identity)
+            .unwrap()
+            .key;
+        let ticket = 2 * bone.index() as u64;
+        admit(
+            &mut ring,
+            1,
+            command(
+                ticket,
+                Command::AssignTracker {
+                    tracker,
+                    epoch,
+                    bone: Some(bone),
+                },
+            ),
+        );
+        if fixed(bone) {
+            admit(
+                &mut ring,
+                1,
+                command(
+                    ticket + 1,
+                    Command::ManualMountingAtEpoch {
+                        tracker,
+                        epoch,
+                        mounting: Rotation::from_euler_yxz(0.0, 0.37, 0.0),
+                        fixed: true,
+                    },
+                ),
+            );
+        }
+    }
+    core.advance(ring.seal(ms(1)), &mut out);
+
+    let mut reset = |at, rotation, kind| {
+        out.effects.clear();
+        for bone in bones() {
+            admit(
+                &mut ring,
+                at,
+                sample_pose(ch(bone), at, Some(rotation), None),
+            );
+        }
+        admit(&mut ring, at, command(at, Command::Reset(kind)));
+        core.advance(ring.seal(ms(at)), &mut out);
+        let mut reply = None;
+        let mut saved = None;
+        for effect in out.effects.drain(..) {
+            match effect {
+                EngineEffect::CommandReply { result, .. } => reply = Some(result),
+                EngineEffect::ScheduleSave { snapshot, .. } => saved = Some(snapshot),
+                _ => {}
+            }
+        }
+        (reply.unwrap(), saved)
+    };
+    let changed = |a: [f32; 4], b: [f32; 4]| {
+        a.into_iter().zip(b).map(|(x, y)| x * y).sum::<f32>().abs() < 0.9999
+    };
+    let (reply, full) = reset(
+        200,
+        Rotation::from_euler_yxz(0.2, 0.3, 0.0),
+        ResetKind::Full,
+    );
+    reply.unwrap();
+    let full = full.unwrap();
+    let (reply, yaw) = reset(210, Rotation::from_euler_yxz(0.2, 0.9, 0.0), ResetKind::Yaw);
+    reply.unwrap();
+    let mut previous = yaw.unwrap();
+    for bone in bones() {
+        let before = full.devices().tracker(&id(bone)).unwrap();
+        let after = previous.devices().tracker(&id(bone)).unwrap();
+        assert_eq!(before.body_part, Some(bone));
+        assert_eq!(before.mounting_fixed, fixed(bone), "{bone:?}");
+        assert!(
+            changed(before.full_reset_attitude.unwrap(), [0.0, 0.0, 0.0, 1.0]),
+            "{bone:?}"
+        );
+        assert_eq!(
+            after.full_reset_attitude, before.full_reset_attitude,
+            "{bone:?}"
+        );
+        assert!(
+            changed(
+                after.heading_correction.unwrap(),
+                before.heading_correction.unwrap()
+            ),
+            "{bone:?}"
+        );
+    }
+
+    for (at, roll, parts, selected) in [
+        (220, 0.3, None, BODY.as_slice()),
+        (230, -0.4, Some(FINGERS.as_slice()), FINGERS.as_slice()),
+        (240, 0.6, Some(TOES.as_slice()), TOES.as_slice()),
+        (250, -0.7, None, BODY.as_slice()),
+    ] {
+        let (reply, saved) = reset(
+            at,
+            Rotation::from_euler_yxz(0.7, 0.9, roll),
+            ResetKind::MountingPose {
+                parts: parts.map(Box::from),
+            },
+        );
+        reply.unwrap();
+        let saved = saved.unwrap();
+        for bone in bones() {
+            let before = previous.devices().tracker(&id(bone)).unwrap();
+            let after = saved.devices().tracker(&id(bone)).unwrap();
+            if selected.contains(&bone) && !fixed(bone) {
+                let alignment = after.mounting_reset_orientation.unwrap();
+                assert!(
+                    changed(
+                        alignment,
+                        before
+                            .mounting_reset_orientation
+                            .unwrap_or(before.mounting_orientation)
+                    ),
+                    "at {at}: {bone:?}"
+                );
+            } else {
+                assert_eq!(after, before, "at {at}: {bone:?}");
+            }
+        }
+        previous = saved;
+    }
+
+    for (at, bone) in [
+        (260, Bone::RightRingIntermediate),
+        (270, Bone::LeftLittleToe),
+        (280, Bone::LeftThumbProximal),
+        (290, Bone::RightLittleToe),
+    ] {
+        let (reply, saved) = reset(
+            at,
+            Rotation::from_euler_yxz(0.4, 0.9, -0.2),
+            ResetKind::MountingPose {
+                parts: Some(Box::new([bone])),
+            },
+        );
+        assert!(
+            matches!(reply, Err(CommandError::Precondition("no active trackers"))),
+            "{bone:?}"
+        );
+        assert!(saved.is_none());
+    }
+
+    for (at, parts) in [(120_200, FINGERS.as_slice()), (120_210, TOES.as_slice())] {
+        let (reply, saved) = reset(
+            at,
+            Rotation::from_euler_yxz(0.4, 0.9, -0.2),
+            ResetKind::MountingPose {
+                parts: Some(Box::from(parts)),
+            },
+        );
+        assert!(matches!(
+            reply,
+            Err(CommandError::Precondition("full reset required"))
+        ));
+        assert!(saved.is_none());
+    }
+
+    let (reply, _) = reset(120_220, Rotation::IDENTITY, ResetKind::Full);
+    reply.unwrap();
+    admit(&mut ring, 120_221, close(ch(Bone::LeftThumbMetacarpal)));
+    for (at, parts) in [(120_222, FINGERS.as_slice()), (120_223, TOES.as_slice())] {
+        out.effects.clear();
+        admit(
+            &mut ring,
+            at,
+            command(
+                at,
+                Command::Reset(ResetKind::MountingPose {
+                    parts: Some(Box::from(parts)),
+                }),
+            ),
+        );
+        core.advance(ring.seal(ms(at)), &mut out);
+        assert!(
+            out.effects.iter().any(|effect| matches!(
+                effect,
+                EngineEffect::CommandReply {
+                    result: Err(CommandError::Precondition("no active trackers")),
+                    ..
+                }
+            )),
+            "{parts:?}"
+        );
+    }
+}
+
+#[test]
 fn fixed_foot_keeps_manual_mounting_across_mixed_resets() {
     use crate::StepEvent;
     use slimevr_solver::ResetLifecycle;
