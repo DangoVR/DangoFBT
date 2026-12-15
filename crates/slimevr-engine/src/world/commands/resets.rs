@@ -283,7 +283,7 @@ impl World {
                 continue;
             }
             if matches!(kind, ResetKind::Full | ResetKind::MountingStep) {
-                let eligible = super::super::step_mounting::fresh_rotation(input, at)
+                let eligible = self.reset_rotation_available(row, input, at, request)
                     || (request.is_none()
                         && input.position.is_none()
                         && row.assigned_bone.is_some_and(|bone| {

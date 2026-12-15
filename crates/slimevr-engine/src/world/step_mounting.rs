@@ -2,14 +2,16 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use slimevr_domain::{
-    BONE_COUNT, Bone, BoneSpace, MonoTime, Point, PoseTime, RawRotation, RawSample, Rotation,
-    SensorSpace, TrackerKey, TrackingSpace, TransportOrigin, Vector, WorldSpace,
+    BONE_COUNT, Bone, BoneSpace, FusionRestState, MonoTime, Point, PoseTime, RawRotation,
+    RawSample, ResetKind, Rotation, SensorSpace, TrackerKey, TrackingSpace, TransportOrigin,
+    Vector, WorldSpace,
 };
 use slimevr_solver::{
     AccelerationSample, ResetLifecycle, StepMotion, StepMountingAlgorithm, StepMountingStatus,
     StepProgress,
 };
 
+use super::timed_history::MAX_STATIONARY_HOLD;
 use super::tracker_input::TrackerInput;
 use super::{OK, World, tracker_key_id};
 
@@ -100,13 +102,16 @@ fn fresh(at: MonoTime, stamp: MonoTime) -> bool {
         .is_some_and(|age| age <= MAX_SENSOR_AGE)
 }
 
-pub(super) fn fresh_rotation(input: &TrackerInput, at: MonoTime) -> bool {
-    input
-        .last_rotation_at
-        .is_some_and(|stamp| fresh(at, stamp.0))
+fn rotation_within(input: &TrackerInput, at: MonoTime, limit: Duration) -> bool {
+    let recent = |stamp| at.checked_since(stamp).is_some_and(|age| age <= limit);
+    input.last_rotation_at.is_some_and(|stamp| recent(stamp.0))
         && input.raw.is_some_and(|(stamp, raw)| {
-            fresh(at, stamp.0) && raw.attitude().xyzw().iter().all(|v| v.is_finite())
+            recent(stamp.0) && raw.attitude().xyzw().iter().all(|v| v.is_finite())
         })
+}
+
+pub(super) fn fresh_rotation(input: &TrackerInput, at: MonoTime) -> bool {
+    rotation_within(input, at, MAX_SENSOR_AGE)
 }
 
 pub(super) fn fresh_position(input: &TrackerInput, at: MonoTime) -> bool {
@@ -188,16 +193,71 @@ impl World {
         })
     }
 
+    pub(super) fn reset_rotation_available(
+        &self,
+        row: &slimevr_state::TrackerSummary,
+        input: &TrackerInput,
+        at: MonoTime,
+        request: Option<&ResetKind>,
+    ) -> bool {
+        if fresh_rotation(input, at) {
+            return true;
+        }
+        let Some(bone) = row.assigned_bone else {
+            return false;
+        };
+        if bone == Bone::Head
+            || input.position.is_some()
+            || !matches!(
+                input.origin,
+                TransportOrigin::HidLegacy | TransportOrigin::HidV3
+            )
+            || !rotation_within(input, at, MAX_STATIONARY_HOLD)
+        {
+            return false;
+        }
+        let fw = &row.firmware_state;
+        let resting = match fw.fusion_rest {
+            Some((FusionRestState::NotRestDetected, _)) => false,
+            Some((FusionRestState::RestDetected, _)) if fw.tracker_rest.is_none() => true,
+            _ => input.firmware_resting(),
+        };
+        let resets = &self.calibration.resets;
+        match request {
+            Some(ResetKind::Full) => resting,
+            Some(ResetKind::MountingStep) => {
+                // Guided selects identities here. Only later packets enter the fit.
+                resets.options.step_mounting_algorithm == StepMountingAlgorithm::Enhanced
+                    && (resting
+                        || resets.has_step_baseline(
+                            tracker_key_id(row.key),
+                            bone,
+                            input.calibration,
+                        ))
+            }
+            None => {
+                resting
+                    && resets.step_mounting.progress().algorithm == StepMountingAlgorithm::Enhanced
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn step_has_trackers(&self, at: MonoTime) -> bool {
         self.trackers.iter().any(|row| {
             row.assigned_bone.is_some()
                 && !row.mounting_fixed
                 && row.status == OK
                 && !row.fallback_active
-                && self
-                    .inputs
-                    .get(&row.key)
-                    .is_some_and(|input| input.position.is_none() && fresh_rotation(input, at))
+                && self.inputs.get(&row.key).is_some_and(|input| {
+                    input.position.is_none()
+                        && self.reset_rotation_available(
+                            row,
+                            input,
+                            at,
+                            Some(&ResetKind::MountingStep),
+                        )
+                })
         })
     }
 
@@ -215,7 +275,7 @@ impl World {
             row.mounting_fixed
                 || input.position.is_some()
                 || row.status != OK
-                || !fresh_rotation(input, at)
+                || !self.reset_rotation_available(row, input, at, Some(&ResetKind::MountingStep))
                 || self.calibration.resets.has_step_baseline(
                     tracker_key_id(row.key),
                     bone,

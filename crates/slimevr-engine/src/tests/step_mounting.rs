@@ -1,6 +1,9 @@
 use super::*;
 use crate::{StepEvent, StepGap};
-use slimevr_domain::{Point, TrackerKey};
+use slimevr_domain::{
+    FusionBackend, FusionRestState, Point, TrackerEventSource, TrackerFirmwareEvent,
+    TrackerFirmwareEventKind, TrackerKey, TrackerRestDetail, TrackerRestState,
+};
 use slimevr_solver::{ResetLifecycle, StepIssue, StepMotion, StepMountingStatus};
 use slimevr_state::{DevicesConfig, GlobalConfig, PersistentSnapshot, UserProfile};
 
@@ -39,6 +42,29 @@ fn input(
             mag_ut: None,
         },
     })
+}
+
+fn firmware(t: u64, kind: TrackerFirmwareEventKind) -> WorldInput {
+    WorldInput::Ingress(IngressEvent::TrackerEvent {
+        channel: channel(2, 0),
+        captured_at: CaptureTime(ms(t)),
+        event: TrackerFirmwareEvent {
+            source: TrackerEventSource::Tracker,
+            boot_nonce: 1,
+            event_seq: t as u16,
+            kind,
+        },
+    })
+}
+
+fn rest(t: u64, state: TrackerRestState) -> WorldInput {
+    firmware(
+        t,
+        TrackerFirmwareEventKind::TrackerRest {
+            state,
+            detail: TrackerRestDetail::Observed,
+        },
+    )
 }
 
 fn smooth_step(t: f32) -> (f32, f32) {
@@ -857,6 +883,15 @@ fn reliable_already_aligned_candidate_completes_mounting() {
 
 #[test]
 fn partial_step_commits_only_reliable_wearables_and_preserves_the_other_mounting() {
+    partial_step_with_quiet_chest(300);
+}
+
+#[test]
+fn guided_step_applies_a_ready_fit_while_a_resting_hid_reports_at_one_hz() {
+    partial_step_with_quiet_chest(1000);
+}
+
+fn partial_step_with_quiet_chest(interval: u64) {
     let mut rig = Rig::new(-0.55, 0.0, 0.2);
     let weak = channel(3, 0);
     let id = HardwareTrackerId::HidRadioV3 {
@@ -915,7 +950,16 @@ fn partial_step_commits_only_reliable_wearables_and_preserves_the_other_mounting
         let step = rig.core.calibration_status().step_progress;
         if step.motion == StepMotion::Lean && step.prepare_seconds == 0 {
             let start = *recovery[usize::from(step.retry)].get_or_insert(t);
-            if (t - start) % 300 == 20 {
+            if interval == 1000 && t == start {
+                rig.advance(
+                    t,
+                    [
+                        rig.head(t, 0.6),
+                        sample(weak, t, 0.0),
+                        rest(t, TrackerRestState::Rest),
+                    ],
+                );
+            } else if (t - start) % interval == 20 {
                 last_chest = t;
                 rig.frame(t, false, Some(weak));
             } else {
@@ -925,7 +969,12 @@ fn partial_step_commits_only_reliable_wearables_and_preserves_the_other_mounting
             rig.frame(t, false, Some(weak));
         }
         if rig.core.calibration_status().step_mounting_lifecycle != ResetLifecycle::Running {
-            assert!((201..=400).contains(&(t - last_chest)));
+            let expected_age = if interval == 1000 {
+                401..=1000
+            } else {
+                201..=400
+            };
+            assert!(expected_age.contains(&(t - last_chest)));
             break;
         }
     }
@@ -1021,6 +1070,122 @@ fn cancellation_manual_assignment_and_base_reset_never_commit_step_candidates() 
             assert_eq!(rig.core.project_overview().last_reset, feedback);
         }
     }
+}
+
+#[test]
+fn guided_step_selects_a_quiet_foot_between_reports_without_replaying_its_pose() {
+    select_foot_between_reports(TrackerRestState::Rest);
+}
+
+#[test]
+fn guided_step_waits_for_new_poses_after_a_baselined_foot_starts_moving() {
+    select_foot_between_reports(TrackerRestState::NotRest);
+}
+
+fn select_foot_between_reports(state: TrackerRestState) {
+    let mut rig = Rig::new(0.0, 0.0, 0.2);
+    let foot = channel(2, 0);
+    rig.advance(
+        5,
+        [
+            command(40, Command::CancelStepMounting),
+            command(
+                41,
+                Command::AssignTracker {
+                    tracker: rig.chest,
+                    bone: Some(Bone::RightFoot),
+                    epoch: ProfileEpoch(0),
+                },
+            ),
+            rig.head(5, 0.0),
+            sample(foot, 5, 0.0),
+            rest(5, TrackerRestState::Rest),
+        ],
+    );
+    rig.core.take_step_recording().unwrap();
+    rig.advance(
+        714,
+        [
+            rig.head(714, 0.0),
+            command(42, Command::Reset(ResetKind::Full)),
+        ],
+    );
+    rig.advance(1007, [rig.head(1007, 0.0), rest(1007, state)]);
+    let status = rig.core.calibration_status();
+    assert!(status.step_has_trackers);
+    assert!(!status.step_mounting_needs_full);
+    rig.advance(1008, [command(43, Command::Reset(ResetKind::MountingStep))]);
+    assert_eq!(
+        rig.core.calibration_status().step_progress.bones[Bone::RightFoot.index()],
+        Some(StepIssue::Pending)
+    );
+    for t in (1020..=1720).step_by(20) {
+        rig.advance(t, [rig.head(t, 0.0)]);
+    }
+    rig.advance(1721, [sample(foot, 1721, 0.0)]);
+    rig.advance(1722, [command(44, Command::CancelStepMounting)]);
+    let recording = rig.core.take_step_recording().unwrap();
+    assert_eq!(recording.selected, [Bone::RightFoot]);
+    let mut poses = recording.events.iter().filter_map(|event| match event {
+        StepEvent::Pose(at, Bone::RightFoot, _) => Some(*at),
+        _ => None,
+    });
+    assert_eq!(poses.next(), Some(ms(1721)));
+    assert_eq!(poses.next(), None);
+}
+
+#[test]
+fn guided_step_requires_uncontested_hid_rest_to_hold_a_rotation_without_a_baseline() {
+    let mut rig = Rig::new(0.0, 0.0, 0.2);
+    let fusion = |t, state| {
+        firmware(
+            t,
+            TrackerFirmwareEventKind::FusionRest {
+                state,
+                backend: FusionBackend::Vqf,
+            },
+        )
+    };
+    rig.advance(3, [command(40, Command::CancelStepMounting)]);
+    rig.advance(
+        302,
+        [
+            rig.head(302, 0.0),
+            command(41, Command::Reset(ResetKind::Full)),
+        ],
+    );
+    assert!(!rig.core.calibration_status().step_has_trackers);
+    rig.advance(303, [fusion(303, FusionRestState::RestDetected)]);
+    assert!(rig.core.calibration_status().step_has_trackers);
+    assert!(rig.core.calibration_status().step_mounting_needs_full);
+    rig.advance(
+        304,
+        [
+            rest(304, TrackerRestState::NotRest),
+            command(42, Command::Reset(ResetKind::Full)),
+        ],
+    );
+    assert!(!rig.core.calibration_status().step_has_trackers);
+    assert!(!rig.core.calibration_status().step_mounting_needs_full);
+    rig.advance(305, [rest(305, TrackerRestState::Rest)]);
+    rig.advance(306, [fusion(306, FusionRestState::NotRestDetected)]);
+    assert!(!rig.core.calibration_status().step_has_trackers);
+    rig.advance(1501, [fusion(1501, FusionRestState::RestDetected)]);
+    let status = rig.core.calibration_status();
+    assert!(status.step_has_trackers);
+    assert!(!status.step_has_positional_head);
+    rig.advance(1502, [rig.head(1502, 0.0)]);
+    assert!(!rig.core.calibration_status().step_has_trackers);
+    rig.advance(1503, [sample(channel(2, 0), 1503, 0.0)]);
+    rig.advance(
+        2200,
+        [WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+            channel: channel(2, 0),
+            status: TrackerStatus::Active(ActiveStatus::Sleeping),
+            completed_rest_calibration: None,
+        })],
+    );
+    assert!(!rig.core.calibration_status().step_has_trackers);
 }
 
 #[test]
