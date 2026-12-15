@@ -19,22 +19,22 @@ export function boneSide(bone: Bone): Side | undefined {
 function point(bone: Bone, x: number, y: number): Hotspot { return { bone, x, y }; }
 
 const center: readonly Region[] = [
-  { id: "head", label: "body_part-HEAD", points: [point("Head", 82, 68), point("Neck", 82, 112)] },
+  { id: "head", label: "body_part-HEAD", points: [point("Head", 91, 56), point("Neck", 91, 98)] },
   { id: "torso", label: "settings-routing-group-spine", points: [
-    point("UpperChest", 82, 130), point("LowerChest", 82, 148), point("UpperWaist", 82, 166),
-    point("LowerWaist", 82, 184), point("Hip", 82, 200),
+    point("UpperChest", 91, 120), point("LowerChest", 91, 142), point("UpperWaist", 91, 162),
+    point("LowerWaist", 91, 180), point("Hip", 91, 198),
   ] },
 ];
 
 const limbs = (side: Side): readonly Region[] => {
-  const x = (near: number) => side === "Left" ? 163 - near : near;
+  const x = (near: number) => side === "Left" ? 182 - near : near;
   return [
     { id: `${side}-arm`, label: "settings-routing-group-arms", side, points: [
-      point(`${side}Shoulder`, x(54), 126), point(`${side}UpperArm`, x(46), 162),
-      point(`${side}LowerArm`, x(32), 192), point(`${side}Hand`, x(20), 208),
+      point(`${side}Shoulder`, x(61), 114), point(`${side}UpperArm`, x(51), 156),
+      point(`${side}LowerArm`, x(38), 188), point(`${side}Hand`, x(21), 212),
     ] },
     { id: `${side}-leg`, label: "settings-routing-group-legs", side, points: [
-      point(`${side}UpperLeg`, x(66), 266), point(`${side}LowerLeg`, x(65), 332), point(`${side}Foot`, x(67), 360),
+      point(`${side}UpperLeg`, x(74), 270), point(`${side}LowerLeg`, x(73), 342), point(`${side}Foot`, x(75), 374),
     ] },
   ];
 };
@@ -69,15 +69,15 @@ const handRegions = (side: Side): readonly Region[] => [
 ];
 
 const footRegions = (side: Side): readonly Region[] => [
-  { id: "foot", label: `body_part-${side.toUpperCase()}_FOOT`, side, points: [point(`${side}Foot`, 60, 175)] },
+  { id: "foot", label: `body_part-${side.toUpperCase()}_FOOT`, side, points: [point(`${side}Foot`, 52, 136)] },
   { id: "toes", label: "onboarding-assign_trackers-tab-toes", side, points: [
-    point(`${side}BigToe`, 28, 294), point(`${side}IndexToe`, 54, 294), point(`${side}MiddleToe`, 70, 290),
-    point(`${side}RingToe`, 85, 282), point(`${side}LittleToe`, 99, 270),
+    point(`${side}BigToe`, 23, 238), point(`${side}IndexToe`, 46, 238), point(`${side}MiddleToe`, 63, 232),
+    point(`${side}RingToe`, 78, 224), point(`${side}LittleToe`, 91, 210),
   ] },
 ];
 
 export const figures = {
-  body: { src: body, width: 163, height: 392, regions: [...center, ...right, ...left] },
+  body: { src: body, width: 182, height: 392, regions: [...center, ...right, ...left] },
   fingers: { src: hand, width: 262, height: 428, regions: { Left: handRegions("Left"), Right: handRegions("Right") } },
-  toes: { src: foot, width: 120, height: 327, regions: { Left: footRegions("Left"), Right: footRegions("Right") } },
+  toes: { src: foot, width: 105, height: 260, regions: { Left: footRegions("Left"), Right: footRegions("Right") } },
 };
