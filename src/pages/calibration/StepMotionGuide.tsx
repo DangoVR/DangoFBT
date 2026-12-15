@@ -43,14 +43,16 @@ function MotionPlayback(props: StepMotionGuideProps & { explicitReplay: boolean 
       testID={`motion-guide-${playing() ? "playback" : "keyframes"}-${props.motion}`}
     >
       <If when={props.views} else={
-        <Viewport3D t={props.t} class="w-full h-full" scene="skeleton" guideMotion={props.motion} guidePlaying={playing()} />
+        <View class="h-full w-full overflow-hidden rounded-lg border border-border bg-viewport">
+          <Viewport3D t={props.t} class="w-full h-full" scene="skeleton" guideMotion={props.motion} guidePlaying={playing()} />
+        </View>
       }>
         {(views) => (
           <Each of={views()} key={(view) => view.angle}>
             {(view) => (
               <View class="min-w-0 flex-1 gap-1">
                 <Text class="self-center font-medium text-foreground">{view().label}</Text>
-                <View class="w-full" style={{ height: props.viewHeight }} testID={`guide-view-${view().angle}`}>
+                <View class="w-full overflow-hidden rounded-lg border border-border bg-viewport" style={{ height: props.viewHeight }} testID={`guide-view-${view().angle}`}>
                   <Viewport3D t={props.t} class="w-full h-full" scene="skeleton" guideMotion={props.motion}
                     guideRun={run} guideView={view().angle} guidePlaying={playing()} />
                 </View>

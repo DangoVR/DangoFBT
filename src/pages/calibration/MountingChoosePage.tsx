@@ -38,7 +38,7 @@ function MethodPreview(props: {
         {(motion) => (
           <View
             testID={`mounting-preview-${props.method.label}`}
-            class={props.narrow ? "h-56 w-full" : "h-56 w-60"}
+            class={`overflow-hidden rounded-lg border border-border bg-viewport ${props.narrow ? "h-56 w-full" : "h-56 w-60"}`}
             accessible role="image" accessibilityLabel={props.instruction}
           >
             <Viewport3D t={props.t} class="h-full w-full" scene="skeleton" guideMotion={motion()} guideLoop guidePlaying={playing()} />

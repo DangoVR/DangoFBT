@@ -509,7 +509,7 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
               <Text style={{ numberOfLines: 1 }} class="text-(length:--type-base) font-bold tabular-nums text-foreground">{heightReadout()}</Text>
             </View>
           </View>
-          <View class="min-h-0 flex-1">{typeof props.skeletonSlot === "function" ? props.skeletonSlot() : props.skeletonSlot}</View>
+          <View class="min-h-0 flex-1 border-t border-border bg-viewport">{typeof props.skeletonSlot === "function" ? props.skeletonSlot() : props.skeletonSlot}</View>
           <View class="absolute bottom-3 right-3 flex-row items-center gap-1.5">
             <If when={props.onResetCamera}>
               <IconButton

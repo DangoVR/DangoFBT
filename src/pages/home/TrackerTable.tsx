@@ -451,8 +451,8 @@ function LinkMetric(props: {
   highContrast?: boolean;
 }) {
   return (
-    <View style={props.style} class="flex-row items-center justify-center gap-1.5">
-      <Icon name={props.icon} size={14} tone={props.tone ?? "muted-foreground"} accessibilityLabel={props.accessibleIconLabel} />
+    <View style={props.style} class="flex-row items-center justify-center gap-2">
+      <Icon name={props.icon} size={20} tone={props.tone ?? "muted-foreground"} accessibilityLabel={props.accessibleIconLabel} />
       <View class="min-w-0 shrink">
         <Text style={{ numberOfLines: 1 }} class="truncate text-(length:--type-xs) tabular-nums text-foreground">{props.primary ?? props.secondary ?? missing}</Text>
         <If when={props.primary != null && props.secondary != null}>

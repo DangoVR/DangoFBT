@@ -13,11 +13,11 @@ DangoFBT ships 10 original palettes (5 dark + 5 light) inspired by Hanami Dango,
 | `sakura-dark` | Yozakura | Dark | Warm night-sakura charcoal canvas (`#22191E`), soft rose-slate cards (`#2C2127`), luminous sakura pink primary (`#FF8FB1`), warm blush-white ink (`#FFF4F7`). |
 | `matcha-dark` | Uji Matcha | Dark | Deep tea-slate dark green canvas (`#181F1A`), forest-slate cards (`#212B24`), tender matcha green primary (`#95C76A`), crisp mint-ivory ink (`#F4F9F2`). |
 | `oled` | OLED Black | Dark | True black canvas (`#000000`) with low-glare surfaces (`#14171C`) and restrained teal highlights (`#28B8B8`) for headset/VR viewing. |
-| `hanami` | Hanami Dango | Light | Warm cream-ivory canvas (`#FFF9F2`), deep charcoal ink (`#21252B`), deep teal primary (`#128080`), soft sakura accent wash (`#FADCE3`). |
-| `sakura-light` | Sakura Bloom | Light | Soft sakura-blush canvas (`#FFF5F8`), deep plum-charcoal ink (`#2B1B22`), cherry-sakura primary (`#C43464`), sakura petal accent wash (`#FCDCE7`). |
-| `matcha-light` | Matcha Latte | Light | Soft tea-cream canvas (`#F6FAF3`), deep forest ink (`#1D281D`), deep matcha primary (`#42732B`), soft matcha milk accent wash (`#DFEDD6`). |
-| `chocolat-light` | Chocolat Cream | Light | Soft taro-cream canvas (`#F9F4F8`), deep plum ink (`#281D29`), plum-berry primary (`#8F3F6B`), soft lavender-plum accent wash (`#EEDCEB`). |
-| `daikazoku` | Dango Daikazoku | Light | Soft pastel lavender-ivory canvas (`#F6F3FA`), ink (`#232230`), berry-rose primary (`#BD3B69`), sky-blue accent wash (`#DCEBFA`). |
+| `hanami` | Hanami Dango | Light | Warm parchment canvas (`#F3ECE3`), crisp ivory cards (`#FFFDF9`), visible warm borders (`#C5B29E`), deep charcoal ink (`#1F242B`), deep teal primary (`#0F7676`), soft slate 3D studio stage (`#3D4550`). |
+| `sakura-light` | Sakura Bloom | Light | Soft sakura-tinted canvas (`#F5E9EE`), crisp white cards (`#FFFFFF`), rose-mauve borders (`#C9A8B6`), deep plum ink (`#26171E`), cherry-sakura primary (`#B82C5B`), dusty plum-slate 3D studio stage (`#453944`). |
+| `matcha-light` | Matcha Latte | Light | Soft tea-mist canvas (`#EAF1E6`), crisp white cards (`#FFFFFF`), sage borders (`#ACBF9F`), deep forest ink (`#192419`), deep matcha primary (`#396924`), moss-slate 3D studio stage (`#37443B`). |
+| `chocolat-light` | Chocolat Cream | Light | Soft taro-blush canvas (`#EFE7F0`), crisp white cards (`#FFFFFF`), plum-taupe borders (`#BDA7C1`), deep plum ink (`#241925`), plum-berry primary (`#853763`), cocoa-plum 3D studio stage (`#3E3644`). |
+| `daikazoku` | Dango Daikazoku | Light | Soft pastel lavender canvas (`#ECE7F5`), crisp white cards (`#FFFFFF`), lilac borders (`#B5A7D1`), ink (`#1F1E2C`), berry-rose primary (`#B33260`), lavender-slate 3D studio stage (`#3D3C50`). |
 
 - **Legacy theme migration**: Persisted `ui_preferences.json` or imported official configs normalize automatically via `normalizeThemeId(...)` (`light` / `trans` → `hanami`, `oled` → `oled`, all other legacy IDs such as `slime` / `space` / `fox` → `dango-dark`).
 - **Status independence**: Brand colors never convey connection health alone; connected, sleeping, disconnected, error, and left/right limb indicators always combine distinct icons/labels with high-contrast semantic tokens.

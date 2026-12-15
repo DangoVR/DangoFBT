@@ -1383,7 +1383,7 @@ export function App(props: AppProps) {
               <Viewport3D
                 testID="viewport-imu"
                 t={store.t}
-                class="h-52 w-full"
+                class="h-52 w-full overflow-hidden rounded-lg border border-border"
                 scene="imu"
                 trackerKey={`${tracker.slot}:${tracker.generation}`}
                 throttled={!windowForeground()}

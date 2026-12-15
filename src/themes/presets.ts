@@ -11,6 +11,7 @@ type Palette = {
   primary: string;
   primaryForeground: string;
   secondary: string;
+  border?: string;
   muted: string;
   mutedForeground: string;
   accent: string;
@@ -22,6 +23,7 @@ type Palette = {
   warningText?: string;
   special: string;
   scrim: string;
+  viewport: string;
   lock?: string;
   assignLeft?: string;
   assignRight?: string;
@@ -47,7 +49,7 @@ function palette(colors: Palette, appearance: "light" | "dark" = "dark") {
     accent: colors.accent,
     "accent-foreground": colors.foreground,
     destructive: colors.destructive,
-    border: colors.secondary,
+    border: colors.border ?? colors.secondary,
     input: colors.input,
     ring: colors.ring,
     success: colors.success,
@@ -55,6 +57,7 @@ function palette(colors: Palette, appearance: "light" | "dark" = "dark") {
     "warning-text": colors.warningText ?? colors.warning,
     special: colors.special,
     scrim: colors.scrim,
+    viewport: colors.viewport,
     lock: colors.lock ?? defaults.lock,
     "assign-left": colors.assignLeft ?? defaults["assign-left"],
     "assign-right": colors.assignRight ?? defaults["assign-right"],
@@ -70,7 +73,7 @@ export const SLIMEVR_THEMES = {
     muted: "#181B20", mutedForeground: "#A8B3C2", accent: "#234147",
     destructive: "#FF6B8B", input: "#6F7D91", ring: "#36D9D9",
     success: "#7ED99A", warning: "#FFE07D", special: "#FFB7C5", scrim: "#0C0E12",
-    lock: "#F5B749", assignLeft: "#5AC8FA", assignRight: "#FF6B8B",
+    viewport: "#181C23", lock: "#F5B749", assignLeft: "#5AC8FA", assignRight: "#FF6B8B",
   }),
   "chocolat-dark": palette({
     background: "#1A151B", foreground: "#F2EAF0", surface: "#231C24",
@@ -78,7 +81,7 @@ export const SLIMEVR_THEMES = {
     muted: "#141015", mutedForeground: "#B29EB0", accent: "#3E293B",
     destructive: "#FF7597", input: "#7A627C", ring: "#E89CB8",
     success: "#86D99E", warning: "#F7D47A", special: "#D8A6E8", scrim: "#0C090D",
-    lock: "#F2B65A", assignLeft: "#7CC4FA", assignRight: "#F28BB2",
+    viewport: "#130F15", lock: "#F2B65A", assignLeft: "#7CC4FA", assignRight: "#F28BB2",
   }),
   "sakura-dark": palette({
     background: "#22191E", foreground: "#FFF4F7", surface: "#2C2127",
@@ -86,7 +89,7 @@ export const SLIMEVR_THEMES = {
     muted: "#191216", mutedForeground: "#C2A3B0", accent: "#4A2736",
     destructive: "#FF6E8E", input: "#826473", ring: "#FF8FB1",
     success: "#85D99F", warning: "#FFE082", special: "#FFD1E0", scrim: "#100B0E",
-    lock: "#F5B756", assignLeft: "#72C8FA", assignRight: "#FF8FB1",
+    viewport: "#181116", lock: "#F5B756", assignLeft: "#72C8FA", assignRight: "#FF8FB1",
   }),
   "matcha-dark": palette({
     background: "#181F1A", foreground: "#F4F9F2", surface: "#212B24",
@@ -94,7 +97,7 @@ export const SLIMEVR_THEMES = {
     muted: "#121814", mutedForeground: "#A3B8A6", accent: "#2B3F2D",
     destructive: "#FF7893", input: "#677F6C", ring: "#95C76A",
     success: "#7CE09B", warning: "#F7DB7C", special: "#FFB7C5", scrim: "#0A0E0B",
-    lock: "#F0B956", assignLeft: "#68C7F0", assignRight: "#FF85A1",
+    viewport: "#111713", lock: "#F0B956", assignLeft: "#68C7F0", assignRight: "#FF85A1",
   }),
   oled: palette({
     background: "#000000", foreground: "#F5F2EC", surface: "#14171C",
@@ -102,47 +105,47 @@ export const SLIMEVR_THEMES = {
     muted: "#0A0C0F", mutedForeground: "#9DA7B5", accent: "#172B2E",
     destructive: "#F26483", input: "#6E7B8F", ring: "#FFB7C5",
     success: "#6ED08C", warning: "#F5D36C", special: "#FFB7C5", scrim: "#000000",
-    lock: "#F0AE3E", assignLeft: "#5AC8FA", assignRight: "#FF6B8B",
+    viewport: "#07090C", lock: "#F0AE3E", assignLeft: "#5AC8FA", assignRight: "#FF6B8B",
   }),
   hanami: palette({
-    background: "#FFF9F2", foreground: "#21252B", surface: "#FFFDF6",
-    primary: "#128080", primaryForeground: "#FFFDF6", secondary: "#E8DDD2",
-    muted: "#F4EAE0", mutedForeground: "#555D69", accent: "#FADCE3",
-    destructive: "#C42B4F", input: "#6C7480", ring: "#128080",
-    success: "#3B7A33", warning: "#8F6200", special: "#C73860", scrim: "#FFFDF6",
-    lock: "#B4690E", assignLeft: "#1472B8", assignRight: "#C93B6B",
+    background: "#F3ECE3", foreground: "#1F242B", surface: "#FFFDF9",
+    primary: "#0F7676", primaryForeground: "#FFFDF9", secondary: "#E2D4C5",
+    border: "#C5B29E", muted: "#E8DDD0", mutedForeground: "#4D5561", accent: "#F7D2DC",
+    destructive: "#BA2548", input: "#5F6773", ring: "#0F7676",
+    success: "#336E2C", warning: "#845A00", special: "#BE3159", scrim: "#FFFDF9",
+    viewport: "#3D4550", lock: "#9E5B08", assignLeft: "#1268AA", assignRight: "#BE3159",
   }, "light"),
   "sakura-light": palette({
-    background: "#FFF5F8", foreground: "#2B1B22", surface: "#FFFBFD",
-    primary: "#C43464", primaryForeground: "#FFFBFD", secondary: "#EFD6DF",
-    muted: "#F9E7EE", mutedForeground: "#6B4F5B", accent: "#FCDCE7",
-    destructive: "#BF264C", input: "#876775", ring: "#C43464",
-    success: "#327A48", warning: "#8E5E00", special: "#A83B73", scrim: "#FFFBFD",
-    lock: "#B4690E", assignLeft: "#1A6FB5", assignRight: "#C43464",
+    background: "#F5E9EE", foreground: "#26171E", surface: "#FFFFFF",
+    primary: "#B82C5B", primaryForeground: "#FFFFFF", secondary: "#E8CFD9",
+    border: "#C9A8B6", muted: "#EBDAE1", mutedForeground: "#5E434E", accent: "#FAD4E2",
+    destructive: "#B52246", input: "#735562", ring: "#B82C5B",
+    success: "#2B6E3F", warning: "#825600", special: "#9D336A", scrim: "#FFFFFF",
+    viewport: "#453944", lock: "#965506", assignLeft: "#1664A8", assignRight: "#B82C5B",
   }, "light"),
   "matcha-light": palette({
-    background: "#F6FAF3", foreground: "#1D281D", surface: "#FCFDFB",
-    primary: "#42732B", primaryForeground: "#FCFDFB", secondary: "#DAE6D3",
-    muted: "#EAF2E4", mutedForeground: "#4C614D", accent: "#DFEDD6",
-    destructive: "#BF2A4E", input: "#667B67", ring: "#42732B",
-    success: "#2F7843", warning: "#8C6000", special: "#BD3B69", scrim: "#FCFDFB",
-    lock: "#A8630D", assignLeft: "#1670B0", assignRight: "#BD3B69",
+    background: "#EAF1E6", foreground: "#192419", surface: "#FFFFFF",
+    primary: "#396924", primaryForeground: "#FFFFFF", secondary: "#D4E2CD",
+    border: "#ACBF9F", muted: "#DDE8D7", mutedForeground: "#425743", accent: "#D6E8CB",
+    destructive: "#B52448", input: "#586E59", ring: "#396924",
+    success: "#296D3B", warning: "#805700", special: "#B33360", scrim: "#FFFFFF",
+    viewport: "#37443B", lock: "#965608", assignLeft: "#1465A3", assignRight: "#B33360",
   }, "light"),
   "chocolat-light": palette({
-    background: "#F9F4F8", foreground: "#281D29", surface: "#FDFBFD",
-    primary: "#8F3F6B", primaryForeground: "#FDFBFD", secondary: "#E3D6E4",
-    muted: "#F0E6F0", mutedForeground: "#614E62", accent: "#EEDCEB",
-    destructive: "#BF274E", input: "#7A657C", ring: "#8F3F6B",
-    success: "#2E7A50", warning: "#8C5E00", special: "#764694", scrim: "#FDFBFD",
-    lock: "#A8630D", assignLeft: "#1E6DB2", assignRight: "#9E3C6E",
+    background: "#EFE7F0", foreground: "#241925", surface: "#FFFFFF",
+    primary: "#853763", primaryForeground: "#FFFFFF", secondary: "#DECDE0",
+    border: "#BDA7C1", muted: "#E4D7E6", mutedForeground: "#554257", accent: "#EBD4E8",
+    destructive: "#B52348", input: "#6B566D", ring: "#853763",
+    success: "#286F47", warning: "#805600", special: "#6D3E8A", scrim: "#FFFFFF",
+    viewport: "#3E3644", lock: "#965608", assignLeft: "#1963A6", assignRight: "#943464",
   }, "light"),
   daikazoku: palette({
-    background: "#F6F3FA", foreground: "#232230", surface: "#FFFDF9",
-    primary: "#BD3B69", primaryForeground: "#FFFDF9", secondary: "#E0D8EE",
-    muted: "#ECE6F5", mutedForeground: "#57556B", accent: "#DCEBFA",
-    destructive: "#BE254A", input: "#6A6782", ring: "#2B6CB0",
-    success: "#2B7A56", warning: "#8A6500", special: "#7557A6", scrim: "#FAF8FD",
-    lock: "#B4690E", assignLeft: "#2B74B8", assignRight: "#BD3B69",
+    background: "#ECE7F5", foreground: "#1F1E2C", surface: "#FFFFFF",
+    primary: "#B33260", primaryForeground: "#FFFFFF", secondary: "#D9CFF0",
+    border: "#B5A7D1", muted: "#E1D9EE", mutedForeground: "#4D4B61", accent: "#D3E5FA",
+    destructive: "#B42144", input: "#5D5A75", ring: "#2462A6",
+    success: "#256E4D", warning: "#7F5C00", special: "#6B4D9B", scrim: "#FAF8FD",
+    viewport: "#3D3C50", lock: "#9A5908", assignLeft: "#2368AA", assignRight: "#B33260",
   }, "light"),
 } as const;
 

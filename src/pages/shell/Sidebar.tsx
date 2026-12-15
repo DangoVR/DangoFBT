@@ -133,13 +133,16 @@ export function Sidebar(props: SidebarProps) {
   return (
     <View testID="sidebar" class="w-80 min-h-0 shrink-0 gap-2 overflow-hidden">
       <View class={checklistCollapsed()
-        ? "shrink-0 overflow-hidden rounded-(--radius) bg-background p-4"
-        : "min-h-0 flex-1 overflow-hidden rounded-(--radius) bg-background p-4"}
+        ? "shrink-0 overflow-hidden rounded-(--radius) border border-border bg-background p-4"
+        : "min-h-0 flex-1 overflow-hidden rounded-(--radius) border border-border bg-background p-4"}
       >
         {checklistNode}
       </View>
       <If when={checklistCollapsed()}>
-        <View testID="sidebar-skeleton-panel" class="relative min-h-0 flex-1 overflow-hidden rounded-(--radius) bg-background">
+        <View
+          testID="sidebar-skeleton-panel"
+          class={`relative min-h-0 flex-1 overflow-hidden rounded-(--radius) border border-border ${previewVisible() ? "bg-viewport" : "bg-background"}`}
+        >
           <If when={previewVisible()} else={(
             <Button
               testID="sidebar-preview-reenable"
@@ -215,7 +218,7 @@ export function Sidebar(props: SidebarProps) {
                 </View>
               )}
             </If>
-            <View class="flex-row items-center gap-1.5 rounded-xl bg-background/90 px-2.5 py-1.5">
+            <View class="flex-row items-center gap-1.5 rounded-xl border border-border/80 bg-background/90 px-2.5 py-1.5">
               <IconButton
                 testID="sidebar-bvh"
                 size="sm"

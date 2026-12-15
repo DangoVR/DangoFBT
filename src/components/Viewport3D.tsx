@@ -167,7 +167,7 @@ export function Viewport3D(props: ViewportProps) {
   return (
     <GpuViewport
       testID={props.testID}
-      class={props.class}
+      class={`bg-viewport ${props.class ?? ""}`}
       style={props.style}
       config={config()}
       onAvailability={availability}

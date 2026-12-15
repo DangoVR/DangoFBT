@@ -45,7 +45,7 @@ export function MainLayout(props: MainLayoutProps) {
         </If>
         <View class={compact() || wizard()
           ? "min-h-0 min-w-0 flex-1 bg-background"
-          : "min-h-0 min-w-0 flex-1 overflow-hidden rounded-(--radius) bg-background"}>
+          : "min-h-0 min-w-0 flex-1 overflow-hidden rounded-(--radius) border border-border bg-background"}>
           {props.children}
         </View>
         <If when={!compact() && !wizard() && props.router.route() === "/"}>

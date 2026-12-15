@@ -161,7 +161,7 @@ export function AutoMountingPage(props: AutoMountingPageProps) {
           <If when={props.skeletonSlot}>
             <View class="min-w-0 gap-1" style={stacked() ? undefined : { width: panelWidth() }}>
               <Text class="self-center font-medium text-foreground">{t("calibration-mounting-live")}</Text>
-              <View class="w-full" style={{ height: stacked() ? 180 : panelHeight() }} testID="pose-live">
+              <View class="w-full overflow-hidden rounded-lg border border-border bg-viewport" style={{ height: stacked() ? 180 : panelHeight() }} testID="pose-live">
                 {typeof props.skeletonSlot === "function" ? props.skeletonSlot() : props.skeletonSlot}
               </View>
             </View>

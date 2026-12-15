@@ -203,8 +203,8 @@ export function TrackerCard(props: TrackerCardProps) {
                 </Text>
               </If>
               <If when={row().batteryPct != null || row().batteryVolts != null}>
-                <View class="flex-row items-center gap-1">
-                  <Icon name={batteryIcon(row())} tone={batteryTone(row())} />
+                <View class="flex-row items-center gap-1.5">
+                  <Icon name={batteryIcon(row())} size={18} tone={batteryTone(row())} />
                   <Text style={{ numberOfLines: 1 }} class="text-(length:--type-xs) tabular-nums text-muted-foreground">
                     {[
                       (!isTrackerCharging(row()) && formatBatteryRuntime(row().batteryRuntimeUs)) || trackerBatteryPercent(row()),
@@ -215,8 +215,8 @@ export function TrackerCard(props: TrackerCardProps) {
                 </View>
               </If>
               <If when={row().rssiDbm != null || row().pingMs != null}>
-                <View class="flex-row items-center gap-1">
-                  <Icon name={signalIcon(row())} tone={signalTone(row())} />
+                <View class="flex-row items-center gap-1.5">
+                  <Icon name={signalIcon(row())} size={18} tone={signalTone(row())} />
                   <If when={props.showNumericSignal !== false}>
                     <Text style={{ numberOfLines: 1 }} class="text-(length:--type-xs) tabular-nums text-muted-foreground">
                       {[

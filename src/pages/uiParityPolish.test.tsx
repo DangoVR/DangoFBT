@@ -569,6 +569,13 @@ test("scaledTypeTokens and applySlimeTheme round scaled font tokens and apply CJ
   expect(Object.keys(SLIMEVR_THEMES)).toEqual(expectedThemes);
   for (const id of expectedThemes) {
     expect(normalizeThemeId(id)).toBe(id);
+    const preset = SLIMEVR_THEMES[id as keyof typeof SLIMEVR_THEMES];
+    expect(preset.colors.viewport).toMatch(/^#[0-9A-Fa-f]{6}$/);
+    if (preset.appearance === "light") {
+      expect(preset.colors.border).not.toBe(preset.colors.secondary);
+      expect(preset.colors.card).not.toBe(preset.colors.background);
+      expect(preset.colors.viewport).not.toBe(preset.colors.background);
+    }
   }
   expect(normalizeThemeId("light")).toBe("hanami");
   expect(normalizeThemeId("trans")).toBe("hanami");
@@ -703,9 +710,10 @@ test("MainLayout and App propagate active font-sans CJK font stack and align des
   expect(sidebar).not.toBeNull();
 
   expect(navbar!.x).toBe(8);
-  expect(home!.x - (navbar!.x + navbar!.width)).toBe(8);
-  expect(sidebar!.x - (home!.x + home!.width)).toBe(8);
-  expect(Math.abs((settingsBtn!.y + settingsBtn!.height) - (home!.y + home!.height))).toBeLessThanOrEqual(1);
+  // Desktop main pane carries an 8px shell gap plus its 1px border on each side.
+  expect(home!.x - (navbar!.x + navbar!.width)).toBe(9);
+  expect(sidebar!.x - (home!.x + home!.width)).toBe(9);
+  expect(Math.abs((settingsBtn!.y + settingsBtn!.height) - (home!.y + home!.height))).toBeLessThanOrEqual(2);
 });
 
 test("BodyFigureSelector scales and centers within assignment viewport across window sizes", async () => {

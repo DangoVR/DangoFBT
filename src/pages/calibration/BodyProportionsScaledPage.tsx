@@ -205,7 +205,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
   const compact = () => props.router.breakpoints().compactShell;
 
   return (
-    <View testID="body-proportions-scaled" class="relative min-h-0 flex-1 bg-background">
+    <View testID="body-proportions-scaled" class="relative min-h-0 flex-1 bg-viewport">
       <If when={props.skeletonSlot} else={<View class="min-h-0 flex-1" />}>
         <View class="min-h-0 flex-1">{typeof props.skeletonSlot === "function" ? props.skeletonSlot() : props.skeletonSlot}</View>
       </If>
