@@ -174,6 +174,13 @@ pub struct AutoBoneStatusSnapshot {
     pub failure: Option<AutoBoneFailure>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepSwapStatus {
+    Suggested,
+    Armed,
+    Swapped,
+}
+
 /// Calibration jobs and routing inputs at one point on the engine timeline.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CalibrationStatusSnapshot {
@@ -186,6 +193,7 @@ pub struct CalibrationStatusSnapshot {
     pub step_progress: slimevr_solver::StepProgress,
     pub step_applied_yaw_deg: [Option<f32>; slimevr_domain::BONE_COUNT],
     pub step_attempt_id: u64,
+    pub step_swap: Option<StepSwapStatus>,
     pub step_mounting_needs_full: bool,
     pub step_has_positional_head: bool,
     pub step_has_trackers: bool,

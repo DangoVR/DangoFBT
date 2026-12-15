@@ -1481,13 +1481,13 @@ onboarding-step_mounting-title = Calibrazione montaggio con passo
 onboarding-step_mounting-description = Affinché i tracker funzionino, dobbiamo assegnare loro un orientamento di montaggio per allinearli al montaggio fisico.
 onboarding-step_mounting-step-title = Calibrazione montaggio con passo
 onboarding-step_mounting-step-0 = 1. Premi il pulsante "Calibrazione montaggio".
-onboarding-step_mounting-step-1 = 2. Fai un passo avanti, poi fermati e resta fermo finché la calibrazione non è completata.
+onboarding-step_mounting-step-1 = 2. Fai un passo dritto in avanti con il piede sinistro, poi porta il destro alla stessa altezza. Resta in posizione eretta, con i piedi alla larghezza dei fianchi e le braccia lungo i fianchi. Non muoverti.
 
 ## Step mounting calibration
 step_mounting-title = Calibrazione montaggio con passo
 
 # $status (String) - StepMountingStatus enum member name
-step_mounting-instructions-WAITING_FOR_MOVEMENT = Fai un passo avanti, poi resta fermo.
+step_mounting-instructions-WAITING_FOR_MOVEMENT = Fai un passo dritto in avanti con il piede sinistro, poi porta il destro alla stessa altezza. Resta in posizione eretta, con i piedi alla larghezza dei fianchi e le braccia lungo i fianchi. Non muoverti.
 step_mounting-instructions-RECORDING = Resta immobile dopo esserti fermato, stiamo ancora registrando.
 step_mounting-instructions-NEED_MORE_MOVEMENT = Affidabilità bassa — fai un altro passo o torna indietro al punto di partenza, poi resta fermo.
 step_mounting-instructions-PROCESSING = Attendi, calcolo dell'offset di montaggio in corso...
@@ -1506,7 +1506,7 @@ step_mounting-open-error = Couldn’t open the logs folder.
 step_mounting-next = Passaggio successivo
 step_mounting-retry = Riprova
 step_mounting-intro = Calibrate tracker directions with one forward step. If more information is needed, follow one extra movement at a time.
-step_mounting-quick-intro = Guarda dritto davanti a te e resta immobile fino al segnale di avvio (acustico se l’audio è attivo). Fai un passo in avanti senza deviare. Porta l’altro piede alla stessa altezza, con i piedi alla larghezza dei fianchi, e resta immobile. Non servono altri movimenti.
+step_mounting-quick-intro = Guarda dritto davanti a te e resta immobile fino al segnale di avvio (acustico se l’audio è attivo). Fai un passo dritto in avanti con il piede sinistro, poi porta il destro alla stessa altezza. Resta in posizione eretta, con i piedi alla larghezza dei fianchi e le braccia lungo i fianchi. Non muoverti. Non servono altri movimenti.
 step_mounting-quick-partial = Solo i tracker senza dati utilizzabili hanno mantenuto l’impostazione precedente. Prova «Guidato» nelle impostazioni.
 step_mounting-space = Clear enough floor space for a comfortable step and room to raise your arms. Stay within your headset’s tracking area.
 step_mounting-stance = Start upright with feet parallel under your hips, arms relaxed at your sides, and look straight ahead. Hold still until prompted to move.
@@ -1521,8 +1521,13 @@ step_mounting-repeat-now = Repeat this movement now
 step_mounting-motion-Stand-title = Stand upright and hold still
 step_mounting-motion-Stand-description = Keep both feet flat and parallel under your hips, arms down, and look straight ahead. Wait for the next instruction before moving.
 step_mounting-motion-Step-title = Take one comfortable step
-step_mounting-motion-Step-description = Step straight forward with either foot, then bring the trailing foot level with it. Stand upright again with feet under your hips, arms down, and hold still.
-step_mounting-motion-Step-again = The step was too short to measure. Take another comfortable step without turning, forward or backward if safe. Bring both feet level and hold still.
+step_mounting-motion-Step-description = Fai un passo dritto in avanti con il piede sinistro, poi porta il destro alla stessa altezza. Resta in posizione eretta, con i piedi alla larghezza dei fianchi e le braccia lungo i fianchi. Non muoverti.
+step_mounting-side-warning = Il lato destro si è mosso per primo. Se hai iniziato con il piede sinistro, controlla queste assegnazioni.
+step_mounting-side-arm = Scambia i lati se si ripete al prossimo passo
+step_mounting-side-disarm = Annulla lo scambio automatico
+step_mounting-side-swapped = Il lato destro e il sinistro sono stati scambiati. Esegui un reset completo e ripeti la calibrazione.
+step_mounting-side-undo = Annulla lo scambio
+step_mounting-motion-Step-again = Il passo era troppo corto per misurarlo. Se puoi farlo in sicurezza, fai un altro passo comodo in avanti o indietro senza girarti. Allinea i piedi e resta immobile.
 step_mounting-motion-Bend-title = Make a shallow knee bend
 step_mounting-motion-Bend-description = Stand still with arms down. Bend slightly, moving your kneecaps forward over your toes. Keep your heels flat. Stand upright and pause again.
 step_mounting-shin-weak = Shin direction unclear

@@ -1481,13 +1481,13 @@ onboarding-step_mounting-title = Βαθμονόμηση τοποθέτησης �
 onboarding-step_mounting-description = Για να λειτουργούν σωστά οι ανιχνευτές σας, πρέπει να τους ορίσουμε έναν προσανατολισμό τοποθέτησης ώστε να ευθυγραμμίζονται με τη φυσική τους θέση πάνω σας.
 onboarding-step_mounting-step-title = Βαθμονόμηση τοποθέτησης με βήμα
 onboarding-step_mounting-step-0 = 1. Πατήστε το κουμπί «Βαθμονόμηση τοποθέτησης».
-onboarding-step_mounting-step-1 = 2. Κάντε ένα βήμα μπροστά, σταματήστε και μείνετε ακίνητοι μέχρι να ολοκληρωθεί η βαθμονόμηση.
+onboarding-step_mounting-step-1 = 2. Κάντε ένα βήμα ευθεία μπροστά με το αριστερό πόδι και φέρτε το δεξί δίπλα του. Σταθείτε ακίνητοι με τον κορμό όρθιο, τα πόδια στο άνοιγμα των γοφών και τα χέρια κάτω.
 
 ## Step mounting calibration
 step_mounting-title = Βαθμονόμηση τοποθέτησης με βήμα
 
 # $status (String) - StepMountingStatus enum member name
-step_mounting-instructions-WAITING_FOR_MOVEMENT = Κάντε ένα βήμα μπροστά και έπειτα σταθείτε ακίνητοι.
+step_mounting-instructions-WAITING_FOR_MOVEMENT = Κάντε ένα βήμα ευθεία μπροστά με το αριστερό πόδι και φέρτε το δεξί δίπλα του. Σταθείτε ακίνητοι με τον κορμό όρθιο, τα πόδια στο άνοιγμα των γοφών και τα χέρια κάτω.
 step_mounting-instructions-RECORDING = Μείνετε ακίνητοι μόλις σταματήσετε, η καταγραφή συνεχίζεται.
 step_mounting-instructions-NEED_MORE_MOVEMENT = Χαμηλή βεβαιότητα — κάντε ένα ακόμη βήμα ή επιστρέψτε στο αρχικό σας σημείο και σταθείτε ακίνητοι.
 step_mounting-instructions-PROCESSING = Περιμένετε, υπολογίζεται η μετατόπιση τοποθέτησης...
@@ -1506,7 +1506,7 @@ step_mounting-open-error = Couldn’t open the logs folder.
 step_mounting-next = Επόμενο βήμα
 step_mounting-retry = Δοκιμάστε ξανά
 step_mounting-intro = Calibrate tracker directions with one forward step. If more information is needed, follow one extra movement at a time.
-step_mounting-quick-intro = Κοιτάξτε ευθεία και μείνετε ακίνητοι μέχρι το σήμα εκκίνησης (θα ακούσετε έναν τόνο αν ο ήχος είναι ενεργός). Κάντε ένα βήμα ευθεία μπροστά. Φέρτε το πίσω πόδι στην ίδια ευθεία με το άλλο και μείνετε ακίνητοι με τα πόδια στο άνοιγμα των γοφών. Δεν χρειάζονται άλλες κινήσεις.
+step_mounting-quick-intro = Κοιτάξτε ευθεία και μείνετε ακίνητοι μέχρι το σήμα εκκίνησης (θα ακούσετε έναν τόνο αν ο ήχος είναι ενεργός). Κάντε ένα βήμα ευθεία μπροστά με το αριστερό πόδι και φέρτε το δεξί δίπλα του. Σταθείτε ακίνητοι με τον κορμό όρθιο, τα πόδια στο άνοιγμα των γοφών και τα χέρια κάτω. Δεν χρειάζονται άλλες κινήσεις.
 step_mounting-quick-partial = Μόνο οι ανιχνευτές χωρίς αξιοποιήσιμα δεδομένα διατήρησαν τη ρύθμισή τους. Δοκιμάστε «Με καθοδήγηση» στις ρυθμίσεις.
 step_mounting-space = Clear enough floor space for a comfortable step and room to raise your arms. Stay within your headset’s tracking area.
 step_mounting-stance = Start upright with feet parallel under your hips, arms relaxed at your sides, and look straight ahead. Hold still until prompted to move.
@@ -1521,8 +1521,13 @@ step_mounting-repeat-now = Repeat this movement now
 step_mounting-motion-Stand-title = Stand upright and hold still
 step_mounting-motion-Stand-description = Keep both feet flat and parallel under your hips, arms down, and look straight ahead. Wait for the next instruction before moving.
 step_mounting-motion-Step-title = Take one comfortable step
-step_mounting-motion-Step-description = Step straight forward with either foot, then bring the trailing foot level with it. Stand upright again with feet under your hips, arms down, and hold still.
-step_mounting-motion-Step-again = The step was too short to measure. Take another comfortable step without turning, forward or backward if safe. Bring both feet level and hold still.
+step_mounting-motion-Step-description = Κάντε ένα βήμα ευθεία μπροστά με το αριστερό πόδι και φέρτε το δεξί δίπλα του. Σταθείτε ακίνητοι με τον κορμό όρθιο, τα πόδια στο άνοιγμα των γοφών και τα χέρια κάτω.
+step_mounting-side-warning = Η δεξιά πλευρά κινήθηκε πρώτη. Αν ξεκινήσατε με το αριστερό πόδι, ελέγξτε αυτές τις αντιστοιχίσεις.
+step_mounting-side-arm = Αντιμετάθεση αν επαναληφθεί στο επόμενο βήμα
+step_mounting-side-disarm = Ακύρωση αυτόματης αντιμετάθεσης
+step_mounting-side-swapped = Η αριστερή και η δεξιά πλευρά άλλαξαν θέση. Κάντε πλήρη επαναφορά και επαναλάβετε τη βαθμονόμηση.
+step_mounting-side-undo = Αναίρεση αντιμετάθεσης
+step_mounting-motion-Step-again = Το βήμα ήταν πολύ μικρό για να μετρηθεί. Αν είναι ασφαλές, κάντε άλλο ένα άνετο βήμα μπροστά ή πίσω χωρίς να γυρίσετε. Φέρτε τα πόδια στην ίδια ευθεία και μείνετε ακίνητοι.
 step_mounting-motion-Bend-title = Make a shallow knee bend
 step_mounting-motion-Bend-description = Stand still with arms down. Bend slightly, moving your kneecaps forward over your toes. Keep your heels flat. Stand upright and pause again.
 step_mounting-shin-weak = Shin direction unclear

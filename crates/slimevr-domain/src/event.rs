@@ -482,6 +482,13 @@ pub enum Command {
     },
     Reset(ResetKind),
     CancelStepMounting,
+    SetStepSwap {
+        attempt_id: u64,
+        enabled: bool,
+    },
+    UndoStepSwap {
+        attempt_id: u64,
+    },
     SetPauseTracking(bool),
     SetContinuousCalibrationBypass(bool),
     SetTapSetupMode(bool),

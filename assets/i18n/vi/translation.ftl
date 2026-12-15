@@ -1452,13 +1452,13 @@ onboarding-step_mounting-title = Hiệu chỉnh hướng gắn bằng bước đ
 onboarding-step_mounting-description = Để tracker hoạt động đúng, chúng tôi cần gán hướng gắn cho các tracker nhằm căn khớp với cách bạn đeo chúng trên thực tế.
 onboarding-step_mounting-step-title = Hiệu chỉnh hướng gắn bằng bước đi
 onboarding-step_mounting-step-0 = 1. Nhấn nút "Hiệu chỉnh hướng gắn".
-onboarding-step_mounting-step-1 = 2. Bước lên trước một bước, sau đó dừng lại và đứng yên cho đến khi hiệu chỉnh xong.
+onboarding-step_mounting-step-1 = 2. Bước chân trái thẳng về phía trước một bước, rồi đưa chân phải lên ngang chân trái. Đứng thẳng và giữ yên, hai chân rộng bằng hông, hai tay buông dọc thân người.
 
 ## Step mounting calibration
 step_mounting-title = Hiệu chỉnh hướng gắn bằng bước đi
 
 # $status (String) - StepMountingStatus enum member name
-step_mounting-instructions-WAITING_FOR_MOVEMENT = Bước lên trước một bước, rồi đứng yên.
+step_mounting-instructions-WAITING_FOR_MOVEMENT = Bước chân trái thẳng về phía trước một bước, rồi đưa chân phải lên ngang chân trái. Đứng thẳng và giữ yên, hai chân rộng bằng hông, hai tay buông dọc thân người.
 step_mounting-instructions-RECORDING = Giữ nguyên tư thế sau khi dừng lại, hệ thống vẫn đang ghi nhận.
 step_mounting-instructions-NEED_MORE_MOVEMENT = Độ tin cậy thấp — hãy bước thêm một bước hoặc bước lùi về vị trí ban đầu, rồi đứng yên.
 step_mounting-instructions-PROCESSING = Vui lòng đợi, đang tính toán độ lệch hướng gắn...
@@ -1477,7 +1477,7 @@ step_mounting-open-error = Couldn’t open the logs folder.
 step_mounting-next = Bước tiếp theo
 step_mounting-retry = Thử lại
 step_mounting-intro = Calibrate tracker directions with one forward step. If more information is needed, follow one extra movement at a time.
-step_mounting-quick-intro = Nhìn thẳng và đứng yên đến khi có tín hiệu bắt đầu. Nếu bật âm thanh, bạn sẽ nghe thấy tiếng báo. Bước thẳng về phía trước một bước. Đưa chân sau lên ngang chân trước, hai chân rộng bằng hông rồi đứng yên. Không cần làm thêm động tác nào.
+step_mounting-quick-intro = Nhìn thẳng và đứng yên đến khi có tín hiệu bắt đầu. Nếu bật âm thanh, bạn sẽ nghe thấy tiếng báo. Bước chân trái thẳng về phía trước một bước, rồi đưa chân phải lên ngang chân trái. Đứng thẳng và giữ yên, hai chân rộng bằng hông, hai tay buông dọc thân người. Không cần làm thêm động tác nào.
 step_mounting-quick-partial = Chỉ những tracker không có dữ liệu dùng được mới giữ thiết lập cũ. Hãy thử “Có hướng dẫn” trong phần cài đặt.
 step_mounting-space = Clear enough floor space for a comfortable step and room to raise your arms. Stay within your headset’s tracking area.
 step_mounting-stance = Start upright with feet parallel under your hips, arms relaxed at your sides, and look straight ahead. Hold still until prompted to move.
@@ -1492,8 +1492,13 @@ step_mounting-repeat-now = Repeat this movement now
 step_mounting-motion-Stand-title = Stand upright and hold still
 step_mounting-motion-Stand-description = Keep both feet flat and parallel under your hips, arms down, and look straight ahead. Wait for the next instruction before moving.
 step_mounting-motion-Step-title = Take one comfortable step
-step_mounting-motion-Step-description = Step straight forward with either foot, then bring the trailing foot level with it. Stand upright again with feet under your hips, arms down, and hold still.
-step_mounting-motion-Step-again = The step was too short to measure. Take another comfortable step without turning, forward or backward if safe. Bring both feet level and hold still.
+step_mounting-motion-Step-description = Bước chân trái thẳng về phía trước một bước, rồi đưa chân phải lên ngang chân trái. Đứng thẳng và giữ yên, hai chân rộng bằng hông, hai tay buông dọc thân người.
+step_mounting-side-warning = Bên phải di chuyển trước. Nếu bạn bước chân trái trước, hãy kiểm tra các vị trí đã gán này.
+step_mounting-side-arm = Đổi bên nếu lặp lại ở bước tiếp theo
+step_mounting-side-disarm = Hủy tự động đổi bên
+step_mounting-side-swapped = Đã đổi bên trái và phải. Hãy đặt lại toàn bộ rồi hiệu chỉnh lại.
+step_mounting-side-undo = Hoàn tác đổi bên
+step_mounting-motion-Step-again = Bước vừa rồi quá ngắn để đo. Nếu an toàn, hãy bước thêm một bước thoải mái về trước hoặc sau mà không xoay người. Đặt hai chân ngang nhau và đứng yên.
 step_mounting-motion-Bend-title = Make a shallow knee bend
 step_mounting-motion-Bend-description = Stand still with arms down. Bend slightly, moving your kneecaps forward over your toes. Keep your heels flat. Stand upright and pause again.
 step_mounting-shin-weak = Shin direction unclear

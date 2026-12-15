@@ -1481,13 +1481,13 @@ onboarding-step_mounting-title = כיול הרכבה בצעד
 onboarding-step_mounting-description = כדי שהעוקבים יפעלו כראוי, עלינו להגדיר להם כיוון הרכבה שיתאים לאופן שבו הם מורכבים פיזית על גופכם.
 onboarding-step_mounting-step-title = כיול הרכבה בצעד
 onboarding-step_mounting-step-0 = 1. לחצו על הכפתור "כיול הרכבה".
-onboarding-step_mounting-step-1 = 2. קחו צעד אחד קדימה, עצרו והישארו ללא תנועה עד לסיום הכיול.
+onboarding-step_mounting-step-1 = 2. צעדו ישר קדימה ברגל שמאל והביאו את רגל ימין לאותו קו לצדה. עמדו זקוף ללא תנועה, ברגליים ברוחב האגן ובזרועות רפויות לצדי הגוף.
 
 ## Step mounting calibration
 step_mounting-title = כיול הרכבה בצעד
 
 # $status (String) - StepMountingStatus enum member name
-step_mounting-instructions-WAITING_FOR_MOVEMENT = קחו צעד קדימה ולאחר מכן עמדו ללא תנועה.
+step_mounting-instructions-WAITING_FOR_MOVEMENT = צעדו ישר קדימה ברגל שמאל והביאו את רגל ימין לאותו קו לצדה. עמדו זקוף ללא תנועה, ברגליים ברוחב האגן ובזרועות רפויות לצדי הגוף.
 step_mounting-instructions-RECORDING = הישארו ללא תנועה לאחר שעצרתם, ההקלטה עדיין נמשכת.
 step_mounting-instructions-NEED_MORE_MOVEMENT = רמת הביטחון נמוכה — קחו צעד נוסף או חזרו צעד אחד לנקודת ההתחלה, ולאחר מכן עמדו ללא תנועה.
 step_mounting-instructions-PROCESSING = רגע אחד, מחשב את היסט ההרכבה...
@@ -1506,7 +1506,7 @@ step_mounting-open-error = Couldn’t open the logs folder.
 step_mounting-next = השלב הבא
 step_mounting-retry = נסו שוב
 step_mounting-intro = Calibrate tracker directions with one forward step. If more information is needed, follow one extra movement at a time.
-step_mounting-quick-intro = הביטו ישר לפנים ועמדו ללא תנועה עד לאות ההתחלה. אם הצליל מופעל, תשמעו צליל. צעדו צעד אחד ישר קדימה. הביאו את הרגל האחורית לאותו קו עם השנייה, בפישוק ברוחב האגן, ועמדו ללא תנועה. אין צורך בתנועות נוספות.
+step_mounting-quick-intro = הביטו ישר לפנים ועמדו ללא תנועה עד לאות ההתחלה. אם הצליל מופעל, תשמעו צליל. צעדו ישר קדימה ברגל שמאל והביאו את רגל ימין לאותו קו לצדה. עמדו זקוף ללא תנועה, ברגליים ברוחב האגן ובזרועות רפויות לצדי הגוף. אין צורך בתנועות נוספות.
 step_mounting-quick-partial = רק עוקבים ללא נתונים שמישים שמרו על ההגדרה הקודמת. נסו את האפשרות ״מודרך״ בהגדרות.
 step_mounting-space = Clear enough floor space for a comfortable step and room to raise your arms. Stay within your headset’s tracking area.
 step_mounting-stance = Start upright with feet parallel under your hips, arms relaxed at your sides, and look straight ahead. Hold still until prompted to move.
@@ -1521,8 +1521,13 @@ step_mounting-repeat-now = Repeat this movement now
 step_mounting-motion-Stand-title = Stand upright and hold still
 step_mounting-motion-Stand-description = Keep both feet flat and parallel under your hips, arms down, and look straight ahead. Wait for the next instruction before moving.
 step_mounting-motion-Step-title = Take one comfortable step
-step_mounting-motion-Step-description = Step straight forward with either foot, then bring the trailing foot level with it. Stand upright again with feet under your hips, arms down, and hold still.
-step_mounting-motion-Step-again = The step was too short to measure. Take another comfortable step without turning, forward or backward if safe. Bring both feet level and hold still.
+step_mounting-motion-Step-description = צעדו ישר קדימה ברגל שמאל והביאו את רגל ימין לאותו קו לצדה. עמדו זקוף ללא תנועה, ברגליים ברוחב האגן ובזרועות רפויות לצדי הגוף.
+step_mounting-side-warning = צד ימין זז ראשון. אם התחלתם ברגל שמאל, בדקו את השיוכים האלה.
+step_mounting-side-arm = החלפת הצדדים אם זה יקרה שוב בצעד הבא
+step_mounting-side-disarm = ביטול ההחלפה האוטומטית
+step_mounting-side-swapped = ימין ושמאל הוחלפו. בצעו איפוס מלא וכיילו מחדש.
+step_mounting-side-undo = ביטול ההחלפה
+step_mounting-motion-Step-again = הצעד היה קצר מכדי למדוד אותו. אם אפשר לעשות זאת בבטחה, צעדו עוד צעד נוח קדימה או אחורה בלי להסתובב. ישרו את כפות הרגליים לאותו קו ועמדו ללא תנועה.
 step_mounting-motion-Bend-title = Make a shallow knee bend
 step_mounting-motion-Bend-description = Stand still with arms down. Bend slightly, moving your kneecaps forward over your toes. Keep your heels flat. Stand upright and pause again.
 step_mounting-shin-weak = Shin direction unclear

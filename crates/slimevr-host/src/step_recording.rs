@@ -34,6 +34,9 @@ fn progress(out: &mut impl Write, status: StepMountingStatus, p: &StepProgress) 
     for (bone, issue) in Bone::ALL.into_iter().zip(p.bones) {
         if let Some(issue) = issue {
             write!(out, "\t{bone:?}={issue:?}")?;
+            if p.reversed[bone.index()] {
+                write!(out, "\treversed={bone:?}")?;
+            }
         }
     }
     writeln!(out)

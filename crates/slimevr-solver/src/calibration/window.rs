@@ -3,9 +3,10 @@ use super::{
     Vector, WorldSpace,
 };
 
-const MAX_GAP: Duration = Duration::from_millis(120);
+use super::functional::MAX_GAP;
 const QUIET: Duration = Duration::from_millis(120);
 const HOLD: Duration = Duration::from_millis(300);
+const POSE_DRIFT: f32 = 2.0 * std::f32::consts::PI / 180.0;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct StepPose {
@@ -43,7 +44,7 @@ impl Movement {
             return;
         }
         let anchor = self.pose_anchor.get_or_insert(pose);
-        if anchor.rotation.angle_between(pose.rotation) > 2.0_f32.to_radians() {
+        if anchor.rotation.angle_between(pose.rotation) > POSE_DRIFT {
             self.pose_motion = Some(pose.at);
             *anchor = pose;
         }
@@ -99,9 +100,24 @@ impl Movement {
         )
     }
 
-    pub(super) fn active(&self, at: MonoTime, pose_only: bool) -> bool {
+    fn quiet_tail(&self) -> bool {
+        self.poses.last_chunk::<3>().is_some_and(|[a, b, c]| {
+            recent(c.at, Some(b.at), super::functional::MAX_REST_GAP)
+                && recent(b.at, Some(a.at), super::functional::MAX_REST_GAP)
+                && a.rotation.angle_between(c.rotation) <= POSE_DRIFT
+                && b.rotation.angle_between(c.rotation) <= POSE_DRIFT
+        })
+    }
+
+    pub(super) fn pose_settled(&self, at: MonoTime) -> bool {
+        self.pose_available(at)
+            && !recent(at, self.pose_motion, HOLD)
+            && (self.pose_fresh(at) || self.quiet_tail())
+    }
+
+    pub(super) fn active(&self, at: MonoTime) -> bool {
         (self.pose_fresh(at) && recent(at, self.pose_motion, HOLD))
-            || (!pose_only && recent(at, self.last, MAX_GAP) && recent(at, self.accel_motion, HOLD))
+            || (recent(at, self.last, MAX_GAP) && recent(at, self.accel_motion, HOLD))
     }
 
     pub(super) fn attempted(&self, motion: super::StepMotion) -> bool {
@@ -114,11 +130,19 @@ impl Movement {
         self.excursion >= threshold
     }
 
-    pub(super) fn returned(&self, motion: super::StepMotion) -> bool {
+    pub(super) fn returned(&self, motion: super::StepMotion, at: MonoTime) -> bool {
         self.poses
             .first()
             .zip(self.poses.last())
             .is_some_and(|(a, b)| {
+                // Silence after a movement is not evidence of a held return.
+                if !self.pose_fresh(at)
+                    && self.pose_motion.is_some_and(|last| {
+                        b.at.checked_since(last).unwrap_or_default() < super::functional::HOLD
+                    })
+                {
+                    return false;
+                }
                 let limit = super::functional::return_limit(motion, self.excursion);
                 // A slow return can stay below the motion detector's 2° threshold.
                 self.poses
@@ -131,13 +155,16 @@ impl Movement {
 
     pub(super) fn begin_action(&mut self, at: MonoTime) {
         // A prompt can be followed immediately. Keep the preceding quiet stance as the baseline.
-        if !self.pose_fresh(at) || self.active(at, true) {
+        if !self.pose_settled(at) {
             self.clear_segment();
             return;
         }
-        let start = self
+        let mut start = self
             .poses
             .partition_point(|p| !recent(at, Some(p.at), HOLD));
+        if self.poses.len() - start < 3 && self.quiet_tail() {
+            start = self.poses.len() - 3;
+        }
         self.poses.drain(..start);
         self.reset_activity();
     }
@@ -220,7 +247,7 @@ impl Movement {
         if self.gap || !recent(end, Some(last.at), MAX_GAP) {
             return Err(StepIssue::Gap);
         }
-        if self.active(end, false) {
+        if self.active(end) {
             return Err(StepIssue::Moving);
         }
         let threshold = self.threshold();

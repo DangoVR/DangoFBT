@@ -1482,13 +1482,13 @@ onboarding-step_mounting-title = Bevestigingskalibratie via stap
 onboarding-step_mounting-description = Om je trackers te laten werken, moeten we een bevestigingsoriëntatie toewijzen zodat ze overeenkomen met hoe de trackers fysiek op je lichaam zitten.
 onboarding-step_mounting-step-title = Bevestigingskalibratie via stap
 onboarding-step_mounting-step-0 = 1. Druk op de knop "Bevestigingskalibratie".
-onboarding-step_mounting-step-1 = 2. Zet één stap naar voren, stop dan en blijf stil staan totdat de kalibratie is voltooid.
+onboarding-step_mounting-step-1 = 2. Zet met je linkervoet een stap recht vooruit en zet je rechtervoet ernaast. Blijf rechtop stilstaan met je voeten op heupbreedte en je armen langs je lichaam.
 
 ## Step mounting calibration
 step_mounting-title = Bevestigingskalibratie via stap
 
 # $status (String) - StepMountingStatus enum member name
-step_mounting-instructions-WAITING_FOR_MOVEMENT = Zet een stap naar voren en blijf daarna stil staan.
+step_mounting-instructions-WAITING_FOR_MOVEMENT = Zet met je linkervoet een stap recht vooruit en zet je rechtervoet ernaast. Blijf rechtop stilstaan met je voeten op heupbreedte en je armen langs je lichaam.
 step_mounting-instructions-RECORDING = Blijf stil staan zodra je bent gestopt, we zijn nog aan het opnemen.
 step_mounting-instructions-NEED_MORE_MOVEMENT = Lage betrouwbaarheid — zet nog een stap of stap terug naar je beginpunt en blijf daarna stil staan.
 step_mounting-instructions-PROCESSING = Even geduld, je bevestigingsafwijking wordt berekend...
@@ -1507,7 +1507,7 @@ step_mounting-open-error = Couldn’t open the logs folder.
 step_mounting-next = Volgende stap
 step_mounting-retry = Opnieuw proberen
 step_mounting-intro = Calibrate tracker directions with one forward step. If more information is needed, follow one extra movement at a time.
-step_mounting-quick-intro = Kijk recht vooruit en sta stil tot het startsignaal (een toon als het geluid aanstaat). Zet één stap recht vooruit. Breng je achterste voet op gelijke hoogte met de andere en blijf op heupbreedte stilstaan. Meer bewegingen zijn niet nodig.
+step_mounting-quick-intro = Kijk recht vooruit en sta stil tot het startsignaal (een toon als het geluid aanstaat). Zet met je linkervoet een stap recht vooruit en zet je rechtervoet ernaast. Blijf rechtop stilstaan met je voeten op heupbreedte en je armen langs je lichaam. Meer bewegingen zijn niet nodig.
 step_mounting-quick-partial = Alleen trackers zonder bruikbare gegevens behielden hun vorige uitlijning. Probeer ‘Begeleid’ in de instellingen.
 step_mounting-space = Clear enough floor space for a comfortable step and room to raise your arms. Stay within your headset’s tracking area.
 step_mounting-stance = Start upright with feet parallel under your hips, arms relaxed at your sides, and look straight ahead. Hold still until prompted to move.
@@ -1522,8 +1522,13 @@ step_mounting-repeat-now = Repeat this movement now
 step_mounting-motion-Stand-title = Stand upright and hold still
 step_mounting-motion-Stand-description = Keep both feet flat and parallel under your hips, arms down, and look straight ahead. Wait for the next instruction before moving.
 step_mounting-motion-Step-title = Take one comfortable step
-step_mounting-motion-Step-description = Step straight forward with either foot, then bring the trailing foot level with it. Stand upright again with feet under your hips, arms down, and hold still.
-step_mounting-motion-Step-again = The step was too short to measure. Take another comfortable step without turning, forward or backward if safe. Bring both feet level and hold still.
+step_mounting-motion-Step-description = Zet met je linkervoet een stap recht vooruit en zet je rechtervoet ernaast. Blijf rechtop stilstaan met je voeten op heupbreedte en je armen langs je lichaam.
+step_mounting-side-warning = De rechterkant bewoog het eerst. Begon je met je linkervoet? Controleer dan deze toewijzingen.
+step_mounting-side-arm = Wissel de kanten als dit bij de volgende stap weer gebeurt
+step_mounting-side-disarm = Automatisch wisselen annuleren
+step_mounting-side-swapped = Links en rechts zijn omgewisseld. Voer een volledige reset uit en kalibreer opnieuw.
+step_mounting-side-undo = Wisselen ongedaan maken
+step_mounting-motion-Step-again = De stap was te kort om te meten. Zet als dat veilig kan nog een comfortabele stap vooruit of achteruit zonder je om te draaien. Zet je voeten naast elkaar en sta stil.
 step_mounting-motion-Bend-title = Make a shallow knee bend
 step_mounting-motion-Bend-description = Stand still with arms down. Bend slightly, moving your kneecaps forward over your toes. Keep your heels flat. Stand upright and pause again.
 step_mounting-shin-weak = Shin direction unclear

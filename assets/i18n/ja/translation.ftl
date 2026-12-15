@@ -1430,13 +1430,13 @@ onboarding-step_mounting-title = ステップ装着向きキャリブレーシ�
 onboarding-step_mounting-description = トラッカーを正しく動作させるには、実際の装着状態に合わせてトラッカーの装着向きを設定する必要があります。
 onboarding-step_mounting-step-title = ステップ装着向きキャリブレーション
 onboarding-step_mounting-step-0 = 1. 「装着向きキャリブレーション」ボタンを押します。
-onboarding-step_mounting-step-1 = 2. 一歩前に踏み出して止まり、キャリブレーションが完了するまでそのまま静止します。
+onboarding-step_mounting-step-1 = 2. 左足をまっすぐ前に一歩踏み出し、右足を左足の横まで進めます。両足を腰幅に開き、腕を下ろしてまっすぐ立ち、静止します。
 
 ## Step mounting calibration
 step_mounting-title = ステップ装着向きキャリブレーション
 
 # $status (String) - StepMountingStatus enum member name
-step_mounting-instructions-WAITING_FOR_MOVEMENT = 一歩前に踏み出して、そのまま静止してください。
+step_mounting-instructions-WAITING_FOR_MOVEMENT = 左足をまっすぐ前に一歩踏み出し、右足を左足の横まで進めます。両足を腰幅に開き、腕を下ろしてまっすぐ立ち、静止します。
 step_mounting-instructions-RECORDING = 止まった後はそのまま動かずお待ちください。現在記録中です。
 step_mounting-instructions-NEED_MORE_MOVEMENT = 信頼度が不足しています。もう一歩踏み出すか元の位置に戻り、そのまま静止してください。
 step_mounting-instructions-PROCESSING = 装着向きのオフセットを計算しています。お待ちください...
@@ -1455,7 +1455,7 @@ step_mounting-open-error = Couldn’t open the logs folder.
 step_mounting-next = 次のステップ
 step_mounting-retry = やり直す
 step_mounting-intro = Calibrate tracker directions with one forward step. If more information is needed, follow one extra movement at a time.
-step_mounting-quick-intro = 正面を向いて静止し、開始の合図を待ちます。効果音がオンの場合は音が鳴ります。まっすぐ前に一歩踏み出し、後ろの足をもう片方と同じ位置まで進め、両足を腰幅に開いたまま静止します。追加の動作は不要です。
+step_mounting-quick-intro = 正面を向いて静止し、開始の合図を待ちます。効果音がオンの場合は音が鳴ります。左足をまっすぐ前に一歩踏み出し、右足を左足の横まで進めます。両足を腰幅に開き、腕を下ろしてまっすぐ立ち、静止します。追加の動作は不要です。
 step_mounting-quick-partial = 有効なデータがないトラッカーだけ元の設定のままです。設定で「ガイド付き」をお試しください。
 step_mounting-space = Clear enough floor space for a comfortable step and room to raise your arms. Stay within your headset’s tracking area.
 step_mounting-stance = Start upright with feet parallel under your hips, arms relaxed at your sides, and look straight ahead. Hold still until prompted to move.
@@ -1470,8 +1470,13 @@ step_mounting-repeat-now = Repeat this movement now
 step_mounting-motion-Stand-title = Stand upright and hold still
 step_mounting-motion-Stand-description = Keep both feet flat and parallel under your hips, arms down, and look straight ahead. Wait for the next instruction before moving.
 step_mounting-motion-Step-title = Take one comfortable step
-step_mounting-motion-Step-description = Step straight forward with either foot, then bring the trailing foot level with it. Stand upright again with feet under your hips, arms down, and hold still.
-step_mounting-motion-Step-again = The step was too short to measure. Take another comfortable step without turning, forward or backward if safe. Bring both feet level and hold still.
+step_mounting-motion-Step-description = 左足をまっすぐ前に一歩踏み出し、右足を左足の横まで進めます。両足を腰幅に開き、腕を下ろしてまっすぐ立ち、静止します。
+step_mounting-side-warning = 右側が先に動きました。左足から踏み出した場合は、次の割り当てを確認してください。
+step_mounting-side-arm = 次の一歩でも同じ場合は左右を入れ替える
+step_mounting-side-disarm = 自動入れ替えをキャンセル
+step_mounting-side-swapped = 左右を入れ替えました。フルリセットしてから、もう一度キャリブレーションしてください。
+step_mounting-side-undo = 入れ替えを元に戻す
+step_mounting-motion-Step-again = 歩幅が小さすぎて測定できませんでした。安全を確認し、向きを変えずに前か後ろへ無理のない範囲でもう一歩踏み出します。両足を横に並べて静止します。
 step_mounting-motion-Bend-title = Make a shallow knee bend
 step_mounting-motion-Bend-description = Stand still with arms down. Bend slightly, moving your kneecaps forward over your toes. Keep your heels flat. Stand upright and pause again.
 step_mounting-shin-weak = Shin direction unclear

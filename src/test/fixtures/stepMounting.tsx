@@ -27,6 +27,10 @@ function StepMountingFixture() {
       return () => { uiListener = undefined; };
     },
     async dispatchCommand(command) {
+      if ((command.kind === "SetStepSwap" || command.kind === "UndoStepSwap") && command.attemptId === state().attemptId) {
+        state.set(command.kind === "UndoStepSwap" ? { status: "None", needsFullReset: true }
+          : { ...state(), swap: command.enabled ? "Armed" : "Suggested" });
+      }
       if (command.kind === "Reset" && command.reset.kind === "MountingStep" && !holdStart) {
         state.set({ status: "WaitingForMovement", attemptId: (state().attemptId ?? 0) + 1, motion: "Stand", needsFullReset: false,
           bones: [{ bone: "LeftUpperLeg", issue: "Pending" }, { bone: "RightUpperLeg", issue: "Pending" }] });
@@ -54,10 +58,10 @@ function StepMountingFixture() {
     <View testID="step-mounting-real-fixture" class="flex-1 bg-background">
       <If when={surface() === "page"}>
         <StepMountingPage store={store} router={router} alonePage={standalone()} mountingAvailability={availability()}
-          stepMounting={state()} onCancelStepMounting={cancel} openLogsDirectory={openLogsDirectory} onNext={() => continued.set(true)} />
+          stepMounting={state()} onCancelStepMounting={cancel} onStepSwap={bridge.dispatchCommand} openLogsDirectory={openLogsDirectory} onNext={() => continued.set(true)} />
       </If>
       <StepMountingProgressModal t={store.t} locale={store.locale()} state={state()} suppressed={surface() === "page"} onCancel={cancel}
-        openLogsDirectory={openLogsDirectory} onRetry={async () => { await store.requestReset({ kind: "MountingStep" }); }} />
+        onStepSwap={bridge.dispatchCommand} openLogsDirectory={openLogsDirectory} onRetry={async () => { await store.requestReset({ kind: "MountingStep" }); }} />
       <If when={opened()}><Text testID="step-logs-opened">Opened</Text></If>
       <If when={continued()}><Text testID="step-mounting-continued">Continued</Text></If>
     </View>

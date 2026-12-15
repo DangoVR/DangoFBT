@@ -333,6 +333,17 @@ fn parses_all_engine_commands() {
             if tracker.slot == 3 && tracker.generation.get() == 8 && bone == expected)
         );
     }
+    assert!(matches!(
+        parse(json!({"kind":"SetStepSwap", "attemptId":7, "enabled":false})),
+        Command::SetStepSwap {
+            attempt_id: 7,
+            enabled: false
+        }
+    ));
+    assert!(matches!(
+        parse(json!({"kind":"UndoStepSwap", "attemptId":8})),
+        Command::UndoStepSwap { attempt_id: 8 }
+    ));
     let swap = parse(json!({
         "kind": "SwapTrackerAssignments", "epoch": 10,
         "tracker": { "slot": 3, "generation": 8 }, "bone": "Hip",

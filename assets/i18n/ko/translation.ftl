@@ -1443,13 +1443,13 @@ onboarding-step_mounting-title = 스텝 장착 방향 캘리브레이션
 onboarding-step_mounting-description = 트래커가 올바르게 작동하려면 실제 착용 위치에 맞게 트래커의 장착 방향을 설정해야 합니다.
 onboarding-step_mounting-step-title = 스텝 장착 방향 캘리브레이션
 onboarding-step_mounting-step-0 = 1. "장착 방향 캘리브레이션" 버튼을 누르세요.
-onboarding-step_mounting-step-1 = 2. 앞으로 한 걸음 내디딘 뒤 멈춰서 캘리브레이션이 완료될 때까지 가만히 서 계세요.
+onboarding-step_mounting-step-1 = 2. 왼발을 먼저 앞으로 곧게 한 걸음 내딛고 오른발을 왼발 옆에 나란히 놓으세요. 두 발을 골반 너비로 벌리고 팔을 내린 채 똑바로 서서 움직이지 마세요.
 
 ## Step mounting calibration
 step_mounting-title = 스텝 장착 방향 캘리브레이션
 
 # $status (String) - StepMountingStatus enum member name
-step_mounting-instructions-WAITING_FOR_MOVEMENT = 앞으로 한 걸음 내디딘 후 가만히 서 계세요.
+step_mounting-instructions-WAITING_FOR_MOVEMENT = 왼발을 먼저 앞으로 곧게 한 걸음 내딛고 오른발을 왼발 옆에 나란히 놓으세요. 두 발을 골반 너비로 벌리고 팔을 내린 채 똑바로 서서 움직이지 마세요.
 step_mounting-instructions-RECORDING = 멈춘 뒤에도 계속 가만히 계세요. 아직 기록 중입니다.
 step_mounting-instructions-NEED_MORE_MOVEMENT = 신뢰도가 낮습니다 — 한 걸음 더 내딛거나 시작 위치로 돌아온 뒤 가만히 서 계세요.
 step_mounting-instructions-PROCESSING = 잠시 기다려 주세요. 장착 방향 오프셋을 계산하는 중입니다...
@@ -1468,7 +1468,7 @@ step_mounting-open-error = Couldn’t open the logs folder.
 step_mounting-next = 다음 단계
 step_mounting-retry = 다시 시도
 step_mounting-intro = Calibrate tracker directions with one forward step. If more information is needed, follow one extra movement at a time.
-step_mounting-quick-intro = 정면을 보고 가만히 서서 시작 신호를 기다리세요. 효과음이 켜져 있으면 신호음이 들립니다. 똑바로 한 걸음 앞으로 내디딘 뒤 뒷발을 앞발과 나란히 놓고 두 발을 골반 너비로 벌린 채 가만히 서세요. 더 움직일 필요는 없습니다.
+step_mounting-quick-intro = 정면을 보고 가만히 서서 시작 신호를 기다리세요. 효과음이 켜져 있으면 신호음이 들립니다. 왼발을 먼저 앞으로 곧게 한 걸음 내딛고 오른발을 왼발 옆에 나란히 놓으세요. 두 발을 골반 너비로 벌리고 팔을 내린 채 똑바로 서서 움직이지 마세요. 더 움직일 필요는 없습니다.
 step_mounting-quick-partial = 사용 가능한 데이터가 없는 트래커만 이전 설정을 유지했습니다. 설정에서 ‘동작 안내’를 시도해 보세요.
 step_mounting-space = Clear enough floor space for a comfortable step and room to raise your arms. Stay within your headset’s tracking area.
 step_mounting-stance = Start upright with feet parallel under your hips, arms relaxed at your sides, and look straight ahead. Hold still until prompted to move.
@@ -1483,8 +1483,13 @@ step_mounting-repeat-now = Repeat this movement now
 step_mounting-motion-Stand-title = Stand upright and hold still
 step_mounting-motion-Stand-description = Keep both feet flat and parallel under your hips, arms down, and look straight ahead. Wait for the next instruction before moving.
 step_mounting-motion-Step-title = Take one comfortable step
-step_mounting-motion-Step-description = Step straight forward with either foot, then bring the trailing foot level with it. Stand upright again with feet under your hips, arms down, and hold still.
-step_mounting-motion-Step-again = The step was too short to measure. Take another comfortable step without turning, forward or backward if safe. Bring both feet level and hold still.
+step_mounting-motion-Step-description = 왼발을 먼저 앞으로 곧게 한 걸음 내딛고 오른발을 왼발 옆에 나란히 놓으세요. 두 발을 골반 너비로 벌리고 팔을 내린 채 똑바로 서서 움직이지 마세요.
+step_mounting-side-warning = 오른쪽이 먼저 움직였습니다. 왼발을 먼저 내디뎠다면 다음 할당을 확인하세요.
+step_mounting-side-arm = 다음 걸음에서도 반복되면 좌우 바꾸기
+step_mounting-side-disarm = 자동 전환 취소
+step_mounting-side-swapped = 좌우를 바꿨습니다. 전체 초기화 후 다시 보정하세요.
+step_mounting-side-undo = 좌우 바꾸기 실행 취소
+step_mounting-motion-Step-again = 걸음이 너무 짧아 측정하지 못했습니다. 안전하다면 방향을 바꾸지 말고 앞이나 뒤로 편하게 한 걸음 더 내디디세요. 두 발을 나란히 놓고 가만히 서세요.
 step_mounting-motion-Bend-title = Make a shallow knee bend
 step_mounting-motion-Bend-description = Stand still with arms down. Bend slightly, moving your kneecaps forward over your toes. Keep your heels flat. Stand upright and pause again.
 step_mounting-shin-weak = Shin direction unclear

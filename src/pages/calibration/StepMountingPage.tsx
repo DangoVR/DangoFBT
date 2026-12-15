@@ -1,7 +1,7 @@
 import { computed, effect, Scroll, signal, Text, View, type JSX } from "nsh";
 import { createResetCountdown, type ResetCountdownAudio } from "../../lib/resetCountdown";
 import { formatHeadingDegrees } from "../../lib/trackerDisplay";
-import type { Bone, Translate } from "../../store";
+import type { Bone, EngineCommand, Translate } from "../../store";
 import { Button, Card, Dialog } from "../../ui";
 import { CalibrationError, CalibrationLayout, createCalibrationAction, goBack, goNext, MountingPreparation, type CalibrationPageProps, type MountingAvailability } from "./CalibrationLayout";
 import { StepMotionGuide } from './StepMotionGuide';
@@ -9,12 +9,16 @@ import { StepMotionGuide } from './StepMotionGuide';
 export type StepMotion = "Stand" | "Step" | "Bend" | "Heels" | "Arms" | "Lean";
 export type StepIssue = "Pending" | "Missing" | "Gap" | "Moving" | "Weak" | "Inconsistent" | "Ready" | "Applied" | "AppliedEstimate" | "Unavailable";
 
+type StepSwapHandler = (command: Extract<EngineCommand, { kind: "SetStepSwap" | "UndoStepSwap" }>) => Promise<unknown>;
+
 export interface StepMountingState {
   readonly status: "None" | "WaitingForMovement" | "Recording" | "NeedMoreMovement" | "Processing" | "Done" | "Partial" | "Canceled"
     | "ErrorNoData" | "ErrorThresholdExceeded" | "ErrorTimeout" | "ErrorHeadTracking";
   /** Stable across updates in one run and distinct for the next admitted run. */
   readonly attemptId?: number;
   readonly algorithm?: "Enhanced" | "Quick" | "Classic";
+  readonly swap?: "Suggested" | "Armed" | "Swapped";
+  readonly reversed?: readonly Bone[];
   readonly motion?: StepMotion;
   readonly retry?: number;
   readonly prepareSeconds?: number;
@@ -29,6 +33,7 @@ export interface StepMountingPageProps extends CalibrationPageProps {
   /** Latest native status, including runs initiated outside this page. */
   stepMounting?: StepMountingState | null;
   onCancelStepMounting?: () => void | Promise<void>;
+  onStepSwap?: StepSwapHandler;
   openLogsDirectory?: () => Promise<void>;
   fullResetDelayMs?: number | (() => number | undefined);
   audio?: ResetCountdownAudio;
@@ -69,12 +74,31 @@ function isShin(bone: Bone) {
 }
 
 /** Shared live instructions and per-body results for inline and quick-reset calibration. */
-function StepMountingProgress(props: { state: StepMountingState | (() => StepMountingState); t: Translate; locale: string; openLogsDirectory?: () => Promise<void> }) {
+function StepMountingProgress(props: { state: StepMountingState | (() => StepMountingState); t: Translate; locale: string; onStepSwap?: StepSwapHandler; openLogsDirectory?: () => Promise<void> }) {
   const logs = createCalibrationAction();
+  const swapAction = createCalibrationAction();
   const current = () => (typeof props.state === "function" ? props.state() : props.state);
+  const swapped = () => current().swap === "Swapped";
+  const boneLabel = (bone: Bone) => props.t(`body_part-${bone.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase()}`);
+
+  function changeSwap() {
+    const { swap, attemptId } = current();
+    const dispatch = props.onStepSwap;
+    if (!swap || !dispatch || attemptId == null) return;
+    void swapAction.run(
+      () => dispatch(swap === "Swapped"
+        ? { kind: "UndoStepSwap", attemptId }
+        : { kind: "SetStepSwap", attemptId, enabled: swap === "Suggested" }),
+      props.t("onboarding-assign_trackers-update_error"),
+    );
+  }
+
   const motion = () => current().motion ?? "Stand";
   const quick = () => (current().algorithm ?? "Quick") === "Quick";
-  const bones = () => current().bones ?? [];
+  const bones = computed(() => {
+    const rows = current().bones ?? [];
+    return swapped() ? rows.filter(({ bone }) => !current().reversed?.includes(bone)) : rows;
+  });
   const arms = () => bones().some(({ bone }) => isArm(bone));
   const legs = () => bones().some(({ bone }) => isShin(bone) || bone.endsWith("UpperLeg") || bone.endsWith("Foot"));
   const terminal = () => isTerminal(current().status);
@@ -104,6 +128,7 @@ function StepMountingProgress(props: { state: StepMountingState | (() => StepMou
   function message() {
     const status = current().status;
     if (status === "None") return null;
+    if (swapped()) return props.t("step_mounting-side-swapped");
     if (status === "Canceled") return props.t("calibration-mounting-step_canceled");
     if (quick() && status === "ErrorThresholdExceeded") return props.t("step_mounting-result-none");
     if (terminal()) {
@@ -148,7 +173,21 @@ function StepMountingProgress(props: { state: StepMountingState | (() => StepMou
           </View>
         </View>
       </If>
-      <If when={quick() && (current().status === "Partial" || current().status === "ErrorThresholdExceeded")}>
+      <If when={terminal() && current().swap}>
+        <View testID="step-side-check" class="min-w-0 gap-2">
+          <If when={!swapped()}>
+            <Text accessibilityLiveRegion="polite" class="text-warning-text">{props.t("step_mounting-side-warning")}</Text>
+          </If>
+          <Text class="text-foreground">{current().reversed?.map(boneLabel).join(" · ")}</Text>
+          <If when={props.onStepSwap}>
+            <Button class="min-h-11 max-w-full self-start" variant="secondary" testID="step-side-action"
+              label={props.t(swapped() ? "step_mounting-side-undo" : current().swap === "Armed" ? "step_mounting-side-disarm" : "step_mounting-side-arm")}
+              busy={swapAction.busy()} onPress={changeSwap} />
+          </If>
+          <CalibrationError message={swapAction.error()} />
+        </View>
+      </If>
+      <If when={!swapped() && quick() && (current().status === "Partial" || current().status === "ErrorThresholdExceeded")}>
         <Text testID="step-quick-advice" class="text-foreground">{props.t("step_mounting-quick-partial")}</Text>
       </If>
       <If when={!quick() && showShinAdvice()}>
@@ -160,7 +199,7 @@ function StepMountingProgress(props: { state: StepMountingState | (() => StepMou
           <Each of={bones()} key={(bone) => bone.bone}>
             {(bone) => (
               <View testID={`step-body-${bone().bone}`} class="flex-row flex-wrap items-baseline gap-x-3 gap-y-1 border-t border-border pt-1">
-                <Text class="min-w-28 flex-1 text-foreground">{props.t(`body_part-${bone().bone.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase()}`)}</Text>
+                <Text class="min-w-28 flex-1 text-foreground">{boneLabel(bone().bone)}</Text>
                 <If when={terminal() && isStepApplied(bone().issue) && bone().mountingYawDeg != null}>
                   <Text class="text-(length:--type-sm) font-semibold tabular-nums text-foreground">
                     {props.t("tracker-mounting-angle-value", { angle: formatHeadingDegrees(bone().mountingYawDeg!, props.locale) })}
@@ -177,7 +216,7 @@ function StepMountingProgress(props: { state: StepMountingState | (() => StepMou
           </If>
         </View>
       </If>
-      <If when={!quick() && terminal() && applied() > 0}>
+      <If when={!swapped() && !quick() && terminal() && applied() > 0}>
         <View testID="step-mounting-verification" class="gap-2">
           <Text class="font-semibold text-foreground">{props.t("step_mounting-verify-title")}</Text>
           <If when={legs() || !arms()}>
@@ -225,7 +264,7 @@ export function StepMountingPage(props: StepMountingPageProps) {
   };
   const running = () => isRunning(props.stepMounting?.status) || requestedAfter() !== null;
   const status = () => current()?.status;
-  const successful = () => isTerminal(status()) && appliedCount(current()) > 0;
+  const successful = () => isTerminal(status()) && current()?.swap !== "Swapped" && appliedCount(current()) > 0;
   const counting = () => fullResetCountdown.counting() !== null;
   const preparing = () => counting() || availability() !== "Available";
 
@@ -318,7 +357,7 @@ export function StepMountingPage(props: StepMountingPageProps) {
             <Text accessibilityLiveRegion="polite" class="text-foreground">{t("calibration-mounting-step_no_progress")}</Text>
           </If>
         }>
-          {(state) => <StepMountingProgress state={state} t={t} locale={props.store.locale()} openLogsDirectory={props.openLogsDirectory} />}
+          {(state) => <StepMountingProgress state={state} t={t} locale={props.store.locale()} onStepSwap={props.onStepSwap} openLogsDirectory={props.openLogsDirectory} />}
         </If>
         <CalibrationError message={action.error()} />
         <View class="flex-row flex-wrap gap-2">
@@ -346,6 +385,7 @@ export function StepMountingPage(props: StepMountingPageProps) {
 }
 
 export interface StepMountingProgressModalProps {
+  onStepSwap?: StepSwapHandler;
   openLogsDirectory?: () => Promise<void>;
   t: Translate;
   locale: string;
@@ -372,6 +412,9 @@ export function StepMountingProgressModal(props: StepMountingProgressModalProps)
     && (isRunning(props.state.status) || observedAttempt() === (props.state.attemptId ?? 0))
     && outcome() !== dismissed();
   const dismissible = () => !running();
+  const canRetry = () => props.state?.status.startsWith("Error")
+    || (isTerminal(props.state?.status) && props.state?.swap !== "Swapped" && !props.state?.needsFullReset
+      && (props.state?.algorithm === "Quick" || props.state?.swap != null));
 
   effect(() => {
     const state = props.state;
@@ -405,7 +448,7 @@ export function StepMountingProgressModal(props: StepMountingProgressModalProps)
       <Text role="header" class="shrink-0 text-(length:--type-lg) font-semibold text-foreground">{props.t("step_mounting-title")}</Text>
       <Scroll testID="step-mounting-scroll" class="min-h-0 shrink" contentClass="gap-3">
         <If when={props.state != null && requestedAfter() === null} else={<Text class="text-foreground">{props.t("calibration-mounting-step_no_progress")}</Text>}>
-          <StepMountingProgress state={() => props.state!} t={props.t} locale={props.locale} openLogsDirectory={props.openLogsDirectory} />
+          <StepMountingProgress state={() => props.state!} t={props.t} locale={props.locale} onStepSwap={props.onStepSwap} openLogsDirectory={props.openLogsDirectory} />
         </If>
         <CalibrationError message={action.error()} />
       </Scroll>
@@ -416,7 +459,7 @@ export function StepMountingProgressModal(props: StepMountingProgressModalProps)
         <If when={running() ? props.onCancel : null}>
           {(cancel) => <Button label={props.t("step_mounting-cancel")} busy={action.busy()} onPress={() => { void action.run(cancel(), props.t("step_mounting-error-cancel")).then((canceled) => { if (canceled) requestedAfter.set(null); }); }} />}
         </If>
-        <If when={props.state?.status.startsWith("Error") && !running() ? props.onRetry : null}>
+        <If when={canRetry() && !running() ? props.onRetry : null}>
           <Button variant="primary" label={props.t("step_mounting-retry")} busy={action.busy()} onPress={() => { void retry(); }} />
         </If>
       </View>

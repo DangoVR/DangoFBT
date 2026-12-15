@@ -1529,13 +1529,13 @@ onboarding-step_mounting-title = معايرة التركيب بالخطوة
 onboarding-step_mounting-description = لكي تعمل أجهزة التعقب الخاصة بك، نحتاج إلى تعيين اتجاه تركيب لها لمواءمتها مع التركيب الفعلي لأجهزة التعقب على جسمك.
 onboarding-step_mounting-step-title = معايرة التركيب بالخطوة
 onboarding-step_mounting-step-0 = 1. اضغط على زر "معايرة التركيب".
-onboarding-step_mounting-step-1 = 2. اخطُ خطوة واحدة للأمام، ثم توقف واثبت دون حركة حتى تنتهي المعايرة.
+onboarding-step_mounting-step-1 = 2. اخطُ بقدمك اليسرى إلى الأمام مباشرةً، ثم ضع قدمك اليمنى بمحاذاتها. قف منتصبًا والقدمان بعرض الوركين والذراعان إلى جانبيك، ثم اثبت.
 
 ## Step mounting calibration
 step_mounting-title = معايرة التركيب بالخطوة
 
 # $status (String) - StepMountingStatus enum member name
-step_mounting-instructions-WAITING_FOR_MOVEMENT = اخطُ خطوة للأمام، ثم قف ساكنًا.
+step_mounting-instructions-WAITING_FOR_MOVEMENT = اخطُ بقدمك اليسرى إلى الأمام مباشرةً، ثم ضع قدمك اليمنى بمحاذاتها. قف منتصبًا والقدمان بعرض الوركين والذراعان إلى جانبيك، ثم اثبت.
 step_mounting-instructions-RECORDING = ابقَ ساكنًا بعد التوقف، ما زلنا نسجل البيانات.
 step_mounting-instructions-NEED_MORE_MOVEMENT = دقة منخفضة — اخطُ خطوة أخرى أو تراجع إلى نقطة البداية، ثم قف ساكنًا.
 step_mounting-instructions-PROCESSING = انتظر قليلًا، جارٍ حساب إزاحة التركيب...
@@ -1554,7 +1554,7 @@ step_mounting-open-error = Couldn’t open the logs folder.
 step_mounting-next = الخطوة التالية
 step_mounting-retry = حاول مرة أخرى
 step_mounting-intro = Calibrate tracker directions with one forward step. If more information is needed, follow one extra movement at a time.
-step_mounting-quick-intro = انظر إلى الأمام واثبت حتى إشارة البدء. ستسمع نغمة إذا كان الصوت مفعّلًا. اخطُ خطوة واحدة إلى الأمام مباشرةً. حاذِ قدمك الخلفية بالأخرى واترك بين القدمين مسافة بعرض الوركين ثم اثبت. لا حاجة إلى أي حركة أخرى.
+step_mounting-quick-intro = انظر إلى الأمام واثبت حتى إشارة البدء. ستسمع نغمة إذا كان الصوت مفعّلًا. اخطُ بقدمك اليسرى إلى الأمام مباشرةً، ثم ضع قدمك اليمنى بمحاذاتها. قف منتصبًا والقدمان بعرض الوركين والذراعان إلى جانبيك، ثم اثبت. لا حاجة إلى أي حركة أخرى.
 step_mounting-quick-partial = احتفظت أجهزة التعقب التي لا تتوفر لها بيانات صالحة وحدها بإعداداتها السابقة. جرّب «موجّه» في الإعدادات.
 step_mounting-space = Clear enough floor space for a comfortable step and room to raise your arms. Stay within your headset’s tracking area.
 step_mounting-stance = Start upright with feet parallel under your hips, arms relaxed at your sides, and look straight ahead. Hold still until prompted to move.
@@ -1569,8 +1569,13 @@ step_mounting-repeat-now = Repeat this movement now
 step_mounting-motion-Stand-title = Stand upright and hold still
 step_mounting-motion-Stand-description = Keep both feet flat and parallel under your hips, arms down, and look straight ahead. Wait for the next instruction before moving.
 step_mounting-motion-Step-title = Take one comfortable step
-step_mounting-motion-Step-description = Step straight forward with either foot, then bring the trailing foot level with it. Stand upright again with feet under your hips, arms down, and hold still.
-step_mounting-motion-Step-again = The step was too short to measure. Take another comfortable step without turning, forward or backward if safe. Bring both feet level and hold still.
+step_mounting-motion-Step-description = اخطُ بقدمك اليسرى إلى الأمام مباشرةً، ثم ضع قدمك اليمنى بمحاذاتها. قف منتصبًا والقدمان بعرض الوركين والذراعان إلى جانبيك، ثم اثبت.
+step_mounting-side-warning = تحرك الجانب الأيمن أولًا. إذا بدأت بقدمك اليسرى، فتحقق من هذه التعيينات.
+step_mounting-side-arm = بدّل الجانبين إذا تكرر الأمر في الخطوة التالية
+step_mounting-side-disarm = إلغاء التبديل التلقائي
+step_mounting-side-swapped = تم تبديل اليمين واليسار. أجرِ إعادة تعيين كاملة ثم أعد المعايرة.
+step_mounting-side-undo = التراجع عن التبديل
+step_mounting-motion-Step-again = كانت الخطوة أقصر من أن تُقاس. إذا كان ذلك آمنًا، اخطُ خطوة أخرى مريحة إلى الأمام أو الخلف دون أن تستدير. حاذِ قدميك واثبت.
 step_mounting-motion-Bend-title = Make a shallow knee bend
 step_mounting-motion-Bend-description = Stand still with arms down. Bend slightly, moving your kneecaps forward over your toes. Keep your heels flat. Stand upright and pause again.
 step_mounting-shin-weak = Shin direction unclear

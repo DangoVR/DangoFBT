@@ -69,6 +69,13 @@ test("Step progress refreshes the next motion and pending body parts without a p
   live.refresh();
   expect(live.stepMounting()?.bones?.[0].mountingYawDeg).toBe(0);
   expect(live.stepMounting()?.bones?.[1].mountingYawDeg).toBeUndefined();
+  step = { ...step, swap: "Suggested", reversed: ["LeftUpperLeg", "RightUpperLeg"],
+    bones: [{ bone: "LeftUpperLeg", issue: "Applied" }, { bone: "RightUpperLeg", issue: "Applied" }] };
+  live.refresh();
+  expect(live.stepMounting()?.reversed).toEqual(["LeftUpperLeg", "RightUpperLeg"]);
+  step = { ...step, swap: "Armed" };
+  live.refresh();
+  expect(live.stepMounting()?.swap).toBe("Armed");
   step = { ...step, status: "None", needsFullReset: true, availability: "NeedsFullReset" };
   live.refresh();
   expect(live.stepMounting()?.needsFullReset).toBe(true);
@@ -134,6 +141,34 @@ test("Quick counts estimated angles and leaves only missing data unchanged after
   expect(app.shows("Mounting -82.5 deg")).toBe(true);
   expect(app.shows("Back 0° · left +90° · right −90° · front ±180°")).toBe(true);
   expect(app.shows("Unchanged; no recent tracker samples")).toBe(true);
+});
+
+test("Quick lets the wearer retry immediately or opt into a repeated pair swap and undo it", async () => {
+  const app = await open(fixture, { width: 560, height: 720, platform: "linux", host: {} });
+  await app.host.send("surface", "modal");
+  await app.host.send("state", { algorithm: "Quick", status: "Recording", attemptId: 3, motion: "Step" });
+  const reversed = ["LeftLowerLeg", "RightLowerLeg"];
+  const result = { algorithm: "Quick", status: "Done", attemptId: 3, motion: "Step",
+    bones: reversed.map((bone) => ({ bone, issue: "AppliedEstimate" })) };
+  await app.host.send("state", result);
+  await app.waitFor("Try again");
+  expect(app.shows("id:step-side-check")).toBe(false);
+  await app.host.send("state", { ...result, reversed, swap: "Suggested" });
+  await app.waitFor("Right moved first. If you led with your left foot, check these assignments.");
+  await app.press("Swap if repeated on the next step");
+  await app.waitFor("Cancel automatic swap");
+  await app.press("Cancel automatic swap");
+  await app.press("Swap if repeated on the next step");
+  await app.press("Try again");
+  await app.waitFor("Stand upright and hold still");
+  expect(app.shows("id:step-side-check")).toBe(false);
+  await app.host.send("state", { ...result, attemptId: 4, status: "Partial", swap: "Swapped",
+    needsFullReset: true, reversed, bones: reversed.map((bone) => ({ bone, issue: "Unavailable" })) });
+  await app.waitFor("Left and right swapped. Do a full reset and calibrate again.");
+  expect(app.shows("Try again")).toBe(false);
+  expect(app.shows("id:step-quick-advice")).toBe(false);
+  await app.press("Undo swap");
+  expect(app.shows("id:step-side-check")).toBe(false);
 });
 
 test("Step page follows automatic supplementary motions and reports actual partial application", async () => {

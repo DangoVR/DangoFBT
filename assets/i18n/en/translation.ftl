@@ -1515,12 +1515,12 @@ onboarding-step_mounting-title = Step Mounting Calibration
 onboarding-step_mounting-description = For your trackers to work, we need to assign a mounting orientation to your trackers to align them with your physical tracker mounting.
 onboarding-step_mounting-step-title = Step Mounting Calibration
 onboarding-step_mounting-step-0 = 1. Press the "Mounting Calibration" button.
-onboarding-step_mounting-step-1 = 2. Step forward, bring the trailing foot level, then stand upright with arms down and hold still.
+onboarding-step_mounting-step-1 = 2. Step straight forward with your left foot, then bring your right foot alongside it. Stand upright with your feet hip-width apart and your arms down. Hold still.
 
 ## Step mounting calibration
 step_mounting-title = Step Mounting Calibration
 # $status (String) - StepMountingStatus enum member name
-step_mounting-instructions-WAITING_FOR_MOVEMENT = Take a step forward, then stand still.
+step_mounting-instructions-WAITING_FOR_MOVEMENT = Step straight forward with your left foot, then bring your right foot alongside it. Stand upright with your feet hip-width apart and your arms down. Hold still.
 step_mounting-instructions-RECORDING = Keep still once you've stopped, we're still recording.
 step_mounting-instructions-NEED_MORE_MOVEMENT = Follow the next movement shown, return upright with arms down, and hold still.
 step_mounting-instructions-PROCESSING = Hold on, calculating your mounting offset...
@@ -1539,7 +1539,7 @@ step_mounting-open-error = Couldn’t open the logs folder.
 step_mounting-next = Next step
 step_mounting-retry = Try again
 step_mounting-intro = Calibrate tracker directions with one forward step. If more information is needed, follow one extra movement at a time.
-step_mounting-quick-intro = Face forward and stand still until the start cue (a tone if sound is on). Step straight ahead. Bring your back foot level with the other, feet hip-width apart, and hold still. No more movements are needed.
+step_mounting-quick-intro = Face forward and stand still until the start cue (a tone if sound is on). Step straight forward with your left foot, then bring your right foot alongside it. Stand upright with your feet hip-width apart and your arms down. Hold still. No more movements are needed.
 step_mounting-quick-partial = Only trackers without usable data kept their previous alignment. Try Guided in Settings.
 step_mounting-space = Clear enough floor space for a comfortable step and room to raise your arms. Stay within your headset’s tracking area.
 step_mounting-stance = Start upright with feet parallel under your hips, arms relaxed at your sides, and look straight ahead. Hold still until prompted to move.
@@ -1554,7 +1554,12 @@ step_mounting-repeat-now = Repeat this movement now
 step_mounting-motion-Stand-title = Stand upright and hold still
 step_mounting-motion-Stand-description = Keep both feet flat and parallel under your hips, arms down, and look straight ahead. Wait for the next instruction before moving.
 step_mounting-motion-Step-title = Take one comfortable step
-step_mounting-motion-Step-description = Step straight forward with either foot, then bring the trailing foot level with it. Stand upright again with feet under your hips, arms down, and hold still.
+step_mounting-motion-Step-description = Step straight forward with your left foot, then bring your right foot alongside it. Stand upright with your feet hip-width apart and your arms down. Hold still.
+step_mounting-side-warning = Right moved first. If you led with your left foot, check these assignments.
+step_mounting-side-arm = Swap if repeated on the next step
+step_mounting-side-disarm = Cancel automatic swap
+step_mounting-side-swapped = Left and right swapped. Do a full reset and calibrate again.
+step_mounting-side-undo = Undo swap
 step_mounting-motion-Step-again = The step was too short to measure. Take another comfortable step without turning, forward or backward if safe. Bring both feet level and hold still.
 step_mounting-motion-Bend-title = Make a shallow knee bend
 step_mounting-motion-Bend-description = Stand still with arms down. Bend slightly, moving your kneecaps forward over your toes. Keep your heels flat. Stand upright and pause again.

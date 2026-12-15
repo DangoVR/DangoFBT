@@ -114,6 +114,7 @@ impl World {
         solver: &mut SkeletonSolver,
     ) -> Result<Change, CommandError> {
         if matches!(kind, ResetKind::ClearMounting) {
+            self.calibration.step_sides = None;
             self.calibration.resets.apply(at, kind, &mut []);
             return Ok(self.clear_mounting(solver));
         }
@@ -251,10 +252,11 @@ impl World {
     }
 
     pub(super) fn prepare_resets(&mut self) {
-        self.prepare_resets_for(self.last_engine_at, Some(&ResetKind::MountingStep));
+        self.prepare_resets_for(self.last_engine_at, None);
     }
 
-    fn prepare_resets_for(&mut self, at: MonoTime, kind: Option<&ResetKind>) {
+    fn prepare_resets_for(&mut self, at: MonoTime, request: Option<&ResetKind>) {
+        let kind = request.unwrap_or(&ResetKind::MountingStep);
         self.calibration.reset_keys.clear();
         self.calibration.reset_scratch.clear();
         for row in self.trackers.iter() {
@@ -272,20 +274,29 @@ impl World {
                 && !is_hmd
                 && matches!(
                     kind,
-                    Some(ResetKind::MountingPose { .. } | ResetKind::MountingStep)
+                    ResetKind::MountingPose { .. } | ResetKind::MountingStep
                 )
             {
                 continue;
             }
-            if matches!(kind, Some(ResetKind::Full | ResetKind::MountingStep)) {
+            if matches!(kind, ResetKind::Full | ResetKind::MountingStep) {
+                let eligible = super::super::step_mounting::fresh_rotation(input, at)
+                    || (request.is_none()
+                        && input.position.is_none()
+                        && row.assigned_bone.is_some_and(|bone| {
+                            self.calibration
+                                .resets
+                                .step_mounting
+                                .accepts_held_pose(bone, at)
+                        }));
                 if row.status != super::super::OK
-                    || !super::super::step_mounting::fresh_rotation(input, at)
+                    || !eligible
                     || (input.position.is_some()
                         && !super::super::step_mounting::fresh_position(input, at))
                 {
                     continue;
                 }
-                if matches!(kind, Some(ResetKind::Full)) {
+                if matches!(kind, ResetKind::Full) {
                     raw = super::super::step_mounting::neutral_raw(input, at).unwrap_or(raw);
                 }
             }

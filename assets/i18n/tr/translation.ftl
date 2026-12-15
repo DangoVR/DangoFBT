@@ -1481,13 +1481,13 @@ onboarding-step_mounting-title = Adım ile Takma Yönü Kalibrasyonu
 onboarding-step_mounting-description = Takipçilerinizin düzgün çalışabilmesi için, fiziksel yerleşimleriyle hizalanacak şekilde her birine bir takma yönü atamamız gerekir.
 onboarding-step_mounting-step-title = Adım ile Takma Yönü Kalibrasyonu
 onboarding-step_mounting-step-0 = 1. "Takma Yönü Kalibrasyonu" düğmesine basın.
-onboarding-step_mounting-step-1 = 2. Bir adım öne çıkın, ardından durun ve kalibrasyon tamamlanana kadar sabit bekleyin.
+onboarding-step_mounting-step-1 = 2. Sol ayağınızla dümdüz ileri bir adım atın, sonra sağ ayağınızı sol ayağınızın yanına getirin. Ayaklarınız kalça genişliğinde açık, kollarınız yanlarda olacak şekilde dik ve hareketsiz durun.
 
 ## Step mounting calibration
 step_mounting-title = Adım ile Takma Yönü Kalibrasyonu
 
 # $status (String) - StepMountingStatus enum member name
-step_mounting-instructions-WAITING_FOR_MOVEMENT = Bir adım öne çıkın, ardından sabit durun.
+step_mounting-instructions-WAITING_FOR_MOVEMENT = Sol ayağınızla dümdüz ileri bir adım atın, sonra sağ ayağınızı sol ayağınızın yanına getirin. Ayaklarınız kalça genişliğinde açık, kollarınız yanlarda olacak şekilde dik ve hareketsiz durun.
 step_mounting-instructions-RECORDING = Durduktan sonra kıpırdamayın, kayıt devam ediyor.
 step_mounting-instructions-NEED_MORE_MOVEMENT = Güven düzeyi düşük — bir adım daha atın veya başlangıç noktanıza geri dönün, ardından sabit durun.
 step_mounting-instructions-PROCESSING = Lütfen bekleyin, takma yönü sapması hesaplanıyor...
@@ -1506,7 +1506,7 @@ step_mounting-open-error = Couldn’t open the logs folder.
 step_mounting-next = Sonraki adım
 step_mounting-retry = Tekrar dene
 step_mounting-intro = Calibrate tracker directions with one forward step. If more information is needed, follow one extra movement at a time.
-step_mounting-quick-intro = Karşıya bakın ve başlama işaretine kadar kıpırdamayın. Ses açıksa bir uyarı sesi duyarsınız. Dümdüz ileri bir adım atın. Arkadaki ayağınızı diğeriyle aynı hizaya getirin ve ayaklarınız kalça genişliğinde açıkken sabit durun. Başka hareket gerekmez.
+step_mounting-quick-intro = Karşıya bakın ve başlama işaretine kadar kıpırdamayın. Ses açıksa bir uyarı sesi duyarsınız. Sol ayağınızla dümdüz ileri bir adım atın, sonra sağ ayağınızı sol ayağınızın yanına getirin. Ayaklarınız kalça genişliğinde açık, kollarınız yanlarda olacak şekilde dik ve hareketsiz durun. Başka hareket gerekmez.
 step_mounting-quick-partial = Yalnızca kullanılabilir verisi olmayan takipçilerin ayarı değişmedi. Ayarlardan “Yönlendirmeli” seçeneğini deneyin.
 step_mounting-space = Clear enough floor space for a comfortable step and room to raise your arms. Stay within your headset’s tracking area.
 step_mounting-stance = Start upright with feet parallel under your hips, arms relaxed at your sides, and look straight ahead. Hold still until prompted to move.
@@ -1521,8 +1521,13 @@ step_mounting-repeat-now = Repeat this movement now
 step_mounting-motion-Stand-title = Stand upright and hold still
 step_mounting-motion-Stand-description = Keep both feet flat and parallel under your hips, arms down, and look straight ahead. Wait for the next instruction before moving.
 step_mounting-motion-Step-title = Take one comfortable step
-step_mounting-motion-Step-description = Step straight forward with either foot, then bring the trailing foot level with it. Stand upright again with feet under your hips, arms down, and hold still.
-step_mounting-motion-Step-again = The step was too short to measure. Take another comfortable step without turning, forward or backward if safe. Bring both feet level and hold still.
+step_mounting-motion-Step-description = Sol ayağınızla dümdüz ileri bir adım atın, sonra sağ ayağınızı sol ayağınızın yanına getirin. Ayaklarınız kalça genişliğinde açık, kollarınız yanlarda olacak şekilde dik ve hareketsiz durun.
+step_mounting-side-warning = Önce sağ taraf hareket etti. İlk adımı sol ayağınızla attıysanız bu atamaları kontrol edin.
+step_mounting-side-arm = Sonraki adımda tekrarlanırsa sağ ile solu değiştir
+step_mounting-side-disarm = Otomatik değişimi iptal et
+step_mounting-side-swapped = Sağ ve sol yer değiştirdi. Tam sıfırlama yapıp yeniden kalibre edin.
+step_mounting-side-undo = Değişimi geri al
+step_mounting-motion-Step-again = Adım ölçülemeyecek kadar kısaydı. Güvenliyse yönünüzü değiştirmeden ileri veya geri rahat bir adım daha atın. Ayaklarınızı aynı hizaya getirip hareketsiz durun.
 step_mounting-motion-Bend-title = Make a shallow knee bend
 step_mounting-motion-Bend-description = Stand still with arms down. Bend slightly, moving your kneecaps forward over your toes. Keep your heels flat. Stand upright and pause again.
 step_mounting-shin-weak = Shin direction unclear

@@ -140,6 +140,15 @@ enum WireCommand {
         other_bone: WireBone,
         epoch: u64,
     },
+    SetStepSwap {
+        #[serde(rename = "attemptId")]
+        attempt_id: u64,
+        enabled: bool,
+    },
+    UndoStepSwap {
+        #[serde(rename = "attemptId")]
+        attempt_id: u64,
+    },
     SetManualMounting {
         tracker: WireTrackerKey,
         epoch: u64,
@@ -197,6 +206,14 @@ pub(super) fn parse_command(value: JsonValue) -> Result<Command, String> {
             other_bone: other_bone.0,
             epoch: ProfileEpoch(epoch),
         },
+        WireCommand::SetStepSwap {
+            attempt_id,
+            enabled,
+        } => Command::SetStepSwap {
+            attempt_id,
+            enabled,
+        },
+        WireCommand::UndoStepSwap { attempt_id } => Command::UndoStepSwap { attempt_id },
         WireCommand::SetManualMounting {
             tracker,
             epoch,

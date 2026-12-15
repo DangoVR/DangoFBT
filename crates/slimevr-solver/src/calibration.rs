@@ -7,6 +7,7 @@ use slimevr_domain::{
 
 mod functional;
 mod session;
+mod sides;
 mod window;
 
 use window::{Movement, StepPose};
@@ -263,6 +264,8 @@ pub struct StepProgress {
     pub retry: u8,
     pub prepare_seconds: u8,
     pub bones: [Option<StepIssue>; BONE_COUNT],
+    /// Both assignments of a pair whose right tracker appeared to lead the stride.
+    pub reversed: [bool; BONE_COUNT],
 }
 
 impl Default for StepProgress {
@@ -273,6 +276,7 @@ impl Default for StepProgress {
             retry: 0,
             prepare_seconds: 0,
             bones: [None; BONE_COUNT],
+            reversed: [false; BONE_COUNT],
         }
     }
 }
@@ -722,6 +726,7 @@ pub struct StepMounting {
     tracker_samples: [Vec<AccelerationSample>; BONE_COUNT],
     accumulated: [AccumulatedBone; BONE_COUNT],
     total_head_path_metres: f32,
+    sides_checked: bool,
     selected_trackers: Option<[Option<u64>; BONE_COUNT]>,
     results: [Option<StepMountingResult>; BONE_COUNT],
     estimates: [Option<StepMountingResult>; BONE_COUNT],
@@ -749,6 +754,7 @@ impl Default for StepMounting {
             tracker_samples: std::array::from_fn(|_| Vec::new()),
             accumulated: [AccumulatedBone::default(); BONE_COUNT],
             total_head_path_metres: 0.0,
+            sides_checked: false,
             selected_trackers: None,
             results: [None; BONE_COUNT],
             estimates: [None; BONE_COUNT],
@@ -758,6 +764,16 @@ impl Default for StepMounting {
 }
 
 impl StepMounting {
+    /// Invalidate an applied alignment after the engine exchanges a pair of assignments.
+    pub fn discard_swapped_result(&mut self, bone: Bone) {
+        let i = bone.index();
+        self.progress.bones[i] = Some(StepIssue::Unavailable);
+        self.results[i] = None;
+        self.estimates[i] = None;
+        self.applied_yaw_deg[i] = None;
+        self.status = StepMountingStatus::Partial;
+    }
+
     fn accumulate_active_segment(&mut self) -> SegmentAccumulation {
         let (Some(first_head), Some(last_head)) =
             (self.head_samples.first(), self.head_samples.last())
@@ -819,7 +835,9 @@ impl StepMounting {
             let m = &self.movement[index];
             let window = match m.window(all_samples, trim_anchor, last_head.at, bone) {
                 Ok(window) => window,
-                Err(StepIssue::Missing) if m.pose_fresh(last_head.at) => {
+                Err(StepIssue::Missing)
+                    if m.pose_fresh(last_head.at) || (!quick && m.pose_settled(last_head.at)) =>
+                {
                     self.progress.bones[index] = Some(StepIssue::Weak);
                     continue;
                 }
@@ -1273,11 +1291,13 @@ impl StepMounting {
             any_bone = true;
         }
         if forward_stride {
-            self.estimate_stride_fallbacks(
-                head_disp_xz,
-                walk_start.unwrap_or(first_head.at),
-                last_head.at,
-            );
+            let onset = walk_start.unwrap_or(first_head.at);
+            let finish = *last_head;
+            if !self.sides_checked {
+                self.sides_checked = true;
+                self.check_stride_sides(head_disp_xz, onset, finish);
+            }
+            self.estimate_stride_fallbacks(head_disp_xz, onset, finish.at);
         }
         if any_bone {
             SegmentAccumulation::Accumulated
@@ -1713,6 +1733,152 @@ mod tests {
         assert_eq!(progress.motion, StepMotion::Step);
         assert_eq!((progress.retry, progress.prepare_seconds), (0, 0));
         step
+    }
+
+    fn stride_leg(leading: bool, t: f32) -> Rotation<BoneSpace, WorldSpace> {
+        let swing = |start: f32| {
+            let phase = ((t - start) / 0.46).clamp(0.0, 1.0);
+            (std::f32::consts::PI * phase).sin().powi(2)
+        };
+        let (early, late) = (swing(0.02), swing(0.52));
+        let (yaw, pitch) = if leading {
+            (2.4, 0.53 * early - 0.17 * late)
+        } else {
+            (-1.2, -0.2 * early + 0.46 * late)
+        };
+        let turn = Rotation::<WorldSpace, WorldSpace>::from_axis_angle(Vector::X, pitch);
+        (turn * crate::yaw_rotation(yaw)).into_space()
+    }
+
+    #[test]
+    fn quick_stride_flags_only_reciprocally_swapped_pairs_with_sparse_rest() {
+        use Bone::*;
+        let bones = [
+            LeftUpperLeg,
+            RightUpperLeg,
+            LeftLowerLeg,
+            RightLowerLeg,
+            LeftFoot,
+            RightFoot,
+        ];
+        for swapped in [false, true] {
+            let step = quick_stride(&bones, -0.6, 0.0, |step, ms, t, _| {
+                if !(0.0..=1.0).contains(&t) && ms % 200 != 0 {
+                    return;
+                }
+                for id in 0..6 {
+                    let reversed = swapped && !(2..4).contains(&id);
+                    let leading = (id % 2 == 0) != reversed;
+                    step.observe_tracker_pose(id, at(ms), stride_leg(leading, t));
+                }
+            });
+            let mut expected = [false; BONE_COUNT];
+            for bone in [LeftUpperLeg, RightUpperLeg, LeftFoot, RightFoot] {
+                expected[bone.index()] = swapped;
+            }
+            assert_eq!(step.progress().reversed, expected);
+        }
+    }
+
+    #[test]
+    fn swapped_pair_loses_both_applied_angles_but_keeps_the_warning() {
+        let bones = [Bone::LeftLowerLeg, Bone::RightLowerLeg];
+        let mut step = quick_stride(&bones, -0.6, 0.0, |step, ms, t, a| {
+            for id in 0..2 {
+                step.observe_tracker_pose(id, at(ms), stride_leg(id == 1, t));
+                step.observe_tracker_acceleration(
+                    id,
+                    AccelerationSample {
+                        at: at(ms),
+                        acceleration: Vector::Z.scale(a),
+                    },
+                );
+            }
+        });
+        for (id, bone) in bones.into_iter().enumerate() {
+            step.record_applied(id as u64, bone, Some(0.0));
+            assert_eq!(step.applied_yaw_deg()[bone.index()], Some(0.0));
+        }
+        assert!(step.finish_application());
+        for bone in bones {
+            step.discard_swapped_result(bone);
+            assert!(step.result(bone).is_none());
+            assert!(step.applied_yaw_deg()[bone.index()].is_none());
+            assert!(step.progress().reversed[bone.index()]);
+            assert_eq!(
+                step.progress().bones[bone.index()],
+                Some(StepIssue::Unavailable)
+            );
+        }
+        assert_eq!(step.status(), StepMountingStatus::Partial);
+    }
+
+    #[test]
+    fn guided_stride_keeps_the_side_warning_during_recovery() {
+        use Bone::*;
+        let mut step = StepMounting::default();
+        step.start_with_trackers(
+            at(0),
+            StepMountingAlgorithm::Enhanced,
+            [(LeftLowerLeg, 0), (RightLowerLeg, 1)],
+        );
+        for ms in (0..=3000).step_by(20) {
+            let t = ms as f32 * 0.001 - 0.8;
+            let (z, _) = smooth_step_kinematics(t, 1.0, -0.6);
+            step.observe_head_pose(at(ms), Point::new(0.0, 1.6, z), Rotation::IDENTITY);
+            step.observe_tracker_pose(0, at(ms), stride_leg(false, t));
+            step.observe_tracker_pose(1, at(ms), stride_leg(true, t));
+            step.advance(at(ms));
+        }
+        assert_eq!(step.progress().motion, StepMotion::Bend);
+        for bone in [LeftLowerLeg, RightLowerLeg] {
+            assert!(step.progress().reversed[bone.index()]);
+        }
+    }
+
+    #[test]
+    fn quick_stride_abstains_on_missing_gapped_or_simultaneous_motion() {
+        use Bone::*;
+        let bones = [
+            LeftUpperLeg,
+            RightUpperLeg,
+            LeftLowerLeg,
+            RightLowerLeg,
+            LeftFoot,
+            RightFoot,
+        ];
+        let step = quick_stride(&bones, -0.6, 0.0, |step, ms, t, _| {
+            step.observe_tracker_pose(0, at(ms), stride_leg(false, t));
+            step.observe_tracker_pose(2, at(ms), stride_leg(false, t));
+            if !(960..=1140).contains(&ms) {
+                step.observe_tracker_pose(3, at(ms), stride_leg(true, t));
+            }
+            for id in [4, 5] {
+                step.observe_tracker_pose(id, at(ms), stride_leg(true, t));
+            }
+        });
+        assert_eq!(step.progress().reversed, [false; BONE_COUNT]);
+    }
+
+    #[test]
+    fn quick_stride_estimates_translation_even_if_the_foot_keeps_turning() {
+        use Bone::*;
+        let step = quick_stride(&[LeftFoot, RightFoot], -0.6, 0.0, |step, ms, t, a| {
+            step.observe_tracker_pose(0, at(ms), flexion(0.5, (t - 0.7).max(0.0)));
+            step.observe_tracker_pose(1, at(ms), stride_leg(true, t));
+            step.observe_tracker_acceleration(
+                0,
+                AccelerationSample {
+                    at: at(ms),
+                    acceleration: Vector::Z.scale(a),
+                },
+            );
+        });
+        assert_eq!(
+            step.progress().bones[LeftFoot.index()],
+            Some(StepIssue::ReadyEstimate)
+        );
+        assert!(step.result(LeftFoot).unwrap().stride.is_some());
     }
 
     #[test]

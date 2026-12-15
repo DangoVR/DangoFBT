@@ -1482,13 +1482,13 @@ onboarding-step_mounting-title = Sammuga paigalduskalibreerimine
 onboarding-step_mounting-description = Et teie jälgijad töötaksid, peame neile määrama paigaldussuuna, et need joondada teie jälgijate füüsilise paigaldusega.
 onboarding-step_mounting-step-title = Sammuga paigalduskalibreerimine
 onboarding-step_mounting-step-0 = 1. Vajutage nuppu "Paigalduskalibreerimine".
-onboarding-step_mounting-step-1 = 2. Astuge üks samm edasi, seejärel peatuge ja seiske paigal, kuni kalibreerimine on lõppenud.
+onboarding-step_mounting-step-1 = 2. Astuge vasaku jalaga otse ette ja tooge parem jalg vasaku kõrvale. Seiske sirgelt ja paigal, jalad puusade laiuselt harkis ja käed külgedel.
 
 ## Step mounting calibration
 step_mounting-title = Sammuga paigalduskalibreerimine
 
 # $status (String) - StepMountingStatus enum member name
-step_mounting-instructions-WAITING_FOR_MOVEMENT = Astuge samm edasi ja seiske seejärel paigal.
+step_mounting-instructions-WAITING_FOR_MOVEMENT = Astuge vasaku jalaga otse ette ja tooge parem jalg vasaku kõrvale. Seiske sirgelt ja paigal, jalad puusade laiuselt harkis ja käed külgedel.
 step_mounting-instructions-RECORDING = Kui olete peatunud, püsige paigal — me ikka veel salvestame.
 step_mounting-instructions-NEED_MORE_MOVEMENT = Madal kindlus — astuge veel üks samm või astuge tagasi alguspunkti ja seiske seejärel paigal.
 step_mounting-instructions-PROCESSING = Oodake, arvutame teie paigaldusnihet...
@@ -1507,7 +1507,7 @@ step_mounting-open-error = Couldn’t open the logs folder.
 step_mounting-next = Järgmine samm
 step_mounting-retry = Proovi uuesti
 step_mounting-intro = Calibrate tracker directions with one forward step. If more information is needed, follow one extra movement at a time.
-step_mounting-quick-intro = Vaadake otse ette ja seiske paigal kuni stardimärguandeni (kui heli on sees, kuulete helisignaali). Astuge üks samm otse edasi. Tooge tagumine jalg teisega samale joonele ja seiske paigal, jalad puusade laiuselt harkis. Rohkem liigutusi pole vaja.
+step_mounting-quick-intro = Vaadake otse ette ja seiske paigal kuni stardimärguandeni (kui heli on sees, kuulete helisignaali). Astuge vasaku jalaga otse ette ja tooge parem jalg vasaku kõrvale. Seiske sirgelt ja paigal, jalad puusade laiuselt harkis ja käed külgedel. Rohkem liigutusi pole vaja.
 step_mounting-quick-partial = Varasem seadistus säilis ainult kasutatavate andmeteta jälgijatel. Proovige seadetes valikut „Juhendatud“.
 step_mounting-space = Clear enough floor space for a comfortable step and room to raise your arms. Stay within your headset’s tracking area.
 step_mounting-stance = Start upright with feet parallel under your hips, arms relaxed at your sides, and look straight ahead. Hold still until prompted to move.
@@ -1522,8 +1522,13 @@ step_mounting-repeat-now = Repeat this movement now
 step_mounting-motion-Stand-title = Stand upright and hold still
 step_mounting-motion-Stand-description = Keep both feet flat and parallel under your hips, arms down, and look straight ahead. Wait for the next instruction before moving.
 step_mounting-motion-Step-title = Take one comfortable step
-step_mounting-motion-Step-description = Step straight forward with either foot, then bring the trailing foot level with it. Stand upright again with feet under your hips, arms down, and hold still.
-step_mounting-motion-Step-again = The step was too short to measure. Take another comfortable step without turning, forward or backward if safe. Bring both feet level and hold still.
+step_mounting-motion-Step-description = Astuge vasaku jalaga otse ette ja tooge parem jalg vasaku kõrvale. Seiske sirgelt ja paigal, jalad puusade laiuselt harkis ja käed külgedel.
+step_mounting-side-warning = Parem pool liikus esimesena. Kui alustasite vasaku jalaga, kontrollige neid määranguid.
+step_mounting-side-arm = Vaheta pooled, kui see järgmisel sammul kordub
+step_mounting-side-disarm = Tühista automaatne vahetus
+step_mounting-side-swapped = Vasak ja parem pool on vahetatud. Tehke täielik lähtestamine ja kalibreerige uuesti.
+step_mounting-side-undo = Võta vahetus tagasi
+step_mounting-motion-Step-again = Samm oli mõõtmiseks liiga lühike. Kui see on ohutu, astuge pööramata veel üks mugav samm ette või taha. Seadke jalad samale joonele ja seiske paigal.
 step_mounting-motion-Bend-title = Make a shallow knee bend
 step_mounting-motion-Bend-description = Stand still with arms down. Bend slightly, moving your kneecaps forward over your toes. Keep your heels flat. Stand upright and pause again.
 step_mounting-shin-weak = Shin direction unclear

@@ -6,8 +6,8 @@ use super::{StepIssue, StepMotion, StepMountingAlgorithm, StepPose};
 
 type Orientation = Rotation<BoneSpace, WorldSpace>;
 
-const HOLD: Duration = Duration::from_millis(240);
-const MAX_GAP: Duration = Duration::from_millis(120);
+pub(super) const HOLD: Duration = Duration::from_millis(240);
+pub(super) const MAX_GAP: Duration = Duration::from_millis(120);
 pub(super) const MAX_REST_GAP: Duration = Duration::from_millis(400);
 pub(super) const MIN_RECORDING: Duration = Duration::from_millis(900);
 const MIN_SHIN_BEND: f32 = 8.0 * std::f32::consts::PI / 180.0;

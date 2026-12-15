@@ -1509,13 +1509,13 @@ onboarding-step_mounting-title = Kalibrace nasazení krokem
 onboarding-step_mounting-description = Aby vaše trackery fungovaly správně, musíme jim přiřadit orientaci nasazení, která odpovídá jejich skutečnému umístění na těle.
 onboarding-step_mounting-step-title = Kalibrace nasazení krokem
 onboarding-step_mounting-step-0 = 1. Stiskněte tlačítko „Kalibrace nasazení“.
-onboarding-step_mounting-step-1 = 2. Udělejte jeden krok vpřed, zastavte se a zůstaňte v klidu, dokud se kalibrace nedokončí.
+onboarding-step_mounting-step-1 = 2. Vykročte levou nohou přímo vpřed a pravou přisuňte vedle ní. Stůjte rovně s chodidly na šířku boků a pažemi podél těla. Nehýbejte se.
 
 ## Step mounting calibration
 step_mounting-title = Kalibrace nasazení krokem
 
 # $status (String) - StepMountingStatus enum member name
-step_mounting-instructions-WAITING_FOR_MOVEMENT = Udělejte krok vpřed a pak zůstaňte stát v klidu.
+step_mounting-instructions-WAITING_FOR_MOVEMENT = Vykročte levou nohou přímo vpřed a pravou přisuňte vedle ní. Stůjte rovně s chodidly na šířku boků a pažemi podél těla. Nehýbejte se.
 step_mounting-instructions-RECORDING = Jakmile se zastavíte, nehýbejte se – stále nahráváme.
 step_mounting-instructions-NEED_MORE_MOVEMENT = Nízká jistota měření — udělejte další krok nebo se vraťte na výchozí místo a pak zůstaňte stát v klidu.
 step_mounting-instructions-PROCESSING = Chvilku počkejte, vypočítává se posun nasazení...
@@ -1534,7 +1534,7 @@ step_mounting-open-error = Couldn’t open the logs folder.
 step_mounting-next = Další krok
 step_mounting-retry = Zkusit znovu
 step_mounting-intro = Calibrate tracker directions with one forward step. If more information is needed, follow one extra movement at a time.
-step_mounting-quick-intro = Dívejte se přímo před sebe a stůjte v klidu až do signálu ke startu (při zapnutém zvuku uslyšíte tón). Udělejte jeden krok přímo vpřed. Přisuňte druhou nohu na stejnou úroveň a zůstaňte stát s chodidly na šířku boků. Další pohyby nejsou potřeba.
+step_mounting-quick-intro = Dívejte se přímo před sebe a stůjte v klidu až do signálu ke startu (při zapnutém zvuku uslyšíte tón). Vykročte levou nohou přímo vpřed a pravou přisuňte vedle ní. Stůjte rovně s chodidly na šířku boků a pažemi podél těla. Nehýbejte se. Další pohyby nejsou potřeba.
 step_mounting-quick-partial = Původní nastavení zůstalo jen u trackerů bez použitelných dat. V nastavení zkuste „S pokyny“.
 step_mounting-space = Clear enough floor space for a comfortable step and room to raise your arms. Stay within your headset’s tracking area.
 step_mounting-stance = Start upright with feet parallel under your hips, arms relaxed at your sides, and look straight ahead. Hold still until prompted to move.
@@ -1549,8 +1549,13 @@ step_mounting-repeat-now = Repeat this movement now
 step_mounting-motion-Stand-title = Stand upright and hold still
 step_mounting-motion-Stand-description = Keep both feet flat and parallel under your hips, arms down, and look straight ahead. Wait for the next instruction before moving.
 step_mounting-motion-Step-title = Take one comfortable step
-step_mounting-motion-Step-description = Step straight forward with either foot, then bring the trailing foot level with it. Stand upright again with feet under your hips, arms down, and hold still.
-step_mounting-motion-Step-again = The step was too short to measure. Take another comfortable step without turning, forward or backward if safe. Bring both feet level and hold still.
+step_mounting-motion-Step-description = Vykročte levou nohou přímo vpřed a pravou přisuňte vedle ní. Stůjte rovně s chodidly na šířku boků a pažemi podél těla. Nehýbejte se.
+step_mounting-side-warning = Jako první se pohnula pravá strana. Pokud jste vykročili levou nohou, zkontrolujte tato přiřazení.
+step_mounting-side-arm = Prohodit strany, pokud se to při dalším kroku zopakuje
+step_mounting-side-disarm = Zrušit automatickou výměnu
+step_mounting-side-swapped = Levá a pravá strana jsou prohozené. Proveďte úplný reset a zopakujte kalibraci.
+step_mounting-side-undo = Vrátit výměnu zpět
+step_mounting-motion-Step-again = Krok byl příliš krátký na změření. Pokud je to bezpečné, udělejte bez otáčení další pohodlný krok vpřed nebo vzad. Srovnejte chodidla vedle sebe a zůstaňte v klidu.
 step_mounting-motion-Bend-title = Make a shallow knee bend
 step_mounting-motion-Bend-description = Stand still with arms down. Bend slightly, moving your kneecaps forward over your toes. Keep your heels flat. Stand upright and pause again.
 step_mounting-shin-weak = Shin direction unclear

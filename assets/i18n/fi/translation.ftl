@@ -1482,13 +1482,13 @@ onboarding-step_mounting-title = Asennuksen askelkalibrointi
 onboarding-step_mounting-description = Jotta jäljittimesi toimisivat, niille täytyy määrittää asennussuunta fyysisen kiinnityksen kohdistamiseksi.
 onboarding-step_mounting-step-title = Asennuksen askelkalibrointi
 onboarding-step_mounting-step-0 = 1. Paina "Asennuskalibrointi" -painiketta.
-onboarding-step_mounting-step-1 = 2. Ota yksi askel eteenpäin, pysähdy ja pysy paikoillasi, kunnes kalibrointi on valmis.
+onboarding-step_mounting-step-1 = 2. Astu vasemmalla jalalla suoraan eteenpäin ja tuo oikea jalka sen rinnalle. Seiso suorassa ja paikallasi, jalat lantion leveydellä ja kädet sivuilla.
 
 ## Step mounting calibration
 step_mounting-title = Asennuksen askelkalibrointi
 
 # $status (String) - StepMountingStatus enum member name
-step_mounting-instructions-WAITING_FOR_MOVEMENT = Ota askel eteenpäin ja seiso sitten paikoillasi.
+step_mounting-instructions-WAITING_FOR_MOVEMENT = Astu vasemmalla jalalla suoraan eteenpäin ja tuo oikea jalka sen rinnalle. Seiso suorassa ja paikallasi, jalat lantion leveydellä ja kädet sivuilla.
 step_mounting-instructions-RECORDING = Pysy paikoillasi pysähdyttyäsi, tallennus on vielä käynnissä.
 step_mounting-instructions-NEED_MORE_MOVEMENT = Heikko varmuus — ota vielä yksi askel tai astu takaisin lähtöpaikkaasi ja seiso sitten paikoillasi.
 step_mounting-instructions-PROCESSING = Odota hetki, lasketaan asennuspoikkeamaa...
@@ -1507,7 +1507,7 @@ step_mounting-open-error = Couldn’t open the logs folder.
 step_mounting-next = Seuraava vaihe
 step_mounting-retry = Yritä uudelleen
 step_mounting-intro = Calibrate tracker directions with one forward step. If more information is needed, follow one extra movement at a time.
-step_mounting-quick-intro = Katso suoraan eteenpäin ja seiso paikallasi aloitusmerkkiin asti. Jos äänet ovat käytössä, kuulet merkkiäänen. Ota yksi askel suoraan eteenpäin. Tuo toinen jalka samalle tasolle ja pysy paikallasi jalat lantion leveydellä. Muita liikkeitä ei tarvita.
+step_mounting-quick-intro = Katso suoraan eteenpäin ja seiso paikallasi aloitusmerkkiin asti. Jos äänet ovat käytössä, kuulet merkkiäänen. Astu vasemmalla jalalla suoraan eteenpäin ja tuo oikea jalka sen rinnalle. Seiso suorassa ja paikallasi, jalat lantion leveydellä ja kädet sivuilla. Muita liikkeitä ei tarvita.
 step_mounting-quick-partial = Aiempi asetus säilyi vain jäljittimillä, joista ei saatu käyttökelpoista tietoa. Kokeile asetuksissa vaihtoehtoa Ohjattu.
 step_mounting-space = Clear enough floor space for a comfortable step and room to raise your arms. Stay within your headset’s tracking area.
 step_mounting-stance = Start upright with feet parallel under your hips, arms relaxed at your sides, and look straight ahead. Hold still until prompted to move.
@@ -1522,8 +1522,13 @@ step_mounting-repeat-now = Repeat this movement now
 step_mounting-motion-Stand-title = Stand upright and hold still
 step_mounting-motion-Stand-description = Keep both feet flat and parallel under your hips, arms down, and look straight ahead. Wait for the next instruction before moving.
 step_mounting-motion-Step-title = Take one comfortable step
-step_mounting-motion-Step-description = Step straight forward with either foot, then bring the trailing foot level with it. Stand upright again with feet under your hips, arms down, and hold still.
-step_mounting-motion-Step-again = The step was too short to measure. Take another comfortable step without turning, forward or backward if safe. Bring both feet level and hold still.
+step_mounting-motion-Step-description = Astu vasemmalla jalalla suoraan eteenpäin ja tuo oikea jalka sen rinnalle. Seiso suorassa ja paikallasi, jalat lantion leveydellä ja kädet sivuilla.
+step_mounting-side-warning = Oikea puoli liikkui ensin. Jos aloitit vasemmalla jalalla, tarkista nämä määritykset.
+step_mounting-side-arm = Vaihda puolet, jos sama toistuu seuraavalla askeleella
+step_mounting-side-disarm = Peru automaattinen vaihto
+step_mounting-side-swapped = Vasen ja oikea puoli vaihdettiin keskenään. Tee täysi nollaus ja kalibroi uudelleen.
+step_mounting-side-undo = Kumoa vaihto
+step_mounting-motion-Step-again = Askel oli liian lyhyt mitattavaksi. Jos se on turvallista, ota kääntymättä toinen luonteva askel eteen tai taakse. Tuo jalat rinnakkain ja pysy paikallasi.
 step_mounting-motion-Bend-title = Make a shallow knee bend
 step_mounting-motion-Bend-description = Stand still with arms down. Bend slightly, moving your kneecaps forward over your toes. Keep your heels flat. Stand upright and pause again.
 step_mounting-shin-weak = Shin direction unclear

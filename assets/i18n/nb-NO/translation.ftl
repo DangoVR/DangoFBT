@@ -1482,13 +1482,13 @@ onboarding-step_mounting-title = Skrittbasert monteringskalibrering
 onboarding-step_mounting-description = For at trackerne skal fungere, må vi tildele dem en monteringsretning slik at den samsvarer med hvordan de er fysisk festet på kroppen.
 onboarding-step_mounting-step-title = Skrittbasert monteringskalibrering
 onboarding-step_mounting-step-0 = 1. Trykk på knappen «Monteringskalibrering».
-onboarding-step_mounting-step-1 = 2. Ta ett skritt fremover, stopp og stå helt i ro til kalibreringen er ferdig.
+onboarding-step_mounting-step-1 = 2. Ta et skritt rett frem med venstre fot, og før høyre fot opp på linje med den venstre. Stå stille med rett rygg, føttene i hoftebredde og armene ned langs siden.
 
 ## Step mounting calibration
 step_mounting-title = Skrittbasert monteringskalibrering
 
 # $status (String) - StepMountingStatus enum member name
-step_mounting-instructions-WAITING_FOR_MOVEMENT = Ta et skritt fremover, og stå deretter stille.
+step_mounting-instructions-WAITING_FOR_MOVEMENT = Ta et skritt rett frem med venstre fot, og før høyre fot opp på linje med den venstre. Stå stille med rett rygg, føttene i hoftebredde og armene ned langs siden.
 step_mounting-instructions-RECORDING = Stå stille når du har stoppet, vi spiller fortsatt inn.
 step_mounting-instructions-NEED_MORE_MOVEMENT = Lav sikkerhet – ta et nytt skritt eller gå tilbake til startpunktet, og stå deretter stille.
 step_mounting-instructions-PROCESSING = Vent litt, beregner monteringsforskyvningen din...
@@ -1507,7 +1507,7 @@ step_mounting-open-error = Couldn’t open the logs folder.
 step_mounting-next = Neste steg
 step_mounting-retry = Prøv igjen
 step_mounting-intro = Calibrate tracker directions with one forward step. If more information is needed, follow one extra movement at a time.
-step_mounting-quick-intro = Se rett frem og stå stille til startsignalet (en tone hvis lyden er på). Ta ett skritt rett frem. Flytt den bakerste foten på linje med den andre og stå stille med en hoftebreddes avstand mellom føttene. Ingen flere bevegelser er nødvendig.
+step_mounting-quick-intro = Se rett frem og stå stille til startsignalet (en tone hvis lyden er på). Ta et skritt rett frem med venstre fot, og før høyre fot opp på linje med den venstre. Stå stille med rett rygg, føttene i hoftebredde og armene ned langs siden. Ingen flere bevegelser er nødvendig.
 step_mounting-quick-partial = Bare trackere uten brukbare data beholdt den forrige innstillingen. Prøv «Veiledet» i innstillingene.
 step_mounting-space = Clear enough floor space for a comfortable step and room to raise your arms. Stay within your headset’s tracking area.
 step_mounting-stance = Start upright with feet parallel under your hips, arms relaxed at your sides, and look straight ahead. Hold still until prompted to move.
@@ -1522,8 +1522,13 @@ step_mounting-repeat-now = Repeat this movement now
 step_mounting-motion-Stand-title = Stand upright and hold still
 step_mounting-motion-Stand-description = Keep both feet flat and parallel under your hips, arms down, and look straight ahead. Wait for the next instruction before moving.
 step_mounting-motion-Step-title = Take one comfortable step
-step_mounting-motion-Step-description = Step straight forward with either foot, then bring the trailing foot level with it. Stand upright again with feet under your hips, arms down, and hold still.
-step_mounting-motion-Step-again = The step was too short to measure. Take another comfortable step without turning, forward or backward if safe. Bring both feet level and hold still.
+step_mounting-motion-Step-description = Ta et skritt rett frem med venstre fot, og før høyre fot opp på linje med den venstre. Stå stille med rett rygg, føttene i hoftebredde og armene ned langs siden.
+step_mounting-side-warning = Høyre side beveget seg først. Hvis du gikk med venstre fot først, sjekk disse tilordningene.
+step_mounting-side-arm = Bytt side hvis det skjer igjen ved neste skritt
+step_mounting-side-disarm = Avbryt automatisk bytte
+step_mounting-side-swapped = Venstre og høyre er byttet om. Utfør en full tilbakestilling og kalibrer på nytt.
+step_mounting-side-undo = Angre bytte
+step_mounting-motion-Step-again = Skrittet var for kort til å måles. Ta et nytt, behagelig skritt frem eller tilbake uten å snu deg hvis det er trygt. Still føttene på linje og stå stille.
 step_mounting-motion-Bend-title = Make a shallow knee bend
 step_mounting-motion-Bend-description = Stand still with arms down. Bend slightly, moving your kneecaps forward over your toes. Keep your heels flat. Stand upright and pause again.
 step_mounting-shin-weak = Shin direction unclear

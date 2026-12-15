@@ -1439,13 +1439,13 @@ onboarding-step_mounting-title = การปรับเทียบการ�
 onboarding-step_mounting-description = เพื่อให้แทร็กเกอร์ของคุณทำงานได้ เราจำเป็นต้องกำหนดทิศทางการติดตั้งให้กับแทร็กเกอร์เพื่อจัดแนวให้ตรงกับการติดตั้งแทร็กเกอร์จริงบนร่างกายคุณ
 onboarding-step_mounting-step-title = การปรับเทียบการติดตั้งแบบก้าวเดิน
 onboarding-step_mounting-step-0 = 1. กดปุ่ม "การปรับเทียบการติดตั้ง"
-onboarding-step_mounting-step-1 = 2. ก้าวไปข้างหน้าหนึ่งก้าว จากนั้นหยุดและยืนนิ่งจนกว่าการปรับเทียบจะเสร็จสิ้น
+onboarding-step_mounting-step-1 = 2. ก้าวเท้าซ้ายตรงไปข้างหน้าหนึ่งก้าว แล้วเลื่อนเท้าขวามาเสมอกับเท้าซ้าย ยืนตัวตรง แยกเท้ากว้างเท่าสะโพก ปล่อยแขนข้างลำตัวและยืนนิ่ง
 
 ## Step mounting calibration
 step_mounting-title = การปรับเทียบการติดตั้งแบบก้าวเดิน
 
 # $status (String) - StepMountingStatus enum member name
-step_mounting-instructions-WAITING_FOR_MOVEMENT = ก้าวไปข้างหน้าหนึ่งก้าว จากนั้นยืนนิ่งๆ
+step_mounting-instructions-WAITING_FOR_MOVEMENT = ก้าวเท้าซ้ายตรงไปข้างหน้าหนึ่งก้าว แล้วเลื่อนเท้าขวามาเสมอกับเท้าซ้าย ยืนตัวตรง แยกเท้ากว้างเท่าสะโพก ปล่อยแขนข้างลำตัวและยืนนิ่ง
 step_mounting-instructions-RECORDING = กรุณายืนนิ่งหลังจากหยุดเดิน ระบบกำลังบันทึกข้อมูลอยู่
 step_mounting-instructions-NEED_MORE_MOVEMENT = ความมั่นใจต่ำ — กรุณาก้าวเพิ่มอีกหนึ่งก้าวหรือก้าวถอยกลับไปยังจุดเริ่มต้น จากนั้นยืนนิ่งๆ
 step_mounting-instructions-PROCESSING = รอสักครู่ กำลังคำนวณค่าชดเชยทิศทางการติดตั้ง...
@@ -1464,7 +1464,7 @@ step_mounting-open-error = Couldn’t open the logs folder.
 step_mounting-next = ขั้นตอนถัดไป
 step_mounting-retry = ลองอีกครั้ง
 step_mounting-intro = Calibrate tracker directions with one forward step. If more information is needed, follow one extra movement at a time.
-step_mounting-quick-intro = มองตรงไปข้างหน้าและยืนนิ่งจนกว่าจะมีสัญญาณเริ่ม หากเปิดเสียงไว้จะได้ยินเสียงเตือน ก้าวตรงไปข้างหน้าหนึ่งก้าว แล้วก้าวเท้าหลังขึ้นมาให้เสมอกัน แยกเท้ากว้างเท่าสะโพกและยืนนิ่ง ไม่ต้องทำท่าอื่นเพิ่ม
+step_mounting-quick-intro = มองตรงไปข้างหน้าและยืนนิ่งจนกว่าจะมีสัญญาณเริ่ม หากเปิดเสียงไว้จะได้ยินเสียงเตือน ก้าวเท้าซ้ายตรงไปข้างหน้าหนึ่งก้าว แล้วเลื่อนเท้าขวามาเสมอกับเท้าซ้าย ยืนตัวตรง แยกเท้ากว้างเท่าสะโพก ปล่อยแขนข้างลำตัวและยืนนิ่ง ไม่ต้องทำท่าอื่นเพิ่ม
 step_mounting-quick-partial = เฉพาะแทร็กเกอร์ที่ไม่มีข้อมูลที่ใช้ได้เท่านั้นที่ยังใช้ค่าเดิม ลองเลือก “มีคำแนะนำ” ในการตั้งค่า
 step_mounting-space = Clear enough floor space for a comfortable step and room to raise your arms. Stay within your headset’s tracking area.
 step_mounting-stance = Start upright with feet parallel under your hips, arms relaxed at your sides, and look straight ahead. Hold still until prompted to move.
@@ -1479,8 +1479,13 @@ step_mounting-repeat-now = Repeat this movement now
 step_mounting-motion-Stand-title = Stand upright and hold still
 step_mounting-motion-Stand-description = Keep both feet flat and parallel under your hips, arms down, and look straight ahead. Wait for the next instruction before moving.
 step_mounting-motion-Step-title = Take one comfortable step
-step_mounting-motion-Step-description = Step straight forward with either foot, then bring the trailing foot level with it. Stand upright again with feet under your hips, arms down, and hold still.
-step_mounting-motion-Step-again = The step was too short to measure. Take another comfortable step without turning, forward or backward if safe. Bring both feet level and hold still.
+step_mounting-motion-Step-description = ก้าวเท้าซ้ายตรงไปข้างหน้าหนึ่งก้าว แล้วเลื่อนเท้าขวามาเสมอกับเท้าซ้าย ยืนตัวตรง แยกเท้ากว้างเท่าสะโพก ปล่อยแขนข้างลำตัวและยืนนิ่ง
+step_mounting-side-warning = ด้านขวาขยับก่อน หากคุณก้าวเท้าซ้ายก่อน ให้ตรวจสอบการกำหนดตำแหน่งเหล่านี้
+step_mounting-side-arm = สลับข้างหากเกิดซ้ำในก้าวถัดไป
+step_mounting-side-disarm = ยกเลิกการสลับข้างอัตโนมัติ
+step_mounting-side-swapped = สลับซ้ายขวาแล้ว ให้รีเซ็ตทั้งหมดแล้วปรับเทียบอีกครั้ง
+step_mounting-side-undo = เลิกทำการสลับข้าง
+step_mounting-motion-Step-again = ก้าวสั้นเกินกว่าจะวัดได้ หากปลอดภัย ให้ก้าวไปข้างหน้าหรือถอยหลังอีกหนึ่งก้าวตามสบายโดยไม่หันตัว วางเท้าให้เสมอกันแล้วยืนนิ่ง
 step_mounting-motion-Bend-title = Make a shallow knee bend
 step_mounting-motion-Bend-description = Stand still with arms down. Bend slightly, moving your kneecaps forward over your toes. Keep your heels flat. Stand upright and pause again.
 step_mounting-shin-weak = Shin direction unclear

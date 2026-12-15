@@ -394,10 +394,13 @@ export function parseUserProportionsSnapshot(raw: unknown): UserProportionsSnaps
           }
         }
       }
+      const reversed = sm.reversed;
       stepMounting = {
         status: sm.status as StepMountingState["status"],
         algorithm: sm.algorithm === "Enhanced" || sm.algorithm === "Classic" ? sm.algorithm : "Quick",
         attemptId: typeof sm.attemptId === "number" && Number.isSafeInteger(sm.attemptId) ? sm.attemptId : undefined,
+        swap: sm.swap === "Suggested" || sm.swap === "Armed" || sm.swap === "Swapped" ? sm.swap : undefined,
+        reversed: Array.isArray(reversed) ? bones.filter(({ bone }) => reversed.includes(bone)).map(({ bone }) => bone) : undefined,
         motion: typeof sm.motion === "string" && VALID_STEP_MOTIONS.has(sm.motion as StepMotion) ? sm.motion as StepMotion : undefined,
         retry: sm.retry === 1 ? 1 : 0,
         prepareSeconds: sm.prepareSeconds === 2 || sm.prepareSeconds === 1 ? sm.prepareSeconds : 0,
@@ -519,6 +522,7 @@ function sameStepMounting(a: StepMountingState | null, b: StepMountingState | nu
   if (!a || !b) return false;
   if (a.status !== b.status || a.attemptId !== b.attemptId || a.motion !== b.motion || a.algorithm !== b.algorithm
     || a.retry !== b.retry || a.prepareSeconds !== b.prepareSeconds
+    || a.swap !== b.swap || a.reversed?.length !== b.reversed?.length || a.reversed?.some((bone, i) => bone !== b.reversed?.[i])
     || a.needsFullReset !== b.needsFullReset || a.availability !== b.availability) return false;
   const left = a.bones ?? [];
   const right = b.bones ?? [];

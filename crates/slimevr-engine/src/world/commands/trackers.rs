@@ -515,6 +515,7 @@ impl World {
             {
                 return Ok(Change::None);
             }
+            self.calibration.step_sides = None;
             self.calibration
                 .resets
                 .invalidate_step_baseline(super::super::tracker_key_id(tracker));

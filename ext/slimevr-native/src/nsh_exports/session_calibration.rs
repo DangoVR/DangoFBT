@@ -215,6 +215,16 @@ impl SlimeEngineSession {
                 "Available"
             };
             step["availability"] = availability.into();
+            if let Some(status) = c.step_swap {
+                step["swap"] = format!("{status:?}").into();
+                step["reversed"] = JsonValue::Array(
+                    slimevr_domain::Bone::ALL
+                        .into_iter()
+                        .filter(|bone| c.step_progress.reversed[bone.index()])
+                        .map(|bone| format!("{bone:?}").into())
+                        .collect(),
+                );
+            }
             step
         });
         let autobone = cal.as_ref().map(|c| autobone_status_json(&c.autobone));

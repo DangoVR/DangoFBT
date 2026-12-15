@@ -1491,13 +1491,13 @@ onboarding-step_mounting-title = Kalibracija postavljanja korakom
 onboarding-step_mounting-description = Kako bi vaši trackeri ispravno radili, moramo im dodijeliti orijentaciju postavljanja da bi se uskladili s vašim fizičkim postavljanjem trackera.
 onboarding-step_mounting-step-title = Kalibracija postavljanja korakom
 onboarding-step_mounting-step-0 = 1. Pritisnite gumb "Kalibracija postavljanja".
-onboarding-step_mounting-step-1 = 2. Napravite jedan korak naprijed, zatim stanite i mirujte dok se kalibracija ne dovrši.
+onboarding-step_mounting-step-1 = 2. Zakoračite lijevom nogom ravno naprijed, a desnu postavite uz nju u istoj ravnini. Stojte uspravno i mirno sa stopalima u širini kukova i rukama uz tijelo.
 
 ## Step mounting calibration
 step_mounting-title = Kalibracija postavljanja korakom
 
 # $status (String) - StepMountingStatus enum member name
-step_mounting-instructions-WAITING_FOR_MOVEMENT = Napravite korak naprijed, a zatim mirujte.
+step_mounting-instructions-WAITING_FOR_MOVEMENT = Zakoračite lijevom nogom ravno naprijed, a desnu postavite uz nju u istoj ravnini. Stojte uspravno i mirno sa stopalima u širini kukova i rukama uz tijelo.
 step_mounting-instructions-RECORDING = Ostanite mirni nakon što stanete, još uvijek snimamo.
 step_mounting-instructions-NEED_MORE_MOVEMENT = Niska pouzdanost — napravite još jedan korak ili zakoračite natrag na početno mjesto, a zatim mirujte.
 step_mounting-instructions-PROCESSING = Pričekajte, izračunavanje odstupanja postavljanja...
@@ -1516,7 +1516,7 @@ step_mounting-open-error = Couldn’t open the logs folder.
 step_mounting-next = Sljedeći korak
 step_mounting-retry = Pokušaj ponovno
 step_mounting-intro = Calibrate tracker directions with one forward step. If more information is needed, follow one extra movement at a time.
-step_mounting-quick-intro = Gledajte ravno naprijed i mirujte do znaka za početak (ako je zvuk uključen, čut ćete ton). Napravite jedan korak ravno naprijed. Pomaknite stražnje stopalo u ravninu s drugim i mirujte sa stopalima u širini kukova. Nisu potrebni dodatni pokreti.
+step_mounting-quick-intro = Gledajte ravno naprijed i mirujte do znaka za početak (ako je zvuk uključen, čut ćete ton). Zakoračite lijevom nogom ravno naprijed, a desnu postavite uz nju u istoj ravnini. Stojte uspravno i mirno sa stopalima u širini kukova i rukama uz tijelo. Nisu potrebni dodatni pokreti.
 step_mounting-quick-partial = Samo su trackeri bez upotrebljivih podataka zadržali prethodnu postavku. U postavkama isprobajte „Uz upute”.
 step_mounting-space = Clear enough floor space for a comfortable step and room to raise your arms. Stay within your headset’s tracking area.
 step_mounting-stance = Start upright with feet parallel under your hips, arms relaxed at your sides, and look straight ahead. Hold still until prompted to move.
@@ -1531,8 +1531,13 @@ step_mounting-repeat-now = Repeat this movement now
 step_mounting-motion-Stand-title = Stand upright and hold still
 step_mounting-motion-Stand-description = Keep both feet flat and parallel under your hips, arms down, and look straight ahead. Wait for the next instruction before moving.
 step_mounting-motion-Step-title = Take one comfortable step
-step_mounting-motion-Step-description = Step straight forward with either foot, then bring the trailing foot level with it. Stand upright again with feet under your hips, arms down, and hold still.
-step_mounting-motion-Step-again = The step was too short to measure. Take another comfortable step without turning, forward or backward if safe. Bring both feet level and hold still.
+step_mounting-motion-Step-description = Zakoračite lijevom nogom ravno naprijed, a desnu postavite uz nju u istoj ravnini. Stojte uspravno i mirno sa stopalima u širini kukova i rukama uz tijelo.
+step_mounting-side-warning = Desna strana pomaknula se prva. Ako ste zakoračili lijevom nogom, provjerite ove dodjele.
+step_mounting-side-arm = Zamijeni strane ako se to ponovi pri sljedećem koraku
+step_mounting-side-disarm = Otkaži automatsku zamjenu
+step_mounting-side-swapped = Lijeva i desna strana su zamijenjene. Izvršite potpuno resetiranje i ponovno kalibrirajte.
+step_mounting-side-undo = Poništi zamjenu
+step_mounting-motion-Step-again = Korak je bio prekratak za mjerenje. Ako je sigurno, napravite još jedan ugodan korak naprijed ili natrag bez okretanja. Poravnajte stopala i mirujte.
 step_mounting-motion-Bend-title = Make a shallow knee bend
 step_mounting-motion-Bend-description = Stand still with arms down. Bend slightly, moving your kneecaps forward over your toes. Keep your heels flat. Stand upright and pause again.
 step_mounting-shin-weak = Shin direction unclear

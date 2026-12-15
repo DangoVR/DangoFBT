@@ -1283,6 +1283,7 @@ impl World {
             step_progress: self.calibration.resets.step_mounting.progress(),
             step_applied_yaw_deg: *self.calibration.resets.step_mounting.applied_yaw_deg(),
             step_attempt_id: self.calibration.step_attempt_id,
+            step_swap: self.step_swap_status(),
             step_mounting_needs_full: !self.step_mounting_available(self.last_engine_at),
             step_has_positional_head: self.step_has_positional_head(self.last_engine_at),
             step_has_trackers: self.step_has_trackers(self.last_engine_at),

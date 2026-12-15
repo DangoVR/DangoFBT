@@ -211,7 +211,7 @@ export function App(props: AppProps) {
   const nativeHandle = props.bridge
     ? null
     : createNativeBridge((command, receipt) => {
-        if (command.kind === "StartHeightCalibration") {
+        if (command.kind === "StartHeightCalibration" || command.kind === "SetStepSwap" || command.kind === "UndoStepSwap") {
           proportionsRef?.refresh();
         } else if (command.kind === "Reset" && (command.reset.kind === "Full" || command.reset.kind === "MountingStep")) {
           proportionsRef?.refresh();
@@ -1049,6 +1049,7 @@ export function App(props: AppProps) {
             quick={(settings?.values?.()?.stepMountingAlgorithm ?? "quick") === "quick"}
             stepMounting={proportions?.stepMounting() ?? null}
             onCancelStepMounting={proportions?.onCancelStepMounting}
+            onStepSwap={activeBridge.dispatchCommand}
             openLogsDirectory={settings?.openLogsDirectory}
             fullResetDelayMs={() => resetDelaysMs().full}
             audio={audio}
@@ -1613,6 +1614,7 @@ export function App(props: AppProps) {
         state={proportions?.stepMounting() ?? null}
         suppressed={currentRoute() === "/onboarding/mounting/step"}
         onCancel={proportions?.onCancelStepMounting}
+        onStepSwap={activeBridge.dispatchCommand}
         openLogsDirectory={settings?.openLogsDirectory}
         onRetry={async () => {
           await store.requestReset({ kind: "MountingStep" });

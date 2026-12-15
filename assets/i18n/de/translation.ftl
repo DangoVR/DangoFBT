@@ -1480,13 +1480,13 @@ onboarding-step_mounting-title = Schritt-Ausrichtungskalibrierung
 onboarding-step_mounting-description = Damit Ihre Tracker funktionieren, müssen wir ihnen eine Ausrichtung zuweisen, die ihrer physischen Befestigung an Ihrem Körper entspricht.
 onboarding-step_mounting-step-title = Schritt-Ausrichtungskalibrierung
 onboarding-step_mounting-step-0 = 1. Drücken Sie die Schaltfläche „Ausrichtungskalibrierung“.
-onboarding-step_mounting-step-1 = 2. Machen Sie einen Schritt nach vorn, bleiben Sie dann stehen und halten Sie still, bis die Kalibrierung abgeschlossen ist.
+onboarding-step_mounting-step-1 = 2. Machen Sie mit dem linken Fuß einen Schritt geradeaus und ziehen Sie den rechten Fuß auf die gleiche Höhe nach. Bleiben Sie aufrecht und hüftbreit stehen. Lassen Sie die Arme seitlich hängen und halten Sie still.
 
 ## Step mounting calibration
 step_mounting-title = Schritt-Ausrichtungskalibrierung
 
 # $status (String) - StepMountingStatus enum member name
-step_mounting-instructions-WAITING_FOR_MOVEMENT = Machen Sie einen Schritt nach vorn und stehen Sie dann still.
+step_mounting-instructions-WAITING_FOR_MOVEMENT = Machen Sie mit dem linken Fuß einen Schritt geradeaus und ziehen Sie den rechten Fuß auf die gleiche Höhe nach. Bleiben Sie aufrecht und hüftbreit stehen. Lassen Sie die Arme seitlich hängen und halten Sie still.
 step_mounting-instructions-RECORDING = Bleiben Sie ruhig stehen, sobald Sie angehalten haben – die Aufzeichnung läuft noch.
 step_mounting-instructions-NEED_MORE_MOVEMENT = Geringe Konfidenz – machen Sie einen weiteren Schritt oder treten Sie zurück zu Ihrem Ausgangspunkt und stehen Sie dann still.
 step_mounting-instructions-PROCESSING = Bitte warten, Ihr Ausrichtungs-Offset wird berechnet…
@@ -1505,7 +1505,7 @@ step_mounting-open-error = Couldn’t open the logs folder.
 step_mounting-next = Nächster Schritt
 step_mounting-retry = Erneut versuchen
 step_mounting-intro = Calibrate tracker directions with one forward step. If more information is needed, follow one extra movement at a time.
-step_mounting-quick-intro = Schauen Sie geradeaus und stehen Sie still, bis das Startsignal kommt (bei aktiviertem Ton hörbar). Gehen Sie einen Schritt geradeaus. Ziehen Sie den hinteren Fuß nach und bleiben Sie hüftbreit stehen. Weitere Bewegungen sind nicht nötig.
+step_mounting-quick-intro = Schauen Sie geradeaus und stehen Sie still, bis das Startsignal kommt (bei aktiviertem Ton hörbar). Machen Sie mit dem linken Fuß einen Schritt geradeaus und ziehen Sie den rechten Fuß auf die gleiche Höhe nach. Bleiben Sie aufrecht und hüftbreit stehen. Lassen Sie die Arme seitlich hängen und halten Sie still. Weitere Bewegungen sind nicht nötig.
 step_mounting-quick-partial = Nur Tracker ohne verwertbare Daten behielten ihre Ausrichtung. Probieren Sie in den Einstellungen „Geführt“ aus.
 step_mounting-space = Clear enough floor space for a comfortable step and room to raise your arms. Stay within your headset’s tracking area.
 step_mounting-stance = Start upright with feet parallel under your hips, arms relaxed at your sides, and look straight ahead. Hold still until prompted to move.
@@ -1520,8 +1520,13 @@ step_mounting-repeat-now = Repeat this movement now
 step_mounting-motion-Stand-title = Stand upright and hold still
 step_mounting-motion-Stand-description = Keep both feet flat and parallel under your hips, arms down, and look straight ahead. Wait for the next instruction before moving.
 step_mounting-motion-Step-title = Take one comfortable step
-step_mounting-motion-Step-description = Step straight forward with either foot, then bring the trailing foot level with it. Stand upright again with feet under your hips, arms down, and hold still.
-step_mounting-motion-Step-again = The step was too short to measure. Take another comfortable step without turning, forward or backward if safe. Bring both feet level and hold still.
+step_mounting-motion-Step-description = Machen Sie mit dem linken Fuß einen Schritt geradeaus und ziehen Sie den rechten Fuß auf die gleiche Höhe nach. Bleiben Sie aufrecht und hüftbreit stehen. Lassen Sie die Arme seitlich hängen und halten Sie still.
+step_mounting-side-warning = Die rechte Seite hat sich zuerst bewegt. Wenn Sie mit dem linken Fuß begonnen haben, prüfen Sie diese Zuordnungen.
+step_mounting-side-arm = Seiten tauschen, falls es beim nächsten Schritt wieder passiert
+step_mounting-side-disarm = Automatischen Tausch abbrechen
+step_mounting-side-swapped = Links und rechts wurden getauscht. Führen Sie ein vollständiges Zurücksetzen durch und kalibrieren Sie erneut.
+step_mounting-side-undo = Tausch rückgängig machen
+step_mounting-motion-Step-again = Der Schritt war zu kurz für die Messung. Machen Sie einen weiteren bequemen Schritt vor oder zurück, wenn das gefahrlos möglich ist. Drehen Sie sich dabei nicht um. Stellen Sie beide Füße auf gleiche Höhe und halten Sie still.
 step_mounting-motion-Bend-title = Make a shallow knee bend
 step_mounting-motion-Bend-description = Stand still with arms down. Bend slightly, moving your kneecaps forward over your toes. Keep your heels flat. Stand upright and pause again.
 step_mounting-shin-weak = Shin direction unclear

@@ -1441,13 +1441,13 @@ onboarding-step_mounting-title = 跨步佩戴校准
 onboarding-step_mounting-description = 为了让追踪器正常工作，我们需要校准每个追踪器的佩戴方向，使其与物理佩戴朝向一致。
 onboarding-step_mounting-step-title = 跨步佩戴校准
 onboarding-step_mounting-step-0 = 1. 点击“佩戴校准”按钮。
-onboarding-step_mounting-step-1 = 2. 向前迈一步，后脚跟上并排站好，恢复直立、双臂自然下垂，然后保持静止。
+onboarding-step_mounting-step-1 = 2. 左脚先向正前方迈一步，右脚跟上，与左脚并排。双脚与髋同宽，双臂自然下垂，站直不动。
 
 ## Step mounting calibration
 step_mounting-title = 跨步佩戴校准
 
 # $status (String) - StepMountingStatus enum member name
-step_mounting-instructions-WAITING_FOR_MOVEMENT = 向前迈出一步，然后站稳保持静止。
+step_mounting-instructions-WAITING_FOR_MOVEMENT = 左脚先向正前方迈一步，右脚跟上，与左脚并排。双脚与髋同宽，双臂自然下垂，站直不动。
 step_mounting-instructions-RECORDING = 停稳后请保持静止，正在记录数据。
 step_mounting-instructions-NEED_MORE_MOVEMENT = 按提示完成下一个动作，恢复直立、双臂自然下垂，然后保持静止。
 step_mounting-instructions-PROCESSING = 请稍候，正在计算佩戴方向偏移…
@@ -1466,7 +1466,7 @@ step_mounting-open-error = 无法打开日志文件夹。
 step_mounting-next = 下一步
 step_mounting-retry = 重试
 step_mounting-intro = 向前迈一步，校准追踪器的佩戴方向。若信息不足，系统会逐个提示需要补充的动作。
-step_mounting-quick-intro = 面向正前方站稳，等待迈步提示（开启音效时会有提示音）。向正前方迈一步，后脚跟上，双脚并排、与髋同宽，站稳不动。无需再做其他动作。
+step_mounting-quick-intro = 面左脚先向正前方迈一步，右脚跟上，与左脚并排。双脚与髋同宽，双臂自然下垂，站直不动。无需再做其他动作。
 step_mounting-quick-partial = 只有缺少可用数据的追踪器保留了原来的佩戴方向。请在设置中选择“动作引导”重试。
 step_mounting-space = 留出舒适迈步和抬臂的空间，并始终处于头显可追踪的区域内。
 step_mounting-stance = 双脚平行、与髋同宽，身体直立，双臂自然下垂，目视前方。保持静止，等到提示后再动。
@@ -1481,7 +1481,12 @@ step_mounting-repeat-now = 现在请再做一次
 step_mounting-motion-Stand-title = 直立站稳，保持静止
 step_mounting-motion-Stand-description = 双脚平行、与髋同宽，脚掌平放，双臂自然下垂，目视前方。等到下一个提示后再动。
 step_mounting-motion-Step-title = 舒适地迈出一步
-step_mounting-motion-Step-description = 任意一只脚笔直向前迈一步，后脚跟上并排。重新以双脚与髋同宽的姿势直立，双臂下垂，然后保持静止。
+step_mounting-motion-Step-description = 左脚先向正前方迈一步，右脚跟上，与左脚并排。双脚与髋同宽，双臂自然下垂，站直不动。
+step_mounting-side-warning = 检测到右侧先动。如果你先迈的是左脚，请检查这些追踪器的分配。
+step_mounting-side-arm = 下次迈步仍是右侧先动时自动对调
+step_mounting-side-disarm = 取消自动对调
+step_mounting-side-swapped = 已对调左右两侧。请先完整重置，再重新校准。
+step_mounting-side-undo = 撤销对调
 step_mounting-motion-Step-again = 刚才的位移不足以测量。保持朝向不变，在安全的前提下再舒适地向前或向后迈一步，双脚并排站好，然后保持静止。
 step_mounting-motion-Bend-title = 浅屈膝一次
 step_mounting-motion-Bend-description = 双臂下垂，直立站稳片刻。轻轻屈膝，让膝盖朝脚尖方向前移，脚跟贴地。站直后再停稳片刻。

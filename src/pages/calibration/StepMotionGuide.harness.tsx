@@ -9,7 +9,7 @@ type Motion = typeof motions[number];
 const motion = signal<Motion>("Step");
 const labels = {
   Stand: "Stand upright with both feet flat and arms down. Stay still.",
-  Step: "Step forward, bring your trailing foot alongside, then stand upright with your arms down. Stay still.",
+  Step: NativeI18n.format("en", "step_mounting-motion-Step-description", null),
   HingeShift: "Hinge at the hips, straighten up and shift your weight without stepping.",
   Bend: "Make a shallow knee bend with your hips back, knees forward and feet flat, then stand upright. Stay still.",
   Heels: "Lift both heels, keeping your toes on the floor, then lower your heels. Stay still.",

@@ -1513,13 +1513,13 @@ onboarding-step_mounting-title = Калибровка крепления шаг�
 onboarding-step_mounting-description = Для правильной работы трекеров необходимо задать их ориентацию крепления, чтобы она совпадала с физическим расположением на теле.
 onboarding-step_mounting-step-title = Калибровка крепления шагом
 onboarding-step_mounting-step-0 = 1. Нажмите кнопку «Калибровка крепления».
-onboarding-step_mounting-step-1 = 2. Сделайте один шаг вперёд, затем остановитесь и не двигайтесь до завершения калибровки.
+onboarding-step_mounting-step-1 = 2. Шагните левой ногой прямо вперёд и поставьте правую ногу рядом с левой. Встаньте прямо, поставив стопы на ширине бёдер и опустив руки. Замрите.
 
 ## Step mounting calibration
 step_mounting-title = Калибровка крепления шагом
 
 # $status (String) - StepMountingStatus enum member name
-step_mounting-instructions-WAITING_FOR_MOVEMENT = Сделайте шаг вперёд, затем замрите на месте.
+step_mounting-instructions-WAITING_FOR_MOVEMENT = Шагните левой ногой прямо вперёд и поставьте правую ногу рядом с левой. Встаньте прямо, поставив стопы на ширине бёдер и опустив руки. Замрите.
 step_mounting-instructions-RECORDING = После остановки не двигайтесь — запись ещё продолжается.
 step_mounting-instructions-NEED_MORE_MOVEMENT = Низкая точность — сделайте ещё один шаг или вернитесь на исходное место, затем стойте неподвижно.
 step_mounting-instructions-PROCESSING = Подождите, вычисляем смещение крепления...
@@ -1538,7 +1538,7 @@ step_mounting-open-error = Couldn’t open the logs folder.
 step_mounting-next = Следующий шаг
 step_mounting-retry = Попробовать снова
 step_mounting-intro = Calibrate tracker directions with one forward step. If more information is needed, follow one extra movement at a time.
-step_mounting-quick-intro = Смотрите прямо перед собой и стойте неподвижно до сигнала к началу шага. Если звук включён, вы услышите сигнал. Сделайте один шаг прямо вперёд. Подтяните вторую ногу на один уровень с первой и замрите, поставив стопы на ширине бёдер. Других движений не требуется.
+step_mounting-quick-intro = Смотрите прямо перед собой и стойте неподвижно до сигнала к началу шага. Если звук включён, вы услышите сигнал. Шагните левой ногой прямо вперёд и поставьте правую ногу рядом с левой. Встаньте прямо, поставив стопы на ширине бёдер и опустив руки. Замрите. Других движений не требуется.
 step_mounting-quick-partial = Прежние настройки сохранились только у трекеров без пригодных данных. Попробуйте вариант «С подсказками» в настройках.
 step_mounting-space = Clear enough floor space for a comfortable step and room to raise your arms. Stay within your headset’s tracking area.
 step_mounting-stance = Start upright with feet parallel under your hips, arms relaxed at your sides, and look straight ahead. Hold still until prompted to move.
@@ -1553,8 +1553,13 @@ step_mounting-repeat-now = Repeat this movement now
 step_mounting-motion-Stand-title = Stand upright and hold still
 step_mounting-motion-Stand-description = Keep both feet flat and parallel under your hips, arms down, and look straight ahead. Wait for the next instruction before moving.
 step_mounting-motion-Step-title = Take one comfortable step
-step_mounting-motion-Step-description = Step straight forward with either foot, then bring the trailing foot level with it. Stand upright again with feet under your hips, arms down, and hold still.
-step_mounting-motion-Step-again = The step was too short to measure. Take another comfortable step without turning, forward or backward if safe. Bring both feet level and hold still.
+step_mounting-motion-Step-description = Шагните левой ногой прямо вперёд и поставьте правую ногу рядом с левой. Встаньте прямо, поставив стопы на ширине бёдер и опустив руки. Замрите.
+step_mounting-side-warning = Первой двигалась правая сторона. Если вы шагнули с левой ноги, проверьте эти назначения.
+step_mounting-side-arm = Поменять стороны, если это повторится на следующем шаге
+step_mounting-side-disarm = Отменить автоматическую замену
+step_mounting-side-swapped = Левая и правая стороны поменялись местами. Выполните полный сброс и повторите калибровку.
+step_mounting-side-undo = Отменить замену
+step_mounting-motion-Step-again = Шаг был слишком коротким для измерения. Если это безопасно, сделайте ещё один удобный шаг вперёд или назад, не разворачиваясь. Выровняйте стопы и замрите.
 step_mounting-motion-Bend-title = Make a shallow knee bend
 step_mounting-motion-Bend-description = Stand still with arms down. Bend slightly, moving your kneecaps forward over your toes. Keep your heels flat. Stand upright and pause again.
 step_mounting-shin-weak = Shin direction unclear

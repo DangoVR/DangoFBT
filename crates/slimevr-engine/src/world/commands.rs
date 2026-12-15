@@ -1,12 +1,14 @@
 mod config_import;
 mod profiles;
 mod resets;
+mod step_sides;
 mod trackers;
 
 #[cfg(test)]
 mod tests;
 
 pub(in crate::world) use profiles::PendingProfileEdit;
+pub(in crate::world) use step_sides::StepSides;
 
 use std::num::NonZeroU64;
 
@@ -259,6 +261,13 @@ impl World {
                 Ok(Change::Transient)
             }
             Command::CancelStepMounting => self.cmd_cancel_step_mounting(),
+            Command::SetStepSwap {
+                attempt_id,
+                enabled,
+            } => self.set_step_swap(*attempt_id, *enabled),
+            Command::UndoStepSwap { attempt_id } => {
+                self.undo_step_swap(at, *attempt_id, solver, sink)
+            }
             Command::StartHeightCalibration => self.cmd_start_height_calibration(at, sink),
             Command::CancelHeightCalibration => self.cmd_cancel_height_calibration(),
             Command::StartBvhRecording { path } => self.cmd_start_bvh_recording(path, sink),
@@ -315,6 +324,7 @@ impl World {
                     .push(crate::StepEvent::Advance(at));
             }
             if self.calibration.resets.lifecycle() == ResetLifecycle::Done {
+                save |= self.check_step_sides(at, solver, sink);
                 save |= self.commit_resets(at, None, solver);
                 self.record_reset_feedback(slimevr_state::ResetFeedbackKind::Mounting);
             }

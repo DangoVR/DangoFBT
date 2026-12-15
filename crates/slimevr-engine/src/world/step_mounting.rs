@@ -315,6 +315,7 @@ impl World {
     }
 
     pub(super) fn invalidate_step_for_edit(&mut self, key: TrackerKey) {
+        self.clear_step_side_pair(key);
         self.calibration
             .resets
             .invalidate_step_baseline(tracker_key_id(key));
@@ -322,6 +323,7 @@ impl World {
     }
 
     pub(super) fn step_source_gap(&mut self, key: TrackerKey, reason: StepGap) {
+        self.clear_step_side_pair(key);
         let prev = self.calibration.resets.step_mounting.progress();
         let status = self.calibration.resets.step_mounting.status();
         if self

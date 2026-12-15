@@ -294,6 +294,8 @@ export type EngineCommand =
   | { readonly kind: "Reset"; readonly reset: ResetKind }
   | { readonly kind: "AssignTracker"; readonly tracker: TrackerKey; readonly epoch: ProfileEpoch; readonly bone: Bone | null }
   | ({ readonly kind: "SwapTrackerAssignments" } & AssignmentSwap)
+  | { readonly kind: "SetStepSwap"; readonly attemptId: number; readonly enabled: boolean }
+  | { readonly kind: "UndoStepSwap"; readonly attemptId: number }
   | { readonly kind: "ResetTrackerAssignments"; readonly epoch: ProfileEpoch }
   | { readonly kind: "SetManualMounting"; readonly tracker: TrackerKey; readonly epoch: ProfileEpoch; readonly rotationXyzw: QuaternionXyzw; readonly fixed: boolean }
   | { readonly kind: "SetPauseTracking"; readonly paused: boolean }

@@ -1446,13 +1446,13 @@ onboarding-step_mounting-title = 踏步配戴校正
 onboarding-step_mounting-description = 為了讓您的追蹤器正常運作，我們需要為追蹤器指定穿戴方向，使其與您實際配戴追蹤器的方式對齊。
 onboarding-step_mounting-step-title = 踏步配戴校正
 onboarding-step_mounting-step-0 = 1. 點選「配戴校正」按鈕。
-onboarding-step_mounting-step-1 = 2. 往前踏一步並維持姿勢，直到校正結束。
+onboarding-step_mounting-step-1 = 2. 先用左腳向正前方踏出一步，右腳跟上，與左腳並排。雙腳與髖同寬，雙臂自然下垂，站直不動。
 
 ## Step mounting calibration
 step_mounting-title = 踏步配戴校正
 
 # $status (String) - StepMountingStatus enum member name
-step_mounting-instructions-WAITING_FOR_MOVEMENT = 往前踏一步並維持姿勢。
+step_mounting-instructions-WAITING_FOR_MOVEMENT = 先用左腳向正前方踏出一步，右腳跟上，與左腳並排。雙腳與髖同寬，雙臂自然下垂，站直不動。
 step_mounting-instructions-RECORDING = 停止後請保持姿勢，測量尚在進行中。
 step_mounting-instructions-NEED_MORE_MOVEMENT = 依提示完成下一個動作，恢復直立、雙臂自然下垂，然後保持靜止。
 step_mounting-instructions-PROCESSING = 請稍後，正在計算配戴偏移……
@@ -1471,7 +1471,7 @@ step_mounting-open-error = 無法開啟記錄資料夾。
 step_mounting-next = 下一步
 step_mounting-retry = 再試一次
 step_mounting-intro = 向前踏一步，校正追蹤器的配戴方向。若資訊不足，系統會逐一提示需要補充的動作。
-step_mounting-quick-intro = 面向正前方站穩，等待踏步提示（開啟音效時會有提示音）。向正前方踏出一步，後腳跟上，雙腳並排、與髖同寬，站穩不動。無須再做其他動作。
+step_mounting-quick-intro = 面先用左腳向正前方踏出一步，右腳跟上，與左腳並排。雙腳與髖同寬，雙臂自然下垂，站直不動。無須再做其他動作。
 step_mounting-quick-partial = 只有缺少可用資料的追蹤器保留了原本的配戴方向。請在設定中選擇「動作引導」重試。
 step_mounting-space = 留出舒適踏步及抬臂的空間，並始終位於頭戴裝置可追蹤的區域內。
 step_mounting-stance = 雙腳平行、與髖同寬，身體直立，雙臂自然下垂，目視前方。保持靜止，等到提示後再動。
@@ -1486,7 +1486,12 @@ step_mounting-repeat-now = 現在請再做一次
 step_mounting-motion-Stand-title = 直立站穩，保持靜止
 step_mounting-motion-Stand-description = 雙腳平行、與髖同寬，腳掌平放，雙臂自然下垂，目視前方。等到下一個提示後再動。
 step_mounting-motion-Step-title = 舒適地踏出一步
-step_mounting-motion-Step-description = 任一隻腳筆直向前踏一步，後腳跟上並排。重新以雙腳與髖同寬的姿勢直立，雙臂下垂，然後保持靜止。
+step_mounting-motion-Step-description = 先用左腳向正前方踏出一步，右腳跟上，與左腳並排。雙腳與髖同寬，雙臂自然下垂，站直不動。
+step_mounting-side-warning = 偵測到右側先動。如果你先踏出的是左腳，請檢查這些追蹤器的指派。
+step_mounting-side-arm = 下次踏步仍是右側先動時自動對調
+step_mounting-side-disarm = 取消自動對調
+step_mounting-side-swapped = 已對調左右兩側。請先完整重設，再重新校正。
+step_mounting-side-undo = 復原對調
 step_mounting-motion-Step-again = 剛才的位移不足以測量。保持朝向不變，在安全的前提下再舒適地向前或向後踏一步，雙腳並排站好，然後保持靜止。
 step_mounting-motion-Bend-title = 淺屈膝一次
 step_mounting-motion-Bend-description = 雙臂下垂，直立站穩片刻。輕輕屈膝，讓膝蓋朝腳尖方向前移，腳跟貼地。站直後再停穩片刻。

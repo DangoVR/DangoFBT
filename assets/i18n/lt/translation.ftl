@@ -1506,13 +1506,13 @@ onboarding-step_mounting-title = Tvirtinimo kalibravimas žingsniu
 onboarding-step_mounting-description = Kad sekliai veiktų, turime jiems priskirti tvirtinimo kryptį, atitinkančią faktinį fizinį seklių uždėjimą.
 onboarding-step_mounting-step-title = Tvirtinimo kalibravimas žingsniu
 onboarding-step_mounting-step-0 = 1. Paspauskite mygtuką „Tvirtinimo kalibravimas“.
-onboarding-step_mounting-step-1 = 2. Ženkite vieną žingsnį į priekį, tada sustokite ir nejudėkite, kol kalibravimas bus baigtas.
+onboarding-step_mounting-step-1 = 2. Ženkite kaire koja tiesiai į priekį, tada pristatykite dešinę šalia kairės. Stovėkite tiesiai ir nejudėkite, pėdas laikykite klubų plotyje, rankas nuleiskite prie šonų.
 
 ## Step mounting calibration
 step_mounting-title = Tvirtinimo kalibravimas žingsniu
 
 # $status (String) - StepMountingStatus enum member name
-step_mounting-instructions-WAITING_FOR_MOVEMENT = Ženkite žingsnį į priekį, tada stovėkite ramiai.
+step_mounting-instructions-WAITING_FOR_MOVEMENT = Ženkite kaire koja tiesiai į priekį, tada pristatykite dešinę šalia kairės. Stovėkite tiesiai ir nejudėkite, pėdas laikykite klubų plotyje, rankas nuleiskite prie šonų.
 step_mounting-instructions-RECORDING = Sustoję nejudėkite – vis dar įrašinėjame.
 step_mounting-instructions-NEED_MORE_MOVEMENT = Mažas patikimumas – ženkite dar vieną žingsnį arba grįžkite į pradinę vietą, tada stovėkite ramiai.
 step_mounting-instructions-PROCESSING = Palaukite, skaičiuojamas tvirtinimo poslinkis...
@@ -1531,7 +1531,7 @@ step_mounting-open-error = Couldn’t open the logs folder.
 step_mounting-next = Kitas žingsnis
 step_mounting-retry = Bandyti dar kartą
 step_mounting-intro = Calibrate tracker directions with one forward step. If more information is needed, follow one extra movement at a time.
-step_mounting-quick-intro = Žiūrėkite tiesiai į priekį ir nejudėkite iki pradžios signalo (jei garsas įjungtas, išgirsite toną). Ženkite vieną žingsnį tiesiai į priekį. Pristatykite kitą koją taip, kad pėdos būtų vienoje linijoje klubų plotyje, ir nejudėkite. Daugiau judesių nereikia.
+step_mounting-quick-intro = Žiūrėkite tiesiai į priekį ir nejudėkite iki pradžios signalo (jei garsas įjungtas, išgirsite toną). Ženkite kaire koja tiesiai į priekį, tada pristatykite dešinę šalia kairės. Stovėkite tiesiai ir nejudėkite, pėdas laikykite klubų plotyje, rankas nuleiskite prie šonų. Daugiau judesių nereikia.
 step_mounting-quick-partial = Ankstesni nustatymai išliko tik tiems sekliams, kurių duomenų nepavyko panaudoti. Nustatymuose išbandykite „Su nurodymais“.
 step_mounting-space = Clear enough floor space for a comfortable step and room to raise your arms. Stay within your headset’s tracking area.
 step_mounting-stance = Start upright with feet parallel under your hips, arms relaxed at your sides, and look straight ahead. Hold still until prompted to move.
@@ -1546,8 +1546,13 @@ step_mounting-repeat-now = Repeat this movement now
 step_mounting-motion-Stand-title = Stand upright and hold still
 step_mounting-motion-Stand-description = Keep both feet flat and parallel under your hips, arms down, and look straight ahead. Wait for the next instruction before moving.
 step_mounting-motion-Step-title = Take one comfortable step
-step_mounting-motion-Step-description = Step straight forward with either foot, then bring the trailing foot level with it. Stand upright again with feet under your hips, arms down, and hold still.
-step_mounting-motion-Step-again = The step was too short to measure. Take another comfortable step without turning, forward or backward if safe. Bring both feet level and hold still.
+step_mounting-motion-Step-description = Ženkite kaire koja tiesiai į priekį, tada pristatykite dešinę šalia kairės. Stovėkite tiesiai ir nejudėkite, pėdas laikykite klubų plotyje, rankas nuleiskite prie šonų.
+step_mounting-side-warning = Pirmiausia pajudėjo dešinė pusė. Jei žengėte kaire koja, patikrinkite šiuos priskyrimus.
+step_mounting-side-arm = Sukeisti puses, jei tai pasikartos žengiant kitą žingsnį
+step_mounting-side-disarm = Atšaukti automatinį sukeitimą
+step_mounting-side-swapped = Kairė ir dešinė pusės sukeistos. Atlikite pilną atstatymą ir kalibruokite iš naujo.
+step_mounting-side-undo = Atšaukti sukeitimą
+step_mounting-motion-Step-again = Žingsnis buvo per trumpas, kad būtų galima jį išmatuoti. Jei saugu, nesisukdami ženkite dar vieną patogų žingsnį pirmyn arba atgal. Sulygiuokite pėdas ir nejudėkite.
 step_mounting-motion-Bend-title = Make a shallow knee bend
 step_mounting-motion-Bend-description = Stand still with arms down. Bend slightly, moving your kneecaps forward over your toes. Keep your heels flat. Stand upright and pause again.
 step_mounting-shin-weak = Shin direction unclear

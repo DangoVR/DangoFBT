@@ -1482,13 +1482,13 @@ onboarding-step_mounting-title = Étalonnage du montage par pas
 onboarding-step_mounting-description = Pour que vos capteurs fonctionnent, nous devons leur attribuer une orientation de montage afin de les aligner avec leur position physique sur vous.
 onboarding-step_mounting-step-title = Étalonnage du montage par pas
 onboarding-step_mounting-step-0 = 1. Appuyez sur le bouton « Étalonnage du montage ».
-onboarding-step_mounting-step-1 = 2. Faites un pas en avant, puis arrêtez-vous et restez immobile jusqu'à la fin de l'étalonnage.
+onboarding-step_mounting-step-1 = 2. Faites un pas droit devant vous du pied gauche, puis ramenez le pied droit à la même hauteur. Tenez-vous droit, les pieds écartés de la largeur du bassin et les bras le long du corps. Restez immobile.
 
 ## Step mounting calibration
 step_mounting-title = Étalonnage du montage par pas
 
 # $status (String) - StepMountingStatus enum member name
-step_mounting-instructions-WAITING_FOR_MOVEMENT = Faites un pas en avant, puis restez immobile.
+step_mounting-instructions-WAITING_FOR_MOVEMENT = Faites un pas droit devant vous du pied gauche, puis ramenez le pied droit à la même hauteur. Tenez-vous droit, les pieds écartés de la largeur du bassin et les bras le long du corps. Restez immobile.
 step_mounting-instructions-RECORDING = Restez immobile une fois arrêté, l'enregistrement est toujours en cours.
 step_mounting-instructions-NEED_MORE_MOVEMENT = Indice de confiance faible — faites un autre pas ou reculez vers votre point de départ, puis restez immobile.
 step_mounting-instructions-PROCESSING = Patientez, calcul de votre décalage de montage...
@@ -1507,7 +1507,7 @@ step_mounting-open-error = Couldn’t open the logs folder.
 step_mounting-next = Étape suivante
 step_mounting-retry = Réessayer
 step_mounting-intro = Calibrate tracker directions with one forward step. If more information is needed, follow one extra movement at a time.
-step_mounting-quick-intro = Regardez droit devant vous et restez immobile jusqu’au signal de départ (sonore si le son est activé). Faites un pas droit devant vous. Ramenez l’autre pied à la même hauteur, pieds écartés de la largeur du bassin. Restez immobile. Aucun autre mouvement n’est nécessaire.
+step_mounting-quick-intro = Regardez droit devant vous et restez immobile jusqu’au signal de départ (sonore si le son est activé). Faites un pas droit devant vous du pied gauche, puis ramenez le pied droit à la même hauteur. Tenez-vous droit, les pieds écartés de la largeur du bassin et les bras le long du corps. Restez immobile. Aucun autre mouvement n’est nécessaire.
 step_mounting-quick-partial = Seuls les capteurs sans données exploitables ont gardé leur réglage. Essayez « Guidé » dans les paramètres.
 step_mounting-space = Clear enough floor space for a comfortable step and room to raise your arms. Stay within your headset’s tracking area.
 step_mounting-stance = Start upright with feet parallel under your hips, arms relaxed at your sides, and look straight ahead. Hold still until prompted to move.
@@ -1522,8 +1522,13 @@ step_mounting-repeat-now = Repeat this movement now
 step_mounting-motion-Stand-title = Stand upright and hold still
 step_mounting-motion-Stand-description = Keep both feet flat and parallel under your hips, arms down, and look straight ahead. Wait for the next instruction before moving.
 step_mounting-motion-Step-title = Take one comfortable step
-step_mounting-motion-Step-description = Step straight forward with either foot, then bring the trailing foot level with it. Stand upright again with feet under your hips, arms down, and hold still.
-step_mounting-motion-Step-again = The step was too short to measure. Take another comfortable step without turning, forward or backward if safe. Bring both feet level and hold still.
+step_mounting-motion-Step-description = Faites un pas droit devant vous du pied gauche, puis ramenez le pied droit à la même hauteur. Tenez-vous droit, les pieds écartés de la largeur du bassin et les bras le long du corps. Restez immobile.
+step_mounting-side-warning = Le côté droit a bougé en premier. Si vous avez avancé le pied gauche en premier, vérifiez ces affectations.
+step_mounting-side-arm = Inverser les côtés si cela se reproduit au prochain pas
+step_mounting-side-disarm = Annuler l’inversion automatique
+step_mounting-side-swapped = La gauche et la droite ont été inversées. Effectuez une réinitialisation complète, puis relancez l’étalonnage.
+step_mounting-side-undo = Annuler l’inversion
+step_mounting-motion-Step-again = Le pas était trop court pour être mesuré. Si vous pouvez le faire sans risque, faites un autre pas à votre aise, en avant ou en arrière, sans vous retourner. Alignez les pieds et restez immobile.
 step_mounting-motion-Bend-title = Make a shallow knee bend
 step_mounting-motion-Bend-description = Stand still with arms down. Bend slightly, moving your kneecaps forward over your toes. Keep your heels flat. Stand upright and pause again.
 step_mounting-shin-weak = Shin direction unclear

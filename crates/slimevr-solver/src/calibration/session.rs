@@ -101,6 +101,14 @@ impl StepMounting {
         }
     }
 
+    #[must_use]
+    pub fn accepts_held_pose(&self, bone: Bone, at: MonoTime) -> bool {
+        let movement = &self.movement[bone.index()];
+        self.progress.algorithm == StepMountingAlgorithm::Enhanced
+            && !movement.gap
+            && movement.pose_settled(at)
+    }
+
     pub fn observe_tracker_pose(
         &mut self,
         tracker_id: u64,
@@ -116,15 +124,17 @@ impl StepMounting {
         let Some(i) = self.slot(tracker_id) else {
             return;
         };
+        let movement = &mut self.movement[i];
+        movement.observe_pose(StepPose { at, rotation });
         if self.results[i].is_some()
             && !(self.progress.motion == StepMotion::Bend
                 && self.progress.retry == 0
                 && is_torso_bone(Bone::ALL[i]))
         {
+            let start = movement.poses.len().saturating_sub(3);
+            movement.poses.drain(..start);
             return;
         }
-        let movement = &mut self.movement[i];
-        movement.observe_pose(StepPose { at, rotation });
         if self.status != StepMountingStatus::Recording
             && self.progress.motion == StepMotion::Step
             && movement.poses.first().is_some_and(|p| {
@@ -372,9 +382,7 @@ impl StepMounting {
         if self.progress.algorithm == StepMountingAlgorithm::Classic {
             if total >= CLASSIC_RECORD_TIMEOUT {
                 self.status = ErrorTimeout;
-            } else if total >= CLASSIC_MIN_DURATION
-                && !self.movement.iter().any(|m| m.active(at, false))
-            {
+            } else if total >= CLASSIC_MIN_DURATION && !self.movement.iter().any(|m| m.active(at)) {
                 self.finish_classic();
             }
             return;
@@ -394,7 +402,7 @@ impl StepMounting {
                 && self
                     .movement
                     .iter()
-                    .any(|m| m.active(at, false) || m.pose_fresh(at))
+                    .any(|m| m.active(at) || m.pose_fresh(at))
             {
                 self.begin_segment(at);
             }
@@ -410,7 +418,7 @@ impl StepMounting {
         }
         // Allow the trailing foot to land, but don't let a single noisy unit hold the group forever.
         if !self.head_quiet(Duration::from_millis(1100))
-            && self.movement.iter().any(|m| m.active(at, false))
+            && self.movement.iter().any(|m| m.active(at))
         {
             return;
         }
@@ -513,10 +521,10 @@ impl StepMounting {
                 && let Some(candidate) = estimate.take()
             {
                 let m = &self.movement[i];
-                if m.gap || !m.pose_fresh(at) {
+                if m.gap || !m.pose_available(at) {
                     self.progress.bones[i] = Some(StepIssue::Gap);
                 } else if settled
-                    && !m.active(at, true)
+                    && m.pose_settled(at)
                     && matches!(
                         self.progress.bones[i],
                         Some(StepIssue::Weak | StepIssue::Inconsistent)
@@ -541,7 +549,7 @@ impl StepMounting {
                 continue;
             };
             let m = &self.movement[i];
-            if m.gap || !m.pose_fresh(at) || m.active(at, true) {
+            if m.gap || !m.pose_settled(at) {
                 continue;
             }
             let Ok(yaw) = functional::estimate(&m.poses, bone, StepMotion::Bend, reference) else {
@@ -572,13 +580,14 @@ impl StepMounting {
                     continue;
                 }
                 let m = &self.movement[bone.index()];
-                if m.active(at, true)
-                    || (!m.pose_fresh(at) && m.pose_available(at) && m.attempted(motion))
-                {
+                if !m.pose_available(at) {
+                    continue;
+                }
+                if !m.pose_settled(at) {
                     return;
                 }
-                if m.pose_fresh(at) && m.attempted(motion) {
-                    if !m.returned(motion) {
+                if m.attempted(motion) {
+                    if !m.returned(motion, at) {
                         self.progress.bones[bone.index()] = Some(StepIssue::Moving);
                         return;
                     }
@@ -598,9 +607,10 @@ impl StepMounting {
                 continue;
             }
             let m = &self.movement[i];
-            let estimate = if m.gap || !m.pose_fresh(at) {
+            let estimate = if m.gap || !m.pose_available(at) {
                 Err(StepIssue::Gap)
-            } else if m.active(at, true) || !m.returned(motion) || !self.head_quiet(STAND_TIME) {
+            } else if !m.pose_settled(at) || !m.returned(motion, at) || !self.head_quiet(STAND_TIME)
+            {
                 Err(StepIssue::Moving)
             } else {
                 functional::fit_axis(&m.poses, bone, motion, reference, self.progress.algorithm)
@@ -661,8 +671,8 @@ impl StepMounting {
                 && (!matches!(
                     self.progress.bones[i],
                     Some(StepIssue::Weak | StepIssue::Inconsistent)
-                ) || !movement.pose_fresh(end)
-                    || movement.active(end, false))
+                ) || !movement.pose_settled(end)
+                    || movement.active(end))
             {
                 continue;
             }
@@ -802,5 +812,82 @@ impl StepMounting {
 
     pub fn result_for_tracker(&self, tracker_id: u64) -> Option<StepMountingResult> {
         self.result(Bone::ALL[self.slot(tracker_id)?])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guided_staggered_holds_keep_both_shins_through_recovery() {
+        let at = |ms| MonoTime::from_elapsed(Duration::from_millis(ms));
+        let bones = [Bone::LeftLowerLeg, Bone::RightLowerLeg];
+        for (peak, gap, issue) in [
+            (0.32, false, StepIssue::Ready),
+            (0.10, false, StepIssue::ReadyEstimate),
+            (0.32, true, StepIssue::Gap),
+        ] {
+            let mut step = StepMounting::default();
+            step.start_with_trackers(
+                at(0),
+                StepMountingAlgorithm::Enhanced,
+                [(bones[0], 0), (bones[1], 1)],
+            );
+            let mut starts = [None; 2];
+            let mut last_left = 0;
+            for ms in (0..=12_000).step_by(10) {
+                let t = ((ms as f32 - 800.0) / 1000.0).clamp(0.0, 1.0);
+                step.observe_head_pose(at(ms), Point::new(0.0, 1.6, -0.6 * t), Rotation::IDENTITY);
+                let p = step.progress();
+                let elapsed = if p.motion == StepMotion::Bend {
+                    ms - *starts[usize::from(p.retry)].get_or_insert(ms)
+                } else {
+                    0
+                };
+                for id in 0..2 {
+                    let angle = if (2000..=3200).contains(&elapsed) {
+                        if gap && id == 1 && (2500..2700).contains(&elapsed) {
+                            continue;
+                        }
+                        -peak * (std::f32::consts::PI * (elapsed - 2000) as f32 / 1200.0).sin()
+                    } else if p.motion != StepMotion::Bend || elapsed % 300 == 150 * id {
+                        0.0
+                    } else {
+                        continue;
+                    };
+                    if id == 0 {
+                        last_left = ms;
+                    }
+                    let pose = Rotation::from_axis_angle(Vector::X, angle);
+                    step.observe_tracker_pose(id, at(ms), pose);
+                }
+                step.advance(at(ms));
+                if matches!(
+                    step.status(),
+                    StepMountingStatus::Done | StepMountingStatus::Partial
+                ) {
+                    assert!(step.accepts_held_pose(bones[0], at(ms)));
+                    assert!(step.accepts_held_pose(bones[0], at(last_left + 400)));
+                    assert!(!step.accepts_held_pose(bones[0], at(last_left + 401)));
+                    break;
+                }
+            }
+            assert_eq!(starts[1].is_some(), issue != StepIssue::Ready);
+            for (i, bone) in bones.into_iter().enumerate() {
+                let expected = if gap && i == 0 {
+                    StepIssue::Ready
+                } else {
+                    issue
+                };
+                assert_eq!(step.progress().bones[bone.index()], Some(expected));
+                if expected == StepIssue::Gap {
+                    assert!(step.result(bone).is_none());
+                } else {
+                    let yaw = step.result(bone).unwrap().heading_alignment;
+                    assert!(yaw.angle_between(crate::yaw_rotation(0.0)) < 0.01);
+                }
+            }
+        }
     }
 }
