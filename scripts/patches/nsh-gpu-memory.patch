@@ -20,14 +20,14 @@
          atomic::{AtomicBool, AtomicUsize, Ordering},
          mpsc,
      },
-@@ -73,19 +71,22 @@
+@@ -74,19 +72,22 @@ struct Device {
  }
  
  /// Opens the device views render with: a high-performance adapter, the
 -/// first backend whose device opens (the shaders' order), with all of the
 -/// adapter's features and limits; `None` where no GPU answers.
 +/// first backend whose device opens (the shaders' order); `None` without a GPU.
- fn open_device() -> Option<Device> {
+ fn open_device(vulkan_guard: Option<Arc<crate::vulkan_guard::VulkanGuard>>) -> Option<Device> {
      let order = crate::shader::backend_order();
      let mut last = None;
      for (i, &backends) in order.iter().enumerate() {
@@ -50,17 +50,22 @@
              ..wgpu::InstanceDescriptor::new_without_display_handle()
          });
          let adapter =
-@@ -102,17 +103,17 @@
-         if !crate::shader::takes(&adapter.get_info(), i + 1 == order.len()) {
-             continue;
+@@ -108,22 +109,17 @@ fn open_device(vulkan_guard: Option<Arc<crate::vulkan_guard::VulkanGuard>>) -> O
+         if trying_vulkan && let Some(guard) = &vulkan_guard {
+             guard.begin_vulkan(&info);
          }
 -        // Every stable feature: experimental ones need an opt-in wgpu
--        // refuses a device without.
+-        // refuses a device without. Exclude `MAPPABLE_PRIMARY_BUFFERS` on
+-        // discrete GPUs where wgpu warns that it is a performance footgun.
+-        let mut required_features = adapter.features() - wgpu::Features::all_experimental_mask();
+-        if info.device_type == wgpu::DeviceType::DiscreteGpu {
+-            required_features.remove(wgpu::Features::MAPPABLE_PRIMARY_BUFFERS);
+-        }
 +        // DX12 sizes the shader-visible heap at device creation, not on first use.
 +        let limits = adapter.limits();
          let descriptor = wgpu::DeviceDescriptor {
              label: Some("nsh GPU views"),
--            required_features: adapter.features() - wgpu::Features::all_experimental_mask(),
+-            required_features,
 -            required_limits: adapter.limits(),
 -            // The default (`Performance`) reserves memory in blocks of 64 MB
 -            // and more; a view's buffers and textures rarely fill one, and
@@ -77,7 +82,7 @@
              ..Default::default()
          };
          match pollster::block_on(adapter.request_device(&descriptor)) {
-@@ -258,8 +259,8 @@
+@@ -273,8 +269,8 @@ struct Worker {
      tx: mpsc::Sender<Command>,
      /// Joined when the views go, so the device is gone with them.
      thread: Option<std::thread::JoinHandle<()>>,
@@ -88,7 +93,7 @@
  }
  
  /// The main thread's side of a view.
-@@ -515,7 +516,13 @@
+@@ -546,7 +542,13 @@ impl GpuViews {
          // Collect first: a collected frame frees its read-back buffer, so the
          // frame asked for below has one to render into instead of being
          // skipped while the GPU is only one frame ahead.
@@ -103,8 +108,8 @@
              let _ = device.device.poll(wgpu::PollType::Poll);
              for (&id, view) in &self.views {
                  let changed = {
-@@ -697,19 +704,16 @@
-     wake: Arc<Mutex<Option<Wake>>>,
+@@ -729,19 +731,16 @@ fn start(
+     vulkan_guard: Option<Arc<crate::vulkan_guard::VulkanGuard>>,
  ) -> Worker {
      let (tx, rx) = mpsc::channel();
 -    let device: Arc<OnceLock<Option<Device>>> = Arc::default();
@@ -113,10 +118,10 @@
      let spawned = std::thread::Builder::new()
          .name("nsh-gpu-views".into())
 -        .spawn(move || {
--            let device = opened.get_or_init(open_device).as_ref();
+-            let device = opened.get_or_init(|| open_device(vulkan_guard)).as_ref();
 -            run(device, format, &rx, &outbox, &wake);
 -        });
-+        .spawn(move || run(&opened, format, &rx, &outbox, &wake));
++        .spawn(move || run(&opened, format, &rx, &outbox, &wake, vulkan_guard));
      let thread = match spawned {
          Ok(thread) => Some(thread),
          Err(e) => {
@@ -126,7 +131,7 @@
              None
          }
      };
-@@ -772,33 +776,73 @@
+@@ -804,33 +803,74 @@ fn recv_next_command(
  /// The render thread: takes the main thread's commands, renders the views
  /// due when asked, until the [`GpuViews`] goes.
  fn run(
@@ -136,6 +141,7 @@
      rx: &mpsc::Receiver<Command>,
      outbox: &Mutex<Outbox>,
      wake: &Arc<Mutex<Option<Wake>>>,
++    vulkan_guard: Option<Arc<crate::vulkan_guard::VulkanGuard>>,
  ) {
      let mut views: FxHashMap<NodeId, RenderView> = FxHashMap::default();
 -    let pending_gpu_done = Arc::new(AtomicUsize::new(0));
@@ -204,7 +210,7 @@
 +                if active.take().is_some() {
 +                    pending_gpu_done = Arc::default();
 +                }
-+                active = open_device().map(Arc::new);
++                active = open_device(vulkan_guard.clone()).map(Arc::new);
 +                *published.lock().unwrap_or_else(PoisonError::into_inner) =
 +                    Some(active.as_ref().map(Arc::downgrade).unwrap_or_default());
 +            }
@@ -215,7 +221,7 @@
              for view in views.values() {
                  view.shared.due.store(false, Ordering::Release);
              }
-@@ -1164,12 +1208,13 @@
+@@ -1199,12 +1239,13 @@ mod tests {
              if new {
                  return true;
              }

@@ -75,7 +75,7 @@ slimevr-rust/
    - The seekable BVH recorder queues solved frames in order rather than polling the latest pose. It patches the frame count and mean interval on close.
 
 ### 3.2 3D Rendering and Platform Presentation
-[Viewport3D](../src/components/Viewport3D.tsx) uses NSH `gpuView` on Windows, Linux, macOS and Android. Build with the NSH CLI at `ca5e3ec5a5375f62b813e8cdd7d6c81964353b03`, matching the [extension](../ext/slimevr-native/Cargo.toml). The stable `0.9.0` tag lacks `GpuWaker`.
+[Viewport3D](../src/components/Viewport3D.tsx) uses NSH `gpuView` on Windows, Linux, macOS and Android. Build with the NSH CLI at `ec27ee3d9a221604c786222ef70927fd26f02ac0`, matching the [extension](../ext/slimevr-native/Cargo.toml). The stable `0.9.0` tag lacks `GpuWaker`.
 - [Scene](../ext/slimevr-native/src/viewport_scene.rs) owns the camera and samples a live skeleton, a selected tracker or a procedural calibration example. Multiple guide cameras share a run clock. TSX sends settings and cumulative input so coalescing intermediate pointer events does not discard motion.
 - [Viewport](../ext/slimevr-native/src/gpu_viewport.rs) encodes into the host's target. NSH owns device creation, submission, polling, clipping and presentation. Windows uses Direct2D without a child window; NSH chooses shared textures or readback.
 - [The renderer](../crates/slimevr-viewport/src/gpu_renderer.rs) shares glTF geometry, textures and pipelines between views on the same host device and output format. Each view owns its camera, instance buffers and depth/MSAA attachments. The last view releases shared scene resources. NSH controls the lifetime of the device.

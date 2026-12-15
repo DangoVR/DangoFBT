@@ -27,8 +27,8 @@ slimevr-state = { path = "../../crates/slimevr-state" }
 slimevr-host = { path = "../../crates/slimevr-host" }
 slimevr-viewport = { path = "../../crates/slimevr-viewport", features = ["gpu"] }
 # GpuWaker and the Windows compositor require the same nightly as the CLI.
-nsh-core = { git = "https://github.com/longbridge/nsh", rev = "ca5e3ec5a5375f62b813e8cdd7d6c81964353b03" }
-nsh-gpu = { git = "https://github.com/longbridge/nsh", rev = "ca5e3ec5a5375f62b813e8cdd7d6c81964353b03" }
+nsh-core = { git = "https://github.com/longbridge/nsh", rev = "ec27ee3d9a221604c786222ef70927fd26f02ac0" }
+nsh-gpu = { git = "https://github.com/longbridge/nsh", rev = "ec27ee3d9a221604c786222ef70927fd26f02ac0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 [target.'cfg(not(target_os = "android"))'.dependencies]
@@ -42,4 +42,4 @@ windows = { version = "0.62", default-features = false, features = [
 [target.'cfg(target_os = "android")'.dependencies]
 log = "0.4"
 ndk-context = "0.1"
-nsh_platform_android = { package = "nsh-platform-android", git = "https://github.com/longbridge/nsh", rev = "ca5e3ec5a5375f62b813e8cdd7d6c81964353b03", default-features = false }
+nsh_platform_android = { package = "nsh-platform-android", git = "https://github.com/longbridge/nsh", rev = "ec27ee3d9a221604c786222ef70927fd26f02ac0", default-features = false }
