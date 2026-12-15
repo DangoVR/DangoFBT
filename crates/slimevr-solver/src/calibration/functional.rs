@@ -196,7 +196,7 @@ fn solve_axis(
     let leg_bend = shin_bend || thigh_bend;
     let delta = |q: Orientation| {
         let relative = q * neutral.inverse();
-        let v = if leg_bend || torso_bend || quick_gait {
+        let v = if leg_bend || torso_bend || motion == StepMotion::Step {
             // Axial twist changes heading without changing the segment's inclination.
             let (swing, twist) = relative.swing_twist_y();
             let [x, _, z] = rotation_vector(swing).0;

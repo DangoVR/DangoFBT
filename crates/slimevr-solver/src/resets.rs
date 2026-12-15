@@ -1382,6 +1382,91 @@ mod tests {
     }
 
     #[test]
+    fn pose_and_step_mounting_preserve_seated_leg_direction_after_full_reset() {
+        let facing = yaw(0.73);
+        let pitch = |angle| Basis::from_axis_angle(Vector::X, angle);
+        for (bone, drift, mount, bend, twist) in [
+            (Bone::LeftUpperLeg, 0.4, 1.3, 0.60, 0.14),
+            (Bone::RightUpperLeg, -1.2, -1.1, 0.58, -0.13),
+            (Bone::LeftLowerLeg, -0.7, 2.1, -0.51, 0.12),
+            (Bone::RightLowerLeg, 1.6, -2.3, -0.55, -0.11),
+        ] {
+            let sensor = Basis::from_euler_yxz(0.12, mount, -0.09);
+            let raw = |pose| yaw(drift) * facing * pose * sensor;
+            let mut head = tracker(Bone::Head, facing);
+            head.position = Some(Point::new(0.0, 1.65, 0.0));
+            head.calibration.reliable_reference = true;
+            head.tracker_id = Some(1);
+            let mut leg = tracker(bone, raw(Basis::IDENTITY));
+            leg.tracker_id = Some(2);
+
+            for kind in [
+                ResetKind::MountingPose { parts: None },
+                ResetKind::MountingStep,
+            ] {
+                let mut trackers = [head, leg];
+                let mut manager = ResetsManager::default();
+                manager.options.step_mounting_algorithm = StepMountingAlgorithm::Enhanced;
+                manager.apply(at(0), &ResetKind::Full, &mut trackers);
+                if matches!(kind, ResetKind::MountingStep) {
+                    manager.apply(at(0), &kind, &mut trackers);
+                    let cal = trackers[1].calibration;
+                    for ms in (0..=4000).step_by(20) {
+                        let now = MonoTime::from_elapsed(Duration::from_millis(ms));
+                        let t = ((ms as f32 - 1200.0) / 1000.0).clamp(0.0, 1.0);
+                        let cycle = 2.0 * PI;
+                        let (s, c) = (cycle * t).sin_cos();
+                        let z = -0.61 * (t - s / cycle);
+                        let acceleration = Vector::Z.scale(-0.61 * cycle * s);
+                        let amount = 0.5 * (1.0 - c);
+                        let pose = pitch(bend * amount) * yaw(twist * amount);
+                        let sample = RawRotation::from_wire_xyzw(raw(pose).xyzw());
+                        let local = (pose * sensor).inverse().rotate_vector(acceleration);
+                        let acceleration = cal.world_acceleration(sample, 0.0, local.into_space());
+                        let step = &mut manager.step_mounting;
+                        step.observe_head_pose(
+                            now,
+                            Point::new(0.0, 1.65, 0.0) + facing.rotate_vector(Vector::Z.scale(z)),
+                            facing.into_space(),
+                        );
+                        step.observe_tracker_pose(2, now, cal.calibrated(sample, 0.0));
+                        step.observe_tracker_acceleration(
+                            2,
+                            crate::AccelerationSample {
+                                at: now,
+                                acceleration,
+                            },
+                        );
+                        manager.advance(now, &mut trackers);
+                        if manager.lifecycle() != ResetLifecycle::Running {
+                            break;
+                        }
+                    }
+                } else {
+                    let squat = pitch(bend) * yaw(twist);
+                    trackers[1].raw = RawRotation::from_wire_xyzw(raw(squat).xyzw());
+                    manager.apply(at(1), &kind, &mut trackers);
+                }
+                assert!(trackers[1].mounting_applied, "{kind:?} {bone:?}");
+                trackers[1].raw = leg.raw;
+                manager.apply(at(5), &ResetKind::Full, &mut trackers);
+                let cal = trackers[1].calibration;
+                let forward = pitch(FRAC_PI_2);
+                let outward = yaw(0.35 * twist.signum()) * forward;
+                for pose in [Basis::IDENTITY, forward, outward] {
+                    let sample = RawRotation::from_wire_xyzw(raw(pose).xyzw());
+                    let actual = cal.calibrated(sample, 0.0).rotate_vector(Vector::Y);
+                    let expected = (facing * pose).rotate_vector(Vector::Y);
+                    assert!(
+                        (actual - expected).length() < 0.002,
+                        "{kind:?} {bone:?}: {actual:?} expected {expected:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn mounting_twist_ignores_heading_correction_and_quaternion_sign() {
         for deg in [-150.0_f32, -90.0, 0.0, 90.0, 171.0] {
             let q = crate::yaw_rotation(deg.to_radians()).xyzw();
