@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use slimevr_domain::{Bone, BoneRegion, BoneSpace, MonoTime, Rotation, Vector, WorldSpace};
 
-use super::{StepIssue, StepMotion, StepMountingAlgorithm, StepPose};
+use super::{StepAxisReport, StepIssue, StepMotion, StepMountingAlgorithm, StepPose};
 
 type Orientation = Rotation<BoneSpace, WorldSpace>;
 
@@ -17,11 +17,17 @@ const MAX_RETURN: f32 = 4.0 * std::f32::consts::PI / 180.0;
 const MAX_HOLD_RMS: f32 = 1.5 * std::f32::consts::PI / 180.0;
 const MAX_HOLD_DRIFT: f32 = 2.0 * std::f32::consts::PI / 180.0;
 
-pub(super) fn return_limit(motion: StepMotion, peak: f32) -> f32 {
-    match motion {
-        _ if motion != StepMotion::Step && peak < MIN_EXCURSION => MAX_HOLD_DRIFT,
-        StepMotion::Heels | StepMotion::Lean => (0.18 * peak).clamp(MAX_RETURN, 7_f32.to_radians()),
-        _ => MAX_RETURN,
+fn thigh_bend(bone: Bone, motion: StepMotion) -> bool {
+    motion == StepMotion::Bend && matches!(bone, Bone::LeftUpperLeg | Bone::RightUpperLeg)
+}
+
+pub(super) fn return_limit(bone: Bone, motion: StepMotion, peak: f32) -> f32 {
+    if motion != StepMotion::Step && peak < MIN_EXCURSION {
+        MAX_HOLD_DRIFT
+    } else if matches!(motion, StepMotion::Heels | StepMotion::Lean) || thigh_bend(bone, motion) {
+        (0.18 * peak).clamp(MAX_RETURN, 7_f32.to_radians())
+    } else {
+        MAX_RETURN
     }
 }
 
@@ -71,15 +77,55 @@ pub(super) fn fit_axis(
     reference_yaw: Rotation<WorldSpace, WorldSpace>,
     algorithm: StepMountingAlgorithm,
 ) -> Result<AxisFit, StepIssue> {
+    solve_axis(samples, bone, motion, reference_yaw, algorithm, None).map_err(|(issue, _)| issue)
+}
+
+pub(super) fn diagnose_axis(
+    samples: &[StepPose],
+    bone: Bone,
+    motion: StepMotion,
+    reference_yaw: Rotation<WorldSpace, WorldSpace>,
+) -> StepAxisReport {
+    let mut report = StepAxisReport::new(StepIssue::Ready, "ready");
+    match solve_axis(
+        samples,
+        bone,
+        motion,
+        reference_yaw,
+        StepMountingAlgorithm::Enhanced,
+        Some(&mut report),
+    ) {
+        Ok(AxisFit::Ready(_)) => {}
+        Ok(AxisFit::Estimate(_)) => {
+            report.issue = StepIssue::ReadyEstimate;
+            report.reason = "estimate";
+        }
+        Err((issue, reason)) => {
+            report.issue = issue;
+            report.reason = reason;
+        }
+    }
+    report
+}
+
+fn solve_axis(
+    samples: &[StepPose],
+    bone: Bone,
+    motion: StepMotion,
+    reference_yaw: Rotation<WorldSpace, WorldSpace>,
+    algorithm: StepMountingAlgorithm,
+    mut report: Option<&mut StepAxisReport>,
+) -> Result<AxisFit, (StepIssue, &'static str)> {
     let quick_gait = motion == StepMotion::Step && algorithm == StepMountingAlgorithm::Quick;
     let torso_bend = motion == StepMotion::Bend && bone.region() == BoneRegion::Torso;
     let direction = if torso_bend {
         AxisDirection::Directed(-1.0)
     } else {
-        motion_direction(bone, motion).ok_or(StepIssue::Weak)?
+        motion_direction(bone, motion).ok_or((StepIssue::Weak, "unsupported_motion"))?
     };
-    let initial = samples.first().ok_or(StepIssue::Missing)?;
-    let last = samples.last().ok_or(StepIssue::Missing)?;
+    let Some((initial, last)) = samples.first().zip(samples.last()) else {
+        return Err((StepIssue::Missing, "no_samples"));
+    };
     let mut sparse = false;
     let mut start_index = 0;
     let allow_sparse_holds = motion != StepMotion::Step || quick_gait;
@@ -87,14 +133,14 @@ pub(super) fn fit_axis(
     for (i, pair) in samples.windows(2).enumerate() {
         let dt = pair[1].at.checked_since(pair[0].at).unwrap_or_default();
         if dt.is_zero() {
-            return Err(StepIssue::Gap);
+            return Err((StepIssue::Gap, "nonmonotonic_time"));
         }
         if resting && initial.rotation.angle_between(pair[1].rotation) > MAX_HOLD_DRIFT {
             resting = false;
         }
         if dt > MAX_REST_GAP {
             if !resting {
-                return Err(StepIssue::Gap);
+                return Err((StepIssue::Gap, "long_gap"));
             }
             // Rebuild the starting hold after a sleeping tracker wakes; never interpolate the gap.
             start_index = i + 1;
@@ -107,7 +153,7 @@ pub(super) fn fit_axis(
     let first = &samples[0];
     if sparse {
         if !allow_sparse_holds {
-            return Err(StepIssue::Gap);
+            return Err((StepIssue::Gap, "sample_gap"));
         }
         // A resting IMU can transmit at 3–8 Hz. Never bridge a hole inside an excursion.
         let near = |p: &StepPose, anchor: &StepPose| {
@@ -116,31 +162,41 @@ pub(super) fn fit_axis(
         let start = samples.iter().take_while(|p| near(p, first)).count();
         let end = samples.iter().rev().take_while(|p| near(p, last)).count();
         if start < 3 || end < 3 {
-            return Err(StepIssue::Gap);
+            return Err((StepIssue::Gap, "sparse_hold"));
         }
         if start + end < samples.len()
             && samples[start - 1..=samples.len() - end]
                 .windows(2)
                 .any(|pair| pair[1].at.checked_since(pair[0].at).unwrap_or_default() > MAX_GAP)
         {
-            return Err(StepIssue::Gap);
+            return Err((StepIssue::Gap, "motion_gap"));
         }
     }
     if last.at.checked_since(first.at).unwrap_or_default() < MIN_RECORDING {
-        return Err(StepIssue::Weak);
+        return Err((StepIssue::Weak, "short_recording"));
     }
 
     let pre_end = MonoTime::from_elapsed(first.at.as_duration() + HOLD);
     let post_start = MonoTime::from_elapsed(last.at.as_duration().saturating_sub(HOLD));
-    let neutral = quiet_hold(samples, first.at, pre_end).ok_or(StepIssue::Moving)?;
-    let returned = quiet_hold(samples, post_start, last.at).ok_or(StepIssue::Moving)?;
+    let neutral = quiet_hold(samples, first.at, pre_end, report.as_deref_mut());
+    if neutral.is_none() && report.is_none() {
+        return Err((StepIssue::Moving, "start_hold"));
+    }
+    let returned = quiet_hold(samples, post_start, last.at, report.as_deref_mut());
+    let neutral = neutral.ok_or((StepIssue::Moving, "start_hold"))?;
+    let returned = returned.ok_or((StepIssue::Moving, "end_hold"))?;
     let closure = neutral.angle_between(returned);
+    if let Some(r) = report.as_deref_mut() {
+        r.closure_deg = Some(closure.to_degrees());
+    }
 
     let shin_bend =
         motion == StepMotion::Bend && matches!(bone, Bone::LeftLowerLeg | Bone::RightLowerLeg);
+    let thigh_bend = algorithm == StepMountingAlgorithm::Enhanced && thigh_bend(bone, motion);
+    let leg_bend = shin_bend || thigh_bend;
     let delta = |q: Orientation| {
         let relative = q * neutral.inverse();
-        let v = if shin_bend || torso_bend || quick_gait {
+        let v = if leg_bend || torso_bend || quick_gait {
             // Axial twist changes heading without changing the segment's inclination.
             let (swing, twist) = relative.swing_twist_y();
             let [x, _, z] = rotation_vector(swing).0;
@@ -165,7 +221,7 @@ pub(super) fn fit_axis(
             xz += v.0[0] * v.0[2] * weight;
             zz += v.0[2] * v.0[2] * weight;
             vertical += v.0[1] * v.0[1] * weight;
-            if shin_bend {
+            if leg_bend {
                 twist_x += v.0[0] * v.0[1] * weight;
                 twist_z += v.0[2] * v.0[1] * weight;
             }
@@ -173,30 +229,31 @@ pub(super) fn fit_axis(
         }
     }
     if !total.is_finite() || total <= f32::MIN_POSITIVE {
-        return Err(StepIssue::Weak);
+        return Err((StepIssue::Weak, "no_energy"));
     }
     let eigenvalue = 0.5 * (xx + zz + (xx - zz).hypot(2.0 * xz));
     let angle = 0.5 * (2.0 * xz).atan2(xx - zz);
-    let mut axis = Vector::new(angle.cos(), 0.0, angle.sin());
+    let axis = Vector::new(angle.cos(), 0.0, angle.sin());
+    let swing = xx + zz;
+    let purity_energy = if leg_bend || quick_gait { swing } else { total };
+    if let Some(r) = report.as_deref_mut()
+        && purity_energy > 0.0
+    {
+        r.purity = Some((eigenvalue / purity_energy).min(1.0));
+    }
     let mut peak = 0.0_f32;
     let mut peak_twist = 0.0_f32;
     for sample in samples {
         let v = delta(sample.rotation);
         // Near a half turn the shortest quaternion logarithm cannot retain excursion direction.
         if v.length() > 170.0_f32.to_radians() {
-            return Err(StepIssue::Inconsistent);
+            return Err((StepIssue::Inconsistent, "half_turn"));
         }
         peak_twist = peak_twist.max(v.0[1].abs());
         peak = peak.max(v.dot(axis).abs());
     }
-    let closed = if quick_gait {
-        closure <= 6_f32.to_radians()
-    } else {
-        closure <= return_limit(motion, peak)
-            && (closure <= MAX_RETURN || eigenvalue >= 0.95 * total)
-    };
-    if !closed {
-        return Err(StepIssue::Moving);
+    if let Some(r) = report.as_deref_mut() {
+        r.twist_deg = Some(peak_twist.to_degrees());
     }
     // With planted heels, even a clear squat can rotate the shin much less than the thigh.
     let shallow_shin = shin_bend && peak < MIN_EXCURSION;
@@ -210,13 +267,6 @@ pub(super) fn fit_axis(
     // A small directed movement still supplies a sign if it follows one axis and returns cleanly.
     let estimate = peak < min_excursion;
     let support_floor = if estimate {
-        if motion == StepMotion::Step
-            || torso_bend
-            || peak < 4_f32.to_radians()
-            || eigenvalue < 0.95 * total
-        {
-            return Err(StepIssue::Weak);
-        }
         4_f32.to_radians()
     } else {
         6_f32.to_radians()
@@ -228,33 +278,58 @@ pub(super) fn fit_axis(
     } else {
         0.90
     };
-    if quick_gait {
-        let swing = xx + zz;
-        if eigenvalue < min_purity * swing
-            || vertical > 0.5 * swing
-            || peak_twist > 20_f32.to_radians()
-        {
-            return Err(StepIssue::Inconsistent);
+    let limit = if quick_gait {
+        6_f32.to_radians()
+    } else if motion == StepMotion::Bend && !thigh_bend {
+        return_limit(bone, motion, peak).min(MAX_RETURN)
+    } else {
+        return_limit(bone, motion, peak)
+    };
+    let closure_energy = if thigh_bend { swing } else { total };
+    let rejection = if closure > limit {
+        Some((StepIssue::Moving, "closure"))
+    } else if !quick_gait && closure > MAX_RETURN && eigenvalue < 0.95 * closure_energy {
+        Some((StepIssue::Moving, "closure_purity"))
+    } else if estimate && (motion == StepMotion::Step || torso_bend || peak < support_floor) {
+        Some((StepIssue::Weak, "small_excursion"))
+    } else if estimate && eigenvalue < 0.95 * total {
+        Some((StepIssue::Weak, "estimate_purity"))
+    } else if eigenvalue < min_purity * purity_energy {
+        Some((StepIssue::Inconsistent, "axis_purity"))
+    } else if quick_gait {
+        (vertical > 0.5 * swing || peak_twist > 20_f32.to_radians())
+            .then_some((StepIssue::Inconsistent, "stride_twist"))
+    } else if leg_bend {
+        // Larger twists must track flexion in time, not just share its recording window.
+        let twist_limit = if thigh_bend { 20_f32 } else { 18_f32 };
+        let min_coupling = if thigh_bend { 0.90 } else { 0.95 };
+        let coupling = twist_x * axis.0[0] + twist_z * axis.0[2];
+        let small_twist = if thigh_bend {
+            0.10 * total
+        } else {
+            0.25 * swing
+        };
+        if peak_twist <= 12_f32.to_radians() && vertical <= small_twist {
+            None
+        } else if peak < 20_f32.to_radians() || peak_twist > twist_limit.to_radians() {
+            Some((StepIssue::Inconsistent, "peak_twist"))
+        } else if eigenvalue < 0.95 * swing {
+            Some((StepIssue::Inconsistent, "twist_purity"))
+        } else if vertical > 0.36 * swing {
+            Some((StepIssue::Inconsistent, "twist_energy"))
+        } else if coupling * coupling < min_coupling * min_coupling * eigenvalue * vertical {
+            Some((StepIssue::Inconsistent, "independent_twist"))
+        } else {
+            None
         }
-    } else if shin_bend {
-        let swing = xx + zz;
-        if eigenvalue < min_purity * swing {
-            return Err(StepIssue::Inconsistent);
-        }
-        if peak_twist > 12_f32.to_radians() || vertical > 0.25 * swing {
-            // A deep bend can drive axial twist. An independent pivot must not supply that evidence.
-            let coupling = twist_x * axis.0[0] + twist_z * axis.0[2];
-            if peak < 20_f32.to_radians()
-                || peak_twist > 18_f32.to_radians()
-                || eigenvalue < 0.95 * swing
-                || vertical > 0.36 * swing
-                || coupling * coupling < 0.95 * 0.95 * eigenvalue * vertical
-            {
-                return Err(StepIssue::Inconsistent);
-            }
-        }
-    } else if eigenvalue < min_purity * total || vertical > 0.10 * total {
-        return Err(StepIssue::Inconsistent);
+    } else {
+        (vertical > 0.10 * total).then_some((StepIssue::Inconsistent, "vertical_energy"))
+    };
+    // Only diagnostics need a signed candidate from a rejected axis.
+    if let Some(error) = rejection
+        && report.is_none()
+    {
+        return Err(error);
     }
 
     let support_threshold = (0.4 * peak).max(support_floor);
@@ -284,17 +359,28 @@ pub(super) fn fit_axis(
             }
         }
     }
+    let signed = match direction {
+        AxisDirection::Unsigned => Some(axis),
+        AxisDirection::Directed(expected) => first_sign.map(|sign| axis.scale(sign * expected)),
+    };
+    let yaw = signed.map(|v| (-v.0[2]).atan2(v.0[0]));
+    if let Some(r) = report {
+        r.correction_deg = yaw.map(f32::to_degrees);
+    }
+    if let Some(error) = rejection {
+        return Err(error);
+    }
     let min_active = if quick_gait { 0.15 } else { MIN_ACTIVE_SECONDS };
-    if active_seconds < min_active || excursion_seconds < 0.12 {
-        return Err(StepIssue::Weak);
+    if active_seconds < min_active {
+        return Err((StepIssue::Weak, "short_support"));
     }
-    if let AxisDirection::Directed(expected_sign) = direction {
-        if opposite_energy > 0.04 * axial_energy {
-            return Err(StepIssue::Inconsistent);
-        }
-        axis = axis.scale(first_sign.ok_or(StepIssue::Weak)? * expected_sign);
+    if excursion_seconds < 0.12 {
+        return Err((StepIssue::Weak, "short_excursion"));
     }
-    let yaw = (-axis.0[2]).atan2(axis.0[0]);
+    if matches!(direction, AxisDirection::Directed(_)) && opposite_energy > 0.04 * axial_energy {
+        return Err((StepIssue::Inconsistent, "opposite_motion"));
+    }
+    let yaw = yaw.ok_or((StepIssue::Weak, "no_direction"))?;
     Ok(if estimate {
         AxisFit::Estimate(yaw)
     } else {
@@ -395,21 +481,46 @@ fn mean_rotation(samples: &[StepPose], start: MonoTime, end: MonoTime) -> Option
     Rotation::try_from_xyzw(sum).ok()
 }
 
-fn quiet_hold(samples: &[StepPose], start: MonoTime, end: MonoTime) -> Option<Orientation> {
+pub(super) fn end_hold_ready(samples: &[StepPose]) -> bool {
+    let Some(last) = samples.last() else {
+        return false;
+    };
+    let Some(start) = last.at.as_duration().checked_sub(HOLD) else {
+        return false;
+    };
+    let start = MonoTime::from_elapsed(start);
+    let after = samples.partition_point(|p| p.at <= start);
+    after > 0 && quiet_hold(&samples[after - 1..], start, last.at, None).is_some()
+}
+
+fn quiet_hold(
+    samples: &[StepPose],
+    start: MonoTime,
+    end: MonoTime,
+    report: Option<&mut StepAxisReport>,
+) -> Option<Orientation> {
     let mean = mean_rotation(samples, start, end)?;
     let mut energy = 0.0;
     let mut seconds = 0.0;
+    let mut moving = false;
     for (a, b, dt) in clipped_segments(samples, start, end) {
         for q in [a, b] {
             let error = mean.angle_between(q);
             if error > MAX_RETURN {
-                return None;
+                report.as_ref()?;
+                moving = true;
             }
             energy += error * error * (0.5 * dt);
         }
         seconds += dt;
     }
-    if energy > MAX_HOLD_RMS * MAX_HOLD_RMS * seconds {
+    if let Some(r) = report
+        && seconds > 0.0
+    {
+        let rms = (energy / seconds).sqrt().to_degrees();
+        r.rest_rms_deg = Some(r.rest_rms_deg.unwrap_or_default().max(rms));
+    }
+    if moving || energy > MAX_HOLD_RMS * MAX_HOLD_RMS * seconds {
         return None;
     }
     let midpoint = MonoTime::from_elapsed(start.as_duration() + HOLD / 2);
@@ -630,7 +741,79 @@ mod tests {
     }
 
     #[test]
-    fn settled_return_scales_with_clear_heel_raises_and_hip_hinges_only() {
+    fn guided_thigh_flexion_keeps_heading_through_coupled_twist_and_settled_return() {
+        let reference = crate::yaw_rotation(-1.1);
+        for (bone, yaw, peak, twist) in [
+            (Bone::LeftUpperLeg, -2.3_f32, 35_f32, 18_f32),
+            (Bone::RightUpperLeg, 1.9, 50.0, -14.0),
+        ] {
+            let samples = pose_recording(-1.1, yaw, |t| {
+                let offset = 5.5 * (t - 1.5).clamp(0.0, 1.0);
+                pitch((peak * envelope(t) + offset).to_radians())
+                    * crate::yaw_rotation(twist.to_radians() * envelope(t))
+            });
+            assert!(end_hold_ready(&samples));
+            assert_yaw(estimate(&samples, bone, StepMotion::Bend, reference), yaw);
+            let report = diagnose_axis(&samples, bone, StepMotion::Bend, reference);
+            assert_eq!(report.issue, StepIssue::Ready);
+            assert!(
+                report
+                    .correction_deg
+                    .is_some_and(|v| (v - yaw.to_degrees()).abs() < 0.1)
+            );
+            assert!(report.purity.is_some_and(|v| v > 0.99));
+            assert!(
+                report
+                    .twist_deg
+                    .is_some_and(|v| (v - twist.abs()).abs() < 0.1)
+            );
+            assert!(report.closure_deg.is_some_and(|v| (v - 5.5).abs() < 0.1));
+            assert!(report.rest_rms_deg.is_some_and(|v| v < 0.1));
+        }
+    }
+
+    #[test]
+    fn thigh_bend_reports_independent_turn_excess_twist_and_incomplete_return() {
+        let reference = crate::yaw_rotation(1.7);
+        let bone = Bone::LeftUpperLeg;
+        for (twist, delay, end, issue, reason) in [
+            (
+                16_f32,
+                0.4,
+                0.0,
+                StepIssue::Inconsistent,
+                "independent_twist",
+            ),
+            (-24.0, 0.0, 0.0, StepIssue::Inconsistent, "peak_twist"),
+            (15.0, 0.0, 8.0, StepIssue::Moving, "closure"),
+        ] {
+            let samples = pose_recording(1.7, -2.2, |t| {
+                let offset = end * (t - 1.5).clamp(0.0, 1.0);
+                pitch((42.0 * envelope(t) + offset).to_radians())
+                    * crate::yaw_rotation(twist.to_radians() * envelope(t - delay))
+            });
+            assert_eq!(
+                estimate(&samples, bone, StepMotion::Bend, reference),
+                Err(issue)
+            );
+            let report = diagnose_axis(&samples, bone, StepMotion::Bend, reference);
+            assert_eq!((report.issue, report.reason), (issue, reason));
+            assert!(
+                report
+                    .correction_deg
+                    .is_some_and(|v| (v + 2.2_f32.to_degrees()).abs() < 0.1)
+            );
+            assert!(
+                report
+                    .twist_deg
+                    .is_some_and(|v| (v - twist.abs()).abs() < 0.1)
+            );
+            assert!(report.closure_deg.is_some_and(|v| (v - end).abs() < 0.1));
+        }
+    }
+
+    #[test]
+    fn settled_return_scales_with_clear_heel_raises_and_hip_hinges() {
         let fit = |bone, motion, peak: f32, end: f32| {
             let samples = pose_recording(0.7, -0.6, |t| {
                 let offset = end * ((t - 1.5) / 1.0).clamp(0.0, 1.0);
@@ -723,6 +906,12 @@ mod tests {
             })
         });
         let lever_arm_only = pose_recording(0.0, 0.4, |_| Rotation::IDENTITY);
+        let report = diagnose_axis(&mixed, Bone::LeftUpperLeg, StepMotion::Bend, reference);
+        assert_eq!(
+            (report.issue, report.reason),
+            (StepIssue::Inconsistent, "axis_purity")
+        );
+        assert!(report.purity.is_some_and(|v| v < 0.90));
         for samples in [weak, vertical, mixed, incomplete, lever_arm_only] {
             assert!(estimate(&samples, Bone::LeftUpperLeg, StepMotion::Bend, reference).is_err());
         }
@@ -755,6 +944,21 @@ mod tests {
                 0.14 * envelope(t)
             })
         });
+        let diagnose = |poses: &[StepPose]| {
+            diagnose_axis(poses, Bone::RightUpperLeg, StepMotion::Bend, reference)
+        };
+        assert!(!end_hold_ready(&no_post_hold));
+        let moving = diagnose(&no_post_hold);
+        assert_eq!(
+            (moving.issue, moving.reason),
+            (StepIssue::Moving, "end_hold")
+        );
+        assert!(moving.rest_rms_deg.is_some_and(|v| v > 2.0));
+        assert_eq!(moving.closure_deg, None);
+        let missing = diagnose(&gap);
+        assert_eq!(missing.issue, StepIssue::Gap);
+        assert_eq!(missing.rest_rms_deg, None);
+        assert_eq!(missing.correction_deg, None);
         for samples in [no_pre_hold, no_post_hold, gap, burst, brief, mostly_weak] {
             assert!(estimate(&samples, Bone::RightUpperLeg, StepMotion::Bend, reference).is_err());
         }
@@ -770,6 +974,11 @@ mod tests {
             })
         });
         let reference = Rotation::from_axis_angle(Vector::Y, 0.4);
+        let report = diagnose_axis(&samples, Bone::RightUpperLeg, StepMotion::Bend, reference);
+        assert_eq!(
+            (report.issue, report.reason),
+            (StepIssue::Inconsistent, "opposite_motion")
+        );
         assert_eq!(
             estimate(&samples, Bone::UpperChest, StepMotion::Lean, reference),
             Err(StepIssue::Inconsistent)

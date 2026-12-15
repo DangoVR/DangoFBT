@@ -5,11 +5,13 @@ use slimevr_domain::{
     BONE_COUNT, Bone, BoneRegion, BoneSpace, Metres, MonoTime, Point, Rotation, Vector, WorldSpace,
 };
 
+mod diagnostics;
 mod functional;
 mod session;
 mod sides;
 mod window;
 
+pub use diagnostics::{StepAxisReport, StepMotionWindow};
 use window::{Movement, StepPose};
 
 /// One position/orientation pair from the headset or lowest positional controller.
@@ -705,6 +707,14 @@ fn active_head_walk_onset(samples: &[HeadSample]) -> Option<MonoTime> {
     (win_start < samples.last()?.at).then_some(win_start)
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+enum StepEstimate {
+    #[default]
+    Empty,
+    Candidate(StepMountingResult),
+    Disputed(StepMountingResult),
+}
+
 /// Sans-I/O Step Mounting session with fixed per-bone storage.
 #[derive(Debug)]
 pub struct StepMounting {
@@ -729,7 +739,7 @@ pub struct StepMounting {
     sides_checked: bool,
     selected_trackers: Option<[Option<u64>; BONE_COUNT]>,
     results: [Option<StepMountingResult>; BONE_COUNT],
-    estimates: [Option<StepMountingResult>; BONE_COUNT],
+    estimates: [StepEstimate; BONE_COUNT],
     applied_yaw_deg: [Option<f32>; BONE_COUNT],
 }
 
@@ -757,7 +767,7 @@ impl Default for StepMounting {
             sides_checked: false,
             selected_trackers: None,
             results: [None; BONE_COUNT],
-            estimates: [None; BONE_COUNT],
+            estimates: [StepEstimate::Empty; BONE_COUNT],
             applied_yaw_deg: [None; BONE_COUNT],
         }
     }
@@ -769,7 +779,7 @@ impl StepMounting {
         let i = bone.index();
         self.progress.bones[i] = Some(StepIssue::Unavailable);
         self.results[i] = None;
-        self.estimates[i] = None;
+        self.estimates[i] = StepEstimate::Empty;
         self.applied_yaw_deg[i] = None;
         self.status = StepMountingStatus::Partial;
     }
@@ -1627,6 +1637,16 @@ mod tests {
                     step.progress().bones[leg.index()],
                     Some(StepIssue::Inconsistent)
                 );
+                for ms in (3320..=32_000).step_by(20) {
+                    step.observe_head_pose(
+                        at(ms),
+                        Point::new(0.0, 1.55, -0.61),
+                        Rotation::IDENTITY,
+                    );
+                    step.observe_tracker_pose(42, at(ms), flexion(yaw, 0.0));
+                    step.advance(at(ms));
+                }
+                assert_eq!(step.status(), StepMountingStatus::ErrorThresholdExceeded);
                 assert!(step.result(leg).is_none());
             }
         }
@@ -1652,14 +1672,14 @@ mod tests {
             let (z, a) = smooth_step_kinematics(t, 1.0, -0.6);
             let swing = (std::f32::consts::PI * t.clamp(0.0, 1.0)).sin();
             step.observe_head_pose(at(ms), Point::new(0.0, 1.6, z), Rotation::IDENTITY);
-            for (id, pitch, gain) in [(1, 0.6, 1.0), (2, 0.0, 0.22), (3, 0.0, 0.22)] {
-                step.observe_tracker_pose(id, at(ms), flexion(0.9, pitch * swing));
+            for (id, pitch) in [(1, 0.6), (2, 0.0), (3, 0.0)] {
+                step.observe_tracker_pose(id, at(ms), flexion(-0.3, pitch * swing));
                 step.observe_tracker_acceleration(
                     id,
                     AccelerationSample {
                         at: at(ms),
                         acceleration: crate::yaw_rotation(-0.3)
-                            .rotate_vector(Vector::Z.scale(gain * a)),
+                            .rotate_vector(Vector::Z.scale(0.22 * a)),
                     },
                 );
             }
@@ -2344,6 +2364,46 @@ mod tests {
             result
                 .heading_alignment
                 .angle_between(crate::yaw_rotation(-1.2))
+                < 0.01
+        );
+    }
+
+    #[test]
+    fn guided_waits_out_post_bend_wobble_without_spending_the_retry() {
+        let bone = Bone::LeftUpperLeg;
+        let mut step = StepMounting::default();
+        step.start_with_trackers(at(0), StepMountingAlgorithm::Enhanced, [(bone, 1)]);
+        let mut start = None;
+        for ms in (0..=7200).step_by(20) {
+            let (z, _) = smooth_step_kinematics(ms as f32 * 0.001 - 0.7, 1.0, -0.6);
+            step.observe_head_pose(at(ms), Point::new(0.0, 1.6, z), Rotation::IDENTITY);
+            let p = step.progress();
+            let mut pitch = 0.0;
+            if p.motion == StepMotion::Bend && p.prepare_seconds == 0 {
+                let elapsed = ms - *start.get_or_insert(ms);
+                pitch = match elapsed {
+                    200..=1180 => (0.6
+                        * (std::f32::consts::PI * (elapsed - 200) as f32 / 1000.0).sin())
+                    .max(0.08),
+                    1220..=1820 => if elapsed % 40 == 0 { 1.8_f32 } else { -1.8_f32 }.to_radians(),
+                    _ => 0.0,
+                };
+            }
+            step.observe_tracker_pose(1, at(ms), flexion(-0.4, pitch));
+            step.advance(at(ms));
+            assert_eq!(step.progress().retry, 0);
+            if step.status() == StepMountingStatus::Done {
+                assert!(ms - start.unwrap() > 1820);
+                break;
+            }
+        }
+        let result = step
+            .result(bone)
+            .expect("one bend followed by a quiet hold");
+        assert!(
+            result
+                .heading_alignment
+                .angle_between(crate::yaw_rotation(-0.4))
                 < 0.01
         );
     }

@@ -14,9 +14,9 @@ pub use autobone::{
     AutoBoneRecordingSubPhase, AutoBoneResult, BoneSupport, autobone_bone_index, run_autobone,
 };
 pub use calibration::{
-    AccelerationSample, HeightCalibration, HeightCalibrationStatus, HeightObservation, StepIssue,
-    StepMotion, StepMounting, StepMountingAlgorithm, StepMountingResult, StepMountingStatus,
-    StepProgress, StrideFit, estimate_step_mounting,
+    AccelerationSample, HeightCalibration, HeightCalibrationStatus, HeightObservation,
+    StepAxisReport, StepIssue, StepMotion, StepMotionWindow, StepMounting, StepMountingAlgorithm,
+    StepMountingResult, StepMountingStatus, StepProgress, StrideFit, estimate_step_mounting,
 };
 pub use heading::{
     HeadingEstimator, HeadingOutput, HeadingTrackerSnapshot, JointSensorAxes, has_yaw, tracker_yaw,

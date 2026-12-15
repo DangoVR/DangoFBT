@@ -130,27 +130,30 @@ impl Movement {
         self.excursion >= threshold
     }
 
-    pub(super) fn returned(&self, motion: super::StepMotion, at: MonoTime) -> bool {
-        self.poses
-            .first()
-            .zip(self.poses.last())
-            .is_some_and(|(a, b)| {
-                // Silence after a movement is not evidence of a held return.
-                if !self.pose_fresh(at)
-                    && self.pose_motion.is_some_and(|last| {
-                        b.at.checked_since(last).unwrap_or_default() < super::functional::HOLD
-                    })
-                {
-                    return false;
-                }
-                let limit = super::functional::return_limit(motion, self.excursion);
-                // A slow return can stay below the motion detector's 2° threshold.
-                self.poses
-                    .iter()
-                    .rev()
-                    .take_while(|p| recent(b.at, Some(p.at), HOLD))
-                    .all(|p| a.rotation.angle_between(p.rotation) <= limit)
+    pub(super) fn returned(
+        &self,
+        bone: super::Bone,
+        motion: super::StepMotion,
+        at: MonoTime,
+    ) -> bool {
+        let (Some(start), Some(end)) = (self.poses.first(), self.poses.last()) else {
+            return false;
+        };
+        // Silence after a movement is not evidence of a held return.
+        if !self.pose_fresh(at)
+            && self.pose_motion.is_some_and(|last| {
+                end.at.checked_since(last).unwrap_or_default() < super::functional::HOLD
             })
+        {
+            return false;
+        }
+        let limit = super::functional::return_limit(bone, motion, self.excursion);
+        self.poses
+            .iter()
+            .rev()
+            .take_while(|p| recent(end.at, Some(p.at), HOLD))
+            .all(|p| start.rotation.angle_between(p.rotation) <= limit)
+            && super::functional::end_hold_ready(&self.poses)
     }
 
     pub(super) fn begin_action(&mut self, at: MonoTime) {
