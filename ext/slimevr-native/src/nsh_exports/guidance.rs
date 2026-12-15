@@ -30,9 +30,26 @@ pub(crate) fn active(status: &CalibrationStatusSnapshot) -> bool {
         )
 }
 
+fn is_applied(issue: StepIssue) -> bool {
+    matches!(issue, StepIssue::Applied | StepIssue::AppliedEstimate)
+}
+
+pub(crate) fn complete(status: &CalibrationStatusSnapshot) -> bool {
+    if status.step_progress.algorithm != StepMountingAlgorithm::Enhanced
+        || status.step_mounting_lifecycle != ResetLifecycle::Done
+        || status.step_mounting_status != Stage::Done
+        || status.step_swap.is_some()
+    {
+        return false;
+    }
+    let mut parts = status.step_progress.bones.iter().flatten().copied();
+    parts.next().is_some_and(is_applied) && parts.all(is_applied)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Screen {
     Guidance,
+    Complete,
     Countdown(Action, u32),
     Canceled,
     ResetDone,
@@ -92,6 +109,13 @@ pub(crate) fn panel(
                 });
             }
             prompt
+        }
+        Screen::Complete => {
+            return Some(Panel {
+                prompt: result(status, locale),
+                motion: None,
+                buttons: Vec::new(),
+            });
         }
         Screen::Countdown(action, seconds) => {
             return Some(Panel {
@@ -245,7 +269,7 @@ fn result(status: &CalibrationStatusSnapshot, locale: &str) -> Prompt {
             continue;
         };
         total += 1;
-        if matches!(issue, StepIssue::Applied | StepIssue::AppliedEstimate) {
+        if is_applied(issue) {
             applied += 1;
             continue;
         }
@@ -459,6 +483,59 @@ mod tests {
                 .detail
                 .contains("wait for stable tracking")
         );
+    }
+
+    #[test]
+    fn complete_shows_the_applied_result_without_controls() {
+        let mut s = guided();
+        s.step_mounting_lifecycle = ResetLifecycle::Done;
+        s.step_mounting_status = Stage::Done;
+        s.step_progress.bones[Bone::LeftFoot.index()] = Some(StepIssue::AppliedEstimate);
+        assert!(complete(&s));
+        s.step_progress.bones[Bone::RightFoot.index()] = Some(StepIssue::Applied);
+        assert!(complete(&s));
+
+        let confirmation = panel(&s, "en", Screen::Complete).unwrap();
+        assert_eq!(confirmation.prompt.title, "Done!");
+        assert!(confirmation.prompt.detail.contains("2 of 2"));
+        assert!(confirmation.buttons.is_empty());
+        assert_eq!(confirmation.motion, None);
+        let pending = panel(&s, "en", Screen::Guidance).unwrap();
+        assert_eq!(pending.prompt.detail, confirmation.prompt.detail);
+        assert!(pending.buttons.iter().any(|b| b.action == Action::Retry));
+    }
+
+    #[test]
+    fn completion_requires_a_clean_terminal_guided_result() {
+        let mut s = guided();
+        s.step_mounting_lifecycle = ResetLifecycle::Done;
+        s.step_mounting_status = Stage::Done;
+        assert!(!complete(&s));
+        s.step_progress.bones[Bone::LeftFoot.index()] = Some(StepIssue::Applied);
+        for issue in [
+            StepIssue::Ready,
+            StepIssue::ReadyEstimate,
+            StepIssue::Unavailable,
+        ] {
+            s.step_progress.bones[Bone::RightFoot.index()] = Some(issue);
+            assert!(!complete(&s));
+        }
+        s.step_progress.bones[Bone::RightFoot.index()] = None;
+        for swap in [StepSwapStatus::Suggested, StepSwapStatus::Swapped] {
+            s.step_swap = Some(swap);
+            assert!(!complete(&s));
+        }
+        s.step_swap = None;
+        for stage in [Stage::Partial, Stage::ErrorTimeout, Stage::Processing] {
+            s.step_mounting_status = stage;
+            assert!(!complete(&s));
+        }
+        s.step_mounting_status = Stage::Done;
+        s.step_mounting_lifecycle = ResetLifecycle::Failed;
+        assert!(!complete(&s));
+        s.step_mounting_lifecycle = ResetLifecycle::Done;
+        s.step_progress.algorithm = StepMountingAlgorithm::Quick;
+        assert!(!complete(&s));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use slimevr_domain::{Command, CommandReceipt, ProfileEpoch, ResetKind};
+use slimevr_domain::{Command, CommandReceipt, ProfileEpoch, ResetKind, Revision};
 use slimevr_host::{CalibrationStatusSnapshot, EngineHandle, LogLevel};
 use slimevr_overlay::{Action, Click, EXPIRES, Update};
 use slimevr_solver::{ResetLifecycle, StepMountingStatus};
@@ -11,6 +11,21 @@ use crate::nsh_exports::guidance::{self, Screen};
 
 #[cfg(test)]
 mod tests;
+
+const CONFIRMATION: Duration = Duration::from_secs(1);
+const RESTORE_ACTIONS: Duration = Duration::from_secs(3);
+
+#[derive(Clone, Copy)]
+pub(super) struct SaveProgress {
+    enabled: bool,
+    persistent: Revision,
+    durable: Revision,
+}
+
+struct ResultDwell {
+    since: Instant,
+    close_at_revision: Option<Revision>,
+}
 
 struct Countdown {
     action: Action,
@@ -25,7 +40,7 @@ pub(super) struct Session {
     expected_feedback: Option<ResetFeedbackKind>,
     menu: Screen,
     countdown: Option<Countdown>,
-    finish: Option<Instant>,
+    finish: Option<ResultDwell>,
 }
 
 impl Session {
@@ -46,7 +61,7 @@ impl Session {
         &mut self,
         engine: &EngineHandle,
         status: &CalibrationStatusSnapshot,
-    ) -> bool {
+    ) -> Option<SaveProgress> {
         let overview = engine.overview_snapshot();
         // Overview feedback may follow the command receipt or terminal calibration snapshot.
         if overview.last_reset != self.last_reset {
@@ -59,24 +74,30 @@ impl Session {
                             StepMountingStatus::Done | StepMountingStatus::Partial
                         ))
             }) {
-                return false;
+                return None;
             }
             self.last_reset = overview.last_reset;
             self.expected_feedback = None;
         }
-        status.step_attempt_id == self.attempt
+        let persistent = engine.persistent_snapshot();
+        let settings = persistent.settings();
+        (status.step_attempt_id == self.attempt
             && overview.profile_epoch == self.profile
             && !overview.tracking_paused
-            && engine
-                .persistent_snapshot()
-                .settings()
+            && settings
                 .step_mounting_algorithm()
-                .eq_ignore_ascii_case("enhanced")
+                .eq_ignore_ascii_case("enhanced"))
+        .then_some(SaveProgress {
+            enabled: settings.save_mounting_reset(),
+            persistent: persistent.revision(),
+            durable: overview.durable_revision,
+        })
     }
 
     pub(super) fn screen(
         &mut self,
         status: &CalibrationStatusSnapshot,
+        save: SaveProgress,
         now: Instant,
     ) -> Option<Screen> {
         if matches!(self.menu, Screen::Guidance | Screen::Error(Action::Cancel))
@@ -97,8 +118,29 @@ impl Session {
             }
             self.countdown = None;
         }
-        if !guidance::active(status) && now >= *self.finish.get_or_insert(now + RESULT_DWELL) {
+        if guidance::active(status) {
+            return Some(self.menu);
+        }
+        let complete = self.menu == Screen::Guidance && guidance::complete(status);
+        let result = self.finish.get_or_insert_with(|| ResultDwell {
+            since: now,
+            close_at_revision: complete.then_some(if save.enabled {
+                save.persistent
+            } else {
+                save.durable
+            }),
+        });
+        let elapsed = now.duration_since(result.since);
+        if elapsed >= RESULT_DWELL {
             return None;
+        }
+        if complete && let Some(target) = result.close_at_revision {
+            if elapsed >= CONFIRMATION && save.durable >= target {
+                return None;
+            }
+            if elapsed < RESTORE_ACTIONS {
+                return Some(Screen::Complete);
+            }
         }
         Some(self.menu)
     }
@@ -130,14 +172,18 @@ impl Session {
         click: Option<Click>,
         now: Instant,
     ) -> bool {
-        if !self.current(engine, status)
+        if self.current(engine, status).is_none()
             || engine.latest_pose_age().is_none_or(|age| age >= EXPIRES)
         {
             return false;
         }
+        let manual = Some(ResultDwell {
+            since: now,
+            close_at_revision: None,
+        });
         if click.is_some_and(|event| event.action == Action::Cancel) {
             self.countdown = None;
-            self.finish = None;
+            self.finish = manual;
             return true;
         }
         let latest = engine.calibration_status();
@@ -151,7 +197,7 @@ impl Session {
             }
             return true;
         }
-        self.finish = None;
+        self.finish = manual;
         if let Some(click) = click {
             if guidance::active(status) {
                 if !apply(engine, Command::CancelStepMounting) {

@@ -89,9 +89,9 @@ fn follow(engine: &EngineHandle, exe: &Path, attempt: u64, stop: &AtomicBool) {
     while !stop.load(Ordering::Acquire) {
         let status = engine.calibration_status();
         let now = Instant::now();
-        if !session.current(engine, &status) {
+        let Some(save) = session.current(engine, &status) else {
             return;
-        }
+        };
         let active = guidance::active(&status);
         if !active && child.is_none() {
             return;
@@ -132,7 +132,7 @@ fn follow(engine: &EngineHandle, exe: &Path, attempt: u64, stop: &AtomicBool) {
             }
         }
         let wake_at = if let Some(process) = &mut child {
-            let Some(screen) = session.screen(&status, now) else {
+            let Some(screen) = session.screen(&status, save, now) else {
                 return;
             };
             let advertised = message.update.as_ref().map_or(0, |u| u.revision);
