@@ -1105,6 +1105,92 @@ mod tests {
     }
 
     #[test]
+    fn stationary_foot_trackers_hold_through_upper_body_sway_and_release_for_a_step() {
+        let mut s = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+        s.set_proportions(SkeletonProportions {
+            neck: 0.093,
+            upper_chest: 0.205,
+            lower_chest: 0.055,
+            upper_waist: 0.060,
+            lower_waist: 0.070,
+            hip: 0.046,
+            hips_width: 0.184,
+            upper_leg: 0.415,
+            lower_leg: 0.340,
+            foot_distance: 0.030,
+            foot_length: 0.117,
+            foot_shift: -0.039,
+            ..SkeletonProportions::DEFAULT
+        });
+        s.set_floor_level(Metres(0.107));
+        let mut rest = [Point::ORIGIN; 2];
+        for ms in (0_u64..=4400).step_by(2) {
+            let at = pose_time(ms);
+            let phase = ms.saturating_sub(400) as f32 * std::f32::consts::TAU / 1200.0;
+            let (sway, roll, rise) = match ms {
+                0..=1600 => (0.032, 0.03, 0.0),
+                1601..=2800 => (0.19, 0.30, 0.0),
+                2801..=4000 => (0.22, 0.40, 0.034),
+                _ => (0.0, 0.0, 0.0),
+            };
+            let a = phase.sin();
+            let tilt: f32 = roll * a;
+            let height = s.floor + s.eye_height - 0.32 * (1.0 - tilt.cos()) + rise * a.abs();
+            s.set_position(Bone::Head, Point::new(sway * a, height, 0.01 * a));
+            for bone in [Bone::Head, Bone::UpperChest, Bone::Hip] {
+                let angle = if bone == Bone::Hip {
+                    -0.1 * tilt
+                } else {
+                    -tilt
+                };
+                s.set_rotation(bone, at, Orientation::from_axis_angle(Vector::Z, angle));
+            }
+            for [thigh, shin, foot] in LEGS {
+                let step = if foot == Bone::RightFoot {
+                    (ms.saturating_sub(4000) as f32 / 200.0).min(1.0)
+                } else {
+                    0.0
+                };
+                // Slightly different leg angles make the two FK trajectories diverge.
+                let bias = if (1601..=2800).contains(&ms) {
+                    if foot == Bone::RightFoot {
+                        0.021
+                    } else {
+                        -0.024
+                    }
+                } else {
+                    0.0
+                };
+                for bone in [thigh, shin] {
+                    s.set_rotation(
+                        bone,
+                        at,
+                        Orientation::from_axis_angle(Vector::Z, 0.25 * step + bias * a),
+                    );
+                }
+                if ms % 20 == 0 {
+                    s.set_rotation(foot, at, Orientation::IDENTITY);
+                    let accel = if step > 0.0 && step < 1.0 { 4.0 } else { 0.08 };
+                    s.set_acceleration(foot, Vector::X.scale(accel));
+                }
+            }
+            let pose = s.step(at, Duration::from_millis(2));
+            for (side, [_, _, foot]) in LEGS.into_iter().enumerate() {
+                let toe = pose[foot.index()].tail;
+                if ms == 380 {
+                    rest[side] = toe;
+                }
+                let travel = (toe - rest[side]).project_xz();
+                if (400..=4000).contains(&ms) {
+                    assert!(travel.length() < 0.01, "{foot:?} at {ms}: {travel:?}");
+                } else if ms == 4400 && side == 1 {
+                    assert!(travel.0[0] > 0.16, "step suppressed: {travel:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn planted_feet_hold_while_torso_and_legs_lean_side_to_side() {
         for tracked_feet in [false, true] {
             let mut s = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
