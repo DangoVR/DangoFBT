@@ -115,31 +115,147 @@ impl GloveSegment {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy)]
+enum ControllerFrame {
+    #[default]
+    Direct,
+    Linked(Bone, LocalRotation),
+    DedicatedWrist(super::Orientation),
+    Missing,
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub(super) struct Reference {
+    offsets: [Option<LocalRotation>; 2],
+    frame: ControllerFrame,
+}
+
 impl SkeletonSolver {
     pub fn set_glove_segments(&mut self, segments: impl IntoIterator<Item = GloveSegment>) {
         self.glove.clear();
+        self.controller_glove = [0; 2];
         let mut calibrated = [[0_u8; BONE_COUNT]; 2];
         self.glove.extend(segments.into_iter().inspect(|segment| {
             calibrated[usize::from(segment.controller)][segment.base.index()] |= 1 << segment.depth;
         }));
         for segment in &mut self.glove {
+            if segment.controller {
+                let side = usize::from(segment.hand == Bone::RightHand);
+                let first = [Bone::LeftThumbMetacarpal, Bone::RightThumbMetacarpal][side];
+                self.controller_glove[side] |= 1 << (segment.bone.index() - first.index());
+            }
             segment.dense =
                 calibrated[usize::from(segment.controller)][segment.base.index()] == 0b111;
+        }
+        for (side, installed) in self.controller_glove.into_iter().enumerate() {
+            if installed == 0 {
+                self.clear_glove_reference(side);
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn has_controller_glove(&self, side: usize) -> bool {
+        self.controller_glove
+            .get(side)
+            .is_some_and(|&mask| mask != 0)
+    }
+
+    pub fn clear_glove_reference(&mut self, side: usize) {
+        if let Some(link) = self.glove_references.get_mut(side) {
+            *link = Reference::default();
+        }
+    }
+
+    /// Learn both local offsets from simultaneous observations, preferring the wrist to the forearm.
+    pub fn prepare_glove_reference(
+        &mut self,
+        side: usize,
+        controller: Option<super::Orientation>,
+        anchors: [Option<super::Orientation>; 2],
+    ) -> u16 {
+        let Some(link) = self.glove_references.get_mut(side) else {
+            return 0;
+        };
+        if let Some(controller) = controller {
+            link.frame = ControllerFrame::Direct;
+            for (offset, anchor) in link.offsets.iter_mut().zip(anchors) {
+                if let Some(imu) = anchor {
+                    *offset = Some(imu.inverse() * controller);
+                }
+            }
+            return 0;
+        }
+        let [_, _, lower, hand] = super::FALLBACK_ARMS[side];
+        link.frame = if let (Some(wrist), Some(offset)) = (anchors[0], link.offsets[0]) {
+            if self.hand_controller_active[side] {
+                ControllerFrame::DedicatedWrist(wrist * offset)
+            } else {
+                ControllerFrame::Linked(hand, offset)
+            }
+        } else if anchors[1].is_some()
+            && let Some(offset) = link.offsets[1]
+        {
+            ControllerFrame::Linked(lower, offset)
+        } else if anchors[0].is_some() && !self.hand_controller_active[side] {
+            // A standalone wrist without a shared optical frame still has raw finger observations.
+            ControllerFrame::Direct
+        } else {
+            ControllerFrame::Missing
+        };
+        if matches!(link.frame, ControllerFrame::Missing) {
+            self.controller_glove[side]
+        } else {
+            0
         }
     }
 
     pub(super) fn apply_glove(&self, samples: &mut [InputSample; BONE_COUNT]) {
         for segment in &self.glove {
             let wrist = samples[segment.hand.index()];
-            let finger = &mut samples[segment.bone.index()];
             let side = usize::from(segment.hand == Bone::RightHand);
-            if wrist.rotation_active
-                && finger.rotation_active
-                && self.hand_controller_active[side] == segment.controller
-            {
-                finger.rotation =
-                    wrist.rotation * segment.map(wrist.rotation.inverse() * finger.rotation);
+            let index = segment.bone.index();
+            if !samples[index].rotation_active {
+                continue;
             }
+            let frame = if segment.controller {
+                self.glove_references[side].frame
+            } else {
+                ControllerFrame::Direct
+            };
+            let (palm, reference) = match frame {
+                ControllerFrame::Direct => {
+                    if !wrist.rotation_active
+                        || self.hand_controller_active[side] != segment.controller
+                    {
+                        continue;
+                    }
+                    (wrist.rotation, wrist.rotation)
+                }
+                ControllerFrame::DedicatedWrist(reference) => {
+                    let palm = if wrist.rotation_active {
+                        wrist.rotation
+                    } else {
+                        samples[super::FALLBACK_ARMS[side][2].index()].rotation
+                    };
+                    (palm, reference)
+                }
+                ControllerFrame::Linked(bone, offset) => {
+                    let anchor = samples[bone.index()].rotation;
+                    let palm = if wrist.rotation_active {
+                        wrist.rotation
+                    } else {
+                        anchor
+                    };
+                    (palm, anchor * offset)
+                }
+                ControllerFrame::Missing => {
+                    samples[index].rotation_active = false;
+                    continue;
+                }
+            };
+            samples[index].rotation =
+                palm * segment.map(reference.inverse() * samples[index].rotation);
         }
     }
 }
@@ -267,6 +383,128 @@ mod tests {
                 let mapped = fit.map(swing(residual) * curl(100.0));
                 assert!(mapped.angle_between(swing(expected) * curl(125.0)) < 1e-4);
             }
+        }
+    }
+
+    #[test]
+    fn controller_glove_keeps_relative_bends_through_loss_arm_motion_and_recovery() {
+        let hand = Bone::LeftHand;
+        let lower = Bone::LeftLowerArm;
+        let finger = Bone::LeftIndexProximal;
+        let open = LocalRotation::from_euler_yxz(0.24, -0.41, 0.12);
+        let bend = |angle| LocalRotation::from_axis_angle(Vector::Y, angle) * open;
+        let fitted = GloveSegment::fit(finger, true, open, bend(1.0)).unwrap();
+        let grip = LocalRotation::from_euler_yxz(-0.46, 0.35, 0.23);
+        let dt = Duration::from_millis(20);
+        for with_wrist in [false, true] {
+            let mut solver = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+            solver.options.enforce_constraints = false;
+            solver.options.smoothing_strength = 0.0;
+            solver.options.prediction_strength = 0.0;
+            solver.set_glove_segments([fitted]);
+            for (frame, (visible, turn, closure)) in (0_u32..).zip([
+                (true, 0.0, 0.5),
+                (false, 0.0, 0.5),
+                (false, 0.75, 0.5),
+                (false, 0.75, 0.9),
+                (true, 0.9, 0.25),
+            ]) {
+                let at = PoseTime(MonoTime::from_elapsed(dt * frame));
+                let arm = Orientation::from_axis_angle(Vector::X, turn);
+                let wrist = with_wrist
+                    .then_some(arm * LocalRotation::from_axis_angle(Vector::Z, turn * 0.5));
+                let anchor = wrist.unwrap_or(arm);
+                let controller = if visible && frame > 0 {
+                    anchor * LocalRotation::from_axis_angle(Vector::Y, -0.2)
+                } else {
+                    anchor * grip
+                };
+                solver.set_rotation(lower, at, arm);
+                if let Some(wrist) = wrist {
+                    solver.set_hand_imu_rotation(0, at, wrist);
+                }
+                solver.set_hand_controller_active(0, visible);
+                if visible {
+                    solver.set_rotation(hand, at, controller);
+                }
+                solver.set_rotation(finger, at, controller * bend(closure));
+                solver.prepare_glove_reference(
+                    0,
+                    visible.then_some(controller),
+                    [wrist, Some(arm)],
+                );
+                let pose = solver.step(at, dt);
+                let palm = pose[hand.index()].rotation;
+                let expected = if visible { controller } else { anchor };
+                assert!(palm.angle_between(expected) < 1e-3);
+                let local = palm.inverse() * pose[finger.index()].rotation;
+                let curl = LocalRotation::from_axis_angle(Vector::Z, curl_pose(false, closure)[0]);
+                assert!(
+                    local.angle_between(curl) < 1e-3,
+                    "frame {frame}, wrist {with_wrist}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn stale_controller_keeps_the_main_wrist_while_live_imu_drives_the_glove() {
+        let mut solver = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+        solver.options.enforce_constraints = false;
+        let finger = Bone::LeftIndexProximal;
+        let fist = LocalRotation::from_axis_angle(Vector::X, 1.0);
+        solver.set_glove_segments([
+            GloveSegment::fit(finger, true, LocalRotation::IDENTITY, fist).unwrap(),
+        ]);
+        let at = PoseTime(MonoTime::ZERO);
+        let optical = Orientation::from_axis_angle(Vector::Y, 0.6);
+        solver.set_hand_controller_active(0, true);
+        solver.set_rotation(Bone::LeftHand, at, optical);
+        solver.prepare_glove_reference(0, Some(optical), [Some(Orientation::IDENTITY), None]);
+        let turn = LocalRotation::from_axis_angle(Vector::Y, -0.45);
+        let wrist = Orientation::IDENTITY * turn;
+        solver.set_hand_imu_rotation(0, at, wrist);
+        solver.set_rotation(finger, at, optical * turn * fist);
+        assert_eq!(
+            solver.prepare_glove_reference(0, None, [Some(wrist), None]),
+            0
+        );
+        let pose = solver.step(at, Duration::from_millis(2));
+        assert!(pose[Bone::LeftHand.index()].rotation.angle_between(optical) < 1e-3);
+        let expected =
+            optical * LocalRotation::from_axis_angle(Vector::Z, curl_pose(false, 1.0)[0]);
+        assert!(pose[finger.index()].rotation.angle_between(expected) < 1e-3);
+    }
+
+    #[test]
+    fn controller_glove_needs_live_anchor_and_new_observations_after_reset() {
+        let mut solver = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+        let finger = Bone::RightIndexProximal;
+        let fist = LocalRotation::from_axis_angle(Vector::X, 1.0);
+        solver.set_glove_segments([
+            GloveSegment::fit(finger, true, LocalRotation::IDENTITY, fist).unwrap(),
+        ]);
+        let at = PoseTime(MonoTime::ZERO);
+        let arm = Orientation::IDENTITY;
+        let controller = Orientation::from_axis_angle(Vector::Y, 0.6);
+        solver.set_rotation(Bone::RightLowerArm, at, arm);
+        solver.set_rotation(finger, at, controller * fist);
+        let anchors = [None, Some(arm)];
+        solver.prepare_glove_reference(1, Some(controller), anchors);
+        for (reset, live) in [(false, false), (false, true), (true, true)] {
+            if reset {
+                solver.reset_filters();
+            }
+            solver.prepare_glove_reference(1, None, if live { anchors } else { [None; 2] });
+            let pose = solver.step(at, Duration::from_millis(2));
+            let local =
+                pose[Bone::RightHand.index()].rotation.inverse() * pose[finger.index()].rotation;
+            let angle = if live && !reset {
+                curl_pose(false, 1.0)[0]
+            } else {
+                0.15
+            };
+            assert!(local.angle_between(LocalRotation::from_axis_angle(Vector::Z, -angle)) < 1e-3);
         }
     }
 

@@ -1313,8 +1313,8 @@ fn fallback_negotiation_status_and_virtual_hand_suppression_work_end_to_end() {
             self.state.lock().unwrap().inner.poses.insert(bone, *pose);
         }
 
-        fn update_skeletal_hand(&self, _: usize, _: Option<&HandFrame>) {
-            panic!("controller fallback must exclude skeletal controllers");
+        fn update_skeletal_hand(&self, side: usize, frame: Option<&HandFrame>) {
+            self.state.lock().unwrap().inner.hands[side] = frame.copied();
         }
 
         fn update_tracker_models(&self, models: TrackerModels) {
@@ -1514,6 +1514,114 @@ fn fallback_negotiation_status_and_virtual_hand_suppression_work_end_to_end() {
         server.handle().driver_fallback_status()
     );
     assert!(host.state.lock().unwrap().hook_armed);
+    assert!(
+        host.state
+            .lock()
+            .unwrap()
+            .inner
+            .hands
+            .iter()
+            .all(Option::is_none)
+    );
+
+    let handle = server.handle();
+    let ingress = server.mint_ingress(TransportOrigin::HidV3);
+    let session = ingress.open_session().unwrap();
+    let timeout = Duration::from_secs(3);
+    let submit = |cmd| handle.submit_command(cmd).unwrap().wait_blocking().unwrap();
+    let assign = |id: u8, bone| {
+        let channel = LiveChannel {
+            session,
+            channel: ChannelIndex(u16::from(id)),
+        };
+        let identity = TrackerIdentity::Persistent(HardwareTrackerId::HidRadioV3 {
+            hardware_id: [id; 8],
+        });
+        ingress
+            .push_lifecycle(IngressEvent::TrackerRegistered {
+                channel,
+                identity: identity.clone(),
+                meta: TrackerHardwareMeta::default(),
+            })
+            .unwrap();
+        let mut key = None;
+        assert!(wait_until(timeout, || {
+            key = handle
+                .overview_snapshot()
+                .trackers
+                .iter()
+                .find(|t| t.identity == identity)
+                .map(|t| t.key);
+            key.is_some()
+        }));
+        submit(Command::AssignTracker {
+            tracker: key.unwrap(),
+            bone: Some(bone),
+            epoch,
+        });
+        channel
+    };
+    let left = assign(1, Bone::LeftIndexProximal);
+    let right = assign(2, Bone::RightIndexProximal);
+    submit(Command::SetBoneRouting {
+        bones: Box::new([Bone::LeftHand, Bone::RightHand]),
+        output: slimevr_domain::RoutingOutput::Driver,
+        enabled: true,
+        epoch,
+    });
+
+    let finger = 1 << 3;
+    let await_hand = |connected, wrist: Option<LiveChannel>, target| {
+        {
+            let mut st = host.state.lock().unwrap();
+            st.candidates[0].connected = connected;
+            st.inner.feeder_poses[1].device_is_connected = connected;
+            st.inner.feeder_poses[1].pose_is_valid = connected;
+        }
+        let coverage = if wrist.is_some() {
+            finger | 0x8000
+        } else {
+            finger
+        };
+        assert!(
+            wait_until(timeout, || {
+                let now = ingress.now();
+                for channel in [left, right].into_iter().chain(wrist) {
+                    ingress
+                        .try_push_sample(
+                            channel,
+                            RawSample {
+                                captured_at: now,
+                                pose_time: PoseTime(now.0),
+                                rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0])),
+                                position: None,
+                                accel_mps2: None,
+                                mag_ut: None,
+                            },
+                        )
+                        .unwrap();
+                }
+                runtime.run_frame(true);
+                let measured = handle
+                    .with_latest_pose_and_fallback(|slot| slot.map(|(_, meta)| meta.hand_coverage));
+                let st = host.state.lock().unwrap();
+                assert!(st.hook_armed);
+                assert!(st.submitted_controller_poses.is_empty());
+                assert!(st.inner.hands[1].is_none());
+                for bone in [Bone::LeftHand, Bone::RightHand] {
+                    assert!(!st.inner.added.contains_key(&bone));
+                }
+                measured == Some([coverage, finger])
+                    && st.inner.hands[0].map(|h| (h.controller_index, h.coverage)) == target
+            }),
+            "expected left hand {target:?} with controller connected={connected}"
+        );
+    };
+    await_hand(true, None, Some((Some(1), finger)));
+    await_hand(false, None, None);
+    let wrist = assign(3, Bone::LeftHand);
+    await_hand(false, Some(wrist), Some((None, finger | 0x8000)));
+    await_hand(true, Some(wrist), Some((Some(1), finger | 0x8000)));
 
     server.shutdown().unwrap();
     runtime.cleanup();

@@ -462,6 +462,138 @@ fn driver_controller_on_hand_appears_in_dependency_driver_channels() {
 }
 
 #[test]
+fn controller_glove_uses_wrist_then_forearm_and_withdraws_only_unanchored_segments() {
+    use slimevr_domain::{GlovePhase, Revision};
+    use slimevr_state::{DevicesConfig, PersistentSnapshot};
+
+    let mut devices = DevicesConfig::default();
+    let mut ring = AdmissionRing::new(64, 8);
+    let controller = channel(1, 0);
+    admit(&mut ring, 0, open(controller, TransportOrigin::Driver));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            controller,
+            HardwareTrackerId::Driver {
+                hardware_id: "LHR-GLOVE-L".into(),
+            },
+            Some(Bone::LeftHand),
+        ),
+    );
+    admit(&mut ring, 0, open(channel(2, 0), TransportOrigin::HidV3));
+    for (id, bone) in [
+        (1_u8, Bone::LeftHand),
+        (2, Bone::LeftLowerArm),
+        (3, Bone::LeftIndexProximal),
+        (4, Bone::LeftMiddleProximal),
+    ] {
+        let hardware = HardwareTrackerId::HidRadioV3 {
+            hardware_id: [id; 8],
+        };
+        devices.set_assignment(&hardware, Some(bone));
+        admit(
+            &mut ring,
+            0,
+            registered(channel(2, u16::from(id)), hardware, None),
+        );
+    }
+    let mut settings = SettingsProfile::default();
+    settings.set_continuous_calibration_enabled(false);
+    for (key, value) in [
+        ("smoothingStrength", "0"),
+        ("predictionStrength", "0"),
+        ("enforceConstraints", "false"),
+        ("driverControllerTrackingFallback", "true"),
+    ] {
+        settings.set_ui_value_json(key, value).unwrap();
+    }
+    let snapshot = PersistentSnapshot::from_profiles(
+        Revision(0),
+        Default::default(),
+        settings,
+        Default::default(),
+        devices,
+    );
+    let mut core = TrackingCore::with_snapshot(
+        SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]),
+        &snapshot,
+    );
+    let mut out = Collect::default();
+    let optical = |at| {
+        sample_pose(
+            controller,
+            at,
+            Some(Rotation::from_euler_yxz(0.0, 0.4, 0.0)),
+            Some(Point::new(-0.32, 1.38, -0.44)),
+        )
+    };
+    for (at, phase, angle) in [(0, GlovePhase::Open, 0.6), (1, GlovePhase::Fist, 1.6)] {
+        admit(&mut ring, at, optical(at));
+        admit(&mut ring, at, sample(channel(2, 3), at, angle));
+        admit(
+            &mut ring,
+            at,
+            command(
+                at + 1,
+                Command::CalibrateGlove {
+                    phase,
+                    epoch: ProfileEpoch(0),
+                },
+            ),
+        );
+    }
+    let mut frame = |at, wrist: Option<f32>, arm: Option<f32>, index| {
+        if at == 80 || at == 660 {
+            admit(
+                &mut ring,
+                at,
+                WorldInput::Ingress(IngressEvent::OcclusionChanged {
+                    channel: controller,
+                    occluded: at == 80,
+                }),
+            );
+        }
+        if !(80..660).contains(&at) {
+            admit(&mut ring, at, optical(at));
+        }
+        for (id, angle) in [(1, wrist), (2, arm), (3, Some(index)), (4, Some(0.0))] {
+            if let Some(angle) = angle {
+                admit(&mut ring, at, sample(channel(2, id), at, angle));
+            }
+        }
+        core.advance(ring.seal(ms(at)), &mut out);
+        let bones = &out.poses.last().unwrap().bones;
+        let local = bones[Bone::LeftHand.index()].rotation.inverse()
+            * bones[Bone::LeftIndexProximal.index()].rotation;
+        (out.fallback_metas.last().unwrap().hand_coverage[0], local)
+    };
+    let half = Rotation::from_axis_angle(Vector::Z, 30.0_f32.to_radians());
+    for at in (20..=740).step_by(20) {
+        let (wrist, arm, index) = match at {
+            80..=140 => (Some(0.35), Some(-0.2), 1.35),
+            160..=400 => (None, Some(0.15), 1.45),
+            // Turn back before optical recovery, keeping the half grip throughout.
+            420..=640 => (None, None, 1.1 + 0.35 * (640 - at) as f32 / 240.0),
+            _ => (Some(0.1), Some(-0.2), 1.1),
+        };
+        let (coverage, local) = frame(at, wrist, arm, index);
+        match at {
+            60 | 140 | 660 | 740 => {
+                assert_eq!(coverage, 0x8048, "at {at}");
+                assert!(local.angle_between(half) < 1e-3, "at {at}: {local:?}");
+            }
+            400 => {
+                assert_eq!(coverage, 0x0048);
+                assert!(local.angle_between(half) < 1e-3, "{local:?}");
+            }
+            640 => assert_eq!(coverage, 0x0040),
+            _ => {}
+        }
+    }
+}
+
+#[test]
 fn wrist_coexistence_keeps_controller_ik_and_independent_imu_fallback() {
     let mut core = engine();
     let mut out = Collect::default();

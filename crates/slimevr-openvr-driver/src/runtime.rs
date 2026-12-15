@@ -15,7 +15,7 @@ use crate::chaperone::{default_chaperone_path_from, default_openvrpaths_path, se
 use crate::core::{
     CoreActions, DriverCore, DriverHost, DriverPose, FallbackHookSync, FeederPoseSample,
 };
-use crate::fallback::{NativePoseSample, os_monotonic_ns};
+use crate::fallback::{ControllerPoseSubmission, NativePoseSample, os_monotonic_ns};
 use crate::ipc::{IpcReader, IpcWriter, candidate_socket_paths};
 use crate::log::{DriverLogger, LOG_INFO, LOG_WARN};
 use crate::math::{FullDriverPose, UniverseTranslation};
@@ -128,14 +128,44 @@ impl SharedState {
         }
     }
 
-    fn flush_hand(&self, side: usize, controller: Option<u32>, now: Instant) {
-        let update = self
-            .core
-            .lock()
-            .ok()
-            .and_then(|mut core| core.hands[side].take_update(controller, now));
-        if let Some(frame) = update {
-            self.host.update_skeletal_hand(side, frame.as_ref());
+    fn flush_hands(
+        &self,
+        controllers: [Option<u32>; 2],
+        now: Instant,
+        hook: FallbackHookSync,
+        submissions: &mut [ControllerPoseSubmission],
+    ) {
+        let updates = {
+            let Ok(mut core) = self.core.lock() else {
+                return;
+            };
+            let fallback = core.fallback().is_fallback_enabled();
+            std::array::from_fn::<_, 2, _>(|side| {
+                let hand = &mut core.hands[side];
+                let update = hand.take_update(controllers[side], fallback, now);
+                // A full-chain override can keep a sleeping controller connected.
+                if controllers[side].is_none()
+                    && hand.connected()
+                    && hook.suppress_native[side]
+                    && let Some(sub) = submissions
+                        .iter_mut()
+                        .find(|sub| Some(sub.device_index) == hook.managed_indices[side])
+                {
+                    sub.pose.device_is_connected = false;
+                    sub.pose.pose_is_valid = false;
+                }
+                update
+            })
+        };
+        // Retire the old device before publishing its replacement in either direction.
+        for sub in submissions.iter().filter(|s| !s.pose.device_is_connected) {
+            self.host
+                .submit_controller_pose(sub.device_index, &sub.pose);
+        }
+        for (side, update) in updates.iter().enumerate() {
+            if let Some(frame) = update {
+                self.host.update_skeletal_hand(side, frame.as_ref());
+            }
         }
     }
 
@@ -288,6 +318,10 @@ impl DriverRuntime {
     /// Signals SteamVR readiness, registers devices, writes batteries and steps controller
     /// fallback. Pose sampling and socket I/O run on the workers.
     pub fn run_frame(&self, hmd_ready: bool) {
+        self.run_frame_with_clock(hmd_ready, os_monotonic_ns);
+    }
+
+    fn run_frame_with_clock(&self, hmd_ready: bool, clock: impl FnOnce() -> u64) {
         let drained_native = if self
             .shared
             .mailbox_has_samples
@@ -328,18 +362,24 @@ impl DriverRuntime {
         } else {
             Vec::new()
         };
-        if hands_pending {
-            let now = Instant::now();
-            for side in 0..2 {
-                let controller = candidates
+        let mut controllers = (hands_pending && !wants_candidates).then(|| {
+            std::array::from_fn(|side| {
+                candidates
                     .iter()
                     .find(|c| c.side == side && c.connected)
-                    .map(|c| c.device_index);
-                self.shared.flush_hand(side, controller, now);
-            }
-        }
+                    .map(|c| c.device_index)
+            })
+        });
 
         if let Some((models, pending_adds)) = fast_idle {
+            if let Some(controllers) = controllers {
+                self.shared.flush_hands(
+                    controllers,
+                    Instant::now(),
+                    FallbackHookSync::default(),
+                    &mut [],
+                );
+            }
             if let Some(models) = models {
                 self.shared.host.update_tracker_models(models);
             }
@@ -357,13 +397,16 @@ impl DriverRuntime {
             return;
         }
 
-        let now_ns = os_monotonic_ns();
+        let now_ns = clock();
         let pre_hook = {
             let Ok(mut core) = self.shared.core.lock() else {
                 return;
             };
             if wants_candidates {
                 core.update_controller_candidates_with_native(&candidates, &drained_native, now_ns);
+                if hands_pending {
+                    controllers = Some(core.fallback().connected_controller_indices());
+                }
                 if let Some(recorder) = &self.shared.recorder {
                     core.capture_bindings.update(recorder, now_ns, candidates);
                 }
@@ -373,7 +416,7 @@ impl DriverRuntime {
 
         let hook_status = self.shared.host.sync_fallback_hook(pre_hook);
 
-        let (submissions, fb_actions, models, pending_adds, post_hook) = {
+        let (mut submissions, fb_actions, models, pending_adds, post_hook) = {
             let Ok(mut core) = self.shared.core.lock() else {
                 return;
             };
@@ -422,10 +465,16 @@ impl DriverRuntime {
             let _ = self.shared.host.sync_fallback_hook(entry_hook);
         }
 
-        for sub in submissions {
+        if let Some(controllers) = controllers {
             self.shared
-                .host
-                .submit_controller_pose(sub.device_index, &sub.pose);
+                .flush_hands(controllers, Instant::now(), post_hook, &mut submissions);
+        }
+        for sub in submissions {
+            if controllers.is_none() || sub.pose.device_is_connected {
+                self.shared
+                    .host
+                    .submit_controller_pose(sub.device_index, &sub.pose);
+            }
         }
 
         // Phase 2 handoff serialization: AFTER final handback poses have been submitted,
@@ -496,9 +545,12 @@ impl DriverRuntime {
                 hand.withdraw();
             }
         }
-        for side in 0..2 {
-            self.shared.flush_hand(side, None, Instant::now());
-        }
+        self.shared.flush_hands(
+            [None; 2],
+            Instant::now(),
+            FallbackHookSync::default(),
+            &mut [],
+        );
         if let Some(shared) = Arc::get_mut(&mut self.shared)
             && let Some(mut recorder) = shared.recorder.take()
             && let Err(err) = recorder.shutdown()

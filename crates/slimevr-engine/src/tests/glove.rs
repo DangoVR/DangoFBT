@@ -145,16 +145,17 @@ fn stalled_second_imu_yields_to_inference_and_resumes_at_the_same_angle() {
 }
 
 #[test]
-fn hand_coverage_respects_driver_output_and_controller_fallback() {
+fn fallback_preserves_finger_coverage_but_disabling_tracker_output_withdraws_it() {
     let (mut core, mut ring) = fixture(&[Bone::RightThumbMetacarpal], UserProfile::default());
     let mut out = Collect::default();
     admit(&mut ring, 0, sample(channel(1, 1), 0, 0.2));
     core.advance(ring.seal(ms(0)), &mut out);
     assert_eq!(out.fallback_metas.last().unwrap().hand_coverage, [0, 1]);
     for (at, key, value, expected) in [
-        (10, "driverTrackerOutput", false, [0, 0]),
-        (50, "driverTrackerOutput", true, [0, 1]),
-        (90, "driverControllerTrackingFallback", true, [0, 0]),
+        (10, "driverControllerTrackingFallback", true, [0, 1]),
+        (50, "driverTrackerOutput", false, [0, 0]),
+        (90, "driverTrackerOutput", true, [0, 1]),
+        (130, "driverControllerTrackingFallback", false, [0, 1]),
     ] {
         admit(
             &mut ring,

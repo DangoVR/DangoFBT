@@ -192,6 +192,8 @@ pub struct SkeletonSolver {
     hand_imu_inputs: [Input; 2],
     hand_controller_active: [bool; 2],
     glove: Vec<GloveSegment>,
+    controller_glove: [u16; 2],
+    glove_references: [glove::Reference; 2],
     seed_rotations: [Orientation; BONE_COUNT],
     fk_velocity: VelocityHistory,
     ik_velocity: VelocityHistory,
@@ -246,6 +248,8 @@ impl SkeletonSolver {
             hand_imu_inputs: [Input::default(), Input::default()],
             hand_controller_active: [false; 2],
             glove: Vec::new(),
+            controller_glove: [0; 2],
+            glove_references: [glove::Reference::default(); 2],
             seed_rotations,
             fk_velocity: VelocityHistory::default(),
             ik_velocity: VelocityHistory::default(),
@@ -485,6 +489,7 @@ impl SkeletonSolver {
 
     /// Clears kinematic and resampling history after calibration or a continuity break.
     pub fn reset_filters(&mut self) {
+        self.glove_references = [glove::Reference::default(); 2];
         for input in &mut self.inputs {
             input.reset_filter();
         }
@@ -509,6 +514,7 @@ impl SkeletonSolver {
     /// Freezes the processed body pose after the next solve while head and neck stay live.
     pub fn set_paused(&mut self, paused: bool) {
         if self.paused != paused {
+            self.glove_references = [glove::Reference::default(); 2];
             self.paused = paused;
             self.frozen_body = None;
         }

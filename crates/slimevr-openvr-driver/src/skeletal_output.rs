@@ -69,6 +69,10 @@ impl HandOutput {
         self.connected || self.latest.is_some()
     }
 
+    pub(crate) fn has_measured_fingers(&self) -> bool {
+        self.coverage & 0x7fff != 0
+    }
+
     pub(crate) fn set_coverage(&mut self, coverage: u16) {
         if self.coverage != coverage {
             // A newly measured joint must not promote a cached estimate to a real sample.
@@ -96,6 +100,7 @@ impl HandOutput {
     pub(crate) fn take_update(
         &mut self,
         controller_index: Option<u32>,
+        fallback: bool,
         now: Instant,
     ) -> Option<Option<HandFrame>> {
         if self
@@ -105,10 +110,12 @@ impl HandOutput {
         {
             self.withdraw();
         }
-        // Older peers publish complete solved poses but cannot identify measured joints.
-        if let Some((_, frame)) = &mut self.latest
-            && (controller_index.is_none() || frame.coverage & 0x7fff != 0)
-        {
+        let allowed = if controller_index.is_some() {
+            self.has_measured_fingers()
+        } else {
+            !fallback || self.has_measured_fingers() && self.coverage & 0x8000 != 0
+        };
+        if allowed && let Some((_, frame)) = &mut self.latest {
             if !self.dirty && self.connected && frame.controller_index == controller_index {
                 return None;
             }

@@ -1390,6 +1390,11 @@ private:
         uint8_t connected;
         uint32_t device_index;
         std::string serial;
+
+        bool connection_changed(uint64_t seen, uint64_t online) const {
+            const uint64_t bit = 1ULL << device_index;
+            return (seen & bit) && ((online & bit) != 0) != (connected != 0);
+        }
     };
 
     void refresh_controller_candidates() {
@@ -1477,6 +1482,14 @@ private:
         auto* self = static_cast<OpenVrProvider*>(ctx);
         if (self == nullptr || cb == nullptr) {
             return;
+        }
+        // Wireless sleep and wake can change connectivity without a device activation event.
+        const auto seen = g_native_seen_mask.load(std::memory_order_acquire);
+        if (seen) {
+            const auto online = g_native_connected_mask.load(std::memory_order_acquire);
+            for (const auto& c : self->cached_candidates_) {
+                if (c.connection_changed(seen, online)) self->candidate_scan_dirty_ = true;
+            }
         }
         if (self->candidate_scan_dirty_ || self->candidate_scan_countdown_ == 0) {
             self->refresh_controller_candidates();
@@ -1896,6 +1909,13 @@ private:
         if (slot.device_class != vr::TrackedDeviceClass_GenericTracker || slot.battery_checked) {
             return 8;
         }
+
+        CachedCandidate left{0, 1, 3, "left"};
+        const uint64_t bit = 1ULL << left.device_index;
+        if (!left.connection_changed(bit, 0) || left.connection_changed(bit, bit) ||
+            left.connection_changed(1, 0)) return 9;
+        left.connected = 0;
+        if (!left.connection_changed(bit, bit) || left.connection_changed(bit, 0)) return 10;
         return 0;
     }
 

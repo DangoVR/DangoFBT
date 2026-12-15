@@ -810,7 +810,13 @@ impl DriverCore {
                     }
                 }
                 DecodedDriverMessage::FallbackEligibilityUpdate(update) => {
+                    let enabled = self.fallback.is_fallback_enabled();
                     self.fallback.on_eligibility_update(update);
+                    if enabled != self.fallback.is_fallback_enabled() {
+                        for hand in &mut self.hands {
+                            hand.withdraw();
+                        }
+                    }
                     self.sync_virtual_hand_suppression(&mut actions);
                 }
                 DecodedDriverMessage::AddTrackerResponse { status, tracker_id } => {
@@ -1342,8 +1348,8 @@ impl DriverCore {
     fn skeletal_enabled(&self, side: usize, hand: Bone) -> bool {
         self.skeletal_sides & (1 << side) != 0
             && self.is_bone_enabled(hand)
-            && !self.fallback.is_virtual_hand_suppressed(side)
-            && !self.fallback.suppress_native_sides()[side]
+            && !self.fallback.tracking_paused()
+            && (!self.fallback.is_fallback_enabled() || self.hands[side].has_measured_fingers())
     }
 
     fn is_virtual_hand_suppressed_bone(&self, bone: Bone) -> bool {

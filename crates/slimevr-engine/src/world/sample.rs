@@ -20,6 +20,13 @@ use super::tracker_input::{
 use super::{Orientation, World, is_output_transport, tap_detection};
 use crate::{EngineEffect, EngineSink};
 
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct GloveReference {
+    controller: Option<TrackerKey>,
+    wrist: Option<TrackerKey>,
+    forearm: Option<TrackerKey>,
+}
+
 struct ObservedSample {
     position_updated: bool,
     tps: Option<u16>,
@@ -598,6 +605,46 @@ impl World {
         if cal_changed {
             self.bump_calibration_status();
         }
+    }
+
+    pub(super) fn prepare_glove_references(
+        &mut self,
+        side: usize,
+        at: MonoTime,
+        solver: &mut SkeletonSolver,
+    ) -> u16 {
+        if !solver.has_controller_glove(side) {
+            return 0;
+        }
+        let controller = self.trackers.hand_controller(side);
+        if self.paused
+            || !self.profiles.settings.driver_controller_tracking_fallback()
+            || self.calibration.resets.lifecycle() == slimevr_solver::ResetLifecycle::Running
+            || controller.is_none()
+        {
+            solver.clear_glove_reference(side);
+            return 0;
+        }
+        let sources = GloveReference {
+            controller,
+            wrist: self.trackers.hand_imu(side),
+            forearm: self
+                .trackers
+                .assigned_to([Bone::LeftLowerArm, Bone::RightLowerArm][side]),
+        };
+        if self.glove.references[side] != sources {
+            solver.clear_glove_reference(side);
+        }
+        let optical = controller
+            .filter(|&key| self.is_wrist_controller_usable(key))
+            .and_then(|key| self.live_hand_rotation(key, at))
+            .map(|(_, rotation)| rotation);
+        let anchors = [sources.wrist, sources.forearm].map(|key| {
+            let (input, rotation) = self.live_hand_rotation(key?, at)?;
+            (!is_output_transport(input.origin)).then_some(rotation)
+        });
+        self.glove.references[side] = sources;
+        solver.prepare_glove_reference(side, optical, anchors)
     }
 
     fn sync_wrist_bone(&mut self, bone: Bone, side: usize, solver: &mut SkeletonSolver) {

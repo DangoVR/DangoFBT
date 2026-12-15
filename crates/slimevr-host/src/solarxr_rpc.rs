@@ -1583,9 +1583,7 @@ impl DriverPeer {
                 latest.as_ref().map(|(_, _, _, frame)| frame.hand_coverage),
                 self.skeletal_hands.unwrap_or_default(),
                 &routing.route_masks,
-                tracker_output
-                    && !settings.settings().driver_controller_tracking_fallback()
-                    && !overview.tracking_paused,
+                tracker_output && !overview.tracking_paused,
             );
             let sides = u8::from(coverage[0] != 0) | (u8::from(coverage[1] != 0) << 1);
             if self.skeletal_hands != Some(coverage) {

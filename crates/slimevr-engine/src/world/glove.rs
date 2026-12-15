@@ -27,6 +27,7 @@ struct Pair {
 pub(super) struct GloveState {
     open: BTreeMap<Bone, (Pair, Local, MonoTime)>,
     session: BTreeMap<Bone, (Pair, GloveSegment)>,
+    pub(super) references: [super::sample::GloveReference; 2],
 }
 
 impl GloveState {
@@ -54,7 +55,7 @@ fn side(bone: Bone) -> Option<usize> {
 }
 
 impl World {
-    fn live_hand_rotation(
+    pub(super) fn live_hand_rotation(
         &self,
         key: TrackerKey,
         at: MonoTime,
@@ -84,15 +85,13 @@ impl World {
         solver: &mut SkeletonSolver,
     ) -> [u16; 2] {
         let settings = &self.profiles.settings;
-        let publish = !self.paused
-            && settings.driver_enabled()
-            && settings.driver_tracker_output()
-            && !settings.driver_controller_tracking_fallback();
+        let publish = !self.paused && settings.driver_enabled() && settings.driver_tracker_output();
         let mut coverage = [0; 2];
         for (side, first) in [Bone::LeftThumbMetacarpal, Bone::RightThumbMetacarpal]
             .into_iter()
             .enumerate()
         {
+            let unreferenced = self.prepare_glove_references(side, at, solver);
             let mut candidates = (self.telemetry.tracked_physical_bones >> first.index()) & 0x7fff;
             while candidates != 0 {
                 let bit = candidates.trailing_zeros();
@@ -112,7 +111,10 @@ impl World {
                         input.clear_last_sent();
                         solver.clear_input(bone);
                     }
-                } else if publish && self.live_hand_rotation(key, at).is_some() {
+                } else if publish
+                    && unreferenced & (1 << bit) == 0
+                    && self.live_hand_rotation(key, at).is_some()
+                {
                     coverage[side] |= 1 << bit;
                 }
             }

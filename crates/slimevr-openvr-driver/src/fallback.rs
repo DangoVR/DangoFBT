@@ -890,6 +890,10 @@ impl FallbackEngine {
             }
     }
 
+    pub(crate) fn tracking_paused(&self) -> bool {
+        self.is_fallback_enabled() && self.eligibility.is_some_and(|e| e.tracking_paused)
+    }
+
     /// Suppresses virtual hand tracker registration/output for BOTH hands immediately whenever
     /// Controller Tracking Fallback is enabled so `human://LEFT_HAND` / `human://RIGHT_HAND`
     /// can never hijack physical controller roles or controls in SteamVR.
@@ -924,6 +928,12 @@ impl FallbackEngine {
                 .map(|sub| sub.device_index)
                 .or(self.hands[side].candidate_index)
         })
+    }
+
+    pub(crate) fn connected_controller_indices(&self) -> [Option<u32>; 2] {
+        self.hands
+            .each_ref()
+            .map(|hand| hand.candidate_index.filter(|_| hand.candidate_connected))
     }
 
     #[must_use]
@@ -1074,8 +1084,14 @@ impl FallbackEngine {
     ) {
         let mut next: [Option<&ControllerCandidate>; 2] = [None, None];
         for cand in candidates {
-            if cand.side < 2 {
-                next[cand.side] = Some(cand);
+            if let Some(slot) = next.get_mut(cand.side)
+                && slot.is_none_or(|current| {
+                    !current.connected
+                        || (cand.connected
+                            && self.hands[cand.side].candidate_index == Some(cand.device_index))
+                })
+            {
+                *slot = Some(cand);
             }
         }
         let mut binding_changed = false;
@@ -2477,13 +2493,17 @@ pub(super) mod tests {
 
     const OPEN: u64 = 1_000_000_000;
 
-    fn candidate(side: usize, device_index: u32) -> ControllerCandidate {
+    pub(crate) fn candidate(side: usize, device_index: u32) -> ControllerCandidate {
         ControllerCandidate {
             side,
             device_index,
             serial: format!("CTRL-{device_index}"),
             connected: true,
         }
+    }
+
+    pub(crate) fn left_state(engine: &FallbackEngine) -> FallbackHandState {
+        engine.hands[0].state
     }
 
     pub(crate) fn pairing_engine(open: u64) -> FallbackEngine {
@@ -2511,7 +2531,7 @@ pub(super) mod tests {
         }
     }
 
-    fn bone(pose_sequence: u64, solved_at_ns: u64) -> HandBoneSample {
+    pub(crate) fn bone(pose_sequence: u64, solved_at_ns: u64) -> HandBoneSample {
         HandBoneSample {
             pose: RigidPose {
                 pos: [0.0; 3],
