@@ -1,6 +1,6 @@
 use slimevr_domain::{BONE_COUNT, Bone, RawRotation};
 
-use super::filter::{CONTINUOUS_MAX_STEP_RAD, HeadingFilter, MAX_SLOTS};
+use super::filter::HeadingFilter;
 use super::{JointSensorAxes, Orientation};
 use crate::TrackerCalibration;
 
@@ -545,8 +545,8 @@ impl JointTracker {
             return;
         }
         // Keep mounting observations above even when neither side can accept yaw updates.
-        if input.parent_slot.is_none_or(|s| filter.held[s])
-            && input.child_slot.is_none_or(|s| filter.held[s])
+        if input.parent_slot.is_none_or(|s| filter.is_held(s))
+            && input.child_slot.is_none_or(|s| filter.is_held(s))
         {
             self.reset_filter_edge();
             return;
@@ -646,19 +646,13 @@ impl JointTracker {
             return;
         }
 
-        let mut h = [0.0_f64; MAX_SLOTS];
-        if let Some(c_slot) = input.child_slot {
-            h[c_slot] = j_delta;
-        }
-        if let Some(p_slot) = input.parent_slot {
-            h[p_slot] = -j_delta;
-        }
-        filter.update_scalar(
-            &h,
+        filter.update_joint(
+            self.kind,
+            [input.parent_slot, input.child_slot],
+            j_delta,
             res,
             sigma_omega * sigma_omega,
             HUBER_C,
-            CONTINUOUS_MAX_STEP_RAD,
         );
     }
 

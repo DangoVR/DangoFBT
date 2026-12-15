@@ -1,6 +1,8 @@
 use std::time::Duration;
 
-use slimevr_domain::{ActiveStatus, Angle, Bone, MonoTime, RawRotation, SensorSpace, Vector};
+use slimevr_domain::{
+    ActiveStatus, Angle, BONE_COUNT, Bone, MonoTime, RawRotation, SensorSpace, Vector,
+};
 
 use super::Orientation;
 use crate::TrackerCalibration;
@@ -486,13 +488,13 @@ impl RestDetector {
 
 /// Finds a consensus among distinct devices' timed world-Y yaw rates in radians per second.
 pub(super) fn detect_common_mode_yaw_rate(samples: &[(Bone, f32)]) -> Option<f32> {
-    let mut seen = [false; slimevr_domain::BONE_COUNT];
-    let mut device_rates = [0.0_f32; 24];
+    let mut seen = [false; BONE_COUNT];
+    let mut device_rates = [0.0_f32; BONE_COUNT];
     let mut device_count = 0_usize;
-    let mut votes = [0.0_f32; 25];
+    let mut votes = [0.0_f32; BONE_COUNT + 1];
     let mut vote_count = 0_usize;
     for &(bone, rate) in samples {
-        if seen[bone.index()] || device_count == device_rates.len() {
+        if seen[bone.index()] {
             continue;
         }
         seen[bone.index()] = true;
@@ -508,7 +510,7 @@ pub(super) fn detect_common_mode_yaw_rate(samples: &[(Bone, f32)]) -> Option<f32
     if device_count < 2 {
         return None;
     }
-    votes[..vote_count].sort_by(f32::total_cmp);
+    votes[..vote_count].sort_unstable_by(f32::total_cmp);
     let median = if vote_count.is_multiple_of(2) {
         (votes[vote_count / 2 - 1] + votes[vote_count / 2]) * 0.5
     } else {
@@ -860,6 +862,15 @@ mod tests {
             );
             assert!(rig.delta.abs() < 1e-5, "individual movement was absorbed");
         }
+    }
+
+    #[test]
+    fn common_motion_uses_the_entire_skeleton_in_any_order() {
+        let turn = 3.0_f32.to_radians();
+        let mut samples = Bone::ALL.map(|bone| (bone, if bone.index() < 24 { 0.0 } else { turn }));
+        assert_eq!(detect_common_mode_yaw_rate(&samples), Some(turn));
+        samples.reverse();
+        assert_eq!(detect_common_mode_yaw_rate(&samples), Some(turn));
     }
 
     #[test]

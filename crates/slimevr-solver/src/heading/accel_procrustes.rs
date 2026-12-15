@@ -4,7 +4,7 @@ use slimevr_domain::{
     ActiveStatus, BONE_COUNT, Bone, Point, SkeletonProportions, Vector, WorldSpace,
 };
 
-use super::filter::{HeadingFilter, MAX_SLOTS, SPARSE_MAX_STEP_RAD};
+use super::filter::HeadingFilter;
 use super::{HeadingTrackerSnapshot, Orientation};
 
 const TORSO_BONES: [Bone; 5] = [
@@ -291,15 +291,7 @@ impl AccelProcrustesManager {
                 let cur_delta = f64::from(filter.delta_rad(slot));
                 let residual = wrap_pi(cur_delta - theta_obs);
                 let sigma_rad = (5.0 + 15.0 * (1.0 - rho)).to_radians();
-                let mut h = [0.0_f64; MAX_SLOTS];
-                h[slot] = 1.0;
-                filter.update_scalar(
-                    &h,
-                    residual,
-                    sigma_rad * sigma_rad,
-                    HUBER_C,
-                    SPARSE_MAX_STEP_RAD,
-                );
+                filter.update_absolute(slot, residual, sigma_rad * sigma_rad, HUBER_C);
                 st.reset_window();
             } else if st.count >= MAX_REJECT_SAMPLES {
                 st.reset_window();
@@ -478,7 +470,7 @@ mod tests {
     fn factor_d_rejects_circular_motion_with_ambiguous_timing() {
         for delay_s in [0.0, 0.08, -0.12] {
             let mut rig = Rig::new(0.0);
-            let initial_cov = rig.filter.cov;
+            let initial_filter = rig.filter.clone();
             let omega = 2.0 * PI * 0.8;
             for tick in 0..700 {
                 let t = f64::from(tick) * DT_S;
@@ -502,7 +494,7 @@ mod tests {
                 );
             }
             assert_eq!(
-                rig.filter.cov, initial_cov,
+                rig.filter, initial_filter,
                 "ambiguous circular motion must not reduce heading uncertainty"
             );
         }
@@ -520,7 +512,7 @@ mod tests {
                 rig.step(Some(position), Some(accel));
                 tick += 1;
             }
-            let initial_cov = rig.filter.cov;
+            let initial_filter = rig.filter.clone();
             let (position, accel) = walking_sample(f64::from(tick) * DT_S);
             rig.head_fresh = dropout != 2;
             rig.torso.kinematics_fresh = dropout != 3;
@@ -546,7 +538,7 @@ mod tests {
                 tick += 1;
             }
             assert_eq!(
-                rig.filter.cov, initial_cov,
+                rig.filter, initial_filter,
                 "dropout {dropout} reduced uncertainty before a complete fresh window"
             );
 

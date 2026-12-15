@@ -12,7 +12,7 @@ use slimevr_domain::{
 
 use self::accel_procrustes::AccelProcrustesManager;
 use self::closed_chain::ClosedChainManager;
-use self::filter::{HeadingFilter, MAX_SLOTS};
+use self::filter::HeadingFilter;
 use self::joint_2dof::{Joint2DofManager, JointKind, JointStepInput};
 use self::rest::{RestDetector, detect_common_mode_yaw_rate};
 use crate::TrackerCalibration;
@@ -102,7 +102,6 @@ pub struct HeadingEstimator {
     joints: Joint2DofManager,
     closed_chain: ClosedChainManager,
     accel_procrustes: AccelProcrustesManager,
-    bone_slot: [Option<usize>; BONE_COUNT],
     prev_raw_yaw: [Option<f32>; BONE_COUNT],
     prev_base_world: [Option<(MonoTime, Orientation)>; BONE_COUNT],
     last_step_at: Option<MonoTime>,
@@ -118,7 +117,6 @@ impl Default for HeadingEstimator {
             joints: Joint2DofManager::default(),
             closed_chain: ClosedChainManager::default(),
             accel_procrustes: AccelProcrustesManager::default(),
-            bone_slot: [None; BONE_COUNT],
             prev_raw_yaw: [None; BONE_COUNT],
             prev_base_world: [None; BONE_COUNT],
             last_step_at: None,
@@ -142,7 +140,6 @@ impl HeadingEstimator {
         self.closed_chain.reset_all();
         self.accel_procrustes.reset_all();
         self.seated_chest = Default::default();
-        self.bone_slot = [None; BONE_COUNT];
         self.prev_raw_yaw = [None; BONE_COUNT];
         self.prev_base_world = [None; BONE_COUNT];
         self.last_step_at = None;
@@ -159,7 +156,6 @@ impl HeadingEstimator {
         self.closed_chain.reset_all();
         self.accel_procrustes.reset_all();
         self.seated_chest = Default::default();
-        self.bone_slot = [None; BONE_COUNT];
         self.prev_raw_yaw = [None; BONE_COUNT];
         self.prev_base_world = [None; BONE_COUNT];
         self.last_step_at = None;
@@ -177,9 +173,7 @@ impl HeadingEstimator {
     /// while preserving calibrated sensor-frame joint axes.
     pub fn invalidate_bone_drift(&mut self, bone: Bone) {
         let idx = bone.index();
-        if let Some(slot) = self.bone_slot[idx].take() {
-            self.filter.clear_slot(slot);
-        }
+        self.filter.clear_slot(idx);
         self.rest[idx].reset();
         self.prev_raw_yaw[idx] = None;
         self.prev_base_world[idx] = None;
@@ -193,9 +187,7 @@ impl HeadingEstimator {
     /// Clear Mounting, Manual Mounting, bone reassignment, or permanent detach).
     pub fn invalidate_bone_mounting(&mut self, bone: Bone, clear_raw_ring: bool) {
         let idx = bone.index();
-        if let Some(slot) = self.bone_slot[idx].take() {
-            self.filter.clear_slot(slot);
-        }
+        self.filter.clear_slot(idx);
         self.rest[idx].reset();
         self.prev_raw_yaw[idx] = None;
         self.prev_base_world[idx] = None;
@@ -273,7 +265,7 @@ impl HeadingEstimator {
             .map_or(NOMINAL_STEP_DT_S, |d| d.as_secs_f64().clamp(0.001, 0.25));
         self.last_step_at = Some(at);
 
-        let mut present_mask = [false; BONE_COUNT];
+        let mut bone_slots = [None; BONE_COUNT];
         let mut obs_fresh = [false; BONE_COUNT];
         let mut kinematics_fresh = [false; BONE_COUNT];
         let mut base_rots: [Option<Orientation>; BONE_COUNT] = [None; BONE_COUNT];
@@ -284,7 +276,6 @@ impl HeadingEstimator {
 
         for snap in snapshots {
             let idx = snap.bone.index();
-            present_mask[idx] = true;
             snap_by_bone[idx] = Some(snap);
             let base = snap.calibration.calibrated(snap.raw, 0.0);
             base_rots[idx] = Some(base);
@@ -331,22 +322,19 @@ impl HeadingEstimator {
                 && !snap.calibration.reliable_reference
                 && snap.prior_rate_rad_s > 0.0;
             if is_free {
-                if self.allocate_slot_for(snap.bone).is_none() {
-                    // A tracker without a free slot is not a fixed reference.
-                    kinematics_fresh[idx] = false;
-                }
-            } else if let Some(slot) = self.bone_slot[idx].take() {
-                self.filter.clear_slot(slot);
+                self.filter.ensure_slot(idx, false);
+                bone_slots[idx] = Some(idx);
+            } else if self.filter.is_active(idx) {
+                self.filter.clear_slot(idx);
                 self.rest[idx].reset();
                 self.prev_raw_yaw[idx] = None;
             }
         }
 
-        // Release slots for any bone no longer present in snapshots.
-        for (idx, &present) in present_mask.iter().enumerate() {
-            if !present {
-                if let Some(slot) = self.bone_slot[idx].take() {
-                    self.filter.clear_slot(slot);
+        for (idx, snap) in snap_by_bone.iter().enumerate() {
+            if snap.is_none() {
+                if self.filter.is_active(idx) {
+                    self.filter.clear_slot(idx);
                 }
                 self.rest[idx].reset();
                 self.prev_raw_yaw[idx] = None;
@@ -379,12 +367,12 @@ impl HeadingEstimator {
                 continue;
             };
             let leg = LEG_BONES.contains(&bone);
-            let slot = self.bone_slot[idx];
+            let slot = bone_slots[idx];
             if leg && self.leg_settle_s > 0.0 {
                 self.rest[idx].reset();
                 self.prev_raw_yaw[idx] = None;
                 if let Some(slot) = slot {
-                    self.filter.held[slot] = true;
+                    self.filter.set_held(slot, true);
                 }
                 continue;
             }
@@ -426,7 +414,8 @@ impl HeadingEstimator {
             if d_rest != 0.0 {
                 self.filter.apply_rest_absorption(slot, f64::from(d_rest));
             }
-            self.filter.held[slot] = is_resting || !obs_fresh[idx] || (lying && leg);
+            self.filter
+                .set_held(slot, is_resting || !obs_fresh[idx] || (lying && leg));
             if !obs_fresh[idx] {
                 self.prev_raw_yaw[idx] = None;
                 continue;
@@ -469,7 +458,7 @@ impl HeadingEstimator {
             .iter_mut()
             .zip([Bone::UpperChest, Bone::LowerChest])
         {
-            let Some(slot) = self.bone_slot[chest.index()] else {
+            let Some(slot) = bone_slots[chest.index()] else {
                 *detector = Default::default();
                 continue;
             };
@@ -499,7 +488,7 @@ impl HeadingEstimator {
             head_rot,
             proportions,
             &base_rots,
-            &self.bone_slot,
+            &bone_slots,
             &obs_fresh,
             &resting_bones,
             &self.filter,
@@ -513,7 +502,7 @@ impl HeadingEstimator {
             proportions,
             &snap_by_bone,
             &base_rots,
-            &self.bone_slot,
+            &bone_slots,
             &kinematics_fresh,
             &resting_bones,
             &mut self.filter,
@@ -521,7 +510,7 @@ impl HeadingEstimator {
 
         for bone in Bone::ALL {
             let idx = bone.index();
-            if let Some(slot) = self.bone_slot[idx] {
+            if let Some(slot) = bone_slots[idx] {
                 out[idx] = HeadingOutput {
                     yaw_rad: self.filter.delta_rad(slot),
                     sigma_deg: self.filter.sigma_deg(slot),
@@ -574,8 +563,8 @@ impl HeadingEstimator {
                             cal2: c_snap.calibration,
                             persisted_j1: p_snap.joint_axes.distal,
                             persisted_j2: c_snap.joint_axes.proximal,
-                            parent_slot: self.bone_slot[p_idx],
-                            child_slot: self.bone_slot[c_idx],
+                            parent_slot: self.filter.is_active(p_idx).then_some(p_idx),
+                            child_slot: self.filter.is_active(c_idx).then_some(c_idx),
                             dt_s,
                             global_enabled,
                         })
@@ -595,23 +584,6 @@ impl HeadingEstimator {
             out[idx].cleared_stale_proximal = stale_flags[idx].0;
             out[idx].cleared_stale_distal = stale_flags[idx].1;
         }
-    }
-
-    fn allocate_slot_for(&mut self, bone: Bone) -> Option<usize> {
-        let idx = bone.index();
-        if let Some(slot) = self.bone_slot[idx] {
-            return Some(slot);
-        }
-        let mut used = [false; MAX_SLOTS];
-        for s in self.bone_slot.into_iter().flatten() {
-            if s < MAX_SLOTS {
-                used[s] = true;
-            }
-        }
-        let free = used.iter().position(|&u| !u)?;
-        self.filter.ensure_slot(free, true);
-        self.bone_slot[idx] = Some(free);
-        Some(free)
     }
 
     #[cfg(test)]
@@ -678,6 +650,67 @@ mod tests {
             firmware_resting: false,
             joint_axes: JointSensorAxes::default(),
         }
+    }
+
+    #[test]
+    fn all_bones_absorb_independent_drift_across_order_changes_and_rejoins() {
+        let props = SkeletonProportions::DEFAULT;
+        let mut est = HeadingEstimator::new();
+        let mut snaps = Bone::ALL.map(|bone| snap(bone, Orientation::IDENTITY, 0.2, false));
+        let drift = |bone: Bone| {
+            let rate = if bone.index().is_multiple_of(2) {
+                0.25_f32
+            } else {
+                -0.25
+            };
+            rate.to_radians()
+        };
+        let mut out = [HeadingOutput::default(); BONE_COUNT];
+        for tick in 0..=160_u64 {
+            let elapsed = tick.saturating_sub(60) as f32 * 0.02;
+            snaps.reverse();
+            for s in &mut snaps {
+                s.raw = RawRotation::from_wire_xyzw(yaw_rotation(drift(s.bone) * elapsed).xyzw());
+            }
+            out = est.step(ms(tick * 20), &snaps, props, true);
+        }
+        for bone in Bone::ALL {
+            let state = out[bone.index()];
+            assert!(state.resting, "{bone:?}");
+            assert!(state.sigma_deg.is_some_and(|v| v > 8.0), "{bone:?}");
+            assert!(
+                (state.yaw_rad + 2.0 * drift(bone)).abs().to_degrees() < 0.02,
+                "{bone:?}"
+            );
+        }
+
+        let missing = snaps[0].bone;
+        let away = est.step(ms(3220), &snaps[1..], props, true);
+        assert_eq!(away[missing.index()], HeadingOutput::default());
+        est.invalidate_bone_drift(Bone::LeftIndexDistal);
+        est.invalidate_bone_mounting(Bone::RightFoot, true);
+        let back = est.step(ms(3240), &snaps, props, true);
+        for bone in Bone::ALL {
+            let state = back[bone.index()];
+            if [missing, Bone::LeftIndexDistal, Bone::RightFoot].contains(&bone) {
+                assert!(!state.resting, "{bone:?}");
+                assert!(state.yaw_rad.abs() < 1e-6);
+                assert!(state.sigma_deg.unwrap() < out[bone.index()].sigma_deg.unwrap());
+            } else {
+                assert!(state.resting, "{bone:?}");
+                assert!(
+                    (state.yaw_rad - out[bone.index()].yaw_rad).abs() < 1e-5,
+                    "{bone:?}"
+                );
+            }
+        }
+        est.on_full_reset();
+        let reset = est.step(ms(3260), &snaps, props, true);
+        assert!(
+            reset
+                .iter()
+                .all(|s| !s.resting && s.yaw_rad.abs() < 1e-6 && s.sigma_deg.is_some())
+        );
     }
 
     #[test]

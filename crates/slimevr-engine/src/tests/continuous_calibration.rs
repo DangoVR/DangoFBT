@@ -853,6 +853,84 @@ fn observational_drift_measures_ema_rejects_one_off_slip_and_does_not_alter_cont
 }
 
 #[test]
+fn continuous_calibration_bypass_preserves_body_finger_and_toe_corrections_together() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(256, 8);
+    let mut settings = SettingsProfile::default();
+    settings.set_continuous_calibration_enabled(true);
+    core.register_settings_profile("all-bones".into(), settings);
+    admit(
+        &mut ring,
+        0,
+        command(1, Command::SwitchSettingsProfile("all-bones".into())),
+    );
+    let tracker = |bone: Bone| channel(1, bone.index() as u16);
+    admit(
+        &mut ring,
+        0,
+        open(tracker(Bone::Head), TransportOrigin::HidV3),
+    );
+    let ids = Bone::ALL.map(|bone| HardwareTrackerId::HidRadioV3 {
+        hardware_id: [bone.index() as u8 + 1; 8],
+    });
+    let assignments = Bone::ALL.map(|bone| {
+        let id = &ids[bone.index()];
+        admit(
+            &mut ring,
+            0,
+            registered(tracker(bone), id.clone(), Some(bone)),
+        );
+        admit(&mut ring, 0, sample(tracker(bone), 0, 0.0));
+        (id, bone)
+    });
+    core.advance(ring.seal(ms(0)), &mut out);
+    assign_by_identity(&mut core, &mut ring, &mut out, 20, 10, &assignments);
+    for tick in 1..=160_u64 {
+        let at = 40 + 20 * tick;
+        let yaw = (tick.saturating_sub(60) as f32 * 0.005).to_radians();
+        for bone in Bone::ALL {
+            admit(&mut ring, at, sample(tracker(bone), at, yaw));
+        }
+        core.advance(ring.seal(ms(at + 60)), &mut out);
+    }
+    let before = core.project_overview();
+    assert_eq!(before.trackers.len(), BONE_COUNT);
+    for row in &before.trackers {
+        assert!(row.continuous_calibration_locked, "{:?}", row.assigned_bone);
+        assert!(
+            row.continuous_calibration_yaw_deg.is_some_and(|v| v < -0.3),
+            "{:?}",
+            row.assigned_bone
+        );
+        assert!(row.continuous_calibration_sigma_deg.is_some());
+    }
+    for (ticket, bypass) in [(100, true), (101, false)] {
+        let at = 3320 + 20 * (ticket - 100);
+        admit(
+            &mut ring,
+            at,
+            command(ticket, Command::SetContinuousCalibrationBypass(bypass)),
+        );
+        core.advance(ring.seal(ms(at)), &mut out);
+        let overview = core.project_overview();
+        assert_eq!(overview.continuous_calibration_bypassed, bypass);
+        for row in &overview.trackers {
+            assert_eq!(
+                row.continuous_calibration_locked, !bypass,
+                "{:?}",
+                row.assigned_bone
+            );
+            assert!(
+                row.continuous_calibration_yaw_deg
+                    .is_some_and(|v| (v + 0.5).abs() < 0.1)
+            );
+            assert!(row.continuous_calibration_sigma_deg.is_some());
+        }
+    }
+}
+
+#[test]
 fn continuous_calibration_bypass_freezes_state_unapplies_output_and_resumes_cleanly() {
     let mut core = engine();
     let mut out = Collect::default();

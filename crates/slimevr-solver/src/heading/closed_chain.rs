@@ -506,8 +506,7 @@ mod tests {
     #[test]
     fn horizontal_mismatch_is_read_only_and_emitted_once_at_the_endpoint() {
         let mut fixture = Fixture::new();
-        let delta_before = fixture.filter.delta;
-        let cov_before = fixture.filter.cov;
+        let before = fixture.filter.clone();
         let baseline = fixture.step(Some(Point::ORIGIN), Orientation::IDENTITY);
         assert!(baseline.iter().all(Option::is_none));
 
@@ -523,8 +522,7 @@ mod tests {
                 .filter(|&&bone| bone != Bone::Hip)
                 .all(|bone| errors[bone.index()].is_none())
         );
-        assert_eq!(fixture.filter.delta, delta_before);
-        assert_eq!(fixture.filter.cov, cov_before);
+        assert_eq!(fixture.filter, before);
         assert!(
             fixture.step(head, tilted).iter().all(Option::is_none),
             "an emitted displacement must not be reused"

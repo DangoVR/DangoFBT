@@ -1,6 +1,17 @@
 use std::f64::consts::PI;
 
-pub(super) const MAX_SLOTS: usize = 16;
+use slimevr_domain::{BONE_COUNT, Bone};
+
+use super::joint_2dof::JointKind;
+
+const LEGS: [[Bone; 3]; 2] = [
+    [Bone::LeftUpperLeg, Bone::LeftLowerLeg, Bone::LeftFoot],
+    [Bone::RightUpperLeg, Bone::RightLowerLeg, Bone::RightFoot],
+];
+const ARMS: [[Bone; 2]; 2] = [
+    [Bone::LeftUpperArm, Bone::LeftLowerArm],
+    [Bone::RightUpperArm, Bone::RightLowerArm],
+];
 
 const INIT_SIGMA_RAD: f64 = 8.0_f64.to_radians();
 const MAX_SIGMA_RAD: f64 = 45.0_f64.to_radians();
@@ -10,34 +21,47 @@ const REST_DRIFT_SIGMA_RAD_S: f64 = 0.01_f64.to_radians();
 // tracks 0.3 deg/s ramp drift smoothly without overreacting to soft-tissue noise.
 const DRIFT_CORR_SQRT_S: f64 = 6.0;
 const SCALE_FACTOR_SIGMA: f64 = 0.005;
-pub(super) const CONTINUOUS_MAX_STEP_RAD: f64 = 0.08_f64.to_radians();
-pub(super) const SPARSE_MAX_STEP_RAD: f64 = 1.2_f64.to_radians();
+const CONTINUOUS_MAX_STEP_RAD: f64 = 0.08_f64.to_radians();
+const SPARSE_MAX_STEP_RAD: f64 = 1.2_f64.to_radians();
 // A relative joint error cannot identify which of two free sensors drifted.
 const MAX_UNANCHORED_RAD: f64 = 5.0_f64.to_radians();
 
-/// Fixed-capacity (`MAX_SLOTS = 16`) 1-state recursive EKF / Joseph-form SPD heading filter.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct HeadingState {
+    delta: f64,
+    variance: f64,
+    unanchored: f64,
+    active: bool,
+    held: bool,
+}
+
+impl Default for HeadingState {
+    fn default() -> Self {
+        Self {
+            delta: 0.0,
+            variance: INIT_SIGMA_RAD * INIT_SIGMA_RAD,
+            unanchored: 0.0,
+            active: false,
+            held: false,
+        }
+    }
+}
+
+/// Only bones on the same knee/ankle or elbow chain can develop cross-covariance.
+#[derive(Debug, Clone, PartialEq)]
 pub(super) struct HeadingFilter {
-    pub(super) delta: [f64; MAX_SLOTS],
-    unanchored: [f64; MAX_SLOTS],
-    pub(super) cov: [[f64; MAX_SLOTS]; MAX_SLOTS],
-    active: [bool; MAX_SLOTS],
-    pub(super) held: [bool; MAX_SLOTS],
+    states: [HeadingState; BONE_COUNT],
+    legs: [[[f64; 3]; 3]; 2],
+    arms: [[[f64; 2]; 2]; 2],
 }
 
 impl Default for HeadingFilter {
     fn default() -> Self {
-        let mut filter = Self {
-            delta: [0.0; MAX_SLOTS],
-            unanchored: [0.0; MAX_SLOTS],
-            cov: [[0.0; MAX_SLOTS]; MAX_SLOTS],
-            active: [false; MAX_SLOTS],
-            held: [false; MAX_SLOTS],
-        };
-        for (i, row) in filter.cov.iter_mut().enumerate().take(MAX_SLOTS) {
-            row[i] = INIT_SIGMA_RAD * INIT_SIGMA_RAD;
+        Self {
+            states: [HeadingState::default(); BONE_COUNT],
+            legs: [[[0.0; 3]; 3]; 2],
+            arms: [[[0.0; 2]; 2]; 2],
         }
-        filter
     }
 }
 
@@ -46,38 +70,40 @@ impl HeadingFilter {
         *self = Self::default();
     }
 
+    pub(super) fn is_active(&self, slot: usize) -> bool {
+        self.states[slot].active
+    }
+
+    pub(super) fn is_held(&self, slot: usize) -> bool {
+        self.states[slot].held
+    }
+
+    pub(super) fn set_held(&mut self, slot: usize, held: bool) {
+        self.states[slot].held = held;
+    }
+
     pub(super) fn ensure_slot(&mut self, slot: usize, reset_cov: bool) {
-        if slot >= MAX_SLOTS {
-            return;
+        if reset_cov && self.is_active(slot) {
+            self.clear_slot(slot);
         }
-        if !self.active[slot] || reset_cov {
-            self.active[slot] = true;
-            self.delta[slot] = 0.0;
-            self.unanchored[slot] = 0.0;
-            for j in 0..MAX_SLOTS {
-                self.cov[slot][j] = 0.0;
-                self.cov[j][slot] = 0.0;
-            }
-            self.cov[slot][slot] = INIT_SIGMA_RAD * INIT_SIGMA_RAD;
-        }
+        self.states[slot].active = true;
     }
 
     pub(super) fn clear_slot(&mut self, slot: usize) {
-        if slot >= MAX_SLOTS {
-            return;
+        self.states[slot] = HeadingState::default();
+        let bone = Bone::ALL[slot];
+        for (bones, matrix) in LEGS.iter().zip(&mut self.legs) {
+            clear_cross(bone, bones, matrix);
         }
-        self.active[slot] = false;
-        self.delta[slot] = 0.0;
-        for j in 0..MAX_SLOTS {
-            self.cov[slot][j] = 0.0;
-            self.cov[j][slot] = 0.0;
+        for (bones, matrix) in ARMS.iter().zip(&mut self.arms) {
+            clear_cross(bone, bones, matrix);
         }
-        self.cov[slot][slot] = INIT_SIGMA_RAD * INIT_SIGMA_RAD;
     }
 
     pub(super) fn apply_rest_absorption(&mut self, slot: usize, d_delta_rad: f64) {
-        if slot < MAX_SLOTS && self.active[slot] && d_delta_rad.is_finite() {
-            self.delta[slot] = wrap_pi(self.delta[slot] + d_delta_rad);
+        let state = &mut self.states[slot];
+        if state.active && d_delta_rad.is_finite() {
+            state.delta = wrap_pi(state.delta + d_delta_rad);
         }
     }
 
@@ -89,7 +115,8 @@ impl HeadingFilter {
         sigma_bias_rad_s: f64,
         abs_turn_rad: f64,
     ) {
-        if slot >= MAX_SLOTS || !self.active[slot] || dt_s <= 0.0 {
+        let state = &mut self.states[slot];
+        if !state.active || dt_s <= 0.0 {
             return;
         }
         let q = if is_resting {
@@ -102,40 +129,117 @@ impl HeadingFilter {
             bias_var + scale_var
         };
         let max_var = MAX_SIGMA_RAD * MAX_SIGMA_RAD;
-        self.cov[slot][slot] = (self.cov[slot][slot] + q).min(max_var);
+        state.variance = (state.variance + q).min(max_var);
     }
 
-    /// Scalar measurement update: residual `r ≈ h^T * d_delta` with innovation `y = -r`
-    /// (`r + h^T * step = 0`), measurement variance `meas_var`, and Huber threshold `huber_c`.
-    pub(super) fn update_scalar(
+    pub(super) fn update_joint(
         &mut self,
-        h: &[f64; MAX_SLOTS],
+        kind: JointKind,
+        slots: [Option<usize>; 2],
+        derivative: f64,
         residual: f64,
         meas_var: f64,
         huber_c: f64,
-        max_step_rad: f64,
-    ) -> bool {
+    ) {
+        use JointKind::*;
+        let side = match kind {
+            LeftKnee | LeftAnkle | LeftElbow => 0,
+            RightKnee | RightAnkle | RightElbow => 1,
+        };
+        let [parent, child] = slots;
+        let observation = Observation {
+            residual,
+            meas_var,
+            huber_c,
+            max_step_rad: CONTINUOUS_MAX_STEP_RAD,
+        };
+        match kind {
+            LeftElbow | RightElbow => {
+                Self::update_scalar(
+                    &mut self.states,
+                    slots,
+                    [-derivative, derivative],
+                    &mut self.arms[side],
+                    observation,
+                );
+            }
+            LeftKnee | RightKnee | LeftAnkle | RightAnkle => {
+                // A knee observation can change the shin-foot covariance and vice versa.
+                let (slots, h) = if matches!(kind, LeftKnee | RightKnee) {
+                    (
+                        [parent, child, Some(LEGS[side][2].index())],
+                        [-derivative, derivative, 0.0],
+                    )
+                } else {
+                    (
+                        [Some(LEGS[side][0].index()), parent, child],
+                        [0.0, -derivative, derivative],
+                    )
+                };
+                Self::update_scalar(
+                    &mut self.states,
+                    slots,
+                    h,
+                    &mut self.legs[side],
+                    observation,
+                );
+            }
+        }
+    }
+
+    pub(super) fn update_absolute(
+        &mut self,
+        slot: usize,
+        residual: f64,
+        meas_var: f64,
+        huber_c: f64,
+    ) {
+        Self::update_scalar(
+            &mut self.states,
+            [Some(slot)],
+            [1.0],
+            &mut [[0.0]],
+            Observation {
+                residual,
+                meas_var,
+                huber_c,
+                max_step_rad: SPARSE_MAX_STEP_RAD,
+            },
+        );
+    }
+
+    fn update_scalar<const N: usize>(
+        states: &mut [HeadingState; BONE_COUNT],
+        slots: [Option<usize>; N],
+        h: [f64; N],
+        p: &mut [[f64; N]; N],
+        observation: Observation,
+    ) {
+        let Observation {
+            residual,
+            meas_var,
+            huber_c,
+            max_step_rad,
+        } = observation;
         if !residual.is_finite() || !meas_var.is_finite() || meas_var <= 0.0 {
-            return false;
+            return;
         }
 
-        let mut ph = [0.0_f64; MAX_SLOTS];
+        let slots = slots.map(|slot| slot.filter(|&s| states[s].active));
+        let mut ph = [0.0_f64; N];
         let mut hph = 0.0_f64;
-        for i in 0..MAX_SLOTS {
-            if !self.active[i] {
-                continue;
-            }
-            let mut sum = 0.0_f64;
-            for j in 0..MAX_SLOTS {
-                if self.active[j] && h[j] != 0.0 {
-                    sum += self.cov[i][j] * h[j];
+        for (i, slot) in slots.iter().enumerate() {
+            let Some(s) = *slot else { continue };
+            p[i][i] = states[s].variance;
+            for j in 0..N {
+                if slots[j].is_some() && h[j] != 0.0 {
+                    ph[i] += p[i][j] * h[j];
                 }
             }
-            ph[i] = sum;
-            hph += h[i] * sum;
+            hph += h[i] * ph[i];
         }
         if hph <= 1e-18 || !hph.is_finite() {
-            return false;
+            return;
         }
 
         let s_nominal = hph + meas_var;
@@ -148,96 +252,175 @@ impl HeadingFilter {
         let r_eff = meas_var / huber_w;
         let denom = hph + r_eff;
         if denom <= 1e-18 || !denom.is_finite() {
-            return false;
+            return;
         }
 
-        let mut k = [0.0_f64; MAX_SLOTS];
+        let mut k = [0.0_f64; N];
         let innov = -residual;
         // A fixed reference has no state, so its joint observation has just one nonzero term.
-        let relative = h.iter().filter(|&&v| v != 0.0).nth(1).is_some();
+        let relative = (0..N)
+            .filter(|&i| slots[i].is_some() && h[i] != 0.0)
+            .nth(1)
+            .is_some();
         let mut scale = 1.0_f64;
-        for i in 0..MAX_SLOTS {
-            if !self.active[i] || self.held[i] || h[i] == 0.0 {
+        for (i, slot) in slots.iter().enumerate() {
+            let Some(s) = *slot else { continue };
+            if states[s].held || h[i] == 0.0 {
                 continue;
             }
             k[i] = ph[i] / denom;
             let step = k[i] * innov;
             let mut limit = max_step_rad;
             if relative {
-                limit = limit.min(MAX_UNANCHORED_RAD - self.unanchored[i] * step.signum());
+                limit = limit.min(MAX_UNANCHORED_RAD - states[s].unanchored * step.signum());
             }
             if step.abs() > limit {
                 scale = scale.min(limit / step.abs());
             }
         }
         if scale <= 0.0 {
-            return false;
+            return;
         }
         let r_eff = denom / scale - hph;
         for (i, gain) in k.iter_mut().enumerate() {
+            let Some(s) = slots[i] else { continue };
             *gain *= scale;
             let step = *gain * innov;
             if relative {
-                self.unanchored[i] += step;
+                states[s].unanchored += step;
             }
-            self.delta[i] = wrap_pi(self.delta[i] + step);
+            states[s].delta = wrap_pi(states[s].delta + step);
         }
 
         // Joseph-form covariance update: P' = (I - K h^T) P (I - K h^T)^T + R_eff K K^T.
         let min_var = MIN_SIGMA_RAD * MIN_SIGMA_RAD;
         let max_var = MAX_SIGMA_RAD * MAX_SIGMA_RAD;
-        for i in 0..MAX_SLOTS {
-            if !self.active[i] {
-                continue;
-            }
-            for j in i..MAX_SLOTS {
-                if !self.active[j] {
+        for i in 0..N {
+            let Some(s) = slots[i] else { continue };
+            for j in i..N {
+                if slots[j].is_none() {
                     continue;
                 }
-                let p_ij =
-                    self.cov[i][j] - k[i] * ph[j] - ph[i] * k[j] + (hph + r_eff) * k[i] * k[j];
-                let clamped = if i == j {
-                    p_ij.clamp(min_var, max_var)
+                let p_ij = p[i][j] - k[i] * ph[j] - ph[i] * k[j] + (hph + r_eff) * k[i] * k[j];
+                if i == j {
+                    states[s].variance = p_ij.clamp(min_var, max_var);
                 } else {
-                    p_ij
-                };
-                self.cov[i][j] = clamped;
-                self.cov[j][i] = clamped;
+                    p[i][j] = p_ij;
+                    p[j][i] = p_ij;
+                }
             }
         }
-        true
     }
 
     #[inline]
     pub(super) fn delta_rad(&self, slot: usize) -> f32 {
-        if slot < MAX_SLOTS && self.active[slot] {
-            self.delta[slot] as f32
-        } else {
-            0.0
-        }
+        self.states[slot].delta as f32
     }
 
     #[inline]
     pub(super) fn sigma_deg(&self, slot: usize) -> Option<f32> {
-        (slot < MAX_SLOTS && self.active[slot])
-            .then(|| (self.cov[slot][slot].max(0.0).sqrt().to_degrees()) as f32)
+        let state = &self.states[slot];
+        state
+            .active
+            .then(|| state.variance.sqrt().to_degrees() as f32)
     }
+}
+
+struct Observation {
+    residual: f64,
+    meas_var: f64,
+    huber_c: f64,
+    max_step_rad: f64,
+}
+
+fn clear_cross<const N: usize>(bone: Bone, bones: &[Bone; N], matrix: &mut [[f64; N]; N]) {
+    if let Some(i) = bones.iter().position(|&b| b == bone) {
+        matrix[i].fill(0.0);
+        for row in matrix {
+            row[i] = 0.0;
+        }
+    }
+}
+
+#[test]
+fn repeated_joint_measurements_use_cross_covariance_with_all_bones_active() {
+    let variance = INIT_SIGMA_RAD.powi(2);
+    for kind in JointKind::ALL {
+        let mut filter = HeadingFilter::default();
+        for bone in Bone::ALL {
+            filter.ensure_slot(bone.index(), false);
+        }
+        let (parent, child) = kind.bones();
+        let slots = [Some(parent.index()), Some(child.index())];
+        filter.update_joint(kind, slots, 1.0, 0.0, variance, 1.5);
+        filter.update_joint(kind, slots, 1.0, -0.003, variance, 1.5);
+        // Two observations with R = prior variance give gains ±1/5 and posterior variance 3R/5.
+        for bone in Bone::ALL {
+            let (delta, sigma) = if bone == parent || bone == child {
+                let step = if bone == parent { -0.0006 } else { 0.0006 };
+                (step, 8.0 * 0.6_f32.sqrt())
+            } else {
+                (0.0, 8.0)
+            };
+            assert!(
+                (filter.delta_rad(bone.index()) - delta).abs() < 1e-6,
+                "{kind:?} {bone:?}"
+            );
+            assert!(
+                (filter.sigma_deg(bone.index()).unwrap() - sigma).abs() < 1e-5,
+                "{kind:?} {bone:?}"
+            );
+        }
+        filter.clear_slot(child.index());
+        filter.ensure_slot(child.index(), false);
+        filter.update_joint(kind, slots, 1.0, -0.003, variance, 1.5);
+        assert!(
+            (filter.delta_rad(child.index()) - 0.003 / 2.6).abs() < 1e-6,
+            "{kind:?}"
+        );
+    }
+}
+
+#[test]
+fn torso_translation_has_scalar_gain_and_never_changes_a_joint_state() {
+    let mut filter = HeadingFilter::default();
+    let hip = Bone::Hip.index();
+    let shin = Bone::LeftLowerLeg.index();
+    filter.ensure_slot(hip, true);
+    filter.ensure_slot(shin, true);
+    let before = filter.sigma_deg(shin);
+    filter.update_absolute(hip, 0.02, INIT_SIGMA_RAD.powi(2), 1.5);
+    assert!((filter.delta_rad(hip) + 0.01).abs() < 1e-6);
+    assert!((filter.sigma_deg(hip).unwrap() - 8.0 / std::f32::consts::SQRT_2).abs() < 1e-5);
+    assert!(filter.delta_rad(shin).abs() < 1e-6);
+    assert_eq!(filter.sigma_deg(shin), before);
+    filter.set_held(hip, true);
+    let held = filter.clone();
+    filter.update_absolute(hip, -0.03, INIT_SIGMA_RAD.powi(2), 1.5);
+    assert_eq!(filter, held);
 }
 
 #[test]
 fn a_correlated_leg_cannot_pull_a_locked_foot() {
     let mut filter = HeadingFilter::default();
-    filter.ensure_slot(0, true);
-    filter.ensure_slot(1, true);
-    let mut h = [0.0; MAX_SLOTS];
-    h[0] = 1.0;
-    h[1] = -1.0;
-    filter.update_scalar(&h, 0.0, 0.01, 1.5, SPARSE_MAX_STEP_RAD);
-    filter.held[1] = true;
-    h[1] = 0.0;
-    filter.update_scalar(&h, 0.1, 0.01, 1.5, SPARSE_MAX_STEP_RAD);
-    assert!(filter.delta_rad(0) < -0.01);
-    assert!(filter.delta_rad(1).abs() < 1e-6);
+    let shin = Bone::LeftLowerLeg.index();
+    let foot = Bone::LeftFoot.index();
+    filter.ensure_slot(shin, true);
+    filter.ensure_slot(foot, true);
+    filter.update_joint(
+        JointKind::LeftAnkle,
+        [Some(shin), Some(foot)],
+        -1.0,
+        0.0,
+        0.01,
+        1.5,
+    );
+    filter.set_held(foot, true);
+    for _ in 0..10 {
+        filter.update_joint(JointKind::LeftKnee, [None, Some(shin)], 1.0, 0.1, 0.01, 1.5);
+    }
+    assert!(filter.delta_rad(shin) < -0.01);
+    assert!(filter.delta_rad(foot).abs() < 1e-6);
 }
 
 #[test]
@@ -246,15 +429,13 @@ fn an_unanchored_joint_cannot_accumulate_unbounded_yaw_or_consume_rest_correctio
     filter.ensure_slot(0, true);
     filter.ensure_slot(1, true);
     filter.apply_rest_absorption(0, 14_f64.to_radians());
-    let mut h = [0.0; MAX_SLOTS];
-    h[0] = 1.0;
-    h[1] = -1.0;
+    let slots = [Some(0), Some(1)];
     for _ in 0..500 {
-        filter.update_scalar(&h, -0.5, 0.01, 1.5, CONTINUOUS_MAX_STEP_RAD);
+        filter.update_joint(JointKind::LeftKnee, slots, -1.0, -0.5, 0.01, 1.5);
     }
     assert!((filter.delta_rad(0).to_degrees() - 19.0).abs() < 0.01);
     assert!((filter.delta_rad(1).to_degrees() + 5.0).abs() < 0.01);
-    filter.update_scalar(&h, 0.5, 0.01, 1.5, CONTINUOUS_MAX_STEP_RAD);
+    filter.update_joint(JointKind::LeftKnee, slots, -1.0, 0.5, 0.01, 1.5);
     assert!(filter.delta_rad(1).to_degrees() > -4.99);
 }
 
