@@ -262,7 +262,7 @@ export function TopBar(props: TopBarProps) {
                 accessibilityLabel={props.store.t("navbar-home")}
                 onPress={goHome}
               >
-                <Image src={logo} class="size-6 shrink-0 rounded-md object-contain" accessible={false} />
+                <Image src={logo} class="size-6 shrink-0 object-contain" accessible={false} />
                 <Text
                   style={{ numberOfLines: 1, textAlignVertical: "center" }}
                   class="self-stretch truncate text-(length:--type-sm) font-semibold leading-tight text-foreground"
