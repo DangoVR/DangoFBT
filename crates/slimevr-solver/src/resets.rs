@@ -347,23 +347,21 @@ impl ResetsManager {
         if !self.step_pending {
             return;
         }
-        if self
-            .step_bases
-            .iter()
-            .filter(|baseline| baseline.tracker_id.is_some())
-            .any(|baseline| {
+        if self.step_bases.iter().any(|baseline| {
+            if let Some(tracker) = trackers
+                .iter()
+                .find(|tracker| tracker.tracker_id == baseline.tracker_id)
+            {
+                tracker.bone != baseline.bone
+                    || tracker.position.is_some() != baseline.position.is_some()
+                    || tracker.calibration != baseline.calibration
+            } else {
                 trackers.iter().any(|tracker| {
-                    tracker.tracker_id == baseline.tracker_id
-                        && (tracker.bone != baseline.bone
-                            || tracker.calibration != baseline.calibration)
-                }) || (trackers
-                    .iter()
-                    .all(|tracker| tracker.tracker_id != baseline.tracker_id)
-                    && trackers.iter().any(|tracker| {
-                        tracker.bone == baseline.bone && tracker.tracker_id != baseline.tracker_id
-                    }))
-            })
-        {
+                    tracker.bone == baseline.bone
+                        && tracker.position.is_some() == baseline.position.is_some()
+                })
+            }
+        }) {
             self.cancel();
             return;
         }
@@ -461,7 +459,11 @@ impl ResetsManager {
                 self.step_bases.extend(
                     trackers
                         .iter()
-                        .filter(|t| t.status == TrackerStatus::Active(ActiveStatus::Ok))
+                        .filter(|t| {
+                            t.tracker_id.is_some()
+                                && t.status == TrackerStatus::Active(ActiveStatus::Ok)
+                                && (t.position.is_none() || t.bone == Some(Bone::Head))
+                        })
                         .copied(),
                 );
                 self.step_pending = true;
@@ -476,7 +478,10 @@ impl ResetsManager {
                     self.full_baselines.extend(
                         trackers
                             .iter()
-                            .filter(|t| t.status == TrackerStatus::Active(ActiveStatus::Ok))
+                            .filter(|t| {
+                                t.position.is_none()
+                                    && t.status == TrackerStatus::Active(ActiveStatus::Ok)
+                            })
                             .copied(),
                     );
                 }
@@ -1404,6 +1409,77 @@ mod tests {
             manager.availability(at(120), &ResetKind::Yaw, &trackers),
             ResetAvailability::Available
         );
+    }
+
+    fn start_wrist_step() -> (ResetsManager, [ResetTracker; 3]) {
+        let mut head = tracker(Bone::Head, Basis::IDENTITY);
+        head.tracker_id = Some(1);
+        head.position = Some(Point::new(0.0, 1.65, 0.0));
+        head.is_hmd = true;
+        let mut wrist = tracker(Bone::LeftHand, Basis::IDENTITY);
+        wrist.tracker_id = Some(2);
+        let mut controller = tracker(Bone::LeftHand, Basis::IDENTITY);
+        controller.tracker_id = Some(3);
+        controller.position = Some(Point::new(-0.3, 0.8, 0.0));
+        let mut trackers = [head, wrist, controller];
+        let mut manager = ResetsManager::default();
+        manager.apply(at(0), &ResetKind::Full, &mut trackers);
+        assert_eq!(
+            manager.apply(at(0), &ResetKind::MountingStep, &mut trackers),
+            ResetAvailability::Available
+        );
+        (manager, trackers)
+    }
+
+    #[test]
+    fn wrist_step_survives_controller_dropout_and_applies_only_to_the_imu() {
+        let (mut manager, mut trackers) = start_wrist_step();
+        let wrist = trackers[1].calibration;
+        let controller = trackers[2].calibration;
+        assert!(!manager.has_step_baseline(3, Bone::LeftHand, controller));
+        let mounting = yaw(0.6);
+        for ms in (0..=6000).step_by(20) {
+            let now = MonoTime::from_elapsed(Duration::from_millis(ms));
+            let t = ((ms as f32 - 1500.0) / 1000.0).clamp(0.0, 1.0);
+            let cycle = 2.0 * PI;
+            let z = -0.65 * (t - (cycle * t).sin() / cycle);
+            let az = -0.65 * cycle * (cycle * t).sin();
+            manager.step_mounting.observe_head_pose(
+                now,
+                Point::new(0.0, 1.65, z),
+                Rotation::IDENTITY,
+            );
+            manager.step_mounting.observe_tracker_acceleration(
+                2,
+                crate::AccelerationSample {
+                    at: now,
+                    acceleration: mounting.rotate_vector(Vector::new(0.0, 0.0, az)),
+                },
+            );
+            let visible = if (200..2000).contains(&ms) { 2 } else { 3 };
+            manager.advance(now, &mut trackers[..visible]);
+            if manager.lifecycle() != ResetLifecycle::Running {
+                break;
+            }
+        }
+        assert_eq!(manager.lifecycle(), ResetLifecycle::Done);
+        assert!(trackers[1].mounting_applied);
+        assert_ne!(trackers[1].calibration, wrist);
+        assert!(!trackers[0].mounting_applied);
+        assert!(!trackers[2].mounting_applied);
+        assert_eq!(trackers[2].calibration, controller);
+    }
+
+    #[test]
+    fn wrist_step_cancels_on_imu_replacement_but_not_a_controller_alone() {
+        let (mut manager, mut trackers) = start_wrist_step();
+        trackers.swap(1, 2);
+        manager.advance(at(0), &mut trackers[..2]);
+        assert_eq!(manager.lifecycle(), ResetLifecycle::Running);
+        trackers[2].tracker_id = Some(4);
+        manager.advance(at(0), &mut trackers);
+        assert_eq!(manager.lifecycle(), ResetLifecycle::Canceled);
+        assert!(!trackers[2].mounting_applied);
     }
 
     #[test]
