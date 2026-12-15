@@ -1,7 +1,8 @@
 use std::fs::File;
 use std::path::Path;
 
-use slimevr_overlay::{Action, Motion, Panel, Prompt};
+use slimevr_overlay::{Action, HeightPose, Motion, Panel, Prompt};
+use slimevr_viewport::guide::GuideMotion;
 use windows::Win32::Graphics::Direct2D::{Common::*, *};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
 use windows::Win32::Graphics::Direct3D11::*;
@@ -49,11 +50,69 @@ struct Surface {
     target: ID2D1RenderTarget,
     brush: ID2D1SolidColorBrush,
     texture: ID3D11Texture2D,
+    picture: Option<(HeightPose, ID2D1Bitmap)>,
+}
+
+enum Visual {
+    Rig(GuideMotion),
+    Pose {
+        pose: HeightPose,
+        size: D2D_SIZE_U,
+        bgra: Vec<u8>,
+    },
+}
+
+impl Visual {
+    fn prepare(motion: Motion) -> Result<Self, String> {
+        Ok(Self::Rig(match motion {
+            Motion::Stand => GuideMotion::Stand,
+            Motion::Step => GuideMotion::Step,
+            Motion::Bend => GuideMotion::Bend,
+            Motion::ReachLeft => GuideMotion::ReachLeft,
+            Motion::ReachRight => GuideMotion::ReachRight,
+            Motion::Heels => GuideMotion::Heels,
+            Motion::Arms => GuideMotion::Arms,
+            Motion::Lean => GuideMotion::Lean,
+            Motion::Height(pose) => return Self::pose(pose),
+        }))
+    }
+
+    fn pose(pose: HeightPose) -> Result<Self, String> {
+        let bytes: &[u8] = match pose {
+            HeightPose::TouchFloor => {
+                include_bytes!("../../../assets/images/user-height/touch-floor.webp")
+            }
+            HeightPose::PointDown => {
+                include_bytes!("../../../assets/images/user-height/controller-ok.webp")
+            }
+            HeightPose::StandTall => {
+                include_bytes!("../../../assets/images/user-height/stand-still.webp")
+            }
+            HeightPose::LookForward => {
+                include_bytes!("../../../assets/images/user-height/look-forward-ok.webp")
+            }
+        };
+        let mut decoder =
+            image_webp::WebPDecoder::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
+        let (width, height) = decoder.dimensions();
+        let mut bgra = vec![0; width as usize * height as usize * 4];
+        decoder.read_image(&mut bgra).map_err(|e| e.to_string())?;
+        for pixel in bgra.as_chunks_mut::<4>().0 {
+            let [r, g, b, a] = *pixel;
+            let premultiply = |c: u8| ((u16::from(c) * u16::from(a) + 127) / 255) as u8;
+            *pixel = [premultiply(b), premultiply(g), premultiply(r), a];
+        }
+        Ok(Self::Pose {
+            pose,
+            size: D2D_SIZE_U { width, height },
+            bgra,
+        })
+    }
 }
 
 pub(super) struct Scene {
     text: Layout,
-    motion: Option<Motion>,
+    visual: Option<Visual>,
     buttons: Vec<(Action, IDWriteTextLayout, f32)>,
 }
 
@@ -121,13 +180,14 @@ impl Renderer {
             }
             buttons.push((button.action, label, height));
         }
-        if panel.motion.is_some() && self.guide.is_none() {
+        let visual = panel.motion.map(Visual::prepare).transpose()?;
+        if matches!(visual, Some(Visual::Rig(_))) && self.guide.is_none() {
             self.guide = Some(Guide::new(&self.device)?);
         }
         Ok(Scene {
             text,
             buttons,
-            motion: panel.motion,
+            visual,
         })
     }
 
@@ -163,6 +223,7 @@ impl Renderer {
                 target,
                 brush,
                 texture,
+                picture: None,
             })
         }
     }
@@ -182,9 +243,53 @@ impl Renderer {
             target,
             brush,
             texture,
-        } = &self.frames[slot];
+            picture,
+        } = &mut self.frames[slot];
+        let art = if let Some(Visual::Pose { pose, size, bgra }) = &scene.visual {
+            // A Direct2D bitmap belongs to one target in the rotating texture ring.
+            let bitmap = match picture {
+                Some((cached, bitmap)) if cached == pose => &*bitmap,
+                _ => {
+                    let properties = D2D1_BITMAP_PROPERTIES {
+                        pixelFormat: D2D1_PIXEL_FORMAT {
+                            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                        },
+                        dpiX: 96.0,
+                        dpiY: 96.0,
+                    };
+                    // SAFETY: The pose holds height rows of width * 4 premultiplied bytes.
+                    let bitmap = unsafe {
+                        target.CreateBitmap(
+                            *size,
+                            Some(bgra.as_ptr().cast()),
+                            size.width * 4,
+                            &properties,
+                        )
+                    }
+                    .map_err(|e| format!("create height illustration: {e}"))?;
+                    &picture.insert((*pose, bitmap)).1
+                }
+            };
+            let scale = (404.0 / size.width as f32).min(640.0 / size.height as f32);
+            let w = size.width as f32 * scale * 0.5;
+            let h = size.height as f32 * scale * 0.5;
+            Some((
+                bitmap,
+                D2D_RECT_F {
+                    left: 228.0 - w,
+                    top: 366.0 - h,
+                    right: 228.0 + w,
+                    bottom: 366.0 + h,
+                },
+            ))
+        } else {
+            None
+        };
+        let target = &*target;
+        let brush = &*brush;
         let text = &scene.text;
-        let plain = scene.buttons.is_empty() && scene.motion.is_none();
+        let plain = scene.buttons.is_empty() && scene.visual.is_none();
         let center_y = HEADROOM as f32 + if plain { 250.0 } else { 185.0 };
         let top = center_y - text.height * 0.5;
         let panel = if plain {
@@ -209,7 +314,7 @@ impl Renderer {
             target.Clear(None);
             brush.SetColor(&CANVAS);
             target.FillRoundedRectangle(&panel, brush);
-            if scene.motion.is_some() {
+            if scene.visual.is_some() {
                 // Replace the top-left corner rather than blending two translucent fills.
                 let cap = rounded(
                     [
@@ -229,9 +334,18 @@ impl Renderer {
                 target.FillRoundedRectangle(&cap, brush);
                 target.PopAxisAlignedClip();
             }
+            if let Some((bitmap, bounds)) = art {
+                target.DrawBitmap(
+                    bitmap,
+                    Some(&bounds),
+                    1.0,
+                    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                    None,
+                );
+            }
             let mut origin = Vector2 {
                 X: (WIDTH as f32 - text.width) * 0.5
-                    + if scene.motion.is_some() { 176.0 } else { 0.0 },
+                    + if scene.visual.is_some() { 176.0 } else { 0.0 },
                 Y: top,
             };
             brush.SetColor(&PRIMARY);
@@ -274,8 +388,8 @@ impl Renderer {
                 .EndDraw(None, None)
                 .map_err(|e| format!("draw Guided panel: {e}"))?;
         }
-        if let (Some(motion), Some(guide)) = (scene.motion, &mut self.guide) {
-            guide.draw(&self.context, texture, motion, phase)?;
+        if let (Some(Visual::Rig(motion)), Some(guide)) = (&scene.visual, &mut self.guide) {
+            guide.draw(&self.context, texture, *motion, phase)?;
         }
         // SAFETY: Paint the ray tips last so they remain visible over the model.
         unsafe {

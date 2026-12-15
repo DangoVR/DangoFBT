@@ -16,6 +16,7 @@ pub struct Prompt {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Motion {
+    Height(HeightPose),
     Stand,
     Step,
     Bend,
@@ -24,6 +25,14 @@ pub enum Motion {
     Heels,
     Arms,
     Lean,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HeightPose {
+    TouchFloor,
+    PointDown,
+    StandTall,
+    LookForward,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

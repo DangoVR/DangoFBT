@@ -1,6 +1,6 @@
 use slimevr_domain::{AutoBoneCommand, Command, JobId};
 use slimevr_host::{AutoBonePhase, CalibrationStatusSnapshot};
-use slimevr_overlay::{Action, Button, Motion, Panel, Prompt};
+use slimevr_overlay::{Action, Button, HeightPose, Motion, Panel, Prompt};
 use slimevr_solver::HeightCalibrationStatus as Height;
 
 use super::{I18N_STORE, Number};
@@ -88,18 +88,23 @@ impl Measurement {
         let mut motion = None;
         let prompt = match self {
             Self::Height => {
-                let key = match s.height_status {
+                let (key, pose) = match s.height_status {
                     Height::None => return None,
-                    Height::RecordingFloor => "RECORDING_FLOOR",
-                    Height::WaitingForControllerPitch => "WAITING_FOR_CONTROLLER_PITCH",
-                    Height::WaitingForRise => "WAITING_FOR_RISE",
-                    Height::WaitingForForwardLook => "WAITING_FOR_FW_LOOK",
-                    Height::RecordingHeight => "RECORDING_HEIGHT",
-                    Height::ErrorTimeout => "ERROR_TIMEOUT",
-                    Height::ErrorTooSmall => "ERROR_TOO_SMALL",
-                    Height::ErrorTooHigh => "ERROR_TOO_HIGH",
-                    Height::Done => "DONE",
+                    Height::RecordingFloor => ("RECORDING_FLOOR", Some(HeightPose::TouchFloor)),
+                    Height::WaitingForControllerPitch => {
+                        ("WAITING_FOR_CONTROLLER_PITCH", Some(HeightPose::PointDown))
+                    }
+                    Height::WaitingForRise => ("WAITING_FOR_RISE", Some(HeightPose::StandTall)),
+                    Height::WaitingForForwardLook => {
+                        ("WAITING_FOR_FW_LOOK", Some(HeightPose::LookForward))
+                    }
+                    Height::RecordingHeight => ("RECORDING_HEIGHT", Some(HeightPose::StandTall)),
+                    Height::ErrorTimeout => ("ERROR_TIMEOUT", None),
+                    Height::ErrorTooSmall => ("ERROR_TOO_SMALL", None),
+                    Height::ErrorTooHigh => ("ERROR_TOO_HIGH", None),
+                    Height::Done => ("DONE", None),
                 };
+                motion = pose.map(Motion::Height);
                 let title = if let Some(eye) = s.height_result_metres {
                     format!(
                         "{:.1} {}",

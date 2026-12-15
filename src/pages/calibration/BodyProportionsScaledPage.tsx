@@ -64,7 +64,7 @@ function formatStandingHeight(metres: number, unit: Unit): string {
   return `${feet}' ${inches}"`;
 }
 
-/** Enter your standing height with instant steppers, or measure in VR over a live 3D skeleton. */
+/** Adjust standing height against the live skeleton or follow the guided VR measurement. */
 export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps) {
   const unit = signal<Unit>("metric");
   const optimisticHeight = signal<number | null>(null);
@@ -195,8 +195,8 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
   const smallUnit = () => unit() === "metric" ? "cm" : "in";
   const compact = () => props.router.breakpoints().compactShell;
 
-  return (
-    <View testID="body-proportions-scaled" class="relative min-h-0 flex-1 bg-viewport">
+  const renderManual = () => (
+    <View class="relative min-h-0 flex-1">
       <If when={props.skeletonSlot} else={<View class="min-h-0 flex-1" />}>
         <View class="min-h-0 flex-1">{typeof props.skeletonSlot === "function" ? props.skeletonSlot() : props.skeletonSlot}</View>
       </If>
@@ -231,30 +231,8 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
 
       <View class="absolute bottom-3 left-3 right-3 items-center sm:bottom-4 sm:left-4 sm:right-4">
         <View class="w-full max-w-xl gap-3 rounded-xl border border-border bg-card/95 p-3 sm:p-4">
-          <Text role="header" class="text-(length:--type-lg) font-semibold text-card-foreground">{t("onboarding-user_height-title")}</Text>
-
-          <If when={phase()}>
-            {(active) => (
-              <View class="gap-2 rounded-lg bg-background/60 p-3">
-                <Progress value={active().progress} accessibilityLabel={t("onboarding-user_height-calibration-title")} />
-                <Text class="text-(length:--type-sm) font-medium text-foreground" accessibilityLiveRegion="polite">
-                  {t(`onboarding-user_height-calibration-${active().copy}`)}
-                </Text>
-                <Image src={active().image} class="h-24 w-full object-contain" accessible={false} />
-                <If when={props.onCancelHeightCalibration}>
-                  {(cancel) => (
-                    <Button
-                      testID="cancel-height-calibration"
-                      size="sm" class="self-start" label={t("step_mounting-cancel")} busy={action.busy()}
-                      onPress={() => { void action.run(cancel(), t("calibration-height-cancel_error")); }}
-                    />
-                  )}
-                </If>
-              </View>
-            )}
-          </If>
-
-          <If when={!phase()}>
+          <View class="gap-3">
+            <Text role="header" class="text-(length:--type-lg) font-semibold text-card-foreground">{t("onboarding-user_height-title")}</Text>
             <If when={compact()} else={(
               <View class="flex-row items-stretch gap-2">
                 <Button
@@ -399,22 +377,19 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
             <If when={!devicesReady()}>
               <Text class="text-(length:--type-xs) text-muted-foreground">{t("calibration-height-devices_required")}</Text>
             </If>
-          </If>
+            <If when={status() === "Done"}>
+              <Text accessibilityLiveRegion="polite" class="text-(length:--type-xs) text-success">{t("calibration-height-measured")}</Text>
+            </If>
+            <If when={status() in errors}>
+              <Text accessibilityLiveRegion="polite" class="text-(length:--type-xs) text-destructive">
+                {t(`onboarding-user_height-calibration-${errors[status() as keyof typeof errors]}`)}
+              </Text>
+            </If>
+            <If when={!props.onApplyHeight}>
+              <Text class="text-(length:--type-xs) text-muted-foreground">{t("calibration-height-unavailable")}</Text>
+            </If>
+            <CalibrationError message={action.error()} />
 
-          <If when={status() === "Done"}>
-            <Text accessibilityLiveRegion="polite" class="text-(length:--type-xs) text-success">{t("calibration-height-measured")}</Text>
-          </If>
-          <If when={status() in errors}>
-            <Text accessibilityLiveRegion="polite" class="text-(length:--type-xs) text-destructive">
-              {t(`onboarding-user_height-calibration-${errors[status() as keyof typeof errors]}`)}
-            </Text>
-          </If>
-          <If when={!props.onApplyHeight}>
-            <Text class="text-(length:--type-xs) text-muted-foreground">{t("calibration-height-unavailable")}</Text>
-          </If>
-          <CalibrationError message={action.error()} />
-
-          <If when={!phase()}>
             <View class="flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
               <View class="min-w-0 max-w-full flex-row flex-wrap items-center gap-2">
                 <If when={props.onBack}>
@@ -466,9 +441,45 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
                 </If>
               </View>
             </View>
-          </If>
+          </View>
         </View>
       </View>
+    </View>
+  );
+
+  return (
+    <View testID="body-proportions-scaled" class="min-h-0 flex-1 bg-viewport">
+      <If when={phase()} else={renderManual()}>
+        {(active) => (
+          <View class="min-h-0 w-full max-w-2xl flex-1 self-center justify-center gap-3 p-3 sm:gap-5 sm:p-6">
+            <Text role="header" class="shrink-0 text-center text-(length:--type-lg) font-semibold text-foreground sm:text-(length:--type-xl)" accessibilityLiveRegion="polite">
+              {active().progress === 0 && !devicesReady()
+                ? t("calibration-height-devices_required")
+                : t(`onboarding-user_height-calibration-${active().copy}`)}
+            </Text>
+            <Image
+              testID="height-calibration-pose"
+              src={active().image}
+              class="min-h-0 max-h-[512px] w-full flex-1 object-contain"
+              accessible={false}
+            />
+            <View class="w-full max-w-xl shrink-0 self-center gap-3">
+              <Progress value={active().progress} accessibilityLabel={t("onboarding-user_height-calibration-title")} />
+              <CalibrationError message={action.error()} />
+              <If when={props.onCancelHeightCalibration}>
+                {(cancel) => (
+                  <Button
+                    testID="cancel-height-calibration"
+                    variant="secondary" class="min-h-11 min-w-32 self-center"
+                    label={t("step_mounting-cancel")} busy={action.busy()}
+                    onPress={() => { void action.run(cancel(), t("calibration-height-cancel_error")); }}
+                  />
+                )}
+              </If>
+            </View>
+          </View>
+        )}
+      </If>
     </View>
   );
 }

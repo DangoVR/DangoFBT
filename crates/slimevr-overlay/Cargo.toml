@@ -20,6 +20,7 @@ serde_json = "1"
 slimevr-viewport = { path = "../slimevr-viewport" }
 gltf = { version = "1.4", default-features = false, features = ["names", "utils"] }
 png = "0.18"
+image-webp = "0.2.5"
 windows-numerics = { version = "0.3", default-features = false }
 windows = { version = "0.62", default-features = false, features = [
     "Win32_Foundation",

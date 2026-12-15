@@ -334,6 +334,7 @@ mod tests {
     #[test]
     fn height_guidance_follows_the_sensor_and_closes_without_starting_another_measurement() {
         use slimevr_domain::Command;
+        use slimevr_overlay::HeightPose;
         use slimevr_solver::HeightCalibrationStatus as H;
         let mut s = guided();
         s.step_mounting_lifecycle = ResetLifecycle::Idle;
@@ -343,13 +344,26 @@ mod tests {
         let show =
             |s: &CalibrationStatusSnapshot| panel(s, "zh-Hans", Screen::Measurement(run)).unwrap();
         assert!(show(&s).prompt.detail.contains("地面"));
+        assert_eq!(
+            show(&s).motion,
+            Some(Motion::Height(HeightPose::TouchFloor))
+        );
         assert!(matches!(
             run.command(&s, Action::Exit),
             Some(Command::CancelHeightCalibration)
         ));
+        s.height_status = H::WaitingForControllerPitch;
+        assert_eq!(show(&s).motion, Some(Motion::Height(HeightPose::PointDown)));
         s.height_status = H::WaitingForRise;
         assert!(show(&s).prompt.detail.contains("站直"));
+        assert_eq!(show(&s).motion, Some(Motion::Height(HeightPose::StandTall)));
+        s.height_status = H::WaitingForForwardLook;
+        assert_eq!(
+            show(&s).motion,
+            Some(Motion::Height(HeightPose::LookForward))
+        );
         s.height_status = H::ErrorTimeout;
+        assert!(show(&s).motion.is_none());
         assert!(matches!(
             run.command(&s, Action::Retry),
             Some(Command::StartHeightCalibration)

@@ -26,7 +26,7 @@ use slimevr_overlay::{Action, Click, Panel, Prompt, Update};
 #[cfg(any(windows, test))]
 fn phase(motion: Option<Motion>, elapsed: Duration, animate: bool) -> f32 {
     if !animate
-        || matches!(motion, None | Some(Motion::Stand))
+        || matches!(motion, None | Some(Motion::Stand | Motion::Height(_)))
         || elapsed >= Duration::from_millis(4800)
     {
         return 0.5;

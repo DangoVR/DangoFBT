@@ -972,10 +972,33 @@ test("height measurement requires live devices and keeps manual height after can
   await app.host.send("armAvailable", true);
   await app.press("id:start-height-calibration");
   await app.waitFor("onboarding-user_height-calibration-RECORDING_FLOOR");
+  expect(app.layout("id:height-calibration-pose")!.height).toBeGreaterThan(400);
+  expect(app.shows("onboarding-user_height-manual-tip")).toBe(false);
   expect(app.shows("id:scaled-full-reset")).toBe(false);
   expect(app.shows("id:height-step-plus-small")).toBe(false);
+  await app.host.send("armAvailable", false);
+  await app.waitFor("calibration-height-devices_required");
+  await app.host.send("armAvailable", true);
+  await app.waitFor("onboarding-user_height-calibration-RECORDING_FLOOR");
   await app.press("id:cancel-height-calibration");
   await app.waitFor("text:1.73 m");
   expect(app.shows("calibration-height-no_progress")).toBe(false);
   expect(app.shows("id:scaled-full-reset")).toBe(true);
+  expect(app.shows("onboarding-user_height-manual-tip")).toBe(true);
+  expect(app.shows("id:height-calibration-pose")).toBe(false);
+});
+
+test("height guidance fits the pose above Cancel in a short window", async () => {
+  const app = await open("../test/fixtures/assignmentAndArms.tsx", { width: 720, height: 440, platform: "linux" });
+  await app.host.send("armAvailable", true);
+  await app.press("id:tab-scaled-props");
+  await app.press("id:start-height-calibration");
+  await app.waitFor("id:height-calibration-pose");
+  const pose = app.layout("id:height-calibration-pose")!;
+  const cancel = app.layout("id:cancel-height-calibration")!;
+  expect(pose.height).toBeGreaterThan(140);
+  expect(pose.y + pose.height).toBeLessThanOrEqual(cancel.y);
+  expect(cancel.y + cancel.height).toBeLessThanOrEqual(440);
+  await app.press("id:cancel-height-calibration");
+  await app.waitFor("id:start-height-calibration");
 });

@@ -1,6 +1,5 @@
-use slimevr_overlay::Motion;
 use slimevr_viewport::camera::{GuideView, OrbitCamera};
-use slimevr_viewport::guide::{GuideMotion, HEIGHT_M};
+use slimevr_viewport::guide::{GuideMotion as Motion, HEIGHT_M};
 use slimevr_viewport::skeleton_scene::{RigidPartInstance, build_skeleton_instances_into};
 use windows::Win32::Graphics::Direct3D::{
     D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST, Fxc::D3DCompile, ID3DBlob,
@@ -61,7 +60,7 @@ impl Guide {
             ..Default::default()
         };
         let mut instances = Vec::new();
-        build_skeleton_instances_into(&GuideMotion::Stand.sample(0.0), HEIGHT_M, &mut instances);
+        build_skeleton_instances_into(&Motion::Stand.sample(0.0), HEIGHT_M, &mut instances);
         let frame = Frame {
             view_projection: OrbitCamera::new_guide(GuideView::ThreeQuarter)
                 .view_projection_matrix(1.0),
@@ -102,16 +101,6 @@ impl Guide {
         motion: Motion,
         phase: f32,
     ) -> Result<(), String> {
-        let motion = match motion {
-            Motion::Stand => GuideMotion::Stand,
-            Motion::Step => GuideMotion::Step,
-            Motion::Bend => GuideMotion::Bend,
-            Motion::ReachLeft => GuideMotion::ReachLeft,
-            Motion::ReachRight => GuideMotion::ReachRight,
-            Motion::Heels => GuideMotion::Heels,
-            Motion::Arms => GuideMotion::Arms,
-            Motion::Lean => GuideMotion::Lean,
-        };
         build_skeleton_instances_into(&motion.sample(phase), HEIGHT_M, &mut self.instances);
         for (dst, src) in self.frame.parts.iter_mut().zip(&self.instances) {
             *dst = Part {
