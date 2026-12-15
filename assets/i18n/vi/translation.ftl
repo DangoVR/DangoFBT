@@ -538,12 +538,11 @@ settings-routing-group-toes = Ngón chân
 settings-routing-row-left_toes = Ngón chân trái
 settings-routing-row-right_toes = Ngón chân phải
 settings-routing-hands-warning = Khi có tay cầm tương thích kết nối, { -app-name } cung cấp dữ liệu cho các khớp ngón tay được theo dõi. Nếu không có tay cầm, hệ thống sẽ dùng bàn tay ảo thay thế.
-
-    <b>Gửi dữ liệu bàn tay này đến SteamVR?</b>
+settings-routing-hands-question = Gửi dữ liệu bàn tay này đến SteamVR?
 settings-routing-hands-warning-cancel = Hủy
 settings-routing-hands-warning-done = Định tuyến bàn tay
 settings-routing-skeletal_hands = Để theo dõi ngón tay, hãy gửi dữ liệu bàn tay đến SteamVR. Tay cầm tương thích vẫn giữ các chức năng điều khiển và cung cấp dữ liệu cho các khớp không được theo dõi.
-settings-routing-virtual_hand_suppressed-note = Đầu ra tracker bàn tay ảo sẽ tạm dừng trên các tay đang được Dự phòng theo dõi tay cầm quản lý để tránh trùng lặp tư thế tay trong SteamVR.
+settings-routing-virtual_hand_suppressed-note = Tính năng theo dõi ngón tay vẫn hoạt động khi bật chế độ theo dõi tay cầm dự phòng. Khi không có tay cầm, bàn tay ảo cần một IMU ở cổ tay và một cảm biến ngón tay trên cùng bàn tay.
 
 ## SteamVR / Monado output settings
 
@@ -582,7 +581,7 @@ settings-driver-controller_fallback-interpolation_range = Phạm vi nội suy
 settings-driver-controller_fallback-interpolation_range-description = Khoảng cách tối đa áp dụng hòa trộn chuyển giao. Bước nhảy lớn hơn ngưỡng này sẽ chuyển ngay lập tức.
 settings-driver-controller_fallback-left_hand = Tay cầm trái
 settings-driver-controller_fallback-right_hand = Tay cầm phải
-settings-driver-controller_fallback-virtual_hand_suppressed = Đang bật; đã tạm dừng tracker bàn tay ảo để tránh trùng lặp tư thế.
+settings-driver-controller_fallback-virtual_hand_suppressed = Đã tạm dừng tracker cổ tay ảo để tránh trùng lặp tư thế. Bạn vẫn có thể theo dõi ngón tay.
 settings-driver-controller_fallback-hook-peer_unsupported = Driver đang kết nối không hỗ trợ phần mở rộng Dự phòng theo dõi tay cầm. Hãy chuyển sang driver OpenVR tích hợp sẵn của { -app-name }.
 settings-driver-controller_fallback-hook-runtime_unsupported = Không hỗ trợ chặn và thay thế tư thế tay cầm trên kiến trúc nền tảng này.
 settings-driver-controller_fallback-hook-install_failed = Không thể cài đặt hook tư thế tay cầm SteamVR trong phiên này.

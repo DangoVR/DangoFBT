@@ -543,12 +543,11 @@ settings-routing-group-toes = Nožni prsti
 settings-routing-row-left_toes = Lijevi nožni prsti
 settings-routing-row-right_toes = Desni nožni prsti
 settings-routing-hands-warning = Kad je povezan kompatibilan kontroler, { -app-name } šalje podatke o zglobovima prstiju koji se prate. Ako nema kontrolera, umjesto njega koristi se virtualna šaka.
-
-    <b>Usmjeriti podatke ove šake u SteamVR?</b>
+settings-routing-hands-question = Usmjeriti podatke ove šake u SteamVR?
 settings-routing-hands-warning-cancel = Odustani
 settings-routing-hands-warning-done = Usmjeri šake
 settings-routing-skeletal_hands = Za praćenje prstiju usmjerite podatke šake u SteamVR. Kompatibilni kontroleri zadržavaju svoje funkcije i šalju podatke o zglobovima koji se ne prate.
-settings-routing-virtual_hand_suppressed-note = Izlaz virtualnog trackera šake privremeno je pauziran na rukama kojima upravlja Zamjensko praćenje kontrolera kako bi se izbjegle dvostruke poze ruku u SteamVR-u.
+settings-routing-virtual_hand_suppressed-note = Praćenje prstiju nastavlja se tijekom zamjenskog praćenja kontrolera. Bez kontrolera virtualna šaka treba IMU na zapešću i senzor na prstu iste ruke.
 
 ## SteamVR / Monado output settings
 
@@ -587,7 +586,7 @@ settings-driver-controller_fallback-interpolation_range = Raspon interpolacije
 settings-driver-controller_fallback-interpolation_range-description = Najveća udaljenost na kojoj se primjenjuje stapanje prijelaza. Skokovi veći od ove vrijednosti prebacuju se odmah.
 settings-driver-controller_fallback-left_hand = Lijevi kontroler
 settings-driver-controller_fallback-right_hand = Desni kontroler
-settings-driver-controller_fallback-virtual_hand_suppressed = Aktivno; virtualni tracker šake je pauziran radi izbjegavanja dvostrukih poza.
+settings-driver-controller_fallback-virtual_hand_suppressed = Virtualni tracker zapešća pauziran je radi izbjegavanja dvostrukih poza. Praćenje prstiju i dalje je dostupno.
 settings-driver-controller_fallback-hook-peer_unsupported = Povezani upravljački program ne podržava proširenja za Zamjensko praćenje kontrolera. Prebacite se na ugrađeni { -app-name } OpenVR upravljački program.
 settings-driver-controller_fallback-hook-runtime_unsupported = Presretanje poze kontrolera nije podržano na ovoj arhitekturi platforme.
 settings-driver-controller_fallback-hook-install_failed = Nije moguće instalirati hook za pozu SteamVR kontrolera u ovoj sesiji.

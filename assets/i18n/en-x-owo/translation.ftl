@@ -544,12 +544,11 @@ settings-routing-group-toes = Toes
 settings-routing-row-left_toes = Weft toes
 settings-routing-row-right_toes = Wight toes
 settings-routing-hands-warning = When a compatibwe contwowwew is connected, { -app-name } suppwies data fow the twacked fingew joints. Without a contwowwew, a viwtuaw pawb takes its pwace.
-
-    <b>Woute this pawb to SteamVR?</b>
+settings-routing-hands-question = Woute this pawb to SteamVR?
 settings-routing-hands-warning-cancel = cancew
 settings-routing-hands-warning-done = Woute hands
 settings-routing-skeletal_hands = Woute a pawb to SteamVR fow fingew twacking. Compatibwe contwowwews keep theiw contwows and suppwy data fow untwacked joints uwu.
-settings-routing-virtual_hand_suppressed-note = Viwtuaw pawb twackew output is tempowawiwy paused on pawbs managed by Contwowwew Twacking Fawwback to avoid dupwicate pawb poses in SteamVR uwu.
+settings-routing-virtual_hand_suppressed-note = Fingew twacking keeps wowking duwing contwowwew fawwback. Without a contwowwew, a viwtuaw pawb needs a wwist IMU and a fingew sensow on the same pawb.
 
 ## SteamVR / Monado output settings
 
@@ -588,7 +587,7 @@ settings-driver-controller_fallback-interpolation_range = Intewpowation wange
 settings-driver-controller_fallback-interpolation_range-description = Maximum distance acwoss which handovew bwending is appwied. Jumps wawgew than this snap immediatewy!
 settings-driver-controller_fallback-left_hand = Weft contwowwew
 settings-driver-controller_fallback-right_hand = Wight contwowwew
-settings-driver-controller_fallback-virtual_hand_suppressed = Active; viwtuaw pawb twackew paused to avoid dupwicate poses~
+settings-driver-controller_fallback-virtual_hand_suppressed = The viwtuaw wwist twackew is paused to avoid dupwicate poses. Fingew twacking is stiww avaiwabwe~
 settings-driver-controller_fallback-hook-peer_unsupported = The connected dwivew does nyot suppowt Contwowwew Twacking Fawwback extensions! Switch to the bundwed { -app-name } OpenVR dwivew.
 settings-driver-controller_fallback-hook-runtime_unsupported = Contwowwew pose intewception is nyot suppowted on this pwatfowm awchitectuwe owo.
 settings-driver-controller_fallback-hook-install_failed = Couwd nyot instaww the SteamVR contwowwew pose hook in this session uwu.

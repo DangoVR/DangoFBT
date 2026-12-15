@@ -542,12 +542,11 @@ settings-routing-group-toes = Δάχτυλα ποδιών
 settings-routing-row-left_toes = Αριστερά δάχτυλα ποδιών
 settings-routing-row-right_toes = Δεξιά δάχτυλα ποδιών
 settings-routing-hands-warning = Όταν είναι συνδεδεμένο ένα συμβατό χειριστήριο, το { -app-name } παρέχει δεδομένα για τις αρθρώσεις των δαχτύλων που παρακολουθούνται. Αν δεν υπάρχει χειριστήριο, τη θέση του παίρνει ένα εικονικό χέρι.
-
-    <b>Να σταλούν τα δεδομένα αυτού του χεριού στο SteamVR;</b>
+settings-routing-hands-question = Να σταλούν τα δεδομένα αυτού του χεριού στο SteamVR;
 settings-routing-hands-warning-cancel = Ακύρωση
 settings-routing-hands-warning-done = Δρομολόγηση χεριών
 settings-routing-skeletal_hands = Για παρακολούθηση των δαχτύλων, στείλτε τα δεδομένα του χεριού στο SteamVR. Τα συμβατά χειριστήρια διατηρούν τις λειτουργίες τους και παρέχουν δεδομένα για τις αρθρώσεις που δεν παρακολουθούνται.
-settings-routing-virtual_hand_suppressed-note = Η έξοδος του εικονικού ανιχνευτή χεριού τίθεται προσωρινά σε παύση στα χέρια που διαχειρίζεται η Εφεδρική παρακολούθηση χειριστηρίων, ώστε να αποφεύγονται διπλές στάσεις χεριών στο SteamVR.
+settings-routing-virtual_hand_suppressed-note = Η παρακολούθηση δακτύλων συνεχίζεται κατά την εφεδρική παρακολούθηση χειριστηρίου. Χωρίς χειριστήριο, το εικονικό χέρι χρειάζεται IMU στον καρπό και αισθητήρα σε δάκτυλο του ίδιου χεριού.
 
 ## SteamVR / Monado output settings
 
@@ -586,7 +585,7 @@ settings-driver-controller_fallback-interpolation_range = Εύρος παρεμ�
 settings-driver-controller_fallback-interpolation_range-description = Μέγιστη απόσταση στην οποία εφαρμόζεται η ανάμειξη μεταβίβασης. Μεγαλύτερα άλματα μεταβαίνουν ακαριαία.
 settings-driver-controller_fallback-left_hand = Αριστερό χειριστήριο
 settings-driver-controller_fallback-right_hand = Δεξί χειριστήριο
-settings-driver-controller_fallback-virtual_hand_suppressed = Ενεργό· ο εικονικός ανιχνευτής χεριού τέθηκε σε παύση για αποφυγή διπλών στάσεων.
+settings-driver-controller_fallback-virtual_hand_suppressed = Ο εικονικός ανιχνευτής καρπού είναι σε παύση για να μη στέλνει διπλές στάσεις. Η παρακολούθηση δακτύλων παραμένει διαθέσιμη.
 settings-driver-controller_fallback-hook-peer_unsupported = Το συνδεδεμένο πρόγραμμα οδήγησης δεν υποστηρίζει επεκτάσεις Εφεδρικής παρακολούθησης χειριστηρίων. Μεταβείτε στο ενσωματωμένο πρόγραμμα οδήγησης OpenVR του { -app-name }.
 settings-driver-controller_fallback-hook-runtime_unsupported = Η υποκλοπή στάσης χειριστηρίου δεν υποστηρίζεται σε αυτήν την αρχιτεκτονική πλατφόρμας.
 settings-driver-controller_fallback-hook-install_failed = Δεν ήταν δυνατή η εγκατάσταση του hook στάσης χειριστηρίου SteamVR σε αυτή τη συνεδρία.

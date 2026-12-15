@@ -542,12 +542,11 @@ settings-routing-group-toes = Tår
 settings-routing-row-left_toes = Vänster tår
 settings-routing-row-right_toes = Höger tår
 settings-routing-hands-warning = När en kompatibel handkontroll är ansluten skickar { -app-name } data för de fingerleder som spåras. Utan handkontroll används en virtuell hand i stället.
-
-    <b>Vill du skicka data för den här handen till SteamVR?</b>
+settings-routing-hands-question = Vill du skicka data för den här handen till SteamVR?
 settings-routing-hands-warning-cancel = Avbryt
 settings-routing-hands-warning-done = Dirigera händer
 settings-routing-skeletal_hands = Skicka handens data till SteamVR för att spåra fingrarna. Kompatibla handkontroller behåller sina funktioner och skickar data för leder som inte spåras.
-settings-routing-virtual_hand_suppressed-note = Utdata från virtuell handtracker pausas tillfälligt på händer som hanteras av reservspårning för handkontroller för att undvika dubbla handposer i SteamVR.
+settings-routing-virtual_hand_suppressed-note = Fingerspårning fortsätter under reservspårning av handkontrollen. Utan handkontroll behöver en virtuell hand en IMU på handleden och en fingersensor på samma hand.
 
 ## SteamVR / Monado output settings
 
@@ -586,7 +585,7 @@ settings-driver-controller_fallback-interpolation_range = Interpolationsinterval
 settings-driver-controller_fallback-interpolation_range-description = Maximalt avstånd över vilket överlämningsblandning tillämpas. Hopp större än detta växlar omedelbart.
 settings-driver-controller_fallback-left_hand = Vänster handkontroll
 settings-driver-controller_fallback-right_hand = Höger handkontroll
-settings-driver-controller_fallback-virtual_hand_suppressed = Aktiv; virtuell handtracker pausad för att undvika dubbla poser.
+settings-driver-controller_fallback-virtual_hand_suppressed = Den virtuella handledsspåraren är pausad för att undvika dubbla poser. Fingerspårning är fortfarande tillgänglig.
 settings-driver-controller_fallback-hook-peer_unsupported = Den anslutna drivrutinen stöder inte tillägg för reservspårning av handkontroller. Byt till den medföljande { -app-name } OpenVR-drivrutinen.
 settings-driver-controller_fallback-hook-runtime_unsupported = Infångning av handkontrollpose stöds inte på den här plattformsarkitekturen.
 settings-driver-controller_fallback-hook-install_failed = Kunde inte installera SteamVR-kroken för handkontrollpose i den här sessionen.

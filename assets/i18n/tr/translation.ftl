@@ -541,12 +541,11 @@ settings-routing-group-toes = Ayak parmakları
 settings-routing-row-left_toes = Sol ayak parmakları
 settings-routing-row-right_toes = Sağ ayak parmakları
 settings-routing-hands-warning = Uyumlu bir kontrolcü bağlıyken { -app-name } takip edilen parmak eklemlerinin verilerini sağlar. Kontrolcü yoksa yerine sanal bir el kullanılır.
-
-    <b>Bu el SteamVR'a yönlendirilsin mi?</b>
+settings-routing-hands-question = Bu el SteamVR'a yönlendirilsin mi?
 settings-routing-hands-warning-cancel = İptal
 settings-routing-hands-warning-done = Elleri yönlendir
 settings-routing-skeletal_hands = Parmak takibi için eli SteamVR'a yönlendirin. Uyumlu kontrolcülerin işlevleri korunur ve bu kontrolcüler takip edilmeyen eklemlerin verilerini sağlar.
-settings-routing-virtual_hand_suppressed-note = SteamVR'da yinelenen el pozlarını önlemek için Kontrolcü Takip Yedeği tarafından yönetilen ellerde sanal el takipçisi çıkışı geçici olarak duraklatılır.
+settings-routing-virtual_hand_suppressed-note = Kontrolcü takip yedeği devredeyken parmak takibi devam eder. Kontrolcü yoksa sanal el için aynı elde bir bilek IMU’su ve bir parmak sensörü gerekir.
 
 ## SteamVR / Monado output settings
 
@@ -585,7 +584,7 @@ settings-driver-controller_fallback-interpolation_range = Ara değerleme aralı�
 settings-driver-controller_fallback-interpolation_range-description = Devir harmanlamasının uygulanacağı maksimum mesafe. Bundan büyük sıçramalar anında geçiş yapar.
 settings-driver-controller_fallback-left_hand = Sol kontrolcü
 settings-driver-controller_fallback-right_hand = Sağ kontrolcü
-settings-driver-controller_fallback-virtual_hand_suppressed = Etkin; yinelenen pozları önlemek için sanal el takipçisi duraklatıldı.
+settings-driver-controller_fallback-virtual_hand_suppressed = Çift pozları önlemek için sanal bilek takipçisi duraklatıldı. Parmak takibi kullanılabilir.
 settings-driver-controller_fallback-hook-peer_unsupported = Bağlı sürücü Kontrolcü Takip Yedeği uzantılarını desteklemiyor. Yerleşik { -app-name } OpenVR sürücüsüne geçin.
 settings-driver-controller_fallback-hook-runtime_unsupported = Kontrolcü pozu yakalama bu platform mimarisinde desteklenmiyor.
 settings-driver-controller_fallback-hook-install_failed = Bu oturumda SteamVR kontrolcü pozu kancası yüklenemedi.

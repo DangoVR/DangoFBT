@@ -551,12 +551,11 @@ settings-routing-group-toes = Пальцы ног
 settings-routing-row-left_toes = Пальцы левой ноги
 settings-routing-row-right_toes = Пальцы правой ноги
 settings-routing-hands-warning = Если подключён совместимый контроллер, { -app-name } передаёт данные об отслеживаемых суставах пальцев. Если контроллера нет, его место занимает виртуальная кисть.
-
-    <b>Передавать данные этой кисти в SteamVR?</b>
+settings-routing-hands-question = Передавать данные этой кисти в SteamVR?
 settings-routing-hands-warning-cancel = Отмена
 settings-routing-hands-warning-done = Маршрутизировать руки
 settings-routing-skeletal_hands = Чтобы отслеживать пальцы, включите передачу данных кисти в SteamVR. Совместимые контроллеры сохраняют функции управления и передают данные о суставах, которые не отслеживаются.
-settings-routing-virtual_hand_suppressed-note = Вывод виртуального трекера кисти временно приостановлен для рук, которыми управляет резервное отслеживание контроллеров, чтобы избежать дублирования поз рук в SteamVR.
+settings-routing-virtual_hand_suppressed-note = При резервном отслеживании контроллера пальцы по-прежнему отслеживаются. Без контроллера для виртуальной кисти нужны IMU на запястье и датчик на пальце той же руки.
 
 ## SteamVR / Monado output settings
 
@@ -595,7 +594,7 @@ settings-driver-controller_fallback-interpolation_range = Диапазон ин�
 settings-driver-controller_fallback-interpolation_range-description = Максимальное расстояние, на котором применяется плавное смешивание при передаче. Скачки больше этого значения переключаются мгновенно.
 settings-driver-controller_fallback-left_hand = Левый контроллер
 settings-driver-controller_fallback-right_hand = Правый контроллер
-settings-driver-controller_fallback-virtual_hand_suppressed = Активно; виртуальный трекер кисти приостановлен во избежание дублирования поз.
+settings-driver-controller_fallback-virtual_hand_suppressed = Виртуальный трекер запястья приостановлен, чтобы не дублировать позы. Отслеживание пальцев доступно.
 settings-driver-controller_fallback-hook-peer_unsupported = Подключённый драйвер не поддерживает расширения резервного отслеживания контроллеров. Переключитесь на встроенный драйвер OpenVR { -app-name }.
 settings-driver-controller_fallback-hook-runtime_unsupported = Перехват позы контроллера не поддерживается на архитектуре этой платформы.
 settings-driver-controller_fallback-hook-install_failed = Не удалось установить перехватчик позы контроллера SteamVR в текущем сеансе.

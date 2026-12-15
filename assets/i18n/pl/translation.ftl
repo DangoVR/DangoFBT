@@ -544,12 +544,11 @@ settings-routing-group-toes = Palce stóp
 settings-routing-row-left_toes = Palce lewej stopy
 settings-routing-row-right_toes = Palce prawej stopy
 settings-routing-hands-warning = Gdy podłączony jest zgodny kontroler, { -app-name } dostarcza dane o śledzonych stawach palców. Jeśli nie ma kontrolera, jego miejsce zajmuje wirtualna dłoń.
-
-    <b>Przesyłać dane tej dłoni do SteamVR?</b>
+settings-routing-hands-question = Przesyłać dane tej dłoni do SteamVR?
 settings-routing-hands-warning-cancel = Anuluj
 settings-routing-hands-warning-done = Przekieruj dłonie
 settings-routing-skeletal_hands = Aby śledzić palce, prześlij dane dłoni do SteamVR. Zgodne kontrolery zachowują swoje funkcje i dostarczają dane o stawach, które nie są śledzone.
-settings-routing-virtual_hand_suppressed-note = Wysyłanie danych wirtualnego trackera dłoni jest tymczasowo wstrzymane dla rąk obsługiwanych przez zastępcze śledzenie kontrolerów, aby uniknąć zduplikowanych póz dłoni w SteamVR.
+settings-routing-virtual_hand_suppressed-note = Śledzenie palców działa również podczas zastępczego śledzenia kontrolera. Bez kontrolera wirtualna dłoń wymaga IMU na nadgarstku i czujnika na palcu tej samej ręki.
 
 ## SteamVR / Monado output settings
 
@@ -588,7 +587,7 @@ settings-driver-controller_fallback-interpolation_range = Zakres interpolacji
 settings-driver-controller_fallback-interpolation_range-description = Maksymalna odległość, w obrębie której stosowane jest płynne mieszanie przy przełączeniu. Większe skoki są stosowane natychmiast.
 settings-driver-controller_fallback-left_hand = Lewy kontroler
 settings-driver-controller_fallback-right_hand = Prawy kontroler
-settings-driver-controller_fallback-virtual_hand_suppressed = Aktywne; wirtualny tracker dłoni wstrzymany, aby uniknąć zduplikowanych póz.
+settings-driver-controller_fallback-virtual_hand_suppressed = Wirtualny tracker nadgarstka jest wstrzymany, aby uniknąć podwójnych póz. Śledzenie palców jest nadal dostępne.
 settings-driver-controller_fallback-hook-peer_unsupported = Podłączony sterownik nie obsługuje rozszerzeń zastępczego śledzenia kontrolerów. Przełącz się na wbudowany sterownik OpenVR { -app-name }.
 settings-driver-controller_fallback-hook-runtime_unsupported = Przechwytywanie pozy kontrolera nie jest obsługiwane na architekturze tej platformy.
 settings-driver-controller_fallback-hook-install_failed = Nie udało się zainstalować haka pozy kontrolera SteamVR w tej sesji.

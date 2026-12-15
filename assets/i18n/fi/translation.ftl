@@ -542,12 +542,11 @@ settings-routing-group-toes = Varpaat
 settings-routing-row-left_toes = Vasemman jalan varpaat
 settings-routing-row-right_toes = Oikean jalan varpaat
 settings-routing-hands-warning = Kun yhteensopiva ohjain on yhdistetty, { -app-name } välittää seurattavien sorminivelten tiedot. Jos ohjainta ei ole, sen tilalla käytetään virtuaalista kättä.
-
-    <b>Reititetäänkö tämä käsi SteamVR:ään?</b>
+settings-routing-hands-question = Reititetäänkö tämä käsi SteamVR:ään?
 settings-routing-hands-warning-cancel = Peruuta
 settings-routing-hands-warning-done = Reititä kädet
 settings-routing-skeletal_hands = Reititä käsi SteamVR:ään sormien seurantaa varten. Yhteensopivan ohjaimen toiminnot säilyvät, ja ohjain välittää tiedot nivelistä, joita ei seurata.
-settings-routing-virtual_hand_suppressed-note = Virtuaalisen käsiseurantalaitteen tuloste keskeytetään tilapäisesti käsissä, joita hallitsee ohjainseurannan varatila, jotta SteamVR:ssä vältetään päällekkäiset käsien asennot.
+settings-routing-virtual_hand_suppressed-note = Sormien seuranta jatkuu ohjainseurannan varatilassa. Ilman ohjainta virtuaalikäsi tarvitsee IMU-anturin ranteeseen ja sormianturin samaan käteen.
 
 ## SteamVR / Monado output settings
 
@@ -586,7 +585,7 @@ settings-driver-controller_fallback-interpolation_range = Interpolaatioalue
 settings-driver-controller_fallback-interpolation_range-description = Suurin etäisyys, jolla sulavaa siirtymäsekoitusta käytetään. Tätä suuremmat hypyt vaihtuvat välittömästi.
 settings-driver-controller_fallback-left_hand = Vasen ohjain
 settings-driver-controller_fallback-right_hand = Oikea ohjain
-settings-driver-controller_fallback-virtual_hand_suppressed = Aktiivinen; virtuaalinen käsiseurantalaite keskeytetty päällekkäisten asentojen välttämiseksi.
+settings-driver-controller_fallback-virtual_hand_suppressed = Virtuaalinen ranneseuranta on keskeytetty päällekkäisten asentojen välttämiseksi. Sormien seuranta on yhä käytettävissä.
 settings-driver-controller_fallback-hook-peer_unsupported = Yhdistetty ajuri ei tue ohjainseurannan varatilan laajennuksia. Vaihda mukana tulevaan { -app-name } OpenVR -ajuriin.
 settings-driver-controller_fallback-hook-runtime_unsupported = Ohjaimen asennon kaappausta ei tueta tämän alustan arkkitehtuurilla.
 settings-driver-controller_fallback-hook-install_failed = SteamVR-ohjaimen asennon kaappauskoukkua ei voitu asentaa tässä istunnossa.

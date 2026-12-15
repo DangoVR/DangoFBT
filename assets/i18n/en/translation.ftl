@@ -573,12 +573,11 @@ settings-routing-group-toes = Toes
 settings-routing-row-left_toes = Left toes
 settings-routing-row-right_toes = Right toes
 settings-routing-hands-warning = When a compatible controller is connected, { -app-name } supplies data for the tracked finger joints. Without a controller, a virtual hand takes its place.
-
-    <b>Route this hand to SteamVR?</b>
+settings-routing-hands-question = Route this hand to SteamVR?
 settings-routing-hands-warning-cancel = Cancel
 settings-routing-hands-warning-done = Route hands
 settings-routing-skeletal_hands = Route a hand to SteamVR for finger tracking. Compatible controllers keep their controls and supply data for untracked joints.
-settings-routing-virtual_hand_suppressed-note = Virtual hand tracker output is temporarily paused on hands managed by Controller Tracking Fallback to avoid duplicate hand poses in SteamVR.
+settings-routing-virtual_hand_suppressed-note = Finger tracking continues during controller fallback. Without a controller, a virtual hand needs a wrist IMU and a finger sensor on the same hand.
 
 ## SteamVR / Monado output settings
 
@@ -617,7 +616,7 @@ settings-driver-controller_fallback-interpolation_range = Interpolation range
 settings-driver-controller_fallback-interpolation_range-description = Maximum distance across which handover blending is applied. Jumps larger than this snap immediately.
 settings-driver-controller_fallback-left_hand = Left controller
 settings-driver-controller_fallback-right_hand = Right controller
-settings-driver-controller_fallback-virtual_hand_suppressed = Active; virtual hand tracker paused to avoid duplicate poses.
+settings-driver-controller_fallback-virtual_hand_suppressed = The virtual wrist tracker is paused to avoid duplicate poses. Finger tracking remains available.
 settings-driver-controller_fallback-hook-peer_unsupported = The connected driver does not support Controller Tracking Fallback extensions. Switch to the bundled { -app-name } OpenVR driver.
 settings-driver-controller_fallback-hook-runtime_unsupported = Controller pose interception is not supported on this platform architecture.
 settings-driver-controller_fallback-hook-install_failed = Could not install the SteamVR controller pose hook in this session.

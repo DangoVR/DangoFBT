@@ -537,12 +537,11 @@ settings-routing-group-toes = นิ้วเท้า
 settings-routing-row-left_toes = นิ้วเท้าซ้าย
 settings-routing-row-right_toes = นิ้วเท้าขวา
 settings-routing-hands-warning = เมื่อเชื่อมต่อคอนโทรลเลอร์ที่รองรับ { -app-name } จะส่งข้อมูลข้อนิ้วที่ติดตาม หากไม่ได้เชื่อมต่อคอนโทรลเลอร์ ระบบจะใช้มือเสมือนแทน
-
-    <b>ต้องการส่งข้อมูลมือข้างนี้ไปยัง SteamVR หรือไม่?</b>
+settings-routing-hands-question = ต้องการส่งข้อมูลมือข้างนี้ไปยัง SteamVR หรือไม่?
 settings-routing-hands-warning-cancel = ยกเลิก
 settings-routing-hands-warning-done = กำหนดเส้นทางมือ
 settings-routing-skeletal_hands = หากต้องการติดตามนิ้วมือ ให้ส่งข้อมูลมือข้างนั้นไปยัง SteamVR คอนโทรลเลอร์ที่รองรับยังใช้ควบคุมได้ตามปกติและส่งข้อมูลข้อต่อที่ไม่ได้ติดตาม
-settings-routing-virtual_hand_suppressed-note = ระบบจะหยุดส่งข้อมูลแทร็กเกอร์มือเสมือนชั่วคราวสำหรับมือที่ถูกควบคุมโดยระบบสำรองการติดตามคอนโทรลเลอร์ เพื่อป้องกันท่าทางมือซ้ำซ้อนใน SteamVR
+settings-routing-virtual_hand_suppressed-note = การติดตามนิ้วยังทำงานเมื่อระบบสำรองการติดตามคอนโทรลเลอร์ทำงาน หากไม่มีคอนโทรลเลอร์ มือเสมือนต้องใช้ IMU ที่ข้อมือและเซ็นเซอร์ที่นิ้วของมือข้างเดียวกัน
 
 ## SteamVR / Monado output settings
 
@@ -581,7 +580,7 @@ settings-driver-controller_fallback-interpolation_range = ระยะอิน�
 settings-driver-controller_fallback-interpolation_range-description = ระยะทางสูงสุดที่จะใช้การเกลี่ยเพื่อส่งต่อการควบคุม หากกระโดดเกินระยะนี้จะสลับทันที
 settings-driver-controller_fallback-left_hand = คอนโทรลเลอร์ซ้าย
 settings-driver-controller_fallback-right_hand = คอนโทรลเลอร์ขวา
-settings-driver-controller_fallback-virtual_hand_suppressed = กำลังทำงาน; หยุดแทร็กเกอร์มือเสมือนชั่วคราวเพื่อเลี่ยงท่าทางซ้ำซ้อน
+settings-driver-controller_fallback-virtual_hand_suppressed = หยุดแทร็กเกอร์ข้อมือเสมือนชั่วคราวเพื่อเลี่ยงท่าทางซ้ำซ้อน ยังใช้การติดตามนิ้วได้
 settings-driver-controller_fallback-hook-peer_unsupported = ไดรเวอร์ที่เชื่อมต่อไม่รองรับส่วนเสริมระบบสำรองการติดตามคอนโทรลเลอร์ กรุณาเปลี่ยนไปใช้ไดรเวอร์ OpenVR ของ { -app-name } ที่ติดตั้งมาด้วย
 settings-driver-controller_fallback-hook-runtime_unsupported = สถาปัตยกรรมแพลตฟอร์มนี้ไม่รองรับการดักจับท่าทางคอนโทรลเลอร์
 settings-driver-controller_fallback-hook-install_failed = ไม่สามารถติดตั้งฮุกท่าทางคอนโทรลเลอร์ SteamVR ในเซสชันนี้ได้

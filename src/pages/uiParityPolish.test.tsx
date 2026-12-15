@@ -314,6 +314,44 @@ test("TopBar pills, Profile switcher, Keybinds, Profiles, and Bone Routing rende
   expect(app.shows("id:routing-group-legs")).toBe(true);
 });
 
+test("automatic routing confirms a SteamVR hand independently of controller fallback", async () => {
+  const app = await open("../test/fixtures/configuredApp.tsx", { width: 1280, height: 2048, platform: "linux" });
+  const fallback = "label:Enable controller tracking fallback";
+  const left = "label:Left hand, SteamVR / Monado";
+  const right = "label:Right hand, SteamVR / Monado";
+  const confirm = "role:button[Route hands]";
+  const explanation = NativeI18n.format("en", "settings-routing-virtual_hand_suppressed-note");
+
+  await app.press("id:nav-/settings");
+  await app.press("id:settings-nav--settings-driver");
+  await app.waitFor(fallback);
+  const wasEnabled = app.accessibility(fallback)?.checked === "true";
+  if (!wasEnabled) await app.press(fallback);
+  await app.waitUntil(() => app.accessibility(fallback)?.checked === "true");
+
+  await app.press("id:settings-nav--settings-routing");
+  await app.waitFor(`text:${explanation}`);
+  expect(app.accessibility("label:Automatic routing")?.checked).toBe("true");
+  expect(app.accessibility(left)?.checked).toBe("false");
+  await app.press(left);
+  await app.waitFor(confirm);
+  expect(app.shows(`text:${explanation}`)).toBe(true);
+  expect(app.shows("text:Route this hand to SteamVR?")).toBe(true);
+  await app.press(confirm);
+  await app.waitUntil(() => app.accessibility(left)?.checked === "true");
+  expect(app.accessibility(right)?.checked).toBe("false");
+
+  await app.press(left);
+  await app.waitUntil(() => app.accessibility(left)?.checked === "false");
+  await app.press("id:settings-nav--settings-driver");
+  await app.waitFor(fallback);
+  expect(app.accessibility(fallback)?.checked).toBe("true");
+  if (!wasEnabled) {
+    await app.press(fallback);
+    await app.waitUntil(() => app.accessibility(fallback)?.checked === "false");
+  }
+});
+
 test("createLiveProportionsAdapter preserves identical stepMounting references across polls and opens mounting modal stably", async () => {
   const store = createMockStore();
   let status: "WaitingForMovement" | "Recording" | "Done" = "WaitingForMovement";

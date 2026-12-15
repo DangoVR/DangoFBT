@@ -549,12 +549,11 @@ settings-routing-group-toes = Пальці ніг
 settings-routing-row-left_toes = Пальці лівої ноги
 settings-routing-row-right_toes = Пальці правої ноги
 settings-routing-hands-warning = Якщо підключено сумісний контролер, { -app-name } передає дані про відстежувані суглоби пальців. Якщо контролера немає, його місце займає віртуальна кисть.
-
-    <b>Передавати дані цієї кисті до SteamVR?</b>
+settings-routing-hands-question = Передавати дані цієї кисті до SteamVR?
 settings-routing-hands-warning-cancel = Скасувати
 settings-routing-hands-warning-done = Маршрутизувати руки
 settings-routing-skeletal_hands = Щоб відстежувати пальці, увімкніть передавання даних кисті до SteamVR. Сумісні контролери зберігають функції керування й передають дані про суглоби, які не відстежуються.
-settings-routing-virtual_hand_suppressed-note = Вивід віртуального трекера кисті тимчасово призупинено для рук, якими керує резервне відстеження контролерів, щоб уникнути дублювання поз рук у SteamVR.
+settings-routing-virtual_hand_suppressed-note = Під час резервного відстеження контролера пальці й далі відстежуються. Без контролера віртуальній кисті потрібні IMU на зап’ясті й датчик на пальці тієї самої руки.
 
 ## SteamVR / Monado output settings
 
@@ -593,7 +592,7 @@ settings-driver-controller_fallback-interpolation_range = Діапазон ін�
 settings-driver-controller_fallback-interpolation_range-description = Максимальна відстань, на якій застосовується плавне змішування під час передачі. Стрибки, більші за це значення, перемикаються миттєво.
 settings-driver-controller_fallback-left_hand = Лівий контролер
 settings-driver-controller_fallback-right_hand = Правий контролер
-settings-driver-controller_fallback-virtual_hand_suppressed = Активно; віртуальний трекер кисті призупинено для уникнення дублювання поз.
+settings-driver-controller_fallback-virtual_hand_suppressed = Віртуальний трекер зап’ястя призупинено, щоб уникнути дублювання поз. Відстеження пальців доступне.
 settings-driver-controller_fallback-hook-peer_unsupported = Підключений драйвер не підтримує розширення резервного відстеження контролерів. Перемкніться на вбудований драйвер OpenVR { -app-name }.
 settings-driver-controller_fallback-hook-runtime_unsupported = Перехоплення пози контролера не підтримується на архітектурі цієї платформи.
 settings-driver-controller_fallback-hook-install_failed = Не вдалося встановити перехоплювач пози контролера SteamVR у цьому сеансі.

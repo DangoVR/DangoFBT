@@ -550,12 +550,11 @@ settings-routing-group-toes = Prsty u nohou
 settings-routing-row-left_toes = Prsty levé nohy
 settings-routing-row-right_toes = Prsty pravé nohy
 settings-routing-hands-warning = Když je připojen kompatibilní ovladač, { -app-name } dodává data o sledovaných kloubech prstů. Bez ovladače se místo něj použije virtuální ruka.
-
-    <b>Směrovat data této ruky do SteamVR?</b>
+settings-routing-hands-question = Směrovat data této ruky do SteamVR?
 settings-routing-hands-warning-cancel = Zrušit
 settings-routing-hands-warning-done = Směrovat ruce
 settings-routing-skeletal_hands = Pro sledování prstů směrujte data ruky do SteamVR. Ovládací prvky kompatibilního ovladače zůstanou funkční a ovladač dodá data o nesledovaných kloubech.
-settings-routing-virtual_hand_suppressed-note = Výstup virtuálního trackeru ruky je dočasně pozastaven u rukou spravovaných záložním sledováním ovladačů, aby se předešlo duplicitním pózám rukou ve SteamVR.
+settings-routing-virtual_hand_suppressed-note = Při záložním sledování ovladače dál funguje sledování prstů. Bez ovladače potřebuje virtuální ruka IMU na zápěstí a snímač na prstu téže ruky.
 
 ## SteamVR / Monado output settings
 
@@ -594,7 +593,7 @@ settings-driver-controller_fallback-interpolation_range = Rozsah interpolace
 settings-driver-controller_fallback-interpolation_range-description = Maximální vzdálenost, v níž se uplatňuje plynulé prolínání při předání. Větší skoky se přepnou okamžitě.
 settings-driver-controller_fallback-left_hand = Levý ovladač
 settings-driver-controller_fallback-right_hand = Pravý ovladač
-settings-driver-controller_fallback-virtual_hand_suppressed = Aktivní; virtuální tracker ruky pozastaven, aby nedocházelo k duplicitním pózám.
+settings-driver-controller_fallback-virtual_hand_suppressed = Virtuální tracker zápěstí je pozastaven, aby se poloha nehlásila dvakrát. Sledování prstů je k dispozici.
 settings-driver-controller_fallback-hook-peer_unsupported = Připojený ovladač nepodporuje rozšíření záložního sledování ovladačů. Přepněte na integrovaný ovladač OpenVR { -app-name }.
 settings-driver-controller_fallback-hook-runtime_unsupported = Zachytávání pózy ovladače není na architektuře této platformy podporováno.
 settings-driver-controller_fallback-hook-install_failed = V této relaci se nepodařilo nainstalovat zachytávač pózy ovladače SteamVR.

@@ -262,7 +262,6 @@ function MatrixCell(props: {
   output: (typeof ROUTING_OUTPUTS)[number];
   matrix: RoutingMatrix;
   automatic: boolean;
-  fallbackActive: boolean;
   disabled: boolean;
   t: Translate;
   onChange: (bones: readonly Bone[], output: RoutingOutput, checked: boolean) => void;
@@ -276,7 +275,6 @@ function MatrixCell(props: {
   const on = computed(() => count("on"));
   const routed = () => on() + required() > 0;
   const overridable = () => isDriverHandOverridable(props.row, props.output.id);
-  const blockedByFallback = () => props.fallbackActive && overridable() && !routed();
   const label = () => `${props.t(props.row.labelKey)}, ${props.t(props.output.labelKey)}`;
 
   return (
@@ -300,7 +298,7 @@ function MatrixCell(props: {
               checked={off() === 0 && routed()}
               indeterminate={off() > 0 && on() + required() > 0}
               accessibilityLabel={label()}
-              disabled={props.disabled || blockedByFallback()}
+              disabled={props.disabled}
               onChange={({ checked }) => props.onChange(writable(), props.output.id, checked)}
             />
           </If>
@@ -352,7 +350,6 @@ export function RoutingSettings(props: SettingsFormProps) {
     const isHands = output === "driver" && bones.every((b) => b === "LeftHand" || b === "RightHand");
     if (automatic() && !isHands) return;
     if (enabled && isHands) {
-      if (fallbackActive()) return;
       pendingHands.set({ bones, output });
       return;
     }
@@ -457,13 +454,7 @@ export function RoutingSettings(props: SettingsFormProps) {
         details={(
           <View class="gap-1.5">
             <RoutingLegend automatic={automatic()} t={t} />
-            <If
-              when={Boolean(
-                fallbackActive()
-                || props.settings?.driverFallbackStatus?.()?.left.virtualHandSuppressed
-                || props.settings?.driverFallbackStatus?.()?.right.virtualHandSuppressed,
-              )}
-            >
+            <If when={capabilities.steamvr && fallbackActive()}>
               <Text class="text-(length:--type-xs) text-muted-foreground">
                 {t("settings-routing-virtual_hand_suppressed-note")}
               </Text>
@@ -530,7 +521,6 @@ export function RoutingSettings(props: SettingsFormProps) {
                                       output={output()}
                                       matrix={matrix()}
                                       automatic={automatic()}
-                                      fallbackActive={fallbackActive()}
                                       onChange={change}
                                       t={t}
                                       disabled={!props.settings?.setRouting || form.pending()}
@@ -559,10 +549,12 @@ export function RoutingSettings(props: SettingsFormProps) {
         accessibilityLabel={t("settings-routing-hands-warning-done")}
         class="max-w-md"
       >
-        <RichLocalizedText
-          class="text-(length:--type-sm) leading-relaxed text-foreground"
-          spans={props.store.tRich("settings-routing-hands-warning")}
-        />
+        <Text class="text-(length:--type-sm) leading-relaxed text-foreground">
+          {fallbackActive() ? t("settings-routing-virtual_hand_suppressed-note") : t("settings-routing-hands-warning")}
+        </Text>
+        <Text class="text-(length:--type-sm) font-semibold text-foreground">
+          {t("settings-routing-hands-question")}
+        </Text>
         <View class="flex-row flex-wrap justify-end gap-2 pt-2">
           <Button
             variant="ghost"

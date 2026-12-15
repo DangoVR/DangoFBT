@@ -542,12 +542,11 @@ settings-routing-group-toes = Dedos de los pies
 settings-routing-row-left_toes = Dedos del pie izquierdo
 settings-routing-row-right_toes = Dedos del pie derecho
 settings-routing-hands-warning = Si hay un control compatible conectado, { -app-name } aporta los datos de las articulaciones de los dedos que se rastrean. Si no hay control, una mano virtual ocupa su lugar.
-
-    <b>¿Enviar los datos de esta mano a SteamVR?</b>
+settings-routing-hands-question = ¿Enviar los datos de esta mano a SteamVR?
 settings-routing-hands-warning-cancel = Cancelar
 settings-routing-hands-warning-done = Enrutar manos
 settings-routing-skeletal_hands = Para seguir los dedos, envía los datos de la mano a SteamVR. Los controles compatibles siguen funcionando y aportan datos de las articulaciones que no se rastrean.
-settings-routing-virtual_hand_suppressed-note = La salida del rastreador de mano virtual se pausa temporalmente en las manos administradas por el respaldo de seguimiento de controles para evitar poses de mano duplicadas en SteamVR.
+settings-routing-virtual_hand_suppressed-note = El seguimiento de los dedos continúa durante el seguimiento de respaldo del control. Sin control, la mano virtual necesita una IMU en la muñeca y un sensor en un dedo de la misma mano.
 
 ## SteamVR / Monado output settings
 
@@ -586,7 +585,7 @@ settings-driver-controller_fallback-interpolation_range = Rango de interpolació
 settings-driver-controller_fallback-interpolation_range-description = Distancia máxima sobre la cual se aplica el suavizado de transición. Los saltos mayores cambian de golpe al instante.
 settings-driver-controller_fallback-left_hand = Control izquierdo
 settings-driver-controller_fallback-right_hand = Control derecho
-settings-driver-controller_fallback-virtual_hand_suppressed = Activo; rastreador de mano virtual pausado para evitar poses duplicadas.
+settings-driver-controller_fallback-virtual_hand_suppressed = El rastreador virtual de la muñeca está en pausa para evitar poses duplicadas. El seguimiento de los dedos sigue disponible.
 settings-driver-controller_fallback-hook-peer_unsupported = El controlador conectado no admite las extensiones de respaldo de seguimiento de controles. Cambia al controlador OpenVR de { -app-name } integrado.
 settings-driver-controller_fallback-hook-runtime_unsupported = La interceptación de poses de controles no es compatible con esta arquitectura de plataforma.
 settings-driver-controller_fallback-hook-install_failed = No se pudo instalar el hook de pose de control de SteamVR en esta sesión.

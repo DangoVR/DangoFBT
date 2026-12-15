@@ -542,12 +542,11 @@ settings-routing-group-toes = בהונות
 settings-routing-row-left_toes = בהונות רגל שמאל
 settings-routing-row-right_toes = בהונות רגל ימין
 settings-routing-hands-warning = כשמחובר בקר תואם, { -app-name } מספק נתונים על מפרקי האצבעות שבמעקב. אם אין בקר, יד וירטואלית תופסת את מקומו.
-
-    <b>לנתב את נתוני היד הזו ל-SteamVR?</b>
+settings-routing-hands-question = לנתב את נתוני היד הזו ל-SteamVR?
 settings-routing-hands-warning-cancel = ביטול
 settings-routing-hands-warning-done = נתב ידיים
 settings-routing-skeletal_hands = למעקב אחר האצבעות, נתבו את נתוני היד ל-SteamVR. אמצעי השליטה בבקר תואם ממשיכים לפעול, והבקר מספק נתונים על המפרקים שאינם במעקב.
-settings-routing-virtual_hand_suppressed-note = פלט עוקב היד הווירטואלי מושהה זמנית בידיים המנוהלות על ידי גיבוי מעקב הבקרים כדי למנוע תנוחות יד כפולות ב-SteamVR.
+settings-routing-virtual_hand_suppressed-note = מעקב האצבעות נמשך גם במצב גיבוי למעקב אחר הבקר. ללא בקר, יד וירטואלית דורשת IMU על פרק כף היד וחיישן על אצבע של אותה יד.
 
 ## SteamVR / Monado output settings
 
@@ -586,7 +585,7 @@ settings-driver-controller_fallback-interpolation_range = טווח אינטרפ�
 settings-driver-controller_fallback-interpolation_range-description = המרחק המרבי שעל פניו מוחל מיזוג המעבר. קפיצות גדולות יותר מערך זה עוברות מיידית.
 settings-driver-controller_fallback-left_hand = בקר שמאלי
 settings-driver-controller_fallback-right_hand = בקר ימני
-settings-driver-controller_fallback-virtual_hand_suppressed = פעיל; עוקב היד הווירטואלי מושהה כדי למנוע תנוחות כפולות.
+settings-driver-controller_fallback-virtual_hand_suppressed = המעקב הווירטואלי אחר פרק כף היד מושהה כדי למנוע כפילות. מעקב האצבעות עדיין זמין.
 settings-driver-controller_fallback-hook-peer_unsupported = מנהל ההתקן המחובר אינו תומך בהרחבות גיבוי מעקב בקרים. עבור למנהל ההתקן המובנה של { -app-name } ל-OpenVR.
 settings-driver-controller_fallback-hook-runtime_unsupported = יירוט תנוחת בקר אינו נתמך בארכיטקטורת פלטפורמה זו.
 settings-driver-controller_fallback-hook-install_failed = לא ניתן להתקין את וו תנוחת הבקר של SteamVR בהפעלה זו.

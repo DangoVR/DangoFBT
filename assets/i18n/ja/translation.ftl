@@ -519,12 +519,11 @@ settings-routing-group-toes = 足指
 settings-routing-row-left_toes = 左足の指
 settings-routing-row-right_toes = 右足の指
 settings-routing-hands-warning = 対応コントローラーの接続時は、トラッキング中の指の関節データを { -app-name } が提供します。コントローラーが接続されていない場合は、代わりに仮想の手を使用します。
-
-    <b>この手を SteamVR にルーティングしますか？</b>
+settings-routing-hands-question = この手を SteamVR にルーティングしますか？
 settings-routing-hands-warning-cancel = キャンセル
 settings-routing-hands-warning-done = 手をルーティング
 settings-routing-skeletal_hands = 指をトラッキングするには、対象の手を SteamVR にルーティングしてください。対応コントローラーは引き続き操作でき、トラッキングしていない関節のデータを補います。
-settings-routing-virtual_hand_suppressed-note = SteamVR での手のポーズ重複を防ぐため、コントローラートラッキングフォールバックが管理している手の仮想ハンドトラッカー出力は一時停止されます。
+settings-routing-virtual_hand_suppressed-note = コントローラーのトラッキングがフォールバックに切り替わっても、指のトラッキングは続きます。コントローラーがない場合、仮想ハンドには同じ手の手首の IMU と指のセンサーが必要です。
 
 ## SteamVR / Monado output settings
 
@@ -563,7 +562,7 @@ settings-driver-controller_fallback-interpolation_range = 補間範囲
 settings-driver-controller_fallback-interpolation_range-description = 引き継ぎ時のブレンドを適用する最大距離。これを超える急激な変化は即座に切り替わります。
 settings-driver-controller_fallback-left_hand = 左コントローラー
 settings-driver-controller_fallback-right_hand = 右コントローラー
-settings-driver-controller_fallback-virtual_hand_suppressed = 有効。ポーズの重複を避けるため仮想ハンドトラッカーを一時停止しています。
+settings-driver-controller_fallback-virtual_hand_suppressed = 姿勢の重複を防ぐため、手首の仮想トラッカーを一時停止しています。指のトラッキングは利用できます。
 settings-driver-controller_fallback-hook-peer_unsupported = 接続中のドライバーはコントローラートラッキングフォールバック拡張に対応していません。同梱の { -app-name } OpenVR ドライバーに切り替えてください。
 settings-driver-controller_fallback-hook-runtime_unsupported = このプラットフォームアーキテクチャではコントローラーポーズのインターセプトに対応していません。
 settings-driver-controller_fallback-hook-install_failed = この SteamVR セッションにコントローラーポーズフックをインストールできませんでした。

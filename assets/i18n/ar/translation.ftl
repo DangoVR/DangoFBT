@@ -545,12 +545,11 @@ settings-routing-group-toes = أصابع القدم
 settings-routing-row-left_toes = أصابع القدم اليسرى
 settings-routing-row-right_toes = أصابع القدم اليمنى
 settings-routing-hands-warning = عند توصيل وحدة تحكم متوافقة، يوفّر { -app-name } بيانات مفاصل الأصابع المتتبّعة. إذا لم تكن هناك وحدة تحكم متصلة، تحلّ يد افتراضية محلّها.
-
-    <b>هل تريد توجيه بيانات هذه اليد إلى SteamVR؟</b>
+settings-routing-hands-question = هل تريد توجيه بيانات هذه اليد إلى SteamVR؟
 settings-routing-hands-warning-cancel = إلغاء
 settings-routing-hands-warning-done = توجيه اليدين
 settings-routing-skeletal_hands = لتتبّع الأصابع، وجّه بيانات اليد إلى SteamVR. تظل عناصر التحكم في وحدة التحكم المتوافقة فعّالة، وتوفّر الوحدة بيانات المفاصل غير المتتبّعة.
-settings-routing-virtual_hand_suppressed-note = يتم إيقاف مخرجات متتبع اليد الافتراضي مؤقتاً لليدين اللتين يديرهما التتبع الاحتياطي لوحدة التحكم لتجنب تكرار وضعيات اليد في SteamVR.
+settings-routing-virtual_hand_suppressed-note = يستمر تتبّع الأصابع أثناء التتبّع الاحتياطي لوحدة التحكم. عند فصلها، تحتاج اليد الافتراضية إلى وحدة IMU على المعصم ومستشعر إصبع في اليد نفسها.
 
 ## SteamVR / Monado output settings
 
@@ -589,7 +588,7 @@ settings-driver-controller_fallback-interpolation_range = نطاق الاستي�
 settings-driver-controller_fallback-interpolation_range-description = أقصى مسافة يُطبق عبرها الدمج السلس للتسليم. القفزات الأكبر من هذا الحد تنتقل فوراً.
 settings-driver-controller_fallback-left_hand = وحدة التحكم اليسرى
 settings-driver-controller_fallback-right_hand = وحدة التحكم اليمنى
-settings-driver-controller_fallback-virtual_hand_suppressed = نشط؛ تم إيقاف متتبع اليد الافتراضي مؤقتاً لتجنب تكرار الوضعيات.
+settings-driver-controller_fallback-virtual_hand_suppressed = تم إيقاف متتبّع المعصم الافتراضي لتجنّب التكرار. يظل تتبّع الأصابع متاحًا.
 settings-driver-controller_fallback-hook-peer_unsupported = برنامج التشغيل المتصل لا يدعم إضافات التتبع الاحتياطي لوحدة التحكم. بدّل إلى برنامج تشغيل OpenVR المدمج من { -app-name }.
 settings-driver-controller_fallback-hook-runtime_unsupported = اعتراض وضعية وحدة التحكم غير مدعوم على معمارية هذه المنصة.
 settings-driver-controller_fallback-hook-install_failed = تعذر تثبيت خطاف وضعية وحدة تحكم SteamVR في هذه الجلسة.

@@ -542,12 +542,11 @@ settings-routing-group-toes = Varbad
 settings-routing-row-left_toes = Vasaku jala varbad
 settings-routing-row-right_toes = Parema jala varbad
 settings-routing-hands-warning = Kui ühendatud on ühilduv kontroller, edastab { -app-name } jälgitavate sõrmeliigeste andmed. Kui kontrollerit pole, kasutatakse selle asemel virtuaalset kätt.
-
-    <b>Kas suunata selle käe andmed SteamVR-i?</b>
+settings-routing-hands-question = Kas suunata selle käe andmed SteamVR-i?
 settings-routing-hands-warning-cancel = Tühista
 settings-routing-hands-warning-done = Suuna käed
 settings-routing-skeletal_hands = Sõrmede jälgimiseks suuna käe andmed SteamVR-i. Ühilduva kontrolleri juhtnupud töötavad edasi ja kontroller edastab andmed nende liigeste kohta, mida ei jälgita.
-settings-routing-virtual_hand_suppressed-note = Virtuaalse käejälgija väljund peatatakse ajutiselt kätel, mida haldab Kontrolleri jälgimise varurežiim, et vältida SteamVR-is topelt käeasendeid.
+settings-routing-virtual_hand_suppressed-note = Sõrmede jälgimine jätkub ka kontrolleri jälgimise varurežiimis. Ilma kontrollerita vajab virtuaalne käsi samal käel randme IMU-d ja sõrmeandurit.
 
 ## SteamVR / Monado output settings
 
@@ -586,7 +585,7 @@ settings-driver-controller_fallback-interpolation_range = Interpoleerimisvahemik
 settings-driver-controller_fallback-interpolation_range-description = Maksimaalne kaugus, mille ulatuses üleandmise sulandamist rakendatakse. Sellest suuremad hüpped lülituvad kohe ümber.
 settings-driver-controller_fallback-left_hand = Vasak kontroller
 settings-driver-controller_fallback-right_hand = Parem kontroller
-settings-driver-controller_fallback-virtual_hand_suppressed = Aktiivne; virtuaalne käejälgija on topeltasendite vältimiseks peatatud.
+settings-driver-controller_fallback-virtual_hand_suppressed = Virtuaalne randmejälgija on topeltasendite vältimiseks peatatud. Sõrmede jälgimine on endiselt saadaval.
 settings-driver-controller_fallback-hook-peer_unsupported = Ühendatud draiver ei toeta Kontrolleri jälgimise varurežiimi laiendusi. Lülitu komplektis olevale { -app-name } OpenVR-draiverile.
 settings-driver-controller_fallback-hook-runtime_unsupported = Kontrolleri asendi püüdmine pole sellel platvormiarhitektuuril toetatud.
 settings-driver-controller_fallback-hook-install_failed = SteamVR-kontrolleri asendi haaki ei õnnestunud selles seansis paigaldada.

@@ -539,12 +539,11 @@ settings-routing-group-toes = 腳趾
 settings-routing-row-left_toes = 左腳腳趾
 settings-routing-row-right_toes = 右腳腳趾
 settings-routing-hands-warning = 連接相容的控制器時，{ -app-name } 會提供已追蹤的手指關節資料。未連接控制器時，SteamVR 會改用虛擬手。
-
-    <b>要將這隻手的資料傳送至 SteamVR 嗎？</b>
+settings-routing-hands-question = 要將這隻手的資料傳送至 SteamVR 嗎？
 settings-routing-hands-warning-cancel = 取消
 settings-routing-hands-warning-done = 路由手部追蹤器
 settings-routing-skeletal_hands = 將這隻手的資料傳送至 SteamVR 以追蹤手指。相容的控制器仍可正常操作，並為未追蹤的關節提供資料。
-settings-routing-virtual_hand_suppressed-note = 控制器追蹤回退接管期間，對應手部的虛擬手部追蹤器輸出會暫時停用，以避免 SteamVR 中出現重複手部姿態。
+settings-routing-virtual_hand_suppressed-note = 控制器追蹤回退時，手指追蹤仍可用。控制器中斷連線後，需要同側的手腕 IMU 和至少一個手指感測器才能啟用虛擬手。
 
 ## SteamVR / Monado output settings
 
@@ -583,7 +582,7 @@ settings-driver-controller_fallback-interpolation_range = 插值範圍
 settings-driver-controller_fallback-interpolation_range-description = 套用交接平滑混合的最大距離；超過此距離的跳變會立即切換。
 settings-driver-controller_fallback-left_hand = 左控制器
 settings-driver-controller_fallback-right_hand = 右控制器
-settings-driver-controller_fallback-virtual_hand_suppressed = 運作中；已暫停虛擬手部追蹤器以避免重複姿態。
+settings-driver-controller_fallback-virtual_hand_suppressed = 已暫停虛擬手腕追蹤器，避免重複輸出。手指追蹤仍可用。
 settings-driver-controller_fallback-hook-peer_unsupported = 目前連線的驅動程式不支援控制器追蹤回退擴充功能。請切換至內建的 { -app-name } OpenVR 驅動程式。
 settings-driver-controller_fallback-hook-runtime_unsupported = 此平台架構不支援控制器姿態攔截功能。
 settings-driver-controller_fallback-hook-install_failed = 無法在目前的 SteamVR 工作階段中安裝控制器姿態掛鉤。

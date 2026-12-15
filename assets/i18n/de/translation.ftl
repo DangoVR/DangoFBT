@@ -540,12 +540,11 @@ settings-routing-group-toes = Zehen
 settings-routing-row-left_toes = Linke Zehen
 settings-routing-row-right_toes = Rechte Zehen
 settings-routing-hands-warning = Ist ein kompatibler Controller verbunden, liefert { -app-name } die Daten der erfassten Fingergelenke. Ohne Controller kommt stattdessen eine virtuelle Hand zum Einsatz.
-
-    <b>Diese Hand an SteamVR weiterleiten?</b>
+settings-routing-hands-question = Diese Hand an SteamVR weiterleiten?
 settings-routing-hands-warning-cancel = Abbruch
 settings-routing-hands-warning-done = Hände weiterleiten
 settings-routing-skeletal_hands = Leiten Sie die Hand für das Fingertracking an SteamVR weiter. Kompatible Controller bleiben bedienbar und liefern Daten für nicht erfasste Gelenke.
-settings-routing-virtual_hand_suppressed-note = Die Ausgabe des virtuellen Hand-Trackers wird bei Händen, die vom Controller-Tracking-Fallback verwaltet werden, vorübergehend pausiert, um doppelte Handposen in SteamVR zu vermeiden.
+settings-routing-virtual_hand_suppressed-note = Beim Controller-Tracking-Fallback bleibt das Fingertracking aktiv. Ohne Controller braucht die virtuelle Hand eine IMU am Handgelenk und einen Fingersensor an derselben Hand.
 
 ## SteamVR / Monado output settings
 
@@ -584,7 +583,7 @@ settings-driver-controller_fallback-interpolation_range = Interpolationsbereich
 settings-driver-controller_fallback-interpolation_range-description = Maximaler Abstand, über den eine weiche Übergabe angewendet wird. Größere Sprünge wechseln sofort.
 settings-driver-controller_fallback-left_hand = Linker Controller
 settings-driver-controller_fallback-right_hand = Rechter Controller
-settings-driver-controller_fallback-virtual_hand_suppressed = Aktiv; virtueller Hand-Tracker pausiert, um doppelte Posen zu vermeiden.
+settings-driver-controller_fallback-virtual_hand_suppressed = Der virtuelle Handgelenk-Tracker pausiert, um doppelte Posen zu vermeiden. Fingertracking bleibt verfügbar.
 settings-driver-controller_fallback-hook-peer_unsupported = Der verbundene Treiber unterstützt keine Erweiterungen für das Controller-Tracking-Fallback. Wechsle zum mitgelieferten OpenVR-Treiber von { -app-name }.
 settings-driver-controller_fallback-hook-runtime_unsupported = Das Abfangen der Controller-Pose wird auf dieser Plattformarchitektur nicht unterstützt.
 settings-driver-controller_fallback-hook-install_failed = Der SteamVR-Controller-Posen-Hook konnte in dieser Sitzung nicht installiert werden.

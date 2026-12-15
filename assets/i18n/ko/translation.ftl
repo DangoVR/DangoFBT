@@ -538,12 +538,11 @@ settings-routing-group-toes = 발가락
 settings-routing-row-left_toes = 왼발 발가락
 settings-routing-row-right_toes = 오른발 발가락
 settings-routing-hands-warning = 호환 컨트롤러가 연결되어 있으면 { -app-name }에서 트래킹 중인 손가락 관절의 데이터를 제공합니다. 컨트롤러가 없으면 대신 가상 손을 사용합니다.
-
-    <b>이 손을 SteamVR로 라우팅할까요?</b>
+settings-routing-hands-question = 이 손을 SteamVR로 라우팅할까요?
 settings-routing-hands-warning-cancel = 취소
 settings-routing-hands-warning-done = 손 라우팅
 settings-routing-skeletal_hands = 손가락을 트래킹하려면 해당 손을 SteamVR로 라우팅하세요. 호환 컨트롤러는 기존 조작 기능을 유지하고 트래킹되지 않는 관절의 데이터를 제공합니다.
-settings-routing-virtual_hand_suppressed-note = SteamVR에서 손 포즈가 중복되는 것을 방지하기 위해, 컨트롤러 트래킹 폴백이 관리하는 손의 가상 손 트래커 출력이 일시 중단됩니다.
+settings-routing-virtual_hand_suppressed-note = 컨트롤러 트래킹 폴백 중에도 손가락 트래킹은 계속됩니다. 컨트롤러 없이 가상 손을 사용하려면 같은 손에 손목 IMU와 손가락 센서가 필요합니다.
 
 ## SteamVR / Monado output settings
 
@@ -582,7 +581,7 @@ settings-driver-controller_fallback-interpolation_range = 보간 범위
 settings-driver-controller_fallback-interpolation_range-description = 전환 블렌딩이 적용되는 최대 거리입니다. 이보다 큰 급격한 변화는 즉시 전환됩니다.
 settings-driver-controller_fallback-left_hand = 왼쪽 컨트롤러
 settings-driver-controller_fallback-right_hand = 오른쪽 컨트롤러
-settings-driver-controller_fallback-virtual_hand_suppressed = 활성화됨; 포즈 중복을 막기 위해 가상 손 트래커가 일시 중지되었습니다.
+settings-driver-controller_fallback-virtual_hand_suppressed = 포즈 중복을 막기 위해 가상 손목 트래커를 일시 중지했습니다. 손가락 트래킹은 계속 사용할 수 있습니다.
 settings-driver-controller_fallback-hook-peer_unsupported = 연결된 드라이버가 컨트롤러 트래킹 폴백 확장을 지원하지 않습니다. 기본 제공되는 { -app-name } OpenVR 드라이버로 전환하세요.
 settings-driver-controller_fallback-hook-runtime_unsupported = 이 플랫폼 아키텍처에서는 컨트롤러 포즈 가로채기가 지원되지 않습니다.
 settings-driver-controller_fallback-hook-install_failed = 이 SteamVR 세션에 컨트롤러 포즈 후크를 설치할 수 없습니다.

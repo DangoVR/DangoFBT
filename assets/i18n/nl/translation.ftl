@@ -540,12 +540,11 @@ settings-routing-group-toes = Tenen
 settings-routing-row-left_toes = Linkertenen
 settings-routing-row-right_toes = Rechtertenen
 settings-routing-hands-warning = Als er een compatibele controller is verbonden, levert { -app-name } gegevens voor de vingergewrichten die worden gevolgd. Zonder controller neemt een virtuele hand zijn plaats in.
-
-    <b>De gegevens van deze hand naar SteamVR sturen?</b>
+settings-routing-hands-question = De gegevens van deze hand naar SteamVR sturen?
 settings-routing-hands-warning-cancel = Annuleren
 settings-routing-hands-warning-done = Handen routeren
 settings-routing-skeletal_hands = Stuur de handgegevens naar SteamVR om de vingers te volgen. Compatibele controllers blijven bedienbaar en leveren gegevens voor gewrichten die niet worden gevolgd.
-settings-routing-virtual_hand_suppressed-note = Uitvoer van de virtuele handtracker is tijdelijk gepauzeerd voor handen die worden beheerd door controllertracking-terugval om dubbele handposes in SteamVR te voorkomen.
+settings-routing-virtual_hand_suppressed-note = Vingertracking blijft werken als de reservetracking van de controller het overneemt. Zonder controller heeft een virtuele hand een pols-IMU en een vingersensor aan dezelfde hand nodig.
 
 ## SteamVR / Monado output settings
 
@@ -584,7 +583,7 @@ settings-driver-controller_fallback-interpolation_range = Interpolatiebereik
 settings-driver-controller_fallback-interpolation_range-description = Maximale afstand waarover vloeiende overdrachtsmenging wordt toegepast. Grotere sprongen verspringen direct.
 settings-driver-controller_fallback-left_hand = Linkercontroller
 settings-driver-controller_fallback-right_hand = Rechtercontroller
-settings-driver-controller_fallback-virtual_hand_suppressed = Actief; virtuele handtracker gepauzeerd om dubbele poses te voorkomen.
+settings-driver-controller_fallback-virtual_hand_suppressed = De virtuele polstracker is gepauzeerd om dubbele poses te voorkomen. Vingertracking blijft beschikbaar.
 settings-driver-controller_fallback-hook-peer_unsupported = Het verbonden stuurprogramma ondersteunt geen extensies voor controllertracking-terugval. Schakel over naar het meegeleverde { -app-name } OpenVR-stuurprogramma.
 settings-driver-controller_fallback-hook-runtime_unsupported = Het onderscheppen van controllerposes wordt niet ondersteund op deze platformarchitectuur.
 settings-driver-controller_fallback-hook-install_failed = Kan de SteamVR-controllerpose-hook niet installeren in deze sessie.
