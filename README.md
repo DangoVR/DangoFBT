@@ -12,7 +12,7 @@ An open-source full-body VR tracking server inspired by [`SlimeVR/SlimeVR-Server
 
 ## Key Properties
 
-- **Single-process desktop & mobile app**: NSH views talk in-process to `dangofbt-host` through `ext/dangofbt-native`. Windows and Linux are primary desktop targets; macOS builds, tests, and packages on Apple silicon; `scripts/package-android.ps1` builds an Android APK (`dev.dangovr.dangofbt`) for `arm64-v8a` and `x86_64`.
+- **Single-process desktop & mobile app**: NSH views talk in-process to `dangofbt-host` through `ext/dangofbt-native`. Windows and Linux are primary desktop targets. Apple silicon verification is pending for NSH v0.10.0. `scripts/package-android.ps1` builds an Android APK (`dev.dangovr.dangofbt`) for `arm64-v8a` and `x86_64`.
 - **Rust tracking and device I/O**: Wi-Fi UDP (`6969`), discovery (`35903`), SlimeNRF USB HID (`0x1209:0x7690`/`0x7692`, v2/v3), serial console, local `.bin` ESP OTA (`8266`), a 500 Hz 61-bone FK/CCD-IK solver, 6-axis Continuous Calibration, VRChat OSC/OSCQuery (`9000`/`9001`), VMC (`39539`/`39540`), and BVH recording.
 - **Dual-IPC & Dual-WS ecosystem compatibility**:
   - **Desktop IPC (`AF_UNIX`)**: The bundled `dangofbt` OpenVR tracker driver and existing SlimeVR/Monado clients can connect to `DangoFBTRpc` or the optional `SlimeVRRpc` compatibility listener (`DANGOFBT_DISABLE_SLIMEVR_IPC_COMPAT=1` disables it). SteamVR controller shortcuts run inside DangoFBT and send commands directly to the engine.
@@ -28,7 +28,7 @@ An open-source full-body VR tracking server inspired by [`SlimeVR/SlimeVR-Server
 
 Install the local bundle with `flatpak install --user ./DangoFBT.flatpak`, then run `flatpak run dev.dangovr.DangoFBT`. The app uses GNOME 51, stores settings under `~/.var/app/dev.dangovr.DangoFBT/config/dangofbt` (automatically migrating legacy `io.slimevr_rust.SlimeVR` / `slimevr-rust` config read-only on first run), and requests device access for HID receivers and serial trackers.
 
-Linux packaging requires `woff2_decompress` (the `woff2` package) to prepare the headset fonts. For Flatpak, install `org.gnome.Platform//51` from Flathub and run `scripts/package.sh --target linux --format flatpak`. Both the `.flatpak` and `.tar.gz` are written to `.nsh/out/`.
+To build the app, install the prebuilt [NSH v0.10.0 CLI](https://github.com/longbridge/nsh/releases/tag/v0.10.0). `nsh --version` should print `nsh 0.10.0 (138a434)`. Linux packaging also requires `woff2_decompress` (the `woff2` package) to prepare the headset fonts. For Flatpak, install `org.gnome.Platform//51` from Flathub and run `scripts/package.sh --target linux --format flatpak`. Both the `.flatpak` and `.tar.gz` are written to `.nsh/out/`.
 
 Run SteamVR once, then launch DangoFBT. It registers the `dangofbt` driver (and cleans up any legacy Flatpak-owned `slimevr_rust` registration) for [native and Flatpak Steam](docs/STEAMVR.md#flatpak-on-linux). Use **Settings → Maintenance → Unregister** to stop automatic registration. USB access also requires the [udev rules](packaging/linux/99-dangofbt.rules) on the host.
 
