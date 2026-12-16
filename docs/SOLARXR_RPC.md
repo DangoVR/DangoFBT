@@ -19,11 +19,13 @@ Both desktop IPC (`AF_UNIX` primary `DangoFBTRpc` + optional non-fatal compatibi
    - Under Steam Pressure Vessel (`PRESSURE_VESSEL_RUNTIME` set): `$XDG_DATA_HOME/dev.slimevr.SlimeVR` or `$HOME/.local/share/dev.slimevr.SlimeVR`.
    - Otherwise `$XDG_RUNTIME_DIR` if set and non-empty.
    - Fallback when neither is set: `std::env::temp_dir()` (`/tmp`).
+   - The host also listens on the Linux abstract socket `@DangoFBTRpc-<effective UID>` so Steam Pressure Vessel can reach it across mount namespaces. Both peers check the other process’s UID. If the name is occupied, file sockets still work.
+   - The bundled driver tries `DangoFBTRpc` file paths first, then the abstract socket, then `SlimeVRRpc` file paths. An explicit socket directory disables abstract IPC on both sides. An explicit driver socket path is tried alone.
 4. **Other Unix**: `$XDG_RUNTIME_DIR`, falling back to `config_dir`.
 
 ## Wire Versions
 
-- **Rewrite** (`WireVersion::Rewrite`, `solarxr-protocol` `77cabf5`): Primary schema for desktop IPC, driver sessions, bone routing, reset cancellation, and telemetry.
+- **Rewrite** (`WireVersion::Rewrite`, `solarxr-protocol` `ab3d73e`): Primary schema for desktop IPC, driver sessions, bone routing, reset cancellation, and telemetry.
 - **Legacy** (`WireVersion::Legacy`, SlimeVR v21 `00c38a6`): Supported for backwards-compatible RPC and data-feed clients.
 
 ## Supported Client RPCs
@@ -79,9 +81,15 @@ A shared `DriverRegistry` spans all `AF_UNIX` and WebSocket driver sessions in a
 - Each registered `hardware_identifier` is owned exclusively by the claiming driver session; another driver session attempting to claim the same `hardware_identifier` receives `AddTrackerStatus::Error`.
 - Closing or dropping a driver session releases its driver name and all owned hardware IDs.
 
+### Tracker acceleration and pose timing
+
+`UpdateTrackerPosition` (`8`) accepts the standard inline `linear_acceleration` (`Vec3f`, slot 5) without a handshake extension. A finite vector in m/s² takes precedence over the estimate from `linear_velocity`. The bundled OpenVR driver supplies velocity, so the host estimates acceleration for it.
+
+Desktop peers negotiate `DRIVER_EXT_POSE_TIME_V2` (`1 << 5`) to send `retrieved_at_ns` and `reference_generation` as a pair of aligned `u64` fields in slots 6 and 7. A partial pair is invalid. Without negotiation or when both fields are absent, the host uses receive time. Bit 1 is retired because the v1 timestamp occupied slot 5.
+
 ### Negotiated `EXT_FALLBACK_V1` Extension (Desktop IPC)
 
-Over desktop `AF_UNIX` (`DangoFBTRpc` / `SlimeVRRpc`), the bundled `dangofbt` OpenVR driver and `dangofbt-host` negotiate `EXT_FALLBACK_V1` (`DANGOFBT_EXTENSION_NAMESPACE = 0x4447_4642` / `"DGFB"`, `flag = 1 << 0`) via trailing slots on `HandshakeRequest` (`2`) and `HandshakeResponse` (`3`). Both sides cross-negotiate transparently with legacy `SLIMEVR_RUST_EXTENSION_NAMESPACE` (`0x534C_5253` / `"SLRS"`) peers so older and newer drivers interoperate cleanly:
+Over desktop `AF_UNIX` (`DangoFBTRpc` / `SlimeVRRpc`), the bundled `dangofbt` OpenVR driver and `dangofbt-host` negotiate `EXT_FALLBACK_V1` (`DANGOFBT_EXTENSION_NAMESPACE = 0x4447_4642` / `"DGFB"`, `flag = 1 << 0`) via trailing slots on `HandshakeRequest` (`2`) and `HandshakeResponse` (`3`). The handshake also accepts the legacy `SLIMEVR_RUST_EXTENSION_NAMESPACE` (`0x534C_5253` / `"SLRS"`) for shared capabilities:
 
 - `SkeletonUpdate` (`9`) carries trailing 8-byte-aligned `SkeletonSyncMeta` (`pose_sequence`, `calibration_generation`, `solved_at_ns`, `fallback_revision`) and substitutes un-leaded solved poses for eligible hand bones.
 - `FallbackEligibilityUpdate` (`DriverMessage` `240`, Server → Driver) carries authoritative per-hand eligibility, `source_epoch`, circular-dependency filtering, bounded `Full`-reset calibration tickets, and effective fallback settings.
