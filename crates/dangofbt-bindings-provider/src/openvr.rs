@@ -4,11 +4,12 @@
 //! cleanly on machines without SteamVR installed, while supporting real OpenVR at runtime.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
-use std::path::Path;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::{Mutex, TryLockError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::{ACTION_SET_PATH, APP_KEY, BindingAction, DigitalActionState, OpenVrBackend, VrEvent};
 
@@ -101,12 +102,147 @@ const IVR_SYSTEM_POLL_NEXT_EVENT_SLOT: usize = 29;
 type PollNextEventFn = unsafe extern "C" fn(*mut VrEventRaw, u32) -> bool;
 type AcknowledgeQuitFn = unsafe extern "C" fn();
 
-// OpenVR owns one runtime per process. Hold the lock while borrowing its getter or changing its lifetime.
-static LIVE_INTERFACE: Mutex<Option<VrGetGenericInterfaceFn>> = Mutex::new(None);
+const AUTO_LAUNCH_TIMEOUT: Duration = Duration::from_secs(2);
+const TIMEOUT_ERROR: &str = "OpenVR auto-launch request timed out";
+const BUSY_ERROR: &str = "OpenVR session busy";
+
+enum Slot {
+    Idle,
+    Background(SyncSender<AutoLaunch>),
+    Utility,
+}
+
+static RUNTIME: Mutex<Slot> = Mutex::new(Slot::Idle);
+
+struct Owner<'a>(&'a Mutex<Slot>);
+
+impl Drop for Owner<'_> {
+    fn drop(&mut self) {
+        *self.0.lock().unwrap_or_else(|err| err.into_inner()) = Slot::Idle;
+    }
+}
+
+fn reserve_background<'a>(
+    runtime: &'a Mutex<Slot>,
+    stop: &AtomicBool,
+) -> Result<(Owner<'a>, Receiver<AutoLaunch>), String> {
+    let deadline = Instant::now() + AUTO_LAUNCH_TIMEOUT;
+    loop {
+        check_stop(stop)?;
+        {
+            let mut slot = runtime.lock().unwrap_or_else(|err| err.into_inner());
+            match *slot {
+                Slot::Idle => {
+                    let (tx, rx) = mpsc::sync_channel(1);
+                    *slot = Slot::Background(tx);
+                    return Ok((Owner(runtime), rx));
+                }
+                Slot::Background(_) => {
+                    return Err("OpenVR background session already active".into());
+                }
+                Slot::Utility => {}
+            }
+        }
+        if Instant::now() >= deadline {
+            return Err(BUSY_ERROR.into());
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+struct AutoLaunch {
+    manifest: Option<PathBuf>,
+    key: CString,
+    enabled: bool,
+    deadline: Instant,
+    reply: SyncSender<Result<(), String>>,
+}
+
+impl AutoLaunch {
+    fn check(&self, stop: &AtomicBool) -> Result<(), String> {
+        check_stop(stop)?;
+        if Instant::now() >= self.deadline {
+            return Err(TIMEOUT_ERROR.into());
+        }
+        Ok(())
+    }
+
+    fn submit(self, runtime: &Mutex<Slot>) -> Result<Option<(Owner<'_>, Self)>, String> {
+        let mut slot = match runtime.try_lock() {
+            Ok(slot) => slot,
+            Err(TryLockError::Poisoned(err)) => err.into_inner(),
+            Err(TryLockError::WouldBlock) => return Err(BUSY_ERROR.into()),
+        };
+        match &*slot {
+            Slot::Background(tx) => {
+                tx.try_send(self).map_err(|err| match err {
+                    mpsc::TrySendError::Full(_) => BUSY_ERROR,
+                    mpsc::TrySendError::Disconnected(_) => "OpenVR background session closing",
+                })?;
+                Ok(None)
+            }
+            Slot::Utility => Err(BUSY_ERROR.into()),
+            Slot::Idle => {
+                *slot = Slot::Utility;
+                Ok(Some((Owner(runtime), self)))
+            }
+        }
+    }
+
+    fn apply(&self, api: &OpenVrApi, stop: &AtomicBool) -> Result<(), String> {
+        self.check(stop)?;
+        let (add_manifest, _, set_auto_launch) = application_functions(api.get_iface)?;
+        if let Some(path) = self
+            .manifest
+            .as_deref()
+            .filter(|p| self.enabled || p.is_file())
+        {
+            self.check(stop)?;
+            add_application_manifest(add_manifest, path, false)?;
+        }
+        self.check(stop)?;
+        // SAFETY: The key is NUL-terminated and the applications table belongs to this session.
+        let err = unsafe { set_auto_launch(self.key.as_ptr(), self.enabled) };
+        match err {
+            VR_APPLICATION_ERROR_NONE => Ok(()),
+            VR_APPLICATION_ERROR_UNKNOWN_APPLICATION if !self.enabled => Ok(()),
+            _ => Err(format!(
+                "OpenVR SetApplicationAutoLaunch failed (code {err})"
+            )),
+        }
+    }
+
+    fn utility(&self, api: &OpenVrApi, stop: &AtomicBool) -> Result<(), String> {
+        self.check(stop)?;
+        let err = api.initialize(VR_APPLICATION_UTILITY);
+        if err != VR_INIT_ERROR_NONE {
+            self.check(stop)?;
+            return Err(api.init_error(err));
+        }
+        let _shutdown = Shutdown(api.shutdown);
+        self.apply(api, stop)
+    }
+}
+
+fn service_request(
+    requests: &Receiver<AutoLaunch>,
+    stop: &AtomicBool,
+    run: impl FnOnce(&AutoLaunch) -> Result<(), String>,
+) {
+    if let Ok(request) = requests.try_recv() {
+        let result = request.check(stop).and_then(|()| run(&request));
+        let _ = request.reply.try_send(result);
+    }
+}
 
 /// Live OpenVR client backed by a dynamically loaded `openvr_api` shared library.
-pub struct DynamicOpenVr {
-    _session: OpenVrSession,
+pub struct DynamicOpenVr<'a> {
+    // Drop order: disconnect callers, shut down, unload, then admit the next session.
+    requests: Receiver<AutoLaunch>,
+    _shutdown: Shutdown,
+    api: OpenVrApi,
+    _owner: Owner<'static>,
+    stop: &'a AtomicBool,
     poll_next_event: PollNextEventFn,
     acknowledge_quit: AcknowledgeQuitFn,
     input: *const VrInputFnTable,
@@ -114,7 +250,7 @@ pub struct DynamicOpenVr {
     action_handles: [u64; 5],
 }
 
-impl std::fmt::Debug for DynamicOpenVr {
+impl std::fmt::Debug for DynamicOpenVr<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DynamicOpenVr")
             .field("action_set", &self.action_set)
@@ -132,15 +268,23 @@ struct OpenVrApi {
 }
 
 impl OpenVrApi {
-    fn load(lib_path: Option<&Path>) -> Result<Self, String> {
+    fn load(
+        lib_path: Option<&Path>,
+        check: impl Fn() -> Result<(), String>,
+    ) -> Result<Self, String> {
+        check()?;
         let lib = DynamicLibrary::open(lib_path)?;
+        check()?;
         // SAFETY: Symbol signatures match Valve's `openvr_capi.h` exports.
         let init: VrInitInternalFn = unsafe { lib.symbol(b"VR_InitInternal\0")? };
+        check()?;
         // SAFETY: Symbol signature matches `VR_ShutdownInternal` in `openvr_capi.h`.
         let shutdown: VrShutdownInternalFn = unsafe { lib.symbol(b"VR_ShutdownInternal\0")? };
+        check()?;
         // SAFETY: Symbol signature matches `VR_GetGenericInterface` in `openvr_capi.h`.
         let get_iface: VrGetGenericInterfaceFn =
             unsafe { lib.symbol(b"VR_GetGenericInterface\0")? };
+        check()?;
         // SAFETY: Symbol signature matches `VR_GetVRInitErrorAsSymbol` in `openvr_capi.h`.
         let err_sym: Option<VrGetInitErrorSymbolFn> =
             unsafe { lib.symbol(b"VR_GetVRInitErrorAsSymbol\0").ok() };
@@ -156,7 +300,7 @@ impl OpenVrApi {
 
     fn initialize(&self, app_type: c_int) -> c_int {
         let mut err = VR_INIT_ERROR_NONE;
-        // SAFETY: `err` is a valid out-pointer and the caller holds the process session lock.
+        // SAFETY: `err` is a valid out-pointer and the caller owns the process session.
         unsafe { (self.init)(&mut err, app_type) };
         err
     }
@@ -183,21 +327,12 @@ impl OpenVrApi {
     }
 }
 
-struct OpenVrSession {
-    api: OpenVrApi,
-    published: bool,
-}
+struct Shutdown(VrShutdownInternalFn);
 
-impl Drop for OpenVrSession {
+impl Drop for Shutdown {
     fn drop(&mut self) {
-        // Utility and startup failure paths already hold the lock.
-        let _lock = self.published.then(|| {
-            let mut live = LIVE_INTERFACE.lock().unwrap_or_else(|e| e.into_inner());
-            *live = None;
-            live
-        });
-        // SAFETY: Each session owns one successful VR_InitInternal and keeps the library loaded.
-        unsafe { (self.api.shutdown)() };
+        // SAFETY: Each successful initialization creates one guard dropped before its library.
+        unsafe { (self.0)() };
     }
 }
 
@@ -208,46 +343,42 @@ fn check_stop(stop: &AtomicBool) -> Result<(), String> {
     Ok(())
 }
 
-impl DynamicOpenVr {
+impl<'a> DynamicOpenVr<'a> {
     /// Opens a background session and resolves the actions in the materialized input manifest.
     pub fn connect(
         lib_path: Option<&Path>,
         manifest_path: &Path,
-        stop: &AtomicBool,
+        stop: &'a AtomicBool,
     ) -> Result<Self, String> {
-        check_stop(stop)?;
-        let api = OpenVrApi::load(lib_path)?;
+        let (owner, requests) = reserve_background(&RUNTIME, stop)?;
+        let api = OpenVrApi::load(lib_path, || check_stop(stop))?;
         let mut retries = 0;
-        let mut live = loop {
-            let live = LIVE_INTERFACE.lock().unwrap_or_else(|e| e.into_inner());
+        let shutdown = loop {
             check_stop(stop)?;
-            if live.is_some() {
-                return Err("OpenVR background session already active".into());
-            }
             match api.initialize(VR_APPLICATION_BACKGROUND) {
-                VR_INIT_ERROR_NONE => break live,
+                VR_INIT_ERROR_NONE => break Shutdown(api.shutdown),
                 VR_INIT_ERROR_DRIVER_WIRELESS_HMD_NOT_CONNECTED | VR_INIT_ERROR_INIT_RETRY
                     if retries < 59 =>
                 {
-                    drop(live);
                     retries += 1;
                     for _ in 0..10 {
                         check_stop(stop)?;
+                        service_request(&requests, stop, |request| request.utility(&api, stop));
                         thread::sleep(Duration::from_millis(50));
                     }
                 }
-                err => return Err(api.init_error(err)),
+                err => {
+                    check_stop(stop)?;
+                    return Err(api.init_error(err));
+                }
             }
         };
         let get_iface = api.get_iface;
-        let mut session = OpenVrSession {
-            api,
-            published: false,
-        };
         check_stop(stop)?;
         let mut iface_err = VR_INIT_ERROR_NONE;
         let mut system = None;
         for (table_name, quit_slot) in IVR_SYSTEM_FN_TABLES {
+            check_stop(stop)?;
             iface_err = VR_INIT_ERROR_NONE;
             // SAFETY: `table_name` is NUL-terminated; `iface_err` is a valid out-pointer.
             let candidate =
@@ -260,6 +391,7 @@ impl DynamicOpenVr {
         let (sys_ptr, quit_slot) = system
             .ok_or_else(|| format!("OpenVR IVRSystem_023/022 unavailable (error {iface_err})"))?;
 
+        check_stop(stop)?;
         // SAFETY: `IVR_INPUT_FN_TABLE` is NUL-terminated; `iface_err` is a valid out-pointer.
         let input_ptr =
             unsafe { get_iface(IVR_INPUT_FN_TABLE.as_ptr().cast::<c_char>(), &mut iface_err) };
@@ -284,32 +416,46 @@ impl DynamicOpenVr {
             )
         };
         // SteamVR may have launched this process with the desktop auto-launch key.
+        check_stop(stop)?;
         Self::register_input_app(
             get_iface,
             &manifest_path.with_file_name("manifest.vrmanifest"),
+            stop,
         )?;
-        *live = Some(get_iface);
-        session.published = true;
-        drop(live);
         let mut client = Self {
-            _session: session,
+            requests,
+            _shutdown: shutdown,
+            api,
+            _owner: owner,
+            stop,
             poll_next_event,
             acknowledge_quit,
             input: input_ptr.cast::<VrInputFnTable>(),
             action_set: INVALID_HANDLE,
             action_handles: [INVALID_HANDLE; 5],
         };
-        client.set_action_manifest_path(manifest_path, stop)?;
+        client.set_action_manifest_path(manifest_path)?;
         client.resolve_handles()?;
+        check_stop(stop)?;
         Ok(client)
+    }
+
+    /// Processes at most one pending auto-launch change on the OpenVR owner thread.
+    pub fn service_requests(&mut self) {
+        service_request(&self.requests, self.stop, |request| {
+            request.apply(&self.api, self.stop)
+        });
     }
 
     fn register_input_app(
         get_iface: VrGetGenericInterfaceFn,
         manifest: &Path,
+        stop: &AtomicBool,
     ) -> Result<(), String> {
         let (add_manifest, identify, _) = application_functions(get_iface)?;
+        check_stop(stop)?;
         add_application_manifest(add_manifest, manifest, true)?;
+        check_stop(stop)?;
         let key = CString::new(APP_KEY).expect("static application key contains no NULs");
         // SteamVR 2.19 records PID 0 literally instead of resolving it to the calling process.
         // SAFETY: `key` is NUL-terminated and valid for the call.
@@ -328,40 +474,40 @@ pub fn configure_application_autolaunch(
     app_key: &str,
     enabled: bool,
 ) -> Result<(), String> {
-    let live = LIVE_INTERFACE.lock().unwrap_or_else(|e| e.into_inner());
-    let utility;
-    let get_iface = if let Some(get_iface) = *live {
-        get_iface
-    } else {
-        let api = OpenVrApi::load(lib_path)?;
-        let err = api.initialize(VR_APPLICATION_UTILITY);
-        if err != VR_INIT_ERROR_NONE {
-            return Err(api.init_error(err));
-        }
-        utility = OpenVrSession {
-            api,
-            published: false,
-        };
-        utility.api.get_iface
+    let deadline = Instant::now() + AUTO_LAUNCH_TIMEOUT;
+    let (reply, response) = mpsc::sync_channel(1);
+    let request = AutoLaunch {
+        manifest: manifest_path.map(Path::to_owned),
+        key: CString::new(app_key).map_err(|_| "application key contains NUL byte")?,
+        enabled,
+        deadline,
+        reply,
     };
-    let (add_manifest, _, set_auto_launch) = application_functions(get_iface)?;
-    if let Some(path) = manifest_path.filter(|p| enabled || p.is_file()) {
-        add_application_manifest(add_manifest, path, false)?;
+    if let Some((owner, request)) = request.submit(&RUNTIME)? {
+        let path = lib_path.map(Path::to_owned);
+        thread::Builder::new()
+            .name("openvr-autolaunch".into())
+            .spawn(move || {
+                let stop = AtomicBool::new(false);
+                let result = OpenVrApi::load(path.as_deref(), || request.check(&stop))
+                    .and_then(|api| request.utility(&api, &stop));
+                drop(owner);
+                let _ = request.reply.try_send(result);
+            })
+            .map_err(|err| format!("Could not start OpenVR auto-launch thread: {err}"))?;
     }
+    await_reply(response, deadline)
+}
 
-    let c_app_key =
-        CString::new(app_key).map_err(|_| "application key contains NUL byte".to_string())?;
-    // SAFETY: `c_app_key` is NUL-terminated and `set_auto_launch` is slot 17 of `IVRApplications_007`.
-    let auto_err = unsafe { set_auto_launch(c_app_key.as_ptr(), enabled) };
-    if auto_err != VR_APPLICATION_ERROR_NONE
-        && !(!enabled && auto_err == VR_APPLICATION_ERROR_UNKNOWN_APPLICATION)
-    {
-        return Err(format!(
-            "OpenVR SetApplicationAutoLaunch failed (code {auto_err})"
-        ));
-    }
-
-    Ok(())
+fn await_reply(response: Receiver<Result<(), String>>, deadline: Instant) -> Result<(), String> {
+    response
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .map_err(|err| match err {
+            mpsc::RecvTimeoutError::Timeout => TIMEOUT_ERROR,
+            mpsc::RecvTimeoutError::Disconnected => {
+                "OpenVR auto-launch worker stopped without replying"
+            }
+        })?
 }
 
 fn application_functions(
@@ -421,14 +567,15 @@ fn add_application_manifest(
     }
 }
 
-impl DynamicOpenVr {
-    fn set_action_manifest_path(&mut self, path: &Path, stop: &AtomicBool) -> Result<(), String> {
+impl DynamicOpenVr<'_> {
+    fn set_action_manifest_path(&mut self, path: &Path) -> Result<(), String> {
         let c_path = CString::new(path.to_string_lossy().as_bytes())
             .map_err(|_| "action manifest path contains NUL byte".to_string())?;
         let mut err = VR_INPUT_ERROR_IPC_ERROR;
         let mut tries = 0;
         while err == VR_INPUT_ERROR_IPC_ERROR && tries < 30 {
-            check_stop(stop)?;
+            self.service_requests();
+            check_stop(self.stop)?;
             // SAFETY: `self.input` is a valid `FnTable:IVRInput_010` pointer and `c_path` is NUL-terminated.
             err = unsafe { ((*self.input).set_action_manifest_path)(c_path.as_ptr()) };
             if err == VR_INPUT_ERROR_IPC_ERROR {
@@ -443,6 +590,7 @@ impl DynamicOpenVr {
     }
 
     fn resolve_handles(&mut self) -> Result<(), String> {
+        check_stop(self.stop)?;
         let set_c = CString::new(ACTION_SET_PATH).expect("static path has no NUL");
         let mut set_handle = INVALID_HANDLE;
         // SAFETY: `self.input` is valid and `set_handle` is a valid out-pointer.
@@ -453,6 +601,7 @@ impl DynamicOpenVr {
         self.action_set = set_handle;
 
         for (idx, action) in BindingAction::ALL.into_iter().enumerate() {
+            check_stop(self.stop)?;
             let action_c = CString::new(action.path()).expect("static path has no NUL");
             let mut handle = INVALID_HANDLE;
             // SAFETY: `self.input` is valid and `handle` is a valid out-pointer.
@@ -469,8 +618,11 @@ impl DynamicOpenVr {
     }
 }
 
-impl OpenVrBackend for DynamicOpenVr {
+impl OpenVrBackend for DynamicOpenVr<'_> {
     fn poll_event(&mut self) -> Option<VrEvent> {
+        if self.stop.load(Ordering::Acquire) {
+            return None;
+        }
         let mut raw = VrEventRaw {
             event_type: 0,
             tracked_device_index: 0,
@@ -480,7 +632,7 @@ impl OpenVrBackend for DynamicOpenVr {
         // SAFETY: `raw` is properly initialized and sized for `PollNextEvent`.
         let has_event =
             unsafe { (self.poll_next_event)(&mut raw, std::mem::size_of::<VrEventRaw>() as u32) };
-        if !has_event {
+        if !has_event || self.stop.load(Ordering::Acquire) {
             return None;
         }
         let event_type = raw.event_type;
@@ -494,6 +646,7 @@ impl OpenVrBackend for DynamicOpenVr {
     }
 
     fn update_action_state(&mut self) -> Result<(), String> {
+        check_stop(self.stop)?;
         let mut active = VrActiveActionSetRaw {
             action_set: self.action_set,
             restricted_to_device: INVALID_HANDLE,
@@ -519,6 +672,7 @@ impl OpenVrBackend for DynamicOpenVr {
         &mut self,
         action: BindingAction,
     ) -> Result<DigitalActionState, String> {
+        check_stop(self.stop)?;
         let idx = BindingAction::ALL
             .iter()
             .position(|&a| a == action)
@@ -545,6 +699,7 @@ impl OpenVrBackend for DynamicOpenVr {
         if err != VR_INPUT_ERROR_NONE {
             return Err(format!("GetDigitalActionData failed (code {err})"));
         }
+        check_stop(self.stop)?;
         Ok(DigitalActionState {
             active: data.active,
             changed: data.changed,
@@ -686,6 +841,96 @@ impl Drop for DynamicLibrary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn request(deadline: Instant) -> (AutoLaunch, Receiver<Result<(), String>>) {
+        let (reply, response) = mpsc::sync_channel(1);
+        (
+            AutoLaunch {
+                manifest: Some("server.vrmanifest".into()),
+                key: CString::new("desktop").unwrap(),
+                enabled: true,
+                deadline,
+                reply,
+            },
+            response,
+        )
+    }
+
+    #[test]
+    fn background_mailbox_runs_on_owner_and_returns_its_error() {
+        let runtime = Mutex::new(Slot::Idle);
+        let stop = AtomicBool::new(false);
+        let (_owner, requests) = reserve_background(&runtime, &stop).unwrap();
+        let deadline = Instant::now() + AUTO_LAUNCH_TIMEOUT;
+        let (change, reply) = request(deadline);
+        thread::scope(|scope| {
+            scope.spawn(|| assert!(change.submit(&runtime).unwrap().is_none()));
+        });
+        assert!(matches!(request(deadline).0.submit(&runtime), Err(err) if err == BUSY_ERROR));
+        service_request(&requests, &stop, |change| {
+            assert_eq!(change.key.as_bytes(), b"desktop");
+            assert_eq!(
+                change.manifest.as_deref(),
+                Some(Path::new("server.vrmanifest"))
+            );
+            assert!(change.enabled);
+            Err("manifest rejected".into())
+        });
+        assert_eq!(
+            await_reply(reply, deadline).unwrap_err(),
+            "manifest rejected"
+        );
+    }
+
+    #[test]
+    fn timed_out_and_cancelled_changes_never_reach_openvr() {
+        let runtime = Mutex::new(Slot::Idle);
+        let stop = AtomicBool::new(false);
+        let (_owner, requests) = reserve_background(&runtime, &stop).unwrap();
+        let expired = Instant::now();
+        let (change, reply) = request(expired);
+        assert!(change.submit(&runtime).unwrap().is_none());
+        assert_eq!(await_reply(reply, expired).unwrap_err(), TIMEOUT_ERROR);
+        service_request(&requests, &stop, |_| panic!("replayed expired change"));
+
+        let deadline = Instant::now() + AUTO_LAUNCH_TIMEOUT;
+        let (change, reply) = request(deadline);
+        assert!(change.submit(&runtime).unwrap().is_none());
+        stop.store(true, Ordering::Release);
+        service_request(&requests, &stop, |_| panic!("ran after stop"));
+        assert!(
+            await_reply(reply, deadline)
+                .unwrap_err()
+                .contains("cancelled")
+        );
+    }
+
+    #[test]
+    fn blocked_utility_and_background_teardown_keep_exclusive_ownership() {
+        let runtime = Mutex::new(Slot::Idle);
+        let stop = AtomicBool::new(false);
+        let expired = Instant::now();
+        let (change, reply) = request(expired);
+        let (utility, _blocked) = change.submit(&runtime).unwrap().unwrap();
+        assert_eq!(await_reply(reply, expired).unwrap_err(), TIMEOUT_ERROR);
+        let deadline = Instant::now() + AUTO_LAUNCH_TIMEOUT;
+        assert!(matches!(request(deadline).0.submit(&runtime), Err(err) if err == BUSY_ERROR));
+        drop(utility);
+
+        let (owner, requests) = reserve_background(&runtime, &stop).unwrap();
+        let (change, reply) = request(deadline);
+        assert!(change.submit(&runtime).unwrap().is_none());
+        drop(requests);
+        assert!(reserve_background(&runtime, &stop).is_err());
+        assert!(request(deadline).0.submit(&runtime).is_err());
+        drop(owner);
+        assert!(
+            await_reply(reply, deadline)
+                .unwrap_err()
+                .contains("without replying")
+        );
+        assert!(request(deadline).0.submit(&runtime).unwrap().is_some());
+    }
 
     #[test]
     fn cancelled_connection_does_not_load_openvr() {

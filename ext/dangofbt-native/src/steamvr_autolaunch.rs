@@ -363,16 +363,32 @@ pub fn sync_autolaunch_in(
     enabled: bool,
     steamvr_running: bool,
 ) -> Result<(), String> {
+    #[cfg(any(target_os = "linux", windows))]
+    let live: Option<ConfigureLive> = steamvr_running.then_some(configure_live);
     #[cfg(not(any(target_os = "linux", windows)))]
-    let _ = steamvr_running;
+    let live = {
+        let _ = steamvr_running;
+        None
+    };
+    sync_autolaunch_with(steamvr_config_dir, manifest_path, exe_path, enabled, live)
+}
+
+type ConfigureLive = fn(&Path, bool) -> Result<(), String>;
+
+fn sync_autolaunch_with(
+    steamvr_config_dir: Option<&Path>,
+    manifest_path: &Path,
+    exe_path: &Path,
+    enabled: bool,
+    live: Option<ConfigureLive>,
+) -> Result<(), String> {
     if enabled {
         let Some(cfg_dir) = steamvr_config_dir else {
             return Err("SteamVR installation not found (openvrpaths.vrpath missing)".to_owned());
         };
         write_server_manifest(manifest_path, exe_path)?;
-        #[cfg(any(target_os = "linux", windows))]
-        if steamvr_running && configure_live(manifest_path, true).is_ok() {
-            return Ok(());
+        if let Some(configure) = live {
+            return configure(manifest_path, true);
         }
         update_appconfig_manifest_paths(&cfg_dir.join("appconfig.json"), manifest_path)?;
         write_vrappconfig_autolaunch(cfg_dir, true)?;
@@ -394,8 +410,8 @@ pub fn sync_autolaunch_in(
     if !has_registration {
         return Ok(());
     }
-    #[cfg(any(target_os = "linux", windows))]
-    if steamvr_running && configure_live(manifest_path, false).is_ok() {
+    if let Some(configure) = live {
+        configure(manifest_path, false)?;
         if legacy_enabled {
             let _ = write_vrappconfig_autolaunch_for(cfg_dir, LEGACY_SERVER_APP_KEY, false);
         }
@@ -584,6 +600,58 @@ mod tests {
         assert_eq!(updated_vrappconfig["last_launch_time"], "1700000000");
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn failed_live_enable_does_not_register_on_disk() {
+        let tmp = unique_dir("dangofbt-live-enable");
+        let cfg = tmp.join("steamvr_cfg");
+        let manifest = tmp.join(SERVER_MANIFEST_FILENAME);
+        write_vrappconfig_autolaunch_for(&cfg, LEGACY_SERVER_APP_KEY, true).unwrap();
+
+        let result = sync_autolaunch_with(
+            Some(&cfg),
+            &manifest,
+            &tmp.join("DangoFBT"),
+            true,
+            Some(|path, enabled| {
+                assert!(enabled && path.is_file());
+                Err("OpenVR timed out".into())
+            }),
+        );
+
+        assert_eq!(result, Err("OpenVR timed out".into()));
+        assert!(!cfg.join("appconfig.json").exists());
+        assert!(!vrappconfig_path(&cfg).exists());
+        assert!(vrappconfig_autolaunch_enabled(&cfg, LEGACY_SERVER_APP_KEY));
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn failed_live_disable_preserves_disk_autolaunch() {
+        let tmp = unique_dir("dangofbt-live-disable");
+        let cfg = tmp.join("steamvr_cfg");
+        let manifest = tmp.join(SERVER_MANIFEST_FILENAME);
+        let exe = tmp.join("DangoFBT");
+        fs::create_dir_all(&cfg).unwrap();
+        sync_autolaunch_in(Some(&cfg), &manifest, &exe, true, false).unwrap();
+        write_vrappconfig_autolaunch_for(&cfg, LEGACY_SERVER_APP_KEY, true).unwrap();
+
+        let result = sync_autolaunch_with(
+            Some(&cfg),
+            &manifest,
+            &exe,
+            false,
+            Some(|_, enabled| {
+                assert!(!enabled);
+                Err("OpenVR timed out".into())
+            }),
+        );
+
+        assert_eq!(result, Err("OpenVR timed out".into()));
+        assert!(read_autolaunch_in(&cfg, &manifest));
+        assert!(vrappconfig_autolaunch_enabled(&cfg, LEGACY_SERVER_APP_KEY));
+        let _ = fs::remove_dir_all(tmp);
     }
 
     #[test]

@@ -36,10 +36,19 @@ pub(super) enum AutoBoneWorkerMsg {
     Shutdown,
 }
 
-pub(super) type BindingsProviderCommandSlot = Option<(
-    crate::bindings_provider::BindingsProviderCommand,
-    Option<mpsc::SyncSender<crate::bindings_provider::BindingsProviderHealth>>,
-)>;
+#[derive(Debug)]
+pub(super) struct PendingBindingsCommand {
+    pub(super) command: crate::bindings_provider::BindingsProviderCommand,
+    pub(super) reply: Option<(Instant, mpsc::SyncSender<()>)>,
+}
+
+impl PendingBindingsCommand {
+    pub(super) fn expired(&self) -> bool {
+        self.reply
+            .as_ref()
+            .is_some_and(|(deadline, _)| Instant::now() >= *deadline)
+    }
+}
 
 #[derive(Debug)]
 pub(super) struct EngineShared {
@@ -65,7 +74,7 @@ pub(super) struct EngineShared {
     pub(super) bindings_provider_health:
         Arc<std::sync::RwLock<crate::bindings_provider::BindingsProviderHealth>>,
     pub(super) bindings_provider_auto_start: AtomicBool,
-    pub(super) bindings_provider_cmd: Mutex<BindingsProviderCommandSlot>,
+    pub(super) bindings_provider_cmd: Mutex<Option<PendingBindingsCommand>>,
     pub(super) bindings_provider_clear_override: AtomicBool,
     pub(super) observer_running: AtomicBool,
     pub(super) steamvr_running: AtomicBool,

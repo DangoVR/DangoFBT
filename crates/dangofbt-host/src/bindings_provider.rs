@@ -11,7 +11,14 @@ pub enum BindingsProviderState {
     Stopped,
     WaitingForSteamVr,
     Running,
-    Failed { reason: String },
+    Failed { reason: String, retry: RetryState },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetryState {
+    Backoff,
+    Paused,
+    Blocked,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,7 +33,7 @@ pub enum BindingsProviderCommand {
 pub struct BindingsProviderHealth {
     pub state: BindingsProviderState,
     pub launch_count: u64,
-    pub last_error: Option<String>,
+    pub autolaunch_error: Option<String>,
 }
 
 impl Default for BindingsProviderHealth {
@@ -34,15 +41,15 @@ impl Default for BindingsProviderHealth {
         Self {
             state: BindingsProviderState::Disabled,
             launch_count: 0,
-            last_error: None,
+            autolaunch_error: None,
         }
     }
 }
 
 #[cfg(any(target_os = "linux", windows))]
 mod desktop {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, RwLock};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::{Arc, RwLock, mpsc};
     use std::thread::{self, JoinHandle};
     use std::time::{Duration, Instant};
 
@@ -53,7 +60,9 @@ mod desktop {
     use dangofbt_domain::{Bone, Command, ResetKind};
     use dangofbt_state::MountingMethod;
 
-    use super::{BindingsProviderCommand, BindingsProviderHealth, BindingsProviderState};
+    use super::{
+        BindingsProviderCommand, BindingsProviderHealth, BindingsProviderState, RetryState,
+    };
     use crate::EngineHandle;
     use crate::server_logs::{LogLevel, ServerLogBuffer};
 
@@ -61,6 +70,10 @@ mod desktop {
     const FAILURE_BACKOFF: Duration = Duration::from_secs(5);
     const MAX_AUTO_RETRIES: u32 = 3;
     const HEALTHY_RUN_THRESHOLD: Duration = Duration::from_secs(10);
+    // Initialization can spend 30 s waiting for a wireless headset, then retry the manifest.
+    const CONNECT_TIMEOUT: Duration = Duration::from_secs(40);
+    const POLL_TIMEOUT: Duration = Duration::from_secs(5);
+    const STOP_GRACE: Duration = Duration::from_millis(250);
 
     pub(crate) fn dispatch_action(
         engine: &EngineHandle,
@@ -95,25 +108,39 @@ mod desktop {
     }
 
     fn run(
-        engine: &EngineHandle,
+        engine: impl Fn() -> Option<EngineHandle>,
         health: &RwLock<BindingsProviderHealth>,
-        stop: &AtomicBool,
+        signals: &WorkerSignals,
     ) -> Result<(), String> {
-        let manifest = materialize_resources(&engine.config_dir().join("bindings-provider"))
-            .map_err(|err| format!("Failed to write SteamVR bindings: {err}"))?;
-        let mut backend = DynamicOpenVr::connect(None, &manifest, stop)?;
-        if stop.load(Ordering::Acquire) {
+        // A blocked foreign call must not retain the runtime or any of its locks.
+        let Some(resources) = engine().map(|e| e.config_dir().join("bindings-provider")) else {
             return Ok(());
-        }
+        };
+        let manifest = materialize_resources(&resources)
+            .map_err(|err| format!("Failed to write SteamVR bindings: {err}"))?;
+        let mut backend = DynamicOpenVr::connect(None, &manifest, &signals.stop)?;
+        signals.check_progress(Instant::now())?;
         if let Ok(mut guard) = health.write() {
+            if signals.cancelled() {
+                return Ok(());
+            }
             guard.state = BindingsProviderState::Running;
-            guard.last_error = None;
         }
-        engine.push_log(LogLevel::Info, LOG_SOURCE, "SteamVR input connected");
-        while !stop.load(Ordering::Acquire) {
+        if let Some(engine) = engine() {
+            engine.push_log(LogLevel::Info, LOG_SOURCE, "SteamVR input connected");
+        }
+        while !signals.cancelled() {
+            signals.heartbeat();
+            backend.service_requests();
+            if signals.cancelled() {
+                break;
+            }
+            signals.check_progress(Instant::now())?;
             let outcome = poll_actions(&mut backend, |action| {
-                if !stop.load(Ordering::Acquire)
-                    && let Err(err) = dispatch_action(engine, action)
+                if !signals.cancelled()
+                    && signals.check_progress(Instant::now()).is_ok()
+                    && let Some(engine) = engine()
+                    && let Err(err) = dispatch_action(&engine, action)
                 {
                     engine.push_log(
                         LogLevel::Warn,
@@ -125,26 +152,68 @@ mod desktop {
             if outcome == StepOutcome::Quit {
                 break;
             }
+            signals.check_progress(Instant::now())?;
             thread::park_timeout(POLL_INTERVAL);
         }
         Ok(())
     }
 
+    struct WorkerSignals {
+        stop: AtomicBool,
+        started: Instant,
+        last_poll_ms: AtomicU64,
+    }
+
+    impl WorkerSignals {
+        fn cancelled(&self) -> bool {
+            self.stop.load(Ordering::Acquire)
+        }
+
+        fn heartbeat(&self) {
+            self.last_poll_ms
+                .store(self.started.elapsed().as_millis() as u64, Ordering::Relaxed);
+        }
+
+        fn check_progress(&self, now: Instant) -> Result<(), &'static str> {
+            let age = now.saturating_duration_since(self.started);
+            match self.last_poll_ms.load(Ordering::Relaxed) {
+                u64::MAX if age >= CONNECT_TIMEOUT => Err("OpenVR initialization timed out"),
+                ms if age.saturating_sub(Duration::from_millis(ms)) >= POLL_TIMEOUT => {
+                    Err("OpenVR input stopped responding")
+                }
+                _ => Ok(()),
+            }
+        }
+    }
+
     struct Worker {
-        stop: Arc<AtomicBool>,
-        handle: JoinHandle<Result<(), String>>,
+        signals: Arc<WorkerSignals>,
+        handle: JoinHandle<()>,
+        done: mpsc::Receiver<Result<(), String>>,
     }
 
     impl Worker {
         fn spawn(
-            run: impl FnOnce(&AtomicBool) -> Result<(), String> + Send + 'static,
+            run: impl FnOnce(&WorkerSignals) -> Result<(), String> + Send + 'static,
         ) -> std::io::Result<Self> {
-            let stop = Arc::new(AtomicBool::new(false));
-            let signal = Arc::clone(&stop);
+            let signals = Arc::new(WorkerSignals {
+                stop: AtomicBool::new(false),
+                started: Instant::now(),
+                last_poll_ms: AtomicU64::new(u64::MAX),
+            });
+            let signal = Arc::clone(&signals);
+            let (tx, done) = mpsc::sync_channel(1);
             let handle = thread::Builder::new()
                 .name("dangofbt-bindings".into())
-                .spawn(move || run(&signal))?;
-            Ok(Self { stop, handle })
+                .spawn(move || {
+                    let result = run(&signal);
+                    let _ = tx.send(result);
+                })?;
+            Ok(Self {
+                signals,
+                handle,
+                done,
+            })
         }
     }
 
@@ -199,8 +268,8 @@ mod desktop {
                 command,
                 Instant::now(),
                 |health| {
-                    let engine = engine.clone();
-                    Worker::spawn(move |stop| run(&engine, &health, stop))
+                    let engine = engine.weak_handle();
+                    Worker::spawn(move |signals| run(engine, &health, signals))
                 },
             );
         }
@@ -216,50 +285,48 @@ mod desktop {
         ) {
             use BindingsProviderState as State;
 
-            if vrserver_pid != self.vrserver_pid {
-                self.stop_worker();
+            let changed = vrserver_pid != self.vrserver_pid;
+            let disabled = !enabled || command == Some(BindingsProviderCommand::Disable);
+            if changed || disabled {
                 self.vrserver_pid = vrserver_pid;
                 self.clear_manual_override();
-                if vrserver_pid.is_some()
-                    && let Ok(mut health) = self.health.write()
-                {
-                    health.last_error = None;
+            }
+            if vrserver_pid.is_some() && !disabled {
+                match command {
+                    Some(BindingsProviderCommand::Start | BindingsProviderCommand::Restart) => {
+                        self.clear_manual_override();
+                        self.manual_override = Some(true);
+                    }
+                    Some(BindingsProviderCommand::Stop) => self.manual_override = Some(false),
+                    _ => {}
                 }
             }
-            if !enabled || command == Some(BindingsProviderCommand::Disable) {
-                self.stop_worker();
-                self.clear_manual_override();
-                self.set_state(State::Disabled);
+            let active =
+                !disabled && vrserver_pid.is_some() && self.manual_override.unwrap_or(auto_start);
+            if (changed || !active || command == Some(BindingsProviderCommand::Restart))
+                && !self.stop_worker()
+            {
                 return;
             }
-            let idle = if auto_start {
-                State::WaitingForSteamVr
-            } else {
-                State::Disabled
-            };
-            if vrserver_pid.is_none() {
-                self.set_state(idle);
+            if !active {
+                self.set_state(if disabled {
+                    State::Disabled
+                } else if self.manual_override == Some(false) {
+                    State::Stopped
+                } else if auto_start {
+                    State::WaitingForSteamVr
+                } else {
+                    State::Disabled
+                });
                 return;
             }
 
             self.reap(now);
-            match command {
-                Some(BindingsProviderCommand::Start | BindingsProviderCommand::Restart) => {
-                    if command == Some(BindingsProviderCommand::Restart) {
-                        self.stop_worker();
-                    }
-                    self.clear_manual_override();
-                    self.manual_override = Some(true);
-                }
-                Some(BindingsProviderCommand::Stop) => self.manual_override = Some(false),
-                _ => {}
-            }
-            if self.quit || !self.manual_override.unwrap_or(auto_start) {
-                self.stop_worker();
-                self.set_state(if self.manual_override == Some(false) {
-                    State::Stopped
+            if self.quit {
+                self.set_state(if auto_start {
+                    State::WaitingForSteamVr
                 } else {
-                    idle
+                    State::Disabled
                 });
                 return;
             }
@@ -287,30 +354,45 @@ mod desktop {
 
         fn reap(&mut self, now: Instant) {
             let Some(worker) = &self.worker else { return };
-            if !worker.handle.is_finished() {
-                if self.consecutive_failures > 0
-                    && self
-                        .health
-                        .read()
-                        .is_ok_and(|h| h.state == BindingsProviderState::Running)
-                    && now.duration_since(*self.running_since.get_or_insert(now))
-                        >= HEALTHY_RUN_THRESHOLD
-                {
-                    self.consecutive_failures = 0;
+            if worker.signals.cancelled() {
+                // Keep the slot occupied until OpenVR has actually released its session.
+                if self.stop_worker() && self.consecutive_failures > 0 {
+                    self.publish_failure("OpenVR input timed out".into());
                 }
                 return;
             }
-            let worker = self.worker.take().expect("finished worker");
+            let result = match worker.done.try_recv() {
+                Ok(result) => result,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    Err("SteamVR input worker panicked".into())
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    if let Err(reason) = worker.signals.check_progress(now) {
+                        self.failed(now, reason.into());
+                        self.stop_worker();
+                    } else if self.consecutive_failures > 0
+                        && self
+                            .health
+                            .read()
+                            .is_ok_and(|h| h.state == BindingsProviderState::Running)
+                        && now.duration_since(*self.running_since.get_or_insert(now))
+                            >= HEALTHY_RUN_THRESHOLD
+                    {
+                        self.consecutive_failures = 0;
+                    }
+                    return;
+                }
+            };
+            self.worker = None;
             self.running_since = None;
-            match worker.handle.join() {
-                Ok(Ok(())) => {
+            match result {
+                Ok(()) => {
                     self.logs
                         .info(LOG_SOURCE, "SteamVR requested input shutdown");
                     self.quit = true;
                     self.manual_override = None;
                 }
-                Ok(Err(reason)) => self.failed(now, reason),
-                Err(_) => self.failed(now, "SteamVR input worker panicked".into()),
+                Err(reason) => self.failed(now, reason),
             }
         }
 
@@ -318,35 +400,67 @@ mod desktop {
             self.consecutive_failures += 1;
             self.retry_after = Some(now + FAILURE_BACKOFF);
             self.logs.error(LOG_SOURCE, reason.as_str());
-            self.set_state(BindingsProviderState::Failed { reason });
+            if self.consecutive_failures == MAX_AUTO_RETRIES {
+                self.logs.warn(
+                    LOG_SOURCE,
+                    "Automatic retries paused until manual retry or SteamVR restart",
+                );
+            }
+            self.publish_failure(reason);
+        }
+
+        fn publish_failure(&self, reason: String) {
+            let retry = if self.consecutive_failures >= MAX_AUTO_RETRIES {
+                RetryState::Paused
+            } else {
+                RetryState::Backoff
+            };
+            self.set_state(BindingsProviderState::Failed { reason, retry });
         }
 
         fn set_state(&self, state: BindingsProviderState) {
             if let Ok(mut health) = self.health.write() {
-                if let BindingsProviderState::Failed { reason } = &state {
-                    health.last_error = Some(reason.clone());
-                }
                 health.state = state;
             }
         }
 
-        fn stop_worker(&mut self) {
+        fn stop_worker(&mut self) -> bool {
             self.running_since = None;
-            if let Some(worker) = self.worker.take() {
-                worker.stop.store(true, Ordering::Release);
+            let Some(worker) = &self.worker else {
+                return true;
+            };
+            let stopping = worker.signals.stop.swap(true, Ordering::AcqRel);
+            if !stopping {
                 worker.handle.thread().unpark();
-                if worker.handle.join().is_err() {
+            }
+            let grace = if stopping { Duration::ZERO } else { STOP_GRACE };
+            match worker.done.recv_timeout(grace) {
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if !stopping {
+                        let reason = "OpenVR did not finish stopping".to_owned();
+                        self.logs.error(LOG_SOURCE, reason.as_str());
+                        self.set_state(BindingsProviderState::Failed {
+                            reason,
+                            retry: RetryState::Blocked,
+                        });
+                    }
+                    return false;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
                     self.logs.error(LOG_SOURCE, "SteamVR input worker panicked");
                 }
-                self.logs.info(LOG_SOURCE, "Stopped SteamVR input worker");
+                Ok(_) => self.logs.info(LOG_SOURCE, "Stopped SteamVR input worker"),
             }
+            self.worker = None;
+            true
         }
     }
 
     impl Drop for BindingsProviderSupervisor {
         fn drop(&mut self) {
-            self.stop_worker();
-            self.set_state(BindingsProviderState::Disabled);
+            if self.stop_worker() {
+                self.set_state(BindingsProviderState::Disabled);
+            }
         }
     }
 
@@ -365,8 +479,8 @@ mod desktop {
 
         fn parked(health: Arc<RwLock<BindingsProviderHealth>>) -> std::io::Result<Worker> {
             health.write().unwrap().state = BindingsProviderState::Running;
-            Worker::spawn(|stop| {
-                while !stop.load(Ordering::Acquire) {
+            Worker::spawn(|signals| {
+                while !signals.cancelled() {
                     thread::park();
                 }
                 Ok(())
@@ -392,14 +506,14 @@ mod desktop {
             assert!(sup.worker.is_none());
 
             sup.reconcile_at(true, true, Some(100), None, now, parked);
-            let first = Arc::clone(&sup.worker.as_ref().unwrap().stop);
+            let first = Arc::clone(&sup.worker.as_ref().unwrap().signals);
             sup.reconcile_at(true, true, Some(100), None, now, parked);
             assert_eq!(health.read().unwrap().launch_count, 1);
-            assert!(!first.load(Ordering::Acquire));
+            assert!(!first.cancelled());
             assert_eq!(health.read().unwrap().state, BindingsProviderState::Running);
 
             sup.reconcile_at(true, true, Some(200), None, now, parked);
-            assert!(first.load(Ordering::Acquire));
+            assert!(first.cancelled());
             assert_eq!(health.read().unwrap().launch_count, 2);
             sup.reconcile_at(true, true, None, None, now, parked);
             assert!(sup.worker.is_none());
@@ -410,9 +524,9 @@ mod desktop {
             assert_eq!(health.read().unwrap().state, Disabled);
             assert!(sup.worker.is_none());
             sup.reconcile_at(true, true, Some(300), None, now, parked);
-            let last = Arc::clone(&sup.worker.as_ref().unwrap().stop);
+            let last = Arc::clone(&sup.worker.as_ref().unwrap().signals);
             drop(sup);
-            assert!(last.load(Ordering::Acquire));
+            assert!(last.cancelled());
             assert_eq!(health.read().unwrap().state, Disabled);
         }
 
@@ -465,6 +579,104 @@ mod desktop {
         }
 
         #[test]
+        fn stalled_poll_cannot_spawn_a_second_session_or_dispatch_after_stop() {
+            let mut sup = supervisor();
+            let (release, blocked) = mpsc::channel();
+            let now = Instant::now();
+            sup.reconcile_at(true, true, Some(1), None, now, |health| {
+                health.write().unwrap().state = BindingsProviderState::Running;
+                Worker::spawn(move |signals| {
+                    blocked.recv().unwrap();
+                    assert!(signals.cancelled());
+                    Ok(())
+                })
+            });
+            let signals = Arc::clone(&sup.worker.as_ref().unwrap().signals);
+            signals.heartbeat();
+            let timeout = Instant::now() + POLL_TIMEOUT;
+            sup.reconcile_at(true, true, Some(1), None, timeout, parked);
+            assert!(signals.cancelled());
+            assert!(matches!(
+                sup.health.read().unwrap().state,
+                Failed {
+                    retry: RetryState::Blocked,
+                    ..
+                }
+            ));
+            sup.reconcile_at(true, true, Some(1), Some(Restart), timeout, parked);
+            sup.reconcile_at(true, true, Some(2), None, timeout, parked);
+            assert_eq!(sup.health.read().unwrap().launch_count, 1);
+            release.send(()).unwrap();
+            wait_for_exit(&sup);
+            sup.reconcile_at(true, true, Some(2), None, timeout, parked);
+            assert_eq!(
+                sup.health.read().unwrap().state,
+                BindingsProviderState::Running
+            );
+            assert_eq!(sup.health.read().unwrap().launch_count, 2);
+        }
+
+        #[test]
+        fn shutdown_finishes_while_initialization_is_still_blocked() {
+            let mut sup = supervisor();
+            let health = Arc::clone(&sup.health);
+            let (release, blocked) = mpsc::channel();
+            let (finished, shutdown) = mpsc::channel();
+            sup.reconcile_at(true, true, Some(1), None, Instant::now(), |_| {
+                Worker::spawn(move |_| {
+                    let _ = blocked.recv();
+                    Ok(())
+                })
+            });
+            let signals = Arc::clone(&sup.worker.as_ref().unwrap().signals);
+            let closer = thread::spawn(move || {
+                drop(sup);
+                let _ = finished.send(());
+            });
+            shutdown
+                .recv_timeout(Duration::from_secs(2))
+                .expect("shutdown blocked on FFI");
+            assert!(signals.cancelled());
+            assert!(matches!(
+                health.read().unwrap().state,
+                Failed {
+                    retry: RetryState::Blocked,
+                    ..
+                }
+            ));
+            release.send(()).unwrap();
+            closer.join().unwrap();
+        }
+
+        #[test]
+        fn init_timeout_and_unwinding_worker_trip_the_breaker_until_new_steamvr() {
+            let mut sup = supervisor();
+            let mut now = Instant::now();
+            sup.reconcile_at(true, true, Some(1), None, now, parked);
+            now = Instant::now() + CONNECT_TIMEOUT;
+            sup.reconcile_at(true, true, Some(1), None, now, parked);
+            assert!(matches!(sup.health.read().unwrap().state,
+                Failed { retry: RetryState::Backoff, ref reason } if reason.contains("initialization")));
+            for _ in 1..MAX_AUTO_RETRIES {
+                now += FAILURE_BACKOFF;
+                sup.reconcile_at(true, true, Some(1), None, now, |_| {
+                    Worker::spawn(|_| panic!("input thread failed"))
+                });
+                wait_for_exit(&sup);
+                sup.reconcile_at(true, true, Some(1), None, now, parked);
+            }
+            assert!(matches!(sup.health.read().unwrap().state,
+                Failed { retry: RetryState::Paused, ref reason } if reason.contains("panicked")));
+            sup.reconcile_at(true, true, Some(1), None, now + FAILURE_BACKOFF, parked);
+            assert!(sup.worker.is_none());
+            sup.reconcile_at(true, true, Some(2), None, now + FAILURE_BACKOFF, parked);
+            assert_eq!(
+                sup.health.read().unwrap().state,
+                BindingsProviderState::Running
+            );
+        }
+
+        #[test]
         fn healthy_session_restores_retry_budget() {
             let mut sup = supervisor();
             let now = Instant::now();
@@ -497,10 +709,16 @@ mod desktop {
                 });
                 wait_for_exit(&sup);
                 sup.reconcile_at(true, true, Some(100), None, now, parked);
-                assert!(matches!(health.read().unwrap().state, Failed { .. }));
                 assert_eq!(
-                    health.read().unwrap().last_error.as_deref(),
-                    Some("OpenVR unavailable")
+                    health.read().unwrap().state,
+                    Failed {
+                        reason: "OpenVR unavailable".into(),
+                        retry: if attempt == MAX_AUTO_RETRIES {
+                            RetryState::Paused
+                        } else {
+                            RetryState::Backoff
+                        },
+                    }
                 );
                 sup.reconcile_at(
                     true,

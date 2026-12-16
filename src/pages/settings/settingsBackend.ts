@@ -443,6 +443,8 @@ export interface MaintenanceStatus {
   readonly bindingsProvider: {
     readonly state: BindingsProviderLifecycleState;
     readonly lastError: string | null;
+    readonly retry: "backoff" | "paused" | "blocked" | null;
+    readonly autoLaunchError: string | null;
     readonly autoStart: boolean;
   };
   readonly tools: {

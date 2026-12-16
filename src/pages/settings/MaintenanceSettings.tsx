@@ -123,6 +123,7 @@ export function MaintenanceSettings(props: SettingsFormProps) {
   };
   const bpState = (): BindingsProviderLifecycleState => snap()?.bindingsProvider.state ?? "disabled";
   const bpLabel = () => t(`settings-maintenance-bindings-state-${bpState()}`);
+  const retry = () => snap()?.bindingsProvider.retry;
 
   return (
     <View testID="maintenance-settings-page" class="gap-5 pb-6">
@@ -169,6 +170,9 @@ export function MaintenanceSettings(props: SettingsFormProps) {
             </Text>
           </If>
           <SettingsError message={snap()?.steamvr.flatpak?.error ?? null} />
+          <SettingsError message={snap()?.bindingsProvider.autoLaunchError
+            ? `${t("settings-interface-behavior-start_with_steamvr")}: ${snap()?.bindingsProvider.autoLaunchError}`
+            : null} />
           <If when={snap()?.steamvr.conflictBothEnabled}>
             <Text class="text-(length:--type-xs) text-warning">
               {t("settings-maintenance-driver-conflict")}
@@ -241,13 +245,20 @@ export function MaintenanceSettings(props: SettingsFormProps) {
                 <SettingsStatusPill label={bpLabel()} tone={BP_TONES[bpState()]} />
               </View>
               <SettingsError message={snap()?.bindingsProvider.lastError ?? null} />
+              <If when={retry() === "paused" || retry() === "blocked"}>
+                <Text class="text-(length:--type-sm) text-foreground">
+                  {t(retry() === "blocked"
+                    ? "settings-maintenance-bindings-unresponsive"
+                    : "settings-maintenance-bindings-retry-paused")}
+                </Text>
+              </If>
               <View class="flex-row flex-wrap items-center gap-2">
                 <Button
                   testID="maintenance-bindings-start"
                   variant="secondary"
                   size="sm"
                   label={t("settings-maintenance-bindings-start")}
-                  disabled={busy.pending() || bpState() === "running"}
+                  disabled={busy.pending() || bpState() === "running" || retry() === "blocked"}
                   onPress={() => runBindings("start")}
                 />
                 <Button
@@ -263,7 +274,7 @@ export function MaintenanceSettings(props: SettingsFormProps) {
                   variant="secondary"
                   size="sm"
                   label={t("settings-maintenance-bindings-restart")}
-                  disabled={busy.pending()}
+                  disabled={busy.pending() || retry() === "blocked"}
                   onPress={() => runBindings("restart")}
                 />
                 <Button
@@ -275,7 +286,7 @@ export function MaintenanceSettings(props: SettingsFormProps) {
                   onPress={() => runBindings("disable")}
                 />
               </View>
-              <If when={showSteamVrHint() && !snap()?.steamvr.running}>
+              <If when={showSteamVrHint() && !snap()?.steamvr.running && bpState() !== "failed"}>
                 <Text class="text-(length:--type-xs) text-muted-foreground">
                   {t(snap()?.bindingsProvider.autoStart
                     ? "settings-maintenance-bindings-feedback-waiting_steamvr"

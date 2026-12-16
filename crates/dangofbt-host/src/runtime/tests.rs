@@ -695,6 +695,53 @@ mod osc_status_tests {
     }
 
     #[test]
+    fn bindings_provider_failure_keeps_commands_available_and_reports_startup_errors() {
+        use crate::BindingsProviderCommand;
+
+        let (dir, server) = test_server();
+        let engine = server.handle();
+        engine.report_steamvr_autolaunch(Some("OpenVR timed out"));
+        assert_eq!(
+            engine
+                .bindings_provider_health()
+                .autolaunch_error
+                .as_deref(),
+            Some("OpenVR timed out")
+        );
+        assert!(engine.logs().iter().any(
+            |log| log.source.as_ref() == "steamvr" && log.message.contains("OpenVR timed out")
+        ));
+        engine.report_steamvr_autolaunch(None);
+        assert!(engine.bindings_provider_health().autolaunch_error.is_none());
+
+        engine.inner.observer_running.store(true, Ordering::Release);
+        let error = engine
+            .control_bindings_provider_and_wait(BindingsProviderCommand::Disable, Duration::ZERO)
+            .unwrap_err();
+        assert!(error.contains("timed out"));
+        assert!(
+            engine
+                .inner
+                .bindings_provider_cmd
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .expired()
+        );
+        assert!(engine.bindings_provider_auto_start());
+        engine
+            .submit_command(Command::SetPauseTracking(true))
+            .unwrap()
+            .wait_timeout(Duration::from_secs(2))
+            .unwrap()
+            .unwrap();
+        assert!(engine.overview_snapshot().tracking_paused);
+        server.shutdown().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn host_options_bindings_provider_auto_start_seeds_runtime_handle() {
         let dir = std::env::temp_dir().join(format!(
             "dangofbt-bindings-autostart-{}",

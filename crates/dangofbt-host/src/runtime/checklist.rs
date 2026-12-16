@@ -95,15 +95,18 @@ pub(super) fn run_host_checklist_observer(engine: &EngineHandle, control: &Contr
                 .bindings_provider_cmd
                 .lock()
                 .ok()
-                .and_then(|mut slot| slot.take());
-            bindings_supervisor.reconcile(
-                engine,
-                driver_enabled,
-                steamvr_pid,
-                pending_cmd.as_ref().map(|(cmd, _)| *cmd),
-            );
-            if let Some((_, Some(tx))) = pending_cmd {
-                let _ = tx.try_send(engine.bindings_provider_health());
+                .and_then(|mut slot| slot.take())
+                .filter(|pending| !pending.expired());
+            let command = pending_cmd.as_ref().map(|pending| pending.command);
+            if command == Some(crate::bindings_provider::BindingsProviderCommand::Disable) {
+                engine
+                    .inner
+                    .bindings_provider_auto_start
+                    .store(false, Ordering::Release);
+            }
+            bindings_supervisor.reconcile(engine, driver_enabled, steamvr_pid, command);
+            if let Some((_, tx)) = pending_cmd.and_then(|pending| pending.reply) {
+                let _ = tx.try_send(());
             }
         }
 

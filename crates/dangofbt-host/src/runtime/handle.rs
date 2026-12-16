@@ -20,7 +20,7 @@ use dangofbt_state::{
 use super::bridge_supervisor::HostOtaObserver;
 #[cfg(test)]
 use super::control::Control;
-use super::control::{CommandTicket, EngineShared};
+use super::control::{CommandTicket, EngineShared, PendingBindingsCommand};
 use super::subscriptions::{
     OverviewSubscription, TelemetrySample, TelemetryTopic, TopologySubscription,
 };
@@ -535,10 +535,35 @@ impl EngineHandle {
             .load(Ordering::Acquire)
     }
 
+    #[cfg(any(target_os = "linux", windows))]
+    pub(crate) fn weak_handle(&self) -> impl Fn() -> Option<Self> + Send + 'static + use<> {
+        let weak = Arc::downgrade(&self.inner);
+        move || weak.upgrade().map(|inner| Self { inner })
+    }
+
+    /// Records the last startup-setting failure separately from input polling.
+    pub fn report_steamvr_autolaunch(&self, error: Option<&str>) {
+        if let Some(error) = error {
+            self.push_log(
+                LogLevel::Error,
+                "steamvr",
+                format!("SteamVR auto-launch: {error}"),
+            );
+        }
+        if let Ok(mut health) = self.inner.bindings_provider_health.write() {
+            health.autolaunch_error = error.map(str::to_owned);
+        }
+    }
+
     pub fn set_bindings_provider_auto_start(&self, enabled: bool) {
-        self.inner
+        if self
+            .inner
             .bindings_provider_auto_start
-            .store(enabled, Ordering::Release);
+            .swap(enabled, Ordering::AcqRel)
+            == enabled
+        {
+            return;
+        }
         if cfg!(any(target_os = "linux", windows)) {
             self.inner
                 .bindings_provider_clear_override
@@ -560,7 +585,10 @@ impl EngineHandle {
             return;
         }
         if let Ok(mut slot) = self.inner.bindings_provider_cmd.lock() {
-            *slot = Some((cmd, None));
+            *slot = Some(PendingBindingsCommand {
+                command: cmd,
+                reply: None,
+            });
         }
         self.inner.control.wake_observer();
     }
@@ -571,22 +599,33 @@ impl EngineHandle {
         &self,
         cmd: crate::bindings_provider::BindingsProviderCommand,
         timeout: Duration,
-    ) -> crate::bindings_provider::BindingsProviderHealth {
-        if cmd == crate::bindings_provider::BindingsProviderCommand::Disable {
-            self.inner
-                .bindings_provider_auto_start
-                .store(false, Ordering::Release);
-        }
+    ) -> Result<(), String> {
         if !self.inner.observer_running.load(Ordering::Acquire) {
-            return self.bindings_provider_health();
+            return Err("SteamVR shortcut monitor is unavailable".into());
         }
         let (tx, rx) = mpsc::sync_channel(1);
-        if let Ok(mut slot) = self.inner.bindings_provider_cmd.lock() {
-            *slot = Some((cmd, Some(tx)));
+        {
+            let mut slot = self
+                .inner
+                .bindings_provider_cmd
+                .lock()
+                .map_err(|_| "SteamVR shortcut monitor is unavailable")?;
+            if let Some(pending) = slot.as_ref().filter(|pending| !pending.expired()) {
+                return Err(format!(
+                    "SteamVR shortcut command {:?} is already pending",
+                    pending.command
+                ));
+            }
+            *slot = Some(PendingBindingsCommand {
+                command: cmd,
+                reply: Some((Instant::now() + timeout, tx)),
+            });
         }
         self.inner.control.wake_observer();
-        rx.recv_timeout(timeout)
-            .unwrap_or_else(|_| self.bindings_provider_health())
+        rx.recv_timeout(timeout).map_err(|err| match err {
+            mpsc::RecvTimeoutError::Timeout => "SteamVR shortcut command timed out".to_owned(),
+            mpsc::RecvTimeoutError::Disconnected => "SteamVR shortcut monitor stopped".to_owned(),
+        })
     }
 
     #[must_use]

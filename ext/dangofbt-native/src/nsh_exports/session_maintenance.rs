@@ -115,17 +115,27 @@ fn bindings_provider_maintenance_json(engine: Option<&dangofbt_host::EngineHandl
         .map(|e| e.bindings_provider_health())
         .unwrap_or_default();
     let bp_auto_start = engine.is_none_or(|e| e.bindings_provider_auto_start());
-    let bp_state = match bp_health.state {
-        BindingsProviderState::Disabled => "disabled",
-        BindingsProviderState::Stopped => "stopped",
-        BindingsProviderState::WaitingForSteamVr => "waiting_for_steamvr",
-        BindingsProviderState::Running => "running",
-        BindingsProviderState::Failed { .. } => "failed",
+    use dangofbt_host::bindings_provider::RetryState;
+    let (state, error, retry) = match bp_health.state {
+        BindingsProviderState::Disabled => ("disabled", None, None),
+        BindingsProviderState::Stopped => ("stopped", None, None),
+        BindingsProviderState::WaitingForSteamVr => ("waiting_for_steamvr", None, None),
+        BindingsProviderState::Running => ("running", None, None),
+        BindingsProviderState::Failed { reason, retry } => {
+            let retry = match retry {
+                RetryState::Backoff => "backoff",
+                RetryState::Paused => "paused",
+                RetryState::Blocked => "blocked",
+            };
+            ("failed", Some(reason), Some(retry))
+        }
     };
 
     json!({
-        "state": bp_state,
-        "lastError": bp_health.last_error,
+        "state": state,
+        "lastError": error,
+        "retry": retry,
+        "autoLaunchError": bp_health.autolaunch_error,
         "autoStart": bp_auto_start,
     })
 }
@@ -604,14 +614,23 @@ impl DangoFbtEngineSession {
         this: Instance<Self>,
         enabled: bool,
     ) -> Result<(), String> {
-        let dir = this.with(|session| session.config.directory().to_path_buf());
-        blocking(move || {
+        let (dir, engine) = this.with(|session| {
+            (
+                session.config.directory().to_path_buf(),
+                session.overview.borrow().bridge.engine().cloned(),
+            )
+        });
+        let result = blocking(move || {
             let exe = std::env::current_exe()
                 .map_err(|err| format!("could not resolve current executable path: {err}"))?;
             crate::steamvr_autolaunch::sync_autolaunch(&dir, &exe, enabled)
         })
         .await
-        .map_err(|err| err.to_string())?
+        .map_err(|err| err.to_string())?;
+        if let Some(engine) = engine {
+            engine.report_steamvr_autolaunch(result.as_ref().err().map(String::as_str));
+        }
+        result
     }
 
     pub(super) async fn bindings_provider_action_impl(
@@ -629,11 +648,14 @@ impl DangoFbtEngineSession {
             .with(|session| session.overview.borrow().bridge.engine().cloned())
             .ok_or_else(|| "engine not attached".to_owned())?;
         blocking(move || {
-            let _ =
-                engine.control_bindings_provider_and_wait(cmd, std::time::Duration::from_secs(2));
+            engine
+                .control_bindings_provider_and_wait(cmd, std::time::Duration::from_secs(2))
+                .inspect_err(|error| {
+                    engine.push_log(LogLevel::Error, "bindings_provider", error.as_str())
+                })
         })
         .await
-        .map_err(|err| err.to_string())
+        .map_err(|err| err.to_string())?
     }
 
     pub(super) fn open_app_directory_impl(&self) -> Result<(), String> {
