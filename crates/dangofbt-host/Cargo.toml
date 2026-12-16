@@ -27,6 +27,9 @@ socket2 = { version = "0.6", features = ["all"] }
 hidapi = { version = "2.6", optional = true, default-features = false, features = ["linux-static-hidraw"] }
 serialport = { version = "4", optional = true, default-features = false }
 
+[target.'cfg(any(target_os = "linux", windows))'.dependencies]
+dangofbt-bindings-provider.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.52", optional = true, features = [
     "Win32_Devices_DeviceAndDriverInstallation",

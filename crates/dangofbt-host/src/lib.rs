@@ -34,8 +34,7 @@ mod windows_ipc;
 mod windows_serial;
 
 pub use bindings_provider::{
-    BINDINGS_PROVIDER_BIN_NAME, BindingsProviderCommand, BindingsProviderHealth,
-    BindingsProviderState, BindingsProviderSupervisor, discover_bindings_provider_binary,
+    BindingsProviderCommand, BindingsProviderHealth, BindingsProviderState,
 };
 pub use bridges::{BvhRecordingStatus, desktop_ipc_compat_socket_path, desktop_ipc_socket_path};
 pub use config_import::{
@@ -44,6 +43,8 @@ pub use config_import::{
     import_official_config_from_path, import_official_config_from_str, load_official_config_path,
 };
 pub use config_migration::{MIGRATION_MARKER_FILE, MigrationOutcome, migrate_legacy_config_dir};
+#[cfg(any(target_os = "linux", windows))]
+pub use dangofbt_bindings_provider::openvr::configure_application_autolaunch;
 pub use dangofbt_engine::{
     ACTIVE_TICK, AutoBonePhase, AutoBoneRecordingProgressSnapshot, AutoBoneStatusSnapshot,
     CHECKLIST_STANDABLE_INSTALLED_BIT, CHECKLIST_STEAMVR_DISCONNECTED_BIT,

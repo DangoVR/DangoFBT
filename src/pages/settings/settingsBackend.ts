@@ -416,7 +416,6 @@ export type BindingsProviderLifecycleState =
   | "disabled"
   | "stopped"
   | "waiting_for_steamvr"
-  | "binary_missing"
   | "running"
   | "failed";
 
@@ -443,12 +442,8 @@ export interface MaintenanceStatus {
   };
   readonly bindingsProvider: {
     readonly state: BindingsProviderLifecycleState;
-    readonly pid: number | null;
-    readonly launchCount: number;
     readonly lastError: string | null;
     readonly autoStart: boolean;
-    readonly binaryFound: boolean;
-    readonly binaryPath: string | null;
   };
   readonly tools: {
     readonly appDir: string | null;

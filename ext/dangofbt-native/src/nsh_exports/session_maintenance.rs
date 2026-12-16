@@ -115,24 +115,18 @@ fn bindings_provider_maintenance_json(engine: Option<&dangofbt_host::EngineHandl
         .map(|e| e.bindings_provider_health())
         .unwrap_or_default();
     let bp_auto_start = engine.is_none_or(|e| e.bindings_provider_auto_start());
-    let (bp_state, bp_pid) = match &bp_health.state {
-        BindingsProviderState::Disabled => ("disabled", None),
-        BindingsProviderState::Stopped => ("stopped", None),
-        BindingsProviderState::WaitingForSteamVr => ("waiting_for_steamvr", None),
-        BindingsProviderState::BinaryMissing => ("binary_missing", None),
-        BindingsProviderState::Running { pid } => ("running", Some(*pid)),
-        BindingsProviderState::Failed { .. } => ("failed", None),
+    let bp_state = match bp_health.state {
+        BindingsProviderState::Disabled => "disabled",
+        BindingsProviderState::Stopped => "stopped",
+        BindingsProviderState::WaitingForSteamVr => "waiting_for_steamvr",
+        BindingsProviderState::Running => "running",
+        BindingsProviderState::Failed { .. } => "failed",
     };
-    let bp_bin = dangofbt_host::discover_bindings_provider_binary();
 
     json!({
         "state": bp_state,
-        "pid": bp_pid,
-        "launchCount": bp_health.launch_count,
         "lastError": bp_health.last_error,
         "autoStart": bp_auto_start,
-        "binaryFound": bp_bin.is_some(),
-        "binaryPath": bp_bin.map(|p| p.display().to_string()),
     })
 }
 

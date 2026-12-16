@@ -34,6 +34,7 @@ allow_attributes_without_reason = "warn"
 undocumented_unsafe_blocks = "warn"
 
 [workspace.dependencies]
+dangofbt-bindings-provider = { path = "crates/dangofbt-bindings-provider" }
 dangofbt-domain = { path = "crates/dangofbt-domain" }
 dangofbt-solver = { path = "crates/dangofbt-solver" }
 dangofbt-state = { path = "crates/dangofbt-state" }

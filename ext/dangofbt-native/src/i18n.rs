@@ -250,16 +250,12 @@ impl FluentI18n {
     }
 }
 
-fn default_brand_terms() -> [(&'static str, &'static str); 3] {
+fn default_brand_terms() -> [(&'static str, &'static str); 2] {
     [
         ("-app-name", dangofbt_host::brand::APP_NAME),
         (
             "-bundled-driver-name",
             dangofbt_host::brand::BUNDLED_DRIVER_ID,
-        ),
-        (
-            "-bindings-provider-name",
-            dangofbt_host::brand::BINDINGS_PROVIDER_NAME,
         ),
     ]
 }
@@ -874,26 +870,25 @@ example = { $amount ->
         let i18n = FluentI18n::new([
             FluentCatalog::parse(
                 "en",
-                "-app-name = OldApp\nwelcome = Hello { -app-name } ({ -bundled-driver-name } / { -bindings-provider-name })\n",
+                "-app-name = OldApp\nwelcome = Hello { -app-name } ({ -bundled-driver-name })\n",
             ),
             FluentCatalog::parse(
                 "zh-Hans",
-                "-app-name = OldApp\nwelcome = 欢迎使用 { -app-name }（{ -bundled-driver-name } / { -bindings-provider-name }）\n",
+                "-app-name = OldApp\nwelcome = 欢迎使用 { -app-name }（{ -bundled-driver-name }）\n",
             ),
         ])
         .with_brand_terms([
             ("-app-name", "SolidFBT"),
             ("-bundled-driver-name", "solidfbt"),
-            ("-bindings-provider-name", "solidfbt-bindings"),
         ]);
 
         assert_eq!(
             i18n.format("en", "welcome", &[]),
-            "Hello SolidFBT (solidfbt / solidfbt-bindings)"
+            "Hello SolidFBT (solidfbt)"
         );
         assert_eq!(
             i18n.format("zh-Hans", "welcome", &[]),
-            "欢迎使用 SolidFBT（solidfbt / solidfbt-bindings）"
+            "欢迎使用 SolidFBT（solidfbt）"
         );
     }
 

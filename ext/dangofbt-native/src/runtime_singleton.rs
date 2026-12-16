@@ -307,7 +307,7 @@ fn start() -> Result<RunningServer, StartupFailure> {
     }
 
     let options = HostOptions {
-        bindings_provider_auto_start: !cfg!(target_os = "android")
+        bindings_provider_auto_start: crate::steamvr_autolaunch::is_supported()
             && saved_bindings_provider_auto_start(&config_dir),
         config_dir,
         udp_tracker_port,

@@ -25,7 +25,6 @@ ALLOWLIST_PATH = Path(__file__).resolve().parent / "i18n_hardcoded_allowlist.jso
 BRAND_TERM_KEYS = (
     "-app-name",
     "-bundled-driver-name",
-    "-bindings-provider-name",
 )
 BRAND_LEAK_PATTERNS = (
     ("SlimeVR-Rust", re.compile(r"SlimeVR-Rust")),
@@ -637,15 +636,9 @@ def load_brand_sources() -> dict[str, str]:
     if not m_driver:
         raise RuntimeError("Could not locate BUNDLED_DRIVER_ID in steamvr_status.rs")
 
-    brand_rs = (REPO_ROOT / "crates/dangofbt-host/src/brand.rs").read_text(encoding="utf-8")
-    m_bp = re.search(r'pub const BINDINGS_PROVIDER_NAME:\s*&str\s*=\s*"([^"]+)"', brand_rs)
-    if not m_bp:
-        raise RuntimeError("Could not locate BINDINGS_PROVIDER_NAME in brand.rs")
-
     return {
         "-app-name": app_name,
         "-bundled-driver-name": m_driver.group(1),
-        "-bindings-provider-name": m_bp.group(1),
     }
 
 
@@ -1280,7 +1273,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_sync.add_argument("--from", dest="from_path", help="JSON or FTL file/directory of translations to merge")
     p_sync.add_argument("--prune-extra", action="store_true", help="Remove keys not present in English")
     p_sync.add_argument("--add-missing-stubs", action="store_true", help="Add empty placeholder stubs (key =) for missing keys awaiting translation")
-    p_sync.add_argument("--sync-brand-terms", action="store_true", help="Sync -app-name/-bundled-driver-name/-bindings-provider-name in en/translation.ftl")
+    p_sync.add_argument("--sync-brand-terms", action="store_true", help="Sync -app-name/-bundled-driver-name in en/translation.ftl")
     p_sync.add_argument("--dry-run", action="store_true")
 
     p_rep = sub.add_parser("report", help="Print per-locale coverage and error summary")

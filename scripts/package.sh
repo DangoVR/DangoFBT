@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Packages DangoFBT for Linux or macOS and bundles `dangofbt-bindings-provider`
-# and the `dangofbt` SteamVR OpenVR driver on supported SteamVR platforms (Linux).
+# Packages DangoFBT for Linux or macOS.
+# Linux bundles the `dangofbt` SteamVR OpenVR driver.
 #
 # Usage:
 #   scripts/package.sh [--target linux|macos] [--format tar|deb|rpm|appimage|flatpak] [--out <dir>]
 #
 # Optional environment:
-#   DANGOFBT_OPENVR_LIB=/path/to/libopenvr_api.so  stage OpenVR runtime alongside the helper
+#   DANGOFBT_OPENVR_LIB=/path/to/libopenvr_api.so  stage OpenVR runtime alongside DangoFBT
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -93,28 +93,32 @@ if [ "$format" = flatpak ]; then
 elif [ -n "$format" ] && [ "$format" != "tar" ]; then
   pkg_args+=(--format "$format")
 fi
+if [ "$target" = linux ]; then
+  manifest_name="$(python3 -c 'import json; print(json.load(open("nsh.json"))["name"])')"
+  manifest_lower="$(printf '%s' "$manifest_name" | tr '[:upper:]' '[:lower:]')"
+  app_dirs=("$out_dir/$manifest_name" "$out_dir/$manifest_lower")
+  for dir in "${app_dirs[@]}"; do
+    rm -f -- "$dir"/{dangofbt,slimevr}-bindings-provider
+  done
+fi
 step "nsh package ${pkg_args[*]}"
 nsh package "${pkg_args[@]}"
 
 if [ "$target" != "linux" ]; then
-  step "packaged $target (SteamVR bindings provider not applicable)"
+  step "packaged $target"
   exit 0
 fi
 
-step "cargo build --release -p dangofbt-bindings-provider -p dangofbt-openvr-driver"
-cargo build --release -p dangofbt-bindings-provider -p dangofbt-openvr-driver
+step "cargo build --release -p dangofbt-openvr-driver"
+cargo build --release -p dangofbt-openvr-driver
 
 target_dir="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')"
-helper_bin="$target_dir/release/dangofbt-bindings-provider"
 driver_lib="$target_dir/release/libdangofbt_openvr_driver.so"
-[ -f "$helper_bin" ] || { echo "missing built binary: $helper_bin" >&2; exit 1; }
 [ -f "$driver_lib" ] || { echo "missing built driver: $driver_lib" >&2; exit 1; }
 
 # Locate the staged app directory produced by `nsh package --target linux`.
-manifest_name="$(python3 -c 'import json; print(json.load(open("nsh.json"))["name"])')"
-manifest_lower="$(printf '%s' "$manifest_name" | tr '[:upper:]' '[:lower:]')"
 app_dir=""
-for candidate in "$out_dir/$manifest_name" "$out_dir/$manifest_lower" "$out_dir/DangoFBT" "$out_dir/dangofbt"; do
+for candidate in "${app_dirs[@]}"; do
   if [ -d "$candidate" ]; then
     app_dir="$candidate"
     break
@@ -123,8 +127,7 @@ done
 [ -n "$app_dir" ] || { echo "could not find staged Linux app directory under $out_dir" >&2; exit 1; }
 app_name="$(basename "$app_dir")"
 
-step "stage dangofbt-bindings-provider and dangofbt OpenVR driver into $app_dir"
-install -m 755 "$helper_bin" "$app_dir/dangofbt-bindings-provider"
+step "stage dangofbt OpenVR driver into $app_dir"
 install -m 755 "scripts/steamvr-driver.sh" "$app_dir/steamvr-driver.sh"
 
 driver_stage="$app_dir/drivers/dangofbt"
@@ -161,11 +164,11 @@ if [ -n "$openvr_src" ]; then
   install -m 755 "$openvr_src" "$app_dir/libopenvr_api.so"
   echo "staged OpenVR runtime: $app_dir/libopenvr_api.so"
 else
-  echo "note: libopenvr_api.so not staged (set DANGOFBT_OPENVR_LIB to bundle it alongside dangofbt-bindings-provider)"
+  echo "note: libopenvr_api.so not staged (set DANGOFBT_OPENVR_LIB to bundle it alongside $manifest_name)"
 fi
 
 tar_path="$out_dir/$app_name.tar.gz"
-step "rebuild $tar_path with bundled dangofbt-bindings-provider"
+step "rebuild $tar_path with bundled OpenVR driver"
 tar -C "$out_dir" -czf "$tar_path" "$app_name"
 echo "packaged: $app_dir and $tar_path"
 if [ "$format" = flatpak ]; then
@@ -177,7 +180,7 @@ if [ "$format" = flatpak ]; then
   flatpak build-init "$build" "$flatpak_id" org.gnome.Platform org.gnome.Platform 51
   files="$build/files"
   mkdir -p "$files/bin" "$files/share"
-  cp -a "$app_dir"/{DangoFBT,nsh,drivers,dangofbt-bindings-provider,steamvr-driver.sh} "$files/bin/"
+  cp -a "$app_dir"/{DangoFBT,nsh,drivers,steamvr-driver.sh} "$files/bin/"
   if [ -f "$app_dir/libopenvr_api.so" ]; then
     cp "$app_dir/libopenvr_api.so" "$files/bin/"
   fi
@@ -223,5 +226,5 @@ EOF
     "$work/repo" "$out_dir/$app_name.flatpak" "$flatpak_id" stable
   echo "packaged: $out_dir/$app_name.flatpak"
 elif [ -n "$format" ] && [ "$format" != "tar" ]; then
-  echo "note: native $format package was written under $out_dir by nsh package (staged SteamVR helper/driver live in $app_dir and $tar_path)"
+  echo "note: native $format package was written under $out_dir by nsh package (staged OpenVR files live in $app_dir and $tar_path)"
 fi

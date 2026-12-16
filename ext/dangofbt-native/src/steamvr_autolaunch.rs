@@ -2,15 +2,11 @@
 //!
 //! Registers `DangoFBT` as an independent SteamVR startup overlay application
 //! (`dev.dangovr.dangofbt.server`) without touching SlimeVR's app keys or files.
-//! When SteamVR is running and `dangofbt-bindings-provider` is available, updates go
-//! live through OpenVR's `IVRApplications` interface; otherwise `appconfig.json`
+//! Live updates use OpenVR's `IVRApplications` interface; otherwise `appconfig.json`
 //! and `vrappconfig/dev.dangovr.dangofbt.server.vrappconfig` are updated directly on disk.
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::thread;
-use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value as JsonValue, json};
 
@@ -22,10 +18,6 @@ pub const LEGACY_SERVER_APP_KEY: &str = "io.slimevr-rust.server";
 
 /// Manifest filename materialized inside DangoFBT's config directory.
 pub const SERVER_MANIFEST_FILENAME: &str = "steamvr-app.vrmanifest";
-
-const HELPER_TIMEOUT: Duration = Duration::from_secs(5);
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Returns whether SteamVR lifecycle integration (`Start/Close with SteamVR`) is supported on this OS.
 #[must_use]
@@ -353,63 +345,14 @@ fn write_vrappconfig_autolaunch_for(
     fs::write(&path, serialized).map_err(|err| format!("could not write {}: {err}", path.display()))
 }
 
-fn try_configure_live_via_helper(
-    helper_bin: &Path,
-    manifest_path: &Path,
-    enabled: bool,
-) -> Result<(), String> {
-    let mut cmd = Command::new(helper_bin);
-    cmd.arg("--configure-autolaunch")
-        .arg("--manifest")
-        .arg(normalize_steamvr_path(manifest_path))
-        .arg("--app-key")
-        .arg(SERVER_APP_KEY)
-        .arg("--autolaunch")
-        .arg(if enabled { "true" } else { "false" })
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-
-    let mut child = cmd
-        .spawn()
-        .map_err(|err| format!("failed to launch {}: {err}", helper_bin.display()))?;
-    let deadline = Instant::now() + HELPER_TIMEOUT;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                if status.success() {
-                    return Ok(());
-                }
-                let stderr = child
-                    .stderr
-                    .take()
-                    .and_then(|mut s| {
-                        let mut buf = String::new();
-                        std::io::Read::read_to_string(&mut s, &mut buf).ok()?;
-                        Some(buf)
-                    })
-                    .unwrap_or_default();
-                return Err(format!(
-                    "bindings provider exited with {status}: {}",
-                    stderr.trim()
-                ));
-            }
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err("timed out updating live SteamVR autolaunch".to_owned());
-                }
-                thread::sleep(Duration::from_millis(50));
-            }
-            Err(err) => return Err(format!("failed to poll autolaunch helper: {err}")),
-        }
-    }
+#[cfg(any(target_os = "linux", windows))]
+fn configure_live(manifest_path: &Path, enabled: bool) -> Result<(), String> {
+    dangofbt_host::configure_application_autolaunch(
+        None,
+        Some(Path::new(&normalize_steamvr_path(manifest_path))),
+        SERVER_APP_KEY,
+        enabled,
+    )
 }
 
 /// Synchronizes SteamVR auto-launch state against explicit paths and flags (exposed for tests).
@@ -419,17 +362,16 @@ pub fn sync_autolaunch_in(
     exe_path: &Path,
     enabled: bool,
     steamvr_running: bool,
-    helper_bin: Option<&Path>,
 ) -> Result<(), String> {
+    #[cfg(not(any(target_os = "linux", windows)))]
+    let _ = steamvr_running;
     if enabled {
         let Some(cfg_dir) = steamvr_config_dir else {
             return Err("SteamVR installation not found (openvrpaths.vrpath missing)".to_owned());
         };
         write_server_manifest(manifest_path, exe_path)?;
-        if steamvr_running
-            && let Some(bin) = helper_bin.filter(|p| p.is_file())
-            && try_configure_live_via_helper(bin, manifest_path, true).is_ok()
-        {
+        #[cfg(any(target_os = "linux", windows))]
+        if steamvr_running && configure_live(manifest_path, true).is_ok() {
             return Ok(());
         }
         update_appconfig_manifest_paths(&cfg_dir.join("appconfig.json"), manifest_path)?;
@@ -452,10 +394,8 @@ pub fn sync_autolaunch_in(
     if !has_registration {
         return Ok(());
     }
-    if steamvr_running
-        && let Some(bin) = helper_bin.filter(|p| p.is_file())
-        && try_configure_live_via_helper(bin, manifest_path, false).is_ok()
-    {
+    #[cfg(any(target_os = "linux", windows))]
+    if steamvr_running && configure_live(manifest_path, false).is_ok() {
         if legacy_enabled {
             let _ = write_vrappconfig_autolaunch_for(cfg_dir, LEGACY_SERVER_APP_KEY, false);
         }
@@ -526,14 +466,12 @@ pub fn sync_autolaunch(config_dir: &Path, exe_path: &Path, enabled: bool) -> Res
     let steamvr_config_dir = resolve_steamvr_config_dir();
     let manifest_path = config_dir.join(SERVER_MANIFEST_FILENAME);
     let steamvr_running = dangofbt_host::steamvr_status::is_steamvr_process_running();
-    let helper_bin = dangofbt_host::discover_bindings_provider_binary();
     sync_autolaunch_in(
         steamvr_config_dir.as_deref(),
         &manifest_path,
         exe_path,
         enabled,
         steamvr_running,
-        helper_bin.as_deref(),
     )
 }
 
@@ -615,15 +553,7 @@ mod tests {
 
         assert!(!read_autolaunch_in(&steamvr_cfg, &manifest_path));
 
-        sync_autolaunch_in(
-            Some(&steamvr_cfg),
-            &manifest_path,
-            &exe_path,
-            true,
-            false,
-            None,
-        )
-        .unwrap();
+        sync_autolaunch_in(Some(&steamvr_cfg), &manifest_path, &exe_path, true, false).unwrap();
         assert!(read_autolaunch_in(&steamvr_cfg, &manifest_path));
 
         // Verify unrelated entries and old timestamp preserved, and old leaf entry deduplicated.
@@ -644,15 +574,7 @@ mod tests {
                 .ends_with(SERVER_MANIFEST_FILENAME)
         );
 
-        sync_autolaunch_in(
-            Some(&steamvr_cfg),
-            &manifest_path,
-            &exe_path,
-            false,
-            false,
-            None,
-        )
-        .unwrap();
+        sync_autolaunch_in(Some(&steamvr_cfg), &manifest_path, &exe_path, false, false).unwrap();
         assert!(!read_autolaunch_in(&steamvr_cfg, &manifest_path));
 
         let updated_vrappconfig: JsonValue =
@@ -669,8 +591,8 @@ mod tests {
         let tmp = unique_dir("dangofbt-steamvr-missing");
         let manifest_path = tmp.join(SERVER_MANIFEST_FILENAME);
         let exe_path = tmp.join("DangoFBT");
-        assert!(sync_autolaunch_in(None, &manifest_path, &exe_path, true, false, None).is_err());
-        assert!(sync_autolaunch_in(None, &manifest_path, &exe_path, false, false, None).is_ok());
+        assert!(sync_autolaunch_in(None, &manifest_path, &exe_path, true, false).is_err());
+        assert!(sync_autolaunch_in(None, &manifest_path, &exe_path, false, false).is_ok());
         let _ = fs::remove_dir_all(&tmp);
     }
 
@@ -690,15 +612,7 @@ mod tests {
         fs::write(&new_exe, b"v2").unwrap();
 
         let manifest_path = app_cfg.join(SERVER_MANIFEST_FILENAME);
-        sync_autolaunch_in(
-            Some(&steamvr_cfg),
-            &manifest_path,
-            &old_exe,
-            true,
-            false,
-            None,
-        )
-        .unwrap();
+        sync_autolaunch_in(Some(&steamvr_cfg), &manifest_path, &old_exe, true, false).unwrap();
         assert!(read_autolaunch_in(&steamvr_cfg, &manifest_path));
 
         write_server_manifest(&manifest_path, &new_exe).unwrap();

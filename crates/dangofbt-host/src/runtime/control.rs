@@ -487,6 +487,11 @@ pub struct CommandTicket {
 }
 
 impl CommandTicket {
+    #[cfg(any(target_os = "linux", windows))]
+    pub(crate) fn wait_timeout(self, timeout: Duration) -> Result<Reply, mpsc::RecvTimeoutError> {
+        self.reply.recv_timeout(timeout)
+    }
+
     /// Waits until the solver applies or rejects the command.
     pub fn wait_blocking(self) -> Reply {
         self.reply.recv().unwrap_or(Err(CommandError::ShuttingDown))

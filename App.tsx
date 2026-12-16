@@ -59,7 +59,7 @@ import {
   requestAndroidNotificationPermission,
   type AndroidNotificationPermission,
 } from "./src/lib/androidNotifications";
-import { defaultHomeLayout, getPlatformCapabilities } from "./src/lib/platformCapabilities";
+import { defaultHomeLayout, getPlatformCapabilities, supportsSteamVrOutputs } from "./src/lib/platformCapabilities";
 import { APP_NAME, APP_VERSION } from "./src/brand";
 import "./src/themes/fonts";
 
@@ -496,10 +496,10 @@ export function App(props: AppProps) {
         steamvrDriverAction: capabilities.steamvr
           ? (action) => nativeHandle.session.steamvrDriverAction(action)
           : undefined,
-        setBindingsProviderAutoStart: capabilities.steamvr
+        setBindingsProviderAutoStart: supportsSteamVrOutputs(capabilities)
           ? (enabled) => nativeHandle.session.setBindingsProviderAutoStart(enabled)
           : undefined,
-        bindingsProviderAction: capabilities.steamvr
+        bindingsProviderAction: supportsSteamVrOutputs(capabilities)
           ? (action) => nativeHandle.session.bindingsProviderAction(action)
           : undefined,
         openAppDirectory: capabilities.desktopFileDialogs

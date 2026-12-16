@@ -186,9 +186,6 @@ checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 name = "dangofbt-bindings-provider"
 version = "0.1.0"
 dependencies = [
- "dangofbt-domain",
- "dangofbt-host",
- "dangofbt-protocol",
  "serde_json",
 ]
 
@@ -209,6 +206,7 @@ dependencies = [
 name = "dangofbt-host"
 version = "0.1.0"
 dependencies = [
+ "dangofbt-bindings-provider",
  "dangofbt-domain",
  "dangofbt-engine",
  "dangofbt-protocol",

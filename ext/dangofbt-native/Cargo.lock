@@ -403,6 +403,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dangofbt-bindings-provider"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "dangofbt-domain"
 version = "0.1.0"
 
@@ -419,6 +426,7 @@ dependencies = [
 name = "dangofbt-host"
 version = "0.1.0"
 dependencies = [
+ "dangofbt-bindings-provider",
  "dangofbt-domain",
  "dangofbt-engine",
  "dangofbt-protocol",

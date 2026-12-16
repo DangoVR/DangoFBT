@@ -211,7 +211,7 @@ pub struct HostOptions {
     pub auto_allow_unknown_udp: bool,
     /// Advertise the default VRChat OSC input using OSCQuery HTTP and mDNS.
     pub enable_oscquery: bool,
-    /// Auto-start `dangofbt-bindings-provider` while SteamVR is running.
+    /// Start the controller shortcut worker when SteamVR is running.
     pub bindings_provider_auto_start: bool,
     /// Bind runtime network listeners to loopback only (used in automated tests).
     pub bind_loopback_only: bool,

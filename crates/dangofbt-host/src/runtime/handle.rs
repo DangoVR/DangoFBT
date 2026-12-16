@@ -518,8 +518,7 @@ impl EngineHandle {
         (guard.0, Arc::clone(&guard.1))
     }
 
-    /// Returns the current health of the standalone bindings provider companion process,
-    /// kept separate from the tracker-driver `driverBindings` handshake state.
+    /// Returns SteamVR input health independently of the tracker's `driverBindings` handshake.
     #[must_use]
     pub fn bindings_provider_health(&self) -> crate::bindings_provider::BindingsProviderHealth {
         self.inner
@@ -540,10 +539,12 @@ impl EngineHandle {
         self.inner
             .bindings_provider_auto_start
             .store(enabled, Ordering::Release);
-        self.inner
-            .bindings_provider_clear_override
-            .store(true, Ordering::Release);
-        self.inner.control.wake_observer();
+        if cfg!(any(target_os = "linux", windows)) {
+            self.inner
+                .bindings_provider_clear_override
+                .store(true, Ordering::Release);
+            self.inner.control.wake_observer();
+        }
     }
 
     pub fn control_bindings_provider(
@@ -554,6 +555,9 @@ impl EngineHandle {
             self.inner
                 .bindings_provider_auto_start
                 .store(false, Ordering::Release);
+        }
+        if !cfg!(any(target_os = "linux", windows)) {
+            return;
         }
         if let Ok(mut slot) = self.inner.bindings_provider_cmd.lock() {
             *slot = Some((cmd, None));

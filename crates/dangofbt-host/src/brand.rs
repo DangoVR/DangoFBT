@@ -18,8 +18,5 @@ pub const APP_VERSION: &str = env!("DANGOFBT_APP_VERSION");
 /// SteamVR driver identifier bundled with this application.
 pub const BUNDLED_DRIVER_ID: &str = crate::steamvr_status::BUNDLED_DRIVER_ID;
 
-/// Companion SteamVR input bindings provider name.
-pub const BINDINGS_PROVIDER_NAME: &str = "dangofbt-bindings-provider";
-
-/// Log filename written by the companion bindings provider.
+/// Historical log file still available in Diagnostics after an upgrade.
 pub const BINDINGS_PROVIDER_LOG_FILE: &str = "dangofbt-bindings-provider.log";

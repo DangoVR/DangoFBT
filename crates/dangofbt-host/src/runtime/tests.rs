@@ -671,6 +671,29 @@ mod osc_status_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn bindings_provider_toggles_current_engine_state_without_ipc() {
+        use crate::bindings_provider::dispatch_action;
+        use dangofbt_bindings_provider::BindingAction;
+
+        let (dir, server) = test_server();
+        let engine = server.handle();
+        engine
+            .submit_command(Command::SetPauseTracking(true))
+            .unwrap()
+            .wait_timeout(Duration::from_secs(2))
+            .unwrap()
+            .unwrap();
+        dispatch_action(&engine, BindingAction::ToggleTracking).unwrap();
+        assert!(!engine.overview_snapshot().tracking_paused);
+        dispatch_action(&engine, BindingAction::ToggleTracking).unwrap();
+        assert!(engine.overview_snapshot().tracking_paused);
+        server.shutdown().unwrap();
+        assert!(dispatch_action(&engine, BindingAction::ToggleTracking).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn host_options_bindings_provider_auto_start_seeds_runtime_handle() {
         let dir = std::env::temp_dir().join(format!(

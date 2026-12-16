@@ -1,5 +1,5 @@
 import { batch, cleanup, computed, effect, keymap, List, platform, reduceMotion, signal, Text, View, type InputRef, type JSX, type ListRef } from "nsh";
-import { getPlatformCapabilities, isDestinationRouteSupported } from "../lib/platformCapabilities";
+import { getPlatformCapabilities, isDestinationRouteSupported, supportsSteamVrOutputs } from "../lib/platformCapabilities";
 import { SETTINGS_SECTIONS, type RouteId, type SettingsRoute, type Translate } from "../store/types";
 import { Button, IconButton } from "../ui/Button";
 import { Input } from "../ui/Controls";
@@ -263,7 +263,7 @@ const messages = {
     "settings-maintenance-description",
     [
       "settings-maintenance-driver-title",
-      "settings-maintenance-bindings-title",
+      ...(supportsSteamVrOutputs() ? ["settings-maintenance-bindings-title"] : []),
       "settings-maintenance-tools-title",
     ],
   ],

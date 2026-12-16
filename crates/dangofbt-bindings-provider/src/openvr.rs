@@ -5,6 +5,8 @@
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::Path;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -20,7 +22,11 @@ const VR_INPUT_ERROR_IPC_ERROR: c_int = 7;
 const VR_EVENT_QUIT: u32 = 700;
 const INVALID_HANDLE: u64 = 0;
 
-const IVR_SYSTEM_FN_TABLES: [&[u8]; 2] = [b"FnTable:IVRSystem_023\0", b"FnTable:IVRSystem_022\0"];
+// IVRSystem_023 inserted PollNextEventWithPoseAndOverlays before AcknowledgeQuit_Exiting.
+const IVR_SYSTEM_FN_TABLES: [(&[u8], usize); 2] = [
+    (b"FnTable:IVRSystem_023\0", 44),
+    (b"FnTable:IVRSystem_022\0", 43),
+];
 const IVR_INPUT_FN_TABLE: &[u8] = b"FnTable:IVRInput_010\0";
 const IVR_APPLICATIONS_FN_TABLE: &[u8] = b"FnTable:IVRApplications_007\0";
 const VR_APPLICATION_ERROR_NONE: c_int = 0;
@@ -93,13 +99,16 @@ struct VrInputFnTable {
 // `PollNextEvent` is at slot 29 in `VR_IVRSystem_FnTable` (`IVRSystem_022` and `IVRSystem_023`).
 const IVR_SYSTEM_POLL_NEXT_EVENT_SLOT: usize = 29;
 type PollNextEventFn = unsafe extern "C" fn(*mut VrEventRaw, u32) -> bool;
+type AcknowledgeQuitFn = unsafe extern "C" fn();
+
+// OpenVR owns one runtime per process. Hold the lock while borrowing its getter or changing its lifetime.
+static LIVE_INTERFACE: Mutex<Option<VrGetGenericInterfaceFn>> = Mutex::new(None);
 
 /// Live OpenVR client backed by a dynamically loaded `openvr_api` shared library.
 pub struct DynamicOpenVr {
-    _lib: DynamicLibrary,
-    shutdown: VrShutdownInternalFn,
-    get_iface: VrGetGenericInterfaceFn,
+    _session: OpenVrSession,
     poll_next_event: PollNextEventFn,
+    acknowledge_quit: AcknowledgeQuitFn,
     input: *const VrInputFnTable,
     action_set: u64,
     action_handles: [u64; 5],
@@ -114,10 +123,16 @@ impl std::fmt::Debug for DynamicOpenVr {
     }
 }
 
-impl DynamicOpenVr {
-    /// Loads `openvr_api` (using `lib_path` if provided, otherwise default library search path)
-    /// and initializes OpenVR as `VRApplication_Background`.
-    pub fn connect(lib_path: Option<&Path>) -> Result<Self, String> {
+struct OpenVrApi {
+    _lib: DynamicLibrary,
+    init: VrInitInternalFn,
+    shutdown: VrShutdownInternalFn,
+    get_iface: VrGetGenericInterfaceFn,
+    err_sym: Option<VrGetInitErrorSymbolFn>,
+}
+
+impl OpenVrApi {
+    fn load(lib_path: Option<&Path>) -> Result<Self, String> {
         let lib = DynamicLibrary::open(lib_path)?;
         // SAFETY: Symbol signatures match Valve's `openvr_capi.h` exports.
         let init: VrInitInternalFn = unsafe { lib.symbol(b"VR_InitInternal\0")? };
@@ -130,69 +145,125 @@ impl DynamicOpenVr {
         let err_sym: Option<VrGetInitErrorSymbolFn> =
             unsafe { lib.symbol(b"VR_GetVRInitErrorAsSymbol\0").ok() };
 
-        let mut err = VR_INIT_ERROR_DRIVER_WIRELESS_HMD_NOT_CONNECTED;
-        let mut retries = 0u32;
-        while (err == VR_INIT_ERROR_DRIVER_WIRELESS_HMD_NOT_CONNECTED
-            || err == VR_INIT_ERROR_INIT_RETRY)
-            && retries < 60
-        {
-            // SAFETY: `err` is a valid out-pointer; `VR_InitInternal` initializes OpenVR.
-            unsafe {
-                let _ = init(&mut err, VR_APPLICATION_BACKGROUND);
-            }
-            if err == VR_INIT_ERROR_DRIVER_WIRELESS_HMD_NOT_CONNECTED
-                || err == VR_INIT_ERROR_INIT_RETRY
-            {
-                retries += 1;
-                thread::sleep(Duration::from_millis(500));
-            }
-        }
-        if err != VR_INIT_ERROR_NONE {
-            let symbol = err_sym
-                .and_then(|f| {
-                    // SAFETY: `VR_GetVRInitErrorAsSymbol` returns a static NUL-terminated string.
-                    let ptr = unsafe { f(err) };
-                    if ptr.is_null() {
-                        None
-                    } else {
-                        // SAFETY: `ptr` is non-null and points to OpenVR's static NUL-terminated error symbol.
-                        Some(
-                            unsafe { CStr::from_ptr(ptr) }
-                                .to_string_lossy()
-                                .into_owned(),
-                        )
-                    }
-                })
-                .unwrap_or_else(|| format!("code {err}"));
-            return Err(format!("OpenVR VR_InitInternal failed: {symbol}"));
-        }
+        Ok(Self {
+            _lib: lib,
+            init,
+            shutdown,
+            get_iface,
+            err_sym,
+        })
+    }
 
+    fn initialize(&self, app_type: c_int) -> c_int {
+        let mut err = VR_INIT_ERROR_NONE;
+        // SAFETY: `err` is a valid out-pointer and the caller holds the process session lock.
+        unsafe { (self.init)(&mut err, app_type) };
+        err
+    }
+
+    fn init_error(&self, err: c_int) -> String {
+        let symbol = self
+            .err_sym
+            .and_then(|f| {
+                // SAFETY: `VR_GetVRInitErrorAsSymbol` returns a static NUL-terminated string.
+                let ptr = unsafe { f(err) };
+                if ptr.is_null() {
+                    None
+                } else {
+                    // SAFETY: `ptr` is non-null and points to OpenVR's static NUL-terminated error symbol.
+                    Some(
+                        unsafe { CStr::from_ptr(ptr) }
+                            .to_string_lossy()
+                            .into_owned(),
+                    )
+                }
+            })
+            .unwrap_or_else(|| format!("code {err}"));
+        format!("OpenVR VR_InitInternal failed: {symbol}")
+    }
+}
+
+struct OpenVrSession {
+    api: OpenVrApi,
+    published: bool,
+}
+
+impl Drop for OpenVrSession {
+    fn drop(&mut self) {
+        // Utility and startup failure paths already hold the lock.
+        let _lock = self.published.then(|| {
+            let mut live = LIVE_INTERFACE.lock().unwrap_or_else(|e| e.into_inner());
+            *live = None;
+            live
+        });
+        // SAFETY: Each session owns one successful VR_InitInternal and keeps the library loaded.
+        unsafe { (self.api.shutdown)() };
+    }
+}
+
+fn check_stop(stop: &AtomicBool) -> Result<(), String> {
+    if stop.load(Ordering::Relaxed) {
+        return Err("OpenVR connection cancelled".into());
+    }
+    Ok(())
+}
+
+impl DynamicOpenVr {
+    /// Opens a background session and resolves the actions in the materialized input manifest.
+    pub fn connect(
+        lib_path: Option<&Path>,
+        manifest_path: &Path,
+        stop: &AtomicBool,
+    ) -> Result<Self, String> {
+        check_stop(stop)?;
+        let api = OpenVrApi::load(lib_path)?;
+        let mut retries = 0;
+        let mut live = loop {
+            let live = LIVE_INTERFACE.lock().unwrap_or_else(|e| e.into_inner());
+            check_stop(stop)?;
+            if live.is_some() {
+                return Err("OpenVR background session already active".into());
+            }
+            match api.initialize(VR_APPLICATION_BACKGROUND) {
+                VR_INIT_ERROR_NONE => break live,
+                VR_INIT_ERROR_DRIVER_WIRELESS_HMD_NOT_CONNECTED | VR_INIT_ERROR_INIT_RETRY
+                    if retries < 59 =>
+                {
+                    drop(live);
+                    retries += 1;
+                    for _ in 0..10 {
+                        check_stop(stop)?;
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                }
+                err => return Err(api.init_error(err)),
+            }
+        };
+        let get_iface = api.get_iface;
+        let mut session = OpenVrSession {
+            api,
+            published: false,
+        };
+        check_stop(stop)?;
         let mut iface_err = VR_INIT_ERROR_NONE;
-        let mut sys_ptr = std::ptr::null_mut();
-        for table_name in IVR_SYSTEM_FN_TABLES {
+        let mut system = None;
+        for (table_name, quit_slot) in IVR_SYSTEM_FN_TABLES {
             iface_err = VR_INIT_ERROR_NONE;
             // SAFETY: `table_name` is NUL-terminated; `iface_err` is a valid out-pointer.
             let candidate =
                 unsafe { get_iface(table_name.as_ptr().cast::<c_char>(), &mut iface_err) };
             if !candidate.is_null() && iface_err == VR_INIT_ERROR_NONE {
-                sys_ptr = candidate;
+                system = Some((candidate, quit_slot));
                 break;
             }
         }
-        if sys_ptr.is_null() {
-            // SAFETY: `VR_InitInternal` succeeded above; shut down before returning error.
-            unsafe { shutdown() };
-            return Err(format!(
-                "OpenVR IVRSystem_023/022 unavailable (error {iface_err})"
-            ));
-        }
+        let (sys_ptr, quit_slot) = system
+            .ok_or_else(|| format!("OpenVR IVRSystem_023/022 unavailable (error {iface_err})"))?;
 
         // SAFETY: `IVR_INPUT_FN_TABLE` is NUL-terminated; `iface_err` is a valid out-pointer.
         let input_ptr =
             unsafe { get_iface(IVR_INPUT_FN_TABLE.as_ptr().cast::<c_char>(), &mut iface_err) };
         if input_ptr.is_null() || iface_err != VR_INIT_ERROR_NONE {
-            // SAFETY: `VR_InitInternal` succeeded above; shut down before returning error.
-            unsafe { shutdown() };
             return Err(format!(
                 "OpenVR IVRInput_010 unavailable (error {iface_err})"
             ));
@@ -206,20 +277,38 @@ impl DynamicOpenVr {
             )
         };
 
-        Ok(Self {
-            _lib: lib,
-            shutdown,
+        // SAFETY: `quit_slot` belongs to the version of IVRSystem returned above.
+        let acknowledge_quit = unsafe {
+            std::mem::transmute::<*const c_void, AcknowledgeQuitFn>(
+                *sys_ptr.cast::<*const c_void>().add(quit_slot),
+            )
+        };
+        // SteamVR may have launched this process with the desktop auto-launch key.
+        Self::register_input_app(
             get_iface,
+            &manifest_path.with_file_name("manifest.vrmanifest"),
+        )?;
+        *live = Some(get_iface);
+        session.published = true;
+        drop(live);
+        let mut client = Self {
+            _session: session,
             poll_next_event,
+            acknowledge_quit,
             input: input_ptr.cast::<VrInputFnTable>(),
             action_set: INVALID_HANDLE,
             action_handles: [INVALID_HANDLE; 5],
-        })
+        };
+        client.set_action_manifest_path(manifest_path, stop)?;
+        client.resolve_handles()?;
+        Ok(client)
     }
 
-    /// Registers the background provider for this SteamVR session without enabling auto-launch.
-    pub fn register_input_app(&self, manifest: &Path) -> Result<(), String> {
-        let (add_manifest, identify, _) = application_functions(self.get_iface)?;
+    fn register_input_app(
+        get_iface: VrGetGenericInterfaceFn,
+        manifest: &Path,
+    ) -> Result<(), String> {
+        let (add_manifest, identify, _) = application_functions(get_iface)?;
         add_application_manifest(add_manifest, manifest, true)?;
         let key = CString::new(APP_KEY).expect("static application key contains no NULs");
         // SteamVR 2.19 records PID 0 literally instead of resolving it to the calling process.
@@ -232,77 +321,29 @@ impl DynamicOpenVr {
     }
 }
 
-impl Drop for DynamicOpenVr {
-    fn drop(&mut self) {
-        // SAFETY: Paired with the successful `VR_InitInternal` in `DynamicOpenVr::connect`.
-        unsafe {
-            (self.shutdown)();
-        }
-    }
-}
-
-struct OpenVrShutdownGuard {
-    _lib: DynamicLibrary,
-    shutdown: VrShutdownInternalFn,
-}
-
-impl Drop for OpenVrShutdownGuard {
-    fn drop(&mut self) {
-        // SAFETY: Paired with a successful `VR_InitInternal` call.
-        unsafe {
-            (self.shutdown)();
-        }
-    }
-}
-
-/// Connects to a running SteamVR instance as `VRApplication_Utility`, registers `manifest_path`
-/// (when provided and available), and updates the SteamVR auto-launch flag for `app_key`.
+/// Updates desktop auto-launch through the live input session or a temporary utility session.
 pub fn configure_application_autolaunch(
     lib_path: Option<&Path>,
     manifest_path: Option<&Path>,
     app_key: &str,
     enabled: bool,
 ) -> Result<(), String> {
-    let lib = DynamicLibrary::open(lib_path)?;
-    // SAFETY: Symbol signatures match Valve's `openvr_capi.h` exports.
-    let init: VrInitInternalFn = unsafe { lib.symbol(b"VR_InitInternal\0")? };
-    // SAFETY: Symbol signature matches `VR_ShutdownInternal` in `openvr_capi.h`.
-    let shutdown: VrShutdownInternalFn = unsafe { lib.symbol(b"VR_ShutdownInternal\0")? };
-    // SAFETY: Symbol signature matches `VR_GetGenericInterface` in `openvr_capi.h`.
-    let get_iface: VrGetGenericInterfaceFn = unsafe { lib.symbol(b"VR_GetGenericInterface\0")? };
-    // SAFETY: Symbol signature matches `VR_GetVRInitErrorAsSymbol` in `openvr_capi.h`.
-    let err_sym: Option<VrGetInitErrorSymbolFn> =
-        unsafe { lib.symbol(b"VR_GetVRInitErrorAsSymbol\0").ok() };
-
-    let mut err = VR_INIT_ERROR_NONE;
-    // SAFETY: `err` is a valid out-pointer; `VR_InitInternal` initializes OpenVR as Utility.
-    unsafe {
-        let _ = init(&mut err, VR_APPLICATION_UTILITY);
-    }
-    if err != VR_INIT_ERROR_NONE {
-        let symbol = err_sym
-            .and_then(|f| {
-                // SAFETY: `VR_GetVRInitErrorAsSymbol` returns a static NUL-terminated string.
-                let ptr = unsafe { f(err) };
-                if ptr.is_null() {
-                    None
-                } else {
-                    // SAFETY: `ptr` is non-null and points to a static NUL-terminated C string.
-                    Some(
-                        unsafe { CStr::from_ptr(ptr) }
-                            .to_string_lossy()
-                            .into_owned(),
-                    )
-                }
-            })
-            .unwrap_or_else(|| format!("code {err}"));
-        return Err(format!("OpenVR VR_InitInternal failed: {symbol}"));
-    }
-    let _guard = OpenVrShutdownGuard {
-        _lib: lib,
-        shutdown,
+    let live = LIVE_INTERFACE.lock().unwrap_or_else(|e| e.into_inner());
+    let utility;
+    let get_iface = if let Some(get_iface) = *live {
+        get_iface
+    } else {
+        let api = OpenVrApi::load(lib_path)?;
+        let err = api.initialize(VR_APPLICATION_UTILITY);
+        if err != VR_INIT_ERROR_NONE {
+            return Err(api.init_error(err));
+        }
+        utility = OpenVrSession {
+            api,
+            published: false,
+        };
+        utility.api.get_iface
     };
-
     let (add_manifest, _, set_auto_launch) = application_functions(get_iface)?;
     if let Some(path) = manifest_path.filter(|p| enabled || p.is_file()) {
         add_application_manifest(add_manifest, path, false)?;
@@ -380,13 +421,14 @@ fn add_application_manifest(
     }
 }
 
-impl OpenVrBackend for DynamicOpenVr {
-    fn set_action_manifest_path(&mut self, path: &Path) -> Result<(), String> {
+impl DynamicOpenVr {
+    fn set_action_manifest_path(&mut self, path: &Path, stop: &AtomicBool) -> Result<(), String> {
         let c_path = CString::new(path.to_string_lossy().as_bytes())
             .map_err(|_| "action manifest path contains NUL byte".to_string())?;
         let mut err = VR_INPUT_ERROR_IPC_ERROR;
         let mut tries = 0;
         while err == VR_INPUT_ERROR_IPC_ERROR && tries < 30 {
+            check_stop(stop)?;
             // SAFETY: `self.input` is a valid `FnTable:IVRInput_010` pointer and `c_path` is NUL-terminated.
             err = unsafe { ((*self.input).set_action_manifest_path)(c_path.as_ptr()) };
             if err == VR_INPUT_ERROR_IPC_ERROR {
@@ -425,7 +467,9 @@ impl OpenVrBackend for DynamicOpenVr {
         }
         Ok(())
     }
+}
 
+impl OpenVrBackend for DynamicOpenVr {
     fn poll_event(&mut self) -> Option<VrEvent> {
         let mut raw = VrEventRaw {
             event_type: 0,
@@ -441,6 +485,8 @@ impl OpenVrBackend for DynamicOpenVr {
         }
         let event_type = raw.event_type;
         if event_type == VR_EVENT_QUIT {
+            // SAFETY: IVRSystem is valid until the worker drops this session.
+            unsafe { (self.acknowledge_quit)() };
             Some(VrEvent::Quit)
         } else {
             Some(VrEvent::Other(event_type))
@@ -640,6 +686,17 @@ impl Drop for DynamicLibrary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancelled_connection_does_not_load_openvr() {
+        let err = DynamicOpenVr::connect(
+            Some(Path::new("missing-openvr-library")),
+            Path::new("action_manifest.json"),
+            &AtomicBool::new(true),
+        )
+        .unwrap_err();
+        assert!(err.contains("cancelled"));
+    }
 
     #[test]
     fn openvr_retry_error_codes_and_abi_match_openvr_headers() {

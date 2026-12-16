@@ -1,5 +1,5 @@
 import { cleanup, effect, signal, Text, View } from "nsh";
-import { Button, Card } from "../../ui";
+import { Button, Card, Collapsible } from "../../ui";
 import { createAction, createSettingsForm, SettingSwitch, SettingsError, SettingsField, SettingsGroup, SettingsStatusPill, type SettingsFormProps, type StatusPillTone } from "./SettingsControls";
 import type { BindingsProviderAction, BindingsProviderLifecycleState, MaintenanceStatus, SteamVrDriverAction } from "./settingsBackend";
 
@@ -8,7 +8,6 @@ const BP_TONES: Record<BindingsProviderLifecycleState, StatusPillTone> = {
   waiting_for_steamvr: "special",
   stopped: "neutral",
   disabled: "neutral",
-  binary_missing: "warning",
   failed: "destructive",
 };
 
@@ -31,6 +30,8 @@ export function MaintenanceSettings(props: SettingsFormProps) {
   const form = createSettingsForm(props);
   const status = signal<MaintenanceStatus | null>(null);
   const feedback = signal<string | null>(null);
+  const diagnosticsOpen = signal(false);
+  const showSteamVrHint = signal(false);
   const busy = createAction();
 
   let disposed = false;
@@ -101,18 +102,12 @@ export function MaintenanceSettings(props: SettingsFormProps) {
   const runBindings = (action: BindingsProviderAction) => {
     const fn = props.settings?.bindingsProviderAction;
     if (!fn) return;
-    feedback.set(null);
+    showSteamVrHint.set(false);
     void busy.run(async () => {
       await fn(action);
       await refresh();
       if (!disposed && (action === "start" || action === "restart") && !snap()?.steamvr.running) {
-        feedback.set(
-          t(
-            snap()?.bindingsProvider.autoStart
-              ? "settings-maintenance-bindings-feedback-waiting_steamvr"
-              : "settings-maintenance-bindings-feedback-steamvr_required",
-          ),
-        );
+        showSteamVrHint.set(true);
       }
     });
   };
@@ -127,11 +122,7 @@ export function MaintenanceSettings(props: SettingsFormProps) {
     return driverStateLabel(t, Boolean(s?.officialDetected), s?.officialEnabled ?? null, Boolean(s?.officialBlocked), !!s?.flatpak);
   };
   const bpState = (): BindingsProviderLifecycleState => snap()?.bindingsProvider.state ?? "disabled";
-  const bpLabel = () => {
-    const bp = snap()?.bindingsProvider;
-    const base = t(`settings-maintenance-bindings-state-${bpState()}`);
-    return bp?.state === "running" && bp.pid != null ? `${base} (PID ${bp.pid})` : base;
-  };
+  const bpLabel = () => t(`settings-maintenance-bindings-state-${bpState()}`);
 
   return (
     <View testID="maintenance-settings-page" class="gap-5 pb-6">
@@ -225,66 +216,76 @@ export function MaintenanceSettings(props: SettingsFormProps) {
         </SettingsField>
       </SettingsGroup>
 
-      <SettingsGroup
-        title={t("settings-maintenance-bindings-title")}
-        description={t("settings-maintenance-bindings-description")}
-      >
-        <View class="gap-1.5 px-4 py-3">
-          <View class="flex-row flex-wrap items-center justify-between gap-2">
-            <Text class="text-(length:--type-sm) font-medium text-foreground">{t("settings-maintenance-bindings-status")}</Text>
-            <SettingsStatusPill label={bpLabel()} tone={BP_TONES[bpState()]} />
+      <If when={!!props.settings?.bindingsProviderAction}>
+        <SettingsGroup title={t("settings-maintenance-bindings-title")}>
+          <SettingSwitch
+            form={form}
+            name="bindingsProviderAutoStart"
+            defaultValue={true}
+            label={t("settings-maintenance-bindings-autostart")}
+            description={t("settings-maintenance-bindings-autostart-description")}
+          />
+          <View class="border-t border-border/60 px-1 py-1.5">
+            <If when={!diagnosticsOpen() && bpState() === "failed"}>
+              <View class="items-start px-3 pt-1">
+                <SettingsStatusPill label={bpLabel()} tone={BP_TONES[bpState()]} />
+              </View>
+            </If>
+            <Collapsible
+              open={diagnosticsOpen()}
+              onOpenChange={({ open }) => diagnosticsOpen.set(open)}
+              label={t("settings-maintenance-bindings-actions")}
+            >
+              <View class="flex-row flex-wrap items-center justify-between gap-2">
+                <Text class="min-w-0 text-(length:--type-xs) text-muted-foreground">{t("settings-maintenance-bindings-status")}</Text>
+                <SettingsStatusPill label={bpLabel()} tone={BP_TONES[bpState()]} />
+              </View>
+              <SettingsError message={snap()?.bindingsProvider.lastError ?? null} />
+              <View class="flex-row flex-wrap items-center gap-2">
+                <Button
+                  testID="maintenance-bindings-start"
+                  variant="secondary"
+                  size="sm"
+                  label={t("settings-maintenance-bindings-start")}
+                  disabled={busy.pending() || bpState() === "running"}
+                  onPress={() => runBindings("start")}
+                />
+                <Button
+                  testID="maintenance-bindings-stop"
+                  variant="secondary"
+                  size="sm"
+                  label={t("settings-maintenance-bindings-stop")}
+                  disabled={busy.pending() || bpState() !== "running"}
+                  onPress={() => runBindings("stop")}
+                />
+                <Button
+                  testID="maintenance-bindings-restart"
+                  variant="secondary"
+                  size="sm"
+                  label={t("settings-maintenance-bindings-restart")}
+                  disabled={busy.pending()}
+                  onPress={() => runBindings("restart")}
+                />
+                <Button
+                  testID="maintenance-bindings-disable"
+                  variant="ghost"
+                  size="sm"
+                  label={t("settings-maintenance-bindings-disable")}
+                  disabled={busy.pending() || (bpState() === "disabled" && form.value("bindingsProviderAutoStart") === false)}
+                  onPress={() => runBindings("disable")}
+                />
+              </View>
+              <If when={showSteamVrHint() && !snap()?.steamvr.running}>
+                <Text class="text-(length:--type-xs) text-muted-foreground">
+                  {t(snap()?.bindingsProvider.autoStart
+                    ? "settings-maintenance-bindings-feedback-waiting_steamvr"
+                    : "settings-maintenance-bindings-feedback-steamvr_required")}
+                </Text>
+              </If>
+            </Collapsible>
           </View>
-          <If when={snap()?.bindingsProvider.lastError}>
-            {(err) => <Text class="text-(length:--type-xs) text-destructive">{err()}</Text>}
-          </If>
-        </View>
-        <SettingSwitch
-          form={form}
-          name="bindingsProviderAutoStart"
-          defaultValue={true}
-          label={t("settings-maintenance-bindings-autostart")}
-          description={t("settings-maintenance-bindings-autostart-description")}
-        />
-        <SettingsField
-          label={t("settings-maintenance-bindings-actions")}
-          description={t("settings-maintenance-bindings-actions-description")}
-        >
-          <View class="flex-row flex-wrap items-center gap-2">
-            <Button
-              testID="maintenance-bindings-start"
-              variant="secondary"
-              size="sm"
-              label={t("settings-maintenance-bindings-start")}
-              disabled={busy.pending() || !props.settings?.bindingsProviderAction || bpState() === "running"}
-              onPress={() => runBindings("start")}
-            />
-            <Button
-              testID="maintenance-bindings-stop"
-              variant="secondary"
-              size="sm"
-              label={t("settings-maintenance-bindings-stop")}
-              disabled={busy.pending() || !props.settings?.bindingsProviderAction || bpState() !== "running"}
-              onPress={() => runBindings("stop")}
-            />
-            <Button
-              testID="maintenance-bindings-restart"
-              variant="secondary"
-              size="sm"
-              label={t("settings-maintenance-bindings-restart")}
-              disabled={busy.pending() || !props.settings?.bindingsProviderAction}
-              onPress={() => runBindings("restart")}
-            />
-            <Button
-              testID="maintenance-bindings-disable"
-              variant="ghost"
-              size="sm"
-              label={t("settings-maintenance-bindings-disable")}
-              disabled={busy.pending() || !props.settings?.bindingsProviderAction || (bpState() === "disabled" && form.value("bindingsProviderAutoStart") === false)}
-              onPress={() => runBindings("disable")}
-            />
-          </View>
-        </SettingsField>
-      </SettingsGroup>
+        </SettingsGroup>
+      </If>
 
       <SettingsGroup
         title={t("settings-maintenance-tools-title")}

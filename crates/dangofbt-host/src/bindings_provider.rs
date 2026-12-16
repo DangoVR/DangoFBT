@@ -1,45 +1,19 @@
-//! Lifecycle supervision for the standalone `dangofbt-bindings-provider` companion process.
-//!
-//! Launches at most one packaged child when desktop IPC and SteamVR integration are enabled
-//! and `vrserver` is running, passes `RunningServer::ipc_path()`, stops and reaps the child
-//! on SteamVR quit, shutdown, or feature disable, and keeps companion health separate from
-//! `driverBindings`.
+//! SteamVR input runs on its own thread, separate from the tracker driver's handshake.
 
-use std::io::{BufRead, BufReader, Read};
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, RwLock};
-use std::thread;
-use std::time::{Duration, Instant};
+#[cfg(any(target_os = "linux", windows))]
+pub(crate) use desktop::BindingsProviderSupervisor;
+#[cfg(all(test, any(target_os = "linux", windows)))]
+pub(crate) use desktop::dispatch_action;
 
-use crate::server_logs::{LogLevel, ServerLogBuffer};
-
-const LOG_SOURCE: &str = "bindings_provider";
-const FAILURE_BACKOFF: Duration = Duration::from_secs(5);
-const MAX_AUTO_RETRIES: u32 = 3;
-const HEALTHY_RUN_THRESHOLD: Duration = Duration::from_secs(10);
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-/// Executable basename of the standalone bindings provider binary.
-#[cfg(windows)]
-pub const BINDINGS_PROVIDER_BIN_NAME: &str = "dangofbt-bindings-provider.exe";
-/// Executable basename of the standalone bindings provider binary.
-#[cfg(not(windows))]
-pub const BINDINGS_PROVIDER_BIN_NAME: &str = "dangofbt-bindings-provider";
-
-/// Current lifecycle state of the bindings provider companion process.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BindingsProviderState {
     Disabled,
     Stopped,
     WaitingForSteamVr,
-    BinaryMissing,
-    Running { pid: u32 },
+    Running,
     Failed { reason: String },
 }
 
-/// Manual lifecycle control command for the bindings provider supervisor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BindingsProviderCommand {
     Start,
@@ -48,7 +22,6 @@ pub enum BindingsProviderCommand {
     Disable,
 }
 
-/// Diagnostic health snapshot for the bindings provider, kept separate from `driverBindings`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BindingsProviderHealth {
     pub state: BindingsProviderState,
@@ -66,820 +39,492 @@ impl Default for BindingsProviderHealth {
     }
 }
 
-/// Discovers the packaged `dangofbt-bindings-provider` executable from
-/// `DANGOFBT_BINDINGS_PROVIDER_BIN` / `SLIMEVR_BINDINGS_PROVIDER_BIN`
-/// or alongside the current executable.
-#[must_use]
-pub fn discover_bindings_provider_binary() -> Option<PathBuf> {
-    if let Some(override_path) = std::env::var_os("DANGOFBT_BINDINGS_PROVIDER_BIN")
-        .filter(|v| !v.is_empty())
-        .or_else(|| std::env::var_os("SLIMEVR_BINDINGS_PROVIDER_BIN").filter(|v| !v.is_empty()))
-    {
-        let path = PathBuf::from(override_path);
-        if path.is_file() {
-            return Some(path);
-        }
-        return None;
-    }
-    let exe = std::env::current_exe().ok()?;
-    let sibling = exe.parent()?.join(BINDINGS_PROVIDER_BIN_NAME);
-    sibling.is_file().then_some(sibling)
-}
+#[cfg(any(target_os = "linux", windows))]
+mod desktop {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, RwLock};
+    use std::thread::{self, JoinHandle};
+    use std::time::{Duration, Instant};
 
-/// Supervises a single `dangofbt-bindings-provider` child process.
-#[derive(Debug)]
-pub struct BindingsProviderSupervisor {
-    binary_path: Option<PathBuf>,
-    ipc_path: Option<PathBuf>,
-    resources_dir: PathBuf,
-    child: Option<Child>,
-    child_vrserver_pid: Option<u32>,
-    child_started_at: Option<Instant>,
-    health: Arc<RwLock<BindingsProviderHealth>>,
-    logs: Option<Arc<ServerLogBuffer>>,
-    missing_logged: bool,
-    active_vrserver_pid: Option<u32>,
-    manual_override: Option<bool>,
-    pending_manual_start: bool,
-    quit_for_pid: Option<u32>,
-    consecutive_failures: u32,
-    retry_after: Option<Instant>,
-}
+    use dangofbt_bindings_provider::{
+        BindingAction, POLL_INTERVAL, StepOutcome, materialize_resources, openvr::DynamicOpenVr,
+        poll_actions,
+    };
+    use dangofbt_domain::{Bone, Command, ResetKind};
+    use dangofbt_state::MountingMethod;
 
-impl BindingsProviderSupervisor {
-    /// Creates a new supervisor sharing `health` with the host runtime.
-    #[must_use]
-    pub fn new(
-        binary_path: Option<PathBuf>,
-        ipc_path: Option<PathBuf>,
-        resources_dir: PathBuf,
-        health: Arc<RwLock<BindingsProviderHealth>>,
-    ) -> Self {
-        Self::with_logs(binary_path, ipc_path, resources_dir, health, None)
-    }
+    use super::{BindingsProviderCommand, BindingsProviderHealth, BindingsProviderState};
+    use crate::EngineHandle;
+    use crate::server_logs::{LogLevel, ServerLogBuffer};
 
-    /// Creates a new supervisor that also streams companion stdout/stderr and lifecycle events
-    /// into `logs` under source `"bindings_provider"`.
-    #[must_use]
-    pub fn with_logs(
-        binary_path: Option<PathBuf>,
-        ipc_path: Option<PathBuf>,
-        resources_dir: PathBuf,
-        health: Arc<RwLock<BindingsProviderHealth>>,
-        logs: Option<Arc<ServerLogBuffer>>,
-    ) -> Self {
-        Self {
-            binary_path,
-            ipc_path,
-            resources_dir,
-            child: None,
-            child_vrserver_pid: None,
-            child_started_at: None,
-            health,
-            logs,
-            missing_logged: false,
-            active_vrserver_pid: None,
-            manual_override: None,
-            pending_manual_start: false,
-            quit_for_pid: None,
-            consecutive_failures: 0,
-            retry_after: None,
-        }
-    }
+    const LOG_SOURCE: &str = "bindings_provider";
+    const FAILURE_BACKOFF: Duration = Duration::from_secs(5);
+    const MAX_AUTO_RETRIES: u32 = 3;
+    const HEALTHY_RUN_THRESHOLD: Duration = Duration::from_secs(10);
 
-    /// Applies an explicit user lifecycle command to the supervisor.
-    pub fn apply_command(&mut self, cmd: BindingsProviderCommand) {
-        match cmd {
-            BindingsProviderCommand::Start => {
-                self.quit_for_pid = None;
-                self.consecutive_failures = 0;
-                self.retry_after = None;
-                self.manual_override = None;
-                self.clear_last_error();
-                self.pending_manual_start = true;
-            }
-            BindingsProviderCommand::Stop => {
-                self.pending_manual_start = false;
-                self.stop_child();
-                if self.active_vrserver_pid.is_some() {
-                    self.manual_override = Some(false);
-                    self.update_state(BindingsProviderState::Stopped, None);
+    pub(crate) fn dispatch_action(
+        engine: &EngineHandle,
+        action: BindingAction,
+    ) -> Result<(), String> {
+        let command = match action {
+            BindingAction::YawReset => Command::Reset(ResetKind::Yaw),
+            BindingAction::FullReset => Command::Reset(ResetKind::Full),
+            BindingAction::MountingCalibration => {
+                let method = engine.persistent_snapshot().settings().mounting_method();
+                Command::Reset(if method == MountingMethod::Step {
+                    ResetKind::MountingStep
                 } else {
-                    self.manual_override = None;
-                }
+                    ResetKind::MountingPose { parts: None }
+                })
             }
-            BindingsProviderCommand::Restart => {
-                self.stop_child();
-                self.quit_for_pid = None;
-                self.consecutive_failures = 0;
-                self.retry_after = None;
-                self.manual_override = None;
-                self.clear_last_error();
-                self.pending_manual_start = true;
+            BindingAction::FeetMountingCalibration => Command::Reset(ResetKind::MountingPose {
+                parts: Some(Box::new([Bone::LeftFoot, Bone::RightFoot])),
+            }),
+            BindingAction::ToggleTracking => {
+                Command::SetPauseTracking(!engine.overview_snapshot().tracking_paused)
             }
-            BindingsProviderCommand::Disable => {
-                self.stop_child();
-                self.pending_manual_start = false;
-                self.manual_override = None;
-                self.quit_for_pid = None;
-                self.consecutive_failures = 0;
-                self.retry_after = None;
-                self.update_state(BindingsProviderState::Disabled, None);
-            }
-        }
-    }
-
-    /// Clears any manual start/stop override so the supervisor follows `auto_start`.
-    pub fn clear_manual_override(&mut self) {
-        self.manual_override = None;
-        self.pending_manual_start = false;
-        self.quit_for_pid = None;
-        self.consecutive_failures = 0;
-        self.retry_after = None;
-    }
-
-    /// Reconciles the child process with the current enablement and `vrserver` state.
-    pub fn reconcile(&mut self, enabled: bool, vrserver_running: bool) {
-        self.reconcile_with_policy(enabled, true, vrserver_running);
-    }
-
-    /// Reconciles the child process with driver enablement, auto-start policy, manual overrides,
-    /// and `vrserver` state.
-    pub fn reconcile_with_policy(
-        &mut self,
-        ipc_driver_enabled: bool,
-        auto_start: bool,
-        vrserver_running: bool,
-    ) {
-        self.reconcile_with_session(
-            ipc_driver_enabled,
-            auto_start,
-            vrserver_running.then_some(1),
-        );
-    }
-
-    /// Reconciles the child process with driver enablement, auto-start policy, and the current
-    /// `vrserver` process PID.
-    pub fn reconcile_with_session(
-        &mut self,
-        ipc_driver_enabled: bool,
-        auto_start: bool,
-        vrserver_pid: Option<u32>,
-    ) {
-        self.reconcile_with_session_at(
-            ipc_driver_enabled,
-            auto_start,
-            vrserver_pid,
-            Instant::now(),
-        );
-    }
-
-    fn reconcile_with_session_at(
-        &mut self,
-        ipc_driver_enabled: bool,
-        auto_start: bool,
-        vrserver_pid: Option<u32>,
-        now: Instant,
-    ) {
-        if vrserver_pid != self.active_vrserver_pid {
-            if self.child_vrserver_pid.is_some() && self.child_vrserver_pid != vrserver_pid {
-                self.stop_child();
-            }
-            self.active_vrserver_pid = vrserver_pid;
-            self.manual_override = None;
-            self.quit_for_pid = None;
-            self.consecutive_failures = 0;
-            self.retry_after = None;
-            if vrserver_pid.is_some() {
-                self.clear_last_error();
-            }
-        }
-
-        self.reap_if_exited(auto_start, now);
-
-        let Some(ipc_path) = self.ipc_path.as_deref() else {
-            self.stop_child();
-            self.pending_manual_start = false;
-            self.update_state(BindingsProviderState::Disabled, None);
-            return;
         };
-
-        if !ipc_driver_enabled {
-            self.stop_child();
-            self.pending_manual_start = false;
-            self.update_state(BindingsProviderState::Disabled, None);
-            return;
-        }
-
-        let manual_start = std::mem::take(&mut self.pending_manual_start);
-
-        let Some(vr_pid) = vrserver_pid else {
-            self.stop_child();
-            self.manual_override = None;
-            self.update_state(
-                if auto_start {
-                    BindingsProviderState::WaitingForSteamVr
-                } else {
-                    BindingsProviderState::Disabled
-                },
-                None,
-            );
-            return;
-        };
-
-        if manual_start {
-            self.manual_override = Some(true);
-        }
-
-        if self.manual_override == Some(false) {
-            self.stop_child();
-            self.update_state(BindingsProviderState::Stopped, None);
-            return;
-        }
-
-        if !auto_start && self.manual_override != Some(true) {
-            self.stop_child();
-            self.update_state(BindingsProviderState::Disabled, None);
-            return;
-        }
-
-        if self.quit_for_pid == Some(vr_pid) {
-            self.update_state(
-                if auto_start {
-                    BindingsProviderState::WaitingForSteamVr
-                } else {
-                    BindingsProviderState::Disabled
-                },
-                None,
-            );
-            return;
-        }
-
-        if self.child.is_some() {
-            return;
-        }
-
-        if self.consecutive_failures >= MAX_AUTO_RETRIES
-            || self.retry_after.is_some_and(|t| now < t)
-        {
-            return;
-        }
-
-        let Some(bin) = self.binary_path.as_deref().filter(|p| p.is_file()) else {
-            if !self.missing_logged {
-                self.missing_logged = true;
-                self.log(
-                    LogLevel::Warn,
-                    format!("Bindings provider binary not found ({BINDINGS_PROVIDER_BIN_NAME})"),
-                );
-            }
-            self.update_state(BindingsProviderState::BinaryMissing, None);
-            return;
-        };
-        self.missing_logged = false;
-
-        match spawn_companion(bin, ipc_path, &self.resources_dir) {
-            Ok(mut child) => {
-                let pid = child.id();
-                if let Some(logs) = &self.logs {
-                    if let Some(stdout) = child.stdout.take() {
-                        spawn_log_reader(
-                            "dangofbt-bp-stdout",
-                            stdout,
-                            LogLevel::Info,
-                            Arc::clone(logs),
-                        );
-                    }
-                    if let Some(stderr) = child.stderr.take() {
-                        spawn_log_reader(
-                            "dangofbt-bp-stderr",
-                            stderr,
-                            LogLevel::Error,
-                            Arc::clone(logs),
-                        );
-                    }
-                }
-                self.child = Some(child);
-                self.child_vrserver_pid = Some(vr_pid);
-                self.child_started_at = Some(now);
-                if let Ok(mut guard) = self.health.write() {
-                    guard.state = BindingsProviderState::Running { pid };
-                    guard.launch_count = guard.launch_count.saturating_add(1);
-                    guard.last_error = None;
-                }
-                self.log(
-                    LogLevel::Info,
-                    format!("Bindings provider started (pid={pid})"),
-                );
-            }
-            Err(err) => {
-                self.consecutive_failures = self.consecutive_failures.saturating_add(1);
-                self.retry_after = Some(now + FAILURE_BACKOFF);
-                let reason = format!("failed to launch bindings provider: {err}");
-                self.log(LogLevel::Error, reason.clone());
-                self.update_state(
-                    BindingsProviderState::Failed {
-                        reason: reason.clone(),
-                    },
-                    Some(reason),
-                );
-            }
-        }
+        let ticket = engine
+            .submit_command(command)
+            .map_err(|err| err.to_string())?;
+        ticket
+            .wait_timeout(Duration::from_millis(500))
+            .map_err(|err| format!("No command acknowledgment: {err}"))?
+            .map(|_| ())
+            .map_err(|err| err.to_string())
     }
 
-    /// Stops and reaps the child process if running.
-    pub fn stop(&mut self) {
-        self.stop_child();
-        self.update_state(BindingsProviderState::Disabled, None);
-    }
-
-    /// Returns a snapshot of the current health.
-    #[must_use]
-    pub fn health(&self) -> BindingsProviderHealth {
-        self.health.read().map(|g| g.clone()).unwrap_or_default()
-    }
-
-    fn reap_if_exited(&mut self, auto_start: bool, now: Instant) {
-        let Some(child) = self.child.as_mut() else {
-            return;
-        };
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                self.child = None;
-                let exited_vr_pid = self.child_vrserver_pid.take().or(self.active_vrserver_pid);
-                self.child_started_at = None;
-                if status.success() {
-                    self.log(LogLevel::Info, "Bindings provider exited normally");
-                    self.quit_for_pid = exited_vr_pid;
-                    self.manual_override = None;
-                    self.update_state(
-                        if auto_start {
-                            BindingsProviderState::WaitingForSteamVr
-                        } else {
-                            BindingsProviderState::Disabled
-                        },
-                        None,
-                    );
-                } else {
-                    self.consecutive_failures = self.consecutive_failures.saturating_add(1);
-                    self.retry_after = Some(now + FAILURE_BACKOFF);
-                    let reason = format!("bindings provider exited with {status}");
-                    self.log(LogLevel::Warn, reason.clone());
-                    self.update_state(
-                        BindingsProviderState::Failed {
-                            reason: reason.clone(),
-                        },
-                        Some(reason),
-                    );
-                }
-            }
-            Ok(None) => {
-                if self
-                    .child_started_at
-                    .is_some_and(|t| now.duration_since(t) >= HEALTHY_RUN_THRESHOLD)
-                {
-                    self.consecutive_failures = 0;
-                }
-            }
-            Err(err) => {
-                self.child = None;
-                self.child_vrserver_pid = None;
-                self.child_started_at = None;
-                self.consecutive_failures = self.consecutive_failures.saturating_add(1);
-                self.retry_after = Some(now + FAILURE_BACKOFF);
-                let reason = format!("failed to poll bindings provider: {err}");
-                self.log(LogLevel::Warn, reason.clone());
-                self.update_state(
-                    BindingsProviderState::Failed {
-                        reason: reason.clone(),
-                    },
-                    Some(reason),
-                );
-            }
+    fn run(
+        engine: &EngineHandle,
+        health: &RwLock<BindingsProviderHealth>,
+        stop: &AtomicBool,
+    ) -> Result<(), String> {
+        let manifest = materialize_resources(&engine.config_dir().join("bindings-provider"))
+            .map_err(|err| format!("Failed to write SteamVR bindings: {err}"))?;
+        let mut backend = DynamicOpenVr::connect(None, &manifest, stop)?;
+        if stop.load(Ordering::Acquire) {
+            return Ok(());
         }
-    }
-
-    fn stop_child(&mut self) {
-        self.child_vrserver_pid = None;
-        self.child_started_at = None;
-        if let Some(mut child) = self.child.take() {
-            let pid = child.id();
-            let _ = child.kill();
-            let _ = child.wait();
-            self.log(
-                LogLevel::Info,
-                format!("Stopped bindings provider (pid={pid})"),
-            );
-        }
-    }
-
-    fn clear_last_error(&self) {
-        if let Ok(mut guard) = self.health.write() {
+        if let Ok(mut guard) = health.write() {
+            guard.state = BindingsProviderState::Running;
             guard.last_error = None;
         }
+        engine.push_log(LogLevel::Info, LOG_SOURCE, "SteamVR input connected");
+        while !stop.load(Ordering::Acquire) {
+            let outcome = poll_actions(&mut backend, |action| {
+                if !stop.load(Ordering::Acquire)
+                    && let Err(err) = dispatch_action(engine, action)
+                {
+                    engine.push_log(
+                        LogLevel::Warn,
+                        LOG_SOURCE,
+                        format!("{action:?} failed: {err}"),
+                    );
+                }
+            })?;
+            if outcome == StepOutcome::Quit {
+                break;
+            }
+            thread::park_timeout(POLL_INTERVAL);
+        }
+        Ok(())
     }
 
-    fn log(&self, level: LogLevel, message: impl Into<Box<str>>) {
-        if let Some(logs) = &self.logs {
-            logs.push(level, LOG_SOURCE, message);
+    struct Worker {
+        stop: Arc<AtomicBool>,
+        handle: JoinHandle<Result<(), String>>,
+    }
+
+    impl Worker {
+        fn spawn(
+            run: impl FnOnce(&AtomicBool) -> Result<(), String> + Send + 'static,
+        ) -> std::io::Result<Self> {
+            let stop = Arc::new(AtomicBool::new(false));
+            let signal = Arc::clone(&stop);
+            let handle = thread::Builder::new()
+                .name("dangofbt-bindings".into())
+                .spawn(move || run(&signal))?;
+            Ok(Self { stop, handle })
         }
     }
 
-    fn update_state(&self, state: BindingsProviderState, error: Option<String>) {
-        if let Ok(mut guard) = self.health.write() {
-            guard.state = state;
-            if let Some(err) = error {
-                guard.last_error = Some(err);
+    pub(crate) struct BindingsProviderSupervisor {
+        worker: Option<Worker>,
+        health: Arc<RwLock<BindingsProviderHealth>>,
+        logs: Arc<ServerLogBuffer>,
+        vrserver_pid: Option<u32>,
+        manual_override: Option<bool>,
+        quit: bool,
+        consecutive_failures: u32,
+        retry_after: Option<Instant>,
+        running_since: Option<Instant>,
+    }
+
+    impl BindingsProviderSupervisor {
+        pub(crate) fn new(
+            health: Arc<RwLock<BindingsProviderHealth>>,
+            logs: Arc<ServerLogBuffer>,
+        ) -> Self {
+            Self {
+                worker: None,
+                health,
+                logs,
+                vrserver_pid: None,
+                manual_override: None,
+                quit: false,
+                consecutive_failures: 0,
+                retry_after: None,
+                running_since: None,
             }
         }
-    }
-}
 
-impl Drop for BindingsProviderSupervisor {
-    fn drop(&mut self) {
-        self.stop_child();
-    }
-}
-
-fn spawn_companion(bin: &Path, ipc_path: &Path, resources_dir: &Path) -> std::io::Result<Child> {
-    let mut cmd = Command::new(bin);
-    cmd.arg("--ipc-path")
-        .arg(ipc_path)
-        .arg("--resources-dir")
-        .arg(resources_dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    cmd.spawn()
-}
-
-fn spawn_log_reader<R: Read + Send + 'static>(
-    name: &'static str,
-    reader: R,
-    default_level: LogLevel,
-    logs: Arc<ServerLogBuffer>,
-) {
-    let _ = thread::Builder::new()
-        .name(name.into())
-        .spawn(move || forward_log_stream(reader, default_level, &logs));
-}
-
-fn forward_log_stream<R: Read>(reader: R, default_level: LogLevel, logs: &ServerLogBuffer) {
-    for line in BufReader::new(reader).lines().map_while(Result::ok) {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
+        pub(crate) fn clear_manual_override(&mut self) {
+            self.manual_override = None;
+            self.quit = false;
+            self.consecutive_failures = 0;
+            self.retry_after = None;
         }
-        let (level, message) = parse_companion_log_line(trimmed, default_level);
-        logs.push(level, LOG_SOURCE, message);
-    }
-}
 
-fn parse_companion_log_line(line: &str, default_level: LogLevel) -> (LogLevel, &str) {
-    for (prefix, level) in [
-        ("[TRACE]", LogLevel::Trace),
-        ("[DEBUG]", LogLevel::Debug),
-        ("[INFO]", LogLevel::Info),
-        ("[WARN]", LogLevel::Warn),
-        ("[WARNING]", LogLevel::Warn),
-        ("[ERROR]", LogLevel::Error),
-    ] {
-        if let Some(rest) = line.strip_prefix(prefix) {
-            return (level, rest.trim());
+        pub(crate) fn reconcile(
+            &mut self,
+            engine: &EngineHandle,
+            driver_enabled: bool,
+            vrserver_pid: Option<u32>,
+            command: Option<BindingsProviderCommand>,
+        ) {
+            self.reconcile_at(
+                driver_enabled,
+                engine.bindings_provider_auto_start(),
+                vrserver_pid,
+                command,
+                Instant::now(),
+                |health| {
+                    let engine = engine.clone();
+                    Worker::spawn(move |stop| run(&engine, &health, stop))
+                },
+            );
         }
-    }
-    (default_level, line)
-}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+        fn reconcile_at(
+            &mut self,
+            enabled: bool,
+            auto_start: bool,
+            vrserver_pid: Option<u32>,
+            command: Option<BindingsProviderCommand>,
+            now: Instant,
+            spawn: impl FnOnce(Arc<RwLock<BindingsProviderHealth>>) -> std::io::Result<Worker>,
+        ) {
+            use BindingsProviderState as State;
 
-    #[test]
-    fn supervisor_tracks_disabled_waiting_missing_and_no_duplicates() {
-        let health = Arc::new(RwLock::new(BindingsProviderHealth::default()));
-        let tmp = std::env::temp_dir().join(format!("dangofbt-bp-sup-test-{}", std::process::id()));
-        let ipc = tmp.join("SlimeVRRpc");
+            if vrserver_pid != self.vrserver_pid {
+                self.stop_worker();
+                self.vrserver_pid = vrserver_pid;
+                self.clear_manual_override();
+                if vrserver_pid.is_some()
+                    && let Ok(mut health) = self.health.write()
+                {
+                    health.last_error = None;
+                }
+            }
+            if !enabled || command == Some(BindingsProviderCommand::Disable) {
+                self.stop_worker();
+                self.clear_manual_override();
+                self.set_state(State::Disabled);
+                return;
+            }
+            let idle = if auto_start {
+                State::WaitingForSteamVr
+            } else {
+                State::Disabled
+            };
+            if vrserver_pid.is_none() {
+                self.set_state(idle);
+                return;
+            }
 
-        // Missing binary reports BinaryMissing without crashing or panicking.
-        let mut sup = BindingsProviderSupervisor::new(
-            Some(tmp.join("nonexistent-bin")),
-            Some(ipc.clone()),
-            tmp.join("res"),
-            Arc::clone(&health),
-        );
-        sup.reconcile(false, false);
-        assert_eq!(sup.health().state, BindingsProviderState::Disabled);
-
-        sup.reconcile(true, false);
-        assert_eq!(sup.health().state, BindingsProviderState::WaitingForSteamVr);
-
-        sup.reconcile(true, true);
-        assert_eq!(sup.health().state, BindingsProviderState::BinaryMissing);
-        assert_eq!(sup.health().launch_count, 0);
-
-        // No IPC path keeps it Disabled even when SteamVR is running.
-        let mut sup_no_ipc = BindingsProviderSupervisor::new(
-            Some(tmp.join("nonexistent-bin")),
-            None,
-            tmp.join("res"),
-            Arc::clone(&health),
-        );
-        sup_no_ipc.reconcile(true, true);
-        assert_eq!(sup_no_ipc.health().state, BindingsProviderState::Disabled);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn supervisor_launches_once_reaps_on_steamvr_quit_and_restarts_cleanly() {
-        let health = Arc::new(RwLock::new(BindingsProviderHealth::default()));
-        let tmp = std::env::temp_dir().join(format!("dangofbt-bp-sup-unix-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&tmp);
-        std::fs::create_dir_all(&tmp).unwrap();
-
-        // Create a tiny shell script acting as a long-lived companion process.
-        let script = write_unix_script(&tmp, "fake-bindings-provider.sh", "#!/bin/sh\nsleep 30\n");
-
-        let mut sup = BindingsProviderSupervisor::new(
-            Some(script),
-            Some(tmp.join("SlimeVRRpc")),
-            tmp.join("res"),
-            Arc::clone(&health),
-        );
-
-        // Launch when enabled + vrserver running.
-        sup.reconcile(true, true);
-        let first_pid = match sup.health().state {
-            BindingsProviderState::Running { pid } => pid,
-            other => panic!("expected Running, got {other:?}"),
-        };
-        assert_eq!(sup.health().launch_count, 1);
-
-        // Second reconcile must NOT spawn a duplicate.
-        sup.reconcile(true, true);
-        assert_eq!(
-            sup.health().state,
-            BindingsProviderState::Running { pid: first_pid }
-        );
-        assert_eq!(sup.health().launch_count, 1);
-
-        // SteamVR quits -> stop & reap.
-        sup.reconcile(true, false);
-        assert_eq!(sup.health().state, BindingsProviderState::WaitingForSteamVr);
-
-        // SteamVR restarts -> launches a fresh single instance.
-        sup.reconcile(true, true);
-        assert!(matches!(
-            sup.health().state,
-            BindingsProviderState::Running { .. }
-        ));
-        assert_eq!(sup.health().launch_count, 2);
-
-        // Disable -> stop & reap.
-        sup.reconcile(false, true);
-        assert_eq!(sup.health().state, BindingsProviderState::Disabled);
-
-        let _ = std::fs::remove_dir_all(&tmp);
-    }
-
-    #[cfg(unix)]
-    fn write_unix_script(dir: &Path, name: &str, body: &str) -> PathBuf {
-        let path = dir.join(name);
-        // Write via a child shell so no thread in this test process ever holds a write fd
-        // across another test's fork(), preventing transient ETXTBSY failures.
-        let status = Command::new("/bin/sh")
-            .arg("-c")
-            .arg("printf '%s' \"$1\" > \"$2\" && chmod 755 \"$2\"")
-            .arg("sh")
-            .arg(body)
-            .arg(&path)
-            .status()
-            .unwrap();
-        assert!(status.success(), "failed to write unix test script");
-        path
-    }
-
-    #[cfg(unix)]
-    fn wait_for_child_exit(sup: &mut BindingsProviderSupervisor) {
-        for _ in 0..50 {
-            if let Some(child) = sup.child.as_mut()
-                && child.try_wait().unwrap().is_some()
+            self.reap(now);
+            match command {
+                Some(BindingsProviderCommand::Start | BindingsProviderCommand::Restart) => {
+                    if command == Some(BindingsProviderCommand::Restart) {
+                        self.stop_worker();
+                    }
+                    self.clear_manual_override();
+                    self.manual_override = Some(true);
+                }
+                Some(BindingsProviderCommand::Stop) => self.manual_override = Some(false),
+                _ => {}
+            }
+            if self.quit || !self.manual_override.unwrap_or(auto_start) {
+                self.stop_worker();
+                self.set_state(if self.manual_override == Some(false) {
+                    State::Stopped
+                } else {
+                    idle
+                });
+                return;
+            }
+            if self.worker.is_some()
+                || self.consecutive_failures >= MAX_AUTO_RETRIES
+                || self.retry_after.is_some_and(|t| now < t)
             {
                 return;
             }
-            std::thread::sleep(Duration::from_millis(10));
+
+            self.set_state(State::WaitingForSteamVr);
+            match spawn(Arc::clone(&self.health)) {
+                Ok(worker) => {
+                    self.worker = Some(worker);
+                    if let Ok(mut health) = self.health.write() {
+                        health.launch_count = health.launch_count.saturating_add(1);
+                    }
+                    self.logs.info(LOG_SOURCE, "Started SteamVR input worker");
+                }
+                Err(err) => {
+                    self.failed(now, format!("Failed to start SteamVR input worker: {err}"))
+                }
+            }
         }
-        panic!("fake child did not exit in time");
+
+        fn reap(&mut self, now: Instant) {
+            let Some(worker) = &self.worker else { return };
+            if !worker.handle.is_finished() {
+                if self.consecutive_failures > 0
+                    && self
+                        .health
+                        .read()
+                        .is_ok_and(|h| h.state == BindingsProviderState::Running)
+                    && now.duration_since(*self.running_since.get_or_insert(now))
+                        >= HEALTHY_RUN_THRESHOLD
+                {
+                    self.consecutive_failures = 0;
+                }
+                return;
+            }
+            let worker = self.worker.take().expect("finished worker");
+            self.running_since = None;
+            match worker.handle.join() {
+                Ok(Ok(())) => {
+                    self.logs
+                        .info(LOG_SOURCE, "SteamVR requested input shutdown");
+                    self.quit = true;
+                    self.manual_override = None;
+                }
+                Ok(Err(reason)) => self.failed(now, reason),
+                Err(_) => self.failed(now, "SteamVR input worker panicked".into()),
+            }
+        }
+
+        fn failed(&mut self, now: Instant, reason: String) {
+            self.consecutive_failures += 1;
+            self.retry_after = Some(now + FAILURE_BACKOFF);
+            self.logs.error(LOG_SOURCE, reason.as_str());
+            self.set_state(BindingsProviderState::Failed { reason });
+        }
+
+        fn set_state(&self, state: BindingsProviderState) {
+            if let Ok(mut health) = self.health.write() {
+                if let BindingsProviderState::Failed { reason } = &state {
+                    health.last_error = Some(reason.clone());
+                }
+                health.state = state;
+            }
+        }
+
+        fn stop_worker(&mut self) {
+            self.running_since = None;
+            if let Some(worker) = self.worker.take() {
+                worker.stop.store(true, Ordering::Release);
+                worker.handle.thread().unpark();
+                if worker.handle.join().is_err() {
+                    self.logs.error(LOG_SOURCE, "SteamVR input worker panicked");
+                }
+                self.logs.info(LOG_SOURCE, "Stopped SteamVR input worker");
+            }
+        }
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn clean_exit_suppresses_respawn_until_new_steamvr_session_or_manual_start() {
-        let health = Arc::new(RwLock::new(BindingsProviderHealth::default()));
-        let tmp = std::env::temp_dir().join(format!("dangofbt-bp-quit-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&tmp);
-        std::fs::create_dir_all(&tmp).unwrap();
-        let script = write_unix_script(&tmp, "exit-zero.sh", "#!/bin/sh\nexit 0\n");
-
-        let mut sup = BindingsProviderSupervisor::new(
-            Some(script),
-            Some(tmp.join("SlimeVRRpc")),
-            tmp.join("res"),
-            Arc::clone(&health),
-        );
-
-        // Session 100 launches once, then exits cleanly (simulating VREvent_Quit).
-        sup.reconcile_with_session(true, true, Some(100));
-        assert_eq!(sup.health().launch_count, 1);
-        wait_for_child_exit(&mut sup);
-
-        // Reconcile while vrserver PID 100 is still shutting down -> must NOT respawn.
-        sup.reconcile_with_session(true, true, Some(100));
-        assert_eq!(sup.health().state, BindingsProviderState::WaitingForSteamVr);
-        assert_eq!(sup.health().launch_count, 1);
-
-        sup.reconcile_with_session(true, true, Some(100));
-        assert_eq!(sup.health().launch_count, 1);
-
-        // Explicit Start clears suppression even within the same SteamVR PID.
-        sup.apply_command(BindingsProviderCommand::Start);
-        sup.reconcile_with_session(true, true, Some(100));
-        assert_eq!(sup.health().launch_count, 2);
-        wait_for_child_exit(&mut sup);
-        sup.reconcile_with_session(true, true, Some(100));
-        assert_eq!(sup.health().state, BindingsProviderState::WaitingForSteamVr);
-
-        // SteamVR restarts directly with a new PID (200) -> launches automatically.
-        sup.reconcile_with_session(true, true, Some(200));
-        assert_eq!(sup.health().launch_count, 3);
-        wait_for_child_exit(&mut sup);
-
-        // SteamVR exits (None) and starts again (300) -> launches automatically.
-        sup.reconcile_with_session(true, true, Some(200));
-        assert_eq!(sup.health().state, BindingsProviderState::WaitingForSteamVr);
-        sup.reconcile_with_session(true, true, None);
-        assert_eq!(sup.health().state, BindingsProviderState::WaitingForSteamVr);
-        sup.reconcile_with_session(true, true, Some(300));
-        assert_eq!(sup.health().launch_count, 4);
-
-        let _ = std::fs::remove_dir_all(&tmp);
+    impl Drop for BindingsProviderSupervisor {
+        fn drop(&mut self) {
+            self.stop_worker();
+            self.set_state(BindingsProviderState::Disabled);
+        }
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn manual_overrides_are_session_scoped_and_never_trap_when_steamvr_closed() {
-        let health = Arc::new(RwLock::new(BindingsProviderHealth::default()));
-        let tmp = std::env::temp_dir().join(format!("dangofbt-bp-scope-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&tmp);
-        std::fs::create_dir_all(&tmp).unwrap();
-        let script = write_unix_script(&tmp, "sleep.sh", "#!/bin/sh\nsleep 30\n");
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use BindingsProviderCommand::{Disable, Restart, Start, Stop};
+        use BindingsProviderState::{Disabled, Failed, Stopped, WaitingForSteamVr};
 
-        let mut sup = BindingsProviderSupervisor::new(
-            Some(script),
-            Some(tmp.join("SlimeVRRpc")),
-            tmp.join("res"),
-            Arc::clone(&health),
-        );
+        fn supervisor() -> BindingsProviderSupervisor {
+            BindingsProviderSupervisor::new(
+                Arc::default(),
+                Arc::new(ServerLogBuffer::with_capacity(32)),
+            )
+        }
 
-        // Stop/Start/Restart while SteamVR is closed never spawns and never sticks in Stopped.
-        sup.apply_command(BindingsProviderCommand::Stop);
-        sup.reconcile_with_session(true, true, None);
-        assert_eq!(sup.health().state, BindingsProviderState::WaitingForSteamVr);
-        assert_eq!(sup.health().launch_count, 0);
+        fn parked(health: Arc<RwLock<BindingsProviderHealth>>) -> std::io::Result<Worker> {
+            health.write().unwrap().state = BindingsProviderState::Running;
+            Worker::spawn(|stop| {
+                while !stop.load(Ordering::Acquire) {
+                    thread::park();
+                }
+                Ok(())
+            })
+        }
 
-        sup.apply_command(BindingsProviderCommand::Start);
-        sup.reconcile_with_session(true, true, None);
-        assert_eq!(sup.health().state, BindingsProviderState::WaitingForSteamVr);
-        assert_eq!(sup.health().launch_count, 0);
+        fn wait_for_exit(sup: &BindingsProviderSupervisor) {
+            let worker = sup.worker.as_ref().unwrap();
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while !worker.handle.is_finished() {
+                assert!(Instant::now() < deadline, "worker failed to exit");
+                thread::yield_now();
+            }
+        }
 
-        sup.apply_command(BindingsProviderCommand::Restart);
-        sup.reconcile_with_session(true, false, None);
-        assert_eq!(sup.health().state, BindingsProviderState::Disabled);
-        assert_eq!(sup.health().launch_count, 0);
+        #[test]
+        fn worker_follows_steamvr_session_and_driver_enablement() {
+            let mut sup = supervisor();
+            let health = Arc::clone(&sup.health);
+            let now = Instant::now();
+            sup.reconcile_at(true, true, None, None, now, parked);
+            assert_eq!(health.read().unwrap().state, WaitingForSteamVr);
+            assert!(sup.worker.is_none());
 
-        // Session 100 auto-starts, manual Stop keeps it Stopped within session 100.
-        sup.reconcile_with_session(true, true, Some(100));
-        assert_eq!(sup.health().launch_count, 1);
-        sup.apply_command(BindingsProviderCommand::Stop);
-        sup.reconcile_with_session(true, true, Some(100));
-        assert_eq!(sup.health().state, BindingsProviderState::Stopped);
+            sup.reconcile_at(true, true, Some(100), None, now, parked);
+            let first = Arc::clone(&sup.worker.as_ref().unwrap().stop);
+            sup.reconcile_at(true, true, Some(100), None, now, parked);
+            assert_eq!(health.read().unwrap().launch_count, 1);
+            assert!(!first.load(Ordering::Acquire));
+            assert_eq!(health.read().unwrap().state, BindingsProviderState::Running);
 
-        // Session 200 clears the session-100 Stop override and auto-starts again.
-        sup.reconcile_with_session(true, true, Some(200));
-        assert!(matches!(
-            sup.health().state,
-            BindingsProviderState::Running { .. }
-        ));
-        assert_eq!(sup.health().launch_count, 2);
+            sup.reconcile_at(true, true, Some(200), None, now, parked);
+            assert!(first.load(Ordering::Acquire));
+            assert_eq!(health.read().unwrap().launch_count, 2);
+            sup.reconcile_at(true, true, None, None, now, parked);
+            assert!(sup.worker.is_none());
+            assert_eq!(health.read().unwrap().state, WaitingForSteamVr);
 
-        // SteamVR quits -> WaitingForSteamVr.
-        sup.reconcile_with_session(true, true, None);
-        assert_eq!(sup.health().state, BindingsProviderState::WaitingForSteamVr);
+            sup.reconcile_at(true, true, Some(300), None, now, parked);
+            sup.reconcile_at(false, true, Some(300), None, now, parked);
+            assert_eq!(health.read().unwrap().state, Disabled);
+            assert!(sup.worker.is_none());
+            sup.reconcile_at(true, true, Some(300), None, now, parked);
+            let last = Arc::clone(&sup.worker.as_ref().unwrap().stop);
+            drop(sup);
+            assert!(last.load(Ordering::Acquire));
+            assert_eq!(health.read().unwrap().state, Disabled);
+        }
 
-        // When auto_start is false, manual Start runs only for session 300.
-        sup.reconcile_with_session(true, false, Some(300));
-        assert_eq!(sup.health().state, BindingsProviderState::Disabled);
-        sup.apply_command(BindingsProviderCommand::Start);
-        sup.reconcile_with_session(true, false, Some(300));
-        assert!(matches!(
-            sup.health().state,
-            BindingsProviderState::Running { .. }
-        ));
-        assert_eq!(sup.health().launch_count, 3);
+        #[test]
+        fn manual_controls_only_affect_the_current_session() {
+            let mut sup = supervisor();
+            let health = Arc::clone(&sup.health);
+            let now = Instant::now();
+            sup.reconcile_at(true, false, None, Some(Start), now, parked);
+            sup.reconcile_at(true, false, Some(100), None, now, parked);
+            assert_eq!(health.read().unwrap().state, Disabled);
+            assert!(sup.worker.is_none());
 
-        // SteamVR exits -> Disabled; next session (400) does NOT auto-start.
-        sup.reconcile_with_session(true, false, None);
-        assert_eq!(sup.health().state, BindingsProviderState::Disabled);
-        sup.reconcile_with_session(true, false, Some(400));
-        assert_eq!(sup.health().state, BindingsProviderState::Disabled);
-        assert_eq!(sup.health().launch_count, 3);
+            sup.reconcile_at(true, false, Some(100), Some(Start), now, parked);
+            sup.reconcile_at(true, false, Some(100), None, now, parked);
+            assert_eq!(health.read().unwrap().launch_count, 1);
+            sup.reconcile_at(true, false, Some(100), Some(Restart), now, parked);
+            assert_eq!(health.read().unwrap().launch_count, 2);
+            sup.reconcile_at(true, false, Some(200), None, now, parked);
+            assert!(sup.worker.is_none());
 
-        let _ = std::fs::remove_dir_all(&tmp);
-    }
+            sup.reconcile_at(true, true, Some(200), Some(Stop), now, parked);
+            sup.reconcile_at(true, true, Some(200), None, now, parked);
+            assert_eq!(health.read().unwrap().state, Stopped);
+            assert!(sup.worker.is_none());
+            sup.reconcile_at(true, true, Some(300), None, now, parked);
+            assert_eq!(health.read().unwrap().launch_count, 3);
+            sup.reconcile_at(true, false, Some(300), Some(Disable), now, parked);
+            assert!(sup.worker.is_none());
+            assert_eq!(health.read().unwrap().state, Disabled);
+        }
 
-    #[cfg(unix)]
-    #[test]
-    fn nonzero_exits_back_off_and_cap_retries_until_reset() {
-        let health = Arc::new(RwLock::new(BindingsProviderHealth::default()));
-        let tmp = std::env::temp_dir().join(format!("dangofbt-bp-fail-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&tmp);
-        std::fs::create_dir_all(&tmp).unwrap();
-        let script = write_unix_script(&tmp, "fail.sh", "#!/bin/sh\nexit 1\n");
+        #[test]
+        fn quit_suppresses_respawn_until_manual_start_or_new_session() {
+            let mut sup = supervisor();
+            let health = Arc::clone(&sup.health);
+            let now = Instant::now();
+            for command in [None, Some(Start)] {
+                sup.reconcile_at(true, true, Some(100), command, now, |_| {
+                    Worker::spawn(|_| Ok(()))
+                });
+                wait_for_exit(&sup);
+                sup.reconcile_at(true, true, Some(100), None, now, parked);
+                sup.reconcile_at(true, true, Some(100), None, now, parked);
+                assert!(sup.worker.is_none());
+                assert_eq!(health.read().unwrap().state, WaitingForSteamVr);
+            }
+            sup.reconcile_at(true, true, Some(200), None, now, parked);
+            assert_eq!(health.read().unwrap().launch_count, 3);
+        }
 
-        let mut sup = BindingsProviderSupervisor::new(
-            Some(script),
-            Some(tmp.join("SlimeVRRpc")),
-            tmp.join("res"),
-            Arc::clone(&health),
-        );
+        #[test]
+        fn healthy_session_restores_retry_budget() {
+            let mut sup = supervisor();
+            let now = Instant::now();
+            sup.reconcile_at(true, true, Some(100), None, now, |_| {
+                Err(std::io::Error::other("cannot start"))
+            });
+            let retry = now + FAILURE_BACKOFF;
+            sup.reconcile_at(true, true, Some(100), None, retry, parked);
+            sup.reconcile_at(true, true, Some(100), None, retry, parked);
+            assert_eq!(sup.consecutive_failures, 1);
+            sup.reconcile_at(
+                true,
+                true,
+                Some(100),
+                None,
+                retry + HEALTHY_RUN_THRESHOLD,
+                parked,
+            );
+            assert_eq!(sup.consecutive_failures, 0);
+        }
 
-        let t0 = Instant::now();
-        sup.reconcile_with_session_at(true, true, Some(100), t0);
-        assert_eq!(sup.health().launch_count, 1);
-        wait_for_child_exit(&mut sup);
-
-        // Reaping failure sets Failed + backoff; immediate reconcile does not respawn.
-        sup.reconcile_with_session_at(true, true, Some(100), t0 + Duration::from_secs(1));
-        assert!(matches!(
-            sup.health().state,
-            BindingsProviderState::Failed { .. }
-        ));
-        assert_eq!(sup.health().launch_count, 1);
-
-        // After backoff elapses, retries up to MAX_AUTO_RETRIES (3).
-        sup.reconcile_with_session_at(true, true, Some(100), t0 + Duration::from_secs(6));
-        assert_eq!(sup.health().launch_count, 2);
-        wait_for_child_exit(&mut sup);
-        sup.reconcile_with_session_at(true, true, Some(100), t0 + Duration::from_secs(7));
-        sup.reconcile_with_session_at(true, true, Some(100), t0 + Duration::from_secs(12));
-        assert_eq!(sup.health().launch_count, 3);
-        wait_for_child_exit(&mut sup);
-        sup.reconcile_with_session_at(true, true, Some(100), t0 + Duration::from_secs(13));
-        assert!(matches!(
-            sup.health().state,
-            BindingsProviderState::Failed { .. }
-        ));
-
-        // Even well past backoff, capped at MAX_AUTO_RETRIES until manual Restart or new session.
-        sup.reconcile_with_session_at(true, true, Some(100), t0 + Duration::from_secs(30));
-        assert_eq!(sup.health().launch_count, 3);
-
-        sup.apply_command(BindingsProviderCommand::Restart);
-        sup.reconcile_with_session_at(true, true, Some(100), t0 + Duration::from_secs(31));
-        assert_eq!(sup.health().launch_count, 4);
-
-        let _ = std::fs::remove_dir_all(&tmp);
-    }
-
-    #[test]
-    fn companion_log_stream_parses_prefixes_and_pushes_under_bindings_provider_source() {
-        let logs = ServerLogBuffer::with_capacity(16);
-        let stdout_data = b"[INFO] OpenVR connected\nplain stdout line\n\n";
-        let stderr_data = b"[WARN] IPC retry pending\n[ERROR] fatal error\nplain stderr line\n";
-        forward_log_stream(&stdout_data[..], LogLevel::Info, &logs);
-        forward_log_stream(&stderr_data[..], LogLevel::Error, &logs);
-
-        let entries = logs.snapshot();
-        assert_eq!(entries.len(), 5);
-        assert!(
-            entries
-                .iter()
-                .all(|e| e.source.as_ref() == "bindings_provider")
-        );
-        assert_eq!(entries[0].level, LogLevel::Info);
-        assert_eq!(entries[0].message.as_ref(), "OpenVR connected");
-        assert_eq!(entries[1].level, LogLevel::Info);
-        assert_eq!(entries[1].message.as_ref(), "plain stdout line");
-        assert_eq!(entries[2].level, LogLevel::Warn);
-        assert_eq!(entries[2].message.as_ref(), "IPC retry pending");
-        assert_eq!(entries[3].level, LogLevel::Error);
-        assert_eq!(entries[3].message.as_ref(), "fatal error");
-        assert_eq!(entries[4].level, LogLevel::Error);
-        assert_eq!(entries[4].message.as_ref(), "plain stderr line");
+        #[test]
+        fn failed_initialization_backs_off_and_caps_retries_until_restart() {
+            let mut sup = supervisor();
+            let health = Arc::clone(&sup.health);
+            let mut now = Instant::now();
+            for attempt in 1..=MAX_AUTO_RETRIES {
+                sup.reconcile_at(true, true, Some(100), None, now, |_| {
+                    Worker::spawn(|_| Err("OpenVR unavailable".into()))
+                });
+                wait_for_exit(&sup);
+                sup.reconcile_at(true, true, Some(100), None, now, parked);
+                assert!(matches!(health.read().unwrap().state, Failed { .. }));
+                assert_eq!(
+                    health.read().unwrap().last_error.as_deref(),
+                    Some("OpenVR unavailable")
+                );
+                sup.reconcile_at(
+                    true,
+                    true,
+                    Some(100),
+                    None,
+                    now + Duration::from_secs(1),
+                    parked,
+                );
+                assert_eq!(health.read().unwrap().launch_count, u64::from(attempt));
+                now += FAILURE_BACKOFF;
+            }
+            sup.reconcile_at(true, true, Some(100), None, now, parked);
+            assert!(sup.worker.is_none());
+            assert!(
+                sup.logs
+                    .snapshot()
+                    .iter()
+                    .any(|entry| entry.source.as_ref() == LOG_SOURCE
+                        && entry.level == LogLevel::Error
+                        && entry.message.as_ref() == "OpenVR unavailable")
+            );
+            sup.reconcile_at(true, true, Some(100), Some(Restart), now, parked);
+            assert!(sup.worker.is_some());
+        }
     }
 }

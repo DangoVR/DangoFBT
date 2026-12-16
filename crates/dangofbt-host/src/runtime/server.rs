@@ -626,10 +626,8 @@ impl RunningServer {
         {
             let engine = self.handle();
             let control = Arc::clone(&self.handle.inner.control);
-            let ipc_path = self.ipc_path().map(Path::to_path_buf);
-            let resources_dir = options.config_dir.join("bindings-provider");
             self.spawn("dangofbt-env", move || {
-                run_host_checklist_observer(&engine, &control, ipc_path, resources_dir);
+                run_host_checklist_observer(&engine, &control);
                 Ok(())
             })?;
         }

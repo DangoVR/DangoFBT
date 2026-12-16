@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
-Packages DangoFBT for Windows with the SteamVR input and Guided calibration helpers.
+Packages DangoFBT for Windows with the guided calibration overlay and OpenVR driver.
 
 .DESCRIPTION
-Runs `nsh package . --target windows`, builds both helpers and the OpenVR driver in release
+Runs `nsh package . --target windows`, builds the overlay and OpenVR driver in release
 mode, stages them (plus optional `openvr_api.dll` from
 `$env:DANGOFBT_OPENVR_LIB` / `$env:SLIMEVR_OPENVR_LIB` or `third_party\openvr\win64\openvr_api.dll`)
 into `.nsh\out\DangoFBT`, rebuilds `.nsh\out\DangoFBT.zip`, and compiles `.nsh\out\DangoFBT.iss`
@@ -48,6 +48,18 @@ if ([string]::IsNullOrWhiteSpace($env:DANGOFBT_BUILD_GIT_SHA)) {
 $displaySha = if ([string]::IsNullOrWhiteSpace($env:DANGOFBT_BUILD_GIT_SHA)) { "unknown" } else { $env:DANGOFBT_BUILD_GIT_SHA }
 Write-Host "build metadata: gitSha=$displaySha buildTime=$($env:DANGOFBT_BUILD_TIME_UTC)" -ForegroundColor DarkGray
 
+$manifest = Get-Content -LiteralPath "nsh.json" -Raw | ConvertFrom-Json
+$appName = $manifest.name
+if ([string]::IsNullOrWhiteSpace($appName)) {
+    throw "Missing 'name' in nsh.json"
+}
+$appDir = Join-Path $OutDir $appName
+$obsoleteHelpers = @("dangofbt-bindings-provider.exe", "slimevr-bindings-provider.exe")
+foreach ($file in $obsoleteHelpers) {
+    $path = Join-Path $appDir $file
+    if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force }
+}
+
 & "$PSScriptRoot\prepare-nsh-gpu.ps1" -CargoExe $CargoExe
 Write-Host "`n== $NshExe package . --target windows --out $OutDir" -ForegroundColor Cyan
 try {
@@ -59,26 +71,16 @@ try {
     }
 }
 
-Write-Host "`n== build SteamVR helpers and driver" -ForegroundColor Cyan
-& $CargoExe build --release -p dangofbt-bindings-provider -p dangofbt-overlay -p dangofbt-openvr-driver
+Write-Host "`n== build SteamVR overlay and driver" -ForegroundColor Cyan
+& $CargoExe build --release -p dangofbt-overlay -p dangofbt-openvr-driver
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $metadata = (& $CargoExe metadata --format-version 1 --no-deps) | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-$helperBin = Join-Path $metadata.target_directory "release\dangofbt-bindings-provider.exe"
 $overlayBin = Join-Path $metadata.target_directory "release\dangofbt-overlay.exe"
 $driverDll = Join-Path $metadata.target_directory "release\dangofbt_openvr_driver.dll"
-if (-not (Test-Path -LiteralPath $helperBin -PathType Leaf)) {
-    throw "Missing built binary: $helperBin"
-}
 if (-not (Test-Path -LiteralPath $driverDll -PathType Leaf)) {
     throw "Missing built OpenVR driver: $driverDll"
-}
-
-$manifest = Get-Content -LiteralPath "nsh.json" -Raw | ConvertFrom-Json
-$appName = $manifest.name
-if ([string]::IsNullOrWhiteSpace($appName)) {
-    throw "Missing 'name' in nsh.json"
 }
 
 $repoRoot = (Get-Location).Path
@@ -90,22 +92,12 @@ if (Test-Path -LiteralPath $steamvrStatusRs -PathType Leaf) {
         $bundledDriverId = $Matches[1]
     }
 }
-$bindingsProviderName = "dangofbt-bindings-provider"
-$brandRs = Join-Path $repoRoot "crates\dangofbt-host\src\brand.rs"
-if (Test-Path -LiteralPath $brandRs -PathType Leaf) {
-    $brandText = Get-Content -LiteralPath $brandRs -Raw
-    if ($brandText -match 'pub const BINDINGS_PROVIDER_NAME:\s*&str\s*=\s*"([^"]+)"') {
-        $bindingsProviderName = $Matches[1]
-    }
-}
 
-$appDir = Join-Path $OutDir $appName
 if (-not (Test-Path -LiteralPath $appDir -PathType Container)) {
     throw "Missing staged Windows app directory: $appDir"
 }
 
-Write-Host "`n== stage SteamVR helpers, tools, and $bundledDriverId OpenVR driver into $appDir" -ForegroundColor Cyan
-Copy-Item -LiteralPath $helperBin -Destination (Join-Path $appDir "$bindingsProviderName.exe") -Force
+Write-Host "`n== stage SteamVR overlay, tools, and $bundledDriverId OpenVR driver into $appDir" -ForegroundColor Cyan
 Copy-Item -LiteralPath $overlayBin -Destination $appDir -Force
 $inputDir = Join-Path $appDir "input"
 New-Item -ItemType Directory -Path $inputDir -Force | Out-Null
@@ -162,7 +154,7 @@ if (-not [string]::IsNullOrWhiteSpace($openvrSrc)) {
     Copy-Item -LiteralPath $openvrSrc -Destination (Join-Path $appDir "openvr_api.dll") -Force
     Write-Host "staged OpenVR runtime: $(Join-Path $appDir 'openvr_api.dll')"
 } else {
-    Write-Host "note: openvr_api.dll not staged (set DANGOFBT_OPENVR_LIB to bundle it alongside $bindingsProviderName.exe)"
+    Write-Host "note: openvr_api.dll not staged (set DANGOFBT_OPENVR_LIB to bundle it alongside $appName.exe)"
 }
 
 # GpuView uses Windows' FXC. NSH stages DXC for any app with the shader feature.
@@ -173,7 +165,7 @@ foreach ($file in $dxcFiles) {
 }
 
 $zipPath = Join-Path $OutDir "$appName.zip"
-Write-Host "`n== rebuild $zipPath with bundled SteamVR helpers" -ForegroundColor Cyan
+Write-Host "`n== rebuild $zipPath with SteamVR overlay and driver" -ForegroundColor Cyan
 if (Test-Path -LiteralPath $zipPath) {
     Remove-Item -LiteralPath $zipPath -Force
 }
@@ -184,8 +176,7 @@ function Read-InstallerFtlMessages {
         [Parameter(Mandatory = $true)][string]$Locale,
         [Parameter(Mandatory = $true)][string]$RepoRoot,
         [Parameter(Mandatory = $true)][string]$AppName,
-        [Parameter(Mandatory = $true)][string]$BundledDriverId,
-        [Parameter(Mandatory = $true)][string]$BindingsProviderName
+        [Parameter(Mandatory = $true)][string]$BundledDriverId
     )
     $ftlPath = Join-Path $RepoRoot "assets\i18n\$Locale\translation.ftl"
     $values = @{}
@@ -231,7 +222,6 @@ function Read-InstallerFtlMessages {
         $text = $entry.Value
         $text = $text.Replace("{ -app-name }", $AppName)
         $text = $text.Replace("{ -bundled-driver-name }", $BundledDriverId)
-        $text = $text.Replace("{ -bindings-provider-name }", $BindingsProviderName)
         $text = $text.Replace("%", "%%")
         $resolved[$entry.Key] = $text
     }
@@ -269,7 +259,7 @@ if (Test-Path -LiteralPath $issPath -PathType Leaf) {
         $issContent = $issContent -replace '(?m)^(WizardStyle=.*\r?\n)', "`$1ShowLanguageDialog=yes`r`nLanguageDetectionMethod=uilanguage`r`n"
     }
     if ($issContent -notmatch '(?m)^CloseApplicationsFilter=') {
-        $issContent = $issContent -replace '(?m)^(CloseApplications=.*\r?\n)', "`$1CloseApplicationsFilter=$appName.exe,$bindingsProviderName.exe,dangofbt-overlay.exe`r`n"
+        $issContent = $issContent -replace '(?m)^(CloseApplications=.*\r?\n)', "`$1CloseApplicationsFilter=$appName.exe,dangofbt-overlay.exe`r`n"
     }
 
     # Split [Files] so drivers\$bundledDriverId\* is ONLY touched when steamvr_install is selected
@@ -327,7 +317,7 @@ if (Test-Path -LiteralPath $issPath -PathType Leaf) {
             @{ Cm = "TaskEspCh343";          Ftl = "installer-task-esp_ch343" }
         )
 
-        $enMessages = Read-InstallerFtlMessages -Locale "en" -RepoRoot $repoRoot -AppName $appName -BundledDriverId $bundledDriverId -BindingsProviderName $bindingsProviderName
+        $enMessages = Read-InstallerFtlMessages -Locale "en" -RepoRoot $repoRoot -AppName $appName -BundledDriverId $bundledDriverId
         $langLines = [System.Collections.Generic.List[string]]::new()
         $cmLines = [System.Collections.Generic.List[string]]::new()
 
@@ -354,7 +344,7 @@ if (Test-Path -LiteralPath $issPath -PathType Leaf) {
             $locMessages = if ($entry.Ftl -eq "en") {
                 $enMessages
             } else {
-                Read-InstallerFtlMessages -Locale $entry.Ftl -RepoRoot $repoRoot -AppName $appName -BundledDriverId $bundledDriverId -BindingsProviderName $bindingsProviderName
+                Read-InstallerFtlMessages -Locale $entry.Ftl -RepoRoot $repoRoot -AppName $appName -BundledDriverId $bundledDriverId
             }
             foreach ($mapEntry in $taskMessageMap) {
                 $text = if ($locMessages.ContainsKey($mapEntry.Ftl)) { $locMessages[$mapEntry.Ftl] } else { $enMessages[$mapEntry.Ftl] }
@@ -398,15 +388,14 @@ if (Test-Path -LiteralPath $issPath -PathType Leaf) {
     $installDeleteEntries = @(
         "Type: files; Name: `"{app}\drivers\$bundledDriverId\resources\icons\*.png`"",
         "Type: filesandordirs; Name: `"{app}\drivers\slimevr_rust`"; Tasks: steamvr_install or steamvr_remove",
-        "Type: files; Name: `"{app}\slimevr-bindings-provider.exe`"",
         "Type: files; Name: `"{app}\SlimeVR-Rust-Tools.cmd`""
     )
-    $deleteDxc = $dxcFiles | ForEach-Object { "Type: files; Name: `"{app}\$_`"" }
+    $obsoleteFiles = ($dxcFiles + $obsoleteHelpers) | ForEach-Object { "Type: files; Name: `"{app}\$_`"" }
     if ($issContent -notmatch '\[InstallDelete\]') {
         $issContent = $issContent -replace '(\[Code\]\r?\n)', "[InstallDelete]`r`n`r`n`$1"
     }
     if ($issContent -notmatch 'drivers\\slimevr_rust') {
-        $allDeletes = ($installDeleteEntries + $deleteDxc) -join "`r`n"
+        $allDeletes = ($installDeleteEntries + $obsoleteFiles) -join "`r`n"
         $issContent = $issContent -replace '\[InstallDelete\]', "[InstallDelete]`r`n$allDeletes"
     }
 
@@ -493,7 +482,7 @@ if ($isccExe -and (Test-Path -LiteralPath $issPath -PathType Leaf)) {
     & $isccExe "/O$resolvedOut" $issPath
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } elseif (Test-Path -LiteralPath $issPath -PathType Leaf) {
-    Write-Warning "ISCC.exe not found; $OutDir\$appName-setup.exe was NOT rebuilt with staged SteamVR driver/bindings files."
+    Write-Warning "ISCC.exe not found; $OutDir\$appName-setup.exe was NOT rebuilt with the SteamVR overlay and driver."
 }
 
 Write-Host "`npackaged: $appDir and $zipPath" -ForegroundColor Green
