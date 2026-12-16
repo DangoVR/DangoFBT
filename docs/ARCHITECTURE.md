@@ -62,7 +62,7 @@ DangoFBT/
 2. **Skeleton Solver Clock (`PoseTime`, 500 Hz Active / 10 Hz Idle)**:
    - Dedicated thread on an absolute monotonic `2 ms` grid (`100 ms` when zero active bone inputs). Slots lagging by `> 0.5 ms` are skipped without catch-up bursts. The engine replay API can reproduce recorded admission batches; the headless daemon does not write a replay journal.
    - Ordered zero-allocation passes over `[BoneState; 61]`:
-     1. *Input passes*: `Filtering` (pose-time resampling, up to `50 ms` smoothing, up to `30 ms` × `1.4` arm prediction, `0.8 s` log extrapolation cap) → `HeadPositionFallback` → `Fallback` → `Spine` → `Neck` → `DirectLink` → `Arms` → `Fingers` → `Toes` → `Constraint`.
+     1. *Input passes*: `Filtering` (pose-time resampling, up to `50 ms` smoothing, up to `30 ms` × `1.4` arm prediction per sample, up to half the previous lead, `25°` total lead cap) → `HeadPositionFallback` → `Fallback` → `Spine` → `Neck` → `DirectLink` → `Arms` → `Fingers` → `Toes` → `Constraint`.
      2. *FK + Pre-IK Velocity*: `head = parent.tail + parent.rot * head_offset`, `tail = head + rot * tail_offset`.
      3. *FK passes*: `Localizer` (mocap mode) → `FootPlant` → `ToeSnap`.
      4. *Target passes*: `PositionalTracker` → `SkatingCorrection` → `FloorClip`.
