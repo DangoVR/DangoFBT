@@ -7,7 +7,7 @@ import { Badge, Button, Card, CardTitle, Dialog, Icon, IconButton, Select, Toolt
 import type { TrackerDetailsLookup } from "./TrackerCard";
 import { TrackerTable, type HomeTableColumns, type HomeTableColumnWidths, type HomeTableDataColumnId, type SortKey, type SortState, type TrackerGroup, type TrackerLayout } from "./TrackerTable";
 import { createTrackerVelocityTracker } from "../../lib/trackerVelocity";
-import { createResetCountdown, formatResetError } from "../../lib/resetCountdown";
+import { createResetCountdown, formatResetError, MOUNTING_COUNTDOWN_MS } from "../../lib/resetCountdown";
 
 const transports = ["hid", "wifi", "driver", "vrc", "vmc"] as const;
 type Transport = typeof transports[number];
@@ -265,7 +265,7 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
       case "MountingPose":
       case "feet":
       case "toes":
-      case "fingers": return Math.max(0, overrides?.mounting ?? 3_000);
+      case "fingers": return Math.max(0, overrides?.mounting ?? MOUNTING_COUNTDOWN_MS);
       case "MountingStep": return 0;
     }
   }

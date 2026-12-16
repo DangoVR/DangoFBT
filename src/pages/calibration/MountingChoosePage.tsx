@@ -2,14 +2,12 @@ import { effect, reduceMotion, signal, Text, View, type JSX } from "nsh";
 import { Viewport3D, type GuideMotion } from "../../components/Viewport3D";
 import type { OnboardingRoute, Translate } from "../../store";
 import { Button, Card, CardTitle, Icon, type IconName } from "../../ui";
-import { CalibrationError, CalibrationLayout, createCalibrationAction, goBack, poseInstruction, poseMotion, type CalibrationPageProps } from "./CalibrationLayout";
+import { CalibrationError, CalibrationLayout, createCalibrationAction, createGuideArms, goBack, poseInstruction, poseMotion, type MountingPoseProps } from "./CalibrationLayout";
 
 export type MountingMethod = "Step" | "Pose" | "Manual";
 
-export interface MountingChoosePageProps extends CalibrationPageProps {
+export interface MountingChoosePageProps extends MountingPoseProps {
   onSelectMethod?: (method: MountingMethod) => void | Promise<void>;
-  armsPose?: "Back" | "Forward" | "Side";
-  mountingFeet?: boolean;
 }
 
 const methods = [
@@ -66,6 +64,7 @@ function MethodPreview(props: {
 export function MountingChoosePage(props: MountingChoosePageProps) {
   const t = props.store.t;
   const selection = createCalibrationAction();
+  const arms = createGuideArms(props);
   const width = signal(0);
   const stacked = () => width() < 740;
 
@@ -77,7 +76,7 @@ export function MountingChoosePage(props: MountingChoosePageProps) {
   function instruction(method: MountingMethod) {
     switch (method) {
       case "Step": return t("step_mounting-motion-Step-description");
-      case "Pose": return poseInstruction(t, props.armsPose, props.mountingFeet);
+      case "Pose": return poseInstruction(t, arms(), props.mountingFeet);
       case "Manual": return t("onboarding-manual_mounting-description");
     }
   }
@@ -104,7 +103,7 @@ export function MountingChoosePage(props: MountingChoosePageProps) {
               <MethodPreview
                 t={t}
                 method={method()}
-                motion={method().id === "Pose" ? poseMotion(props.armsPose, props.mountingFeet) : method().id === "Step" ? "Step" : undefined}
+                motion={method().id === "Pose" ? poseMotion(arms(), props.mountingFeet) : method().id === "Step" ? "Step" : undefined}
                 instruction={instruction(method().id)}
                 narrow={width() < 464}
               >

@@ -56,7 +56,7 @@ test("Pose selection changes the actual reset even when two groups share a guide
   await app.host.send("assign", { bones: ["LeftIndexIntermediate"] });
   expect(app.shows("id:pose-toes")).toBe(false);
   expect(app.shows("id:start-pose-mounting-countdown")).toBe(false);
-  await app.waitFor("id:motion-guide-keyframes-PoseBackTiptoe");
+  await app.waitFor("id:motion-guide-keyframes-PoseDownTiptoe");
   await app.clock!.runFor(2_000);
   expect(app.shows(`text:${toes}`)).toBe(false);
 });

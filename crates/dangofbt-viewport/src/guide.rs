@@ -31,6 +31,8 @@ pub enum GuideMotion {
     PoseForwardTiptoe,
     PoseSideTiptoe,
     PoseFeet,
+    PoseDown,
+    PoseDownTiptoe,
 }
 
 fn ease(t: f32, start: f32, end: f32) -> f32 {
@@ -62,6 +64,8 @@ impl GuideMotion {
             "PoseForwardTiptoe" => Self::PoseForwardTiptoe,
             "PoseSideTiptoe" => Self::PoseSideTiptoe,
             "PoseFeet" => Self::PoseFeet,
+            "PoseDown" => Self::PoseDown,
+            "PoseDownTiptoe" => Self::PoseDownTiptoe,
             _ => return None,
         })
     }
@@ -127,6 +131,8 @@ impl GuideMotion {
                 }
             }
             Self::Bend
+            | Self::PoseDown
+            | Self::PoseDownTiptoe
             | Self::PoseBack
             | Self::PoseForward
             | Self::PoseSide
@@ -164,6 +170,7 @@ impl GuideMotion {
             self,
             Self::Heels
                 | Self::PoseFeet
+                | Self::PoseDownTiptoe
                 | Self::PoseBackTiptoe
                 | Self::PoseForwardTiptoe
                 | Self::PoseSideTiptoe
@@ -293,7 +300,9 @@ mod tests {
     use super::*;
     use Bone::*;
 
-    const MOUNTING: [GuideMotion; 7] = [
+    const MOUNTING: [GuideMotion; 9] = [
+        PoseDown,
+        PoseDownTiptoe,
         PoseBack,
         PoseForward,
         PoseSide,
@@ -363,7 +372,7 @@ mod tests {
                 for frame in [&halfway, &target] {
                     assert!(frame[toe.index()].tail.distance(standing[toe.index()].tail) < 1e-5);
                 }
-                if matches!(clip, PoseBack | PoseForward | PoseSide) {
+                if matches!(clip, PoseDown | PoseBack | PoseForward | PoseSide) {
                     assert!(lift(&target).abs() < 1e-5);
                 } else {
                     assert!(lift(&target) > 0.04);
@@ -388,6 +397,10 @@ mod tests {
                 let elbow = arm.tail - arm.head;
                 let wrist = forearm.tail - forearm.head;
                 match clip {
+                    PoseDown | PoseDownTiptoe => {
+                        assert!(elbow.0[1] < -0.28 && wrist.0[1] < -0.26);
+                        assert!(elbow.0[2].abs() < 1e-5 && wrist.0[2].abs() < 1e-5);
+                    }
                     PoseBack | PoseBackTiptoe => {
                         assert!(elbow.0[2] > 0.15 && wrist.0[2] < -0.2);
                         assert!(elbow.dot(wrist) < 0.0);

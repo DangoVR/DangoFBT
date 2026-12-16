@@ -1,7 +1,8 @@
 import { LayoutAnimation, openUrl, reduceMotion, signal, Text, View } from "nsh";
+import { createResetCountdown, MOUNTING_COUNTDOWN_MS } from "../../lib/resetCountdown";
 import type { AppRouter, EngineStore } from "../../store";
 import { Badge, Button, Card, RichLocalizedText, type Status } from "../../ui";
-import { checklistLinks, setSessionMute, type ChecklistProps, type ChecklistStepDefinition, type ChecklistStepView, type ChecklistStatus } from "./checklist";
+import { checklistLinks, setSessionMute, type ChecklistFix, type ChecklistProps, type ChecklistStepDefinition, type ChecklistStepView, type ChecklistStatus } from "./checklist";
 
 const statusLabels = {
   checking: ["tracking_checklist-status-checking", "info"],
@@ -23,10 +24,20 @@ export function ChecklistFixButton(props: {
 }) {
   const busy = signal(false);
   const error = signal<string | null>(null);
-  async function fix() {
-    if (busy() || !props.step.fix) return;
+  const countdown = createResetCountdown<"MountingPose">();
+
+  function fix() {
     const action = props.step.fix;
+    if (busy() || !action) return;
     error.set(null);
+    if (action.kind === "reset" && action.reset.kind === "MountingPose") {
+      countdown.start("MountingPose", MOUNTING_COUNTDOWN_MS, () => { void execute(action); });
+      return;
+    }
+    void execute(action);
+  }
+
+  async function execute(action: ChecklistFix) {
     if (action.kind === "route") {
       props.router.navigate(action.route);
       return;
@@ -67,7 +78,7 @@ export function ChecklistFixButton(props: {
             class="self-start"
             size="sm"
             variant={props.primary ? "primary" : "secondary"}
-            label={props.store.t(fixAction().label)}
+            label={countdown.counting() ? `${countdown.counting()!.secondsLeft}s` : props.store.t(fixAction().label)}
             icon={fixAction().kind === "reset" ? "reset" : fixAction().kind === "system" ? "external-link" : (fixAction().kind === "enable-steamvr-driver" || fixAction().kind === "disable-steamvr-hands" || fixAction().kind === "request-android-notifications") ? "wrench" : "arrow-right"}
             busy={busy()}
             onPress={fix}

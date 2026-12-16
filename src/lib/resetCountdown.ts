@@ -19,6 +19,9 @@ export interface ResetCountdownAudio {
 
 export type ResetDelaysMs = Partial<Record<"full" | "yaw" | "mounting", number>>;
 
+// The tracker tap/button delay belongs to the device action, not the on-screen pose timer.
+export const MOUNTING_COUNTDOWN_MS = 3_000;
+
 export interface ActiveCountdown<K extends string> {
   readonly kind: K;
   readonly secondsLeft: number;

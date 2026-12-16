@@ -1,10 +1,19 @@
 import { DangoFbtEngineSession } from "dangofbt-native";
+import { host } from "nsh";
 
 // Keep the live engine, but isolate these fixtures' GUI preference and locale
 // state from App.test.tsx, which mutates the real test directory in parallel.
 const getPreferences = DangoFbtEngineSession.prototype.getPreferences;
 const onUiState = DangoFbtEngineSession.prototype.onUiState;
 const setLocale = DangoFbtEngineSession.prototype.setLocale;
+
+if (host.params.zeroMountingTapDelay) {
+  const getEngineSettings = DangoFbtEngineSession.prototype.getEngineSettings;
+  DangoFbtEngineSession.prototype.getEngineSettings = function (this: DangoFbtEngineSession) {
+    const snapshot = getEngineSettings.call(this) as { values: Record<string, unknown> };
+    return { ...snapshot, values: { ...snapshot.values, mountingMethod: "pose", mountingResetDelaySeconds: 0 } };
+  };
+}
 
 const fixturePreferences = new WeakMap<DangoFbtEngineSession, Record<string, unknown>>();
 const fixtureLocale = new WeakMap<DangoFbtEngineSession, string>();

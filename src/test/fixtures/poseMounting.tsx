@@ -3,6 +3,7 @@ import { Window } from "nsh/desktop";
 import { NativeI18n } from "dangofbt-native";
 import { Viewport3D } from "../../components/Viewport3D";
 import { AutoMountingPage, type AutoMountingPageProps } from "../../pages/calibration/AutoMountingPage";
+import { MountingChoosePage } from "../../pages/calibration/MountingChoosePage";
 import { createEngineStore, createRouter, type TrackerSummary } from "../../store";
 
 type PoseSettings = Pick<AutoMountingPageProps, "armsPose" | "mountingFeet" | "countdownMs" | "mountingAvailability" | "fullResetDelayMs">;
@@ -37,15 +38,30 @@ function PoseFixture() {
   cleanup(store.dispose);
   const router = createRouter("/onboarding/mounting/auto");
   host.on<PoseSettings>("settings", (value) => settings.set(value));
+  host.on("choose", () => router.navigate("/onboarding/mounting/choose"));
+  let revision = 1;
+  host.on<Partial<TrackerSummary>>("arm", (update) => store.applyDelta({
+    initial: false, profileEpoch: 1, removedTrackers: [],
+    updatedTrackers: [{
+      key: { slot: 2, generation: 1 }, rowRevision: ++revision,
+      identity: { kind: "Persistent", hardwareId: { kind: "Udp", deviceMacOrHost: "arm", sensorIndex: 0 } },
+      status: { kind: "Active", status: "Ok" }, assignedBone: "LeftHand", tps: 60,
+      ...update,
+    }],
+  }));
   host.on("unassign", () => store.applyDelta({
     initial: false, profileEpoch: 1, updatedTrackers: [{ ...foot, rowRevision: 2, assignedBone: null }], removedTrackers: [],
   }));
   return (
     <View class="flex-1 bg-background">
-      <AutoMountingPage store={store} router={router} alonePage armsPose={settings().armsPose}
-        mountingFeet={settings().mountingFeet} countdownMs={settings().countdownMs}
-        mountingAvailability={settings().mountingAvailability ?? "Available"} fullResetDelayMs={settings().fullResetDelayMs}
-        skeletonSlot={() => <Viewport3D t={store.t} class="min-h-0 flex-1 w-full" scene="skeleton" cameraPreset="default" />} />
+      <If when={router.route() === "/onboarding/mounting/choose"} else={
+        <AutoMountingPage store={store} router={router} alonePage armsPose={settings().armsPose}
+          mountingFeet={settings().mountingFeet} countdownMs={settings().countdownMs}
+          mountingAvailability={settings().mountingAvailability ?? "Available"} fullResetDelayMs={settings().fullResetDelayMs}
+          skeletonSlot={() => <Viewport3D t={store.t} class="min-h-0 flex-1 w-full" scene="skeleton" cameraPreset="default" />} />
+      }>
+        <MountingChoosePage store={store} router={router} armsPose={settings().armsPose} mountingFeet={settings().mountingFeet} />
+      </If>
       <If when={reset()}><Text testID="reset-target">{reset()}</Text></If>
     </View>
   );

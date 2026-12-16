@@ -1,5 +1,6 @@
-import { cleanup, Scroll, signal, Text, View, type JSX } from "nsh";
+import { cleanup, computed, Scroll, signal, Text, View, type JSX } from "nsh";
 import type { GuideMotion } from "../../components/Viewport3D";
+import { hasMountingArm } from "../../lib/trackerDisplay";
 import type { AppRouter, EngineStore, RouteId, Translate } from "../../store";
 import { Button } from "../../ui";
 
@@ -73,13 +74,24 @@ export function createCalibrationAction() {
 
 export type MountingAvailability = "Available" | "NeedsFullReset" | "NoTrackers" | "NeedsPositionalHead";
 
-export function poseMotion(armsPose: "Back" | "Forward" | "Side" = "Back", mountingFeet = false): GuideMotion {
+export interface MountingPoseProps extends CalibrationPageProps {
+  armsPose?: "Back" | "Forward" | "Side";
+  mountingFeet?: boolean;
+}
+
+type GuideArms = NonNullable<MountingPoseProps["armsPose"]> | "Down";
+
+export function createGuideArms(props: MountingPoseProps) {
+  return computed<GuideArms>(() => hasMountingArm(props.store) ? props.armsPose ?? "Back" : "Down");
+}
+
+export function poseMotion(armsPose: GuideArms, mountingFeet = false): GuideMotion {
   return `Pose${armsPose}${mountingFeet ? "Tiptoe" : ""}`;
 }
 
-export function poseInstruction(t: Translate, armsPose: "Back" | "Forward" | "Side" = "Back", mountingFeet = false) {
+export function poseInstruction(t: Translate, armsPose: GuideArms, mountingFeet = false) {
   return t("onboarding-automatic_mounting-mounting_reset-step-0", {
-    arms: { Back: "back", Forward: "forward", Side: "tpose_up" }[armsPose],
+    arms: { Back: "back", Forward: "forward", Side: "tpose_up", Down: "tpose_down" }[armsPose],
     feet: mountingFeet ? "tiptoe" : "flat",
   });
 }

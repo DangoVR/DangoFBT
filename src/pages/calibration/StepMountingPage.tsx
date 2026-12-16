@@ -1,6 +1,6 @@
 import { computed, effect, Scroll, signal, Text, View, type JSX } from "nsh";
 import { createResetCountdown, type ResetCountdownAudio } from "../../lib/resetCountdown";
-import { formatHeadingDegrees } from "../../lib/trackerDisplay";
+import { formatHeadingDegrees, hasMountingArm, isArm } from "../../lib/trackerDisplay";
 import type { Bone, EngineCommand, Translate } from "../../store";
 import { Button, Card, Dialog } from "../../ui";
 import { CalibrationError, CalibrationLayout, createCalibrationAction, goBack, goNext, MountingPreparation, type CalibrationPageProps, type MountingAvailability } from "./CalibrationLayout";
@@ -63,10 +63,6 @@ export function isStepApplied(issue: StepIssue) {
 
 function appliedCount(state: StepMountingState | null | undefined) {
   return state?.bones?.reduce((count, bone) => isStepApplied(bone.issue) ? count + 1 : count, 0) ?? 0;
-}
-
-function isArm(bone: Bone) {
-  return bone.endsWith("UpperArm") || bone.endsWith("LowerArm") || bone === "LeftHand" || bone === "RightHand";
 }
 
 function isShin(bone: Bone) {
@@ -337,10 +333,7 @@ export function StepMountingPage(props: StepMountingPageProps) {
               }>
                 <Text class="text-foreground">{t("step_mounting-quick-intro")}</Text>
               </If>
-              <If when={props.store.trackerKeys().some((key) => {
-                const row = props.store.tracker(key);
-                return row?.assignedBone && isArm(row.assignedBone) && row.positionM == null && row.status.kind === "Active";
-              })}>
+              <If when={hasMountingArm(props.store)}>
                 <Text class="text-foreground">{t("step_mounting-arm-stance")}</Text>
               </If>
             </View>

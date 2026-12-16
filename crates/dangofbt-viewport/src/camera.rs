@@ -361,6 +361,8 @@ mod tests {
             let camera = OrbitCamera::new_guide(view);
             let clip = camera.view_projection_matrix(aspect);
             for motion in [
+                PoseDown,
+                PoseDownTiptoe,
                 PoseBack,
                 PoseForward,
                 PoseSide,

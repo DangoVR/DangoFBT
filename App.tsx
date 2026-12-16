@@ -50,6 +50,7 @@ import { createLiveFirmwareBackend, FirmwareToolPage, FirmwareUpdatePage } from 
 import { applyDangoFbtTheme } from "./src/themes/presets";
 import { Badge, Button, Card, CardDescription, CardHeader, CardTitle, Icon } from "./src/ui";
 import { dispatchGamepadAction, isGamepadAction } from "./src/lib/gamepadNav";
+import { MOUNTING_COUNTDOWN_MS } from "./src/lib/resetCountdown";
 import {
   checkAndroidNotificationPermission,
   formatAndroidTrackingNotification,
@@ -535,7 +536,7 @@ export function App(props: AppProps) {
     return {
       full: (vals?.fullResetDelaySeconds ?? 3) * 1000,
       yaw: (vals?.yawResetDelaySeconds ?? 0) * 1000,
-      mounting: (vals?.mountingResetDelaySeconds ?? 3) * 1000,
+      mounting: MOUNTING_COUNTDOWN_MS,
     };
   };
 
@@ -1032,7 +1033,6 @@ export function App(props: AppProps) {
             mountingAvailability={proportions?.poseAvailability()}
             armsPose={mapArmsPose(settings?.values?.()?.armsMountingResetMode)}
             mountingFeet={settings?.values?.()?.resetMountingFeet === true}
-            countdownMs={(settings?.values?.()?.mountingResetDelaySeconds ?? 3) * 1000}
             fullResetDelayMs={() => resetDelaysMs().full}
             audio={audio}
             skeletonSlot={() => renderSkeleton("default")}

@@ -73,6 +73,20 @@ export function isWristBone(bone: Bone | null | undefined): boolean {
   return bone === "LeftHand" || bone === "RightHand";
 }
 
+export function isArm(bone: Bone) {
+  return bone.endsWith("Shoulder") || bone.endsWith("UpperArm") || bone.endsWith("LowerArm") || isWristBone(bone);
+}
+
+export function hasMountingArm(store: EngineStore) {
+  return store.trackerKeys().some((key) => {
+    const row = store.tracker(key);
+    return row?.assignedBone != null && isArm(row.assignedBone)
+      && row.status.kind === "Active" && row.status.status === "Ok"
+      && !row.mountingFixed && !row.fallbackActive
+      && row.positionM == null && handSlotClass(row) === "physical";
+  });
+}
+
 /** Returns `true` when assigning `candidate` to `bone` will displace `occupant`. */
 export function conflictsOnBone(
   candidate: Pick<TrackerSummary, "identity">,

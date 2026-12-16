@@ -2,14 +2,12 @@ import { cleanup, computed, effect, signal, Text, View, type JSX } from "nsh";
 import type { GuideMotion } from "../../components/Viewport3D";
 import { hasMountingGroup, mountingParts, type MountingGroup } from "../../lib/trackerDisplay";
 import { StepMotionGuide } from "./StepMotionGuide";
-import { createResetCountdown, type ResetCountdownAudio } from "../../lib/resetCountdown";
+import { createResetCountdown, MOUNTING_COUNTDOWN_MS, type ResetCountdownAudio } from "../../lib/resetCountdown";
 import { Button, Card, Progress } from "../../ui";
-import { CalibrationError, CalibrationLayout, createCalibrationAction, goBack, goNext, MountingPreparation, poseInstruction, poseMotion, type CalibrationPageProps, type MountingAvailability } from "./CalibrationLayout";
+import { CalibrationError, CalibrationLayout, createCalibrationAction, createGuideArms, goBack, goNext, MountingPreparation, poseInstruction, poseMotion, type MountingAvailability, type MountingPoseProps } from "./CalibrationLayout";
 
-export interface AutoMountingPageProps extends CalibrationPageProps {
+export interface AutoMountingPageProps extends MountingPoseProps {
   mountingAvailability?: MountingAvailability;
-  armsPose?: "Back" | "Forward" | "Side";
-  mountingFeet?: boolean;
   countdownMs?: number;
   fullResetDelayMs?: number | (() => number | undefined);
   audio?: ResetCountdownAudio;
@@ -24,8 +22,9 @@ export function AutoMountingPage(props: AutoMountingPageProps) {
   const groups = computed(() => (["feet", "fingers", "toes"] as const)
     .filter((id) => (id !== "feet" || !props.mountingFeet) && hasMountingGroup(props.store, id)));
   const group = signal<MountingGroup | null>(null);
+  const arms = createGuideArms(props);
   const target = computed<GuideMotion>(() => group() === "feet" || group() === "toes"
-    ? "PoseFeet" : poseMotion(props.armsPose, group() === null && props.mountingFeet));
+    ? "PoseFeet" : poseMotion(arms(), group() === null && props.mountingFeet));
   const fullReset = () => fullResetCountdown.counting() !== null;
   const locked = () => action.busy() || clock() !== null || fullReset();
   const preparing = () => fullReset() || props.mountingAvailability !== "Available";
@@ -33,7 +32,7 @@ export function AutoMountingPage(props: AutoMountingPageProps) {
   const instruction = computed(() => {
     if (preparing()) return props.store.t("onboarding-automatic_mounting-preparation-example-front");
     if (group() === "feet" || group() === "toes") return props.store.t("onboarding-automatic_mounting-mounting_reset-feet-step-0");
-    return poseInstruction(props.store.t, props.armsPose, group() === null && props.mountingFeet);
+    return poseInstruction(props.store.t, arms(), group() === null && props.mountingFeet);
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
@@ -83,7 +82,7 @@ export function AutoMountingPage(props: AutoMountingPageProps) {
     if (locked() || preparing()) return;
     action.error.set(null);
     completed.set(false);
-    const duration = Math.max(0, props.countdownMs ?? 3_000);
+    const duration = Math.max(0, props.countdownMs ?? MOUNTING_COUNTDOWN_MS);
     const start = performance.now();
     let lastTickSecond = 0;
     if (duration > 0) props.audio?.playResetInit("mounting");
