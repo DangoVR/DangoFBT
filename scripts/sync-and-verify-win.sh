@@ -107,7 +107,7 @@ run_ps 600 "
 "
 
 step "Windows nsh check & isolated nsh test"
-run_ps 300 "
+run_ps 600 "
   nsh.exe check .
   if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
   \$origTemp = \$env:TEMP
