@@ -7,11 +7,15 @@ use libloading::Library;
 use windows::{Win32::Graphics::Direct3D11::ID3D11Texture2D, core::Interface};
 
 mod anchor;
+#[cfg(windows)]
+mod d3d11;
 mod dashboard;
 mod input;
 
 use super::{Config, DashboardConfig, Geometry, Hit, InputConfig, Matrix, Ray};
 use anchor::Anchor;
+#[cfg(windows)]
+pub use d3d11::create_d3d11_device;
 use dashboard::Dashboard;
 use input::{Input, TrackedPose};
 
@@ -159,10 +163,10 @@ pub struct Overlay {
     handle: u64,
     shown: bool,
     submitted: Option<Submitted>,
-    #[cfg(target_os = "linux")]
     pixels: [u32; 2],
-    #[cfg(target_os = "linux")]
     bytes: usize,
+    #[cfg(windows)]
+    uploader: Option<d3d11::Uploader>,
     dashboard: Option<Dashboard>,
 }
 
@@ -275,10 +279,10 @@ impl Overlay {
             handle,
             shown: false,
             submitted: None,
-            #[cfg(target_os = "linux")]
             pixels: config.pixels,
-            #[cfg(target_os = "linux")]
             bytes: bytes as usize,
+            #[cfg(windows)]
+            uploader: None,
             dashboard: None,
         };
         // SAFETY: The overlay owns the handle and session.
@@ -408,6 +412,44 @@ impl Overlay {
         u32::try_from(index).map_err(|_| format!("OpenVR GetDXGIOutputInfo returned {index}"))
     }
 
+    pub fn pixels(&self) -> [u32; 2] {
+        self.pixels
+    }
+
+    fn validate_rgba(&self, image: &[u8]) -> Result<(), String> {
+        if image.len() != self.bytes {
+            return Err(format!(
+                "expected {} RGBA bytes, got {}",
+                self.bytes,
+                image.len()
+            ));
+        }
+        Ok(())
+    }
+
+    /// Submit a tightly packed premultiplied RGBA8 frame at [`Self::pixels`] resolution.
+    pub fn submit_rgba(&mut self, rgba: &mut [u8], dashboard: bool) -> Result<(), String> {
+        #[cfg(windows)]
+        let rgba = {
+            self.validate_rgba(rgba)?;
+            let uploader = match &mut self.uploader {
+                Some(uploader) => uploader,
+                None => {
+                    let device = create_d3d11_device(self.adapter_index()?)?;
+                    self.uploader
+                        .insert(d3d11::Uploader::new(device, self.pixels))
+                }
+            };
+            let tab = self
+                .dashboard
+                .as_ref()
+                .and_then(|tab| tab.submitted.as_ref());
+            // SAFETY: The uploader and byte count share the immutable config dimensions.
+            unsafe { uploader.upload(rgba, [self.submitted.as_ref(), tab])? }
+        };
+        self.submit(rgba, dashboard)
+    }
+
     /// Submit premultiplied pixels to the floating panel or dashboard tab. Use a D3D11
     /// texture on the SteamVR adapter on Windows, or tightly packed RGBA8 on Linux.
     pub fn submit(
@@ -416,6 +458,8 @@ impl Overlay {
         #[cfg(target_os = "linux")] image: &mut [u8],
         dashboard: bool,
     ) -> Result<(), String> {
+        #[cfg(target_os = "linux")]
+        self.validate_rgba(image)?;
         let (handle, submitted) = if dashboard {
             let tab = self
                 .dashboard
@@ -442,13 +486,6 @@ impl Overlay {
         }
         #[cfg(target_os = "linux")]
         {
-            if image.len() != self.bytes {
-                return Err(format!(
-                    "expected {} RGBA bytes, got {}",
-                    self.bytes,
-                    image.len()
-                ));
-            }
             let [width, height] = self.pixels;
             // SAFETY: SetOverlayRaw reads one tightly packed RGBA image during this call.
             check("SetOverlayRaw", unsafe {
@@ -482,6 +519,10 @@ impl Overlay {
             if let Some(tab) = &mut self.dashboard {
                 clear(tab.main, &mut tab.submitted);
             }
+        }
+        #[cfg(windows)]
+        {
+            self.uploader = None;
         }
     }
 

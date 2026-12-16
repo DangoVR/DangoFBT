@@ -5,11 +5,10 @@ use std::path::Path;
 use dangofbt_overlay::Motion;
 use dangofbt_overlay::{HeightPose, Menu, Panel};
 use windows::Win32::Graphics::Direct2D::{Common::*, *};
-use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
-use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, IDXGISurface};
+use windows::Win32::Graphics::Dxgi::IDXGISurface;
 use windows::core::{Interface, w};
 use windows_numerics::Vector2;
 
@@ -161,31 +160,11 @@ fn metric_labels(
 
 impl Renderer {
     pub(super) fn new(adapter_index: u32) -> Result<Self, String> {
-        let mut device = None;
-        // SAFETY: The adapter belongs to this DXGI factory, and all COM outputs are owned here.
+        let (device, context) = openvr_overlay::create_d3d11_device(adapter_index)?;
+        // SAFETY: Both factories return owned interfaces used on the rendering thread.
         unsafe {
-            let factory: IDXGIFactory1 =
-                CreateDXGIFactory1().map_err(|e| format!("create DXGI factory: {e}"))?;
-            let adapter = factory
-                .EnumAdapters(adapter_index)
-                .map_err(|e| format!("open SteamVR adapter {adapter_index}: {e}"))?;
-            D3D11CreateDevice(
-                &adapter,
-                D3D_DRIVER_TYPE_UNKNOWN,
-                Default::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                None,
-                D3D11_SDK_VERSION,
-                Some(&mut device),
-                None,
-                None,
-            )
-            .map_err(|e| format!("create D3D11 device on adapter {adapter_index}: {e}"))?;
-            let device = device.ok_or("D3D11 returned no device")?;
             Ok(Self {
-                context: device
-                    .GetImmediateContext()
-                    .map_err(|e| format!("get D3D11 context: {e}"))?,
+                context,
                 device,
                 d2d: D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)
                     .map_err(|e| format!("create Direct2D factory: {e}"))?,
