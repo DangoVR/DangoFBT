@@ -50,17 +50,15 @@ test("getPlatformCapabilities gates desktop-only features on Android", () => {
 });
 
 test("compact 390x844 mobile viewport renders onboarding, bottom nav, stacked reset strip, and VR mode", async () => {
-  const app = await open("../../App.tsx", { width: 390, height: 844 });
+  const app = await open("../test/fixtures/configuredApp.tsx", {
+    width: 390, height: 844,
+    host: { params: { startInSetup: true } },
+  });
   await app.waitFor("id:top-bar");
-
-  // Fresh isolated config starts in Onboarding; skip cleanly into Home if shown.
-  if (app.shows("id:onboarding-skip")) {
-    app.onDialog((dialog) => dialog.buttons.at(-1) ?? null);
-    await app.press("id:onboarding-skip");
-    await app.waitFor("id:compact-navbar");
-  } else {
-    await app.waitFor("id:compact-navbar");
-  }
+  await app.waitFor("id:onboarding-skip");
+  app.onDialog((dialog) => dialog.buttons.at(-1) ?? null);
+  await app.press("id:onboarding-skip");
+  await app.waitFor("id:compact-navbar");
   await app.waitFor("id:home-reset-strip");
 
   const fullBtn = app.layout("id:reset-full")!;

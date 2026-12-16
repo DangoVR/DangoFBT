@@ -38,7 +38,7 @@ function emitIsolatedLocale(session: DangoFbtEngineSession, locale: string): voi
 DangoFbtEngineSession.prototype.getPreferences = function (this: DangoFbtEngineSession) {
   return fixturePreferences.get(this) ?? {
     ...getPreferences.call(this) as Record<string, unknown>,
-    setupWizardHandled: true,
+    setupWizardHandled: !host.params.startInSetup,
     locale: sessionLocale(this),
   };
 };
