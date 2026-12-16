@@ -19,8 +19,8 @@ use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use dangofbt_domain::{
-    ActiveStatus, BONE_COUNT, BoneSpace, CaptureTime, MonoTime, ProfileEpoch, Revision, Rotation,
-    SensorSpace, SessionId, TrackerKey, TrackerStatus, TransportOrigin, WorldSpace,
+    ActiveStatus, BONE_COUNT, Bone, BoneSpace, CaptureTime, MonoTime, ProfileEpoch, Revision,
+    Rotation, SensorSpace, SessionId, TrackerKey, TrackerStatus, TransportOrigin, WorldSpace,
 };
 use dangofbt_solver::{
     HeadingEstimator, HeadingTrackerSnapshot, HeightCalibration, ResetTracker, ResetsManager,
@@ -138,6 +138,8 @@ struct CalibrationState {
     tap_detector: tap_detection::TapDetector,
     calibration_status_rev: u64,
     step_attempt_id: u64,
+    step_epoch: Option<ProfileEpoch>,
+    step_kept: Vec<(Bone, u64, dangofbt_solver::StepIssue, Option<f32>)>,
     step_sides: Option<commands::StepSides>,
     step_recorder: step_mounting::StepRecorder,
     step_readiness: (bool, bool, bool),
@@ -159,6 +161,8 @@ impl CalibrationState {
             tap_detector: tap_detection::TapDetector::default(),
             calibration_status_rev: 0,
             step_attempt_id: 0,
+            step_epoch: None,
+            step_kept: Vec::new(),
             step_sides: None,
             step_recorder: step_mounting::StepRecorder::default(),
             step_readiness: (false, false, true),

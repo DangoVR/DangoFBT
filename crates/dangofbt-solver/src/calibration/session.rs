@@ -131,7 +131,7 @@ impl StepMounting {
         movement.observe_pose(StepPose { at, rotation });
         if (self.results[i].is_some() || self.progress.bones[i] == Some(StepIssue::ReadyEstimate))
             && !(self.progress.motion == StepMotion::Bend
-                && self.progress.retry == 0
+                && !self.automatic_retry
                 && is_torso_bone(Bone::ALL[i]))
         {
             let start = movement.poses.len().saturating_sub(3);
@@ -431,7 +431,7 @@ impl StepMounting {
     fn evaluate_segment(&mut self, at: MonoTime) {
         use StepMountingStatus::*;
         let outcome = self.accumulate_active_segment();
-        if self.progress.retry > 0 {
+        if self.automatic_retry {
             for (candidate, issue) in self.estimates.iter_mut().zip(&self.progress.bones) {
                 if matches!(issue, Some(StepIssue::Gap | StepIssue::Missing)) {
                     *candidate = StepEstimate::Empty;
@@ -479,16 +479,48 @@ impl StepMounting {
             self.finish(ErrorNoData);
         } else {
             self.status = NeedMoreMovement;
-            if (self.total_head_path_metres >= MIN_HEAD_PATH_METRES || self.progress.retry > 0)
+            if (self.total_head_path_metres >= MIN_HEAD_PATH_METRES || self.automatic_retry)
                 && self.reference_yaw.is_some()
             {
                 self.next_motion(at);
-            } else if self.progress.retry == 0 {
-                self.prepare_motion(at, StepMotion::Step, 1);
+            } else if !self.automatic_retry {
+                self.retry_motion(at);
             } else {
                 self.finish(ErrorThresholdExceeded);
             }
         }
+    }
+
+    /// Restart only the current cue. A manual restart does not consume the fit's automatic retry.
+    pub fn repeat_motion(&mut self, at: MonoTime, motion: StepMotion, retry: u8) -> bool {
+        if self.progress.algorithm != StepMountingAlgorithm::Enhanced
+            || motion == StepMotion::Stand
+            || (motion, retry) != (self.progress.motion, self.progress.retry)
+            || !matches!(
+                self.status,
+                StepMountingStatus::WaitingForMovement | StepMountingStatus::NeedMoreMovement
+            )
+            || at < self.phase_started
+            || retry == u8::MAX
+        {
+            return false;
+        }
+        self.head_rest = None;
+        self.head_preroll.clear();
+        for samples in &mut self.accel_preroll {
+            samples.clear();
+        }
+        self.prepare_motion(at, motion, retry + 1);
+        true
+    }
+
+    fn retry_motion(&mut self, at: MonoTime) {
+        self.automatic_retry = true;
+        self.prepare_motion(
+            at,
+            self.progress.motion,
+            self.progress.retry.saturating_add(1),
+        );
     }
 
     fn prepare_motion(&mut self, at: MonoTime, motion: StepMotion, retry: u8) {
@@ -513,6 +545,7 @@ impl StepMounting {
             if Bone::ALL.into_iter().any(|b| {
                 self.needs_motion(b, motion) && self.movement[b.index()].pose_available(at)
             }) {
+                self.automatic_retry = false;
                 self.prepare_motion(at, motion, 0);
                 return;
             }
@@ -677,11 +710,11 @@ impl StepMounting {
                 }
             }
         }
-        if accepted_motion && motion == StepMotion::Bend && self.progress.retry == 0 {
+        if accepted_motion && motion == StepMotion::Bend && !self.automatic_retry {
             self.refine_torso_from_bend(at, reference);
         }
-        if repeat && self.progress.retry == 0 {
-            self.prepare_motion(at, motion, 1);
+        if repeat && !self.automatic_retry {
+            self.retry_motion(at);
         } else {
             self.next_motion(at);
         }

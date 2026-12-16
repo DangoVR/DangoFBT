@@ -714,6 +714,51 @@ fn quick_setting_is_latched_and_static_pose_without_acceleration_does_not_write(
 }
 
 #[test]
+fn guided_repeat_rejects_delayed_cues_and_keeps_the_current_attempt() {
+    let mut rig = Rig::new(0.6, 0.8, 0.2);
+    let attempt = rig.core.calibration_status().step_attempt_id;
+    let repeat = |ticket, attempt_id, motion| {
+        command(
+            ticket,
+            Command::RepeatStepMotion {
+                attempt_id,
+                motion,
+                retry: 0,
+            },
+        )
+    };
+    let mut t = 0;
+    while t < 10_000 && rig.core.calibration_status().step_progress.motion != StepMotion::Lean {
+        t += 20;
+        rig.lean_frame(t, 0.0);
+    }
+    let out = rig.advance(
+        t + 1,
+        [
+            repeat(41, attempt - 1, StepMotion::Lean),
+            repeat(42, attempt, StepMotion::Step),
+            repeat(43, attempt, StepMotion::Lean),
+            repeat(44, attempt, StepMotion::Lean),
+        ],
+    );
+    for ticket in [41, 42, 44] {
+        assert!(
+            out.effects
+                .iter()
+                .any(|effect| matches!(effect, EngineEffect::CommandReply {
+            ticket_id, result: Err(CommandError::Precondition(_))
+        } if ticket_id.get() == ticket))
+        );
+    }
+    let status = rig.core.calibration_status();
+    assert_eq!(status.step_attempt_id, attempt);
+    assert_eq!(status.step_progress.motion, StepMotion::Lean);
+    assert_eq!(status.step_progress.retry, 1);
+    assert_eq!(status.step_progress.prepare_seconds, 2);
+    assert_eq!(rig.mounting(), None);
+}
+
+#[test]
 fn low_acceleration_imu_can_finish_with_directed_lean_poses() {
     replay_lean(&[25.0]);
 }
@@ -891,7 +936,7 @@ fn guided_step_applies_a_ready_fit_while_a_resting_hid_reports_at_one_hz() {
     partial_step_with_quiet_chest(1000);
 }
 
-fn partial_step_with_quiet_chest(interval: u64) {
+fn partial_step_with_quiet_chest(interval: u64) -> (Rig, u64, HardwareTrackerId, TrackerKey) {
     let mut rig = Rig::new(-0.55, 0.0, 0.2);
     let weak = channel(3, 0);
     let id = HardwareTrackerId::HidRadioV3 {
@@ -946,6 +991,7 @@ fn partial_step_with_quiet_chest(interval: u64) {
     );
     let mut recovery = [None; 2];
     let mut last_chest = 0;
+    let mut end = 0;
     for t in (20..=40_000).step_by(20) {
         let step = rig.core.calibration_status().step_progress;
         if step.motion == StepMotion::Lean && step.prepare_seconds == 0 {
@@ -975,6 +1021,7 @@ fn partial_step_with_quiet_chest(interval: u64) {
                 201..=400
             };
             assert!(expected_age.contains(&(t - last_chest)));
+            end = t;
             break;
         }
     }
@@ -1005,6 +1052,126 @@ fn partial_step_with_quiet_chest(interval: u64) {
             .mounting_reset_orientation
             .is_none()
     );
+    (rig, end, id, key)
+}
+
+#[test]
+fn guided_partial_retry_saves_only_the_missing_tracker() {
+    let (mut rig, end, hip, _) = partial_step_with_quiet_chest(300);
+    let original = rig.core.calibration_status();
+    let chest = rig.mounting();
+    let retry = |ticket, attempt_id| command(ticket, Command::RetryUnappliedStep { attempt_id });
+    let start = end + 20;
+    let out = rig.advance(
+        start,
+        [
+            rig.head(start, 0.6),
+            sample(channel(2, 0), start, 0.0),
+            sample(channel(3, 0), start, 0.0),
+            retry(41, original.step_attempt_id - 1),
+            retry(42, original.step_attempt_id),
+            retry(43, original.step_attempt_id),
+        ],
+    );
+    for ticket in [41, 43] {
+        assert!(
+            out.effects
+                .iter()
+                .any(|effect| matches!(effect, EngineEffect::CommandReply {
+            ticket_id, result: Err(CommandError::Precondition(_))
+        } if ticket_id.get() == ticket))
+        );
+    }
+    let current = rig.core.calibration_status();
+    assert_eq!(current.step_attempt_id, original.step_attempt_id + 1);
+    assert_eq!(current.step_mounting_lifecycle, ResetLifecycle::Running);
+    assert_eq!(
+        current.step_progress.bones[Bone::Hip.index()],
+        Some(StepIssue::Pending)
+    );
+    assert_eq!(
+        current.step_progress.bones[Bone::UpperChest.index()],
+        Some(StepIssue::Applied)
+    );
+    for dt in (20..=5000).step_by(20) {
+        let t = start + dt;
+        let (s, a) = smooth_step((dt as f32 - 1500.0) / 1000.0);
+        rig.advance(
+            t,
+            [
+                rig.head(t, 0.6 + s),
+                sample(channel(2, 0), t, 0.0),
+                input(
+                    channel(3, 0),
+                    t,
+                    t,
+                    Some(Basis::IDENTITY),
+                    Some(Vector::new(0.0, 9.81, -a)),
+                    None,
+                ),
+            ],
+        );
+        if rig.core.calibration_status().step_mounting_lifecycle != ResetLifecycle::Running {
+            break;
+        }
+    }
+    let result = rig.core.calibration_status();
+    assert_eq!(
+        result.step_mounting_status,
+        StepMountingStatus::Done,
+        "{result:?}"
+    );
+    assert_eq!(
+        result.step_progress.bones[Bone::Hip.index()],
+        Some(StepIssue::Applied)
+    );
+    assert_eq!(
+        result.step_applied_yaw_deg[Bone::UpperChest.index()],
+        original.step_applied_yaw_deg[Bone::UpperChest.index()]
+    );
+    assert_eq!(rig.mounting(), chest);
+    assert!(
+        rig.saved
+            .as_ref()
+            .unwrap()
+            .devices()
+            .tracker(&hip)
+            .unwrap()
+            .mounting_reset_orientation
+            .is_some()
+    );
+    let recording = std::iter::from_fn(|| rig.core.take_step_recording())
+        .last()
+        .unwrap();
+    assert_eq!(recording.selected, [Bone::Hip]);
+}
+
+#[test]
+fn guided_partial_retry_rejects_a_changed_assignment() {
+    let (mut rig, end, _, key) = partial_step_with_quiet_chest(300);
+    let attempt_id = rig.core.calibration_status().step_attempt_id;
+    let out = rig.advance(
+        end + 1,
+        [
+            command(
+                41,
+                Command::AssignTracker {
+                    tracker: key,
+                    bone: Some(Bone::UpperWaist),
+                    epoch: ProfileEpoch(0),
+                },
+            ),
+            command(42, Command::RetryUnappliedStep { attempt_id }),
+        ],
+    );
+    assert!(
+        out.effects
+            .iter()
+            .any(|effect| matches!(effect, EngineEffect::CommandReply {
+        ticket_id, result: Err(CommandError::Precondition(_))
+    } if ticket_id.get() == 42))
+    );
+    assert_eq!(rig.core.calibration_status().step_attempt_id, attempt_id);
 }
 
 #[test]

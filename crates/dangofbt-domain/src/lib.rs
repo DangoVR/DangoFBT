@@ -19,7 +19,7 @@ pub use event::{
     FallbackChainTier, FallbackFrameMeta, FallbackHandAvailability, FallbackHandMeta,
     FallbackReducedHandMeta, FusionBackend, FusionRestState, GlovePhase, IngressEvent,
     MAX_FALLBACK_DEP_CHANNELS, PoseFrame, ROUTE_DRIVER, ROUTE_VMC, ROUTE_VRCHAT, RawSample,
-    ResetKind, RoutingOutput, TrackerCalibrationEvent, TrackerCalibrationKind,
+    ResetKind, RoutingOutput, StepMotion, TrackerCalibrationEvent, TrackerCalibrationKind,
     TrackerCalibrationOutcome, TrackerEventSource, TrackerFirmwareEvent, TrackerFirmwareEventKind,
     TrackerHardwareMeta, TrackerPowerPhase, TrackerRestDetail, TrackerRestState, TrackerStatus,
     TransportOrigin,

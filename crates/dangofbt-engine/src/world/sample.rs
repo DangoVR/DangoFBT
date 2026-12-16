@@ -1313,6 +1313,15 @@ impl World {
                 .hand_controller(side)
                 .is_some_and(|key| self.is_wrist_controller_usable(key))
         });
+        let step = &self.calibration.resets.step_mounting;
+        let mut step_progress = step.progress();
+        let mut step_applied_yaw_deg = *step.applied_yaw_deg();
+        if step.has_selected_trackers() {
+            for &(bone, _, issue, yaw) in &self.calibration.step_kept {
+                step_progress.bones[bone.index()] = Some(issue);
+                step_applied_yaw_deg[bone.index()] = yaw;
+            }
+        }
         crate::CalibrationStatusSnapshot {
             mounting_available: self.calibration.mounting_available,
             arm_from_controllers_available: head_ready && controller_ready,
@@ -1320,8 +1329,8 @@ impl World {
             height_result_metres: self.calibration.height.result().map(|height| height.0),
             step_mounting_lifecycle: self.calibration.resets.lifecycle(),
             step_mounting_status: self.calibration.resets.step_mounting.status(),
-            step_progress: self.calibration.resets.step_mounting.progress(),
-            step_applied_yaw_deg: *self.calibration.resets.step_mounting.applied_yaw_deg(),
+            step_progress,
+            step_applied_yaw_deg,
             step_attempt_id: self.calibration.step_attempt_id,
             step_swap: self.step_swap_status(),
             step_mounting_needs_full: !self.step_mounting_available(self.last_engine_at),

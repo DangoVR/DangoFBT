@@ -40,6 +40,7 @@ pub enum StepEvent {
     Gap(MonoTime, Bone, StepGap),
     InvalidHead(MonoTime, StepGap),
     Advance(MonoTime),
+    Repeat(MonoTime),
     Progress(MonoTime, StepMountingStatus, Box<StepProgress>),
 }
 
@@ -286,6 +287,7 @@ impl World {
 
     pub(super) fn begin_step_inputs(&mut self, at: MonoTime) {
         self.calibration.step_attempt_id = self.calibration.step_attempt_id.wrapping_add(1);
+        self.calibration.step_epoch = Some(self.profiles.epoch);
         self.calibration.step_cursors.clear();
         self.calibration.step_head = self
             .trackers
@@ -375,6 +377,7 @@ impl World {
     }
 
     pub(super) fn invalidate_step_for_edit(&mut self, key: TrackerKey) {
+        self.calibration.step_epoch = None;
         self.clear_step_side_pair(key);
         self.calibration
             .resets
@@ -427,11 +430,8 @@ impl World {
         }
     }
 
-    pub(super) fn verify_step_head(&mut self, at: MonoTime) {
-        if self.calibration.resets.lifecycle() != ResetLifecycle::Running {
-            return;
-        }
-        let ready = self.calibration.step_head.is_some_and(|(key, channel)| {
+    pub(super) fn step_head_ready(&self, at: MonoTime) -> bool {
+        self.calibration.step_head.is_some_and(|(key, channel)| {
             self.trackers.assigned_to(Bone::Head) == Some(key)
                 && self
                     .trackers
@@ -442,8 +442,13 @@ impl World {
                         && fresh_rotation(input, at)
                         && fresh_position(input, at)
                 })
-        });
-        if !ready {
+        })
+    }
+
+    pub(super) fn verify_step_head(&mut self, at: MonoTime) {
+        if self.calibration.resets.lifecycle() == ResetLifecycle::Running
+            && !self.step_head_ready(at)
+        {
             self.calibration
                 .step_recorder
                 .push(StepEvent::InvalidHead(at, StepGap::HeadUnavailable));

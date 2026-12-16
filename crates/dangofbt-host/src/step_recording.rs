@@ -97,6 +97,7 @@ fn encode(out: &mut impl Write, run: &StepRecording) -> io::Result<()> {
                 writeln!(out, "invalid_head\t{}\t{reason:?}", ns(*at))?
             }
             StepEvent::Advance(at) => writeln!(out, "advance\t{}", ns(*at))?,
+            StepEvent::Repeat(at) => writeln!(out, "repeat\t{}", ns(*at))?,
             StepEvent::Progress(at, status, p) => {
                 write!(out, "live\t{}", ns(*at))?;
                 progress(out, *status, p)?;

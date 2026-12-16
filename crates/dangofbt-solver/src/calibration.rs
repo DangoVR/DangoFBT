@@ -268,16 +268,7 @@ pub enum StepMountingStatus {
     ErrorTimeout,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum StepMotion {
-    #[default]
-    Stand,
-    Step,
-    Bend,
-    Heels,
-    Arms,
-    Lean,
-}
+pub use dangofbt_domain::StepMotion;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StepIssue {
@@ -766,6 +757,7 @@ pub struct StepMounting {
     head_rest: Option<HeadSample>,
     last_head: Option<HeadSample>,
     motion_index: usize,
+    automatic_retry: bool,
     head_preroll: VecDeque<HeadSample>,
     accel_preroll: [VecDeque<AccelerationSample>; BONE_COUNT],
     head_samples: Vec<HeadSample>,
@@ -794,6 +786,7 @@ impl Default for StepMounting {
             head_rest: None,
             last_head: None,
             motion_index: 0,
+            automatic_retry: false,
             head_preroll: VecDeque::new(),
             accel_preroll: std::array::from_fn(|_| VecDeque::new()),
             head_samples: Vec::new(),
@@ -2565,6 +2558,66 @@ mod tests {
                 } else {
                     StepIssue::ReadyEstimate
                 })
+            );
+        }
+    }
+
+    #[test]
+    fn repeating_a_bend_discards_the_false_start_and_keeps_the_other_leg() {
+        use Bone::{LeftLowerLeg, RightLowerLeg};
+        let mut step = StepMounting::default();
+        step.start_with_trackers(
+            at(0),
+            StepMountingAlgorithm::Enhanced,
+            [(LeftLowerLeg, 1), (RightLowerLeg, 2)],
+        );
+        let mut starts = [None; 3];
+        for ms in (0..=18_000).step_by(20) {
+            let (z, _) = smooth_step_kinematics(ms as f32 * 0.001 - 0.7, 1.0, -0.6);
+            step.observe_head_pose(at(ms), Point::new(0.0, 1.65, z), Rotation::IDENTITY);
+            let p = step.progress();
+            let mut left = 0.0;
+            let mut right = 0.0;
+            if p.motion == StepMotion::Bend {
+                let elapsed = ms - *starts[usize::from(p.retry)].get_or_insert(ms);
+                let pulse = (std::f32::consts::PI
+                    * ((elapsed as f32 - 2400.0) / 1200.0).clamp(0.0, 1.0))
+                .sin();
+                match p.retry {
+                    0 => {
+                        left = -0.3 * pulse;
+                        right = -0.10 * pulse;
+                    }
+                    1 => {
+                        right = 0.5 * pulse;
+                        if elapsed == 3000 {
+                            assert!(step.repeat_motion(at(ms), StepMotion::Bend, 1));
+                            assert!(!step.repeat_motion(at(ms), StepMotion::Bend, 1));
+                            assert_eq!(step.progress().prepare_seconds, 2);
+                            assert_eq!(
+                                step.progress().bones[LeftLowerLeg.index()],
+                                Some(StepIssue::Ready)
+                            );
+                        }
+                    }
+                    _ => right = -0.3 * pulse,
+                }
+            }
+            step.observe_tracker_pose(1, at(ms), flexion(0.3, left));
+            step.observe_tracker_pose(2, at(ms), flexion(-0.7, right));
+            step.advance(at(ms));
+            if step.status() == StepMountingStatus::Done {
+                break;
+            }
+        }
+        assert!(starts[2].is_some());
+        for (bone, yaw) in [(LeftLowerLeg, 0.3), (RightLowerLeg, -0.7)] {
+            assert!(
+                step.result(bone)
+                    .unwrap()
+                    .heading_alignment
+                    .angle_between(crate::yaw_rotation(yaw))
+                    < 0.01
             );
         }
     }

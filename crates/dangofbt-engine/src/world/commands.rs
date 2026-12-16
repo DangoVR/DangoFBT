@@ -276,6 +276,14 @@ impl World {
                 Ok(Change::Transient)
             }
             Command::CancelStepMounting => self.cmd_cancel_step_mounting(),
+            Command::RepeatStepMotion {
+                attempt_id,
+                motion,
+                retry,
+            } => self.cmd_repeat_step_motion(at, *attempt_id, *motion, *retry),
+            Command::RetryUnappliedStep { attempt_id } => {
+                self.cmd_retry_unapplied_step(at, *attempt_id, sink)
+            }
             Command::SetStepSwap {
                 attempt_id,
                 enabled,

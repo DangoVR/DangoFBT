@@ -345,6 +345,17 @@ pub enum ResetKind {
     ClearMounting,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StepMotion {
+    #[default]
+    Stand,
+    Step,
+    Bend,
+    Heels,
+    Arms,
+    Lean,
+}
+
 /// AutoBone calibration commands for recording, completion, cancellation, and applying proportions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutoBoneCommand {
@@ -493,6 +504,14 @@ pub enum Command {
     },
     Reset(ResetKind),
     CancelStepMounting,
+    RepeatStepMotion {
+        attempt_id: u64,
+        motion: StepMotion,
+        retry: u8,
+    },
+    RetryUnappliedStep {
+        attempt_id: u64,
+    },
     SetStepSwap {
         attempt_id: u64,
         enabled: bool,

@@ -3,7 +3,8 @@ use dangofbt_domain::{
 };
 use dangofbt_solver::{
     AutoBoneFailure, HeightCalibrationStatus, ResetAvailability, ResetLifecycle, ResetTracker,
-    SkeletonSolver, TrackerCalibration, has_yaw, tracker_yaw,
+    SkeletonSolver, StepIssue, StepMotion, StepMountingAlgorithm, StepMountingStatus,
+    TrackerCalibration, has_yaw, tracker_yaw,
 };
 use dangofbt_state::{JointAxesConfig, MountingMethod, hand_side_for_bone};
 
@@ -85,6 +86,127 @@ impl World {
         Ok(Change::Transient)
     }
 
+    fn check_step_attempt(&self, at: MonoTime, attempt: u64) -> Result<(), CommandError> {
+        if attempt != self.calibration.step_attempt_id
+            || self.calibration.step_epoch != Some(self.profiles.epoch)
+        {
+            return Err(CommandError::Precondition("step result changed"));
+        }
+        if !self.step_head_ready(at) {
+            return Err(CommandError::Precondition(
+                "positional head tracker required",
+            ));
+        }
+        let assigned = |bone| self.trackers.assigned_to(bone).map(tracker_key_id);
+        if self
+            .calibration
+            .step_kept
+            .iter()
+            .any(|&(bone, id, ..)| assigned(bone) != Some(id))
+            || Bone::ALL.into_iter().any(|bone| {
+                self.calibration
+                    .resets
+                    .step_mounting
+                    .selected_tracker(bone)
+                    .is_some_and(|id| assigned(bone) != Some(id))
+            })
+        {
+            return Err(CommandError::Precondition("step assignments changed"));
+        }
+        Ok(())
+    }
+
+    pub(super) fn cmd_repeat_step_motion(
+        &mut self,
+        at: MonoTime,
+        attempt: u64,
+        motion: StepMotion,
+        retry: u8,
+    ) -> Result<Change, CommandError> {
+        self.check_step_attempt(at, attempt)?;
+        if !self.step_mounting_available(at) {
+            return Err(CommandError::Precondition("full reset required"));
+        }
+        if self.calibration.resets.lifecycle() != ResetLifecycle::Running
+            || !self
+                .calibration
+                .resets
+                .step_mounting
+                .repeat_motion(at, motion, retry)
+        {
+            return Err(CommandError::Precondition("step motion changed"));
+        }
+        self.calibration
+            .step_recorder
+            .push(crate::StepEvent::Repeat(at));
+        self.update_step_recording(at);
+        self.bump_calibration_status();
+        Ok(Change::Transient)
+    }
+
+    pub(super) fn cmd_retry_unapplied_step(
+        &mut self,
+        at: MonoTime,
+        attempt: u64,
+        sink: &mut impl EngineSink,
+    ) -> Result<Change, CommandError> {
+        self.check_step_attempt(at, attempt)?;
+        if self.calibration.height_in_progress || self.autobone_busy() {
+            return Err(CommandError::Busy);
+        }
+        let resets = &self.calibration.resets;
+        let step = &resets.step_mounting;
+        let progress = step.progress();
+        if resets.lifecycle() != ResetLifecycle::Done
+            || step.status() != StepMountingStatus::Partial
+            || progress.algorithm != StepMountingAlgorithm::Enhanced
+            || resets.options.step_mounting_algorithm != StepMountingAlgorithm::Enhanced
+            || self.calibration.step_sides.is_some()
+            || progress.reversed.contains(&true)
+        {
+            return Err(CommandError::Precondition("step result changed"));
+        }
+        let mut targets = [None; BONE_COUNT];
+        let mut kept = Vec::new();
+        for bone in Bone::ALL {
+            let i = bone.index();
+            let Some(issue) = progress.bones[i] else {
+                continue;
+            };
+            let id = step
+                .selected_tracker(bone)
+                .ok_or(CommandError::Precondition("step assignments changed"))?;
+            if matches!(issue, StepIssue::Applied | StepIssue::AppliedEstimate) {
+                kept.push((bone, id, issue, step.applied_yaw_deg()[i]));
+            } else {
+                targets[i] = Some(id);
+            }
+        }
+        let count = targets.iter().flatten().count();
+        self.prepare_resets_for(at, Some(&ResetKind::MountingStep), Some(&targets));
+        if count == 0
+            || self
+                .calibration
+                .reset_scratch
+                .iter()
+                .filter(|t| t.position.is_none())
+                .count()
+                != count
+        {
+            return Err(CommandError::Precondition("no active trackers"));
+        }
+        self.apply_prepared_reset(at, &ResetKind::MountingStep)?;
+        self.invalidate_autobone(AutoBoneFailure::Cancelled, false, sink);
+        self.glove.cancel();
+        if self.calibration.step_kept.is_empty() {
+            self.calibration.step_kept = kept;
+        } else {
+            self.calibration.step_kept.extend(kept);
+        }
+        self.begin_step_inputs(at);
+        Ok(Change::Transient)
+    }
+
     pub(super) fn cmd_start_height_calibration(
         &mut self,
         at: MonoTime,
@@ -126,11 +248,12 @@ impl World {
         }
         if matches!(kind, ResetKind::ClearMounting) {
             self.calibration.step_sides = None;
+            self.calibration.step_epoch = None;
             self.glove.cancel();
             self.calibration.resets.apply(at, kind, &mut []);
             return Ok(self.clear_mounting(solver));
         }
-        self.prepare_resets_for(at, Some(kind));
+        self.prepare_resets_for(at, Some(kind), None);
         if matches!(kind, ResetKind::MountingStep) && !self.step_has_trackers(at) {
             return Err(CommandError::Precondition("no active trackers"));
         }
@@ -151,39 +274,14 @@ impl World {
                     t.calibration.calibrated(t.raw, 0.0)
                 }
             });
-        if matches!(kind, ResetKind::MountingStep)
-            && self
-                .calibration
-                .resets
-                .availability(at, kind, &self.calibration.reset_scratch)
-                == ResetAvailability::Available
-            && !self.step_mounting_available(at)
-        {
-            return Err(CommandError::Precondition("full reset required"));
-        }
-        match self
-            .calibration
-            .resets
-            .apply(at, kind, &mut self.calibration.reset_scratch)
-        {
-            ResetAvailability::Available => {}
-            ResetAvailability::NoTrackers => {
-                return Err(CommandError::Precondition("no active trackers"));
-            }
-            ResetAvailability::NeedsFullReset => {
-                return Err(CommandError::Precondition("full reset required"));
-            }
-            ResetAvailability::NeedsPositionalHead => {
-                return Err(CommandError::Precondition(
-                    "positional head tracker required",
-                ));
-            }
-        }
+        self.apply_prepared_reset(at, kind)?;
         self.glove.cancel();
         if matches!(kind, ResetKind::MountingStep) {
+            self.calibration.step_kept.clear();
             self.begin_step_inputs(at);
             return Ok(Change::Transient);
         }
+        self.calibration.step_epoch = None;
         solver.reset_filters();
         let saved = self.commit_resets(at, Some(kind), solver);
         solver.apply_supine_foot_reset(&self.calibration.resets);
@@ -209,6 +307,33 @@ impl World {
         } else {
             Change::Transient
         })
+    }
+
+    fn apply_prepared_reset(&mut self, at: MonoTime, kind: &ResetKind) -> Result<(), CommandError> {
+        if matches!(kind, ResetKind::MountingStep)
+            && self
+                .calibration
+                .resets
+                .availability(at, kind, &self.calibration.reset_scratch)
+                == ResetAvailability::Available
+            && !self.step_mounting_available(at)
+        {
+            return Err(CommandError::Precondition("full reset required"));
+        }
+        match self
+            .calibration
+            .resets
+            .apply(at, kind, &mut self.calibration.reset_scratch)
+        {
+            ResetAvailability::Available => Ok(()),
+            ResetAvailability::NoTrackers => Err(CommandError::Precondition("no active trackers")),
+            ResetAvailability::NeedsFullReset => {
+                Err(CommandError::Precondition("full reset required"))
+            }
+            ResetAvailability::NeedsPositionalHead => Err(CommandError::Precondition(
+                "positional head tracker required",
+            )),
+        }
     }
 
     fn clear_mounting(&mut self, solver: &mut SkeletonSolver) -> Change {
@@ -265,10 +390,15 @@ impl World {
     }
 
     pub(super) fn prepare_resets(&mut self) {
-        self.prepare_resets_for(self.last_engine_at, None);
+        self.prepare_resets_for(self.last_engine_at, None, None);
     }
 
-    fn prepare_resets_for(&mut self, at: MonoTime, request: Option<&ResetKind>) {
+    fn prepare_resets_for(
+        &mut self,
+        at: MonoTime,
+        request: Option<&ResetKind>,
+        targets: Option<&[Option<u64>; BONE_COUNT]>,
+    ) {
         let kind = request.unwrap_or(&ResetKind::MountingStep);
         self.calibration.reset_keys.clear();
         self.calibration.reset_scratch.clear();
@@ -283,6 +413,13 @@ impl World {
                 continue;
             }
             let is_hmd = row.assigned_bone == Some(Bone::Head) && input.position.is_some();
+            if let Some(targets) = targets
+                && !is_hmd
+                && row.assigned_bone.and_then(|bone| targets[bone.index()])
+                    != Some(tracker_key_id(row.key))
+            {
+                continue;
+            }
             if row.mounting_fixed
                 && !is_hmd
                 && matches!(

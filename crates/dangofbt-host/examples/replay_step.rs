@@ -226,6 +226,10 @@ fn simulate(
                 step.invalidate_head();
             }
             "advance" => step.advance(at),
+            "repeat" => {
+                let cue = step.progress();
+                step.repeat_motion(at, cue.motion, cue.retry);
+            }
             _ => return Err(format!("unknown event on line {row}: {kind}").into()),
         }
         let now = (step.status(), step.progress());
