@@ -65,6 +65,9 @@ run_ps() {
   " < /dev/null
 }
 
+python3 "$repo_root/scripts/prepare-nsh-reactivity.py"
+rsync -a "$repo_root/target/nsh-reactivity" "$repo_root/target/nsh-reactivity.toml" "$win_mirror/target/"
+
 step "Windows cargo clippy & test (sequential, isolated %TEMP%)"
 run_ps 600 "
   cargo.exe clippy --workspace --all-targets -- -D warnings

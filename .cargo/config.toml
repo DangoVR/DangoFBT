@@ -1,2 +1,4 @@
-# scripts/prepare-nsh-gpu.ps1 provides the Windows host override.
-include = [{ path = "../target/nsh-gpu.toml", optional = true }]
+include = [
+    { path = "../target/nsh-reactivity.toml", optional = true },
+    { path = "../target/nsh-gpu.toml", optional = true },
+]
