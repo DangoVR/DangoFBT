@@ -147,7 +147,7 @@ mod tests {
                 .context
                 .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
                 .unwrap();
-            for (y, row) in bytes.chunks_exact_mut(12).enumerate() {
+            for (y, row) in bytes.as_chunks_mut::<12>().0.iter_mut().enumerate() {
                 let start = mapped.pData.cast::<u8>().add(y * mapped.RowPitch as usize);
                 row.copy_from_slice(std::slice::from_raw_parts(start, 12));
             }
