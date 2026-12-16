@@ -413,7 +413,7 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
                   <Text
                     class={counting()?.kind === action().kind
                       ? "text-center text-(length:--type-base) font-bold tabular-nums text-foreground"
-                      : "text-center text-(length:--type-sm) font-semibold"}
+                      : "min-w-0 shrink text-center text-(length:--type-sm) font-semibold"}
                   >
                     {counting()?.kind === action().kind
                       ? `${counting()!.secondsLeft}s`
@@ -450,7 +450,7 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
               <Text
                 class={counting()?.kind === primaryMountingKind()
                   ? "text-center text-(length:--type-base) font-bold tabular-nums text-foreground"
-                  : "text-center text-(length:--type-sm) font-semibold"}
+                  : "min-w-0 shrink text-center text-(length:--type-sm) font-semibold"}
               >
                 {counting()?.kind === primaryMountingKind()
                   ? `${counting()!.secondsLeft}s`
