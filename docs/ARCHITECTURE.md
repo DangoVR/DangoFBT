@@ -43,6 +43,7 @@ DangoFBT/
     ├── dangofbt-bindings-provider/ # In-process OpenVR input library
     ├── dangofbt-openvr-driver/    # OpenVR tracker driver and C++ ABI adapter
     ├── openvr-overlay/            # Standalone OpenVR session, panel placement, textures and controller input
+    ├── nsh-overlay/               # Standalone NSH root, hit testing and RGBA composition for OpenVR
     ├── dangofbt-overlay/          # Dashboard and guidance layout, localized panels and 3D demonstrations
     └── dangofbt-viewport/         # Custom `wgpu = "30"` + `gltf` rigid-mesh/line renderer & camera (`#![forbid(unsafe_code)]`)
 ```
