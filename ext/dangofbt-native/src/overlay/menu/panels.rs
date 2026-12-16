@@ -99,14 +99,10 @@ impl MenuState {
         match self.0 {
             Page::Home => {
                 panel.prompt.title = "DangoFBT".into();
-                panel.prompt.detail = overview.active_user_profile.to_string();
-                if busy(s) || overview.tracking_paused {
-                    panel.prompt.detail.push_str(" · ");
-                    panel.prompt.detail.push_str(&t(if busy(s) {
-                        "overlay-calibration-active"
-                    } else {
-                        "overlay-tracking-paused"
-                    }));
+                if busy(s) {
+                    panel.prompt.detail = t("overlay-calibration-active");
+                } else if overview.tracking_paused {
+                    panel.prompt.detail = t("overlay-tracking-paused");
                 }
                 panel.menu = Some(metrics(&overview, t));
                 panel.buttons = vec![calibrate(), resets(), button(Action::Exit, "overlay-close")];
