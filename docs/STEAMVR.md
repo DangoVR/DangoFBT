@@ -2,6 +2,12 @@
 
 Windows and Linux releases that support SteamVR will ship our Rust bindings provider and our OpenVR tracker driver together. Users need SteamVR, but do not need to install SlimeVR Server, the SlimeVR installer, or either upstream component. Installing and enabling SteamVR integration is optional; VRChat OSC, VMC and BVH do not need it. Implement the bindings provider first. It can be tested independently of the driver rewrite.
 
+## Bind controller buttons
+
+With SteamVR and DangoFBT running, open **SteamVR Settings → Controllers → Manage Controller Bindings**. Select **DangoFBT** with the three-color dango logo. If it is missing, check **Settings → Maintenance → SteamVR Bindings Provider** in DangoFBT and start the provider.
+
+Choose a controller and edit its bindings. You can assign yaw reset, full reset, mounting calibration, feet-only mounting calibration, or pause/resume tracking. The action names follow SteamVR’s language, independently of the desktop language. Existing bindings keep working under the same application key.
+
 ## Switching tracker drivers
 
 On Windows and native Linux, registering `dangofbt` removes old `slimevr_rust` registrations and disables both `slimevr_rust` and the `slimevr` driver. SteamVR keeps the SlimeVR driver files and registration. Use **Settings → Maintenance** to switch back, or run `steamvr-driver.ps1 -Action switch-official` on Windows or `steamvr-driver.sh switch-official` on Linux. Restart SteamVR after switching.
