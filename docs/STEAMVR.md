@@ -86,26 +86,28 @@ Partial results and warnings stay open for 20 seconds after your last selection.
 
 Choose **Display** to adjust distance, vertical offset, size or background opacity. **Previous** and **Next** switch settings. Use **−** and **+** to adjust the current value, or **Restore defaults** to reset all four. Changes apply immediately and carry over to the next session. **Back** returns to the previous page. Opening the controls does not pause the measurement.
 
+The desktop and the VR panel share one executable. `--overlay` starts a separate process without opening another desktop window. You can preview a cue while DangoFBT is running.
+
 From the Linux package directory, render a 3D cue without SteamVR. This exercises the graphics adapter and the bundled fonts. Replace `--preview cue.png` with `--show` to check the panel in a running headset.
 
 ```sh
-echo '{"locale":"zh-Hans","prompt":{"title":"浅屈膝一次","detail":"脚跟贴地，站直后保持片刻。"},"motion":"Bend","buttons":[]}' | ./dangofbt-overlay --preview cue.png
+echo '{"locale":"zh-Hans","prompt":{"title":"浅屈膝一次","detail":"脚跟贴地，站直后保持片刻。"},"motion":"Bend","buttons":[]}' | ./DangoFBT --overlay --preview cue.png
 ```
 
 To check placement without starting a calibration, run this in PowerShell from the packaged app folder with SteamVR running. The sample disappears after ten seconds.
 
 ```powershell
-.\dangofbt-overlay.exe --show "DangoFBT" "Can you read this with the dashboard closed?"
+.\DangoFBT.exe --overlay --show "DangoFBT" "Can you read this with the dashboard closed?"
 ```
 
-To check regional glyphs on Windows, save the JSON from the Linux example as `cue.json` in UTF-8 and run `cmd /c ".\dangofbt-overlay.exe --preview cue.png < cue.json"` from PowerShell. The `zh-Hans` title should show two horizontal strokes on the right side of 浅. The PNG captures the NSH layout on the default adapter. Use a headset to check placement and SteamVR blending.
+To check regional glyphs on Windows, save the JSON from the Linux example as `cue.json` in UTF-8 and run `cmd /c ".\DangoFBT.exe --overlay --preview cue.png < cue.json"` from PowerShell. The `zh-Hans` title should show two horizontal strokes on the right side of 浅. The PNG captures the NSH layout on the default adapter. Use a headset to check placement and SteamVR blending.
 
-When running a development build, run `nsh build crates/dangofbt-overlay/ui --out target/overlay-ui` from the repository root. Copy `target/overlay-ui/bundle.js` to `overlay.js` beside the helper. The Windows and Linux packages already include it.
+For a development build, run `nsh build crates/dangofbt-overlay/ui --out target/overlay-ui` from the repository root. Copy `target/overlay-ui/bundle.js` to `overlay.js` beside the desktop executable. The Windows and Linux packages already include it.
 
 To test both hands without changing calibration, pipe a sample panel to `--show`. It prints the selected action and closes on selection or after 30 seconds. Use `--preview cue.png` instead of `--show` to save the key pose without SteamVR.
 
 ```powershell
-'{"prompt":{"title":"Controller test","detail":"Point and release the trigger."},"motion":"Step","buttons":[{"action":"Retry","label":"Start new calibration"},{"action":"FullReset","label":"Full Reset"},{"action":"Exit","label":"Exit"}]}' | .\dangofbt-overlay.exe --show
+'{"prompt":{"title":"Controller test","detail":"Point and release the trigger."},"motion":"Step","buttons":[{"action":"Retry","label":"Start new calibration"},{"action":"FullReset","label":"Full Reset"},{"action":"Exit","label":"Exit"}]}' | .\DangoFBT.exe --overlay --show | Out-Host
 ```
 
 ## Hand and finger tracking
