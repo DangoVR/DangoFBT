@@ -578,6 +578,12 @@ fn paragraph(
                 w!("zh-CN"),
             )
             .map_err(|e| format!("create cue text format: {e}"))?;
+        // A Hebrew or Arabic cue can start with a number or a Latin product name.
+        if wide.iter().any(|unit| (0x0590..=0x06ff).contains(unit)) {
+            format
+                .SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT)
+                .map_err(|e| format!("set cue reading direction: {e}"))?;
+        }
         format
             .SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)
             .map_err(|e| format!("center cue text: {e}"))?;
@@ -615,6 +621,40 @@ fn measure(layout: &IDWriteTextLayout, size: f32, scale: f32) -> Result<(f32, f3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_stop_follows_the_cue_in_reading_order() {
+        use std::cmp::Ordering::{Greater, Less};
+
+        // SAFETY: All hit-test outputs live through the DirectWrite call.
+        unsafe {
+            let write = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).unwrap();
+            for (text, expected) in [
+                ("AutoBone جاهز.", Less),
+                ("3 שניות.", Less),
+                ("AutoBone is ready.", Greater),
+            ] {
+                let layout = paragraph(
+                    &write,
+                    text,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    DETAIL_SIZE,
+                    TEXT_WIDTH,
+                )
+                .unwrap();
+                let left = |position| {
+                    let mut hit = DWRITE_HIT_TEST_METRICS::default();
+                    let (mut x, mut y) = (0.0, 0.0);
+                    layout
+                        .HitTestTextPosition(position, false, &mut x, &mut y, &mut hit)
+                        .unwrap();
+                    hit.left
+                };
+                let period = text.encode_utf16().count() as u32 - 1;
+                assert_eq!(left(period).partial_cmp(&left(0)), Some(expected), "{text}");
+            }
+        }
+    }
 
     #[test]
     fn wrapped_instruction_keeps_its_last_character_inside_the_panel() {
