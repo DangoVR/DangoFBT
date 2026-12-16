@@ -3,7 +3,7 @@ import { Window } from "nsh/desktop";
 import { BodyAssignmentPage, type TapSetupEvent } from "../../pages/assignment/BodyAssignmentPage";
 import { BodyProportionsManualPage, type ProportionsUpdate } from "../../pages/calibration/BodyProportionsManualPage";
 import { BodyProportionsScaledPage, type HeightCalibrationState } from "../../pages/calibration/BodyProportionsScaledPage";
-import { createEngineStore, createRouter, trackerKeyId, type Bone, type OverviewDelta, type SlimeNativeBridge, type TrackerSummary } from "../../store";
+import { createEngineStore, createRouter, trackerKeyId, type Bone, type OverviewDelta, type DangoFbtNativeBridge, type TrackerSummary } from "../../store";
 import { Button } from "../../ui";
 
 const overviewRef: { current: ((delta: OverviewDelta) => void) | null } = { current: null };
@@ -63,7 +63,7 @@ let currentTrackers = [
   physical(7, "RightIndexDistal"), physical(8, "RightMiddleToe"),
 ];
 
-const bridge: SlimeNativeBridge = {
+const bridge: DangoFbtNativeBridge = {
   onOverview(listener) {
     overviewRef.current = listener;
     return () => { overviewRef.current = null; };

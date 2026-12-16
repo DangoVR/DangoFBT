@@ -4,12 +4,12 @@ import {
   filterIndexedDestinations,
   SETTINGS_SEARCH_DESTINATIONS,
 } from "../components/QuickSearchDialog";
-import { createEngineStore, type OverviewDelta, type SlimeNativeBridge } from "../store";
+import { createEngineStore, type OverviewDelta, type DangoFbtNativeBridge } from "../store";
 import { createNativeSettingsBackend } from "./settings/liveSettingsBackend";
 
 function createMockStore() {
   const overviewRef: { current: ((delta: OverviewDelta) => void) | null } = { current: null };
-  const bridge: SlimeNativeBridge = {
+  const bridge: DangoFbtNativeBridge = {
     onOverview(listener) {
       overviewRef.current = listener;
       return () => { overviewRef.current = null; };

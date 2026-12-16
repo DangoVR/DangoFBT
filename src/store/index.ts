@@ -1,9 +1,9 @@
-import { SlimeEngineSession } from "slimevr-native";
+import { DangoFbtEngineSession } from "dangofbt-native";
 import {
   createEngineStore as createBaseEngineStore,
   type EngineStore as BaseEngineStore,
 } from "./engineStore";
-import type { SlimeNativeBridge } from "./types";
+import type { DangoFbtNativeBridge } from "./types";
 
 export * from "./types";
 export * from "./router";
@@ -133,13 +133,13 @@ function parseOfficialImportResult(raw: unknown): OfficialImportResult {
 
 /** Native-backed SlimeVR configuration discovery and migration entrypoints. */
 export const nativeOfficialConfigImporter: OfficialConfigImporter = {
-  pickOfficialConfigFile: (title) => SlimeEngineSession.pickOfficialConfigFileAuto(title),
+  pickOfficialConfigFile: (title) => DangoFbtEngineSession.pickOfficialConfigFileAuto(title),
   async discoverOfficialConfigs() {
-    const raw = await SlimeEngineSession.discoverOfficialConfigsAuto();
+    const raw = await DangoFbtEngineSession.discoverOfficialConfigsAuto();
     return parseDiscoveredConfigs(raw);
   },
   async importOfficialConfigPath(path, options) {
-    const raw = await SlimeEngineSession.importOfficialConfigFromPathAuto(
+    const raw = await DangoFbtEngineSession.importOfficialConfigFromPathAuto(
       path,
       options.createNewProfile,
       options.profileName ?? null,
@@ -147,7 +147,7 @@ export const nativeOfficialConfigImporter: OfficialConfigImporter = {
     return parseOfficialImportResult(raw);
   },
   async importOfficialConfigContent(fileName, content, options) {
-    const raw = await SlimeEngineSession.importOfficialConfigFromContentAuto(
+    const raw = await DangoFbtEngineSession.importOfficialConfigFromContentAuto(
       fileName,
       content,
       options.createNewProfile,
@@ -158,7 +158,7 @@ export const nativeOfficialConfigImporter: OfficialConfigImporter = {
 };
 
 export function createEngineStore(
-  bridge: SlimeNativeBridge & Partial<OfficialConfigImporter>,
+  bridge: DangoFbtNativeBridge & Partial<OfficialConfigImporter>,
 ): EngineStore {
   const base = createBaseEngineStore(bridge);
   return {

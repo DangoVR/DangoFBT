@@ -1,8 +1,8 @@
 import type { CustomSoundSlot } from "../../desktop/audio";
 import type { DateFormatPreference } from "../../lib/dateFormat";
 import type { Bone, ChecklistStepId, ProfileEpoch, TrackerKey } from "../../store";
-import type { SlimeFontId } from "../../themes/fonts";
-import type { SlimeThemeId } from "../../themes/presets";
+import type { DangoFbtFontId } from "../../themes/fonts";
+import type { DangoFbtThemeId } from "../../themes/presets";
 
 export interface SettingValues {
   smoothingStrength: number;
@@ -54,10 +54,10 @@ export interface SettingValues {
   tapMountingResetMethod: "BOTH" | "TAP" | "BUTTON";
   tapMountingResetTaps: number;
   tapTrackerThreshold: number;
-  themeId: SlimeThemeId;
+  themeId: DangoFbtThemeId;
   locale: string;
   dateFormat: DateFormatPreference;
-  font: SlimeFontId;
+  font: DangoFbtFontId;
   fallbackFont: string;
   uiScalePercent: number;
   minimizeToTray: boolean;
@@ -162,7 +162,7 @@ export interface SerialState {
 
 export const LOG_LEVELS = ["trace", "debug", "info", "warn", "error"] as const;
 export type LogLevel = (typeof LOG_LEVELS)[number];
-export type LogOrigin = "slimevr_server" | "openvr_driver" | "bindings_provider";
+export type LogOrigin = "dangofbt_server" | "openvr_driver" | "bindings_provider";
 export type LogSortOrder = "asc" | "desc";
 export type LogsViewState = "inactive" | "live" | "live-paused" | "files-list" | "files-view";
 export type CloseBehavior = "ask" | "minimize" | "quit";

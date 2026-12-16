@@ -1,12 +1,12 @@
 import { expect, open, test } from "nsh/test";
 import { platform, token } from "nsh";
-import { NativeI18n } from "slimevr-native";
+import { NativeI18n } from "dangofbt-native";
 import { APP_NAME } from "../brand";
-import { applySlimeTheme, DEFAULT_THEME_ID, normalizeThemeId, scaledTypeTokens, SLIMEVR_THEMES, telemetryStrokes } from "../themes/presets";
-import { resolveSansFontStack, SLIMEVR_FONTS, WINDOWS_MONO_STACK } from "../themes/fonts";
+import { applyDangoFbtTheme, DEFAULT_THEME_ID, normalizeThemeId, scaledTypeTokens, DANGOFBT_THEMES, telemetryStrokes } from "../themes/presets";
+import { resolveSansFontStack, DANGOFBT_FONTS, WINDOWS_MONO_STACK } from "../themes/fonts";
 import defaultTheme from "../../theme.json";
 import { createResetFeedbackObserver, type ResetSoundType } from "../desktop";
-import { createEngineStore, type OverviewDelta, type SlimeNativeBridge, type TrackerSummary } from "../store";
+import { createEngineStore, type OverviewDelta, type DangoFbtNativeBridge, type TrackerSummary } from "../store";
 import { resolveTrackerLabel } from "./assignment/BodyAssignmentPage";
 import { createLiveProportionsAdapter } from "./calibration/liveProportions";
 import { formatHeadingDegrees, trackerGlyphIcon, trackerName } from "./home/TrackerCard";
@@ -20,7 +20,7 @@ function createMockStore() {
   let activeSettings = "default";
   let activeUser = "default";
   let epoch = 1;
-  const bridge: SlimeNativeBridge = {
+  const bridge: DangoFbtNativeBridge = {
     onOverview(listener) {
       overviewRef.current = listener;
       return () => { overviewRef.current = null; };
@@ -554,7 +554,7 @@ test("driver HMD and controllers prefer model name over serial number while pres
   store.dispose();
 });
 
-test("scaledTypeTokens and applySlimeTheme round scaled font tokens and apply CJK font stacks", () => {
+test("scaledTypeTokens and applyDangoFbtTheme round scaled font tokens and apply CJK font stacks", () => {
   expect(scaledTypeTokens(80)).toEqual({
     "type-xs": "10px",
     "type-sm": "11px",
@@ -582,27 +582,27 @@ test("scaledTypeTokens and applySlimeTheme round scaled font tokens and apply CJ
   expect(scaledTypeTokens(250)["type-base"]).toBe("24px");
   expect(scaledTypeTokens(20)["type-base"]).toBe("13px");
 
-  applySlimeTheme("dango-dark", { uiScalePercent: 125 });
+  applyDangoFbtTheme("dango-dark", { uiScalePercent: 125 });
   expect(token("type-sm")).toBe(18);
   expect(token("type-base")).toBe(20);
   expect(token("font-sans")).toBe("Noto Sans SC UI");
-  expect(SLIMEVR_FONTS.poppins).toContain("Noto Sans CJK SC");
-  expect(SLIMEVR_FONTS.poppins).toContain("Noto Sans SC UI");
-  expect(SLIMEVR_FONTS.poppins).toContain("Segoe UI");
-  expect(SLIMEVR_FONTS.poppins).toContain("Microsoft YaHei UI");
+  expect(DANGOFBT_FONTS.poppins).toContain("Noto Sans CJK SC");
+  expect(DANGOFBT_FONTS.poppins).toContain("Noto Sans SC UI");
+  expect(DANGOFBT_FONTS.poppins).toContain("Segoe UI");
+  expect(DANGOFBT_FONTS.poppins).toContain("Microsoft YaHei UI");
   expect(defaultTheme.cssVars.theme["font-mono"]).toBe("monospace");
   expect(WINDOWS_MONO_STACK).toContain("Cascadia Mono");
   expect(WINDOWS_MONO_STACK).toContain("Consolas");
   const mono = platform.os === "windows" ? "Cascadia Mono" : "monospace";
   expect(token("font-mono")).toBe(mono);
 
-  applySlimeTheme("dango-dark", { font: "Lexend" });
+  applyDangoFbtTheme("dango-dark", { font: "Lexend" });
   expect(token("font-sans")).toBe("Lexend");
   expect(token("font-mono")).toBe(mono);
-  expect(SLIMEVR_FONTS.Lexend).toContain("Lexend");
-  expect(SLIMEVR_FONTS.Lexend).toContain("Noto Sans CJK SC");
+  expect(DANGOFBT_FONTS.Lexend).toContain("Lexend");
+  expect(DANGOFBT_FONTS.Lexend).toContain("Noto Sans CJK SC");
 
-  applySlimeTheme("dango-dark", { uiScalePercent: 100, locale: "zh-Hans" });
+  applyDangoFbtTheme("dango-dark", { uiScalePercent: 100, locale: "zh-Hans" });
   expect(token("type-xs")).toBe(12);
   expect(token("type-sm")).toBe(14);
 
@@ -618,7 +618,7 @@ test("scaledTypeTokens and applySlimeTheme round scaled font tokens and apply CJ
   expect(scaledTypeTokens(100, "ko")["type-sm"]).toBe("14px");
   expect(scaledTypeTokens(100, "en")["type-sm"]).toBe("14px");
 
-  applySlimeTheme("dango-dark", { uiScalePercent: 100, locale: "en" });
+  applyDangoFbtTheme("dango-dark", { uiScalePercent: 100, locale: "en" });
   expect(token("type-sm")).toBe(14);
 
   expect(DEFAULT_THEME_ID).toBe("dango-dark");
@@ -626,10 +626,10 @@ test("scaledTypeTokens and applySlimeTheme round scaled font tokens and apply CJ
     "dango-dark", "chocolat-dark", "sakura-dark", "matcha-dark", "oled",
     "hanami", "sakura-light", "matcha-light", "chocolat-light", "daikazoku",
   ];
-  expect(Object.keys(SLIMEVR_THEMES)).toEqual(expectedThemes);
+  expect(Object.keys(DANGOFBT_THEMES)).toEqual(expectedThemes);
   for (const id of expectedThemes) {
     expect(normalizeThemeId(id)).toBe(id);
-    const preset = SLIMEVR_THEMES[id as keyof typeof SLIMEVR_THEMES];
+    const preset = DANGOFBT_THEMES[id as keyof typeof DANGOFBT_THEMES];
     expect(preset.colors.viewport).toMatch(/^#[0-9A-Fa-f]{6}$/);
     if (preset.appearance === "light") {
       expect(preset.colors.border).not.toBe(preset.colors.secondary);
@@ -653,7 +653,7 @@ test("scaledTypeTokens and applySlimeTheme round scaled font tokens and apply CJ
   expect(darkStrokes.grid).toContain("255, 249, 242");
 
   expect(resolveSansFontStack("Lexend", "Sarasa Gothic SC, Inter")).toContain('"Sarasa Gothic SC", Inter');
-  expect(resolveSansFontStack("poppins", "  ")).toBe(SLIMEVR_FONTS.poppins);
+  expect(resolveSansFontStack("poppins", "  ")).toBe(DANGOFBT_FONTS.poppins);
   expect(resolveSansFontStack("ui-sans-serif", "My Custom Font")).toBe('"My Custom Font", system-ui, sans-serif');
 });
 

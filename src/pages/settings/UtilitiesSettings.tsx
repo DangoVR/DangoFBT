@@ -16,7 +16,7 @@ import {
 } from "../../lib/serialLogParser";
 import { createAction, SettingsError, type ScrollableSettingsFormProps } from "./SettingsControls";
 import type { SerialCommand, SerialLine, SerialState } from "./settingsBackend";
-import { normalizeThemeId, SLIMEVR_THEMES } from "../../themes/presets";
+import { normalizeThemeId, DANGOFBT_THEMES } from "../../themes/presets";
 
 const serialLabels: Record<SerialCommand, string> = {
   reboot: "settings-serial-reboot",
@@ -180,7 +180,7 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
     return {
       defaultFg: token("foreground"),
       defaultBg: token("muted"),
-      lightTheme: SLIMEVR_THEMES[theme].appearance === "light",
+      lightTheme: DANGOFBT_THEMES[theme].appearance === "light",
     };
   });
 

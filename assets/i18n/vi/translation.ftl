@@ -880,7 +880,7 @@ settings-interface-appearance-font = Phông chữ cho GUI
 settings-interface-appearance-font-description = Cài đặt này thay đổi phông chữ được sử dụng bởi giao diện.
 settings-interface-appearance-font-placeholder = Phông chữ mặc định
 settings-interface-appearance-font-os_font = Phông chữ hệ điều hành
-settings-interface-appearance-font-slime_font = Phông chữ mặc định
+settings-interface-appearance-font-dangofbt_font = Phông chữ mặc định
 settings-interface-appearance-font_size = Tỷ lệ phông chữ cơ bản
 settings-interface-appearance-font_size-description = Điều này ảnh hưởng đến kích thước phông chữ của toàn bộ giao diện ngoại trừ bảng cài đặt này.
 
@@ -994,7 +994,7 @@ settings-logs-sources = Nguồn
 settings-logs-module = Mô-đun
 settings-logs-module-all = Tất cả mô-đun
 settings-logs-source-all = Tất cả
-settings-logs-source-slimevr_server = Máy chủ
+settings-logs-source-dangofbt_server = Máy chủ
 settings-logs-source-gui = Giao diện (GUI)
 settings-logs-source-openvr_driver = Trình điều khiển OpenVR
 settings-logs-source-bindings_provider = Trình cung cấp liên kết phím

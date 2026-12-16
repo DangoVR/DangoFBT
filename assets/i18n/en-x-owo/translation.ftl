@@ -890,7 +890,7 @@ settings-interface-appearance-font = gui fawnt
 settings-interface-appearance-font-description = dis change da fawnt use by da intewface.
 settings-interface-appearance-font-placeholder = defawt fawnt
 settings-interface-appearance-font-os_font = os fawnt
-settings-interface-appearance-font-slime_font = defawt fawnt
+settings-interface-appearance-font-dangofbt_font = defawt fawnt
 settings-interface-appearance-font_size = bass fawn scawing
 settings-interface-appearance-font_size-description = dis affects da fawnt size of da whol intewface except dis setting panew.
 
@@ -1006,7 +1006,7 @@ settings-logs-sources = Souwces
 settings-logs-module = Moduwe
 settings-logs-module-all = Aww moduwes
 settings-logs-source-all = Aww
-settings-logs-source-slimevr_server = Sewvew
+settings-logs-source-dangofbt_server = Sewvew
 settings-logs-source-gui = GUI
 settings-logs-source-openvr_driver = OpenVR dwivew
 settings-logs-source-bindings_provider = Bindings pwovidew

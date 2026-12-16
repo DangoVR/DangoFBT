@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fluent i18n validation, template export, sync, reporting, and hardcoded-UI audit tool.
 
-Mirrors the subset Fluent parser in ``ext/slimevr-native/src/i18n.rs`` so every
+Mirrors the subset Fluent parser in ``ext/dangofbt-native/src/i18n.rs`` so every
 catalog validated or emitted by this tool parses identically in the native app.
 """
 
@@ -628,16 +628,16 @@ def validate_entry(
 
 
 def load_brand_sources() -> dict[str, str]:
-    """Reads single-source-of-truth brand values from nsh.json and slimevr-host."""
+    """Reads single-source-of-truth brand values from nsh.json and dangofbt-host."""
     nsh_data = json.loads((REPO_ROOT / "nsh.json").read_text(encoding="utf-8"))
     app_name = nsh_data["name"]
 
-    steamvr_status_rs = (REPO_ROOT / "crates/slimevr-host/src/steamvr_status.rs").read_text(encoding="utf-8")
+    steamvr_status_rs = (REPO_ROOT / "crates/dangofbt-host/src/steamvr_status.rs").read_text(encoding="utf-8")
     m_driver = re.search(r'pub const BUNDLED_DRIVER_ID:\s*&str\s*=\s*"([^"]+)"', steamvr_status_rs)
     if not m_driver:
         raise RuntimeError("Could not locate BUNDLED_DRIVER_ID in steamvr_status.rs")
 
-    brand_rs = (REPO_ROOT / "crates/slimevr-host/src/brand.rs").read_text(encoding="utf-8")
+    brand_rs = (REPO_ROOT / "crates/dangofbt-host/src/brand.rs").read_text(encoding="utf-8")
     m_bp = re.search(r'pub const BINDINGS_PROVIDER_NAME:\s*&str\s*=\s*"([^"]+)"', brand_rs)
     if not m_bp:
         raise RuntimeError("Could not locate BINDINGS_PROVIDER_NAME in brand.rs")
@@ -650,7 +650,7 @@ def load_brand_sources() -> dict[str, str]:
 
 
 def scan_code_keys() -> list[tuple[str, str, int]]:
-    """Finds static translation key calls in App.tsx, src/, and ext/slimevr-native/src/."""
+    """Finds static translation key calls in App.tsx, src/, and ext/dangofbt-native/src/."""
     found: list[tuple[str, str, int]] = []
     ts_files = [REPO_ROOT / "App.tsx"] + sorted((REPO_ROOT / "src").rglob("*.ts")) + sorted((REPO_ROOT / "src").rglob("*.tsx"))
     ts_call_rx = re.compile(
@@ -665,7 +665,7 @@ def scan_code_keys() -> list[tuple[str, str, int]]:
                 found.append((m.group(1), rel, lineno))
 
     rs_call_rx = re.compile(r"""i18n\.format(?:_rich)?\(\s*[^,]+,\s*"([a-zA-Z0-9_.-]+)" """)
-    for path in sorted((REPO_ROOT / "ext/slimevr-native/src").rglob("*.rs")):
+    for path in sorted((REPO_ROOT / "ext/dangofbt-native/src").rglob("*.rs")):
         rel = str(path.relative_to(REPO_ROOT))
         in_test_mod = False
         for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):

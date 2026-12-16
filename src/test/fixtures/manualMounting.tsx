@@ -1,6 +1,6 @@
 import { cleanup, host, mount, signal, View } from "nsh";
 import { Window } from "nsh/desktop";
-import { NativeI18n } from "slimevr-native";
+import { NativeI18n } from "dangofbt-native";
 import { ManualMountingPage, type ManualMountingUpdate } from "../../pages/calibration/ManualMountingPage";
 import { TrackerDetailPage } from "../../pages/tracker/TrackerDetailPage";
 import { createEngineStore, createRouter, type TrackerSummary } from "../../store";

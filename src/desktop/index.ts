@@ -6,7 +6,7 @@ export {
   synthesizeXylophoneWav,
   type AudioFeedbackSettings,
   type ResetSoundType,
-  type SlimeAudioController,
+  type DangoFbtAudioController,
 } from "./audio";
 export {
   CloseConfirmDialog,

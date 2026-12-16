@@ -39,17 +39,17 @@ cargo check --workspace --all-targets
 step "cargo clippy --workspace --all-targets -D warnings"
 cargo clippy --workspace --all-targets -- -D warnings
 
-step "cargo clippy ext/slimevr-native -D warnings"
-cargo clippy --manifest-path ext/slimevr-native/Cargo.toml --all-targets -- -D warnings
+step "cargo clippy ext/dangofbt-native -D warnings"
+cargo clippy --manifest-path ext/dangofbt-native/Cargo.toml --all-targets -- -D warnings
 
 step "cargo test --workspace"
 cargo test --workspace
 
-step "cargo test -p slimevr-host --features hid,serial"
-cargo test -p slimevr-host --features hid,serial
+step "cargo test -p dangofbt-host --features hid,serial"
+cargo test -p dangofbt-host --features hid,serial
 
-step "cargo test ext/slimevr-native"
-cargo test --manifest-path ext/slimevr-native/Cargo.toml
+step "cargo test ext/dangofbt-native"
+cargo test --manifest-path ext/dangofbt-native/Cargo.toml
 
 if command -v python3 > /dev/null; then
   step "boundary checks (scripts/check_boundaries.py)"
@@ -65,7 +65,7 @@ fi
 if [ "$run_fmt" = 1 ]; then
   step "cargo fmt --check"
   cargo fmt --all --check
-  cargo fmt --manifest-path ext/slimevr-native/Cargo.toml --check
+  cargo fmt --manifest-path ext/dangofbt-native/Cargo.toml --check
 fi
 
 if [ "$run_nsh" = 1 ]; then
@@ -73,16 +73,16 @@ if [ "$run_nsh" = 1 ]; then
   step "nsh check . ($(nsh --version))"
   nsh check .
 
-  # DANGOFBT_CONFIG_DIR / SLIMEVR_CONFIG_DIR keeps the live ~/.config/dangofbt
+  # DANGOFBT_CONFIG_DIR keeps the live ~/.config/dangofbt
   # ui_preferences.json out of the headless run.
   config_dir="$(mktemp -d "${TMPDIR:-/tmp}/dangofbt-verify.XXXXXX")"
   trap 'rm -rf "$config_dir"' EXIT
   step "nsh test . (config: $config_dir)"
-  DANGOFBT_CONFIG_DIR="$config_dir" SLIMEVR_CONFIG_DIR="$config_dir" \
-    DANGOFBT_DISABLE_IPC=1 SLIMEVR_DISABLE_IPC=1 \
-    DANGOFBT_DISABLE_HID=1 SLIMEVR_DISABLE_HID=1 \
-    DANGOFBT_UDP_PORT=0 SLIMEVR_UDP_PORT=0 \
-    DANGOFBT_BIND_LOOPBACK=1 SLIMEVR_BIND_LOOPBACK=1 nsh test .
+  DANGOFBT_CONFIG_DIR="$config_dir" \
+    DANGOFBT_DISABLE_IPC=1 \
+    DANGOFBT_DISABLE_HID=1 \
+    DANGOFBT_UDP_PORT=0 \
+    DANGOFBT_BIND_LOOPBACK=1 nsh test .
 fi
 
 if [ "$run_package" = 1 ]; then

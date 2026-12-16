@@ -888,7 +888,7 @@ settings-interface-appearance-font = Γραμματοσειρά διεπαφής
 settings-interface-appearance-font-description = Αυτό αλλάζει τη γραμματοσειρά που χρησιμοποιεί η διεπαφή.
 settings-interface-appearance-font-placeholder = Προεπιλεγμένη γραμματοσειρά
 settings-interface-appearance-font-os_font = Γραμματοσειρά συστήματος
-settings-interface-appearance-font-slime_font = Προεπιλεγμένη γραμματοσειρά
+settings-interface-appearance-font-dangofbt_font = Προεπιλεγμένη γραμματοσειρά
 settings-interface-appearance-font_size = Βασική κλίμακα γραμματοσειράς
 settings-interface-appearance-font_size-description = Αυτό επηρεάζει το μέγεθος γραμματοσειράς ολόκληρης της διεπαφής, εκτός από αυτό το πλαίσιο ρυθμίσεων.
 
@@ -1004,7 +1004,7 @@ settings-logs-sources = Πηγές
 settings-logs-module = Μονάδα
 settings-logs-module-all = Όλες οι μονάδες
 settings-logs-source-all = Όλες
-settings-logs-source-slimevr_server = Διακομιστής
+settings-logs-source-dangofbt_server = Διακομιστής
 settings-logs-source-gui = GUI
 settings-logs-source-openvr_driver = Πρόγραμμα οδήγησης OpenVR
 settings-logs-source-bindings_provider = Πάροχος αντιστοιχίσεων

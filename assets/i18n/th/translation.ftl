@@ -875,7 +875,7 @@ settings-interface-appearance-font = ฟอนต์ของ GUI
 settings-interface-appearance-font-description = ตัวเลือกนี้เปลี่ยนฟอนต์ที่ใช้อินเทอร์เฟซ
 settings-interface-appearance-font-placeholder = ฟอนต์เริ่มต้น
 settings-interface-appearance-font-os_font = ฟอนต์ของ OS
-settings-interface-appearance-font-slime_font = Font เริ่มต้น
+settings-interface-appearance-font-dangofbt_font = Font เริ่มต้น
 settings-interface-appearance-font_size = ขนาดฟอนต์พื้นฐาน
 settings-interface-appearance-font_size-description = ตัวเลือกนี้ส่งผลต่อขนาดฟอนต์ของอินเทอร์เฟซทั้งหมด ยกเว้นแผงการตั้งค่านี้
 
@@ -986,7 +986,7 @@ settings-logs-sources = แหล่งที่มา
 settings-logs-module = โมดูล
 settings-logs-module-all = ทุกโมดูล
 settings-logs-source-all = ทั้งหมด
-settings-logs-source-slimevr_server = เซิร์ฟเวอร์
+settings-logs-source-dangofbt_server = เซิร์ฟเวอร์
 settings-logs-source-gui = GUI
 settings-logs-source-openvr_driver = ไดรเวอร์ OpenVR
 settings-logs-source-bindings_provider = ตัวจัดการ Bindings

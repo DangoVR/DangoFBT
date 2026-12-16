@@ -33,7 +33,7 @@
     ]
   },
   "dependencies": {
-    "slimevr-native": { "path": "ext/slimevr-native" }
+    "dangofbt-native": { "path": "ext/dangofbt-native" }
   },
   "macos": {
     "infoPlist": {

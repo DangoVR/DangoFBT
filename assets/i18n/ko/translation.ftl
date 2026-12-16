@@ -879,7 +879,7 @@ settings-interface-appearance-font = GUI 글꼴
 settings-interface-appearance-font-description = 이렇게 하면 인터페이스에서 사용하는 글꼴이 변경돼요.
 settings-interface-appearance-font-placeholder = 기본 글꼴
 settings-interface-appearance-font-os_font = OS 글꼴
-settings-interface-appearance-font-slime_font = 기본 글꼴
+settings-interface-appearance-font-dangofbt_font = 기본 글꼴
 settings-interface-appearance-font_size = 글꼴 크기 조정
 settings-interface-appearance-font_size-description = 변경하면 이 설정 패널을 제외하고 모든 인터페이스의 글꼴 크기가 달라져요.
 
@@ -990,7 +990,7 @@ settings-logs-sources = 소스
 settings-logs-module = 모듈
 settings-logs-module-all = 모든 모듈
 settings-logs-source-all = 전체
-settings-logs-source-slimevr_server = 서버
+settings-logs-source-dangofbt_server = 서버
 settings-logs-source-gui = GUI
 settings-logs-source-openvr_driver = OpenVR 드라이버
 settings-logs-source-bindings_provider = 바인딩 공급자

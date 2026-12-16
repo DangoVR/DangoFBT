@@ -1,0 +1,12 @@
+[package]
+name = "dangofbt-protocol"
+description = "Sans-I/O wire codecs for tracker UDP and HID, desktop IPC framing, OSC/OSCQuery/mDNS, VMC/VRM, and BVH."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+dangofbt-domain.workspace = true

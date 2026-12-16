@@ -1,6 +1,6 @@
 import { cleanup, mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
-import { NativeI18n } from "slimevr-native";
+import { NativeI18n } from "dangofbt-native";
 import { createEngineStore, type TrackerKeyId, type TrackerSummary, type UiLocaleSpan, type UiState } from "../../store";
 import { createAudioController } from "../audio";
 import { setupDesktopIntegrations } from "../trayAndLifecycle";

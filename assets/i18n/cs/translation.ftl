@@ -899,7 +899,7 @@ settings-interface-appearance-font = Font rozhraní
 settings-interface-appearance-font-description = Tohle mění font který používá rozhraní
 settings-interface-appearance-font-placeholder = Toto změní písmo používané v rozhraní.
 settings-interface-appearance-font-os_font = Systémový font
-settings-interface-appearance-font-slime_font = Výchozí font
+settings-interface-appearance-font-dangofbt_font = Výchozí font
 settings-interface-appearance-font_size = Výchozí velikost písma
 settings-interface-appearance-font_size-description = Toto ovlivňuje velikost písma celého rozhraní, s výjimkou panelu nastavení.
 
@@ -1019,7 +1019,7 @@ settings-logs-sources = Zdroje
 settings-logs-module = Modul
 settings-logs-module-all = Všechny moduly
 settings-logs-source-all = Vše
-settings-logs-source-slimevr_server = Server
+settings-logs-source-dangofbt_server = Server
 settings-logs-source-gui = GUI
 settings-logs-source-openvr_driver = Ovladač OpenVR
 settings-logs-source-bindings_provider = Poskytovatel vazeb

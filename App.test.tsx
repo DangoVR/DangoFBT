@@ -1,15 +1,15 @@
 import { expect, open, test } from "nsh/test";
-import { NativeI18n, SlimeEngineSession } from "slimevr-native";
+import { NativeI18n, DangoFbtEngineSession } from "dangofbt-native";
 
-test("mounts SlimeVR shell with live in-process Rust engine and Fluent i18n", async () => {
+test("mounts DangoFBT shell with live in-process Rust engine and Fluent i18n", async () => {
   const locales = NativeI18n.locales();
   if (!locales.includes("en") || !locales.includes("zh-Hans")) {
     throw new Error(`Expected en and zh-Hans locales, got: ${locales.join(", ")}`);
   }
-  const session = new SlimeEngineSession();
+  const session = new DangoFbtEngineSession();
   if (!session.isAttached) {
     session.dispose();
-    throw new Error("Expected SlimeEngineSession to attach to the in-process RunningServer");
+    throw new Error("Expected DangoFbtEngineSession to attach to the in-process RunningServer");
   }
   const receipt = (await session.dispatchCommand({
     kind: "SetPauseTracking",
@@ -27,7 +27,7 @@ test("mounts SlimeVR shell with live in-process Rust engine and Fluent i18n", as
 });
 
 test("first launch opens Setup Wizard until a skip is confirmed, then reopens Home", async () => {
-  const initialPreferences = new SlimeEngineSession();
+  const initialPreferences = new DangoFbtEngineSession();
   const { locale } = initialPreferences.getPreferences() as { locale: string };
   initialPreferences.dispose();
   const nextLocale = locale === "de" ? "en" : "de";
@@ -62,7 +62,7 @@ test("first launch opens Setup Wizard until a skip is confirmed, then reopens Ho
   await wizard.waitFor("id:home-page");
   await wizard.quitRequest();
 
-  const preferences = new SlimeEngineSession();
+  const preferences = new DangoFbtEngineSession();
   preferences.setPreference("locale", locale); // Leave the isolated profile's other UI tests in their original language.
   preferences.dispose();
   const message = (key: string) => `text:${NativeI18n.format(locale, key)}`;
@@ -95,7 +95,7 @@ test("first launch opens Setup Wizard until a skip is confirmed, then reopens Ho
 });
 
 test("the wide title-bar logo bypasses setup without confirmation and the next launch opens Home", async () => {
-  const preferences = new SlimeEngineSession();
+  const preferences = new DangoFbtEngineSession();
   preferences.setPreference("setupWizardHandled", false);
   preferences.dispose();
 
@@ -112,7 +112,7 @@ test("the wide title-bar logo bypasses setup without confirmation and the next l
 });
 
 test("the final VR runtime choice completes setup and the next launch opens Home", async () => {
-  const preferences = new SlimeEngineSession();
+  const preferences = new DangoFbtEngineSession();
   const { locale } = preferences.getPreferences() as { locale: string };
   preferences.setPreference("setupWizardHandled", false);
   preferences.dispose();

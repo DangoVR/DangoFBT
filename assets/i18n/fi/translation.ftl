@@ -888,7 +888,7 @@ settings-interface-appearance-font = GUI-fontti
 settings-interface-appearance-font-description = Tämä muuttaa käyttöliittymän käyttämää fonttia.
 settings-interface-appearance-font-placeholder = Oletusfontti
 settings-interface-appearance-font-os_font = OS-fontti
-settings-interface-appearance-font-slime_font = Oletusfontti
+settings-interface-appearance-font-dangofbt_font = Oletusfontti
 settings-interface-appearance-font_size = Perusfontin skaalaus
 settings-interface-appearance-font_size-description = Tämä vaikuttaa koko käyttöliittymän fonttikokoon tätä asetuspaneelia lukuun ottamatta.
 
@@ -1004,7 +1004,7 @@ settings-logs-sources = Lähteet
 settings-logs-module = Moduuli
 settings-logs-module-all = Kaikki moduulit
 settings-logs-source-all = Kaikki
-settings-logs-source-slimevr_server = Palvelin
+settings-logs-source-dangofbt_server = Palvelin
 settings-logs-source-gui = Käyttöliittymä
 settings-logs-source-openvr_driver = OpenVR-ajuri
 settings-logs-source-bindings_provider = Sidontojen tarjoaja

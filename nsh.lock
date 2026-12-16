@@ -2,10 +2,10 @@
   "version": 2,
   "packages": [
     {
-      "name": "slimevr-native",
+      "name": "dangofbt-native",
       "version": "0.1.0",
-      "path": "ext/slimevr-native",
-      "module": "slimevr-native"
+      "path": "ext/dangofbt-native",
+      "module": "dangofbt-native"
     }
   ]
 }

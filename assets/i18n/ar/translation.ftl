@@ -899,7 +899,7 @@ settings-interface-appearance-font = خط واجهة المستخدم الرسو
 settings-interface-appearance-font-description = هذا يغير الخط المستخدم من قبل الواجهة.
 settings-interface-appearance-font-placeholder = الخط الافتراضي
 settings-interface-appearance-font-os_font = خط نظام التشغيل
-settings-interface-appearance-font-slime_font = الخط الافتراضي
+settings-interface-appearance-font-dangofbt_font = الخط الافتراضي
 settings-interface-appearance-font_size = قياس الخط الأساسي
 settings-interface-appearance-font_size-description = يؤثر هذا على حجم خط الواجهة بأكملها باستثناء لوحة الإعدادات هذه.
 
@@ -1023,7 +1023,7 @@ settings-logs-sources = المصادر
 settings-logs-module = الوحدة
 settings-logs-module-all = جميع الوحدات
 settings-logs-source-all = الكل
-settings-logs-source-slimevr_server = الخادم
+settings-logs-source-dangofbt_server = الخادم
 settings-logs-source-gui = الواجهة
 settings-logs-source-openvr_driver = برنامج تشغيل OpenVR
 settings-logs-source-bindings_provider = مزوّد الارتباطات

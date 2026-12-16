@@ -71,9 +71,6 @@ if ([string]::IsNullOrWhiteSpace($env:DANGOFBT_BUILD_TIME_UTC)) {
         $env:DANGOFBT_BUILD_TIME_UTC = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
     }
 }
-if ([string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_TIME_UTC)) {
-    $env:SLIMEVR_BUILD_TIME_UTC = $env:DANGOFBT_BUILD_TIME_UTC
-}
 if ([string]::IsNullOrWhiteSpace($env:DANGOFBT_BUILD_GIT_SHA)) {
     $resolvedSha = $null
     if (-not [string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_GIT_SHA)) {
@@ -83,15 +80,14 @@ if ([string]::IsNullOrWhiteSpace($env:DANGOFBT_BUILD_GIT_SHA)) {
         if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($gitOut)) {
             $resolvedSha = $gitOut.Trim()
         }
-    } elseif (Test-Path -LiteralPath ".slimevr-git-sha" -PathType Leaf) {
-        $fileSha = Get-Content -LiteralPath ".slimevr-git-sha" -Raw
+    } elseif (Test-Path -LiteralPath ".dangofbt-git-sha" -PathType Leaf) {
+        $fileSha = Get-Content -LiteralPath ".dangofbt-git-sha" -Raw
         if (-not [string]::IsNullOrWhiteSpace($fileSha)) {
             $resolvedSha = $fileSha.Trim()
         }
     }
     if (-not [string]::IsNullOrWhiteSpace($resolvedSha)) {
         $env:DANGOFBT_BUILD_GIT_SHA = $resolvedSha
-        $env:SLIMEVR_BUILD_GIT_SHA = $resolvedSha
     }
 }
 

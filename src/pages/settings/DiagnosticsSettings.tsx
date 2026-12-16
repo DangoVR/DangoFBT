@@ -29,7 +29,7 @@ export { SerialSettings } from "./UtilitiesSettings";
 
 const emptyLogs: readonly LogEntry[] = [];
 const emptyLogFiles: readonly LogFileItem[] = [];
-const LOG_ORIGINS: readonly LogOrigin[] = ["slimevr_server", "openvr_driver", "bindings_provider"];
+const LOG_ORIGINS: readonly LogOrigin[] = ["dangofbt_server", "openvr_driver", "bindings_provider"];
 const FOLLOW_EDGE_THRESHOLD = 72;
 
 function formatFileSize(bytes: number): string {
@@ -281,7 +281,7 @@ export function LogsSettings(props: ScrollableSettingsFormProps) {
     const src = sourceFilter();
     const seen = new Set<string>();
     for (const entry of baseEntries()) {
-      if (src !== "all" && (entry.origin ?? "slimevr_server") !== src) continue;
+      if (src !== "all" && (entry.origin ?? "dangofbt_server") !== src) continue;
       const mod = entry.source.trim();
       if (mod.length > 0) seen.add(mod);
     }
@@ -307,7 +307,7 @@ export function LogsSettings(props: ScrollableSettingsFormProps) {
     const needle = searchQuery().trim().toLowerCase();
     return logs.filter((entry) => {
       if (level !== null && LOG_LEVELS.indexOf(entry.level) < LOG_LEVELS.indexOf(level)) return false;
-      if (src !== "all" && (entry.origin ?? "slimevr_server") !== src) return false;
+      if (src !== "all" && (entry.origin ?? "dangofbt_server") !== src) return false;
       if (mod !== "all" && entry.source.trim() !== mod) return false;
       if (needle.length > 0) {
         const hay = `${entry.source} ${entry.message}`.toLowerCase();
@@ -435,7 +435,7 @@ export function LogsSettings(props: ScrollableSettingsFormProps) {
             {formatLocalLogTimestamp(entry().timestamp, true, props.settings?.values?.()?.dateFormat ?? "auto", props.store.locale())}
           </Text>
           <Text class="text-(length:--type-xs) font-medium text-muted-foreground">
-            {entry().origin && entry().origin !== "slimevr_server"
+            {entry().origin && entry().origin !== "dangofbt_server"
               ? t(`settings-logs-source-${entry().origin}`)
               : entry().source}
           </Text>

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Syncs the DangoFBT Linux repo to the Windows mirror, stamps
-# .slimevr-git-sha, and sequentially runs Windows clippy, tests, isolated nsh
+# .dangofbt-git-sha, and sequentially runs Windows clippy, tests, isolated nsh
 # checks/tests, and package-windows.ps1 from WSL.
 #
 #   scripts/sync-and-verify-win.sh                sync + verify + package
@@ -10,9 +10,9 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
-win_mirror="${SLIMEVR_WIN_MIRROR:?Set a dedicated Windows mirror directory}"
-win_mirror_ps="${SLIMEVR_WIN_MIRROR_PS:-$(wslpath -w "$win_mirror")}"
-rustup_toolchain="${SLIMEVR_WIN_RUSTUP_TOOLCHAIN:-1.100.0-x86_64-pc-windows-msvc}"
+win_mirror="${DANGOFBT_WIN_MIRROR:-${SLIMEVR_WIN_MIRROR:?Set a dedicated Windows mirror directory}}"
+win_mirror_ps="${DANGOFBT_WIN_MIRROR_PS:-${SLIMEVR_WIN_MIRROR_PS:-$(wslpath -w "$win_mirror")}}"
+rustup_toolchain="${DANGOFBT_WIN_RUSTUP_TOOLCHAIN:-${SLIMEVR_WIN_RUSTUP_TOOLCHAIN:-1.100.0-x86_64-pc-windows-msvc}}"
 
 sync_only=0
 clear_ffi=0
@@ -38,8 +38,8 @@ rsync -a --delete \
   --exclude "node_modules" \
   "$repo_root/" "$win_mirror/"
 
-git -C "$repo_root" rev-parse --short HEAD > "$win_mirror/.slimevr-git-sha"
-echo "Stamped .slimevr-git-sha: $(cat "$win_mirror/.slimevr-git-sha")"
+git -C "$repo_root" rev-parse --short HEAD > "$win_mirror/.dangofbt-git-sha"
+echo "Stamped .dangofbt-git-sha: $(cat "$win_mirror/.dangofbt-git-sha")"
 
 if [ "$clear_ffi" = 1 ]; then
   step "clear FFI build cache ($win_mirror/target/*/nsh-app-*)"
@@ -69,19 +69,18 @@ step "Windows cargo clippy & test (sequential, isolated %TEMP%)"
 run_ps 600 "
   cargo.exe clippy --workspace --all-targets -- -D warnings
   if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
-  cargo.exe clippy --manifest-path ext\\slimevr-native\\Cargo.toml --all-targets -- -D warnings
+  cargo.exe clippy --manifest-path ext\\dangofbt-native\\Cargo.toml --all-targets -- -D warnings
   if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
   \$origTemp = \$env:TEMP
-  \$cargoTmp = Join-Path \$origTemp ('svt-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+  \$cargoTmp = Join-Path \$origTemp ('dft-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
   New-Item -ItemType Directory -Force -Path \$cargoTmp | Out-Null
   try {
     \$env:TEMP = \$cargoTmp
     \$env:TMP = \$cargoTmp
     \$env:DANGOFBT_BIND_LOOPBACK = '1'
-    \$env:SLIMEVR_BIND_LOOPBACK = '1'
     cargo.exe test --workspace
     if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
-    cargo.exe test --manifest-path ext\\slimevr-native\\Cargo.toml
+    cargo.exe test --manifest-path ext\\dangofbt-native\\Cargo.toml
     if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
   } finally {
     \$env:TEMP = \$origTemp
@@ -95,7 +94,7 @@ run_ps 300 "
   nsh.exe check .
   if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
   \$origTemp = \$env:TEMP
-  \$tmp = Join-Path \$origTemp ('svn-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+  \$tmp = Join-Path \$origTemp ('dfn-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
   \$appData = Join-Path \$tmp 'appdata'
   \$localAppData = Join-Path \$tmp 'localappdata'
   New-Item -ItemType Directory -Force -Path \$appData, \$localAppData | Out-Null
@@ -105,13 +104,9 @@ run_ps 300 "
     \$env:APPDATA = \$appData
     \$env:LOCALAPPDATA = \$localAppData
     \$env:DANGOFBT_BIND_LOOPBACK = '1'
-    \$env:SLIMEVR_BIND_LOOPBACK = '1'
     \$env:DANGOFBT_DISABLE_IPC = '1'
-    \$env:SLIMEVR_DISABLE_IPC = '1'
     \$env:DANGOFBT_DISABLE_HID = '1'
-    \$env:SLIMEVR_DISABLE_HID = '1'
     \$env:DANGOFBT_UDP_PORT = '0'
-    \$env:SLIMEVR_UDP_PORT = '0'
     nsh.exe test .
     if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
   } finally {

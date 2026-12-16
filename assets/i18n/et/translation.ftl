@@ -888,7 +888,7 @@ settings-interface-appearance-font = Kasutajaliidese font
 settings-interface-appearance-font-description = See muudab liidese kasutatavat fonti.
 settings-interface-appearance-font-placeholder = Vaikimisi font
 settings-interface-appearance-font-os_font = OS-i font
-settings-interface-appearance-font-slime_font = Vaikimisi font
+settings-interface-appearance-font-dangofbt_font = Vaikimisi font
 settings-interface-appearance-font_size = Fondi mastaapimise alus
 settings-interface-appearance-font_size-description = See mõjutab kogu liidese fondi suurust, välja arvatud see seadete paneel.
 
@@ -1004,7 +1004,7 @@ settings-logs-sources = Allikad
 settings-logs-module = Moodul
 settings-logs-module-all = Kõik moodulid
 settings-logs-source-all = Kõik
-settings-logs-source-slimevr_server = Server
+settings-logs-source-dangofbt_server = Server
 settings-logs-source-gui = Kasutajaliides
 settings-logs-source-openvr_driver = OpenVR-i draiver
 settings-logs-source-bindings_provider = Sidumiste pakkuja

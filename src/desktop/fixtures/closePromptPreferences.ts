@@ -1,9 +1,9 @@
-import { SlimeEngineSession } from "slimevr-native";
+import { DangoFbtEngineSession } from "dangofbt-native";
 
-const getPreferences = SlimeEngineSession.prototype.getPreferences;
-const fixturePreferences = new WeakMap<SlimeEngineSession, Record<string, unknown>>();
+const getPreferences = DangoFbtEngineSession.prototype.getPreferences;
+const fixturePreferences = new WeakMap<DangoFbtEngineSession, Record<string, unknown>>();
 
-SlimeEngineSession.prototype.getPreferences = function (this: SlimeEngineSession) {
+DangoFbtEngineSession.prototype.getPreferences = function (this: DangoFbtEngineSession) {
   return fixturePreferences.get(this) ?? {
     ...(getPreferences.call(this) as Record<string, unknown>),
     setupWizardHandled: true,
@@ -13,7 +13,7 @@ SlimeEngineSession.prototype.getPreferences = function (this: SlimeEngineSession
   };
 };
 
-SlimeEngineSession.prototype.setPreference = function (this: SlimeEngineSession, key, value) {
+DangoFbtEngineSession.prototype.setPreference = function (this: DangoFbtEngineSession, key, value) {
   const next = { ...(this.getPreferences() as Record<string, unknown>), [key]: value };
   fixturePreferences.set(this, next);
   return next;

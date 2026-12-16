@@ -22,10 +22,10 @@ SANS_IO_FORBIDDEN_RE = re.compile(
 )
 
 SANS_IO_CRATES = (
-    "slimevr-domain",
-    "slimevr-solver",
-    "slimevr-engine",
-    "slimevr-protocol",
+    "dangofbt-domain",
+    "dangofbt-solver",
+    "dangofbt-engine",
+    "dangofbt-protocol",
 )
 
 
@@ -123,7 +123,7 @@ def check_rust_file(path: Path, rel: Path, enforce_sans_io: bool) -> list[str]:
         if enforce_sans_io and SANS_IO_FORBIDDEN_RE.search(code):
             violations.append(
                 f"{loc}: [sans-io-core-crates] filesystem/socket/process I/O in Sans-I/O crate; "
-                f"keep I/O in slimevr-host or slimevr-state"
+                f"keep I/O in dangofbt-host or dangofbt-state"
             )
 
     return violations
@@ -155,7 +155,7 @@ def check_repo(root: Path = REPO_ROOT) -> list[str]:
             for rs_file in sorted(src_dir.rglob("*.rs")):
                 violations.extend(check_rust_file(rs_file, rs_file.relative_to(root), enforce_sans_io))
 
-    native_src = root / "ext" / "slimevr-native" / "src"
+    native_src = root / "ext" / "dangofbt-native" / "src"
     if native_src.is_dir():
         for rs_file in sorted(native_src.rglob("*.rs")):
             violations.extend(check_rust_file(rs_file, rs_file.relative_to(root), enforce_sans_io=False))

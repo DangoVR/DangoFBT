@@ -1,11 +1,11 @@
 import { mount, signal, View } from "nsh";
-import { createEngineStore, createRouter, type OverviewDelta, type SlimeNativeBridge, type TrackerSummary } from "../../store";
+import { createEngineStore, createRouter, type OverviewDelta, type DangoFbtNativeBridge, type TrackerSummary } from "../../store";
 import { Button } from "../../ui";
 import { HomePage } from "./HomePage";
 import type { SortState } from "./TrackerTable";
 
 const overviewRef: { current: ((delta: OverviewDelta) => void) | null } = { current: null };
-const bridge: SlimeNativeBridge = {
+const bridge: DangoFbtNativeBridge = {
   onOverview(listener) {
     overviewRef.current = listener;
     return () => { overviewRef.current = null; };

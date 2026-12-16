@@ -1,13 +1,13 @@
 import { mount, signal, Text, View } from "nsh";
 import { BodyProportionsManualPage } from "../pages/calibration/BodyProportionsManualPage";
 import { HomePage } from "../pages/home/HomePage";
-import { createEngineStore, createRouter, type OverviewDelta, type SlimeNativeBridge } from "../store";
+import { createEngineStore, createRouter, type OverviewDelta, type DangoFbtNativeBridge } from "../store";
 import { Button } from "../ui";
 
 const overviewRef: { current: ((delta: OverviewDelta) => void) | null } = { current: null };
 const resetCount = signal(0);
 
-const bridge: SlimeNativeBridge = {
+const bridge: DangoFbtNativeBridge = {
   onOverview(listener) {
     overviewRef.current = listener;
     return () => { overviewRef.current = null; };

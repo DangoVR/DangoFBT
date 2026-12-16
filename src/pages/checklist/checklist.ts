@@ -24,7 +24,7 @@ export interface ChecklistProps {
   onSetPersistentMute?: (step: ChecklistStepId, muted: boolean) => Promise<void>;
   /** Rich host evaluation details (enabled bits, public network adapters, SteamVR/Standable, affected trackers). */
   details?: () => ChecklistDetails | null;
-  /** Unblocks & enables the SlimeVR OpenVR driver in SteamVR and requests a SteamVR restart. */
+  /** Unblocks & enables the DangoFBT OpenVR driver in SteamVR and requests a SteamVR restart. */
   onEnableSteamVrDriver?: () => Promise<void>;
   /** Disables Driver output routing on LeftHand & RightHand (matches upstream SteamVRHandsEnabled). */
   onDisableSteamVrHands?: () => Promise<void>;
@@ -63,7 +63,7 @@ interface StepSpec {
 
 type StepName = Exclude<keyof typeof CHECKLIST_STEPS, "UNKNOWN" | "FIRMWARE_UPDATE">;
 
-// Bits 0..11 match slimevr_state::ChecklistStep::ALL; bits 12..14 match desktop checks in slimevr_engine.
+// Bits 0..11 match dangofbt_state::ChecklistStep::ALL; bits 12..14 match desktop checks in dangofbt_engine.
 const STEAMVR_DISCONNECTED_BIT = 1 << 12;
 const STANDABLE_INSTALLED_BIT = 1 << 13;
 const openOscSettings: ChecklistFix = {

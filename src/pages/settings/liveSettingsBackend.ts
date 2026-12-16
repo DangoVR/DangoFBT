@@ -3,7 +3,7 @@ import { CUSTOM_SOUND_SLOTS, type CustomSoundSlot } from "../../desktop/audio";
 import { isDateFormatPreference, type DateFormatPreference } from "../../lib/dateFormat";
 import { defaultHomeLayout } from "../../lib/platformCapabilities";
 import type { Bone, ChecklistStepId, EngineStore, ProfileEpoch, TrackerKey, Translate } from "../../store";
-import { SLIMEVR_FONTS, type SlimeFontId } from "../../themes/fonts";
+import { DANGOFBT_FONTS, type DangoFbtFontId } from "../../themes/fonts";
 import {
   LOG_LEVELS,
   type ConnectionEventItem,
@@ -120,7 +120,7 @@ export interface NativeSettingsAdapter {
 
 const defaults = {
   dateFormat: "auto" as DateFormatPreference,
-  font: "poppins" as SlimeFontId,
+  font: "poppins" as DangoFbtFontId,
   fallbackFont: "",
   uiScalePercent: 100,
   minimizeToTray: false,
@@ -235,7 +235,7 @@ function readPreferences(json: unknown): UiPreferences {
     if (key === "dateFormat") {
       if (isDateFormatPreference(value)) merged.dateFormat = value;
     } else if (key === "font") {
-      if (typeof value === "string" && Object.hasOwn(SLIMEVR_FONTS, value)) merged.font = value as SlimeFontId;
+      if (typeof value === "string" && Object.hasOwn(DANGOFBT_FONTS, value)) merged.font = value as DangoFbtFontId;
     } else if (key === "homeLayout") {
       if (value === "cards" || value === "table") merged.homeLayout = value;
     } else if (key === "trackerDisplay") {
@@ -305,13 +305,13 @@ function parseVrcWarnings(raw: unknown, t: Translate): readonly VrcWarning[] | n
 }
 
 function parseLogOrigin(rawOrigin: unknown, source: string): LogOrigin {
-  if (rawOrigin === "openvr_driver" || rawOrigin === "bindings_provider" || rawOrigin === "slimevr_server") {
+  if (rawOrigin === "openvr_driver" || rawOrigin === "bindings_provider" || rawOrigin === "dangofbt_server") {
     return rawOrigin;
   }
   if (source === "openvr_driver" || source === "bindings_provider") {
     return source;
   }
-  return "slimevr_server";
+  return "dangofbt_server";
 }
 
 function parseLogs(raw: unknown): readonly LogEntry[] {

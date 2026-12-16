@@ -2,7 +2,7 @@ import { Clipboard, cleanup, computed, effect, LayoutAnimation, lifecycle, mount
 import { Viewport3D } from "./src/components/Viewport3D";
 import { currentWindow, isAvailable as isDesktopAvailable, Window, type WindowRef } from "nsh/desktop";
 import { BackHandler } from "nsh/mobile";
-import { NativeI18n, SlimeEngineSession } from "slimevr-native";
+import { NativeI18n, DangoFbtEngineSession } from "dangofbt-native";
 import {
   createEngineStore,
   createRouter,
@@ -16,13 +16,13 @@ import {
   type OverviewDelta,
   type ProfileEpoch,
   type RouteId,
-  type SlimeNativeBridge,
+  type DangoFbtNativeBridge,
   type TrackerKey,
   type TrackerKeyId,
   type UiLocaleSpan,
   type UiState,
 } from "./src/store";
-import { CloseConfirmDialog, createAudioController, createResetFeedbackObserver, isWindowForeground, isWindowSurfaceVisible, readStartOnBoot, setupDesktopIntegrations, syncStartOnBoot, type SlimeAudioController } from "./src/desktop";
+import { CloseConfirmDialog, createAudioController, createResetFeedbackObserver, isWindowForeground, isWindowSurfaceVisible, readStartOnBoot, setupDesktopIntegrations, syncStartOnBoot, type DangoFbtAudioController } from "./src/desktop";
 import { MainLayout } from "./src/pages/shell";
 import { HomePage, parseHomeTableColumnOrder, parseHomeTableColumnWidths, parseHomeTableSort, serializeHomeTableColumnOrder, serializeHomeTableColumnWidths, serializeHomeTableSort, type PendingWifiDevice, type TrackerDetailsLookup, type WifiDeviceDecision } from "./src/pages/home";
 import { VrModePage } from "./src/pages/vr-mode";
@@ -47,7 +47,7 @@ import { createLiveDongleDetailSource, createLiveTrackerDetailSource, DongleDeta
 import { DongleDiagnosticScopes, TrackerDiagnosticScopes } from "./src/pages/charts";
 import { createNativeSettingsBackend, HomeSettings, SettingsRouter, type AppBuildInfo } from "./src/pages/settings";
 import { createLiveFirmwareBackend, FirmwareToolPage, FirmwareUpdatePage } from "./src/pages/firmware";
-import { applySlimeTheme } from "./src/themes/presets";
+import { applyDangoFbtTheme } from "./src/themes/presets";
 import { Badge, Button, Card, CardDescription, CardHeader, CardTitle, Icon } from "./src/ui";
 import { dispatchGamepadAction, isGamepadAction } from "./src/lib/gamepadNav";
 import {
@@ -71,14 +71,14 @@ function parseBuildInfo(raw: unknown): AppBuildInfo {
   };
 }
 
-/** Live in-process bridge backed by the Rust `SlimeEngineSession` (`slimevr-host` runtime). */
+/** Live in-process bridge backed by the Rust `DangoFbtEngineSession` (`dangofbt-host` runtime). */
 function createNativeBridge(onCommandCompleted?: (command: EngineCommand, receipt: CommandReceipt) => void): {
-  bridge: SlimeNativeBridge;
-  session: SlimeEngineSession;
+  bridge: DangoFbtNativeBridge;
+  session: DangoFbtEngineSession;
   dispose: () => void;
 } {
-  const session = new SlimeEngineSession();
-  const bridge: SlimeNativeBridge = {
+  const session = new DangoFbtEngineSession();
+  const bridge: DangoFbtNativeBridge = {
     onOverview(listener) {
       return session.onOverview((delta) => {
         listener(delta as OverviewDelta);
@@ -193,8 +193,8 @@ function parseStartupFailure(raw: unknown): StartupFailure | null {
 }
 
 export interface AppProps {
-  bridge?: SlimeNativeBridge;
-  audio?: SlimeAudioController;
+  bridge?: DangoFbtNativeBridge;
+  audio?: DangoFbtAudioController;
   initialRoute?: RouteId;
   initialWidth?: number;
   windowVisible?: () => boolean;
@@ -202,7 +202,7 @@ export interface AppProps {
 
 export function App(props: AppProps) {
   let audioDispatchGuard = 0;
-  let audioRef: SlimeAudioController | null = null;
+  let audioRef: DangoFbtAudioController | null = null;
   let proportionsRef: ReturnType<typeof createLiveProportionsAdapter> | undefined;
   const observeResetFeedback = createResetFeedbackObserver({
     playResetEnd: (kind) => audioRef?.playResetEnd(kind),
@@ -223,7 +223,7 @@ export function App(props: AppProps) {
       });
 
   const baseBridge = props.bridge ?? nativeHandle!.bridge;
-  const activeBridge: SlimeNativeBridge = {
+  const activeBridge: DangoFbtNativeBridge = {
     ...baseBridge,
     onUiState(listener) {
       let lastAttempt = 0;
@@ -581,7 +581,7 @@ export function App(props: AppProps) {
         shortcutRecording,
         mountingKind,
         resetDelaysMs,
-        beforeQuit: nativeHandle ? () => SlimeEngineSession.shutdownServer() : undefined,
+        beforeQuit: nativeHandle ? () => DangoFbtEngineSession.shutdownServer() : undefined,
       })
     : null;
 
@@ -868,7 +868,7 @@ export function App(props: AppProps) {
     if (udevCopyTimer !== null) clearTimeout(udevCopyTimer);
   });
   const UDEV_INSTALL_COMMAND =
-    `echo 'KERNEL=="hidraw*", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="7690", MODE="0666"\nKERNEL=="hidraw*", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="7692", MODE="0666"' | sudo tee /etc/udev/rules.d/99-slimevr.rules && sudo udevadm control --reload-rules && sudo udevadm trigger`;
+    `echo 'KERNEL=="hidraw*", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="7690", MODE="0666"\nKERNEL=="hidraw*", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="7692", MODE="0666"' | sudo tee /etc/udev/rules.d/99-dangofbt.rules && sudo udevadm control --reload-rules && sudo udevadm trigger`;
 
   async function copyUdevInstallCommand() {
     await Clipboard.writeText(UDEV_INSTALL_COMMAND);
@@ -881,7 +881,7 @@ export function App(props: AppProps) {
   }
 
   effect(() => {
-    applySlimeTheme(store.themeId(), {
+    applyDangoFbtTheme(store.themeId(), {
       font: settings?.values?.()?.font,
       fallbackFont: settings?.values?.()?.fallbackFont,
       uiScalePercent: settings?.values?.()?.uiScalePercent,
@@ -1345,7 +1345,7 @@ export function App(props: AppProps) {
           store={store}
           router={router}
           settings={settings}
-          buildInfo={parseBuildInfo(SlimeEngineSession.buildInfo())}
+          buildInfo={parseBuildInfo(DangoFbtEngineSession.buildInfo())}
           onPreviewResetSound={() => audio.playResetEnd("full")}
           onPreviewSoundSlot={(slot) => audio.previewSlot(slot)}
           androidNotificationPermission={capabilities.isAndroid && !props.bridge ? androidNotificationPermission : undefined}
@@ -1489,7 +1489,7 @@ export function App(props: AppProps) {
             mountingKind={mountingKind()}
             router={router}
             chooseBvhPath={capabilities.desktopFileDialogs && nativeHandle?.session && typeof nativeHandle.session.pickSaveFile === "function"
-              ? () => nativeHandle.session.pickSaveFile(store.t("bvh-save_title"), "slimevr-recording.bvh", "bvh")
+              ? () => nativeHandle.session.pickSaveFile(store.t("bvh-save_title"), "dangofbt-recording.bvh", "bvh")
               : undefined}
             defaultBvhDirectory={() => settings?.values?.()?.bvhDirectory || undefined}
             resetDelaysMs={resetDelaysMs}
@@ -1584,7 +1584,7 @@ export function App(props: AppProps) {
         onToggleSkeletonMesh={toggleSkeletonMesh}
         onToggleSkeletonPreview={toggleSkeletonPreview}
         chooseBvhPath={capabilities.desktopFileDialogs && nativeHandle?.session && typeof nativeHandle.session.pickSaveFile === "function"
-          ? () => nativeHandle.session.pickSaveFile(store.t("bvh-save_title"), "slimevr-recording.bvh", "bvh")
+          ? () => nativeHandle.session.pickSaveFile(store.t("bvh-save_title"), "dangofbt-recording.bvh", "bvh")
           : undefined}
         defaultBvhDirectory={() => settings?.values?.()?.bvhDirectory || undefined}
         skeletonSlot={() => renderSkeleton("sidebar", sidebarCameraReset)}

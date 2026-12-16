@@ -5,8 +5,8 @@ import { DATE_FORMATS, formatCalendarParts, type DateFormatPreference } from "..
 import { defaultHomeLayout, getPlatformCapabilities, type PlatformCapabilities } from "../../lib/platformCapabilities";
 import { LocaleSelect } from "../../components/LocaleSelect";
 import { CHECKLIST_STEPS } from "../../store";
-import { SLIMEVR_FONTS, type SlimeFontId } from "../../themes/fonts";
-import { applySlimeTheme, DEFAULT_THEME_ID, SLIMEVR_THEMES, THEME_SWATCH_GRADIENTS, type SlimeThemeId } from "../../themes/presets";
+import { DANGOFBT_FONTS, type DangoFbtFontId } from "../../themes/fonts";
+import { applyDangoFbtTheme, DEFAULT_THEME_ID, DANGOFBT_THEMES, THEME_SWATCH_GRADIENTS, type DangoFbtThemeId } from "../../themes/presets";
 import { Button, Collapsible, Dialog, Icon, IconButton, Input, RichLocalizedText, Select, Switch, Tooltip } from "../../ui";
 import {
   createAction,
@@ -419,7 +419,7 @@ export function ProfilesSettings(props: SettingsFormProps) {
   );
 }
 
-const themeTitles: Record<SlimeThemeId, string> = {
+const themeTitles: Record<DangoFbtThemeId, string> = {
   "dango-dark": "Midnight Dango",
   "chocolat-dark": "Chocolat Plum",
   "sakura-dark": "Yozakura",
@@ -431,7 +431,7 @@ const themeTitles: Record<SlimeThemeId, string> = {
   "chocolat-light": "Chocolat Cream",
   daikazoku: "Dango Daikazoku",
 };
-const themeList = (Object.keys(SLIMEVR_THEMES) as SlimeThemeId[]).map((id) => ({
+const themeList = (Object.keys(DANGOFBT_THEMES) as DangoFbtThemeId[]).map((id) => ({
   id,
   title: themeTitles[id],
   gradient: THEME_SWATCH_GRADIENTS[id],
@@ -440,21 +440,21 @@ const themeList = (Object.keys(SLIMEVR_THEMES) as SlimeThemeId[]).map((id) => ({
 export function AppearanceSettings(props: SettingsFormProps) {
   const form = createSettingsForm(props);
   const t = props.store.t;
-  const localFont = signal<SlimeFontId | undefined>(undefined);
+  const localFont = signal<DangoFbtFontId | undefined>(undefined);
   const localFallbackFont = signal<string | undefined>(undefined);
-  const fontOptions = computed(() => (Object.keys(SLIMEVR_FONTS) as SlimeFontId[]).map((value) => ({
+  const fontOptions = computed(() => (Object.keys(DANGOFBT_FONTS) as DangoFbtFontId[]).map((value) => ({
     value,
     title: value === "ui-sans-serif"
       ? t("settings-interface-appearance-font-os_font")
       : value === "poppins"
-        ? t("settings-interface-appearance-font-slime_font")
+        ? t("settings-interface-appearance-font-dangofbt_font")
         : value,
   })));
   effect(() => {
     const font = localFont();
     const fallbackFont = localFallbackFont();
     if ((font !== undefined && !form.editable("font")) || (fallbackFont !== undefined && !form.editable("fallbackFont"))) {
-      applySlimeTheme(props.store.themeId(), {
+      applyDangoFbtTheme(props.store.themeId(), {
         font: font ?? form.value("font"),
         fallbackFont: fallbackFont ?? form.value("fallbackFont"),
         uiScalePercent: form.value("uiScalePercent"),
@@ -463,7 +463,7 @@ export function AppearanceSettings(props: SettingsFormProps) {
     }
   });
 
-  function selectTheme(id: SlimeThemeId) {
+  function selectTheme(id: DangoFbtThemeId) {
     form.set("themeId", id, () => props.store.setThemeId(id));
   }
 

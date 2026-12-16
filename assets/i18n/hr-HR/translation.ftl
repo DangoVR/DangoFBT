@@ -891,7 +891,7 @@ settings-interface-appearance-font = Font sučelja
 settings-interface-appearance-font-description = Mijenja font koji koristi sučelje.
 settings-interface-appearance-font-placeholder = Zadani font
 settings-interface-appearance-font-os_font = Font sustava
-settings-interface-appearance-font-slime_font = Zadani font
+settings-interface-appearance-font-dangofbt_font = Zadani font
 settings-interface-appearance-font_size = Osnovno skaliranje fonta
 settings-interface-appearance-font_size-description = Utječe na veličinu fonta cijelog sučelja osim ove ploče s postavkama.
 
@@ -1009,7 +1009,7 @@ settings-logs-sources = Izvori
 settings-logs-module = Modul
 settings-logs-module-all = Svi moduli
 settings-logs-source-all = Sve
-settings-logs-source-slimevr_server = Poslužitelj
+settings-logs-source-dangofbt_server = Poslužitelj
 settings-logs-source-gui = Sučelje
 settings-logs-source-openvr_driver = OpenVR upravljački program
 settings-logs-source-bindings_provider = Pružatelj povezivanja

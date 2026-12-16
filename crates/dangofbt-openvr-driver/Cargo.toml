@@ -1,0 +1,25 @@
+[package]
+name = "dangofbt-openvr-driver"
+description = "OpenVR tracker driver (Rust core with thin C++ openvr_driver.h ABI adapter)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "dangofbt_openvr_driver"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+dangofbt-domain = { workspace = true }
+dangofbt-protocol = { workspace = true }
+
+[build-dependencies]
+cc = "1.12"
+
+[dev-dependencies]
+dangofbt-engine = { path = "../dangofbt-engine" }
+dangofbt-host = { path = "../dangofbt-host" }
+dangofbt-solver = { path = "../dangofbt-solver" }

@@ -886,7 +886,7 @@ settings-interface-appearance-font = GUI-Schriftart
 settings-interface-appearance-font-description = Verändert die Schriftart der Benutzeroberfläche.
 settings-interface-appearance-font-placeholder = Standard-Schriftart
 settings-interface-appearance-font-os_font = Betriebssystem-Schriftart
-settings-interface-appearance-font-slime_font = Standard-Schriftart
+settings-interface-appearance-font-dangofbt_font = Standard-Schriftart
 settings-interface-appearance-font_size = Standard-Schriftgröße
 settings-interface-appearance-font_size-description = Verändert die Schriftgröße der gesamten Oberfläche außer diesem Einstellungs-Panel.
 
@@ -1002,7 +1002,7 @@ settings-logs-sources = Quellen
 settings-logs-module = Modul
 settings-logs-module-all = Alle Module
 settings-logs-source-all = Alle
-settings-logs-source-slimevr_server = Server
+settings-logs-source-dangofbt_server = Server
 settings-logs-source-gui = GUI
 settings-logs-source-openvr_driver = OpenVR-Treiber
 settings-logs-source-bindings_provider = Bindings-Anbieter

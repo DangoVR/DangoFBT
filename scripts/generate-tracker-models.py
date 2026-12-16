@@ -8,7 +8,7 @@ import struct
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
-OPENVR = ROOT / 'crates/slimevr-openvr-driver/resources/resources/rendermodels'
+OPENVR = ROOT / 'crates/dangofbt-openvr-driver/resources/resources/rendermodels'
 MODELS = ROOT / 'assets/models'
 
 SHELL = (78, 83, 89)

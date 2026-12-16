@@ -26,9 +26,6 @@ if ([string]::IsNullOrWhiteSpace($env:DANGOFBT_BUILD_TIME_UTC)) {
         $env:DANGOFBT_BUILD_TIME_UTC = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
     }
 }
-if ([string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_TIME_UTC)) {
-    $env:SLIMEVR_BUILD_TIME_UTC = $env:DANGOFBT_BUILD_TIME_UTC
-}
 if ([string]::IsNullOrWhiteSpace($env:DANGOFBT_BUILD_GIT_SHA)) {
     $resolvedSha = $null
     if (-not [string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_GIT_SHA)) {
@@ -38,15 +35,14 @@ if ([string]::IsNullOrWhiteSpace($env:DANGOFBT_BUILD_GIT_SHA)) {
         if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($gitOut)) {
             $resolvedSha = $gitOut.Trim()
         }
-    } elseif (Test-Path -LiteralPath ".slimevr-git-sha" -PathType Leaf) {
-        $fileSha = Get-Content -LiteralPath ".slimevr-git-sha" -Raw
+    } elseif (Test-Path -LiteralPath ".dangofbt-git-sha" -PathType Leaf) {
+        $fileSha = Get-Content -LiteralPath ".dangofbt-git-sha" -Raw
         if (-not [string]::IsNullOrWhiteSpace($fileSha)) {
             $resolvedSha = $fileSha.Trim()
         }
     }
     if (-not [string]::IsNullOrWhiteSpace($resolvedSha)) {
         $env:DANGOFBT_BUILD_GIT_SHA = $resolvedSha
-        $env:SLIMEVR_BUILD_GIT_SHA = $resolvedSha
     }
 }
 $displaySha = if ([string]::IsNullOrWhiteSpace($env:DANGOFBT_BUILD_GIT_SHA)) { "unknown" } else { $env:DANGOFBT_BUILD_GIT_SHA }
@@ -64,14 +60,14 @@ try {
 }
 
 Write-Host "`n== build SteamVR helpers and driver" -ForegroundColor Cyan
-& $CargoExe build --release -p slimevr-bindings-provider -p slimevr-overlay -p slimevr-openvr-driver
+& $CargoExe build --release -p dangofbt-bindings-provider -p dangofbt-overlay -p dangofbt-openvr-driver
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $metadata = (& $CargoExe metadata --format-version 1 --no-deps) | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $helperBin = Join-Path $metadata.target_directory "release\dangofbt-bindings-provider.exe"
 $overlayBin = Join-Path $metadata.target_directory "release\dangofbt-overlay.exe"
-$driverDll = Join-Path $metadata.target_directory "release\slimevr_openvr_driver.dll"
+$driverDll = Join-Path $metadata.target_directory "release\dangofbt_openvr_driver.dll"
 if (-not (Test-Path -LiteralPath $helperBin -PathType Leaf)) {
     throw "Missing built binary: $helperBin"
 }
@@ -87,7 +83,7 @@ if ([string]::IsNullOrWhiteSpace($appName)) {
 
 $repoRoot = (Get-Location).Path
 $bundledDriverId = "dangofbt"
-$steamvrStatusRs = Join-Path $repoRoot "crates\slimevr-host\src\steamvr_status.rs"
+$steamvrStatusRs = Join-Path $repoRoot "crates\dangofbt-host\src\steamvr_status.rs"
 if (Test-Path -LiteralPath $steamvrStatusRs -PathType Leaf) {
     $statusText = Get-Content -LiteralPath $steamvrStatusRs -Raw
     if ($statusText -match 'pub const BUNDLED_DRIVER_ID:\s*&str\s*=\s*"([^"]+)"') {
@@ -95,7 +91,7 @@ if (Test-Path -LiteralPath $steamvrStatusRs -PathType Leaf) {
     }
 }
 $bindingsProviderName = "dangofbt-bindings-provider"
-$brandRs = Join-Path $repoRoot "crates\slimevr-host\src\brand.rs"
+$brandRs = Join-Path $repoRoot "crates\dangofbt-host\src\brand.rs"
 if (Test-Path -LiteralPath $brandRs -PathType Leaf) {
     $brandText = Get-Content -LiteralPath $brandRs -Raw
     if ($brandText -match 'pub const BINDINGS_PROVIDER_NAME:\s*&str\s*=\s*"([^"]+)"') {
@@ -113,7 +109,7 @@ Copy-Item -LiteralPath $helperBin -Destination (Join-Path $appDir "$bindingsProv
 Copy-Item -LiteralPath $overlayBin -Destination $appDir -Force
 $inputDir = Join-Path $appDir "input"
 New-Item -ItemType Directory -Path $inputDir -Force | Out-Null
-Copy-Item -Path "crates\slimevr-overlay\resources\input\*.json" -Destination $inputDir -Force
+Copy-Item -Path "crates\dangofbt-overlay\resources\input\*.json" -Destination $inputDir -Force
 Copy-Item -LiteralPath "scripts\steamvr-driver.ps1" -Destination (Join-Path $appDir "steamvr-driver.ps1") -Force
 Copy-Item -LiteralPath "scripts\DangoFBT-Tools.cmd" -Destination (Join-Path $appDir "$appName-Tools.cmd") -Force
 
@@ -139,8 +135,8 @@ if (Test-Path -LiteralPath $driverStage) {
     Remove-Item -LiteralPath $driverStage -Recurse -Force
 }
 New-Item -ItemType Directory -Path (Join-Path $driverStage "bin\win64") -Force | Out-Null
-Copy-Item -LiteralPath "crates\slimevr-openvr-driver\resources\driver.vrdrivermanifest" -Destination (Join-Path $driverStage "driver.vrdrivermanifest") -Force
-Copy-Item -LiteralPath "crates\slimevr-openvr-driver\resources\resources" -Destination (Join-Path $driverStage "resources") -Recurse -Force
+Copy-Item -LiteralPath "crates\dangofbt-openvr-driver\resources\driver.vrdrivermanifest" -Destination (Join-Path $driverStage "driver.vrdrivermanifest") -Force
+Copy-Item -LiteralPath "crates\dangofbt-openvr-driver\resources\resources" -Destination (Join-Path $driverStage "resources") -Recurse -Force
 foreach ($model in "virtual_tracker", "wifi_tracker", "hid_tracker") {
     foreach ($ext in "obj", "mtl", "png") {
         $resource = Join-Path $driverStage "resources\rendermodels\$model\$model.$ext"

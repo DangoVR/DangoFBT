@@ -1,0 +1,955 @@
+//! Fluent catalogs and structured rich text for the native UI.
+//!
+//! This evaluator implements the syntax used by the shipped catalogs: messages, attributes,
+//! references, variables, string literals and selects. It does not implement Fluent functions or
+//! localized number formatting.
+
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::fs;
+use std::io;
+use std::path::Path;
+
+mod rich;
+pub use rich::{UiLocaleSpan, parse_rich_text};
+
+const CATALOG_NAME: &str = "translation.ftl";
+const FALLBACK: &str = "en";
+const MAX_EXPANSION_DEPTH: usize = 32;
+
+type Patterns = HashMap<String, String>;
+
+/// Argument to a Fluent pattern. Numbers can select numeric variants and plural categories.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FluentValue<'text> {
+    /// Literal text, or the exact key of a string selector.
+    Text(&'text str),
+    /// A numeric value, rather than a preformatted string.
+    Number(f64),
+}
+
+/// Message patterns and attributes for one locale.
+#[derive(Debug, Clone)]
+pub struct FluentCatalog {
+    locale: String,
+    patterns: Patterns,
+}
+
+impl FluentCatalog {
+    /// Reads a UTF-8 Fluent catalog at the specified path.
+    ///
+    /// # Errors
+    /// Returns an I/O error on unreadable or non-UTF-8 input.
+    pub fn load(locale: &str, path: &Path) -> io::Result<Self> {
+        let source = fs::read_to_string(path)?;
+        Ok(Self::parse(locale, &source))
+    }
+
+    /// Parses entries from an in-memory catalog; unsupported top-level lines are skipped.
+    #[must_use]
+    pub fn parse(locale: &str, source: &str) -> Self {
+        let mut patterns = HashMap::new();
+        let mut entry = None;
+        let mut key = String::new();
+        let mut pattern = String::new();
+        let mut blank_lines = 0;
+
+        for line in source.trim_start_matches('\u{feff}').lines() {
+            let text = line.trim();
+            if text.is_empty() {
+                blank_lines += 1;
+                continue;
+            }
+            let indented = line.starts_with([' ', '\t']);
+            if text.starts_with('#') {
+                store_pattern(&mut patterns, &mut key, &mut pattern);
+                entry = None;
+            } else if indented && text.starts_with('.') {
+                if let Some((message, (attribute, value))) =
+                    entry.zip(assignment(text.trim_start_matches('.')))
+                {
+                    store_pattern(&mut patterns, &mut key, &mut pattern);
+                    key.push_str(message);
+                    key.push('.');
+                    key.push_str(attribute);
+                    pattern.push_str(value);
+                } else if !key.is_empty() {
+                    append_line(&mut pattern, text, blank_lines);
+                }
+            } else if indented || text.starts_with('}') {
+                if !key.is_empty() {
+                    append_line(&mut pattern, text, blank_lines);
+                }
+            } else {
+                store_pattern(&mut patterns, &mut key, &mut pattern);
+                entry = assignment(text).map(|(id, value)| {
+                    key.push_str(id);
+                    pattern.push_str(value);
+                    id
+                });
+            }
+            blank_lines = 0;
+        }
+        store_pattern(&mut patterns, &mut key, &mut pattern);
+        Self {
+            locale: locale.to_ascii_lowercase(),
+            patterns,
+        }
+    }
+}
+
+fn assignment(line: &str) -> Option<(&str, &str)> {
+    let (id, value) = line.split_once('=')?;
+    let id = id.trim_end();
+    identifier(id.strip_prefix('-').unwrap_or(id)).then_some((id, value.trim_start()))
+}
+
+fn identifier(text: &str) -> bool {
+    let mut bytes = text.bytes();
+    bytes.next().is_some_and(|byte| byte.is_ascii_alphabetic())
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+fn reference(text: &str) -> bool {
+    let text = text.strip_prefix('-').unwrap_or(text);
+    match text.split_once('.') {
+        Some((id, attribute)) => identifier(id) && identifier(attribute),
+        None => identifier(text),
+    }
+}
+
+fn store_pattern(patterns: &mut HashMap<String, String>, key: &mut String, pattern: &mut String) {
+    if !pattern.is_empty() {
+        patterns.insert(std::mem::take(key), std::mem::take(pattern));
+    }
+    key.clear();
+}
+
+fn append_line(pattern: &mut String, text: &str, blank_lines: usize) {
+    if !pattern.is_empty() {
+        pattern.extend(std::iter::repeat_n('\n', blank_lines + 1));
+    }
+    pattern.push_str(text);
+}
+
+/// Resolves and formats a set of locale catalogs with English as the final fallback.
+#[derive(Debug, Clone, Default)]
+pub struct FluentI18n {
+    catalogs: HashMap<String, Patterns>,
+    brand_terms: HashMap<String, String>,
+}
+
+impl FluentI18n {
+    /// Builds a formatter from supplied catalogs, with the last catalog winning for its locale.
+    #[must_use]
+    pub fn new(catalogs: impl IntoIterator<Item = FluentCatalog>) -> Self {
+        Self {
+            catalogs: catalogs
+                .into_iter()
+                .map(|catalog| (catalog.locale, catalog.patterns))
+                .collect(),
+            brand_terms: HashMap::new(),
+        }
+    }
+
+    /// Attaches runtime brand term overrides (such as `-app-name`) resolved across all locales.
+    #[must_use]
+    pub fn with_brand_terms<'a>(
+        mut self,
+        terms: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ) -> Self {
+        for (term, value) in terms {
+            let key = if term.starts_with('-') {
+                term.to_owned()
+            } else {
+                format!("-{term}")
+            };
+            self.brand_terms.insert(key, value.to_owned());
+        }
+        self
+    }
+
+    /// Loads each locale's `translation.ftl` under the given directory.
+    ///
+    /// # Errors
+    /// Returns an I/O error if the directory or a discovered catalog cannot be read.
+    pub fn load(i18n_dir: &Path) -> io::Result<Self> {
+        let catalogs = locale_dirs(i18n_dir)?
+            .map(|locale| {
+                let locale = locale?;
+                let catalog =
+                    FluentCatalog::load(&locale, &i18n_dir.join(&locale).join(CATALOG_NAME))?;
+                Ok((catalog.locale, catalog.patterns))
+            })
+            .collect::<io::Result<_>>()?;
+        Ok(Self {
+            catalogs,
+            brand_terms: HashMap::new(),
+        })
+    }
+
+    /// Formats a message or `message.attribute`, returning the key if no locale defines it.
+    #[must_use]
+    pub fn format(&self, locale: &str, key: &str, args: &[(&str, FluentValue<'_>)]) -> String {
+        self.format_with(locale, key, args, Output::Plain)
+    }
+
+    /// Formats catalog markup as spans. Argument text is never interpreted as a tag.
+    #[must_use]
+    pub fn format_rich(
+        &self,
+        locale: &str,
+        key: &str,
+        args: &[(&str, FluentValue<'_>)],
+    ) -> Vec<UiLocaleSpan> {
+        parse_rich_text(&self.format_with(locale, key, args, Output::Rich))
+    }
+
+    fn format_with(
+        &self,
+        locale: &str,
+        key: &str,
+        args: &[(&str, FluentValue<'_>)],
+        output: Output,
+    ) -> String {
+        let locale = if locale.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            Cow::Owned(locale.to_ascii_lowercase())
+        } else {
+            Cow::Borrowed(locale)
+        };
+        let Some((pattern, locale)) = self.lookup(&locale, key) else {
+            let mut text = String::with_capacity(key.len());
+            output.write_text(key, &mut text);
+            return text;
+        };
+        let context = FormatContext {
+            catalogs: self,
+            args,
+            output,
+        };
+        let mut formatted = String::with_capacity(pattern.len());
+        context.write_pattern(pattern, locale, 0, &mut formatted);
+        formatted
+    }
+
+    fn lookup(&self, locale: &str, key: &str) -> Option<(&str, &str)> {
+        if key.starts_with('-')
+            && let Some(value) = self.brand_terms.get(key)
+        {
+            return Some((value.as_str(), FALLBACK));
+        }
+        std::iter::successors(Some(locale), |locale| {
+            locale.rsplit_once('-').map(|(base, _)| base)
+        })
+        .chain(std::iter::once(FALLBACK))
+        .find_map(|candidate| {
+            let (locale, patterns) = self.catalogs.get_key_value(candidate)?;
+            Some((patterns.get(key)?.as_str(), locale.as_str()))
+        })
+    }
+}
+
+fn default_brand_terms() -> [(&'static str, &'static str); 3] {
+    [
+        ("-app-name", dangofbt_host::brand::APP_NAME),
+        (
+            "-bundled-driver-name",
+            dangofbt_host::brand::BUNDLED_DRIVER_ID,
+        ),
+        (
+            "-bindings-provider-name",
+            dangofbt_host::brand::BINDINGS_PROVIDER_NAME,
+        ),
+    ]
+}
+
+include!(concat!(env!("OUT_DIR"), "/embedded_i18n.rs"));
+
+/// Lists all locale codes embedded into the binary at compile time.
+#[must_use]
+pub fn embedded_locales() -> Vec<String> {
+    EMBEDDED_I18N_CATALOGS
+        .iter()
+        .map(|(locale, _)| (*locale).to_owned())
+        .collect()
+}
+
+/// Parses all compile-time embedded Fluent catalogs.
+#[must_use]
+pub fn load_embedded() -> FluentI18n {
+    FluentI18n::new(
+        EMBEDDED_I18N_CATALOGS
+            .iter()
+            .map(|(locale, source)| FluentCatalog::parse(locale, source)),
+    )
+    .with_brand_terms(default_brand_terms())
+}
+
+/// Loads all compile-time embedded catalogs and optionally overlays any valid on-disk
+/// `<locale>/translation.ftl` files from `override_dir`.
+#[must_use]
+pub fn load_with_fallback(override_dir: Option<&Path>) -> (Vec<String>, FluentI18n) {
+    let mut locales = embedded_locales();
+    let mut catalogs: HashMap<String, FluentCatalog> = EMBEDDED_I18N_CATALOGS
+        .iter()
+        .map(|(locale, source)| {
+            (
+                locale.to_ascii_lowercase(),
+                FluentCatalog::parse(locale, source),
+            )
+        })
+        .collect();
+
+    if let Some(dir) = override_dir
+        && let Ok(entries) = locale_dirs(dir)
+    {
+        for locale in entries.flatten() {
+            if let Ok(catalog) = FluentCatalog::load(&locale, &dir.join(&locale).join(CATALOG_NAME))
+            {
+                if !locales.iter().any(|existing| existing == &locale) {
+                    locales.push(locale.clone());
+                }
+                catalogs.insert(locale.to_ascii_lowercase(), catalog);
+            }
+        }
+        locales.sort_unstable();
+    }
+
+    (
+        locales,
+        FluentI18n::new(catalogs.into_values()).with_brand_terms(default_brand_terms()),
+    )
+}
+
+/// Discovers locale directories containing `translation.ftl`, sorted by their on-disk names.
+/// An unreadable root yields an empty list.
+#[must_use]
+pub fn available_locales(i18n_dir: &Path) -> Vec<String> {
+    let Ok(entries) = locale_dirs(i18n_dir) else {
+        return Vec::new();
+    };
+    let mut locales: Vec<_> = entries.filter_map(Result::ok).collect();
+    locales.sort_unstable();
+    locales
+}
+
+fn locale_dirs(i18n_dir: &Path) -> io::Result<impl Iterator<Item = io::Result<String>>> {
+    Ok(fs::read_dir(i18n_dir)?.filter_map(|entry| {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(err) => return Some(Err(err)),
+        };
+        if !entry.path().join(CATALOG_NAME).is_file() {
+            return None;
+        }
+        entry.file_name().into_string().ok().map(Ok)
+    }))
+}
+
+#[derive(Clone, Copy)]
+enum Output {
+    Plain,
+    Rich,
+}
+
+impl Output {
+    fn write_text(self, text: &str, out: &mut String) {
+        match self {
+            Self::Plain => out.push_str(text),
+            Self::Rich => rich::escape_into(text, out),
+        }
+    }
+}
+
+struct FormatContext<'data, 'text> {
+    catalogs: &'data FluentI18n,
+    args: &'data [(&'text str, FluentValue<'text>)],
+    output: Output,
+}
+
+impl FormatContext<'_, '_> {
+    fn arg(&self, expression: &str) -> Option<FluentValue<'_>> {
+        let name = expression.strip_prefix('$')?;
+        self.args
+            .iter()
+            .find_map(|(key, value)| (*key == name).then_some(*value))
+    }
+
+    fn write_pattern(&self, mut pattern: &str, locale: &str, depth: usize, out: &mut String) {
+        if depth >= MAX_EXPANSION_DEPTH {
+            out.push_str(pattern);
+            return;
+        }
+        while let Some(start) = pattern.find('{') {
+            out.push_str(&pattern[..start]);
+            pattern = &pattern[start..];
+            let Some(end) = placeable_end(pattern) else {
+                break;
+            };
+            if !self.write_expression(pattern[1..end - 1].trim(), locale, depth + 1, out) {
+                out.push_str(&pattern[..end]);
+            }
+            pattern = &pattern[end..];
+        }
+        out.push_str(pattern);
+    }
+
+    fn write_expression(
+        &self,
+        expression: &str,
+        locale: &str,
+        depth: usize,
+        out: &mut String,
+    ) -> bool {
+        if let Some(quoted) = expression
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+        {
+            write_quoted(quoted, self.output, out);
+        } else if let Some((selector, variants)) = expression.split_once("->") {
+            let Some(variant) = select_variant(variants, self.arg(selector.trim()), locale) else {
+                return false;
+            };
+            self.write_pattern(variant, locale, depth, out);
+        } else if let Some(value) = self.arg(expression) {
+            match value {
+                FluentValue::Text(value) => self.output.write_text(value, out),
+                FluentValue::Number(value) => {
+                    let _ = write!(out, "{value}");
+                }
+            }
+        } else if let Some((pattern, locale)) = reference(expression)
+            .then(|| self.catalogs.lookup(locale, expression))
+            .flatten()
+        {
+            self.write_pattern(pattern, locale, depth, out);
+        } else {
+            return false;
+        }
+        true
+    }
+}
+
+fn write_quoted(mut quoted: &str, output: Output, out: &mut String) {
+    while let Some(start) = quoted.find('\\') {
+        output.write_text(&quoted[..start], out);
+        quoted = &quoted[start..];
+        match quoted.as_bytes().get(1) {
+            Some(b'"' | b'\\') => {
+                out.push(char::from(quoted.as_bytes()[1]));
+                quoted = &quoted[2..];
+            }
+            _ => {
+                out.push('\\');
+                quoted = &quoted[1..];
+            }
+        }
+    }
+    output.write_text(quoted, out);
+}
+
+// Finds a closing brace without treating braces inside quoted Fluent literals as delimiters.
+fn placeable_end(mut text: &str) -> Option<usize> {
+    let len = text.len();
+    let mut depth = 0;
+    while let Some(index) = text.find(['{', '}']) {
+        let opening = text.as_bytes()[index] == b'{';
+        text = &text[index + 1..];
+        if opening {
+            depth += 1;
+            if let Some(literal) = text.trim_start().strip_prefix('"') {
+                let mut escaped = false;
+                let quote = literal.bytes().position(|byte| {
+                    let closing = byte == b'"' && !escaped;
+                    escaped = byte == b'\\' && !escaped;
+                    closing
+                })?;
+                text = &literal[quote + 1..];
+            }
+        } else {
+            depth -= 1;
+            if depth == 0 {
+                return Some(len - text.len());
+            }
+        }
+    }
+    None
+}
+
+struct Marker<'pattern> {
+    start: usize,
+    key: &'pattern str,
+    body: &'pattern str,
+    default: bool,
+}
+
+fn next_variant(pattern: &str, inline: bool) -> Option<Marker<'_>> {
+    let mut rest = pattern;
+    while let Some(index) = rest.find(['{', '[', '*']) {
+        let start = pattern.len() - rest.len() + index;
+        rest = &rest[index..];
+        if rest.starts_with('{') {
+            rest = &rest[placeable_end(rest)?..];
+            continue;
+        }
+        let boundary = if inline {
+            start == 0 || pattern.as_bytes()[start - 1].is_ascii_whitespace()
+        } else {
+            pattern[..start]
+                .bytes()
+                .rev()
+                .find(|byte| !matches!(byte, b' ' | b'\t'))
+                == Some(b'\n')
+        };
+        let (default, marker) = rest
+            .strip_prefix('*')
+            .map_or((false, rest), |marker| (true, marker));
+        if boundary
+            && let Some((key, body)) = marker
+                .strip_prefix('[')
+                .and_then(|variant| variant.split_once(']'))
+            && (identifier(key) || key.parse::<f64>().is_ok_and(f64::is_finite))
+        {
+            return Some(Marker {
+                start,
+                key,
+                body,
+                default,
+            });
+        }
+        rest = &rest[1..];
+    }
+    None
+}
+
+fn select_variant<'pattern>(
+    pattern: &'pattern str,
+    value: Option<FluentValue<'_>>,
+    locale: &str,
+) -> Option<&'pattern str> {
+    let plural = match value {
+        Some(FluentValue::Number(value)) => Some(plural_category(locale, value)),
+        _ => None,
+    };
+    let inline = !pattern.trim_start_matches([' ', '\t']).starts_with('\n');
+    let mut marker = next_variant(pattern, inline)?;
+    let mut category = None;
+    let mut default = None;
+    loop {
+        let next = next_variant(marker.body, inline);
+        let body = next
+            .as_ref()
+            .map_or(marker.body, |next| &marker.body[..next.start])
+            .trim();
+        let exact = match value {
+            Some(FluentValue::Number(value)) => {
+                marker.key.parse().is_ok_and(|key: f64| key == value)
+            }
+            Some(FluentValue::Text(value)) => marker.key == value && identifier(marker.key),
+            None => false,
+        };
+        if exact {
+            return Some(body);
+        }
+        if plural == Some(marker.key) {
+            category = Some(body);
+        }
+        if marker.default {
+            default = Some(body);
+        }
+        let Some(next) = next else {
+            return category.or(default);
+        };
+        marker = next;
+    }
+}
+
+fn plural_category(locale: &str, value: f64) -> &'static str {
+    let language = locale.split('-').next().unwrap_or(locale);
+    let n = value.abs();
+    let whole = n.fract() == 0.0;
+    let last = n % 10.0;
+    let last_two = n % 100.0;
+    match language {
+        "ja" | "ko" | "th" | "vi" | "zh" => "other",
+        "ar" if n == 0.0 => "zero",
+        "ar" if n == 2.0 => "two",
+        "ar" if whole && (3.0..=10.0).contains(&last_two) => "few",
+        "ar" if whole && (11.0..=99.0).contains(&last_two) => "many",
+        "cs" if !whole => "many",
+        "cs" if (2.0..=4.0).contains(&n) => "few",
+        "ru" | "uk" if whole && last == 1.0 && last_two != 11.0 => "one",
+        "ru" | "uk"
+            if whole && (2.0..=4.0).contains(&last) && !(12.0..=14.0).contains(&last_two) =>
+        {
+            "few"
+        }
+        "ru" | "uk" if whole => "many",
+        "pl" if whole
+            && n != 1.0
+            && (2.0..=4.0).contains(&last)
+            && !(12.0..=14.0).contains(&last_two) =>
+        {
+            "few"
+        }
+        "pl" if whole && n != 1.0 => "many",
+        "lt" if last == 1.0 && !(11.0..=19.0).contains(&last_two) => "one",
+        "lt" if whole && (2.0..=9.0).contains(&last) && !(11.0..=19.0).contains(&last_two) => "few",
+        "lt" if !whole => "many",
+        "lt" => "other",
+        "he" if n == 2.0 => "two",
+        "he" if n > 0.0 && n < 1.0 => "one",
+        "fr" | "pt" if n < 2.0 => "one",
+        "es" | "fr" | "it" | "pt" if n != 0.0 && n % 1_000_000.0 == 0.0 => "many",
+        _ if n == 1.0 => "one",
+        _ => "other",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EN: &str = include_str!("../../../assets/i18n/en/translation.ftl");
+    const ZH: &str = include_str!("../../../assets/i18n/zh-Hans/translation.ftl");
+    const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/i18n");
+
+    fn catalogs() -> FluentI18n {
+        FluentI18n::new([
+            FluentCatalog::parse("en", EN),
+            FluentCatalog::parse("zh-Hans", ZH),
+        ])
+        .with_brand_terms(default_brand_terms())
+    }
+
+    #[test]
+    fn discovers_and_loads_shipped_locales() {
+        let root = Path::new(ROOT);
+        let expected = fs::read_dir(root)
+            .unwrap()
+            .filter(|entry| entry.as_ref().unwrap().file_type().unwrap().is_dir())
+            .count();
+        let locales = available_locales(root);
+        assert!(locales.len() >= 30);
+        assert_eq!(locales.len(), expected);
+        assert!(locales.iter().any(|locale| locale == "zh-Hans"));
+        assert!(locales.iter().any(|locale| locale == "en"));
+        let i18n = FluentI18n::load(root).unwrap();
+        assert_eq!(
+            i18n.format(
+                "pl",
+                "settings-general-gesture_control-taps",
+                &[("amount", FluentValue::Number(22.0))]
+            ),
+            "22 stuknięcia"
+        );
+    }
+
+    #[test]
+    fn formats_real_attributes_references_and_fallbacks() {
+        let i18n = catalogs();
+        let port = "settings-osc-vrchat-network-port_in";
+        assert_eq!(
+            i18n.format("en", "settings-osc-vrchat-network-port_in.label", &[]),
+            "Port In"
+        );
+        assert_eq!(
+            i18n.format(
+                "ZH-hans-CN",
+                "settings-osc-vrchat-network-port_in.label",
+                &[]
+            ),
+            "输入端口"
+        );
+        assert_eq!(
+            i18n.format(
+                "zh-Hans",
+                "settings-osc-vrchat-network-port_in.placeholder",
+                &[]
+            ),
+            "输入端口（默认 9001）"
+        );
+        assert_eq!(
+            i18n.format("zh-Hans", port, &[]),
+            port,
+            "catalog entry has attributes but no value"
+        );
+        assert_eq!(
+            i18n.format("zh-Hans", "tracking_checklist-collapse", &[]),
+            "收起检查清单"
+        );
+        let partial = FluentI18n::new([
+            FluentCatalog::parse("en", "only-en = Collapse checklist\n"),
+            FluentCatalog::parse("zh-Hans", "other = 其他\n"),
+        ]);
+        assert_eq!(
+            partial.format("zh-Hans", "only-en", &[]),
+            "Collapse checklist"
+        );
+        assert_eq!(
+            i18n.format("xx-YY", "tracking_checklist-collapse", &[]),
+            "Collapse checklist"
+        );
+        assert_eq!(
+            i18n.format("zh-Hans", "no-such.message", &[]),
+            "no-such.message"
+        );
+        assert_eq!(
+            i18n.format(
+                "zh-Hans",
+                "version_update-title",
+                &[("version", FluentValue::Text("1.2.3"))]
+            ),
+            "新版本可用：1.2.3"
+        );
+        assert_eq!(
+            i18n.format("zh-Hans", "version_update-description", &[]),
+            format!(
+                "点击“更新”将为您下载 {} 安装程序。",
+                dangofbt_host::brand::APP_NAME
+            )
+        );
+        assert_eq!(
+            i18n.format("en", "onboarding-home", &[]),
+            format!("Welcome to {}", dangofbt_host::brand::APP_NAME)
+        );
+        assert_eq!(
+            i18n.format("zh-Hans", "tray-tooltip", &[]),
+            format!("{} 服务器", dangofbt_host::brand::APP_NAME)
+        );
+    }
+
+    #[test]
+    fn selects_real_plural_exact_and_string_variants() {
+        let i18n = catalogs();
+        let taps = "settings-general-gesture_control-taps";
+        assert_eq!(
+            i18n.format("en", taps, &[("amount", FluentValue::Number(1.0))]),
+            "1 tap"
+        );
+        assert_eq!(
+            i18n.format("en", taps, &[("amount", FluentValue::Number(3.0))]),
+            "3 taps"
+        );
+        assert_eq!(
+            i18n.format("zh-Hans", taps, &[("amount", FluentValue::Number(3.0))]),
+            "3次敲击"
+        );
+        assert_eq!(
+            i18n.format(
+                "en",
+                "settings-general-interface-discord_presence-message",
+                &[("amount", FluentValue::Number(0.0))]
+            ),
+            format!("Using {}", dangofbt_host::brand::APP_NAME)
+        );
+        assert_eq!(
+            i18n.format(
+                "zh-Hans",
+                "tracker-infos-magnetometer-status-v1",
+                &[("status", FluentValue::Text("ENABLED"))]
+            ),
+            "已启用"
+        );
+        assert_eq!(
+            i18n.format(
+                "en",
+                "tracker-infos-magnetometer-status-v1",
+                &[("status", FluentValue::Text("OTHER"))]
+            ),
+            "Not supported"
+        );
+        let warning = "settings-utils-advanced-reset_warning";
+        assert_eq!(
+            i18n.format("en", warning, &[("type", FluentValue::Text("gui"))]),
+            "<b>Warning:</b> This will reset your GUI settings to the defaults.\nAre you sure you want to do this?"
+        );
+        assert!(
+            i18n.format("en", warning, &[("type", FluentValue::Text("server"))])
+                .contains("defaults. You will be switched back")
+        );
+    }
+
+    #[test]
+    fn parses_rich_tags_in_the_real_catalog() {
+        let i18n = catalogs();
+        let key = "onboarding-automatic_proportions-error_modal-v2";
+        let spans = i18n.format_rich("en", key, &[]);
+        assert_eq!(spans[0], UiLocaleSpan::Bold("Warning:".into()));
+        assert!(
+            matches!(&spans[1], UiLocaleSpan::Text(text) if text.contains("proportions!\nThis is likely"))
+        );
+        assert_eq!(
+            spans[2],
+            UiLocaleSpan::DocsLink {
+                label: "check the docs".into(),
+                path: None
+            }
+        );
+        assert_eq!(
+            spans[4],
+            UiLocaleSpan::DiscordLink {
+                label: "Discord".into()
+            }
+        );
+        assert_eq!(
+            i18n.format_rich(
+                "en",
+                "version_update-title",
+                &[("version", FluentValue::Text("<b>1.2.3</b> & future"))]
+            ),
+            [UiLocaleSpan::Text(
+                "New version available: <b>1.2.3</b> & future".into()
+            )]
+        );
+        assert_eq!(
+            i18n.format_rich("en", "tips-file_select", &[])[1],
+            UiLocaleSpan::ExternalLink {
+                label: "browse".into(),
+                tag: "u".into()
+            }
+        );
+    }
+
+    #[test]
+    fn nested_selects_prioritize_exact_numbers_and_preserve_empty_strings() {
+        let i18n = FluentI18n::new([FluentCatalog::parse(
+            "en",
+            r#"
+example = { $amount ->
+    [one] one
+    [1] { $mode ->
+        [silent] { "" }
+       *[other] exact
+    }
+   *[other] many
+}
+"#,
+        )]);
+        assert_eq!(
+            i18n.format("en", "example", &[("amount", FluentValue::Number(1.0))]),
+            "exact"
+        );
+        assert_eq!(
+            i18n.format(
+                "en",
+                "example",
+                &[
+                    ("amount", FluentValue::Number(1.0)),
+                    ("mode", FluentValue::Text("silent"))
+                ]
+            ),
+            ""
+        );
+    }
+
+    #[test]
+    fn embedded_catalogs_work_without_on_disk_directory() {
+        let locales = embedded_locales();
+        assert!(locales.iter().any(|l| l == "en"));
+        assert!(locales.iter().any(|l| l == "zh-Hans"));
+
+        let embedded = load_embedded();
+        for key in ["navbar-home", "toolbar-drift_reset", "reset-full"] {
+            assert_ne!(embedded.format("en", key, &[]), key);
+            assert_ne!(embedded.format("zh-Hans", key, &[]), key);
+        }
+
+        let (fallback_locales, fallback_i18n) =
+            load_with_fallback(Some(Path::new("/nonexistent-dangofbt-i18n-dir")));
+        assert_eq!(fallback_locales, locales);
+        assert_ne!(
+            fallback_i18n.format("en", "navbar-home", &[]),
+            "navbar-home"
+        );
+        assert_ne!(
+            fallback_i18n.format("zh-Hans", "navbar-home", &[]),
+            "navbar-home"
+        );
+    }
+
+    #[test]
+    fn with_brand_terms_overrides_catalog_terms_across_locales() {
+        let i18n = FluentI18n::new([
+            FluentCatalog::parse(
+                "en",
+                "-app-name = OldApp\nwelcome = Hello { -app-name } ({ -bundled-driver-name } / { -bindings-provider-name })\n",
+            ),
+            FluentCatalog::parse(
+                "zh-Hans",
+                "-app-name = OldApp\nwelcome = 欢迎使用 { -app-name }（{ -bundled-driver-name } / { -bindings-provider-name }）\n",
+            ),
+        ])
+        .with_brand_terms([
+            ("-app-name", "SolidFBT"),
+            ("-bundled-driver-name", "solidfbt"),
+            ("-bindings-provider-name", "solidfbt-bindings"),
+        ]);
+
+        assert_eq!(
+            i18n.format("en", "welcome", &[]),
+            "Hello SolidFBT (solidfbt / solidfbt-bindings)"
+        );
+        assert_eq!(
+            i18n.format("zh-Hans", "welcome", &[]),
+            "欢迎使用 SolidFBT（solidfbt / solidfbt-bindings）"
+        );
+    }
+
+    #[test]
+    fn all_embedded_locales_cover_all_english_message_keys() {
+        let (_, en_source) = EMBEDDED_I18N_CATALOGS
+            .iter()
+            .find(|(locale, _)| *locale == "en")
+            .expect("en catalog embedded");
+        let en_catalog = FluentCatalog::parse("en", en_source);
+        let en_message_keys: Vec<&str> = en_catalog
+            .patterns
+            .keys()
+            .map(String::as_str)
+            .filter(|key| !key.starts_with('-'))
+            .collect();
+        assert!(!en_message_keys.is_empty());
+
+        for (locale, source) in EMBEDDED_I18N_CATALOGS {
+            if *locale == "en" {
+                continue;
+            }
+            let catalog = FluentCatalog::parse(locale, source);
+            let missing: Vec<&str> = en_message_keys
+                .iter()
+                .copied()
+                .filter(|key| !catalog.patterns.contains_key(*key))
+                .collect();
+            assert!(
+                missing.is_empty(),
+                "locale {locale} is missing {} English message key(s), sample: {:?}",
+                missing.len(),
+                &missing[..missing.len().min(10)]
+            );
+        }
+    }
+
+    #[test]
+    fn empty_stub_entries_fall_back_to_english_without_affecting_neighbors() {
+        let i18n = FluentI18n::new([
+            FluentCatalog::parse(
+                "en",
+                "foo = English fallback\nfield =\n    .label = English label\n    .placeholder = English placeholder\nafter = After English\n",
+            ),
+            FluentCatalog::parse(
+                "ja",
+                "foo =\nfield =\n    .label =\n    .placeholder = 日本語プレースホルダー\nafter = 日本語の続き\n",
+            ),
+        ]);
+
+        assert_eq!(i18n.format("ja", "foo", &[]), "English fallback");
+        assert_eq!(i18n.format("ja", "field.label", &[]), "English label");
+        assert_eq!(
+            i18n.format("ja", "field.placeholder", &[]),
+            "日本語プレースホルダー"
+        );
+        assert_eq!(i18n.format("ja", "after", &[]), "日本語の続き");
+    }
+}

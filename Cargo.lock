@@ -183,6 +183,100 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 
 [[package]]
+name = "dangofbt-bindings-provider"
+version = "0.1.0"
+dependencies = [
+ "dangofbt-domain",
+ "dangofbt-host",
+ "dangofbt-protocol",
+]
+
+[[package]]
+name = "dangofbt-domain"
+version = "0.1.0"
+
+[[package]]
+name = "dangofbt-engine"
+version = "0.1.0"
+dependencies = [
+ "dangofbt-domain",
+ "dangofbt-solver",
+ "dangofbt-state",
+]
+
+[[package]]
+name = "dangofbt-host"
+version = "0.1.0"
+dependencies = [
+ "dangofbt-domain",
+ "dangofbt-engine",
+ "dangofbt-protocol",
+ "dangofbt-solver",
+ "dangofbt-state",
+ "hidapi",
+ "serialport",
+ "socket2",
+ "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "dangofbt-openvr-driver"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "dangofbt-domain",
+ "dangofbt-engine",
+ "dangofbt-host",
+ "dangofbt-protocol",
+ "dangofbt-solver",
+]
+
+[[package]]
+name = "dangofbt-overlay"
+version = "0.1.0"
+dependencies = [
+ "dangofbt-viewport",
+ "gltf",
+ "image-webp",
+ "png",
+ "serde",
+ "serde_json",
+ "windows",
+ "windows-numerics",
+]
+
+[[package]]
+name = "dangofbt-protocol"
+version = "0.1.0"
+dependencies = [
+ "dangofbt-domain",
+]
+
+[[package]]
+name = "dangofbt-solver"
+version = "0.1.0"
+dependencies = [
+ "dangofbt-domain",
+]
+
+[[package]]
+name = "dangofbt-state"
+version = "0.1.0"
+dependencies = [
+ "dangofbt-domain",
+]
+
+[[package]]
+name = "dangofbt-viewport"
+version = "0.1.0"
+dependencies = [
+ "dangofbt-domain",
+ "gltf",
+ "png",
+ "wgpu",
+]
+
+[[package]]
 name = "dispatch2"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -984,100 +1078,6 @@ name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
-
-[[package]]
-name = "slimevr-bindings-provider"
-version = "0.1.0"
-dependencies = [
- "slimevr-domain",
- "slimevr-host",
- "slimevr-protocol",
-]
-
-[[package]]
-name = "slimevr-domain"
-version = "0.1.0"
-
-[[package]]
-name = "slimevr-engine"
-version = "0.1.0"
-dependencies = [
- "slimevr-domain",
- "slimevr-solver",
- "slimevr-state",
-]
-
-[[package]]
-name = "slimevr-host"
-version = "0.1.0"
-dependencies = [
- "hidapi",
- "serialport",
- "slimevr-domain",
- "slimevr-engine",
- "slimevr-protocol",
- "slimevr-solver",
- "slimevr-state",
- "socket2",
- "windows-sys 0.52.0",
-]
-
-[[package]]
-name = "slimevr-openvr-driver"
-version = "0.1.0"
-dependencies = [
- "cc",
- "slimevr-domain",
- "slimevr-engine",
- "slimevr-host",
- "slimevr-protocol",
- "slimevr-solver",
-]
-
-[[package]]
-name = "slimevr-overlay"
-version = "0.1.0"
-dependencies = [
- "gltf",
- "image-webp",
- "png",
- "serde",
- "serde_json",
- "slimevr-viewport",
- "windows",
- "windows-numerics",
-]
-
-[[package]]
-name = "slimevr-protocol"
-version = "0.1.0"
-dependencies = [
- "slimevr-domain",
-]
-
-[[package]]
-name = "slimevr-solver"
-version = "0.1.0"
-dependencies = [
- "slimevr-domain",
-]
-
-[[package]]
-name = "slimevr-state"
-version = "0.1.0"
-dependencies = [
- "slimevr-domain",
-]
-
-[[package]]
-name = "slimevr-viewport"
-version = "0.1.0"
-dependencies = [
- "gltf",
- "png",
- "slimevr-domain",
- "wgpu",
-]
 
 [[package]]
 name = "slotmap"

@@ -4,7 +4,7 @@ import trayIcon from "../../assets/icon.png";
 import type { EngineStore, ResetKind } from "../store";
 import type { Shortcut } from "../pages/settings";
 import { AlertDialog } from "../ui";
-import { resetSoundTypeOf, type SlimeAudioController } from "./audio";
+import { resetSoundTypeOf, type DangoFbtAudioController } from "./audio";
 
 /** Converts SlimeVR keybind token strings (`["CTRL","ALT","SHIFT","Y"]`) into NSH's format (`"ctrl+alt+shift+y"`). */
 export function formatNshShortcut(keys: readonly string[]): string | null {
@@ -92,7 +92,7 @@ export interface ClosePromptState {
 
 export interface DesktopIntegrationOptions {
   store: EngineStore;
-  audio: SlimeAudioController;
+  audio: DangoFbtAudioController;
   getWindow: () => WindowRef | null;
   minimizeToTray: () => boolean;
   trayBehaviorConfigured?: () => boolean;

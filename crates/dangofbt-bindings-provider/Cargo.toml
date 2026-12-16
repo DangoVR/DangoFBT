@@ -1,0 +1,19 @@
+[package]
+name = "dangofbt-bindings-provider"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "dangofbt-bindings-provider"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+dangofbt-domain = { workspace = true }
+dangofbt-protocol = { workspace = true }
+
+[dev-dependencies]
+dangofbt-host = { path = "../dangofbt-host" }

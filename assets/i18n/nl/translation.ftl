@@ -886,7 +886,7 @@ settings-interface-appearance-font = GUI lettertype
 settings-interface-appearance-font-description = Dit past het lettertype aan welke gebruikt wordt binnen het interface
 settings-interface-appearance-font-placeholder = Standaard lettertype
 settings-interface-appearance-font-os_font = Besturingssysteem lettertype
-settings-interface-appearance-font-slime_font = Standaard lettertype
+settings-interface-appearance-font-dangofbt_font = Standaard lettertype
 settings-interface-appearance-font_size = Standaard lettertype grote
 settings-interface-appearance-font_size-description = Dit past het lettertype grote aan voor het gehele interfeace, behalve voor deze instellingen pagina.
 
@@ -1002,7 +1002,7 @@ settings-logs-sources = Bronnen
 settings-logs-module = Module
 settings-logs-module-all = Alle modules
 settings-logs-source-all = Alle
-settings-logs-source-slimevr_server = Server
+settings-logs-source-dangofbt_server = Server
 settings-logs-source-gui = GUI
 settings-logs-source-openvr_driver = OpenVR-driver
 settings-logs-source-bindings_provider = Bindings-provider

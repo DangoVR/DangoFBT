@@ -1,5 +1,5 @@
 import { cleanup, mount, signal, Text, View, windowSize } from "nsh";
-import { NativeI18n } from "slimevr-native";
+import { NativeI18n } from "dangofbt-native";
 import { createEngineStore, createRouter, type UiLocaleSpan } from "../../../store";
 import { MainLayout } from "../../shell";
 import { LogsSettings } from "../DiagnosticsSettings";
@@ -11,7 +11,7 @@ const INITIAL_LOGS: readonly LogEntry[] = [
     id: "1",
     timestamp: "2026-11-28T12:00:01.000Z",
     source: "runtime",
-    origin: "slimevr_server",
+    origin: "dangofbt_server",
     level: "info",
     message: "first-entry",
   },
@@ -27,7 +27,7 @@ const INITIAL_LOGS: readonly LogEntry[] = [
     id: "2",
     timestamp: "2026-11-28T12:00:03.000Z",
     source: "udp",
-    origin: "slimevr_server",
+    origin: "dangofbt_server",
     level: "info",
     message: "third-entry",
   },

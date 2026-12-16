@@ -1,17 +1,17 @@
 import { expect, test } from "nsh/test";
-import { NativeI18n } from "slimevr-native";
+import { NativeI18n } from "dangofbt-native";
 import { formatAndroidTrackingNotification, type AndroidNotificationPermission } from "./androidNotifications";
 import { getPlatformCapabilities } from "./platformCapabilities";
 import { ANDROID_NOTIFICATION_CHECKLIST_ID, readChecklist, setSessionMute } from "../pages/checklist/checklist";
-import { createEngineStore, createRouter, type EngineStore, type SlimeNativeBridge } from "../store";
+import { createEngineStore, createRouter, type EngineStore, type DangoFbtNativeBridge } from "../store";
 
 function createTestStore(locale = "en"): EngineStore {
-  const bridge: SlimeNativeBridge = {
+  const bridge: DangoFbtNativeBridge = {
     onOverview: () => () => {},
     onUiState: () => () => {},
     dispatchCommand: async () => ({ kind: "Applied", acceptedRev: 1 }),
     format: (_loc, key, args) => NativeI18n.format(locale, key, args ?? null),
-    formatRich: (_loc, key, args) => NativeI18n.formatRich(locale, key, args ?? null) as ReturnType<SlimeNativeBridge["formatRich"]>,
+    formatRich: (_loc, key, args) => NativeI18n.formatRich(locale, key, args ?? null) as ReturnType<DangoFbtNativeBridge["formatRich"]>,
     availableLocales: () => NativeI18n.locales(),
   };
   const store = createEngineStore(bridge);

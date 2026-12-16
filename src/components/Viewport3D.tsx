@@ -1,5 +1,5 @@
 import { computed, effect, gpuView, signal, View, type KeyEvent, type MouseEvent, type TouchPoint, type ViewProps } from "nsh";
-import { SoftwareViewport } from "slimevr-native";
+import { SoftwareViewport } from "dangofbt-native";
 import type { Translate } from "../store/types";
 
 export type GuideMotion =
@@ -27,7 +27,7 @@ interface ViewportProps extends Pick<ViewProps, "class" | "testID" | "style"> {
   onAvailability?: (event: Availability) => void;
 }
 
-const GpuViewport = gpuView<{ config: string }, { availability: Availability }>("slimevr.viewport3d", {
+const GpuViewport = gpuView<{ config: string }, { availability: Availability }>("dangofbt.viewport3d", {
   props: ["config"],
   events: ["availability"],
 });

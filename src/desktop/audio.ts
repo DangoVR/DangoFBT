@@ -195,7 +195,7 @@ export function resetSoundTypeOf(reset: ResetKind): ResetSoundType | null {
   }
 }
 
-export interface SlimeAudioController {
+export interface DangoFbtAudioController {
   playResetInit(kind: ResetSoundType): void;
   playResetTick(kind: ResetSoundType, second: number): void;
   playResetEnd(kind: ResetSoundType): void;
@@ -254,7 +254,7 @@ function defaultCueForSlot(slot: CustomSoundSlot): SoundCueKey {
 }
 
 /** Lazy native `Sound` cache honoring `resetSounds`, `resetVolumePercent`, and custom slot overrides. */
-export function createAudioController(settings: AudioFeedbackSettings): SlimeAudioController {
+export function createAudioController(settings: AudioFeedbackSettings): DangoFbtAudioController {
   const soundApi = settings.soundApi ?? Sound;
   const loaded = new Map<string, SoundHandle>();
   const loading = new Map<string, Promise<SoundHandle | null>>();
@@ -445,7 +445,7 @@ export function createAudioController(settings: AudioFeedbackSettings): SlimeAud
  * Emits completion sounds only for incremental authoritative engine resets,
  * ignoring initial baseline hydration and duplicate sequence deliveries.
  */
-export function createResetFeedbackObserver(audio: Pick<SlimeAudioController, "playResetEnd">) {
+export function createResetFeedbackObserver(audio: Pick<DangoFbtAudioController, "playResetEnd">) {
   let lastSeq = 0;
   return (delta: {
     readonly initial: boolean;

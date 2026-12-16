@@ -2,12 +2,12 @@ import { computed, host, mount, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { ChecklistSidebarWidget, createChecklistCollapseState, readChecklist } from "../../pages/checklist";
 import { MainLayout } from "../../pages/shell";
-import { createEngineStore, createRouter, type OverviewDelta, type RouteId, type SlimeNativeBridge } from "../../store";
+import { createEngineStore, createRouter, type OverviewDelta, type RouteId, type DangoFbtNativeBridge } from "../../store";
 
 let deliverOverview: ((delta: OverviewDelta) => void) | null = null;
 let revision = 1;
 
-const bridge: SlimeNativeBridge = {
+const bridge: DangoFbtNativeBridge = {
   onOverview(listener) {
     deliverOverview = listener;
     listener({

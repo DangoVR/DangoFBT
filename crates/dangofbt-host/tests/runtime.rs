@@ -1,0 +1,2823 @@
+use std::fs;
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use dangofbt_domain::{
+    Bone, ChannelIndex, Command, CommandError, CommandReceipt, HardwareTrackerId, IngressEvent,
+    LiveChannel, Point, PoseTime, RawRotation, RawSample, ResetKind, Revision, TrackerHardwareMeta,
+    TrackerIdentity, TransportOrigin, Vector,
+};
+use dangofbt_host::{
+    HostOptions, IngressError, OverviewCadence, RunningServer, TelemetrySample, TelemetryTopic,
+    TopologyUpdate, WIFI_DISCOVERY_WINDOW,
+};
+use dangofbt_protocol::ipc::DESKTOP_IPC_MAX_FRAME_BYTES;
+use dangofbt_protocol::osc::{self, OscArg, OscMessage, OscPacket, oscquery, vrchat};
+use dangofbt_protocol::solarxr::{
+    self, ResetStatus, ResetType, Response, RpcResponse, WireVersion,
+};
+use dangofbt_protocol::udp::{self, Packet};
+use dangofbt_protocol::vmc::{UnityBone, VmcFrame, VmcMessage, VmcTransform};
+use dangofbt_state::{ConfigStore, DevicesConfig, PersistentSnapshot};
+
+const TIMEOUT: Duration = Duration::from_millis(750);
+static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new() -> Self {
+        loop {
+            let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+            let path =
+                std::env::temp_dir().join(format!("dangofbt-host-{}-{id}", std::process::id()));
+            match fs::create_dir(&path) {
+                Ok(()) => return Self(path),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => panic!("cannot create {}: {error}", path.display()),
+            }
+        }
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn options(&self) -> HostOptions {
+        HostOptions {
+            config_dir: self.0.clone(),
+            udp_tracker_port: 0,
+            solarxr_ws_port: None,
+            solarxr_ws_compat_port: None,
+            enable_desktop_ipc: false,
+            enable_hid: false,
+            auto_allow_unknown_udp: true,
+            enable_oscquery: false,
+            bindings_provider_auto_start: true,
+            bind_loopback_only: true,
+        }
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).expect("remove host test configuration");
+    }
+}
+
+fn eventually<T>(description: &str, mut check: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        if let Some(value) = check() {
+            return value;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for {description}"
+        );
+        thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn applies_tracking_commands_publishes_pose_and_flushes_on_shutdown() {
+    let dir = TempDir::new();
+    let server = RunningServer::start(dir.options()).unwrap();
+    let engine = server.handle();
+    let mut overview = engine.subscribe_overview(OverviewCadence::Fast);
+    assert!(overview.poll().unwrap().trackers_upserted.is_empty());
+    let (initial_topology, mut topology) = engine.subscribe_topology();
+    assert!(initial_topology.driver_trackers.is_empty());
+
+    let clean_pose = eventually("an initial pose", || {
+        engine.with_latest_pose(|pose| pose.map(|pose| pose.sequence))
+    });
+    let ingress = server.mint_ingress(TransportOrigin::Driver);
+    let channel = LiveChannel {
+        session: ingress.open_session().unwrap(),
+        channel: ChannelIndex(0),
+    };
+    let id = HardwareTrackerId::Driver {
+        hardware_id: "loopback-tracker".into(),
+    };
+    ingress
+        .push_lifecycle(IngressEvent::TrackerRegistered {
+            channel,
+            identity: TrackerIdentity::Persistent(id.clone()),
+            meta: TrackerHardwareMeta {
+                imu_type: 0,
+                board_type: 0,
+                mcu_type: 0,
+                firmware: "test".into(),
+                intended_role: None,
+                reliable_reference: true,
+                has_mag: false,
+                ..TrackerHardwareMeta::default()
+            },
+        })
+        .unwrap();
+    let at = ingress.now();
+    ingress
+        .try_push_sample(
+            channel,
+            RawSample {
+                captured_at: at,
+                pose_time: PoseTime(at.0),
+                rotation: Some(RawRotation::from_wire_xyzw([
+                    0.0,
+                    0.0,
+                    0.15_f32.sin(),
+                    0.15_f32.cos(),
+                ])),
+                position: Some(Point::new(0.35, 1.55, -0.2)),
+                accel_mps2: None,
+                mag_ut: None,
+            },
+        )
+        .unwrap();
+    let tracker = eventually("tracker overview", || {
+        overview
+            .poll()?
+            .trackers_upserted
+            .first()
+            .map(|row| row.key)
+    });
+    let assign = engine
+        .submit_command(Command::AssignTracker {
+            tracker,
+            epoch: engine.latest_overview().profile_epoch,
+            bone: Some(Bone::Head),
+        })
+        .unwrap();
+    let CommandReceipt::Applied { accepted_rev } = assign.wait_blocking().unwrap() else {
+        panic!("assignment was not applied");
+    };
+    assert!(matches!(
+        engine
+            .submit_command(Command::Reset(ResetKind::Full))
+            .unwrap()
+            .wait_blocking(),
+        Ok(CommandReceipt::Applied { .. })
+    ));
+
+    let assigned = eventually("assigned topology", || match topology.poll()? {
+        TopologyUpdate::Transition(next) if next.active_routes[Bone::Head.index()] == 1 => {
+            Some(next)
+        }
+        _ => None,
+    });
+    let path = dir.path().join("session.bvh");
+    assert!(matches!(
+        engine
+            .submit_command(Command::StartBvhRecording { path: path.clone() })
+            .unwrap()
+            .wait_blocking(),
+        Ok(CommandReceipt::Applied { .. })
+    ));
+    let first = eventually("updated head pose", || {
+        engine.with_latest_pose(|pose| {
+            let pose = pose?;
+            let [x, _, _] = pose.head_position?.0;
+            (pose.sequence > clean_pose
+                && pose.topology_revision >= assigned.topology_revision
+                && (x - 0.35).abs() < 0.01)
+                .then_some(pose.sequence)
+        })
+    });
+    eventually("BVH frames", || {
+        engine.with_latest_pose(|pose| (pose?.sequence >= first + 3).then_some(()))
+    });
+    assert!(matches!(
+        engine
+            .submit_command(Command::StopBvhRecording)
+            .unwrap()
+            .wait_blocking(),
+        Ok(CommandReceipt::Applied { .. })
+    ));
+    let pause = engine
+        .submit_command(Command::SetPauseTracking(true))
+        .unwrap();
+    server.shutdown().unwrap();
+    assert!(matches!(
+        pause.wait_blocking(),
+        Ok(CommandReceipt::Applied { .. })
+    ));
+
+    assert!(matches!(
+        engine.submit_command(Command::Reset(ResetKind::Full)),
+        Err(CommandError::ShuttingDown)
+    ));
+    assert_eq!(ingress.open_session(), Err(IngressError::Closed));
+    assert!(engine.latest_overview().durable_revision >= accepted_rev);
+    let persisted = ConfigStore::new(dir.path()).load().unwrap();
+    assert_eq!(
+        persisted.devices().tracker(&id).unwrap().body_part,
+        Some(Bone::Head)
+    );
+    let bvh = fs::read_to_string(path).unwrap();
+    let count: usize = bvh
+        .lines()
+        .find_map(|line| line.strip_prefix("Frames:"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(count >= 3, "recording only contains {count} frames");
+}
+
+#[test]
+fn edits_settings_and_profiles_without_racing_the_debounced_save() {
+    let dir = TempDir::new();
+    let server = RunningServer::start(dir.options()).unwrap();
+    let engine = server.handle();
+    let submit = |cmd| engine.submit(cmd).unwrap().wait_blocking();
+    let store = ConfigStore::new(dir.path());
+    let setting = |json: &str| Command::SetEngineSetting {
+        key: "smoothingStrength".into(),
+        json: json.into(),
+    };
+    let create = |user, name: &str| Command::CreateProfile {
+        user,
+        name: name.into(),
+    };
+    let delete = |user, name: &str| Command::DeleteProfile {
+        user,
+        name: name.into(),
+    };
+    let mute = |step: &str, muted| Command::SetChecklistMuted {
+        step: step.into(),
+        muted,
+    };
+
+    assert!(matches!(
+        submit(setting("0.7")),
+        Ok(CommandReceipt::Applied { .. })
+    ));
+    assert!(matches!(
+        submit(setting("0.7")),
+        Ok(CommandReceipt::Unchanged { .. })
+    ));
+    assert!(submit(setting("false")).is_err());
+    assert!(submit(mute("FULL_RESET", true)).is_err());
+    assert!(submit(mute("UNASSIGNED_HMD", true)).is_ok());
+    assert!(
+        engine
+            .persistent_snapshot()
+            .settings()
+            .checklist_step_muted("UNASSIGNED_HMD")
+    );
+    assert!(submit(mute("UNASSIGNED_HMD", false)).is_ok());
+    assert!(
+        !engine
+            .persistent_snapshot()
+            .settings()
+            .checklist_step_muted("UNASSIGNED_HMD")
+    );
+    assert!(submit(create(false, "../invalid")).is_err());
+    assert!(submit(create(false, "alternate")).is_ok());
+    assert!(
+        store
+            .list_settings_profiles()
+            .iter()
+            .any(|name| name == "alternate")
+    );
+    assert!(submit(create(false, "alternate")).is_err());
+    assert!(submit(Command::SwitchSettingsProfile("alternate".into())).is_ok());
+    assert_eq!(
+        engine
+            .persistent_snapshot()
+            .settings()
+            .skeleton_ratio("smoothingStrength"),
+        0.15
+    );
+    assert!(submit(delete(false, "alternate")).is_err());
+    assert!(submit(setting("0.42")).is_ok());
+    assert!(submit(Command::SwitchSettingsProfile("default".into())).is_ok());
+    assert_eq!(
+        engine
+            .persistent_snapshot()
+            .settings()
+            .skeleton_ratio("smoothingStrength"),
+        0.7
+    );
+    assert!(submit(delete(false, "alternate")).is_ok());
+    assert!(
+        !store
+            .list_settings_profiles()
+            .iter()
+            .any(|name| name == "alternate")
+    );
+    assert!(submit(Command::SwitchSettingsProfile("alternate".into())).is_err());
+    assert!(submit(create(false, "alternate")).is_ok());
+    assert!(submit(Command::SwitchSettingsProfile("alternate".into())).is_ok());
+    assert_eq!(
+        engine
+            .persistent_snapshot()
+            .settings()
+            .skeleton_ratio("smoothingStrength"),
+        0.15
+    );
+    assert!(submit(create(true, "alternate")).is_ok());
+    assert!(submit(Command::SwitchUserProfile("alternate".into())).is_ok());
+    assert!(submit(Command::SwitchUserProfile("default".into())).is_ok());
+    assert!(submit(delete(true, "alternate")).is_ok());
+    server.shutdown().unwrap();
+    let saved = store.load().unwrap();
+    assert_eq!(saved.global().selected_settings_profile, "alternate");
+    assert_eq!(saved.global().selected_user_profile, "default");
+    assert!(!dir.path().join("user/alternate.json").exists());
+}
+
+#[test]
+fn registers_wifi_tracker_and_replies_on_the_bound_udp_port() {
+    let dir = TempDir::new();
+    let server = RunningServer::start(dir.options()).unwrap();
+    let port = server.udp_local_addr().port();
+    assert_ne!(port, 0);
+    let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    socket.connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    socket.set_read_timeout(Some(TIMEOUT)).unwrap();
+    let mut payload = vec![0; 28];
+    payload[3] = 3; // NODEMCU
+    payload[7] = 8; // board-level IMU fallback
+    payload[11] = 1;
+    payload[27] = 24;
+    payload.extend_from_slice(b"\x04test");
+    payload.extend_from_slice(&[1, 2, 3, 4, 5, 6]);
+    let mut packet = Vec::new();
+    udp::encode_frame(3, 0, &payload, &mut packet);
+    socket.send(&packet).unwrap();
+    let mut reply = [0; 64];
+    let count = socket.recv(&mut reply).unwrap();
+    assert_eq!(&reply[..count], b"\x03Hey OVR =D 5");
+
+    packet.clear();
+    let rotation = [0.0_f32, 0.0, 0.0, 1.0].map(f32::to_be_bytes).concat();
+    udp::encode_frame(1, 1, &rotation, &mut packet);
+    socket.send(&packet).unwrap();
+    packet.clear();
+    udp::encode_frame(0, 2, &[], &mut packet);
+    socket.send(&packet).unwrap();
+    let count = socket.recv(&mut reply).unwrap();
+    assert_eq!(
+        udp::decode(&reply[..count]).unwrap().packet,
+        Packet::Heartbeat
+    );
+    packet.clear();
+    udp::encode_frame(10, 3, &1234_u32.to_be_bytes(), &mut packet);
+    socket.send(&packet).unwrap();
+    let count = socket.recv(&mut reply).unwrap();
+    assert_eq!(
+        udp::decode(&reply[..count]).unwrap().packet,
+        Packet::PingPong(1234)
+    );
+
+    // Sensor-specific IMU info can arrive after the first motion packet opened this channel.
+    packet.clear();
+    udp::encode_frame(15, 4, &[0, 1, 11], &mut packet);
+    socket.send(&packet).unwrap();
+    let engine = server.handle();
+    eventually("UDP sensor in overview", || {
+        engine.latest_overview().trackers.iter().any(|row| {
+            matches!(&row.identity, TrackerIdentity::Persistent(HardwareTrackerId::Udp { device_mac_or_host, sensor_index: 0 }) if device_mac_or_host.as_ref() == "01:02:03:04:05:06")
+                && row.hardware.as_ref().is_some_and(|meta| {
+                    (meta.board_type, meta.mcu_type, meta.imu_type) == (3, 1, 11)
+                        && meta.protocol_version == Some(24) && &*meta.firmware == "test"
+                })
+        }).then_some(())
+    });
+    server.shutdown().unwrap();
+    UdpSocket::bind((Ipv4Addr::LOCALHOST, port)).expect("UDP listener released its port");
+}
+
+#[test]
+fn strict_wifi_pairing_discovery_uses_temporary_windows_and_known_devices() {
+    let dir = TempDir::new();
+    let mut devices = DevicesConfig::default();
+    devices.allow_udp_device("01:23:45:67:89:AB");
+    devices.set_assignment(&"udp:01:23:45:67:89:ac:1".parse().unwrap(), Some(Bone::Hip));
+    devices.set_assignment(
+        &"udp:01:23:45:67:89:ab:17".parse().unwrap(),
+        Some(Bone::LeftFoot),
+    );
+    ConfigStore::new(dir.path())
+        .save(&PersistentSnapshot::from_profiles(
+            Revision(0),
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            devices,
+        ))
+        .unwrap();
+    let server = RunningServer::start(HostOptions {
+        auto_allow_unknown_udp: false,
+        ..dir.options()
+    })
+    .unwrap();
+    let engine = server.handle();
+    let connect = || {
+        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        socket
+            .connect((Ipv4Addr::LOCALHOST, server.udp_local_addr().port()))
+            .unwrap();
+        socket.set_read_timeout(Some(TIMEOUT)).unwrap();
+        socket
+    };
+    let send = |socket: &UdpSocket, last: u8| {
+        let mut payload = [0; 35];
+        payload[27] = 8; // Older Wi-Fi protocol registers sensor zero in the handshake.
+        payload[29..].copy_from_slice(&[0x01, 0x23, 0x45, 0x67, 0x89, last]);
+        let mut packet = Vec::new();
+        udp::encode_frame(3, 0, &payload, &mut packet);
+        socket.send(&packet).unwrap();
+    };
+    let accept = |socket: &UdpSocket, last| {
+        send(socket, last);
+        let mut response = [0; 64];
+        loop {
+            let len = socket.recv(&mut response).unwrap();
+            if len >= 4 && response[..4] == 10u32.to_be_bytes() {
+                // Skip periodic server PingPong probes queued on long-lived sockets.
+                continue;
+            }
+            assert_eq!(&response[..len], b"\x03Hey OVR =D 5");
+            break;
+        }
+    };
+    let mut cursor = 0;
+    let mut check_denied = |socket: &UdpSocket, last| {
+        send(socket, last);
+        let remote = socket.local_addr().unwrap();
+        let mut samples = Vec::new();
+        eventually("Wi-Fi discovery event", || {
+            engine.read_telemetry_ring(&TelemetryTopic::WifiDiscovery, &mut cursor, &mut samples);
+            samples
+                .iter()
+                .any(|sample| {
+                    matches!(
+                        sample,
+                        TelemetrySample::WifiDeviceDiscovered { mac: Some(mac), remote: source, .. }
+                        if *mac == [0x01, 0x23, 0x45, 0x67, 0x89, last] && *source == remote
+                    )
+                })
+                .then_some(())
+        });
+        socket.set_nonblocking(true).unwrap();
+        assert_eq!(
+            socket.recv(&mut [0; 64]).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock,
+        );
+        socket.set_nonblocking(false).unwrap();
+        let id = format!("01:23:45:67:89:{last:02X}");
+        assert!(!engine.latest_overview().trackers.iter().any(|row| {
+            matches!(&row.identity, TrackerIdentity::Persistent(HardwareTrackerId::Udp {
+                device_mac_or_host, ..
+            }) if device_mac_or_host.as_ref() == id)
+        }));
+    };
+
+    accept(&connect(), 0xab);
+    accept(&connect(), 0xac);
+    engine
+        .submit(Command::ForgetWifiDevice {
+            mac_or_host: "01:23:45:67:89:ab".into(),
+        })
+        .unwrap()
+        .wait_blocking()
+        .unwrap();
+    let saved = engine.persistent_snapshot();
+    assert!(
+        !saved
+            .devices()
+            .allowed_udp_devices
+            .contains("01:23:45:67:89:AB")
+    );
+    assert!(
+        !saved
+            .devices()
+            .trackers
+            .contains_key("udp:01:23:45:67:89:ab:17")
+    );
+    assert!(
+        saved
+            .devices()
+            .trackers
+            .contains_key("udp:01:23:45:67:89:ac:1")
+    );
+    eventually("forgotten live Wi-Fi row", || {
+        (!engine.latest_overview().trackers.iter().any(|row| {
+            matches!(&row.identity,
+                TrackerIdentity::Persistent(HardwareTrackerId::Udp { device_mac_or_host, .. })
+                    if device_mac_or_host.eq_ignore_ascii_case("01:23:45:67:89:AB")
+            )
+        }))
+        .then_some(())
+    });
+    check_denied(&connect(), 0xab);
+    let specific = connect();
+    let wildcard = connect();
+    check_denied(&specific, 0xad);
+    engine
+        .allow_wifi_device(Some("01:23:45:67:89:ad"), WIFI_DISCOVERY_WINDOW)
+        .unwrap();
+    accept(&specific, 0xad);
+    check_denied(&wildcard, 0xae);
+    engine
+        .allow_wifi_device(None, WIFI_DISCOVERY_WINDOW)
+        .unwrap();
+    accept(&wildcard, 0xae);
+    eventually("paired Wi-Fi sensor in overview", || {
+        engine
+            .latest_overview()
+            .trackers
+            .iter()
+            .any(|row| {
+                matches!(&row.identity, TrackerIdentity::Persistent(HardwareTrackerId::Udp {
+                device_mac_or_host, sensor_index: 0
+            }) if device_mac_or_host.as_ref() == "01:23:45:67:89:AE")
+            })
+            .then_some(())
+    });
+    engine
+        .allow_wifi_device(Some("01:23:45:67:89:AF"), Duration::MAX)
+        .unwrap();
+    thread::sleep(WIFI_DISCOVERY_WINDOW);
+    let expired = connect();
+    check_denied(&expired, 0xaf);
+    accept(&specific, 0xad); // Established devices still re-handshake after the window.
+    engine
+        .submit(Command::AllowWifiDevice {
+            mac_or_host: "01:23:45:67:89:AF".into(),
+        })
+        .unwrap()
+        .wait_blocking()
+        .unwrap();
+    accept(&expired, 0xaf);
+    server.shutdown().unwrap();
+}
+
+// Generated with Google's FlatBufferBuilder using the 77cabf5 and 00c38a6 layouts.
+const HEARTBEAT_REWRITE: &str = "0c0000000800080000000400080000000400000001000000100000000c001000040000000b000c000c0000001100000000000001080000000400040004000000";
+#[cfg(any(unix, windows))]
+const HEARTBEAT_LEGACY: &str = "0c00000008000800000004000800000004000000010000001000000000000a00100004000b000c000a0000001100000000000001080000000400040004000000";
+const RESET_REWRITE: &str = "0c0000000800080000000400080000000400000001000000100000000c001200040000000b000c000c0000002a000000000000030c00000000000600080007000600000000000001";
+const RESET_LEGACY: &str = "0c00000008000800000004000800000004000000010000001000000000000a00120004000b000c000a0000002a000000000000030c00000000000600080007000600000000000001";
+const POLL_FEED: &str = "0c00000000000600080004000600000004000000010000000c00000008000c00070008000800000000000001080000000400040004000000";
+
+fn wire_fixture(hex: &str) -> Vec<u8> {
+    hex.as_bytes()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u8::from_str_radix(str::from_utf8(pair).unwrap(), 16).unwrap())
+        .collect()
+}
+
+fn seed_solarxr_tracker(server: &RunningServer) {
+    let engine = server.handle();
+    let ingress = server.mint_ingress(TransportOrigin::Driver);
+    let channel = LiveChannel {
+        session: ingress.open_session().unwrap(),
+        channel: ChannelIndex(0),
+    };
+    ingress
+        .push_lifecycle(IngressEvent::TrackerRegistered {
+            channel,
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::Driver {
+                hardware_id: "solarxr-head".into(),
+            }),
+            meta: TrackerHardwareMeta {
+                imu_type: 0,
+                board_type: 0,
+                mcu_type: 0,
+                firmware: "test".into(),
+                intended_role: None,
+                reliable_reference: true,
+                has_mag: false,
+                ..TrackerHardwareMeta::default()
+            },
+        })
+        .unwrap();
+    let at = ingress.now();
+    ingress
+        .try_push_sample(
+            channel,
+            RawSample {
+                captured_at: at,
+                pose_time: PoseTime(at.0),
+                rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0])),
+                position: Some(Point::new(0.35, 1.55, -0.2)),
+                accel_mps2: None,
+                mag_ut: None,
+            },
+        )
+        .unwrap();
+    let tracker = eventually("SolarXR tracker registration", || {
+        engine.latest_overview().trackers.first().map(|row| row.key)
+    });
+    engine
+        .submit_command(Command::AssignTracker {
+            tracker,
+            epoch: engine.latest_overview().profile_epoch,
+            bone: Some(Bone::Head),
+        })
+        .unwrap()
+        .wait_blocking()
+        .unwrap();
+    eventually("assigned tracker pose", || {
+        engine.with_latest_pose(|pose| {
+            let pos = pose?.head_position?;
+            ((pos.0[0] - 0.35).abs() < 1e-3
+                && (pos.0[1] - 1.55).abs() < 1e-3
+                && (pos.0[2] + 0.2).abs() < 1e-3)
+                .then_some(pos)
+        })
+    });
+}
+
+fn assert_heartbeat(payload: &[u8], version: WireVersion) {
+    assert_eq!(
+        solarxr::decode_responses(payload, version).unwrap().rpc,
+        [RpcResponse {
+            reply_to: Some(17),
+            message: Response::Heartbeat
+        }]
+    );
+}
+
+fn assert_reset_and_feed(
+    server: &RunningServer,
+    version: WireVersion,
+    mut exchange: impl FnMut(&[u8]) -> Vec<u8>,
+) {
+    let engine = server.handle();
+    let before = engine.latest_overview().applied_revision;
+    let request = match version {
+        WireVersion::Rewrite => RESET_REWRITE,
+        WireVersion::Legacy => RESET_LEGACY,
+    };
+    let response = exchange(&wire_fixture(request));
+    assert_eq!(
+        solarxr::decode_responses(&response, version).unwrap().rpc,
+        [RpcResponse {
+            reply_to: Some(42),
+            message: Response::Reset {
+                kind: ResetType::Full,
+                status: ResetStatus::Finished,
+                body_parts: &[],
+            },
+        }]
+    );
+    eventually("reset reaching the tracking engine", || {
+        (engine.latest_overview().applied_revision > before).then_some(())
+    });
+
+    let response = exchange(&wire_fixture(POLL_FEED));
+    let bundle = solarxr::decode_responses(&response, version).unwrap();
+    let [feed] = bundle.feeds.as_slice() else {
+        panic!("poll should produce one feed: {bundle:?}");
+    };
+    assert_eq!(feed.index, 0);
+    let [tracker] = feed.trackers.as_slice() else {
+        panic!(
+            "feed should contain the ingress tracker: {:?}",
+            feed.trackers
+        );
+    };
+    assert_eq!(tracker.name, "driver:solarxr-head");
+    assert_eq!(tracker.status, 2);
+    assert_eq!(tracker.assigned_bone, Some(Bone::Head));
+    let head = feed
+        .bones
+        .iter()
+        .find(|bone| bone.bone == Bone::Head)
+        .unwrap();
+    assert_eq!(head.head, tracker.position);
+    assert_eq!(head.rotation, tracker.adjusted_rotation);
+    let position = head.head.unwrap();
+    assert!(position[1] > 1.0, "head should track the positional input");
+    assert!(
+        head.rotation
+            .unwrap()
+            .iter()
+            .any(|component| *component != 0.0)
+    );
+    assert_eq!(head.tail.is_some(), version == WireVersion::Rewrite);
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn desktop_ipc_dispatches_solarxr_and_closes_oversized_streams() {
+    #[cfg(unix)]
+    use std::os::unix::net::UnixStream;
+
+    use dangofbt_protocol::ipc;
+
+    fn read_bundle(client: &mut impl Read) -> Vec<u8> {
+        let mut len = [0; 4];
+        client.read_exact(&mut len).unwrap();
+        let len = u32::from_le_bytes(len) as usize;
+        assert!((4..=DESKTOP_IPC_MAX_FRAME_BYTES).contains(&len));
+        let mut payload = vec![0; len - 4];
+        client.read_exact(&mut payload).unwrap();
+        payload
+    }
+
+    fn assert_closed(client: &mut impl Read, reason: &str) {
+        match client.read(&mut [0]) {
+            Ok(0) => {}
+            #[cfg(windows)]
+            Err(error) if error.kind() == io::ErrorKind::ConnectionReset => {}
+            result => panic!("{reason}: {result:?}"),
+        }
+    }
+
+    // Override the desktop socket directory in a child, leaving both the
+    // user's live desktop socket and this process's environment alone.
+    const IPC_TEST_CHILD: &str = "DANGOFBT_HOST_IPC_TEST_CHILD";
+    if std::env::var_os(IPC_TEST_CHILD).is_none() {
+        let dir = TempDir::new();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "desktop_ipc_dispatches_solarxr_and_closes_oversized_streams",
+                "--nocapture",
+            ])
+            .env(IPC_TEST_CHILD, "1")
+            .env(
+                if cfg!(windows) {
+                    "TEMP"
+                } else {
+                    "XDG_RUNTIME_DIR"
+                },
+                dir.path(),
+            )
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "desktop IPC test subprocess failed:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        return;
+    }
+
+    let dir = TempDir::new();
+    let server = RunningServer::start(HostOptions {
+        enable_desktop_ipc: true,
+        ..dir.options()
+    })
+    .unwrap();
+    let path = server.ipc_path().unwrap().to_owned();
+    assert_eq!(path, dangofbt_host::desktop_ipc_socket_path(dir.path()));
+    #[cfg(unix)]
+    let connect = || {
+        let client = UnixStream::connect(&path).unwrap();
+        client.set_read_timeout(Some(TIMEOUT)).unwrap();
+        client.set_write_timeout(Some(TIMEOUT)).unwrap();
+        client
+    };
+    #[cfg(windows)]
+    let connect = || {
+        let client = dangofbt_host::connect_desktop_ipc(&path).unwrap();
+        client.set_timeout(TIMEOUT).unwrap();
+        client
+    };
+
+    // 1. Legacy SolarXR RPC + DataFeed + oversized frame protection.
+    seed_solarxr_tracker(&server);
+    let mut client = connect();
+    let announce = solarxr::decode_driver_messages(&read_bundle(&mut client)).unwrap();
+    assert_eq!(
+        announce,
+        [solarxr::DecodedDriverOutgoing {
+            reply_to: None,
+            message: solarxr::DecodedDriverMessage::HandshakeAvailable,
+        }]
+    );
+    let mut frames = Vec::new();
+    ipc::encode(b"SlimeVR", &mut frames).unwrap();
+    ipc::encode(&[], &mut frames).unwrap();
+    ipc::encode(
+        &vec![0xab; ipc::DESKTOP_IPC_MAX_FRAME_BYTES - 4],
+        &mut frames,
+    )
+    .unwrap();
+    ipc::encode(&wire_fixture(HEARTBEAT_LEGACY), &mut frames).unwrap();
+    client.write_all(&frames[..2]).unwrap();
+    client.write_all(&frames[2..]).unwrap();
+    assert_heartbeat(&read_bundle(&mut client), WireVersion::Legacy);
+    assert_reset_and_feed(&server, WireVersion::Legacy, |request| {
+        client
+            .write_all(&ipc::frame_prefix(request.len()).unwrap())
+            .unwrap();
+        client.write_all(request).unwrap();
+        read_bundle(&mut client)
+    });
+
+    let mut bad = connect();
+    let _ = read_bundle(&mut bad);
+    bad.write_all(&(ipc::DESKTOP_IPC_MAX_FRAME_BYTES as u32 + 1).to_le_bytes())
+        .unwrap();
+    assert_closed(&mut bad, "oversized frame must close its connection");
+    server.shutdown().unwrap();
+    assert!(!path.exists(), "shutdown must remove the socket path");
+    assert_closed(&mut client, "shutdown must close idle clients");
+
+    // 2. Full SteamVR driver_protocol handshake -> AddTracker -> UpdatePosition -> SkeletonUpdate -> disconnect.
+    let dir2 = TempDir::new();
+    let server2 = RunningServer::start(HostOptions {
+        enable_desktop_ipc: true,
+        ..dir2.options()
+    })
+    .unwrap();
+    let path2 = server2.ipc_path().unwrap().to_owned();
+    assert!(!server2.handle().calibration_status().driver_connected);
+    #[cfg(unix)]
+    let mut driver = {
+        let client = UnixStream::connect(&path2).unwrap();
+        client.set_read_timeout(Some(TIMEOUT)).unwrap();
+        client.set_write_timeout(Some(TIMEOUT)).unwrap();
+        client
+    };
+    #[cfg(windows)]
+    let mut driver = {
+        let client = dangofbt_host::connect_desktop_ipc(&path2).unwrap();
+        client.set_timeout(TIMEOUT).unwrap();
+        client
+    };
+    let driver_announce = solarxr::decode_driver_messages(&read_bundle(&mut driver)).unwrap();
+    assert_eq!(
+        driver_announce,
+        [solarxr::DecodedDriverOutgoing {
+            reply_to: None,
+            message: solarxr::DecodedDriverMessage::HandshakeAvailable,
+        }]
+    );
+    let mask = solarxr::BoneMask {
+        body_part: true,
+        bone_length: true,
+        rotation: true,
+        orientation: true,
+        head_position: true,
+        tail_position: true,
+        linear_velocity: false,
+        angular_velocity: false,
+    };
+    let handshake_req = solarxr::encode_driver_requests(&[solarxr::DriverIncoming {
+        tx_id: Some(11),
+        message: solarxr::DriverRequest::HandshakeRequest {
+            driver_name: "SteamVR",
+            bone_mask: Some(mask),
+            extensions: solarxr::DriverExtensions::NONE,
+        },
+    }]);
+    driver
+        .write_all(&ipc::frame_prefix(handshake_req.len()).unwrap())
+        .unwrap();
+    driver.write_all(&handshake_req).unwrap();
+    let handshake_resp = solarxr::decode_driver_messages(&read_bundle(&mut driver)).unwrap();
+    assert_eq!(
+        handshake_resp,
+        [solarxr::DecodedDriverOutgoing {
+            reply_to: Some(11),
+            message: solarxr::DecodedDriverMessage::HandshakeResponse {
+                status: solarxr::HandshakeStatus::Accepted,
+                extensions: solarxr::DriverExtensions::NONE,
+            },
+        }]
+    );
+    eventually("driver connected", || {
+        server2
+            .handle()
+            .calibration_status()
+            .driver_connected
+            .then_some(())
+    });
+
+    let add_hmd = solarxr::encode_driver_requests(&[solarxr::DriverIncoming {
+        tx_id: Some(12),
+        message: solarxr::DriverRequest::AddTrackerRequest {
+            hardware_identifier: "HMD-001",
+            display_name: Some("Quest 3"),
+            manufacturer: Some("Meta"),
+            body_part: 1,
+        },
+    }]);
+    driver
+        .write_all(&ipc::frame_prefix(add_hmd.len()).unwrap())
+        .unwrap();
+    driver.write_all(&add_hmd).unwrap();
+    let mut hmd_id = 0u16;
+    for _ in 0..8 {
+        let msgs = solarxr::decode_driver_messages(&read_bundle(&mut driver)).unwrap();
+        if let Some(solarxr::DecodedDriverOutgoing {
+            reply_to: Some(12),
+            message:
+                solarxr::DecodedDriverMessage::AddTrackerResponse {
+                    status: solarxr::AddTrackerStatus::Created,
+                    tracker_id,
+                },
+        }) = msgs.into_iter().next()
+        {
+            hmd_id = tracker_id;
+            break;
+        }
+    }
+    assert!(hmd_id > 0, "expected created HMD tracker_id");
+
+    let pose_update = solarxr::encode_driver_requests(&[
+        solarxr::DriverIncoming {
+            tx_id: None,
+            message: solarxr::DriverRequest::UpdateTrackerStatus {
+                tracker_id: hmd_id,
+                status: 2,
+            },
+        },
+        solarxr::DriverIncoming {
+            tx_id: None,
+            message: solarxr::DriverRequest::UpdateTrackerPosition {
+                tracker_id: hmd_id,
+                rotation: Some([0.0, 0.0, 0.0, 1.0]),
+                position: Some([0.0, 1.65, 0.0]),
+                angular_velocity: None,
+                linear_velocity: None,
+                sample: None,
+            },
+        },
+    ]);
+    driver
+        .write_all(&ipc::frame_prefix(pose_update.len()).unwrap())
+        .unwrap();
+    driver.write_all(&pose_update).unwrap();
+    let mut saw_skeleton = false;
+    for _ in 0..20 {
+        let msgs = solarxr::decode_driver_messages(&read_bundle(&mut driver)).unwrap();
+        if msgs.iter().any(|m| {
+            matches!(
+                &m.message,
+                solarxr::DecodedDriverMessage::SkeletonUpdate { bones, .. }
+                    if bones.iter().any(|b| b.bone == Bone::Head)
+            )
+        }) {
+            saw_skeleton = true;
+            break;
+        }
+    }
+    assert!(saw_skeleton, "driver must receive SkeletonUpdate");
+    drop(driver);
+    eventually("driver disconnected", || {
+        (!server2.handle().calibration_status().driver_connected).then_some(())
+    });
+    server2.shutdown().unwrap();
+}
+
+#[test]
+fn vrchat_and_vmc_ingress_produce_udp_pose_output() {
+    let dir = TempDir::new();
+    let mut server = RunningServer::start(dir.options()).unwrap();
+    let vrc = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let vmc = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    vrc.set_read_timeout(Some(TIMEOUT)).unwrap();
+    vmc.set_read_timeout(Some(TIMEOUT)).unwrap();
+    let from = (Ipv4Addr::LOCALHOST, 0).into();
+    let vrc_in = server
+        .start_vrchat_osc(from, vrc.local_addr().unwrap())
+        .unwrap();
+    let vmc_in = server.start_vmc(from, vmc.local_addr().unwrap()).unwrap();
+    let mut input = Vec::new();
+    osc::encode(
+        &OscPacket::Message(OscMessage {
+            address: "/tracking/vrsystem/head/pose".into(),
+            args: [0.2, 1.6, 0.1, 0.0, 0.0, 0.0].map(OscArg::Float).into(),
+        }),
+        &mut input,
+    )
+    .unwrap();
+    vrc.send_to(&input, vrc_in).unwrap();
+    input.clear();
+    VmcMessage::Bone {
+        bone: UnityBone::Hips,
+        transform: VmcTransform {
+            position: Vector::new(0.2, 0.9, -0.1),
+            ..VmcTransform::IDENTITY
+        },
+    }
+    .encode(&mut input)
+    .unwrap();
+    vmc.send_to(&input, vmc_in).unwrap();
+
+    let engine = server.handle();
+    eventually("both bridge inputs", || {
+        let state = engine.latest_overview();
+        [Bone::Head, Bone::Hip]
+            .iter()
+            .all(|&bone| {
+                state
+                    .trackers
+                    .iter()
+                    .any(|row| row.assigned_bone == Some(bone))
+            })
+            .then_some(())
+    });
+    let mut response = [0; 8192];
+    let count = vrc.recv(&mut response).unwrap();
+    assert!(matches!(
+        osc::decode(&response[..count]).unwrap(),
+        OscPacket::Bundle(_)
+    ));
+    let mut frame = VmcFrame::new();
+    let deadline = Instant::now() + TIMEOUT;
+    while frame.bone(UnityBone::Hips).is_none() {
+        let count = vmc.recv(&mut response).unwrap();
+        frame.decode(&response[..count]).unwrap();
+        assert!(Instant::now() < deadline, "VMC did not publish routed hips");
+    }
+    server.shutdown().unwrap();
+}
+
+fn connect_tcp(addr: SocketAddr) -> TcpStream {
+    let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, addr.port())).unwrap();
+    stream.set_read_timeout(Some(TIMEOUT)).unwrap();
+    stream.set_write_timeout(Some(TIMEOUT)).unwrap();
+    stream
+}
+
+#[test]
+fn solarxr_websocket_dispatches_binary_bundles_pongs_and_enforces_limits() {
+    const UPGRADE: &[u8] = b"GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n\
+        Connection: keep-alive, Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+        Sec-WebSocket-Version: 13\r\n\r\n";
+    const MASK: [u8; 4] = [0x37, 0xfa, 0x21, 0x3d];
+
+    fn append_masked(out: &mut Vec<u8>, opcode: u8, payload: &[u8]) {
+        let len = payload.len();
+        out.push(opcode);
+        match len {
+            0..=125 => out.push(0x80 | len as u8),
+            126..=65_535 => {
+                out.push(0xfe);
+                out.extend_from_slice(&(len as u16).to_be_bytes());
+            }
+            _ => {
+                out.push(0xff);
+                out.extend_from_slice(&(len as u64).to_be_bytes());
+            }
+        }
+        out.extend_from_slice(&MASK);
+        out.extend(
+            payload
+                .iter()
+                .enumerate()
+                .map(|(i, byte)| byte ^ MASK[i % 4]),
+        );
+    }
+
+    fn read_upgrade(stream: TcpStream) -> BufReader<TcpStream> {
+        let mut stream = BufReader::new(stream);
+        let mut response = String::new();
+        loop {
+            let start = response.len();
+            assert_ne!(stream.read_line(&mut response).unwrap(), 0);
+            if &response[start..] == "\r\n" {
+                break;
+            }
+        }
+        assert!(response.starts_with("HTTP/1.1 101 Switching Protocols\r\n"));
+        assert!(response.contains("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n"));
+        stream
+    }
+
+    fn read_frame(stream: &mut BufReader<TcpStream>, opcode: u8) -> Vec<u8> {
+        let mut header = [0; 2];
+        stream.read_exact(&mut header).unwrap();
+        assert_eq!(header[0], 0x80 | opcode);
+        let len = match header[1] {
+            len @ 0..=125 => u64::from(len),
+            126 => {
+                let mut len = [0; 2];
+                stream.read_exact(&mut len).unwrap();
+                u64::from(u16::from_be_bytes(len))
+            }
+            127 => {
+                let mut len = [0; 8];
+                stream.read_exact(&mut len).unwrap();
+                u64::from_be_bytes(len)
+            }
+            other => panic!("invalid unmasked WebSocket length indicator: {other}"),
+        };
+        assert!(len <= DESKTOP_IPC_MAX_FRAME_BYTES as u64);
+        let mut data = vec![0; len as usize];
+        stream.read_exact(&mut data).unwrap();
+        data
+    }
+
+    let dir = TempDir::new();
+    let server = RunningServer::start(HostOptions {
+        solarxr_ws_port: Some(0),
+        ..dir.options()
+    })
+    .unwrap();
+    seed_solarxr_tracker(&server);
+    let addr = server.solarxr_ws_addr().unwrap();
+    assert_ne!(addr.port(), 0);
+    let mut stream = connect_tcp(addr);
+    let heartbeat = wire_fixture(HEARTBEAT_REWRITE);
+    let mut request = UPGRADE.to_vec();
+    append_masked(&mut request, 0x82, &heartbeat);
+    stream.write_all(&request).unwrap();
+    let mut stream = read_upgrade(stream);
+    assert_heartbeat(&read_frame(&mut stream, 0x2), WireVersion::Rewrite);
+
+    request.clear();
+    append_masked(&mut request, 0x02, &heartbeat[..6]);
+    append_masked(&mut request, 0x89, b"ping");
+    append_masked(&mut request, 0x80, &heartbeat[6..]);
+    stream.get_mut().write_all(&request).unwrap();
+    assert_eq!(read_frame(&mut stream, 0xa), b"ping");
+    assert_heartbeat(&read_frame(&mut stream, 0x2), WireVersion::Rewrite);
+    assert_reset_and_feed(&server, WireVersion::Rewrite, |payload| {
+        request.clear();
+        append_masked(&mut request, 0x82, payload);
+        stream.get_mut().write_all(&request).unwrap();
+        read_frame(&mut stream, 0x2)
+    });
+    for len in [126, DESKTOP_IPC_MAX_FRAME_BYTES] {
+        let payload = vec![0x5a; len];
+        request.clear();
+        append_masked(&mut request, 0x82, &payload);
+        append_masked(&mut request, 0x89, b"still open");
+        stream.get_mut().write_all(&request).unwrap();
+        assert_eq!(read_frame(&mut stream, 0xa), b"still open");
+    }
+
+    let mut oversized = connect_tcp(addr);
+    oversized.write_all(UPGRADE).unwrap();
+    let mut oversized = read_upgrade(oversized);
+    oversized.get_mut().write_all(&[0x82, 0xff]).unwrap();
+    oversized
+        .get_mut()
+        .write_all(&(DESKTOP_IPC_MAX_FRAME_BYTES as u64 + 1).to_be_bytes())
+        .unwrap();
+    assert_eq!(read_frame(&mut oversized, 0x8), 1009_u16.to_be_bytes());
+
+    let mut close = connect_tcp(addr);
+    close.write_all(UPGRADE).unwrap();
+    let mut close = read_upgrade(close);
+    request.clear();
+    append_masked(&mut request, 0x88, &1000_u16.to_be_bytes());
+    close.get_mut().write_all(&request).unwrap();
+    assert_eq!(read_frame(&mut close, 0x8), 1000_u16.to_be_bytes());
+    assert_eq!(close.read(&mut [0]).unwrap(), 0);
+
+    server.shutdown().unwrap();
+    assert_eq!(
+        stream.read(&mut [0]).unwrap(),
+        0,
+        "shutdown left a WebSocket open"
+    );
+}
+
+#[test]
+fn oscquery_serves_protocol_host_info_and_node_tree() {
+    let dir = TempDir::new();
+    let server = RunningServer::start(HostOptions {
+        enable_oscquery: true,
+        ..dir.options()
+    })
+    .unwrap();
+    let engine = server.handle();
+    let address = server.oscquery_addr().unwrap();
+    let osc_port = engine.vrchat_osc_status().input_port.unwrap();
+    assert_ne!(address.port(), 0);
+    let get = |path| {
+        let mut stream = connect_tcp(address);
+        write!(stream, "GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        let (header, body) = response.split_once("\r\n\r\n").unwrap();
+        assert!(header.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(header.contains("\r\nContent-Type: application/json\r\n"));
+        assert!(header.contains(&format!("\r\nContent-Length: {}\r\n", body.len())));
+        body.to_owned()
+    };
+    assert_eq!(
+        get(oscquery::HOST_INFO_PATH),
+        oscquery::HostInfo::new(dangofbt_host::brand::APP_NAME, "127.0.0.1", osc_port).to_json(),
+    );
+    let tree = get("/");
+    assert!(tree.starts_with(r#"{"FULL_PATH":"/","ACCESS":0,"CONTENTS":{"#));
+    assert!(
+        tree.contains(r#""FULL_PATH":"/tracking/vrsystem/head/pose","ACCESS":2,"TYPE":"ffffff""#)
+    );
+
+    let osc_client = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let mut packet = Vec::new();
+    osc::encode(
+        &OscPacket::Message(OscMessage {
+            address: vrchat::HEAD_POSITION_PATH.into(),
+            args: [0.2, 1.6, 0.1].map(OscArg::Float).into(),
+        }),
+        &mut packet,
+    )
+    .unwrap();
+    osc_client
+        .send_to(&packet, (Ipv4Addr::LOCALHOST, osc_port))
+        .unwrap();
+    eventually("pose on advertised VRChat input", || {
+        engine
+            .latest_overview()
+            .trackers
+            .iter()
+            .any(|row| row.assigned_bone == Some(Bone::Head))
+            .then_some(())
+    });
+    let status = engine.vrchat_osc_status();
+    assert_eq!(status.output_state, "idle");
+    assert_eq!(status.last_frame_sent_elapsed_ms, None);
+    server.shutdown().unwrap();
+}
+
+#[test]
+fn vrchat_avatar_info_uses_advertised_input_without_tracking_or_reset_output() {
+    let dir = TempDir::new();
+    let server = RunningServer::start(dir.options()).unwrap();
+    let engine = server.handle();
+    let set = |key: &str, value: &str| {
+        engine
+            .submit(Command::SetEngineSetting {
+                key: key.into(),
+                json: value.into(),
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+    };
+    let initial = engine.vrchat_osc_status();
+    assert!(initial.enabled && initial.input_port.is_some());
+    assert!(server.oscquery_addr().unwrap().ip().is_loopback());
+    assert!(engine.local_ip().is_none());
+    set("vrcAvatarInfo", "false");
+    eventually("default listener stopped", || {
+        server.oscquery_addr().is_none().then_some(())
+    });
+    let busy = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let busy_port = busy.local_addr().unwrap().port();
+    set("vrcPortIn", &busy_port.to_string());
+    set("vrcAvatarInfo", "true");
+    let (http, fallback_port) = eventually("auto OSCQuery ephemeral fallback", || {
+        Some((
+            server.oscquery_addr()?,
+            engine.vrchat_osc_status().input_port?,
+        ))
+    });
+    assert_ne!(fallback_port, busy_port);
+    let mut stream = connect_tcp(http);
+    write!(
+        stream,
+        "GET {} HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        oscquery::HOST_INFO_PATH
+    )
+    .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    assert!(
+        response.ends_with(
+            &oscquery::HostInfo::new(dangofbt_host::brand::APP_NAME, "127.0.0.1", fallback_port)
+                .to_json()
+        )
+    );
+    set("vrcAvatarInfo", "false");
+    eventually("release the fallback port", || {
+        engine
+            .vrchat_osc_status()
+            .input_port
+            .is_none()
+            .then_some(())
+    });
+    set("vrcEnabled", "true");
+    eventually("tracking uses a free port too", || {
+        (engine.vrchat_osc_status().input_port? != busy_port).then_some(())
+    });
+    set("vrcOscQuery", "false");
+    eventually("manual OSC respects occupied port", || {
+        engine.vrchat_osc_status().input_error
+    });
+    set("vrcEnabled", "false");
+    set("vrcAvatarInfo", "true");
+    let client = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let output = client.local_addr().unwrap();
+    set("vrcPortOut", &output.port().to_string());
+    let input = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    set("vrcPortIn", &input.port().to_string());
+    eventually("manual OSC listener", || {
+        (engine.vrchat_osc_status().input_port == Some(input.port())).then_some(())
+    });
+
+    let message = |path: &str, args| {
+        OscPacket::Message(OscMessage {
+            address: path.into(),
+            args,
+        })
+    };
+    let change = |id: &str| message("/avatar/change", vec![OscArg::String(id.into())]);
+    let height = message("/avatar/eyeheight", vec![OscArg::Float(1.54)]);
+    let head = message(vrchat::HEAD_POSITION_PATH, vec![OscArg::Float(1.0); 3]);
+    let headset = message(
+        "/tracking/vrsystem/head/pose",
+        [0.25, 1.68, -0.5, 0.0, 0.0, 0.0]
+            .map(OscArg::Float)
+            .to_vec(),
+    );
+    let left = message(
+        "/tracking/vrsystem/leftwrist/pose",
+        vec![OscArg::Float(1.0); 6],
+    );
+    let right = message(
+        "/tracking/vrsystem/rightwrist/pose",
+        [1.25, 1.5, 0.5, 0.0, 0.0, 0.0].map(OscArg::Float).to_vec(),
+    );
+    let bundle = |contents| {
+        OscPacket::Bundle(osc::OscBundle {
+            timetag: 1,
+            contents,
+        })
+    };
+    let send = |packet: OscPacket| {
+        let mut bytes = Vec::new();
+        osc::encode(&packet, &mut bytes).unwrap();
+        client.send_to(&bytes, input).unwrap();
+    };
+    send(bundle(vec![
+        head.clone(),
+        bundle(vec![height.clone(), change("avtr_A"), left.clone()]),
+        headset.clone(),
+        right.clone(),
+    ]));
+    eventually("avatar bundle", || {
+        let status = engine.vrchat_osc_status();
+        (status.avatar_id.as_deref() == Some("avtr_A")
+            && status.avatar_eye_height_m == Some(1.54)
+            && status.headset_height_m == Some(1.68)
+            && status
+                .wrist_distance_m
+                .is_some_and(|d| (d - 0.75).abs() < 1e-6))
+        .then_some(())
+    });
+    engine
+        .submit(Command::Reset(ResetKind::Full))
+        .unwrap()
+        .wait_blocking()
+        .unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_millis(100)))
+        .unwrap();
+    let err = client.recv(&mut [0; 8192]).unwrap_err();
+    assert!(matches!(
+        err.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+    ));
+    let status = engine.vrchat_osc_status();
+    assert!(status.last_input_elapsed_ms.is_some());
+    assert_eq!(
+        status.tracking_data_state,
+        dangofbt_host::VrchatOscTrackingDataState::Unknown
+    );
+    assert_eq!(status.output_state, "idle");
+    assert_eq!(status.last_frame_sent_elapsed_ms, None);
+    assert!(engine.latest_overview().trackers.is_empty());
+
+    send(change("avtr_B"));
+    eventually("new avatar without old height", || {
+        let status = engine.vrchat_osc_status();
+        (status.avatar_id.as_deref() == Some("avtr_B")
+            && status.avatar_eye_height_m.is_none()
+            && status.headset_height_m.is_none()
+            && status.wrist_distance_m.is_none())
+        .then_some(())
+    });
+    send(height);
+    eventually("updated avatar height", || {
+        engine.vrchat_osc_status().avatar_eye_height_m
+    });
+    set("vrcEnabled", "true");
+    eventually("tracking with unchanged avatar", || {
+        let status = engine.vrchat_osc_status();
+        (status.output_port == Some(output.port())
+            && status.last_input_elapsed_ms.is_none()
+            && status.avatar_id.as_deref() == Some("avtr_B")
+            && status.avatar_eye_height_m == Some(1.54))
+        .then_some(())
+    });
+    send(head);
+    send(left);
+    send(right);
+    eventually("tracking with separate wrist packets", || {
+        let status = engine.vrchat_osc_status();
+        (status.last_tracking_elapsed_ms.is_some()
+            && status.avatar_id.as_deref() == Some("avtr_B")
+            && status.avatar_eye_height_m == Some(1.54)
+            && status.headset_height_m.is_none()
+            && status
+                .wrist_distance_m
+                .is_some_and(|d| (d - 0.75).abs() < 1e-6))
+        .then_some(())
+    });
+    send(headset);
+    eventually("headset height with tracking enabled", || {
+        (engine.vrchat_osc_status().headset_height_m == Some(1.68)).then_some(())
+    });
+    set("vrcEnabled", "false");
+    eventually("avatar survives tracking stop", || {
+        let status = engine.vrchat_osc_status();
+        (status.input_port == Some(input.port())
+            && status.last_input_elapsed_ms.is_none()
+            && status.avatar_id.as_deref() == Some("avtr_B")
+            && status.avatar_eye_height_m == Some(1.54)
+            && engine.latest_overview().trackers.is_empty())
+        .then_some(())
+    });
+    set("vrcAvatarInfo", "false");
+    eventually("info bridge released", || {
+        (engine.vrchat_osc_status().input_port.is_none() && server.oscquery_addr().is_none())
+            .then_some(())
+    });
+    set("vrcAvatarInfo", "true");
+    eventually("info bridge restarted", || {
+        engine.vrchat_osc_status().input_port
+    });
+    let status = engine.vrchat_osc_status();
+    assert_eq!(status.avatar_id, None);
+    assert_eq!(status.avatar_eye_height_m, None);
+    assert_eq!(status.headset_height_m, None);
+    assert_eq!(status.wrist_distance_m, None);
+    server.shutdown().unwrap();
+}
+
+#[test]
+fn settings_rebind_vrchat_and_stop_its_advertisement_and_input_sessions() {
+    let dir = TempDir::new();
+    let server = RunningServer::start(dir.options()).unwrap();
+    let engine = server.handle();
+    let set = |key: &str, value: String| {
+        engine
+            .submit(Command::SetEngineSetting {
+                key: key.into(),
+                json: value.into(),
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+    };
+    set("vrcAvatarInfo", "false".into());
+    eventually("avatar listener stopped", || {
+        server.oscquery_addr().is_none().then_some(())
+    });
+    let socket = || UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let busy = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let output = socket();
+    let input = socket().local_addr().unwrap();
+    set("vrcPortIn", input.port().to_string());
+    set(
+        "vrcPortOut",
+        output.local_addr().unwrap().port().to_string(),
+    );
+    set("vrcEnabled", "true".into());
+    eventually("dynamic OSCQuery", || server.oscquery_addr());
+    let mut packet = Vec::new();
+    osc::encode(
+        &OscPacket::Message(OscMessage {
+            address: vrchat::HEAD_POSITION_PATH.into(),
+            args: [0.2, 1.6, 0.1].map(OscArg::Float).into(),
+        }),
+        &mut packet,
+    )
+    .unwrap();
+    let track_head = || {
+        eventually("VRChat input session", || {
+            output.send_to(&packet, input).unwrap();
+            engine
+                .overview_snapshot()
+                .trackers
+                .iter()
+                .any(|row| row.assigned_bone == Some(Bone::Head))
+                .then_some(())
+        })
+    };
+    track_head();
+
+    let busy_port = busy.local_addr().unwrap().port();
+    set("vrcPortIn", busy_port.to_string());
+    let fallback = eventually("auto tracking releases peers and finds a free port", || {
+        let status = engine.vrchat_osc_status();
+        let port = status.input_port?;
+        (port != busy_port
+            && status.last_input_elapsed_ms.is_none()
+            && engine.overview_snapshot().trackers.is_empty()
+            && server.oscquery_addr().is_some())
+        .then_some(port)
+    });
+    output
+        .send_to(&packet, (Ipv4Addr::LOCALHOST, fallback))
+        .unwrap();
+    eventually("tracking on advertised fallback", || {
+        engine.vrchat_osc_status().last_tracking_elapsed_ms
+    });
+
+    set("vrcOscQuery", "false".into());
+    eventually(
+        "manual binding fails and stops advertisement and tracking",
+        || {
+            (server.oscquery_addr().is_none()
+                && engine.vrchat_osc_status().input_error.is_some()
+                && engine.overview_snapshot().trackers.is_empty())
+            .then_some(())
+        },
+    );
+    set("vrcPortIn", input.port().to_string());
+    eventually(
+        "manual network keeps OSCQuery advertising with manual target",
+        || {
+            let status = engine.vrchat_osc_status();
+            (server.oscquery_addr().is_some()
+                && status.target_source == "manual"
+                && status.oscquery_state == "disabled"
+                && status.discovered_targets.is_empty())
+            .then_some(())
+        },
+    );
+    track_head();
+    set("vrcEnabled", "false".into());
+    eventually("disabled bridge stops OSCQuery", || {
+        server.oscquery_addr().is_none().then_some(())
+    });
+    eventually("disabled bridge releases input", || {
+        UdpSocket::bind(input).ok()
+    });
+    eventually("disabled bridge closes sessions", || {
+        engine.overview_snapshot().trackers.is_empty().then_some(())
+    });
+    set("vrcEnabled", "true".into());
+    track_head();
+    server.shutdown().unwrap();
+    UdpSocket::bind(input).expect("shutdown releases dynamic listener");
+}
+
+#[test]
+fn driver_ipc_filters_inactive_phantom_handl_suppresses_burst_accel_spikes_and_omits_fake_voltage()
+{
+    use dangofbt_protocol::ipc::{self, FrameDecoder};
+
+    const IPC_TEST_CHILD: &str = "DANGOFBT_HOST_DRIVER_IPC_TEST_CHILD";
+    if std::env::var_os(IPC_TEST_CHILD).is_none() {
+        let dir = TempDir::new();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "driver_ipc_filters_inactive_phantom_handl_suppresses_burst_accel_spikes_and_omits_fake_voltage",
+                "--nocapture",
+            ])
+            .env(IPC_TEST_CHILD, "1")
+            .env(
+                if cfg!(windows) {
+                    "TEMP"
+                } else {
+                    "XDG_RUNTIME_DIR"
+                },
+                dir.path(),
+            )
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "driver IPC test subprocess failed:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        return;
+    }
+
+    let dir = TempDir::new();
+    let server = RunningServer::start(HostOptions {
+        enable_desktop_ipc: true,
+        ..dir.options()
+    })
+    .unwrap();
+    let ipc_path = server.ipc_path().unwrap().to_owned();
+
+    let read_bundle = |stream: &mut dyn Read| -> Vec<u8> {
+        let mut decoder = FrameDecoder::new();
+        let mut buf = [0u8; 4096];
+        let mut out = None;
+        let deadline = Instant::now() + TIMEOUT;
+        while out.is_none() {
+            assert!(Instant::now() < deadline, "timed out reading IPC frame");
+            match stream.read(&mut buf) {
+                Ok(n) if n > 0 => {
+                    decoder
+                        .push(&buf[..n], |payload| {
+                            if out.is_none() {
+                                out = Some(payload.to_vec());
+                            }
+                        })
+                        .unwrap();
+                }
+                Ok(_) => panic!("unexpected EOF on IPC stream"),
+                Err(e)
+                    if e.kind() == io::ErrorKind::WouldBlock
+                        || e.kind() == io::ErrorKind::TimedOut => {}
+                Err(e) => panic!("IPC read error: {e}"),
+            }
+        }
+        out.unwrap()
+    };
+
+    #[cfg(unix)]
+    let mut driver = {
+        let s = std::os::unix::net::UnixStream::connect(&ipc_path).unwrap();
+        s.set_read_timeout(Some(TIMEOUT)).unwrap();
+        s.set_write_timeout(Some(TIMEOUT)).unwrap();
+        s
+    };
+    #[cfg(windows)]
+    let mut driver = {
+        let s = dangofbt_host::connect_desktop_ipc(&ipc_path).unwrap();
+        s.set_timeout(TIMEOUT).unwrap();
+        s
+    };
+
+    // Wait for HandshakeAvailable and complete handshake.
+    let _ = solarxr::decode_driver_messages(&read_bundle(&mut driver)).unwrap();
+    let handshake = solarxr::encode_driver_requests(&[solarxr::DriverIncoming {
+        tx_id: Some(1),
+        message: solarxr::DriverRequest::HandshakeRequest {
+            driver_name: "SteamVR",
+            bone_mask: None,
+            extensions: solarxr::DriverExtensions::NONE,
+        },
+    }]);
+    driver
+        .write_all(&ipc::frame_prefix(handshake.len()).unwrap())
+        .unwrap();
+    driver.write_all(&handshake).unwrap();
+    let _ = solarxr::decode_driver_messages(&read_bundle(&mut driver)).unwrap();
+
+    // Register Quest 3 HMD, Left Controller, inactive Virtual Desktop `HANDL` (which never
+    // sends UpdateTrackerStatus(OK) or poses), and SlimeVR's own virtual tracker `human://LEFT_HAND`.
+    let add_batch = solarxr::encode_driver_requests(&[
+        solarxr::DriverIncoming {
+            tx_id: Some(10),
+            message: solarxr::DriverRequest::AddTrackerRequest {
+                hardware_identifier: "1PASH5D1P17365",
+                display_name: Some("Meta Quest 3"),
+                manufacturer: Some("Oculus"),
+                body_part: 1,
+            },
+        },
+        solarxr::DriverIncoming {
+            tx_id: Some(11),
+            message: solarxr::DriverRequest::AddTrackerRequest {
+                hardware_identifier: "1PASH5D1P17365_Controller_Left",
+                display_name: Some("Meta Quest 3 (Left Controller)"),
+                manufacturer: Some("Oculus"),
+                body_part: 18,
+            },
+        },
+        solarxr::DriverIncoming {
+            tx_id: Some(12),
+            message: solarxr::DriverRequest::AddTrackerRequest {
+                hardware_identifier: "HANDL",
+                display_name: Some("Hand Left"),
+                manufacturer: Some("Virtual Desktop"),
+                body_part: 18,
+            },
+        },
+        solarxr::DriverIncoming {
+            tx_id: Some(13),
+            message: solarxr::DriverRequest::AddTrackerRequest {
+                hardware_identifier: "human://LEFT_HAND",
+                display_name: Some("SlimeVR Virtual Tracker"),
+                manufacturer: Some("SlimeVR"),
+                body_part: 18,
+            },
+        },
+    ]);
+    driver
+        .write_all(&ipc::frame_prefix(add_batch.len()).unwrap())
+        .unwrap();
+    driver.write_all(&add_batch).unwrap();
+
+    let add_replies = solarxr::decode_driver_messages(&read_bundle(&mut driver)).unwrap();
+    assert_eq!(add_replies.len(), 4);
+    let solarxr::DecodedDriverMessage::AddTrackerResponse {
+        status: solarxr::AddTrackerStatus::Created,
+        tracker_id: hmd_id,
+    } = add_replies[0].message
+    else {
+        panic!("expected Created for HMD: {:?}", add_replies[0]);
+    };
+    let solarxr::DecodedDriverMessage::AddTrackerResponse {
+        status: solarxr::AddTrackerStatus::Created,
+        tracker_id: left_id,
+    } = add_replies[1].message
+    else {
+        panic!("expected Created for Left Controller: {:?}", add_replies[1]);
+    };
+    assert!(matches!(
+        add_replies[3].message,
+        solarxr::DecodedDriverMessage::AddTrackerResponse {
+            status: solarxr::AddTrackerStatus::Error,
+            ..
+        }
+    ));
+
+    // Send a burst of 8 queued UpdateTrackerPosition frames for HMD + status/battery in ONE socket write!
+    let mut burst = vec![
+        solarxr::DriverIncoming {
+            tx_id: None,
+            message: solarxr::DriverRequest::UpdateTrackerStatus {
+                tracker_id: hmd_id,
+                status: 2,
+            },
+        },
+        solarxr::DriverIncoming {
+            tx_id: None,
+            message: solarxr::DriverRequest::UpdateTrackerBattery {
+                tracker_id: hmd_id,
+                battery_level: 97,
+                charging: true,
+            },
+        },
+        solarxr::DriverIncoming {
+            tx_id: None,
+            message: solarxr::DriverRequest::UpdateTrackerStatus {
+                tracker_id: left_id,
+                status: 2,
+            },
+        },
+        solarxr::DriverIncoming {
+            tx_id: None,
+            message: solarxr::DriverRequest::UpdateTrackerPosition {
+                tracker_id: left_id,
+                rotation: Some([0.0, 0.0, 0.0, 1.0]),
+                position: Some([-0.25, 1.1, -0.3]),
+                angular_velocity: Some([0.0, 0.0, 0.0]),
+                linear_velocity: Some([0.0, 0.0, 0.0]),
+                sample: None,
+            },
+        },
+    ];
+    for i in 0..8u8 {
+        let jitter = f32::from(i % 2) * 0.002 - 0.001;
+        burst.push(solarxr::DriverIncoming {
+            tx_id: None,
+            message: solarxr::DriverRequest::UpdateTrackerPosition {
+                tracker_id: hmd_id,
+                rotation: Some([0.0, 0.0, 0.0, 1.0]),
+                position: Some([0.0, 1.65, 0.0]),
+                angular_velocity: Some([0.0, 0.0, 0.0]),
+                linear_velocity: Some([jitter, -jitter, jitter * 0.5]),
+                sample: None,
+            },
+        });
+    }
+    let mut wire_stream = Vec::new();
+    for msg in &burst {
+        let encoded = solarxr::encode_driver_requests(std::slice::from_ref(msg));
+        ipc::encode(&encoded, &mut wire_stream).unwrap();
+    }
+    driver.write_all(&wire_stream).unwrap();
+
+    let engine = server.handle();
+    let snap = eventually(
+        "active HMD and LeftHand overview without phantom HANDL",
+        || {
+            let overview = engine.latest_overview();
+            let has_head = overview
+                .trackers
+                .iter()
+                .any(|t| t.assigned_bone == Some(Bone::Head) && t.accel_mps2.is_some());
+            let has_left = overview
+                .trackers
+                .iter()
+                .any(|t| t.assigned_bone == Some(Bone::LeftHand));
+            (has_head && has_left).then_some(overview)
+        },
+    );
+
+    // Exactly 2 trackers: Head + LeftHand. Inactive `HANDL` (status never left DISCONNECTED)
+    // and `human://LEFT_HAND` must NOT appear as unassigned phantom trackers!
+    assert_eq!(
+        snap.trackers.len(),
+        2,
+        "unexpected trackers in overview: {:?}",
+        snap.trackers
+    );
+    assert!(snap.trackers.iter().all(|t| t.assigned_bone.is_some()));
+
+    let head = snap
+        .trackers
+        .iter()
+        .find(|t| t.assigned_bone == Some(Bone::Head))
+        .unwrap();
+    assert_eq!(head.battery_pct, Some(0.97));
+    assert_eq!(
+        head.battery_volts, None,
+        "must not fabricate 4.30V on Driver HMD"
+    );
+    assert_eq!(
+        head.accel_mps2,
+        Some([0.0, 0.0, 0.0]),
+        "IPC burst jitter must not explode dv/dt acceleration"
+    );
+    assert_eq!(head.continuous_calibration_yaw_deg, Some(0.0));
+
+    let left = snap
+        .trackers
+        .iter()
+        .find(|t| t.assigned_bone == Some(Bone::LeftHand))
+        .unwrap();
+    assert_eq!(left.continuous_calibration_yaw_deg, Some(0.0));
+
+    drop(driver);
+    server.shutdown().unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn driver_receives_bone_routing_on_handshake_tracker_assignment_and_rpc_request() {
+    use std::io::Write;
+    use std::os::unix::net::UnixStream;
+
+    use dangofbt_protocol::ipc;
+
+    let dir = TempDir::new();
+    let server = RunningServer::start(HostOptions {
+        enable_desktop_ipc: true,
+        ..dir.options()
+    })
+    .unwrap();
+    let ipc_path = server.ipc_path().unwrap().to_owned();
+
+    let read_bundle = |stream: &mut dyn Read| -> Vec<u8> {
+        let mut len = [0u8; 4];
+        stream.read_exact(&mut len).unwrap();
+        let len = u32::from_le_bytes(len) as usize;
+        assert!((4..=ipc::DESKTOP_IPC_MAX_FRAME_BYTES).contains(&len));
+        let mut payload = vec![0u8; len - 4];
+        stream.read_exact(&mut payload).unwrap();
+        payload
+    };
+
+    let mut driver = {
+        let s = UnixStream::connect(&ipc_path).unwrap();
+        s.set_read_timeout(Some(TIMEOUT)).unwrap();
+        s.set_write_timeout(Some(TIMEOUT)).unwrap();
+        s
+    };
+
+    // Initial HandshakeAvailable + HandshakeRequest with bone_mask.
+    assert_eq!(
+        solarxr::decode_driver_messages(&read_bundle(&mut driver)).unwrap(),
+        [solarxr::DecodedDriverOutgoing {
+            reply_to: None,
+            message: solarxr::DecodedDriverMessage::HandshakeAvailable,
+        }]
+    );
+    let handshake = solarxr::encode_driver_requests(&[solarxr::DriverIncoming {
+        tx_id: Some(1),
+        message: solarxr::DriverRequest::HandshakeRequest {
+            driver_name: "SteamVR",
+            bone_mask: Some(solarxr::BoneMask {
+                body_part: true,
+                bone_length: true,
+                rotation: true,
+                orientation: true,
+                head_position: true,
+                tail_position: true,
+                linear_velocity: false,
+                angular_velocity: false,
+            }),
+            extensions: solarxr::DriverExtensions::NONE,
+        },
+    }]);
+    let mut handshake_frame = Vec::new();
+    ipc::encode(&handshake, &mut handshake_frame).unwrap();
+    driver.write_all(&handshake_frame).unwrap();
+
+    // Expect HandshakeResponse(Accepted) and immediate automatic BoneRoutingSettingsResponse push.
+    let mut saw_handshake = false;
+    let mut initial_routing = None;
+    let deadline = Instant::now() + TIMEOUT;
+    while (!saw_handshake || initial_routing.is_none()) && Instant::now() < deadline {
+        let bundle = read_bundle(&mut driver);
+        for msg in solarxr::decode_driver_messages(&bundle).unwrap() {
+            if matches!(
+                msg.message,
+                solarxr::DecodedDriverMessage::HandshakeResponse {
+                    status: solarxr::HandshakeStatus::Accepted,
+                    ..
+                }
+            ) {
+                saw_handshake = true;
+            }
+        }
+        if let Some(rpc) = solarxr::decode_bone_routing_responses(&bundle)
+            .unwrap()
+            .into_iter()
+            .next()
+        {
+            initial_routing = Some(rpc);
+        }
+    }
+    assert!(saw_handshake, "missing HandshakeResponse(Accepted)");
+    let initial_routing = initial_routing.expect("missing initial BoneRoutingSettingsResponse");
+    assert!(initial_routing.automatic);
+    assert!(!initial_routing.routes.is_empty());
+    assert!(
+        initial_routing
+            .routes
+            .iter()
+            .all(|(_, outs)| outs.is_empty())
+    );
+    assert!(initial_routing.output_states.contains(&(
+        solarxr::RoutingOutput::Driver,
+        solarxr::RoutingOutputState::Active
+    )));
+
+    // Register a physical UDP tracker and assign it to Bone::Hip.
+    let engine = server.handle();
+    let udp_ingress = server.mint_ingress(TransportOrigin::Udp);
+    let hip_channel = LiveChannel {
+        session: udp_ingress.open_session().unwrap(),
+        channel: ChannelIndex(0),
+    };
+    udp_ingress
+        .push_lifecycle(IngressEvent::TrackerRegistered {
+            channel: hip_channel,
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::Udp {
+                device_mac_or_host: "aa:aa:aa:aa:aa:aa".into(),
+                sensor_index: 0,
+            }),
+            meta: TrackerHardwareMeta::default(),
+        })
+        .unwrap();
+    let at = udp_ingress.now();
+    udp_ingress
+        .try_push_sample(
+            hip_channel,
+            RawSample {
+                captured_at: at,
+                pose_time: PoseTime(at.0),
+                rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0])),
+                position: None,
+                accel_mps2: None,
+                mag_ut: None,
+            },
+        )
+        .unwrap();
+    let hip_key = eventually("physical hip tracker discovered", || {
+        let overview = engine.latest_overview();
+        overview
+            .trackers
+            .iter()
+            .find(|t| {
+                !matches!(
+                    t.identity,
+                    TrackerIdentity::Persistent(HardwareTrackerId::Driver { .. })
+                )
+            })
+            .map(|t| t.key)
+    });
+    engine
+        .submit_command(Command::AssignTracker {
+            tracker: hip_key,
+            epoch: engine.latest_overview().profile_epoch,
+            bone: Some(Bone::Hip),
+        })
+        .unwrap()
+        .wait_blocking()
+        .unwrap();
+
+    // DriverPeer::poll_outgoing must automatically push updated BoneRoutingSettingsResponse with Hip -> Driver.
+    let mut pushed_hip = false;
+    let deadline = Instant::now() + TIMEOUT;
+    while !pushed_hip && Instant::now() < deadline {
+        let bundle = read_bundle(&mut driver);
+        for routing in solarxr::decode_bone_routing_responses(&bundle).unwrap() {
+            if routing.reply_to.is_none()
+                && routing.routes.iter().any(|(bone, outs)| {
+                    *bone == Bone::Hip && outs.contains(&solarxr::RoutingOutput::Driver)
+                })
+            {
+                pushed_hip = true;
+                break;
+            }
+        }
+    }
+    assert!(
+        pushed_hip,
+        "expected pushed BoneRoutingSettingsResponse with Hip -> Driver"
+    );
+
+    // Also verify explicit BoneRoutingSettingsRequest (RpcMessage = 111) with tx_id = 99.
+    let rpc_req = solarxr::encode_bone_routing_request(Some(99));
+    let mut req_frame = Vec::new();
+    ipc::encode(&rpc_req, &mut req_frame).unwrap();
+    driver.write_all(&req_frame).unwrap();
+
+    let mut rpc_reply = None;
+    let deadline = Instant::now() + TIMEOUT;
+    while rpc_reply.is_none() && Instant::now() < deadline {
+        let bundle = read_bundle(&mut driver);
+        for routing in solarxr::decode_bone_routing_responses(&bundle).unwrap() {
+            if routing.reply_to == Some(99) {
+                rpc_reply = Some(routing);
+                break;
+            }
+        }
+    }
+    let rpc_reply = rpc_reply.expect("expected BoneRoutingSettingsResponse for tx_id=99");
+    assert!(
+        rpc_reply.routes.iter().any(
+            |(bone, outs)| *bone == Bone::Hip && outs.contains(&solarxr::RoutingOutput::Driver)
+        )
+    );
+
+    drop(driver);
+    server.shutdown().unwrap();
+}
+
+#[test]
+fn desktop_ipc_processes_fire_and_forget_and_half_closed_solarxr_requests() {
+    #[cfg(unix)]
+    use std::net::Shutdown;
+    #[cfg(unix)]
+    use std::os::unix::net::UnixStream;
+
+    use dangofbt_protocol::ipc;
+
+    const IPC_FIRE_FORGET_CHILD: &str = "DANGOFBT_HOST_IPC_FIRE_FORGET_CHILD";
+    if std::env::var_os(IPC_FIRE_FORGET_CHILD).is_none() {
+        let dir = TempDir::new();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "desktop_ipc_processes_fire_and_forget_and_half_closed_solarxr_requests",
+                "--nocapture",
+            ])
+            .env(IPC_FIRE_FORGET_CHILD, "1")
+            .env(
+                if cfg!(windows) {
+                    "TEMP"
+                } else {
+                    "XDG_RUNTIME_DIR"
+                },
+                dir.path(),
+            )
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "desktop IPC fire-and-forget test subprocess failed:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        return;
+    }
+
+    let dir = TempDir::new();
+    let server = RunningServer::start(HostOptions {
+        enable_desktop_ipc: true,
+        ..dir.options()
+    })
+    .unwrap();
+    seed_solarxr_tracker(&server);
+    let engine = server.handle();
+    let path = server.ipc_path().unwrap().to_owned();
+    assert!(
+        engine.persistent_snapshot().settings().driver_enabled(),
+        "default config must enable driver so HandshakeAvailable is queued on accept"
+    );
+
+    // 1. Fire-and-forget ResetRequest without reading HandshakeAvailable (SlimeVR-Server#1974).
+    let mut reset_frame = Vec::new();
+    ipc::encode(
+        &solarxr::encode_reset_request(Some(1), solarxr::ResetType::Full, &[], None),
+        &mut reset_frame,
+    )
+    .unwrap();
+    for round in 0..8 {
+        let before = engine.latest_overview().last_reset.map_or(0, |r| r.seq);
+        #[cfg(unix)]
+        {
+            let mut client = UnixStream::connect(&path).unwrap();
+            client.write_all(&reset_frame).unwrap();
+            drop(client);
+        }
+        #[cfg(windows)]
+        {
+            let mut client = dangofbt_host::connect_desktop_ipc(&path).unwrap();
+            client.write_all(&reset_frame).unwrap();
+            drop(client);
+        }
+        eventually(&format!("fire-and-forget IPC reset round {round}"), || {
+            engine
+                .latest_overview()
+                .last_reset
+                .filter(|r| r.seq > before)
+        });
+    }
+
+    // 2. Fire-and-forget delayed ResetRequest still executes after immediate disconnect.
+    let before_delayed = engine.latest_overview().last_reset.map_or(0, |r| r.seq);
+    let mut delayed_frame = Vec::new();
+    ipc::encode(
+        &solarxr::encode_reset_request(Some(2), solarxr::ResetType::Yaw, &[], Some(0.06)),
+        &mut delayed_frame,
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        let mut client = UnixStream::connect(&path).unwrap();
+        client.write_all(&delayed_frame).unwrap();
+        drop(client);
+    }
+    #[cfg(windows)]
+    {
+        let mut client = dangofbt_host::connect_desktop_ipc(&path).unwrap();
+        client.write_all(&delayed_frame).unwrap();
+        drop(client);
+    }
+    let delayed = eventually("fire-and-forget delayed IPC reset", || {
+        engine
+            .latest_overview()
+            .last_reset
+            .filter(|r| r.seq > before_delayed)
+    });
+    assert_eq!(delayed.kind, dangofbt_state::ResetFeedbackKind::Yaw);
+
+    // 3. Half-closed client (shutdown Write) still receives its Heartbeat reply.
+    #[cfg(unix)]
+    {
+        let mut client = UnixStream::connect(&path).unwrap();
+        client.set_read_timeout(Some(TIMEOUT)).unwrap();
+        client.set_write_timeout(Some(TIMEOUT)).unwrap();
+        let mut len = [0u8; 4];
+        client.read_exact(&mut len).unwrap();
+        let mut announce = vec![0u8; u32::from_le_bytes(len) as usize - 4];
+        client.read_exact(&mut announce).unwrap();
+
+        let mut hb = Vec::new();
+        ipc::encode(&wire_fixture(HEARTBEAT_LEGACY), &mut hb).unwrap();
+        client.write_all(&hb).unwrap();
+        client.shutdown(Shutdown::Write).unwrap();
+
+        client.read_exact(&mut len).unwrap();
+        let mut reply = vec![0u8; u32::from_le_bytes(len) as usize - 4];
+        client.read_exact(&mut reply).unwrap();
+        assert_heartbeat(&reply, WireVersion::Legacy);
+    }
+
+    server.shutdown().unwrap();
+}
+
+#[test]
+fn solarxr_websocket_drains_buffered_frames_after_immediate_close() {
+    const UPGRADE: &[u8] = b"GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n\
+        Connection: keep-alive, Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+        Sec-WebSocket-Version: 13\r\n\r\n";
+    const MASK: [u8; 4] = [0x37, 0xfa, 0x21, 0x3d];
+
+    fn append_masked(out: &mut Vec<u8>, opcode: u8, payload: &[u8]) {
+        let len = payload.len();
+        out.push(opcode);
+        match len {
+            0..=125 => out.push(0x80 | len as u8),
+            126..=65_535 => {
+                out.push(0xfe);
+                out.extend_from_slice(&(len as u16).to_be_bytes());
+            }
+            _ => {
+                out.push(0xff);
+                out.extend_from_slice(&(len as u64).to_be_bytes());
+            }
+        }
+        out.extend_from_slice(&MASK);
+        out.extend(
+            payload
+                .iter()
+                .enumerate()
+                .map(|(i, byte)| byte ^ MASK[i % 4]),
+        );
+    }
+
+    let dir = TempDir::new();
+    let server = RunningServer::start(HostOptions {
+        solarxr_ws_port: Some(0),
+        ..dir.options()
+    })
+    .unwrap();
+    let engine = server.handle();
+    let addr = server.solarxr_ws_addr().unwrap();
+
+    for round in 0..5 {
+        let before = engine.latest_overview().last_reset.map_or(0, |r| r.seq);
+        let mut stream = connect_tcp(addr);
+        stream.write_all(UPGRADE).unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut header = String::new();
+        loop {
+            let start = header.len();
+            assert_ne!(reader.read_line(&mut header).unwrap(), 0);
+            if &header[start..] == "\r\n" {
+                break;
+            }
+        }
+        assert!(header.starts_with("HTTP/1.1 101 Switching Protocols\r\n"));
+
+        // Send a Heartbeat (triggers an outbound reply write that may fail once the peer closes)
+        // followed immediately by a ResetRequest, then drop the TCP stream without reading.
+        let mut batch = Vec::new();
+        append_masked(&mut batch, 0x82, &wire_fixture(HEARTBEAT_REWRITE));
+        append_masked(
+            &mut batch,
+            0x82,
+            &solarxr::encode_reset_request(Some(round + 1), solarxr::ResetType::Full, &[], None),
+        );
+        reader.get_mut().write_all(&batch).unwrap();
+        drop(reader);
+
+        eventually(&format!("fire-and-forget WS reset round {round}"), || {
+            engine
+                .latest_overview()
+                .last_reset
+                .filter(|r| r.seq > before)
+        });
+    }
+
+    server.shutdown().unwrap();
+}
+
+#[test]
+fn keep_output_on_exit_handoff_consumed_once_and_restores_staggered_hid_trackers() {
+    let dir = TempDir::new();
+    let hip_id = HardwareTrackerId::HidRadio {
+        wireless_addr: [0x71, 0x72, 0x73, 0x74, 0x75, 0x76],
+    };
+    let chest_id = HardwareTrackerId::HidRadio {
+        wireless_addr: [0x81, 0x82, 0x83, 0x84, 0x85, 0x86],
+    };
+    let handoff_path = dir.path().join("session_handoff.json");
+
+    // First session: enable keepOutputOnExit, calibrate two HID trackers, shut down cleanly.
+    {
+        let server = RunningServer::start(dir.options()).unwrap();
+        let engine = server.handle();
+        assert!(matches!(
+            engine
+                .submit_command(Command::SetEngineSetting {
+                    key: "driverKeepOutputOnExit".into(),
+                    json: "true".into(),
+                })
+                .unwrap()
+                .wait_blocking(),
+            Ok(CommandReceipt::Applied { .. })
+        ));
+        assert!(matches!(
+            engine
+                .submit_command(Command::SetEngineSetting {
+                    key: "mountingMethod".into(),
+                    json: "\"pose\"".into(),
+                })
+                .unwrap()
+                .wait_blocking(),
+            Ok(CommandReceipt::Applied { .. })
+        ));
+
+        let drv = server.mint_ingress(TransportOrigin::Driver);
+        let hid = server.mint_ingress(TransportOrigin::HidLegacy);
+        let ch_head = LiveChannel {
+            session: drv.open_session().unwrap(),
+            channel: ChannelIndex(0),
+        };
+        let hid_session = hid.open_session().unwrap();
+        let ch_hip = LiveChannel {
+            session: hid_session,
+            channel: ChannelIndex(0),
+        };
+        let ch_chest = LiveChannel {
+            session: hid_session,
+            channel: ChannelIndex(1),
+        };
+        drv.push_lifecycle(IngressEvent::TrackerRegistered {
+            channel: ch_head,
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::Driver {
+                hardware_id: "hmd-test".into(),
+            }),
+            meta: TrackerHardwareMeta {
+                intended_role: Some(Bone::Head),
+                reliable_reference: true,
+                ..TrackerHardwareMeta::default()
+            },
+        })
+        .unwrap();
+        for (ch, id) in [(ch_hip, &hip_id), (ch_chest, &chest_id)] {
+            hid.push_lifecycle(IngressEvent::TrackerRegistered {
+                channel: ch,
+                identity: TrackerIdentity::Persistent(id.clone()),
+                meta: TrackerHardwareMeta {
+                    imu_type: 3,
+                    ..TrackerHardwareMeta::default()
+                },
+            })
+            .unwrap();
+        }
+        let (hip_key, chest_key) = eventually("both HID trackers registered", || {
+            let ov = engine.latest_overview();
+            let hip = ov
+                .trackers
+                .iter()
+                .find(|r| r.identity == TrackerIdentity::Persistent(hip_id.clone()))?
+                .key;
+            let chest = ov
+                .trackers
+                .iter()
+                .find(|r| r.identity == TrackerIdentity::Persistent(chest_id.clone()))?
+                .key;
+            Some((hip, chest))
+        });
+        let epoch = engine.latest_overview().profile_epoch;
+        for (key, bone) in [(hip_key, Bone::Hip), (chest_key, Bone::UpperChest)] {
+            assert!(matches!(
+                engine
+                    .submit_command(Command::AssignTracker {
+                        tracker: key,
+                        epoch,
+                        bone: Some(bone),
+                    })
+                    .unwrap()
+                    .wait_blocking(),
+                Ok(CommandReceipt::Applied { .. })
+            ));
+        }
+
+        let now = drv.now();
+        drv.try_push_sample(
+            ch_head,
+            RawSample {
+                captured_at: now,
+                pose_time: PoseTime(now.0),
+                rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0])),
+                position: Some(Point::new(0.0, 1.7, 0.0)),
+                accel_mps2: None,
+                mag_ut: None,
+            },
+        )
+        .unwrap();
+        let q_stand = [0.0, 0.382_683_43, 0.0, 0.923_879_5];
+        for ch in [ch_hip, ch_chest] {
+            hid.try_push_sample(
+                ch,
+                RawSample {
+                    captured_at: now,
+                    pose_time: PoseTime(now.0),
+                    rotation: Some(RawRotation::from_wire_xyzw(q_stand)),
+                    position: None,
+                    accel_mps2: None,
+                    mag_ut: None,
+                },
+            )
+            .unwrap();
+        }
+        assert!(matches!(
+            engine
+                .submit_command(Command::Reset(ResetKind::Full))
+                .unwrap()
+                .wait_blocking(),
+            Ok(CommandReceipt::Applied { .. })
+        ));
+        let q_ski = [0.271_440_45, 0.368_336_05, -0.112_434_33, 0.889_238_8];
+        for ch in [ch_hip, ch_chest] {
+            let t = hid.now();
+            hid.try_push_sample(
+                ch,
+                RawSample {
+                    captured_at: t,
+                    pose_time: PoseTime(t.0),
+                    rotation: Some(RawRotation::from_wire_xyzw(q_ski)),
+                    position: None,
+                    accel_mps2: None,
+                    mag_ut: None,
+                },
+            )
+            .unwrap();
+        }
+        assert!(matches!(
+            engine
+                .submit_command(Command::Reset(ResetKind::MountingPose { parts: None }))
+                .unwrap()
+                .wait_blocking(),
+            Ok(CommandReceipt::Applied { .. })
+        ));
+        server.shutdown().unwrap();
+    }
+
+    assert!(
+        handoff_path.exists(),
+        "clean shutdown with keepOutputOnExit=true must write session_handoff.json"
+    );
+
+    // Second session: startup consumes & deletes session_handoff.json; two HID trackers reconnect
+    // in staggered batches and both clear FullReset warning.
+    {
+        let server = RunningServer::start(dir.options()).unwrap();
+        assert!(
+            !handoff_path.exists(),
+            "session_handoff.json must be deleted on startup for single-use semantics"
+        );
+        let engine = server.handle();
+        let hid = server.mint_ingress(TransportOrigin::HidLegacy);
+        let hid_session = hid.open_session().unwrap();
+        let ch_hip = LiveChannel {
+            session: hid_session,
+            channel: ChannelIndex(0),
+        };
+        let ch_chest = LiveChannel {
+            session: hid_session,
+            channel: ChannelIndex(1),
+        };
+
+        // Batch 1: hip reconnects first.
+        hid.push_lifecycle(IngressEvent::TrackerRegistered {
+            channel: ch_hip,
+            identity: TrackerIdentity::Persistent(hip_id.clone()),
+            meta: TrackerHardwareMeta {
+                imu_type: 3,
+                ..TrackerHardwareMeta::default()
+            },
+        })
+        .unwrap();
+        eventually(
+            "first staggered HID tracker restored without FullReset warning",
+            || {
+                let ov = engine.latest_overview();
+                let has_hip = ov
+                    .trackers
+                    .iter()
+                    .any(|r| r.identity == TrackerIdentity::Persistent(hip_id.clone()));
+                let cl = engine.checklist_snapshot();
+                (has_hip && cl.pending_bits & dangofbt_state::ChecklistStep::FullReset.bit() == 0)
+                    .then_some(())
+            },
+        );
+
+        // Batch 2: chest reconnects later.
+        thread::sleep(Duration::from_millis(25));
+        hid.push_lifecycle(IngressEvent::TrackerRegistered {
+            channel: ch_chest,
+            identity: TrackerIdentity::Persistent(chest_id.clone()),
+            meta: TrackerHardwareMeta {
+                imu_type: 3,
+                ..TrackerHardwareMeta::default()
+            },
+        })
+        .unwrap();
+        eventually(
+            "second staggered HID tracker restored without FullReset warning",
+            || {
+                let ov = engine.latest_overview();
+                let has_both = ov
+                    .trackers
+                    .iter()
+                    .any(|r| r.identity == TrackerIdentity::Persistent(chest_id.clone()));
+                let cl = engine.checklist_snapshot();
+                (has_both && cl.pending_bits & dangofbt_state::ChecklistStep::FullReset.bit() == 0)
+                    .then_some(())
+            },
+        );
+        server.shutdown().unwrap();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn desktop_ipc_dual_listener_serves_primary_and_compat_and_handles_occupied_or_disabled() {
+    use dangofbt_protocol::ipc;
+    use std::os::unix::net::{UnixListener, UnixStream};
+
+    const CHILD_MODE: &str = "DANGOFBT_IPC_DUAL_TEST_MODE";
+
+    fn read_bundle(stream: &mut impl Read) -> Vec<u8> {
+        let mut header = [0; 4];
+        stream.read_exact(&mut header).unwrap();
+        let len = u32::from_le_bytes(header) as usize;
+        assert!((4..=ipc::DESKTOP_IPC_MAX_FRAME_BYTES).contains(&len));
+        let mut payload = vec![0; len - 4];
+        stream.read_exact(&mut payload).unwrap();
+        payload
+    }
+
+    fn write_bundle(stream: &mut impl Write, payload: &[u8]) {
+        let mut frame = Vec::new();
+        ipc::encode(payload, &mut frame).unwrap();
+        stream.write_all(&frame).unwrap();
+    }
+
+    fn connect_unix(path: &std::path::Path) -> UnixStream {
+        let stream = UnixStream::connect(path).unwrap();
+        stream.set_read_timeout(Some(TIMEOUT)).unwrap();
+        stream.set_write_timeout(Some(TIMEOUT)).unwrap();
+        stream
+    }
+
+    match std::env::var(CHILD_MODE).ok().as_deref() {
+        None => {
+            for mode in ["dual", "occupied", "disabled"] {
+                let sock_dir = TempDir::new();
+                let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+                cmd.args([
+                    "--exact",
+                    "desktop_ipc_dual_listener_serves_primary_and_compat_and_handles_occupied_or_disabled",
+                    "--nocapture",
+                ])
+                .env(CHILD_MODE, mode)
+                .env("DANGOFBT_SOCKET_DIR", sock_dir.path())
+                .env_remove("SLIMEVR_SOCKET_DIR")
+                .env_remove("DANGOFBT_DISABLE_SLIMEVR_IPC_COMPAT");
+                if mode == "disabled" {
+                    cmd.env("DANGOFBT_DISABLE_SLIMEVR_IPC_COMPAT", "1");
+                }
+                let output = cmd.output().unwrap();
+                assert!(
+                    output.status.success(),
+                    "dual IPC child mode '{mode}' failed:\n{}\n{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr),
+                );
+            }
+        }
+        Some("dual") => {
+            let dir = TempDir::new();
+            let server = RunningServer::start(HostOptions {
+                enable_desktop_ipc: true,
+                ..dir.options()
+            })
+            .unwrap();
+            let primary_path = server.ipc_path().unwrap().to_owned();
+            let compat_path = server
+                .ipc_compat_path()
+                .expect("compat SlimeVRRpc listener should be active")
+                .to_owned();
+            assert_eq!(
+                primary_path.file_name().and_then(|n| n.to_str()),
+                Some(dangofbt_protocol::DESKTOP_IPC_SOCKET_NAME)
+            );
+            assert_eq!(
+                compat_path.file_name().and_then(|n| n.to_str()),
+                Some(dangofbt_protocol::SLIMEVR_COMPAT_IPC_SOCKET_NAME)
+            );
+
+            // Connect one client to primary DangoFBTRpc and one to compat SlimeVRRpc.
+            let mut primary_client = connect_unix(&primary_path);
+            let mut compat_client = connect_unix(&compat_path);
+            let _ = read_bundle(&mut primary_client);
+            let _ = read_bundle(&mut compat_client);
+
+            // Both endpoints serve SolarXR RPC heartbeats.
+            write_bundle(&mut primary_client, &wire_fixture(HEARTBEAT_REWRITE));
+            assert_heartbeat(&read_bundle(&mut primary_client), WireVersion::Rewrite);
+            write_bundle(&mut compat_client, &wire_fixture(HEARTBEAT_LEGACY));
+            assert_heartbeat(&read_bundle(&mut compat_client), WireVersion::Legacy);
+
+            // Both endpoints share the same DriverRegistry: duplicate driver name on compat is rejected.
+            let hs = solarxr::encode_driver_requests(&[solarxr::DriverIncoming {
+                tx_id: Some(1),
+                message: solarxr::DriverRequest::HandshakeRequest {
+                    driver_name: "SteamVR",
+                    bone_mask: None,
+                    extensions: solarxr::DriverExtensions::dangofbt(
+                        solarxr::DRIVER_EXT_FALLBACK_V1,
+                    ),
+                },
+            }]);
+            write_bundle(&mut primary_client, &hs);
+            let reply1 =
+                solarxr::decode_driver_messages(&read_bundle(&mut primary_client)).unwrap();
+            assert!(matches!(
+                reply1[0].message,
+                solarxr::DecodedDriverMessage::HandshakeResponse {
+                    status: solarxr::HandshakeStatus::Accepted,
+                    ..
+                }
+            ));
+
+            write_bundle(&mut compat_client, &hs);
+            let reply2 = solarxr::decode_driver_messages(&read_bundle(&mut compat_client)).unwrap();
+            assert!(matches!(
+                reply2[0].message,
+                solarxr::DecodedDriverMessage::HandshakeResponse {
+                    status: solarxr::HandshakeStatus::RejectedDuplicate,
+                    ..
+                }
+            ));
+
+            server.shutdown().unwrap();
+            assert!(!primary_path.exists());
+            assert!(!compat_path.exists());
+        }
+        Some("occupied") => {
+            let dir = TempDir::new();
+            let compat_path = dangofbt_host::desktop_ipc_compat_socket_path(dir.path());
+            let _foreign = UnixListener::bind(&compat_path).unwrap();
+
+            let server = RunningServer::start(HostOptions {
+                enable_desktop_ipc: true,
+                ..dir.options()
+            })
+            .unwrap();
+            let primary_path = server.ipc_path().unwrap().to_owned();
+            assert!(
+                server.ipc_compat_path().is_none(),
+                "occupied SlimeVRRpc should not fail startup and should leave compat_path None"
+            );
+
+            let mut client = connect_unix(&primary_path);
+            let _ = read_bundle(&mut client);
+            write_bundle(&mut client, &wire_fixture(HEARTBEAT_REWRITE));
+            assert_heartbeat(&read_bundle(&mut client), WireVersion::Rewrite);
+
+            server.shutdown().unwrap();
+            assert!(!primary_path.exists());
+            assert!(
+                compat_path.exists(),
+                "shutdown must never unlink a foreign SlimeVRRpc socket"
+            );
+        }
+        Some("disabled") => {
+            let dir = TempDir::new();
+            let compat_path = dangofbt_host::desktop_ipc_compat_socket_path(dir.path());
+            let server = RunningServer::start(HostOptions {
+                enable_desktop_ipc: true,
+                ..dir.options()
+            })
+            .unwrap();
+            assert!(server.ipc_path().is_some());
+            assert!(server.ipc_compat_path().is_none());
+            assert!(!compat_path.exists());
+            server.shutdown().unwrap();
+        }
+        Some(other) => panic!("unexpected mode: {other}"),
+    }
+}
+
+#[test]
+fn solarxr_ws_dual_port_serves_both_shares_driver_registry_and_ignores_compat_addr_in_use() {
+    use std::net::TcpListener;
+
+    const UPGRADE: &[u8] = b"GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n\
+        Connection: keep-alive, Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+        Sec-WebSocket-Version: 13\r\n\r\n";
+    const MASK: [u8; 4] = [0x37, 0xfa, 0x21, 0x3d];
+
+    fn send_ws_binary(stream: &mut BufReader<TcpStream>, payload: &[u8]) {
+        let mut out = Vec::with_capacity(payload.len() + 14);
+        out.push(0x82);
+        let len = payload.len();
+        match len {
+            0..=125 => out.push(0x80 | len as u8),
+            126..=65_535 => {
+                out.push(0xfe);
+                out.extend_from_slice(&(len as u16).to_be_bytes());
+            }
+            _ => {
+                out.push(0xff);
+                out.extend_from_slice(&(len as u64).to_be_bytes());
+            }
+        }
+        out.extend_from_slice(&MASK);
+        out.extend(
+            payload
+                .iter()
+                .enumerate()
+                .map(|(i, byte)| byte ^ MASK[i % 4]),
+        );
+        stream.get_mut().write_all(&out).unwrap();
+    }
+
+    fn connect_ws(addr: SocketAddr) -> BufReader<TcpStream> {
+        let mut stream = connect_tcp(addr);
+        stream.write_all(UPGRADE).unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut response = String::new();
+        loop {
+            let start = response.len();
+            assert_ne!(reader.read_line(&mut response).unwrap(), 0);
+            if &response[start..] == "\r\n" {
+                break;
+            }
+        }
+        assert!(response.starts_with("HTTP/1.1 101 Switching Protocols\r\n"));
+        reader
+    }
+
+    fn read_ws_binary(stream: &mut BufReader<TcpStream>) -> Vec<u8> {
+        let mut header = [0; 2];
+        stream.read_exact(&mut header).unwrap();
+        assert_eq!(header[0], 0x82);
+        let len = match header[1] {
+            len @ 0..=125 => u64::from(len),
+            126 => {
+                let mut len = [0; 2];
+                stream.read_exact(&mut len).unwrap();
+                u64::from(u16::from_be_bytes(len))
+            }
+            127 => {
+                let mut len = [0; 8];
+                stream.read_exact(&mut len).unwrap();
+                u64::from_be_bytes(len)
+            }
+            other => panic!("unexpected ws len byte: {other}"),
+        };
+        let mut data = vec![0; len as usize];
+        stream.read_exact(&mut data).unwrap();
+        data
+    }
+
+    // 1. Both primary and compat WS ports bind, serve requests, and share DriverRegistry.
+    let dir = TempDir::new();
+    let server = RunningServer::start(HostOptions {
+        solarxr_ws_port: Some(0),
+        solarxr_ws_compat_port: Some(0),
+        ..dir.options()
+    })
+    .unwrap();
+    let primary_addr = server.solarxr_ws_addr().expect("primary WS bound");
+    let compat_addr = server.solarxr_ws_compat_addr().expect("compat WS bound");
+    assert_ne!(primary_addr.port(), compat_addr.port());
+
+    let mut primary_ws = connect_ws(primary_addr);
+    let mut compat_ws = connect_ws(compat_addr);
+    send_ws_binary(&mut primary_ws, &wire_fixture(HEARTBEAT_REWRITE));
+    assert_heartbeat(&read_ws_binary(&mut primary_ws), WireVersion::Rewrite);
+    send_ws_binary(&mut compat_ws, &wire_fixture(HEARTBEAT_LEGACY));
+    assert_heartbeat(&read_ws_binary(&mut compat_ws), WireVersion::Legacy);
+
+    let hs = solarxr::encode_driver_requests(&[solarxr::DriverIncoming {
+        tx_id: Some(1),
+        message: solarxr::DriverRequest::HandshakeRequest {
+            driver_name: "Monado",
+            bone_mask: None,
+            extensions: solarxr::DriverExtensions::NONE,
+        },
+    }]);
+    send_ws_binary(&mut primary_ws, &hs);
+    let accepted = solarxr::decode_driver_messages(&read_ws_binary(&mut primary_ws)).unwrap();
+    assert!(matches!(
+        accepted[0].message,
+        solarxr::DecodedDriverMessage::HandshakeResponse {
+            status: solarxr::HandshakeStatus::Accepted,
+            ..
+        }
+    ));
+
+    send_ws_binary(&mut compat_ws, &hs);
+    let dup = solarxr::decode_driver_messages(&read_ws_binary(&mut compat_ws)).unwrap();
+    assert!(matches!(
+        dup[0].message,
+        solarxr::DecodedDriverMessage::HandshakeResponse {
+            status: solarxr::HandshakeStatus::RejectedDuplicate,
+            ..
+        }
+    ));
+    server.shutdown().unwrap();
+
+    // 2. If compat WS port is already occupied (AddrInUse), startup still succeeds on primary.
+    let blocker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let occupied_port = blocker.local_addr().unwrap().port();
+    let dir2 = TempDir::new();
+    let server2 = RunningServer::start(HostOptions {
+        solarxr_ws_port: Some(0),
+        solarxr_ws_compat_port: Some(occupied_port),
+        ..dir2.options()
+    })
+    .unwrap();
+    let primary_addr2 = server2.solarxr_ws_addr().expect("primary WS bound");
+    assert!(
+        server2.solarxr_ws_compat_addr().is_none(),
+        "occupied compat WS port must be skipped without failing startup"
+    );
+    let mut primary_ws2 = connect_ws(primary_addr2);
+    send_ws_binary(&mut primary_ws2, &wire_fixture(HEARTBEAT_REWRITE));
+    assert_heartbeat(&read_ws_binary(&mut primary_ws2), WireVersion::Rewrite);
+    server2.shutdown().unwrap();
+    drop(blocker);
+}

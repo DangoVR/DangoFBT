@@ -1,0 +1,12 @@
+[package]
+name = "dangofbt-state"
+description = "Device/tracker registries, WOM/timeout lifecycle, tracking checklist, and versioned JSON/YAML profile state."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+dangofbt-domain.workspace = true

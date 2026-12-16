@@ -888,7 +888,7 @@ settings-interface-appearance-font = Police de l'interface
 settings-interface-appearance-font-description = Cela change la police d'écriture utilisée par l'interface.
 settings-interface-appearance-font-placeholder = Police par défaut
 settings-interface-appearance-font-os_font = Police du système d'exploitation
-settings-interface-appearance-font-slime_font = Police par défaut
+settings-interface-appearance-font-dangofbt_font = Police par défaut
 settings-interface-appearance-font_size = Agrandissement du texte
 settings-interface-appearance-font_size-description = Cela affecte la taille du texte de toute l'interface, sauf de ce menu.
 
@@ -1004,7 +1004,7 @@ settings-logs-sources = Sources
 settings-logs-module = Module
 settings-logs-module-all = Tous les modules
 settings-logs-source-all = Tout
-settings-logs-source-slimevr_server = Serveur
+settings-logs-source-dangofbt_server = Serveur
 settings-logs-source-gui = Interface
 settings-logs-source-openvr_driver = Pilote OpenVR
 settings-logs-source-bindings_provider = Fournisseur d'assignations

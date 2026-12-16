@@ -14,14 +14,14 @@ import {
   type OfficialImportOptions,
   type OfficialImportResult,
   type OverviewDelta,
-  type SlimeNativeBridge,
+  type DangoFbtNativeBridge,
 } from "../store";
 import { formatSerialPlainText, SerialSettings } from "../pages/settings/UtilitiesSettings";
 import { OfficialConfigImportCard } from "../pages/settings/OfficialConfigImportCard";
 import type { SerialLine, SerialState, SettingsBackend } from "../pages/settings/settingsBackend";
 
 function createMockStore(
-  overrides?: Partial<SlimeNativeBridge> & {
+  overrides?: Partial<DangoFbtNativeBridge> & {
     discoverOfficialConfigs?: () => Promise<readonly DiscoveredOfficialConfig[]>;
     importOfficialConfigPath?: (
       path: string,
@@ -35,7 +35,7 @@ function createMockStore(
   },
 ) {
   let deliverOverview: ((delta: OverviewDelta) => void) | null = null;
-  const bridge: SlimeNativeBridge = {
+  const bridge: DangoFbtNativeBridge = {
     onOverview(listener) {
       deliverOverview = listener;
       listener({

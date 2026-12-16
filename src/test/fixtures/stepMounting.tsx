@@ -1,9 +1,9 @@
 import { cleanup, host, mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
-import { NativeI18n } from "slimevr-native";
+import { NativeI18n } from "dangofbt-native";
 import { StepMountingPage, StepMountingProgressModal, type StepMountingState } from "../../pages/calibration/StepMountingPage";
 import type { MountingAvailability } from "../../pages/calibration/CalibrationLayout";
-import { createEngineStore, createRouter, type SlimeNativeBridge, type UiState } from "../../store";
+import { createEngineStore, createRouter, type DangoFbtNativeBridge, type UiState } from "../../store";
 
 function StepMountingFixture() {
   const state = signal<StepMountingState>({ status: "None", attemptId: 0, needsFullReset: false });
@@ -16,7 +16,7 @@ function StepMountingFixture() {
   let holdStart = false;
   let uiListener: ((state: UiState) => void) | undefined;
   let locale = "en";
-  const bridge: SlimeNativeBridge = {
+  const bridge: DangoFbtNativeBridge = {
     onOverview(listener) {
       listener({ initial: true, profileEpoch: 1, updatedTrackers: [], removedTrackers: [] });
       return () => {};

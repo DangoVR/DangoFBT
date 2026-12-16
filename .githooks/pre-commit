@@ -1,11 +1,11 @@
 #!/usr/bin/env sh
 # Enable once per clone:  git config core.hooksPath .githooks
 # Skip for one commit:    git commit --no-verify
-# Skip clippy only:       SLIMEVR_HOOK_SKIP_CLIPPY=1 git commit
+# Skip clippy only:       DANGOFBT_HOOK_SKIP_CLIPPY=1 git commit
 #
 # 1. rustfmt --check on the *staged* contents of staged .rs files only, so the
 #    hook never forces a repo-wide reformat.
-# 2. clippy -D warnings on the workspace and/or ext/slimevr-native, only when
+# 2. clippy -D warnings on the workspace and/or ext/dangofbt-native, only when
 #    staged Rust/Cargo files touch that side.
 set -eu
 
@@ -37,15 +37,15 @@ if [ -n "$rs_files" ]; then
   fi
 fi
 
-if [ "${SLIMEVR_HOOK_SKIP_CLIPPY:-0}" != 1 ]; then
+if [ "${DANGOFBT_HOOK_SKIP_CLIPPY:-${SLIMEVR_HOOK_SKIP_CLIPPY:-0}}" != 1 ]; then
   rust_like="$(printf '%s\n' "$staged" | grep -E '(\.rs|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml)$' || true)"
-  if printf '%s\n' "$rust_like" | grep -qvE '^ext/slimevr-native/' && [ -n "$rust_like" ]; then
+  if printf '%s\n' "$rust_like" | grep -qvE '^ext/dangofbt-native/' && [ -n "$rust_like" ]; then
     echo "pre-commit: cargo clippy --workspace" >&2
     cargo clippy --quiet --workspace --all-targets -- -D warnings || status=1
   fi
-  if printf '%s\n' "$rust_like" | grep -qE '^(ext/slimevr-native/|crates/)'; then
-    echo "pre-commit: cargo clippy ext/slimevr-native" >&2
-    cargo clippy --quiet --manifest-path ext/slimevr-native/Cargo.toml --all-targets -- -D warnings || status=1
+  if printf '%s\n' "$rust_like" | grep -qE '^(ext/dangofbt-native/|crates/)'; then
+    echo "pre-commit: cargo clippy ext/dangofbt-native" >&2
+    cargo clippy --quiet --manifest-path ext/dangofbt-native/Cargo.toml --all-targets -- -D warnings || status=1
   fi
 fi
 

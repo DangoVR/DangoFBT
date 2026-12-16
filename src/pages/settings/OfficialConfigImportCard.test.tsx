@@ -1,5 +1,5 @@
 import { expect, open, test } from "nsh/test";
-import { NativeI18n } from "slimevr-native";
+import { NativeI18n } from "dangofbt-native";
 
 const fixture = "../../test/fixtures/officialConfigImport.tsx";
 const options = { width: 1100, height: 950, platform: "windows" as const };

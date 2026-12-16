@@ -1,0 +1,698 @@
+mod checklist_observer_tests {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use dangofbt_domain::{
+        ChannelIndex, HardwareTrackerId, IngressEvent, LiveChannel, PoseTime, RawRotation,
+        RawSample, TrackerHardwareMeta, TrackerIdentity, TransportOrigin,
+    };
+
+    use super::super::{HostOptions, RunningServer};
+
+    fn unique_dir(prefix: &str) -> PathBuf {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "{prefix}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn calibration_observer_reads_the_new_snapshot_on_wake() {
+        let dir = unique_dir("dangofbt-calibration-wake");
+        let server = RunningServer::start(HostOptions {
+            config_dir: dir.clone(),
+            udp_tracker_port: 0,
+            solarxr_ws_port: None,
+            solarxr_ws_compat_port: None,
+            enable_desktop_ipc: false,
+            enable_hid: false,
+            auto_allow_unknown_udp: false,
+            enable_oscquery: false,
+            bindings_provider_auto_start: false,
+            bind_loopback_only: true,
+        })
+        .expect("start server");
+
+        let engine = server.handle();
+        let observer = engine.clone();
+        let worker = thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                thread::park_timeout(deadline.saturating_duration_since(Instant::now()));
+                assert!(Instant::now() < deadline, "no calibration wake");
+                if observer.calibration_status().driver_connected {
+                    break;
+                }
+            }
+        });
+        assert!(engine.wake_on_calibration_change(worker.thread().clone()));
+        let ingress = server.mint_ingress(TransportOrigin::Driver);
+        ingress.open_session().expect("open driver session");
+        worker.join().expect("observe driver connection");
+        server.shutdown().expect("shutdown server");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn checklist_observer_wait_ignores_high_rate_solver_batches_and_wakes_on_stop() {
+        let dir = unique_dir("dangofbt-env-wait");
+        let server = RunningServer::start(HostOptions {
+            config_dir: dir.clone(),
+            udp_tracker_port: 0,
+            solarxr_ws_port: None,
+            solarxr_ws_compat_port: None,
+            enable_desktop_ipc: false,
+            enable_hid: false,
+            auto_allow_unknown_udp: false,
+            enable_oscquery: false,
+            bindings_provider_auto_start: true,
+            bind_loopback_only: true,
+        })
+        .expect("start server");
+
+        let control = Arc::clone(&server.handle().inner.control);
+        let polls = Arc::new(AtomicUsize::new(0));
+        let polls_worker = Arc::clone(&polls);
+        let observer = thread::spawn(move || {
+            loop {
+                if control.is_stopping() {
+                    break;
+                }
+                polls_worker.fetch_add(1, Ordering::Relaxed);
+                if control.wait_stopping(Duration::from_millis(800)) {
+                    break;
+                }
+            }
+        });
+
+        let ingress = server.mint_ingress(TransportOrigin::Driver);
+        let channel = LiveChannel {
+            session: ingress.open_session().expect("open session"),
+            channel: ChannelIndex(0),
+        };
+        ingress
+            .push_lifecycle(IngressEvent::TrackerRegistered {
+                channel,
+                identity: TrackerIdentity::Persistent(HardwareTrackerId::Driver {
+                    hardware_id: "env-wait-tracker".into(),
+                }),
+                meta: TrackerHardwareMeta::default(),
+            })
+            .expect("register tracker");
+        for step in 0..400_u32 {
+            let half = (step as f32) * 0.005;
+            let at = ingress.now();
+            let _ = ingress.try_push_sample(
+                channel,
+                RawSample {
+                    captured_at: at,
+                    pose_time: PoseTime(at.0),
+                    rotation: Some(RawRotation::from_wire_xyzw([
+                        0.0,
+                        half.sin(),
+                        0.0,
+                        half.cos(),
+                    ])),
+                    position: None,
+                    accel_mps2: None,
+                    mag_ut: None,
+                },
+            );
+            if step % 20 == 0 {
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+        assert_eq!(
+            polls.load(Ordering::Relaxed),
+            1,
+            "high-rate tracker batches must not wake checklist observer before interval expires"
+        );
+
+        let shutdown_started = Instant::now();
+        server.shutdown().expect("shutdown server");
+        observer.join().expect("join observer");
+        assert!(
+            shutdown_started.elapsed() < Duration::from_millis(500),
+            "checklist observer should wake immediately on shutdown"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn solver_coalesces_high_rate_sample_projections_and_publishes_urgent_changes_immediately() {
+        let dir = unique_dir("dangofbt-overview-coalesce");
+        let server = RunningServer::start(HostOptions {
+            config_dir: dir.clone(),
+            udp_tracker_port: 0,
+            solarxr_ws_port: None,
+            solarxr_ws_compat_port: None,
+            enable_desktop_ipc: false,
+            enable_hid: false,
+            auto_allow_unknown_udp: false,
+            enable_oscquery: false,
+            bindings_provider_auto_start: true,
+            bind_loopback_only: true,
+        })
+        .expect("start server");
+
+        let engine = server.handle();
+        let ingress = server.mint_ingress(TransportOrigin::Driver);
+        let session = ingress.open_session().expect("open session");
+        let channel = LiveChannel {
+            session,
+            channel: ChannelIndex(0),
+        };
+        ingress
+            .push_lifecycle(IngressEvent::TrackerRegistered {
+                channel,
+                identity: TrackerIdentity::Persistent(HardwareTrackerId::Driver {
+                    hardware_id: "coalesce-tracker-0".into(),
+                }),
+                meta: TrackerHardwareMeta::default(),
+            })
+            .expect("register tracker 0");
+
+        // Wait briefly for the urgent registration snapshot to publish and start a 100 ms window.
+        let mut baseline_rev = engine.overview_with_revision().0;
+        let deadline = Instant::now() + Duration::from_millis(200);
+        while Instant::now() < deadline {
+            let (rev, snap) = engine.overview_with_revision();
+            if snap.trackers.len() == 1 {
+                baseline_rev = rev;
+                break;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+
+        // Push 120 distinct rotation samples within ~35 ms (< 100 ms Normal cadence).
+        // Published overview revisions must stay coalesced (<= 2 projections across boundary)
+        // rather than re-projecting on every sample batch.
+        let mut distinct_published = std::collections::BTreeSet::new();
+        for step in 1..=120_u32 {
+            let half = (step as f32) * 0.01;
+            let at = ingress.now();
+            let _ = ingress.try_push_sample(
+                channel,
+                RawSample {
+                    captured_at: at,
+                    pose_time: PoseTime(at.0),
+                    rotation: Some(RawRotation::from_wire_xyzw([
+                        0.0,
+                        half.sin(),
+                        0.0,
+                        half.cos(),
+                    ])),
+                    position: None,
+                    accel_mps2: None,
+                    mag_ut: None,
+                },
+            );
+            distinct_published.insert(engine.overview_with_revision().0);
+            if step % 30 == 0 {
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+        assert!(
+            distinct_published.len() <= 2,
+            "expected high-rate samples to coalesce within 100 ms window, saw {} distinct snapshots (from {baseline_rev:?})",
+            distinct_published.len()
+        );
+
+        // Registering a second tracker mid-window is an urgent roster change and must publish immediately.
+        let channel_two = LiveChannel {
+            session,
+            channel: ChannelIndex(1),
+        };
+        let urgent_start = Instant::now();
+        ingress
+            .push_lifecycle(IngressEvent::TrackerRegistered {
+                channel: channel_two,
+                identity: TrackerIdentity::Persistent(HardwareTrackerId::Driver {
+                    hardware_id: "coalesce-tracker-1".into(),
+                }),
+                meta: TrackerHardwareMeta::default(),
+            })
+            .expect("register tracker 1");
+        while engine.overview_snapshot().trackers.len() < 2
+            && urgent_start.elapsed() < Duration::from_millis(80)
+        {
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(engine.overview_snapshot().trackers.len(), 2);
+        assert!(
+            urgent_start.elapsed() < Duration::from_millis(50),
+            "urgent roster change should bypass 100 ms telemetry coalescing"
+        );
+
+        server.shutdown().expect("shutdown server");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+mod osc_status_tests {
+    use std::collections::BTreeMap;
+    use std::net::{Ipv4Addr, SocketAddr};
+    use std::num::NonZeroU64;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use dangofbt_domain::{Command, JobId, ProfileEpoch, SkeletonProportions};
+    use dangofbt_engine::{AdmissionRing, AsyncOutcome, ImportedConfigPayload, WorldInput};
+    use dangofbt_solver::{AutoBoneFailure, AutoBoneOptions, AutoBoneRecording};
+
+    use super::super::control::AutoBoneWorkerMsg;
+    use super::super::solver_worker::run_autobone_job_safely;
+    use super::super::{
+        HostOptions, IngressError, RunningServer, StartupError, StartupStage, WIFI_DISCOVERY_WINDOW,
+    };
+
+    fn test_server() -> (PathBuf, RunningServer) {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "dangofbt-osc-status-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let server = RunningServer::start(HostOptions {
+            config_dir: dir.clone(),
+            udp_tracker_port: 0,
+            solarxr_ws_port: None,
+            solarxr_ws_compat_port: None,
+            enable_desktop_ipc: false,
+            enable_hid: false,
+            auto_allow_unknown_udp: false,
+            enable_oscquery: false,
+            bindings_provider_auto_start: true,
+            bind_loopback_only: true,
+        })
+        .expect("start server");
+        (dir, server)
+    }
+
+    fn unused_udp_port() -> u16 {
+        std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+            .expect("bind ephemeral udp port")
+            .local_addr()
+            .expect("local addr")
+            .port()
+    }
+
+    #[test]
+    fn vmc_status_tracks_enable_vrm_and_output_errors() {
+        let (dir, server) = test_server();
+        let engine = server.handle();
+
+        let idle = engine.vmc_status();
+        assert!(!idle.enabled);
+        assert_eq!(idle.input_state, "idle");
+        assert_eq!(idle.output_state, "idle");
+        assert_eq!(idle.vrm_state, "none");
+
+        let vmc_in = unused_udp_port();
+        let vmc_out = unused_udp_port();
+        engine
+            .submit(Command::SetEngineSetting {
+                key: "vmcPortIn".into(),
+                json: vmc_in.to_string().into(),
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+        engine
+            .submit(Command::SetEngineSetting {
+                key: "vmcPortOut".into(),
+                json: vmc_out.to_string().into(),
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+        engine
+            .submit(Command::SetVmcVrmJson {
+                vrm_json: Some("{invalid json".into()),
+                epoch: engine.latest_overview().profile_epoch,
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+        engine
+            .submit(Command::SetEngineSetting {
+                key: "vmcEnabled".into(),
+                json: "true".into(),
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+
+        // Wait briefly for supervisor to apply the VMC bridge.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut snap = engine.vmc_status();
+        while Instant::now() < deadline && snap.input_state == "idle" {
+            thread::sleep(Duration::from_millis(10));
+            snap = engine.vmc_status();
+        }
+
+        assert!(snap.enabled);
+        assert_eq!(snap.input_state, "ready");
+        assert_eq!(snap.input_port, Some(vmc_in));
+        assert_eq!(snap.vrm_state, "error");
+        assert!(snap.vrm_error.is_some());
+        assert_eq!(snap.output_state, "ready");
+        assert_eq!(snap.output_port, Some(vmc_out));
+
+        engine.record_vmc_output_error("connection refused".into());
+        let err_snap = engine.vmc_status();
+        assert_eq!(err_snap.output_state, "error");
+        assert_eq!(err_snap.output_error.as_deref(), Some("connection refused"));
+
+        engine.clear_vmc_output_error();
+        assert_eq!(engine.vmc_status().output_state, "ready");
+
+        server.shutdown().expect("shutdown server");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn vrchat_osc_status_reflects_discovered_targets_and_live_selection() {
+        let (dir, server) = test_server();
+        let engine = server.handle();
+
+        let vrc_in = unused_udp_port();
+        engine
+            .submit(Command::SetEngineSetting {
+                key: "vrcAvatarInfo".into(),
+                json: "false".into(),
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+        engine
+            .submit(Command::SetEngineSetting {
+                key: "vrcPortIn".into(),
+                json: vrc_in.to_string().into(),
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+        engine
+            .submit(Command::SetEngineSetting {
+                key: "vrcEnabled".into(),
+                json: "true".into(),
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut snap = engine.vrchat_osc_status();
+        while Instant::now() < deadline
+            && (snap.oscquery_port.is_none() || snap.input_port != Some(vrc_in))
+        {
+            thread::sleep(Duration::from_millis(10));
+            snap = engine.vrchat_osc_status();
+        }
+        assert!(snap.enabled);
+        assert_eq!(snap.oscquery_state, "searching");
+        assert!(snap.discovered_targets.is_empty());
+        engine.record_vrc_osc_input(dangofbt_domain::CaptureTime(engine.inner.control.now()));
+        let receiving = engine.vrchat_osc_status();
+        assert!(receiving.last_input_elapsed_ms.is_some());
+        assert_eq!(receiving.oscquery_state, "searching");
+        assert!(receiving.output_address.is_none());
+
+        engine.vrc_osc().upsert_discovered_target(
+            "VRChat-Client-A._osc._udp.local".into(),
+            "VRChat-Client-A".into(),
+            "127.0.0.1:9011".parse().unwrap(),
+            100,
+        );
+        engine.vrc_osc().upsert_discovered_target(
+            "VRChat-Client-B._osc._udp.local".into(),
+            "VRChat-Client-B".into(),
+            "127.0.0.1:9012".parse().unwrap(),
+            100,
+        );
+
+        let found = engine.vrchat_osc_status();
+        assert_eq!(found.oscquery_state, "found");
+        assert_eq!(found.discovered_targets.len(), 2);
+        assert_eq!(found.output_port, Some(9011));
+
+        engine
+            .select_vrchat_osc_target("VRChat-Client-B._osc._udp.local")
+            .unwrap();
+        let switched = engine.vrchat_osc_status();
+        assert_eq!(switched.output_port, Some(9012));
+        assert!(switched.discovered_targets[1].selected);
+
+        server.shutdown().expect("shutdown server");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dismiss_wifi_device_ignores_for_session_and_pending_expires() {
+        let (dir, server) = test_server();
+        let engine = server.handle();
+        let control = &engine.inner.control;
+        let remote: SocketAddr = "127.0.0.1:12345".parse().unwrap();
+
+        control.record_pending_wifi("AA:BB:CC:DD:EE:01", None, remote);
+        assert_eq!(engine.pending_wifi_devices().len(), 1);
+
+        engine.dismiss_wifi_device("aa:bb:cc:dd:ee:01");
+        assert!(engine.pending_wifi_devices().is_empty());
+
+        control.record_pending_wifi("AA:BB:CC:DD:EE:01", None, remote);
+        assert!(engine.pending_wifi_devices().is_empty());
+
+        engine
+            .allow_wifi_device(Some("aa:bb:cc:dd:ee:01"), Duration::from_secs(5))
+            .unwrap();
+        assert!(
+            !control
+                .ignored_wifi
+                .lock()
+                .expect("ignored lock")
+                .contains("AA:BB:CC:DD:EE:01")
+        );
+
+        control.record_pending_wifi("AA:BB:CC:DD:EE:02", None, remote);
+        {
+            let mut pending = control.pending_wifi.lock().expect("pending lock");
+            let entry = pending.get_mut("AA:BB:CC:DD:EE:02").expect("pending entry");
+            entry.1 = Instant::now() - WIFI_DISCOVERY_WINDOW - Duration::from_millis(50);
+        }
+        assert!(engine.pending_wifi_devices().is_empty());
+
+        server.shutdown().expect("shutdown server");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn renaming_active_profile_updates_engine_persistent_snapshot_and_catalog() {
+        let (dir, server) = test_server();
+        let engine = server.handle();
+
+        engine
+            .submit(Command::DuplicateProfile {
+                user: false,
+                source: "default".into(),
+                name: "custom".into(),
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+        engine
+            .submit(Command::SwitchSettingsProfile("custom".into()))
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+        engine
+            .submit(Command::RenameProfile {
+                user: false,
+                old_name: "custom".into(),
+                new_name: "renamed".into(),
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+
+        assert_eq!(
+            engine
+                .persistent_snapshot()
+                .global()
+                .selected_settings_profile,
+            "renamed"
+        );
+        let catalog = engine.profile_catalog();
+        assert!(catalog.settings.iter().any(|name| name == "renamed"));
+        assert!(!catalog.settings.iter().any(|name| name == "custom"));
+
+        server.shutdown().expect("shutdown server");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_import_config_leaves_live_server_persistent_snapshot_unchanged() {
+        let (dir, server) = test_server();
+        let engine = server.handle();
+        let before = engine.persistent_snapshot();
+
+        let mut next_global = before.global().clone();
+        next_global.selected_settings_profile = "other".into();
+        let bad_payload = ImportedConfigPayload {
+            global: next_global,
+            active_settings: before.settings().clone(),
+            active_user: before.user().clone(),
+            devices: before.devices().clone(),
+            extra_settings_profiles: [("invalid/name".to_owned(), before.settings().clone())]
+                .into_iter()
+                .collect(),
+            extra_user_profiles: BTreeMap::new(),
+        };
+        assert!(engine.import_config(bad_payload).is_err());
+        let after = engine.persistent_snapshot();
+        assert_eq!(
+            before.global().selected_settings_profile,
+            after.global().selected_settings_profile
+        );
+        assert_eq!(before.revision(), after.revision());
+
+        assert!(server.shutdown().is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn startup_error_distinguishes_udp_addr_in_use() {
+        let occupied = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind test udp");
+        let port = occupied.local_addr().expect("udp local addr").port();
+        let dir = std::env::temp_dir().join(format!(
+            "dangofbt-host-udp-addr-in-use-{}-{}",
+            std::process::id(),
+            port
+        ));
+        let err = RunningServer::start(HostOptions {
+            config_dir: dir.clone(),
+            udp_tracker_port: port,
+            solarxr_ws_port: None,
+            solarxr_ws_compat_port: None,
+            enable_desktop_ipc: false,
+            enable_hid: false,
+            auto_allow_unknown_udp: true,
+            enable_oscquery: false,
+            bindings_provider_auto_start: true,
+            bind_loopback_only: true,
+        })
+        .expect_err("expected UDP bind failure");
+        let startup = err
+            .downcast_ref::<StartupError>()
+            .expect("expected structured StartupError");
+        assert_eq!(startup.stage, StartupStage::UdpTrackerBind);
+        assert_eq!(startup.endpoint, format!("127.0.0.1:{port}"));
+        assert!(startup.is_addr_in_use());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn autobone_worker_handles_availability_panic_and_nonblocking_full_ring() {
+        let (dir, server) = test_server();
+        let engine = server.handle();
+        assert_eq!(
+            engine.calibration_status().autobone.availability,
+            dangofbt_solver::AutoBoneAvailability::Available
+        );
+
+        let panicked = run_autobone_job_safely(|| panic!("simulated solver panic"));
+        assert_eq!(panicked, Err(AutoBoneFailure::WorkerFailed));
+
+        // Fill admission ring completely while solver is stopped/paused? No: fill up to ADMISSION_CAPACITY
+        // and verify Control::try_admit returns Err(IngressError::QueueFull) immediately without blocking.
+        {
+            let control = &server.handle.inner.control;
+            let mut state = control.admission.lock().expect("admission lock poisoned");
+            state.ring = AdmissionRing::new(2, 1);
+            drop(state);
+            let dummy = || {
+                WorldInput::AsyncCompleted(AsyncOutcome::AutoBoneProgress {
+                    job: JobId(NonZeroU64::MIN),
+                    progress: dangofbt_solver::AutoBoneProgress {
+                        step: 1,
+                        total_steps: 25,
+                        slide_rms_m: 0.02,
+                    },
+                })
+            };
+            assert!(control.try_admit(dummy()).is_ok());
+            assert!(control.try_admit(dummy()).is_ok());
+            assert_eq!(control.try_admit(dummy()), Err(IngressError::QueueFull));
+        }
+
+        // Send a real worker job into autobone_tx (insufficient empty recording -> Worker/Solver fails
+        // cleanly back into world / or shuts down cleanly mid-flight without deadlock).
+        let cancel = Arc::new(AtomicBool::new(false));
+        if let Some(tx) = server
+            .handle
+            .inner
+            .autobone_tx
+            .lock()
+            .expect("autobone tx lock poisoned")
+            .as_ref()
+            .cloned()
+        {
+            tx.send(AutoBoneWorkerMsg::Run {
+                job: JobId(NonZeroU64::MIN),
+                epoch: ProfileEpoch(0),
+                recording: Box::new(AutoBoneRecording {
+                    frames: Vec::new(),
+                    initial_proportions: SkeletonProportions::DEFAULT,
+                    head_offset_z: 0.0,
+                    stutter_count: 0,
+                    dropped_unsynced_slots: 0,
+                }),
+                options: AutoBoneOptions::default(),
+                cancel,
+            })
+            .expect("send autobone job");
+        }
+
+        server
+            .shutdown()
+            .expect("shutdown cleanly with active autobone worker");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn host_options_bindings_provider_auto_start_seeds_runtime_handle() {
+        let dir = std::env::temp_dir().join(format!(
+            "dangofbt-bindings-autostart-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let server = RunningServer::start(HostOptions {
+            bindings_provider_auto_start: false,
+            config_dir: dir.clone(),
+            udp_tracker_port: 0,
+            solarxr_ws_port: None,
+            solarxr_ws_compat_port: None,
+            enable_desktop_ipc: false,
+            enable_hid: false,
+            auto_allow_unknown_udp: false,
+            enable_oscquery: false,
+            bind_loopback_only: true,
+        })
+        .expect("start server with auto-start disabled");
+        assert!(!server.handle().bindings_provider_auto_start());
+        server.shutdown().expect("shutdown server");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

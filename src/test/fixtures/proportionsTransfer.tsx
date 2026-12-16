@@ -1,8 +1,8 @@
 import { host, mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
-import { NativeI18n } from "slimevr-native";
+import { NativeI18n } from "dangofbt-native";
 import { BodyProportionsManualPage, createLiveProportionsAdapter, type ProportionBone, type ProportionMeasurement, type ProportionsFormat } from "../../pages/calibration";
-import { createEngineStore, createRouter, type OverviewDelta, type SlimeNativeBridge, type UiState } from "../../store";
+import { createEngineStore, createRouter, type OverviewDelta, type DangoFbtNativeBridge, type UiState } from "../../store";
 import legacyProportions from "./body-proportions-v21.json";
 
 const initialLengths: Record<ProportionBone, number> = {
@@ -29,7 +29,7 @@ let holdImportPicker = false;
 let writeFailure = false;
 let resolvePicker: ((value: string | null) => void) | null = null;
 
-const bridge: SlimeNativeBridge = {
+const bridge: DangoFbtNativeBridge = {
   onOverview(listener) { overviewListener = listener; return () => { overviewListener = null; }; },
   onUiState(listener) {
     uiStateListener = listener;

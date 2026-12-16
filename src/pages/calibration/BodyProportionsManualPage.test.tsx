@@ -1,5 +1,5 @@
 import { expect, open, test } from "nsh/test";
-import { NativeI18n } from "slimevr-native";
+import { NativeI18n } from "dangofbt-native";
 import legacyProportions from "../../test/fixtures/body-proportions-v21.json";
 import type { ProportionMeasurement } from "./BodyProportionsManualPage";
 import { createLiveProportionsAdapter, parseImportedProportions } from "./liveProportions";

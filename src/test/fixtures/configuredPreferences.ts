@@ -1,21 +1,21 @@
-import { SlimeEngineSession } from "slimevr-native";
+import { DangoFbtEngineSession } from "dangofbt-native";
 
 // Keep the live engine, but isolate these fixtures' GUI preference and locale
 // state from App.test.tsx, which mutates the real test directory in parallel.
-const getPreferences = SlimeEngineSession.prototype.getPreferences;
-const onUiState = SlimeEngineSession.prototype.onUiState;
-const setLocale = SlimeEngineSession.prototype.setLocale;
+const getPreferences = DangoFbtEngineSession.prototype.getPreferences;
+const onUiState = DangoFbtEngineSession.prototype.onUiState;
+const setLocale = DangoFbtEngineSession.prototype.setLocale;
 
-const fixturePreferences = new WeakMap<SlimeEngineSession, Record<string, unknown>>();
-const fixtureLocale = new WeakMap<SlimeEngineSession, string>();
-const fixtureUiListeners = new WeakMap<SlimeEngineSession, Set<(state: Record<string, unknown>) => void>>();
-const lastUiState = new WeakMap<SlimeEngineSession, Record<string, unknown>>();
+const fixturePreferences = new WeakMap<DangoFbtEngineSession, Record<string, unknown>>();
+const fixtureLocale = new WeakMap<DangoFbtEngineSession, string>();
+const fixtureUiListeners = new WeakMap<DangoFbtEngineSession, Set<(state: Record<string, unknown>) => void>>();
+const lastUiState = new WeakMap<DangoFbtEngineSession, Record<string, unknown>>();
 
-function sessionLocale(session: SlimeEngineSession): string {
+function sessionLocale(session: DangoFbtEngineSession): string {
   return fixtureLocale.get(session) ?? "en";
 }
 
-function emitIsolatedLocale(session: SlimeEngineSession, locale: string): void {
+function emitIsolatedLocale(session: DangoFbtEngineSession, locale: string): void {
   fixtureLocale.set(session, locale);
   const prev = lastUiState.get(session);
   if (!prev) return;
@@ -26,7 +26,7 @@ function emitIsolatedLocale(session: SlimeEngineSession, locale: string): void {
   }
 }
 
-SlimeEngineSession.prototype.getPreferences = function (this: SlimeEngineSession) {
+DangoFbtEngineSession.prototype.getPreferences = function (this: DangoFbtEngineSession) {
   return fixturePreferences.get(this) ?? {
     ...getPreferences.call(this) as Record<string, unknown>,
     setupWizardHandled: true,
@@ -34,7 +34,7 @@ SlimeEngineSession.prototype.getPreferences = function (this: SlimeEngineSession
   };
 };
 
-SlimeEngineSession.prototype.setPreference = function (this: SlimeEngineSession, key, value) {
+DangoFbtEngineSession.prototype.setPreference = function (this: DangoFbtEngineSession, key, value) {
   const next = { ...this.getPreferences() as Record<string, unknown>, [key]: value };
   fixturePreferences.set(this, next);
   if (key === "locale" && typeof value === "string") {
@@ -43,7 +43,7 @@ SlimeEngineSession.prototype.setPreference = function (this: SlimeEngineSession,
   return next;
 };
 
-SlimeEngineSession.prototype.onUiState = function (this: SlimeEngineSession, listener) {
+DangoFbtEngineSession.prototype.onUiState = function (this: DangoFbtEngineSession, listener) {
   let set = fixtureUiListeners.get(this);
   if (!set) {
     set = new Set();
@@ -68,7 +68,7 @@ SlimeEngineSession.prototype.onUiState = function (this: SlimeEngineSession, lis
   };
 };
 
-SlimeEngineSession.prototype.setLocale = function (this: SlimeEngineSession, locale: string) {
+DangoFbtEngineSession.prototype.setLocale = function (this: DangoFbtEngineSession, locale: string) {
   if (typeof locale === "string" && locale.length > 0) {
     emitIsolatedLocale(this, locale);
     return;

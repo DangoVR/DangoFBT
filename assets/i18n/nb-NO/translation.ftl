@@ -888,7 +888,7 @@ settings-interface-appearance-font = Skrifttype for grensesnitt
 settings-interface-appearance-font-description = Dette endrer skrifttypen som brukes av grensesnittet.
 settings-interface-appearance-font-placeholder = Standardskrift
 settings-interface-appearance-font-os_font = OS-skrift
-settings-interface-appearance-font-slime_font = Standardskrift
+settings-interface-appearance-font-dangofbt_font = Standardskrift
 settings-interface-appearance-font_size = Grunnskalering for skrift
 settings-interface-appearance-font_size-description = Dette påvirker skriftstørrelsen i hele grensesnittet unntatt dette innstillingspanelet.
 
@@ -1004,7 +1004,7 @@ settings-logs-sources = Kilder
 settings-logs-module = Modul
 settings-logs-module-all = Alle moduler
 settings-logs-source-all = Alle
-settings-logs-source-slimevr_server = Server
+settings-logs-source-dangofbt_server = Server
 settings-logs-source-gui = GUI
 settings-logs-source-openvr_driver = OpenVR-driver
 settings-logs-source-bindings_provider = Bindingsleverandør

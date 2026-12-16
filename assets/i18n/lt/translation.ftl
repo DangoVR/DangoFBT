@@ -895,7 +895,7 @@ settings-interface-appearance-font = Sąsajos šriftas
 settings-interface-appearance-font-description = Pakeičia sąsajoje naudojamą šriftą.
 settings-interface-appearance-font-placeholder = Numatytasis šriftas
 settings-interface-appearance-font-os_font = Sistemos šriftas
-settings-interface-appearance-font-slime_font = Numatytasis šriftas
+settings-interface-appearance-font-dangofbt_font = Numatytasis šriftas
 settings-interface-appearance-font_size = Bazinis šrifto mastelis
 settings-interface-appearance-font_size-description = Tai keičia visos sąsajos šrifto dydį, išskyrus šį nustatymų skydelį.
 
@@ -1015,7 +1015,7 @@ settings-logs-sources = Šaltiniai
 settings-logs-module = Modulis
 settings-logs-module-all = Visi moduliai
 settings-logs-source-all = Visi
-settings-logs-source-slimevr_server = Serveris
+settings-logs-source-dangofbt_server = Serveris
 settings-logs-source-gui = GUI
 settings-logs-source-openvr_driver = OpenVR tvarkyklė
 settings-logs-source-bindings_provider = Siejimų teikėjas

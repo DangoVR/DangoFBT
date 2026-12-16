@@ -887,7 +887,7 @@ settings-interface-appearance-font = Arayüz yazı tipi
 settings-interface-appearance-font-description = Arayüz tarafından kullanılan yazı tipini değiştirir.
 settings-interface-appearance-font-placeholder = Varsayılan yazı tipi
 settings-interface-appearance-font-os_font = Sistem yazı tipi
-settings-interface-appearance-font-slime_font = Varsayılan yazı tipi
+settings-interface-appearance-font-dangofbt_font = Varsayılan yazı tipi
 settings-interface-appearance-font_size = Temel yazı tipi ölçeği
 settings-interface-appearance-font_size-description = Bu ayar paneli dışındaki tüm arayüzün yazı tipi boyutunu etkiler.
 
@@ -1003,7 +1003,7 @@ settings-logs-sources = Kaynaklar
 settings-logs-module = Modül
 settings-logs-module-all = Tüm modüller
 settings-logs-source-all = Tümü
-settings-logs-source-slimevr_server = Sunucu
+settings-logs-source-dangofbt_server = Sunucu
 settings-logs-source-gui = Arayüz
 settings-logs-source-openvr_driver = OpenVR sürücüsü
 settings-logs-source-bindings_provider = Atama sağlayıcısı

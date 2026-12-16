@@ -1,0 +1,12 @@
+[package]
+name = "dangofbt-solver"
+description = "Pure 61-bone skeleton solver, Continuous Calibration heading estimator, pose-time filtering, Step Mounting, and Height Calibration."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+dangofbt-domain.workspace = true

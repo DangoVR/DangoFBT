@@ -1,5 +1,5 @@
 import { cleanup, mount, platform, windowSize } from "nsh";
-import { NativeI18n } from "slimevr-native";
+import { NativeI18n } from "dangofbt-native";
 import { createEngineStore, createRouter, type UiLocaleSpan } from "../../../store";
 import { MainLayout } from "../../shell";
 import { SettingsLayout } from "../SettingsLayout";

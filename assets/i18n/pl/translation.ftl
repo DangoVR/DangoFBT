@@ -894,7 +894,7 @@ settings-interface-appearance-font = Czcionka interfejsu użytkownika
 settings-interface-appearance-font-description = Spowoduje to zmianę czcionki używanej przez interfejs
 settings-interface-appearance-font-placeholder = Domyślna czcionka
 settings-interface-appearance-font-os_font = Czcionka systemu operacyjnego
-settings-interface-appearance-font-slime_font = Domyślna czcionka
+settings-interface-appearance-font-dangofbt_font = Domyślna czcionka
 settings-interface-appearance-font_size = Skalowanie czcionki
 settings-interface-appearance-font_size-description = Wpływa to na rozmiar czcionki całego interfejsu z wyjątkiem tego panelu ustawień
 
@@ -1014,7 +1014,7 @@ settings-logs-sources = Źródła
 settings-logs-module = Moduł
 settings-logs-module-all = Wszystkie moduły
 settings-logs-source-all = Wszystkie
-settings-logs-source-slimevr_server = Serwer
+settings-logs-source-dangofbt_server = Serwer
 settings-logs-source-gui = GUI
 settings-logs-source-openvr_driver = Sterownik OpenVR
 settings-logs-source-bindings_provider = Dostawca przypisań

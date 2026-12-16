@@ -1,7 +1,7 @@
 import { expect, open, test } from "nsh/test";
 import type { MenuItem, TrayOptions } from "nsh/desktop";
 import { formatLocalLogTimestamp } from "../pages/settings/DiagnosticsSettings";
-import { NativeI18n } from "slimevr-native";
+import { NativeI18n } from "dangofbt-native";
 import { APP_NAME, APP_VERSION } from "../brand";
 import manifest from "../../nsh.json";
 import appIcon from "../../assets/icon.png";

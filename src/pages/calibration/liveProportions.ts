@@ -1,5 +1,5 @@
 import { cleanup, computed, effect, Picker, signal } from "nsh";
-import { SlimeEngineSession } from "slimevr-native";
+import { DangoFbtEngineSession } from "dangofbt-native";
 import type { Bone, EngineStore, ProfileEpoch } from "../../store";
 import type {
   ProportionBone,
@@ -503,7 +503,7 @@ function importedProportions(
   measurements: readonly ProportionMeasurement[],
   eyeHeight: number,
 ): { bones: Record<string, number>; legacy: boolean } {
-  const parsed = SlimeEngineSession.parseProportions(rawJson, eyeHeight) as { bones: Record<string, number>; legacy: boolean };
+  const parsed = DangoFbtEngineSession.parseProportions(rawJson, eyeHeight) as { bones: Record<string, number>; legacy: boolean };
   const byBone = new Map(measurements.map((row) => [row.bone, row] as const));
   const bones: Record<string, number> = {};
   for (const [bone, value] of Object.entries(parsed.bones)) {

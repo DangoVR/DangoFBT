@@ -1,6 +1,6 @@
 import { cleanup, host, mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
-import { NativeI18n } from "slimevr-native";
+import { NativeI18n } from "dangofbt-native";
 import { Viewport3D } from "../../components/Viewport3D";
 import { AutoMountingPage, type AutoMountingPageProps } from "../../pages/calibration/AutoMountingPage";
 import { createEngineStore, createRouter, type TrackerSummary } from "../../store";

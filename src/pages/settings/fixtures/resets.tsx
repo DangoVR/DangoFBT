@@ -1,6 +1,6 @@
 import { cleanup, host, mount, Scroll, signal } from "nsh";
 import { Window } from "nsh/desktop";
-import { NativeI18n } from "slimevr-native";
+import { NativeI18n } from "dangofbt-native";
 import { createEngineStore } from "../../../store";
 import { ResetsSettings, TrackingSettings } from "../TrackingAndResetsSettings";
 import type { SettingsBackend, SettingValues } from "../settingsBackend";

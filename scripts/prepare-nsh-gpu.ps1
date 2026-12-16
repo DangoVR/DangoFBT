@@ -1,4 +1,4 @@
-# Apply SlimeVR's GpuView policy without changing Cargo's checkout or other NSH apps.
+# Apply DangoFBT's GpuView policy without changing Cargo's checkout or other NSH apps.
 param([string]$CargoExe = 'cargo.exe')
 $ErrorActionPreference = 'Stop'
 Push-Location (Join-Path $PSScriptRoot '..')
@@ -6,7 +6,7 @@ try {
     $config = 'target/nsh-gpu.toml'
     $dest = 'target/nsh-gpu/nsh-engine'
     if (Test-Path $config) { Remove-Item $config }
-    $metadata = & $CargoExe metadata --format-version 1 --locked --manifest-path ext/slimevr-native/Cargo.toml
+    $metadata = & $CargoExe metadata --format-version 1 --locked --manifest-path ext/dangofbt-native/Cargo.toml
     if ($LASTEXITCODE) { throw 'Cannot resolve the pinned NSH source' }
     $engine = ($metadata | ConvertFrom-Json).packages | Where-Object name -eq 'nsh-engine'
     if ($engine.source -notmatch '^git\+([^?]+)\?rev=\w+#(\w+)$') { throw 'Expected a pinned NSH Git dependency' }

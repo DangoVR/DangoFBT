@@ -71,17 +71,15 @@ command -v nsh > /dev/null || { echo "nsh not on PATH" >&2; exit 1; }
 if [ -z "${DANGOFBT_BUILD_TIME_UTC:-}" ]; then
   export DANGOFBT_BUILD_TIME_UTC="${SLIMEVR_BUILD_TIME_UTC:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
 fi
-export SLIMEVR_BUILD_TIME_UTC="${SLIMEVR_BUILD_TIME_UTC:-$DANGOFBT_BUILD_TIME_UTC}"
 if [ -z "${DANGOFBT_BUILD_GIT_SHA:-}" ]; then
   resolved_sha="${SLIMEVR_BUILD_GIT_SHA:-}"
   if [ -z "$resolved_sha" ] && [ -e .git ] && command -v git > /dev/null; then
     resolved_sha="$(git rev-parse --short HEAD 2>/dev/null || true)"
-  elif [ -z "$resolved_sha" ] && [ -f .slimevr-git-sha ]; then
-    resolved_sha="$(tr -d '[:space:]' < .slimevr-git-sha || true)"
+  elif [ -z "$resolved_sha" ] && [ -f .dangofbt-git-sha ]; then
+    resolved_sha="$(tr -d '[:space:]' < .dangofbt-git-sha || true)"
   fi
   if [ -n "$resolved_sha" ]; then
     export DANGOFBT_BUILD_GIT_SHA="$resolved_sha"
-    export SLIMEVR_BUILD_GIT_SHA="$resolved_sha"
   fi
 fi
 echo "build metadata: gitSha=${DANGOFBT_BUILD_GIT_SHA:-unknown} buildTime=${DANGOFBT_BUILD_TIME_UTC}"
@@ -103,12 +101,12 @@ if [ "$target" != "linux" ]; then
   exit 0
 fi
 
-step "cargo build --release -p slimevr-bindings-provider -p slimevr-openvr-driver"
-cargo build --release -p slimevr-bindings-provider -p slimevr-openvr-driver
+step "cargo build --release -p dangofbt-bindings-provider -p dangofbt-openvr-driver"
+cargo build --release -p dangofbt-bindings-provider -p dangofbt-openvr-driver
 
 target_dir="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')"
 helper_bin="$target_dir/release/dangofbt-bindings-provider"
-driver_lib="$target_dir/release/libslimevr_openvr_driver.so"
+driver_lib="$target_dir/release/libdangofbt_openvr_driver.so"
 [ -f "$helper_bin" ] || { echo "missing built binary: $helper_bin" >&2; exit 1; }
 [ -f "$driver_lib" ] || { echo "missing built driver: $driver_lib" >&2; exit 1; }
 
@@ -132,8 +130,8 @@ install -m 755 "scripts/steamvr-driver.sh" "$app_dir/steamvr-driver.sh"
 driver_stage="$app_dir/drivers/dangofbt"
 rm -rf "$driver_stage"
 mkdir -p "$driver_stage/bin/linux64"
-install -m 644 "crates/slimevr-openvr-driver/resources/driver.vrdrivermanifest" "$driver_stage/driver.vrdrivermanifest"
-cp -R "crates/slimevr-openvr-driver/resources/resources" "$driver_stage/resources"
+install -m 644 "crates/dangofbt-openvr-driver/resources/driver.vrdrivermanifest" "$driver_stage/driver.vrdrivermanifest"
+cp -R "crates/dangofbt-openvr-driver/resources/resources" "$driver_stage/resources"
 for model in virtual_tracker wifi_tracker hid_tracker; do
   for file in "$driver_stage/resources/rendermodels/$model/$model".{obj,mtl,png}; do
     [ -s "$file" ] || { echo "Missing OpenVR render model resource: $file" >&2; exit 1; }

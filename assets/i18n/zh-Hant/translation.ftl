@@ -879,7 +879,7 @@ settings-interface-appearance-font = UI 字體
 settings-interface-appearance-font-description = 本設定會修改 UI 所使用的字體。
 settings-interface-appearance-font-placeholder = 預設字體
 settings-interface-appearance-font-os_font = 作業系統字體
-settings-interface-appearance-font-slime_font = 預設字體
+settings-interface-appearance-font-dangofbt_font = 預設字體
 settings-interface-appearance-font_size = 文字縮放
 settings-interface-appearance-font_size-description = 本設定會影響整個 UI 的文字大小，除了本設定面板以外。
 
@@ -989,7 +989,7 @@ settings-logs-sources = 來源
 settings-logs-module = 模組
 settings-logs-module-all = 所有模組
 settings-logs-source-all = 全部
-settings-logs-source-slimevr_server = 伺服器
+settings-logs-source-dangofbt_server = 伺服器
 settings-logs-source-gui = 介面
 settings-logs-source-openvr_driver = OpenVR 驅動程式
 settings-logs-source-bindings_provider = 綁定提供程式

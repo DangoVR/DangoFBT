@@ -888,7 +888,7 @@ settings-interface-appearance-font = גופן ממשק
 settings-interface-appearance-font-description = פעולה זו משנה את הגופן המשמש את הממשק.
 settings-interface-appearance-font-placeholder = גופן ברירת מחדל
 settings-interface-appearance-font-os_font = גופן מערכת ההפעלה
-settings-interface-appearance-font-slime_font = גופן ברירת מחדל
+settings-interface-appearance-font-dangofbt_font = גופן ברירת מחדל
 settings-interface-appearance-font_size = קנה מידה בסיסי של גופן
 settings-interface-appearance-font_size-description = פעולה זו משפיעה על גודל הגופן של כל הממשק מלבד חלונית הגדרות זו.
 
@@ -1004,7 +1004,7 @@ settings-logs-sources = מקורות
 settings-logs-module = מודול
 settings-logs-module-all = כל המודולים
 settings-logs-source-all = הכול
-settings-logs-source-slimevr_server = שרת
+settings-logs-source-dangofbt_server = שרת
 settings-logs-source-gui = ממשק משתמש
 settings-logs-source-openvr_driver = מנהל התקן OpenVR
 settings-logs-source-bindings_provider = ספק הקצאות

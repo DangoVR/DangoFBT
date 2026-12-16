@@ -1,11 +1,11 @@
 import { cleanup, host, mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
-import { NativeI18n } from "slimevr-native";
+import { NativeI18n } from "dangofbt-native";
 import { AutoMountingPage } from "../../pages/calibration/AutoMountingPage";
 import { HomePage } from "../../pages/home/HomePage";
 import { VrModePage } from "../../pages/vr-mode/VrModePage";
 import { createEngineStore, createRouter, type Bone, type TrackerSummary } from "../../store";
-import { applySlimeTheme } from "../../themes/presets";
+import { applyDangoFbtTheme } from "../../themes/presets";
 
 function trackers(bones: Bone[]): TrackerSummary[] {
   return bones.map((assignedBone, slot) => ({
@@ -17,7 +17,7 @@ function trackers(bones: Bone[]): TrackerSummary[] {
 
 function DigitFixture() {
   const themeId = host.params.theme === "hanami" ? "hanami" : "dango-dark";
-  applySlimeTheme(themeId);
+  applyDangoFbtTheme(themeId);
   const router = createRouter("/");
   const page = signal<"home" | "vr" | "pose">("home");
   const delay = signal(0);

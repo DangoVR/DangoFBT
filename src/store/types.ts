@@ -1,8 +1,8 @@
-import type { SlimeThemeId } from "../themes/presets";
+import type { DangoFbtThemeId } from "../themes/presets";
 import type { UiLocaleSpan } from "../ui/RichLocalizedText";
 
 export type { UiLocaleSpan };
-export type ThemeId = SlimeThemeId;
+export type ThemeId = DangoFbtThemeId;
 export type Revision = number;
 export type ProfileEpoch = number;
 export type OverviewRate = "normal" | "fast";
@@ -320,7 +320,7 @@ export type FluentArgs = Readonly<Record<string, string | number>>;
 export type Translate = (key: string, args?: FluentArgs) => string;
 
 /** One native session, or a headless test implementation of that same boundary. */
-export interface SlimeNativeBridge {
+export interface DangoFbtNativeBridge {
   /** First delivery is a full overview; subsequent ones are relative to this subscriber. */
   onOverview(listener: (delta: OverviewDelta) => void): Stop;
   /** Deliver the current session state first, then each replacement as it changes. */

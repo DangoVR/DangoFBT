@@ -3,7 +3,7 @@ import { DEFAULT_THEME_ID, normalizeThemeId } from "../themes/presets";
 import {
   trackerKeyId,
   type AssignmentSwap, type Bone, type CommandReceipt, type DongleSummary, type FluentArgs, type GlovePhase, type OverviewDelta,
-  type OverviewRevisions, type ProfileEpoch, type ResetKind, type Revision, type SlimeNativeBridge,
+  type OverviewRevisions, type ProfileEpoch, type ResetKind, type Revision, type DangoFbtNativeBridge,
   type Stop, type TrackerKey, type TrackerKeyId, type TrackerSummary,
   type ThemeId, type Translate, type UiLocaleSpan, type UiState,
 } from "./types";
@@ -60,7 +60,7 @@ export interface EngineStore {
 }
 
 /** Mirrors native events without optimistically mutating Rust-owned session state. */
-export function createEngineStore(bridge: SlimeNativeBridge): EngineStore {
+export function createEngineStore(bridge: DangoFbtNativeBridge): EngineStore {
   const trackerIndex = signal<ReadonlyMap<TrackerKeyId, TrackerCell>>(new Map());
   const trackerKeys = computed<readonly TrackerKeyId[]>(() => [...trackerIndex().keys()]);
   const trackersByKey = computed<ReadonlyMap<TrackerKeyId, TrackerSummary>>(() => {

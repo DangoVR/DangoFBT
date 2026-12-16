@@ -1,5 +1,5 @@
 import { expect, open, test } from "nsh/test";
-import { createEngineStore, type OverviewDelta, type SlimeNativeBridge } from "../../store";
+import { createEngineStore, type OverviewDelta, type DangoFbtNativeBridge } from "../../store";
 import { createNativeSettingsBackend } from "../settings/liveSettingsBackend";
 import { batteryIcon, batteryTone, signalIcon, signalTone } from "./TrackerCard";
 import {
@@ -18,7 +18,7 @@ import {
 
 function createTestStore() {
   let deliverOverview: ((delta: OverviewDelta) => void) | null = null;
-  const bridge: SlimeNativeBridge = {
+  const bridge: DangoFbtNativeBridge = {
     onOverview(listener) {
       deliverOverview = listener;
       return () => { deliverOverview = null; };

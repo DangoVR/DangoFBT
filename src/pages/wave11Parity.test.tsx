@@ -5,7 +5,7 @@ import {
   createRouter,
   type ChecklistDetails,
   type OverviewDelta,
-  type SlimeNativeBridge,
+  type DangoFbtNativeBridge,
 } from "../store";
 import { isWindowForeground, isWindowSurfaceVisible } from "../desktop";
 import { roundBoneOffset } from "./tracker/TrackerDetailPage";
@@ -18,7 +18,7 @@ import { createNativeSettingsBackend } from "./settings/liveSettingsBackend";
 
 function createTestStore() {
   let deliverOverview: ((delta: OverviewDelta) => void) | null = null;
-  const bridge: SlimeNativeBridge = {
+  const bridge: DangoFbtNativeBridge = {
     onOverview(listener) {
       deliverOverview = listener;
       return () => { deliverOverview = null; };
@@ -229,7 +229,7 @@ test("liveSettingsBackend exposes VRC OSC status, multi-source log origins, log 
   pushOverview({ initial: true, profileEpoch: 1, updatedTrackers: [], removedTrackers: [] });
 
   let logs = [
-    { id: "1", timestamp: "2026-11-28T00:00:00.000Z", source: "runtime", origin: "slimevr_server", level: "info", message: "boot" },
+    { id: "1", timestamp: "2026-11-28T00:00:00.000Z", source: "runtime", origin: "dangofbt_server", level: "info", message: "boot" },
     { id: "ext:openvr_driver:1", timestamp: "2026-11-28T00:00:01.000Z", source: "openvr_driver", origin: "openvr_driver", level: "warn", message: "pipe retry" },
   ];
   const backend = createNativeSettingsBackend({
@@ -273,7 +273,7 @@ test("liveSettingsBackend exposes VRC OSC status, multi-source log origins, log 
     readRawConfig: () => "",
     getLogs: () => logs,
     clearLogs: () => { logs = []; },
-    listLogFiles: () => [{ id: "openvr_driver:slimevr-openvr-driver.log", name: "slimevr-openvr-driver.log", source: "openvr_driver", sizeBytes: 4096 }],
+    listLogFiles: () => [{ id: "openvr_driver:dangofbt-openvr-driver.log", name: "dangofbt-openvr-driver.log", source: "openvr_driver", sizeBytes: 4096 }],
     readLogFile: () => [{ id: "f1", timestamp: "2026-11-28T00:00:02.000Z", source: "openvr_driver", level: "error", message: "crash" }],
   });
 
@@ -283,7 +283,7 @@ test("liveSettingsBackend exposes VRC OSC status, multi-source log origins, log 
   expect(backend.logs?.()[1].origin).toBe("openvr_driver");
   expect(backend.logFiles?.().length).toBe(1);
 
-  const fileLines = await backend.readLogFile!("openvr_driver:slimevr-openvr-driver.log");
+  const fileLines = await backend.readLogFile!("openvr_driver:dangofbt-openvr-driver.log");
   expect(fileLines[0].origin).toBe("openvr_driver");
   expect(fileLines[0].level).toBe("error");
 

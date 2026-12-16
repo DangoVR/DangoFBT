@@ -1,6 +1,6 @@
 import { batch, platform, setColorScheme, setTheme } from "nsh";
 import defaultTheme from "../../theme.json";
-import { resolveSansFontStack, WINDOWS_MONO_STACK, type SlimeFontId } from "./fonts";
+import { resolveSansFontStack, WINDOWS_MONO_STACK, type DangoFbtFontId } from "./fonts";
 
 // Semantic surface hierarchy: main page (background), card/modal (surface),
 // raised controls & borders (secondary), inset wells (muted), and active wash (accent).
@@ -66,7 +66,7 @@ function palette(colors: Palette, appearance: "light" | "dark" = "dark") {
 }
 
 /** DangoFBT's ten user-selectable palettes (5 dark + 5 light, all WCAG AA verified). */
-export const SLIMEVR_THEMES = {
+export const DANGOFBT_THEMES = {
   "dango-dark": palette({
     background: "#21252B", foreground: "#FFF9F2", surface: "#2A3038",
     primary: "#36D9D9", primaryForeground: "#11181C", secondary: "#363E49",
@@ -149,14 +149,14 @@ export const SLIMEVR_THEMES = {
   }, "light"),
 } as const;
 
-export type SlimeThemeId = keyof typeof SLIMEVR_THEMES;
+export type DangoFbtThemeId = keyof typeof DANGOFBT_THEMES;
 
-export const DEFAULT_THEME_ID: SlimeThemeId = "dango-dark";
+export const DEFAULT_THEME_ID: DangoFbtThemeId = "dango-dark";
 
 /** Normalizes current and legacy persisted theme IDs into a valid DangoFBT theme ID. */
-export function normalizeThemeId(raw: unknown): SlimeThemeId {
-  if (typeof raw === "string" && Object.hasOwn(SLIMEVR_THEMES, raw)) {
-    return raw as SlimeThemeId;
+export function normalizeThemeId(raw: unknown): DangoFbtThemeId {
+  if (typeof raw === "string" && Object.hasOwn(DANGOFBT_THEMES, raw)) {
+    return raw as DangoFbtThemeId;
   }
   if (raw === "light" || raw === "trans") {
     return "hanami";
@@ -165,7 +165,7 @@ export function normalizeThemeId(raw: unknown): SlimeThemeId {
 }
 
 /** Multi-band circular swatch previews for the Appearance settings picker. */
-export const THEME_SWATCH_GRADIENTS: Readonly<Record<SlimeThemeId, string>> = {
+export const THEME_SWATCH_GRADIENTS: Readonly<Record<DangoFbtThemeId, string>> = {
   "dango-dark": "linear-gradient(135deg, #21252B 0% 45%, #36D9D9 45% 75%, #FFB7C5 75% 100%)",
   "chocolat-dark": "linear-gradient(135deg, #1A151B 0% 44%, #3E293B 44% 72%, #E89CB8 72% 100%)",
   "sakura-dark": "linear-gradient(135deg, #22191E 0% 45%, #FF8FB1 45% 78%, #FFE0EA 78% 100%)",
@@ -241,11 +241,11 @@ export function scaledTypeTokens(uiScalePercent?: number, _locale?: string): Rec
 }
 
 /** Applies the selected palette, font, and text scale to app tokens and native chrome. */
-export function applySlimeTheme(
-  themeId: SlimeThemeId,
-  options?: { font?: SlimeFontId; fallbackFont?: string; uiScalePercent?: number; locale?: string },
+export function applyDangoFbtTheme(
+  themeId: DangoFbtThemeId,
+  options?: { font?: DangoFbtFontId; fallbackFont?: string; uiScalePercent?: number; locale?: string },
 ) {
-  const preset = SLIMEVR_THEMES[normalizeThemeId(themeId)];
+  const preset = DANGOFBT_THEMES[normalizeThemeId(themeId)];
   const theme: Record<string, string | number> = {
     ...defaultTheme.cssVars.theme,
     ...scaledTypeTokens(options?.uiScalePercent, options?.locale),

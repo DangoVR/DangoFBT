@@ -66,18 +66,18 @@ class CheckBoundariesTests(unittest.TestCase):
 
     def test_catches_rust_glob_reexport(self) -> None:
         violations = self._run_on_tree({
-            "crates/slimevr-domain/src/lib.rs": "pub use sub::*;\n",
-            "ext/slimevr-native/src/lib.rs": "pub(crate) use helpers::*;\n",
+            "crates/dangofbt-domain/src/lib.rs": "pub use sub::*;\n",
+            "ext/dangofbt-native/src/lib.rs": "pub(crate) use helpers::*;\n",
         })
         self.assertEqual(len(violations), 2)
         self.assertTrue(all("[no-rust-glob-reexport]" in v for v in violations))
 
     def test_catches_sans_io_violation_but_allows_ip_value_types_and_state_fs(self) -> None:
         violations = self._run_on_tree({
-            "crates/slimevr-domain/src/id.rs": "use std::net::Ipv6Addr;\n",
-            "crates/slimevr-protocol/src/osc.rs": "use std::net::Ipv4Addr;\n",
-            "crates/slimevr-state/src/io.rs": "use std::fs;\n",
-            "crates/slimevr-engine/src/bad.rs": "use std::fs;\nuse std::net::UdpSocket;\n",
+            "crates/dangofbt-domain/src/id.rs": "use std::net::Ipv6Addr;\n",
+            "crates/dangofbt-protocol/src/osc.rs": "use std::net::Ipv4Addr;\n",
+            "crates/dangofbt-state/src/io.rs": "use std::fs;\n",
+            "crates/dangofbt-engine/src/bad.rs": "use std::fs;\nuse std::net::UdpSocket;\n",
         })
         self.assertEqual(len(violations), 2)
         self.assertTrue(all("[sans-io-core-crates]" in v for v in violations))

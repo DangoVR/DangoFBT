@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { createEngineStore, createRouter, type Bone, type OverviewDelta, type SlimeNativeBridge, type TrackerSummary } from "../store";
+import { createEngineStore, createRouter, type Bone, type OverviewDelta, type DangoFbtNativeBridge, type TrackerSummary } from "../store";
 import { buildSearchDestinationsIndex, SETTINGS_SEARCH_DESTINATIONS } from "../components/QuickSearchDialog";
 import { formatCalendarDate, formatLocalTimestamp } from "../lib/dateFormat";
 import { computeAssignmentWarnings, getOfferedBodyParts } from "./assignment/bodyPartPrerequisites";
@@ -13,7 +13,7 @@ function createTestStore() {
   let deliverOverview: ((delta: OverviewDelta) => void) | null = null;
   let deliverUi: ((state: { bvhRecording: boolean; themeId: "dango-dark"; locale: string; fastMode: boolean }) => void) | null = null;
   const dispatched: unknown[] = [];
-  const bridge: SlimeNativeBridge = {
+  const bridge: DangoFbtNativeBridge = {
     onOverview(listener) {
       deliverOverview = listener;
       return () => { deliverOverview = null; };

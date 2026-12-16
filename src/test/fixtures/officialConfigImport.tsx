@@ -1,8 +1,8 @@
 import { host, mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
-import { NativeI18n } from "slimevr-native";
+import { NativeI18n } from "dangofbt-native";
 import { OfficialConfigImportCard } from "../../pages/settings/OfficialConfigImportCard";
-import { createEngineStore, type OfficialConfigImporter, type OfficialImportResult, type OfficialImportSummary, type SlimeNativeBridge } from "../../store";
+import { createEngineStore, type OfficialConfigImporter, type OfficialImportResult, type OfficialImportSummary, type DangoFbtNativeBridge } from "../../store";
 
 const summary: OfficialImportSummary = {
   kind: "v22-dir", modelVersion: null, userHeightM: 1.7, customBoneCount: 3,
@@ -43,7 +43,7 @@ const importer: OfficialConfigImporter = {
     };
   },
 };
-const bridge: SlimeNativeBridge = {
+const bridge: DangoFbtNativeBridge = {
   onOverview() { return () => {}; },
   onUiState(listener) {
     listener({ bvhRecording: false, themeId: "dango-dark", locale: "en", fastMode: false });

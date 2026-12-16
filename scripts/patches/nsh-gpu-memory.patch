@@ -38,7 +38,7 @@
 -            // validation layers; D3D12's debug layer is process-wide and
 -            // removes the shaders' existing device.
 -            flags: wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL.with_env(),
-+            // SlimeVR only issues direct draws. No indirect validation compute pipeline.
++            // DangoFBT only issues direct draws. No indirect validation compute pipeline.
 +            flags: wgpu::InstanceFlags::empty().with_env(),
 +            backend_options: wgpu::BackendOptions {
 +                dx12: wgpu::Dx12BackendOptions {

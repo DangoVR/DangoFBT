@@ -887,7 +887,7 @@ settings-interface-appearance-font = GUI-teckensnitt
 settings-interface-appearance-font-description = Detta ändrar det teckensnitt som används av gränssnittet.
 settings-interface-appearance-font-placeholder = Standardteckensnitt
 settings-interface-appearance-font-os_font = OS-teckensnitt
-settings-interface-appearance-font-slime_font = Standardteckensnitt
+settings-interface-appearance-font-dangofbt_font = Standardteckensnitt
 settings-interface-appearance-font_size = Skalning av basteckensnitt
 settings-interface-appearance-font_size-description = Detta påverkar teckenstorleken i hela gränssnittet utom i denna inställningspanel.
 
@@ -1002,7 +1002,7 @@ settings-logs-sources = Källor
 settings-logs-module = Modul
 settings-logs-module-all = Alla moduler
 settings-logs-source-all = Alla
-settings-logs-source-slimevr_server = Server
+settings-logs-source-dangofbt_server = Server
 settings-logs-source-gui = GUI
 settings-logs-source-openvr_driver = OpenVR-drivrutin
 settings-logs-source-bindings_provider = Bindningsleverantör

@@ -877,7 +877,7 @@ settings-interface-appearance-font = 字体
 settings-interface-appearance-font-description = 修改使用的字体。
 settings-interface-appearance-font-placeholder = 默认字体
 settings-interface-appearance-font-os_font = 系统字体
-settings-interface-appearance-font-slime_font = 默认字体
+settings-interface-appearance-font-dangofbt_font = 默认字体
 settings-interface-appearance-font_size = 字体缩放
 settings-interface-appearance-font_size-description = 这会影响除此设置面板外所有界面的字体大小。
 
@@ -988,7 +988,7 @@ settings-logs-sources = 来源
 settings-logs-module = 模块
 settings-logs-module-all = 全部模块
 settings-logs-source-all = 全部
-settings-logs-source-slimevr_server = 服务器
+settings-logs-source-dangofbt_server = 服务器
 settings-logs-source-gui = 界面
 settings-logs-source-openvr_driver = OpenVR 驱动
 settings-logs-source-bindings_provider = 绑定提供程序

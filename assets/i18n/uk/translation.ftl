@@ -899,7 +899,7 @@ settings-interface-appearance-font = Шрифт GUI
 settings-interface-appearance-font-description = Це змінює шрифт, який використовується інтерфейсом.
 settings-interface-appearance-font-placeholder = Шрифт за замовчуванням
 settings-interface-appearance-font-os_font = Шрифт операційної системи
-settings-interface-appearance-font-slime_font = Шрифт за замовчуванням
+settings-interface-appearance-font-dangofbt_font = Шрифт за замовчуванням
 settings-interface-appearance-font_size = Базове масштабування шрифту
 settings-interface-appearance-font_size-description = Це впливає на розмір шрифту всього інтерфейсу, крім цієї панелі налаштувань.
 
@@ -1019,7 +1019,7 @@ settings-logs-sources = Джерела
 settings-logs-module = Модуль
 settings-logs-module-all = Усі модулі
 settings-logs-source-all = Усі
-settings-logs-source-slimevr_server = Сервер
+settings-logs-source-dangofbt_server = Сервер
 settings-logs-source-gui = Інтерфейс
 settings-logs-source-openvr_driver = Драйвер OpenVR
 settings-logs-source-bindings_provider = Постачальник прив'язок

@@ -1,0 +1,14 @@
+[package]
+name = "dangofbt-engine"
+description = "Deterministic sans-I/O TrackingCore state machine and capture/replay journal."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+dangofbt-domain.workspace = true
+dangofbt-solver.workspace = true
+dangofbt-state.workspace = true

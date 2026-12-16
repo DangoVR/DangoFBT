@@ -1,0 +1,1803 @@
+use std::fs;
+use std::num::NonZeroU64;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use dangofbt_domain::{
+    ActiveStatus, Bone, Command, CommandReceipt, DongleHardwareMeta, DongleId, EphemeralOrigin,
+    GlovePhase, HardwareTrackerId, JobId, ProfileEpoch, ResetKind, Revision, SkeletonProportions,
+    TrackerHardwareMeta, TrackerIdentity, TrackerKey, TrackerStatus,
+};
+use dangofbt_host::{AutoBonePhase, AutoBoneStatusSnapshot, LogLevel, TelemetrySample};
+use dangofbt_solver::{
+    AutoBoneAvailability, AutoBoneFailure, AutoBoneRecordingSubPhase, BoneSupport,
+};
+use dangofbt_state::{
+    ConfigStore, DongleSummary, ResetFeedbackEvent, ResetFeedbackKind, TrackerSummary,
+};
+use nsh_core::JsonValue;
+use serde_json::json;
+
+use crate::engine_bridge::{EngineBridge, OverviewDelta, OverviewRate, OverviewRevisions};
+use crate::runtime_singleton::StartupFailure;
+
+use super::DangoFbtEngineSession;
+use super::formatters::{autobone_status_json, step_mounting_json, tracker_metadata};
+use super::i18n_glue::{I18N_STORE, default_locale, supported_locale};
+use super::media_storage::{MAX_VRM_LIBRARY_ENTRIES, is_valid_slot_sound_filename};
+use super::ui_state::{UiState, decimate_imu_samples, load_preferences};
+use super::wire::{WireIdentity, WireStatus, overview_json, parse_command, receipt_json};
+
+#[test]
+fn step_mounting_wire_preserves_pending_and_applied_body_parts() {
+    use dangofbt_solver::{
+        ResetLifecycle, StepIssue, StepMotion, StepMountingStatus, StepProgress,
+    };
+
+    let mut progress = StepProgress {
+        motion: StepMotion::Bend,
+        ..StepProgress::default()
+    };
+    progress.retry = 1;
+    progress.prepare_seconds = 2;
+    let preparing = step_mounting_json(
+        ResetLifecycle::Running,
+        StepMountingStatus::NeedMoreMovement,
+        4,
+        progress,
+        &[None; dangofbt_domain::BONE_COUNT],
+        false,
+    );
+    assert_eq!(preparing["retry"], 1);
+    assert_eq!(preparing["prepareSeconds"], 2);
+    progress.prepare_seconds = 0;
+    progress.bones[Bone::LeftUpperLeg.index()] = Some(StepIssue::Applied);
+    progress.bones[Bone::RightUpperLeg.index()] = Some(StepIssue::Weak);
+    progress.bones[Bone::RightFoot.index()] = Some(StepIssue::AppliedEstimate);
+    let mut angles = [None; dangofbt_domain::BONE_COUNT];
+    angles[Bone::LeftUpperLeg.index()] = Some(-71.25);
+    angles[Bone::RightFoot.index()] = Some(175.0);
+    let value = step_mounting_json(
+        ResetLifecycle::Done,
+        StepMountingStatus::Partial,
+        4,
+        progress,
+        &angles,
+        true,
+    );
+    assert_eq!(value["status"], "Partial");
+    assert_eq!(value["attemptId"], 4);
+    assert_eq!(value["needsFullReset"], true);
+    assert_eq!(value["motion"], "Bend");
+    assert_eq!(
+        value["bones"],
+        json!([
+            {"bone": "LeftUpperLeg", "issue": "Applied", "mountingYawDeg": -71.25},
+            {"bone": "RightUpperLeg", "issue": "Weak", "mountingYawDeg": null},
+            {"bone": "RightFoot", "issue": "AppliedEstimate", "mountingYawDeg": 175.0},
+        ])
+    );
+    assert_eq!(
+        step_mounting_json(
+            ResetLifecycle::Failed,
+            StepMountingStatus::ErrorHeadTracking,
+            5,
+            StepProgress::default(),
+            &[None; dangofbt_domain::BONE_COUNT],
+            false,
+        )["status"],
+        "ErrorHeadTracking"
+    );
+}
+
+#[test]
+fn device_metadata_distinguishes_unknown_codes_from_unreported_fields() {
+    let hardware = TrackerHardwareMeta {
+        board_type: 80,
+        imu_type: 81,
+        ..Default::default()
+    };
+    let metadata = tracker_metadata(None, Some(&hardware), None, None);
+    assert_eq!(metadata["board"], "Board #80");
+    assert_eq!(metadata["imu"], "IMU #81");
+    assert_eq!(metadata["hasMag"], false);
+    for missing in [
+        "mcu",
+        "firmwareVersion",
+        "protocolVersion",
+        "pairingId",
+        "customName",
+        "allowMag",
+        "manufacturer",
+        "model",
+        "ipAddress",
+        "macAddress",
+    ] {
+        assert!(metadata[missing].is_null(), "expected {missing} to be null");
+    }
+    assert!(
+        tracker_metadata(None, Some(&TrackerHardwareMeta::default()), None, None)["board"]
+            .is_null()
+    );
+}
+
+#[test]
+fn overview_json_round_trip() {
+    let row = TrackerSummary {
+        key: TrackerKey {
+            slot: 3,
+            generation: NonZeroU64::MIN,
+        },
+        row_revision: Revision(6),
+        identity: TrackerIdentity::Persistent(HardwareTrackerId::HidRadioV3 {
+            hardware_id: [0, 1, 2, 3, 4, 5, 6, 255],
+        }),
+        dongle_id: Some(DongleId("rx-1".into())),
+        hardware: None,
+        assigned_bone: Some(Bone::LeftUpperLeg),
+        status: TrackerStatus::Active(ActiveStatus::TimedOut),
+        tps: 61,
+        battery_pct: Some(0.75),
+        battery_volts: Some(3.75),
+        battery_runtime_us: Some(91_560_000_000),
+        temp_c: None,
+        rssi_dbm: Some(-44),
+        ping_ms: Some(8),
+        rotation_deg: Some([1.0, -2.5, 3.25]),
+        raw_rotation_deg: Some([1.5, -2.0, 3.0]),
+        rotation_xyzw: Some([0.0, 0.0, 0.0, 1.0]),
+        accel_mps2: Some([0.25, 1.0, -4.0]),
+        position_m: Some([0.5, 1.25, -0.75]),
+        mag_ut: Some([12.0, -4.5, 30.0]),
+        packet_loss_pct: Some(0.125),
+        packets_received: Some(60),
+        packets_lost: Some(1),
+        total_packets_received: Some(600),
+        total_packets_lost: Some(4),
+        continuous_calibration_yaw_deg: Some(6.25),
+        continuous_calibration_sigma_deg: Some(1.75),
+        mounting_yaw_deg: Some(-73.5),
+        mounting_fixed: true,
+        mounting_mismatch_deg: Some(11.5),
+        continuous_calibration_locked: true,
+        warmup_state: dangofbt_state::TrackerWarmupState::Unknown,
+        firmware_state: dangofbt_state::TrackerFirmwareState::default(),
+        drift_rate_deg_per_min: Some(-1.25),
+        drift_stability_deg_per_min: Some(0.25),
+        fallback_active: true,
+    };
+    let dongles = [DongleSummary {
+        id: DongleId("rx-1".into()),
+        hardware: Default::default(),
+        connected: true,
+        paired_count: 4,
+    }];
+    let delta = OverviewDelta {
+        initial: false,
+        revisions: Some(OverviewRevisions {
+            accepted: Revision(6),
+            applied: Revision(5),
+            durable: Revision(4),
+        }),
+        profile_epoch: Some(ProfileEpoch(2)),
+        active_settings_profile: Some("tracking"),
+        active_user_profile: Some("sam"),
+        tracking_paused: Some(true),
+        continuous_calibration_bypassed: Some(false),
+        updated_trackers: vec![&row],
+        removed_trackers: vec![TrackerKey {
+            slot: 8,
+            generation: NonZeroU64::new(2).unwrap(),
+        }],
+        dongles: Some(&dongles),
+        checklist_bits: Some(32),
+        last_reset: Some(ResetFeedbackEvent {
+            seq: 4,
+            kind: ResetFeedbackKind::Yaw,
+        }),
+    };
+    let json = overview_json(&delta);
+    let round_trip: JsonValue = serde_json::from_str(&json.to_string()).unwrap();
+    let expected_tracker = json!({
+        "key": { "slot": 3, "generation": 1 },
+        "rowRevision": 6,
+        "identity": { "kind": "Persistent", "hardwareId": {
+            "kind": "HidRadioV3", "hardwareId": [0, 1, 2, 3, 4, 5, 6, 255],
+        } },
+        "dongleId": "rx-1",
+        "assignedBone": "LeftUpperLeg",
+        "status": { "kind": "Active", "status": "TimedOut" },
+        "tps": 61, "batteryPct": 0.75, "batteryVolts": 3.75, "batteryRuntimeUs": 91_560_000_000_i64, "tempC": null,
+        "rssiDbm": -44, "pingMs": 8, "continuousCalibrationYawDeg": 6.25, "continuousCalibrationSigmaDeg": 1.75, "mountingMismatchDeg": 11.5,
+        "mountingYawDeg": -73.5,
+        "mountingFixed": true,
+        "rotationDeg": [1.0, -2.5, 3.25], "rawRotationDeg": [1.5, -2.0, 3.0],
+        "rotationXyzw": [0.0, 0.0, 0.0, 1.0],
+        "accelMps2": [0.25, 1.0, -4.0], "positionM": [0.5, 1.25, -0.75],
+        "magUt": [12.0, -4.5, 30.0],
+        "packetLossPct": 0.125, "packetsReceived": 60, "packetsLost": 1,
+        "totalPacketsReceived": 600, "totalPacketsLost": 4,
+        "continuousCalibrationLocked": true,
+        "warmupState": { "kind": "Unknown" },
+        "driftRateDegPerMin": -1.25,
+        "driftStabilityDegPerMin": 0.25,
+        "fallbackActive": true,
+    });
+    assert_eq!(
+        round_trip,
+        json!({
+            "initial": false,
+            "revisions": { "accepted": 6, "applied": 5, "durable": 4 },
+            "profileEpoch": 2,
+            "activeSettingsProfile": "tracking",
+            "activeUserProfile": "sam",
+            "trackingPaused": true,
+            "continuousCalibrationBypassed": false,
+            "updatedTrackers": [expected_tracker],
+            "removedTrackers": [{ "slot": 8, "generation": 2 }],
+            "dongles": [{ "id": "rx-1", "connected": true, "pairedCount": 4 }],
+            "checklistBits": 32,
+            "lastReset": { "seq": 4, "kind": "yaw" },
+        })
+    );
+}
+
+#[test]
+fn tracker_identity_json_round_trip() {
+    for (id, expected) in [
+        (
+            HardwareTrackerId::Udp {
+                device_mac_or_host: "room.local".into(),
+                sensor_index: 9,
+            },
+            json!({ "kind": "Udp", "deviceMacOrHost": "room.local", "sensorIndex": 9 }),
+        ),
+        (
+            HardwareTrackerId::HidRadio {
+                wireless_addr: [1, 2, 3, 4, 5, 6],
+            },
+            json!({ "kind": "HidRadio", "wirelessAddr": [1, 2, 3, 4, 5, 6] }),
+        ),
+        (
+            HardwareTrackerId::HidRadioV3 {
+                hardware_id: [1, 2, 3, 4, 5, 6, 7, 8],
+            },
+            json!({ "kind": "HidRadioV3", "hardwareId": [1, 2, 3, 4, 5, 6, 7, 8] }),
+        ),
+        (
+            HardwareTrackerId::Driver {
+                hardware_id: "driver/name".into(),
+            },
+            json!({ "kind": "Driver", "hardwareId": "driver/name" }),
+        ),
+    ] {
+        let identity = TrackerIdentity::Persistent(id);
+        let encoded = serde_json::to_string(&WireIdentity::from(&identity)).unwrap();
+        assert_eq!(
+            serde_json::from_str::<JsonValue>(&encoded).unwrap(),
+            json!({ "kind": "Persistent", "hardwareId": expected }),
+        );
+    }
+    for (origin, expected) in [
+        (EphemeralOrigin::VrChatOsc, "VrChatOsc"),
+        (EphemeralOrigin::Vmc, "Vmc"),
+        (EphemeralOrigin::SessionOnlyHardware, "SessionOnlyHardware"),
+    ] {
+        let identity = TrackerIdentity::Ephemeral {
+            origin,
+            name: "head".into(),
+        };
+        let encoded = serde_json::to_string(&WireIdentity::from(&identity)).unwrap();
+        assert_eq!(
+            serde_json::from_str::<JsonValue>(&encoded).unwrap(),
+            json!({ "kind": "Ephemeral", "origin": expected, "name": "head" }),
+        );
+    }
+}
+
+#[test]
+fn parses_all_engine_commands() {
+    let parse = |command| parse_command(command).unwrap();
+    for (action, expected) in [
+        ("open", GlovePhase::Open),
+        ("fist", GlovePhase::Fist),
+        ("clear", GlovePhase::Clear),
+    ] {
+        let command = parse(json!({"kind":"CalibrateGlove", "phase":action, "epoch":7}));
+        assert!(
+            matches!(command, Command::CalibrateGlove { phase, epoch: ProfileEpoch(7) } if phase == expected)
+        );
+    }
+    for (wire, expected) in [
+        (json!({ "kind": "Full" }), ResetKind::Full),
+        (json!({ "kind": "Yaw" }), ResetKind::Yaw),
+        (json!({ "kind": "MountingStep" }), ResetKind::MountingStep),
+        (json!({ "kind": "ClearMounting" }), ResetKind::ClearMounting),
+        (
+            json!({ "kind": "MountingPose" }),
+            ResetKind::MountingPose { parts: None },
+        ),
+        (
+            json!({ "kind": "MountingPose", "parts": null }),
+            ResetKind::MountingPose { parts: None },
+        ),
+        (
+            json!({ "kind": "MountingPose", "parts": ["LeftFoot", "RightThumbDistal"] }),
+            ResetKind::MountingPose {
+                parts: Some(Box::new([Bone::LeftFoot, Bone::RightThumbDistal])),
+            },
+        ),
+    ] {
+        assert!(
+            matches!(parse(json!({ "kind": "Reset", "reset": wire })), Command::Reset(reset) if reset == expected)
+        );
+    }
+    for (wire, expected) in [
+        (json!("LeftHand"), Some(Bone::LeftHand)),
+        (JsonValue::Null, None),
+    ] {
+        let assign = parse(json!({
+            "kind": "AssignTracker", "tracker": { "slot": 3, "generation": 8 }, "epoch": 10, "bone": wire,
+        }));
+        assert!(
+            matches!(assign, Command::AssignTracker { tracker, epoch: ProfileEpoch(10), bone }
+            if tracker.slot == 3 && tracker.generation.get() == 8 && bone == expected)
+        );
+    }
+    assert!(matches!(
+        parse(json!({"kind":"SetStepSwap", "attemptId":7, "enabled":false})),
+        Command::SetStepSwap {
+            attempt_id: 7,
+            enabled: false
+        }
+    ));
+    assert!(matches!(
+        parse(json!({"kind":"UndoStepSwap", "attemptId":8})),
+        Command::UndoStepSwap { attempt_id: 8 }
+    ));
+    let swap = parse(json!({
+        "kind": "SwapTrackerAssignments", "epoch": 10,
+        "tracker": { "slot": 3, "generation": 8 }, "bone": "Hip",
+        "other": { "slot": 5, "generation": 2 }, "otherBone": "LeftHand",
+    }));
+    assert!(matches!(
+        swap,
+        Command::SwapTrackerAssignments {
+            tracker, bone: Bone::Hip, other, other_bone: Bone::LeftHand, epoch: ProfileEpoch(10),
+        } if tracker.slot == 3 && tracker.generation.get() == 8
+            && other.slot == 5 && other.generation.get() == 2
+    ));
+    let mounting = parse(json!({
+        "kind":"SetManualMounting", "tracker":{"slot":4,"generation":2},
+        "epoch":9, "fixed":true, "rotationXyzw":[0.0,1.0,0.0,0.0],
+    }));
+    assert!(
+        matches!(mounting, Command::ManualMountingAtEpoch { tracker, epoch: ProfileEpoch(9), fixed: true, mounting }
+        if tracker.slot == 4 && tracker.generation.get() == 2 && mounting.xyzw() == [0.0, 1.0, 0.0, 0.0])
+    );
+    assert!(matches!(
+        parse(json!({ "kind": "SetPauseTracking", "paused": true })),
+        Command::SetPauseTracking(true)
+    ));
+    assert!(
+        matches!(parse(json!({ "kind": "SwitchSettingsProfile", "profile": "tracking" })), Command::SwitchSettingsProfile(profile) if &*profile == "tracking")
+    );
+    assert!(
+        matches!(parse(json!({ "kind": "SwitchUserProfile", "profile": "sam" })), Command::SwitchUserProfile(profile) if &*profile == "sam")
+    );
+    assert!(
+        matches!(parse(json!({ "kind": "StartBvhRecording", "path": "capture.bvh" })), Command::StartBvhRecording { path } if path == std::path::Path::new("capture.bvh"))
+    );
+    assert!(matches!(
+        parse(json!({ "kind": "StopBvhRecording" })),
+        Command::StopBvhRecording
+    ));
+    assert!(matches!(
+        parse(json!({ "kind": "StartHeightCalibration" })),
+        Command::StartHeightCalibration
+    ));
+    assert!(matches!(
+        parse(json!({ "kind": "RecenterMocap" })),
+        Command::RecenterMocap
+    ));
+}
+
+#[test]
+fn serializes_tracker_statuses_and_initial_ui_state() {
+    for (status, expected) in [
+        (
+            TrackerStatus::Active(ActiveStatus::Ok),
+            json!({ "kind": "Active", "status": "Ok" }),
+        ),
+        (
+            TrackerStatus::Active(ActiveStatus::Sleeping),
+            json!({ "kind": "Active", "status": "Sleeping" }),
+        ),
+        (
+            TrackerStatus::Active(ActiveStatus::TimedOut),
+            json!({ "kind": "Active", "status": "TimedOut" }),
+        ),
+        (TrackerStatus::Occluded, json!({ "kind": "Occluded" })),
+        (
+            TrackerStatus::Disconnected,
+            json!({ "kind": "Disconnected" }),
+        ),
+        (TrackerStatus::Busy, json!({ "kind": "Busy" })),
+        (TrackerStatus::Error, json!({ "kind": "Error" })),
+    ] {
+        assert_eq!(
+            serde_json::to_value(WireStatus::from(status)).unwrap(),
+            expected
+        );
+    }
+    let state = UiState::from_preferences(&load_preferences(&ConfigStore::new(
+        TestConfigDir::new().0.as_path(),
+    )));
+    assert!(I18N_STORE.0.contains(&state.locale));
+    assert_eq!(
+        state.json(),
+        json!({
+            "bvhRecording": false,
+            "steamvrRunning": false,
+            "steamvrExitSeq": 0,
+            "stepAttemptId": 0,
+            "linuxUdevRulesMissing": state.linux_udev_rules_missing,
+            "themeId": "dango-dark",
+            "locale": state.locale,
+            "fastMode": true,
+        })
+    );
+}
+
+struct TestConfigDir(PathBuf);
+
+impl TestConfigDir {
+    fn new() -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let unique = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path =
+            std::env::temp_dir().join(format!("dangofbt-native-{}-{unique}", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
+    fn session(&self) -> DangoFbtEngineSession {
+        DangoFbtEngineSession::with_bridge(
+            EngineBridge::detached(),
+            Some(StartupFailure {
+                stage: "test".to_owned(),
+                endpoint: String::new(),
+                addr_in_use: false,
+                message: "no host".to_owned(),
+            }),
+            ConfigStore::new(self.0.as_path()),
+        )
+    }
+}
+
+impl Drop for TestConfigDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn proportions_export_writes_the_selected_path_without_touching_the_config_copy() {
+    let config = TestConfigDir::new();
+    let destination = TestConfigDir::new();
+    let session = config.session();
+    let selected = destination.0.join("chosen-proportions.json");
+    let config_copy = config.0.join("body-proportions.json");
+    fs::write(&config_copy, "keep this config copy").unwrap();
+    let raw =
+        r#"{"eyeHeightMetres":1.7,"bones":{"NECK":0.12,"LOWER_LEG":0.4,"FOOT_DISTANCE":0.08}}"#;
+
+    let saved = session
+        .export_proportions(
+            raw.to_owned(),
+            selected.display().to_string(),
+            "current".to_owned(),
+        )
+        .unwrap();
+    assert_eq!(saved, selected.display().to_string());
+    let exported: JsonValue =
+        serde_json::from_str(&fs::read_to_string(&selected).unwrap()).unwrap();
+    assert_eq!(exported["version"], 2);
+    assert_eq!(exported["bones"]["NECK"], json!(0.12));
+    assert_eq!(exported["bones"]["LOWER_LEG"], json!(0.4));
+    assert_eq!(exported["bones"]["FOOT_DISTANCE"], json!(0.08));
+    assert_eq!(
+        fs::read_to_string(config_copy).unwrap(),
+        "keep this config copy"
+    );
+
+    session
+        .export_proportions(raw.to_owned(), saved, "v21".to_owned())
+        .unwrap();
+    let converted =
+        dangofbt_state::parse_body_proportions(&fs::read_to_string(selected).unwrap(), 1.7)
+            .unwrap();
+    assert!((converted.bones["NECK"] - 0.12).abs() < 1e-6);
+    assert!((converted.bones["LOWER_LEG"] + converted.bones["FOOT_DISTANCE"] - 0.48).abs() < 1e-6);
+}
+
+#[test]
+fn proportions_export_reports_validation_and_write_errors_without_overwriting() {
+    let directory = TestConfigDir::new();
+    let session = directory.session();
+    let selected = directory.0.join("chosen-proportions.json");
+    let path = selected.display().to_string();
+    fs::write(&selected, "keep these proportions").unwrap();
+    for (raw, format) in [
+        ("not json", "current"),
+        (r#"{"bones":{"NECK":-1}}"#, "current"),
+        (r#"{"bones":{"NECK":0.12}}"#, "unknown"),
+    ] {
+        assert!(
+            session
+                .export_proportions(raw.to_owned(), path.clone(), format.to_owned())
+                .is_err()
+        );
+        assert_eq!(
+            fs::read_to_string(&selected).unwrap(),
+            "keep these proportions"
+        );
+    }
+    let error = session
+        .export_proportions(
+            r#"{"bones":{"NECK":0.12}}"#.to_owned(),
+            directory.0.display().to_string(),
+            "current".to_owned(),
+        )
+        .unwrap_err();
+    assert!(error.contains("could not write"), "{error}");
+    assert!(
+        error.contains(&directory.0.display().to_string()),
+        "{error}"
+    );
+    assert_eq!(
+        fs::read_to_string(selected).unwrap(),
+        "keep these proportions"
+    );
+}
+
+#[test]
+fn active_engine_settings_profiles_and_devices_round_trip() {
+    use dangofbt_host::{HostOptions, RunningServer};
+    let directory = TestConfigDir::new();
+    let server = RunningServer::start(HostOptions {
+        config_dir: directory.0.clone(),
+        udp_tracker_port: 0,
+        solarxr_ws_port: None,
+        solarxr_ws_compat_port: None,
+        enable_desktop_ipc: false,
+        enable_hid: false,
+        auto_allow_unknown_udp: false,
+        enable_oscquery: false,
+        bindings_provider_auto_start: true,
+        bind_loopback_only: true,
+    })
+    .unwrap();
+    let ingress = server.mint_ingress(dangofbt_domain::TransportOrigin::HidV3);
+    let session_id = ingress.open_session().unwrap();
+    ingress
+        .push_lifecycle(dangofbt_domain::IngressEvent::DongleAttached {
+            session: session_id,
+            dongle: dangofbt_domain::DongleId("rx1".into()),
+            meta: DongleHardwareMeta {
+                firmware: "1.0.0".into(),
+                firmware_date_unix: Some(951_782_400),
+                protocol_version: Some(3),
+                board_type: Some(24),
+                hardware_revision: Some("rev-b".into()),
+                model: Some("Fox".into()),
+                manufacturer: Some("SlimeVR".into()),
+            },
+        })
+        .unwrap();
+    let report_magnetometer = |mag_enabled| {
+        ingress
+            .push_lifecycle(dangofbt_domain::IngressEvent::TrackerRegistered {
+                channel: dangofbt_domain::LiveChannel {
+                    session: session_id,
+                    channel: dangofbt_domain::ChannelIndex(0),
+                },
+                identity: dangofbt_domain::TrackerIdentity::Persistent(
+                    dangofbt_domain::HardwareTrackerId::HidRadioV3 {
+                        hardware_id: [0, 1, 2, 3, 4, 5, 6, 7],
+                    },
+                ),
+                meta: dangofbt_domain::TrackerHardwareMeta {
+                    imu_type: 16,
+                    board_type: 24,
+                    mcu_type: 9,
+                    firmware: "1.0.0".into(),
+                    firmware_date: Some("2026-11-27".into()),
+                    protocol_version: Some(3),
+                    pairing_id: Some(0),
+                    custom_board: None,
+                    manufacturer: Some("SlimeNRF".into()),
+                    model: Some("SlimeNRF Tracker".into()),
+                    intended_role: None,
+                    intended_bone_offset: None,
+                    reliable_reference: false,
+                    has_mag: true,
+                    mag_enabled,
+                },
+            })
+            .unwrap();
+    };
+    report_magnetometer(false);
+    let mut session = DangoFbtEngineSession::with_bridge(
+        EngineBridge::new(server.handle()),
+        None,
+        ConfigStore::new(&directory.0),
+    );
+    let deadline = Instant::now() + Duration::from_secs(1);
+    loop {
+        let metadata = session.get_device_metadata();
+        if metadata["trackers"]["hid:0001020304050607"]["imu"] == "ICM45686" {
+            assert_eq!(
+                metadata["trackers"]["hid:0001020304050607"]["pairingId"],
+                json!(0)
+            );
+            assert_eq!(metadata["dongles"]["rx1"]["firmwareVersion"], "1.0.0");
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "unsaved hardware not published: {metadata}"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(
+        session.get_engine_settings()["profiles"],
+        json!({ "user":["default"], "settings":["default"] })
+    );
+    let update = session
+        .set_engine_setting("smoothingStrength".into(), json!(0.75))
+        .unwrap();
+    assert_eq!(update["values"]["smoothingStrength"], json!(0.75));
+    assert!(
+        session
+            .set_engine_setting("floorClip".into(), json!("yes"))
+            .is_err()
+    );
+    for kind in ["settings", "user"] {
+        let created = session
+            .create_profile(kind.into(), "studio".into())
+            .unwrap();
+        assert_eq!(created["profiles"][kind], json!(["default", "studio"]));
+        assert!(
+            session
+                .create_profile(kind.into(), "studio".into())
+                .is_err()
+        );
+        assert!(
+            session
+                .delete_profile(kind.into(), "default".into())
+                .is_err()
+        );
+        let deleted = session
+            .delete_profile(kind.into(), "studio".into())
+            .unwrap();
+        assert_eq!(deleted["profiles"][kind], json!(["default"]));
+    }
+    assert_eq!(
+        session.set_checklist_muted(7, true).unwrap()["mutedChecklist"],
+        json!([7, 10])
+    );
+    assert_eq!(
+        session.set_checklist_muted(7, false).unwrap()["mutedChecklist"],
+        json!([10])
+    );
+    session.set_checklist_muted(15, true).unwrap();
+    assert!(session.set_checklist_muted(0, true).is_err());
+    session.allow_wifi_discovery(None, 5).unwrap();
+    assert!(
+        session
+            .rename_tracker("missing".into(), Some("Bad".into()))
+            .is_err()
+    );
+    session
+        .rename_tracker("hid:0001020304050607".into(), Some("Foot".into()))
+        .unwrap();
+    session
+        .rename_tracker("hid:0001020304050607".into(), None)
+        .unwrap();
+    assert_eq!(
+        session.get_device_metadata()["trackers"]["hid:0001020304050607"]["customName"],
+        JsonValue::Null
+    );
+    session
+        .rename_tracker("hid:0001020304050607".into(), Some(" Foot ".into()))
+        .unwrap();
+    session
+        .rename_dongle("rx1".into(), Some("Desk".into()))
+        .unwrap();
+    session
+        .set_tracker_magnetometer("hid:0001020304050607".into(), false)
+        .unwrap();
+
+    let drv_ingress = server.mint_ingress(dangofbt_domain::TransportOrigin::Driver);
+    let drv_session = drv_ingress.open_session().unwrap();
+    drv_ingress
+        .push_lifecycle(dangofbt_domain::IngressEvent::TrackerRegistered {
+            channel: dangofbt_domain::LiveChannel {
+                session: drv_session,
+                channel: dangofbt_domain::ChannelIndex(0),
+            },
+            identity: dangofbt_domain::TrackerIdentity::Persistent(
+                dangofbt_domain::HardwareTrackerId::Driver {
+                    hardware_id: "hmd-1".into(),
+                },
+            ),
+            meta: dangofbt_domain::TrackerHardwareMeta {
+                intended_role: Some(dangofbt_domain::Bone::Head),
+                intended_bone_offset: Some([0.0, 0.0, 0.1]),
+                reliable_reference: true,
+                ..Default::default()
+            },
+        })
+        .unwrap();
+    let hmd_row = loop {
+        if let Some(row) = server
+            .handle()
+            .overview_snapshot()
+            .trackers
+            .iter()
+            .find(|r| r.assigned_bone == Some(dangofbt_domain::Bone::Head))
+            .cloned()
+        {
+            break row;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let epoch = server.handle().overview_snapshot().profile_epoch.0 as u32;
+    assert_eq!(
+        session.get_device_metadata()["trackers"]["driver:hmd-1"]["boneOffsets"]["Head"],
+        json!({ "x": 0.0_f32, "y": 0.0_f32, "z": 0.1_f32 })
+    );
+    session
+        .set_tracker_bone_offset(
+            hmd_row.key.slot,
+            hmd_row.key.generation.get() as u32,
+            epoch,
+            "Head".into(),
+            0.01,
+            -0.02,
+            0.12,
+        )
+        .unwrap();
+
+    let metadata = session.get_device_metadata();
+    assert_eq!(metadata["dongles"]["rx1"]["customName"], "Desk");
+    assert_eq!(metadata["dongles"]["rx1"]["firmwareVersion"], "1.0.0");
+    assert_eq!(metadata["dongles"]["rx1"]["firmwareDate"], "2000-02-29");
+    assert_eq!(metadata["dongles"]["rx1"]["model"], "Fox");
+    assert_eq!(metadata["dongles"]["rx1"]["manufacturer"], "SlimeVR");
+    let tracker = &metadata["trackers"]["hid:0001020304050607"];
+    assert_eq!(tracker["customName"], "Foot");
+    assert_eq!(tracker["board"], "GENERIC_NRF");
+    assert_eq!(tracker["imu"], "ICM45686");
+    assert_eq!(tracker["mcu"], "NRF52");
+    assert!(tracker["ipAddress"].is_null());
+    assert!(tracker["macAddress"].is_null());
+    assert_eq!(tracker["firmwareVersion"], "1.0.0");
+    assert_eq!(tracker["firmwareDate"], "2026-11-27");
+    assert_eq!(tracker["protocolVersion"], 3);
+    assert_eq!(tracker["allowMag"], false);
+    assert_eq!(tracker["magEnabled"], false);
+    for enabled in [true, false] {
+        report_magnetometer(enabled);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        loop {
+            let metadata = session.get_device_metadata();
+            let tracker = &metadata["trackers"]["hid:0001020304050607"];
+            if tracker["magEnabled"] == enabled {
+                assert_eq!(tracker["allowMag"], false);
+                assert_eq!(tracker["hasMag"], true);
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "magnetometer report not published"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    assert!(
+        (metadata["trackers"]["driver:hmd-1"]["boneOffsets"]["Head"]["z"]
+            .as_f64()
+            .unwrap()
+            - 0.12)
+            .abs()
+            < 1e-6
+    );
+    server.shutdown().unwrap();
+    let restored = directory.session();
+    let saved = restored.get_device_metadata();
+    assert_eq!(saved["dongles"]["rx1"]["customName"], "Desk");
+    assert_eq!(
+        saved["trackers"]["hid:0001020304050607"]["customName"],
+        "Foot"
+    );
+    assert_eq!(saved["trackers"]["hid:0001020304050607"]["allowMag"], false);
+    assert!(
+        (saved["trackers"]["driver:hmd-1"]["boneOffsets"]["Head"]["z"]
+            .as_f64()
+            .unwrap()
+            - 0.12)
+            .abs()
+            < 1e-6
+    );
+    assert!(saved["trackers"]["hid:0001020304050607"]["board"].is_null());
+    assert!(restored.allow_wifi_discovery(None, 5).is_err());
+    assert_eq!(
+        restored.get_engine_settings()["mutedChecklist"],
+        json!([10, 15])
+    );
+    assert_eq!(
+        restored.get_engine_settings()["values"]["smoothingStrength"],
+        json!(0.75)
+    );
+}
+
+#[test]
+fn wave8_exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
+    use dangofbt_host::{HostOptions, RunningServer};
+    let directory = TestConfigDir::new();
+    let server = RunningServer::start(HostOptions {
+        config_dir: directory.0.clone(),
+        udp_tracker_port: 0,
+        solarxr_ws_port: None,
+        solarxr_ws_compat_port: None,
+        enable_desktop_ipc: false,
+        enable_hid: false,
+        auto_allow_unknown_udp: false,
+        enable_oscquery: false,
+        bindings_provider_auto_start: true,
+        bind_loopback_only: true,
+    })
+    .unwrap();
+    let mut session = DangoFbtEngineSession::with_bridge(
+        EngineBridge::new(server.handle()),
+        None,
+        ConfigStore::new(&directory.0),
+    );
+
+    let initial = session.get_engine_settings();
+    assert!(initial["shortcuts"].is_array());
+    assert!(initial["routing"]["Hip"]["vmc"] == "required");
+    assert_eq!(initial["vmcAvatar"], JsonValue::Null);
+
+    // Keybind update
+    let updated = session
+        .set_keybind(
+            "YAW_RESET".into(),
+            vec!["CTRL".into(), "SHIFT".into(), "Y".into()],
+            250,
+        )
+        .unwrap();
+    let yaw = updated["shortcuts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|kb| kb["id"] == "YAW_RESET")
+        .unwrap();
+    assert_eq!(yaw["keys"], json!(["CTRL", "SHIFT", "Y"]));
+    assert_eq!(yaw["delayMs"], json!(250));
+
+    // Manual routing update
+    session
+        .set_engine_setting("automaticRouting".into(), json!(false))
+        .unwrap();
+    let routed = session
+        .set_bone_routing(vec!["Hip".into()], "vrchat".into(), true, 0)
+        .unwrap();
+    assert_eq!(routed["routing"]["Hip"]["vrchat"], json!("on"));
+    assert_eq!(routed["manualTrackerOverlap"], false);
+    let both = session
+        .set_bone_routing(vec!["Hip".into()], "driver".into(), true, 0)
+        .unwrap();
+    assert_eq!(both["manualTrackerOverlap"], true);
+    let osc_only = session
+        .set_engine_setting("vrcTrackerDestination".into(), json!("vrchat"))
+        .unwrap();
+    assert_eq!(osc_only["values"]["driverEnabled"], true);
+    assert_eq!(osc_only["values"]["driverTrackerOutput"], false);
+    assert_eq!(osc_only["values"]["vrcEnabled"], true);
+    let driver_only = session
+        .set_engine_setting("vrcTrackerDestination".into(), json!("driver"))
+        .unwrap();
+    assert_eq!(driver_only["values"]["vrcEnabled"], false);
+    assert_eq!(driver_only["values"]["driverTrackerOutput"], true);
+    assert_eq!(driver_only["values"]["vrcAvatarInfo"], true);
+    assert_eq!(driver_only["routing"], both["routing"]);
+
+    // Invalid non-VRM GLB must fail and append a warning entry under the `vmc` log source.
+    assert!(
+        session
+            .add_vmc_avatar_glb("not_vrm.glb".into(), br#"{"nodes":[]}"#.to_vec(), 0)
+            .is_err()
+    );
+    // VMC VRM multi-model library: add, select, stale-epoch rejection, remove
+    let vrm1 = br#"{"nodes":[{"translation":[0,0.9,0]}],"extensions":{"VRM":{"meta":{"title":"TestAvatar"},"humanoid":{"humanBones":[{"bone":"hips","node":0}]}}}}"#;
+    let vrm2 = br#"{"nodes":[{"translation":[0,1.0,0]}],"extensions":{"VRM":{"meta":{"title":"SecondAvatar"},"humanoid":{"humanBones":[{"bone":"hips","node":0}]}}}}"#;
+    let with_vrm = session
+        .set_vmc_avatar_glb("test.vrm".into(), vrm1.to_vec(), 0)
+        .unwrap();
+    let logs = server.handle().log_buffer().snapshot();
+    assert!(logs.iter().any(|entry| {
+        entry.source.as_ref() == "vmc"
+            && entry.level == LogLevel::Warn
+            && entry.message.contains("not_vrm.glb")
+    }));
+    assert!(logs.iter().any(|entry| {
+        entry.source.as_ref() == "vmc"
+            && entry.level == LogLevel::Info
+            && entry.message.contains("test.vrm")
+    }));
+    assert_eq!(with_vrm["vmcAvatar"], json!("test.vrm"));
+    assert_eq!(with_vrm["vmcAvatars"].as_array().unwrap().len(), 1);
+    assert_eq!(with_vrm["vmcAvatars"][0]["active"], json!(true));
+    let first_id = with_vrm["vmcAvatars"][0]["id"].as_str().unwrap().to_owned();
+
+    let with_two = session
+        .add_vmc_avatar_glb("second.vrm".into(), vrm2.to_vec(), 0)
+        .unwrap();
+    assert_eq!(with_two["vmcAvatar"], json!("second.vrm"));
+    assert_eq!(with_two["vmcAvatars"].as_array().unwrap().len(), 2);
+    let second_id = with_two["vmcAvatars"][1]["id"].as_str().unwrap().to_owned();
+
+    let switched = session.select_vmc_avatar(first_id.clone(), 0).unwrap();
+    assert_eq!(switched["vmcAvatar"], json!("test.vrm"));
+    assert_eq!(switched["vmcAvatars"][0]["active"], json!(true));
+    assert_eq!(switched["vmcAvatars"][1]["active"], json!(false));
+
+    assert!(session.remove_vmc_avatar(second_id.clone(), 999).is_err());
+    let after_rm_inactive = session.remove_vmc_avatar(second_id, 0).unwrap();
+    assert_eq!(after_rm_inactive["vmcAvatars"].as_array().unwrap().len(), 1);
+    assert_eq!(after_rm_inactive["vmcAvatar"], json!("test.vrm"));
+
+    // Duplicating/renaming a settings profile carries the active library ID along with vrmJson.
+    let duped = session
+        .duplicate_profile("settings".into(), "default".into(), "copy".into())
+        .unwrap();
+    assert_eq!(duped["vmcAvatars"][0]["id"], json!(first_id));
+    let renamed = session
+        .rename_profile("settings".into(), "copy".into(), "renamed".into())
+        .unwrap();
+    assert_eq!(renamed["vmcAvatars"][0]["id"], json!(first_id));
+    session
+        .run_command(Command::SwitchSettingsProfile("renamed".into()))
+        .unwrap();
+    let switched_prof = session.get_engine_settings();
+    assert_eq!(switched_prof["vmcAvatars"][0]["active"], json!(true));
+    session
+        .run_command(Command::SwitchSettingsProfile("default".into()))
+        .unwrap();
+    let cur_epoch = server.handle().overview_snapshot().profile_epoch.0;
+    let _ = session
+        .delete_profile("settings".into(), "renamed".into())
+        .unwrap();
+
+    // Rejecting an over-capacity VRM add must leave active vmcAvatar & library untouched.
+    for idx in 2..=MAX_VRM_LIBRARY_ENTRIES {
+        let vrm_n = format!(
+            r#"{{"nodes":[{{"translation":[0,{:.2},0]}}],"extensions":{{"VRM":{{"meta":{{"title":"Av{idx}"}},"humanoid":{{"humanBones":[{{"bone":"hips","node":0}}]}}}}}}}}"#,
+            1.0 + idx as f32 * 0.01
+        );
+        session
+            .add_vmc_avatar_glb(format!("av{idx}.vrm"), vrm_n.into_bytes(), cur_epoch)
+            .unwrap();
+    }
+    session
+        .select_vmc_avatar(first_id.clone(), cur_epoch)
+        .unwrap();
+    let vrm_overflow = br#"{"nodes":[{"translation":[0,2.5,0]}],"extensions":{"VRM":{"meta":{"title":"Overflow"},"humanoid":{"humanBones":[{"bone":"hips","node":0}]}}}}"#;
+    assert!(
+        session
+            .add_vmc_avatar_glb("overflow.vrm".into(), vrm_overflow.to_vec(), cur_epoch)
+            .is_err()
+    );
+    let after_overflow = session.get_engine_settings();
+    assert_eq!(after_overflow["vmcAvatar"], json!("test.vrm"));
+    assert_eq!(
+        after_overflow["vmcAvatars"].as_array().unwrap().len(),
+        MAX_VRM_LIBRARY_ENTRIES
+    );
+    assert!(
+        after_overflow["vmcAvatars"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["id"] == json!(first_id) && e["active"] == json!(true))
+    );
+    for extra in after_overflow["vmcAvatars"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["id"].as_str().map(str::to_owned))
+        .filter(|id| id != &first_id)
+        .collect::<Vec<_>>()
+    {
+        session.remove_vmc_avatar(extra, cur_epoch).unwrap();
+    }
+
+    let after_rm_active = session.remove_vmc_avatar(first_id, cur_epoch).unwrap();
+    assert_eq!(after_rm_active["vmcAvatars"].as_array().unwrap().len(), 0);
+    assert_eq!(after_rm_active["vmcAvatar"], JsonValue::Null);
+
+    // Custom feedback sound save / read / clear + ADTS AAC & cross-slot filename guard
+    let fake_wav = b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x44\xAC\x00\x00\x88\x58\x01\x00\x02\x00\x10\x00data\x00\x00\x00\x00";
+    let prefs_with_sound = session
+        .set_custom_sound("full-reset".into(), "chime.wav".into(), fake_wav.to_vec())
+        .unwrap();
+    assert_eq!(
+        prefs_with_sound["customSounds"]["full-reset"]["fileName"],
+        json!("chime.wav")
+    );
+    assert_eq!(
+        session.read_custom_sound("full-reset".into()).unwrap(),
+        Some(fake_wav.to_vec())
+    );
+    let prefs_cleared = session.clear_custom_sound("full-reset".into()).unwrap();
+    assert!(prefs_cleared["customSounds"].get("full-reset").is_none());
+    assert_eq!(
+        session.read_custom_sound("full-reset".into()).unwrap(),
+        None
+    );
+    assert!(
+        session
+            .set_custom_sound("../evil".into(), "x.wav".into(), fake_wav.to_vec())
+            .is_err()
+    );
+    assert!(
+        session
+            .set_custom_sound("full-reset".into(), "bad.txt".into(), b"not-audio".to_vec())
+            .is_err()
+    );
+    // ADTS AAC sync header has layer=0b00 and must be rejected as non-MP3.
+    assert!(
+        session
+            .set_custom_sound(
+                "full-reset".into(),
+                "fake.mp3".into(),
+                vec![0xFF, 0xF1, 0x50, 0x80]
+            )
+            .is_err()
+    );
+    // Strict slot filename helper rejects Windows drive-relative / cross-slot paths.
+    assert!(!is_valid_slot_sound_filename(
+        "full-reset",
+        "C:full-reset.wav"
+    ));
+    assert!(!is_valid_slot_sound_filename("full-reset", "yaw-reset.wav"));
+    assert!(is_valid_slot_sound_filename(
+        "full-reset",
+        "full-reset-12345.wav"
+    ));
+
+    // User height & bone proportions
+    let props = session.set_user_height(1.80, cur_epoch).unwrap();
+    assert!((props["standingHeightMetres"].as_f64().unwrap() - 1.80).abs() < 1e-3);
+    assert_eq!(props["armFromControllersAvailable"], json!(false));
+    let from_ctrl_err = session
+        .set_bone_proportions(json!({ "__FROM_CONTROLLERS__": 1 }), false, cur_epoch)
+        .unwrap_err();
+    assert!(from_ctrl_err.contains("headset"), "{from_ctrl_err}");
+    let edited = session
+        .set_bone_proportions(json!({ "NECK": 0.12 }), false, cur_epoch)
+        .unwrap();
+    assert_eq!(edited["customProportions"], json!(true));
+    let selected_export = directory.0.join("exported-proportions.json");
+    let export_path = session
+        .export_proportions(
+            r#"{"version":2,"bones":{"NECK":0.12,"FOOT_DISTANCE":0.08}}"#.into(),
+            selected_export.display().to_string(),
+            "current".into(),
+        )
+        .unwrap();
+    assert_eq!(export_path, selected_export.display().to_string());
+    let exported: JsonValue =
+        serde_json::from_str(&fs::read_to_string(export_path).unwrap()).unwrap();
+    assert_eq!(exported["version"], 2);
+    assert_eq!(exported["bones"]["NECK"], json!(0.12));
+
+    // Continuous Calibration toggle + bypass + connection health smoke check
+    let cc = session.set_continuous_calibration_enabled(true).unwrap();
+    assert_eq!(cc["enabled"], json!(true));
+    assert_eq!(cc["bypassed"], json!(false));
+    assert!(cc["trackers"].is_array());
+    let bypassed = session.set_continuous_calibration_bypass(true).unwrap();
+    assert_eq!(bypassed["enabled"], json!(true));
+    assert_eq!(bypassed["bypassed"], json!(true));
+    let resumed = session.set_continuous_calibration_bypass(false).unwrap();
+    assert_eq!(resumed["bypassed"], json!(false));
+    let health = session.get_connection_health();
+    assert!(health["trackerHealth"].is_array());
+    assert!(health["events"].is_array());
+    session.clear_connection_events().unwrap();
+
+    // Server + external OpenVR driver logs & clear_logs() watermark
+    let ext_logs_dir = directory.0.join("logs");
+    fs::create_dir_all(&ext_logs_dir).unwrap();
+    let ext_dango_driver = ext_logs_dir.join("dangofbt-openvr-driver.log");
+    fs::write(
+        &ext_dango_driver,
+        b"[2026-11-28 11:59:58.000Z] [INFO] dango driver earliest\n",
+    )
+    .unwrap();
+    let ext_rust_driver = ext_logs_dir.join("slimevr-rust-openvr-driver.log");
+    fs::write(
+        &ext_rust_driver,
+        b"[2026-11-28 11:59:59.000Z] [INFO] rust driver early\n\
+          [2099-01-01 00:00:01.000Z] [INFO] rust driver future\n",
+    )
+    .unwrap();
+    let ext_driver = ext_logs_dir.join("slimevr-openvr-driver.log");
+    fs::write(
+        &ext_driver,
+        b"[2026-11-28 12:00:00.123456+0000] [WARN] driver initial line\n",
+    )
+    .unwrap();
+    let rev_before = session.get_logs_revision();
+    assert_eq!(rev_before, session.get_logs_revision());
+    let logs = session.get_logs();
+    let arr = logs.as_array().unwrap();
+    let ext_entry = arr
+        .iter()
+        .find(|e| e["message"] == "driver initial line")
+        .expect("external OpenVR driver log line included");
+    assert_eq!(ext_entry["origin"], "openvr_driver");
+    assert_eq!(ext_entry["timestamp"], "2026-11-28 12:00:00.123456+0000");
+    assert_eq!(ext_entry["level"], "warn");
+    let dango_idx = arr
+        .iter()
+        .position(|e| e["message"] == "dango driver earliest")
+        .expect("dangofbt-openvr-driver.log line included");
+    let early_idx = arr
+        .iter()
+        .position(|e| e["message"] == "rust driver early")
+        .unwrap();
+    let initial_idx = arr
+        .iter()
+        .position(|e| e["message"] == "driver initial line")
+        .unwrap();
+    let future_idx = arr
+        .iter()
+        .position(|e| e["message"] == "rust driver future")
+        .unwrap();
+    assert!(dango_idx < early_idx && early_idx < initial_idx && initial_idx < future_idx);
+    let mut seen_ids = std::collections::HashSet::new();
+    for item in arr {
+        assert!(seen_ids.insert(item["id"].as_str().unwrap().to_owned()));
+    }
+
+    session.clear_logs();
+    let rev_after_clear = session.get_logs_revision();
+    assert_ne!(rev_before, rev_after_clear);
+    assert!(session.get_logs().as_array().unwrap().is_empty());
+
+    // Appending a new line after clear_logs() surfaces only the newly appended line.
+    {
+        use std::io::Write;
+        let mut f = fs::OpenOptions::new()
+            .append(true)
+            .open(&ext_driver)
+            .unwrap();
+        f.write_all(b"[2026-11-28 12:00:05] [INFO] driver post-clear line\n")
+            .unwrap();
+    }
+    let rev_after_append = session.get_logs_revision();
+    assert_ne!(rev_after_clear, rev_after_append);
+    let after_append = session.get_logs();
+    let after_arr = after_append.as_array().unwrap();
+    assert_eq!(after_arr.len(), 1);
+    assert_eq!(after_arr[0]["message"], "driver post-clear line");
+
+    let log_file = session.export_logs(Some("info".into())).unwrap();
+    assert!(std::path::Path::new(&log_file).is_file());
+
+    // Error reporting consent + VMC / OSCQuery status exposure
+    let initial_settings = session.get_engine_settings();
+    assert_eq!(initial_settings["errorReportingConfigured"], json!(false));
+    assert_eq!(
+        initial_settings["values"]["errorReportingConsent"],
+        json!(false)
+    );
+    assert!(initial_settings["vmcStatus"].is_object());
+    assert!(initial_settings["vrcOscStatus"]["discoveredTargets"].is_array());
+    let consented = session
+        .set_engine_setting("errorReportingConsent".into(), json!(true))
+        .unwrap();
+    assert_eq!(consented["values"]["errorReportingConsent"], json!(true));
+    let denied = session
+        .set_engine_setting("errorReportingConsent".into(), json!(false))
+        .unwrap();
+    assert_eq!(denied["values"]["errorReportingConsent"], json!(false));
+
+    // Firmware local image staging
+    let staged = session
+        .firmware_stage_local_image("tracker.bin".into(), vec![0xE9, 1, 2, 3])
+        .unwrap();
+    assert_eq!(staged["label"], json!("tracker.bin"));
+
+    server.shutdown().unwrap();
+}
+
+#[test]
+fn preferences_round_trip_and_restore_ui_and_rate() {
+    let directory = TestConfigDir::new();
+    let mut session = directory.session();
+    session.config.load().unwrap();
+    assert!(session.config.load_ui_preferences().unwrap().is_none());
+    assert_eq!(
+        session.get_preferences()["setupWizardHandled"],
+        json!(false)
+    );
+    session.set_theme_id("hanami".into());
+    session
+        .set_preference("themeId".into(), json!("hanami"))
+        .unwrap();
+    session.set_locale("zh-Hans".into());
+    session
+        .set_preference("locale".into(), json!("zh_CN.UTF-8"))
+        .unwrap();
+    session.set_fast_mode(true);
+    session
+        .set_preference("fastMode".into(), json!(true))
+        .unwrap();
+    for (key, value) in [
+        ("font", json!("system")),
+        ("uiScalePercent", json!(115)),
+        ("setupWizardHandled", json!(true)),
+    ] {
+        session.set_preference(key.to_owned(), value).unwrap();
+    }
+    let expected = json!({
+        "themeId": "hanami", "locale": "zh-Hans", "fastMode": true,
+        "font": "system", "uiScalePercent": 115, "setupWizardHandled": true,
+    });
+    assert_eq!(session.get_preferences(), expected);
+    let saved: JsonValue =
+        serde_json::from_str(&fs::read_to_string(directory.0.join("ui_preferences.json")).unwrap())
+            .unwrap();
+    assert_eq!(saved, expected);
+
+    let restored = directory.session();
+    assert_eq!(restored.get_preferences(), expected);
+    assert_eq!(restored.ui.borrow().locale, "zh-Hans");
+    assert_eq!(restored.ui.borrow().theme_id, "hanami");
+    assert!(restored.ui.borrow().fast_mode);
+    assert_eq!(restored.overview.borrow().bridge.rate(), OverviewRate::Fast);
+    let raw = restored.read_raw_config().unwrap();
+    for file in [
+        PathBuf::from("global.json"),
+        PathBuf::from("settings").join("default.json"),
+        PathBuf::from("user").join("default.json"),
+        PathBuf::from("devices.json"),
+        PathBuf::from("ui_preferences.json"),
+    ] {
+        assert!(raw.contains(&format!("[{}]", file.display())));
+    }
+    assert!(raw.contains("\"uiScalePercent\": 115"));
+}
+
+#[test]
+fn preferences_normalize_invalid_values_and_leave_ui_unchanged_on_write_failure() {
+    let directory = TestConfigDir::new();
+    fs::write(
+        directory.0.join("ui_preferences.json"),
+        r#"{"themeId":null,"locale":"unknown","fastMode":1,"setupWizardHandled":"true","homeLayout":"table"}"#,
+    )
+    .unwrap();
+    let mut session = directory.session();
+    let previous = session.get_preferences();
+    assert_eq!(
+        previous,
+        json!({
+            "themeId": "dango-dark", "locale": default_locale(), "fastMode": true,
+            "homeLayout": "table", "setupWizardHandled": false,
+        })
+    );
+
+    session.config = ConfigStore::new(directory.0.join("ui_preferences.json"));
+    assert!(
+        session
+            .set_preference("fastMode".into(), json!(false))
+            .is_err()
+    );
+    assert_eq!(session.get_preferences(), previous);
+    assert!(session.ui.borrow().fast_mode);
+    assert_eq!(session.overview.borrow().bridge.rate(), OverviewRate::Fast);
+
+    // Failed GUI reset must not clear in-memory preferences before disk write succeeds,
+    // so a subsequent unrelated preference save preserves other keys.
+    session
+        .set_preference("themeId".into(), json!("daikazoku"))
+        .unwrap_err();
+    session.config = ConfigStore::new(&directory.0);
+    session
+        .set_preference("themeId".into(), json!("daikazoku"))
+        .unwrap();
+    assert!(session.get_preferences()["homeLayout"] == json!("table"));
+
+    session.config = ConfigStore::new(directory.0.join("ui_preferences.json"));
+    assert!(session.reset_settings("gui".into()).is_err());
+    assert_eq!(session.get_preferences()["themeId"], json!("daikazoku"));
+    assert_eq!(session.get_preferences()["homeLayout"], json!("table"));
+
+    session.config = ConfigStore::new(&directory.0);
+    session
+        .set_preference("fastMode".into(), json!(true))
+        .unwrap();
+    let persisted: JsonValue =
+        serde_json::from_str(&fs::read_to_string(directory.0.join("ui_preferences.json")).unwrap())
+            .unwrap();
+    assert_eq!(persisted["themeId"], json!("daikazoku"));
+    assert_eq!(persisted["homeLayout"], json!("table"));
+    assert_eq!(persisted["fastMode"], json!(true));
+}
+
+#[test]
+fn maps_platform_locale_names_to_bundled_catalogues() {
+    let available = &I18N_STORE.0;
+    for (requested, expected) in [
+        ("zh-CN", Some("zh-Hans")),
+        ("zh_CN.UTF-8", Some("zh-Hans")),
+        ("zh-SG", Some("zh-Hans")),
+        ("zh-TW", Some("zh-Hant")),
+        ("zh_HK", Some("zh-Hant")),
+        ("zh-Hant-CN", Some("zh-Hant")),
+        ("ja-JP", Some("ja")),
+        ("ko_KR.UTF-8", Some("ko")),
+        ("nb_NO", Some("nb-NO")),
+        ("en-x-owo", Some("en-x-owo")),
+        ("C.UTF-8", None),
+        ("unknown", None),
+    ] {
+        assert_eq!(
+            supported_locale(requested, available),
+            expected,
+            "{requested}"
+        );
+    }
+}
+
+#[test]
+fn serializes_all_command_receipts() {
+    assert_eq!(
+        receipt_json(CommandReceipt::Applied {
+            accepted_rev: Revision(8)
+        }),
+        json!({ "kind": "Applied", "acceptedRev": 8 }),
+    );
+    assert_eq!(
+        receipt_json(CommandReceipt::Unchanged {
+            current_rev: Revision(9)
+        }),
+        json!({ "kind": "Unchanged", "currentRev": 9 }),
+    );
+    assert_eq!(
+        receipt_json(CommandReceipt::JobStarted {
+            job: JobId(NonZeroU64::new(3).unwrap()),
+            accepted_rev: Revision(10),
+        }),
+        json!({ "kind": "JobStarted", "job": 3, "acceptedRev": 10 }),
+    );
+}
+
+#[test]
+fn window_visibility_throttles_overview_and_restores_configured_rate() {
+    let directory = TestConfigDir::new();
+    let mut session = directory.session();
+    session.set_fast_mode(true);
+    assert_eq!(session.overview.borrow().bridge.rate(), OverviewRate::Fast);
+
+    session.set_window_focused(false);
+    assert_eq!(
+        session.overview.borrow().bridge.rate(),
+        OverviewRate::UnfocusedFast
+    );
+
+    session.set_window_visible(false);
+    assert_eq!(
+        session.overview.borrow().bridge.rate(),
+        OverviewRate::Background
+    );
+
+    session.set_fast_mode(false);
+    assert_eq!(
+        session.overview.borrow().bridge.rate(),
+        OverviewRate::Background
+    );
+
+    session.set_window_visible(true);
+    assert_eq!(
+        session.overview.borrow().bridge.rate(),
+        OverviewRate::Normal
+    );
+
+    session.set_fast_mode(true);
+    assert_eq!(
+        session.overview.borrow().bridge.rate(),
+        OverviewRate::UnfocusedFast
+    );
+
+    session.set_window_focused(true);
+    assert_eq!(session.overview.borrow().bridge.rate(), OverviewRate::Fast);
+}
+
+#[test]
+fn reset_settings_all_does_not_clear_gui_preferences_when_server_reset_fails() {
+    let directory = TestConfigDir::new();
+    let mut session = directory.session();
+    session
+        .set_preference("themeId".into(), json!("oled"))
+        .unwrap();
+    session
+        .set_preference("fastMode".into(), json!(true))
+        .unwrap();
+
+    assert!(session.reset_settings("all".into()).is_err());
+    assert_eq!(session.get_preferences()["themeId"], json!("oled"));
+    assert_eq!(session.get_preferences()["fastMode"], json!(true));
+}
+
+#[test]
+fn external_pause_and_resume_commands_publish_tracking_paused_in_overview_json() {
+    use dangofbt_host::{HostOptions, RunningServer};
+    let directory = TestConfigDir::new();
+    let server = RunningServer::start(HostOptions {
+        config_dir: directory.0.clone(),
+        udp_tracker_port: 0,
+        solarxr_ws_port: None,
+        solarxr_ws_compat_port: None,
+        enable_desktop_ipc: false,
+        enable_hid: false,
+        auto_allow_unknown_udp: false,
+        enable_oscquery: false,
+        bindings_provider_auto_start: true,
+        bind_loopback_only: true,
+    })
+    .unwrap();
+    let engine = server.handle();
+    let mut bridge = EngineBridge::new(engine.clone());
+
+    let delivered = Arc::new(Mutex::new(Vec::<JsonValue>::new()));
+    let capture = Arc::clone(&delivered);
+    let _token = bridge.subscribe(move |delta| {
+        capture.lock().unwrap().push(overview_json(delta));
+    });
+
+    let start = Instant::now();
+    assert_eq!(bridge.poll_now(start), 1);
+
+    engine
+        .submit(Command::SetPauseTracking(true))
+        .unwrap()
+        .wait_blocking()
+        .unwrap();
+    assert_eq!(bridge.poll_now(start + Duration::from_millis(200)), 1);
+
+    engine
+        .submit(Command::SetPauseTracking(false))
+        .unwrap()
+        .wait_blocking()
+        .unwrap();
+    assert_eq!(bridge.poll_now(start + Duration::from_millis(400)), 1);
+
+    let events = delivered.lock().unwrap();
+    assert_eq!(events[0]["trackingPaused"], json!(false));
+    assert_eq!(events[1]["trackingPaused"], json!(true));
+    assert_eq!(events[2]["trackingPaused"], json!(false));
+    drop(events);
+
+    server.shutdown().unwrap();
+}
+
+#[test]
+fn decimate_imu_samples_caps_rate_and_preserves_distinct_fields_and_timestamps() {
+    let mut raw = Vec::new();
+    for i in 0..25 {
+        let t_ms = 1000.0 + (i as f64) * 4.0;
+        raw.push(TelemetrySample::Imu {
+            t_ms,
+            accel: [1.0, 0.0, 0.0],
+            euler_deg: [0.0, 15.0, 0.0],
+            raw_accel: Some([1.0, 0.0, 0.0]),
+            linear_accel: Some([0.0, 1.0, 0.0]),
+            raw_rotation_deg: Some([10.0, 45.0, -5.0]),
+            adjusted_rotation_deg: Some([10.0, 15.0, -5.0]),
+        });
+    }
+    let decimated = decimate_imu_samples(&raw, 33.0);
+    assert!(
+        decimated.len() <= 4,
+        "expected <= 4 decimated samples, got {}",
+        decimated.len()
+    );
+    assert!(decimated.len() >= 2);
+    assert_eq!(decimated.last().unwrap().t_ms, 1096.0);
+    for sample in &decimated {
+        assert_ne!(sample.raw_rotation_deg, sample.adjusted_rotation_deg);
+        assert_ne!(sample.raw_accel_mps2, sample.linear_accel_mps2);
+    }
+}
+
+#[test]
+fn build_info_exposes_non_empty_metadata() {
+    let info = DangoFbtEngineSession::build_info();
+    assert_eq!(info["name"], env!("DANGOFBT_APP_NAME"));
+    assert!(!info["version"].as_str().unwrap_or_default().is_empty());
+    assert!(!info["gitSha"].as_str().unwrap_or_default().is_empty());
+    assert!(!info["buildTime"].as_str().unwrap_or_default().is_empty());
+}
+
+#[test]
+fn autobone_status_json_serializes_ready_recording_and_failure_states() {
+    use dangofbt_host::AutoBoneRecordingProgressSnapshot;
+    use dangofbt_solver::{
+        AutoBoneAppliedValues, AutoBoneBoneEstimate, AutoBoneProgress, AutoBoneReadiness,
+        AutoBoneResult,
+    };
+
+    let readiness = AutoBoneReadiness {
+        worker_available: true,
+        has_head_position: true,
+        has_head_rotation: true,
+        has_torso: true,
+        has_legs: true,
+        busy_other_calibration: false,
+        paused: false,
+    };
+    let rec_snap = AutoBoneStatusSnapshot {
+        availability: AutoBoneAvailability::Available,
+        phase: AutoBonePhase::Recording,
+        readiness,
+        job_id: Some(JobId(NonZeroU64::new(7).unwrap())),
+        epoch: Some(ProfileEpoch(3)),
+        recording: Some(AutoBoneRecordingProgressSnapshot {
+            sub_phase: AutoBoneRecordingSubPhase::Moving,
+            elapsed_secs: 33.5,
+            total_secs: 40.0,
+            progress_ratio: 0.8375,
+            usable_frames: 400,
+            hmd_excursion_m: 0.24,
+            knee_excursion_deg: 36.0,
+            can_finish_early: true,
+            preserve_user_height: true,
+        }),
+        processing: Some(AutoBoneProgress {
+            step: 10,
+            total_steps: 25,
+            slide_rms_m: 0.015,
+        }),
+        result: None,
+        failure: None,
+    };
+    let rec_json = autobone_status_json(&rec_snap);
+    assert_eq!(rec_json["availability"], "available");
+    assert_eq!(rec_json["phase"], "recording");
+    assert_eq!(rec_json["jobId"], json!(7));
+    assert_eq!(rec_json["epoch"], json!(3));
+    assert_eq!(rec_json["readiness"]["isReady"], json!(true));
+    assert_eq!(rec_json["recording"]["subPhase"], "moving");
+    assert_eq!(rec_json["recording"]["cue"], "return");
+    assert_eq!(rec_json["recording"]["cueSeconds"], 3);
+    assert_eq!(rec_json["recording"]["canFinishEarly"], json!(true));
+
+    let base = SkeletonProportions::DEFAULT;
+    let applied = AutoBoneAppliedValues {
+        neck: 0.11,
+        upper_chest: 0.16,
+        lower_chest: 0.14,
+        upper_waist: 0.13,
+        lower_waist: 0.12,
+        hip: 0.15,
+        hips_width: 0.27,
+        upper_leg: 0.42,
+        lower_leg: 0.41,
+    };
+    let mk = |bone_key, previous_metres, estimated_metres, support| AutoBoneBoneEstimate {
+        bone_key,
+        previous_metres,
+        estimated_metres,
+        support,
+    };
+    let ready_snap = AutoBoneStatusSnapshot {
+        availability: AutoBoneAvailability::Available,
+        phase: AutoBonePhase::Ready,
+        readiness,
+        job_id: Some(JobId(NonZeroU64::new(8).unwrap())),
+        epoch: Some(ProfileEpoch(3)),
+        recording: None,
+        processing: None,
+        result: Some(AutoBoneResult {
+            initial_proportions: base,
+            proposed_proportions: applied.apply_to(base),
+            applied_values: applied,
+            updated_eye_height: Some(1.6848),
+            height_estimation_fallback: false,
+            estimates: [
+                mk("NECK", base.neck, applied.neck, BoneSupport::BandCoupled),
+                mk(
+                    "UPPER_CHEST",
+                    base.upper_chest,
+                    applied.upper_chest,
+                    BoneSupport::BandCoupled,
+                ),
+                mk(
+                    "LOWER_CHEST",
+                    base.lower_chest,
+                    applied.lower_chest,
+                    BoneSupport::BandCoupled,
+                ),
+                mk(
+                    "UPPER_WAIST",
+                    base.upper_waist,
+                    applied.upper_waist,
+                    BoneSupport::BandCoupled,
+                ),
+                mk(
+                    "LOWER_WAIST",
+                    base.lower_waist,
+                    applied.lower_waist,
+                    BoneSupport::BandCoupled,
+                ),
+                mk("HIP", base.hip, applied.hip, BoneSupport::BandCoupled),
+                mk(
+                    "HIPS_WIDTH",
+                    base.hips_width,
+                    applied.hips_width,
+                    BoneSupport::DataDriven,
+                ),
+                mk(
+                    "UPPER_LEG",
+                    base.upper_leg,
+                    applied.upper_leg,
+                    BoneSupport::DataDriven,
+                ),
+                mk(
+                    "LOWER_LEG",
+                    base.lower_leg,
+                    applied.lower_leg,
+                    BoneSupport::Clamped,
+                ),
+            ],
+            ankle_slide_rms_before_m: 0.045,
+            ankle_slide_rms_after_m: 0.011,
+            ankle_slide_p90_after_m: 0.016,
+            fk_slide_rms_before_m: 0.047,
+            fk_slide_rms_after_m: 0.013,
+            contact_uncertain: true,
+            inlier_ratio_left: 0.96,
+            inlier_ratio_right: 0.94,
+            usable_frames: 680,
+            total_frames: 710,
+            spine_band_count: 3,
+        }),
+        failure: Some(AutoBoneFailure::InterruptedByReset),
+    };
+    let ready_json = autobone_status_json(&ready_snap);
+    assert_eq!(ready_json["phase"], "ready");
+    assert_eq!(ready_json["result"]["contactUncertain"], true);
+    assert_eq!(ready_json["failure"], "InterruptedByReset");
+    assert_eq!(
+        ready_json["result"]["estimates"][6]["support"],
+        "dataDriven"
+    );
+    assert_eq!(ready_json["result"]["estimates"][8]["support"], "clamped");
+    let standing = ready_json["result"]["updatedStandingHeightMetres"]
+        .as_f64()
+        .unwrap();
+    assert!((standing - 1.8).abs() < 1e-4);
+}
+
+#[test]
+fn linux_udev_rule_detection_checks_filename_and_slimenrf_vid_pid() {
+    use super::ui_state::has_tracker_udev_rules_in_dirs;
+
+    let dir = TestConfigDir::new();
+    assert!(!has_tracker_udev_rules_in_dirs(&[dir.0.as_path()]));
+
+    fs::write(
+        dir.0.join("99-unrelated.rules"),
+        r#"KERNEL=="hidraw*", ATTRS{idVendor}=="046d", MODE="0666""#,
+    )
+    .unwrap();
+    assert!(!has_tracker_udev_rules_in_dirs(&[dir.0.as_path()]));
+
+    fs::write(
+        dir.0.join("99-custom.rules"),
+        r#"KERNEL=="hidraw*", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="7690", MODE="0666""#,
+    )
+    .unwrap();
+    assert!(has_tracker_udev_rules_in_dirs(&[dir.0.as_path()]));
+
+    let dir_by_name = TestConfigDir::new();
+    fs::write(dir_by_name.0.join("60-slimevr.rules"), "# slimevr").unwrap();
+    assert!(has_tracker_udev_rules_in_dirs(&[dir_by_name.0.as_path()]));
+
+    let dir_dango = TestConfigDir::new();
+    fs::write(dir_dango.0.join("99-dangofbt.rules"), "# dangofbt").unwrap();
+    assert!(has_tracker_udev_rules_in_dirs(&[dir_dango.0.as_path()]));
+
+    let dir_dangovr = TestConfigDir::new();
+    fs::write(dir_dangovr.0.join("99-dangovr.rules"), "# dangovr").unwrap();
+    assert!(has_tracker_udev_rules_in_dirs(&[dir_dangovr.0.as_path()]));
+}
+
+#[test]
+fn theme_preference_normalizes_legacy_themes_and_keeps_dango_themes() {
+    use super::ui_state::normalized_preference;
+
+    for (raw, expected) in [
+        (json!("dango-dark"), "dango-dark"),
+        (json!("chocolat-dark"), "chocolat-dark"),
+        (json!("sakura-dark"), "sakura-dark"),
+        (json!("matcha-dark"), "matcha-dark"),
+        (json!("oled"), "oled"),
+        (json!("hanami"), "hanami"),
+        (json!("sakura-light"), "sakura-light"),
+        (json!("matcha-light"), "matcha-light"),
+        (json!("chocolat-light"), "chocolat-light"),
+        (json!("daikazoku"), "daikazoku"),
+        (json!("light"), "hanami"),
+        (json!("trans"), "hanami"),
+        (json!("slime"), "dango-dark"),
+        (json!("space"), "dango-dark"),
+        (json!("fox"), "dango-dark"),
+        (json!(""), "dango-dark"),
+        (JsonValue::Null, "dango-dark"),
+    ] {
+        assert_eq!(
+            normalized_preference("themeId", raw.clone()),
+            json!(expected),
+            "themeId={raw:?}"
+        );
+    }
+}
+
+#[test]
+fn custom_sound_chime_falls_back_to_legacy_mew_sound_and_clears_both() {
+    let directory = TestConfigDir::new();
+    let sounds_dir = directory.0.join("sounds");
+    fs::create_dir_all(&sounds_dir).unwrap();
+    let legacy_wav = b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x44\xAC\x00\x00\x88\x58\x01\x00\x02\x00\x10\x00data\x00\x00\x00\x00";
+    let legacy_file = sounds_dir.join("mew-12345.wav");
+    fs::write(&legacy_file, legacy_wav).unwrap();
+    fs::write(
+        directory.0.join("ui_preferences.json"),
+        serde_json::to_vec(&json!({
+            "customSounds": {
+                "mew": {
+                    "fileName": "bell.wav",
+                    "storedFile": "mew-12345.wav"
+                }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let mut session = directory.session();
+    assert_eq!(
+        session.get_preferences()["customSounds"]["chime"]["fileName"],
+        json!("bell.wav")
+    );
+    assert_eq!(
+        session.read_custom_sound("chime".into()).unwrap(),
+        Some(legacy_wav.to_vec())
+    );
+
+    let cleared = session.clear_custom_sound("chime".into()).unwrap();
+    assert!(cleared["customSounds"].get("chime").is_none());
+    assert!(cleared["customSounds"].get("mew").is_none());
+    assert!(!legacy_file.exists());
+    assert_eq!(session.read_custom_sound("chime".into()).unwrap(), None);
+}

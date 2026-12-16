@@ -861,7 +861,7 @@ settings-interface-appearance-font = GUIフォント
 settings-interface-appearance-font-description = インターフェースで使用されるフォントを変更します。
 settings-interface-appearance-font-placeholder = デフォルトフォント
 settings-interface-appearance-font-os_font = OSフォント
-settings-interface-appearance-font-slime_font = デフォルトフォント
+settings-interface-appearance-font-dangofbt_font = デフォルトフォント
 settings-interface-appearance-font_size = 基本フォント倍率
 settings-interface-appearance-font_size-description = この設定パネルを除くインターフェース全体の文字サイズに影響します。
 
@@ -972,7 +972,7 @@ settings-logs-sources = ソース
 settings-logs-module = モジュール
 settings-logs-module-all = すべてのモジュール
 settings-logs-source-all = すべて
-settings-logs-source-slimevr_server = サーバー
+settings-logs-source-dangofbt_server = サーバー
 settings-logs-source-gui = GUI
 settings-logs-source-openvr_driver = OpenVR ドライバー
 settings-logs-source-bindings_provider = バインディングプロバイダー
