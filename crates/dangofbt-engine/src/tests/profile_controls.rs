@@ -19,6 +19,16 @@ impl Rig {
         }
     }
 
+    fn restart(out: &Collect) -> Self {
+        Self {
+            core: TrackingCore::with_snapshot(
+                SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]),
+                saved(out),
+            ),
+            ring: AdmissionRing::new(16, 4),
+        }
+    }
+
     fn advance(&mut self, at: u64, inputs: impl IntoIterator<Item = WorldInput>) -> Collect {
         for input in inputs {
             admit(&mut self.ring, at, input);
@@ -82,6 +92,128 @@ fn flag(key: &str, enabled: bool) -> Command {
         key: key.into(),
         json: enabled.to_string().into(),
     }
+}
+
+fn udp_sensor(sensor_index: u8) -> HardwareTrackerId {
+    HardwareTrackerId::Udp {
+        device_mac_or_host: "11:22:33:44:55:66".into(),
+        sensor_index,
+    }
+}
+
+#[test]
+fn udp_position_after_motion_assigns_a_glove_once_and_preserves_user_edits() {
+    let mut rig = Rig::new();
+    let ch = channel(1, 0);
+    let id = udp_sensor(0);
+    rig.advance(
+        0,
+        [
+            open(ch, TransportOrigin::Udp),
+            registered(ch, id.clone(), None),
+            sample(ch, 0, 0.0),
+        ],
+    );
+    let finger = Some(Bone::LeftIndexProximal);
+    let out = rig.advance(1, [registered(ch, id.clone(), finger)]);
+    assert_eq!(
+        saved(&out).devices().tracker(&id).unwrap().body_part,
+        finger
+    );
+    let overview = rig.core.project_overview();
+    let tracker = overview.trackers[0].key;
+    assert_eq!(overview.trackers[0].assigned_bone, finger);
+    assert_eq!(
+        rig.core.tracker_facts(tracker).unwrap().intended_bone,
+        finger
+    );
+
+    for (at, bone) in [(2, Some(Bone::LeftHand)), (4, None)] {
+        let edit = rig.edit(
+            at,
+            Command::AssignTracker {
+                tracker,
+                epoch: overview.profile_epoch,
+                bone,
+            },
+        );
+        let mut restarted = Rig::restart(&edit);
+        restarted.advance(
+            0,
+            [
+                open(ch, TransportOrigin::Udp),
+                registered(ch, id.clone(), Some(Bone::Head)),
+                sample(ch, 0, 0.0),
+            ],
+        );
+        assert_eq!(
+            restarted.core.project_overview().trackers[0].assigned_bone,
+            bone
+        );
+    }
+}
+
+#[test]
+fn udp_position_respects_explicit_unassignment_before_sensor_info() {
+    let mut rig = Rig::new();
+    let ch = channel(1, 0);
+    rig.advance(
+        0,
+        [
+            open(ch, TransportOrigin::Udp),
+            registered(ch, udp_sensor(0), None),
+        ],
+    );
+    let overview = rig.core.project_overview();
+    rig.edit(
+        1,
+        Command::AssignTracker {
+            tracker: overview.trackers[0].key,
+            epoch: overview.profile_epoch,
+            bone: None,
+        },
+    );
+    rig.advance(2, [registered(ch, udp_sensor(0), Some(Bone::Hip))]);
+    assert_eq!(rig.core.project_overview().trackers[0].assigned_bone, None);
+}
+
+#[test]
+fn udp_position_shares_a_controller_wrist_but_never_displaces_another_glove() {
+    let mut rig = Rig::new();
+    let controller = channel(1, 0);
+    let wrist = channel(2, 0);
+    let other = channel(2, 1);
+    let hand = Some(Bone::RightHand);
+    let out = rig.advance(
+        0,
+        [
+            open(controller, TransportOrigin::Driver),
+            driver_tracker(controller, "right-controller", Bone::RightHand),
+            open(wrist, TransportOrigin::Udp),
+            registered(wrist, udp_sensor(0), hand),
+            registered(other, udp_sensor(1), hand),
+        ],
+    );
+    let overview = rig.core.project_overview();
+    let conflict = TrackerIdentity::Persistent(udp_sensor(1));
+    assert_eq!(overview.trackers.len(), 3);
+    for row in overview.trackers.iter() {
+        let expected = if row.identity == conflict { None } else { hand };
+        assert_eq!(row.assigned_bone, expected);
+    }
+
+    let mut restarted = Rig::restart(&out);
+    restarted.advance(
+        0,
+        [
+            open(other, TransportOrigin::Udp),
+            registered(other, udp_sensor(1), hand),
+        ],
+    );
+    assert_eq!(
+        restarted.core.project_overview().trackers[0].assigned_bone,
+        None
+    );
 }
 
 #[test]

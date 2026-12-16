@@ -629,6 +629,7 @@ const IMUS: &[&str] = &[
     "ICM45605",
     "ADC_RESISTANCE",
     "ICM55686",
+    "ISM330BX",
 ];
 const MCUS: &[&str] = &[
     "ESP8266",

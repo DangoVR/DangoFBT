@@ -93,6 +93,18 @@ fn step_mounting_wire_preserves_pending_and_applied_body_parts() {
 }
 
 #[test]
+fn device_metadata_distinguishes_ism330bx_from_lsm6dsv() {
+    for (imu_type, name) in [(13, "LSM6DSV"), (20, "ISM330BX")] {
+        let hardware = TrackerHardwareMeta {
+            imu_type,
+            ..Default::default()
+        };
+        let metadata = tracker_metadata(None, Some(&hardware), None, None);
+        assert_eq!(metadata["imu"], name);
+    }
+}
+
+#[test]
 fn device_metadata_distinguishes_unknown_codes_from_unreported_fields() {
     let hardware = TrackerHardwareMeta {
         board_type: 80,

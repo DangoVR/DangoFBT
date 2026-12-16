@@ -55,7 +55,7 @@ fn default_manual_mounting(bone: Bone) -> Mounting {
 }
 
 impl World {
-    pub(super) fn cmd_assign_tracker(
+    pub(in crate::world) fn cmd_assign_tracker(
         &mut self,
         at: MonoTime,
         tracker: TrackerKey,
@@ -65,7 +65,17 @@ impl World {
         sink: &mut impl EngineSink,
     ) -> Result<Change, CommandError> {
         self.check_epoch(epoch)?;
-        let prev_bone = self.trackers.get(tracker).and_then(|row| row.assigned_bone);
+        let row = self.trackers.get(tracker).ok_or(CommandError::NotFound)?;
+        let prev_bone = row.assigned_bone;
+        // Motion can register a UDP sensor before its first position hint arrives.
+        if bone.is_none()
+            && prev_bone.is_none()
+            && let TrackerIdentity::Persistent(id @ HardwareTrackerId::Udp { .. }) = &row.identity
+            && self.profiles.devices.tracker(id).is_none()
+        {
+            self.profiles.devices.set_assignment(id, None);
+            return Ok(Change::Persistent);
+        }
         let prev_head_owner = self.trackers.assigned_to(Bone::Head);
         let change = self.assign(tracker, bone, None, solver)?;
         if bone == Some(Bone::Head) {

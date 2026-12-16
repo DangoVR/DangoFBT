@@ -1,11 +1,11 @@
 use std::collections::btree_map::Entry;
 
 use dangofbt_domain::{
-    Bone, CaptureTime, DongleId, FusionBackend, IngressEvent, LiveChannel, MonoTime, Rotation,
-    SessionId, TrackerCalibrationEvent, TrackerCalibrationKind, TrackerCalibrationOutcome,
-    TrackerEventSource, TrackerFirmwareEvent, TrackerFirmwareEventKind, TrackerHardwareMeta,
-    TrackerIdentity, TrackerKey, TrackerPowerPhase, TrackerRestDetail, TrackerRestState,
-    TrackerStatus, TransportOrigin,
+    Bone, CaptureTime, DongleId, FusionBackend, HardwareTrackerId, IngressEvent, LiveChannel,
+    MonoTime, Rotation, SessionId, TrackerCalibrationEvent, TrackerCalibrationKind,
+    TrackerCalibrationOutcome, TrackerEventSource, TrackerFirmwareEvent, TrackerFirmwareEventKind,
+    TrackerHardwareMeta, TrackerIdentity, TrackerKey, TrackerPowerPhase, TrackerRestDetail,
+    TrackerRestState, TrackerStatus, TransportOrigin,
 };
 use dangofbt_solver::SkeletonSolver;
 use dangofbt_state::{
@@ -40,7 +40,23 @@ impl World {
                 channel,
                 identity,
                 meta,
-            } => self.register(at, *channel, identity, meta, solver),
+            } => {
+                let first_position = meta.intended_role.filter(|_| {
+                    matches!(
+                        identity,
+                        TrackerIdentity::Persistent(HardwareTrackerId::Udp { .. })
+                    ) && self
+                        .channel_key(*channel)
+                        .and_then(|key| self.inputs.get(&key))
+                        .is_none_or(|input| input.intended_role.is_none())
+                });
+                self.register(at, *channel, identity, meta, solver);
+                if let Some(bone) = first_position
+                    && let Some(key) = self.channel_key(*channel)
+                {
+                    self.assign_udp_position(at, key, bone, solver, sink);
+                }
+            }
             IngressEvent::TrackerUnpaired { channel } => {
                 if let Some(key) = self.channel_key(*channel) {
                     self.detach(key, true, solver);
@@ -943,6 +959,42 @@ impl World {
         }
     }
 
+    fn assign_udp_position(
+        &mut self,
+        at: MonoTime,
+        key: TrackerKey,
+        bone: Bone,
+        solver: &mut SkeletonSolver,
+        sink: &mut impl EngineSink,
+    ) {
+        let row = self.trackers.get(key).expect("registered UDP tracker");
+        let TrackerIdentity::Persistent(id) = &row.identity else {
+            return;
+        };
+        let wrist = hand_side_for_bone(bone);
+        let occupied = match wrist {
+            Some(side) => self.trackers.hand_imu(side),
+            None => self.trackers.assigned_to(bone),
+        };
+        // A saved empty role is an explicit opt-out. Reserve offline wearables' slots too.
+        if self.inputs[&key].origin != TransportOrigin::Udp
+            || row.assigned_bone.is_some()
+            || occupied.is_some()
+            || self.profiles.devices.tracker(id).is_some()
+            || self.profiles.devices.trackers.iter().any(|(id, config)| {
+                config.body_part == Some(bone) && (wrist.is_none() || !id.starts_with("driver:"))
+            })
+        {
+            return;
+        }
+        if self.cmd_assign_tracker(at, key, self.profiles.epoch, Some(bone), solver, sink)
+            == Ok(super::commands::Change::Persistent)
+        {
+            self.revisions.accepted_revision = self.changed();
+            self.schedule_save(self.revisions.accepted_revision, sink);
+        }
+    }
+
     fn register(
         &mut self,
         at: MonoTime,
@@ -1249,9 +1301,7 @@ impl World {
                 RestorePlacementOutcome::Rejected => {}
             }
         }
-        let accepted = self.trackers.get(key).and_then(|row| row.assigned_bone);
-        let _ = hand_side_for_bone;
-        accepted
+        self.trackers.get(key).and_then(|row| row.assigned_bone)
     }
 
     #[allow(

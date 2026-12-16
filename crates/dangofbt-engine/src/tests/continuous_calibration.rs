@@ -370,6 +370,11 @@ fn continuous_calibration_runs_when_mag_is_supported_but_disabled_and_skips_when
 
 #[test]
 fn continuous_calibration_reregistering_updates_yaw_rate_and_facts_imu_type() {
+    let reference = yaw_after_imu_update(16);
+    assert_eq!(yaw_after_imu_update(20), reference);
+}
+
+fn yaw_after_imu_update(imu_type: u16) -> Option<f32> {
     let mut core = engine();
     let mut out = Collect::default();
     let mut ring = AdmissionRing::new(64, 4);
@@ -414,11 +419,18 @@ fn continuous_calibration_reregistering_updates_yaw_rate_and_facts_imu_type() {
         Some(0.0)
     );
 
-    // Re-register with mag disabled and IMU 16 (ICM45686), dwell 1.2s, then drift +0.8 deg.
+    // Re-register with mag disabled, dwell 1.2s, then drift +0.8 deg.
     admit(
         &mut ring,
         2_600,
-        registered_with_mag(ch, id.clone(), Some(Bone::UpperChest), 16, true, false),
+        registered_with_mag(
+            ch,
+            id.clone(),
+            Some(Bone::UpperChest),
+            imu_type,
+            true,
+            false,
+        ),
     );
     admit(&mut ring, 2_700, yaw_sample(ch, 2_700, 1.0));
     core.advance(ring.seal(ms(2_720)), &mut out);
@@ -431,7 +443,10 @@ fn continuous_calibration_reregistering_updates_yaw_rate_and_facts_imu_type() {
     admit(&mut ring, 5_100, yaw_sample(ch, 5_100, 1.8));
     core.advance(ring.seal(ms(5_120)), &mut out);
 
-    assert_eq!(core.tracker_facts(key).and_then(|f| f.imu_type), Some(16));
+    assert_eq!(
+        core.tracker_facts(key).and_then(|f| f.imu_type),
+        Some(imu_type)
+    );
     let yaw = core.project_overview().trackers[0].continuous_calibration_yaw_deg;
     assert!(
         yaw.is_some_and(|v| v < -0.1),
@@ -442,13 +457,14 @@ fn continuous_calibration_reregistering_updates_yaw_rate_and_facts_imu_type() {
     admit(
         &mut ring,
         5_300,
-        registered_with_mag(ch, id, Some(Bone::UpperChest), 16, true, true),
+        registered_with_mag(ch, id, Some(Bone::UpperChest), imu_type, true, true),
     );
     core.advance(ring.seal(ms(5_400)), &mut out);
     assert_eq!(
         core.project_overview().trackers[0].continuous_calibration_yaw_deg,
         Some(0.0)
     );
+    yaw
 }
 
 #[test]

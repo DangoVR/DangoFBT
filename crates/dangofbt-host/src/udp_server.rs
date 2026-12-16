@@ -4,7 +4,7 @@ use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::Duration;
 
 use dangofbt_domain::{
-    ActiveStatus, CaptureTime, ChannelIndex, HardwareTrackerId, IngressEvent, LiveChannel,
+    ActiveStatus, Bone, CaptureTime, ChannelIndex, HardwareTrackerId, IngressEvent, LiveChannel,
     MonoTime, Point, PoseTime, RawSample, SessionId, TrackerHardwareMeta, TrackerIdentity,
     TrackerStatus, Vector,
 };
@@ -539,21 +539,15 @@ impl TrackerListener<'_> {
             peer.firmware = firmware.into();
         }
         if changed {
-            for (&sensor, data) in &peer.sensors {
-                peer.report_sensor(
-                    sensor,
-                    data.imu_type,
-                    data.has_mag,
-                    data.mag_enabled,
-                    &self.ingress,
-                )?;
+            for &sensor in peer.sensors.keys() {
+                peer.report_sensor(sensor, &self.ingress)?;
             }
         }
         peer.last_sequence = None;
         if peer.sensors.values().any(|data| data.has_mag) {
             self.mag_dirty = true;
         }
-        if peer.protocol_version < 9 && peer.register(0, None, None, &self.ingress)? {
+        if peer.protocol_version < 9 && peer.register(0, None, &self.ingress)? {
             self.mag_dirty = true;
         }
         udp::encode(ServerPacket::Handshake, &mut self.response);
@@ -561,10 +555,24 @@ impl TrackerListener<'_> {
     }
 }
 
+// Firmware SensorPosition omits UpperWaist and lists forearms before upper arms.
+fn sensor_position(position: u8) -> Option<Bone> {
+    match position {
+        1..=4 => Bone::from_solarxr_body_part_id(position),
+        5..=12 | 17..=50 => Bone::from_solarxr_body_part_id(position + 1),
+        13 => Some(Bone::LeftLowerArm),
+        14 => Some(Bone::RightLowerArm),
+        15 => Some(Bone::LeftUpperArm),
+        16 => Some(Bone::RightUpperArm),
+        _ => None,
+    }
+}
+
 #[derive(Default)]
 struct SensorTelemetry {
     tracker_key: Box<str>,
     imu_type: Option<u8>,
+    intended_role: Option<Bone>,
     has_mag: bool,
     mag_enabled: bool,
     pending_mag_config: Option<bool>,
@@ -628,16 +636,28 @@ impl Peer {
     fn register(
         &mut self,
         sensor: u8,
-        imu_type: Option<u8>,
-        mag: Option<(bool, bool)>,
+        info: Option<udp::SensorInfo>,
         ingress: &IngressPort,
     ) -> Result<bool, IngressError> {
         use std::collections::hash_map::Entry;
+        let imu_type = info.and_then(|info| info.imu_type);
+        let intended_role = info
+            .filter(|info| info.status == SensorStatus::Ok)
+            .and_then(|info| info.tracker_position)
+            .and_then(sensor_position);
+        let mag = info.and_then(|info| info.config_flags).map(|raw| {
+            let supported = (raw >> 1) & 1 != 0;
+            (supported, supported && (raw & 1) != 0)
+        });
         let mut mag_dirty = false;
-        let (report_imu, has_mag, mag_enabled) = match self.sensors.entry(sensor) {
+        match self.sensors.entry(sensor) {
             Entry::Occupied(mut row) => {
                 let entry = row.get_mut();
                 let mut changed = false;
+                if entry.intended_role.is_none() && intended_role.is_some() {
+                    entry.intended_role = intended_role;
+                    changed = true;
+                }
                 if let Some(imu) = imu_type
                     && entry.imu_type != Some(imu)
                 {
@@ -659,33 +679,26 @@ impl Peer {
                 if !changed {
                     return Ok(false);
                 }
-                (entry.imu_type, entry.has_mag, entry.mag_enabled)
             }
             Entry::Vacant(row) => {
                 let (has_mag, mag_enabled) = mag.unwrap_or((false, false));
                 let entry = row.insert(SensorTelemetry {
                     tracker_key: format!("udp:{}:{sensor}", self.id).into_boxed_str(),
                     imu_type,
+                    intended_role,
                     has_mag,
                     mag_enabled,
                     ..SensorTelemetry::default()
                 });
                 mag_dirty = entry.has_mag;
-                (entry.imu_type, entry.has_mag, entry.mag_enabled)
             }
-        };
-        self.report_sensor(sensor, report_imu, has_mag, mag_enabled, ingress)?;
+        }
+        self.report_sensor(sensor, ingress)?;
         Ok(mag_dirty)
     }
 
-    fn report_sensor(
-        &self,
-        sensor: u8,
-        imu_type: Option<u8>,
-        has_mag: bool,
-        mag_enabled: bool,
-        ingress: &IngressPort,
-    ) -> Result<(), IngressError> {
+    fn report_sensor(&self, sensor: u8, ingress: &IngressPort) -> Result<(), IngressError> {
+        let data = &self.sensors[&sensor];
         ingress.push_lifecycle(IngressEvent::TrackerRegistered {
             channel: self.channel(sensor),
             identity: TrackerIdentity::Persistent(HardwareTrackerId::Udp {
@@ -693,7 +706,8 @@ impl Peer {
                 sensor_index: sensor,
             }),
             meta: TrackerHardwareMeta {
-                imu_type: imu_type.map_or(self.imu_type, u16::from),
+                imu_type: data.imu_type.map_or(self.imu_type, u16::from),
+                intended_role: data.intended_role,
                 board_type: self.board_type,
                 mcu_type: self.mcu_type,
                 manufacturer: Some(
@@ -706,8 +720,8 @@ impl Peer {
                 ),
                 firmware: self.firmware.clone(),
                 protocol_version: (self.protocol_version != 0).then_some(self.protocol_version),
-                has_mag,
-                mag_enabled,
+                has_mag: data.has_mag,
+                mag_enabled: data.mag_enabled,
                 ..TrackerHardwareMeta::default()
             },
         })
@@ -719,12 +733,7 @@ impl Peer {
         ingress: &IngressPort,
         response: &mut Vec<u8>,
     ) -> Result<bool, IngressError> {
-        let mag = info.config_flags.map(|raw| {
-            let supported = (raw >> 1) & 1 != 0;
-            let enabled = supported && (raw & 1) != 0;
-            (supported, enabled)
-        });
-        let mag_dirty = self.register(info.sensor, info.imu_type, mag, ingress)?;
+        let mag_dirty = self.register(info.sensor, Some(info), ingress)?;
         let status = match info.status {
             SensorStatus::Ok => TrackerStatus::Active(ActiveStatus::Ok),
             SensorStatus::Error => TrackerStatus::Error,
@@ -793,22 +802,19 @@ impl Peer {
             Packet::FeatureFlags(_) => udp::encode(ServerPacket::FeatureFlags, response),
             Packet::AckConfigChange { sensor, config } => {
                 if config == SENSOR_CONFIG_MAGNETOMETER
-                    && let Some((imu_type, has_mag, mag_enabled)) =
-                        self.sensors.get_mut(&sensor).and_then(|data| {
-                            let desired = data.pending_mag_config.take()?;
-                            data.last_mag_config_sent = None;
-                            data.mag_enabled = desired;
-                            Some((data.imu_type, data.has_mag, data.mag_enabled))
-                        })
+                    && let Some(data) = self.sensors.get_mut(&sensor)
+                    && let Some(desired) = data.pending_mag_config.take()
                 {
-                    self.report_sensor(sensor, imu_type, has_mag, mag_enabled, ingress)?;
+                    data.last_mag_config_sent = None;
+                    data.mag_enabled = desired;
+                    self.report_sensor(sensor, ingress)?;
                 }
             }
             Packet::SensorInfo(info) => {
                 mag_dirty |= self.sensor_info(info, ingress, response)?;
             }
             Packet::Motion(motion) if motion.data_type != Some(2) => {
-                self.register(motion.sensor, None, None, ingress)?;
+                self.register(motion.sensor, None, ingress)?;
                 self.sample(
                     ingress,
                     motion.sensor,
@@ -828,7 +834,7 @@ impl Peer {
                 sensor,
                 position: [x, y, z],
             } => {
-                self.register(sensor, None, None, ingress)?;
+                self.register(sensor, None, ingress)?;
                 self.sample(
                     ingress,
                     sensor,
@@ -978,6 +984,28 @@ mod tests {
     use super::*;
     use crate::{HostOptions, RunningServer};
     use dangofbt_domain::Command;
+
+    #[test]
+    fn udp_sensor_position_uses_firmware_numbering() {
+        for (position, bone) in [
+            (4, Bone::LowerChest),
+            (5, Bone::LowerWaist),
+            (6, Bone::Hip),
+            (13, Bone::LeftLowerArm),
+            (14, Bone::RightLowerArm),
+            (15, Bone::LeftUpperArm),
+            (16, Bone::RightUpperArm),
+            (17, Bone::LeftHand),
+            (21, Bone::LeftThumbMetacarpal),
+            (36, Bone::RightThumbMetacarpal),
+            (50, Bone::RightLittleDistal),
+        ] {
+            assert_eq!(sensor_position(position), Some(bone));
+        }
+        for invalid in [0, 51, 255] {
+            assert_eq!(sensor_position(invalid), None);
+        }
+    }
 
     #[test]
     fn emits_udp_set_config_flag_when_desired_mag_state_differs() {
@@ -1214,6 +1242,16 @@ mod tests {
         assert_eq!(&*peer.id, "11:22:33:44:55:66");
         assert!(peer.sensors.contains_key(&0));
         assert!(peer.last_packet >= t0.0);
+
+        for (seq, position) in [(2, 255), (3, 24), (4, 17)] {
+            let payload = [0, 1, 1, 0, 0, 0, position];
+            let packet = udp::decode_payload(15, &payload).unwrap();
+            listener
+                .receive(tracker_addr, listener.ingress.now(), seq, packet)
+                .unwrap();
+        }
+        let sensor = &listener.peers[&tracker_addr].sensors[&0];
+        assert_eq!(sensor.intended_role, Some(Bone::LeftIndexProximal));
 
         drop(server);
         let _ = std::fs::remove_dir_all(&dir);

@@ -313,6 +313,7 @@ impl World {
             .filter_map(|row| {
                 let input = self.inputs.get(&row.key)?;
                 if input.intended_role != Some(Bone::Head)
+                    || input.origin == TransportOrigin::Udp
                     || self.manually_unassigned_head.contains(&row.key)
                 {
                     return None;
