@@ -1,4 +1,4 @@
-//! The desktop writes one JSON line per cue or heartbeat. Each pipe carries one attempt.
+//! The desktop publishes a panel on each change and repeats it as a heartbeat.
 
 use std::time::Duration;
 
@@ -35,28 +35,23 @@ pub enum HeightPose {
     LookForward,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Action {
-    Retry,
-    FullReset,
-    Exit,
-    Cancel,
-    Replay,
-    RepeatMotion,
-    RetryUnapplied,
-    Details,
-    ArmSwap,
-    DisarmSwap,
-    UndoSwap,
-    AutoBoneApply,
-    AutoBoneDiscard,
-    Previous,
-    Next,
-    Back,
-    Settings,
-    Decrease,
-    Increase,
-    Defaults,
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Surface {
+    Dashboard,
+    #[default]
+    Floating,
+    Centered,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Menu {
+    pub metrics: Vec<Metric>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Metric {
+    pub label: String,
+    pub value: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,48 +86,90 @@ impl Placement {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Button {
-    pub action: Action,
+pub struct Button<A = String> {
+    pub action: A,
     pub label: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Panel {
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(bound(deserialize = "A: Deserialize<'de>"))]
+pub struct Panel<A = String> {
     pub prompt: Prompt,
     pub motion: Option<Motion>,
-    pub buttons: Vec<Button>,
+    pub buttons: Vec<Button<A>>,
     #[serde(default)]
-    pub tools: Vec<Button>,
+    pub tools: Vec<Button<A>>,
     #[serde(default)]
     pub placement: Placement,
     #[serde(default)]
     pub input_hint: String,
     #[serde(default)]
     pub locale: String,
+    #[serde(default)]
+    pub surface: Surface,
+    pub menu: Option<Menu>,
+    pub replay: Option<A>,
+    pub cancel_on_blur: Option<A>,
 }
 
-impl Panel {
-    pub fn controls(&self) -> impl Iterator<Item = &Button> {
+impl<A> Default for Panel<A> {
+    fn default() -> Self {
+        Self {
+            prompt: Prompt::default(),
+            motion: None,
+            buttons: Vec::new(),
+            tools: Vec::new(),
+            placement: Placement::default(),
+            input_hint: String::new(),
+            locale: String::new(),
+            surface: Surface::default(),
+            menu: None,
+            replay: None,
+            cancel_on_blur: None,
+        }
+    }
+}
+
+impl<A> Panel<A> {
+    pub fn controls(&self) -> impl Iterator<Item = &Button<A>> {
         self.buttons.iter().chain(&self.tools)
     }
 
-    pub fn offers(&self, action: Action) -> bool {
+    pub fn offers(&self, action: A) -> bool
+    where
+        A: PartialEq,
+    {
         self.controls().any(|button| button.action == action)
     }
 }
 
 /// Only the host can execute a command, and only for the panel the user saw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Click {
+pub struct Click<A = String> {
     pub attempt: u64,
     pub revision: u64,
-    pub action: Action,
+    pub action: A,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SystemEvent {
+    ToggleMenu,
+    DashboardOpened,
+    DashboardClosed,
+    DashboardTabLeft,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ClientEvent<A = String> {
+    Click(Click<A>),
+    System(SystemEvent),
 }
 
 /// A heartbeat repeats the current revision without requesting a redraw.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Update {
+pub struct Update<A = String> {
     pub attempt: u64,
     pub revision: u64,
-    pub panel: Panel,
+    pub panel: Panel<A>,
 }

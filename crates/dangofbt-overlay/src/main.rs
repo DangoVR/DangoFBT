@@ -1,4 +1,4 @@
-//! SteamVR presents the current calibration. Only the desktop can change it.
+//! SteamVR owns presentation and pointer input. The desktop owns navigation and commands.
 
 #[cfg(any(windows, test))]
 mod feed;
@@ -14,12 +14,14 @@ mod render;
 #[cfg(windows)]
 use std::io::{self, BufReader, IsTerminal, Write};
 #[cfg(any(windows, test))]
-use std::time::{Duration, Instant};
-
-#[cfg(any(windows, test))]
-use dangofbt_overlay::{Action, Motion, Panel};
+use std::time::Duration;
 #[cfg(windows)]
-use dangofbt_overlay::{Click, Prompt, Update};
+use std::time::Instant;
+
+#[cfg(windows)]
+use dangofbt_overlay::{Click, Prompt, Surface, Update};
+#[cfg(any(windows, test))]
+use dangofbt_overlay::{Motion, Panel, SystemEvent};
 
 #[cfg(any(windows, test))]
 fn phase(motion: Option<Motion>, elapsed: Duration, animate: bool) -> f32 {
@@ -69,13 +71,22 @@ fn visible_panel(panel: &Panel, unavailable: bool) -> std::borrow::Cow<'_, Panel
 }
 
 #[cfg(any(windows, test))]
-fn command(action: Action, started: &mut Instant, now: Instant) -> Option<Action> {
-    if action == Action::Replay {
-        *started = now;
-        None
-    } else {
-        Some(action)
+fn dashboard_event(was_open: bool, open: bool, visible: bool) -> Option<SystemEvent> {
+    match (was_open, open) {
+        (false, true) => Some(SystemEvent::DashboardOpened),
+        (true, false) if visible => Some(SystemEvent::DashboardTabLeft),
+        (true, false) => Some(SystemEvent::DashboardClosed),
+        _ => None,
     }
+}
+
+#[cfg(windows)]
+fn send(event: &impl serde::Serialize) -> Result<(), String> {
+    let mut out = io::stdout().lock();
+    serde_json::to_writer(&mut out, event).map_err(|e| e.to_string())?;
+    out.write_all(b"\n")
+        .and_then(|()| out.flush())
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(windows)]
@@ -83,10 +94,16 @@ fn present(
     mut update: Update,
     live: Option<feed::Subscription>,
     centered: bool,
+    dashboard: bool,
 ) -> Result<(), String> {
-    let mut overlay = openvr::Overlay::connect(centered, update.panel.placement)?;
+    let mut overlay = openvr::Overlay::connect(
+        centered || update.panel.surface == Surface::Centered,
+        update.panel.placement,
+        dashboard,
+    )?;
     let mut renderer = render::Renderer::new(overlay.adapter_index()?)?;
-    let mut unavailable = !overlay.has_input();
+    let mut tab_open = false;
+    let mut unavailable = update.panel.surface != Surface::Dashboard && !overlay.has_input();
     let mut scene = renderer.prepare(&visible_panel(&update.panel, unavailable))?;
     let mut started = Instant::now();
     let mut last_input = started;
@@ -101,8 +118,22 @@ fn present(
     let mut pointer = pointer::Pointer::default();
     let mut previous = None;
     let mut focus_cancel_sent = false;
+    let mut hovered = None;
     while !overlay.quit_requested() {
         let now = Instant::now();
+        let toggle = overlay.menu_pressed();
+        let open = overlay.dashboard_open();
+        let mouse = overlay.dashboard_ray();
+        if let Some(event) = dashboard_event(tab_open, open, overlay.dashboard_visible()) {
+            tab_open = open;
+            pointer = pointer::Pointer::default();
+            hovered = None;
+            previous = None;
+            send(&event)?;
+        }
+        if dashboard && toggle && !overlay.dashboard_visible() {
+            send(&SystemEvent::ToggleMenu)?;
+        }
         if let Some(feed) = &live {
             let next = {
                 let slot = feed.lock().expect("overlay input lock");
@@ -116,16 +147,28 @@ fn present(
                     || next.panel.tools != update.panel.tools
                     || next.panel.motion != update.panel.motion
                     || next.panel.placement != update.panel.placement
-                    || (next.panel.prompt != update.panel.prompt
-                        && !next.panel.offers(Action::Cancel))
+                    || next.panel.surface != update.panel.surface
+                    || next.panel.menu.is_some() != update.panel.menu.is_some()
                 {
                     pointer = pointer::Pointer::default();
+                    hovered = None;
                 }
                 if next.panel.motion != update.panel.motion {
                     started = now;
                     animate = autoplay;
                 }
-                overlay.place(next.panel.placement)?;
+                if next.panel.surface != update.panel.surface {
+                    overlay.hide();
+                    previous = None;
+                    last_input = now;
+                    unavailable = next.panel.surface != Surface::Dashboard && !overlay.has_input();
+                }
+                if next.panel.surface != Surface::Dashboard {
+                    overlay.place(
+                        next.panel.placement,
+                        centered || next.panel.surface == Surface::Centered,
+                    )?;
+                }
                 update = next;
                 scene = renderer.prepare(&visible_panel(&update.panel, unavailable))?;
                 focus_cancel_sent = false;
@@ -133,50 +176,72 @@ fn present(
         } else if now.duration_since(started) >= Duration::from_secs(timeout) {
             break;
         }
-        let interactive = update.panel.controls().next().is_some();
+        let panel = &update.panel;
+        let in_tab = dashboard && panel.surface == Surface::Dashboard;
+        if in_tab && !tab_open {
+            std::thread::park_timeout(Duration::from_millis(50));
+            continue;
+        }
+        let interactive = panel.controls().next().is_some();
         let mut cursor = pointer::Cursor::default();
         if previous.is_some() && interactive {
-            let rays = overlay.pointers();
+            let rays = if in_tab {
+                Some([mouse, None])
+            } else {
+                overlay.pointers()
+            };
             let hands = rays.unwrap_or_default();
             if hands.iter().any(Option::is_some) {
                 last_input = now;
             }
-            let missing = !overlay.has_input()
-                || now.duration_since(last_input) >= Duration::from_millis(500);
+            let missing = !in_tab
+                && (!overlay.has_input()
+                    || now.duration_since(last_input) >= Duration::from_millis(500));
             if missing != unavailable {
                 unavailable = missing;
                 pointer = pointer::Pointer::default();
-                scene = renderer.prepare(&visible_panel(&update.panel, unavailable))?;
+                scene = renderer.prepare(&visible_panel(panel, unavailable))?;
             }
-            let (tips, mut click) = pointer.sample(hands, &update.panel);
+            let (tips, click) = pointer.sample(hands, panel);
             cursor = tips;
-            if update.panel.motion.is_none() && update.panel.tools.is_empty() {
+            if in_tab {
+                // SteamVR already draws the pointing ray and its tip.
+                cursor.points = [None; 2];
+            } else if panel.motion.is_none() && panel.tools.is_empty() {
                 cursor.points = tips
                     .points
                     .map(|point| point.filter(|&[_, y]| y >= pointer::HEADROOM));
             }
-            if (rays.is_none() || unavailable)
-                && !focus_cancel_sent
-                && update.panel.offers(Action::Cancel)
+            let target = tips.hand.zip(tips.hover);
+            if (click.is_some() || target != hovered)
+                && let Some(hand) = if in_tab {
+                    tips.hand.and_then(|_| overlay.dashboard_hand())
+                } else {
+                    tips.hand
+                }
             {
-                click = Some(Action::Cancel);
-                focus_cancel_sent = true;
+                overlay.pulse(hand, click.is_some());
             }
-            if let Some(action) = click {
-                let Some(action) = command(action, &mut started, now) else {
+            hovered = target;
+            let action = if (rays.is_none() || unavailable) && !focus_cancel_sent {
+                focus_cancel_sent = true;
+                panel.cancel_on_blur.as_ref()
+            } else {
+                click
+                    .and_then(|i| panel.controls().nth(i))
+                    .map(|button| &button.action)
+            };
+            if let Some(action) = action {
+                if panel.replay.as_ref() == Some(action) {
+                    started = now;
                     animate = true;
                     continue;
-                };
-                let msg = Click {
+                }
+                send(&Click {
                     attempt: update.attempt,
                     revision: update.revision,
                     action,
-                };
-                let mut out = io::stdout().lock();
-                serde_json::to_writer(&mut out, &msg).map_err(|e| e.to_string())?;
-                out.write_all(b"\n")
-                    .and_then(|()| out.flush())
-                    .map_err(|e| e.to_string())?;
+                })?;
                 if live.is_none() {
                     break;
                 }
@@ -201,7 +266,7 @@ fn present(
                     continue;
                 }
             }
-            overlay.submit(texture)?;
+            overlay.submit(texture, in_tab)?;
             slot = (slot + 1) % 3;
             previous = Some(frame);
         }
@@ -220,7 +285,8 @@ fn run() -> Result<(), String> {
     use std::ffi::OsString;
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let centered = args.first().is_some_and(|arg| arg == "--centered");
-    let args = &args[usize::from(centered)..];
+    let dashboard = args.first().is_some_and(|arg| arg == "--dashboard");
+    let args = &args[usize::from(centered || dashboard)..];
     let example = |args: &[OsString]| match args {
         [title, detail] => Ok(Panel {
             prompt: Prompt {
@@ -247,11 +313,11 @@ fn run() -> Result<(), String> {
                 revision: 1,
                 panel: example(rest)?,
             };
-            present(update, None, centered)
+            present(update, None, centered, false)
         }
         [] if !io::stdin().is_terminal() => {
             let feed = feed::subscribe(BufReader::new(io::stdin()))
-                .map_err(|err| format!("reading the calibration prompt: {err}"))?;
+                .map_err(|err| format!("reading overlay panel: {err}"))?;
             let first = feed
                 .lock()
                 .expect("overlay input lock")
@@ -259,12 +325,12 @@ fn run() -> Result<(), String> {
                 .and_then(|f| f.latest(Instant::now()))
                 .cloned();
             if let Some(update) = first {
-                present(update, Some(feed), centered)?;
+                present(update, Some(feed), centered, dashboard)?;
             }
             Ok(())
         }
         _ => Err(
-            "usage: dangofbt-overlay [--centered] [--preview FILE.png | --show] [TITLE DETAIL]"
+            "usage: dangofbt-overlay [--centered | --dashboard] [--preview FILE.png | --show] [TITLE DETAIL]"
                 .into(),
         ),
     }
@@ -292,15 +358,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn replay_is_local_but_repeating_a_measurement_goes_to_the_host() {
-        let mut start = Instant::now();
-        let now = start + Duration::from_secs(8);
-        assert_eq!(command(Action::Replay, &mut start, now), None);
-        assert_eq!(phase(Some(Motion::Bend), now - start, true), 0.0);
+    fn only_dismissing_the_dashboard_can_start_a_pending_measurement() {
         assert_eq!(
-            command(Action::RepeatMotion, &mut start, now),
-            Some(Action::RepeatMotion)
+            dashboard_event(false, true, true),
+            Some(SystemEvent::DashboardOpened)
         );
+        assert_eq!(
+            dashboard_event(true, false, true),
+            Some(SystemEvent::DashboardTabLeft)
+        );
+        assert_eq!(
+            dashboard_event(true, false, false),
+            Some(SystemEvent::DashboardClosed)
+        );
+        assert_eq!(dashboard_event(false, false, false), None);
     }
 
     #[test]
@@ -310,8 +381,8 @@ mod tests {
         let hint = visible_panel(&panel, true);
         assert_eq!(hint.motion, panel.motion);
         assert_eq!(hint.prompt, panel.prompt);
-        assert!(!hint.offers(Action::Exit));
-        assert!(visible_panel(&panel, false).offers(Action::Exit));
+        assert!(!hint.offers("Exit".into()));
+        assert!(visible_panel(&panel, false).offers("Exit".into()));
     }
 
     #[test]

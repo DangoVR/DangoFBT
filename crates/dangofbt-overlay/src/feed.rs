@@ -13,11 +13,11 @@ pub(super) struct Feed {
 
 impl Feed {
     fn accept(&mut self, next: Update, now: Instant) -> bool {
-        if next.attempt != self.current.attempt || next.revision < self.current.revision {
+        if next.revision < self.current.revision {
             return false;
         }
         if next.revision == self.current.revision {
-            if next.panel == self.current.panel {
+            if next.attempt == self.current.attempt && next.panel == self.current.panel {
                 self.received = now;
             }
             return false;
@@ -92,7 +92,7 @@ mod tests {
     }
 
     #[test]
-    fn skips_intermediate_cues_but_never_rewinds_or_switches_attempts() {
+    fn revisions_order_menu_and_measurement_changes_across_attempts() {
         let now = Instant::now();
         let mut feed = start(now);
         let first = feed.current.clone();
@@ -101,17 +101,21 @@ mod tests {
         next.panel.prompt.title = "抬起脚跟".into();
         assert!(feed.accept(next, now));
         assert!(!feed.accept(first.clone(), now + HEARTBEAT));
-        assert!(!feed.accept(
-            Update {
-                attempt: 5,
-                revision: 4,
-                ..first
-            },
-            now + HEARTBEAT
-        ));
         assert_eq!(
             feed.latest(now + HEARTBEAT).unwrap().panel.prompt.title,
             "抬起脚跟"
+        );
+        let mut home = Update {
+            attempt: 0,
+            revision: 3,
+            ..first
+        };
+        assert!(!feed.accept(home.clone(), now + HEARTBEAT));
+        home.revision += 1;
+        assert!(feed.accept(home, now));
+        assert_eq!(
+            feed.latest(now + HEARTBEAT).unwrap().panel.prompt.title,
+            "Hold still"
         );
         assert!(feed.latest(now + EXPIRES).is_none());
     }

@@ -1,0 +1,280 @@
+use std::ffi::CString;
+use std::mem::{offset_of, size_of};
+use std::path::Path;
+
+use super::{Event, HEIGHT, ID3D11Texture2D, IS_PREMULTIPLIED, OverlayTable, Ray, WIDTH, check};
+
+const KEY: &std::ffi::CStr = c"dev.dangovr.dangofbt.dashboard";
+
+#[repr(C)]
+pub(super) struct Applications {
+    add_manifest: unsafe extern "system" fn(*const std::ffi::c_char, bool) -> i32,
+    _before_identify: [super::Slot; 10],
+    identify: unsafe extern "system" fn(u32, *const std::ffi::c_char) -> i32,
+}
+
+impl Applications {
+    pub(super) fn identify(&self, manifest: &Path) -> Result<(), String> {
+        let path =
+            CString::new(manifest.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
+        // SAFETY: SteamVR borrows each C string only for this call. Registration ends with the session.
+        unsafe {
+            let error = (self.add_manifest)(path.as_ptr(), true);
+            if error != 0 {
+                return Err(format!("OpenVR AddApplicationManifest failed ({error})"));
+            }
+            let error = (self.identify)(std::process::id(), KEY.as_ptr());
+            if error != 0 {
+                return Err(format!("OpenVR IdentifyApplication failed ({error})"));
+            }
+        }
+        Ok(())
+    }
+}
+
+const INPUT_MOUSE: i32 = 1;
+const MOUSE_SCALE: [f32; 2] = [WIDTH as f32, HEIGHT as f32];
+const LEFT_BUTTON: u32 = 1;
+const MOUSE_MOVE: u32 = 300;
+const MOUSE_DOWN: u32 = 301;
+const MOUSE_UP: u32 = 302;
+const FOCUS_LEAVE: u32 = 304;
+const OVERLAY_HIDDEN: u32 = 501;
+const DASHBOARD_DEACTIVATED: u32 = 503;
+const PRIMARY_DEVICE_CHANGED: u32 = 525;
+
+// VREvent_Mouse_t occupies the first 16 bytes of VREvent_Data_t on Windows.
+#[repr(C)]
+#[derive(Default)]
+pub(super) struct EventData {
+    x: f32,
+    y: f32,
+    button: u32,
+    cursor_index: u32,
+    _reserved: [u64; 4],
+}
+
+const _: () = {
+    assert!(size_of::<EventData>() == 48);
+    assert!(offset_of!(EventData, y) == 4);
+    assert!(offset_of!(EventData, button) == 8);
+    assert!(offset_of!(EventData, cursor_index) == 12);
+};
+
+pub(super) struct Dashboard {
+    pub(super) main: u64,
+    thumbnail: u64,
+    pub(super) submitted: Option<ID3D11Texture2D>,
+    mouse: Mouse,
+}
+
+impl Dashboard {
+    pub(super) fn create(api: &OverlayTable, icon: &Path) -> Result<Self, String> {
+        let path = CString::new(icon.to_string_lossy().as_bytes())
+            .map_err(|error| format!("dashboard icon path: {error}"))?;
+        let mut main = 0;
+        let mut thumbnail = 0;
+        // SAFETY: OpenVR borrows both strings and writes two distinct handles.
+        check("CreateDashboardOverlay", unsafe {
+            (api.create_dashboard)(
+                KEY.as_ptr(),
+                c"DangoFBT".as_ptr(),
+                &mut main,
+                &mut thumbnail,
+            )
+        })?;
+        let tab = Self {
+            main,
+            thumbnail,
+            submitted: None,
+            mouse: Mouse::default(),
+        };
+        if let Err(error) = tab.configure(api) {
+            tab.destroy(api);
+            return Err(error);
+        }
+        // SAFETY: The path is NUL-terminated and the thumbnail belongs to this session.
+        if let Err(error) = check("SetOverlayFromFile", unsafe {
+            (api.set_from_file)(thumbnail, path.as_ptr())
+        }) {
+            eprintln!("DangoFBT dashboard icon {}: {error}", icon.display());
+        }
+        Ok(tab)
+    }
+
+    fn configure(&self, api: &OverlayTable) -> Result<(), String> {
+        // SAFETY: The main handle is live and HmdVector2_t contains two floats.
+        unsafe {
+            check("SetOverlayWidthInMeters", (api.set_width)(self.main, 2.8))?;
+            check(
+                "SetOverlayFlag",
+                (api.set_flag)(self.main, IS_PREMULTIPLIED, true),
+            )?;
+            check(
+                "SetOverlayInputMethod",
+                (api.set_input)(self.main, INPUT_MOUSE),
+            )?;
+            check(
+                "SetOverlayMouseScale",
+                (api.set_mouse_scale)(self.main, &MOUSE_SCALE),
+            )
+        }
+    }
+
+    pub(super) fn destroy(&self, api: &OverlayTable) {
+        // SAFETY: The handles and any submitted texture outlive these calls.
+        unsafe {
+            (api.clear_texture)(self.main);
+            (api.destroy)(self.thumbnail);
+            (api.destroy)(self.main);
+        }
+    }
+
+    pub(super) fn ray(&mut self, api: &OverlayTable, open: bool) -> Option<Ray> {
+        let events = std::iter::from_fn(|| {
+            let mut event = Event::default();
+            // SAFETY: The event buffer matches the Windows VREvent_t size and alignment.
+            let ready = unsafe {
+                (api.poll_overlay_event)(self.main, &mut event, size_of::<Event>() as u32)
+            };
+            ready.then_some(event)
+        });
+        self.mouse.sample(open, events)
+    }
+}
+
+#[derive(Default)]
+enum Mouse {
+    #[default]
+    Away,
+    Hover([f32; 2]),
+    PendingPress([f32; 2]),
+    Pressed([f32; 2]),
+}
+
+impl Mouse {
+    fn sample(&mut self, open: bool, events: impl Iterator<Item = Event>) -> Option<Ray> {
+        if !open {
+            *self = Self::Away;
+            events.for_each(drop);
+            return None;
+        }
+        // Pointer requires a released sample before a new controller can press.
+        let fresh = matches!(self, Self::Away);
+        if let Self::PendingPress(point) = *self {
+            *self = Self::Pressed(point);
+        } else {
+            // Leave later edges in OpenVR's queue so a fast down/up spans two samples.
+            for event in events {
+                let mouse = event.data;
+                let point = || {
+                    [
+                        mouse.x / MOUSE_SCALE[0],
+                        (MOUSE_SCALE[1] - mouse.y) / MOUSE_SCALE[1],
+                    ]
+                };
+                match event.kind {
+                    FOCUS_LEAVE
+                    | OVERLAY_HIDDEN
+                    | DASHBOARD_DEACTIVATED
+                    | PRIMARY_DEVICE_CHANGED => {
+                        *self = Self::Away;
+                        return None;
+                    }
+                    MOUSE_MOVE => {
+                        *self = if matches!(self, Self::Pressed(_)) {
+                            Self::Pressed(point())
+                        } else {
+                            Self::Hover(point())
+                        };
+                    }
+                    MOUSE_DOWN if mouse.button == LEFT_BUTTON => {
+                        *self = if fresh {
+                            Self::PendingPress(point())
+                        } else {
+                            Self::Pressed(point())
+                        };
+                        break;
+                    }
+                    MOUSE_UP if mouse.button == LEFT_BUTTON && matches!(self, Self::Pressed(_)) => {
+                        *self = Self::Hover(point());
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let (point, down) = match *self {
+            Self::Away => return None,
+            Self::Hover(point) | Self::PendingPress(point) => (point, false),
+            Self::Pressed(point) => (point, true),
+        };
+        Some(Ray {
+            point: Some(point),
+            down,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event(kind: u32) -> Event {
+        Event {
+            kind,
+            data: EventData {
+                x: WIDTH as f32 * 0.25,
+                y: HEIGHT as f32 * 0.75,
+                button: LEFT_BUTTON,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn maps_pixels_to_top_left_and_retains_hover() {
+        let mut mouse = Mouse::default();
+        let mut events = [event(MOUSE_MOVE)].into_iter();
+        for _ in 0..2 {
+            let ray = mouse.sample(true, &mut events).unwrap();
+            assert_eq!(ray.point, Some([0.25, 0.25]));
+            assert!(!ray.down);
+        }
+    }
+
+    #[test]
+    fn first_click_between_polls_has_one_press_and_one_release() {
+        let mut mouse = Mouse::default();
+        let mut events = [event(MOUSE_MOVE), event(MOUSE_DOWN), event(MOUSE_UP)].into_iter();
+        for down in [false, true, false, false] {
+            assert_eq!(mouse.sample(true, &mut events).unwrap().down, down);
+        }
+    }
+
+    #[test]
+    fn losing_focus_cancels_before_any_release_or_new_hover() {
+        let mut mouse = Mouse::default();
+        let mut events = [
+            event(MOUSE_DOWN),
+            event(FOCUS_LEAVE),
+            event(MOUSE_UP),
+            event(MOUSE_MOVE),
+        ]
+        .into_iter();
+        assert!(!mouse.sample(true, &mut events).unwrap().down);
+        assert!(mouse.sample(true, &mut events).unwrap().down);
+        assert!(mouse.sample(true, &mut events).is_none());
+        assert!(!mouse.sample(true, &mut events).unwrap().down);
+    }
+
+    #[test]
+    fn closing_tab_discards_pending_press_and_queued_events() {
+        let mut mouse = Mouse::default();
+        let mut events = [event(MOUSE_DOWN), event(MOUSE_UP), event(MOUSE_MOVE)].into_iter();
+        assert!(!mouse.sample(true, &mut events).unwrap().down);
+        assert!(mouse.sample(false, &mut events).is_none());
+        assert!(mouse.sample(true, &mut events).is_none());
+    }
+}

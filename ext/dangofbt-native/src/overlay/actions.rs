@@ -1,8 +1,11 @@
 use std::time::{Duration, Instant};
 
-use dangofbt_domain::{Command, CommandReceipt, ProfileEpoch, ResetKind, Revision};
+use super::{Action, Click, Update};
+use dangofbt_domain::{
+    CalibrationTarget, Command, CommandReceipt, ProfileEpoch, ResetKind, Revision,
+};
 use dangofbt_host::{AutoBonePhase, CalibrationStatusSnapshot, EngineHandle, LogLevel};
-use dangofbt_overlay::{Action, Click, EXPIRES, Update};
+use dangofbt_overlay::EXPIRES;
 use dangofbt_solver::{ResetLifecycle, StepMountingStatus};
 use dangofbt_state::{ResetFeedbackEvent, ResetFeedbackKind};
 
@@ -60,6 +63,54 @@ impl Session {
         }
     }
 
+    pub(super) fn reopen(&mut self, now: Instant) {
+        self.menu = Screen::Guidance;
+        self.countdown = None;
+        self.interact(now);
+    }
+
+    pub(super) fn cancel_countdown(&mut self) {
+        self.countdown = None;
+    }
+
+    pub(super) fn profile(&self) -> ProfileEpoch {
+        self.profile
+    }
+
+    pub(super) fn can_reopen(&self, engine: &EngineHandle, s: &CalibrationStatusSnapshot) -> bool {
+        let overview = engine.overview_snapshot();
+        if overview.profile_epoch != self.profile {
+            return false;
+        }
+        if self
+            .finish
+            .as_ref()
+            .and_then(|r| r.close_at_revision)
+            .is_some_and(|revision| revision > overview.durable_revision)
+        {
+            return true;
+        }
+        match self.measurement {
+            Some(guidance::Measurement::AutoBone { job, .. }) => {
+                s.autobone.job_id == Some(job) && s.autobone.phase == AutoBonePhase::Ready
+            }
+            Some(guidance::Measurement::Height) => false,
+            None => {
+                self.attempt == s.step_attempt_id
+                    && self.last_reset == overview.last_reset
+                    && !guidance::complete(s)
+                    && matches!(
+                        s.step_mounting_lifecycle,
+                        ResetLifecycle::Done | ResetLifecycle::Failed
+                    )
+            }
+        }
+    }
+
+    pub(super) fn attempt(&self) -> u64 {
+        self.attempt
+    }
+
     pub(super) fn view(
         &mut self,
         engine: &EngineHandle,
@@ -73,13 +124,19 @@ impl Session {
             {
                 return None;
             }
+            if run.running(status) && self.menu == Screen::ActionError && !status.measurement_paused
+            {
+                return Some(Screen::ActionError);
+            }
             if run.running(status) {
                 self.finish = None;
                 return Some(Screen::Measurement(run));
             }
-            let dwell = self.finish.get_or_insert(ResultDwell {
+            let height_done = run == guidance::Measurement::Height
+                && status.height_status == dangofbt_solver::HeightCalibrationStatus::Done;
+            let dwell = self.finish.get_or_insert_with(|| ResultDwell {
                 since: now,
-                close_at_revision: None,
+                close_at_revision: height_done.then(|| engine.persistent_snapshot().revision()),
             });
             let elapsed = now.duration_since(dwell.since);
             if elapsed >= RESULT_DWELL {
@@ -87,10 +144,18 @@ impl Session {
             }
             if let Some(target) = dwell.close_at_revision {
                 if engine.overview_snapshot().durable_revision >= target {
-                    return (elapsed < CONFIRMATION).then_some(Screen::Applied);
+                    return (elapsed < CONFIRMATION).then_some(if height_done {
+                        Screen::Measurement(run)
+                    } else {
+                        Screen::Applied
+                    });
                 }
                 return Some(if engine.failed_save_revision() >= target {
-                    Screen::ApplySaveFailed
+                    if height_done {
+                        Screen::HeightSaveFailed
+                    } else {
+                        Screen::ApplySaveFailed
+                    }
                 } else {
                     Screen::Saving
                 });
@@ -178,6 +243,9 @@ impl Session {
             self.countdown = None;
         }
         if guidance::active(status) {
+            if status.measurement_paused {
+                self.menu = Screen::Guidance;
+            }
             return Some(self.menu);
         }
         let complete = self.menu == Screen::Guidance && guidance::complete(status);
@@ -269,6 +337,49 @@ impl Session {
             return false;
         }
         if click.is_some_and(|click| self.navigate(click.action, now)) {
+            return true;
+        }
+        if let Some(Click {
+            action: action @ (Action::Pause | Action::Resume),
+            ..
+        }) = click
+        {
+            let target = match self.measurement {
+                Some(guidance::Measurement::Height) => CalibrationTarget::Height,
+                Some(guidance::Measurement::AutoBone { job, .. }) => {
+                    CalibrationTarget::AutoBone(job)
+                }
+                None => CalibrationTarget::Guided(self.attempt),
+            };
+            self.menu = Screen::Guidance;
+            if !apply(
+                engine,
+                Command::SetCalibrationPaused {
+                    target,
+                    epoch: self.profile,
+                    paused: action == Action::Pause,
+                },
+            ) {
+                self.menu = Screen::ActionError;
+            }
+            return true;
+        }
+        if click.is_some_and(|click| click.action == Action::RetrySave) {
+            if let Some(result) = &mut self.finish
+                && let Some(revision) = result.close_at_revision
+                && engine.failed_save_revision() >= revision
+                && engine.overview_snapshot().durable_revision < revision
+                && apply(
+                    engine,
+                    Command::RetrySave {
+                        epoch: self.profile,
+                        revision,
+                    },
+                )
+            {
+                result.since = now;
+                result.close_at_revision = Some(engine.persistent_snapshot().revision());
+            }
             return true;
         }
         if let Some(run) = self.measurement {
@@ -404,7 +515,7 @@ impl Session {
     }
 }
 
-fn apply(engine: &EngineHandle, command: Command) -> bool {
+pub(super) fn apply(engine: &EngineHandle, command: Command) -> bool {
     match engine
         .submit_command(command)
         .and_then(|ticket| ticket.wait_blocking())

@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::ffi::{CStr, CString, c_char};
 use std::mem::{offset_of, size_of};
 use std::path::Path;
@@ -23,6 +24,8 @@ pub(super) struct InputTable {
     _analog: Slot,
     pose_relative_to_now:
         unsafe extern "system" fn(u64, i32, f32, *mut PoseAction, u32, u64) -> i32,
+    _before_haptic: [Slot; 13],
+    haptic: unsafe extern "system" fn(u64, f32, f32, f32, f32, u64) -> i32,
 }
 
 #[repr(C)]
@@ -65,7 +68,11 @@ struct Digital {
 }
 
 const _: () = {
+    assert!(offset_of!(InputTable, update) == 4 * size_of::<Slot>());
+    assert!(offset_of!(InputTable, digital) == 5 * size_of::<Slot>());
     assert!(offset_of!(InputTable, pose_relative_to_now) == 7 * size_of::<Slot>());
+    assert!(offset_of!(InputTable, haptic) == 21 * size_of::<Slot>());
+    assert!(offset_of!(Digital, changed) == 17 && offset_of!(Digital, time) == 20);
     assert!(size_of::<ActiveSet>() == 32 && size_of::<TrackedPose>() == 80);
     assert!(size_of::<PoseAction>() == 96 && offset_of!(PoseAction, pose) == 16);
     assert!(size_of::<Digital>() == 24 && offset_of!(Digital, down) == 16);
@@ -76,7 +83,11 @@ pub(super) struct Input {
     set: u64,
     aim: u64,
     click: u64,
+    menu: Option<u64>,
+    haptic: Option<u64>,
     hands: [u64; 2],
+    updated: Cell<bool>,
+    menu_released: Cell<bool>,
 }
 
 impl Input {
@@ -118,6 +129,10 @@ impl Input {
             set: handle(table.action_set, c"/actions/guided")?,
             aim: handle(table.action, c"/actions/guided/in/aim")?,
             click: handle(table.action, c"/actions/guided/in/click")?,
+            menu: handle(table.action, c"/actions/guided/in/menu").ok(),
+            haptic: handle(table.action, c"/actions/guided/out/haptic").ok(),
+            updated: Cell::new(false),
+            menu_released: Cell::new(false),
             hands: [
                 handle(table.source, c"/user/hand/left")?,
                 handle(table.source, c"/user/hand/right")?,
@@ -125,10 +140,8 @@ impl Input {
         })
     }
 
-    pub(super) fn sample(&self, head: &TrackedPose, panel: Geometry) -> Option<[Option<Ray>; 2]> {
-        if !head.valid || !head.connected {
-            return None;
-        }
+    /// Refresh once per tick, even when no panel needs pointer samples.
+    pub(super) fn menu_pressed(&self) -> bool {
         // Priority zero leaves the game's bindings active.
         let mut set = ActiveSet {
             set: self.set,
@@ -137,9 +150,37 @@ impl Input {
         // SAFETY: The overlay's session still owns this table.
         let api = unsafe { &*self.api };
         // SAFETY: The byte count and set count match the writable buffer.
-        if unsafe { (api.update)(&mut set, size_of::<ActiveSet>() as u32, 1) } != 0 {
+        let updated = unsafe { (api.update)(&mut set, size_of::<ActiveSet>() as u32, 1) } == 0;
+        self.updated.set(updated);
+
+        let mut state = Digital::default();
+        if updated && let Some(menu) = self.menu {
+            // SAFETY: Zero accepts either hand. The output matches InputDigitalActionData_t.
+            if unsafe { (api.digital)(menu, &mut state, size_of::<Digital>() as u32, 0) } != 0 {
+                state.active = false;
+            }
+        }
+        fresh_press(&self.menu_released, &state)
+    }
+
+    pub(super) fn pulse(&self, hand: usize, click: bool) {
+        let (Some(action), Some(&source)) = (self.haptic, self.hands.get(hand)) else {
+            return;
+        };
+        if !self.updated.get() {
+            return;
+        }
+        let (duration, amplitude) = if click { (0.035, 0.55) } else { (0.012, 0.18) };
+        // SAFETY: The nonzero source limits delivery to that hand's bound actuator.
+        unsafe { ((*self.api).haptic)(action, 0.0, duration, 150.0, amplitude, source) };
+    }
+
+    pub(super) fn sample(&self, head: &TrackedPose, panel: Geometry) -> Option<[Option<Ray>; 2]> {
+        if !self.updated.get() || !head.valid || !head.connected {
             return None;
         }
+        // SAFETY: The overlay's session still owns this table.
+        let api = unsafe { &*self.api };
         Some(self.hands.map(|hand| {
             let mut aim = PoseAction::default();
             let mut click = Digital::default();
@@ -161,6 +202,11 @@ impl Input {
             ray(&head.transform, &aim, &click, panel)
         }))
     }
+}
+
+fn fresh_press(released: &Cell<bool>, state: &Digital) -> bool {
+    let was_released = released.replace(state.active && !state.down);
+    was_released && state.active && state.down && state.changed
 }
 
 fn ray(head: &Matrix, aim: &PoseAction, click: &Digital, panel: Geometry) -> Option<Ray> {
@@ -200,7 +246,34 @@ fn project(head: &Matrix, tip: &Matrix, panel: Geometry) -> Option<[f32; 2]> {
 mod tests {
     use super::*;
     use crate::pointer::{HEADROOM, HEIGHT, Pointer, WIDTH};
-    use dangofbt_overlay::{Action, Button, Panel, Placement};
+    use dangofbt_overlay::{Button, Panel, Placement};
+
+    #[test]
+    fn menu_requires_a_fresh_press_after_startup_or_input_loss() {
+        let released = Cell::new(false);
+        let poll = |active, down, changed| {
+            fresh_press(
+                &released,
+                &Digital {
+                    active,
+                    down,
+                    changed,
+                    ..Default::default()
+                },
+            )
+        };
+        assert!(!poll(true, true, true));
+        assert!(!poll(true, false, true));
+        assert!(poll(true, true, true));
+        assert!(!poll(true, true, true));
+        assert!(!poll(true, false, true));
+        assert!(!poll(false, false, false));
+        assert!(!poll(true, true, true));
+        assert!(!poll(true, false, true));
+        assert!(!poll(true, true, false));
+        assert!(!poll(true, false, true));
+        assert!(poll(true, true, true));
+    }
 
     // Facing world -X with a translated tracking origin.
     const HEAD: Matrix = [
@@ -220,7 +293,7 @@ mod tests {
         let [u, v] = project(&HEAD, &tip, panel).unwrap();
         let controls = Panel {
             buttons: vec![Button {
-                action: Action::Exit,
+                action: String::from("exit"),
                 label: String::new(),
             }],
             ..Panel::default()
@@ -297,8 +370,8 @@ mod tests {
         let [u, v] = point.unwrap();
         assert!((u - 0.75).abs() < 0.001);
         assert!((v * HEIGHT as f32 - 735.0).abs() < 0.5);
-        let buttons = [Action::Retry, Action::FullReset, Action::Exit].map(|action| Button {
-            action,
+        let buttons = ["retry", "full_reset", "exit"].map(|action| Button {
+            action: action.to_owned(),
             label: String::new(),
         });
         let panel = Panel {
@@ -309,7 +382,7 @@ mod tests {
         let mut sample = |down| pointer.sample([Some(Ray { point, down }), None], &panel);
         sample(false);
         sample(true);
-        assert_eq!(sample(false).1, Some(Action::Exit));
+        assert_eq!(sample(false).1, Some(2));
 
         tip[0][2] = -1.0;
         assert!(project(&HEAD, &tip, geometry).is_none());

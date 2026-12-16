@@ -1,4 +1,4 @@
-use super::{actions, display};
+use super::{ClientEvent, Panel, Update, app::App};
 
 use std::io::{self, Read, Write};
 use std::os::windows::io::AsRawHandle;
@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use dangofbt_host::steamvr_status::steamvr_process_pid;
 use dangofbt_host::{EngineHandle, LogLevel, RunningServer};
-use dangofbt_overlay::{Click, EXPIRES, HEARTBEAT, Panel, Update};
+use dangofbt_overlay::{EXPIRES, HEARTBEAT};
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::Pipes::{PIPE_NOWAIT, PeekNamedPipe, SetNamedPipeHandleState};
 
@@ -41,24 +41,12 @@ impl Supervisor {
         let stopping = Arc::clone(&stop);
         let engine = server.handle();
         let worker = thread::Builder::new()
-            .name("guided-overlay".into())
+            .name("steamvr-overlay".into())
             .spawn(move || {
                 if !engine.wake_on_calibration_change(thread::current()) {
                     return;
                 }
-                let mut followed = None;
-                while !stopping.load(Ordering::Acquire) {
-                    let status = engine.calibration_status();
-                    if let Some(run) = guidance::Measurement::starting(&status) {
-                        follow(&engine, &exe, status.step_attempt_id, Some(run), &stopping);
-                    } else if guidance::active(&status) && followed != Some(status.step_attempt_id)
-                    {
-                        followed = Some(status.step_attempt_id);
-                        follow(&engine, &exe, status.step_attempt_id, None, &stopping);
-                    } else if !stopping.load(Ordering::Acquire) {
-                        thread::park();
-                    }
-                }
+                supervise(&engine, &exe, &stopping);
             })
             .ok()?;
         Some(Self {
@@ -78,151 +66,131 @@ impl Drop for Supervisor {
     }
 }
 
-fn follow(
-    engine: &EngineHandle,
-    exe: &Path,
-    attempt: u64,
-    measurement: Option<guidance::Measurement>,
-    stop: &AtomicBool,
-) {
-    let mut locale = guidance::locale();
-    let mut display = display::Display::load(dangofbt_state::ConfigStore::new(
+fn supervise(engine: &EngineHandle, exe: &Path, stop: &AtomicBool) {
+    let mut app = App::new(dangofbt_state::ConfigStore::new(
         crate::runtime_singleton::config_dir(),
     ));
-    let mut was_active = true;
+    let mut locale = guidance::locale();
     let mut child: Option<OverlayProcess> = None;
+    let mut message = Message::default();
     let mut pid = None;
     let mut probe_at = Instant::now();
     let mut retry_at = probe_at;
     let mut send_at = probe_at;
-    let mut session = actions::Session::new(engine, attempt);
-    session.measurement = measurement;
-    let mut last_status = None;
-    let mut message = Message::default();
+    let mut refresh_at = probe_at;
+    let mut last = None;
     while !stop.load(Ordering::Acquire) {
-        let status = engine.calibration_status();
         let now = Instant::now();
-        let Some(screen) = session.view(engine, &status, now) else {
-            return;
-        };
-        let active = match measurement {
-            Some(run) => run.running(&status),
-            None => guidance::active(&status),
-        };
-        if was_active && !active {
-            display.close();
-        }
-        was_active = active;
-        if !active && child.is_none() {
-            return;
-        }
-        if engine.latest_pose_age().is_none_or(|age| age >= EXPIRES)
-            || (child.is_some() && now >= send_at + (EXPIRES - HEARTBEAT))
-        {
-            child = None;
-            if !active {
-                return;
-            }
-            probe_at = now + HEARTBEAT;
-        } else if now >= probe_at {
+        if now >= probe_at {
             if guidance::LOCALE_CHANGED.swap(false, Ordering::AcqRel) {
                 locale = guidance::locale();
-                last_status = None;
+                refresh_at = now;
             }
             let current = steamvr_process_pid();
             if current != pid {
+                app.disconnect();
                 child = None;
                 pid = current;
                 retry_at = now;
             }
             probe_at = now + PROCESS_CHECK;
-            if active && child.is_none() && pid.is_some() && now >= retry_at {
-                let mut command = Command::new(exe);
-                if measurement.is_some() {
-                    command.arg("--centered");
-                }
-                match OverlayProcess::spawn(command) {
-                    Ok(process) => {
-                        child = Some(process);
-                        send_at = now;
-                        // Startup may outlast a cue. Read the current snapshot before sending.
-                        continue;
-                    }
-                    Err(err) => {
-                        engine.push_log(
-                            LogLevel::Warn,
-                            "overlay",
-                            format!("Cannot start Guided overlay: {err}"),
-                        );
-                        retry_at = now + RETRY_DELAY;
-                    }
-                }
-            }
         }
-        let wake_at = if let Some(process) = &mut child {
-            let advertised = message.update.as_ref().map_or(0, |u| u.revision);
-            if last_status
-                .as_ref()
-                .is_none_or(|(last, view)| last != &status || *view != screen)
-            {
-                let Some(panel) = guidance::panel(&status, &locale, screen) else {
-                    return;
+        if pid.is_none() || now < retry_at {
+            thread::park_timeout(probe_at.saturating_duration_since(now));
+            continue;
+        }
+        let result = (|| -> io::Result<()> {
+            if child.is_none() {
+                let mut command = Command::new(exe);
+                command.arg("--dashboard").env_remove("STEAMVR_APPKEY");
+                child = Some(OverlayProcess::spawn(command)?);
+                refresh_at = now;
+                send_at = now;
+                message.update = None;
+            }
+            let process = child.as_mut().expect("connected overlay");
+            if now >= send_at + (EXPIRES - HEARTBEAT) {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            let status = engine.calibration_status();
+            let mut changed = false;
+            let fresh = engine.latest_pose_age().is_some_and(|age| age < EXPIRES);
+            process.receive(|event| {
+                match event {
+                    ClientEvent::System(event) => {
+                        if fresh || event != dangofbt_overlay::SystemEvent::DashboardClosed {
+                            app.system(engine, event, now);
+                        } else {
+                            app.disconnect();
+                        }
+                    }
+                    ClientEvent::Click(click) => {
+                        if changed
+                            || !message
+                                .update
+                                .as_ref()
+                                .is_some_and(|u| app.accepts(u, click))
+                        {
+                            return;
+                        }
+                        if let Some(previous) = &last {
+                            app.advance(engine, previous, Some(click), now);
+                        }
+                    }
+                }
+                changed = true;
+            })?;
+            if !changed && app.due(now) {
+                if !fresh || !process.partial.is_empty() || stop.load(Ordering::Acquire) {
+                    app.disconnect();
+                } else {
+                    app.advance(engine, &status, None, now);
+                }
+                changed = true;
+            }
+            if changed || now >= refresh_at || last.as_ref() != Some(&status) {
+                let status = if changed {
+                    engine.calibration_status()
+                } else {
+                    status
                 };
-                let allow_settings = panel.offers(dangofbt_overlay::Action::Exit);
-                let mut panel =
-                    display.panel(panel, allow_settings, |key| guidance::text(&locale, key));
-                panel.locale.clone_from(&locale);
+                let (attempt, panel) = app.panel(engine, &status, &locale, now);
                 if message.set(attempt, panel) {
                     send_at = now;
                 }
-                last_status = Some((status, screen));
+                last = Some(status);
+                refresh_at = now
+                    + if app.standby() {
+                        PROCESS_CHECK
+                    } else {
+                        Duration::from_millis(200)
+                    };
             }
-            let update = message.update.as_ref().expect("current panel");
-            let exchange = process
-                .receive(|click| click.revision <= advertised && session.accepts(update, click))
-                .and_then(|click| {
-                    if now >= send_at {
-                        process.send(&message.line)?;
-                        send_at = now + HEARTBEAT;
-                    }
-                    Ok(click)
-                });
-            match exchange {
-                Ok(click) if click.is_some() || session.due(now) => {
-                    if stop.load(Ordering::Acquire)
-                        || !process.partial.is_empty() && session.due(now)
-                    {
-                        return;
-                    }
-                    if click.is_some_and(|click| display.handle(click.action)) {
-                        session.interact(now);
-                        last_status = None;
-                        continue;
-                    }
-                    let (current, _) = last_status.as_ref().expect("current snapshot");
-                    if !session.advance(engine, current, click, now) {
-                        return;
-                    }
-                    continue;
-                }
-                Ok(_) => {}
-                Err(err) => {
-                    engine.push_log(
-                        LogLevel::Warn,
-                        "overlay",
-                        format!("Guided overlay disconnected: {err}"),
-                    );
-                    child = None;
-                    retry_at = now + RETRY_DELAY;
-                    continue;
-                }
+            if now >= send_at {
+                process.send(&message.line)?;
+                send_at = now + HEARTBEAT;
             }
-            send_at.min(probe_at).min(now + CLICK_POLL)
+            Ok(())
+        })();
+        if let Err(err) = result {
+            engine.push_log(
+                LogLevel::Warn,
+                "overlay",
+                format!("SteamVR overlay disconnected: {err}"),
+            );
+            app.disconnect();
+            child = None;
+            retry_at = now + RETRY_DELAY;
+            continue;
+        }
+        let poll = if app.standby() {
+            Duration::from_millis(100)
         } else {
-            probe_at
+            CLICK_POLL
         };
+        let wake = send_at.min(probe_at).min(now + poll);
         if !stop.load(Ordering::Acquire) {
-            thread::park_timeout(wake_at.saturating_duration_since(Instant::now()));
+            thread::park_timeout(wake.saturating_duration_since(Instant::now()));
         }
     }
 }
@@ -235,7 +203,11 @@ struct Message {
 
 impl Message {
     fn set(&mut self, attempt: u64, panel: Panel) -> bool {
-        if self.update.as_ref().is_some_and(|last| last.panel == panel) {
+        if self
+            .update
+            .as_ref()
+            .is_some_and(|last| last.attempt == attempt && last.panel == panel)
+        {
             return false;
         }
         let revision = self.update.as_ref().map_or(1, |last| last.revision + 1);
@@ -282,10 +254,9 @@ impl OverlayProcess {
         Ok(process)
     }
 
-    fn receive(&mut self, accepts: impl Fn(Click) -> bool) -> io::Result<Option<Click>> {
+    fn receive(&mut self, mut dispatch: impl FnMut(ClientEvent)) -> io::Result<()> {
         let stdout = self.child.stdout.as_mut().expect("piped stdout");
         let mut input = [0; 512];
-        let mut click = None;
         loop {
             let mut available = 0;
             // SAFETY: stdout owns the handle and available lives through the call.
@@ -310,10 +281,8 @@ impl OverlayProcess {
             }
             for &byte in &input[..read] {
                 if byte == b'\n' {
-                    if let Ok(event) = serde_json::from_slice(&self.partial)
-                        && accepts(event)
-                    {
-                        click = Some(event);
+                    if let Ok(event) = serde_json::from_slice(&self.partial) {
+                        dispatch(event);
                     }
                     self.partial.clear();
                 } else if self.partial.len() < input.len() {
@@ -326,7 +295,7 @@ impl OverlayProcess {
         if let Some(status) = self.child.try_wait()? {
             return Err(io::Error::other(format!("exited with {status}")));
         }
-        Ok(click)
+        Ok(())
     }
 
     fn send(&mut self, line: &[u8]) -> io::Result<()> {
@@ -362,7 +331,8 @@ impl Drop for OverlayProcess {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dangofbt_overlay::{Action, Prompt};
+    use crate::overlay::{Action, Click};
+    use dangofbt_overlay::Prompt;
 
     #[test]
     fn stalled_reader_cannot_block_overlay_shutdown() {
@@ -448,13 +418,15 @@ mod tests {
         }
         let deadline = Instant::now() + Duration::from_secs(5);
         while !child.partial.starts_with(b"{") {
-            assert!(child.receive(|_| true).unwrap().is_none());
+            child.receive(|_| panic!("premature event")).unwrap();
             assert!(Instant::now() < deadline, "missing first half of click");
             thread::sleep(Duration::from_millis(10));
         }
         child.send(b"continue\n").unwrap();
         loop {
-            if let Some(click) = child.receive(|_| true).unwrap() {
+            let mut event = None;
+            child.receive(|e| event = Some(e)).unwrap();
+            if let Some(ClientEvent::Click(click)) = event {
                 assert_eq!(
                     click,
                     Click {
@@ -474,6 +446,6 @@ mod tests {
             .expect("check reader")
             .expect("reader did not receive EOF");
         assert_eq!(status.code(), Some(42));
-        assert!(child.receive(|_| true).is_err());
+        assert!(child.receive(|_| {}).is_err());
     }
 }

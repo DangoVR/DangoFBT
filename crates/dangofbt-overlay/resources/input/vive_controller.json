@@ -3,6 +3,10 @@
   "controller_type": "vive_controller",
   "bindings": {
     "/actions/guided": {
+      "haptics": [
+        { "path": "/user/hand/left/output/haptic", "output": "/actions/guided/out/haptic" },
+        { "path": "/user/hand/right/output/haptic", "output": "/actions/guided/out/haptic" }
+      ],
       "poses": [
         { "path": "/user/hand/left/pose/tip", "output": "/actions/guided/in/aim" },
         { "path": "/user/hand/right/pose/tip", "output": "/actions/guided/in/aim" }

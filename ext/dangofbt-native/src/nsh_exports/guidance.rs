@@ -1,14 +1,16 @@
 mod proportions;
 mod results;
 
+use crate::overlay::{Action, Button, Panel};
 #[cfg(test)]
 use dangofbt_domain::Bone;
 use dangofbt_host::{CalibrationStatusSnapshot, StepSwapStatus};
-use dangofbt_overlay::{Action, Button, Motion, Panel, Prompt};
+use dangofbt_overlay::{Motion, Prompt};
 use dangofbt_solver::{
     ResetLifecycle, StepIssue, StepMotion, StepMountingAlgorithm, StepMountingStatus as Stage,
 };
 pub(crate) use proportions::Measurement;
+pub(crate) use results::part_name;
 
 use super::i18n_glue::I18N_STORE;
 use crate::i18n::FluentValue::Number;
@@ -64,6 +66,7 @@ pub(crate) enum Screen {
     Saving,
     SaveFailed,
     ApplySaveFailed,
+    HeightSaveFailed,
     Applied,
     ActionError,
     Complete,
@@ -111,6 +114,9 @@ pub(crate) fn text(locale: &str, key: &str) -> String {
 fn label(action: Action) -> &'static str {
     match action {
         Action::Retry => "step_mounting-start-new",
+        Action::Pause => "overlay-pause",
+        Action::Resume => "overlay-resume",
+        Action::RetrySave => "overlay-retry-save",
         Action::FullReset => "reset-full",
         Action::Exit => "android-notification-exit",
         Action::Cancel => "step_mounting-cancel",
@@ -142,10 +148,31 @@ pub(crate) fn panel(
 ) -> Option<Panel> {
     let t = |key: &str| text(locale, key);
     let button = |action| button(locale, action);
+    let measuring = matches!(screen, Screen::Guidance)
+        && active(status)
+        && status.step_mounting_status != Stage::Processing
+        || matches!(screen, Screen::Measurement(run) if run.running(status)
+            && (run == Measurement::Height || status.autobone.recording.is_some()));
+    if measuring && status.measurement_paused {
+        return Some(Panel {
+            prompt: Prompt {
+                title: t("overlay-paused"),
+                detail: String::new(),
+            },
+            buttons: vec![button(Action::Resume), button(Action::Exit)],
+            ..Panel::default()
+        });
+    }
     let mut motion = None;
     let mut tools = Vec::new();
     let prompt = match screen {
-        Screen::Measurement(measurement) => return measurement.panel(status, locale),
+        Screen::Measurement(measurement) => {
+            let mut panel = measurement.panel(status, locale)?;
+            if measuring {
+                panel.tools.push(button(Action::Pause));
+            }
+            return Some(panel);
+        }
         Screen::Review(measurement, page) => return measurement.review(status, locale, page),
         Screen::Details(page) => return results::details(status, locale, page),
         Screen::Guidance => {
@@ -168,6 +195,10 @@ pub(crate) fn panel(
         Screen::SaveFailed => Prompt {
             title: t("overlay-save-failed"),
             detail: results::summary(status, locale).detail,
+        },
+        Screen::HeightSaveFailed => Prompt {
+            title: t("overlay-save-failed"),
+            detail: t("calibration-height-measured"),
         },
         Screen::Complete => results::summary(status, locale),
         Screen::Saving => Prompt {
@@ -197,6 +228,7 @@ pub(crate) fn panel(
                     detail: t(label(action)),
                 },
                 buttons: vec![button(Action::Cancel)],
+                cancel_on_blur: Some(Action::Cancel),
                 ..Panel::default()
             });
         }
@@ -244,9 +276,15 @@ pub(crate) fn panel(
         .map(button)
         .collect();
     }
+    if measuring {
+        tools.push(button(Action::Pause));
+    }
     let buttons = match screen {
         Screen::Saving | Screen::Applied | Screen::Complete => Vec::new(),
-        Screen::ActionError | Screen::ApplySaveFailed => vec![button(Action::Exit)],
+        Screen::SaveFailed | Screen::ApplySaveFailed | Screen::HeightSaveFailed => {
+            vec![button(Action::RetrySave), button(Action::Exit)]
+        }
+        Screen::ActionError => vec![button(Action::Exit)],
         _ => [Action::Retry, Action::FullReset, Action::Exit]
             .into_iter()
             .filter(|&action| available(status, action))
@@ -500,15 +538,25 @@ mod tests {
         assert_eq!(restart.prompt.detail, "重新开始校准");
         s.step_progress.prepare_seconds = 1;
         assert_eq!(show(&s).motion, None);
-        assert!(show(&s).tools.is_empty());
+        assert!(show(&s).tools.iter().map(|b| b.action).eq([Action::Pause]));
         s.step_progress.prepare_seconds = 0;
         s.step_mounting_status = Stage::Recording;
         assert_eq!(show(&s).motion, None);
-        assert!(show(&s).tools.is_empty());
+        assert!(show(&s).tools.iter().map(|b| b.action).eq([Action::Pause]));
+        s.measurement_paused = true;
+        let paused = show(&s);
+        assert_eq!(paused.motion, None);
+        assert!(
+            paused
+                .controls()
+                .map(|b| b.action)
+                .eq([Action::Resume, Action::Exit])
+        );
+        s.measurement_paused = false;
         s.step_mounting_status = Stage::NeedMoreMovement;
         assert!(show(&s).offers(Action::RepeatMotion));
         s.step_progress.motion = StepMotion::Stand;
-        assert!(show(&s).tools.is_empty());
+        assert!(show(&s).tools.iter().map(|b| b.action).eq([Action::Pause]));
         s.step_mounting_status = Stage::WaitingForMovement;
         s.step_has_trackers = false;
         let lost = show(&s);
@@ -556,6 +604,7 @@ mod tests {
 
     pub(super) fn guided() -> CalibrationStatusSnapshot {
         CalibrationStatusSnapshot {
+            measurement_paused: false,
             mounting_available: true,
             arm_from_controllers_available: false,
             height_status: Default::default(),
@@ -834,9 +883,21 @@ mod tests {
         let unsaved = show(Screen::ApplySaveFailed);
         assert_eq!(unsaved.prompt.title, failed.prompt.title);
         assert_eq!(unsaved.prompt.detail, applied.prompt.detail);
-        for error in [unsaved, show(Screen::ActionError)] {
-            assert!(error.controls().map(|b| b.action).eq([Action::Exit]));
+        for error in [failed, unsaved] {
+            assert!(
+                error
+                    .buttons
+                    .iter()
+                    .map(|b| b.action)
+                    .eq([Action::RetrySave, Action::Exit])
+            );
         }
+        assert!(
+            show(Screen::ActionError)
+                .controls()
+                .map(|b| b.action)
+                .eq([Action::Exit])
+        );
     }
 
     #[test]

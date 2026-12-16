@@ -1,4 +1,5 @@
-use dangofbt_overlay::{Action, Button, Panel, Placement, Prompt};
+use super::{Action, Button, Panel};
+use dangofbt_overlay::{Placement, Prompt};
 use dangofbt_state::ConfigStore;
 
 #[derive(Clone, Copy, Default)]
@@ -70,6 +71,10 @@ impl Display {
             setting: None,
             save_error: false,
         }
+    }
+
+    pub(super) fn is_open(&self) -> bool {
+        self.setting.is_some()
     }
 
     pub(super) fn close(&mut self) {

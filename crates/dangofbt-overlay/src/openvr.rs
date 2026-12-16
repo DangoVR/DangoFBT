@@ -7,10 +7,12 @@ use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::core::{Interface, Owned, PCSTR, PCWSTR};
 
+mod dashboard;
 mod input;
 
 use crate::pointer::{HEADROOM, HEIGHT, Ray, WIDTH};
 use dangofbt_overlay::Placement;
+use dashboard::Dashboard;
 use input::{Input, TrackedPose};
 
 const VR_APPLICATION_OVERLAY: i32 = 2;
@@ -40,7 +42,9 @@ struct SystemTable {
     dxgi_output_info: unsafe extern "system" fn(*mut i32),
     _before_poses: [Slot; 3],
     poses: unsafe extern "system" fn(i32, f32, *mut TrackedPose, u32),
-    _before_poll: [Slot; 17],
+    _before_role: [Slot; 6],
+    controller_role: unsafe extern "system" fn(u32) -> i32,
+    _before_poll: [Slot; 10],
     poll_next_event: unsafe extern "system" fn(*mut Event, u32) -> bool,
     _before_available: [Slot; 9],
     input_available: unsafe extern "system" fn() -> bool,
@@ -64,13 +68,24 @@ struct OverlayTable {
     show: unsafe extern "system" fn(u64) -> i32,
     hide: unsafe extern "system" fn(u64) -> i32,
     visible: unsafe extern "system" fn(u64) -> bool,
-    _before_input: [Slot; 4],
+    _before_poll: [Slot; 2],
+    poll_overlay_event: unsafe extern "system" fn(u64, *mut Event, u32) -> bool,
+    _get_input: Slot,
     set_input: unsafe extern "system" fn(u64, i32) -> i32,
-    _before_texture: [Slot; 9],
+    _get_mouse_scale: Slot,
+    set_mouse_scale: unsafe extern "system" fn(u64, *const [f32; 2]) -> i32,
+    _before_texture: [Slot; 7],
     set_texture: unsafe extern "system" fn(u64, *const Texture) -> i32,
     clear_texture: unsafe extern "system" fn(u64) -> i32,
-    _before_dashboard: [Slot; 6],
+    _set_raw: Slot,
+    set_from_file: unsafe extern "system" fn(u64, *const c_char) -> i32,
+    _before_dashboard: [Slot; 3],
+    create_dashboard:
+        unsafe extern "system" fn(*const c_char, *const c_char, *mut u64, *mut u64) -> i32,
     dashboard_visible: unsafe extern "system" fn() -> bool,
+    active_dashboard: unsafe extern "system" fn(u64) -> bool,
+    _before_primary: [Slot; 3],
+    primary_device: unsafe extern "system" fn() -> u32,
 }
 
 #[repr(C)]
@@ -86,19 +101,27 @@ struct Event {
     kind: u32,
     device: u32,
     age: f32,
-    data: [u64; 6],
+    data: dashboard::EventData,
 }
 
 const _: () = {
     assert!(size_of::<Event>() == 64 && offset_of!(Event, data) == 16);
     assert!(offset_of!(SystemTable, poses) == 11 * size_of::<Slot>());
+    assert!(offset_of!(SystemTable, controller_role) == 18 * size_of::<Slot>());
+    assert!(offset_of!(OverlayTable, primary_device) == 73 * size_of::<Slot>());
     assert!(offset_of!(SystemTable, input_available) == 39 * size_of::<Slot>());
     assert!(offset_of!(SystemTable, poll_next_event) == 29 * size_of::<Slot>());
     assert!(offset_of!(SystemTable, acknowledge_quit_exiting) == 44 * size_of::<Slot>());
     assert!(offset_of!(OverlayTable, set_relative) == 35 * size_of::<Slot>());
     assert!(offset_of!(OverlayTable, set_texture) == 60 * size_of::<Slot>());
     assert!(offset_of!(OverlayTable, visible) == 45 * size_of::<Slot>());
+    assert!(offset_of!(OverlayTable, poll_overlay_event) == 48 * size_of::<Slot>());
+    assert!(offset_of!(OverlayTable, set_input) == 50 * size_of::<Slot>());
+    assert!(offset_of!(OverlayTable, set_mouse_scale) == 52 * size_of::<Slot>());
+    assert!(offset_of!(OverlayTable, set_from_file) == 63 * size_of::<Slot>());
+    assert!(offset_of!(OverlayTable, create_dashboard) == 67 * size_of::<Slot>());
     assert!(offset_of!(OverlayTable, dashboard_visible) == 68 * size_of::<Slot>());
+    assert!(offset_of!(OverlayTable, active_dashboard) == 69 * size_of::<Slot>());
 };
 
 struct Session {
@@ -142,10 +165,11 @@ pub(super) struct Overlay {
     system: *const SystemTable,
     api: *const OverlayTable,
     input: Option<Input>,
-    centered: bool,
     geometry: Option<Geometry>,
     handle: u64,
+    shown: bool,
     submitted: Option<ID3D11Texture2D>,
+    dashboard: Option<Dashboard>,
 }
 
 fn check(operation: &str, error: i32) -> Result<(), String> {
@@ -159,7 +183,11 @@ fn check(operation: &str, error: i32) -> Result<(), String> {
 }
 
 impl Overlay {
-    pub(super) fn connect(centered: bool, placement: Placement) -> Result<Self, String> {
+    pub(super) fn connect(
+        centered: bool,
+        placement: Placement,
+        dashboard: bool,
+    ) -> Result<Self, String> {
         let path = std::env::current_exe()
             .map_err(|e| format!("locate overlay executable: {e}"))?
             .with_file_name("openvr_api.dll");
@@ -209,6 +237,12 @@ impl Overlay {
         };
         let system = table(c"FnTable:IVRSystem_023")?.cast::<SystemTable>();
         let api = table(c"FnTable:IVROverlay_028")?.cast::<OverlayTable>();
+        if dashboard {
+            let applications =
+                table(c"FnTable:IVRApplications_007")?.cast::<dashboard::Applications>();
+            // SAFETY: The applications table belongs to the initialized session.
+            unsafe { &*applications }.identify(&path.with_file_name("dashboard.vrmanifest"))?;
+        }
         let input = table(c"FnTable:IVRInput_010")
             .and_then(|ptr| {
                 // SAFETY: The session owns IVRInput_010 through the last pointer sample.
@@ -229,7 +263,12 @@ impl Overlay {
             check(
                 "CreateOverlay",
                 ((*api).create)(
-                    c"dev.dangofbt.guided".as_ptr(),
+                    if dashboard {
+                        c"dev.dangofbt.guided"
+                    } else {
+                        c"dev.dangofbt.preview"
+                    }
+                    .as_ptr(),
                     c"DangoFBT Guided".as_ptr(),
                     &mut handle,
                 ),
@@ -240,10 +279,11 @@ impl Overlay {
             system,
             api,
             input,
-            centered,
             geometry: None,
             handle,
+            shown: false,
             submitted: None,
+            dashboard: None,
         };
         // SAFETY: The overlay owns the handle and session.
         unsafe {
@@ -254,12 +294,21 @@ impl Overlay {
                 (api.set_flag)(handle, IS_PREMULTIPLIED, true),
             )?;
         }
-        overlay.place(placement)?;
+        overlay.place(placement, centered)?;
+        if dashboard {
+            // SAFETY: Both dashboard handles are destroyed before the session shuts down.
+            overlay.dashboard = Dashboard::create(
+                unsafe { &*api },
+                &path.with_file_name("dango-dashboard.png"),
+            )
+            .inspect_err(|error| eprintln!("DangoFBT dashboard unavailable: {error}"))
+            .ok();
+        }
         Ok(overlay)
     }
 
-    pub(super) fn place(&mut self, placement: Placement) -> Result<(), String> {
-        let next = Geometry::new(self.centered, placement);
+    pub(super) fn place(&mut self, placement: Placement, centered: bool) -> Result<(), String> {
+        let next = Geometry::new(centered, placement);
         if self.geometry.is_none_or(|g| g.width != next.width) {
             // SAFETY: The session owns the handle and IVROverlay table.
             check("SetOverlayWidthInMeters", unsafe {
@@ -290,6 +339,47 @@ impl Overlay {
         self.input.is_some()
     }
 
+    pub(super) fn menu_pressed(&self) -> bool {
+        self.input
+            .as_ref()
+            .is_some_and(|input| input.menu_pressed())
+    }
+
+    pub(super) fn pulse(&self, hand: usize, click: bool) {
+        if let Some(input) = &self.input {
+            input.pulse(hand, click);
+        }
+    }
+
+    pub(super) fn dashboard_visible(&self) -> bool {
+        // SAFETY: The session owns IVROverlay_028.
+        unsafe { ((*self.api).dashboard_visible)() }
+    }
+
+    pub(super) fn dashboard_open(&self) -> bool {
+        self.dashboard.as_ref().is_some_and(|dashboard| {
+            // SAFETY: The session owns the main dashboard handle.
+            unsafe {
+                ((*self.api).dashboard_visible)() && ((*self.api).active_dashboard)(dashboard.main)
+            }
+        })
+    }
+
+    pub(super) fn dashboard_hand(&self) -> Option<usize> {
+        // SAFETY: Both interfaces belong to this session. Ignore mouse and gaze input.
+        match unsafe { ((*self.system).controller_role)(((*self.api).primary_device)()) } {
+            1 => Some(0),
+            2 => Some(1),
+            _ => None,
+        }
+    }
+
+    pub(super) fn dashboard_ray(&mut self) -> Option<Ray> {
+        let open = self.dashboard_open();
+        // SAFETY: The table stays live through event polling.
+        self.dashboard.as_mut()?.ray(unsafe { &*self.api }, open)
+    }
+
     pub(super) fn pointers(&self) -> Option<[Option<Ray>; 2]> {
         let input = self.input.as_ref()?;
         let mut head = TrackedPose::default();
@@ -315,7 +405,16 @@ impl Overlay {
         u32::try_from(index).map_err(|_| format!("OpenVR GetDXGIOutputInfo returned {index}"))
     }
 
-    pub(super) fn submit(&mut self, image: ID3D11Texture2D) -> Result<(), String> {
+    pub(super) fn submit(&mut self, image: ID3D11Texture2D, dashboard: bool) -> Result<(), String> {
+        let (handle, submitted) = if dashboard {
+            let tab = self
+                .dashboard
+                .as_mut()
+                .ok_or("DangoFBT dashboard unavailable")?;
+            (tab.main, &mut tab.submitted)
+        } else {
+            (self.handle, &mut self.submitted)
+        };
         let texture = Texture {
             handle: image.as_raw(),
             kind: TEXTURE_DIRECTX,
@@ -324,14 +423,26 @@ impl Overlay {
         // SAFETY: Keep each submitted texture alive through replacement or ClearOverlayTexture.
         unsafe {
             let api = &*self.api;
-            check(
-                "SetOverlayTexture",
-                (api.set_texture)(self.handle, &texture),
-            )?;
-            if self.submitted.replace(image).is_none() {
-                check("ShowOverlay", (api.show)(self.handle))?;
+            check("SetOverlayTexture", (api.set_texture)(handle, &texture))?;
+            *submitted = Some(image);
+            if !dashboard && !self.shown {
+                check("ShowOverlay", (api.show)(handle))?;
+                self.shown = true;
             }
             Ok(())
+        }
+    }
+
+    pub(super) fn hide(&mut self) {
+        // SAFETY: Keep the texture alive if OpenVR still holds it.
+        unsafe {
+            let api = &*self.api;
+            if self.shown && (api.hide)(self.handle) == 0 {
+                self.shown = false;
+            }
+            if self.submitted.is_some() && (api.clear_texture)(self.handle) == 0 {
+                self.submitted = None;
+            }
         }
     }
 
@@ -353,11 +464,13 @@ impl Overlay {
 
 impl Drop for Overlay {
     fn drop(&mut self) {
-        // SAFETY: Session drops after this method, so all three calls still have a live table.
+        self.hide();
+        // SAFETY: Session drops after all handles are destroyed.
         unsafe {
             let api = &*self.api;
-            (api.hide)(self.handle);
-            (api.clear_texture)(self.handle);
+            if let Some(tab) = &self.dashboard {
+                tab.destroy(api);
+            }
             (api.destroy)(self.handle);
         }
     }

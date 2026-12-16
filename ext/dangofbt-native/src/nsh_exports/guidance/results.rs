@@ -1,6 +1,7 @@
+use crate::overlay::{Action, Panel};
 use dangofbt_domain::{Bone, BoneRegion};
 use dangofbt_host::{CalibrationStatusSnapshot, StepSwapStatus};
-use dangofbt_overlay::{Action, Panel, Prompt};
+use dangofbt_overlay::Prompt;
 use dangofbt_solver::{
     ResetLifecycle, StepIssue, StepMountingAlgorithm, StepMountingStatus as Stage,
 };
@@ -33,7 +34,7 @@ pub(super) fn has_details(status: &CalibrationStatusSnapshot) -> bool {
         && status.step_progress.bones.iter().any(Option::is_some)
 }
 
-fn part_name(locale: &str, bone: Bone) -> String {
+pub(crate) fn part_name(locale: &str, bone: Bone) -> String {
     let mut key = String::from("body_part-");
     for (i, c) in format!("{bone:?}").chars().enumerate() {
         if i != 0 && c.is_ascii_uppercase() {

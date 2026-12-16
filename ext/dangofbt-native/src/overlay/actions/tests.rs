@@ -13,6 +13,7 @@ fn completed() -> (Session, CalibrationStatusSnapshot) {
     };
     progress.bones[Bone::UpperChest.index()] = Some(StepIssue::Applied);
     let status = CalibrationStatusSnapshot {
+        measurement_paused: false,
         mounting_available: true,
         arm_from_controllers_available: false,
         height_status: Default::default(),
@@ -327,7 +328,85 @@ fn guided_controls_stop_measurement_and_require_a_fresh_uncanceled_countdown() {
         feed();
         std::thread::sleep(Duration::from_millis(5));
     };
-    assert!(apply(&engine, Command::Reset(ResetKind::MountingStep)));
+    use crate::overlay::{ClientEvent, app::App};
+    use dangofbt_overlay::{Surface, SystemEvent};
+    let mut app = App::new(dangofbt_state::ConfigStore::new(&dir));
+    let now = Instant::now();
+    let select = |app: &mut App, action| {
+        let status = engine.calibration_status();
+        let (attempt, panel) = app.panel(&engine, &status, "en", now);
+        assert!(
+            panel.offers(action),
+            "{action:?} unavailable on {:?}",
+            panel.prompt
+        );
+        let msg = Update {
+            attempt,
+            revision: 3,
+            panel,
+        };
+        let bytes = serde_json::to_vec(&dangofbt_overlay::Click {
+            attempt,
+            revision: msg.revision,
+            action: serde_json::to_value(action).unwrap(),
+        })
+        .unwrap();
+        let ClientEvent::Click(click) = serde_json::from_slice(&bytes).unwrap() else {
+            panic!("not a click")
+        };
+        assert!(app.accepts(&msg, click));
+        assert!(!app.accepts(
+            &msg,
+            Click {
+                revision: 2,
+                ..click
+            }
+        ));
+        app.advance(&engine, &status, Some(click), now);
+    };
+    assert!(app.standby());
+    app.system(&engine, SystemEvent::ToggleMenu, now);
+    let home = app
+        .panel(&engine, &engine.calibration_status(), "zh-Hans", now)
+        .1;
+    assert_eq!(home.surface, Surface::Centered);
+    assert_eq!(home.menu.as_ref().unwrap().metrics[0].value, "2");
+    select(&mut app, Action::Settings);
+    select(&mut app, Action::Back);
+    select(&mut app, Action::Results);
+    select(&mut app, Action::Back);
+    select(&mut app, Action::Resets);
+    select(&mut app, Action::FullReset);
+    app.disconnect();
+    assert!(!app.due(now + Duration::from_secs(100)));
+    for event in [SystemEvent::DashboardTabLeft, SystemEvent::DashboardClosed] {
+        feed();
+        app.system(&engine, SystemEvent::DashboardOpened, now);
+        let tab = app
+            .panel(&engine, &engine.calibration_status(), "en", now)
+            .1;
+        assert_eq!(tab.surface, Surface::Dashboard);
+        assert!(!tab.offers(Action::Exit));
+        select(&mut app, Action::Calibrate);
+        select(&mut app, Action::Guided);
+        select(&mut app, Action::Start);
+        assert!(!guidance::active(&engine.calibration_status()));
+        select(&mut app, Action::Cancel);
+        select(&mut app, Action::Start);
+        app.system(&engine, event, now);
+        assert_eq!(
+            guidance::active(&engine.calibration_status()),
+            event == SystemEvent::DashboardClosed
+        );
+    }
+    let attempt = engine.calibration_status().step_attempt_id;
+    select(&mut app, Action::Pause);
+    assert!(engine.calibration_status().measurement_paused);
+    assert!(!engine.overview_snapshot().tracking_paused);
+    feed();
+    select(&mut app, Action::Resume);
+    assert!(!engine.calibration_status().measurement_paused);
+    assert_eq!(engine.calibration_status().step_attempt_id, attempt);
     let start = Instant::now();
     while engine.latest_pose_age().is_none() {
         assert!(start.elapsed() < Duration::from_secs(1));
@@ -336,6 +415,33 @@ fn guided_controls_stop_measurement_and_require_a_fresh_uncanceled_countdown() {
     }
     let live = engine.calibration_status();
     assert!(guidance::active(&live));
+    let mut finished = completed().1;
+    finished.step_attempt_id = live.step_attempt_id;
+    app.panel(&engine, &finished, "en", start);
+    app.panel(&engine, &finished, "en", start + RESULT_DWELL);
+    assert!(app.standby());
+    app.system(&engine, SystemEvent::ToggleMenu, start + RESULT_DWELL);
+    let (attempt, home) = app.panel(&engine, &finished, "en", start + RESULT_DWELL);
+    assert!(home.offers(Action::Results));
+    app.advance(
+        &engine,
+        &finished,
+        Some(Click {
+            attempt,
+            revision: 4,
+            action: Action::Results,
+        }),
+        start + RESULT_DWELL,
+    );
+    let (_, result) = app.panel(&engine, &finished, "en", start + RESULT_DWELL);
+    assert_eq!(
+        result.prompt,
+        guidance::panel(&finished, "en", Screen::Guidance)
+            .unwrap()
+            .prompt
+    );
+    assert!(result.offers(Action::Back));
+    assert!(!result.offers(Action::Retry));
     let attempt = live.step_attempt_id;
     let mut session = Session::new(&engine, attempt);
     assert_eq!(session.view(&engine, &live, start), Some(Screen::Guidance));

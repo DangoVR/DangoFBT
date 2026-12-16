@@ -1,0 +1,14 @@
+{
+  "source": "builtin",
+  "applications": [
+    {
+      "app_key": "dev.dangovr.dangofbt.dashboard",
+      "launch_type": "binary",
+      "binary_path_windows": "DangoFBT.exe",
+      "is_dashboard_overlay": true,
+      "image_path": "dango-dashboard.png",
+      "action_manifest_path": "input/actions.json",
+      "strings": { "en_us": { "name": "DangoFBT VR" } }
+    }
+  ]
+}

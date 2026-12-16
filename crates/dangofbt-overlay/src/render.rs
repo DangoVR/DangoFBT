@@ -1,7 +1,7 @@
 use std::fs::File;
 use std::path::Path;
 
-use dangofbt_overlay::{HeightPose, Motion, Panel};
+use dangofbt_overlay::{HeightPose, Menu, Motion, Panel};
 use dangofbt_viewport::guide::GuideMotion;
 use windows::Win32::Graphics::Direct2D::{Common::*, *};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
@@ -21,6 +21,7 @@ use crate::pointer::{
 const GUIDE_CENTER_Y: f32 = 360.0;
 const TITLE_SIZE: f32 = 64.0;
 const DETAIL_SIZE: f32 = 48.0;
+const STATUS_STRIP: [f32; 4] = [FOOTER[0], 234.0, FOOTER[2], 440.0];
 
 const CANVAS: D2D1_COLOR_F = color(0x21252b, 0.94);
 const DIVIDER: D2D1_COLOR_F = color(0xfff9f2, 0.18);
@@ -115,6 +116,7 @@ pub(super) struct Scene {
     text: Layout,
     visual: Option<Visual>,
     buttons: Vec<Label>,
+    metrics: Vec<[Label; 2]>,
     primary: bool,
     hint: Option<Label>,
     canvas: D2D1_COLOR_F,
@@ -131,11 +133,10 @@ impl Label {
         write: &IDWriteFactory,
         text: &str,
         rect: [f32; 4],
-        secondary: bool,
+        (size, padding): (u32, f32),
         locale: &str,
     ) -> Result<Self, String> {
         let [left, top, right, bottom] = rect;
-        let (size, padding) = if secondary { (34, 10.0) } else { (44, 16.0) };
         let width = right - left - padding * 2.0;
         let layout = paragraph(
             write,
@@ -160,6 +161,57 @@ impl Label {
         }
         Err(format!("overlay label does not fit: {text}"))
     }
+}
+
+fn control_labels(write: &IDWriteFactory, panel: &Panel) -> Result<Vec<Label>, String> {
+    let mut labels = Vec::with_capacity(panel.buttons.len() + panel.tools.len());
+    for (index, (button, rect)) in controls(panel).enumerate() {
+        let style = if index < panel.buttons.len() {
+            (44, 16.0)
+        } else {
+            (34, 10.0)
+        };
+        labels.push(Label::fit(
+            write,
+            &button.label,
+            rect,
+            style,
+            &panel.locale,
+        )?);
+    }
+    Ok(labels)
+}
+
+fn metric_labels(
+    write: &IDWriteFactory,
+    menu: &Menu,
+    locale: &str,
+) -> Result<Vec<[Label; 2]>, String> {
+    let [left, top, right, bottom] = STATUS_STRIP;
+    let count = menu.metrics.len().min(3);
+    let width = (right - left) / count.max(1) as f32;
+    let middle = (top + bottom) * 0.5;
+    let mut labels = Vec::with_capacity(count);
+    for (index, metric) in menu.metrics.iter().take(count).enumerate() {
+        let x = left + index as f32 * width;
+        labels.push([
+            Label::fit(
+                write,
+                &metric.label,
+                [x, top + 14.0, x + width, middle],
+                (34, 18.0),
+                locale,
+            )?,
+            Label::fit(
+                write,
+                &metric.value,
+                [x, middle, x + width, bottom - 14.0],
+                (54, 18.0),
+                locale,
+            )?,
+        ]);
+    }
+    Ok(labels)
 }
 
 impl Renderer {
@@ -202,18 +254,21 @@ impl Renderer {
 
     pub(super) fn prepare(&mut self, panel: &Panel) -> Result<Scene, String> {
         let text = Layout::fit(&self.write, panel)?;
-        let mut buttons = Vec::with_capacity(panel.buttons.len() + panel.tools.len());
-        for (index, (button, rect)) in controls(panel).enumerate() {
-            buttons.push(Label::fit(
-                &self.write,
-                &button.label,
-                rect,
-                index >= panel.buttons.len(),
-                &panel.locale,
-            )?);
-        }
+        let metrics = match &panel.menu {
+            Some(menu) => metric_labels(&self.write, menu, &panel.locale)?,
+            None => Vec::new(),
+        };
+        let buttons = control_labels(&self.write, panel)?;
         let hint = (buttons.is_empty() && !panel.input_hint.is_empty())
-            .then(|| Label::fit(&self.write, &panel.input_hint, FOOTER, true, &panel.locale))
+            .then(|| {
+                Label::fit(
+                    &self.write,
+                    &panel.input_hint,
+                    FOOTER,
+                    (34, 10.0),
+                    &panel.locale,
+                )
+            })
             .transpose()?;
         let visual = panel.motion.map(Visual::prepare).transpose()?;
         if matches!(visual, Some(Visual::Rig(_))) && self.guide.is_none() {
@@ -222,6 +277,7 @@ impl Renderer {
         Ok(Scene {
             text,
             buttons,
+            metrics,
             visual,
             primary: !panel.buttons.is_empty(),
             hint,
@@ -333,7 +389,11 @@ impl Renderer {
         let text = &scene.text;
         let split = scene.visual.is_some();
         let top = text.top;
-        let panel = if scene.buttons.is_empty() && scene.hint.is_none() && !split {
+        let panel = if scene.buttons.is_empty()
+            && scene.hint.is_none()
+            && !split
+            && scene.metrics.is_empty()
+        {
             rounded([216.0, top - 32.0, 1384.0, top + text.height + 32.0], 32.0)
         } else {
             rounded([12.0, text.canvas_top, 1588.0, HEIGHT as f32 - 10.0], 36.0)
@@ -391,6 +451,27 @@ impl Renderer {
             if let Some(detail) = &text.detail {
                 origin.Y += text.title_height + text.gap;
                 draw_text(origin, detail, &INK);
+            }
+            if !scene.metrics.is_empty() {
+                brush.SetColor(&DARK);
+                target.FillRoundedRectangle(&rounded(STATUS_STRIP, 22.0), brush);
+                for (index, [caption, value]) in scene.metrics.iter().enumerate() {
+                    if index != 0 {
+                        let x = caption.rect[0];
+                        brush.SetColor(&DIVIDER);
+                        target.FillRectangle(
+                            &D2D_RECT_F {
+                                left: x - 1.0,
+                                top: STATUS_STRIP[1] + 36.0,
+                                right: x + 1.0,
+                                bottom: STATUS_STRIP[3] - 36.0,
+                            },
+                            brush,
+                        );
+                    }
+                    draw_text(caption.origin, &caption.layout, &INK);
+                    draw_text(value.origin, &value.layout, &PRIMARY);
+                }
             }
             if let Some(hint) = &scene.hint {
                 draw_text(hint.origin, &hint.layout, &INK);
@@ -554,29 +635,34 @@ impl Layout {
         let split = panel.motion.is_some();
         let tools = !panel.tools.is_empty();
         let footer = !panel.buttons.is_empty() || (!tools && !panel.input_hint.is_empty());
+        let home = panel.menu.is_some();
         let available = if split {
             TEXT_WIDTH
-        } else if tools {
+        } else if home || tools {
             FOOTER[2] - FOOTER[0]
         } else {
             1104.0
         };
         let gap = if split { 24.0 } else { 12.0 };
-        let start = if tools {
+        let start = if home {
+            30.0
+        } else if tools {
             TOOL_BOTTOM + 32.0
         } else if split {
             68.0
         } else {
             48.0
         };
-        let end = if split && !tools {
+        let end = if home {
+            STATUS_STRIP[1] - 20.0
+        } else if split && !tools {
             652.0
         } else if footer {
             FOOTER[1] - 36.0
         } else {
             HEIGHT as f32 - 48.0
         };
-        let center = if tools || split {
+        let center = if home || tools || split {
             (start + end) * 0.5
         } else {
             HEADROOM as f32 + if footer { 185.0 } else { 250.0 }
@@ -615,7 +701,7 @@ impl Layout {
                 let top = (center - height * 0.5).min(end - height);
                 return Ok(Self {
                     top,
-                    canvas_top: if split || tools {
+                    canvas_top: if home || split || tools {
                         10.0
                     } else {
                         (top - 36.0).min(HEADROOM as f32 + 10.0)
@@ -704,7 +790,7 @@ fn measure(layout: &IDWriteTextLayout, size: f32, scale: f32) -> Result<(f32, f3
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dangofbt_overlay::{Action, Button, Prompt};
+    use dangofbt_overlay::{Button, Metric, Prompt};
 
     #[test]
     fn full_stop_follows_the_cue_in_reading_order() {
@@ -758,9 +844,50 @@ mod tests {
 
         panel.input_hint = "Die Controller sind nicht verfügbar. Verwende die Desktop-Anwendung, um die Kalibrierung fortzusetzen.".into();
         let review = Layout::fit(&write, &panel).unwrap();
-        let hint = Label::fit(&write, &panel.input_hint, FOOTER, true, "de").unwrap();
+        let hint = Label::fit(&write, &panel.input_hint, FOOTER, (34, 10.0), "de").unwrap();
         assert!(review.top + review.height < hint.origin.Y);
         assert!(hint.origin.Y >= 720.0);
+    }
+
+    #[test]
+    fn home_keeps_long_localized_labels_inside_the_strip_and_both_rows() {
+        let button = |id: &str| Button {
+            action: id.into(),
+            label: "Kalibrierung der Körperproportionen wiederholen".into(),
+        };
+        let panel = Panel {
+            prompt: Prompt {
+                title: "DangoFBT".into(),
+                detail: "Profil für Ganzkörpertracking mit zusätzlichen Trackern".into(),
+            },
+            locale: "de".into(),
+            menu: Some(Menu {
+                metrics: vec![
+                    Metric {
+                        label: "Niedrigster Akkuladestand".into(),
+                        value: "Derzeit nicht verfügbar".into(),
+                    };
+                    3
+                ],
+            }),
+            buttons: ["a", "b", "c"].map(button).into(),
+            tools: ["d", "e", "f", "g"].map(button).into(),
+            ..Panel::default()
+        };
+        // SAFETY: The factory owns the layouts for the duration of the test.
+        let write = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }.unwrap();
+        let header = Layout::fit(&write, &panel).unwrap();
+        assert!(header.top + header.height < STATUS_STRIP[1]);
+        let metrics = metric_labels(&write, panel.menu.as_ref().unwrap(), &panel.locale).unwrap();
+        let buttons = control_labels(&write, &panel).unwrap();
+        assert!(buttons[3].rect[1] > STATUS_STRIP[3]);
+        assert!(buttons[3].rect[3] < buttons[0].rect[1]);
+        for label in metrics.iter().flatten().chain(&buttons) {
+            let [left, top, right, bottom] = label.rect;
+            let (w, h) = measure(&label.layout, TITLE_SIZE, 1.0).unwrap();
+            assert!(label.origin.X >= left && label.origin.X + w <= right);
+            assert!(label.origin.Y >= top && label.origin.Y + h <= bottom);
+        }
     }
 
     #[test]
@@ -778,26 +905,22 @@ mod tests {
                 prompt,
                 motion: Some(Motion::Step),
                 buttons: vec![Button {
-                    action: Action::Cancel,
+                    action: "cancel".into(),
                     label: "Cancel".into(),
                 }],
-                tools: [
-                    Action::RetryUnapplied,
-                    Action::RepeatMotion,
-                    Action::Replay,
-                    Action::Settings,
-                ]
-                .map(|action| Button {
-                    action,
-                    label: "Fehlende Körperteile erneut vermessen".into(),
-                })
-                .into(),
+                tools: ["retry", "repeat", "replay", "settings"]
+                    .map(|action| Button {
+                        action: action.into(),
+                        label: "Fehlende Körperteile erneut vermessen".into(),
+                    })
+                    .into(),
                 ..Panel::default()
             };
             let layout = Layout::fit(&write, &panel).unwrap();
             assert!(layout.top >= TOOL_BOTTOM);
-            for (button, rect) in controls(&panel).skip(1) {
-                let label = Label::fit(&write, &button.label, rect, true, "de").unwrap();
+            let labels = control_labels(&write, &panel).unwrap();
+            for (button, label) in panel.controls().zip(&labels).skip(1) {
+                let rect = label.rect;
                 let mut hit = DWRITE_HIT_TEST_METRICS::default();
                 let (mut x, mut y) = (0.0, 0.0);
                 label
