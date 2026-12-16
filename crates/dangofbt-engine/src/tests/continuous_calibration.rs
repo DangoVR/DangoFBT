@@ -371,6 +371,9 @@ fn continuous_calibration_runs_when_mag_is_supported_but_disabled_and_skips_when
 #[test]
 fn continuous_calibration_reregistering_updates_yaw_rate_and_facts_imu_type() {
     let reference = yaw_after_imu_update(16);
+    assert!(reference.is_some_and(|yaw| yaw < -0.1));
+    assert_eq!(yaw_after_imu_update(18), Some(0.0));
+    assert_eq!(yaw_after_imu_update(19), reference);
     assert_eq!(yaw_after_imu_update(20), reference);
 }
 
@@ -448,10 +451,6 @@ fn yaw_after_imu_update(imu_type: u16) -> Option<f32> {
         Some(imu_type)
     );
     let yaw = core.project_overview().trackers[0].continuous_calibration_yaw_deg;
-    assert!(
-        yaw.is_some_and(|v| v < -0.1),
-        "expected HeadingEstimator to activate after metadata update, got {yaw:?}"
-    );
 
     // Re-register with mag enabled again: accumulation resets to 0.0° immediately.
     admit(

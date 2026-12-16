@@ -93,8 +93,13 @@ fn step_mounting_wire_preserves_pending_and_applied_body_parts() {
 }
 
 #[test]
-fn device_metadata_distinguishes_ism330bx_from_lsm6dsv() {
-    for (imu_type, name) in [(13, "LSM6DSV"), (20, "ISM330BX")] {
+fn device_metadata_distinguishes_imu_models_and_adc_resistance() {
+    for (imu_type, name) in [
+        (13, "LSM6DSV"),
+        (18, "ADC_RESISTANCE"),
+        (19, "ICM55686"),
+        (20, "ISM330BX"),
+    ] {
         let hardware = TrackerHardwareMeta {
             imu_type,
             ..Default::default()
