@@ -60,7 +60,11 @@ const readyFlags = {
   isReady: true,
 };
 
-function makeState(phase: AutoBoneState["phase"], opts?: { recording?: Partial<AutoBoneRecordingProgress>; failure?: AutoBoneState["failure"] }): AutoBoneState {
+function makeState(phase: AutoBoneState["phase"], opts?: {
+  recording?: Partial<AutoBoneRecordingProgress>;
+  failure?: AutoBoneState["failure"];
+  contactUncertain?: boolean;
+}): AutoBoneState {
   const elapsedSecs = opts?.recording?.elapsedSecs ?? 1;
   const totalSecs = opts?.recording?.totalSecs ?? 40;
   return {
@@ -93,6 +97,7 @@ function makeState(phase: AutoBoneState["phase"], opts?: { recording?: Partial<A
           updatedEyeHeightMetres: null,
           updatedStandingHeightMetres: null,
           heightEstimationFallback: false,
+          contactUncertain: opts?.contactUncertain ?? false,
           ankleSlideRmsBeforeMetres: 0.045,
           ankleSlideRmsAfterMetres: 0.012,
           ankleSlideP90AfterMetres: 0.018,
@@ -128,6 +133,7 @@ function AutoBoneFlowFixture() {
         })} />
         <Button testID="ab-set-idle" label="idle" onPress={() => state.set(makeState("idle"))} />
         <Button testID="ab-set-ready" label="ready" onPress={() => state.set(makeState("ready"))} />
+        <Button testID="ab-set-uncertain" label="uncertain" onPress={() => state.set(makeState("ready", { contactUncertain: true }))} />
         <Button testID="ab-set-failed" label="failed" onPress={() => state.set(makeState("failed"))} />
         <Button testID="ab-set-lost" label="lost" onPress={() => state.set({
           ...makeState("failed", { failure: "HmdTrackingUnstable" }),

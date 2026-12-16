@@ -8,7 +8,7 @@ function mockProportionsStore(epochValue = 7): Pick<EngineStore, "profileEpoch">
   };
 }
 
-function makeRawAutoBone(phase: "idle" | "recording" | "processing" | "ready" | "failed", step = 0) {
+function makeRawAutoBone(phase: "idle" | "recording" | "processing" | "ready" | "failed", step = 0, contactUncertain = false) {
   return {
     availability: "available",
     phase,
@@ -47,6 +47,7 @@ function makeRawAutoBone(phase: "idle" | "recording" | "processing" | "ready" | 
           updatedEyeHeightMetres: null,
           updatedStandingHeightMetres: null,
           heightEstimationFallback: true,
+          contactUncertain,
           ankleSlideRmsBeforeMetres: 0.044,
           ankleSlideRmsAfterMetres: 0.011,
           ankleSlideP90AfterMetres: 0.016,
@@ -78,6 +79,7 @@ test("createLiveProportionsAdapter parses autobone snapshots, preserves referenc
   const calls: string[] = [];
   let currentPhase: "idle" | "recording" | "processing" | "ready" | "failed" = "idle";
   let currentStep = 0;
+  let contactUncertain = false;
   const recording = makeRawAutoBone("recording").recording!;
 
   const buildPayload = () => ({
@@ -87,7 +89,7 @@ test("createLiveProportionsAdapter parses autobone snapshots, preserves referenc
     measurements: [{ bone: "NECK", metres: 0.10, minMetres: 0.02, maxMetres: 0.30 }],
     heightCalibration: { status: "None" },
     stepMounting: { status: "None" },
-    autobone: { ...makeRawAutoBone(currentPhase, currentStep), recording: currentPhase === "recording" ? recording : null },
+    autobone: { ...makeRawAutoBone(currentPhase, currentStep, contactUncertain), recording: currentPhase === "recording" ? recording : null },
   });
 
   const parsed = parseUserProportionsSnapshot(buildPayload());
@@ -147,12 +149,51 @@ test("createLiveProportionsAdapter parses autobone snapshots, preserves referenc
   currentPhase = "ready";
   handle.refresh();
   expect(handle.autobone()?.result?.heightEstimationFallback).toBe(true);
+  expect(handle.autobone()?.result?.contactUncertain).toBe(false);
+  contactUncertain = true;
+  handle.refresh();
+  expect(handle.autobone()?.result?.contactUncertain).toBe(true);
   await handle.onApplyAutoBone({ jobId: 11, epoch: 7 });
   expect(handle.autobone()?.phase).toBe("idle");
 
   await expect(handle.onApplyAutoBone({ jobId: 11, epoch: 6 })).rejects.toThrow("The active profile changed.");
   expect(calls).toEqual(["start:false:7", "finish:11", "cancel:11", "apply:11:7"]);
   handle.dispose();
+});
+
+test("Uncertain foot contact keeps the preview available for apply, discard or redo", async () => {
+  const app = await open("../../test/fixtures/autoboneFlow.tsx", {
+    width: 960,
+    height: 820,
+    platform: "linux",
+    reducedMotion: true,
+  });
+
+  await app.press("id:ab-set-uncertain");
+  await app.waitFor("text:calibration-autobone-review-contact");
+  await app.waitFor("text:calibration-autobone-metric-fk_slide-value:beforeCm=4.8,afterCm=1.3");
+  await app.waitFor("text:calibration-autobone-metric-ankle_shift-value:beforeCm=4.5,afterCm=1.2,p90Cm=1.8");
+  expect(app.accessibility("id:ab-log-probe")?.name).toBe("none");
+  await app.press("id:ab-set-ready");
+  await app.waitFor("text:calibration-autobone-review-subtitle");
+  expect(app.shows("id:autobone-review-contact")).toBe(false);
+
+  await app.press("id:ab-set-uncertain");
+  await app.press("id:autobone-discard");
+  await app.waitFor("id:autobone-start");
+  expect(app.accessibility("id:ab-log-probe")?.name).toBe("cancel:42");
+
+  await app.press("id:ab-set-uncertain");
+  await app.press("id:autobone-redo");
+  await app.waitFor("id:autobone-finish");
+  expect(app.accessibility("id:ab-log-probe")?.name).toBe("start:true:5");
+
+  await app.press("id:ab-set-uncertain");
+  await app.waitFor("id:autobone-review-contact");
+  expect(app.accessibility("id:ab-log-probe")?.name).toBe("start:true:5");
+  await app.press("id:autobone-apply");
+  await app.waitFor("text:calibration-autobone-applied");
+  expect(app.accessibility("id:ab-log-probe")?.name).toBe("apply:42:5");
 });
 
 test("BodyProportionsAutoPage drives idle, recording, processing, ready, apply, and failed states", async () => {

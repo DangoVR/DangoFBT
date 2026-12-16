@@ -153,7 +153,7 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
     const apply = props.onApplyAutoBone;
     const jobId = activeJobId();
     if (!apply || jobId === null) return;
-    const epoch = props.store.profileEpoch();
+    const epoch = ab()?.epoch ?? null;
     const ok = await action.run(
       () => apply({ jobId, epoch }),
       t("calibration-autobone-action_error"),
@@ -227,7 +227,7 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
           <Text accessibilityLiveRegion="polite" class="text-(length:--type-sm) text-destructive">
             {t(`calibration-autobone-failure-${ab()?.failure ?? "WorkerFailed"}`)}
           </Text>
-          <If when={ab()?.failure === "InsufficientMovement" || ab()?.failure === "ContactInconsistent"}>
+          <If when={ab()?.failure === "InsufficientMovement"}>
             <Text class="text-(length:--type-sm) text-foreground">{t("calibration-autobone-guide-step_1")}</Text>
             <Text class="text-(length:--type-sm) text-foreground">{t("calibration-autobone-guide-step_2")}</Text>
             <Text class="text-(length:--type-sm) text-foreground">{t("calibration-autobone-guide-step_3")}</Text>
@@ -464,9 +464,22 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
             <Text class="text-(length:--type-base) font-semibold text-card-foreground">
               {t("calibration-autobone-review-title")}
             </Text>
-            <Text class="text-(length:--type-xs) text-muted-foreground">
-              {t("calibration-autobone-review-subtitle")}
-            </Text>
+            <If
+              when={res().contactUncertain}
+              else={
+                <Text class="text-(length:--type-xs) text-muted-foreground">
+                  {t("calibration-autobone-review-subtitle")}
+                </Text>
+              }
+            >
+              <Text
+                testID="autobone-review-contact"
+                accessibilityLiveRegion="polite"
+                class="text-(length:--type-sm) font-medium text-warning-text"
+              >
+                {t("calibration-autobone-review-contact")}
+              </Text>
+            </If>
             <View class="gap-2 rounded-lg border border-border bg-background/50 p-3">
               <View class="flex-row flex-wrap items-center justify-between gap-2">
                 <Text class="text-(length:--type-xs) text-muted-foreground">

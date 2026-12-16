@@ -429,7 +429,14 @@ mod tests {
         assert!(ready.prompt.detail.contains("DangoFBT"));
         assert!(run.command(&s, Action::Exit).is_none());
         s.autobone.phase = AutoBonePhase::Failed;
-        s.autobone.failure = Some(AutoBoneFailure::ContactInconsistent);
+        s.autobone.failure = Some(AutoBoneFailure::HighResidual);
+        assert!(
+            panel(&s, "zh-Hans", screen)
+                .unwrap()
+                .prompt
+                .detail
+                .contains("身高")
+        );
         assert_eq!(panel(&s, "en", screen).unwrap().buttons.len(), 1);
         s.autobone.readiness = AutoBoneReadiness {
             worker_available: true,

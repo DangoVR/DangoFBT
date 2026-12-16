@@ -32,8 +32,8 @@ const ROLLING_WINDOW_NS: u128 = 1_500_000_000;
 const MIN_ROLLING_WINDOW_WEIGHT: f64 = 0.75;
 const INLIER_THRESH_M: f64 = 0.045;
 const MIN_INLIER_RATIO: f64 = 0.55;
-const MAX_FINAL_PROXY_RMS_M: f64 = 0.055;
-const MAX_FK_REGRESSION_M: f64 = 0.005;
+const TARGET_PROXY_RMS_M: f64 = 0.055;
+const FK_RMS_TOLERANCE_M: f64 = 0.005;
 /// A 5 cm eye-height change must cause >= 2*sigma_meas uncompensatable residual: (2 / 0.05)^2 = 1600 m^-2.
 const MIN_FREE_HEIGHT_JG: f64 = 1600.0;
 const DEFAULT_ANKLE_HEIGHT_RATIO: f64 = 0.044;
@@ -201,6 +201,7 @@ pub struct AutoBoneResult {
     pub ankle_slide_p90_after_m: f32,
     pub fk_slide_rms_before_m: f32,
     pub fk_slide_rms_after_m: f32,
+    pub contact_uncertain: bool,
     pub inlier_ratio_left: f32,
     pub inlier_ratio_right: f32,
     pub usable_frames: usize,
@@ -220,7 +221,6 @@ pub enum AutoBoneFailure {
     HmdTrackingUnstable,
     InsufficientData,
     InsufficientMovement,
-    ContactInconsistent,
     HighResidual,
     FkRegression,
     InfeasibleBounds,
@@ -400,18 +400,11 @@ pub fn run_autobone(
     let updated_eye_height = (!options.preserve_user_height && !height_estimation_fallback)
         .then(|| proposed_proportions.eye_height().0);
 
-    // Gates run strictly on this single final candidate.
-    check_contact_consistency(&kinematics, &spec, &solution.x)?;
+    // Ankle positions depend on the lengths being fitted, not on a measured foot position.
+    let uncertain_shift = contact_is_uncertain(&kinematics, &spec, &solution.x)?;
     let (inlier_left, inlier_right) = compute_inlier_ratios(&kinematics, &spec, &solution.x);
-    if inlier_left < MIN_INLIER_RATIO || inlier_right < MIN_INLIER_RATIO {
-        return Err(AutoBoneFailure::ContactInconsistent);
-    }
-
     let (ankle_rms_before, ankle_rms_after, ankle_p90_after) =
         evaluate_proxy_metrics(&kinematics, &spec, &solution.x, cancel)?;
-    if ankle_rms_after > MAX_FINAL_PROXY_RMS_M {
-        return Err(AutoBoneFailure::HighResidual);
-    }
 
     let (fk_rms_before, fk_rms_after) = evaluate_pure_fk_metrics(
         &recording.frames,
@@ -420,8 +413,17 @@ pub fn run_autobone(
         recording.initial_proportions,
         proposed_proportions,
     );
-    if fk_rms_after > fk_rms_before + MAX_FK_REGRESSION_M {
+    if fk_rms_after > fk_rms_before + FK_RMS_TOLERANCE_M {
         return Err(AutoBoneFailure::FkRegression);
+    }
+    let high_residual = ankle_rms_after > TARGET_PROXY_RMS_M;
+    if high_residual {
+        // Both estimates must improve by at least the excess error, beyond the 5 mm tolerance.
+        let min_gain = (ankle_rms_after - TARGET_PROXY_RMS_M).max(FK_RMS_TOLERANCE_M);
+        if ankle_rms_before - ankle_rms_after < min_gain || fk_rms_before - fk_rms_after < min_gain
+        {
+            return Err(AutoBoneFailure::HighResidual);
+        }
     }
 
     let estimates = classify_bone_supports(
@@ -443,6 +445,9 @@ pub fn run_autobone(
         ankle_slide_p90_after_m: ankle_p90_after as f32,
         fk_slide_rms_before_m: fk_rms_before as f32,
         fk_slide_rms_after_m: fk_rms_after as f32,
+        contact_uncertain: uncertain_shift
+            || high_residual
+            || inlier_left.min(inlier_right) < MIN_INLIER_RATIO,
         inlier_ratio_left: inlier_left as f32,
         inlier_ratio_right: inlier_right as f32,
         usable_frames: kinematics.len(),
@@ -1328,11 +1333,11 @@ fn compute_raw_height_jg(
     min_quad_cost_for_unit_direction(&i_data, P, &a, None)
 }
 
-fn check_contact_consistency(
+fn contact_is_uncertain(
     kinematics: &[FrameKinematics],
     spec: &ParamSpec,
     x: &[f64],
-) -> Result<(), AutoBoneFailure> {
+) -> Result<bool, AutoBoneFailure> {
     let mut neutral_sum = [[[0.0_f64; 3]; 2]; 2]; // [start=0, end=1][side]
     let mut neutral_w = [[0.0_f64; 2]; 2];
 
@@ -1355,17 +1360,17 @@ fn check_contact_consistency(
         }
     }
 
+    if neutral_w.iter().flatten().any(|&w| w <= 1e-6) {
+        return Err(AutoBoneFailure::InsufficientData);
+    }
     for side in 0..2 {
-        if neutral_w[0][side] <= 1e-6 || neutral_w[1][side] <= 1e-6 {
-            return Err(AutoBoneFailure::InsufficientData);
-        }
         let c_start = scale3(neutral_sum[0][side], neutral_w[0][side].recip());
         let c_end = scale3(neutral_sum[1][side], neutral_w[1][side].recip());
         let dx = c_end[0] - c_start[0];
         let dy = (c_end[1] - c_start[1]).abs();
         let dz = c_end[2] - c_start[2];
         if dx.hypot(dz) > MAX_CLOSURE_XZ_M || dy > MAX_CLOSURE_Y_M {
-            return Err(AutoBoneFailure::ContactInconsistent);
+            return Ok(true);
         }
 
         // Rolling 1.5 s window centroid shift check against fitted anchor c_s.
@@ -1391,7 +1396,7 @@ fn check_contact_consistency(
             if win_w >= MIN_ROLLING_WINDOW_WEIGHT {
                 let centroid = scale3(win_sum, win_w.recip());
                 if norm3(sub3(centroid, anchor)) > MAX_ROLLING_SHIFT_M {
-                    return Err(AutoBoneFailure::ContactInconsistent);
+                    return Ok(true);
                 }
             }
             let wl = kinematics[left].w_base[side];
@@ -1405,7 +1410,7 @@ fn check_contact_consistency(
         }
     }
 
-    Ok(())
+    Ok(false)
 }
 
 fn compute_inlier_ratios(
@@ -2698,6 +2703,7 @@ mod tests {
         let result = run_autobone(&rec, AutoBoneOptions::default(), &cancel, |_| {})
             .expect("planted squat with fixed hip axis");
         let proposed = result.proposed_proportions;
+        assert!(!result.contact_uncertain);
         assert_eq!(proposed.hips_width, initial.hips_width);
         assert_eq!(result.estimates[6].support, BoneSupport::PriorGuided);
         assert_eq!(proposed.foot_distance, initial.foot_distance);
@@ -2794,7 +2800,58 @@ mod tests {
     }
 
     #[test]
-    fn transient_heel_lift_is_downweighted_while_permanent_foot_shift_is_rejected() {
+    fn planted_squat_with_a_biased_shin_still_previews_better_lengths() {
+        let truth = SkeletonProportions::for_eye_height(Metres(1.65));
+        let initial = SkeletonProportions {
+            upper_leg: truth.upper_leg + 0.09,
+            lower_leg: truth.lower_leg - 0.09,
+            ..truth
+        };
+        let mut rec = synth_planted_two_foot_recording(truth, initial, true, 0.0, 0.10, 0x1FFF);
+        // The wearer returns to the same stance but one shin sensor has tilted on its strap.
+        for frame in &mut rec.frames[450..] {
+            frame.rotations[IDX_R_LL] = rot_yxz(0.0, 0.0, 9.0);
+        }
+        let result = run_autobone(
+            &rec,
+            AutoBoneOptions::default(),
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .expect("a displaced model ankle is not a measured step");
+        assert!(result.contact_uncertain);
+        assert!(result.fk_slide_rms_after_m < result.fk_slide_rms_before_m);
+        assert!((result.proposed_proportions.upper_leg - truth.upper_leg).abs() < 0.02);
+    }
+
+    #[test]
+    fn planted_squat_with_unmodelled_side_bend_can_improve_despite_high_residual() {
+        let truth = SkeletonProportions::for_eye_height(Metres(1.65));
+        let initial = SkeletonProportions {
+            upper_leg: truth.upper_leg + 0.12,
+            lower_leg: truth.lower_leg - 0.12,
+            ..truth
+        };
+        let mut rec = synth_planted_two_foot_recording(truth, initial, true, 0.0, 0.10, 0x1FFF);
+        // The headset follows a lateral bend missing from the reconstructed spine.
+        for (i, frame) in rec.frames[50..450].iter_mut().enumerate() {
+            frame.head_position.0[0] += 0.09 * (std::f32::consts::TAU * i as f32 / 200.0).sin();
+        }
+        let result = run_autobone(
+            &rec,
+            AutoBoneOptions::default(),
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .expect("both slide estimates improve despite the untracked bend");
+        assert!(result.ankle_slide_rms_after_m > TARGET_PROXY_RMS_M as f32);
+        assert!(result.ankle_slide_rms_after_m < result.ankle_slide_rms_before_m);
+        assert!(result.fk_slide_rms_after_m < result.fk_slide_rms_before_m);
+        assert!(result.contact_uncertain);
+    }
+
+    #[test]
+    fn transient_heel_lift_is_downweighted_and_end_stance_shift_is_flagged() {
         let truth = SkeletonProportions::for_eye_height(Metres(1.65));
         let mut init = SkeletonProportions::for_eye_height(truth.eye_height());
         init.upper_leg -= 0.05;
@@ -2822,11 +2879,9 @@ mod tests {
         for frame in &mut shifted.frames[450..] {
             frame.head_position.0[0] += 0.10;
         }
-        let shifted_res = run_autobone(&shifted, AutoBoneOptions::default(), &cancel, |_| {});
-        assert_eq!(
-            shifted_res.err(),
-            Some(AutoBoneFailure::ContactInconsistent)
-        );
+        let shifted_res = run_autobone(&shifted, AutoBoneOptions::default(), &cancel, |_| {})
+            .expect("review the shift before applying");
+        assert!(shifted_res.contact_uncertain);
     }
 
     #[test]
@@ -3127,14 +3182,21 @@ mod tests {
             .expect("LOWER_CHEST estimate");
         assert_eq!(lc_est.support, BoneSupport::BandCoupled);
 
-        // Mid-recording 1.6s permanent step-aside then step back (EndNeutral still clean!)
+        // A step aside for 1.8 s and back evades the start/end comparison.
         let mut mid_shift = rec_6t.clone();
         for f in &mut mid_shift.frames[200..290] {
             f.head_position.0[0] += 0.11;
         }
+        let shifted = run_autobone(&mid_shift, AutoBoneOptions::default(), &cancel, |_| {})
+            .expect("a local shift is a warning on a usable fit");
+        assert!(shifted.contact_uncertain);
+
+        for f in &mut mid_shift.frames[200..290] {
+            f.head_position.0[0] += 0.25;
+        }
         assert_eq!(
-            run_autobone(&mid_shift, AutoBoneOptions::default(), &cancel, |_| {}).err(),
-            Some(AutoBoneFailure::ContactInconsistent)
+            run_autobone(&mid_shift, AutoBoneOptions::default(), &cancel, |_| {}).unwrap_err(),
+            AutoBoneFailure::HighResidual
         );
 
         // Non-finite frame fails cleanly with NumericalFailure

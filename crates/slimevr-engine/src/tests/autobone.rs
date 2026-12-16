@@ -236,6 +236,7 @@ fn synthetic_autobone_result(
         ankle_slide_p90_after_m: 0.018,
         fk_slide_rms_before_m: 0.044,
         fk_slide_rms_after_m: 0.012,
+        contact_uncertain: true,
         inlier_ratio_left: 0.96,
         inlier_ratio_right: 0.95,
         usable_frames: 650,
@@ -583,6 +584,14 @@ fn autobone_invalidations_and_apply_preserve_non_autobone_proportions() {
 
     // Manual edit while Ready invalidates Ready -> Idle.
     let (_job1, t2) = drive_to_ready(&mut core, &mut ring, &mut out, 320, 10);
+    assert!(
+        core.calibration_status()
+            .autobone
+            .result
+            .unwrap()
+            .contact_uncertain
+    );
+    assert_eq!(core.skeleton_proportions(), base);
     let ep1 = core.project_overview().profile_epoch;
     admit(
         &mut ring,

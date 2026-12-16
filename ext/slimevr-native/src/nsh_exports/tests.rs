@@ -1671,6 +1671,7 @@ fn autobone_status_json_serializes_ready_recording_and_failure_states() {
             ankle_slide_p90_after_m: 0.016,
             fk_slide_rms_before_m: 0.047,
             fk_slide_rms_after_m: 0.013,
+            contact_uncertain: true,
             inlier_ratio_left: 0.96,
             inlier_ratio_right: 0.94,
             usable_frames: 680,
@@ -1681,6 +1682,7 @@ fn autobone_status_json_serializes_ready_recording_and_failure_states() {
     };
     let ready_json = autobone_status_json(&ready_snap);
     assert_eq!(ready_json["phase"], "ready");
+    assert_eq!(ready_json["result"]["contactUncertain"], true);
     assert_eq!(ready_json["failure"], "InterruptedByReset");
     assert_eq!(
         ready_json["result"]["estimates"][6]["support"],

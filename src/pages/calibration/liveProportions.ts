@@ -28,7 +28,6 @@ export type AutoBoneFailure =
   | "HmdTrackingUnstable"
   | "InsufficientData"
   | "InsufficientMovement"
-  | "ContactInconsistent"
   | "HighResidual"
   | "FkRegression"
   | "InfeasibleBounds"
@@ -81,6 +80,7 @@ export interface AutoBoneResult {
   readonly updatedEyeHeightMetres: number | null;
   readonly updatedStandingHeightMetres: number | null;
   readonly heightEstimationFallback: boolean;
+  readonly contactUncertain: boolean;
   readonly ankleSlideRmsBeforeMetres: number;
   readonly ankleSlideRmsAfterMetres: number;
   readonly ankleSlideP90AfterMetres: number;
@@ -193,7 +193,6 @@ const VALID_AUTOBONE_FAILURES = new Set<AutoBoneFailure>([
   "HmdTrackingUnstable",
   "InsufficientData",
   "InsufficientMovement",
-  "ContactInconsistent",
   "HighResidual",
   "FkRegression",
   "InfeasibleBounds",
@@ -296,6 +295,7 @@ function parseAutoBoneState(raw: unknown): AutoBoneState | null {
       updatedEyeHeightMetres: asFiniteNumber(res.updatedEyeHeightMetres),
       updatedStandingHeightMetres: asFiniteNumber(res.updatedStandingHeightMetres),
       heightEstimationFallback: res.heightEstimationFallback === true,
+      contactUncertain: res.contactUncertain === true,
       ankleSlideRmsBeforeMetres: asFiniteNumber(res.ankleSlideRmsBeforeMetres) ?? 0,
       ankleSlideRmsAfterMetres: asFiniteNumber(res.ankleSlideRmsAfterMetres) ?? 0,
       ankleSlideP90AfterMetres: asFiniteNumber(res.ankleSlideP90AfterMetres) ?? 0,
@@ -568,6 +568,7 @@ function sameAutoBoneResult(a: AutoBoneResult | null, b: AutoBoneResult | null):
     a.updatedEyeHeightMetres !== b.updatedEyeHeightMetres
     || a.updatedStandingHeightMetres !== b.updatedStandingHeightMetres
     || a.heightEstimationFallback !== b.heightEstimationFallback
+    || a.contactUncertain !== b.contactUncertain
     || a.ankleSlideRmsBeforeMetres !== b.ankleSlideRmsBeforeMetres
     || a.ankleSlideRmsAfterMetres !== b.ankleSlideRmsAfterMetres
     || a.ankleSlideP90AfterMetres !== b.ankleSlideP90AfterMetres
