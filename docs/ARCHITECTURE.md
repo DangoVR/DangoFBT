@@ -43,7 +43,7 @@ DangoFBT/
     ├── dangofbt-bindings-provider/ # In-process OpenVR input library
     ├── dangofbt-openvr-driver/    # OpenVR tracker driver and C++ ABI adapter
     ├── openvr-overlay/            # Standalone OpenVR session, panel placement, textures and controller input
-    ├── nsh-overlay/               # Standalone NSH root, hit testing and RGBA composition for OpenVR
+    ├── nsh-overlay/               # Windowless NSH root, input, GPU sharing and RGBA composition
     ├── dangofbt-overlay/          # Dashboard and guidance layout, localized panels and 3D demonstrations
     └── dangofbt-viewport/         # Custom `wgpu = "30"` + `gltf` rigid-mesh/line renderer & camera (`#![forbid(unsafe_code)]`)
 ```
@@ -83,6 +83,7 @@ DangoFBT/
 [Viewport3D](../src/components/Viewport3D.tsx) uses NSH `gpuView` on Windows, Linux, macOS and Android. Build with the NSH CLI at `ec27ee3d9a221604c786222ef70927fd26f02ac0`, matching the [extension](../ext/dangofbt-native/Cargo.toml). The stable `0.9.0` tag lacks `GpuWaker`.
 - [Scene](../ext/dangofbt-native/src/viewport_scene.rs) owns the camera and samples a live skeleton, a selected tracker or a procedural calibration example. Multiple guide cameras share a run clock. TSX sends settings and cumulative input so coalescing intermediate pointer events does not discard motion.
 - [Viewport](../ext/dangofbt-native/src/gpu_viewport.rs) encodes into the host's target. NSH owns device creation, submission, polling, clipping and presentation. Windows uses Direct2D without a child window; NSH chooses shared textures or readback.
+- SteamVR panels use a separate NSH root in the helper process. The desktop sends localized panel state and validates selections. The helper owns the playback clock and guide renderer. Bone poses stay in Rust.
 - [The renderer](../crates/dangofbt-viewport/src/gpu_renderer.rs) shares glTF geometry, textures and pipelines between views on the same host device and output format. Each view owns its camera, instance buffers and depth/MSAA attachments. The last view releases shared scene resources. NSH controls the lifetime of the device.
 - `scripts/package-windows.ps1` builds with a [local NSH engine patch](../scripts/patches/nsh-gpu-memory.patch). The preview device uses baseline features, at most 4,096 non-sampler bindings and 4–16 MiB allocation blocks. After the last view unmounts, the render thread polls until submissions and callbacks finish. It then sleeps for up to 30 seconds, retaining the device and queue for a return from settings or calibration. Reopening during that interval avoids adapter and device initialization but still rebuilds the scene. A lost device cannot be reused. On timeout the thread releases the device; shutdown interrupts the wait. For the same policy in `nsh run` or `nsh test --target windows`, run `.\scripts\prepare-nsh-gpu.ps1` first, then remove `target\nsh-gpu.toml` afterwards. The Cargo checkout stays untouched.
 - The Windows preview uses the system FXC compiler. All draws are direct, so the device skips wgpu’s indirect validation compute pipeline. Restore `VALIDATION_INDIRECT_CALL` before introducing indirect commands. Shader Model 6 features require changing the compiler and bundling DXC again.

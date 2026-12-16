@@ -14,6 +14,13 @@ After three consecutive failures, automatic retries stop. Check **Advanced diagn
 
 ## Open the VR menu
 
+**Settings → Behavior → Desktop** has two independent switches. Both are on by default. Changes take effect without restarting SteamVR.
+
+- **SteamVR overlay app** adds the dashboard tab, floating menu and tracker alerts. Turn it off and leave **In-VR calibration guide** on to get instructions only during a calibration you start on the desktop. The helper exits when you finish or dismiss the guide.
+- **In-VR calibration guide** shows movement cues and measurement controls in the headset. Turn it off to keep the menu, tracker controls and resets without calibration prompts. A measurement already in progress continues on the desktop.
+
+With both off, DangoFBT runs no overlay helper. Tracker output and desktop shortcuts are independent of these switches.
+
 On Windows or Linux, start DangoFBT and select the **DangoFBT** tab on the SteamVR dashboard. The [Flatpak](#flatpak-on-linux) waits for a tracker driver connection before it opens the tab.
 
 To bring up the same controls in a game, select **DangoFBT VR** in **Manage Controller Bindings** and bind **Show or hide the DangoFBT menu**. Choose a free button. The menu has no default shortcut.
@@ -87,7 +94,9 @@ To check placement without starting a calibration, run this in PowerShell from t
 .\dangofbt-overlay.exe --show "DangoFBT" "Can you read this with the dashboard closed?"
 ```
 
-For a font and transparency check without SteamVR, use `.\dangofbt-overlay.exe --preview cue.png "DangoFBT" "保持静止"`. This writes a PNG from the same renderer on the default adapter. It does not test headset placement or compositor blending.
+For a font and transparency check without SteamVR, use `.\dangofbt-overlay.exe --preview cue.png "DangoFBT" "保持静止"`. The PNG captures the NSH layout on the default adapter. Use a headset to check placement and SteamVR blending.
+
+When running a development build, run `nsh build crates/dangofbt-overlay/ui --out target/overlay-ui` from the repository root. Copy `target/overlay-ui/bundle.js` to `overlay.js` beside the helper. The Windows and Linux packages already include it.
 
 To test both hands without changing calibration, pipe a sample panel to `--show`. It prints the selected action and closes on selection or after 30 seconds. Use `--preview cue.png` instead of `--show` to save the key pose without SteamVR.
 
