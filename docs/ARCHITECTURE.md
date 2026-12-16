@@ -42,7 +42,8 @@ DangoFBT/
     ├── dangofbt-host/             # Runtime threads, pose publication, HID/serial and network I/O, CLI
     ├── dangofbt-bindings-provider/ # In-process OpenVR input library
     ├── dangofbt-openvr-driver/    # OpenVR tracker driver and C++ ABI adapter
-    ├── dangofbt-overlay/          # SteamVR dashboard, controller input and floating panels
+    ├── openvr-overlay/            # Standalone OpenVR session, panel placement, textures and controller input
+    ├── dangofbt-overlay/          # Dashboard and guidance layout, localized panels and 3D demonstrations
     └── dangofbt-viewport/         # Custom `wgpu = "30"` + `gltf` rigid-mesh/line renderer & camera (`#![forbid(unsafe_code)]`)
 ```
 
