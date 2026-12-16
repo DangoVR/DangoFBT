@@ -1,5 +1,6 @@
 import { batch, platform, setColorScheme, setTheme } from "nsh";
 import defaultTheme from "../../theme.json";
+import { activeSansStyle } from "../ui/styles";
 import { resolveSansFontStack, WINDOWS_MONO_STACK, type DangoFbtFontId } from "./fonts";
 
 // Semantic surface hierarchy: main page (background), card/modal (surface),
@@ -254,12 +255,17 @@ export function applyDangoFbtTheme(
   // monospace generic outside Windows rather than falling back to system sans.
   if (platform.os === "windows") theme["font-mono"] = WINDOWS_MONO_STACK;
 
-  const family = resolveSansFontStack(options?.font ?? "poppins", options?.fallbackFont);
+  const family = resolveSansFontStack(options?.font ?? "poppins", options?.fallbackFont, options?.locale);
   if (family === undefined) delete theme["font-sans"];
   else theme["font-sans"] = family;
 
   batch(() => {
     setTheme({ cssVars: { theme, light: preset.colors, dark: preset.colors } });
     setColorScheme(preset.appearance);
+    const fontFamily = platform.desktop ? family : undefined;
+    activeSansStyle.update((current) => {
+      if (current?.fontFamily === fontFamily) return current;
+      return fontFamily ? { fontFamily } : undefined;
+    });
   });
 }

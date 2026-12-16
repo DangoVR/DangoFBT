@@ -13,7 +13,7 @@ import {
   type ToastStackProps as BaseToastStackProps,
   type TooltipProps as BaseTooltipProps,
 } from "nsh/base";
-import { backdrop, popupEnter, popupExit, popupMotion, popupSurface } from "./styles";
+import { activeSansStyle, backdrop, popupEnter, popupExit, popupMotion, popupSurface } from "./styles";
 
 // Alerts deliberately keep the platform's confirmation UI and action roles.
 export { AlertDialog, ToastManager } from "nsh/base";
@@ -23,7 +23,7 @@ export type DialogProps = Omit<BaseDialogProps, "backdropClass" | "backdropStyle
 
 /** A centred modal with NSH's native focus, dismissal and presentation. */
 export function Dialog(props: DialogProps) {
-  const [own, rest] = split(props, ["open", "class", "animation", "children"]);
+  const [own, rest] = split(props, ["open", "class", "style", "animation", "children"]);
   const isOpen = computed(() => own.open !== false);
   const hasWidth = /\bw-/.test(own.class ?? "");
   const hasMaxWidth = /\bmax-w-/.test(own.class ?? "");
@@ -32,6 +32,7 @@ export function Dialog(props: DialogProps) {
       {...rest}
       open={isOpen()}
       class={`m-auto ${hasWidth ? "" : "w-[90%] "}${hasMaxWidth ? "" : "max-w-sm "}gap-3 p-4 ${popupSurface} ${own.class ?? ""}`}
+      style={[activeSansStyle(), own.style]}
       backdropClass={backdrop}
       animation={reduceMotion() && own.animation !== "none" ? "fade" : own.animation ?? "slide"}
     >
@@ -50,6 +51,7 @@ export function Sheet(props: SheetProps) {
     <BaseSheet
       {...rest}
       popupClass={`gap-3 p-4 pb-[calc(env(safe-area-inset-bottom)+16px)] ${popupSurface} ${own.popupClass ?? ""}`}
+      popupStyle={activeSansStyle()}
       backdropClass={backdrop}
       grabberClass="h-1 w-9 self-center rounded-full bg-muted-foreground"
       footerClass="flex-row flex-wrap items-center justify-end gap-2 border-t border-border pt-3"
@@ -69,6 +71,7 @@ export function Popover(props: PopoverProps) {
     <BasePopover
       {...rest}
       popupClass={`${popupSurface} ${popupMotion} gap-2 p-3 ${own.popupClass ?? ""}`}
+      popupStyle={activeSansStyle()}
       popupStartingClass={popupEnter}
       popupEndingClass={popupExit}
     >
@@ -83,11 +86,12 @@ export type TooltipProps = Omit<BaseTooltipProps, "startingClass" | "startingSty
 
 /** Supply as a control's tooltip slot; NSH manages hover and keyboard focus. */
 export function Tooltip(props: TooltipProps) {
-  const [own, rest] = split(props, ["class", "label", "children"]);
+  const [own, rest] = split(props, ["class", "style", "label", "children"]);
   return (
     <BaseTooltip
       {...rest}
       class={`${popupSurface} ${popupMotion} max-w-xs px-2 py-1 ${own.class ?? ""}`}
+      style={[activeSansStyle(), own.style]}
       startingClass="opacity-0"
       endingClass="opacity-0 duration-140 ease-in motion-reduce:duration-100"
     >
@@ -120,12 +124,13 @@ export type ToastProps = Omit<BaseToastProps, "startingClass" | "endingClass" | 
 
 /** One announcement for a ToastStack, with an optional action in its children. */
 export function Toast(props: ToastProps) {
-  const [own, rest] = split(props, ["class", "title", "description", "accessibilityLabel", "children"]);
+  const [own, rest] = split(props, ["class", "style", "title", "description", "accessibilityLabel", "children"]);
   return (
     <BaseToast
       {...rest}
       accessibilityLabel={own.accessibilityLabel ?? (own.description ? `${own.title}. ${own.description}` : own.title)}
       class={`${popupSurface} ${popupMotion} gap-1 px-4 py-3 ${own.class ?? ""}`}
+      style={[activeSansStyle(), own.style]}
       startingClass="opacity-0 motion-safe:translate-y-2"
       endingClass={popupExit}
       swipingClass="transition-none"

@@ -554,6 +554,37 @@ test("driver HMD and controllers prefer model name over serial number while pres
   store.dispose();
 });
 
+function fontFamilies(stack: string | null | undefined) {
+  return stack?.split(",").map((name) => name.trim().replace(/^["']|["']$/g, "")) ?? [];
+}
+
+test("resolveSansFontStack prefers regional desktop faces for CJK language tags", () => {
+  for (const [locale, os, primary] of [
+    ["zh-Hant", "windows", "Microsoft JhengHei UI"],
+    ["zh-TW", "macos", "PingFang TC"],
+    ["zh-Hant-TW", "linux", "Noto Sans CJK TC"],
+    ["zh-HK", "macos", "PingFang HK"],
+    ["zh-MO", "linux", "Noto Sans CJK HK"],
+    ["ja-JP", "windows", "Yu Gothic UI"],
+    ["ja", "macos", "Hiragino Sans"],
+    ["ko-KR", "windows", "Malgun Gothic"],
+    ["ko", "macos", "Apple SD Gothic Neo"],
+  ] as const) {
+    const families = fontFamilies(resolveSansFontStack("poppins", undefined, locale, os));
+    expect(families[0]).toBe(primary);
+    expect(families.slice(1)).toContain("Noto Sans SC UI");
+  }
+  expect(fontFamilies(resolveSansFontStack("poppins", undefined, "ja", "android"))[0]).toBe("Noto Sans SC UI");
+});
+
+test("resolveSansFontStack preserves custom fallback order and system font mode", () => {
+  const families = fontFamilies(resolveSansFontStack("Lexend", "My Custom Font, Inter", "ja-JP", "windows"));
+  expect(families.slice(0, 4)).toEqual(["Lexend", "My Custom Font", "Inter", "Yu Gothic UI"]);
+  expect(resolveSansFontStack("ui-sans-serif", undefined, "ko", "linux")).toBeUndefined();
+  expect(fontFamilies(resolveSansFontStack("ui-sans-serif", "My Custom Font", "ko", "linux")).slice(0, 2))
+    .toEqual(["My Custom Font", "system-ui"]);
+});
+
 test("scaledTypeTokens and applyDangoFbtTheme round scaled font tokens and apply CJK font stacks", () => {
   expect(scaledTypeTokens(80)).toEqual({
     "type-xs": "10px",
@@ -758,7 +789,9 @@ test("MainLayout and App propagate active font-sans CJK font stack and align des
   const app = await open("../test/fixtures/configuredApp.tsx", { width: 1280, height: 800, platform: "linux" });
   await app.waitFor("id:nav-/settings");
   const titleStyle = app.spanStyle(`id:top-bar >> text:${APP_NAME}`);
-  expect(titleStyle.fontFamily).toBe("Noto Sans SC UI");
+  const families = fontFamilies(titleStyle.fontFamily);
+  expect(families[0]).toBe("Noto Sans SC UI");
+  expect(families.slice(1)).toContain("Noto Sans CJK SC");
 
   const navbar = app.layout("id:desktop-navbar");
   const settingsBtn = app.layout("id:nav-/settings");
@@ -805,6 +838,30 @@ test("BodyFigureSelector scales and centers within assignment viewport across wi
   expect(largeStage!.height).toBeGreaterThan(smallStage!.height);
   expect(Math.abs((largeStage!.x + largeStage!.width / 2) - (largeViewport!.x + largeViewport!.width / 2))).toBeLessThanOrEqual(2);
   expect(Math.abs((largeStage!.y + largeStage!.height / 2) - (largeViewport!.y + largeViewport!.height / 2))).toBeLessThanOrEqual(2);
+});
+
+test("Setup Wizard switches the welcome title font live with the selected language", async () => {
+  const app = await open("../test/fixtures/configuredApp.tsx", { width: 1280, height: 800, platform: "linux" });
+  await app.waitFor("id:nav-/settings");
+  await app.press("id:nav-/settings");
+  await app.waitFor("id:settings-nav--onboarding-home");
+  await app.press("id:settings-nav--onboarding-home");
+  await app.waitFor("id:onboarding-language");
+
+  for (const [locale, label, primary] of [
+    ["ja", "日本語", "Noto Sans CJK JP"],
+    ["ko", "한국어", "Noto Sans CJK KR"],
+    ["zh-Hant", "繁體中文", "Noto Sans CJK TC"],
+    ["zh-Hans", "简体中文", "Noto Sans SC UI"],
+  ] as const) {
+    await app.press("id:onboarding-language");
+    await app.type("id:onboarding-language-search", label.slice(0, 2));
+    await app.waitFor(`text:${label}`);
+    await app.press(`text:${label}`);
+    const title = `text:${NativeI18n.format(locale, "onboarding-home")}`;
+    await app.waitFor(title);
+    expect(fontFamilies(app.spanStyle(title).fontFamily)[0]).toBe(primary);
+  }
 });
 
 test("Setup Wizard hides shell chrome and occupies the full window width", async () => {

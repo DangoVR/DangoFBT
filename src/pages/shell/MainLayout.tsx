@@ -25,7 +25,7 @@ export function MainLayout(props: MainLayoutProps) {
   return (
     <View
       testID="main-layout"
-      class={`min-h-0 flex-1 ${compact() || wizard() ? "bg-background" : "bg-muted"} font-sans text-(length:--type-sm) text-foreground pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] ${wizard() ? "pb-[env(safe-area-inset-bottom)]" : ""}`}
+      class={`min-h-0 flex-1 ${compact() || wizard() ? "bg-background" : "bg-muted"} text-(length:--type-sm) text-foreground pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] ${wizard() ? "pb-[env(safe-area-inset-bottom)]" : ""}`}
       onLayout={({ bounds }) => props.router.setWidth(bounds.size.width)}
     >
       <TopBar

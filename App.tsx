@@ -49,6 +49,7 @@ import { DongleDiagnosticScopes, TrackerDiagnosticScopes } from "./src/pages/cha
 import { createNativeSettingsBackend, HomeSettings, SettingsRouter, type AppBuildInfo } from "./src/pages/settings";
 import { createLiveFirmwareBackend, FirmwareToolPage, FirmwareUpdatePage } from "./src/pages/firmware";
 import { applyDangoFbtTheme } from "./src/themes/presets";
+import { activeSansStyle } from "./src/ui/styles";
 import { Badge, Button, Card, CardDescription, CardHeader, CardTitle, Icon } from "./src/ui";
 import { dispatchGamepadAction, isGamepadAction } from "./src/lib/gamepadNav";
 import { MOUNTING_COUNTDOWN_MS } from "./src/lib/resetCountdown";
@@ -1528,7 +1529,7 @@ export function App(props: AppProps) {
   };
 
   return (
-    <View class="min-h-0 flex-1 font-sans text-(length:--type-sm)">
+    <View class="min-h-0 flex-1 font-sans text-(length:--type-sm)" style={activeSansStyle()}>
       <MainLayout
         store={store}
         router={router}

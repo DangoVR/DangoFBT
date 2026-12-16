@@ -1,3 +1,8 @@
+import { signal, type TextStyle } from "nsh";
+
+// NSH's font-sans token keeps only the first family. Roots and portals need the whole stack.
+export const activeSansStyle = signal<TextStyle | undefined>(undefined);
+
 export type ControlSize = "sm" | "md" | "lg";
 
 export const controlSize = {

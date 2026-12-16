@@ -21,7 +21,7 @@ import { forwardRef, notifyBlurredRef, notifyFocusedRef, registerFocusable } fro
 import { IconButton } from "./Button";
 import { Tooltip } from "./Overlays";
 import { Icon } from "./Icon";
-import { backdrop, controlMotion, controlSize, fieldSurface, focusRing, popupEnter, popupExit, popupMotion, popupSurface, revealSpring, type ControlSize } from "./styles";
+import { activeSansStyle, backdrop, controlMotion, controlSize, fieldSurface, focusRing, popupEnter, popupExit, popupMotion, popupSurface, revealSpring, type ControlSize } from "./styles";
 
 export interface SidebarLinkProps {
   testID?: string;
@@ -207,6 +207,7 @@ export function Select(props: SelectProps) {
           </View>
         )}
         popupClass={`${popupSurface} ${popupMotion} max-h-72 p-1 pb-[calc(env(safe-area-inset-bottom)+4px)]`}
+        popupStyle={activeSansStyle()}
         margin={8}
         popupStartingClass={popupEnter}
         popupEndingClass={popupExit}
