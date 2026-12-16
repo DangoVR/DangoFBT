@@ -13,7 +13,9 @@ The Windows uninstaller restores the SlimeVR driver. For manual removal, use `un
 On Windows, start SteamVR and open **VR Mode** in DangoFBT. Choose **Height** or **AutoBone** and start the measurement. The instructions follow the center of your view, even with the dashboard closed.
 
 - **Height:** Rest either controller on the floor for half a second, flat or tip down. Keep it in view of the headset cameras if they track your controllers. When the picture changes, stand up slowly, look straight ahead and hold still for a second. If the picture never changes, check the floor level in SteamVR and make sure the controller stays tracked near the floor. Scaling to a new height replaces custom lengths.
-- **AutoBone:** Keep both heels down. Follow the 40-second routine and the countdown for each movement. Review the estimated lengths in DangoFBT before applying them.
+- **AutoBone:** Keep both heels down. Follow the 40-second routine and the countdown for each movement. Use **Next** and **Previous** to compare foot slide and review the nine estimated lengths. Each length shows its previous value, proposed value and how strongly the recording supports it.
+
+Select **Apply Proportions** to update your profile. **Record Again** replaces the estimate with a new recording. **Discard** clears the estimate without changing your profile. **Close** leaves it available on the desktop.
 
 Aim either controller at **Cancel** and release the trigger to stop. If the measurement fails, the panel shows the reason. Once the devices are ready, choose **Start over** to measure height again or **Record Again** to repeat the whole AutoBone routine.
 
@@ -21,11 +23,13 @@ Aim either controller at **Cancel** and release the trigger to stop. If the meas
 
 Start SteamVR and open DangoFBT. Under **Settings → Resets**, choose **Step mounting → Guided**. Clear space for a step, do a full reset and start mounting calibration. Keep facing forward. The text follows the headset, so you can close the dashboard and minimize DangoFBT. Wait for the movement cue before moving. Guided instructions explain each motion and how to check the result.
 
-For step mounting, only Guided opens the panel. The left third shows the 3D example and the right side shows instructions in the DangoFBT language selected when calibration starts. The example plays once and holds a key pose. With Windows animations off, it shows that pose immediately. No controller input is needed to follow the instructions.
+For step mounting, only Guided opens the panel. The left third shows the 3D example and the right side shows instructions in the current DangoFBT language. The example plays once and holds a key pose. With Windows animations off, it shows that pose immediately. If the controllers are unavailable, the panel keeps showing the instructions and you can use the desktop controls.
 
 Point either controller at a button. Press and release the trigger while the same button is highlighted. Moving off the button cancels the press. The game can also receive the trigger, so use the controls when it is safe to do so. The SteamVR binding editor shows the pointing and selection actions in SteamVR’s own language.
 
-- **Start new calibration** ends the current attempt immediately. After the countdown, calibration starts from the first movement. If the instructions ask you to repeat just one movement, follow the prompt without pressing a button.
+- **Replay movement** plays the example again. Measurement continues on its own clock.
+- **Redo movement** clears the current movement and gives you time to get ready. Earlier movements stay recorded.
+- **Start new calibration** ends the current attempt immediately. After the countdown, calibration starts from the first movement.
 - **Full Reset** stops the attempt and resets your standing reference after the countdown. Face forward, lower your arms and stand still. Select **Start new calibration** when you are ready to recalibrate.
 - **Exit** cancels a running attempt or dismisses the result. DangoFBT and the game stay open.
 
@@ -33,7 +37,11 @@ The countdown uses your mounting or full reset delay, with a minimum of three se
 
 When calibration succeeds for every part and there is no left/right warning, the panel briefly shows **Done!** and closes automatically. If saving mounting resets is enabled, DangoFBT waits for the save to finish. Otherwise the calibration applies to the current session.
 
-Partial results and warnings keep the controls available for up to 20 seconds. If the save is still pending after three seconds, the controls return. If the prompt disappears during a measurement, stop moving and check the desktop. Losing the overlay does not itself cancel the measurement.
+If some parts did not calibrate, open **Details** for the reason and a movement to try. **Remeasure missing parts** starts a countdown and measures only those parts. Keep the same trackers and assignments. If the panel flags left and right, check which foot you moved first. You can authorize a swap on the next step. DangoFBT swaps only if the same pairs still appear reversed. You can cancel the authorization or undo a swap. After exchanging roles, do a full reset and start a new calibration.
+
+Partial results and warnings stay open for 20 seconds after your last selection. If a mounting save takes longer than three seconds, the controls return. A failed write shows a separate warning. If the prompt disappears while measuring, stop moving and check the desktop. Losing the overlay does not itself cancel the measurement.
+
+Choose **Display** to adjust distance, vertical offset, size or background opacity. **Previous** and **Next** switch settings. Use **−** and **+** to adjust the current value, or **Restore defaults** to reset all four. Changes apply immediately and carry over to the next session. **Back** returns to calibration. Opening the controls does not pause the measurement.
 
 To check placement without starting a calibration, run this in PowerShell from the packaged app folder with SteamVR running. The sample disappears after ten seconds.
 
