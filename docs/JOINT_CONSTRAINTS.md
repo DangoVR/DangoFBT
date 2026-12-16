@@ -1,6 +1,6 @@
 # Joint Constraints Audit & Biomechanical Design
 
-This document records the biomechanical audit of SlimeVR's joint constraint parameters (`SlimeVR Server/server/core/src/main/java/dev/slimevr/skeleton/bodypart-constraints.kt` vs clinical range-of-motion literature) and the design of `slimevr-rust`'s selectable `JointConstraintMode` (`Anatomical` default vs `Classic` upstream).
+This document records the biomechanical audit of SlimeVR's joint constraint parameters (`SlimeVR Server/server/core/src/main/java/dev/slimevr/skeleton/bodypart-constraints.kt` vs clinical range-of-motion literature) and the design of DangoFBT's selectable `JointConstraintMode` (`Anatomical` default vs `Classic` upstream).
 
 ## 1. Clinical Literature References
 
@@ -14,7 +14,7 @@ VR full-body tracking trackers are worn on the body surface or over clothing rat
 
 ## 2. Coordinate Convention
 
-In `slimevr-domain`, bone-local frames are right-handed (`+X` right, `+Y` up, `-Z` forward):
+In `dangofbt-domain`, bone-local frames are right-handed (`+X` right, `+Y` up, `-Z` forward):
 
 - **Ankle (`LowerLeg → Foot`)**:
   - `+X`: dorsiflexion (toes up); `-X`: plantarflexion (toes down)
@@ -31,7 +31,7 @@ In `slimevr-domain`, bone-local frames are right-handed (`+X` right, `+Y` up, `-
 
 ## 3. Joint-by-Joint Audit Table
 
-| Joint (Parent → Child) | Upstream (`Classic`) | Clinical Normal ROM (AAOS / Norkin & White) | Audit Findings | `slimevr-rust` `Anatomical` Limit |
+| Joint (Parent → Child) | Upstream (`Classic`) | Clinical Normal ROM (AAOS / Norkin & White) | Audit Findings | DangoFBT `Anatomical` Limit |
 |---|---|---|---|---|
 | **Ankle** (`LowerLeg → Foot`) | `hinge(X, -45°..+20°, dev=55°)` | Plantarflexion `50°`, Dorsiflexion `20°` (weight-bearing squat/kneel with `floor_clip` `45°–108°`), Inversion `35°`, Eversion `15°`, **Horizontal Yaw `±10°–15°`** | Isotropic `55°` cone bundles Y-yaw with Z-roll, allowing `55°` horizontal foot twisting; plantarflexion `-45°` and dorsiflexion `+20°` are tight for squats, side lunges, and floor kneeling, while `to_euler_yxz` gimbal-flips past `±90°` and world-`+Y` heading projection flips hemisphere sign during external leg rotation or supine butterfly poses. | Intrinsic shin-local (`parent⁻¹ * child`) C1-smooth quaternion decomposition (`X ∈ [-60°, +110°]`, asymmetric `Z` `55°` inversion / `30°` eversion widening smoothly to `50°` roll and `42°` twist across `+35°..+85°` squat/kneel dorsiflexion so flat feet never tiptoe, `Y ≤ ±25°`, smoothstep-blended into shin-yaw-decoupled `Y ∈ [-25°, +25°]` + residual `Y ≤ 15°` in forward-facing plantarflexion); `Classic` dorsiflexion raised to `+110°`. |
 | **Knee** (`UpperLeg → LowerLeg`) | `hinge(X, -165°..+6°, dev=65°)` | Flexion `135°` (deep squat `150°–160°`), Hyperext `0°–5°`, **Varus/Valgus `~0°–5°`**, **Tibial Yaw**: `~0°` straight → `30°–45°` at `90°` flexion | `65°` cone allows extreme sideways knee bending and straight-leg twisting; compounds with ankle drift when sitting cross-legged. | Hinge-first (`twist_about(X)` `∈ [-165°, +10°]`) + residual `swing_twist_y`: sideways `Z ≤ ±22°`, tibial `Y` ramps smoothly from `±20°` (straight) to `±45°` (`≥ 90°` flexion). |

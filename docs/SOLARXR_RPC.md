@@ -1,6 +1,6 @@
 # SolarXR Client RPC, Data Feed & Driver Contract
 
-This document defines the supported SolarXR FlatBuffers protocol contract implemented by `slimevr-host` and `slimevr-protocol`.
+This document defines the supported SolarXR FlatBuffers protocol contract implemented by `dangofbt-host` and `dangofbt-protocol`.
 
 ## Transports & Parity
 
@@ -81,7 +81,7 @@ A shared `DriverRegistry` spans all `AF_UNIX` and WebSocket driver sessions in a
 
 ### Negotiated `EXT_FALLBACK_V1` Extension (Desktop IPC)
 
-Over desktop `AF_UNIX` (`DangoFBTRpc` / `SlimeVRRpc`), the bundled `dangofbt` OpenVR driver and `slimevr-host` negotiate `EXT_FALLBACK_V1` (`DANGOFBT_EXTENSION_NAMESPACE = 0x4447_4642` / `"DGFB"`, `flag = 1 << 0`) via trailing slots on `HandshakeRequest` (`2`) and `HandshakeResponse` (`3`). Both sides cross-negotiate transparently with legacy `SLIMEVR_RUST_EXTENSION_NAMESPACE` (`0x534C_5253` / `"SLRS"`) peers so older and newer drivers interoperate cleanly:
+Over desktop `AF_UNIX` (`DangoFBTRpc` / `SlimeVRRpc`), the bundled `dangofbt` OpenVR driver and `dangofbt-host` negotiate `EXT_FALLBACK_V1` (`DANGOFBT_EXTENSION_NAMESPACE = 0x4447_4642` / `"DGFB"`, `flag = 1 << 0`) via trailing slots on `HandshakeRequest` (`2`) and `HandshakeResponse` (`3`). Both sides cross-negotiate transparently with legacy `SLIMEVR_RUST_EXTENSION_NAMESPACE` (`0x534C_5253` / `"SLRS"`) peers so older and newer drivers interoperate cleanly:
 
 - `SkeletonUpdate` (`9`) carries trailing 8-byte-aligned `SkeletonSyncMeta` (`pose_sequence`, `calibration_generation`, `solved_at_ns`, `fallback_revision`) and substitutes un-leaded solved poses for eligible hand bones.
 - `FallbackEligibilityUpdate` (`DriverMessage` `240`, Server → Driver) carries authoritative per-hand eligibility, `source_epoch`, circular-dependency filtering, bounded `Full`-reset calibration tickets, and effective fallback settings.

@@ -12,7 +12,7 @@ An open-source full-body VR tracking server inspired by [`SlimeVR/SlimeVR-Server
 
 ## Key Properties
 
-- **Single-process desktop & mobile app**: NSH views talk in-process to `slimevr-host` through `ext/slimevr-native`. Windows and Linux are primary desktop targets; macOS builds, tests, and packages on Apple silicon; `scripts/package-android.ps1` builds an Android APK (`dev.dangovr.dangofbt`) for `arm64-v8a` and `x86_64`.
+- **Single-process desktop & mobile app**: NSH views talk in-process to `dangofbt-host` through `ext/dangofbt-native`. Windows and Linux are primary desktop targets; macOS builds, tests, and packages on Apple silicon; `scripts/package-android.ps1` builds an Android APK (`dev.dangovr.dangofbt`) for `arm64-v8a` and `x86_64`.
 - **Rust tracking and device I/O**: Wi-Fi UDP (`6969`), discovery (`35903`), SlimeNRF USB HID (`0x1209:0x7690`/`0x7692`, v2/v3), serial console, local `.bin` ESP OTA (`8266`), a 500 Hz 61-bone FK/CCD-IK solver, 6-axis Continuous Calibration, VRChat OSC/OSCQuery (`9000`/`9001`), VMC (`39539`/`39540`), and BVH recording.
 - **Dual-IPC & Dual-WS ecosystem compatibility**:
   - **Desktop IPC (`AF_UNIX`)**: Primary listener on `DangoFBTRpc` plus an automatic non-fatal compatibility listener on `SlimeVRRpc` (disableable with `DANGOFBT_DISABLE_SLIMEVR_IPC_COMPAT=1`), allowing both the bundled `dangofbt` OpenVR tracker driver + `dangofbt-bindings-provider` and existing SlimeVR/Monado clients to connect seamlessly.
@@ -22,7 +22,7 @@ An open-source full-body VR tracking server inspired by [`SlimeVR/SlimeVR-Server
   - SteamVR driver registration (`dangofbt`), SteamVR autolaunch (`dev.dangovr.dangofbt.server`), Windows Firewall rules (`DangoFBT`), and persisted UI theme IDs migrate automatically without touching any separately installed official `slimevr` driver.
 - **Native pose delivery**: The 3D viewport reads the latest solved 61-bone pose directly from a preallocated three-slot Rust `PosePool` using an original procedural 3D mannequin. Pose frames never cross QuickJS.
 - **Original DangoFBT UI & Audio**: Native NSH TSX interface with 4 original WCAG-verified palettes (`dango-dark`, `hanami`, `daikazoku`, `oled`), colorblind-safe telemetry charts, and pure-code synthesized PCM marimba/chime feedback cues.
-- **Headless CLI**: `cargo run -p slimevr-host --bin dangofbt-server` starts the standalone server without NSH, QuickJS, or GPU dependencies (supports `--udp-port`, `--ws-port`, `--no-ipc`, `--no-compat`). Add `--features hid,serial` before `--bin` for USB HID and serial. To replay a step calibration, use `cargo run -p slimevr-host --example replay_step -- <recording.tsv>`.
+- **Headless CLI**: `cargo run -p dangofbt-host --bin dangofbt-server` starts the standalone server without NSH, QuickJS, or GPU dependencies (supports `--udp-port`, `--ws-port`, `--no-ipc`, `--no-compat`). Add `--features hid,serial` before `--bin` for USB HID and serial. To replay a step calibration, use `cargo run -p dangofbt-host --example replay_step -- <recording.tsv>`.
 
 ## Linux Flatpak
 
