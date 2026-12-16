@@ -947,6 +947,7 @@ fn desktop_ipc_dispatches_solarxr_and_closes_oversized_streams() {
                 position: Some([0.0, 1.65, 0.0]),
                 angular_velocity: None,
                 linear_velocity: None,
+                linear_acceleration: None,
                 sample: None,
             },
         },
@@ -1771,6 +1772,7 @@ fn driver_ipc_filters_inactive_phantom_handl_suppresses_burst_accel_spikes_and_o
                 position: Some([-0.25, 1.1, -0.3]),
                 angular_velocity: Some([0.0, 0.0, 0.0]),
                 linear_velocity: Some([0.0, 0.0, 0.0]),
+                linear_acceleration: Some([1.0, -2.0, 3.0]),
                 sample: None,
             },
         },
@@ -1785,6 +1787,7 @@ fn driver_ipc_filters_inactive_phantom_handl_suppresses_burst_accel_spikes_and_o
                 position: Some([0.0, 1.65, 0.0]),
                 angular_velocity: Some([0.0, 0.0, 0.0]),
                 linear_velocity: Some([jitter, -jitter, jitter * 0.5]),
+                linear_acceleration: Some([0.0, f32::NAN, 1.0]),
                 sample: None,
             },
         });
@@ -1808,7 +1811,7 @@ fn driver_ipc_filters_inactive_phantom_handl_suppresses_burst_accel_spikes_and_o
             let has_left = overview
                 .trackers
                 .iter()
-                .any(|t| t.assigned_bone == Some(Bone::LeftHand));
+                .any(|t| t.assigned_bone == Some(Bone::LeftHand) && t.accel_mps2.is_some());
             (has_head && has_left).then_some(overview)
         },
     );
@@ -1846,6 +1849,7 @@ fn driver_ipc_filters_inactive_phantom_handl_suppresses_burst_accel_spikes_and_o
         .find(|t| t.assigned_bone == Some(Bone::LeftHand))
         .unwrap();
     assert_eq!(left.continuous_calibration_yaw_deg, Some(0.0));
+    assert_eq!(left.accel_mps2, Some([1.0, -2.0, 3.0]));
 
     drop(driver);
     server.shutdown().unwrap();

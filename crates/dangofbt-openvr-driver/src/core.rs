@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use dangofbt_domain::Bone;
 use dangofbt_protocol::solarxr::{
-    self, AddTrackerStatus, BoneMask, DRIVER_EXT_FALLBACK_V1, DRIVER_EXT_POSE_TIME_V1,
+    self, AddTrackerStatus, BoneMask, DRIVER_EXT_FALLBACK_V1, DRIVER_EXT_POSE_TIME_V2,
     DecodedBoneRouting, DecodedDriverMessage, DecodedDriverOutgoing, DriverExtensions,
     DriverIncoming, DriverPoseMeta, DriverRequest, FallbackHookStatus, HandshakeStatus,
     RoutingOutput,
@@ -229,6 +229,7 @@ impl PreparedFeederBatch {
                     position: Some(p.position),
                     angular_velocity: Some(p.angular_velocity),
                     linear_velocity: Some(p.linear_velocity),
+                    linear_acceleration: None,
                     sample: p.sample,
                 },
             });
@@ -770,7 +771,7 @@ impl DriverCore {
                     self.pending_models = Some(solarxr::TrackerModels::default());
                     if status == HandshakeStatus::Accepted {
                         self.handshake_accepted = true;
-                        self.pose_time_negotiated = extensions.has_pose_time_v1();
+                        self.pose_time_negotiated = extensions.has_pose_time_v2();
                         self.fallback.set_negotiated(extensions.has_fallback_v1());
                         self.fallback.set_short_occlusion_negotiated(
                             extensions.has_fallback_short_occlusion(),
@@ -1414,7 +1415,7 @@ fn build_handshake_request() -> Vec<u8> {
             extensions: DriverExtensions::dangofbt(
                 DRIVER_EXT_FALLBACK_V1
                     | solarxr::DRIVER_EXT_FALLBACK_SHORT_OCCLUSION
-                    | DRIVER_EXT_POSE_TIME_V1
+                    | DRIVER_EXT_POSE_TIME_V2
                     | solarxr::DRIVER_EXT_TRACKER_MODELS_V1
                     | solarxr::DRIVER_EXT_SKELETAL_HANDS_V1,
             ),
@@ -1830,7 +1831,7 @@ mod tests {
             reply_to: None,
             message: solarxr::DriverMessage::HandshakeResponse {
                 status: HandshakeStatus::Accepted,
-                extensions: DriverExtensions::dangofbt(DRIVER_EXT_POSE_TIME_V1),
+                extensions: DriverExtensions::dangofbt(DRIVER_EXT_POSE_TIME_V2),
             },
         }]);
         core.handle_server_bundle(&handshake);

@@ -695,12 +695,13 @@ pub const SLIMEVR_RUST_EXTENSION_NAMESPACE: u32 = 0x534C_5253;
 /// Negotiated driver extension bit for Controller Tracking Fallback v1.
 pub const DRIVER_EXT_FALLBACK_V1: u32 = 1 << 0;
 
-/// Negotiated same-host OpenVR retrieval timestamps and reference generations.
-pub const DRIVER_EXT_POSE_TIME_V1: u32 = 1 << 1;
+// Bit 1 belonged to pose_time_v1, whose timestamp collides with linear_acceleration.
 
 pub const DRIVER_EXT_TRACKER_MODELS_V1: u32 = 1 << 2;
 pub const DRIVER_EXT_FALLBACK_SHORT_OCCLUSION: u32 = 1 << 3;
 pub const DRIVER_EXT_SKELETAL_HANDS_V1: u32 = 1 << 4;
+/// Same-host retrieval timestamps and reference generations in slots 6 and 7.
+pub const DRIVER_EXT_POSE_TIME_V2: u32 = 1 << 5;
 const DRIVER_MSG_TRACKER_MODELS: u8 = 242;
 const DRIVER_MSG_SKELETAL_HANDS: u8 = 243;
 
@@ -787,8 +788,8 @@ impl DriverExtensions {
     }
 
     #[must_use]
-    pub const fn has_pose_time_v1(self) -> bool {
-        Self::is_known_namespace(self.namespace) && (self.flags & DRIVER_EXT_POSE_TIME_V1) != 0
+    pub const fn has_pose_time_v2(self) -> bool {
+        Self::is_known_namespace(self.namespace) && (self.flags & DRIVER_EXT_POSE_TIME_V2) != 0
     }
 
     #[must_use]
@@ -1110,6 +1111,7 @@ pub enum DriverRequest<'a> {
         position: Option<[f32; 3]>,
         angular_velocity: Option<[f32; 3]>,
         linear_velocity: Option<[f32; 3]>,
+        linear_acceleration: Option<[f32; 3]>,
         sample: Option<DriverPoseMeta>,
     },
     FallbackStatusUpdate(FallbackStatusUpdateData<'a>),
@@ -1499,15 +1501,15 @@ pub fn decode_requests(payload: &[u8]) -> Result<Requests<'_>, DecodeError> {
                 position: table.floats(2)?,
                 angular_velocity: table.floats(3)?,
                 linear_velocity: table.floats(4)?,
-                sample: table
-                    .u64(5)?
-                    .map(|retrieved_at_ns| -> Result<DriverPoseMeta, DecodeError> {
-                        Ok(DriverPoseMeta {
-                            retrieved_at_ns,
-                            reference_generation: table.u64(6)?.ok_or(INVALID)?,
-                        })
-                    })
-                    .transpose()?,
+                linear_acceleration: table.floats(5)?,
+                sample: match (table.u64(6)?, table.u64(7)?) {
+                    (Some(retrieved_at_ns), Some(reference_generation)) => Some(DriverPoseMeta {
+                        retrieved_at_ns,
+                        reference_generation,
+                    }),
+                    (None, None) => None,
+                    _ => return Err(INVALID),
+                },
             },
             DRIVER_MSG_FALLBACK_STATUS_UPDATE => {
                 fn decode_hand<'a>(t: Table<'a>) -> Result<HandRuntimeStatus<'a>, DecodeError> {
@@ -2807,30 +2809,21 @@ pub fn encode_driver_requests(messages: &[DriverIncoming<'_>]) -> Vec<u8> {
                     position,
                     angular_velocity,
                     linear_velocity,
+                    linear_acceleration,
                     sample,
-                } => {
-                    let fields = [
+                } => (
+                    8u8,
+                    b.table([
                         Short(tracker_id),
                         rotation.map_or(Absent, Quat),
                         position.map_or(Absent, Vec3),
                         angular_velocity.map_or(Absent, Vec3),
                         linear_velocity.map_or(Absent, Vec3),
-                    ];
-                    let table = if let Some(sample) = sample {
-                        b.table([
-                            fields[0],
-                            fields[1],
-                            fields[2],
-                            fields[3],
-                            fields[4],
-                            Quad(sample.retrieved_at_ns),
-                            Quad(sample.reference_generation),
-                        ])
-                    } else {
-                        b.table(fields)
-                    };
-                    (8u8, table)
-                }
+                        linear_acceleration.map_or(Absent, Vec3),
+                        sample.map_or(Absent, |s| Quad(s.retrieved_at_ns)),
+                        sample.map_or(Absent, |s| Quad(s.reference_generation)),
+                    ]),
+                ),
                 DriverRequest::FallbackStatusUpdate(data) => {
                     let encode_hand = |b: &mut FbBuilder, hand: HandRuntimeStatus<'_>| {
                         let hw = hand
@@ -3558,6 +3551,7 @@ mod tests {
                     position: Some([0.1, 1.6, -0.2]),
                     angular_velocity: None,
                     linear_velocity: Some([1.0, 2.0, 3.0]),
+                    linear_acceleration: None,
                     sample: None,
                 },
             },
@@ -3718,8 +3712,7 @@ mod tests {
         };
 
         // Headers precede their union targets for forward uoffsets:
-        // UpdateTrackerPosition uses C++ reverse-packed object layout (`linear_velocity` at +8,
-        // `angular_velocity` at +20, `position` at +32, `rotation` at +44, `tracker_id` at +60).
+        // C++ packs the inline acceleration first, immediately after the vtable offset.
         let mut wire = RawFb(vec![0; 4]);
         let vt_b = wire.0.len();
         for v in [10u16, 8, 0, 0, 4] {
@@ -3803,7 +3796,8 @@ mod tests {
         let p2_soffset = wire.0.len();
         wire.push_i32(0);
         for f in [
-            0.01f32, -0.02, 0.03, -0.5, 0.25, 1.5, 1.25, 1.62, -0.45, 0.1, -0.2, 0.3, 0.9,
+            4.0f32, 5.0, -6.0, 0.01, -0.02, 0.03, -0.5, 0.25, 1.5, 1.25, 1.62, -0.45, 0.1, -0.2,
+            0.3, 0.9,
         ] {
             wire.push_f32(f);
         }
@@ -3811,7 +3805,7 @@ mod tests {
         wire.push_u16(0);
         // Place `vt5` after `p2` (`soffset < 0`) to exercise C++ FlatBufferBuilder vtable order too.
         let vt5 = wire.0.len();
-        for v in [14u16, 60, 56, 40, 28, 16, 4] {
+        for v in [16u16, 72, 68, 52, 40, 28, 16, 4] {
             wire.push_u16(v);
         }
         wire.align(4);
@@ -3861,6 +3855,7 @@ mod tests {
                         position: Some([1.25, 1.62, -0.45]),
                         angular_velocity: Some([-0.5, 0.25, 1.5]),
                         linear_velocity: Some([0.01, -0.02, 0.03]),
+                        linear_acceleration: Some([4.0, 5.0, -6.0]),
                         sample: None,
                     },
                 },
@@ -4527,8 +4522,10 @@ mod tests {
 
     #[test]
     fn driver_pose_time_extension_keeps_legacy_fields_and_eight_byte_alignment() {
-        let ext = DriverExtensions::slimevr_rust(DRIVER_EXT_POSE_TIME_V1);
-        assert!(ext.has_pose_time_v1());
+        let ext = DriverExtensions::dangofbt(DRIVER_EXT_POSE_TIME_V2);
+        assert!(ext.has_pose_time_v2());
+        let v1 = DriverExtensions::dangofbt(1 << 1);
+        assert_eq!(ext.negotiate(v1), DriverExtensions::NONE);
         assert_eq!(
             ext.negotiate(DriverExtensions::NONE),
             DriverExtensions::NONE
@@ -4537,7 +4534,13 @@ mod tests {
             retrieved_at_ns: 0x0123_4567_89AB_CDEF,
             reference_generation: 0xFEDC_BA98_7654_3210,
         };
-        for sample in [None, Some(meta)] {
+        let accel = Some([0.25, -1.5, 3.0]);
+        for (linear_acceleration, sample) in [
+            (None, None),
+            (accel, None),
+            (None, Some(meta)),
+            (accel, Some(meta)),
+        ] {
             let incoming = [DriverIncoming {
                 tx_id: None,
                 message: DriverRequest::UpdateTrackerPosition {
@@ -4546,29 +4549,39 @@ mod tests {
                     position: Some([0.1, 1.7, -0.2]),
                     angular_velocity: None,
                     linear_velocity: Some([0.0, 0.0, 0.5]),
+                    linear_acceleration,
                     sample,
                 },
             }];
             let encoded = encode_driver_requests(&incoming);
             assert_eq!(decode_requests(&encoded).unwrap().driver, incoming);
-            let header = Table::root(&encoded)
-                .unwrap()
-                .tables(2)
-                .unwrap()
-                .next()
-                .unwrap()
-                .unwrap();
-            let table = header.table(3).unwrap().unwrap();
+            let table = driver_payload(&encoded, 0);
             assert_eq!(table.u16(0).unwrap(), Some(7));
             assert_eq!(table.floats::<3>(2).unwrap(), Some([0.1, 1.7, -0.2]));
+            assert_eq!(table.floats::<3>(5).unwrap(), linear_acceleration);
+            assert_eq!(table.u64(6).unwrap(), sample.map(|s| s.retrieved_at_ns));
+            assert_eq!(
+                table.u64(7).unwrap(),
+                sample.map(|s| s.reference_generation)
+            );
             if sample.is_some() {
-                for slot in [5, 6] {
+                for slot in [6, 7] {
                     assert!(table.field(slot, 8, 8).unwrap().unwrap().is_multiple_of(8));
                 }
-            } else {
-                assert_eq!(table.u64(5).unwrap(), None);
-                assert_eq!(table.u64(6).unwrap(), None);
             }
+        }
+    }
+
+    #[test]
+    fn driver_pose_time_rejects_either_half_of_the_pair() {
+        for slot in [6, 7] {
+            let mut b = FbBuilder::new();
+            let mut fields = [Absent; 8];
+            fields[0] = Short(1);
+            fields[slot] = Quad(42);
+            let pose = b.table(fields);
+            let header = b.table([Absent, Absent, Byte(8), Ref(pose)]);
+            assert!(decode_requests(&b.finish_bundle(&[], &[], &[header])).is_err());
         }
     }
 
@@ -4902,29 +4915,29 @@ mod tests {
     fn driver_extensions_cross_negotiate_dangofbt_and_slimevr_rust_namespaces() {
         let all_flags = DRIVER_EXT_FALLBACK_V1
             | DRIVER_EXT_FALLBACK_SHORT_OCCLUSION
-            | DRIVER_EXT_POSE_TIME_V1
+            | DRIVER_EXT_POSE_TIME_V2
             | DRIVER_EXT_TRACKER_MODELS_V1
             | DRIVER_EXT_SKELETAL_HANDS_V1;
         let dgfb = DriverExtensions::dangofbt(all_flags);
         let slrs_subset =
-            DriverExtensions::slimevr_rust(DRIVER_EXT_FALLBACK_V1 | DRIVER_EXT_POSE_TIME_V1);
+            DriverExtensions::slimevr_rust(DRIVER_EXT_FALLBACK_V1 | DRIVER_EXT_POSE_TIME_V2);
 
         assert_eq!(dgfb.namespace, DANGOFBT_EXTENSION_NAMESPACE);
         assert_eq!(slrs_subset.namespace, SLIMEVR_RUST_EXTENSION_NAMESPACE);
         assert!(dgfb.has_fallback_v1());
         assert!(dgfb.has_fallback_short_occlusion());
-        assert!(dgfb.has_pose_time_v1());
+        assert!(dgfb.has_pose_time_v2());
         assert!(dgfb.has_tracker_models_v1());
         assert!(dgfb.has_skeletal_hands_v1());
         assert!(slrs_subset.has_fallback_v1());
-        assert!(slrs_subset.has_pose_time_v1());
+        assert!(slrs_subset.has_pose_time_v2());
         assert!(!slrs_subset.has_tracker_models_v1());
 
         // New host (DGFB) negotiating with legacy driver (SLRS) replies with peer's SLRS namespace.
         let host_to_legacy = dgfb.negotiate(slrs_subset);
         assert_eq!(host_to_legacy, slrs_subset);
         assert!(host_to_legacy.has_fallback_v1());
-        assert!(host_to_legacy.has_pose_time_v1());
+        assert!(host_to_legacy.has_pose_time_v2());
         assert!(!host_to_legacy.has_tracker_models_v1());
         assert!(!host_to_legacy.has_skeletal_hands_v1());
 
@@ -4932,10 +4945,10 @@ mod tests {
         let legacy_to_new = slrs_subset.negotiate(dgfb);
         assert_eq!(
             legacy_to_new,
-            DriverExtensions::dangofbt(DRIVER_EXT_FALLBACK_V1 | DRIVER_EXT_POSE_TIME_V1)
+            DriverExtensions::dangofbt(DRIVER_EXT_FALLBACK_V1 | DRIVER_EXT_POSE_TIME_V2)
         );
         assert!(legacy_to_new.has_fallback_v1());
-        assert!(legacy_to_new.has_pose_time_v1());
+        assert!(legacy_to_new.has_pose_time_v2());
 
         // Same-namespace DGFB <-> DGFB keeps DGFB.
         assert_eq!(dgfb.negotiate(dgfb), dgfb);
@@ -4948,7 +4961,7 @@ mod tests {
         assert_eq!(dgfb.negotiate(unknown), DriverExtensions::NONE);
         assert_eq!(slrs_subset.negotiate(unknown), DriverExtensions::NONE);
         assert!(!unknown.has_fallback_v1());
-        assert!(!unknown.has_pose_time_v1());
+        assert!(!unknown.has_pose_time_v2());
         assert!(!unknown.has_tracker_models_v1());
 
         // Zero flags produce NONE.

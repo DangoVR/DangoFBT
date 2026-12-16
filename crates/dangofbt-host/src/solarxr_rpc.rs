@@ -16,7 +16,7 @@ use dangofbt_domain::{
 use dangofbt_engine::{AutoBonePhase, AutoBoneStatusSnapshot};
 use dangofbt_protocol::solarxr::{
     self, AddTrackerStatus, AutoBoneProcessType, BoneMask, BoneRouteData, BoneRoutingSettingsData,
-    ChangeDriverSettingsFallback, DRIVER_EXT_FALLBACK_V1, DRIVER_EXT_POSE_TIME_V1, DataFeedConfig,
+    ChangeDriverSettingsFallback, DRIVER_EXT_FALLBACK_V1, DRIVER_EXT_POSE_TIME_V2, DataFeedConfig,
     DriverExtensions, DriverIncoming, DriverMessage, DriverOutgoing, DriverPoseMeta, DriverRequest,
     DriverSettingsData, FallbackAvailability, FallbackCalibrationTicket,
     FallbackEligibilityUpdateData, FallbackHandReason, FallbackHandState, FallbackHookStatus,
@@ -919,7 +919,7 @@ impl DriverPeer {
                             negotiated = DriverExtensions::dangofbt(
                                 DRIVER_EXT_FALLBACK_V1
                                     | solarxr::DRIVER_EXT_FALLBACK_SHORT_OCCLUSION
-                                    | DRIVER_EXT_POSE_TIME_V1
+                                    | DRIVER_EXT_POSE_TIME_V2
                                     | solarxr::DRIVER_EXT_TRACKER_MODELS_V1
                                     | solarxr::DRIVER_EXT_SKELETAL_HANDS_V1,
                             )
@@ -1145,6 +1145,7 @@ impl DriverPeer {
                     rotation,
                     position,
                     linear_velocity,
+                    linear_acceleration,
                     sample,
                     ..
                 } => {
@@ -1170,7 +1171,7 @@ impl DriverPeer {
                     } else if !state.online {
                         continue;
                     }
-                    let sample = sample.filter(|_| self.negotiated_extensions.has_pose_time_v1());
+                    let sample = sample.filter(|_| self.negotiated_extensions.has_pose_time_v2());
                     let pose_time = match state.clock.observe(
                         sample,
                         captured_at,
@@ -1194,10 +1195,14 @@ impl DriverPeer {
                         .0
                         .as_duration()
                         .saturating_sub(pose_time.0.as_duration());
-                    let accel_mps2 = now.checked_sub(age).and_then(|sample_at| {
+                    let estimated = now.checked_sub(age).and_then(|sample_at| {
                         linear_velocity
                             .and_then(|velocity| state.velocity.observe(sample_at, velocity))
                     });
+                    let accel_mps2 = linear_acceleration
+                        .filter(|axes| axes.iter().all(|v| v.is_finite()))
+                        .map(|[x, y, z]| Vector::new(x, y, z))
+                        .or(estimated);
                     let rot = rotation.and_then(|q| {
                         let base = Rotation::<WorldSpace, WorldSpace>::try_from_xyzw(q).ok()?;
                         let adjusted = base * state.rotation_offset;
@@ -3589,18 +3594,33 @@ mod tests {
                     rotation: Some([0.0, 0.0, 0.0, 1.0]),
                     position: Some([0.0, 1.7, 0.0]),
                     linear_velocity: None,
+                    linear_acceleration: None,
                     angular_velocity: None,
                     sample: None,
                 },
             },
         ]);
         let _ = peer.handle_incoming(&online_pose, &engine, |_| false);
+        let accel_only = solarxr::encode_driver_requests(&[DriverIncoming {
+            tx_id: None,
+            message: DriverRequest::UpdateTrackerPosition {
+                tracker_id: 1,
+                rotation: None,
+                position: None,
+                linear_velocity: None,
+                linear_acceleration: Some([0.5, -1.0, 2.0]),
+                angular_velocity: None,
+                sample: None,
+            },
+        }]);
+        let _ = peer.handle_incoming(&accel_only, &engine, |_| false);
 
         let mut registered_head = false;
         for _ in 0..50 {
             let ov = engine.overview_snapshot();
             if ov.trackers.iter().any(|t| {
                 t.assigned_bone == Some(Bone::Head)
+                    && t.accel_mps2 == Some([0.5, -1.0, 2.0])
                     && t.status
                         == dangofbt_domain::TrackerStatus::Active(dangofbt_domain::ActiveStatus::Ok)
             }) {
@@ -3631,19 +3651,20 @@ mod tests {
         ]);
         let _ = peer.handle_incoming(&offline_then_batt, &engine, |_| false);
 
-        // Velocity-only updates while offline must not wake the disconnected HMD row.
-        let velocity_only = solarxr::encode_driver_requests(&[DriverIncoming {
+        // Motion without a pose must not wake the disconnected HMD row.
+        let motion_only = solarxr::encode_driver_requests(&[DriverIncoming {
             tx_id: None,
             message: DriverRequest::UpdateTrackerPosition {
                 tracker_id: 1,
                 rotation: None,
                 position: None,
                 linear_velocity: Some([0.1, 0.0, 0.0]),
+                linear_acceleration: Some([1.0, 2.0, 3.0]),
                 angular_velocity: None,
                 sample: None,
             },
         }]);
-        let _ = peer.handle_incoming(&velocity_only, &engine, |_| false);
+        let _ = peer.handle_incoming(&motion_only, &engine, |_| false);
 
         let mut stayed_disconnected = false;
         for _ in 0..50 {
