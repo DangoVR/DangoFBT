@@ -787,21 +787,20 @@ impl GpuViewportRenderer {
         self.render(projection, target, Floor::Radial([x, z]), frame)
     }
 
-    /// Renders the calibration mesh on transparent black. RGB is straight sRGB, including
-    /// pixels with partial coverage at antialiased edges.
+    /// Encodes the calibration mesh on transparent black without the desktop floor.
     ///
     /// # Errors
-    /// Returns an error if the target cannot be allocated or read back from the device.
-    pub fn render_guide_rgba_into(
+    /// Returns an error if the output does not match the host format or target size.
+    pub fn encode_guide_to_view(
         &mut self,
         motion: crate::guide::GuideMotion,
         phase: f32,
         camera: &OrbitCamera,
         target: ViewportTargetSpec,
-        frame: &mut RgbaFrame,
+        output: &wgpu::TextureView,
+        encoder: &mut wgpu::CommandEncoder,
     ) -> Result<(), String> {
-        self.clear_pending_readback();
-        if !self.prepare(target, frame)? {
+        if !self.prepare_view(target, output)? {
             return Ok(());
         }
         self.encode_skeleton_scene(
@@ -811,7 +810,8 @@ impl GpuViewportRenderer {
             camera.position(),
         );
         let projection = camera.view_projection_matrix(target.width as f32 / target.height as f32);
-        self.render(projection, target, Floor::None, frame)
+        self.encode_view(projection, target, Floor::None, output, encoder);
+        Ok(())
     }
 
     /// Encodes a skeleton into the host's single-sample output. The host submits and polls.
@@ -2127,24 +2127,37 @@ mod tests {
 
     #[test]
     fn guide_leaves_the_floor_beside_the_model_transparent() {
-        let mut renderer = headless();
-        let mut frame = RgbaFrame::default();
+        let host = headless();
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let mut renderer =
+            GpuViewportRenderer::from_host(host.device(), host.queue(), format).unwrap();
         let camera = OrbitCamera::new_guide(crate::camera::GuideView::ThreeQuarter);
         let target = ViewportTargetSpec {
             width: 192,
             height: 128,
-            scale_factor: 1.0,
+            scale_factor: 2.0,
         };
+        let output = texture(
+            host.device(),
+            "test guide output",
+            extent(target.width, target.height),
+            1,
+            format,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        );
+        let mut encoder = host.device().create_command_encoder(&Default::default());
         renderer
-            .render_guide_rgba_into(
+            .encode_guide_to_view(
                 crate::guide::GuideMotion::Stand,
                 0.0,
                 &camera,
                 target,
-                &mut frame,
+                &output.create_view(&Default::default()),
+                &mut encoder,
             )
             .expect("draw guide");
-        let pixels = frame.pixels.as_chunks::<4>().0;
+        let frame = read_host_pixels(&host, encoder, &output);
+        let pixels = frame.as_chunks::<4>().0;
         assert!(pixels.iter().any(|pixel| pixel[3] == 255));
         for row in pixels.chunks_exact(target.width as usize) {
             assert!(row[..48].iter().all(|pixel| *pixel == [0; 4]));

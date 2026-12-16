@@ -4,18 +4,10 @@
 mod demonstration;
 #[cfg(any(windows, target_os = "linux", test))]
 mod feed;
-#[cfg(windows)]
-mod guide;
-#[cfg(target_os = "linux")]
-mod linux_render;
-#[cfg(any(windows, target_os = "linux", test))]
-mod pointer;
-#[cfg(windows)]
-mod render;
+#[cfg(any(windows, target_os = "linux"))]
+mod panel;
 #[cfg(any(windows, target_os = "linux"))]
 mod steamvr;
-#[cfg(target_os = "linux")]
-use linux_render as render;
 
 #[cfg(any(windows, target_os = "linux"))]
 use std::io::{self, BufReader, IsTerminal, Write};
@@ -108,10 +100,15 @@ fn send(event: &impl serde::Serialize) -> Result<(), String> {
 }
 
 #[cfg(any(windows, target_os = "linux"))]
-struct Canvas {
-    renderer: render::Renderer,
-    scene: render::Scene,
-    slot: usize,
+fn controls_changed(old: &Update, new: &Update) -> bool {
+    let (a, b) = (&old.panel, &new.panel);
+    old.attempt != new.attempt
+        || a.buttons != b.buttons
+        || a.tools != b.tools
+        || a.motion != b.motion
+        || a.placement != b.placement
+        || a.surface != b.surface
+        || a.menu.is_some() != b.menu.is_some()
 }
 
 #[cfg(any(windows, target_os = "linux"))]
@@ -126,11 +123,7 @@ fn present(
         update.panel.placement,
         dashboard,
     )?;
-    #[cfg(windows)]
-    let adapter = overlay.adapter_index()?;
-    #[cfg(target_os = "linux")]
-    let adapter = 0;
-    let mut canvas: Option<Canvas> = None;
+    let mut view: Option<panel::PanelView> = None;
     let mut tab_open = false;
     let mut unavailable = update.panel.surface != Surface::Dashboard && !overlay.has_input();
     let mut started = Instant::now();
@@ -145,16 +138,14 @@ fn present(
     #[cfg(target_os = "linux")]
     let autoplay = true;
     let mut animate = autoplay;
-    let mut pointer = openvr_overlay::Pointer::default();
-    let mut previous = None;
+    let mut displayed = None;
     let mut focus_cancel_sent = false;
-    let mut hovered = None;
     while !overlay.quit_requested() {
         let now = Instant::now();
         let toggle =
             (dashboard || update.panel.controls().next().is_some()) && overlay.poll_input();
-        let visible = dashboard && overlay.dashboard_visible();
-        let open = visible && overlay.dashboard_active();
+        let visible = overlay.dashboard_visible();
+        let open = dashboard && visible && overlay.dashboard_active();
         let mouse = if visible || tab_open {
             overlay.dashboard_ray(open)
         } else {
@@ -162,9 +153,10 @@ fn present(
         };
         if let Some(event) = dashboard_event(tab_open, open, visible) {
             tab_open = open;
-            pointer = openvr_overlay::Pointer::default();
-            hovered = None;
-            previous = None;
+            displayed = None;
+            if let Some(view) = &mut view {
+                view.surface.cancel_input();
+            }
             send(&event)?;
         }
         if dashboard && toggle && !visible {
@@ -179,23 +171,21 @@ fn present(
                 (value.revision != update.revision).then(|| value.clone())
             };
             if let Some(next) = next {
-                if next.panel.buttons != update.panel.buttons
-                    || next.panel.tools != update.panel.tools
-                    || next.panel.motion != update.panel.motion
-                    || next.panel.placement != update.panel.placement
-                    || next.panel.surface != update.panel.surface
-                    || next.panel.menu.is_some() != update.panel.menu.is_some()
-                {
-                    pointer = openvr_overlay::Pointer::default();
-                    hovered = None;
+                if controls_changed(&update, &next) {
+                    displayed = None;
+                    if let Some(view) = &mut view {
+                        view.surface.cancel_input();
+                    }
                 }
-                if next.panel.motion != update.panel.motion {
+                if next.panel.motion != update.panel.motion || next.attempt != update.attempt {
                     started = now;
                     animate = autoplay;
                 }
                 if next.panel.surface != update.panel.surface {
                     overlay.hide();
-                    previous = None;
+                    if let Some(view) = &mut view {
+                        view.surface.suspend();
+                    }
                     last_input = now;
                     unavailable = next.panel.surface != Surface::Dashboard && !overlay.has_input();
                 }
@@ -219,13 +209,10 @@ fn present(
         }
         let panel = &update.panel;
         let in_tab = dashboard && panel.surface == Surface::Dashboard;
-        if dashboard && !panel_visible(panel, tab_open, visible) {
-            if canvas.is_some() {
+        if live.is_some() && !panel_visible(panel, tab_open, visible) {
+            if view.take().is_some() {
                 overlay.hide();
-                canvas = None;
-                previous = None;
-                pointer = openvr_overlay::Pointer::default();
-                hovered = None;
+                displayed = None;
             }
             if !in_tab
                 && !focus_cancel_sent
@@ -242,14 +229,17 @@ fn present(
             continue;
         }
         let interactive = panel.controls().next().is_some();
-        let mut cursor = pointer::Cursor::default();
-        if previous.is_some() && interactive {
+        let view = match &mut view {
+            Some(view) => view,
+            None => view.insert(panel::PanelView::open(&panel.locale)?),
+        };
+        if displayed.is_some() && interactive {
             let rays = if in_tab {
                 Some([mouse, None])
             } else {
-                overlay.pointers(|uv| pointer::hit(panel, uv))
+                overlay.pointers(|uv| view.surface.hit(uv))
             };
-            let hands = rays.unwrap_or_default();
+            let mut hands = rays.unwrap_or_default();
             if hands.iter().any(Option::is_some) {
                 last_input = now;
             }
@@ -258,95 +248,87 @@ fn present(
                     || now.duration_since(last_input) >= Duration::from_millis(500));
             if missing != unavailable {
                 unavailable = missing;
-                pointer = openvr_overlay::Pointer::default();
+                view.surface.cancel_input();
             }
-            let (tips, click) = pointer::sample(&mut pointer, hands, panel);
-            cursor = tips;
-            if in_tab {
-                // SteamVR already draws the pointing ray and its tip.
-                cursor.points = [None; 2];
-            } else if panel.motion.is_none() && panel.tools.is_empty() {
-                cursor.points = tips
-                    .points
-                    .map(|point| point.filter(|&[_, y]| y >= pointer::HEADROOM));
-            }
-            let target = tips.hand.zip(tips.hover);
-            if (click.is_some() || target != hovered)
-                && let Some(hand) = if in_tab {
-                    tips.hand.and_then(|_| overlay.dashboard_hand())
-                } else {
-                    tips.hand
-                }
+            if (rays.is_none() || unavailable)
+                && !focus_cancel_sent
+                && let Some(action) = panel.cancel_on_blur.as_ref()
             {
-                overlay.pulse(hand, click.is_some());
-            }
-            hovered = target;
-            let action = if (rays.is_none() || unavailable) && !focus_cancel_sent {
                 focus_cancel_sent = true;
-                panel.cancel_on_blur.as_ref()
-            } else {
-                click
-                    .and_then(|i| panel.controls().nth(i))
-                    .map(|button| &button.action)
-            };
-            if let Some(action) = action {
-                if panel.replay.as_ref() == Some(action) {
-                    started = now;
-                    animate = true;
-                    continue;
-                }
                 send(&Click {
                     attempt: update.attempt,
                     revision: update.revision,
                     action,
                 })?;
-                if live.is_none() {
-                    break;
+            }
+            if !unavailable {
+                if !in_tab
+                    && panel.motion.is_none()
+                    && panel.tools.is_empty()
+                    && panel.menu.is_none()
+                {
+                    for ray in hands.iter_mut().flatten() {
+                        ray.point = ray.point.filter(|[_, v]| {
+                            *v * steamvr::HEIGHT as f32 >= steamvr::HEADROOM as f32
+                        });
+                    }
+                }
+                if let Some((hand, clicked)) = view.surface.point(hands, !in_tab)
+                    && let Some(hand) = if in_tab {
+                        overlay.dashboard_hand()
+                    } else {
+                        Some(hand)
+                    }
+                {
+                    overlay.pulse(hand, clicked);
                 }
             }
+        }
+
+        let key = (update.revision, unavailable);
+        if displayed != Some(key) {
+            view.update(&visible_panel(panel, unavailable))?;
         }
         let playing = playback(
             panel.motion,
             now.saturating_duration_since(started),
             animate,
         );
-        let pose = playing.unwrap_or(0.5);
-        let frame = (update.revision, pose, cursor, unavailable);
-        if previous != Some(frame) {
-            let view = match &mut canvas {
-                None => {
-                    let mut renderer = render::Renderer::new(adapter)?;
-                    let scene = renderer.prepare(&visible_panel(panel, unavailable))?;
-                    canvas.insert(Canvas {
-                        renderer,
-                        scene,
-                        slot: 0,
-                    })
-                }
-                Some(view) => {
-                    if previous.is_none_or(|(revision, _, _, hint)| {
-                        revision != update.revision || hint != unavailable
-                    }) {
-                        view.scene = view.renderer.prepare(&visible_panel(panel, unavailable))?;
-                    }
-                    view
-                }
-            };
-            let texture = view.renderer.draw(&view.scene, view.slot, pose, cursor)?;
-            // Device, model or font initialization can outlast a cue or cancellation.
-            if let Some(feed) = &live {
-                let guard = feed.lock().expect("overlay input lock");
-                if guard
+        view.guide.set(panel.motion, playing.unwrap_or(0.5))?;
+        // A cold device, font or model load can outlast the prompt.
+        let mut stale = false;
+        view.surface.submit_if(&mut overlay, in_tab, || {
+            stale = live.as_ref().is_some_and(|feed| {
+                feed.lock()
+                    .expect("overlay input lock")
                     .as_ref()
                     .and_then(|f| f.latest(Instant::now()))
                     .is_none_or(|u| u.revision != update.revision)
-                {
-                    continue;
-                }
+            });
+            !stale
+        })?;
+        if stale {
+            view.discard_input();
+            displayed = None;
+            continue;
+        }
+        displayed = Some(key);
+        if let Some(action) = view.selection(panel)
+            && !unavailable
+        {
+            if panel.replay.as_ref() == Some(&action) {
+                started = Instant::now();
+                animate = true;
+                continue;
             }
-            overlay.submit(texture, in_tab)?;
-            view.slot = (view.slot + 1) % 3;
-            previous = Some(frame);
+            send(&Click {
+                attempt: update.attempt,
+                revision: update.revision,
+                action,
+            })?;
+            if live.is_none() {
+                break;
+            }
         }
         let poll = if interactive {
             16
@@ -355,7 +337,12 @@ fn present(
         } else {
             100
         };
-        std::thread::park_timeout(Duration::from_millis(poll).saturating_sub(now.elapsed()));
+        let until = now + Duration::from_millis(poll);
+        let wake = view
+            .surface
+            .deadline()
+            .map_or(until, |next| next.min(until));
+        std::thread::park_timeout(wake.saturating_duration_since(Instant::now()));
     }
     Ok(())
 }
@@ -363,8 +350,6 @@ fn present(
 #[cfg(any(windows, target_os = "linux"))]
 fn run() -> Result<(), String> {
     use std::ffi::OsString;
-    #[cfg(target_os = "linux")]
-    render::register_fonts()?;
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let centered = args.first().is_some_and(|arg| arg == "--centered");
     let dashboard = args.first().is_some_and(|arg| arg == "--dashboard");
@@ -384,17 +369,8 @@ fn run() -> Result<(), String> {
     };
     match args {
         [mode, path, rest @ ..] if mode == "--preview" => {
-            let mut renderer = render::Renderer::new(0)?;
-            let scene = renderer.prepare(&example(rest)?)?;
-            let image = renderer.draw(&scene, 0, 0.5, pointer::Cursor::default())?;
-            #[cfg(windows)]
-            {
-                renderer.save_preview(&image, path.as_ref())
-            }
-            #[cfg(target_os = "linux")]
-            {
-                render::save_preview(image, path.as_ref())
-            }
+            let panel = example(rest)?;
+            panel::PanelView::open(&panel.locale)?.preview(&panel, path.as_ref())
         }
         [mode, rest @ ..] if mode == "--show" => {
             let update = Update {

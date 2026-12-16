@@ -1,0 +1,23 @@
+{
+  "name": "dangofbt-overlay",
+  "cssVars": {
+    "light": {
+      "background": "#21252B",
+      "foreground": "#FFF9F2",
+      "primary": "#36D9D9",
+      "primary-foreground": "#10191C",
+      "secondary": "#39414A",
+      "border": "#FFF9F22E",
+      "scrim": "#21252BC0"
+    },
+    "dark": {
+      "background": "#21252B",
+      "foreground": "#FFF9F2",
+      "primary": "#36D9D9",
+      "primary-foreground": "#10191C",
+      "secondary": "#39414A",
+      "border": "#FFF9F22E",
+      "scrim": "#21252BC0"
+    }
+  }
+}

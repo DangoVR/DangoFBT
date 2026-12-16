@@ -1,7 +1,9 @@
 use dangofbt_overlay::Placement;
 use openvr_overlay::{Config, DashboardConfig, Geometry, InputConfig, Overlay};
 
-use crate::pointer::{HEADROOM, HEIGHT, WIDTH};
+pub(super) const WIDTH: u32 = 1600;
+pub(super) const HEIGHT: u32 = 860;
+pub(super) const HEADROOM: u32 = 360;
 
 pub(super) fn geometry(centered: bool, placement: Placement) -> Geometry {
     let placement = placement.bounded();
@@ -21,17 +23,21 @@ pub(super) fn geometry(centered: bool, placement: Placement) -> Geometry {
     }
 }
 
+pub(super) fn resources() -> Result<std::path::PathBuf, String> {
+    if let Some(dir) = std::env::var_os("DANGOFBT_OVERLAY_RESOURCES") {
+        return Ok(dir.into());
+    }
+    let mut path = std::env::current_exe().map_err(|e| e.to_string())?;
+    path.pop();
+    Ok(path)
+}
+
 pub(super) fn connect(
     centered: bool,
     placement: Placement,
     dashboard: bool,
 ) -> Result<Overlay, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let resources = exe.parent().expect("absolute executable path");
-    #[cfg(target_os = "linux")]
-    let shared = std::env::var_os("DANGOFBT_OVERLAY_RESOURCES").map(std::path::PathBuf::from);
-    #[cfg(target_os = "linux")]
-    let resources = shared.as_deref().unwrap_or(resources);
+    let resources = resources()?;
     let manifest = resources.join("dashboard.vrmanifest");
     let icon = resources.join("dango-dashboard.png");
     let actions = resources.join("input/actions.json");
@@ -54,7 +60,7 @@ pub(super) fn connect(
             set: c"/actions/guided",
             aim: c"/actions/guided/in/aim",
             click: c"/actions/guided/in/click",
-            menu: Some(c"/actions/guided/in/menu"),
+            menu: dashboard.then_some(c"/actions/guided/in/menu"),
             haptic: Some(c"/actions/guided/out/haptic"),
         }),
     };
@@ -65,7 +71,7 @@ pub(super) fn connect(
 mod tests {
     use super::*;
     use dangofbt_overlay::{Button, Panel};
-    use openvr_overlay::{Pointer, Ray};
+    use openvr_overlay::Hit;
 
     // Facing world -X with a translated tracking origin.
     const HEAD: [[f32; 4]; 3] = [
@@ -75,6 +81,7 @@ mod tests {
     ];
 
     #[test]
+    #[ignore = "requires the NSH CLI to build the panel"]
     fn centered_panel_tracks_the_gaze_axis_and_trigger() {
         let panel = geometry(true, Placement::default());
         let [u, v] = panel.project(&HEAD, &HEAD).unwrap();
@@ -90,9 +97,8 @@ mod tests {
             }],
             ..Panel::default()
         };
-        let [left, top, right, bottom] = crate::pointer::controls(&controls).next().unwrap().1;
-        assert!((left..right).contains(&(u * WIDTH as f32)));
-        assert!((top..bottom).contains(&(v * HEIGHT as f32)));
+        let view = crate::panel::tests::mounted(&controls);
+        assert_eq!(view.surface.hit([u, v]), Hit::Control);
     }
 
     #[test]
@@ -132,6 +138,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires the NSH CLI to build the panel"]
     fn original_lower_right_aim_still_clicks_exit() {
         let geometry = geometry(false, Placement::default());
         let mut tip = HEAD;
@@ -152,12 +159,11 @@ mod tests {
             buttons: buttons.into(),
             ..Panel::default()
         };
-        let mut pointer = Pointer::default();
-        let mut sample =
-            |down| crate::pointer::sample(&mut pointer, [Some(Ray { point, down }), None], &panel);
-        sample(false);
-        sample(true);
-        assert_eq!(sample(false).1, Some(2));
+        let mut view = crate::panel::tests::mounted(&panel);
+        assert_eq!(
+            crate::panel::tests::click(&mut view, &panel, [u, v]).as_deref(),
+            Some("exit")
+        );
 
         tip[0][2] = -1.0;
         assert!(geometry.project(&HEAD, &tip).is_none());

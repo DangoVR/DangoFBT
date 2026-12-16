@@ -8,36 +8,32 @@ license.workspace = true
 [[bin]]
 name = "dangofbt-overlay"
 path = "src/main.rs"
+required-features = ["panel"]
+
+[features]
+default = ["panel"]
+panel = [
+    "dep:openvr-overlay", "dep:serde_json", "dep:dangofbt-viewport",
+    "dep:nsh-overlay", "dep:nsh-base", "dep:nsh-core", "dep:nsh-gpu",
+    "dep:tiny-skia", "dep:image-webp", "dep:windows",
+]
 
 [lints]
 workspace = true
 
 [dependencies]
-openvr-overlay = { path = "../openvr-overlay" }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", optional = true }
+openvr-overlay = { path = "../openvr-overlay", optional = true }
 
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
-png = "0.18"
-image-webp = "0.2.5"
-
-[target.'cfg(target_os = "linux")'.dependencies]
-dangofbt-viewport = { path = "../dangofbt-viewport", features = ["gpu"] }
-pangocairo = "0.22"
+dangofbt-viewport = { path = "../dangofbt-viewport", features = ["gpu"], optional = true }
+nsh-overlay = { path = "../nsh-overlay", optional = true }
+nsh-base = { git = "https://github.com/longbridge/nsh", rev = "ec27ee3d9a221604c786222ef70927fd26f02ac0", default-features = false, optional = true }
+nsh-core = { git = "https://github.com/longbridge/nsh", rev = "ec27ee3d9a221604c786222ef70927fd26f02ac0", optional = true }
+nsh-gpu = { git = "https://github.com/longbridge/nsh", rev = "ec27ee3d9a221604c786222ef70927fd26f02ac0", optional = true }
+tiny-skia = { version = "0.12", optional = true }
+image-webp = { version = "0.2.5", optional = true }
 
 [target.'cfg(windows)'.dependencies]
-dangofbt-viewport = { path = "../dangofbt-viewport" }
-gltf = { version = "1.4", default-features = false, features = ["names", "utils"] }
-windows-numerics = { version = "0.3", default-features = false }
-windows = { version = "0.62", default-features = false, features = [
-    "Win32_Foundation",
-    "Win32_Graphics_Direct2D",
-    "Win32_Graphics_Direct2D_Common",
-    "Win32_Graphics_Direct3D",
-    "Win32_Graphics_Direct3D_Fxc",
-    "Win32_Graphics_Direct3D11",
-    "Win32_Graphics_DirectWrite",
-    "Win32_Graphics_Dxgi",
-    "Win32_Graphics_Dxgi_Common",
-    "Win32_UI_WindowsAndMessaging",
-] }
+windows = { version = "0.62", default-features = false, optional = true, features = ["Win32_UI_WindowsAndMessaging"] }

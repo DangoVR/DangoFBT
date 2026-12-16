@@ -1,0 +1,8 @@
+{
+  "name": "DangoFBT Overlay",
+  "id": "dev.dangovr.dangofbt.overlay",
+  "theme": "theme.json",
+  "capabilities": {
+    "host": ["press"]
+  }
+}

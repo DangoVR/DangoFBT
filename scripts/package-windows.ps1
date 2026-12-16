@@ -97,6 +97,18 @@ if (-not (Test-Path -LiteralPath $appDir -PathType Container)) {
     throw "Missing staged Windows app directory: $appDir"
 }
 
+Write-Host "`n== build SteamVR overlay UI" -ForegroundColor Cyan
+$overlayOut = Join-Path $env:TEMP ("dangofbt-overlay-" + [Guid]::NewGuid().ToString("N"))
+try {
+    & $NshExe build crates\dangofbt-overlay\ui --out $overlayOut
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    $bundle = Get-Item -LiteralPath (Join-Path $overlayOut "bundle.js")
+    if (-not $bundle.Length) { throw "Empty SteamVR overlay bundle: $bundle" }
+    Copy-Item -LiteralPath $bundle.FullName -Destination (Join-Path $appDir "overlay.js") -Force
+} finally {
+    if (Test-Path -LiteralPath $overlayOut) { Remove-Item -LiteralPath $overlayOut -Recurse -Force }
+}
+
 Write-Host "`n== stage SteamVR overlay, tools, and $bundledDriverId OpenVR driver into $appDir" -ForegroundColor Cyan
 Copy-Item -LiteralPath $overlayBin -Destination $appDir -Force
 Copy-Item -LiteralPath "crates\dangofbt-overlay\resources\dashboard.vrmanifest" -Destination $appDir -Force

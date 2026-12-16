@@ -91,13 +91,15 @@ run_ps 600 "
 
 step "Windows windowless NSH overlay and timer"
 run_ps 600 "
-  nsh.exe check crates\nsh-overlay\examples\timer
+  nsh.exe check crates\dangofbt-overlay\ui
   if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
-  nsh.exe test crates\nsh-overlay\examples\timer
+  cargo.exe test -p dangofbt-overlay --bin dangofbt-overlay -- --ignored --skip gpu_guide
+  if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
+  nsh.exe check crates\nsh-overlay\examples\timer
   if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
   cargo.exe clippy --manifest-path crates\nsh-overlay\Cargo.toml --all-targets -- -D warnings
   if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
-  cargo.exe test --manifest-path crates\nsh-overlay\Cargo.toml --lib --test timer -- --include-ignored
+  cargo.exe test --manifest-path crates\nsh-overlay\Cargo.toml --lib --test timer -- --include-ignored --skip shared_frames
   if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
 "
 

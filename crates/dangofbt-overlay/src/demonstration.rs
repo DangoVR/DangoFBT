@@ -1,79 +1,177 @@
-use dangofbt_overlay::{HeightPose, Motion};
+use std::sync::{Arc, Mutex};
+
+use dangofbt_overlay::Motion;
 use dangofbt_viewport::camera::{GuideView, OrbitCamera};
+use dangofbt_viewport::frame::ViewportTargetSpec;
+use dangofbt_viewport::gpu_renderer::GpuViewportRenderer;
 use dangofbt_viewport::guide::GuideMotion;
+use nsh_core::element::Registry;
+use nsh_gpu::{GpuContext, GpuFrame, GpuRegistry, GpuRenderer, GpuWaker};
+use tiny_skia::Pixmap;
 
-use crate::pointer::GUIDE_RIGHT;
-
-pub(super) const SIDE: u32 = 720;
-pub(super) const LEFT: f32 = (12.0 + GUIDE_RIGHT - SIDE as f32) * 0.5;
-pub(super) const TOP: f32 = 36.0;
-
-pub(super) fn camera() -> OrbitCamera {
-    OrbitCamera::new_guide(GuideView::ThreeQuarter)
+#[derive(Default)]
+struct State {
+    pose: Option<(GuideMotion, f32)>,
+    waker: Option<GpuWaker>,
+    error: Option<String>,
 }
 
-pub(super) enum Visual {
-    Rig(GuideMotion),
-    Pose {
-        #[cfg(windows)]
-        pose: HeightPose,
-        width: u32,
-        height: u32,
-        pixels: Vec<u8>,
-    },
-}
+pub(super) struct Guide(Arc<Mutex<State>>);
 
-impl Visual {
-    pub(super) fn prepare(motion: Motion) -> Result<Self, String> {
-        Ok(Self::Rig(match motion {
-            Motion::Stand => GuideMotion::Stand,
-            Motion::Step => GuideMotion::Step,
-            Motion::Bend => GuideMotion::Bend,
-            Motion::ReachLeft => GuideMotion::ReachLeft,
-            Motion::ReachRight => GuideMotion::ReachRight,
-            Motion::Heels => GuideMotion::Heels,
-            Motion::Arms => GuideMotion::Arms,
-            Motion::Lean => GuideMotion::Lean,
-            Motion::Height(pose) => return Self::pose(pose),
-        }))
+impl Guide {
+    pub(super) fn install(registry: &mut Registry) -> Self {
+        let state = Arc::new(Mutex::new(State::default()));
+        let guide = Self(Arc::clone(&state));
+        registry.gpu_renderer("dangofbt/guide", move || Renderer {
+            state: Arc::clone(&state),
+            camera: OrbitCamera::new_guide(GuideView::ThreeQuarter),
+            gpu: None,
+        });
+        guide
     }
 
-    fn pose(pose: HeightPose) -> Result<Self, String> {
-        let bytes: &[u8] = match pose {
-            HeightPose::TouchFloor => {
-                include_bytes!("../../../assets/images/user-height/touch-floor.webp")
-            }
-            HeightPose::PointDown => {
-                include_bytes!("../../../assets/images/user-height/controller-ok.webp")
-            }
-            HeightPose::StandTall => {
-                include_bytes!("../../../assets/images/user-height/stand-still.webp")
-            }
-            HeightPose::LookForward => {
-                include_bytes!("../../../assets/images/user-height/look-forward-ok.webp")
-            }
-        };
-        let mut decoder =
-            image_webp::WebPDecoder::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
-        let (width, height) = decoder.dimensions();
-        let mut pixels = vec![0; width as usize * height as usize * 4];
-        decoder.read_image(&mut pixels).map_err(|e| e.to_string())?;
-        for pixel in pixels.as_chunks_mut::<4>().0 {
-            *pixel = premultiply(*pixel);
-            #[cfg(windows)]
-            pixel.swap(0, 2);
+    pub(super) fn set(&self, motion: Option<Motion>, phase: f32) -> Result<(), String> {
+        let pose = motion.and_then(|motion| {
+            let rig = match motion {
+                Motion::Stand => return Some((GuideMotion::Stand, 0.0)),
+                Motion::Step => GuideMotion::Step,
+                Motion::Bend => GuideMotion::Bend,
+                Motion::ReachLeft => GuideMotion::ReachLeft,
+                Motion::ReachRight => GuideMotion::ReachRight,
+                Motion::Heels => GuideMotion::Heels,
+                Motion::Arms => GuideMotion::Arms,
+                Motion::Lean => GuideMotion::Lean,
+                Motion::Height(_) => return None,
+            };
+            Some((rig, phase))
+        });
+        let mut state = self.0.lock().unwrap();
+        if let Some(error) = state.error.take() {
+            return Err(error);
         }
-        Ok(Self::Pose {
-            #[cfg(windows)]
-            pose,
-            width,
-            height,
-            pixels,
-        })
+        if state.pose != pose {
+            state.pose = pose;
+            if pose.is_some()
+                && let Some(waker) = state.waker.clone()
+            {
+                drop(state);
+                waker.wake();
+            }
+        }
+        Ok(())
     }
 }
 
-pub(super) fn premultiply([r, g, b, a]: [u8; 4]) -> [u8; 4] {
-    let scale = |c: u8| ((u16::from(c) * u16::from(a) + 127) / 255) as u8;
-    [scale(r), scale(g), scale(b), a]
+struct Renderer {
+    state: Arc<Mutex<State>>,
+    camera: OrbitCamera,
+    gpu: Option<(nsh_gpu::wgpu::TextureFormat, GpuViewportRenderer)>,
+}
+
+impl GpuRenderer for Renderer {
+    fn prepare(&mut self, cx: &GpuContext<'_>) {
+        self.gpu = None;
+        self.state.lock().unwrap().waker = Some(cx.waker());
+    }
+
+    fn render(&mut self, frame: &mut GpuFrame<'_>) {
+        let pose = self.state.lock().unwrap().pose;
+        if let Some((motion, phase)) = pose
+            && let Err(error) = self.encode(frame, motion, phase)
+        {
+            self.state.lock().unwrap().error = Some(error);
+        }
+    }
+}
+
+impl Renderer {
+    fn encode(
+        &mut self,
+        frame: &mut GpuFrame<'_>,
+        motion: GuideMotion,
+        phase: f32,
+    ) -> Result<(), String> {
+        // Shared DX12 targets are BGRA. A fallback on a different adapter can switch to RGBA.
+        let format = frame.format();
+        if self
+            .gpu
+            .as_ref()
+            .is_none_or(|(previous, _)| *previous != format)
+        {
+            let gpu = GpuViewportRenderer::from_host(frame.device(), frame.queue(), format)?;
+            self.gpu = Some((format, gpu));
+        }
+        let (_, gpu) = self.gpu.as_mut().unwrap();
+        let target = ViewportTargetSpec {
+            width: frame.width(),
+            height: frame.height(),
+            scale_factor: frame.scale(),
+        };
+        let output = frame.target().clone();
+        gpu.encode_guide_to_view(
+            motion,
+            phase,
+            &self.camera,
+            target,
+            &output,
+            frame.encoder(),
+        )
+    }
+}
+
+pub(super) fn image(uri: &str) -> Result<Pixmap, String> {
+    let bytes: &[u8] = match uri {
+        "asset:/height/TouchFloor" => {
+            include_bytes!("../../../assets/images/user-height/touch-floor.webp")
+        }
+        "asset:/height/PointDown" => {
+            include_bytes!("../../../assets/images/user-height/controller-ok.webp")
+        }
+        "asset:/height/StandTall" => {
+            include_bytes!("../../../assets/images/user-height/stand-still.webp")
+        }
+        "asset:/height/LookForward" => {
+            include_bytes!("../../../assets/images/user-height/look-forward-ok.webp")
+        }
+        _ => return Err(format!("unknown height illustration: {uri}")),
+    };
+    let mut decoder =
+        image_webp::WebPDecoder::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    let (width, height) = decoder.dimensions();
+    let mut pixmap =
+        Pixmap::new(width, height).ok_or_else(|| format!("invalid illustration size: {uri}"))?;
+    decoder
+        .read_image(pixmap.data_mut())
+        .map_err(|e| e.to_string())?;
+    for [r, g, b, a] in pixmap.data_mut().as_chunks_mut::<4>().0 {
+        let scale = |c: u8| ((u16::from(c) * u16::from(*a) + 127) / 255) as u8;
+        *r = scale(*r);
+        *g = scale(*g);
+        *b = scale(*b);
+    }
+    Ok(pixmap)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn height_illustrations_show_distinct_premultiplied_poses() {
+        let mut previous = None;
+        for pose in ["TouchFloor", "PointDown", "StandTall", "LookForward"] {
+            let pixmap = image(&format!("asset:/height/{pose}")).unwrap();
+            let pixels = pixmap.data().as_chunks::<4>().0;
+            assert!(
+                pixels.iter().filter(|p| p[3] == 255).count() > 1000,
+                "missing {pose}"
+            );
+            assert!(pixels.iter().all(|p| p[..3].iter().all(|&c| c <= p[3])));
+            assert!(
+                previous.as_ref().map(Pixmap::data) != Some(pixmap.data()),
+                "{pose} repeated the previous illustration"
+            );
+            previous = Some(pixmap);
+        }
+    }
 }
