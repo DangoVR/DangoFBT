@@ -14,6 +14,7 @@ workspace = true
 [dependencies]
 dangofbt-domain = { workspace = true }
 dangofbt-protocol = { workspace = true }
+serde_json = "1"
 
 [dev-dependencies]
 dangofbt-host = { path = "../dangofbt-host" }

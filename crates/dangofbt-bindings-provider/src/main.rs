@@ -223,6 +223,12 @@ fn main() -> ExitCode {
         }
     };
 
+    let app_manifest = manifest_path.with_file_name("manifest.vrmanifest");
+    if let Err(err) = backend.register_input_app(&app_manifest) {
+        log_warn(&format!(
+            "SteamVR could not load the DangoFBT name and icon: {err}"
+        ));
+    }
     if let Err(err) = backend.set_action_manifest_path(&manifest_path) {
         log_error(&err);
         return ExitCode::from(1);

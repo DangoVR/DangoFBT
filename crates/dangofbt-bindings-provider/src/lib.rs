@@ -30,11 +30,26 @@ const PAUSE_QUERY_TIMEOUT: Duration = Duration::from_millis(500);
 const MAX_EVENTS_PER_STEP: usize = 64;
 
 const MANIFEST_VRMANIFEST: &str = include_str!("../resources/manifest.vrmanifest");
-const ACTION_MANIFEST_JSON: &str = include_str!("../resources/action_manifest.json");
-const GENERIC_JSON: &str = include_str!("../resources/generic.json");
-const OCULUS_TOUCH_JSON: &str = include_str!("../resources/oculus_touch.json");
-const KNUCKLES_JSON: &str = include_str!("../resources/knuckles.json");
-const VIVE_CONTROLLER_JSON: &str = include_str!("../resources/vive_controller.json");
+const RESOURCES: &[(&str, &[u8])] = &[
+    ("bindings.png", include_bytes!("../resources/bindings.png")),
+    ("generic.json", include_bytes!("../resources/generic.json")),
+    (
+        "oculus_touch.json",
+        include_bytes!("../resources/oculus_touch.json"),
+    ),
+    (
+        "knuckles.json",
+        include_bytes!("../resources/knuckles.json"),
+    ),
+    (
+        "vive_controller.json",
+        include_bytes!("../resources/vive_controller.json"),
+    ),
+    (
+        "action_manifest.json",
+        include_bytes!("../resources/action_manifest.json"),
+    ),
+];
 
 /// The five SteamVR utility actions supported by the bindings provider.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -119,27 +134,41 @@ pub enum StepOutcome {
     Quit,
 }
 
-/// Materializes the embedded `.vrmanifest`, `action_manifest.json`, and controller profiles
-/// into `dir` and returns the canonicalized path to `action_manifest.json`.
-pub fn materialize_resources(dir: &Path) -> std::io::Result<PathBuf> {
-    fs::create_dir_all(dir)?;
-    let files = [
-        ("manifest.vrmanifest", MANIFEST_VRMANIFEST),
-        ("action_manifest.json", ACTION_MANIFEST_JSON),
-        ("generic.json", GENERIC_JSON),
-        ("oculus_touch.json", OCULUS_TOUCH_JSON),
-        ("knuckles.json", KNUCKLES_JSON),
-        ("vive_controller.json", VIVE_CONTROLLER_JSON),
-    ];
-    for (name, contents) in files {
-        let path = dir.join(name);
-        let unchanged = fs::read_to_string(&path).is_ok_and(|existing| existing == contents);
-        if !unchanged {
-            fs::write(&path, contents)?;
+fn steamvr_path(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    if let Some(raw) = path.to_str() {
+        if let Some(share) = raw.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{share}"));
+        }
+        if let Some(drive) = raw.strip_prefix(r"\\?\") {
+            return PathBuf::from(drive);
         }
     }
-    let manifest_path = dir.join("action_manifest.json");
-    manifest_path.canonicalize().or(Ok(manifest_path))
+    path
+}
+
+/// Writes the application manifest, banner and input profiles side by side in `dir`.
+/// Returns the absolute path to `action_manifest.json` for OpenVR.
+pub fn materialize_resources(dir: &Path) -> std::io::Result<PathBuf> {
+    let dir = steamvr_path(std::path::absolute(dir)?);
+    fs::create_dir_all(&dir)?;
+    let mut manifest: serde_json::Value = serde_json::from_str(MANIFEST_VRMANIFEST)?;
+    let binary_key = if cfg!(windows) {
+        "binary_path_windows"
+    } else {
+        "binary_path_linux"
+    };
+    let executable = steamvr_path(std::env::current_exe()?);
+    manifest["applications"][0][binary_key] = serde_json::to_value(executable)?;
+    let manifest = serde_json::to_vec_pretty(&manifest)?;
+    let app = ("manifest.vrmanifest", manifest.as_slice());
+    for (name, contents) in RESOURCES.iter().copied().chain([app]) {
+        let path = dir.join(name);
+        if !fs::read(&path).is_ok_and(|existing| existing == contents) {
+            fs::write(path, contents)?;
+        }
+    }
+    Ok(dir.join("action_manifest.json"))
 }
 
 /// Drives OpenVR polling and dispatches rising-edge actions to the SolarXR RPC transport.

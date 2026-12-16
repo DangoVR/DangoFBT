@@ -3,12 +3,22 @@
     "applications": [
         {
             "app_key": "dev.dangovr.dangofbt.bindings-provider",
+            "launch_type": "binary",
             "is_dashboard_overlay": false,
+            "image_path": "bindings.png",
             "action_manifest_path": "action_manifest.json",
             "strings": {
                 "en_us": {
-                    "name": "DangoFBT Bindings Provider",
-                    "description": "SteamVR Input bindings helper for DangoFBT"
+                    "name": "DangoFBT",
+                    "description": "Bind controller buttons to reset, calibrate, or pause tracking in DangoFBT."
+                },
+                "zh_cn": {
+                    "name": "DangoFBT",
+                    "description": "将 DangoFBT 的重置、校准和暂停追踪功能绑定到控制器按键。"
+                },
+                "zh_tw": {
+                    "name": "DangoFBT",
+                    "description": "將 DangoFBT 的重設、校正和暫停追蹤功能綁定到控制器按鍵。"
                 }
             }
         }

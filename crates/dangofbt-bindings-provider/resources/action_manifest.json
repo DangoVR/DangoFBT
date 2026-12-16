@@ -52,13 +52,256 @@
   ],
   "localization": [
     {
-      "language_tag": "en_us",
-      "/actions/main": "Utility Bindings",
+      "language_tag": "en_US",
+      "/actions/main": "DangoFBT Shortcuts",
       "/actions/main/in/YawReset": "Yaw Reset",
       "/actions/main/in/FullReset": "Full Reset",
       "/actions/main/in/MountingCalibration": "Mounting Calibration",
-      "/actions/main/in/FeetMountingCalibration": "Feet Mounting Calibration",
-      "/actions/main/in/ToggleTracking": "Toggle Tracking"
+      "/actions/main/in/FeetMountingCalibration": "Mounting Calibration (Feet Only)",
+      "/actions/main/in/ToggleTracking": "Pause/Resume Tracking"
+    },
+    {
+      "language_tag": "bg_BG",
+      "/actions/main": "Преки пътища за DangoFBT",
+      "/actions/main/in/YawReset": "Нулиране на посоката",
+      "/actions/main/in/FullReset": "Пълно нулиране",
+      "/actions/main/in/MountingCalibration": "Калибриране на закрепването",
+      "/actions/main/in/FeetMountingCalibration": "Калибриране на закрепването само на стъпалата",
+      "/actions/main/in/ToggleTracking": "Пауза/продължаване на проследяването"
+    },
+    {
+      "language_tag": "cs_CZ",
+      "/actions/main": "Zkratky DangoFBT",
+      "/actions/main/in/YawReset": "Reset směru",
+      "/actions/main/in/FullReset": "Úplný reset",
+      "/actions/main/in/MountingCalibration": "Kalibrace upevnění",
+      "/actions/main/in/FeetMountingCalibration": "Kalibrace upevnění pouze na chodidlech",
+      "/actions/main/in/ToggleTracking": "Pozastavit/obnovit sledování"
+    },
+    {
+      "language_tag": "da_DK",
+      "/actions/main": "Genveje i DangoFBT",
+      "/actions/main/in/YawReset": "Nulstil retning",
+      "/actions/main/in/FullReset": "Fuld nulstilling",
+      "/actions/main/in/MountingCalibration": "Kalibrer montering",
+      "/actions/main/in/FeetMountingCalibration": "Kalibrer montering (kun fødder)",
+      "/actions/main/in/ToggleTracking": "Sæt sporing på pause eller genoptag den"
+    },
+    {
+      "language_tag": "de_DE",
+      "/actions/main": "DangoFBT-Kurzbefehle",
+      "/actions/main/in/YawReset": "Horizontaler Reset",
+      "/actions/main/in/FullReset": "Vollständiger Reset",
+      "/actions/main/in/MountingCalibration": "Befestigung kalibrieren",
+      "/actions/main/in/FeetMountingCalibration": "Befestigung kalibrieren (nur Füße)",
+      "/actions/main/in/ToggleTracking": "Tracking pausieren/fortsetzen"
+    },
+    {
+      "language_tag": "el_GR",
+      "/actions/main": "Συντομεύσεις DangoFBT",
+      "/actions/main/in/YawReset": "Επαναφορά εκτροπής",
+      "/actions/main/in/FullReset": "Πλήρης επαναφορά",
+      "/actions/main/in/MountingCalibration": "Βαθμονόμηση τοποθέτησης",
+      "/actions/main/in/FeetMountingCalibration": "Βαθμονόμηση τοποθέτησης (μόνο πέλματα)",
+      "/actions/main/in/ToggleTracking": "Παύση/συνέχιση παρακολούθησης"
+    },
+    {
+      "language_tag": "es_ES",
+      "/actions/main": "Accesos directos de DangoFBT",
+      "/actions/main/in/YawReset": "Restablecimiento horizontal",
+      "/actions/main/in/FullReset": "Reinicio completo",
+      "/actions/main/in/MountingCalibration": "Calibrar el montaje",
+      "/actions/main/in/FeetMountingCalibration": "Calibrar el montaje (solo pies)",
+      "/actions/main/in/ToggleTracking": "Pausar o reanudar el seguimiento"
+    },
+    {
+      "language_tag": "es_MX",
+      "/actions/main": "Accesos directos de DangoFBT",
+      "/actions/main/in/YawReset": "Reinicio horizontal",
+      "/actions/main/in/FullReset": "Reinicio completo",
+      "/actions/main/in/MountingCalibration": "Calibrar el montaje",
+      "/actions/main/in/FeetMountingCalibration": "Calibrar el montaje (solo pies)",
+      "/actions/main/in/ToggleTracking": "Pausar o reanudar el seguimiento"
+    },
+    {
+      "language_tag": "fi_FI",
+      "/actions/main": "DangoFBT:n pikakomennot",
+      "/actions/main/in/YawReset": "Nollaa suunta",
+      "/actions/main/in/FullReset": "Täysinollaus",
+      "/actions/main/in/MountingCalibration": "Kalibroi kiinnitys",
+      "/actions/main/in/FeetMountingCalibration": "Kalibroi kiinnitys (vain jalkaterät)",
+      "/actions/main/in/ToggleTracking": "Keskeytä seuranta tai jatka sitä"
+    },
+    {
+      "language_tag": "fr_FR",
+      "/actions/main": "Raccourcis DangoFBT",
+      "/actions/main/in/YawReset": "Réinitialisation horizontale",
+      "/actions/main/in/FullReset": "Réinitialisation complète",
+      "/actions/main/in/MountingCalibration": "Étalonner l’alignement",
+      "/actions/main/in/FeetMountingCalibration": "Étalonner l’alignement des pieds uniquement",
+      "/actions/main/in/ToggleTracking": "Suspendre ou reprendre le suivi"
+    },
+    {
+      "language_tag": "hu_HU",
+      "/actions/main": "DangoFBT gyorsparancsok",
+      "/actions/main/in/YawReset": "Irány visszaállítása",
+      "/actions/main/in/FullReset": "Teljes visszaállítás",
+      "/actions/main/in/MountingCalibration": "Rögzítés kalibrálása",
+      "/actions/main/in/FeetMountingCalibration": "Rögzítés kalibrálása (csak lábfejek)",
+      "/actions/main/in/ToggleTracking": "Követés szüneteltetése/folytatása"
+    },
+    {
+      "language_tag": "it_IT",
+      "/actions/main": "Scorciatoie di DangoFBT",
+      "/actions/main/in/YawReset": "Ripristino dell’orientamento orizzontale",
+      "/actions/main/in/FullReset": "Ripristino completo",
+      "/actions/main/in/MountingCalibration": "Calibra il posizionamento",
+      "/actions/main/in/FeetMountingCalibration": "Calibra il posizionamento (solo piedi)",
+      "/actions/main/in/ToggleTracking": "Sospendi o riprendi il tracciamento"
+    },
+    {
+      "language_tag": "ja_JP",
+      "/actions/main": "DangoFBT ショートカット",
+      "/actions/main/in/YawReset": "ヨーリセット",
+      "/actions/main/in/FullReset": "フルリセット",
+      "/actions/main/in/MountingCalibration": "装着方向のキャリブレーション",
+      "/actions/main/in/FeetMountingCalibration": "装着方向のキャリブレーション（足のみ）",
+      "/actions/main/in/ToggleTracking": "トラッキングの一時停止・再開"
+    },
+    {
+      "language_tag": "ko_KR",
+      "/actions/main": "DangoFBT 단축키",
+      "/actions/main/in/YawReset": "수평 방향 정렬",
+      "/actions/main/in/FullReset": "전체 정렬",
+      "/actions/main/in/MountingCalibration": "착용 방향 보정",
+      "/actions/main/in/FeetMountingCalibration": "착용 방향 보정(발만)",
+      "/actions/main/in/ToggleTracking": "트래킹 일시 중지/재개"
+    },
+    {
+      "language_tag": "nb_NO",
+      "/actions/main": "Snarveier i DangoFBT",
+      "/actions/main/in/YawReset": "Nullstill retning",
+      "/actions/main/in/FullReset": "Full nullstilling",
+      "/actions/main/in/MountingCalibration": "Kalibrer montering",
+      "/actions/main/in/FeetMountingCalibration": "Kalibrer montering (kun føtter)",
+      "/actions/main/in/ToggleTracking": "Sett sporing på pause eller gjenoppta den"
+    },
+    {
+      "language_tag": "nl_NL",
+      "/actions/main": "DangoFBT-snelkoppelingen",
+      "/actions/main/in/YawReset": "Horizontale richting resetten",
+      "/actions/main/in/FullReset": "Volledige reset",
+      "/actions/main/in/MountingCalibration": "Bevestiging kalibreren",
+      "/actions/main/in/FeetMountingCalibration": "Bevestiging kalibreren (alleen voeten)",
+      "/actions/main/in/ToggleTracking": "Tracking pauzeren of hervatten"
+    },
+    {
+      "language_tag": "pl_PL",
+      "/actions/main": "Skróty DangoFBT",
+      "/actions/main/in/YawReset": "Reset kierunku",
+      "/actions/main/in/FullReset": "Pełny reset",
+      "/actions/main/in/MountingCalibration": "Kalibracja mocowania",
+      "/actions/main/in/FeetMountingCalibration": "Kalibracja mocowania (tylko stopy)",
+      "/actions/main/in/ToggleTracking": "Wstrzymaj lub wznów śledzenie"
+    },
+    {
+      "language_tag": "pt_BR",
+      "/actions/main": "Atalhos do DangoFBT",
+      "/actions/main/in/YawReset": "Redefinir orientação horizontal",
+      "/actions/main/in/FullReset": "Redefinir tudo",
+      "/actions/main/in/MountingCalibration": "Calibrar montagem",
+      "/actions/main/in/FeetMountingCalibration": "Calibrar montagem (somente pés)",
+      "/actions/main/in/ToggleTracking": "Pausar ou retomar o rastreamento"
+    },
+    {
+      "language_tag": "pt_PT",
+      "/actions/main": "Atalhos do DangoFBT",
+      "/actions/main/in/YawReset": "Repor orientação horizontal",
+      "/actions/main/in/FullReset": "Reposição completa",
+      "/actions/main/in/MountingCalibration": "Calibrar a montagem",
+      "/actions/main/in/FeetMountingCalibration": "Calibrar a montagem (apenas pés)",
+      "/actions/main/in/ToggleTracking": "Pausar ou retomar o seguimento"
+    },
+    {
+      "language_tag": "ro_RO",
+      "/actions/main": "Comenzi rapide DangoFBT",
+      "/actions/main/in/YawReset": "Resetare orientare orizontală",
+      "/actions/main/in/FullReset": "Resetare completă",
+      "/actions/main/in/MountingCalibration": "Calibrarea poziției de montare",
+      "/actions/main/in/FeetMountingCalibration": "Calibrarea montării doar pe labele picioarelor",
+      "/actions/main/in/ToggleTracking": "Întrerupe sau reia urmărirea"
+    },
+    {
+      "language_tag": "ru_RU",
+      "/actions/main": "Быстрые команды DangoFBT",
+      "/actions/main/in/YawReset": "Горизонтальный сброс",
+      "/actions/main/in/FullReset": "Полный сброс",
+      "/actions/main/in/MountingCalibration": "Калибровка креплений",
+      "/actions/main/in/FeetMountingCalibration": "Калибровка креплений (только стопы)",
+      "/actions/main/in/ToggleTracking": "Приостановить или возобновить отслеживание"
+    },
+    {
+      "language_tag": "sv_SE",
+      "/actions/main": "Genvägar i DangoFBT",
+      "/actions/main/in/YawReset": "Återställ riktning",
+      "/actions/main/in/FullReset": "Fullständig återställning",
+      "/actions/main/in/MountingCalibration": "Kalibrera monteringen",
+      "/actions/main/in/FeetMountingCalibration": "Kalibrera monteringen (endast fötter)",
+      "/actions/main/in/ToggleTracking": "Pausa eller återuppta spårning"
+    },
+    {
+      "language_tag": "th_TH",
+      "/actions/main": "ทางลัด DangoFBT",
+      "/actions/main/in/YawReset": "รีเซ็ตทิศทางแนวราบ",
+      "/actions/main/in/FullReset": "รีเซ็ตทั้งหมด",
+      "/actions/main/in/MountingCalibration": "ปรับเทียบทิศทางการติดตั้ง",
+      "/actions/main/in/FeetMountingCalibration": "ปรับเทียบทิศทางการติดตั้งเฉพาะเท้า",
+      "/actions/main/in/ToggleTracking": "หยุดติดตามชั่วคราว/ติดตามต่อ"
+    },
+    {
+      "language_tag": "tr_TR",
+      "/actions/main": "DangoFBT kısayolları",
+      "/actions/main/in/YawReset": "Yatay yönü sıfırla",
+      "/actions/main/in/FullReset": "Tam sıfırlama",
+      "/actions/main/in/MountingCalibration": "Takma kalibrasyonu",
+      "/actions/main/in/FeetMountingCalibration": "Takma kalibrasyonu (yalnızca ayaklar)",
+      "/actions/main/in/ToggleTracking": "Takibi duraklat veya sürdür"
+    },
+    {
+      "language_tag": "uk_UA",
+      "/actions/main": "Швидкі команди DangoFBT",
+      "/actions/main/in/YawReset": "Скидання напрямку",
+      "/actions/main/in/FullReset": "Повне скидання",
+      "/actions/main/in/MountingCalibration": "Калібрування кріплень",
+      "/actions/main/in/FeetMountingCalibration": "Калібрування кріплень (лише стопи)",
+      "/actions/main/in/ToggleTracking": "Призупинити або відновити трекінг"
+    },
+    {
+      "language_tag": "vi_VN",
+      "/actions/main": "Phím tắt DangoFBT",
+      "/actions/main/in/YawReset": "Đặt lại hướng xoay ngang",
+      "/actions/main/in/FullReset": "Đặt lại toàn bộ",
+      "/actions/main/in/MountingCalibration": "Hiệu chỉnh hướng gắn",
+      "/actions/main/in/FeetMountingCalibration": "Hiệu chỉnh hướng gắn (chỉ bàn chân)",
+      "/actions/main/in/ToggleTracking": "Tạm dừng/tiếp tục theo dõi"
+    },
+    {
+      "language_tag": "zh_CN",
+      "/actions/main": "DangoFBT 快捷操作",
+      "/actions/main/in/YawReset": "重置航向轴",
+      "/actions/main/in/FullReset": "完整重置",
+      "/actions/main/in/MountingCalibration": "佩戴校准",
+      "/actions/main/in/FeetMountingCalibration": "脚部佩戴校准",
+      "/actions/main/in/ToggleTracking": "暂停或恢复追踪"
+    },
+    {
+      "language_tag": "zh_TW",
+      "/actions/main": "DangoFBT 快捷操作",
+      "/actions/main/in/YawReset": "偏航重設",
+      "/actions/main/in/FullReset": "完整重設",
+      "/actions/main/in/MountingCalibration": "配戴校正",
+      "/actions/main/in/FeetMountingCalibration": "腳部配戴校正",
+      "/actions/main/in/ToggleTracking": "暫停或恢復追蹤"
     }
   ]
 }
