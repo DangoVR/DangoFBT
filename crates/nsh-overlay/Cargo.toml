@@ -1,0 +1,23 @@
+[package]
+name = "nsh-overlay"
+description = "Windowless NSH surfaces for interactive OpenVR overlays"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+cosmic-text = "0.19"
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
+openvr-overlay = { path = "../openvr-overlay" }
+nsh-base = { git = "https://github.com/longbridge/nsh", rev = "ec27ee3d9a221604c786222ef70927fd26f02ac0", default-features = false }
+nsh-core = { git = "https://github.com/longbridge/nsh", rev = "ec27ee3d9a221604c786222ef70927fd26f02ac0" }
+nsh-engine = { git = "https://github.com/longbridge/nsh", rev = "ec27ee3d9a221604c786222ef70927fd26f02ac0", features = ["shader"] }
+
+[dev-dependencies]
+nsh-gpu = { git = "https://github.com/longbridge/nsh", rev = "ec27ee3d9a221604c786222ef70927fd26f02ac0" }
+tiny-skia = "0.12"

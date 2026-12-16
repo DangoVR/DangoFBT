@@ -73,6 +73,12 @@ if [ "$run_nsh" = 1 ]; then
   step "nsh check . ($(nsh --version))"
   nsh check .
 
+  step "Windowless NSH overlay and timer"
+  nsh check crates/nsh-overlay/examples/timer
+  nsh test crates/nsh-overlay/examples/timer
+  cargo clippy --manifest-path crates/nsh-overlay/Cargo.toml --all-targets -- -D warnings
+  cargo test --manifest-path crates/nsh-overlay/Cargo.toml --lib --test timer -- --include-ignored
+
   # DANGOFBT_CONFIG_DIR keeps the live ~/.config/dangofbt
   # ui_preferences.json out of the headless run.
   config_dir="$(mktemp -d "${TMPDIR:-/tmp}/dangofbt-verify.XXXXXX")"

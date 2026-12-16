@@ -1,0 +1,315 @@
+//! Windowless NSH roots. Drive [`Surface::render`] from the thread that created
+//! the surface, on input, at its next deadline, and when that thread is unparked.
+
+mod input;
+mod scene;
+mod text;
+
+use std::collections::HashMap;
+use std::sync::{Arc, mpsc};
+use std::time::Instant;
+
+use nsh_core::{
+    Bounds, EventKind, EventMask, EventPayload, MountBatch, MountItem, NodeId, Points, ROOT_ID,
+    Size, animation::Animator, gpu::GpuSource,
+};
+use nsh_engine::{
+    Clock, EngineConfig, EngineControl, Idiom, LocalEngine, MountSink, Os, gpu::GpuViews,
+    shader::PixelFormat,
+};
+use tiny_skia::Pixmap;
+
+use input::Input;
+pub use nsh_engine as engine;
+pub use openvr_overlay as openvr;
+use scene::Scene;
+use text::Fonts;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Target {
+    id: NodeId,
+    origin: [f32; 2],
+    size: [f32; 2],
+    events: EventMask,
+    tracked: u16,
+}
+
+enum Update {
+    Mount(MountBatch),
+    Frame,
+    Error(String),
+}
+
+struct Sink(mpsc::Sender<Update>);
+
+impl MountSink for Sink {
+    fn submit(&self, batch: MountBatch) {
+        let _ = self.0.send(Update::Mount(batch));
+    }
+
+    fn request_frame(&self) {
+        let _ = self.0.send(Update::Frame);
+    }
+
+    fn report_error(&self, message: &str) {
+        let _ = self.0.send(Update::Error(message.to_owned()));
+    }
+}
+
+fn logical([width, height]: [u32; 2], scale: f32) -> Result<Size<Points>, String> {
+    if !(1..=4096).contains(&width)
+        || !(1..=4096).contains(&height)
+        || !scale.is_finite()
+        || scale <= 0.0
+    {
+        return Err("expected 1–4096 pixels per side and a positive pixel ratio".into());
+    }
+    Ok(Size::new(
+        Points(width as f32 / scale),
+        Points(height as f32 / scale),
+    ))
+}
+
+fn gpu_views() -> GpuViews {
+    let gpu = GpuViews::new(PixelFormat::Rgba);
+    let thread = std::thread::current();
+    gpu.on_ready(move || thread.unpark());
+    gpu
+}
+
+/// One inline NSH root, its input focus and a reusable premultiplied RGBA8 frame.
+pub struct Surface {
+    engine: LocalEngine<Fonts>,
+    control: EngineControl,
+    updates: mpsc::Receiver<Update>,
+    scene: Scene,
+    input: Input,
+    gpu: GpuViews,
+    sources: HashMap<NodeId, GpuSource>,
+    animator: Animator,
+    clock: Clock,
+    start: Instant,
+    deadline: Option<Instant>,
+    request_frame: bool,
+    scale: f32,
+    pixels: [u32; 2],
+    canvas: Option<Pixmap>,
+    submitted_dashboard: Option<bool>,
+    dirty: bool,
+}
+
+impl Surface {
+    /// `config.environment.pixel_ratio` converts layout points to physical pixels.
+    /// A JS bundle mounts a plain root, not a desktop `Window`. With no custom
+    /// registries this supplies `nsh/base` automatically.
+    pub fn new(mut config: EngineConfig, pixels: [u32; 2]) -> Result<Self, String> {
+        let scale = config.environment.pixel_ratio;
+        let size = logical(pixels, scale)?;
+        config.viewport = size;
+        config.environment.window = size;
+        config.environment.idiom = Idiom::Desktop;
+        config.environment.os = if cfg!(windows) {
+            Os::Windows
+        } else if cfg!(target_os = "macos") {
+            Os::MacOs
+        } else {
+            Os::Linux
+        };
+        config.environment.platform = Some("overlay");
+        config.environment.web_views = false;
+        config.environment.shaders = false;
+        config.header_heights = nsh_core::NO_NATIVE_HEADER;
+        config.context = nsh_engine::with_inline_root(config.context);
+        if config.ui_sets.is_empty() {
+            config.ui_sets.push(nsh_base::registry());
+        }
+        let (tx, updates) = mpsc::channel();
+        let clock = config.clock.clone();
+        let start = clock.now();
+        let mut engine =
+            LocalEngine::start(config, Fonts::new(scale), Sink(tx)).ok_or_else(|| {
+                updates
+                    .try_iter()
+                    .find_map(|update| match update {
+                        Update::Error(error) => Some(error),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| "NSH root failed to start".into())
+            })?;
+        let thread = std::thread::current();
+        engine.set_wake(Arc::new(move || thread.unpark()));
+        let mut scene = Scene::default();
+        scene.apply(MountItem::Frame {
+            id: ROOT_ID,
+            frame: Bounds::new(Default::default(), size),
+        })?;
+        let mut surface = Self {
+            control: engine.control(),
+            engine,
+            updates,
+            scene,
+            input: Input::default(),
+            gpu: gpu_views(),
+            sources: HashMap::new(),
+            animator: Animator::default(),
+            clock,
+            start,
+            deadline: None,
+            request_frame: false,
+            scale,
+            pixels,
+            canvas: None,
+            submitted_dashboard: None,
+            dirty: true,
+        };
+        surface.mount()?;
+        Ok(surface)
+    }
+
+    fn mount(&mut self) -> Result<(), String> {
+        for update in self.updates.try_iter() {
+            let batch = match update {
+                Update::Frame => {
+                    self.request_frame = true;
+                    continue;
+                }
+                Update::Error(error) => return Err(error),
+                Update::Mount(batch) => batch,
+            };
+            for item in batch.items {
+                self.animator.apply(&item);
+                match &item {
+                    MountItem::GpuView {
+                        id,
+                        source: Some(source),
+                    } => {
+                        self.sources.insert(*id, source.clone());
+                        self.gpu.set(*id, Some(source.clone()));
+                    }
+                    MountItem::Delete { id } | MountItem::GpuView { id, source: None } => {
+                        if matches!(item, MountItem::Delete { .. }) {
+                            self.input.deleted(*id);
+                        }
+                        if self.sources.remove(id).is_some() {
+                            self.gpu.remove(*id);
+                            if self.sources.is_empty() {
+                                self.gpu = gpu_views();
+                            }
+                        }
+                    }
+                    MountItem::ComponentProps { id, props } => self.gpu.set_props(*id, props),
+                    _ => {}
+                }
+                self.dirty |= self.scene.apply(item)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The engine's next timer or requested frame. Input and wakeups can arrive earlier.
+    pub fn deadline(&self) -> Option<Instant> {
+        self.deadline
+    }
+
+    /// Resize without resetting the mounted application's state.
+    pub fn resize(&mut self, pixels: [u32; 2]) -> Result<(), String> {
+        if pixels != self.pixels {
+            let size = logical(pixels, self.scale)?;
+            self.input.clear(&self.control);
+            self.scene.apply(MountItem::Frame {
+                id: ROOT_ID,
+                frame: Bounds::new(Default::default(), size),
+            })?;
+            self.control.resize(size);
+            self.pixels = pixels;
+            self.dirty = true;
+        }
+        Ok(())
+    }
+
+    /// Stop pumping while hidden. Keep JS state but discard the frame, GPU worker
+    /// and its textures. The next render recreates views from their NSH sources.
+    pub fn suspend(&mut self) {
+        self.input.clear(&self.control);
+        self.canvas = None;
+        self.submitted_dashboard = None;
+        self.deadline = None;
+        if !self.sources.is_empty() {
+            self.gpu = gpu_views();
+        }
+        self.dirty = true;
+    }
+
+    /// Pump NSH and return only changed frames. The buffer belongs to the surface
+    /// and stays valid through a synchronous `Overlay::submit_rgba` call.
+    pub fn render(&mut self) -> Result<Option<&mut [u8]>, String> {
+        if self.canvas.is_none() && self.sources.keys().any(|&id| !self.gpu.has(id)) {
+            // Remount replays component props, but not the renderer factories.
+            for (&id, source) in &self.sources {
+                self.gpu.set(id, Some(source.clone()));
+            }
+            self.control.remount();
+        }
+        if std::mem::take(&mut self.request_frame) {
+            self.control.frame();
+        }
+        for (id, name, data) in self.gpu.take_events() {
+            self.control.dispatch_event(
+                id,
+                EventKind::NativeEvent,
+                EventPayload::Native { name, data },
+            );
+        }
+        self.deadline = self.engine.pump();
+        self.mount()?;
+        let now = self.clock.now();
+        self.animator
+            .tick_frame(now.saturating_duration_since(self.start).as_secs_f64());
+        self.animator.write_dirty(Some, |id, values, _| {
+            self.dirty |= self.scene.animate(id, values)
+        });
+        self.animator.write_components(Some, |id, name, value| {
+            self.gpu.set_animated(id, name, value)
+        });
+        if !self.animator.finished.is_empty() {
+            self.control
+                .animations_finished(std::mem::take(&mut self.animator.finished));
+            self.deadline = Some(now);
+        }
+        if self.dirty {
+            for &id in self.sources.keys() {
+                if let Some(size) = self.scene.size(id) {
+                    self.gpu.set_size(id, size, self.scale);
+                }
+                self.gpu.set_hidden(id, !self.scene.visible(id));
+            }
+        }
+        if self.gpu.wants_frame() {
+            self.gpu.tick(|_| self.dirty = true);
+        }
+        if self.request_frame || self.animator.wants_frames(|_| true) || self.gpu.wants_frame() {
+            let next = now + nsh_core::time::FRAME;
+            self.deadline = Some(self.deadline.map_or(next, |at| at.min(next)));
+        }
+        if !self.dirty {
+            return Ok(None);
+        }
+        let [width, height] = self.pixels;
+        if self
+            .canvas
+            .as_ref()
+            .is_none_or(|p| p.width() != width || p.height() != height)
+        {
+            self.canvas = Pixmap::new(width, height);
+        }
+        let canvas = self
+            .canvas
+            .as_mut()
+            .ok_or("cannot allocate overlay frame")?;
+        canvas.fill(tiny_skia::Color::TRANSPARENT);
+        self.scene.draw(canvas, self.scale, &self.gpu);
+        self.input.draw(canvas, self.scale);
+        self.dirty = false;
+        Ok(Some(canvas.data_mut()))
+    }
+}

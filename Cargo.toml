@@ -17,7 +17,7 @@ members = [
 # (and imports the workspace crates above via path dependencies). Keeping it in
 # `exclude` lets `cargo check --workspace` and `cargo test --workspace` run
 # immediately on any Rust toolchain before/independent of `nsh` host compilation.
-exclude = ["ext/dangofbt-native"]
+exclude = ["ext/dangofbt-native", "crates/nsh-overlay"]
 
 [workspace.package]
 version = "0.1.0"

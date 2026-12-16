@@ -89,6 +89,18 @@ run_ps 600 "
   }
 "
 
+step "Windows windowless NSH overlay and timer"
+run_ps 600 "
+  nsh.exe check crates\nsh-overlay\examples\timer
+  if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
+  nsh.exe test crates\nsh-overlay\examples\timer
+  if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
+  cargo.exe clippy --manifest-path crates\nsh-overlay\Cargo.toml --all-targets -- -D warnings
+  if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
+  cargo.exe test --manifest-path crates\nsh-overlay\Cargo.toml --lib --test timer -- --include-ignored
+  if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
+"
+
 step "Windows nsh check & isolated nsh test"
 run_ps 300 "
   nsh.exe check .
