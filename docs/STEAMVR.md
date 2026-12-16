@@ -151,6 +151,10 @@ VRChat uses the `WithoutController` skeleton to animate the avatar. With **Full*
 
 Leave **Receive avatar information** on and **OSC trackers** off in **Settings → VRChat OSC** to use SteamVR trackers and see VRChat's avatar ID and eye height. Enable OSC in VRChat's Action Menu. If the avatar was already loaded, its ID may not appear until VRChat sends another change event.
 
+Leave **Network mode** on **Automatic** to share VRChat with other OSC apps. DangoFBT asks the OS for a free UDP input port and advertises it through [OSCQuery](https://docs.vrchat.com/docs/oscquery). The status panel shows the current port. VRChat usually listens on `9000`. DangoFBT sends to the port VRChat advertises.
+
+If you configured VRChat or a router to send to a fixed port, choose **Manual** under **Advanced**. Set **Port In** to the destination of those messages and **Port Out** to VRChat's listening port. The manual defaults are `9001` and `9000` respectively. Switching to Automatic keeps these values for the next time you choose Manual.
+
 Enable **Allow Sending Head and Wrist VR Tracking OSC Data** under **Tracking & IK** in VRChat. A dash means the corresponding tracking data is missing or stale.
 
 - **Headset height (tracking space)** is the headset's current Y coordinate. It measures height above the floor only if the tracking origin is on the floor.
