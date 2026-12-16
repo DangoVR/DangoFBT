@@ -338,6 +338,13 @@ impl World {
         );
         self.profiles.epoch.0 += 1;
         self.topology_dirty = true;
+        if self.calibration.resets.step_mounting.paused() {
+            self.calibration.resets.cancel();
+        }
+        if self.calibration.height.paused() {
+            self.calibration.height.cancel();
+            self.calibration.height_in_progress = false;
+        }
         solver.clear_supine_foot_reset();
         self.apply_settings(at, solver);
         self.exit_continuous_calibration_bypass(solver);

@@ -179,7 +179,7 @@ fn coalesce_and_save_snapshot(
     control: &Control,
     mut snapshot: PersistentSnapshot,
     carried: &mut Option<SaveJob>,
-    error: &mut Option<ConfigError>,
+    unsaved: &mut Vec<(String, String, ConfigError)>,
 ) -> AsyncOutcome {
     let cap = Instant::now() + MAX_SAVE_DELAY;
     let mut due = Instant::now() + SAVE_DEBOUNCE;
@@ -203,6 +203,11 @@ fn coalesce_and_save_snapshot(
     }
     let result = store.save(&snapshot);
     let ok = result.is_ok();
+    let global = snapshot.global();
+    // A full snapshot supersedes a failed write only for the same pair of profiles.
+    unsaved.retain(|(settings, user, _)| {
+        *settings != global.selected_settings_profile || *user != global.selected_user_profile
+    });
     if let Err(failure) = result {
         control
             .failed_save_revision
@@ -214,7 +219,11 @@ fn coalesce_and_save_snapshot(
                 format_config_error(&failure)
             ),
         );
-        error.get_or_insert(failure);
+        unsaved.push((
+            global.selected_settings_profile.clone(),
+            global.selected_user_profile.clone(),
+            failure,
+        ));
     }
     AsyncOutcome::ConfigSaved {
         durable_revision: snapshot.revision(),
@@ -390,7 +399,8 @@ pub(super) fn run_saver(
     control: Arc<Control>,
 ) -> HostResult<()> {
     let _exit = SaverExit(Arc::clone(&control));
-    let mut error = None;
+    let mut import_error = None;
+    let mut unsaved = Vec::new();
     let mut carried = None;
     while let Some(job) = carried.take().or_else(|| jobs.recv()) {
         match job {
@@ -404,7 +414,7 @@ pub(super) fn run_saver(
                     &control,
                     snapshot,
                     &mut carried,
-                    &mut error,
+                    &mut unsaved,
                 );
                 let _ = control.admit(WorldInput::AsyncCompleted(outcome), true);
             }
@@ -424,12 +434,14 @@ pub(super) fn run_saver(
                     &snapshot,
                     extra_settings_profiles,
                     extra_user_profiles,
-                    &mut error,
+                    &mut import_error,
                 );
             }
         }
     }
-    error.map_or(Ok(()), |error| Err(error.into()))
+    import_error
+        .or_else(|| unsaved.pop().map(|(_, _, error)| error))
+        .map_or(Ok(()), |error| Err(error.into()))
 }
 
 #[cfg(test)]

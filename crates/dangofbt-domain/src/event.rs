@@ -383,8 +383,24 @@ pub enum GlovePhase {
     Clear,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CalibrationTarget {
+    Guided(u64),
+    Height,
+    AutoBone(JobId),
+}
+
 #[derive(Debug, Clone)]
 pub enum Command {
+    SetCalibrationPaused {
+        paused: bool,
+        epoch: ProfileEpoch,
+        target: CalibrationTarget,
+    },
+    RetrySave {
+        epoch: ProfileEpoch,
+        revision: Revision,
+    },
     CalibrateGlove {
         phase: GlovePhase,
         epoch: ProfileEpoch,

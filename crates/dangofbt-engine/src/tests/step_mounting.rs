@@ -248,6 +248,64 @@ impl Rig {
 }
 
 #[test]
+fn guided_pause_discards_an_unfinished_stride_without_losing_the_attempt() {
+    let mut rig = Rig::new(0.4, 0.0, 0.2);
+    for t in (20..=2100).step_by(20) {
+        rig.frame(t, false, None);
+    }
+    let status = rig.core.calibration_status();
+    assert_eq!(status.step_mounting_status, StepMountingStatus::Recording);
+    let attempt = status.step_attempt_id;
+    let pause = |id, paused| Command::SetCalibrationPaused {
+        epoch: ProfileEpoch(0),
+        target: dangofbt_domain::CalibrationTarget::Guided(id),
+        paused,
+    };
+    rig.advance(2101, [command(5, pause(attempt + 1, true))]);
+    assert!(!rig.core.calibration_status().measurement_paused);
+    rig.advance(2102, [command(6, pause(attempt, true))]);
+    rig.advance(42_000, [rig.head(42_000, 2.0)]);
+    let frozen = rig.core.calibration_status();
+    assert!(frozen.measurement_paused);
+    assert_eq!(frozen.step_progress, status.step_progress);
+    assert_eq!(frozen.step_mounting_status, StepMountingStatus::Recording);
+    rig.advance(42_001, [command(7, pause(attempt, false))]);
+    let resumed = rig.core.calibration_status();
+    assert!(!resumed.measurement_paused);
+    assert_eq!(resumed.step_attempt_id, attempt);
+    assert_eq!(
+        resumed.step_mounting_status,
+        StepMountingStatus::WaitingForMovement
+    );
+    assert_eq!(resumed.step_progress.motion, StepMotion::Stand);
+    for t in (42_020..=42_500).step_by(20) {
+        rig.frame(t, false, None);
+    }
+    assert_eq!(
+        rig.core.calibration_status().step_progress.motion,
+        StepMotion::Step
+    );
+    rig.advance(
+        42_501,
+        [
+            command(8, pause(attempt, true)),
+            command(9, Command::CancelStepMounting),
+        ],
+    );
+    assert!(!rig.core.calibration_status().measurement_paused);
+    let recording = rig.core.take_step_recording().unwrap();
+    assert!(
+        recording
+            .events
+            .iter()
+            .any(|e| matches!(e, StepEvent::Resume(at) if *at == ms(42_001)))
+    );
+    assert!(!recording.events.iter().any(
+        |e| matches!(e, StepEvent::Head(at, ..) | StepEvent::Raw(at, ..) if *at == ms(42_000))
+    ));
+}
+
+#[test]
 fn recording_keeps_wire_samples_and_solver_clocks_through_a_failed_gap() {
     let mut rig = Rig::new(0.4, 0.0, 0.2);
     let wire = [0.0, 0.0, 0.0, -2.0];

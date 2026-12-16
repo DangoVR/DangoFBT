@@ -71,6 +71,8 @@ pub(super) struct ActiveRecording {
     epoch: ProfileEpoch,
     preserve_user_height: bool,
     started_at: MonoTime,
+    paused_at: Option<MonoTime>,
+    segment_at: MonoTime,
     next_record_at: MonoTime,
     auto_end_neutral_at: MonoTime,
     manual_end_neutral_at: Option<MonoTime>,
@@ -331,6 +333,36 @@ impl World {
         )
     }
 
+    pub(super) fn autobone_paused(&self) -> bool {
+        matches!(&self.autobone.autobone, AutoBoneWorldState::Recording(rec) if rec.paused_at.is_some())
+    }
+
+    pub(super) fn set_autobone_paused(
+        &mut self,
+        at: MonoTime,
+        job: JobId,
+        paused: bool,
+    ) -> Result<Change, CommandError> {
+        let AutoBoneWorldState::Recording(rec) = &mut self.autobone.autobone else {
+            return Err(CommandError::Precondition("no AutoBone recording active"));
+        };
+        if rec.job != job {
+            return Err(CommandError::NotFound);
+        }
+        if rec.paused_at.is_some() == paused {
+            return Ok(Change::None);
+        }
+        if paused {
+            rec.paused_at = Some(at);
+            rec.neutral_since = None;
+        } else if let Some(start) = rec.paused_at.take() {
+            rec.resume_segment(start, at);
+        }
+        rec.refresh_snapshot(at);
+        self.bump_calibration_status();
+        Ok(Change::Transient)
+    }
+
     pub(super) fn execute_autobone_command(
         &mut self,
         at: MonoTime,
@@ -386,6 +418,9 @@ impl World {
                 };
                 if rec.job != job {
                     return Err(CommandError::NotFound);
+                }
+                if rec.paused_at.is_some() {
+                    return Err(CommandError::Precondition("AutoBone recording paused"));
                 }
                 rec.refresh_snapshot(at);
                 let can_finish = rec
@@ -582,6 +617,9 @@ impl World {
         let AutoBoneWorldState::Recording(rec) = &mut self.autobone.autobone else {
             return;
         };
+        if rec.paused_at.is_some() {
+            return;
+        }
         let Some(bone) = bone else {
             return;
         };
@@ -604,6 +642,7 @@ impl World {
 
         if bone == Bone::Head
             && let Some((pose_time, raw_pos)) = raw_position
+            && pose_time.0 >= rec.segment_at
         {
             if let Some(prev) = rec.last_raw_head_pos
                 && raw_pos.distance(prev) > MAX_HMD_TELEPORT_STEP_M
@@ -621,7 +660,9 @@ impl World {
             rec.last_raw_head_pos = Some(raw_pos);
             rec.head_pos_history.push(pose_time, raw_pos, prune_before);
         }
-        if let Some((pose_time, rot)) = calibrated_rotation {
+        if let Some((pose_time, rot)) = calibrated_rotation
+            && pose_time.0 >= rec.segment_at
+        {
             if let Some((prev_t, prev_rot)) = rec.rot_history[ab_idx].samples.back().copied()
                 && pose_time
                     .0
@@ -634,7 +675,9 @@ impl World {
             }
             rec.rot_history[ab_idx].push(pose_time, rot, prune_before);
         }
-        if let Some((pose_time, accel_sq)) = raw_accel_sq {
+        if let Some((pose_time, accel_sq)) = raw_accel_sq
+            && pose_time.0 >= rec.segment_at
+        {
             rec.accel_history[ab_idx].push(pose_time, accel_sq, prune_before);
         }
     }
@@ -732,7 +775,7 @@ impl World {
             return;
         };
 
-        if at < rec.next_record_at {
+        if rec.paused_at.is_some() || at < rec.next_record_at {
             return;
         }
         while rec.next_record_at <= at {
@@ -743,7 +786,7 @@ impl World {
         let Some(t_align_dur) = at.as_duration().checked_sub(ALIGN_LAG) else {
             return;
         };
-        if t_align_dur < rec.started_at.as_duration() {
+        if t_align_dur < rec.segment_at.as_duration() {
             return;
         }
         let t_align = PoseTime(MonoTime::from_elapsed(t_align_dur));
@@ -933,10 +976,10 @@ impl World {
         };
 
         let action = match &mut self.autobone.autobone {
-            AutoBoneWorldState::Recording(rec) => {
+            AutoBoneWorldState::Recording(rec) if rec.paused_at.is_none() => {
                 if let Some(elapsed) = at.checked_since(rec.last_valid_frame_at)
                     && elapsed >= DROPOUT_TIMEOUT
-                    && at.checked_since(rec.started_at) >= Some(DROPOUT_TIMEOUT + ALIGN_LAG)
+                    && at.checked_since(rec.segment_at) >= Some(DROPOUT_TIMEOUT + ALIGN_LAG)
                     && (elapsed >= MAX_STATIONARY_HOLD + ALIGN_LAG || !waiting_for_heartbeat(rec))
                 {
                     Err(AutoBoneFailure::MissingTrackers)
@@ -1113,6 +1156,8 @@ impl World {
             epoch,
             preserve_user_height,
             started_at: at,
+            paused_at: None,
+            segment_at: at,
             next_record_at: at,
             auto_end_neutral_at,
             manual_end_neutral_at: None,
@@ -1147,6 +1192,37 @@ impl World {
 }
 
 impl ActiveRecording {
+    fn resume_segment(&mut self, paused_at: MonoTime, at: MonoTime) {
+        // The first new aligned pose needs a fresh bracket. Don't count that lag twice.
+        let frozen = self.aligned_time(paused_at);
+        let gap = at.checked_since(frozen).unwrap_or_default();
+        let shift = |t: MonoTime| MonoTime::from_elapsed(t.as_duration() + gap);
+        self.started_at = shift(self.started_at);
+        self.auto_end_neutral_at = shift(self.auto_end_neutral_at);
+        self.manual_end_neutral_at = self.manual_end_neutral_at.map(shift);
+        self.max_stop_at = shift(self.max_stop_at);
+        self.segment_at = at;
+        self.next_record_at = at;
+        self.last_valid_frame_at = at;
+        self.last_status_bump_at = at;
+        self.waiting_for_heartbeat = false;
+        self.head_pos_history.clear();
+        for history in &mut self.rot_history {
+            history.clear();
+        }
+        for history in &mut self.accel_history {
+            history.clear();
+        }
+        self.last_raw_head_pos = None;
+        self.prev_emitted_raw_head = None;
+        self.prev_emitted_legs = None;
+        self.freeze_streak = 0;
+    }
+
+    fn aligned_time(&self, at: MonoTime) -> MonoTime {
+        MonoTime::from_elapsed(at.as_duration().saturating_sub(ALIGN_LAG)).max(self.segment_at)
+    }
+
     fn discard_hold(&mut self, idx: usize, before: PoseTime, after: PoseTime) {
         let start = self.frames.partition_point(|f| f.pose_time <= before);
         let end = self.frames.partition_point(|f| f.pose_time < after);
@@ -1199,7 +1275,7 @@ impl ActiveRecording {
             .target_stop_at()
             .checked_since(self.started_at)
             .unwrap_or(TOTAL_DURATION);
-        let t_align = MonoTime::from_elapsed(at.as_duration().saturating_sub(ALIGN_LAG));
+        let t_align = self.aligned_time(at);
         let elapsed_dur = t_align.checked_since(self.started_at).unwrap_or_default();
         let total_secs = total_dur.as_secs_f32().max(0.1);
         let elapsed_secs = elapsed_dur.as_secs_f32().min(total_secs);

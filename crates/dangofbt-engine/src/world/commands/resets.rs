@@ -1,5 +1,6 @@
 use dangofbt_domain::{
-    BONE_COUNT, Bone, CommandError, MonoTime, ResetKind, Rotation, TrackerIdentity,
+    BONE_COUNT, Bone, CalibrationTarget, CommandError, MonoTime, ResetKind, Rotation,
+    TrackerIdentity,
 };
 use dangofbt_solver::{
     AutoBoneFailure, HeightCalibrationStatus, ResetAvailability, ResetLifecycle, ResetTracker,
@@ -50,6 +51,44 @@ impl World {
             self.invalidate_autobone(AutoBoneFailure::InterruptedByReset, true, sink);
         }
         Ok(change)
+    }
+
+    pub(super) fn cmd_set_calibration_paused(
+        &mut self,
+        at: MonoTime,
+        target: CalibrationTarget,
+        paused: bool,
+    ) -> Result<Change, CommandError> {
+        match target {
+            CalibrationTarget::Guided(attempt)
+                if self.calibration.resets.lifecycle() == ResetLifecycle::Running
+                    && self.calibration.resets.step_mounting.measuring()
+                    && self.calibration.step_attempt_id == attempt =>
+            {
+                if self.calibration.resets.step_mounting.paused() == paused {
+                    return Ok(Change::None);
+                }
+                if paused {
+                    self.calibration.resets.step_mounting.pause_motion();
+                } else {
+                    self.check_step_attempt(at, attempt)?;
+                    self.resume_step_inputs(at);
+                }
+            }
+            CalibrationTarget::Height
+                if self.calibration.height_in_progress
+                    && height_running(self.calibration.height.status()) =>
+            {
+                if self.calibration.height.paused() == paused {
+                    return Ok(Change::None);
+                }
+                self.calibration.height.set_paused(at, paused);
+            }
+            CalibrationTarget::AutoBone(job) => return self.set_autobone_paused(at, job, paused),
+            _ => return Err(CommandError::Precondition("measurement changed")),
+        }
+        self.bump_calibration_status();
+        Ok(Change::Transient)
     }
 
     pub(super) fn cmd_set_pause_tracking(
@@ -237,7 +276,7 @@ impl World {
         Ok(Change::Transient)
     }
 
-    pub(super) fn reset(
+    fn reset(
         &mut self,
         at: MonoTime,
         kind: &ResetKind,

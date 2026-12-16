@@ -41,6 +41,7 @@ pub enum StepEvent {
     InvalidHead(MonoTime, StepGap),
     Advance(MonoTime),
     Repeat(MonoTime),
+    Resume(MonoTime),
     Progress(MonoTime, StepMountingStatus, Box<StepProgress>),
 }
 
@@ -343,10 +344,23 @@ impl World {
         self.bump_calibration_status();
     }
 
+    pub(super) fn resume_step_inputs(&mut self, at: MonoTime) {
+        self.calibration.resets.step_mounting.resume_motion(at);
+        for cursor in self.calibration.step_cursors.values_mut() {
+            cursor.pose = Some(at);
+            cursor.acceleration = Some(at);
+            cursor.position = Some(at);
+            cursor.floor = Some(at);
+        }
+        self.calibration.step_recorder.push(StepEvent::Resume(at));
+        self.update_step_recording(at);
+    }
+
     pub(super) fn record_step_raw(&mut self, at: MonoTime, key: TrackerKey, sample: &RawSample) {
         let recorder = &mut self.calibration.step_recorder;
         if recorder.current.as_ref().is_some_and(|r| !r.truncated)
             && self.calibration.resets.lifecycle() == ResetLifecycle::Running
+            && !self.calibration.resets.step_mounting.paused()
             && let Some(bone) = self
                 .calibration
                 .step_cursors
@@ -388,6 +402,9 @@ impl World {
     pub(super) fn step_source_gap(&mut self, key: TrackerKey, reason: StepGap) {
         self.glove.invalidate(key);
         self.clear_step_side_pair(key);
+        if self.calibration.resets.step_mounting.paused() {
+            return;
+        }
         let prev = self.calibration.resets.step_mounting.progress();
         let status = self.calibration.resets.step_mounting.status();
         if self
@@ -463,12 +480,20 @@ impl World {
         key: TrackerKey,
         sample: &RawSample,
     ) {
-        if self.calibration.resets.lifecycle() != ResetLifecycle::Running {
+        if self.calibration.resets.lifecycle() != ResetLifecycle::Running
+            || self.calibration.resets.step_mounting.paused()
+        {
             return;
         }
         let Some(cursor) = self.calibration.step_cursors.get_mut(&key) else {
             return;
         };
+        if cursor
+            .floor
+            .is_some_and(|floor| sample.pose_time.0 < floor || sample.captured_at.0 < floor)
+        {
+            return;
+        }
         let Some(row) = self.trackers.get(key) else {
             return;
         };

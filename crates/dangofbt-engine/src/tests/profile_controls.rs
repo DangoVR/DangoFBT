@@ -1,7 +1,7 @@
 use super::*;
 use dangofbt_domain::{
-    EphemeralOrigin, Metres, Point, ROUTE_DRIVER, ROUTE_VMC, ROUTE_VRCHAT, RoutingOutput,
-    SkeletonProportions,
+    CalibrationTarget, EphemeralOrigin, Metres, Point, ROUTE_DRIVER, ROUTE_VMC, ROUTE_VRCHAT,
+    RoutingOutput, SkeletonProportions,
 };
 use dangofbt_solver::{HeightCalibrationStatus, ResetLifecycle, StepMountingStatus};
 use dangofbt_state::PersistentSnapshot;
@@ -288,6 +288,64 @@ fn keybind_warning_and_avatar_commands_save_the_selected_settings() {
 }
 
 #[test]
+fn retry_save_reschedules_the_latest_profile_only_while_undurable() {
+    let mut rig = Rig::new();
+    let epoch = ProfileEpoch(0);
+    let edit = |eye_height_metres| Command::SetUserEyeHeight {
+        eye_height_metres,
+        epoch,
+    };
+    let revision = saved(&rig.edit(10, edit(1.78))).revision();
+    let outcome = |durable_revision, ok| {
+        WorldInput::AsyncCompleted(crate::AsyncOutcome::ConfigSaved {
+            durable_revision,
+            ok,
+        })
+    };
+    rig.advance(11, [outcome(revision, false)]);
+    let latest = saved(&rig.edit(20, edit(1.65))).revision();
+    let retry = Command::RetrySave { epoch, revision };
+    let out = rig.advance(
+        21,
+        [
+            command(
+                1,
+                Command::RetrySave {
+                    epoch: ProfileEpoch(1),
+                    revision,
+                },
+            ),
+            command(
+                2,
+                Command::RetrySave {
+                    epoch,
+                    revision: dangofbt_domain::Revision(latest.0 + 1),
+                },
+            ),
+            command(3, retry.clone()),
+        ],
+    );
+    assert_eq!(reply(&out, 1), Err(CommandError::StaleEpoch));
+    assert!(matches!(reply(&out, 2), Err(CommandError::Precondition(_))));
+    let fresh = saved(&out);
+    assert!(fresh.revision() > latest);
+    assert_eq!(fresh.user().user_height, 1.65);
+    assert_eq!(
+        reply(&out, 3),
+        Ok(CommandReceipt::Applied {
+            accepted_rev: fresh.revision()
+        })
+    );
+    let out = rig.advance(22, [outcome(fresh.revision(), true), command(4, retry)]);
+    assert!(matches!(reply(&out, 4), Err(CommandError::Precondition(_))));
+    assert!(
+        !out.effects
+            .iter()
+            .any(|effect| matches!(effect, EngineEffect::ScheduleSave { .. }))
+    );
+}
+
+#[test]
 fn height_and_measurement_edits_update_saved_and_solved_geometry() {
     let mut rig = Rig::new();
     let epoch = ProfileEpoch(0);
@@ -405,6 +463,133 @@ fn positioned(
             mag_ut: None,
         },
     })
+}
+
+#[test]
+fn paused_height_keeps_the_floor_and_requires_a_fresh_head_dwell() {
+    let mut rig = Rig::new();
+    let head = channel(1, 0);
+    let hand = channel(1, 1);
+    rig.advance(
+        0,
+        [
+            open(head, TransportOrigin::Driver),
+            driver_tracker(head, "HMD", Bone::Head),
+            driver_tracker(hand, "controller-left", Bone::LeftHand),
+            command(1, Command::StartHeightCalibration),
+        ],
+    );
+    for t in (16..=320).step_by(16) {
+        rig.advance(t, [positioned(hand, t, 0.05, Rotation::IDENTITY)]);
+    }
+    let pause = |paused| Command::SetCalibrationPaused {
+        paused,
+        epoch: ProfileEpoch(0),
+        target: CalibrationTarget::Height,
+    };
+    let bad = rig.advance(
+        330,
+        [
+            command(
+                2,
+                Command::SetCalibrationPaused {
+                    paused: true,
+                    epoch: ProfileEpoch(1),
+                    target: CalibrationTarget::Height,
+                },
+            ),
+            command(
+                3,
+                Command::SetCalibrationPaused {
+                    paused: true,
+                    epoch: ProfileEpoch(0),
+                    target: CalibrationTarget::Guided(0),
+                },
+            ),
+        ],
+    );
+    assert_eq!(reply(&bad, 2), Err(CommandError::StaleEpoch));
+    assert!(matches!(reply(&bad, 3), Err(CommandError::Precondition(_))));
+    assert!(!rig.core.calibration_status().measurement_paused);
+    rig.advance(400, [command(4, pause(true))]);
+    let out = rig.advance(
+        40_400,
+        [
+            positioned(head, 40_400, 1.4, Rotation::IDENTITY),
+            command(5, pause(true)),
+        ],
+    );
+    assert!(matches!(
+        reply(&out, 5),
+        Ok(CommandReceipt::Unchanged { .. })
+    ));
+    assert!(rig.core.calibration_status().measurement_paused);
+    assert_eq!(
+        rig.core.calibration_status().height_status,
+        HeightCalibrationStatus::WaitingForRise
+    );
+    rig.advance(
+        41_400,
+        [
+            command(6, pause(false)),
+            positioned(head, 41_400, 1.72, Rotation::IDENTITY),
+        ],
+    );
+    assert_eq!(
+        rig.core.calibration_status().height_status,
+        HeightCalibrationStatus::WaitingForRise
+    );
+    for t in (44_336..=44_976).step_by(16) {
+        rig.advance(t, [positioned(head, t, 1.72, Rotation::IDENTITY)]);
+    }
+    assert_eq!(
+        rig.core.calibration_status().height_status,
+        HeightCalibrationStatus::RecordingHeight
+    );
+    rig.advance(44_977, [command(7, pause(true))]);
+    rig.advance(45_009, [command(8, pause(false))]);
+    for t in (45_024..46_032).step_by(16) {
+        rig.advance(t, [positioned(head, t, 1.72, Rotation::IDENTITY)]);
+    }
+    assert_eq!(
+        rig.core.calibration_status().height_status,
+        HeightCalibrationStatus::RecordingHeight
+    );
+    let out = rig.advance(46_032, [positioned(head, 46_032, 1.72, Rotation::IDENTITY)]);
+    assert!((saved(&out).user().user_height - 1.72).abs() < 1e-5);
+    let out = rig.advance(46_040, [command(9, pause(true))]);
+    assert!(matches!(reply(&out, 9), Err(CommandError::Precondition(_))));
+}
+
+#[test]
+fn paused_height_is_discarded_on_cancel_and_profile_switch() {
+    let mut rig = Rig::new();
+    rig.core
+        .register_settings_profile("other".into(), SettingsProfile::default());
+    for (at, stop) in [
+        (0, Command::CancelHeightCalibration),
+        (10, Command::SwitchSettingsProfile("other".into())),
+    ] {
+        rig.advance(
+            at,
+            [
+                command(1, Command::StartHeightCalibration),
+                command(
+                    2,
+                    Command::SetCalibrationPaused {
+                        paused: true,
+                        epoch: ProfileEpoch(0),
+                        target: CalibrationTarget::Height,
+                    },
+                ),
+            ],
+        );
+        assert!(rig.core.calibration_status().measurement_paused);
+        rig.advance(at + 1, [command(3, stop)]);
+        let status = rig.core.calibration_status();
+        assert!(!status.measurement_paused);
+        assert_eq!(status.height_status, HeightCalibrationStatus::None);
+    }
 }
 
 #[test]

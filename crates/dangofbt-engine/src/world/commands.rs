@@ -13,7 +13,7 @@ pub(in crate::world) use step_sides::StepSides;
 use std::num::NonZeroU64;
 
 use dangofbt_domain::{Command, CommandError, CommandReceipt, JobId, MonoTime, ResetKind};
-use dangofbt_solver::{AutoBoneFailure, ResetLifecycle, SkeletonSolver};
+use dangofbt_solver::{ResetLifecycle, SkeletonSolver};
 
 use self::profiles::{ProfileMutation, ProfileScope};
 use self::resets::height_running;
@@ -291,6 +291,23 @@ impl World {
             Command::UndoStepSwap { attempt_id } => {
                 self.undo_step_swap(at, *attempt_id, solver, sink)
             }
+            Command::SetCalibrationPaused {
+                paused,
+                epoch,
+                target,
+            } => {
+                self.check_epoch(*epoch)?;
+                self.cmd_set_calibration_paused(at, *target, *paused)
+            }
+            Command::RetrySave { epoch, revision } => {
+                self.check_epoch(*epoch)?;
+                if *revision <= self.revisions.durable_revision
+                    || *revision > self.revisions.save_revision
+                {
+                    return Err(CommandError::Precondition("save revision is not pending"));
+                }
+                Ok(Change::Persistent)
+            }
             Command::StartHeightCalibration => self.cmd_start_height_calibration(at, solver, sink),
             Command::CancelHeightCalibration => self.cmd_cancel_height_calibration(),
             Command::StartBvhRecording { path } => self.cmd_start_bvh_recording(path, sink),
@@ -326,16 +343,11 @@ impl World {
                     }
                 }
             };
-            if let Ok(change) = self.reset(at, &reset, solver) {
-                if change == Change::Persistent {
-                    save = true;
-                }
-                if !matches!(reset, ResetKind::MountingStep) {
-                    self.invalidate_autobone(AutoBoneFailure::InterruptedByReset, true, sink);
-                }
-            }
+            save |= self.cmd_reset(at, &reset, solver, sink) == Ok(Change::Persistent);
         }
-        if self.calibration.resets.lifecycle() == ResetLifecycle::Running {
+        if self.calibration.resets.lifecycle() == ResetLifecycle::Running
+            && !self.calibration.resets.step_mounting.paused()
+        {
             self.verify_step_head(at);
             self.prepare_resets();
             self.calibration

@@ -226,6 +226,9 @@ fn simulate(
                 step.invalidate_head();
             }
             "advance" => step.advance(at),
+            "resume" => {
+                step.resume_motion(at);
+            }
             "repeat" => {
                 let cue = step.progress();
                 step.repeat_motion(at, cue.motion, cue.retry);

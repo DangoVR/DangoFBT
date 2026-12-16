@@ -184,6 +184,7 @@ pub enum StepSwapStatus {
 /// Calibration jobs and routing inputs at one point on the engine timeline.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CalibrationStatusSnapshot {
+    pub measurement_paused: bool,
     pub mounting_available: bool,
     pub arm_from_controllers_available: bool,
     pub height_status: dangofbt_solver::HeightCalibrationStatus,

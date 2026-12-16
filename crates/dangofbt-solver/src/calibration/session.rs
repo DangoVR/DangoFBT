@@ -71,7 +71,19 @@ impl StepMounting {
         self.progress
     }
 
+    pub fn paused(&self) -> bool {
+        self.paused
+    }
+
+    pub fn pause_motion(&mut self) {
+        self.paused = self.measuring();
+    }
+
     fn running(&self) -> bool {
+        !self.paused && self.measuring()
+    }
+
+    pub fn measuring(&self) -> bool {
         matches!(
             self.status,
             StepMountingStatus::WaitingForMovement
@@ -491,9 +503,47 @@ impl StepMounting {
         }
     }
 
+    pub fn resume_motion(&mut self, at: MonoTime) {
+        if !self.measuring() {
+            return;
+        }
+        self.paused = false;
+        self.head_pose = None;
+        self.head_facing = None;
+        self.head_rest = None;
+        self.last_head = None;
+        self.head_preroll.clear();
+        self.head_samples.clear();
+        for samples in &mut self.accel_preroll {
+            samples.clear();
+        }
+        for samples in &mut self.tracker_samples {
+            samples.clear();
+        }
+        self.segment_started = None;
+        self.recording_started = None;
+        if self.supplementing() {
+            self.prepare_motion(at, self.progress.motion, self.progress.retry);
+        } else {
+            self.status = StepMountingStatus::WaitingForMovement;
+            self.phase_started = at;
+            self.progress.prepare_seconds = 0;
+            if self.total_head_path_metres == 0.0 {
+                self.reference_yaw = None;
+            }
+            if self.progress.algorithm != StepMountingAlgorithm::Classic {
+                self.progress.motion = StepMotion::Stand;
+            }
+            for movement in &mut self.movement {
+                *movement = Movement::default();
+            }
+        }
+    }
+
     /// Restart only the current cue. A manual restart does not consume the fit's automatic retry.
     pub fn repeat_motion(&mut self, at: MonoTime, motion: StepMotion, retry: u8) -> bool {
-        if self.progress.algorithm != StepMountingAlgorithm::Enhanced
+        if self.paused
+            || self.progress.algorithm != StepMountingAlgorithm::Enhanced
             || motion == StepMotion::Stand
             || (motion, retry) != (self.progress.motion, self.progress.retry)
             || !matches!(

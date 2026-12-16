@@ -69,6 +69,8 @@ impl Stability {
 pub struct HeightCalibration {
     status: HeightCalibrationStatus,
     started: Option<MonoTime>,
+    paused_at: Option<MonoTime>,
+    resumed_at: MonoTime,
     controllers: [Stability; 2],
     upward: [bool; 2],
     floor_reference: Option<Metres>,
@@ -98,8 +100,37 @@ impl HeightCalibration {
         *self = Self::default();
     }
 
+    pub fn paused(&self) -> bool {
+        self.paused_at.is_some()
+    }
+
+    pub fn set_paused(&mut self, at: MonoTime, paused: bool) {
+        if self.started.is_none() || paused == self.paused() {
+            return;
+        }
+        if paused {
+            self.paused_at = Some(at);
+        } else if let Some(start) = self.paused_at.take() {
+            let gap = at.checked_since(start).unwrap_or_default();
+            for time in [&mut self.started, &mut self.floor_at]
+                .into_iter()
+                .flatten()
+            {
+                *time = MonoTime::from_elapsed(time.as_duration() + gap);
+            }
+            self.resumed_at = at;
+            self.controllers = Default::default();
+            self.upward = [false; 2];
+            self.last_head_sample = None;
+            self.stability = Stability::default();
+        }
+    }
+
     /// Reports timeout even if no positioning samples are arriving.
     pub fn advance(&mut self, at: MonoTime) {
+        if self.paused() {
+            return;
+        }
         if self.started.and_then(|start| at.checked_since(start)) >= Some(Duration::from_secs(30)) {
             self.status = HeightCalibrationStatus::ErrorTimeout;
             self.started = None;
@@ -110,7 +141,9 @@ impl HeightCalibration {
     pub fn observe_controller(&mut self, at: MonoTime, side: usize, y: f32, forward_y: f32) {
         use HeightCalibrationStatus::*;
         self.advance(at);
-        if !matches!(self.status, RecordingFloor | WaitingForControllerPitch)
+        if self.paused()
+            || at < self.resumed_at
+            || !matches!(self.status, RecordingFloor | WaitingForControllerPitch)
             || self.started.is_none_or(|start| at < start)
         {
             return;
@@ -173,10 +206,13 @@ impl HeightCalibration {
     pub fn observe_head(&mut self, at: MonoTime, sample: HeightObservation) {
         use HeightCalibrationStatus::*;
         self.advance(at);
-        if !matches!(
-            self.status,
-            WaitingForRise | WaitingForForwardLook | RecordingHeight
-        ) {
+        if self.paused()
+            || at < self.resumed_at
+            || !matches!(
+                self.status,
+                WaitingForRise | WaitingForForwardLook | RecordingHeight
+            )
+        {
             return;
         }
         if self.last_head_sample.is_some_and(|prev| {
@@ -746,6 +782,7 @@ enum StepEstimate {
 #[derive(Debug)]
 pub struct StepMounting {
     status: StepMountingStatus,
+    paused: bool,
     phase_started: MonoTime,
     recording_started: Option<MonoTime>,
     segment_started: Option<MonoTime>,
@@ -775,6 +812,7 @@ impl Default for StepMounting {
     fn default() -> Self {
         Self {
             status: StepMountingStatus::None,
+            paused: false,
             phase_started: MonoTime::ZERO,
             recording_started: None,
             segment_started: None,
@@ -2624,6 +2662,15 @@ mod tests {
 
     #[test]
     fn step_weak_and_missing_acceleration_recover_without_redoing_the_torso() {
+        recover_missing_acceleration(false);
+    }
+
+    #[test]
+    fn paused_bend_keeps_the_completed_stride_and_finishes_the_same_cues() {
+        recover_missing_acceleration(true);
+    }
+
+    fn recover_missing_acceleration(pause: bool) {
         let mut step = StepMounting::default();
         let leg = Bone::RightLowerLeg;
         let chest = Bone::UpperChest;
@@ -2639,33 +2686,43 @@ mod tests {
             let (z, a) = smooth_step_kinematics(t - 0.7, 1.0, -0.6);
             let bend = (std::f32::consts::PI * ((t - 5.0) / 1.35).clamp(0.0, 1.0)).sin();
             let lift = (std::f32::consts::PI * ((t - 9.8) / 1.4).clamp(0.0, 1.0)).sin();
+            let stamp = at(if pause && ms > 2800 { ms + 40_000 } else { ms });
             step.observe_head_pose(
-                at(ms),
+                stamp,
                 Point::new(0.0, 1.65 - 0.2 * bend, z),
                 Rotation::IDENTITY,
             );
-            step.observe_tracker_pose(1, at(ms), flexion(yaw, -0.45 * bend));
-            step.observe_tracker_pose(2, at(ms), Rotation::IDENTITY);
-            step.observe_tracker_pose(3, at(ms), flexion(0.84, lift));
+            step.observe_tracker_pose(1, stamp, flexion(yaw, -0.45 * bend));
+            step.observe_tracker_pose(2, stamp, Rotation::IDENTITY);
+            step.observe_tracker_pose(3, stamp, flexion(0.84, lift));
             step.observe_tracker_acceleration(
                 1,
                 AccelerationSample {
-                    at: at(ms),
+                    at: stamp,
                     acceleration: Vector::ZERO,
                 },
             );
             step.observe_tracker_acceleration(
                 2,
                 AccelerationSample {
-                    at: at(ms),
+                    at: stamp,
                     acceleration: Vector::Z.scale(a),
                 },
             );
-            step.advance(at(ms));
+            step.advance(stamp);
             if ms == 2800 {
                 assert_eq!(step.progress().motion, StepMotion::Bend);
                 assert_eq!(step.progress().bones[chest.index()], Some(StepIssue::Ready));
                 assert!(step.result(chest).is_none());
+                if pause {
+                    step.pause_motion();
+                    step.advance(at(42_800));
+                    step.resume_motion(at(42_800));
+                    assert_eq!(step.progress().motion, StepMotion::Bend);
+                    assert_eq!(step.progress().prepare_seconds, 2);
+                    assert_eq!(step.progress().retry, 0);
+                    assert_eq!(step.progress().bones[chest.index()], Some(StepIssue::Ready));
+                }
             }
             if ms == 7500 {
                 assert_eq!(step.progress().motion, StepMotion::Arms);

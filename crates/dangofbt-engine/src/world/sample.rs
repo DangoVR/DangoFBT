@@ -1323,6 +1323,9 @@ impl World {
             }
         }
         crate::CalibrationStatusSnapshot {
+            measurement_paused: self.calibration.resets.step_mounting.paused()
+                || self.calibration.height.paused()
+                || self.autobone_paused(),
             mounting_available: self.calibration.mounting_available,
             arm_from_controllers_available: head_ready && controller_ready,
             height_status: self.calibration.height.status(),

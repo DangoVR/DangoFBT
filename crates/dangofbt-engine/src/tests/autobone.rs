@@ -280,6 +280,76 @@ fn autobone_rejects_vmc_sources_for_readiness_and_recording() {
 }
 
 #[test]
+fn autobone_pause_preserves_frames_and_excludes_the_gap_from_elapsed_time() {
+    let (mut core, mut ring, mut out, channels) =
+        setup_autobone_rig(TransportOrigin::Driver, TransportOrigin::Udp);
+    let epoch = core.project_overview().profile_epoch;
+    admit(
+        &mut ring,
+        300,
+        command(
+            1,
+            Command::AutoBone(AutoBoneCommand::StartRecording {
+                preserve_user_height: true,
+                epoch,
+            }),
+        ),
+    );
+    for t in (300..1300).step_by(20) {
+        feed_autobone_squat(&mut ring, t, &channels, true, 0.0);
+        core.advance(ring.seal(ms(t)), &mut out);
+    }
+    let job = core.calibration_status().autobone.job_id.unwrap();
+    let pause = |job, paused| Command::SetCalibrationPaused {
+        epoch,
+        target: dangofbt_domain::CalibrationTarget::AutoBone(job),
+        paused,
+    };
+    let stale = dangofbt_domain::JobId(NonZeroU64::new(job.0.get() + 1).unwrap());
+    admit(&mut ring, 1290, command(2, pause(stale, true)));
+    core.advance(ring.seal(ms(1290)), &mut out);
+    assert!(!core.calibration_status().measurement_paused);
+    admit(&mut ring, 1300, command(3, pause(job, true)));
+    core.advance(ring.seal(ms(1300)), &mut out);
+    let frozen = core.calibration_status().autobone.recording.unwrap();
+    assert!(frozen.usable_frames > 0);
+    for t in (1800..=61_300).step_by(500) {
+        feed_autobone_squat(&mut ring, t, &channels, true, 1.0);
+        core.advance(ring.seal(ms(t)), &mut out);
+    }
+    assert!(core.calibration_status().measurement_paused);
+    assert!(!core.project_overview().tracking_paused);
+    assert_eq!(
+        core.calibration_status().autobone.recording.as_ref(),
+        Some(&frozen)
+    );
+    admit(&mut ring, 61_320, command(4, pause(job, false)));
+    for t in (61_320..=61_780).step_by(20) {
+        feed_autobone_squat(&mut ring, t, &channels, true, 1.0);
+        core.advance(ring.seal(ms(t)), &mut out);
+    }
+    let status = core.calibration_status();
+    assert!(!status.measurement_paused);
+    assert_eq!(status.autobone.job_id, Some(job));
+    let resumed = status.autobone.recording.unwrap();
+    assert_eq!(resumed.usable_frames, frozen.usable_frames + 21);
+    assert!((resumed.elapsed_secs - frozen.elapsed_secs - 0.4).abs() < 1e-5);
+    assert_eq!(resumed.sub_phase, AutoBoneRecordingSubPhase::StartNeutral);
+    admit(&mut ring, 61_800, command(5, pause(job, true)));
+    admit(
+        &mut ring,
+        61_801,
+        command(6, Command::AutoBone(AutoBoneCommand::Cancel { job })),
+    );
+    core.advance(ring.seal(ms(61_801)), &mut out);
+    assert!(!core.calibration_status().measurement_paused);
+    assert_eq!(
+        core.calibration_status().autobone.phase,
+        crate::AutoBonePhase::Idle
+    );
+}
+
+#[test]
 fn autobone_records_500hz_hmd_and_50hz_imus_continuously_after_lag() {
     let (mut core, mut ring, mut out, channels) =
         setup_autobone_rig(TransportOrigin::Driver, TransportOrigin::Udp);
@@ -333,6 +403,32 @@ fn autobone_records_500hz_hmd_and_50hz_imus_continuously_after_lag() {
     }
     // Warmup lag means first recorded PoseTime equals start timestamp (300 ms).
     assert_eq!(rec.frames[0].pose_time, PoseTime(ms(300)));
+    let job = core.calibration_status().autobone.job_id.unwrap();
+    admit(
+        &mut ring,
+        41_001,
+        command(
+            2,
+            Command::SetCalibrationPaused {
+                epoch,
+                target: dangofbt_domain::CalibrationTarget::AutoBone(job),
+                paused: true,
+            },
+        ),
+    );
+    core.advance(ring.seal(ms(41_001)), &mut out);
+    assert!(
+        out.effects
+            .iter()
+            .any(|effect| matches!(effect, EngineEffect::CommandReply {
+        ticket_id, result: Err(CommandError::Precondition(_))
+    } if ticket_id.get() == 2))
+    );
+    assert!(!core.calibration_status().measurement_paused);
+    assert_eq!(
+        core.calibration_status().autobone.phase,
+        crate::AutoBonePhase::Processing
+    );
 }
 
 #[test]
