@@ -1329,6 +1329,9 @@ export function App(props: AppProps) {
     );
   };
 
+  const changeLocale = (locale: string) =>
+    settings?.set?.("locale", locale, null) ?? store.setLocale(locale);
+
   const renderActiveRoute = () => {
     if (isOnboarding()) {
       return (
@@ -1339,7 +1342,7 @@ export function App(props: AppProps) {
           provisionWifi={provisionWifi}
           renderHandoff={renderOnboardingHandoff}
           renderVrmUpload={settings?.pickVmcAvatar && settings.setVmcAvatar ? renderWizardVrmUpload : undefined}
-          onLocaleChange={(locale) => settings?.set?.("locale", locale, null) ?? store.setLocale(locale)}
+          onLocaleChange={changeLocale}
           onComplete={handleOnboardingComplete}
         />
       );
@@ -1531,6 +1534,7 @@ export function App(props: AppProps) {
         store={store}
         router={router}
         onWizardHome={markOnboardingHandled}
+        onLocaleChange={changeLocale}
         localIp={localIp()}
         settingsProfiles={settings?.profiles?.()?.settings}
         userProfiles={settings?.profiles?.()?.user}

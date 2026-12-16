@@ -11,15 +11,23 @@ const localeNames: Readonly<Record<string, string>> = {
   uk: "Українська", vi: "Tiếng Việt", "zh-Hans": "简体中文", "zh-Hant": "繁體中文",
 };
 
+const localePriority: Readonly<Record<string, number>> = { "zh-Hans": 0, en: 1, "zh-Hant": 2 };
+
 /** Display every available language by its own name, regardless of the active locale. */
 export function LocaleSelect(props: Pick<SelectProps, "testID" | "disabled" | "onOpenChange" | "class"> & {
+  iconOnly?: boolean;
   store: EngineStore;
   onSelect: (locale: string) => void;
 }) {
-  const items = computed(() => props.store.availableLocales().map((value) => ({ value, title: localeNames[value] ?? value })));
+  const items = computed(() => props.store.availableLocales()
+    .map((value) => ({ value, title: localeNames[value] ?? value }))
+    .sort((a, b) => (localePriority[a.value] ?? 3) - (localePriority[b.value] ?? 3)));
   return (
     <Select
-      class={props.class ?? "w-48 max-w-full"}
+      class={props.class ?? (props.iconOnly ? "shrink-0" : "w-48 max-w-full")}
+      triggerIcon={props.iconOnly ? "globe" : undefined}
+      size={props.iconOnly ? "sm" : "md"}
+      align={props.iconOnly ? "end" : "start"}
       testID={props.testID}
       accessibilityLabel={props.store.t("settings-general-interface-lang")}
       placeholder={props.store.t("settings-general-interface-lang-placeholder")}
@@ -27,6 +35,7 @@ export function LocaleSelect(props: Pick<SelectProps, "testID" | "disabled" | "o
       value={props.store.locale()}
       searchable
       searchPlaceholder={props.store.t("titlebar-search")}
+      searchAccessibilityLabel={props.store.t("settings-general-interface-lang")}
       searchTestID={props.testID ? `${props.testID}-search` : undefined}
       disabled={props.disabled}
       onOpenChange={props.onOpenChange}

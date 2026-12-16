@@ -60,11 +60,17 @@ test("first launch opens Setup Wizard until a skip is confirmed, then reopens Ho
   wizard.onDialog((dialog) => dialog.buttons[1] ?? null); // Confirm skip
   await wizard.press("id:onboarding-skip");
   await wizard.waitFor("id:home-page");
+  const fromTitleBar = nextLocale === "en" ? "zh-Hans" : "en";
+  await wizard.press("id:topbar-language");
+  await wizard.press(fromTitleBar === "en" ? "text:English" : "text:简体中文");
+  await wizard.waitFor(`label:${NativeI18n.format(fromTitleBar, "navbar-settings")}`);
   await wizard.quitRequest();
 
   const preferences = new DangoFbtEngineSession();
+  const saved = preferences.getPreferences() as { locale: string };
   preferences.setPreference("locale", locale); // Leave the isolated profile's other UI tests in their original language.
   preferences.dispose();
+  expect(saved.locale).toBe(fromTitleBar);
   const message = (key: string) => `text:${NativeI18n.format(locale, key)}`;
 
   const configured = await launch();

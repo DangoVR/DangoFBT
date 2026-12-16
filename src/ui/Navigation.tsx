@@ -20,8 +20,8 @@ import {
 import { forwardRef, notifyBlurredRef, notifyFocusedRef, registerFocusable } from "../lib/gamepadNav";
 import { IconButton } from "./Button";
 import { Tooltip } from "./Overlays";
-import { Icon } from "./Icon";
-import { activeSansStyle, backdrop, controlMotion, controlSize, fieldSurface, focusRing, popupEnter, popupExit, popupMotion, popupSurface, revealSpring, type ControlSize } from "./styles";
+import { Icon, type IconName } from "./Icon";
+import { activeSansStyle, backdrop, controlMotion, controlSize, fieldSurface, focusRing, iconSize, popupEnter, popupExit, popupMotion, popupSurface, revealSpring, squareControlSize, type ControlSize } from "./styles";
 
 export interface SidebarLinkProps {
   testID?: string;
@@ -187,18 +187,26 @@ export type SelectProps = Omit<BaseSelectProps,
   "itemStyle" | "groupClass" | "groupStyle" | "searchClass" | "searchStyle" | "clearButton" | "clearButtonClass" | "clearButtonStyle"> & {
     value: string | null;
     size?: ControlSize;
+    triggerIcon?: IconName;
   };
 
-/** A controlled select with a trigger-width popup on desktops and a sheet on touch devices. */
+/** A controlled select with a popup on desktops and a sheet on touch devices. */
 export function Select(props: SelectProps) {
-  const [own, rest] = split(props, ["class", "size", "cleanable", "clearButtonAccessibilityLabel"]);
+  const [own, rest] = split(props, ["class", "size", "triggerIcon", "cleanable", "clearButtonAccessibilityLabel"]);
   const selected = computed(() => rest.items?.find((item) => item.value === rest.value));
   return (
-    <View class={`flex-row items-center gap-1 ${own.class ?? ""}`}>
+    <View class={`flex-row items-center gap-1 ${own.triggerIcon ? squareControlSize[own.size ?? "md"] : ""} ${own.class ?? ""}`}>
       <BaseSelect
         {...rest}
         class="min-w-0 flex-1"
-        trigger={platform.idiom === "terminal" ? undefined : (
+        trigger={platform.idiom === "terminal" ? undefined : own.triggerIcon ? (
+          <View
+            class={`items-center justify-center rounded-(--radius) ${squareControlSize[own.size ?? "md"]} ${focusRing} ${controlMotion} hover:bg-accent active:opacity-75 aria-expanded:bg-accent disabled:opacity-50`}
+            tooltip={rest.accessibilityLabel ? <Tooltip label={rest.accessibilityLabel} /> : undefined}
+          >
+            <Icon name={own.triggerIcon} size={iconSize[own.size ?? "md"]} />
+          </View>
+        ) : (
           <View class={`flex-row items-center gap-2 self-stretch ${fieldSurface} ${focusRing} ${controlMotion} ${controlSize[own.size ?? "md"]} hover:bg-accent active:opacity-80 aria-expanded:bg-accent disabled:opacity-50`}>
             <Text class={`min-w-0 flex-1 truncate ${selected() ? "text-foreground" : "text-muted-foreground"}`}>
               {selected()?.title ?? rest.placeholder}
@@ -206,7 +214,7 @@ export function Select(props: SelectProps) {
             <Icon name="chevron-down" tone="muted-foreground" />
           </View>
         )}
-        popupClass={`${popupSurface} ${popupMotion} max-h-72 p-1 pb-[calc(env(safe-area-inset-bottom)+4px)]`}
+        popupClass={`${popupSurface} ${popupMotion} ${own.triggerIcon ? "min-w-56" : ""} max-h-72 p-1 pb-[calc(env(safe-area-inset-bottom)+4px)]`}
         popupStyle={activeSansStyle()}
         margin={8}
         popupStartingClass={popupEnter}

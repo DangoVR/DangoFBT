@@ -1,7 +1,8 @@
-import { computed, Image, openUrl, Scroll, signal, Text, View, type JSX, type ViewRef } from "nsh";
+import { computed, Image, openUrl, Scroll, signal, Text, View, windowSize, type JSX, type ViewRef } from "nsh";
 import { currentWindow, isAvailable } from "nsh/desktop";
 import logo from "../../../assets/logo.svg";
 import { QuickSearchDialog } from "../../components";
+import { LocaleSelect } from "../../components/LocaleSelect";
 import type { AppRouter, EngineStore } from "../../store";
 import { AlertDialog, Button, Icon, IconButton, Popover, Sheet, Tooltip, type IconName } from "../../ui";
 import { APP_NAME, APP_VERSION, DOCS_LINKS } from "../../brand";
@@ -23,6 +24,7 @@ export interface TopBarProps {
   wizardMode?: boolean;
   /** Records bypassing the full wizard via the desktop logo. */
   onWizardHome?: () => void;
+  onLocaleChange?: (locale: string) => void | Promise<void>;
   /** Host LAN IPv4 shown on `/settings/*` pages for mobile/network reference. */
   localIp?: string | null;
   /** Profile names in the active session, supplied by the profile catalogue owner. */
@@ -222,6 +224,23 @@ export function TopBar(props: TopBarProps) {
   const titleBarInsets = () => surface?.titleBar() ?? { left: 0, right: 0 };
   const needsCaptionButtons = () => isAvailable && surface !== null && titleBarInsets().left === 0 && titleBarInsets().right === 0;
   const maximized = () => surface?.state()?.mode === "maximized";
+  const savingLocale = signal(false);
+  const showSaveError = () => AlertDialog.show({
+    title: props.store.t("onboarding-save_error"),
+    actions: [{ id: "continue", label: props.store.t("onboarding-setup_warning-cancel"), role: "cancel" }],
+    closeOnEscape: true,
+  });
+  const changeLocale = async (locale: string) => {
+    if (savingLocale() || locale === props.store.locale()) return;
+    savingLocale.set(true);
+    try {
+      await (props.onLocaleChange ?? props.store.setLocale)(locale);
+    } catch {
+      await showSaveError();
+    } finally {
+      savingLocale.set(false);
+    }
+  };
   const goHome = async () => {
     if (!props.wizardMode) {
       props.router.navigate("/");
@@ -230,11 +249,7 @@ export function TopBar(props: TopBarProps) {
     try {
       props.onWizardHome?.();
     } catch {
-      await AlertDialog.show({
-        title: props.store.t("onboarding-save_error"),
-        actions: [{ id: "continue", label: props.store.t("onboarding-setup_warning-cancel"), role: "cancel" }],
-        closeOnEscape: true,
-      });
+      await showSaveError();
       return;
     }
     props.router.navigate("/", { replace: true });
@@ -263,12 +278,14 @@ export function TopBar(props: TopBarProps) {
                 onPress={goHome}
               >
                 <Image src={logo} class="size-6 shrink-0 object-contain" accessible={false} />
-                <Text
-                  style={{ numberOfLines: 1, textAlignVertical: "center" }}
-                  class="self-stretch truncate text-(length:--type-sm) font-semibold leading-tight text-foreground"
-                >
-                  {APP_NAME}
-                </Text>
+                <If when={!isAvailable || windowSize().width >= 400}>
+                  <Text
+                    style={{ numberOfLines: 1, textAlignVertical: "center" }}
+                    class="self-stretch truncate text-(length:--type-sm) font-semibold leading-tight text-foreground"
+                  >
+                    {APP_NAME}
+                  </Text>
+                </If>
               </Button>
             </View>
           </If>
@@ -312,6 +329,13 @@ export function TopBar(props: TopBarProps) {
               settingsProfiles={props.settingsProfiles} userProfiles={props.userProfiles}
             />
             <QuickSearchDialog t={props.store.t} navigate={(route, options) => props.router.navigate(route, options)} />
+            <LocaleSelect
+              testID="topbar-language"
+              iconOnly
+              store={props.store}
+              disabled={savingLocale()}
+              onSelect={changeLocale}
+            />
             <If when={!props.compact}>
               <IconButton
                 size="sm" icon="settings" accessibilityLabel={props.store.t("titlebar-settings")}
