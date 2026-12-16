@@ -144,6 +144,67 @@ fn a_failed_write_is_not_a_slow_save_and_a_later_success_closes_the_result() {
 }
 
 #[test]
+fn failed_saves_keep_applied_parts_and_side_advice_available_for_review() {
+    let now = Instant::now();
+    let failed = SaveProgress {
+        failed: PENDING.persistent,
+        ..PENDING
+    };
+    for action in [Action::RetryUnapplied, Action::ArmSwap] {
+        let (mut session, mut status) = completed();
+        if action == Action::ArmSwap {
+            status.step_swap = Some(dangofbt_host::StepSwapStatus::Suggested);
+        } else {
+            status.step_mounting_status = StepMountingStatus::Partial;
+            status.step_progress.bones[Bone::LeftLowerLeg.index()] = Some(StepIssue::Weak);
+        }
+        assert_eq!(
+            session.screen(&status, PENDING, now),
+            Some(Screen::Guidance)
+        );
+        let screen = session.screen(&status, failed, now).unwrap();
+        assert_eq!(screen, Screen::SaveFailed);
+        let panel = guidance::panel(&status, "en", screen).unwrap();
+        assert!(panel.offers(Action::RetrySave) && panel.offers(action));
+        assert!(session.navigate(Action::Details, now));
+        assert_eq!(
+            session.screen(&status, failed, now),
+            Some(Screen::Details(0))
+        );
+        assert!(session.navigate(Action::Back, now));
+        let saved = SaveProgress {
+            durable: failed.persistent,
+            ..failed
+        };
+        assert_eq!(
+            session.screen(&status, saved, now + CONFIRMATION),
+            Some(Screen::Guidance)
+        );
+    }
+    let (mut session, mut status) = completed();
+    status.step_mounting_status = StepMountingStatus::Partial;
+    status.step_progress.bones[Bone::UpperChest.index()] = Some(StepIssue::Weak);
+    assert_eq!(session.screen(&status, failed, now), Some(Screen::Guidance));
+}
+
+#[test]
+fn failed_resume_keeps_the_error_and_paused_controls_visible() {
+    let (mut session, mut status) = completed();
+    status.step_mounting_lifecycle = ResetLifecycle::Running;
+    status.step_mounting_status = StepMountingStatus::Recording;
+    status.measurement_paused = true;
+    session.menu = Screen::ActionError;
+    let screen = session.screen(&status, PENDING, Instant::now()).unwrap();
+    let panel = guidance::panel(&status, "en", screen).unwrap();
+    assert_eq!(
+        panel.prompt.title,
+        guidance::text("en", "overlay-action-error")
+    );
+    assert_eq!(panel.prompt.detail, guidance::text("en", "overlay-paused"));
+    assert!(panel.offers(Action::Resume) && panel.offers(Action::Exit));
+}
+
+#[test]
 fn details_are_attempt_and_page_bound_and_do_not_restart_the_measurement() {
     let (mut session, mut status) = completed();
     status.step_mounting_status = StepMountingStatus::Partial;
@@ -229,9 +290,8 @@ fn late_save_does_not_interrupt_a_retry_countdown() {
     );
 }
 
-#[test]
-fn guided_controls_stop_measurement_and_require_a_fresh_uncanceled_countdown() {
-    let dir = std::env::temp_dir().join(format!("dangofbt-overlay-{}", std::process::id()));
+fn start_server(name: &str) -> (RunningServer, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("dangofbt-overlay-{name}-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
     let server = RunningServer::start(HostOptions {
         config_dir: dir.clone(),
@@ -246,6 +306,103 @@ fn guided_controls_stop_measurement_and_require_a_fresh_uncanceled_countdown() {
         bind_loopback_only: true,
     })
     .unwrap();
+    (server, dir)
+}
+
+#[test]
+fn last_results_retries_a_failed_guided_save_after_exit_without_new_samples() {
+    use crate::overlay::app::App;
+    use dangofbt_overlay::SystemEvent;
+
+    let (server, dir) = start_server("save");
+    let engine = server.handle();
+    let selector = dir.join("global.json");
+    if selector.is_file() {
+        std::fs::remove_file(&selector).unwrap();
+    }
+    std::fs::create_dir(&selector).unwrap();
+    assert!(apply(
+        &engine,
+        Command::SetEngineSetting {
+            key: "saveMountingReset".into(),
+            json: "true".into(),
+        }
+    ));
+    let revision = engine.persistent_snapshot().revision();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while engine.failed_save_revision() < revision {
+        assert!(Instant::now() < deadline, "missing save failure");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let now = Instant::now();
+    let mut app = App::new(dangofbt_state::ConfigStore::new(&dir));
+    let mut status = completed().1;
+    status.step_attempt_id = engine.step_attempt_id();
+    let mut running = status.clone();
+    running.step_mounting_lifecycle = ResetLifecycle::Running;
+    running.step_mounting_status = StepMountingStatus::Recording;
+    app.panel(&engine, &running, "en", now);
+    let select = |app: &mut App, action, revision| {
+        let (attempt, panel) = app.panel(&engine, &status, "en", now);
+        let click = Click {
+            attempt,
+            revision,
+            action,
+        };
+        let update = Update {
+            attempt,
+            revision,
+            panel,
+        };
+        assert!(app.accepts(&update, click));
+        app.advance(&engine, &status, Some(click), now);
+    };
+    select(&mut app, Action::Exit, 1);
+    assert!(app.standby());
+    app.system(&engine, SystemEvent::ToggleMenu, now);
+    select(&mut app, Action::Results, 2);
+    assert!(
+        app.panel(&engine, &status, "en", now)
+            .1
+            .offers(Action::RetrySave)
+    );
+
+    let mut stale = Session::new(&engine, status.step_attempt_id);
+    assert_eq!(stale.view(&engine, &status, now), Some(Screen::SaveFailed));
+    let retry = Click {
+        attempt: status.step_attempt_id,
+        revision: 3,
+        action: Action::RetrySave,
+    };
+    let mut next = status.clone();
+    next.step_attempt_id += 1;
+    assert!(!stale.can_reopen(&engine, &next));
+    stale.advance(&engine, &next, Some(retry), now);
+    stale.profile.0 += 1;
+    assert!(!stale.can_reopen(&engine, &status));
+    stale.advance(&engine, &status, Some(retry), now);
+    assert_eq!(engine.persistent_snapshot().revision(), revision);
+
+    std::fs::remove_dir(&selector).unwrap();
+    select(&mut app, Action::RetrySave, 3);
+    let retried = engine.persistent_snapshot().revision();
+    assert!(retried > revision);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while engine.overview_snapshot().durable_revision < retried {
+        assert!(Instant::now() < deadline, "retry did not reach disk");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(selector.is_file());
+    assert_eq!(engine.step_attempt_id(), status.step_attempt_id);
+    app.panel(&engine, &status, "en", now + CONFIRMATION);
+    assert!(app.standby());
+    server.shutdown().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn guided_controls_stop_measurement_and_require_a_fresh_uncanceled_countdown() {
+    let (server, dir) = start_server("controls");
     let engine = server.handle();
     let register = |origin, identity, intended_role| {
         let port = server.mint_ingress(origin);

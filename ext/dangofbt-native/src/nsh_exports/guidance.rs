@@ -45,6 +45,18 @@ fn is_applied(issue: StepIssue) -> bool {
     matches!(issue, StepIssue::Applied | StepIssue::AppliedEstimate)
 }
 
+pub(crate) fn has_applied_parts(status: &CalibrationStatusSnapshot) -> bool {
+    status.step_mounting_lifecycle == ResetLifecycle::Done
+        && matches!(status.step_mounting_status, Stage::Done | Stage::Partial)
+        && status
+            .step_progress
+            .bones
+            .iter()
+            .flatten()
+            .copied()
+            .any(is_applied)
+}
+
 pub(crate) fn complete(status: &CalibrationStatusSnapshot) -> bool {
     if status.step_progress.algorithm != StepMountingAlgorithm::Enhanced
         || status.step_mounting_lifecycle != ResetLifecycle::Done
@@ -215,7 +227,11 @@ pub(crate) fn panel(
         },
         Screen::ActionError => Prompt {
             title: t("overlay-action-error"),
-            ..Prompt::default()
+            detail: if status.measurement_paused {
+                t("overlay-paused")
+            } else {
+                String::new()
+            },
         },
         Screen::Countdown(action, seconds) => {
             return Some(Panel {
@@ -283,6 +299,9 @@ pub(crate) fn panel(
         Screen::Saving | Screen::Applied | Screen::Complete => Vec::new(),
         Screen::SaveFailed | Screen::ApplySaveFailed | Screen::HeightSaveFailed => {
             vec![button(Action::RetrySave), button(Action::Exit)]
+        }
+        Screen::ActionError if status.measurement_paused => {
+            vec![button(Action::Resume), button(Action::Exit)]
         }
         Screen::ActionError => vec![button(Action::Exit)],
         _ => [Action::Retry, Action::FullReset, Action::Exit]

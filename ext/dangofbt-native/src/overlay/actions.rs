@@ -28,7 +28,7 @@ pub(super) struct SaveProgress {
 
 struct ResultDwell {
     since: Instant,
-    close_at_revision: Option<Revision>,
+    save_revision: Option<Revision>,
 }
 
 struct Countdown {
@@ -77,32 +77,37 @@ impl Session {
         self.profile
     }
 
-    pub(super) fn can_reopen(&self, engine: &EngineHandle, s: &CalibrationStatusSnapshot) -> bool {
+    pub(super) fn can_reopen(
+        &mut self,
+        engine: &EngineHandle,
+        s: &CalibrationStatusSnapshot,
+    ) -> bool {
         let overview = engine.overview_snapshot();
-        if overview.profile_epoch != self.profile {
+        if overview.profile_epoch != self.profile
+            || self.attempt != s.step_attempt_id
+            || self.attempt != engine.step_attempt_id()
+        {
             return false;
         }
-        if self
+        let pending = self
             .finish
             .as_ref()
-            .and_then(|r| r.close_at_revision)
-            .is_some_and(|revision| revision > overview.durable_revision)
-        {
-            return true;
-        }
+            .and_then(|r| r.save_revision)
+            .is_some_and(|revision| revision > overview.durable_revision);
         match self.measurement {
             Some(guidance::Measurement::AutoBone { job, .. }) => {
-                s.autobone.job_id == Some(job) && s.autobone.phase == AutoBonePhase::Ready
+                (pending && s.autobone.job_id.is_none())
+                    || (s.autobone.job_id == Some(job) && s.autobone.phase == AutoBonePhase::Ready)
             }
-            Some(guidance::Measurement::Height) => false,
+            Some(guidance::Measurement::Height) => {
+                pending && s.height_status == dangofbt_solver::HeightCalibrationStatus::Done
+            }
             None => {
-                self.attempt == s.step_attempt_id
-                    && self.last_reset == overview.last_reset
-                    && !guidance::complete(s)
-                    && matches!(
-                        s.step_mounting_lifecycle,
-                        ResetLifecycle::Done | ResetLifecycle::Failed
-                    )
+                matches!(
+                    s.step_mounting_lifecycle,
+                    ResetLifecycle::Done | ResetLifecycle::Failed
+                ) && (pending || !guidance::complete(s))
+                    && self.current(engine, s).is_some()
             }
         }
     }
@@ -124,8 +129,7 @@ impl Session {
             {
                 return None;
             }
-            if run.running(status) && self.menu == Screen::ActionError && !status.measurement_paused
-            {
+            if run.running(status) && self.menu == Screen::ActionError {
                 return Some(Screen::ActionError);
             }
             if run.running(status) {
@@ -136,13 +140,13 @@ impl Session {
                 && status.height_status == dangofbt_solver::HeightCalibrationStatus::Done;
             let dwell = self.finish.get_or_insert_with(|| ResultDwell {
                 since: now,
-                close_at_revision: height_done.then(|| engine.persistent_snapshot().revision()),
+                save_revision: height_done.then(|| engine.persistent_snapshot().revision()),
             });
             let elapsed = now.duration_since(dwell.since);
             if elapsed >= RESULT_DWELL {
                 return None;
             }
-            if let Some(target) = dwell.close_at_revision {
+            if let Some(target) = dwell.save_revision {
                 if engine.overview_snapshot().durable_revision >= target {
                     return (elapsed < CONFIRMATION).then_some(if height_done {
                         Screen::Measurement(run)
@@ -243,30 +247,32 @@ impl Session {
             self.countdown = None;
         }
         if guidance::active(status) {
-            if status.measurement_paused {
-                self.menu = Screen::Guidance;
-            }
             return Some(self.menu);
         }
         let complete = self.menu == Screen::Guidance && guidance::complete(status);
         let result = self.finish.get_or_insert_with(|| ResultDwell {
             since: now,
-            close_at_revision: complete.then_some(if save.enabled {
-                save.persistent
+            save_revision: if save.enabled && (complete || guidance::has_applied_parts(status)) {
+                Some(save.persistent)
             } else {
-                save.durable
-            }),
+                complete.then_some(save.durable)
+            },
         });
         let elapsed = now.duration_since(result.since);
         if elapsed >= RESULT_DWELL {
             return None;
         }
-        if complete && let Some(target) = result.close_at_revision {
-            if elapsed >= CONFIRMATION && save.durable >= target {
-                return None;
-            }
+        if self.menu == Screen::Guidance
+            && let Some(target) = result.save_revision
+        {
             if save.durable < target && save.failed >= target {
                 return Some(Screen::SaveFailed);
+            }
+            if !complete {
+                return Some(Screen::Guidance);
+            }
+            if elapsed >= CONFIRMATION && save.durable >= target {
+                return None;
             }
             if elapsed < CONFIRMATION {
                 return Some(Screen::Complete);
@@ -365,8 +371,9 @@ impl Session {
             return true;
         }
         if click.is_some_and(|click| click.action == Action::RetrySave) {
-            if let Some(result) = &mut self.finish
-                && let Some(revision) = result.close_at_revision
+            if self.can_reopen(engine, status)
+                && let Some(result) = &mut self.finish
+                && let Some(revision) = result.save_revision
                 && engine.failed_save_revision() >= revision
                 && engine.overview_snapshot().durable_revision < revision
                 && apply(
@@ -378,7 +385,7 @@ impl Session {
                 )
             {
                 result.since = now;
-                result.close_at_revision = Some(engine.persistent_snapshot().revision());
+                result.save_revision = Some(engine.persistent_snapshot().revision());
             }
             return true;
         }
@@ -406,20 +413,19 @@ impl Session {
             }
             self.finish = Some(ResultDwell {
                 since: now,
-                close_at_revision: Some(engine.persistent_snapshot().revision()),
+                save_revision: Some(engine.persistent_snapshot().revision()),
             });
             return true;
         }
         if self.current(engine, status).is_none() {
             return false;
         }
-        let manual = Some(ResultDwell {
-            since: now,
-            close_at_revision: None,
-        });
+        if click.is_some_and(|event| event.action == Action::Exit) && !guidance::active(status) {
+            return false;
+        }
         if click.is_some_and(|event| event.action == Action::Cancel) {
             self.countdown = None;
-            self.finish = manual;
+            self.interact(now);
             return true;
         }
         let latest = engine.calibration_status();
@@ -459,7 +465,7 @@ impl Session {
                 self.interact(now);
                 return true;
             }
-            self.finish = manual;
+            self.interact(now);
             if guidance::active(status) {
                 if !apply(engine, Command::CancelStepMounting) {
                     self.menu = Screen::Error(Action::Cancel);
