@@ -1424,7 +1424,7 @@ knownDevices:
             parse_official_json_file("user/default.json", "{}")
                 .unwrap()
                 .user_profiles["default"],
-            UserProfile::default(),
+            UserProfile::at_eye_height(1.6),
         );
         assert!(parse_official_json_file("unrelated.json", "{}").is_err());
         let exported = parse_official_json_file(
