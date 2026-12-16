@@ -74,7 +74,7 @@ pub(crate) fn available(status: &CalibrationStatusSnapshot, action: Action) -> b
 
 fn label(action: Action) -> &'static str {
     match action {
-        Action::Retry => "step_mounting-retry",
+        Action::Retry => "step_mounting-start-new",
         Action::FullReset => "reset-full",
         Action::Exit => "android-notification-exit",
         Action::Cancel => "step_mounting-cancel",
@@ -364,6 +364,7 @@ mod tests {
         );
         s.height_status = H::ErrorTimeout;
         assert!(show(&s).motion.is_none());
+        assert_eq!(show(&s).buttons[0].label, "重新开始");
         assert!(matches!(
             run.command(&s, Action::Retry),
             Some(Command::StartHeightCalibration)
@@ -446,10 +447,9 @@ mod tests {
             has_legs: true,
             ..Default::default()
         };
-        assert_eq!(
-            panel(&s, "en", screen).unwrap().buttons[0].action,
-            Action::Retry
-        );
+        let failed = panel(&s, "en", screen).unwrap();
+        assert_eq!(failed.buttons[0].action, Action::Retry);
+        assert_eq!(failed.buttons[0].label, "Record Again");
         assert!(matches!(
             run.command(&s, Action::Retry),
             Some(Command::AutoBone(AutoBoneCommand::StartRecording {
@@ -474,8 +474,10 @@ mod tests {
                 .iter()
                 .map(|b| b.label.as_str())
                 .collect::<Vec<_>>(),
-            ["Try again", "Full Reset", "Exit"]
+            ["Start new calibration", "Full Reset", "Exit"]
         );
+        let restart = panel(&s, "zh-Hans", Screen::Countdown(Action::Retry, 3)).unwrap();
+        assert_eq!(restart.prompt.detail, "重新开始校准");
         s.step_progress.prepare_seconds = 1;
         assert_eq!(show(&s).motion, None);
         s.step_progress.prepare_seconds = 0;

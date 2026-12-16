@@ -178,7 +178,10 @@ impl Measurement {
         if self.retry(s).is_some() {
             buttons.push(Button {
                 action: Action::Retry,
-                label: t("calibration-autobone-retry"),
+                label: t(match self {
+                    Self::Height => "settings-continuous_calibration-recorder-start_over",
+                    Self::AutoBone { .. } => "calibration-autobone-redo",
+                }),
             });
         }
         // Cancel is reserved for countdowns: losing controller focus sends it automatically.
