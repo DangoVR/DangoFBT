@@ -85,7 +85,7 @@ test("Step progress refreshes the next motion and pending body parts without a p
 
 test("Quick cues follow actual readiness and failure, not polling or old results", () => {
   const cues: string[] = [];
-  let step: StepMountingState = { attemptId: 4, status: "ErrorTimeout" };
+  let step: StepMountingState = { algorithm: "Quick", attemptId: 4, status: "ErrorTimeout" };
   const live = createLiveProportionsAdapter({
     store: { profileEpoch: () => 1 },
     getUserProportions: () => ({ stepMounting: step, measurements: [] }),
@@ -124,7 +124,7 @@ test("Quick cues follow actual readiness and failure, not polling or old results
 test("Quick counts estimated angles and leaves only missing data unchanged after an external reset", async () => {
   const app = await open(fixture, { width: 800, height: 720, platform: "linux", host: {} });
   await app.host.send("surface", "modal");
-  const run = { attemptId: 2, motion: "Stand", status: "WaitingForMovement" };
+  const run = { algorithm: "Quick", attemptId: 2, motion: "Stand", status: "WaitingForMovement" };
   await app.host.send("state", run);
   await app.waitFor("Stand upright and hold still");
   await app.host.send("state", { ...run, status: "Partial", motion: "Step", bones: [

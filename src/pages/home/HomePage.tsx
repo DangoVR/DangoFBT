@@ -3,6 +3,7 @@ import type { ResetSoundType } from "../../desktop/audio";
 import type { AppRouter, EngineStore, TrackerKeyId, TrackerSummary } from "../../store";
 import { hasMountingGroup, mountingParts, type MountingGroup } from "../../lib/trackerDisplay";
 import { GloveCalibration } from "../../components";
+import { CalibrationError, createCalibrationAction, StepAlgorithmSelector, type StepAlgorithmChoice } from "../calibration";
 import { Badge, Button, Card, CardTitle, Dialog, Icon, IconButton, Select, Tooltip, type IconName } from "../../ui";
 import type { TrackerDetailsLookup } from "./TrackerCard";
 import { TrackerTable, type HomeTableColumns, type HomeTableColumnWidths, type HomeTableDataColumnId, type SortKey, type SortState, type TrackerGroup, type TrackerLayout } from "./TrackerTable";
@@ -83,7 +84,7 @@ export interface HomePageProps {
   /** Currently selected mounting calibration method. */
   mountingMethod?: MaybeAccessor<"unknown" | "step" | "pose" | "manual" | undefined>;
   /** Persists the user's chosen mounting method from the Home modal. */
-  onSelectMountingMethod?: (method: "step" | "pose" | "manual") => Promise<unknown> | void;
+  onSelectMountingMethod?: (method: MountingChoice, algorithm?: StepAlgorithmChoice) => Promise<unknown> | void;
   /** Renders the Home Settings modal body when clicking the top-right layout icon. */
   homeSettingsSlot?: () => JSX.Element;
   /** Custom dongle names keyed by dongle ID. */
@@ -197,13 +198,13 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
   const counting = countdown.counting;
   const finished = signal<HomeReset | null>(null);
   const error = signal<string | null>(null);
-  const methodModalOpen = signal(false);
-  const triggerAfterPick = signal(false);
-  const localMethod = signal<MountingChoice | null>(null);
+  const picker = signal<"save" | "run" | null>(null);
+  const choosingStep = signal(false);
+  const selection = createCalibrationAction();
   let finishTimer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
 
-  const activeMethod = () => localMethod() ?? readProp(props.mountingMethod) ?? "unknown";
+  const activeMethod = () => readProp(props.mountingMethod) ?? "unknown";
   const drift = () => props.store.t("toolbar-drift_reset");
   const hasAssignedTrackers = computed(() => {
     for (const key of props.store.trackerKeys()) {
@@ -303,24 +304,31 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
   function onPrimaryMountingPress() {
     const method = activeMethod();
     if (method === "unknown") {
-      triggerAfterPick.set(true);
-      methodModalOpen.set(true);
+      picker.set("run");
       return;
     }
     runMounting(method);
   }
 
-  async function chooseMethod(method: MountingChoice) {
-    const shouldTrigger = triggerAfterPick();
-    methodModalOpen.set(false);
-    triggerAfterPick.set(false);
-    localMethod.set(method);
-    try {
-      await props.onSelectMountingMethod?.(method);
-    } catch (cause) {
-      error.set(cause instanceof Error ? cause.message : String(cause));
+  function showMethods() {
+    selection.error.set(null);
+    choosingStep.set(false);
+  }
+
+  async function chooseMethod(method: MountingChoice, algorithm?: StepAlgorithmChoice) {
+    if (method === "step" && !algorithm) {
+      selection.error.set(null);
+      choosingStep.set(true);
       return;
     }
+    const saved = await selection.run(
+      () => props.onSelectMountingMethod?.(method, algorithm),
+      props.store.t("calibration-mounting-select_error"),
+    );
+    if (!saved) return;
+    const shouldTrigger = picker() === "run";
+    picker.set(null);
+    showMethods();
     if (shouldTrigger) runMounting(method);
   }
 
@@ -423,10 +431,7 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
               testID="mounting-method-gear"
               size="sm" class="shrink-0" icon="settings" accessibilityLabel={props.store.t("toolbar-mounting_calibration-pick_method")}
               tooltip={<Tooltip label={props.store.t("toolbar-mounting_calibration-pick_method")} />}
-              onPress={() => {
-                triggerAfterPick.set(false);
-                methodModalOpen.set(true);
-              }}
+              onPress={() => picker.set("save")}
             />
           </View>
           <View class="flex-row gap-2">
@@ -469,65 +474,80 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
       <If when={error()}>{(message) => <Text class="text-(length:--type-sm) text-destructive">{message()}</Text>}</If>
 
       <Dialog
-        class="w-[92%] max-w-4xl"
+        class={choosingStep() ? "w-[92%] max-w-lg max-h-[90%]" : "w-[92%] max-w-4xl"}
         animation="fade"
-        open={methodModalOpen()}
-        onOpenChange={({ open }) => methodModalOpen.set(open)}
-        accessibilityLabel={props.store.t("onboarding-choose_mounting")}
+        open={picker() !== null}
+        closeOnEscape={!selection.busy()}
+        closeOnBackdropPress={!selection.busy()}
+        onOpenChange={({ open }) => {
+          if (!open) {
+            picker.set(null);
+            showMethods();
+          }
+        }}
+        accessibilityLabel={props.store.t(choosingStep() ? "settings-general-step_mounting_algorithm" : "onboarding-choose_mounting")}
       >
-        <View class="gap-3 p-1 sm:gap-4 sm:p-2">
-          <View class="gap-1">
-            <Text role="header" class="text-(length:--type-lg) sm:text-(length:--type-xl) font-bold text-foreground">
-              {props.store.t("onboarding-choose_mounting")}
-            </Text>
-            <Text class="text-(length:--type-xs) sm:text-(length:--type-sm) text-muted-foreground">
-              {props.store.t("onboarding-choose_mounting-description")}
-            </Text>
-          </View>
-          <Scroll class={compactLayout() ? "max-h-96" : undefined} contentClass={compactLayout() ? "gap-3 pb-1" : undefined}>
-            <View class={compactLayout() ? "flex-col gap-3" : "flex-row gap-4"}>
-              <Each of={MOUNTING_CARDS} key={(card) => card.id}>
-                {(card) => {
-                  const selected = () => activeMethod() === card().id || (activeMethod() === "unknown" && !!card().recommended);
-                  return (
-                    <View
-                      class={`${compactLayout() ? "w-full shrink-0 gap-3 p-3.5" : "min-w-0 flex-1 justify-between gap-4 p-4"} rounded-xl border-2 bg-card ${selected() ? "border-ring" : "border-border"}`}
-                    >
-                      <View class="gap-2">
-                        <If when={card().recommended}>
-                          <Badge class="self-start" status="info" label={props.store.t("mounting_method-recommended")} />
-                        </If>
-                        <Icon name={card().icon} size={compactLayout() ? 22 : 28} tone="foreground" />
-                        <Text role="header" class="text-(length:--type-base) sm:text-(length:--type-lg) font-bold text-foreground">
-                          {props.store.t(`mounting_method-${card().id}`)}
-                        </Text>
-                        <Text class="text-(length:--type-xs) sm:text-(length:--type-sm) text-muted-foreground">
-                          {props.store.t(`mounting_method-${card().id}-description`)}
-                        </Text>
-                        <If when={card().id === "step"}>
-                          <View class="flex-row items-center gap-2">
-                            <Icon name="headset" size={18} tone="foreground" />
-                            <Text class="min-w-0 flex-1 text-(length:--type-sm) font-medium text-foreground">
-                              {props.store.t("calibration-mounting-blocker-positional_head")}
-                            </Text>
-                          </View>
-                        </If>
-                      </View>
-                      <Button
-                        testID={`mounting-modal-select-${card().id}`}
-                        size="sm"
-                        variant="secondary"
-                        class="self-start px-4"
-                        label={props.store.t("mounting_method-select")}
-                        onPress={() => { void chooseMethod(card().id); }}
-                      />
-                    </View>
-                  );
-                }}
-              </Each>
+        <If when={!choosingStep()} else={
+          <StepAlgorithmSelector t={props.store.t} busy={selection.busy()} error={selection.error()}
+            onChoose={(algorithm) => { void chooseMethod("step", algorithm); }} onBack={showMethods} />
+        }>
+          <View class="gap-3 p-1 sm:gap-4 sm:p-2">
+            <View class="gap-1">
+              <Text role="header" class="text-(length:--type-lg) sm:text-(length:--type-xl) font-bold text-foreground">
+                {props.store.t("onboarding-choose_mounting")}
+              </Text>
+              <Text class="text-(length:--type-xs) sm:text-(length:--type-sm) text-muted-foreground">
+                {props.store.t("onboarding-choose_mounting-description")}
+              </Text>
             </View>
-          </Scroll>
-        </View>
+            <Scroll class={compactLayout() ? "max-h-96" : undefined} contentClass={compactLayout() ? "gap-3 pb-1" : undefined}>
+              <View class={compactLayout() ? "flex-col gap-3" : "flex-row gap-4"}>
+                <Each of={MOUNTING_CARDS} key={(card) => card.id}>
+                  {(card) => {
+                    const selected = () => activeMethod() === card().id || (activeMethod() === "unknown" && !!card().recommended);
+                    return (
+                      <View
+                        class={`${compactLayout() ? "w-full shrink-0 gap-3 p-3.5" : "min-w-0 flex-1 justify-between gap-4 p-4"} rounded-xl border-2 bg-card ${selected() ? "border-ring" : "border-border"}`}
+                      >
+                        <View class="gap-2">
+                          <If when={card().recommended}>
+                            <Badge class="self-start" status="info" label={props.store.t("mounting_method-recommended")} />
+                          </If>
+                          <Icon name={card().icon} size={compactLayout() ? 22 : 28} tone="foreground" />
+                          <Text role="header" class="text-(length:--type-base) sm:text-(length:--type-lg) font-bold text-foreground">
+                            {props.store.t(`mounting_method-${card().id}`)}
+                          </Text>
+                          <Text class="text-(length:--type-xs) sm:text-(length:--type-sm) text-muted-foreground">
+                            {props.store.t(`mounting_method-${card().id}-description`)}
+                          </Text>
+                          <If when={card().id === "step"}>
+                            <View class="flex-row items-center gap-2">
+                              <Icon name="headset" size={18} tone="foreground" />
+                              <Text class="min-w-0 flex-1 text-(length:--type-sm) font-medium text-foreground">
+                                {props.store.t("calibration-mounting-blocker-positional_head")}
+                              </Text>
+                            </View>
+                          </If>
+                        </View>
+                        <Button
+                          testID={`mounting-modal-select-${card().id}`}
+                          size="sm"
+                          variant="secondary"
+                          class="self-start px-4"
+                          label={props.store.t("mounting_method-select")}
+                          accessibilityLabel={props.store.t(`mounting_method-${card().id}`)}
+                          disabled={selection.busy()}
+                          onPress={() => { void chooseMethod(card().id); }}
+                        />
+                      </View>
+                    );
+                  }}
+                </Each>
+              </View>
+            </Scroll>
+            <CalibrationError message={selection.error()} />
+          </View>
+        </If>
       </Dialog>
     </View>
   );

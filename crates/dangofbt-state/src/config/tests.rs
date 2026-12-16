@@ -75,7 +75,7 @@ fn desktop_settings_round_trip_preserves_unedited_fields() {
     assert_eq!(baseline["vrcAvatarInfo"].as_bool(), Some(true));
     assert_eq!(baseline["driverTrackerOutput"].as_bool(), Some(true));
     assert!(!baseline.contains_key("vrcTrackerDestination"));
-    assert_eq!(baseline["stepMountingAlgorithm"].as_str(), Some("quick"));
+    assert_eq!(baseline["stepMountingAlgorithm"].as_str(), Some("enhanced"));
     for &(key, _, rule) in UI_FIELDS {
         let mut value = match rule {
             UiField::Flag | UiField::InvertedFlag => Value::Bool(!baseline[key].as_bool().unwrap()),

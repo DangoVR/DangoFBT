@@ -1,17 +1,19 @@
 import { effect, reduceMotion, signal, Text, View, type JSX } from "nsh";
 import { Viewport3D, type GuideMotion } from "../../components/Viewport3D";
 import type { OnboardingRoute, Translate } from "../../store";
-import { Button, Card, CardTitle, Icon, type IconName } from "../../ui";
+import { Button, Card, CardTitle, Dialog, Icon, type IconName } from "../../ui";
+import { StepAlgorithmSelector, type StepAlgorithmChoice } from "./StepAlgorithmChoice";
 import { CalibrationError, CalibrationLayout, createCalibrationAction, createGuideArms, goBack, poseInstruction, poseMotion, type MountingPoseProps } from "./CalibrationLayout";
 
 export type MountingMethod = "Step" | "Pose" | "Manual";
 
 export interface MountingChoosePageProps extends MountingPoseProps {
-  onSelectMethod?: (method: MountingMethod) => void | Promise<void>;
+  onSelectMethod?: (method: Lowercase<MountingMethod>, algorithm?: StepAlgorithmChoice) => void | Promise<void>;
 }
 
+const stepMethod = { id: "Step", label: "step", route: "/onboarding/mounting/step", icon: "activity" } as const;
 const methods = [
-  { id: "Step", label: "step", route: "/onboarding/mounting/step", icon: "activity" },
+  stepMethod,
   { id: "Pose", label: "pose", route: "/onboarding/mounting/auto", icon: "tracker" },
   { id: "Manual", label: "manual", route: "/onboarding/mounting/manual", icon: "sliders" },
 ] as const satisfies readonly { id: MountingMethod; label: string; route: OnboardingRoute; icon: IconName }[];
@@ -68,8 +70,25 @@ export function MountingChoosePage(props: MountingChoosePageProps) {
   const width = signal(0);
   const stacked = () => width() < 740;
 
-  async function choose(method: typeof methods[number]) {
-    if (props.onSelectMethod && !await selection.run(() => props.onSelectMethod?.(method.id), t("calibration-mounting-select_error"))) return;
+  const choosingStep = signal(false);
+
+  function showMethods() {
+    selection.error.set(null);
+    choosingStep.set(false);
+  }
+
+  async function choose(method: typeof methods[number], algorithm?: StepAlgorithmChoice) {
+    if (method.id === "Step" && !algorithm) {
+      selection.error.set(null);
+      choosingStep.set(true);
+      return;
+    }
+    const saved = await selection.run(
+      () => props.onSelectMethod?.(method.label, algorithm),
+      t("calibration-mounting-select_error"),
+    );
+    if (!saved) return;
+    choosingStep.set(false);
     props.router.navigate(method.route);
   }
 
@@ -123,7 +142,19 @@ export function MountingChoosePage(props: MountingChoosePageProps) {
           )}
         </Each>
       </Card>
-      <CalibrationError message={selection.error()} />
+      <CalibrationError message={choosingStep() ? null : selection.error()} />
+      <Dialog
+        class="w-[92%] max-w-lg max-h-[90%]"
+        animation="fade"
+        open={choosingStep()}
+        closeOnEscape={!selection.busy()}
+        closeOnBackdropPress={!selection.busy()}
+        onOpenChange={({ open }) => { if (!open) showMethods(); }}
+        accessibilityLabel={t("settings-general-step_mounting_algorithm")}
+      >
+        <StepAlgorithmSelector t={t} busy={selection.busy()} error={selection.error()}
+          onChoose={(algorithm) => { void choose(stepMethod, algorithm); }} onBack={showMethods} />
+      </Dialog>
       <If when={props.alonePage}>
         <Button class="self-start" icon="arrow-left" label={t("onboarding-previous_step")} onPress={() => goBack(props, "/")} />
       </If>

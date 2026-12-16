@@ -14,7 +14,7 @@ test("Knee and shin buttons move two degrees without rounding an existing half d
   await app.waitFor("text:-1.5°");
 });
 
-test("Quick is available only for step mounting and replaces the previous algorithm", async () => {
+test("Step mounting keeps a saved Quick choice, warns about accuracy and resets to Guided", async () => {
   const app = await open("./fixtures/resets.tsx", { width: 1100, height: 900, platform: "windows" });
   const quick = "id:step-mounting-quick";
   const guided = "id:step-mounting-enhanced";
@@ -24,8 +24,11 @@ test("Quick is available only for step mounting and replaces the previous algori
   await app.press("id:mounting-method-step");
   expect(app.enabled(quick)).toBe(true);
   expect(app.accessibility(quick)!.selected).toBe(true);
-  await app.press(guided);
+  expect(app.shows(`${quick} >> text:Quick Step may be less accurate.`)).toBe(true);
+  const reset = "label:Step mounting algorithm: Reset to default";
+  await app.press(reset);
   expect(app.accessibility(guided)!.selected).toBe(true);
+  expect(app.enabled(reset)).toBe(false);
   expect(app.accessibility(quick)!.selected).toBe(false);
   await app.press(quick);
   expect(app.accessibility(quick)!.selected).toBe(true);

@@ -88,10 +88,7 @@ impl Rig {
         let initial = PersistentSnapshot::from_profiles(
             dangofbt_domain::Revision(0),
             GlobalConfig::default(),
-            SettingsProfile::from_json(
-                r#"{"resetsConfig":{"saveMountingReset":true,"stepMountingAlgorithm":"ENHANCED"}}"#,
-            )
-            .unwrap(),
+            SettingsProfile::from_json(r#"{"resetsConfig":{"saveMountingReset":true}}"#).unwrap(),
             user,
             DevicesConfig::default(),
         );
@@ -420,6 +417,10 @@ fn enhanced_step_applies_correct_direction_with_noise_split_events_and_body_leng
         );
         assert_eq!(status.step_mounting_status, StepMountingStatus::Done);
         let recording = rig.core.take_step_recording().unwrap();
+        assert_eq!(
+            recording.algorithm,
+            dangofbt_solver::StepMountingAlgorithm::Enhanced
+        );
         assert_eq!(recording.applied_yaw_deg, status.step_applied_yaw_deg);
         assert_eq!(recording.progress, status.step_progress);
         let mut previous = None;

@@ -248,6 +248,7 @@ function RadioCard(props: {
   testID?: string;
   title: string;
   description: string;
+  warning?: string;
   selected: boolean;
   disabled?: boolean;
   onSelect: () => void;
@@ -279,6 +280,9 @@ function RadioCard(props: {
         <Text class="min-w-0 flex-1 text-(length:--type-sm) font-semibold leading-tight text-foreground">{props.title}</Text>
       </View>
       <Text class="min-w-0 pl-6 text-(length:--type-xs) leading-relaxed text-muted-foreground">{props.description}</Text>
+      <If when={props.warning}>
+        {(warning) => <Text class="min-w-0 pl-6 text-(length:--type-xs) text-warning-text">{warning()}</Text>}
+      </If>
     </Button>
   );
 }
@@ -468,7 +472,7 @@ export function ResetsSettings(props: SettingsFormProps) {
   const form = createSettingsForm(props);
   const t = props.store.t;
   const mountingMethod = () => form.value("mountingMethod") ?? "unknown";
-  const stepAlgorithm = () => form.value("stepMountingAlgorithm") ?? "quick";
+  const stepAlgorithm = () => form.value("stepMountingAlgorithm") ?? "enhanced";
   const stepMounting = () => mountingMethod() === "step";
   const armsMode = () => form.value("armsMountingResetMode") ?? "back";
   const poseMounting = () => mountingMethod() === "pose";
@@ -529,10 +533,10 @@ export function ResetsSettings(props: SettingsFormProps) {
             <View class="flex-row items-center justify-between gap-2 sm:justify-start">
               <Text class="min-w-0 flex-1 sm:flex-initial text-(length:--type-sm) font-semibold text-foreground">{t("settings-general-step_mounting_algorithm")}</Text>
               <SettingResetButton
-                modified={stepMounting() && stepAlgorithm() !== "quick"}
+                modified={stepMounting() && stepAlgorithm() !== "enhanced"}
                 disabled={!stepMounting() || form.disabled("stepMountingAlgorithm")}
-                label={form.resetLabel()}
-                onReset={() => form.set("stepMountingAlgorithm", "quick")}
+                label={`${t("settings-general-step_mounting_algorithm")}: ${form.resetLabel()}`}
+                onReset={() => form.set("stepMountingAlgorithm", "enhanced")}
               />
             </View>
             <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">{t("settings-general-step_mounting_algorithm-description")}</Text>
@@ -550,6 +554,7 @@ export function ResetsSettings(props: SettingsFormProps) {
               testID="step-mounting-quick"
               title={t("settings-general-step_mounting_algorithm-quick")}
               description={t("settings-general-step_mounting_algorithm-quick-description")}
+              warning={t("settings-general-step_mounting_algorithm-quick-warning")}
               selected={stepAlgorithm() === "quick"}
               disabled={!stepMounting() || form.disabled("stepMountingAlgorithm")}
               onSelect={() => form.set("stepMountingAlgorithm", "quick")}

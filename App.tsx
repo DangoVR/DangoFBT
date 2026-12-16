@@ -42,6 +42,7 @@ import {
   StepMountingPage,
   StepMountingProgressModal,
   type MountingMethod,
+  type StepAlgorithmChoice,
 } from "./src/pages/calibration";
 import { createLiveDongleDetailSource, createLiveTrackerDetailSource, DongleDetailPage, TrackerDetailPage } from "./src/pages/tracker";
 import { DongleDiagnosticScopes, TrackerDiagnosticScopes } from "./src/pages/charts";
@@ -983,9 +984,15 @@ export function App(props: AppProps) {
     : undefined;
 
   const selectMountingMethod = settings?.set
-    ? async (method: MountingMethod) => {
-        const value = method === "Step" ? "step" : method === "Pose" ? "pose" : "manual";
-        await settings.set!("mountingMethod", value, store.profileEpoch());
+    ? async (method: Lowercase<MountingMethod>, algorithm?: StepAlgorithmChoice) => {
+        const epoch = store.profileEpoch();
+        const current = settings.values?.();
+        if (algorithm && current?.stepMountingAlgorithm !== algorithm) {
+          await settings.set!("stepMountingAlgorithm", algorithm, epoch);
+        }
+        if (current?.mountingMethod !== method) {
+          await settings.set!("mountingMethod", method, epoch);
+        }
       }
     : undefined;
 
@@ -1046,7 +1053,7 @@ export function App(props: AppProps) {
             store={store}
             router={router}
             alonePage={handoff.alonePage}
-            quick={(settings?.values?.()?.stepMountingAlgorithm ?? "quick") === "quick"}
+            quick={settings?.values?.()?.stepMountingAlgorithm === "quick"}
             stepMounting={proportions?.stepMounting() ?? null}
             onCancelStepMounting={proportions?.onCancelStepMounting}
             onStepSwap={activeBridge.dispatchCommand}
@@ -1467,9 +1474,7 @@ export function App(props: AppProps) {
             trackerWarningFor={homeTrackerWarningFor}
             resetMountingFeet={() => settings?.values?.()?.resetMountingFeet === true}
             mountingMethod={() => settings?.values?.()?.mountingMethod ?? "unknown"}
-            onSelectMountingMethod={settings?.set
-              ? (method) => settings.set!("mountingMethod", method, store.profileEpoch())
-              : undefined}
+            onSelectMountingMethod={selectMountingMethod}
             homeSettingsSlot={settings
               ? () => <HomeSettings store={store} settings={settings} />
               : undefined}

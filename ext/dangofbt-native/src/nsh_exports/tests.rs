@@ -49,6 +49,7 @@ fn step_mounting_wire_preserves_pending_and_applied_body_parts() {
         &[None; dangofbt_domain::BONE_COUNT],
         false,
     );
+    assert_eq!(preparing["algorithm"], "Enhanced");
     assert_eq!(preparing["retry"], 1);
     assert_eq!(preparing["prepareSeconds"], 2);
     progress.prepare_seconds = 0;

@@ -275,27 +275,26 @@ fn guided_controls_stop_measurement_and_require_a_fresh_uncanceled_countdown() {
         hardware_id: [81; 8],
     };
     let chest = register(TransportOrigin::HidV3, id.clone(), None);
-    assert!(apply(
-        &engine,
-        Command::SetEngineSetting {
-            key: "stepMountingAlgorithm".into(),
-            json: "\"enhanced\"".into()
-        }
-    ));
-    let overview = engine.overview_snapshot();
     let identity = TrackerIdentity::Persistent(id);
-    let tracker = overview
-        .trackers
-        .iter()
-        .find(|row| row.identity == identity)
-        .unwrap()
-        .key;
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let (tracker, epoch) = loop {
+        let overview = engine.overview_snapshot();
+        if let Some(row) = overview
+            .trackers
+            .iter()
+            .find(|row| row.identity == identity)
+        {
+            break (row.key, overview.profile_epoch);
+        }
+        assert!(Instant::now() < deadline, "missing chest tracker");
+        std::thread::sleep(Duration::from_millis(5));
+    };
     assert!(apply(
         &engine,
         Command::AssignTracker {
             tracker,
             bone: Some(Bone::UpperChest),
-            epoch: overview.profile_epoch
+            epoch
         }
     ));
     let feed = || {

@@ -243,9 +243,9 @@ impl HeightCalibration {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum StepMountingAlgorithm {
     /// Rest-to-rest translation with functional rotation axes and directed recovery.
+    #[default]
     Enhanced,
     /// One settled forward stride, without retries or directed recovery.
-    #[default]
     Quick,
     /// Upstream endpoint double-integrated displacement over a fixed >= 3 s recording window.
     Classic,
@@ -1537,11 +1537,11 @@ mod tests {
         height.cancel();
         assert_eq!(height.status(), HeightCalibrationStatus::None);
         let mut step = StepMounting::default();
-        step.start_with_algorithm(at(0), StepMountingAlgorithm::Enhanced);
+        step.start_with_algorithm(at(0), StepMountingAlgorithm::Quick);
         step.advance(at(10_000));
         assert_eq!(step.status(), StepMountingStatus::ErrorTimeout);
         step.start(at(11_000));
-        assert_eq!(step.progress().algorithm, StepMountingAlgorithm::Quick);
+        assert_eq!(step.progress().algorithm, StepMountingAlgorithm::Enhanced);
         assert_eq!(step.status(), StepMountingStatus::WaitingForMovement);
     }
 

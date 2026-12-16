@@ -2,6 +2,8 @@ import { cleanup, host, mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { NativeI18n } from "dangofbt-native";
 import { AutoMountingPage } from "../../pages/calibration/AutoMountingPage";
+import { MountingChoosePage, type MountingMethod } from "../../pages/calibration/MountingChoosePage";
+import type { StepAlgorithmChoice } from "../../pages/calibration/StepAlgorithmChoice";
 import { HomePage } from "../../pages/home/HomePage";
 import { VrModePage } from "../../pages/vr-mode/VrModePage";
 import { createEngineStore, createRouter, type Bone, type TrackerSummary } from "../../store";
@@ -18,8 +20,23 @@ function trackers(bones: Bone[]): TrackerSummary[] {
 function DigitFixture() {
   const themeId = host.params.theme === "hanami" ? "hanami" : "dango-dark";
   applyDangoFbtTheme(themeId);
-  const router = createRouter("/");
-  const page = signal<"home" | "vr" | "pose">("home");
+  const chooseRoute = "/onboarding/mounting/choose";
+  const router = createRouter(host.params.page === "choose" ? chooseRoute : "/");
+  const page = signal<"home" | "vr" | "pose" | "choose">(host.params.page === "choose" ? "choose" : "home");
+  type Method = Lowercase<MountingMethod>;
+  const method = signal<Method | "unknown">(host.params.method === "unknown" ? "unknown" : "pose");
+  const saved = signal("");
+  host.on<Method | "unknown">("method", (value) => method.set(value));
+  async function select(next: Method, algorithm?: StepAlgorithmChoice) {
+    if (host.params.hold) await new Promise<void>((resolve) => setTimeout(resolve, 500));
+    if (failure) {
+      const message = failure;
+      failure = "";
+      throw new Error(message);
+    }
+    method.set(next);
+    saved.set(`saved:${next}${algorithm ? `:${algorithm}` : ""}`);
+  }
   const delay = signal(0);
   const feet = signal(false);
   const result = signal("");
@@ -64,7 +81,13 @@ function DigitFixture() {
   return (
     <View class="flex-1 bg-background" onLayout={({ bounds }) => router.setWidth(bounds.size.width)}>
       <If when={page() === "home"}>
-        <HomePage store={store} router={router} mountingMethod="pose" resetMountingFeet={feet()} resetDelaysMs={delays} />
+        <HomePage store={store} router={router} mountingMethod={method} onSelectMountingMethod={select}
+          resetMountingFeet={feet()} resetDelaysMs={delays} />
+      </If>
+      <If when={page() === "choose"}>
+        <If when={router.route() === chooseRoute} else={<Text testID="destination">{router.route()}</Text>}>
+          <MountingChoosePage store={store} router={router} onSelectMethod={select} />
+        </If>
       </If>
       <If when={page() === "vr"}>
         <VrModePage store={store} router={router} mountingKind="MountingStep" resetDelaysMs={delays} />
@@ -72,6 +95,7 @@ function DigitFixture() {
       <If when={page() === "pose"}>
         <AutoMountingPage store={store} router={router} mountingAvailability="Available" mountingFeet={feet()} countdownMs={delay()} />
       </If>
+      <If when={saved()}><Text testID="saved-method">{saved()}</Text></If>
       <If when={result()}><Text testID="dispatch-result">{result()}</Text></If>
     </View>
   );

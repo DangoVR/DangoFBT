@@ -406,7 +406,7 @@ export function parseUserProportionsSnapshot(raw: unknown): UserProportionsSnaps
       const reversed = sm.reversed;
       stepMounting = {
         status: sm.status as StepMountingState["status"],
-        algorithm: sm.algorithm === "Enhanced" || sm.algorithm === "Classic" ? sm.algorithm : "Quick",
+        algorithm: sm.algorithm === "Quick" || sm.algorithm === "Classic" ? sm.algorithm : "Enhanced",
         attemptId: typeof sm.attemptId === "number" && Number.isSafeInteger(sm.attemptId) ? sm.attemptId : undefined,
         swap: sm.swap === "Suggested" || sm.swap === "Armed" || sm.swap === "Swapped" ? sm.swap : undefined,
         reversed: Array.isArray(reversed) ? bones.filter(({ bone }) => reversed.includes(bone)).map(({ bone }) => bone) : undefined,
