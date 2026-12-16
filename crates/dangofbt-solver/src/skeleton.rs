@@ -600,14 +600,14 @@ impl SkeletonSolver {
                 .then_some(samples[Bone::RightHand.index()].rotation),
         ];
         self.apply_supine_foot_twists(&mut samples);
-        let raw_foot_rotations = [
-            samples[Bone::LeftFoot.index()]
-                .rotation_active
-                .then_some(samples[Bone::LeftFoot.index()].rotation),
-            samples[Bone::RightFoot.index()]
-                .rotation_active
-                .then_some(samples[Bone::RightFoot.index()].rotation),
-        ];
+        let post_ik_feet = (self.options.enforce_constraints
+            && self.options.constraint_mode == JointConstraintMode::Anatomical)
+            .then(|| {
+                LEGS.map(|[_, _, foot]| {
+                    let sample = &samples[foot.index()];
+                    sample.rotation_active.then_some(sample.rotation)
+                })
+            });
         self.last_had_explicit_head_position = samples[Bone::Head.index()].position.is_some();
         self.apply_glove(&mut samples);
         input::impute(&mut samples, &self.options);
@@ -774,7 +774,7 @@ impl SkeletonSolver {
                     &targets,
                 );
             }
-            if self.options.enforce_constraints {
+            if let Some(raw_foot_rotations) = post_ik_feet {
                 kinematics::constrain_feet(
                     &mut self.published,
                     &self.geometry,
@@ -817,7 +817,7 @@ impl SkeletonSolver {
                             raw_hand_rotations,
                         },
                     );
-                    if self.options.enforce_constraints {
+                    if let Some(raw_foot_rotations) = post_ik_feet {
                         kinematics::constrain_feet(
                             &mut self.published,
                             &self.geometry,
@@ -1901,6 +1901,38 @@ mod tests {
             (finger_delta_deg - 0.15_f32.to_degrees()).abs() < 1.5,
             "untracked finger did not follow final 6DoF hand: delta={finger_delta_deg} deg"
         );
+    }
+
+    #[test]
+    fn only_anatomical_reconstrains_tracked_feet_after_ik_bends_one_shin() {
+        let dt = Duration::from_millis(4);
+        let tracked = Orientation::from_axis_angle(Vector::X, -80.0_f32.to_radians());
+        for mode in [
+            JointConstraintMode::Classic,
+            JointConstraintMode::Anatomical,
+        ] {
+            let mut s = solver();
+            s.options.constraint_mode = mode;
+            s.set_proportions(SkeletonProportions {
+                foot_shift: 0.0,
+                ..SkeletonProportions::DEFAULT
+            });
+            let rest = s.step(pose_time(0), dt)[Bone::LeftFoot.index()].head;
+            for [_, _, foot] in LEGS {
+                s.set_rotation(foot, pose_time(4), tracked);
+            }
+            s.set_position(Bone::LeftFoot, rest + Vector::Y.scale(0.25));
+            let pose = s.step(pose_time(4), dt);
+            let shin = pose[Bone::LeftLowerLeg.index()].rotation;
+            let left = pose[Bone::LeftFoot.index()].rotation;
+            let right = pose[Bone::RightFoot.index()].rotation;
+            assert!(shin.angle_between(Orientation::IDENTITY).to_degrees() > 35.0);
+            assert!(right.angle_between(tracked).to_degrees() > 15.0);
+            match mode {
+                JointConstraintMode::Classic => assert!(left.angle_between(right) < 1e-3),
+                JointConstraintMode::Anatomical => assert!(left.angle_between(tracked) < 1e-3),
+            }
+        }
     }
 
     #[test]
