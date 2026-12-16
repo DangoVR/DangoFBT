@@ -10,10 +10,174 @@
     { "controller_type": "oculus_touch", "binding_url": "oculus_touch.json" },
     { "controller_type": "vive_controller", "binding_url": "vive_controller.json" }
   ],
-  "localization": [{
-    "language_tag": "en_US",
-    "/actions/guided": "DangoFBT Guided",
-    "/actions/guided/in/aim": "Point at the panel",
-    "/actions/guided/in/click": "Select"
-  }]
+  "localization": [
+    {
+      "language_tag": "en_US",
+      "/actions/guided": "DangoFBT Guided",
+      "/actions/guided/in/aim": "Point at the panel",
+      "/actions/guided/in/click": "Select"
+    },
+    {
+      "language_tag": "bg_BG",
+      "/actions/guided": "Калибриране с насоки в DangoFBT",
+      "/actions/guided/in/aim": "Насочване към панела",
+      "/actions/guided/in/click": "Избор"
+    },
+    {
+      "language_tag": "cs_CZ",
+      "/actions/guided": "Kalibrace s průvodcem v DangoFBT",
+      "/actions/guided/in/aim": "Ukázat na panel",
+      "/actions/guided/in/click": "Vybrat"
+    },
+    {
+      "language_tag": "da_DK",
+      "/actions/guided": "Guidet kalibrering i DangoFBT",
+      "/actions/guided/in/aim": "Peg på panelet",
+      "/actions/guided/in/click": "Vælg"
+    },
+    {
+      "language_tag": "de_DE",
+      "/actions/guided": "Geführte Kalibrierung in DangoFBT",
+      "/actions/guided/in/aim": "Auf das Bedienfeld zeigen",
+      "/actions/guided/in/click": "Auswählen"
+    },
+    {
+      "language_tag": "el_GR",
+      "/actions/guided": "Καθοδηγούμενη βαθμονόμηση DangoFBT",
+      "/actions/guided/in/aim": "Στόχευση στον πίνακα",
+      "/actions/guided/in/click": "Επιλογή"
+    },
+    {
+      "language_tag": "es_ES",
+      "/actions/guided": "Calibración guiada de DangoFBT",
+      "/actions/guided/in/aim": "Apuntar al panel",
+      "/actions/guided/in/click": "Seleccionar"
+    },
+    {
+      "language_tag": "es_MX",
+      "/actions/guided": "Calibración guiada de DangoFBT",
+      "/actions/guided/in/aim": "Apuntar al panel",
+      "/actions/guided/in/click": "Seleccionar"
+    },
+    {
+      "language_tag": "fi_FI",
+      "/actions/guided": "DangoFBT:n ohjattu kalibrointi",
+      "/actions/guided/in/aim": "Osoita paneelia",
+      "/actions/guided/in/click": "Valitse"
+    },
+    {
+      "language_tag": "fr_FR",
+      "/actions/guided": "Étalonnage guidé de DangoFBT",
+      "/actions/guided/in/aim": "Pointer vers le panneau",
+      "/actions/guided/in/click": "Sélectionner"
+    },
+    {
+      "language_tag": "hu_HU",
+      "/actions/guided": "DangoFBT irányított kalibrálás",
+      "/actions/guided/in/aim": "Rámutatás a panelre",
+      "/actions/guided/in/click": "Kiválasztás"
+    },
+    {
+      "language_tag": "it_IT",
+      "/actions/guided": "Calibrazione guidata di DangoFBT",
+      "/actions/guided/in/aim": "Punta al pannello",
+      "/actions/guided/in/click": "Seleziona"
+    },
+    {
+      "language_tag": "ja_JP",
+      "/actions/guided": "DangoFBT ガイド付きキャリブレーション",
+      "/actions/guided/in/aim": "パネルを指す",
+      "/actions/guided/in/click": "選択"
+    },
+    {
+      "language_tag": "ko_KR",
+      "/actions/guided": "DangoFBT 안내에 따른 보정",
+      "/actions/guided/in/aim": "패널 가리키기",
+      "/actions/guided/in/click": "선택"
+    },
+    {
+      "language_tag": "nb_NO",
+      "/actions/guided": "Veiledet kalibrering i DangoFBT",
+      "/actions/guided/in/aim": "Pek på panelet",
+      "/actions/guided/in/click": "Velg"
+    },
+    {
+      "language_tag": "nl_NL",
+      "/actions/guided": "Begeleide kalibratie in DangoFBT",
+      "/actions/guided/in/aim": "Naar het paneel wijzen",
+      "/actions/guided/in/click": "Selecteren"
+    },
+    {
+      "language_tag": "pl_PL",
+      "/actions/guided": "Kalibracja z przewodnikiem w DangoFBT",
+      "/actions/guided/in/aim": "Wskaż panel",
+      "/actions/guided/in/click": "Wybierz"
+    },
+    {
+      "language_tag": "pt_BR",
+      "/actions/guided": "Calibração guiada do DangoFBT",
+      "/actions/guided/in/aim": "Apontar para o painel",
+      "/actions/guided/in/click": "Selecionar"
+    },
+    {
+      "language_tag": "pt_PT",
+      "/actions/guided": "Calibração guiada do DangoFBT",
+      "/actions/guided/in/aim": "Apontar para o painel",
+      "/actions/guided/in/click": "Selecionar"
+    },
+    {
+      "language_tag": "ro_RO",
+      "/actions/guided": "Calibrare ghidată în DangoFBT",
+      "/actions/guided/in/aim": "Indică panoul",
+      "/actions/guided/in/click": "Selectează"
+    },
+    {
+      "language_tag": "ru_RU",
+      "/actions/guided": "Калибровка с подсказками в DangoFBT",
+      "/actions/guided/in/aim": "Навести на панель",
+      "/actions/guided/in/click": "Выбрать"
+    },
+    {
+      "language_tag": "sv_SE",
+      "/actions/guided": "Guidad kalibrering i DangoFBT",
+      "/actions/guided/in/aim": "Peka på panelen",
+      "/actions/guided/in/click": "Välj"
+    },
+    {
+      "language_tag": "th_TH",
+      "/actions/guided": "การปรับเทียบแบบมีคำแนะนำของ DangoFBT",
+      "/actions/guided/in/aim": "ชี้ไปที่แผง",
+      "/actions/guided/in/click": "เลือก"
+    },
+    {
+      "language_tag": "tr_TR",
+      "/actions/guided": "DangoFBT yönlendirmeli kalibrasyon",
+      "/actions/guided/in/aim": "Paneli işaret et",
+      "/actions/guided/in/click": "Seç"
+    },
+    {
+      "language_tag": "uk_UA",
+      "/actions/guided": "Калібрування з підказками в DangoFBT",
+      "/actions/guided/in/aim": "Навести на панель",
+      "/actions/guided/in/click": "Вибрати"
+    },
+    {
+      "language_tag": "vi_VN",
+      "/actions/guided": "Hiệu chỉnh có hướng dẫn trong DangoFBT",
+      "/actions/guided/in/aim": "Trỏ vào bảng điều khiển",
+      "/actions/guided/in/click": "Chọn"
+    },
+    {
+      "language_tag": "zh_CN",
+      "/actions/guided": "DangoFBT 动作引导",
+      "/actions/guided/in/aim": "指向面板",
+      "/actions/guided/in/click": "选择"
+    },
+    {
+      "language_tag": "zh_TW",
+      "/actions/guided": "DangoFBT 動作引導",
+      "/actions/guided/in/aim": "指向面板",
+      "/actions/guided/in/click": "選取"
+    }
+  ]
 }

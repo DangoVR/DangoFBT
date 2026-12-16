@@ -568,6 +568,28 @@ mod tests {
     }
 
     #[test]
+    fn guided_movements_have_localized_titles_and_instructions() {
+        let mut s = guided();
+        let locales = crate::i18n::embedded_locales();
+        for motion in [
+            StepMotion::Stand,
+            StepMotion::Step,
+            StepMotion::Bend,
+            StepMotion::Heels,
+            StepMotion::Arms,
+            StepMotion::Lean,
+        ] {
+            s.step_progress.motion = motion;
+            let english = prompt(&s, "en").unwrap();
+            for locale in locales.iter().filter(|locale| *locale != "en") {
+                let cue = prompt(&s, locale).unwrap();
+                assert_ne!(cue.title, english.title, "{locale} {motion:?}");
+                assert_ne!(cue.detail, english.detail, "{locale} {motion:?}");
+            }
+        }
+    }
+
+    #[test]
     fn countdown_precedes_retry_and_short_step_allows_safe_reverse() {
         let mut s = guided();
         assert!(active(&s));
