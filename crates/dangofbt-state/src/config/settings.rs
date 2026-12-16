@@ -64,7 +64,7 @@ const SETTINGS_DEFAULTS: &str = r#"{
     ],
     "skeletonConfig": {
         "toggles":{"floorClip":true,"skatingCorrection":true,"toeSnap":true,"footPlant":true,"mocapMode":false,"useTrackerPositions":true,"enforceConstraints":true,"adaptiveSmoothing":true},
-        "ratios":{"smoothingStrength":0.15,"predictionStrength":0.25,"spineCurvature":0.75,"imputeSpineFromUpperToLower":0.5,"interpolateUpperLegsTwistWithLowerLegs":0.85,"skatingCorrectionStrength":0.5},
+        "ratios":{"smoothingStrength":0.15,"predictionStrength":0.2,"spineCurvature":0.75,"imputeSpineFromUpperToLower":0.5,"interpolateUpperLegsTwistWithLowerLegs":0.85,"skatingCorrectionStrength":0.5},
         "kneeAlignment":{"separationDeg":0.0,"standingLeftDeg":0.0,"standingRightDeg":0.0,"bentLeftDeg":0.0,"bentRightDeg":0.0},
         "constraintMode":"ANATOMICAL"
     },

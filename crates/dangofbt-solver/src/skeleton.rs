@@ -87,7 +87,7 @@ impl Default for SkeletonOptions {
             constraint_mode: JointConstraintMode::Anatomical,
             adaptive_smoothing: true,
             smoothing_strength: 0.15,
-            prediction_strength: 0.25,
+            prediction_strength: 0.20,
             spine_curvature: 0.75,
             spine_upper_to_lower: 0.5,
             upper_legs_twist: 0.85,
