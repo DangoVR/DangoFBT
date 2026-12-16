@@ -17,16 +17,16 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
-dangofbt-viewport = { path = "../dangofbt-viewport" }
 libloading = "0.8"
 png = "0.18"
 image-webp = "0.2.5"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-dangofbt-domain.workspace = true
+dangofbt-viewport = { path = "../dangofbt-viewport", features = ["gpu"] }
 pangocairo = "0.22"
 
 [target.'cfg(windows)'.dependencies]
+dangofbt-viewport = { path = "../dangofbt-viewport" }
 gltf = { version = "1.4", default-features = false, features = ["names", "utils"] }
 windows-numerics = { version = "0.3", default-features = false }
 windows = { version = "0.62", default-features = false, features = [

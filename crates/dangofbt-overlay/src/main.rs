@@ -1,5 +1,7 @@
 //! SteamVR owns presentation and pointer input. The desktop owns navigation and commands.
 
+#[cfg(any(windows, target_os = "linux"))]
+mod demonstration;
 #[cfg(any(windows, target_os = "linux", test))]
 mod feed;
 #[cfg(windows)]

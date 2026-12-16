@@ -497,7 +497,6 @@ dependencies = [
 name = "dangofbt-overlay"
 version = "0.1.0"
 dependencies = [
- "dangofbt-domain",
  "dangofbt-viewport",
  "gltf",
  "image-webp",

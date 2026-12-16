@@ -1,4 +1,4 @@
-use dangofbt_overlay::{Button, Menu, Metric, Prompt};
+use dangofbt_overlay::{Button, HeightPose, Menu, Metric, Motion, Prompt};
 
 use super::*;
 
@@ -58,6 +58,30 @@ fn guide_animates_inside_its_column_and_returns_to_standing() -> Result<(), Stri
     };
     let scene = renderer.prepare(&panel)?;
     let standing = renderer.draw(&scene, 0, 0.0, Cursor::default())?.to_vec();
+    let mut body_rows = standing
+        .as_chunks::<{ WIDTH as usize * 4 }>()
+        .0
+        .iter()
+        .enumerate()
+        .filter_map(|(y, row)| {
+            row[..GUIDE_RIGHT as usize * 4]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| p[3] == 255)
+                .then_some(y)
+        });
+    let top = body_rows.next().expect("missing guide");
+    let height = body_rows.next_back().unwrap() + 1 - top;
+    assert!((540..=620).contains(&height), "guide height {height}");
+    assert!(
+        standing
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|&[r, g, b, a]| a == 255 && b > r && r > g.saturating_add(30)),
+        "missing purple paint on the articulated mesh"
+    );
     let bent = renderer.draw(&scene, 1, 0.5, Cursor::default())?;
     let mut changed = 0;
     for (i, (a, b)) in standing

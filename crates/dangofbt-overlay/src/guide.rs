@@ -1,4 +1,4 @@
-use dangofbt_viewport::camera::{GuideView, OrbitCamera};
+use crate::demonstration::{LEFT, SIDE, TOP, camera};
 use dangofbt_viewport::guide::{GuideMotion as Motion, HEIGHT_M};
 use dangofbt_viewport::skeleton_scene::{RigidPartInstance, build_skeleton_instances_into};
 use windows::Win32::Graphics::Direct3D::{
@@ -62,8 +62,7 @@ impl Guide {
         let mut instances = Vec::new();
         build_skeleton_instances_into(&Motion::Stand.sample(0.0), HEIGHT_M, &mut instances);
         let frame = Frame {
-            view_projection: OrbitCamera::new_guide(GuideView::ThreeQuarter)
-                .view_projection_matrix(1.0),
+            view_projection: camera().view_projection_matrix(1.0),
             parts: [Part::default(); 61],
         };
         if frame.parts.len() != instances.len() {
@@ -110,12 +109,11 @@ impl Guide {
                 emissive: src.emissive_rgba,
             };
         }
-        const SIDE: f32 = 720.0;
         let viewport = D3D11_VIEWPORT {
-            TopLeftX: (12.0 + crate::render::GUIDE_RIGHT - SIDE) * 0.5,
-            TopLeftY: 36.0,
-            Width: SIDE,
-            Height: SIDE,
+            TopLeftX: LEFT,
+            TopLeftY: TOP,
+            Width: SIDE as f32,
+            Height: SIDE as f32,
             MinDepth: 0.0,
             MaxDepth: 1.0,
         };

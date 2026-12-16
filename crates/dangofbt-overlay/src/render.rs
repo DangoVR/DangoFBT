@@ -1,8 +1,9 @@
 use std::fs::File;
 use std::path::Path;
 
-use dangofbt_overlay::{HeightPose, Menu, Motion, Panel};
-use dangofbt_viewport::guide::GuideMotion;
+#[cfg(test)]
+use dangofbt_overlay::Motion;
+use dangofbt_overlay::{HeightPose, Menu, Panel};
 use windows::Win32::Graphics::Direct2D::{Common::*, *};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
 use windows::Win32::Graphics::Direct3D11::*;
@@ -12,6 +13,7 @@ use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, IDXGISur
 use windows::core::{Interface, w};
 use windows_numerics::Vector2;
 
+use crate::demonstration::Visual;
 use crate::guide::Guide;
 pub(super) use crate::pointer::GUIDE_RIGHT;
 use crate::pointer::{
@@ -53,63 +55,6 @@ struct Surface {
     brush: ID2D1SolidColorBrush,
     texture: ID3D11Texture2D,
     picture: Option<(HeightPose, ID2D1Bitmap)>,
-}
-
-enum Visual {
-    Rig(GuideMotion),
-    Pose {
-        pose: HeightPose,
-        size: D2D_SIZE_U,
-        bgra: Vec<u8>,
-    },
-}
-
-impl Visual {
-    fn prepare(motion: Motion) -> Result<Self, String> {
-        Ok(Self::Rig(match motion {
-            Motion::Stand => GuideMotion::Stand,
-            Motion::Step => GuideMotion::Step,
-            Motion::Bend => GuideMotion::Bend,
-            Motion::ReachLeft => GuideMotion::ReachLeft,
-            Motion::ReachRight => GuideMotion::ReachRight,
-            Motion::Heels => GuideMotion::Heels,
-            Motion::Arms => GuideMotion::Arms,
-            Motion::Lean => GuideMotion::Lean,
-            Motion::Height(pose) => return Self::pose(pose),
-        }))
-    }
-
-    fn pose(pose: HeightPose) -> Result<Self, String> {
-        let bytes: &[u8] = match pose {
-            HeightPose::TouchFloor => {
-                include_bytes!("../../../assets/images/user-height/touch-floor.webp")
-            }
-            HeightPose::PointDown => {
-                include_bytes!("../../../assets/images/user-height/controller-ok.webp")
-            }
-            HeightPose::StandTall => {
-                include_bytes!("../../../assets/images/user-height/stand-still.webp")
-            }
-            HeightPose::LookForward => {
-                include_bytes!("../../../assets/images/user-height/look-forward-ok.webp")
-            }
-        };
-        let mut decoder =
-            image_webp::WebPDecoder::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
-        let (width, height) = decoder.dimensions();
-        let mut bgra = vec![0; width as usize * height as usize * 4];
-        decoder.read_image(&mut bgra).map_err(|e| e.to_string())?;
-        for pixel in bgra.as_chunks_mut::<4>().0 {
-            let [r, g, b, a] = *pixel;
-            let premultiply = |c: u8| ((u16::from(c) * u16::from(a) + 127) / 255) as u8;
-            *pixel = [premultiply(b), premultiply(g), premultiply(r), a];
-        }
-        Ok(Self::Pose {
-            pose,
-            size: D2D_SIZE_U { width, height },
-            bgra,
-        })
-    }
 }
 
 pub(super) struct Scene {
@@ -342,7 +287,17 @@ impl Renderer {
             texture,
             picture,
         } = &mut self.frames[slot];
-        let art = if let Some(Visual::Pose { pose, size, bgra }) = &scene.visual {
+        let art = if let Some(Visual::Pose {
+            pose,
+            width,
+            height,
+            pixels,
+        }) = &scene.visual
+        {
+            let size = D2D_SIZE_U {
+                width: *width,
+                height: *height,
+            };
             // A Direct2D bitmap belongs to one target in the rotating texture ring.
             let bitmap = match picture {
                 Some((cached, bitmap)) if cached == pose => &*bitmap,
@@ -358,8 +313,8 @@ impl Renderer {
                     // SAFETY: The pose holds height rows of width * 4 premultiplied bytes.
                     let bitmap = unsafe {
                         target.CreateBitmap(
-                            *size,
-                            Some(bgra.as_ptr().cast()),
+                            size,
+                            Some(pixels.as_ptr().cast()),
                             size.width * 4,
                             &properties,
                         )

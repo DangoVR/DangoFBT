@@ -787,6 +787,33 @@ impl GpuViewportRenderer {
         self.render(projection, target, Floor::Radial([x, z]), frame)
     }
 
+    /// Renders the calibration mesh on transparent black. RGB is straight sRGB, including
+    /// pixels with partial coverage at antialiased edges.
+    ///
+    /// # Errors
+    /// Returns an error if the target cannot be allocated or read back from the device.
+    pub fn render_guide_rgba_into(
+        &mut self,
+        motion: crate::guide::GuideMotion,
+        phase: f32,
+        camera: &OrbitCamera,
+        target: ViewportTargetSpec,
+        frame: &mut RgbaFrame,
+    ) -> Result<(), String> {
+        self.clear_pending_readback();
+        if !self.prepare(target, frame)? {
+            return Ok(());
+        }
+        self.encode_skeleton_scene(
+            &motion.sample(phase),
+            crate::guide::HEIGHT_M,
+            SkeletonStyle::RigidMesh,
+            camera.position(),
+        );
+        let projection = camera.view_projection_matrix(target.width as f32 / target.height as f32);
+        self.render(projection, target, Floor::None, frame)
+    }
+
     /// Encodes a skeleton into the host's single-sample output. The host submits and polls.
     ///
     /// # Errors
@@ -1191,6 +1218,7 @@ impl GpuViewportRenderer {
             1.0
         };
         let line_half_width = match floor {
+            Floor::None => 0.0,
             Floor::Radial(_) => 2.0,
             Floor::Imu => 0.75,
         };
@@ -1265,6 +1293,7 @@ impl GpuViewportRenderer {
         pass.set_bind_group(0, &self.camera_group, &[]);
         self.draw_meshes(&mut pass, pipelines, color_view.texture().size());
         match floor {
+            Floor::None => {}
             Floor::Radial(_) => {
                 pass.set_pipeline(&pipelines.grid);
                 pass.set_bind_group(1, &self.grid_group, &[]);
@@ -1463,6 +1492,7 @@ impl GpuViewportRenderer {
 
 #[derive(Clone, Copy)]
 enum Floor {
+    None,
     Radial([f32; 2]),
     Imu,
 }
@@ -2093,6 +2123,32 @@ mod tests {
             )
             .expect("draw all bones with mounts");
         assert_eq!(renderer.line_bytes.capacity(), capacity);
+    }
+
+    #[test]
+    fn guide_leaves_the_floor_beside_the_model_transparent() {
+        let mut renderer = headless();
+        let mut frame = RgbaFrame::default();
+        let camera = OrbitCamera::new_guide(crate::camera::GuideView::ThreeQuarter);
+        let target = ViewportTargetSpec {
+            width: 192,
+            height: 128,
+            scale_factor: 1.0,
+        };
+        renderer
+            .render_guide_rgba_into(
+                crate::guide::GuideMotion::Stand,
+                0.0,
+                &camera,
+                target,
+                &mut frame,
+            )
+            .expect("draw guide");
+        let pixels = frame.pixels.as_chunks::<4>().0;
+        assert!(pixels.iter().any(|pixel| pixel[3] == 255));
+        for row in pixels.chunks_exact(target.width as usize) {
+            assert!(row[..48].iter().all(|pixel| *pixel == [0; 4]));
+        }
     }
 
     #[test]

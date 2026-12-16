@@ -1,10 +1,11 @@
 use std::f64::consts::{FRAC_PI_2, TAU};
 use std::path::Path;
 
-use dangofbt_overlay::{HeightPose, Motion, Panel};
+use dangofbt_overlay::Panel;
 use dangofbt_viewport::guide::GuideMotion;
 use pangocairo::cairo::{self, Context, Format, ImageSurface, ImageSurfaceDataOwned, Operator};
 
+use crate::demonstration::{LEFT, TOP, Visual};
 use crate::pointer::{Cursor, FOOTER, GUIDE_RIGHT, HEIGHT, WIDTH, controls};
 
 mod guide;
@@ -22,6 +23,7 @@ type DrawResult<T> = Result<T, Box<dyn std::error::Error>>;
 
 pub(super) struct Renderer {
     frame: Option<ImageSurfaceDataOwned>,
+    guide: Option<guide::Guide>,
 }
 
 pub(super) struct Scene {
@@ -39,6 +41,7 @@ impl Renderer {
         let frame = surface().map_err(|e| e.to_string())?;
         Ok(Self {
             frame: Some(frame.take_data().map_err(|e| e.to_string())?),
+            guide: None,
         })
     }
 
@@ -53,6 +56,15 @@ impl Renderer {
         pose: f32,
         cursor: Cursor,
     ) -> Result<&mut [u8], String> {
+        let model = if let Some(motion) = scene.motion {
+            let guide = match &mut self.guide {
+                Some(guide) => guide,
+                None => self.guide.insert(guide::Guide::new()?),
+            };
+            Some(guide.image(motion, pose)?)
+        } else {
+            None
+        };
         // SetOverlayRaw copies the pixels before returning, so one surface is enough.
         let target = self
             .frame
@@ -60,7 +72,7 @@ impl Renderer {
             .expect("renderer owns its frame")
             .into_inner();
         scene
-            .draw(&target, pose, cursor)
+            .draw(&target, model, cursor)
             .map_err(|e| format!("draw VR panel: {e}"))?;
         Ok(self
             .frame
@@ -77,20 +89,17 @@ impl Scene {
         options.set_antialias(cairo::Antialias::Gray);
         cr.set_font_options(&options);
         text::prompt(&cr, panel)?;
-        let motion = match panel.motion {
+        let motion = match panel.motion.map(Visual::prepare).transpose()? {
             None => None,
-            Some(Motion::Height(pose)) => {
-                height_image(&cr, pose)?;
+            Some(Visual::Pose {
+                width,
+                height,
+                pixels,
+            }) => {
+                height_image(&cr, width, height, pixels)?;
                 None
             }
-            Some(Motion::Stand) => Some(GuideMotion::Stand),
-            Some(Motion::Step) => Some(GuideMotion::Step),
-            Some(Motion::Bend) => Some(GuideMotion::Bend),
-            Some(Motion::ReachLeft) => Some(GuideMotion::ReachLeft),
-            Some(Motion::ReachRight) => Some(GuideMotion::ReachRight),
-            Some(Motion::Heels) => Some(GuideMotion::Heels),
-            Some(Motion::Arms) => Some(GuideMotion::Arms),
-            Some(Motion::Lean) => Some(GuideMotion::Lean),
+            Some(Visual::Rig(motion)) => Some(motion),
         };
         if panel.motion.is_some() {
             divider(&cr, GUIDE_RIGHT, 92.0, 628.0)?;
@@ -128,14 +137,20 @@ impl Scene {
         })
     }
 
-    fn draw(&self, target: &ImageSurface, pose: f32, cursor: Cursor) -> Result<(), cairo::Error> {
+    fn draw(
+        &self,
+        target: &ImageSurface,
+        model: Option<&ImageSurface>,
+        cursor: Cursor,
+    ) -> Result<(), cairo::Error> {
         let cr = Context::new(target)?;
         cr.set_operator(Operator::Source);
         cr.set_source_surface(&self.base, 0.0, 0.0)?;
         cr.paint()?;
         cr.set_operator(Operator::Over);
-        if let Some(motion) = self.motion {
-            guide::draw(&cr, motion, pose)?;
+        if let Some(model) = model {
+            cr.set_source_surface(model, f64::from(LEFT), f64::from(TOP))?;
+            cr.paint()?;
         }
         if let Some(label) = cursor.hover.and_then(|index| self.controls.get(index)) {
             let [x, y, right, bottom] = label.rect;
@@ -205,30 +220,7 @@ fn divider(cr: &Context, x: f32, top: f32, bottom: f32) -> Result<(), cairo::Err
     cr.fill()
 }
 
-fn height_image(cr: &Context, pose: HeightPose) -> DrawResult<()> {
-    let bytes: &[u8] = match pose {
-        HeightPose::TouchFloor => {
-            include_bytes!("../../../assets/images/user-height/touch-floor.webp")
-        }
-        HeightPose::PointDown => {
-            include_bytes!("../../../assets/images/user-height/controller-ok.webp")
-        }
-        HeightPose::StandTall => {
-            include_bytes!("../../../assets/images/user-height/stand-still.webp")
-        }
-        HeightPose::LookForward => {
-            include_bytes!("../../../assets/images/user-height/look-forward-ok.webp")
-        }
-    };
-    let mut decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(bytes))?;
-    let (width, height) = decoder.dimensions();
-    let mut rgba = vec![0; (width * height * 4) as usize];
-    decoder.read_image(&mut rgba)?;
-    for [r, g, b, a] in rgba.as_chunks_mut::<4>().0 {
-        for channel in [r, g, b] {
-            *channel = ((u16::from(*channel) * u16::from(*a) + 127) / 255) as u8;
-        }
-    }
+fn height_image(cr: &Context, width: u32, height: u32, rgba: Vec<u8>) -> DrawResult<()> {
     let image = ImageSurface::create_for_data(
         rgba,
         Format::ARgb32,
