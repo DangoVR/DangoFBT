@@ -67,7 +67,7 @@ enum Task {
     Fist,
 }
 
-fn busy(s: &CalibrationStatusSnapshot) -> bool {
+pub(super) fn busy(s: &CalibrationStatusSnapshot) -> bool {
     s.measurement_paused
         || s.step_mounting_lifecycle == ResetLifecycle::Running
         || Measurement::Height.running(s)

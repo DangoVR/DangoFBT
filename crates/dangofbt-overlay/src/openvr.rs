@@ -158,7 +158,12 @@ impl Geometry {
         let width = PANEL_WIDTH * (f32::from(placement.width_percent) / 100.0);
         // Keep the cue, not the transparent space above it, anchored as the panel scales.
         let center_y = 0.5 * width * HEADROOM as f32 / WIDTH as f32;
-        let cue_y = if centered { center_y } else { center_y - 0.30 };
+        // Changing surfaces must not dislodge a panel dragged into place.
+        let cue_y = if centered || placement.pinned {
+            center_y
+        } else {
+            center_y - 0.30
+        };
         Self {
             width,
             height: width * HEIGHT as f32 / WIDTH as f32,

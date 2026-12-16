@@ -357,6 +357,21 @@ mod tests {
     }
 
     #[test]
+    fn pinned_menu_and_guidance_share_the_same_ray_target() {
+        let placement = Placement {
+            pinned: true,
+            height_cm: -10,
+            ..Placement::default()
+        };
+        let menu = Geometry::new(true, placement);
+        let cue = Geometry::new(false, placement);
+        assert_eq!(
+            project(&menu.pose(&HEAD), &HEAD, menu),
+            project(&cue.pose(&HEAD), &HEAD, cue)
+        );
+    }
+
+    #[test]
     fn resized_panel_accepts_edges_but_not_rays_outside_or_on_the_plane() {
         let panel = Geometry::new(
             false,

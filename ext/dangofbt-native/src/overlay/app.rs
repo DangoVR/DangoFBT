@@ -215,9 +215,10 @@ impl App {
             self.menu.home();
             self.page = if self.tab { Page::Menu } else { Page::Standby };
         }
+        let idle = self.standby() && !super::menu::busy(s);
         let notification =
             self.notifications
-                .update(&engine.overview_snapshot(), locale, now, self.standby());
+                .update(&engine.overview_snapshot(), locale, now, idle);
         let mut content = if self.display.is_open() {
             Panel::default()
         } else {
@@ -225,10 +226,13 @@ impl App {
                 Page::Standby => {
                     return (
                         0,
-                        notification.unwrap_or_else(|| Panel {
-                            surface: Surface::Dashboard,
-                            ..Panel::default()
-                        }),
+                        notification.map_or_else(
+                            || Panel {
+                                surface: Surface::Dashboard,
+                                ..Panel::default()
+                            },
+                            |alert| self.display.panel(alert, false, t),
+                        ),
                     );
                 }
                 Page::Menu => self.menu.panel(engine, s, locale, now),
