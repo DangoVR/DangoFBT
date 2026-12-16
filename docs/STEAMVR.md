@@ -21,9 +21,9 @@ Aim either controller at **Cancel** and release the trigger to stop. If the meas
 
 Start SteamVR and open DangoFBT. Under **Settings → Resets**, choose **Step mounting → Guided**. Clear space for a step, do a full reset and start mounting calibration. Keep facing forward. The text follows the headset, so you can close the dashboard and minimize DangoFBT. Wait for the movement cue before moving. Guided instructions explain each motion and how to check the result.
 
-For step mounting, only Guided opens the panel. The left third shows the 3D example and the right side shows instructions in the app language selected when calibration starts. The example plays once and holds a key pose. With Windows animations off, it shows that pose immediately. No controller input is needed to follow the instructions.
+For step mounting, only Guided opens the panel. The left third shows the 3D example and the right side shows instructions in the DangoFBT language selected when calibration starts. The example plays once and holds a key pose. With Windows animations off, it shows that pose immediately. No controller input is needed to follow the instructions.
 
-Point either controller at a button. Press and release the trigger while the same button is highlighted. Moving off the button cancels the press. The game can also receive the trigger, so use the controls when it is safe to do so.
+Point either controller at a button. Press and release the trigger while the same button is highlighted. Moving off the button cancels the press. The game can also receive the trigger, so use the controls when it is safe to do so. The SteamVR binding editor shows the pointing and selection actions in SteamVR’s own language.
 
 - **Start new calibration** ends the current attempt immediately. After the countdown, calibration starts from the first movement. If the instructions ask you to repeat just one movement, follow the prompt without pressing a button.
 - **Full Reset** stops the attempt and resets your standing reference after the countdown. Face forward, lower your arms and stand still. Select **Start new calibration** when you are ready to recalibrate.
