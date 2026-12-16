@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, linkedSignal, Scroll, signal, Text, View } from "nsh";
 import { createResetCountdown, type ResetCountdownAudio } from "../lib/resetCountdown";
 import { mountingParts } from "../lib/trackerDisplay";
 import type { EngineStore, GlovePhase, ProfileEpoch } from "../store";
@@ -14,12 +14,14 @@ interface GloveCalibrationProps {
 export function GloveCalibration(props: GloveCalibrationProps) {
   const { store } = props;
   const t = store.t;
-  const epoch = signal<ProfileEpoch | null>(null);
+  const epoch = linkedSignal<ProfileEpoch | null>(() => {
+    store.profileEpoch();
+    return null;
+  });
   const phase = signal<GlovePhase>("open");
   const done = signal(false);
   const error = signal<string | null>(null);
   const busy = signal(false);
-  const countdown = createResetCountdown<GlovePhase>();
   const ready = computed(() => {
     if (epoch() === null) return false;
     let wrists = 0;
@@ -36,15 +38,12 @@ export function GloveCalibration(props: GloveCalibrationProps) {
     return false;
   });
 
+  const countdown = createResetCountdown<GlovePhase>(ready);
   function close() {
     countdown.cancel();
     epoch.set(null);
   }
   cleanup(close);
-  effect(() => {
-    if (epoch() !== null && store.profileEpoch() !== epoch()) close();
-    else if (!ready()) countdown.cancel();
-  });
 
   async function submit(request: GlovePhase, profile: ProfileEpoch) {
     if (profile !== epoch() || (request !== "clear" && !ready())) return;

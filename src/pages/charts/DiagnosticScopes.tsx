@@ -1,4 +1,4 @@
-import { computed, effect, signal, Text, untracked, View } from "nsh";
+import { computed, signal, Text, View } from "nsh";
 import type { Translate } from "../../store";
 import type { DongleTelemetry, GapLane, RadioTelemetry, TrackerTelemetry, VectorTelemetry } from "../../store/telemetry";
 import { TELEMETRY_AXIS_COLORS, TELEMETRY_SERIES_COLORS } from "../../themes/presets";
@@ -198,31 +198,26 @@ export function TrackerDiagnosticScopes(props: TrackerScopeProps) {
   const paused = signal(false);
   const frozen = signal<TrackerTelemetry | null>(null);
   const frozenRadio = signal<RadioSnapshot | null>(null);
-  const liveRadio = signal<RadioSnapshot | null>(null);
   const localRadioWindow = signal(60);
   const activeFrame = () => (paused() ? frozen() : props.frame);
   const effectiveRadioWindow = () => clampRadioWindowSec(props.radioWindowSec ?? localRadioWindow());
 
-  effect(() => {
+  const liveRadio = computed<RadioSnapshot | null>((prev: RadioSnapshot | null | undefined) => {
+    if (paused()) return prev ?? null;
     const frame = props.frame;
-    if (paused()) return;
-    const prev = untracked(liveRadio);
-    if (!frame) {
-      if (prev !== null) liveRadio.set(null);
-      return;
-    }
+    if (!frame) return null;
     const prevEnd = prev?.endMs ?? null;
     const hadRadioData = Boolean(prev?.rssiDbm?.length || prev?.lossPct?.length);
     const hasRadioData = Boolean(frame.rssiDbm?.length || frame.lossPct?.length);
     if (
-      prev === null
-      || prevEnd === null
+      prevEnd === null
       || frame.endMs < prevEnd
       || frame.endMs - prevEnd >= RADIO_REFRESH_THROTTLE_MS
       || (!hadRadioData && hasRadioData)
     ) {
-      liveRadio.set(captureRadioSnapshot(frame));
+      return captureRadioSnapshot(frame);
     }
+    return prev ?? null;
   });
   const activeRadio = () => (paused() ? frozenRadio() : liveRadio());
 

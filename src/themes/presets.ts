@@ -1,4 +1,4 @@
-import { batch, platform, setColorScheme, setTheme } from "nsh";
+import { batch, platform, setColorScheme, setTheme, untracked } from "nsh";
 import defaultTheme from "../../theme.json";
 import { activeSansStyle } from "../ui/styles";
 import { resolveSansFontStack, WINDOWS_MONO_STACK, type DangoFbtFontId } from "./fonts";
@@ -258,13 +258,13 @@ export function applyDangoFbtTheme(
   if (family === undefined) delete theme["font-sans"];
   else theme["font-sans"] = family;
 
-  batch(() => {
+  // NSH publishes token, appearance and accent signals while applying the native theme.
+  untracked(() => batch(() => {
     setTheme({ cssVars: { theme, light: preset.colors, dark: preset.colors } });
     setColorScheme(preset.appearance);
     const fontFamily = platform.desktop ? family : undefined;
-    activeSansStyle.update((current) => {
-      if (current?.fontFamily === fontFamily) return current;
-      return fontFamily ? { fontFamily } : undefined;
-    });
-  });
+    if (activeSansStyle()?.fontFamily !== fontFamily) {
+      activeSansStyle.set(fontFamily ? { fontFamily } : undefined);
+    }
+  }));
 }

@@ -373,7 +373,7 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
       }
       if (seq > lastSteamVrExitSeq) {
         lastSteamVrExitSeq = seq;
-        void performQuit();
+        void untracked(performQuit);
       }
     });
 

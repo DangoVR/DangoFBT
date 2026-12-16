@@ -1,4 +1,4 @@
-import { computed, effect, Scroll, signal, Text, View, type JSX } from "nsh";
+import { computed, Scroll, signal, Text, View, type JSX } from "nsh";
 import { GloveCalibration, ResetActionBar, type ResetActionId, type ResetCountdown } from "../../components";
 import { hasMountingGroup } from "../../lib/trackerDisplay";
 import { createResetCountdown, formatResetError, MOUNTING_COUNTDOWN_MS, type ResetCountdownAudio, type ResetDelaysMs } from "../../lib/resetCountdown";
@@ -35,7 +35,6 @@ function countBits(mask: number): number {
 
 export function VrModePage(props: VrModePageProps) {
   const activeAction = signal<Action | null>(null);
-  const resetCountdown = createResetCountdown<ResetActionId>();
   const error = signal<string | null>(null);
   const pathDialog = signal(false);
   const bvhPath = signal("");
@@ -102,12 +101,8 @@ export function VrModePage(props: VrModePageProps) {
 
   const groups = computed(() => (["feet", "fingers", "toes"] as const)
     .filter((id) => hasMountingGroup(props.store, id)));
-  effect(() => {
-    const kind = resetCountdown.counting()?.kind;
-    if ((kind === "feet" || kind === "fingers" || kind === "toes") && !groups().includes(kind)) {
-      resetCountdown.cancel();
-    }
-  });
+  const resetCountdown = createResetCountdown<ResetActionId>((kind) =>
+    kind === "feet" || kind === "fingers" || kind === "toes" ? groups().includes(kind) : true);
 
   function delayMsFor(reset: ResetKind): number {
     const overrides = props.resetDelaysMs?.();

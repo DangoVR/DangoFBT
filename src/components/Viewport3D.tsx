@@ -1,4 +1,4 @@
-import { computed, effect, gpuView, signal, View, type KeyEvent, type MouseEvent, type TouchPoint, type ViewProps } from "nsh";
+import { computed, effect, gpuView, linkedSignal, signal, View, type KeyEvent, type MouseEvent, type TouchPoint, type ViewProps } from "nsh";
 import { SoftwareViewport } from "dangofbt-native";
 import type { Translate } from "../store/types";
 
@@ -36,21 +36,29 @@ const wheelStep = Math.log(0.95);
 const home = () => ({ orbitX: 0, orbitY: 0, panX: 0, panY: 0, zoom: 0 });
 type Finger = Pick<TouchPoint, "pageX" | "pageY">;
 
-export function createViewportCamera(resetCamera = 0) {
-  const state = signal({ resetCamera, camera: home() });
+export function createViewportCamera(request: number | (() => number) = 0) {
+  const requested = computed(() => typeof request === "function" ? request() : request);
+  const localResets = signal(0);
+  const generation = computed<number>((previous: number | undefined) => {
+    const initial = requested();
+    localResets();
+    return previous === undefined ? initial : previous + 1;
+  });
+  const state = linkedSignal(() => ({ resetCamera: generation(), camera: home() }));
   let x = 0, y = 0, span = 0;
   let dragging = false, pinching = false, multiple = false;
-  let lastTap: { x: number; y: number; time: number } | undefined;
+  let lastTap: { x: number; y: number; time: number; generation: number } | undefined;
   let mouse: MouseEvent["pagePosition"] | undefined;
 
   function reset() {
     lastTap = undefined;
-    state.set({ resetCamera: ++resetCamera, camera: home() });
+    localResets.update((count) => count + 1);
   }
 
   function change(dx: number, dy: number, pan: boolean, zoom = 0) {
     if (!dx && !dy && !zoom) return;
-    const camera = { ...state().camera };
+    const { resetCamera, camera: current } = state();
+    const camera = { ...current };
     if (pan) {
       camera.panX += dx;
       camera.panY += dy;
@@ -100,8 +108,9 @@ export function createViewportCamera(resetCamera = 0) {
   function end(remaining: Finger[], time: number) {
     if (remaining.length >= 2) start(remaining);
     if (remaining.length || multiple || dragging) return;
-    if (lastTap && time - lastTap.time <= 300 && Math.hypot(x - lastTap.x, y - lastTap.y) <= 16) reset();
-    else lastTap = { x, y, time };
+    const epoch = generation();
+    if (lastTap?.generation === epoch && time - lastTap.time <= 300 && Math.hypot(x - lastTap.x, y - lastTap.y) <= 16) reset();
+    else lastTap = { x, y, time, generation: epoch };
   }
 
   function mouseMove(event: Pick<MouseEvent, "pressedButton" | "pagePosition">) {
@@ -136,15 +145,7 @@ export function createViewportCamera(resetCamera = 0) {
 
 export function Viewport3D(props: ViewportProps) {
   const size = signal({ width: 0, height: 0 });
-  let requested = props.resetCamera ?? 0;
-  const camera = createViewportCamera(requested);
-  effect(() => {
-    const next = props.resetCamera ?? 0;
-    if (requested !== next) {
-      requested = next;
-      camera.reset();
-    }
-  });
+  const camera = createViewportCamera(() => props.resetCamera ?? 0);
   const config = computed(() => JSON.stringify({
     scene: props.scene, guideMotion: props.guideMotion, guideView: props.guideView,
     guideRun: props.guideRun, guidePlaying: props.guidePlaying, guideLoop: props.guideLoop, styleMode: props.styleMode,

@@ -1,4 +1,4 @@
-import { Clipboard, cleanup, computed, effect, Scroll, signal, Text, token, View, type ScrollRef, type ViewRef } from "nsh";
+import { Clipboard, cleanup, computed, effect, linkedSignal, Scroll, signal, Text, token, untracked, View, type ScrollRef, type ViewRef } from "nsh";
 import { AlertDialog, Badge, Button, Card, Dialog, Input, Popover, Select, Switch } from "../../ui";
 import {
   isDefaultAnsiStyle,
@@ -128,20 +128,40 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
   const action = createAction();
   const wifiAction = createAction();
   const t = props.store.t;
-  const state = signal<SerialState | null>(null);
-  const sessionError = signal<string | null>(null);
+  const session = computed(() => props.settings);
+  const state = linkedSignal<SerialState | null>(() => {
+    session();
+    return null;
+  });
+  const sessionError = linkedSignal<string | null>(() => {
+    session();
+    return null;
+  });
+  const portId = computed(() => state()?.openedPort?.id ?? null);
+  function consoleSource() {
+    session();
+    portId();
+  }
   const searchQuery = signal("");
   const minLevel = signal<LevelFilterValue>("debug");
-  const selectedModule = signal<string>(ALL_MODULES);
+  const selectedModule = linkedSignal<string>(() => {
+    consoleSource();
+    return ALL_MODULES;
+  });
   const commandDraft = signal("");
   const commandHistory = signal<readonly string[]>([]);
   const historyIndex = signal<number | null>(null);
   const commandsOpen = signal(false);
   const lastSelection = signal<{ value: string; title: string } | null>(null);
   const autoScroll = signal(true);
-  const pausedSnapshot = signal<readonly SerialLine[] | null>(null);
-  const clearedAfterNumericId = signal<number | null>(null);
-  const clearedIds = signal<ReadonlySet<string>>(new Set());
+  const pausedSnapshot = linkedSignal<readonly SerialLine[] | null>(() => {
+    consoleSource();
+    return null;
+  });
+  const cleared = linkedSignal<{ after: number | null; ids: ReadonlySet<string> } | null>(() => {
+    consoleSource();
+    return null;
+  });
   const copiedFeedback = signal(false);
   const savedLogPath = signal<string | null>(null);
   const wifiDialogOpen = signal(false);
@@ -193,47 +213,33 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
   ]);
 
   effect(() => {
-    const observe = props.settings?.observeSerial;
-    state.set(null);
-    sessionError.set(null);
-    pausedSnapshot.set(null);
-    clearedAfterNumericId.set(null);
-    clearedIds.set(new Set());
+    const observe = session()?.observeSerial;
     if (!observe) return;
     let active = true;
-    let prevPortId: string | null = null;
-    try {
-      const stop = observe((next) => {
-        if (!active) return;
-        const nextPortId = next.openedPort?.id ?? null;
-        if (prevPortId !== nextPortId) {
-          prevPortId = nextPortId;
-          clearedAfterNumericId.set(null);
-          clearedIds.set(new Set());
-          pausedSnapshot.set(null);
-          selectedModule.set(ALL_MODULES);
-        }
-        state.set(next);
-      }, 115200);
-      cleanup(() => {
-        active = false;
-        stop();
-      });
-    } catch (cause) {
-      sessionError.set(cause instanceof Error ? cause.message : String(cause));
-    }
+    return untracked(() => {
+      try {
+        const stop = observe((next) => {
+          if (active) state.set(next);
+        }, 115200);
+        return () => {
+          active = false;
+          stop();
+        };
+      } catch (cause) {
+        sessionError.set(cause instanceof Error ? cause.message : String(cause));
+      }
+    });
   });
 
   const activeRawLines = computed<readonly SerialLine[]>(() => {
     const base = pausedSnapshot() ?? state()?.lines ?? [];
-    const minAfter = clearedAfterNumericId();
-    const hidden = clearedIds();
-    if (minAfter === null && hidden.size === 0) return base;
+    const hidden = cleared();
+    if (!hidden) return base;
     return base.filter((line) => {
-      if (hidden.has(line.id)) return false;
+      if (hidden.ids.has(line.id)) return false;
       const numeric = Number(line.id);
-      if (minAfter !== null && Number.isFinite(numeric)) {
-        return numeric > minAfter;
+      if (hidden.after !== null && Number.isFinite(numeric)) {
+        return numeric > hidden.after;
       }
       return true;
     });
@@ -328,8 +334,7 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
     const option = ports().find((item) => item.value === value);
     if (!select || !option || !value) return;
     lastSelection.set(option);
-    clearedAfterNumericId.set(null);
-    clearedIds.set(new Set());
+    cleared.set(null);
     pausedSnapshot.set(null);
     void action.run(() => select(value === "auto" ? null : value.slice("port:".length)));
   }
@@ -442,8 +447,9 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
 
   function clearConsole() {
     const current = state()?.lines ?? [];
-    let maxNumeric: number | null = clearedAfterNumericId();
-    const nextHidden = new Set(clearedIds());
+    const previous = cleared();
+    let maxNumeric = previous?.after ?? null;
+    const nextHidden = new Set(previous?.ids);
     for (const line of current) {
       nextHidden.add(line.id);
       const n = Number(line.id);
@@ -451,8 +457,7 @@ export function SerialSettings(props: ScrollableSettingsFormProps) {
         maxNumeric = n;
       }
     }
-    clearedIds.set(nextHidden);
-    clearedAfterNumericId.set(maxNumeric);
+    if (nextHidden.size > 0) cleared.set({ ids: nextHidden, after: maxNumeric });
     if (pausedSnapshot() !== null) {
       pausedSnapshot.set([]);
     }

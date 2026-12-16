@@ -386,7 +386,8 @@ export function LogsSettings(props: ScrollableSettingsFormProps) {
     const state: LogsViewState = activeTab() === "files"
       ? (viewingFile() !== null ? "files-view" : "files-list")
       : (pausedSnapshot() !== null ? "live-paused" : "live");
-    props.settings?.setLogsViewState?.(state);
+    const setView = props.settings?.setLogsViewState;
+    if (setView) untracked(() => setView(state));
   });
 
   effect(() => {

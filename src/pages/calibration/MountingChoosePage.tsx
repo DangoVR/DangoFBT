@@ -1,4 +1,4 @@
-import { effect, reduceMotion, signal, Text, View, type JSX } from "nsh";
+import { computed, linkedSignal, reduceMotion, signal, Text, View, type JSX } from "nsh";
 import { Viewport3D, type GuideMotion } from "../../components/Viewport3D";
 import type { OnboardingRoute, Translate } from "../../store";
 import { Button, Card, CardTitle, Dialog, Icon, type IconName } from "../../ui";
@@ -26,10 +26,8 @@ function MethodPreview(props: {
   narrow: boolean;
   children: JSX.Element;
 }) {
-  const playing = signal(!reduceMotion());
-  effect(() => {
-    if (reduceMotion()) playing.set(false);
-  });
+  const pauseCount = computed<number>((previous: number = 0) => reduceMotion() ? previous + 1 : previous);
+  const playing = linkedSignal(() => pauseCount() === 0);
   const toggle = () => props.t(playing() ? "widget-skeleton_visualizer-pause" : "widget-skeleton_visualizer-resume");
 
   return (

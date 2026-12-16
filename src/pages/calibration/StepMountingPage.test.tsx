@@ -171,6 +171,23 @@ test("Quick lets the wearer retry immediately or opt into a repeated pair swap a
   expect(app.shows("id:step-side-check")).toBe(false);
 });
 
+test("Quick retry accepts a new result between polls without reopening a dismissed result", async () => {
+  const app = await open(fixture, { width: 800, height: 720, platform: "linux", host: {} });
+  await app.host.send("surface", "modal");
+  const run = { algorithm: "Quick", attemptId: 3, motion: "Step" };
+  await app.host.send("state", { ...run, status: "Recording" });
+  await app.host.send("state", { ...run, status: "ErrorTimeout" });
+  await app.waitFor("Try again");
+  await app.host.send("holdStart", true);
+  await app.press("Try again");
+  const result = { ...run, attemptId: 4, status: "Done", bones: [{ bone: "Hip", issue: "Applied" }] };
+  await app.host.send("state", result);
+  await app.waitFor("Mounting applied to 1 of 1 body parts.");
+  await app.press("Close");
+  await app.host.send("state", result);
+  expect(app.shows("id:step-mounting-actions")).toBe(false);
+});
+
 test("Step page follows automatic supplementary motions and reports actual partial application", async () => {
   const app = await open(fixture, { width: 800, height: 720, platform: "linux", host: {} });
   await app.waitFor("id:start-step-mounting");

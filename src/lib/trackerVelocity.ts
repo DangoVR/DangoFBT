@@ -1,5 +1,5 @@
-import { cleanup, effect, reduceMotion, signal, token, type Signal, type ViewStyle } from "nsh";
-import type { EngineStore, TrackerKeyId } from "../store";
+import { computed, effect, reduceMotion, signal, token, type ViewStyle } from "nsh";
+import type { EngineStore, TrackerKeyId, TrackerSummary } from "../store";
 
 export type QuatXyzw = readonly [number, number, number, number];
 export type Vec3 = readonly [number, number, number];
@@ -101,13 +101,16 @@ export function trackerGlowStyle(velocity: number): ViewStyle | undefined {
   return cachedGlowBuckets[bucket];
 }
 
-interface VelocityTrack {
-  readonly value: Signal<number>;
-  lastValue: number;
-  lastRevision: number;
-  lastSample: MotionSample;
+interface MotionHistory {
+  sample?: TrackerSummary;
   lastMotionAt: number;
+  lastDecayAt: number;
   window: number[];
+}
+
+interface VelocityTrack {
+  history: MotionHistory;
+  value: () => number | null;
 }
 
 export interface TrackerVelocityTracker {
@@ -123,146 +126,70 @@ export function createTrackerVelocityTracker(
   store: EngineStore,
   active?: () => boolean,
 ): TrackerVelocityTracker {
-  const entries = new Map<TrackerKeyId, VelocityTrack>();
-  let decayTimer: ReturnType<typeof setInterval> | null = null;
-  let disposed = false;
-  let wasActive = true;
+  const decayAt = signal(0);
 
-  const stopDecay = () => {
-    if (decayTimer !== null) {
-      clearInterval(decayTimer);
-      decayTimer = null;
+  function sample(key: TrackerKeyId, history: MotionHistory): number | null {
+    const row = !active || active() ? store.tracker(key) : undefined;
+    const { window: deltas, sample: previous } = history;
+    history.sample = row;
+    if (!previous || !row) {
+      deltas.length = 0;
+      return null;
     }
-  };
 
-  const recompute = (track: VelocityTrack, maxLen: number) => {
-    if (track.window.length > maxLen) {
-      track.window = track.window.slice(track.window.length - maxLen);
+    const delta = previous.rowRevision === row.rowRevision ? 0 : computeMotionDelta(previous, row);
+    if (delta > MOTION_EPSILON) {
+      history.lastMotionAt = performance.now();
+      deltas.push(delta);
+    }
+    if (!deltas.length) return null;
+
+    const tick = decayAt();
+    const decay = tick !== history.lastDecayAt && tick - history.lastMotionAt >= DECAY_IDLE_MS;
+    if (delta > MOTION_EPSILON || decay) {
+      const maxLen = store.fastMode() ? 45 : 5;
+      if (decay) {
+        history.lastDecayAt = tick;
+        for (let i = 0; i < maxLen / 5; i++) deltas.push(0);
+      }
+      if (deltas.length > maxLen) {
+        deltas.copyWithin(0, deltas.length - maxLen);
+        deltas.length = maxLen;
+      }
     }
     let sum = 0;
-    for (const item of track.window) sum += item;
-    // Quantize to 20 discrete steps so stationary float jitter never dirties reactive signals.
-    const raw = sum <= 0.02 ? 0 : Math.min(1, sum);
-    const clamped = raw === 0 ? 0 : Math.round(raw * 20) / 20;
-    if (track.lastValue !== clamped) {
-      track.lastValue = clamped;
-      track.value.set(clamped);
+    for (let i = 0; i < deltas.length; i++) sum += deltas[i];
+    if (sum === 0) {
+      deltas.length = 0;
+      return null;
     }
-    return clamped;
-  };
+    // Sub-threshold samples still contribute to the window until they decay.
+    return sum <= 0.02 ? 0 : Math.round(Math.min(1, sum) * 20) / 20;
+  }
 
-  const ensureDecay = () => {
-    if (disposed || decayTimer !== null) return;
-    decayTimer = setInterval(() => {
-      if (disposed || (active && !active())) {
-        stopDecay();
-        return;
-      }
-      const now = performance.now();
-      const maxLen = store.fastMode() ? 45 : 5;
-      let anyActive = false;
-      for (const track of entries.values()) {
-        if (track.lastValue <= 0 && !track.window.some((v) => v > 0)) continue;
-        if (now - track.lastMotionAt >= DECAY_IDLE_MS) {
-          // Decay roughly 20% of the window per 100 ms tick so the glow fades over ~0.5 s.
-          const step = Math.max(1, Math.ceil(maxLen / 5));
-          for (let i = 0; i < step; i++) track.window.push(0);
-          const next = recompute(track, maxLen);
-          const stillHasEnergy = next > 0 || track.window.some((v) => v > 0);
-          if (!stillHasEnergy) track.window.length = 0;
-          if (stillHasEnergy) anyActive = true;
-        } else {
-          anyActive = true;
-        }
-      }
-      if (!anyActive) stopDecay();
-    }, DECAY_TICK_MS);
-  };
+  type Tracks = Map<TrackerKeyId, VelocityTrack>;
+  const tracks = computed<Tracks>((previous: Tracks | undefined) => {
+    const next: Tracks = new Map();
+    for (const key of store.trackerKeys()) {
+      const history: MotionHistory = previous?.get(key)?.history ?? { lastMotionAt: 0, lastDecayAt: 0, window: [] };
+      next.set(key, { history, value: computed(() => sample(key, history)) });
+    }
+    return next;
+  });
 
+  const needsDecay = computed(() => {
+    let pending = false;
+    // Read every row even when its glow is offscreen, so no intermediate pose is lost.
+    for (const track of tracks().values()) {
+      if (track.value() !== null) pending = true;
+    }
+    return pending;
+  });
   effect(() => {
-    const isActive = active ? active() : true;
-    if (!isActive) {
-      wasActive = false;
-      stopDecay();
-      for (const track of entries.values()) {
-        if (track.lastValue !== 0) {
-          track.window.length = 0;
-          track.lastValue = 0;
-          track.value.set(0);
-        }
-      }
-      return;
-    }
-    const rebaseline = !wasActive;
-    wasActive = true;
-    const keys = store.trackerKeys();
-    const maxLen = store.fastMode() ? 45 : 5;
-    const activeSet = new Set(keys);
-    for (const key of entries.keys()) {
-      if (!activeSet.has(key)) entries.delete(key);
-    }
-    const now = performance.now();
-    for (const key of keys) {
-      const row = store.tracker(key);
-      if (!row) continue;
-      const sample: MotionSample = {
-        rotationXyzw: row.rotationXyzw,
-        rotationDeg: row.rotationDeg,
-        accelMps2: row.accelMps2,
-      };
-      const existing = entries.get(key);
-      if (!existing) {
-        entries.set(key, {
-          value: signal(0),
-          lastValue: 0,
-          lastRevision: row.rowRevision,
-          lastSample: sample,
-          lastMotionAt: now,
-          window: [],
-        });
-        continue;
-      }
-      if (rebaseline) {
-        existing.lastRevision = row.rowRevision;
-        existing.lastSample = sample;
-        existing.lastMotionAt = now;
-        existing.window.length = 0;
-        continue;
-      }
-      if (existing.lastRevision === row.rowRevision) continue;
-      const delta = computeMotionDelta(existing.lastSample, sample);
-      existing.lastRevision = row.rowRevision;
-      existing.lastSample = sample;
-      if (delta > MOTION_EPSILON) {
-        existing.lastMotionAt = now;
-        existing.window.push(delta);
-        recompute(existing, maxLen);
-        ensureDecay();
-      }
-    }
+    if (!needsDecay()) return;
+    const timer = setInterval(() => decayAt.set(performance.now()), DECAY_TICK_MS);
+    return () => clearInterval(timer);
   });
 
-  cleanup(() => {
-    disposed = true;
-    stopDecay();
-    entries.clear();
-  });
-
-  return {
-    velocity(key: TrackerKeyId) {
-      let track = entries.get(key);
-      if (!track) {
-        track = {
-          value: signal(0),
-          lastValue: 0,
-          lastRevision: -1,
-          lastSample: {},
-          lastMotionAt: 0,
-          window: [],
-        };
-        entries.set(key, track);
-      }
-      return track.value();
-    },
-  };
+  return { velocity: (key) => tracks().get(key)?.value() ?? 0 };
 }

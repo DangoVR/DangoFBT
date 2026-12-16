@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, LayoutAnimation, PanResponder, reduceMotion, Scroll, signal, Text, View, type JSX, type ViewRef, type ViewStyle } from "nsh";
+import { cleanup, computed, LayoutAnimation, linkedSignal, PanResponder, reduceMotion, Scroll, signal, Text, View, type JSX, type ViewRef, type ViewStyle } from "nsh";
 import { dongleRoute, trackerRoute, type AppRouter, type Bone, type EngineStore, type TrackerKeyId, type TrackerSummary } from "../../store";
 import type { ChartSample, DongleTelemetry, DongleTrackerSeries, GapEvent, GapLane } from "../../store/telemetry";
 import { Button, Dialog, Icon, IconButton, Tooltip, type IconName, type IconTone } from "../../ui";
@@ -1221,36 +1221,22 @@ export function TrackerTable(props: TrackerTableProps) {
   const width = signal<number | undefined>(undefined);
   const localSort = signal<SortState>(null);
   const activeSort = () => (props.sort !== undefined ? props.sort : localSort());
-  const localWidths = signal<HomeTableColumnWidths>({});
-  const localOrder = signal<readonly HomeTableDataColumnId[] | null>(null);
+  const localWidths = linkedSignal<HomeTableColumnWidths>(() => props.columnWidths ?? {});
+  const localOrder = linkedSignal(() => normalizeHomeTableColumnOrder(props.columnOrder));
   const activeDrag = signal<{ readonly id: HomeTableColumnId; readonly width: number } | null>(null);
   const reorderDrag = signal<ReorderDragState | null>(null);
   let measuredNameWidth: number | undefined;
 
-  effect(() => {
-    props.columnWidths;
-    localWidths.set({});
-  });
-
-  effect(() => {
-    props.columnOrder;
-    localOrder.set(null);
-  });
-
   const effectiveWidths = computed<HomeTableColumnWidths>(() => {
-    const base = { ...props.columnWidths, ...localWidths() };
+    const base = localWidths();
     const drag = activeDrag();
     return drag ? { ...base, [drag.id]: drag.width } : base;
   });
 
-  const effectiveOrder = computed<readonly HomeTableDataColumnId[]>(() =>
-    normalizeHomeTableColumnOrder(localOrder() ?? props.columnOrder),
-  );
-
   const visibleColumns = computed(() => resolveColumns(props.columns));
   const activeDataColumns = computed<readonly HomeTableDataColumnId[]>(() => {
     const cols = visibleColumns();
-    return effectiveOrder().filter((id) => cols[id]);
+    return localOrder().filter((id) => cols[id]);
   });
   const activeColumns = computed(() => [
     COL_BY_ID.name,
@@ -1332,7 +1318,7 @@ export function TrackerTable(props: TrackerTableProps) {
     const drag = reorderDrag();
     reorderDrag.set(null);
     if (drag && drag.targetId !== drag.id) {
-      commitOrder(reorderHomeTableColumns(effectiveOrder(), drag.id, drag.targetId));
+      commitOrder(reorderHomeTableColumns(localOrder(), drag.id, drag.targetId));
     }
   }
 

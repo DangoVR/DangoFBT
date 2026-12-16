@@ -1,4 +1,4 @@
-import { cleanup, computed, PanResponder, platform, Scroll, signal, Text, View, type JSX, type ScrollEvent, type WheelEvent } from "nsh";
+import { cleanup, computed, PanResponder, platform, Scroll, signal, Text, untracked, View, type JSX, type ScrollEvent, type WheelEvent } from "nsh";
 import type { CustomSoundSlot } from "../../desktop/audio";
 import type { AndroidNotificationPermission } from "../../lib/androidNotifications";
 import { getPlatformCapabilities, isSettingsRouteSupported } from "../../lib/platformCapabilities";
@@ -187,7 +187,7 @@ function SettingsContent(
   }
 
   function handleOwnScrollEdge(edge: ScrollEdgeState) {
-    setEdgeState(edge.atTop, edge.atBottom);
+    untracked(() => setEdgeState(edge.atTop, edge.atBottom));
   }
 
   function handleWheel(e: WheelEvent) {

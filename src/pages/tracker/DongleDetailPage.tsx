@@ -63,13 +63,12 @@ export function DongleDetailPage<T>(props: DongleDetailPageProps<T>) {
 function DongleDetails<T>(props: DongleDetailPageProps<T>) {
   const dongle = computed(() => props.store.dongles().find((row) => row.id === props.id));
   const present = computed(() => dongle() !== undefined);
-  const details = observeDetail((publish: (snapshot: DongleDetailSnapshot) => void) => {
-    if (present()) return props.source?.onDetails?.(props.id, publish);
-  });
+  const target = computed(() => present() ? { source: props.source, id: props.id } : undefined);
+  const details = observeDetail(target, ({ source, id }, publish: (snapshot: DongleDetailSnapshot) => void) =>
+    source?.onDetails?.(id, publish));
   const windowSec = signal<DetailWindow>(30);
-  const telemetry = observeDetail((publish: (frame: T) => void) => {
-    if (present()) return props.source?.onTelemetry?.(props.id, () => windowSec(), publish);
-  });
+  const telemetry = observeDetail(target, ({ source, id }, publish: (frame: T) => void) =>
+    source?.onTelemetry?.(id, windowSec, publish));
   const action = detailAction();
   const draft = signal<string | null>(null);
   const currentName = () => details.value()?.customName ?? "";

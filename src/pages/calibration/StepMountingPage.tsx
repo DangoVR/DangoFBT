@@ -1,4 +1,4 @@
-import { computed, effect, Scroll, signal, Text, View, type JSX } from "nsh";
+import { computed, linkedSignal, Scroll, signal, Text, View, type JSX } from "nsh";
 import { createResetCountdown, type ResetCountdownAudio } from "../../lib/resetCountdown";
 import { formatHeadingDegrees, hasMountingArm, isArm } from "../../lib/trackerDisplay";
 import type { Bone, EngineCommand, Translate } from "../../store";
@@ -239,11 +239,34 @@ function StepMountingProgress(props: { state: StepMountingState | (() => StepMou
   );
 }
 
+function createStepAttempt(state: () => StepMountingState | null | undefined, suppressed?: () => boolean) {
+  type Request = { after: number | null } | null;
+  const request = signal<Request>(null);
+  type Attempt = { request: Request; pending: number | null; observed: number | null };
+  const attempt = computed<Attempt>((previous: Attempt | undefined) => {
+    const next = request();
+    const current = state();
+    const changed = !previous || next !== previous.request;
+    let pending = changed ? next?.after ?? null : previous.pending;
+    let observed = changed && next?.after === null ? null : previous?.observed ?? null;
+    if (current) {
+      const id = current.attemptId ?? 0;
+      // A requested run can finish between polls. Unsolicited results need a running sample.
+      if (isRunning(current.status) || (pending !== null && pending !== id)) {
+        if (!suppressed?.()) observed = id;
+        pending = null;
+      }
+    }
+    if (previous && !changed && previous.pending === pending && previous.observed === observed) return previous;
+    return { request: next, pending, observed };
+  });
+  return { request, attempt };
+}
+
 /** Start upright, follow one motion at a time, and continue only after actual calibration writes. */
 export function StepMountingPage(props: StepMountingPageProps) {
   const action = createCalibrationAction();
-  const requestedAfter = signal<number | null>(null);
-  const observedAttempt = signal<number | null>(null);
+  const { request, attempt } = createStepAttempt(() => props.stepMounting);
   const t: Translate = (key, args) => props.store.t(key, args);
   const availability = () => {
     const shared = props.stepMounting?.availability ?? props.mountingAvailability;
@@ -254,35 +277,24 @@ export function StepMountingPage(props: StepMountingPageProps) {
   const current = () => {
     const state = props.stepMounting;
     if (!state) return null;
-    if (requestedAfter() !== null && (state.attemptId ?? 0) === requestedAfter()) return null;
-    if (!isRunning(state.status) && observedAttempt() !== (state.attemptId ?? 0)) return null;
+    if (attempt().pending !== null || attempt().observed !== (state.attemptId ?? 0)) return null;
     return state;
   };
-  const running = () => isRunning(props.stepMounting?.status) || requestedAfter() !== null;
+  const running = () => attempt().pending !== null || isRunning(props.stepMounting?.status);
   const status = () => current()?.status;
   const successful = () => isTerminal(status()) && current()?.swap !== "Swapped" && appliedCount(current()) > 0;
   const counting = () => fullResetCountdown.counting() !== null;
   const preparing = () => counting() || availability() !== "Available";
 
-  effect(() => {
-    const state = props.stepMounting;
-    if (!state) return;
-    const attempt = state.attemptId ?? 0;
-    if (isRunning(state.status) || (requestedAfter() !== null && attempt !== requestedAfter())) {
-      if (observedAttempt() !== attempt) observedAttempt.set(attempt);
-      if (requestedAfter() !== null) requestedAfter.set(null);
-    }
-  });
-
   async function start() {
     if (running() || preparing()) return;
-    requestedAfter.set(props.stepMounting?.attemptId ?? 0);
-    if (!await action.run(() => props.store.requestReset({ kind: "MountingStep" }), t("step_mounting-error-start"))) requestedAfter.set(null);
+    request.set({ after: props.stepMounting?.attemptId ?? 0 });
+    if (!await action.run(() => props.store.requestReset({ kind: "MountingStep" }), t("step_mounting-error-start"))) request.set(null);
   }
 
   async function cancel() {
     if (!props.onCancelStepMounting) return;
-    if (await action.run(props.onCancelStepMounting, t("step_mounting-error-cancel"))) requestedAfter.set(null);
+    if (await action.run(props.onCancelStepMounting, t("step_mounting-error-cancel"))) request.set(null);
   }
 
   const fullResetCountdown = createResetCountdown<"Full">();
@@ -290,7 +302,7 @@ export function StepMountingPage(props: StepMountingPageProps) {
   function triggerFullReset() {
     if (running() || action.busy()) return;
     action.error.set(null);
-    observedAttempt.set(null);
+    request.set({ after: null });
     const delayMs = typeof props.fullResetDelayMs === "function"
       ? (props.fullResetDelayMs() ?? 3_000)
       : (props.fullResetDelayMs ?? 3_000);
@@ -346,7 +358,7 @@ export function StepMountingPage(props: StepMountingPageProps) {
           <Button class="self-start" label={t("step_mounting-cancel")} busy={action.busy()} onPress={() => { void cancel(); }} />
         </If>
         <If when={current()} else={
-          <If when={requestedAfter() !== null}>
+          <If when={attempt().pending !== null}>
             <Text accessibilityLiveRegion="polite" class="text-foreground">{t("calibration-mounting-step_no_progress")}</Text>
           </If>
         }>
@@ -392,40 +404,33 @@ export interface StepMountingProgressModalProps {
 /** Quick-reset guidance remains open for applied results and never reopens a dismissed run. */
 export function StepMountingProgressModal(props: StepMountingProgressModalProps) {
   const action = createCalibrationAction();
-  const dismissed = signal<string | null>(null);
-  const observedAttempt = signal<number | null>(null);
-  const requestedAfter = signal<number | null>(null);
-  let wasRunning = false;
-  const running = computed(() => isRunning(props.state?.status) || requestedAfter() !== null);
-  const outcome = () => props.state ? `${props.state.attemptId ?? 0}:${isRunning(props.state.status) ? "running" : props.state.status}` : null;
-  const open = () => !props.suppressed
+  const { request, attempt } = createStepAttempt(() => props.state, () => !!props.suppressed);
+  const running = computed(() => attempt().pending !== null || isRunning(props.state?.status));
+  const outcome = computed(() => props.state ? `${props.state.attemptId ?? 0}:${isRunning(props.state.status) ? "running" : props.state.status}` : null);
+  const activeAttempt = computed(() => isRunning(props.state?.status) ? props.state?.attemptId ?? 0 : null);
+  type Dismissal = { active: number | null; value: string | null };
+  const dismissal = computed<Dismissal>((previous: Dismissal | undefined) => {
+    const active = activeAttempt();
+    if (props.suppressed) return { active: active === attempt().observed ? active : null, value: outcome() };
+    if (previous?.active === active) return previous;
+    return { active, value: active === null ? previous?.value ?? null : null };
+  });
+  const dismissed = linkedSignal(() => dismissal().value);
+  const open = () => outcome() !== dismissed()
+    && !props.suppressed
     && props.state != null
     && props.state.status !== "None"
     && props.state.status !== "Canceled"
-    && (isRunning(props.state.status) || observedAttempt() === (props.state.attemptId ?? 0))
-    && outcome() !== dismissed();
+    && attempt().observed === (props.state.attemptId ?? 0);
   const dismissible = () => !running();
   const canRetry = () => props.state?.status.startsWith("Error")
     || (isTerminal(props.state?.status) && props.state?.swap !== "Swapped" && !props.state?.needsFullReset
       && (props.state?.algorithm === "Quick" || props.state?.swap != null));
 
-  effect(() => {
-    const state = props.state;
-    const active = isRunning(state?.status);
-    if (props.suppressed) {
-      dismissed.set(outcome());
-    } else if (state && active) {
-      if (!wasRunning || observedAttempt() !== (state.attemptId ?? 0)) dismissed.set(null);
-      if (observedAttempt() !== (state.attemptId ?? 0)) observedAttempt.set(state.attemptId ?? 0);
-    }
-    if (state && requestedAfter() !== null && (state.attemptId ?? 0) !== requestedAfter()) requestedAfter.set(null);
-    wasRunning = active;
-  });
-
   async function retry() {
     if (!props.onRetry || running()) return;
-    requestedAfter.set(props.state?.attemptId ?? 0);
-    if (!await action.run(props.onRetry, props.t("step_mounting-error-start"))) requestedAfter.set(null);
+    request.set({ after: props.state?.attemptId ?? 0 });
+    if (!await action.run(props.onRetry, props.t("step_mounting-error-start"))) request.set(null);
   }
 
   return (
@@ -440,7 +445,7 @@ export function StepMountingProgressModal(props: StepMountingProgressModalProps)
     >
       <Text role="header" class="shrink-0 text-(length:--type-lg) font-semibold text-foreground">{props.t("step_mounting-title")}</Text>
       <Scroll testID="step-mounting-scroll" class="min-h-0 shrink" contentClass="gap-3">
-        <If when={props.state != null && requestedAfter() === null} else={<Text class="text-foreground">{props.t("calibration-mounting-step_no_progress")}</Text>}>
+        <If when={props.state != null && attempt().pending === null} else={<Text class="text-foreground">{props.t("calibration-mounting-step_no_progress")}</Text>}>
           <StepMountingProgress state={() => props.state!} t={props.t} locale={props.locale} onStepSwap={props.onStepSwap} openLogsDirectory={props.openLogsDirectory} />
         </If>
         <CalibrationError message={action.error()} />
@@ -450,7 +455,7 @@ export function StepMountingProgressModal(props: StepMountingProgressModalProps)
           <Button label={props.t("step_mounting-close")} disabled={action.busy()} onPress={() => dismissed.set(outcome())} />
         </If>
         <If when={running() ? props.onCancel : null}>
-          {(cancel) => <Button label={props.t("step_mounting-cancel")} busy={action.busy()} onPress={() => { void action.run(cancel(), props.t("step_mounting-error-cancel")).then((canceled) => { if (canceled) requestedAfter.set(null); }); }} />}
+          {(cancel) => <Button label={props.t("step_mounting-cancel")} busy={action.busy()} onPress={() => { void action.run(cancel(), props.t("step_mounting-error-cancel")).then((canceled) => { if (canceled) request.set(null); }); }} />}
         </If>
         <If when={canRetry() && !running() ? props.onRetry : null}>
           <Button variant="primary" label={props.t("step_mounting-retry")} busy={action.busy()} onPress={() => { void retry(); }} />

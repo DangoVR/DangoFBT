@@ -1,4 +1,4 @@
-import { cleanup, signal } from "nsh";
+import { cleanup, effect, signal, untracked } from "nsh";
 import type { ResetSoundType } from "../desktop/audio";
 import type { Translate } from "../store/types";
 
@@ -32,22 +32,28 @@ export interface ActiveCountdown<K extends string> {
  * Shared 1-second countdown controller for reset and mounting buttons.
  * Pressing the same kind again cancels the active countdown; unmounting cleans up the timer.
  */
-export function createResetCountdown<K extends string>() {
+export function createResetCountdown<K extends string>(available?: (kind: K) => boolean) {
   const counting = signal<ActiveCountdown<K> | null>(null);
-  let timer: number | null = null;
+  let timer: number | undefined;
   let disposed = false;
 
   function cancel() {
-    if (timer !== null) {
-      clearTimeout(timer);
-      timer = null;
-    }
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    timer = undefined;
     counting.set(null);
+  }
+
+  if (available) {
+    effect(() => {
+      const active = counting();
+      if (active && !available(active.kind)) untracked(cancel);
+    });
   }
 
   cleanup(() => {
     disposed = true;
-    cancel();
+    clearTimeout(timer);
   });
 
   function start(

@@ -1,4 +1,4 @@
-import { computed, effect, Scroll, signal, Text, View, type JSX } from "nsh";
+import { computed, linkedSignal, Scroll, signal, Text, View, type JSX } from "nsh";
 import { TrackerStatusBadge } from "../../components";
 import { MountingEditor, type ManualMountingPageProps } from "../calibration";
 import { formatCalendarDate, type DateFormatPreference } from "../../lib/dateFormat";
@@ -158,27 +158,18 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
   const tracker = computed(() => props.store.tracker(props.trackerKey));
   const angle = (value: number | null | undefined) => value == null ? "--" : formatHeadingDegrees(value, props.store.locale());
   const present = computed(() => tracker() !== undefined);
-  const details = observeDetail((publish: (snapshot: TrackerDetailSnapshot) => void) => {
-    if (present()) return props.source?.onDetails?.(props.trackerKey, publish);
-  });
+  const target = computed(() => present() ? { source: props.source, key: props.trackerKey } : undefined);
+  const details = observeDetail(target, ({ source, key }, publish: (snapshot: TrackerDetailSnapshot) => void) =>
+    source?.onDetails?.(key, publish));
   const windowSec = signal<DetailWindow>(10);
-  const initialRadioWindow = clampRadioWindowSec(props.radioWindowSec?.());
-  const radioWindowSec = signal<number>(initialRadioWindow);
-  let lastPersistedRadioWindow = initialRadioWindow;
-  effect(() => {
+  const savedRadioWindow = computed<number>((previous: number | undefined) => {
     const saved = props.radioWindowSec?.();
-    if (saved != null && Number.isFinite(saved)) {
-      const clamped = clampRadioWindowSec(saved);
-      if (clamped !== lastPersistedRadioWindow) {
-        lastPersistedRadioWindow = clamped;
-        radioWindowSec.set(clamped);
-      }
-    }
+    return saved != null && Number.isFinite(saved) ? clampRadioWindowSec(saved) : previous ?? 60;
   });
+  const radioWindowSec = linkedSignal(savedRadioWindow);
   const showModelPreview = signal(true);
-  const telemetry = observeDetail((publish: (frame: T) => void) => {
-    if (present()) return props.source?.onTelemetry?.(props.trackerKey, () => windowSec(), publish);
-  });
+  const telemetry = observeDetail(target, ({ source, key }, publish: (frame: T) => void) =>
+    source?.onTelemetry?.(key, windowSec, publish));
   const draft = signal<OffsetDraft | null>(null);
   const action = detailAction();
   const t: Translate = (key, args) => props.store.t(key, args);
@@ -199,11 +190,11 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
     const identity = tracker()?.identity;
     return identity?.kind === "Persistent" && identity.hardwareId.kind === "Udp" ? identity.hardwareId.deviceMacOrHost : null;
   });
-  const mountingEpoch = signal<ProfileEpoch | null>(null);
-  effect(() => {
-    if (mountingEpoch() !== null && (mountingEpoch() !== props.store.profileEpoch() || !tracker()?.assignedBone)) {
-      mountingEpoch.set(null);
-    }
+  const hasAssignment = computed(() => !!tracker()?.assignedBone);
+  const mountingEpoch = linkedSignal<ProfileEpoch | null>(() => {
+    props.store.profileEpoch();
+    hasAssignment();
+    return null;
   });
   const mountable = computed(() => {
     const explicit = details.value()?.manualMountingAvailable;
@@ -646,7 +637,6 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                     onRadioWindowChange={(next) => radioWindowSec.set(clampRadioWindowSec(next))}
                     onRadioWindowCommit={(next) => {
                       const clamped = clampRadioWindowSec(next);
-                      lastPersistedRadioWindow = clamped;
                       radioWindowSec.set(clamped);
                       props.onRadioWindowChange?.(clamped);
                     }}

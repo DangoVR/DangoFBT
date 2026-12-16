@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, LayoutAnimation, reduceMotion, Scroll, signal, Text, View, type JSX } from "nsh";
+import { cleanup, computed, LayoutAnimation, reduceMotion, Scroll, signal, Text, View, type JSX } from "nsh";
 import type { ResetSoundType } from "../../desktop/audio";
 import type { AppRouter, EngineStore, TrackerKeyId, TrackerSummary } from "../../store";
 import { hasMountingGroup, mountingParts, type MountingGroup } from "../../lib/trackerDisplay";
@@ -195,8 +195,6 @@ function resetSoundOf(kind: HomeReset): ResetSoundType | null {
 
 function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMountingFeet" | "mountingMethod" | "onSelectMountingMethod" | "audio" | "resetDelaysMs">) {
   const pending = signal<HomeReset | null>(null);
-  const countdown = createResetCountdown<HomeReset>();
-  const counting = countdown.counting;
   const finished = signal<HomeReset | null>(null);
   const error = signal<string | null>(null);
   const picker = signal<"save" | "run" | null>(null);
@@ -216,12 +214,13 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
   const showFeetButton = computed(() => activeMethod() === "pose" && !readProp(props.resetMountingFeet) && hasMountingGroup(props.store, "feet"));
   const fingers = computed(() => hasMountingGroup(props.store, "fingers"));
   const toes = computed(() => hasMountingGroup(props.store, "toes"));
-  effect(() => {
-    const kind = counting()?.kind;
-    if ((kind === "feet" && !showFeetButton()) || (kind === "fingers" && !fingers()) || (kind === "toes" && !toes())) {
-      countdown.cancel();
-    }
+  const countdown = createResetCountdown<HomeReset>((kind) => {
+    if (kind === "feet") return showFeetButton();
+    if (kind === "fingers") return fingers();
+    if (kind === "toes") return toes();
+    return true;
   });
+  const counting = countdown.counting;
 
   function markFinished(kind: HomeReset) {
     if (finishTimer !== null) clearTimeout(finishTimer);
@@ -234,7 +233,6 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
 
   cleanup(() => {
     disposed = true;
-    countdown.cancel();
     if (finishTimer !== null) {
       clearTimeout(finishTimer);
       finishTimer = null;

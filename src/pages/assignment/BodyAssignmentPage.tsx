@@ -1,4 +1,4 @@
-import { batch, cleanup, computed, createAnimatedValue, effect, Scroll, signal, Text, View, type ViewRef } from "nsh";
+import { batch, cleanup, computed, createAnimatedValue, effect, linkedSignal, Scroll, signal, Text, View, type ViewRef } from "nsh";
 import { TrackerStatusBadge } from "../../components";
 import { trackerKeyId, type AppRouter, type AssignmentSwap, type Bone, type EngineStore, type ProfileEpoch, type TrackerKey, type TrackerKeyId, type TrackerSummary, type Translate } from "../../store";
 import { AlertDialog, Button, Dialog, Icon, Progress, Sheet, Switch } from "../../ui";
@@ -146,7 +146,10 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
   const mirror = signal(true);
   const showAll = signal(false);
   const collapsedGroups = signal<Record<string, boolean>>({});
-  const undoStack = signal<readonly UndoEdit[]>([]);
+  const undoStack = linkedSignal<readonly UndoEdit[]>(() => {
+    props.store.profileEpoch();
+    return [];
+  });
   const notice = signal<string | null>(null);
   const busy = signal(false);
   const dragging = signal<TrackerKeyId | null>(null);
@@ -284,11 +287,6 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
       undoStack.update((prev) => [...prev.slice(-19), edit]);
     }
   };
-
-  effect(() => {
-    props.store.profileEpoch();
-    undoStack.set([]);
-  });
 
   const assign = async (key: TrackerKeyId, bone: Bone | null, epoch: ProfileEpoch, from?: Bone | null) => {
     const tracker = props.store.tracker(key);

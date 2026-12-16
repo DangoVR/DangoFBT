@@ -1,4 +1,4 @@
-import { Canvas, colorScheme, computed, effect, signal, Text, token, View, type JSX } from "nsh";
+import { Canvas, colorScheme, computed, signal, Text, token, View, type JSX } from "nsh";
 import type { Translate } from "../../store";
 import { telemetryStrokes } from "../../themes/presets";
 import { Card, CardTitle, Tabs } from "../../ui";
@@ -164,13 +164,9 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
   const localWindow = signal<ChartWindow>(30);
   const localCursor = signal<number | null>(null);
   const widthPt = signal(0);
-  const liveReadoutEndMs = signal<number | null>(null);
-  effect(() => {
+  const liveReadoutEndMs = computed<number | null>((prev: number | null | undefined) => {
     const end = props.endMs;
-    const prev = liveReadoutEndMs();
-    if (end === null || prev === null || end < prev || end - prev >= 100) {
-      liveReadoutEndMs.set(end);
-    }
+    return end === null || prev == null || end < prev || end - prev >= 100 ? end : prev;
   });
   const windowSec = () => props.windowSec ?? localWindow();
   const cursor = () => props.cursor === undefined ? localCursor() : props.cursor;

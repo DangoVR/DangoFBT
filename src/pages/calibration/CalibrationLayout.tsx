@@ -48,9 +48,8 @@ export function CalibrationError(props: { message: string | null }) {
 }
 
 /** A single in-flight UI action. Its result is not a mirror of calibration state. */
-export function createCalibrationAction() {
+export function createCalibrationAction(error = signal<string | null>(null)) {
   const busy = signal(false);
-  const error = signal<string | null>(null);
   let active = true;
   cleanup(() => { active = false; });
 
@@ -80,6 +79,18 @@ export interface MountingPoseProps extends CalibrationPageProps {
 }
 
 type GuideArms = NonNullable<MountingPoseProps["armsPose"]> | "Down";
+
+export function createMountingSelection<T>(available: (value: T) => boolean) {
+  type Selection = { value: T } | null;
+  const choice = signal<Selection>(null);
+  // A reconnected tracker must not reopen its editor or reselect a canceled pose.
+  const invalidated = computed<Selection>((previous: Selection | undefined) => {
+    const next = choice();
+    return next && (next === previous || !available(next.value)) ? next : null;
+  });
+  const selected = computed(() => invalidated() ? null : choice()?.value ?? null);
+  return { selected, select: (value: T | null) => choice.set(value === null ? null : { value }) };
+}
 
 export function createGuideArms(props: MountingPoseProps) {
   return computed<GuideArms>(() => hasMountingArm(props.store) ? props.armsPose ?? "Back" : "Down");

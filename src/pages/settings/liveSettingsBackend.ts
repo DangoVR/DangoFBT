@@ -485,7 +485,7 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
   const rawConnectionHealth = signal<ConnectionHealthSnapshot | null>(
     eagerDiagnostics && adapter.getConnectionHealth ? parseConnectionHealth(adapter.getConnectionHealth()) : null,
   );
-  const logsViewState = signal<LogsViewState | null>(null);
+  let logsViewState: LogsViewState = "live";
   const rawWarnings = signal<unknown>(adapter.getVrcWarnings ? adapter.getVrcWarnings() : undefined);
   let lastLogsRevision: string | null = null;
   let filesLoadedForVisit = false;
@@ -518,9 +518,9 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
   const applySnapshot = (result: unknown, epoch: ProfileEpoch | null) => {
     updated.set({ epoch, snapshot: result as EngineSettingsSnapshot });
   };
-  const refreshEngine = () => {
+  const refreshEngine = (epoch = adapter.store.profileEpoch()) => {
     if (disposed) return;
-    applySnapshot(adapter.getEngineSettings(), adapter.store.profileEpoch());
+    applySnapshot(adapter.getEngineSettings(), epoch);
   };
   let serialListener: ((state: SerialState) => void) | null = null;
   const values = computed(() => ({
@@ -566,12 +566,14 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
   const syncLogFilesIfChanged = () => {
     if (!adapter.listLogFiles || disposed) return;
     const next = parseLogFiles(adapter.listLogFiles());
-    if (!sameLogFiles(untracked(() => rawLogFiles()), next)) {
+    if (!sameLogFiles(rawLogFiles(), next)) {
       rawLogFiles.set(next);
     }
   };
 
+  let pollLogs: ((mode: LogsViewState) => void) | undefined;
   if (adapter.getLogs && adapter.logsActive) {
+    let pollingMode: LogsViewState | undefined;
     let timer: ReturnType<typeof setInterval> | null = null;
     const stop = () => {
       if (timer !== null) {
@@ -579,19 +581,19 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
         timer = null;
       }
     };
-    effect(() => {
-      const active = !disposed && adapter.logsActive!();
-      const mode: LogsViewState = !active ? "inactive" : (logsViewState() ?? "live");
+    pollLogs = (mode) => {
+      if (mode === pollingMode || disposed) return;
+      pollingMode = mode;
       stop();
       switch (mode) {
         case "inactive":
-          if (untracked(() => rawLogs().length > 0)) rawLogs.set([]);
-          if (untracked(() => rawLogFiles().length > 0)) rawLogFiles.set([]);
+          if (rawLogs().length > 0) rawLogs.set([]);
+          if (rawLogFiles().length > 0) rawLogFiles.set([]);
           lastLogsRevision = null;
           filesLoadedForVisit = false;
           break;
         case "live":
-          syncLogsIfChanged(untracked(() => rawLogs().length === 0));
+          syncLogsIfChanged(rawLogs().length === 0);
           if (adapter.listLogFiles && !filesLoadedForVisit) {
             syncLogFilesIfChanged();
             filesLoadedForVisit = true;
@@ -603,7 +605,7 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
         case "live-paused":
           break;
         case "files-list":
-          if (untracked(() => rawLogs().length > 0)) rawLogs.set([]);
+          if (rawLogs().length > 0) rawLogs.set([]);
           lastLogsRevision = null;
           if (adapter.listLogFiles) {
             syncLogFilesIfChanged();
@@ -614,11 +616,14 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
           }
           break;
         case "files-view":
-          if (untracked(() => rawLogs().length > 0)) rawLogs.set([]);
+          if (rawLogs().length > 0) rawLogs.set([]);
           lastLogsRevision = null;
           break;
       }
-      return stop;
+    };
+    effect(() => {
+      const active = adapter.logsActive!();
+      untracked(() => pollLogs!(active ? logsViewState : "inactive"));
     });
     cleanup(() => {
       disposed = true;
@@ -626,9 +631,10 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     });
   }
 
-  const syncConnectionHealth = () => {
+  const syncConnectionHealth = (active = true) => {
     if (!adapter.getConnectionHealth || disposed) return;
-    rawConnectionHealth.set(parseConnectionHealth(adapter.getConnectionHealth()));
+    if (active) rawConnectionHealth.set(parseConnectionHealth(adapter.getConnectionHealth()));
+    else if (rawConnectionHealth() !== null) rawConnectionHealth.set(null);
   };
 
   if (adapter.getConnectionHealth && adapter.diagnosticsActive) {
@@ -642,11 +648,8 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     effect(() => {
       const active = !disposed && adapter.diagnosticsActive!();
       stop();
-      if (!active) {
-        if (untracked(() => rawConnectionHealth() !== null)) rawConnectionHealth.set(null);
-        return;
-      }
-      syncConnectionHealth();
+      untracked(() => syncConnectionHealth(active));
+      if (!active) return;
       timer = setInterval(syncConnectionHealth, 1000);
       return stop;
     });
@@ -672,16 +675,16 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
         timer = null;
       }
     };
+    const syncWarnings = () => {
+      if (!disposed) rawWarnings.set(adapter.getVrcWarnings!());
+    };
     effect(() => {
       // Refresh on profile switch or while VRC warnings page is mounted.
       adapter.store.profileEpoch();
       const active = !disposed && adapter.warningsActive!();
       stop();
-      rawWarnings.set(adapter.getVrcWarnings!());
-      if (!active) return;
-      timer = setInterval(() => {
-        if (!disposed) rawWarnings.set(adapter.getVrcWarnings!());
-      }, 2000);
+      untracked(syncWarnings);
+      if (active) timer = setInterval(syncWarnings, 2000);
     });
     cleanup(() => {
       disposed = true;
@@ -704,7 +707,8 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
       // Refresh automatic routing and driver binding status on roster/revision changes and periodically.
       adapter.store.acceptedRevision();
       adapter.store.trackerKeys();
-      refreshEngine();
+      const epoch = adapter.store.profileEpoch();
+      untracked(() => refreshEngine(epoch));
       timer = setInterval(refreshEngine, 1000);
     });
     cleanup(() => {
@@ -921,8 +925,9 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
       return await adapter.serialExportLogs!(content);
     }),
     logs: adapter.getLogs ? () => rawLogs() : undefined,
-    setLogsViewState: (state) => {
-      logsViewState.set(state);
+    setLogsViewState(mode) {
+      logsViewState = mode;
+      pollLogs?.(adapter.logsActive!() ? mode : "inactive");
     },
     clearLogs: adapter.clearLogs && (async () => {
       adapter.clearLogs!();
@@ -947,8 +952,7 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
       const path = await adapter.exportLogs!(minimumLevel, options);
       if (!disposed) {
         const active = !adapter.logsActive || adapter.logsActive();
-        const view = logsViewState() ?? "live";
-        if (active && view === "live") syncLogsIfChanged(true);
+        if (active && logsViewState === "live") syncLogsIfChanged(true);
         if (active) syncLogFilesIfChanged();
       }
       return path;

@@ -1,10 +1,10 @@
-import { cleanup, computed, effect, signal, Text, View, type JSX } from "nsh";
+import { cleanup, computed, effect, linkedSignal, signal, Text, View, type JSX } from "nsh";
 import type { GuideMotion } from "../../components/Viewport3D";
 import { hasMountingGroup, mountingParts, type MountingGroup } from "../../lib/trackerDisplay";
 import { StepMotionGuide } from "./StepMotionGuide";
 import { createResetCountdown, MOUNTING_COUNTDOWN_MS, type ResetCountdownAudio } from "../../lib/resetCountdown";
 import { Button, Card, Progress } from "../../ui";
-import { CalibrationError, CalibrationLayout, createCalibrationAction, createGuideArms, goBack, goNext, MountingPreparation, poseInstruction, poseMotion, type MountingAvailability, type MountingPoseProps } from "./CalibrationLayout";
+import { CalibrationError, CalibrationLayout, createCalibrationAction, createGuideArms, createMountingSelection, goBack, goNext, MountingPreparation, poseInstruction, poseMotion, type MountingAvailability, type MountingPoseProps } from "./CalibrationLayout";
 
 export interface AutoMountingPageProps extends MountingPoseProps {
   mountingAvailability?: MountingAvailability;
@@ -16,19 +16,31 @@ export interface AutoMountingPageProps extends MountingPoseProps {
 
 /** Give the user time to hold the pose, then request the immediate native reset. */
 export function AutoMountingPage(props: AutoMountingPageProps) {
-  const action = createCalibrationAction();
   const fullResetCountdown = createResetCountdown<"Full">();
-  const clock = signal<{ remaining: number; duration: number } | null>(null);
   const groups = computed(() => (["feet", "fingers", "toes"] as const)
     .filter((id) => (id !== "feet" || !props.mountingFeet) && hasMountingGroup(props.store, id)));
-  const group = signal<MountingGroup | null>(null);
+  const { selected: group, select } = createMountingSelection<MountingGroup>((id) => groups().includes(id));
   const arms = createGuideArms(props);
   const target = computed<GuideMotion>(() => group() === "feet" || group() === "toes"
     ? "PoseFeet" : poseMotion(arms(), group() === null && props.mountingFeet));
+  const resetForTarget = () => {
+    group();
+    target();
+    return null;
+  };
+  const action = createCalibrationAction(linkedSignal<string | null>(resetForTarget));
+  const completed = linkedSignal(() => {
+    resetForTarget();
+    return false;
+  });
+  const ready = computed(() => props.mountingAvailability === "Available");
+  const clock = linkedSignal<{ remaining: number; duration: number } | null>(() => {
+    ready();
+    return resetForTarget();
+  });
   const fullReset = () => fullResetCountdown.counting() !== null;
   const locked = () => action.busy() || clock() !== null || fullReset();
-  const preparing = () => fullReset() || props.mountingAvailability !== "Available";
-  const completed = signal(false);
+  const preparing = () => fullReset() || !ready();
   const instruction = computed(() => {
     if (preparing()) return props.store.t("onboarding-automatic_mounting-preparation-example-front");
     if (group() === "feet" || group() === "toes") return props.store.t("onboarding-automatic_mounting-mounting_reset-feet-step-0");
@@ -37,35 +49,10 @@ export function AutoMountingPage(props: AutoMountingPageProps) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
 
-  function cancelCountdown() {
-    clearTimeout(timer);
-    timer = undefined;
-    clock.set(null);
-  }
-
-  cleanup(() => {
-    disposed = true;
-    clearTimeout(timer);
-  });
-
+  cleanup(() => { disposed = true; });
+  const counting = computed(() => clock() !== null);
   effect(() => {
-    const selected = group();
-    if (selected && !groups().includes(selected)) {
-      cancelCountdown();
-      group.set(null);
-    }
-  });
-
-  effect(() => {
-    target();
-    group();
-    cancelCountdown();
-    completed.set(false);
-    action.error.set(null);
-  });
-
-  effect(() => {
-    if (props.mountingAvailability !== "Available") cancelCountdown();
+    if (counting()) return () => clearTimeout(timer);
   });
 
   async function calibrate() {
@@ -90,7 +77,7 @@ export function AutoMountingPage(props: AutoMountingPageProps) {
     function tick() {
       const remaining = duration - (performance.now() - start);
       if (remaining <= 0) {
-        cancelCountdown();
+        clock.set(null);
         void calibrate();
       } else {
         const elapsedSec = Math.floor((duration - remaining) / 1000);
@@ -146,11 +133,11 @@ export function AutoMountingPage(props: AutoMountingPageProps) {
         <If when={!preparing() && groups().length > 0}>
           <View class="flex-row flex-wrap gap-1">
             <Button testID="pose-body" label={t("toolbar-mounting_calibration-default")} selected={group() === null}
-              variant={group() ? "secondary" : "primary"} disabled={locked()} onPress={() => group.set(null)} />
+              variant={group() ? "secondary" : "primary"} disabled={locked()} onPress={() => select(null)} />
             <Each of={groups()} key={(id) => id}>
               {(id) => (
                 <Button testID={`pose-${id()}`} label={t(`toolbar-mounting_calibration-${id()}`)} selected={group() === id()}
-                  variant={group() === id() ? "primary" : "secondary"} disabled={locked()} onPress={() => group.set(id())} />
+                  variant={group() === id() ? "primary" : "secondary"} disabled={locked()} onPress={() => select(id())} />
               )}
             </Each>
           </View>
@@ -210,7 +197,7 @@ export function AutoMountingPage(props: AutoMountingPageProps) {
               class="border-2 border-ring"
               accessibilityLabel={t("step_mounting-cancel")}
               label={t("step_mounting-cancel")}
-              onPress={cancelCountdown}
+              onPress={() => clock.set(null)}
             />
           </If>
           <If when={completed()}>

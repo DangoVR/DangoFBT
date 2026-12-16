@@ -1,4 +1,4 @@
-import { Clipboard, cleanup, computed, effect, LayoutAnimation, lifecycle, mount, openUrl, platform, reduceMotion, signal, Text, View, windowSize } from "nsh";
+import { Clipboard, cleanup, computed, effect, LayoutAnimation, lifecycle, mount, openUrl, platform, reduceMotion, signal, Text, untracked, View, windowSize } from "nsh";
 import { Viewport3D } from "./src/components/Viewport3D";
 import { currentWindow, isAvailable as isDesktopAvailable, pickSavePath, Window, type WindowRef } from "nsh/desktop";
 import { BackHandler } from "nsh/mobile";
@@ -714,29 +714,15 @@ export function App(props: AppProps) {
       })
     : undefined;
 
-  const pendingWifi = signal<readonly PendingWifiDevice[]>([]);
+  const pendingWifi = signal<readonly PendingWifiDevice[]>([], { equals: samePendingWifi });
   if (nativeHandle) {
-    let wifiTimer: ReturnType<typeof setInterval> | null = null;
-    const stopWifiPoll = () => {
-      if (wifiTimer !== null) {
-        clearInterval(wifiTimer);
-        wifiTimer = null;
-      }
-    };
+    const updatePendingWifi = () => pendingWifi.set(parsePendingWifi(nativeHandle.session.getPendingWifiDevices()));
     effect(() => {
-      const onHome = windowVisible() && currentRoute() === "/";
-      stopWifiPoll();
-      if (!onHome) return;
-      const updatePendingWifi = () => {
-        const parsed = parsePendingWifi(nativeHandle.session.getPendingWifiDevices());
-        if (!samePendingWifi(pendingWifi(), parsed)) {
-          pendingWifi.set(parsed);
-        }
-      };
-      updatePendingWifi();
-      wifiTimer = setInterval(updatePendingWifi, 1000);
+      if (!windowVisible() || currentRoute() !== "/") return;
+      untracked(updatePendingWifi);
+      const timer = setInterval(updatePendingWifi, 1000);
+      return () => clearInterval(timer);
     });
-    cleanup(stopWifiPoll);
   }
 
   const handleWifiDecision = nativeHandle

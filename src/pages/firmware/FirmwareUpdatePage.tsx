@@ -1,4 +1,4 @@
-import { computed, effect, Scroll, signal, Text, View } from "nsh";
+import { computed, linkedSignal, Scroll, signal, Text, View } from "nsh";
 import type { Translate } from "../../store";
 import { Button, Card, CardDescription, CardTitle, Checkbox } from "../../ui";
 import { FirmwareProgress, firmwareTransportLabel } from "./FirmwareProgress";
@@ -36,15 +36,14 @@ function candidateMetaLabel(target: { boardId: string | null; online?: boolean; 
 export function FirmwareUpdatePage(props: FirmwareUpdatePageProps) {
   const text = (key: keyof typeof fallback) => props.t ? props.t(key) : fallback[key];
   const selected = signal<ReadonlyMap<string, FirmwareTarget["method"]>>(new Map());
-  const manualConfirmed = signal(false);
   const pending = signal(false);
   const error = signal<string | null>(null);
   const candidates = () => props.backend?.candidates() ?? null;
   const jobs = () => props.backend?.jobs() ?? [];
-  effect(() => {
+  const manualConfirmed = linkedSignal(() => {
     props.backend?.selectedLocalImage?.();
-    candidates()?.[0]?.releaseId;
-    manualConfirmed.set(false);
+    candidates();
+    return false;
   });
   const blocked = computed(() => new Set(jobs()
     .filter((job) => job.progress.stage !== "complete")

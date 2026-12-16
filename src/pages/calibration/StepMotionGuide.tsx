@@ -1,4 +1,4 @@
-import { cleanup, effect, reduceMotion, signal, Text, View } from "nsh";
+import { computed, effect, reduceMotion, signal, Text, View } from "nsh";
 import { Viewport3D, type GuideMotion } from "../../components/Viewport3D";
 import type { Translate } from "../../store";
 import { Button } from "../../ui";
@@ -17,21 +17,15 @@ const playbackMs = 4_800;
 let nextGuideRun = 0;
 
 function MotionPlayback(props: StepMotionGuideProps & { explicitReplay: boolean }) {
-  const playing = signal(!props.hold && props.motion !== "Stand" && (!reduceMotion() || props.explicitReplay));
   const run = props.views ? ++nextGuideRun : undefined;
-  let finish = playing() ? setTimeout(stop, playbackMs) : undefined;
-
-  function stop() {
-    clearTimeout(finish);
-    finish = undefined;
-    playing.set(false);
-  }
+  const finished = signal(false);
+  const playing = computed<boolean>((previous: boolean | undefined) => previous !== false && !finished()
+    && !props.hold && props.motion !== "Stand" && (props.explicitReplay || !reduceMotion()));
 
   effect(() => {
-    if (props.hold || (reduceMotion() && !props.explicitReplay)) stop();
-  });
-  cleanup(() => {
-    clearTimeout(finish);
+    if (!playing()) return;
+    const finish = setTimeout(() => finished.set(true), playbackMs);
+    return () => clearTimeout(finish);
   });
 
   return (

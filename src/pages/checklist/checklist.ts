@@ -1,4 +1,4 @@
-import { computed, effect, signal } from "nsh";
+import { computed, effect, linkedSignal, signal } from "nsh";
 import { DOCS_LINKS } from "../../brand";
 import type { AndroidNotificationPermission } from "../../lib/androidNotifications";
 import { getPlatformCapabilities, supportsSteamVrOutputs, type PlatformCapabilities } from "../../lib/platformCapabilities";
@@ -387,20 +387,21 @@ export function createChecklistCollapseState(
   onAutoChange?: (next: boolean) => void,
 ) {
   const state = computed(completion);
-  const collapsed = signal(false);
   let current = false;
   let lastState: ChecklistCompletion | null = null;
+  const collapsed = linkedSignal(() => {
+    const next = state();
+    return next === "partial" || next === "checking" ? current : next === "complete";
+  });
 
   effect(() => {
     const nextState = state();
     if (nextState === lastState) return;
     const animate = lastState !== null && lastState !== "checking";
     lastState = nextState;
-    const next = nextState === "complete" ? true : nextState === "incomplete" || nextState === "review" ? false : null;
-    if (next === null) return;
+    const next = collapsed();
     if (animate && current !== next) onAutoChange?.(next);
     current = next;
-    collapsed.set(next);
   });
 
   return {

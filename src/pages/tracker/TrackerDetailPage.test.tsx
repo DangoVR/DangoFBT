@@ -1,4 +1,32 @@
+import { signal } from "nsh";
 import { expect, open, test } from "nsh/test";
+import { observeDetail } from "./detailState";
+
+test("a replacement detail feed clears failures and ignores late frames from the old tracker", () => {
+  const target = signal<string | undefined>("foot");
+  const frames = new Map<string, (value: number) => void>();
+  const stopped: string[] = [];
+  const detail = observeDetail(target, (key, publish: (value: number) => void) => {
+    if (key === "offline") throw new Error("disconnected");
+    frames.set(key, publish);
+    publish(key === "foot" ? 12 : 34);
+    return () => { stopped.push(key); };
+  });
+
+  expect(detail.value()).toBe(12);
+  target.set("offline");
+  expect(detail.value()).toBe(null);
+  expect(detail.failed()).toBe(true);
+  target.set("hip");
+  frames.get("foot")!(56);
+  expect(detail.failed()).toBe(false);
+  expect(detail.value()).toBe(34);
+  frames.get("hip")!(78);
+  expect(detail.value()).toBe(78);
+  target.set(undefined);
+  expect(detail.value()).toBe(null);
+  expect(stopped).toEqual(["foot", "hip"]);
+});
 
 test("Tracker details keep raw rotation, output rotation and position independent", async () => {
   const app = await open("../../test/fixtures/manualMounting.tsx", {

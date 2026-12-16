@@ -87,6 +87,22 @@ test("VR countdown belongs to its own group, not the selected step mounting acti
   expect(app.shows("id:reset-feet")).toBe(true);
 });
 
+test("A disconnected group cannot resume its pending reset when it reconnects", async () => {
+  const app = await open(fixture, desktop);
+  await app.host.send("delay", 2000);
+  for (const page of ["home", "vr"]) {
+    await app.host.send("page", page);
+    const button = page === "home" ? "id:reset-mounting-toes" : "id:reset-toes";
+    await app.press(button);
+    await app.waitFor(`${button} >> text:2s`);
+    await app.host.send("assign", { bones: ["RightFoot"] });
+    await app.host.send("assign", { bones: ["RightFoot", "LeftLittleToe"] });
+    expect(app.enabled("id:reset-full")).toBe(true);
+    await app.clock!.runFor(2100);
+    expect(app.shows(`text:${toes}`)).toBe(false);
+  }
+});
+
 test("Glove capture requires the matching wrist, retries failed poses and saves only after a fist", async () => {
   const app = await open(fixture, { ...desktop, width: 390, height: 720 });
   await app.host.send("assign", { bones: ["LeftHand", "RightLittleDistal"] });

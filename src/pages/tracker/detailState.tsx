@@ -1,4 +1,4 @@
-import { cleanup, effect, signal, Text, View, type JSX } from "nsh";
+import { cleanup, effect, linkedSignal, signal, Text, untracked, View, type JSX } from "nsh";
 import type { Bone, Stop, TrackerSummary, Translate } from "../../store";
 
 /** Time span of the live diagnostic history retained while the page is mounted. */
@@ -15,23 +15,27 @@ export interface DiagnosticSlotProps<T> {
 /** The app supplies this renderer from its diagnostics module. */
 export type DiagnosticSlot<T> = (props: DiagnosticSlotProps<T>) => JSX.Element;
 
-export function observeDetail<T>(attach: (publish: (value: T) => void) => Stop | undefined) {
-  const value = signal<T | null>(null);
-  const failed = signal(false);
+export function observeDetail<S, T>(
+  target: () => S | undefined,
+  attach: (source: S, publish: (value: T) => void) => Stop | undefined,
+) {
+  const value = linkedSignal<T | null>(() => { target(); return null; });
+  const failed = linkedSignal(() => { target(); return false; });
   effect(() => {
-    value.set(null);
-    failed.set(false);
+    const source = target();
+    if (!source) return;
     let active = true;
-    let stop: Stop | undefined;
-    cleanup(() => {
+    const stop = untracked(() => {
+      try {
+        return attach(source, (next) => { if (active) value.set(next); });
+      } catch {
+        failed.set(true);
+      }
+    });
+    return () => {
       active = false;
       stop?.();
-    });
-    try {
-      stop = attach((next) => { if (active) value.set(next); });
-    } catch {
-      failed.set(true);
-    }
+    };
   });
   return { value, failed };
 }

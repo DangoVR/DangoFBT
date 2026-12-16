@@ -2,7 +2,7 @@ import { cleanup, computed, effect, Image, Scroll, signal, Text, token, View, ty
 import { trackerKeyId, type ProfileEpoch, type TrackerKey, type TrackerKeyId, type Translate } from "../../store";
 import { Button, Card, Checkbox, Dialog, NumberInput } from "../../ui";
 import { controlMotion } from "../../ui/styles";
-import { CalibrationError, CalibrationLayout, createCalibrationAction, goBack, goNext, type CalibrationPageProps } from "./CalibrationLayout";
+import { CalibrationError, CalibrationLayout, createCalibrationAction, createMountingSelection, goBack, goNext, type CalibrationPageProps } from "./CalibrationLayout";
 
 export type MountingGamepadAction = "left" | "right" | "up" | "down" | "confirm" | "cancel";
 export type MountingGamepadInput = (listener: (action: MountingGamepadAction) => void) => () => void;
@@ -232,7 +232,8 @@ export function MountingEditor(props: {
 
 /** Edit mountings by tracker key, not by row order or by shared body-part name. */
 export function ManualMountingPage(props: ManualMountingPageProps) {
-  const target = signal<EditTarget | null>(null);
+  const { selected: target, select } = createMountingSelection<EditTarget>((active) =>
+    active.epoch === props.store.profileEpoch() && !!props.store.tracker(active.tracker)?.assignedBone);
   const t = (key: string) => props.store.t(key);
   const keys = computed(() => props.store.trackerKeys().filter((key) => props.store.tracker(key)?.assignedBone != null));
 
@@ -249,11 +250,6 @@ export function ManualMountingPage(props: ManualMountingPageProps) {
       : device?.hardwareId;
     return `${t(`body_part-${part}`)} · ${name ?? `Tracker ${tracker?.key.slot}`}`;
   }
-
-  effect(() => {
-    const active = target();
-    if (active && (active.epoch !== props.store.profileEpoch() || !props.store.tracker(active.tracker)?.assignedBone)) target.set(null);
-  });
 
   return (
     <CalibrationLayout title={t("onboarding-manual_mounting")} description={t("onboarding-manual_mounting-description")}>
@@ -274,7 +270,7 @@ export function ManualMountingPage(props: ManualMountingPageProps) {
                     class="justify-start self-stretch"
                     label={trackerLabel(key())}
                     disabled={!props.onSetMountingYaw}
-                    onPress={() => target.set({ tracker: tracker().key, epoch: props.store.profileEpoch() })}
+                    onPress={() => select({ tracker: tracker().key, epoch: props.store.profileEpoch() })}
                   />
                 )}
               </If>
@@ -299,7 +295,7 @@ export function ManualMountingPage(props: ManualMountingPageProps) {
             t={t}
             bindGamepad={props.bindGamepad}
             onApply={props.onSetMountingYaw}
-            onClose={() => { if (target() === active()) target.set(null); }}
+            onClose={() => { if (target() === active()) select(null); }}
           />
         )}
       </Each>
