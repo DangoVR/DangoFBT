@@ -19,7 +19,7 @@ use crate::runtime_singleton::{
 use super::DangoFbtEngineSession;
 use super::os_dialogs::{
     discover_app_directory, discover_maintenance_tools_launcher, open_directory_in_os,
-    open_file_in_os, pick_directory_in_os, pick_save_file_in_os,
+    open_file_in_os, pick_directory_in_os,
 };
 use super::steamvr::{read_steamvr_settings_driver_state, run_steamvr_driver_action};
 use super::ui_state::{CHECKLIST_NAMES, UiCommand, overview_rate, sleep_or_wake};
@@ -699,18 +699,6 @@ impl DangoFbtEngineSession {
     ) -> Result<Option<String>, String> {
         let _ = &this;
         blocking(move || pick_directory_in_os(&title))
-            .await
-            .map_err(|err| err.to_string())?
-    }
-
-    pub(super) async fn pick_save_file_impl(
-        this: Instance<Self>,
-        title: String,
-        default_name: String,
-        extension: String,
-    ) -> Result<Option<String>, String> {
-        let _ = &this;
-        blocking(move || pick_save_file_in_os(&title, &default_name, &extension))
             .await
             .map_err(|err| err.to_string())?
     }

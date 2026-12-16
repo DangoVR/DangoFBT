@@ -1,6 +1,6 @@
 import { Clipboard, cleanup, computed, effect, LayoutAnimation, lifecycle, mount, openUrl, platform, reduceMotion, signal, Text, View, windowSize } from "nsh";
 import { Viewport3D } from "./src/components/Viewport3D";
-import { currentWindow, isAvailable as isDesktopAvailable, Window, type WindowRef } from "nsh/desktop";
+import { currentWindow, isAvailable as isDesktopAvailable, pickSavePath, Window, type WindowRef } from "nsh/desktop";
 import { BackHandler } from "nsh/mobile";
 import { NativeI18n, DangoFbtEngineSession } from "dangofbt-native";
 import {
@@ -253,6 +253,13 @@ export function App(props: AppProps) {
   const wizardVrmBusy = signal(false);
   const consentBusy = signal(false);
   const capabilities = getPlatformCapabilities();
+  const chooseBvhPath = nativeHandle && capabilities.desktopFileDialogs
+    ? () => pickSavePath({
+        title: store.t("bvh-save_title"),
+        fileName: "dangofbt-recording.bvh",
+        filters: [{ name: "BVH", extensions: ["bvh"] }],
+      })
+    : undefined;
   const setupWizardHandled = () =>
     (nativeHandle?.session.getPreferences() as { setupWizardHandled?: boolean } | undefined)?.setupWizardHandled === true;
   const resolvedInitialWidth = props.initialWidth
@@ -626,8 +633,13 @@ export function App(props: AppProps) {
         finishAutoBoneRecording: (jobId) => nativeHandle.session.finishAutoboneRecording(jobId),
         cancelAutoBone: (jobId) => nativeHandle.session.cancelAutobone(jobId),
         applyAutoBone: (jobId, epoch) => nativeHandle.session.applyAutobone(jobId, epoch),
-        pickExportFile: ({ suggestedName }) =>
-          nativeHandle.session.pickSaveFile(store.t("calibration-proportions-export_title"), suggestedName, "json"),
+        pickExportFile: capabilities.desktopFileDialogs
+          ? ({ suggestedName }) => pickSavePath({
+              title: store.t("calibration-proportions-export_title"),
+              fileName: suggestedName,
+              filters: [{ name: "JSON", extensions: ["json"] }],
+            })
+          : undefined,
         exportProportions: (json, path, format) => nativeHandle.session.exportProportions(json, path, format),
       })
     : undefined;
@@ -1494,9 +1506,7 @@ export function App(props: AppProps) {
             store={store}
             mountingKind={mountingKind()}
             router={router}
-            chooseBvhPath={capabilities.desktopFileDialogs && nativeHandle?.session && typeof nativeHandle.session.pickSaveFile === "function"
-              ? () => nativeHandle.session.pickSaveFile(store.t("bvh-save_title"), "dangofbt-recording.bvh", "bvh")
-              : undefined}
+            chooseBvhPath={chooseBvhPath}
             defaultBvhDirectory={() => settings?.values?.()?.bvhDirectory || undefined}
             resetDelaysMs={resetDelaysMs}
             audio={audio}
@@ -1589,9 +1599,7 @@ export function App(props: AppProps) {
         onResetCamera={() => sidebarCameraReset.set(sidebarCameraReset() + 1)}
         onToggleSkeletonMesh={toggleSkeletonMesh}
         onToggleSkeletonPreview={toggleSkeletonPreview}
-        chooseBvhPath={capabilities.desktopFileDialogs && nativeHandle?.session && typeof nativeHandle.session.pickSaveFile === "function"
-          ? () => nativeHandle.session.pickSaveFile(store.t("bvh-save_title"), "dangofbt-recording.bvh", "bvh")
-          : undefined}
+        chooseBvhPath={chooseBvhPath}
         defaultBvhDirectory={() => settings?.values?.()?.bvhDirectory || undefined}
         skeletonSlot={() => renderSkeleton("sidebar", sidebarCameraReset)}
         checklistCollapsed={checklistCollapse.collapsed}

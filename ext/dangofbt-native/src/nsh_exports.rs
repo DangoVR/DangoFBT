@@ -611,16 +611,6 @@ impl DangoFbtEngineSession {
         Self::pick_directory_impl(this, title).await
     }
 
-    /// Opens a native save-file dialog and returns the chosen path, or `null` when cancelled.
-    pub async fn pick_save_file(
-        this: Instance<Self>,
-        title: String,
-        default_name: String,
-        extension: String,
-    ) -> Result<Option<String>, String> {
-        Self::pick_save_file_impl(this, title, default_name, extension).await
-    }
-
     /// Applies a setting to the active engine profile (or global consent) and schedules persistence.
     pub fn set_engine_setting(
         &mut self,
