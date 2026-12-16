@@ -237,7 +237,7 @@ test("liveSettingsBackend exposes VRC OSC status, multi-source log origins, log 
     getPreferences: () => ({}),
     setPreference: () => ({}),
     getEngineSettings: () => ({
-      values: { vrcEnabled: true },
+      values: { vrcEnabled: true, vrcOscQuery: true, vrcPortIn: 9001 },
       profiles: { settings: ["default"], user: ["default"] },
       mutedChecklist: [],
       vrcOscStatus: {
@@ -247,7 +247,7 @@ test("liveSettingsBackend exposes VRC OSC status, multi-source log origins, log 
         headsetHeightM: null,
         wristDistanceM: null,
         inputState: "listening",
-        inputPort: 9001,
+        inputPort: 51782,
         inputError: null,
         lastInputElapsedMs: 250,
         trackingDataState: "not-sent",
@@ -258,7 +258,7 @@ test("liveSettingsBackend exposes VRC OSC status, multi-source log origins, log 
         targetSource: "auto",
         lastFrameSentElapsedMs: 16,
         oscqueryState: "found",
-        oscqueryPort: 9001,
+        oscqueryPort: 45123,
       },
     }),
     setEngineSetting: () => ({ values: {}, profiles: { settings: ["default"], user: ["default"] }, mutedChecklist: [] }),
@@ -277,6 +277,8 @@ test("liveSettingsBackend exposes VRC OSC status, multi-source log origins, log 
     readLogFile: () => [{ id: "f1", timestamp: "2026-11-28T00:00:02.000Z", source: "openvr_driver", level: "error", message: "crash" }],
   });
 
+  expect(backend.vrcOscStatus?.()?.inputPort).toBe(51782);
+  expect(backend.values?.()?.vrcPortIn).toBe(9001);
   expect(backend.vrcOscStatus?.()?.trackingDataState).toBe("not-sent");
   expect(backend.vrcOscStatus?.()?.oscqueryState).toBe("found");
   expect(backend.logs?.().length).toBe(2);

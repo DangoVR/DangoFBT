@@ -387,7 +387,6 @@ mod osc_status_tests {
         let (dir, server) = test_server();
         let engine = server.handle();
 
-        let vrc_in = unused_udp_port();
         engine
             .submit(Command::SetEngineSetting {
                 key: "vrcAvatarInfo".into(),
@@ -396,14 +395,11 @@ mod osc_status_tests {
             .unwrap()
             .wait_blocking()
             .unwrap();
-        engine
-            .submit(Command::SetEngineSetting {
-                key: "vrcPortIn".into(),
-                json: vrc_in.to_string().into(),
-            })
-            .unwrap()
-            .wait_blocking()
-            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while engine.vrchat_osc_status().input_port.is_some() {
+            assert!(Instant::now() < deadline, "avatar listener still running");
+            thread::sleep(Duration::from_millis(10));
+        }
         engine
             .submit(Command::SetEngineSetting {
                 key: "vrcEnabled".into(),
@@ -415,9 +411,7 @@ mod osc_status_tests {
 
         let deadline = Instant::now() + Duration::from_secs(2);
         let mut snap = engine.vrchat_osc_status();
-        while Instant::now() < deadline
-            && (snap.oscquery_port.is_none() || snap.input_port != Some(vrc_in))
-        {
+        while Instant::now() < deadline && snap.oscquery_port.is_none() {
             thread::sleep(Duration::from_millis(10));
             snap = engine.vrchat_osc_status();
         }

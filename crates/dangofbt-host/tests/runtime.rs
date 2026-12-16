@@ -1178,6 +1178,25 @@ fn solarxr_websocket_dispatches_binary_bundles_pongs_and_enforces_limits() {
     );
 }
 
+fn oscquery_get(address: SocketAddr, path: &str) -> String {
+    let mut stream = connect_tcp(address);
+    write!(stream, "GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    let (header, body) = response.split_once("\r\n\r\n").unwrap();
+    assert!(header.starts_with("HTTP/1.1 200 OK\r\n"));
+    assert!(header.contains("\r\nContent-Type: application/json\r\n"));
+    assert!(header.contains(&format!("\r\nContent-Length: {}\r\n", body.len())));
+    body.to_owned()
+}
+
+fn assert_oscquery_input(http: SocketAddr, port: u16) {
+    assert_eq!(
+        oscquery_get(http, oscquery::HOST_INFO_PATH),
+        oscquery::HostInfo::new(dangofbt_host::brand::APP_NAME, "127.0.0.1", port).to_json(),
+    );
+}
+
 #[test]
 fn oscquery_serves_protocol_host_info_and_node_tree() {
     let dir = TempDir::new();
@@ -1189,23 +1208,10 @@ fn oscquery_serves_protocol_host_info_and_node_tree() {
     let engine = server.handle();
     let address = server.oscquery_addr().unwrap();
     let osc_port = engine.vrchat_osc_status().input_port.unwrap();
+    assert_ne!(osc_port, vrchat::DEFAULT_INPUT_PORT);
     assert_ne!(address.port(), 0);
-    let get = |path| {
-        let mut stream = connect_tcp(address);
-        write!(stream, "GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
-        let mut response = String::new();
-        stream.read_to_string(&mut response).unwrap();
-        let (header, body) = response.split_once("\r\n\r\n").unwrap();
-        assert!(header.starts_with("HTTP/1.1 200 OK\r\n"));
-        assert!(header.contains("\r\nContent-Type: application/json\r\n"));
-        assert!(header.contains(&format!("\r\nContent-Length: {}\r\n", body.len())));
-        body.to_owned()
-    };
-    assert_eq!(
-        get(oscquery::HOST_INFO_PATH),
-        oscquery::HostInfo::new(dangofbt_host::brand::APP_NAME, "127.0.0.1", osc_port).to_json(),
-    );
-    let tree = get("/");
+    assert_oscquery_input(address, osc_port);
+    let tree = oscquery_get(address, "/");
     assert!(tree.starts_with(r#"{"FULL_PATH":"/","ACCESS":0,"CONTENTS":{"#));
     assert!(
         tree.contains(r#""FULL_PATH":"/tracking/vrsystem/head/pose","ACCESS":2,"TYPE":"ffffff""#)
@@ -1265,30 +1271,30 @@ fn vrchat_avatar_info_uses_advertised_input_without_tracking_or_reset_output() {
     let busy_port = busy.local_addr().unwrap().port();
     set("vrcPortIn", &busy_port.to_string());
     set("vrcAvatarInfo", "true");
-    let (http, fallback_port) = eventually("auto OSCQuery ephemeral fallback", || {
+    let (http, avatar_port) = eventually("automatic avatar listener", || {
         Some((
             server.oscquery_addr()?,
             engine.vrchat_osc_status().input_port?,
         ))
     });
-    assert_ne!(fallback_port, busy_port);
-    let mut stream = connect_tcp(http);
-    write!(
-        stream,
-        "GET {} HTTP/1.1\r\nHost: localhost\r\n\r\n",
-        oscquery::HOST_INFO_PATH
+    assert_ne!(avatar_port, busy_port);
+    assert_oscquery_input(http, avatar_port);
+    let mut avatar = Vec::new();
+    osc::encode(
+        &OscPacket::Message(OscMessage {
+            address: "/avatar/change".into(),
+            args: vec![OscArg::String("avtr_auto".into())],
+        }),
+        &mut avatar,
     )
     .unwrap();
-    let mut response = String::new();
-    stream.read_to_string(&mut response).unwrap();
-    assert!(
-        response.ends_with(
-            &oscquery::HostInfo::new(dangofbt_host::brand::APP_NAME, "127.0.0.1", fallback_port)
-                .to_json()
-        )
-    );
+    busy.send_to(&avatar, (Ipv4Addr::LOCALHOST, avatar_port))
+        .unwrap();
+    eventually("avatar on advertised input", || {
+        (engine.vrchat_osc_status().avatar_id.as_deref() == Some("avtr_auto")).then_some(())
+    });
     set("vrcAvatarInfo", "false");
-    eventually("release the fallback port", || {
+    eventually("release the avatar port", || {
         engine
             .vrchat_osc_status()
             .input_port
@@ -1477,16 +1483,23 @@ fn settings_rebind_vrchat_and_stop_its_advertisement_and_input_sessions() {
         server.oscquery_addr().is_none().then_some(())
     });
     let socket = || UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let busy = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let busy = socket();
     let output = socket();
-    let input = socket().local_addr().unwrap();
+    let input = (10_000..11_000)
+        .find_map(|port| UdpSocket::bind((Ipv4Addr::LOCALHOST, port)).ok())
+        .unwrap()
+        .local_addr()
+        .unwrap();
     set("vrcPortIn", input.port().to_string());
     set(
         "vrcPortOut",
         output.local_addr().unwrap().port().to_string(),
     );
     set("vrcEnabled", "true".into());
-    eventually("dynamic OSCQuery", || server.oscquery_addr());
+    let http = eventually("dynamic OSCQuery", || server.oscquery_addr());
+    let auto_port = engine.vrchat_osc_status().input_port.unwrap();
+    assert_ne!(auto_port, input.port());
+    let free = UdpSocket::bind(input).expect("automatic mode leaves the manual port free");
     let mut packet = Vec::new();
     osc::encode(
         &OscPacket::Message(OscMessage {
@@ -1496,9 +1509,11 @@ fn settings_rebind_vrchat_and_stop_its_advertisement_and_input_sessions() {
         &mut packet,
     )
     .unwrap();
-    let track_head = || {
+    let track_head = |port| {
         eventually("VRChat input session", || {
-            output.send_to(&packet, input).unwrap();
+            output
+                .send_to(&packet, (Ipv4Addr::LOCALHOST, port))
+                .unwrap();
             engine
                 .overview_snapshot()
                 .trackers
@@ -1507,25 +1522,16 @@ fn settings_rebind_vrchat_and_stop_its_advertisement_and_input_sessions() {
                 .then_some(())
         })
     };
-    track_head();
+    track_head(auto_port);
 
     let busy_port = busy.local_addr().unwrap().port();
     set("vrcPortIn", busy_port.to_string());
-    let fallback = eventually("auto tracking releases peers and finds a free port", || {
-        let status = engine.vrchat_osc_status();
-        let port = status.input_port?;
-        (port != busy_port
-            && status.last_input_elapsed_ms.is_none()
-            && engine.overview_snapshot().trackers.is_empty()
-            && server.oscquery_addr().is_some())
-        .then_some(port)
-    });
-    output
-        .send_to(&packet, (Ipv4Addr::LOCALHOST, fallback))
-        .unwrap();
-    eventually("tracking on advertised fallback", || {
-        engine.vrchat_osc_status().last_tracking_elapsed_ms
-    });
+    set("vrcPortOut", busy_port.to_string());
+    assert_oscquery_input(http, auto_port);
+    let status = engine.vrchat_osc_status();
+    assert_eq!(status.input_port, Some(auto_port));
+    assert!(status.last_tracking_elapsed_ms.is_some());
+    assert_eq!(status.output_port, None);
 
     set("vrcOscQuery", "false".into());
     eventually(
@@ -1537,19 +1543,22 @@ fn settings_rebind_vrchat_and_stop_its_advertisement_and_input_sessions() {
             .then_some(())
         },
     );
+    drop(free);
     set("vrcPortIn", input.port().to_string());
     eventually(
         "manual network keeps OSCQuery advertising with manual target",
         || {
             let status = engine.vrchat_osc_status();
             (server.oscquery_addr().is_some()
+                && status.input_port == Some(input.port())
+                && status.output_port == Some(busy_port)
                 && status.target_source == "manual"
                 && status.oscquery_state == "disabled"
                 && status.discovered_targets.is_empty())
             .then_some(())
         },
     );
-    track_head();
+    track_head(input.port());
     set("vrcEnabled", "false".into());
     eventually("disabled bridge stops OSCQuery", || {
         server.oscquery_addr().is_none().then_some(())
@@ -1561,7 +1570,7 @@ fn settings_rebind_vrchat_and_stop_its_advertisement_and_input_sessions() {
         engine.overview_snapshot().trackers.is_empty().then_some(())
     });
     set("vrcEnabled", "true".into());
-    track_head();
+    track_head(input.port());
     server.shutdown().unwrap();
     UdpSocket::bind(input).expect("shutdown releases dynamic listener");
 }

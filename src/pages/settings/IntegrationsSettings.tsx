@@ -1404,36 +1404,35 @@ export function VrchatOscSettings(props: IntegrationProps) {
               }}
             />
           </SettingsField>
-          <SettingNumber
-            form={form}
-            name="vrcPortIn"
-            defaultValue={9001}
-            label={t("settings-osc-vrchat-network-port_in.label")}
-            description={t("settings-osc-vrchat-status-network-manual-description")}
-            min={1}
-            max={65535}
-            placeholder="9001"
-            disabled={!manualNetwork()}
-          />
-          <SettingNumber
-            form={form}
-            name="vrcPortOut"
-            defaultValue={9000}
-            label={t("settings-osc-vrchat-network-port_out.label")}
-            min={1}
-            max={65535}
-            placeholder="9000"
-            disabled={!manualNetwork()}
-          />
-          <SettingAddress
-            form={form}
-            name="vrcHost"
-            defaultValue="127.0.0.1"
-            label={t("settings-osc-vrchat-network-address")}
-            description={t("settings-osc-vrchat-network-address-description-v1")}
-            placeholder={t("settings-osc-vrchat-network-address-placeholder")}
-            disabled={!manualNetwork()}
-          />
+          <If when={manualNetwork()}>
+            <SettingNumber
+              form={form}
+              name="vrcPortIn"
+              defaultValue={9001}
+              label={t("settings-osc-vrchat-network-port_in.label")}
+              description={t("settings-osc-vrchat-status-network-manual-description")}
+              min={1}
+              max={65535}
+              placeholder="9001"
+            />
+            <SettingNumber
+              form={form}
+              name="vrcPortOut"
+              defaultValue={9000}
+              label={t("settings-osc-vrchat-network-port_out.label")}
+              min={1}
+              max={65535}
+              placeholder="9000"
+            />
+            <SettingAddress
+              form={form}
+              name="vrcHost"
+              defaultValue="127.0.0.1"
+              label={t("settings-osc-vrchat-network-address")}
+              description={t("settings-osc-vrchat-network-address-description-v1")}
+              placeholder={t("settings-osc-vrchat-network-address-placeholder")}
+            />
+          </If>
         </SettingsGroup>
       </SettingsAdvancedBox>
 

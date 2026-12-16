@@ -27,20 +27,22 @@ fn desired_bridges(
     force_oscquery: bool,
 ) -> [Option<OscBridgeSettings<'_>>; 2] {
     let mut desired = snapshot.osc_bridges();
-    if force_oscquery {
-        let mode = OscBridgeMode::VrChat {
-            oscquery: true,
-            avatar_info: snapshot.settings().vrchat_avatar_info(),
-            tracking: true,
-        };
-        desired[0]
-            .get_or_insert(OscBridgeSettings {
-                mode,
-                address: "127.0.0.1",
-                port_in: Some(vrchat::DEFAULT_INPUT_PORT),
-                port_out: Some(vrchat::DEFAULT_OUTPUT_PORT),
-            })
-            .mode = mode;
+    if force_oscquery
+        || matches!(
+            desired[0].map(|bridge| bridge.mode),
+            Some(OscBridgeMode::VrChat { oscquery: true, .. })
+        )
+    {
+        desired[0] = Some(OscBridgeSettings {
+            mode: OscBridgeMode::VrChat {
+                oscquery: true,
+                avatar_info: snapshot.settings().vrchat_avatar_info(),
+                tracking: force_oscquery || snapshot.settings().vrchat_osc_enabled(),
+            },
+            address: "127.0.0.1",
+            port_in: Some(0),
+            port_out: Some(vrchat::DEFAULT_OUTPUT_PORT),
+        });
     }
     desired
 }
@@ -114,18 +116,7 @@ impl BridgeSupervisor {
                     None
                 };
                 match BridgeWorkers::start(&self.engine, settings, vrm) {
-                    Ok(workers) => {
-                        self.engine.inner.logs.info(
-                            bridges::pose_thread_name(settings.mode),
-                            format!(
-                                "Started bridge ({}:{} in:{:?})",
-                                settings.address,
-                                settings.port_out.unwrap_or_default(),
-                                settings.port_in
-                            ),
-                        );
-                        self.active[index] = Some(workers);
-                    }
+                    Ok(workers) => self.active[index] = Some(workers),
                     Err(error) => {
                         if index == 0 {
                             self.engine.inner.vrc_osc.set_bind_error(error.to_string());
@@ -247,6 +238,14 @@ impl BridgeWorkers {
                 .lock()
                 .expect("OSCQuery address lock poisoned") = Some(address);
         }
+        engine.inner.logs.info(
+            bridges::pose_thread_name(mode),
+            if matches!(mode, OscBridgeMode::VrChat { oscquery: true, .. }) {
+                format!("Started bridge (OSCQuery in:{bound_in})")
+            } else {
+                format!("Started bridge ({output} in:{bound_in})")
+            },
+        );
         Ok(group)
     }
 

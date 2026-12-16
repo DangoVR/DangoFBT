@@ -54,7 +54,7 @@ test("liveSettingsBackend wires bvhDirectory, errorReportingConsent, vmcStatus, 
       headsetHeightM: 1.71,
       wristDistanceM: null,
       inputState: "listening",
-      inputPort: 9001,
+      inputPort: 51234,
       inputError: null,
       lastInputElapsedMs: 250,
       trackingDataState: "received",
@@ -214,6 +214,37 @@ test("Settings UI renders Behavior BVH/privacy, VMC/VRC status cards, and gated 
     await app.press(devSelector);
     await app.waitUntil(() => !app.enabled(highContrastSelector));
   }
+});
+
+test("VRChat Auto shows the live input port and reserves saved network fields for Manual", async () => {
+  const app = await open("../test/fixtures/configuredApp.tsx", { width: 1280, height: 1800, platform: "linux" });
+  await app.waitFor("id:nav-/settings");
+  await app.press("id:nav-/settings");
+  await app.waitFor("id:settings-nav--settings-osc-vrchat");
+  await app.press("id:settings-nav--settings-osc-vrchat");
+  await app.waitFor("id:vrc-osc-status-card");
+
+  const en = app.shows("label:Network mode");
+  const mode = en ? "label:Network mode" : "label:网络模式";
+  const fields = en ? ["label:Port In", "label:Port Out", "label:Network address"] : ["label:输入端口", "label:输出端口", "label:网络地址"];
+  const listening = () => app.texts().some((text) => {
+    const match = /^(?:Listening on port|正在监听端口)\D*(\d+)/.exec(text);
+    return match && Number(match[1]) > 0 && !["9000", "9001"].includes(match[1]);
+  });
+
+  await app.waitUntil(listening);
+  for (const field of fields) expect(app.shows(field)).toBe(false);
+  await app.press(mode);
+  await app.press(en ? "role:option[Manual]" : "role:option[手动]");
+  await app.waitUntil(() => fields.every((field) => app.shows(field) && app.enabled(field)));
+  expect(app.value(fields[0])).toBe("9001");
+  expect(app.value(fields[1])).toBe("9000");
+  expect(app.value(fields[2])).toBe("127.0.0.1");
+
+  await app.press(mode);
+  await app.press(en ? "role:option[Automatic]" : "role:option[自动]");
+  await app.waitUntil(() => fields.every((field) => !app.shows(field)));
+  await app.waitUntil(listening);
 });
 
 for (const platform of ["android", "macos", "ios", "web"] as const) {

@@ -51,15 +51,7 @@ impl PoseBridge {
         output: SocketAddr,
         vrm: Option<Arc<VrmOffsets>>,
     ) -> io::Result<Self> {
-        let socket = match UdpSocket::bind(input) {
-            Err(error)
-                if error.kind() == io::ErrorKind::AddrInUse
-                    && matches!(protocol, OscBridgeMode::VrChat { oscquery: true, .. }) =>
-            {
-                UdpSocket::bind((input.ip(), 0))?
-            }
-            result => result?,
-        };
+        let socket = UdpSocket::bind(input)?;
         socket.set_read_timeout(Some(BRIDGE_INTERVAL))?;
         Ok(Self {
             protocol,
