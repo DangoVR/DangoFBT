@@ -8,7 +8,7 @@ use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
-use crate::{ACTION_SET_PATH, BindingAction, DigitalActionState, OpenVrBackend, VrEvent};
+use crate::{ACTION_SET_PATH, APP_KEY, BindingAction, DigitalActionState, OpenVrBackend, VrEvent};
 
 const VR_APPLICATION_BACKGROUND: c_int = 3;
 const VR_APPLICATION_UTILITY: c_int = 4;
@@ -27,6 +27,7 @@ const VR_APPLICATION_ERROR_NONE: c_int = 0;
 const VR_APPLICATION_ERROR_APP_KEY_ALREADY_EXISTS: c_int = 100;
 const VR_APPLICATION_ERROR_UNKNOWN_APPLICATION: c_int = 104;
 const IVR_APPLICATIONS_ADD_MANIFEST_SLOT: usize = 0;
+const IVR_APPLICATIONS_IDENTIFY_SLOT: usize = 11;
 const IVR_APPLICATIONS_SET_AUTO_LAUNCH_SLOT: usize = 17;
 
 type VrInitInternalFn = unsafe extern "C" fn(*mut c_int, c_int) -> u32;
@@ -34,6 +35,7 @@ type VrShutdownInternalFn = unsafe extern "C" fn();
 type VrGetGenericInterfaceFn = unsafe extern "C" fn(*const c_char, *mut c_int) -> *mut c_void;
 type VrGetInitErrorSymbolFn = unsafe extern "C" fn(c_int) -> *const c_char;
 type AddApplicationManifestFn = unsafe extern "C" fn(*const c_char, bool) -> c_int;
+type IdentifyApplicationFn = unsafe extern "C" fn(u32, *const c_char) -> c_int;
 type SetApplicationAutoLaunchFn = unsafe extern "C" fn(*const c_char, bool) -> c_int;
 
 // OpenVR C API `VREvent_t` (`openvr_capi.h`: `#pragma pack(push, 4)` on Linux/macOS -> 60 bytes;
@@ -217,8 +219,16 @@ impl DynamicOpenVr {
 
     /// Registers the background provider for this SteamVR session without enabling auto-launch.
     pub fn register_input_app(&self, manifest: &Path) -> Result<(), String> {
-        let (add_manifest, _) = application_functions(self.get_iface)?;
-        add_application_manifest(add_manifest, manifest, true)
+        let (add_manifest, identify, _) = application_functions(self.get_iface)?;
+        add_application_manifest(add_manifest, manifest, true)?;
+        let key = CString::new(APP_KEY).expect("static application key contains no NULs");
+        // SteamVR 2.19 records PID 0 literally instead of resolving it to the calling process.
+        // SAFETY: `key` is NUL-terminated and valid for the call.
+        let err = unsafe { identify(std::process::id(), key.as_ptr()) };
+        if err != VR_APPLICATION_ERROR_NONE {
+            return Err(format!("OpenVR IdentifyApplication failed (code {err})"));
+        }
+        Ok(())
     }
 }
 
@@ -293,7 +303,7 @@ pub fn configure_application_autolaunch(
         shutdown,
     };
 
-    let (add_manifest, set_auto_launch) = application_functions(get_iface)?;
+    let (add_manifest, _, set_auto_launch) = application_functions(get_iface)?;
     if let Some(path) = manifest_path.filter(|p| enabled || p.is_file()) {
         add_application_manifest(add_manifest, path, false)?;
     }
@@ -315,7 +325,14 @@ pub fn configure_application_autolaunch(
 
 fn application_functions(
     get_iface: VrGetGenericInterfaceFn,
-) -> Result<(AddApplicationManifestFn, SetApplicationAutoLaunchFn), String> {
+) -> Result<
+    (
+        AddApplicationManifestFn,
+        IdentifyApplicationFn,
+        SetApplicationAutoLaunchFn,
+    ),
+    String,
+> {
     let mut iface_err = VR_INIT_ERROR_NONE;
     // SAFETY: `IVR_APPLICATIONS_FN_TABLE` is NUL-terminated and `iface_err` is a valid out-pointer.
     let apps_ptr = unsafe {
@@ -331,12 +348,15 @@ fn application_functions(
     }
 
     // SAFETY: `apps_ptr` points to OpenVR's `VR_IVRApplications_FnTable` function pointer array
-    // (`openvr_capi.h`: slot 0 = `AddApplicationManifest`, slot 17 = `SetApplicationAutoLaunch`).
+    // (`openvr_capi.h`: slots 0, 11 and 17 add the manifest, identify the process and set auto-launch).
     Ok(unsafe {
         let fn_table = apps_ptr.cast::<*const c_void>();
         (
             std::mem::transmute::<*const c_void, AddApplicationManifestFn>(
                 *fn_table.add(IVR_APPLICATIONS_ADD_MANIFEST_SLOT),
+            ),
+            std::mem::transmute::<*const c_void, IdentifyApplicationFn>(
+                *fn_table.add(IVR_APPLICATIONS_IDENTIFY_SLOT),
             ),
             std::mem::transmute::<*const c_void, SetApplicationAutoLaunchFn>(
                 *fn_table.add(IVR_APPLICATIONS_SET_AUTO_LAUNCH_SLOT),

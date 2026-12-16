@@ -157,11 +157,12 @@ fn parse_args() -> Result<CliMode, String> {
     parse_args_from(env::args_os().skip(1), env_ipc_path)
 }
 
-fn configure_app_key_env() {
-    // SAFETY: Called once at process startup on the main thread before spawning any threads.
+fn clear_inherited_app_identity() {
+    // A key at VR_Init makes SteamVR reserve it for the executable name and ignore the manifest.
+    // SAFETY: Called on the main thread before spawning any threads.
     unsafe {
         env::remove_var("SteamAppId");
-        env::set_var("STEAMVR_APPKEY", APP_KEY);
+        env::remove_var("STEAMVR_APPKEY");
     }
 }
 
@@ -199,7 +200,7 @@ fn main() -> ExitCode {
         } => (ipc_path, resources_dir, openvr_lib),
     };
 
-    configure_app_key_env();
+    clear_inherited_app_identity();
 
     log_info(&format!(
         "Starting bindings provider (app_key={APP_KEY}, ipc={}, resources={})",
@@ -226,7 +227,7 @@ fn main() -> ExitCode {
     let app_manifest = manifest_path.with_file_name("manifest.vrmanifest");
     if let Err(err) = backend.register_input_app(&app_manifest) {
         log_warn(&format!(
-            "SteamVR could not load the DangoFBT name and icon: {err}"
+            "SteamVR could not identify DangoFBT for controller bindings: {err}"
         ));
     }
     if let Err(err) = backend.set_action_manifest_path(&manifest_path) {
