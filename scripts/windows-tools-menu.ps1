@@ -15,9 +15,17 @@ $OutputEncoding = $utf8NoBom
 $isZh = (Get-UICulture).Name -like "zh*"
 $appDir = Split-Path -Parent $PSScriptRoot
 $driverScript = Join-Path $appDir "steamvr-driver.ps1"
-$driverDir = Join-Path $appDir "drivers\dangofbt"
 $fwScript = Join-Path $PSScriptRoot "windows-firewall.ps1"
 $espScript = Join-Path $PSScriptRoot "esp-drivers.ps1"
+
+function Invoke-DriverAction {
+    param([string]$Action, [switch]$RestoreOfficial)
+    try {
+        & $driverScript -Action $Action -RestoreOfficial:$RestoreOfficial
+    } catch {
+        Write-Warning $_.Exception.Message
+    }
+}
 
 function Pause-Step {
     Write-Host ""
@@ -42,7 +50,7 @@ while ($true) {
     Write-Host ""
 
     if (Test-Path -LiteralPath $driverScript -PathType Leaf) {
-        & $driverScript -Action status -DriverDir $driverDir
+        Invoke-DriverAction status
     }
     if (Test-Path -LiteralPath $fwScript -PathType Leaf) {
         & $fwScript -Action status
@@ -78,24 +86,20 @@ while ($true) {
 
     switch ($choice.Trim()) {
         "1" {
-            & $driverScript -Action register -DriverDir $driverDir
+            Invoke-DriverAction register
             Pause-Step
         }
         "2" {
             $restore = Read-Host $(if ($isZh) { "是否同时在 SteamVR 中重新启用 SlimeVR slimevr 驱动？(y/N)" } else { "Also re-enable slimevr driver in SteamVR? (y/N)" })
-            if ($restore -match "^[yY]") {
-                & $driverScript -Action unregister -DriverDir $driverDir -RestoreOfficial
-            } else {
-                & $driverScript -Action unregister -DriverDir $driverDir
-            }
+            Invoke-DriverAction unregister -RestoreOfficial:($restore -match "^y")
             Pause-Step
         }
         "3" {
-            & $driverScript -Action switch-dango -DriverDir $driverDir
+            Invoke-DriverAction switch-dango
             Pause-Step
         }
         "4" {
-            & $driverScript -Action switch-official -DriverDir $driverDir
+            Invoke-DriverAction switch-official
             Pause-Step
         }
         "5" {

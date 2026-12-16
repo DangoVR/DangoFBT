@@ -1,8 +1,9 @@
 use std::fs;
 
 use dangofbt_host::steamvr_driver::{
-    inspect_steamvr_driver_paths, register_bundled_driver_clean, set_steamvr_driver_provider_in,
-    unregister_all_bundled_drivers,
+    DriverUpdate, clear_driver_install_request, inspect_steamvr_driver_paths,
+    register_bundled_driver_clean, set_steamvr_driver_provider_in, unregister_all_bundled_drivers,
+    update_bundled_driver,
 };
 use dangofbt_host::steamvr_status::{
     BUNDLED_DRIVER_ID, LEGACY_BUNDLED_DRIVER_ID, STEAMVR_WEB_ADDR, SteamVrDriverProvider,
@@ -44,6 +45,28 @@ fn disable_bundled_drivers() -> Result<(), String> {
 pub(super) fn run_steamvr_driver_action(action: &str) -> Result<String, String> {
     use SteamVrDriverProvider::{Bundled, Upstream};
 
+    if action == "startup" {
+        if crate::runtime_singleton::env_flag_present("DANGOFBT_DISABLE_IPC", "SLIMEVR_DISABLE_IPC")
+        {
+            return Ok(String::new());
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(installation) = crate::flatpak_driver::Installation::detect() {
+            return Ok(if installation.startup()? {
+                "running"
+            } else {
+                ""
+            }
+            .into());
+        }
+        return Ok(match update_bundled_driver()? {
+            DriverUpdate::Ready => "",
+            DriverUpdate::SteamVrRunning => "running",
+            DriverUpdate::MissingRegistry => "missing",
+        }
+        .into());
+    }
+
     let provider = match action {
         "register" | "switch_dango" | "switch_rust" => Some(Bundled),
         "switch_official" => Some(Upstream),
@@ -81,14 +104,11 @@ pub(super) fn run_steamvr_driver_action(action: &str) -> Result<String, String> 
         } else {
             live?;
         }
+        clear_driver_install_request()?;
         return Ok(format!("Unregistered {} entry(ies)", removed.len()));
     };
 
-    let needs_registration = target == Bundled
-        && paths.bundled_dir.is_some()
-        && (paths.bundled_registered_paths.is_empty()
-            || !paths.legacy_bundled_registered_paths.is_empty());
-    let registered = if action == "register" || needs_registration {
+    let registered = if target == Bundled && (action == "register" || paths.bundled_dir.is_some()) {
         Some(register_bundled_driver_clean()?)
     } else {
         if let Some(path) = settings {
@@ -101,6 +121,7 @@ pub(super) fn run_steamvr_driver_action(action: &str) -> Result<String, String> 
         Err(_) if settings.is_some() => "file",
         Err(error) => return Err(error),
     };
+    clear_driver_install_request()?;
     if action == "register"
         && let Some(dir) = registered
     {

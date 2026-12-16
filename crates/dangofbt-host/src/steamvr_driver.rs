@@ -1,4 +1,4 @@
-//! SteamVR OpenVR driver registration and unregistration via Valve's `vrpathreg`.
+//! SteamVR OpenVR driver registration, provider selection and startup updates.
 //!
 //! Only manages our bundled driver (`dangofbt`) and legacy `slimevr_rust` registrations
 //! during upgrades, and explicitly refuses to unregister or overwrite an upstream
@@ -27,14 +27,52 @@ pub fn discover_bundled_driver_dir() -> Option<PathBuf> {
         }
         return None;
     }
-    let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?.join("drivers").join(BUNDLED_DRIVER_ID);
+    packaged_driver(&drivers_root()?)
+}
+
+fn drivers_root() -> Option<PathBuf> {
+    Some(std::env::current_exe().ok()?.parent()?.join("drivers"))
+}
+
+fn packaged_driver(root: &Path) -> Option<PathBuf> {
+    let base = match fs::read_to_string(root.join("current.txt")) {
+        Ok(build) => {
+            let build = build.trim();
+            if !build.starts_with("build-")
+                || !build
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            {
+                return None;
+            }
+            root.join(build)
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => root.to_owned(),
+        Err(_) => return None,
+    };
+    let dir = base.join(BUNDLED_DRIVER_ID);
     dir.join("driver.vrdrivermanifest").is_file().then_some(dir)
+}
+
+/// An explicit provider choice supersedes a pending Windows setup action.
+pub fn clear_driver_install_request() -> Result<(), String> {
+    if let Some(root) = drivers_root() {
+        for name in ["install.pending", "keep"] {
+            let path = root.join(name);
+            if path.is_file() {
+                fs::remove_file(&path).map_err(|err| format!("{}: {err}", path.display()))?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Returns the platform default path to `openvrpaths.vrpath`.
 #[must_use]
 pub fn default_openvrpaths_file() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("VR_PATHREG_OVERRIDE").filter(|v| !v.is_empty()) {
+        return Some(path.into());
+    }
     #[cfg(windows)]
     {
         std::env::var_os("LOCALAPPDATA")
@@ -111,6 +149,11 @@ pub fn register_driver_with(vrpathreg: &Path, driver_dir: &Path) -> Result<(), S
     run_vrpathreg(vrpathreg, "adddriver", &validated_bundle_path(driver_dir)?)
 }
 
+#[cfg(windows)]
+const DRIVER_BINARY: &str = "bin/win64/driver_dangofbt.dll";
+#[cfg(not(windows))]
+const DRIVER_BINARY: &str = "bin/linux64/driver_dangofbt.so";
+
 fn validated_bundle_path(driver_dir: &Path) -> Result<PathBuf, String> {
     let name = manifest_driver_name(driver_dir).ok_or_else(|| {
         format!(
@@ -123,9 +166,23 @@ fn validated_bundle_path(driver_dir: &Path) -> Result<PathBuf, String> {
             "refusing to register unexpected driver \"{name}\" (expected \"{BUNDLED_DRIVER_ID}\")"
         ));
     }
-    Ok(driver_dir
+    let binary = driver_dir.join(DRIVER_BINARY);
+    if !binary.is_file() {
+        return Err(format!("Missing {}", binary.display()));
+    }
+    let resolved = driver_dir
         .canonicalize()
-        .unwrap_or_else(|_| driver_dir.to_path_buf()))
+        .map_err(|err| format!("{}: {err}", driver_dir.display()))?;
+    #[cfg(windows)]
+    if let Some(raw) = resolved.to_str() {
+        if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+            return Ok(PathBuf::from(format!(r"\\{unc}")));
+        }
+        if let Some(local) = raw.strip_prefix(r"\\?\") {
+            return Ok(PathBuf::from(local));
+        }
+    }
+    Ok(resolved)
 }
 
 /// Unregisters `driver_dir` from SteamVR using `vrpathreg removedriver`.
@@ -190,13 +247,15 @@ pub fn inspect_steamvr_driver_paths_in(
         return report;
     };
     let config_dirs = extract_json_string_array(&text, "config");
-    report.steamvr_config_dir = config_dirs
+    let mut dirs = config_dirs
         .iter()
-        .map(PathBuf::from)
-        .find(|dir| {
-            dir.join("steamvr.vrsettings").is_file() || dir.join("appconfig.json").is_file()
-        })
-        .or_else(|| config_dirs.first().map(PathBuf::from));
+        .map(Path::new)
+        .filter(|p| p.is_absolute());
+    report.steamvr_config_dir = dirs
+        .clone()
+        .find(|dir| dir.join("steamvr.vrsettings").is_file())
+        .or_else(|| dirs.find(|dir| dir.is_dir()))
+        .map(Path::to_path_buf);
     report.steamvr_settings_file = report
         .steamvr_config_dir
         .as_ref()
@@ -234,7 +293,9 @@ pub fn register_bundled_driver_clean() -> Result<PathBuf, String> {
 
 fn register_bundled_driver_in(vrpaths: &Path, driver_dir: &Path) -> Result<PathBuf, String> {
     let report = inspect_steamvr_driver_paths_in(Some(vrpaths), Some(driver_dir));
-    register_bundle(vrpaths, driver_dir, report, Registration::Explicit)
+    let canonical = validated_bundle_path(driver_dir)?;
+    register_bundle(vrpaths, &canonical, &report, Registration::Explicit)?;
+    Ok(canonical)
 }
 
 /// Unregisters all registered `dangofbt` and legacy `slimevr_rust` driver entries from SteamVR
@@ -246,79 +307,166 @@ pub fn unregister_all_bundled_drivers() -> Result<Vec<PathBuf>, String> {
 }
 
 fn unregister_all_bundled_drivers_in(vrpaths: &Path) -> Result<Vec<PathBuf>, String> {
-    let vrpathreg = find_vrpathreg_in(vrpaths)
-        .ok_or_else(|| format!("SteamVR vrpathreg not found via {}", vrpaths.display()))?;
     let report = inspect_steamvr_driver_paths_in(Some(vrpaths), None);
+    replace_registration(vrpaths, None)?;
     let mut removed = report.legacy_bundled_registered_paths;
     removed.extend(report.bundled_registered_paths);
-    for dir in &removed {
-        unregister_driver_with(&vrpathreg, dir)?;
-    }
     Ok(removed)
 }
 
-/// Migrates legacy registrations and selects DangoFBT unless the legacy driver was disabled.
-///
-/// Returns `Ok(true)` when a legacy registration was migrated, or `Ok(false)` if no migration
-/// was needed.
-pub fn migrate_legacy_steamvr_driver() -> Result<bool, String> {
-    let Some(bundled_dir) = discover_bundled_driver_dir() else {
-        return Ok(false);
-    };
-    let Some(vrpaths) = default_openvrpaths_file() else {
-        return Ok(false);
-    };
-    migrate_legacy_steamvr_driver_in(&vrpaths, &bundled_dir)
+#[derive(Debug, PartialEq, Eq)]
+pub enum DriverUpdate {
+    Ready,
+    SteamVrRunning,
+    MissingRegistry,
 }
 
-/// Migrates legacy `slimevr_rust` registrations using explicit `openvrpaths.vrpath` and bundled
-/// `dangofbt` driver paths (exposed for deterministic tests).
-pub fn migrate_legacy_steamvr_driver_in(
-    openvrpaths: &Path,
-    bundled_dir: &Path,
-) -> Result<bool, String> {
-    let report = inspect_steamvr_driver_paths_in(Some(openvrpaths), Some(bundled_dir));
-    if report.bundled_dir.is_none() || report.legacy_bundled_registered_paths.is_empty() {
-        return Ok(false);
+/// Reconcile only an existing registration or an explicit, unfinished installer request.
+pub fn update_bundled_driver() -> Result<DriverUpdate, String> {
+    let root = drivers_root().ok_or("Could not locate the application directory")?;
+    let pending = root.join("install.pending").is_file();
+    if !pending && root.join("keep").is_file() {
+        return Ok(DriverUpdate::Ready);
     }
-    register_bundle(openvrpaths, bundled_dir, report, Registration::Migration)?;
-    Ok(true)
+    let Some(bundle) = discover_bundled_driver_dir() else {
+        if pending || root.join("current.txt").is_file() {
+            return Err(format!("Missing driver in {}", root.display()));
+        }
+        return Ok(DriverUpdate::Ready);
+    };
+    let vrpaths = default_openvrpaths_file().ok_or("Could not locate openvrpaths.vrpath")?;
+    let result = update_bundled_driver_in(
+        &vrpaths,
+        &bundle,
+        pending,
+        crate::steamvr_status::is_steamvr_process_running,
+    )?;
+    if pending && result == DriverUpdate::Ready {
+        clear_driver_install_request()?;
+    }
+    Ok(result)
+}
+
+fn update_bundled_driver_in(
+    vrpaths: &Path,
+    bundle: &Path,
+    pending: bool,
+    running: impl FnOnce() -> bool,
+) -> Result<DriverUpdate, String> {
+    let report = inspect_steamvr_driver_paths_in(Some(vrpaths), Some(bundle));
+    let legacy = !report.legacy_bundled_registered_paths.is_empty();
+    let registered = &report.bundled_registered_paths;
+    if !pending && !legacy && registered.is_empty() {
+        return Ok(DriverUpdate::Ready);
+    }
+    let canonical = validated_bundle_path(bundle)?;
+    if !pending
+        && !legacy
+        && let [path] = &registered[..]
+        && (path == &canonical
+            || path
+                .canonicalize()
+                .is_ok_and(|p| bundle.canonicalize().is_ok_and(|b| b == p)))
+    {
+        return Ok(DriverUpdate::Ready);
+    }
+    let registration = if pending {
+        Registration::Explicit
+    } else if registered.is_empty() {
+        Registration::Migration
+    } else {
+        Registration::Refresh
+    };
+    if registration != Registration::Explicit
+        && let Some(settings) = report.steamvr_settings_file.as_deref()
+        && settings.is_file()
+    {
+        let fields = read_object(settings)?;
+        let id = if registered.is_empty() {
+            LEGACY_BUNDLED_DRIVER_ID
+        } else {
+            BUNDLED_DRIVER_ID
+        };
+        if section_bool(&fields, &format!("driver_{id}"), "enable") == Some(false) {
+            return Ok(DriverUpdate::Ready);
+        }
+    }
+    if running() {
+        return Ok(DriverUpdate::SteamVrRunning);
+    }
+    if report.steamvr_settings_file.is_none() {
+        return Ok(DriverUpdate::MissingRegistry);
+    }
+    register_bundle(vrpaths, &canonical, &report, registration)?;
+    Ok(DriverUpdate::Ready)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Registration {
     Explicit,
     Migration,
+    Refresh,
 }
 
 fn register_bundle(
     openvrpaths: &Path,
-    bundled_dir: &Path,
-    report: SteamVrDriverPathsReport,
+    canonical: &Path,
+    report: &SteamVrDriverPathsReport,
     registration: Registration,
-) -> Result<PathBuf, String> {
-    let canonical = validated_bundle_path(bundled_dir)?;
-    let vrpathreg = find_vrpathreg_in(openvrpaths)
-        .ok_or_else(|| format!("SteamVR vrpathreg not found via {}", openvrpaths.display()))?;
-    let mut registered = false;
-    for existing in report.bundled_registered_paths {
-        if existing == canonical || existing.canonicalize().is_ok_and(|path| path == canonical) {
-            registered = true;
-        } else {
-            unregister_driver_with(&vrpathreg, &existing)?;
+) -> Result<(), String> {
+    let settings = report
+        .steamvr_settings_file
+        .as_deref()
+        .ok_or_else(|| format!("Missing SteamVR configuration in {}", openvrpaths.display()))?;
+    replace_registration(openvrpaths, Some(canonical))?;
+    if registration != Registration::Refresh {
+        set_steamvr_driver_provider_in(settings, Some(SteamVrDriverProvider::Bundled))?;
+    }
+    Ok(())
+}
+
+fn read_object(path: &Path) -> Result<Vec<(String, JsonVal)>, String> {
+    let raw = fs::read_to_string(path).map_err(|err| format!("{}: {err}", path.display()))?;
+    match parse_json_document(&raw) {
+        Some(JsonVal::Object(fields)) => Ok(fields),
+        _ => Err(format!("Invalid JSON object in {}", path.display())),
+    }
+}
+
+// Publish the new path and retire stale copies in one write, even without vrpathreg.
+fn replace_registration(vrpaths: &Path, target: Option<&Path>) -> Result<(), String> {
+    let mut fields = read_object(vrpaths)?;
+    if !fields.iter().any(|(key, value)| {
+        key == "runtime"
+            && matches!(value, JsonVal::Array(paths)
+        if paths.iter().any(|p| matches!(p, JsonVal::Str(path) if Path::new(path).is_absolute())))
+    }) {
+        return Err(format!("Missing SteamVR runtime in {}", vrpaths.display()));
+    }
+    let external = match fields.iter_mut().find(|(key, _)| key == "external_drivers") {
+        Some((_, value)) => value,
+        None => {
+            fields.push(("external_drivers".into(), JsonVal::Null));
+            &mut fields.last_mut().unwrap().1
         }
+    };
+    if *external == JsonVal::Null {
+        *external = JsonVal::Array(Vec::new());
     }
-    if !registered {
-        run_vrpathreg(&vrpathreg, "adddriver", &canonical)?;
+    let JsonVal::Array(entries) = external else {
+        return Err(format!("Invalid external_drivers in {}", vrpaths.display()));
+    };
+    entries.retain(|entry| !matches!(entry, JsonVal::Str(path)
+        if matches!(registered_driver_id(Path::new(path)), Some(BUNDLED_DRIVER_ID | LEGACY_BUNDLED_DRIVER_ID))));
+    if let Some(target) = target {
+        entries.push(JsonVal::Str(
+            target
+                .to_str()
+                .ok_or("Invalid OpenVR driver path")?
+                .to_owned(),
+        ));
     }
-    if let Some(path) = report.steamvr_settings_file {
-        update_provider(&path, Some(SteamVrDriverProvider::Bundled), registration)?;
-    }
-    // Keep the migration trigger until the replacement and its settings are in place.
-    for legacy in report.legacy_bundled_registered_paths {
-        unregister_driver_with(&vrpathreg, &legacy)?;
-    }
-    Ok(canonical)
+    save_object(vrpaths, fields)
 }
 
 /// Registers the discovered bundled `dangofbt` driver with the local SteamVR runtime.
@@ -363,14 +511,6 @@ pub fn set_steamvr_driver_provider_in(
     settings_path: &Path,
     provider: Option<SteamVrDriverProvider>,
 ) -> Result<(), String> {
-    update_provider(settings_path, provider, Registration::Explicit)
-}
-
-fn update_provider(
-    settings_path: &Path,
-    provider: Option<SteamVrDriverProvider>,
-    registration: Registration,
-) -> Result<(), String> {
     let mut root_fields = if settings_path.is_file() {
         let raw = fs::read_to_string(settings_path)
             .map_err(|err| format!("failed to read {}: {err}", settings_path.display()))?;
@@ -389,12 +529,6 @@ fn update_provider(
     };
 
     let legacy = format!("driver_{LEGACY_BUNDLED_DRIVER_ID}");
-    if registration == Registration::Migration
-        && section_bool(&root_fields, &legacy, "enable") == Some(false)
-    {
-        return Ok(());
-    }
-
     set_section_bool(&mut root_fields, &legacy, "enable", false);
     for driver in [
         SteamVrDriverProvider::Bundled,
@@ -415,11 +549,14 @@ fn update_provider(
         fs::create_dir_all(parent)
             .map_err(|err| format!("failed to create {}: {err}", parent.display()))?;
     }
+    save_object(settings_path, root_fields)
+}
+
+fn save_object(path: &Path, fields: Vec<(String, JsonVal)>) -> Result<(), String> {
     let mut rendered = String::new();
-    write_json_value(&JsonVal::Object(root_fields), 0, &mut rendered);
+    write_json_value(&JsonVal::Object(fields), 0, &mut rendered);
     rendered.push('\n');
-    fs::write(settings_path, rendered)
-        .map_err(|err| format!("failed to write {}: {err}", settings_path.display()))
+    dangofbt_state::atomic_replace(path, rendered.as_bytes()).map_err(|err| err.to_string())
 }
 
 fn section_bool(root: &[(String, JsonVal)], section: &str, field: &str) -> Option<bool> {
@@ -869,68 +1006,124 @@ mod tests {
         (vrpathreg, log_file)
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn explicit_registration_cleans_stale_paths_and_disables_undetected_official() {
-        let tmp = std::env::temp_dir().join(format!("dangofbt-stale-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&tmp);
-        let (vrpathreg, log) = fake_vrpathreg(&tmp);
-        let current = tmp.join("drivers/dangofbt");
-        fs::create_dir_all(&current).unwrap();
+    fn bundle_fixture(tmp: &Path) -> (PathBuf, PathBuf, PathBuf) {
+        let _ = fs::remove_dir_all(tmp);
+        let root = tmp.join("Dango FBT 测试/drivers");
+        let bundle = root.join("build-123/dangofbt");
+        fs::create_dir_all(bundle.join(DRIVER_BINARY).parent().unwrap()).unwrap();
+        fs::write(bundle.join(DRIVER_BINARY), b"driver").unwrap();
         fs::write(
-            current.join("driver.vrdrivermanifest"),
+            bundle.join("driver.vrdrivermanifest"),
             r#"{"name":"dangofbt"}"#,
         )
         .unwrap();
+        fs::write(root.join("current.txt"), "build-123").unwrap();
+        assert_eq!(packaged_driver(&root).as_ref(), Some(&bundle));
         let vrpaths = tmp.join("openvrpaths.vrpath");
-        let path = tmp.join("steamvr.vrsettings");
-        fs::write(&path, r#"{"driver_slimevr_rust":{"enable":false},"driver_dangofbt":{"enable":false,"blocked_by_safe_mode":true}}"#).unwrap();
-        fs::write(&vrpaths, format!(
-            r#"{{"runtime":["{0}/steamvr"],"config":["{0}"],"external_drivers":["{0}/drivers/dangofbt/","{0}/old/dangofbt","{0}/old/slimevr_rust/","C:\\Old\\SlimeVR_Rust\\"]}}"#,
-            tmp.display()
-        )).unwrap();
+        let config = tmp.join("Steam Library/config");
+        fs::create_dir_all(&config).unwrap();
+        let settings = config.join("steamvr.vrsettings");
+        let p = tmp.to_string_lossy().replace('\\', "/");
+        fs::write(&vrpaths, format!(r#"{{"runtime":["{p}/old","{p}/VR 库/SteamVR"],"config":["","{p}/missing","{p}/Steam Library/config"],"external_drivers":null,"version":1}}"#)).unwrap();
+        (bundle, vrpaths, settings)
+    }
 
+    #[test]
+    fn pending_install_waits_for_steamvr_and_registers_without_official_or_vrpathreg() {
+        let tmp = std::env::temp_dir().join(format!("dangofbt-install-{}", std::process::id()));
+        let (bundle, vrpaths, settings_file) = bundle_fixture(&tmp);
+        let missing = tmp.join("missing.vrpath");
+        let check = |path: &Path, pending, running| {
+            update_bundled_driver_in(path, &bundle, pending, || running).unwrap()
+        };
+        assert_eq!(check(&missing, true, false), DriverUpdate::MissingRegistry);
+        assert_eq!(check(&missing, false, false), DriverUpdate::Ready);
+        assert!(!missing.exists());
+        let original = fs::read(&vrpaths).unwrap();
+        assert_eq!(check(&vrpaths, false, false), DriverUpdate::Ready);
+        assert_eq!(check(&vrpaths, true, true), DriverUpdate::SteamVrRunning);
+        assert_eq!(fs::read(&vrpaths).unwrap(), original);
+        assert!(!settings_file.exists());
+        assert_eq!(check(&vrpaths, true, false), DriverUpdate::Ready);
+        let registered = inspect_steamvr_driver_paths_in(Some(&vrpaths), None);
         assert_eq!(
-            register_bundled_driver_in(&vrpaths, &current).unwrap(),
-            current.canonicalize().unwrap()
+            registered.bundled_registered_paths,
+            [validated_bundle_path(&bundle).unwrap()]
         );
-        assert_eq!(
-            fs::read_to_string(&log).unwrap(),
-            format!(
-                "removedriver {0}/old/dangofbt\nremovedriver {0}/old/slimevr_rust/\nremovedriver C:\\Old\\SlimeVR_Rust\\\n",
-                tmp.display()
-            )
-        );
-        let root = settings(&path);
+        assert!(registered.official_detected_paths.is_empty());
+        let root = settings(&settings_file);
         assert_eq!(section_bool(&root, "driver_dangofbt", "enable"), Some(true));
-        assert_eq!(
-            section_bool(&root, "driver_dangofbt", "blocked_by_safe_mode"),
-            Some(false)
-        );
-        assert_eq!(
-            section_bool(&root, "driver_slimevr_rust", "enable"),
-            Some(false)
-        );
         assert_eq!(section_bool(&root, "driver_slimevr", "enable"), Some(false));
+        assert_eq!(check(&vrpaths, false, true), DriverUpdate::Ready);
+        unregister_all_bundled_drivers_in(&vrpaths).unwrap();
+        assert_eq!(check(&vrpaths, false, false), DriverUpdate::Ready);
+        assert!(
+            inspect_steamvr_driver_paths_in(Some(&vrpaths), None)
+                .bundled_registered_paths
+                .is_empty()
+        );
+        fs::remove_dir_all(tmp).unwrap();
+    }
 
-        fs::write(&vrpathreg, "#!/bin/sh\nexit 1\n").unwrap();
+    #[test]
+    fn incomplete_bundle_and_invalid_registry_leave_existing_paths_intact() {
+        let tmp = std::env::temp_dir().join(format!("dangofbt-incomplete-{}", std::process::id()));
+        let (bundle, vrpaths, settings_file) = bundle_fixture(&tmp);
+        let malformed = r#"{"runtime": [], "external_drivers": "invalid"}"#;
+        fs::write(&vrpaths, malformed).unwrap();
+        assert!(replace_registration(&vrpaths, Some(&bundle)).is_err());
+        assert_eq!(fs::read_to_string(&vrpaths).unwrap(), malformed);
+        fs::remove_file(bundle.join(DRIVER_BINARY)).unwrap();
         assert!(
-            register_bundled_driver_in(&vrpaths, &current)
+            register_bundled_driver_in(&vrpaths, &bundle)
                 .unwrap_err()
-                .contains("old/dangofbt")
+                .contains("driver_dangofbt")
         );
-        assert!(
-            migrate_legacy_steamvr_driver_in(&vrpaths, &current)
-                .unwrap_err()
-                .contains("old/dangofbt")
+        assert!(!settings_file.exists());
+        fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn startup_refreshes_stale_paths_without_changing_provider_or_other_drivers() {
+        let tmp = std::env::temp_dir().join(format!("dangofbt-stale-{}", std::process::id()));
+        let (bundle, vrpaths, settings_file) = bundle_fixture(&tmp);
+        let p = tmp.to_string_lossy().replace('\\', "/");
+        let official = tmp.join("official/dangofbt");
+        fs::create_dir_all(&official).unwrap();
+        fs::write(
+            official.join("driver.vrdrivermanifest"),
+            r#"{"name":"slimevr"}"#,
+        )
+        .unwrap();
+        let raw = fs::read_to_string(&vrpaths).unwrap().replace("null", &format!(r#"["{p}/old/dangofbt/","{p}/official/dangofbt","{p}/old/slimevr_rust","{p}/third party"]"#));
+        fs::write(&vrpaths, &raw).unwrap();
+        let check =
+            |running| update_bundled_driver_in(&vrpaths, &bundle, false, || running).unwrap();
+        fs::write(
+            &settings_file,
+            r#"{"Driver_DangoFBT":{"enable":false},"driver_slimevr":{"enable":true}}"#,
+        )
+        .unwrap();
+        assert_eq!(check(false), DriverUpdate::Ready);
+        assert_eq!(fs::read_to_string(&vrpaths).unwrap(), raw);
+        let active = r#"{"Driver_DangoFBT":{"enable":true},"driver_slimevr":{"enable":false},"steamvr":{"foo":12}}"#;
+        fs::write(&settings_file, active).unwrap();
+        assert_eq!(check(true), DriverUpdate::SteamVrRunning);
+        assert_eq!(fs::read_to_string(&vrpaths).unwrap(), raw);
+        assert_eq!(check(false), DriverUpdate::Ready);
+        assert_eq!(fs::read_to_string(&settings_file).unwrap(), active);
+        let paths = inspect_steamvr_driver_paths_in(Some(&vrpaths), None);
+        assert_eq!(
+            paths.bundled_registered_paths,
+            [validated_bundle_path(&bundle).unwrap()]
         );
-        fs::write(&vrpaths, format!(r#"{{"runtime":["{0}/steamvr"],"external_drivers":["{0}/drivers/dangofbt","{0}/old/slimevr_rust/"]}}"#, tmp.display())).unwrap();
-        assert!(
-            register_bundled_driver_in(&vrpaths, &current)
-                .unwrap_err()
-                .contains("old/slimevr_rust")
-        );
-        let _ = fs::remove_dir_all(&tmp);
+        assert_eq!(paths.official_detected_paths, [official]);
+        assert!(paths.legacy_bundled_registered_paths.is_empty());
+        let doc = fs::read_to_string(&vrpaths).unwrap();
+        assert!(doc.contains("third party") && doc.contains("\"version\": 1"));
+        assert_eq!(check(true), DriverUpdate::Ready);
+        assert_eq!(fs::read_to_string(&vrpaths).unwrap(), doc);
+        fs::remove_dir_all(tmp).unwrap();
     }
 
     #[cfg(unix)]
@@ -950,7 +1143,8 @@ mod tests {
         assert_eq!(find_vrpathreg_in(&vrpaths), Some(vrpathreg.clone()));
 
         let driver_dir = tmp.join("drivers").join("dangofbt");
-        fs::create_dir_all(&driver_dir).unwrap();
+        fs::create_dir_all(driver_dir.join(DRIVER_BINARY).parent().unwrap()).unwrap();
+        fs::write(driver_dir.join(DRIVER_BINARY), b"driver").unwrap();
         fs::write(
             driver_dir.join("driver.vrdrivermanifest"),
             r#"{"name": "dangofbt", "alwaysActivate": true}"#,
@@ -980,134 +1174,50 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
     }
 
-    #[cfg(unix)]
     #[test]
-    fn migration_disables_active_official_driver_but_preserves_legacy_opt_out() {
-        let tmp =
-            std::env::temp_dir().join(format!("dangofbt-driver-mig-unix-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&tmp);
-        let (_, log_file) = fake_vrpathreg(&tmp);
-        let config_dir = tmp.join("steamvr-config");
-        let bundled_dir = tmp.join("drivers").join("dangofbt");
-        let legacy_dir = tmp.join("drivers").join("slimevr_rust");
-        let official_dir = tmp.join("drivers").join("slimevr");
-        fs::create_dir_all(&config_dir).unwrap();
-        fs::create_dir_all(&bundled_dir).unwrap();
-        fs::create_dir_all(&legacy_dir).unwrap();
-        fs::create_dir_all(&official_dir).unwrap();
-
-        fs::write(
-            bundled_dir.join("driver.vrdrivermanifest"),
-            r#"{"name": "dangofbt", "alwaysActivate": true}"#,
-        )
-        .unwrap();
-        fs::write(
-            legacy_dir.join("driver.vrdrivermanifest"),
-            r#"{"name": "slimevr_rust", "alwaysActivate": true}"#,
-        )
-        .unwrap();
-        fs::write(
-            official_dir.join("driver.vrdrivermanifest"),
-            r#"{"name": "slimevr", "alwaysActivate": true}"#,
-        )
-        .unwrap();
-
-        let vrsettings = config_dir.join("steamvr.vrsettings");
-        fs::write(
-            &vrsettings,
-            r#"{
-  "driver_slimevr": {
-    "enable": true
-  },
-  "driver_dangofbt": {
-    "blocked_by_safe_mode": true
-  },
-  "driver_slimevr_rust": {
-    "enable": true,
-    "custom": "keep"
-  },
-  "steamvr": {
-    "allowMultipleDrivers": true
-  }
-}
-"#,
-        )
-        .unwrap();
-
-        let vrpaths = tmp.join("openvrpaths.vrpath");
-        fs::write(
-            &vrpaths,
-            format!(
-                r#"{{"config": ["{}"], "external_drivers": ["{}", "{}"], "runtime": ["{}"]}}"#,
-                config_dir.display(),
-                legacy_dir.display(),
-                official_dir.display(),
-                tmp.join("steamvr").display()
-            ),
-        )
-        .unwrap();
-
-        let report = inspect_steamvr_driver_paths_in(Some(&vrpaths), Some(&bundled_dir));
-        assert_eq!(
-            report.legacy_bundled_registered_paths,
-            vec![legacy_dir.clone()]
-        );
-        assert_eq!(report.official_detected_paths, vec![official_dir.clone()]);
-        assert!(report.bundled_registered_paths.is_empty());
-
-        assert!(migrate_legacy_steamvr_driver_in(&vrpaths, &bundled_dir).unwrap());
-
-        let recorded = fs::read_to_string(&log_file).unwrap();
-        let bundled_canon = bundled_dir.canonicalize().unwrap();
-        let lines: Vec<&str> = recorded.lines().collect();
-        assert_eq!(lines.len(), 2);
-        assert!(lines.contains(&format!("removedriver {}", legacy_dir.display()).as_str()));
-        assert!(lines.contains(&format!("adddriver {}", bundled_canon.display()).as_str()));
-
-        let root = settings(&vrsettings);
+    fn migration_preserves_legacy_opt_out_and_explicit_registration_overrides_it() {
+        let tmp = std::env::temp_dir().join(format!("dangofbt-migrate-{}", std::process::id()));
+        let (bundle, vrpaths, settings_file) = bundle_fixture(&tmp);
+        let raw = fs::read_to_string(&vrpaths)
+            .unwrap()
+            .replace("null", r#"["C:\\Old\\SlimeVR_Rust\\"]"#);
+        fs::write(&vrpaths, &raw).unwrap();
+        let opted_out =
+            r#"{"Driver_SlimeVR_Rust":{"enable":false},"driver_slimevr":{"enable":true}}"#;
+        fs::write(&settings_file, opted_out).unwrap();
+        update_bundled_driver_in(&vrpaths, &bundle, false, || false).unwrap();
+        assert_eq!(fs::read_to_string(&vrpaths).unwrap(), raw);
+        assert_eq!(fs::read_to_string(&settings_file).unwrap(), opted_out);
+        register_bundled_driver_in(&vrpaths, &bundle).unwrap();
+        let root = settings(&settings_file);
         assert_eq!(section_bool(&root, "driver_dangofbt", "enable"), Some(true));
-        assert_eq!(
-            section_bool(&root, "driver_dangofbt", "blocked_by_safe_mode"),
-            Some(false)
-        );
+        assert_eq!(section_bool(&root, "driver_slimevr", "enable"), Some(false));
         assert_eq!(
             section_bool(&root, "driver_slimevr_rust", "enable"),
             Some(false)
         );
-        assert_eq!(section_bool(&root, "driver_slimevr", "enable"), Some(false));
-        assert_eq!(
-            section_bool(&root, "steamvr", "allowMultipleDrivers"),
-            Some(true)
+        assert!(
+            inspect_steamvr_driver_paths_in(Some(&vrpaths), None)
+                .legacy_bundled_registered_paths
+                .is_empty()
         );
-
-        fs::write(&log_file, "").unwrap();
-        assert_eq!(
-            unregister_all_bundled_drivers_in(&vrpaths).unwrap(),
-            vec![legacy_dir.clone()]
-        );
-        assert_eq!(
-            fs::read_to_string(&log_file).unwrap(),
-            format!("removedriver {}\n", legacy_dir.display())
-        );
-
-        let opted_out =
-            r#"{"Driver_SlimeVR_Rust": {"enable": false}, "driver_slimevr": {"enable": true}}"#;
-        fs::write(&vrsettings, opted_out).unwrap();
-        assert!(migrate_legacy_steamvr_driver_in(&vrpaths, &bundled_dir).unwrap());
-        assert_eq!(fs::read_to_string(&vrsettings).unwrap(), opted_out);
-
+        fs::write(&vrpaths, &raw).unwrap();
         fs::write(
-            &vrpaths,
-            format!(
-                r#"{{"config": ["{}"], "external_drivers": ["{}"], "runtime": ["{}"]}}"#,
-                config_dir.display(),
-                bundled_dir.display(),
-                tmp.join("steamvr").display()
-            ),
+            &settings_file,
+            r#"{"driver_slimevr_rust":{"enable":true},"driver_slimevr":{"enable":true}}"#,
         )
         .unwrap();
-        assert!(!migrate_legacy_steamvr_driver_in(&vrpaths, &bundled_dir).unwrap());
-
-        let _ = fs::remove_dir_all(&tmp);
+        update_bundled_driver_in(&vrpaths, &bundle, false, || false).unwrap();
+        assert_eq!(
+            section_bool(&settings(&settings_file), "driver_slimevr", "enable"),
+            Some(false)
+        );
+        assert_eq!(
+            inspect_steamvr_driver_paths_in(Some(&vrpaths), None)
+                .bundled_registered_paths
+                .len(),
+            1
+        );
+        fs::remove_dir_all(tmp).unwrap();
     }
 }

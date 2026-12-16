@@ -276,13 +276,19 @@ if (Test-Path -LiteralPath $issPath -PathType Leaf) {
         $issContent = $issContent -replace '(?m)^(CloseApplications=.*\r?\n)', "`$1CloseApplicationsFilter=$appName.exe,dangofbt-overlay.exe`r`n"
     }
 
-    # Split [Files] so drivers\$bundledDriverId\* is ONLY touched when steamvr_install is selected
+    # A running vrserver can keep the previous DLL mapped until the session ends.
+    $driverBuild = 'build-' + ($env:DANGOFBT_BUILD_TIME_UTC -replace '[^0-9]', '') + '-' + ($displaySha -replace '[^a-zA-Z0-9]', '')
+    $driverDest = "{app}\drivers\$driverBuild\$bundledDriverId"
+    [IO.File]::WriteAllText((Join-Path (Resolve-Path $OutDir).Path "current.txt"), $driverBuild, [Text.Encoding]::ASCII)
     $escapedApp = [regex]::Escape($appName)
     $escapedDriverId = [regex]::Escape($bundledDriverId)
     if ($issContent -notmatch "Excludes:\s*`"drivers\\$escapedDriverId\\\*`"") {
         $issContent = $issContent -replace "(?m)^Source:\s*`"$escapedApp\\\*`";\s*DestDir:\s*`"\{app\}`";\s*Flags:\s*ignoreversion recursesubdirs createallsubdirs\r?$", (
             "Source: `"$appName\*`"; Excludes: `"drivers\$bundledDriverId\*`"; DestDir: `"{app}`"; Flags: ignoreversion recursesubdirs createallsubdirs`r`n" +
-            "Source: `"$appName\drivers\$bundledDriverId\*`"; DestDir: `"{app}\drivers\$bundledDriverId`"; Tasks: steamvr_install; Flags: ignoreversion recursesubdirs createallsubdirs"
+            "Source: `"$appName\drivers\$bundledDriverId\*`"; DestDir: `"$driverDest`"; Flags: ignoreversion recursesubdirs createallsubdirs`r`n" +
+            "Source: `"current.txt`"; DestDir: `"{app}\drivers`"; Flags: ignoreversion`r`n" +
+            "Source: `"current.txt`"; DestDir: `"{app}\drivers`"; DestName: `"install.pending`"; Tasks: steamvr_install; Flags: ignoreversion`r`n" +
+            "Source: `"current.txt`"; DestDir: `"{app}\drivers`"; DestName: `"keep`"; Tasks: steamvr_keep; Flags: ignoreversion"
         )
     }
 
@@ -376,8 +382,8 @@ if (Test-Path -LiteralPath $issPath -PathType Leaf) {
     # Inject SteamVR driver radio options + optional on-demand admin tasks
     if ($issContent -notmatch 'Name:\s*"steamvr_keep"') {
         $tasksBlock = @(
-            'Name: "steamvr_keep"; Description: "{cm:TaskSteamVrKeep}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Flags: exclusive',
-            'Name: "steamvr_install"; Description: "{cm:TaskSteamVrInstall}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Flags: exclusive unchecked',
+            'Name: "steamvr_install"; Description: "{cm:TaskSteamVrInstall}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Flags: exclusive',
+            'Name: "steamvr_keep"; Description: "{cm:TaskSteamVrKeep}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Flags: exclusive unchecked',
             'Name: "steamvr_remove"; Description: "{cm:TaskSteamVrRemove}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Flags: exclusive unchecked',
             'Name: "steamvr_official"; Description: "{cm:TaskSteamVrOfficial}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Flags: exclusive unchecked',
             'Name: "firewall"; Description: "{cm:TaskFirewall}"; GroupDescription: "{cm:TaskGroupSystem}"; Flags: unchecked',
@@ -391,41 +397,37 @@ if (Test-Path -LiteralPath $issPath -PathType Leaf) {
     # Inject [Run] entries (non-admin driver actions + single on-demand elevated runner)
     if ($issContent -notmatch 'steamvr-driver\.ps1.*-Action register') {
         $runBlock = @(
-            "Filename: `"powershell.exe`"; Parameters: `"-NoProfile -ExecutionPolicy Bypass -File `"`"{app}\steamvr-driver.ps1`"`" -Action register -DriverDir `"`"{app}\drivers\$bundledDriverId`"`"`"; Tasks: steamvr_install; Flags: runhidden waituntilterminated",
-            "Filename: `"powershell.exe`"; Parameters: `"-NoProfile -ExecutionPolicy Bypass -File `"`"{app}\steamvr-driver.ps1`"`" -Action unregister -DriverDir `"`"{app}\drivers\$bundledDriverId`"`"`"; Tasks: steamvr_remove; Flags: runhidden waituntilterminated",
-            "Filename: `"powershell.exe`"; Parameters: `"-NoProfile -ExecutionPolicy Bypass -File `"`"{app}\steamvr-driver.ps1`"`" -Action switch-official -DriverDir `"`"{app}\drivers\$bundledDriverId`"`"`"; Tasks: steamvr_official; Flags: runhidden waituntilterminated",
+            "Filename: `"powershell.exe`"; Parameters: `"-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"`"{app}\steamvr-driver.ps1`"`" -Action register -DriverDir `"`"$driverDest`"`"`"; Tasks: steamvr_install; Flags: runhidden waituntilterminated",
+            'Filename: "powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\steamvr-driver.ps1"" -Action unregister"; Tasks: steamvr_remove; Flags: runhidden waituntilterminated',
+            'Filename: "powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\steamvr-driver.ps1"" -Action switch-official"; Tasks: steamvr_official; Flags: runhidden waituntilterminated',
             'Filename: "powershell.exe"; Parameters: "{code:GetAdminSetupParams}"; Verb: "runas"; Check: NeedsAdminSetup; Flags: shellexec waituntilterminated'
         ) -join "`r`n"
         $issContent = $issContent -replace '(\[Run\]\r?\n)', "`$1$runBlock`r`n"
     }
 
     $installDeleteEntries = @(
-        "Type: files; Name: `"{app}\drivers\$bundledDriverId\resources\icons\*.png`"",
-        "Type: filesandordirs; Name: `"{app}\drivers\slimevr_rust`"; Tasks: steamvr_install or steamvr_remove",
+        'Type: files; Name: "{app}\drivers\install.pending"',
+        'Type: files; Name: "{app}\drivers\keep"',
         "Type: files; Name: `"{app}\SlimeVR-Rust-Tools.cmd`""
     )
     $obsoleteFiles = ($dxcFiles + $obsoleteHelpers) | ForEach-Object { "Type: files; Name: `"{app}\$_`"" }
     if ($issContent -notmatch '\[InstallDelete\]') {
         $issContent = $issContent -replace '(\[Code\]\r?\n)', "[InstallDelete]`r`n`r`n`$1"
     }
-    if ($issContent -notmatch 'drivers\\slimevr_rust') {
+    if ($issContent -notmatch 'Type: files; Name: "\{app\}\\drivers\\install\.pending"') {
         $allDeletes = ($installDeleteEntries + $obsoleteFiles) -join "`r`n"
         $issContent = $issContent -replace '\[InstallDelete\]', "[InstallDelete]`r`n$allDeletes"
     }
 
     if ($issContent -notmatch '\[UninstallRun\]') {
-        $issContent = $issContent -replace '(\[Code\]\r?\n)', "[UninstallRun]`r`nFilename: `"powershell.exe`"; Parameters: `"-NoProfile -ExecutionPolicy Bypass -File `"`"`{app}\steamvr-driver.ps1`"`" -Action unregister -RestoreOfficial -DriverDir `"`"`{app}\drivers\$bundledDriverId`"`"`"; RunOnceId: `"UnregisterDangoFbtDriver`"; Check: ShouldUnregisterDriver; Flags: runhidden waituntilterminated`r`n`r`n`$1"
+        $issContent = $issContent -replace '(\[Code\]\r?\n)', "[UninstallRun]`r`nFilename: `"powershell.exe`"; Parameters: `"-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"`"{app}\steamvr-driver.ps1`"`" -Action unregister -RestoreOfficial`"; RunOnceId: `"UnregisterDangoFbtDriver`"; Check: ShouldUnregisterDriver; Flags: runhidden waituntilterminated`r`n`r`n`$1"
     }
 
     if ($issContent -notmatch 'function NeedsAdminSetup') {
         $pascalHelpers = @"
-var
-  DefaultDriverTaskApplied: Boolean;
-
 function ShouldUnregisterDriver: Boolean;
 begin
-  Result := DirExists(ExpandConstant('{app}\drivers\$bundledDriverId'))
-    or DirExists(ExpandConstant('{app}\drivers\slimevr_rust'));
+  Result := not FileExists(ExpandConstant('{app}\drivers\keep'));
 end;
 
 function NeedsAdminSetup: Boolean;
@@ -460,28 +462,6 @@ begin
   end;
   if EspList <> '' then
     Result := Result + ' -EspDrivers "' + EspList + '"';
-end;
-
-procedure CurPageChanged(CurPageID: Integer);
-var
-  I: Integer;
-begin
-  if (CurPageID = wpSelectTasks) and (not DefaultDriverTaskApplied) then
-  begin
-    DefaultDriverTaskApplied := True;
-    if not FileExists(ExpandConstant('{app}\drivers\$bundledDriverId\driver.vrdrivermanifest'))
-      or DirExists(ExpandConstant('{app}\drivers\slimevr_rust')) then
-    begin
-      for I := 0 to WizardForm.TasksList.Items.Count - 1 do
-      begin
-        if WizardForm.TasksList.ItemCaption[I] = CustomMessage('TaskSteamVrInstall') then
-        begin
-          WizardForm.TasksList.CheckItem(I, coCheckWithChildren);
-          Break;
-        end;
-      end;
-    end;
-  end;
 end;
 
 "@

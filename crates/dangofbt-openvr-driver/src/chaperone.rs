@@ -8,6 +8,9 @@ use crate::math::UniverseTranslation;
 /// Resolves the platform default path to `openvrpaths.vrpath`.
 #[must_use]
 pub fn default_openvrpaths_path() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("VR_PATHREG_OVERRIDE").filter(|v| !v.is_empty()) {
+        return Some(path.into());
+    }
     #[cfg(windows)]
     {
         std::env::var_os("LOCALAPPDATA")

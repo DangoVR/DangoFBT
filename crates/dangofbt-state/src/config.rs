@@ -21,6 +21,7 @@ pub use devices::{DevicesConfig, DongleConfig, JointAxesConfig, TrackerConfig};
 pub use error::ConfigError;
 pub use global::{ErrorReportingConfig, GlobalConfig};
 pub use glove::GloveConfig;
+pub use io::atomic_replace;
 pub use profile_controls::{AutoBoneProportionPatch, KeybindConfig};
 pub use settings::{
     FALLBACK_DEADZONE_MAX_M, FALLBACK_DEADZONE_MIN_M, FALLBACK_INTERP_MIN_GAP_M,

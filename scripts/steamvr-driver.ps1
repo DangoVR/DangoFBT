@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Manages the bundled `dangofbt` OpenVR driver with SteamVR via `vrpathreg.exe`,
+Manages the bundled `dangofbt` driver in the OpenVR path registry,
 auto-migrates legacy `slimevr_rust` registrations, and switches between `dangofbt`
 and official `slimevr` in SteamVR settings without ever unregistering or modifying
 the official `slimevr` driver installation.
@@ -20,45 +20,74 @@ param(
 
 $ErrorActionPreference = "Stop"
 $utf8NoBom = New-Object System.Text.UTF8Encoding $false
-[Console]::OutputEncoding = $utf8NoBom
+if ([Environment]::UserInteractive -and -not [Console]::IsOutputRedirected) {
+    [Console]::OutputEncoding = $utf8NoBom
+}
 $OutputEncoding = $utf8NoBom
 
 $BundledDriverId = "dangofbt"
 $LegacyDriverId = "slimevr_rust"
 
+$driversRoot = Join-Path $PSScriptRoot "drivers"
+$pending = Join-Path $driversRoot "install.pending"
 if ([string]::IsNullOrWhiteSpace($DriverDir)) {
-    $DriverDir = Join-Path $PSScriptRoot "drivers\$BundledDriverId"
+    $current = Join-Path $driversRoot "current.txt"
+    $bundleRoot = $driversRoot
+    if (Test-Path -LiteralPath $current -PathType Leaf) {
+        $build = [IO.File]::ReadAllText($current, [Text.Encoding]::ASCII).Trim()
+        if ($build -notmatch '^[A-Za-z0-9_+-][A-Za-z0-9_.+-]*$') {
+            throw "Invalid driver build in $current"
+        }
+        $bundleRoot = Join-Path $driversRoot $build
+    }
+    $DriverDir = Join-Path $bundleRoot $BundledDriverId
+}
+if ([string]::IsNullOrWhiteSpace($OpenVrPathsFile)) {
+    $OpenVrPathsFile = $env:VR_PATHREG_OVERRIDE
 }
 if ([string]::IsNullOrWhiteSpace($OpenVrPathsFile)) {
     $OpenVrPathsFile = Join-Path $env:LOCALAPPDATA "openvr\openvrpaths.vrpath"
+}
+$OpenVrPathsFile = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OpenVrPathsFile)
+if ($SteamVrSettingsFile) {
+    $SteamVrSettingsFile = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($SteamVrSettingsFile)
 }
 
 function Get-OpenVrPathsData {
     if (-not (Test-Path -LiteralPath $OpenVrPathsFile -PathType Leaf)) {
         return $null
     }
-    try {
-        return (Get-Content -LiteralPath $OpenVrPathsFile -Raw -Encoding UTF8 | ConvertFrom-Json)
-    } catch {
-        return $null
-    }
-}
-
-function Find-VrPathReg {
-    param($PathsData)
-    if ($null -eq $PathsData -or $null -eq $PathsData.runtime) {
-        return $null
-    }
-    foreach ($rt in @($PathsData.runtime)) {
-        if ([string]::IsNullOrWhiteSpace($rt)) { continue }
-        foreach ($rel in @("bin\win64\vrpathreg.exe", "bin\win32\vrpathreg.exe", "bin\win64\vrpathreg.cmd")) {
-            $cand = Join-Path $rt $rel
-            if (Test-Path -LiteralPath $cand -PathType Leaf) {
-                return $cand
+    $raw = [IO.File]::ReadAllText($OpenVrPathsFile)
+    if ($raw -notmatch '^\s*\{') { throw "Expected a JSON object in $OpenVrPathsFile" }
+    $data = $raw | ConvertFrom-Json
+    foreach ($key in @("runtime", "config", "external_drivers")) {
+        $entries = $data.$key
+        if ($null -eq $entries) { continue }
+        if ($entries -isnot [array]) { throw "Invalid $key array in $OpenVrPathsFile" }
+        foreach ($entry in $entries) {
+            if ($entry -isnot [string] -or ($key -ne "external_drivers" -and $entry.Trim() -and
+                -not [IO.Path]::IsPathRooted($entry))) {
+                throw "Invalid $key path in $OpenVrPathsFile"
             }
         }
     }
-    return $null
+    return $data
+}
+
+function Write-JsonFile {
+    param([string]$Path, $Data)
+    $json = ConvertTo-Json -InputObject $Data -Depth 100
+    $temp = [IO.Path]::Combine([IO.Path]::GetDirectoryName($Path), [IO.Path]::GetRandomFileName())
+    try {
+        [IO.File]::WriteAllText($temp, $json, $utf8NoBom)
+        if ([IO.File]::Exists($Path)) {
+            [IO.File]::Replace($temp, $Path, [System.Management.Automation.Language.NullString]::Value)
+        } else {
+            [IO.File]::Move($temp, $Path)
+        }
+    } finally {
+        [IO.File]::Delete($temp)
+    }
 }
 
 function Get-SteamVrSettingsPath {
@@ -69,14 +98,15 @@ function Get-SteamVrSettingsPath {
     if ($null -ne $PathsData -and $null -ne $PathsData.config) {
         foreach ($cfgDir in @($PathsData.config)) {
             if ([string]::IsNullOrWhiteSpace($cfgDir)) { continue }
-            $cand = Join-Path $cfgDir "steamvr.vrsettings"
-            if (Test-Path -LiteralPath $cand -PathType Leaf) {
+            $cand = [IO.Path]::Combine($cfgDir, "steamvr.vrsettings")
+            if ([IO.File]::Exists($cand)) {
                 return $cand
             }
         }
-        $firstCfg = @($PathsData.config) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1
-        if ($firstCfg) {
-            return (Join-Path $firstCfg "steamvr.vrsettings")
+        foreach ($cfgDir in $PathsData.config) {
+            if ([IO.Directory]::Exists($cfgDir)) {
+                return [IO.Path]::Combine($cfgDir, "steamvr.vrsettings")
+            }
         }
     }
     return $null
@@ -85,7 +115,7 @@ function Get-SteamVrSettingsPath {
 function Get-ManifestDriverName {
     param([string]$Dir)
     $manifestPath = [System.IO.Path]::Combine($Dir, "driver.vrdrivermanifest")
-    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+    if (-not [IO.File]::Exists($manifestPath)) {
         return $null
     }
     try {
@@ -143,17 +173,17 @@ function Get-RegisteredDrivers {
     if ($null -ne $PathsData -and $null -ne $PathsData.runtime) {
         foreach ($rt in @($PathsData.runtime)) {
             if ([string]::IsNullOrWhiteSpace($rt)) { continue }
-            $builtinOfficial = Join-Path $rt "drivers\slimevr"
-            if (Test-Path -LiteralPath (Join-Path $builtinOfficial "driver.vrdrivermanifest") -PathType Leaf) {
+            $builtinOfficial = [IO.Path]::Combine($rt, "drivers\slimevr")
+            if ([IO.File]::Exists([IO.Path]::Combine($builtinOfficial, "driver.vrdrivermanifest"))) {
                 $officialPaths.Add($builtinOfficial)
             }
         }
     }
 
     return [PSCustomObject]@{
-        DangoPaths      = @($dangoPaths)
-        LegacyRustPaths = @($legacyRustPaths)
-        OfficialPaths   = @($officialPaths)
+        DangoPaths      = $dangoPaths.ToArray()
+        LegacyRustPaths = $legacyRustPaths.ToArray()
+        OfficialPaths   = $officialPaths.ToArray()
     }
 }
 
@@ -248,8 +278,7 @@ function Set-SteamVrDrivers {
     if ($parent -and -not (Test-Path -LiteralPath $parent -PathType Container)) {
         New-Item -ItemType Directory -Path $parent -Force | Out-Null
     }
-    $json = $obj | ConvertTo-Json -Depth 100
-    [System.IO.File]::WriteAllText($settingsPath, $json, $utf8NoBom)
+    Write-JsonFile $settingsPath $obj
 }
 
 function Get-SteamVrDriverStateDisk {
@@ -285,7 +314,6 @@ function Get-SteamVrDriverStateDisk {
 $pathsData = Get-OpenVrPathsData
 $settingsPath = Get-SteamVrSettingsPath -PathsData $pathsData
 $drivers = Get-RegisteredDrivers -PathsData $pathsData
-$vrpathreg = Find-VrPathReg -PathsData $pathsData
 
 if ($Action -eq "status") {
     $running = Test-SteamVrRunning
@@ -303,11 +331,17 @@ if ($Action -eq "status") {
     exit 0
 }
 
+if ($Action -eq "register" -and (Test-SteamVrRunning)) {
+    throw "Close SteamVR before registering the DangoFBT driver."
+}
+if (-not $settingsPath) { throw "Cannot locate SteamVR config in $OpenVrPathsFile" }
+
 if ($Action -eq "switch-official") {
     Set-SteamVrDrivers ([ordered]@{ slimevr = $true; $BundledDriverId = $false; $LegacyDriverId = $false })
     if ($drivers.OfficialPaths.Count -eq 0) {
         Write-Warning "SlimeVR driver was not detected in SteamVR config; settings were still updated."
     }
+    if ([IO.File]::Exists($pending)) { [IO.File]::Delete($pending) }
     Write-Host "Switched SteamVR settings to official 'slimevr' (enabled) and disabled '$BundledDriverId'/'$LegacyDriverId'."
     if (Test-SteamVrRunning) {
         Write-Host "Note: Restart SteamVR for driver changes to take effect."
@@ -315,55 +349,51 @@ if ($Action -eq "switch-official") {
     exit 0
 }
 
-if ($Action -eq "register" -or $Action -eq "unregister") {
-    Assert-ManagedDriverDir -Dir $DriverDir -RequireManifest ($Action -eq "register") -AllowLegacy ($Action -eq "unregister")
-    if (-not $pathsData) {
-        Write-Host "SteamVR not detected ($OpenVrPathsFile not found); skipping $Action."
-        exit 0
-    }
-    if (-not $vrpathreg) {
-        Write-Host "SteamVR vrpathreg.exe not found; skipping $Action."
-        exit 0
+if (-not $pathsData -or -not ($pathsData.runtime | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })) {
+    throw "Cannot locate an OpenVR runtime in $OpenVrPathsFile. Start SteamVR once, then close it."
+}
+
+function Set-ExternalDrivers {
+    param([string]$Target)
+    $managed = $drivers.DangoPaths + $drivers.LegacyRustPaths
+    $add = [bool]$Target
+    $expected = @(foreach ($path in $pathsData.external_drivers) {
+        if ($managed -notcontains $path) {
+            $path
+        } elseif ($Target -and $path.TrimEnd('\', '/').Replace('/', '\') -eq $Target) {
+            if ($add) { $path; $add = $false }
+        }
+    })
+    if (-not $add -and $expected.Count -eq $pathsData.external_drivers.Count) { return }
+    if ($add) { $expected += $Target }
+    $pathsData | Add-Member -NotePropertyName external_drivers -NotePropertyValue $expected -Force
+
+    Write-JsonFile $OpenVrPathsFile $pathsData
+    $actual = Get-OpenVrPathsData
+    if (-not $actual -or (ConvertTo-Json -InputObject $actual.external_drivers -Compress) -cne
+        (ConvertTo-Json -InputObject $expected -Compress)) {
+        throw "Could not update external_drivers in $OpenVrPathsFile"
     }
 }
 
 $changes = [ordered]@{ $BundledDriverId = ($Action -ne "unregister"); $LegacyDriverId = $false }
 if ($Action -eq "unregister") {
-    $targets = New-Object System.Collections.Generic.HashSet[string]([System.StringComparer]::OrdinalIgnoreCase)
-    foreach ($existing in $drivers.DangoPaths) {
-        [void]$targets.Add($existing)
-    }
-    foreach ($legacy in $drivers.LegacyRustPaths) {
-        [void]$targets.Add($legacy)
-    }
-    foreach ($t in $targets) {
-        & $vrpathreg removedriver $t
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        Write-Host "Unregistered SteamVR driver: $t"
-    }
+    Assert-ManagedDriverDir -Dir $DriverDir -RequireManifest $false -AllowLegacy $true
+    Set-ExternalDrivers
     if ($RestoreOfficial) { $changes.slimevr = $true }
 } else {
-    if ($vrpathreg -and (Test-Path -LiteralPath (Join-Path $DriverDir "driver.vrdrivermanifest") -PathType Leaf)) {
-        if ($Action -ne "register") { Assert-ManagedDriverDir -Dir $DriverDir -RequireManifest $true }
-        $resolved = (Resolve-Path -LiteralPath $DriverDir).Path.TrimEnd('\', '/')
-        $current = @($drivers.DangoPaths | Where-Object {
-            $_.TrimEnd('\', '/').Replace('/', '\') -eq $resolved.Replace('/', '\')
-        })
-        foreach ($old in ($drivers.LegacyRustPaths + $drivers.DangoPaths)) {
-            if ($current.Count -eq 1 -and $old -eq $current[0]) { continue }
-            & $vrpathreg removedriver $old
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            Write-Host "Unregistered SteamVR driver: $old"
-        }
-        if ($current.Count -ne 1) {
-            & $vrpathreg adddriver $resolved
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            Write-Host "Registered SteamVR driver: $resolved"
-        }
-    }
+    Assert-ManagedDriverDir -Dir $DriverDir -RequireManifest $true
+    $binary = Join-Path $DriverDir "bin\win64\driver_$BundledDriverId.dll"
+    if (-not [IO.File]::Exists($binary)) { throw "Missing SteamVR driver: $binary" }
+    $resolved = (Resolve-Path -LiteralPath $DriverDir).ProviderPath.TrimEnd('\', '/')
+    Set-ExternalDrivers $resolved
     if ($Action -ne "register" -or -not $KeepOfficialEnabled) { $changes.slimevr = $false }
 }
 Set-SteamVrDrivers $changes
+if ([IO.File]::Exists($pending)) { [IO.File]::Delete($pending) }
+$keep = Join-Path $driversRoot "keep"
+if ([IO.File]::Exists($keep)) { [IO.File]::Delete($keep) }
+if ($Action -ne "unregister") { Write-Host "Registered SteamVR driver: $resolved" }
 foreach ($id in $changes.Keys) {
     Write-Host "SteamVR driver '$id': $(if ($changes[$id]) { 'enabled' } else { 'disabled' })"
 }

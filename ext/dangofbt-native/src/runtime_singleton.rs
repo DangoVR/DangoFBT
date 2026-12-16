@@ -2,7 +2,7 @@
 
 use std::env;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, Once};
+use std::sync::Mutex;
 
 use dangofbt_host::{EngineHandle, HostOptions, RunningServer, StartupError};
 use serde::Serialize;
@@ -94,10 +94,6 @@ pub(crate) fn update_overlay_preferences(
 fn start_state() -> ServerState {
     match start() {
         Ok(server) => {
-            #[cfg(target_os = "linux")]
-            if let Some(installation) = crate::flatpak_driver::Installation::detect() {
-                installation.startup();
-            }
             #[cfg(target_os = "android")]
             crate::android_platform::start_foreground_service();
             #[cfg(target_os = "android")]
@@ -216,7 +212,7 @@ fn read_env_pair(
     }
 }
 
-fn env_flag_present(primary: &str, fallback: &str) -> bool {
+pub(crate) fn env_flag_present(primary: &str, fallback: &str) -> bool {
     env::var_os(primary).is_some() || env::var_os(fallback).is_some()
 }
 
@@ -306,20 +302,6 @@ fn start() -> Result<RunningServer, StartupFailure> {
     }
 
     let disable_ipc = env_flag_present("DANGOFBT_DISABLE_IPC", "SLIMEVR_DISABLE_IPC");
-    #[cfg(not(target_os = "android"))]
-    if !disable_ipc {
-        #[cfg(target_os = "linux")]
-        let is_flatpak = crate::flatpak_driver::Installation::detect().is_some();
-        #[cfg(not(target_os = "linux"))]
-        let is_flatpak = false;
-        if !is_flatpak {
-            static LEGACY_DRIVER_MIGRATED: Once = Once::new();
-            LEGACY_DRIVER_MIGRATED.call_once(|| {
-                let _ = dangofbt_host::steamvr_driver::migrate_legacy_steamvr_driver();
-            });
-        }
-    }
-
     let options = HostOptions {
         bindings_provider_auto_start: crate::steamvr_autolaunch::is_supported()
             && saved_bindings_provider_auto_start(&config_dir),

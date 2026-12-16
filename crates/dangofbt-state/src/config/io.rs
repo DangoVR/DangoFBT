@@ -63,7 +63,8 @@ pub(super) fn save_document<T>(
     atomic_replace(path, contents.as_bytes())
 }
 
-pub(super) fn atomic_replace(path: &Path, bytes: &[u8]) -> Result<(), ConfigError> {
+/// Replaces a document in an existing directory without exposing a partial write.
+pub fn atomic_replace(path: &Path, bytes: &[u8]) -> Result<(), ConfigError> {
     static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
     let (temp, mut file) = loop {
         let mut name = path.as_os_str().to_owned();

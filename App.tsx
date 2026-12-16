@@ -23,6 +23,7 @@ import {
   type UiState,
 } from "./src/store";
 import { CloseConfirmDialog, createAudioController, createResetFeedbackObserver, isWindowForeground, isWindowSurfaceVisible, readStartOnBoot, setupDesktopIntegrations, syncStartOnBoot, type DangoFbtAudioController } from "./src/desktop";
+import { DriverUpdateDialog } from "./src/desktop/DriverUpdateDialog";
 import { MainLayout } from "./src/pages/shell";
 import { HomePage, parseHomeTableColumnOrder, parseHomeTableColumnWidths, parseHomeTableSort, serializeHomeTableColumnOrder, serializeHomeTableColumnWidths, serializeHomeTableSort, type PendingWifiDevice, type TrackerDetailsLookup, type WifiDeviceDecision } from "./src/pages/home";
 import { VrModePage } from "./src/pages/vr-mode";
@@ -1635,6 +1636,9 @@ export function App(props: AppProps) {
           proportions?.refresh();
         }}
       />
+      <If when={nativeHandle !== null && supportsSteamVrOutputs(capabilities) && !startupError()}>
+        <DriverUpdateDialog t={store.t} check={() => nativeHandle!.session.steamvrDriverAction("startup")} />
+      </If>
       <If when={desktop !== null}>
         <CloseConfirmDialog
           t={store.t}

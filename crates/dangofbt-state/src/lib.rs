@@ -23,7 +23,7 @@ pub use config::{
     FALLBACK_INTERP_MIN_GAP_M, FALLBACK_INTERP_RANGE_MAX_M, FALLBACK_INTERP_RANGE_MIN_M,
     GlobalConfig, GloveConfig, JointAxesConfig, KeybindConfig, MountingMethod, OscBridgeMode,
     OscBridgeSettings, SettingsProfile, TrackerActionConfig, TrackerActionEntry,
-    TrackerActionMethod, TrackerConfig, UiSettingValue, UserProfile,
+    TrackerActionMethod, TrackerConfig, UiSettingValue, UserProfile, atomic_replace,
     validate_driver_fallback_range,
 };
 pub use legacy_import::{

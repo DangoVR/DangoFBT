@@ -14,8 +14,13 @@ const OWNER: &[u8] = b"dev.dangovr.DangoFBT\n";
 const LEGACY_OWNER: &[u8] = b"io.slimevr_rust.SlimeVR\n";
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
-/// Repairs a host-visible driver copy and changes only its managed OpenVR registrations.
-pub(super) fn reconcile(registry: &Path, source: &Path, register: bool) -> Result<(), String> {
+/// Returns true if a needed repair was deferred before the first write.
+pub(super) fn reconcile(
+    registry: &Path,
+    source: &Path,
+    register: bool,
+    defer: &dyn Fn() -> bool,
+) -> Result<bool, String> {
     let raw = fs::read(registry).map_err(|err| format!("read {}: {err}", registry.display()))?;
     let mut paths: Value = serde_json::from_slice(&raw)
         .map_err(|err| format!("invalid OpenVR paths {}: {err}", registry.display()))?;
@@ -55,8 +60,8 @@ pub(super) fn reconcile(registry: &Path, source: &Path, register: bool) -> Resul
         .to_str()
         .ok_or_else(|| format!("driver path is not UTF-8: {}", destination.display()))?;
 
-    if register {
-        synchronize(source, &destination)?;
+    if register && synchronize(source, &destination, defer)? {
+        return Ok(true);
     }
 
     let mut changed = false;
@@ -88,6 +93,9 @@ pub(super) fn reconcile(registry: &Path, source: &Path, register: bool) -> Resul
         changed = true;
     }
     if changed {
+        if defer() {
+            return Ok(true);
+        }
         let json = serde_json::to_vec_pretty(&paths)
             .map_err(|err| format!("serialize {}: {err}", registry.display()))?;
         let permissions = fs::metadata(registry)
@@ -99,12 +107,12 @@ pub(super) fn reconcile(registry: &Path, source: &Path, register: bool) -> Resul
         })?;
     }
     if register {
-        cleanup_legacy_flatpak_driver_dir(&legacy_destination);
+        cleanup_legacy_flatpak_driver_dir(&legacy_destination, defer);
     }
-    Ok(())
+    Ok(false)
 }
 
-fn cleanup_legacy_flatpak_driver_dir(legacy_destination: &Path) {
+fn cleanup_legacy_flatpak_driver_dir(legacy_destination: &Path, defer: &dyn Fn() -> bool) {
     let Ok(meta) = fs::symlink_metadata(legacy_destination) else {
         return;
     };
@@ -115,7 +123,8 @@ fn cleanup_legacy_flatpak_driver_dir(legacy_destination: &Path) {
     if matches!(
         read_optional(&legacy_owner_path),
         Ok(Some(bytes)) if bytes == LEGACY_OWNER
-    ) {
+    ) && !defer()
+    {
         let _ = fs::remove_dir_all(legacy_destination);
     }
 }
@@ -138,7 +147,11 @@ fn is_managed(path: &str, destination: &Path, legacy_destination: &Path) -> bool
                 .any(|component| component.as_os_str() == "io.slimevr_rust.SlimeVR"))
 }
 
-fn synchronize(source: &Path, destination: &Path) -> Result<(), String> {
+fn synchronize(
+    source: &Path,
+    destination: &Path,
+    defer: &dyn Fn() -> bool,
+) -> Result<bool, String> {
     let manifest = source.join(MANIFEST);
     let raw = fs::read(&manifest).map_err(|err| format!("read {}: {err}", manifest.display()))?;
     let value: Value = serde_json::from_slice(&raw)
@@ -165,9 +178,14 @@ fn synchronize(source: &Path, destination: &Path) -> Result<(), String> {
     {
         return Err(format!("driver library required: {}", library.display()));
     }
-    prepare_destination(destination)?;
+    validate_destination(destination)?;
     let owner_path = destination.join(OWNER_FILE);
     if read_optional(&owner_path)?.as_deref() != Some(OWNER) {
+        if defer() {
+            return Ok(true);
+        }
+        fs::create_dir_all(destination)
+            .map_err(|err| format!("create {}: {err}", destination.display()))?;
         let permissions = fs::metadata(&manifest)
             .map_err(|err| format!("inspect {}: {err}", manifest.display()))?
             .permissions();
@@ -177,12 +195,14 @@ fn synchronize(source: &Path, destination: &Path) -> Result<(), String> {
         })?;
     }
     for name in [MANIFEST, "bin", "resources"] {
-        synchronize_tree(&source.join(name), &destination.join(name))?;
+        if synchronize_tree(&source.join(name), &destination.join(name), defer)? {
+            return Ok(true);
+        }
     }
-    Ok(())
+    Ok(false)
 }
 
-fn prepare_destination(destination: &Path) -> Result<(), String> {
+fn validate_destination(destination: &Path) -> Result<(), String> {
     match fs::metadata(destination) {
         Ok(metadata) if metadata.is_dir() => {}
         Ok(_) => {
@@ -191,10 +211,7 @@ fn prepare_destination(destination: &Path) -> Result<(), String> {
                 destination.display()
             ));
         }
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            return fs::create_dir_all(destination)
-                .map_err(|err| format!("create {}: {err}", destination.display()));
-        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(err) => return Err(format!("inspect {}: {err}", destination.display())),
     }
     let manifest = destination.join(MANIFEST);
@@ -238,19 +255,30 @@ fn read_optional(path: &Path) -> Result<Option<Vec<u8>>, String> {
     }
 }
 
-fn synchronize_tree(source: &Path, destination: &Path) -> Result<(), String> {
+fn synchronize_tree(
+    source: &Path,
+    destination: &Path,
+    defer: &dyn Fn() -> bool,
+) -> Result<bool, String> {
     let metadata =
         fs::metadata(source).map_err(|err| format!("inspect {}: {err}", source.display()))?;
     if metadata.is_dir() {
-        fs::create_dir_all(destination)
-            .map_err(|err| format!("create {}: {err}", destination.display()))?;
+        if !destination.is_dir() {
+            if defer() {
+                return Ok(true);
+            }
+            fs::create_dir_all(destination)
+                .map_err(|err| format!("create {}: {err}", destination.display()))?;
+        }
         for entry in
             fs::read_dir(source).map_err(|err| format!("read {}: {err}", source.display()))?
         {
             let entry = entry.map_err(|err| format!("read {}: {err}", source.display()))?;
-            synchronize_tree(&entry.path(), &destination.join(entry.file_name()))?;
+            if synchronize_tree(&entry.path(), &destination.join(entry.file_name()), defer)? {
+                return Ok(true);
+            }
         }
-        return Ok(());
+        return Ok(false);
     }
     if !metadata.is_file() {
         return Err(format!("driver file required: {}", source.display()));
@@ -274,11 +302,14 @@ fn synchronize_tree(source: &Path, destination: &Path) -> Result<(), String> {
                     )
                 })?
             {
-                return Ok(());
+                return Ok(false);
             }
         }
         Err(err) if err.kind() == io::ErrorKind::NotFound => {}
         Err(err) => return Err(format!("read {}: {err}", destination.display())),
+    }
+    if defer() {
+        return Ok(true);
     }
     input
         .rewind()
@@ -291,7 +322,8 @@ fn synchronize_tree(source: &Path, destination: &Path) -> Result<(), String> {
                 destination.display()
             )
         })
-    })
+    })?;
+    Ok(false)
 }
 
 fn files_equal(left: &mut File, right: &mut File) -> io::Result<bool> {
@@ -423,7 +455,7 @@ mod tests {
         }
 
         fn register(&self) {
-            reconcile(&self.registry, &self.source, true).unwrap();
+            reconcile(&self.registry, &self.source, true, &|| false).unwrap();
         }
     }
 
@@ -450,7 +482,7 @@ mod tests {
             app
         };
         let app = discover();
-        app.startup();
+        assert!(app.startup_with(|| false).is_err());
         let (paths, status) = app.inspect();
         assert_eq!(
             paths.bundled_registered_paths,
@@ -465,10 +497,29 @@ mod tests {
         );
         assert_eq!(fs::read(&other).unwrap(), b"invalid");
         fs::write(&other, br#"{"runtime":["/steam"]}"#).unwrap();
-        discover().startup();
+        assert!(discover().startup_with(|| true).unwrap());
+        assert!(!steam.join(DRIVER_NAME).exists());
+        assert_eq!(fs::read(&other).unwrap(), br#"{"runtime":["/steam"]}"#);
+        assert!(!discover().startup_with(|| false).unwrap());
         assert_eq!(app.inspect().0.bundled_registered_paths.len(), 2);
+        assert!(
+            !discover()
+                .startup_with(|| panic!("already current"))
+                .unwrap()
+        );
+
+        let library = "bin/linux64/driver_dangofbt.so";
+        fs::write(fx.source.join(library), b"new driver image").unwrap();
+        assert!(discover().startup_with(|| true).unwrap());
+        for dir in [&fx.destination, &steam.join(DRIVER_NAME)] {
+            assert_eq!(fs::read(dir.join(library)).unwrap(), b"old driver image");
+        }
+        assert!(!discover().startup_with(|| false).unwrap());
+        for dir in [&fx.destination, &steam.join(DRIVER_NAME)] {
+            assert_eq!(fs::read(dir.join(library)).unwrap(), b"new driver image");
+        }
         app.set_registered(false).unwrap();
-        discover().startup();
+        assert!(!discover().startup_with(|| panic!("opted out")).unwrap());
         let (paths, status) = app.inspect();
         assert!(paths.bundled_registered_paths.is_empty());
         assert_eq!(status["possibleConflict"], false);
@@ -478,9 +529,36 @@ mod tests {
         );
         app.set_registered(true).unwrap();
         fs::remove_file(steam.join(DRIVER_NAME).join(MANIFEST)).unwrap();
-        discover().startup();
+        assert!(!discover().startup_with(|| false).unwrap());
         assert_eq!(app.inspect().0.bundled_registered_paths.len(), 2);
     }
+
+    #[test]
+    fn defers_registry_only_and_missing_file_repairs_while_running() {
+        let fx = Fixture::new();
+        let original = fs::read(&fx.registry).unwrap();
+        fx.register();
+        let defer = || reconcile(&fx.registry, &fx.source, true, &|| true).unwrap();
+
+        fs::write(&fx.registry, &original).unwrap();
+        assert!(defer());
+        assert_eq!(fs::read(&fx.registry).unwrap(), original);
+        fx.register();
+
+        let owner = fx.destination.join(OWNER_FILE);
+        fs::remove_file(&owner).unwrap();
+        assert!(defer());
+        assert!(!owner.exists());
+        fx.register();
+
+        let icons = fx.destination.join("resources/icons");
+        fs::remove_dir_all(&icons).unwrap();
+        assert!(defer());
+        assert!(!icons.exists());
+        fx.register();
+        assert!(!defer());
+    }
+
     #[test]
     fn registers_full_driver_beside_registry_and_preserves_other_settings() {
         let fixture = Fixture::new();
@@ -520,7 +598,7 @@ mod tests {
                 value["external_drivers"] = Value::Null;
             }
             fixture.write_registry(value.clone());
-            reconcile(&fixture.registry, &fixture.source, false).unwrap();
+            reconcile(&fixture.registry, &fixture.source, false, &|| false).unwrap();
             assert_eq!(fixture.read_registry(), value);
             fixture.register();
             value["external_drivers"] = json!([fixture.destination]);
@@ -570,7 +648,7 @@ mod tests {
         fixture.write_registry(value);
         fs::remove_dir_all(&fixture.source).unwrap();
         fs::write(fixture.destination.join("user-data"), b"keep me").unwrap();
-        reconcile(&fixture.registry, &fixture.source, false).unwrap();
+        reconcile(&fixture.registry, &fixture.source, false, &|| false).unwrap();
         assert_eq!(
             fixture.read_registry()["external_drivers"],
             json!(["/opt/slimevr", "/opt/another-driver"]),
@@ -605,7 +683,8 @@ mod tests {
             let fixture = Fixture::new();
             fs::write(&fixture.registry, raw).unwrap();
             for register in [true, false] {
-                let error = reconcile(&fixture.registry, &fixture.source, register).unwrap_err();
+                let error =
+                    reconcile(&fixture.registry, &fixture.source, register, &|| false).unwrap_err();
                 assert!(
                     error.contains(fixture.registry.to_str().unwrap()),
                     "{error}"
@@ -634,7 +713,7 @@ mod tests {
                 fs::write(fixture.destination.join(MANIFEST), raw).unwrap();
             }
             let original = fs::read(&fixture.registry).unwrap();
-            let error = reconcile(&fixture.registry, &fixture.source, true).unwrap_err();
+            let error = reconcile(&fixture.registry, &fixture.source, true, &|| false).unwrap_err();
             assert!(
                 error.contains(fixture.destination.to_str().unwrap()),
                 "{error}"
@@ -668,7 +747,7 @@ mod tests {
             br#"{"name":"another_driver"}"#,
         )
         .unwrap();
-        let error = reconcile(&fixture.registry, &fixture.source, true).unwrap_err();
+        let error = reconcile(&fixture.registry, &fixture.source, true, &|| false).unwrap_err();
         assert!(error.contains("another_driver"), "{error}");
         assert_eq!(
             fs::read(fixture.destination.join(MANIFEST)).unwrap(),
@@ -690,7 +769,7 @@ mod tests {
                 path
             };
             let original = fs::read(&fixture.registry).unwrap();
-            let error = reconcile(&fixture.registry, &fixture.source, true).unwrap_err();
+            let error = reconcile(&fixture.registry, &fixture.source, true, &|| false).unwrap_err();
             assert!(error.contains(path.to_str().unwrap()), "{error}");
             assert_eq!(fs::read(&fixture.registry).unwrap(), original);
             assert!(!fixture.destination.exists());
@@ -707,7 +786,7 @@ mod tests {
         )
         .unwrap();
         let original = fs::read(&fixture.registry).unwrap();
-        let error = reconcile(&fixture.registry, &fixture.source, true).unwrap_err();
+        let error = reconcile(&fixture.registry, &fixture.source, true, &|| false).unwrap_err();
         assert!(
             error.contains(
                 fixture

@@ -53,7 +53,7 @@ case "$action" in
     ;;
 esac
 
-openvrpaths="${XDG_CONFIG_HOME:-$HOME/.config}/openvr/openvrpaths.vrpath"
+openvrpaths="${VR_PATHREG_OVERRIDE:-${XDG_CONFIG_HOME:-$HOME/.config}/openvr/openvrpaths.vrpath}"
 
 read_driver_info() {
   python3 - "$openvrpaths" "$BUNDLED_ID" "$LEGACY_ID" <<'PY'
@@ -281,12 +281,12 @@ if [ "$action" = "register" ] || [ "$action" = "unregister" ]; then
     assert_managed_dir "$driver_dir" 0 1
   fi
   if [ "$found" != "1" ]; then
-    echo "SteamVR not detected ($openvrpaths not found); skipping $action."
-    exit 0
+    echo "Start SteamVR once to create $openvrpaths, then retry $action." >&2
+    exit 1
   fi
   if [ -z "$vrpathreg" ] || [ ! -x "$vrpathreg" ]; then
-    echo "SteamVR vrpathreg not found; skipping $action."
-    exit 0
+    echo "SteamVR vrpathreg not found via $openvrpaths." >&2
+    exit 1
   fi
 fi
 

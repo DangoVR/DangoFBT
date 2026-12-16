@@ -2,6 +2,7 @@
 
 mod registry;
 
+use std::cell::LazyCell;
 use std::env;
 use std::fs;
 use std::io::ErrorKind;
@@ -10,7 +11,8 @@ use std::sync::Mutex;
 
 use dangofbt_host::steamvr_driver::{SteamVrDriverPathsReport, manifest_driver_name};
 use dangofbt_host::steamvr_status::{
-    BUNDLED_DRIVER_ID, LEGACY_BUNDLED_DRIVER_ID, UPSTREAM_DRIVER_ID,
+    BUNDLED_DRIVER_ID, LEGACY_BUNDLED_DRIVER_ID, UPSTREAM_DRIVER_ID, fetch_steamvr_drivers,
+    is_steamvr_process_running,
 };
 use serde_json::{Value, json};
 
@@ -54,12 +56,16 @@ impl Installation {
         }
     }
 
-    pub(crate) fn startup(&self) {
-        if !self.opt_out.exists()
-            && let Err(error) = self.apply(true)
-        {
-            eprintln!("SteamVR driver: {error}");
+    pub(crate) fn startup(&self) -> Result<bool, String> {
+        self.startup_with(|| is_steamvr_process_running() || fetch_steamvr_drivers().is_ok())
+    }
+
+    fn startup_with(&self, running: impl FnOnce() -> bool) -> Result<bool, String> {
+        if self.files.is_empty() || self.opt_out.exists() {
+            return Ok(false);
         }
+        let running = LazyCell::new(running);
+        self.apply(true, &|| *running)
     }
 
     pub(crate) fn set_registered(&self, register: bool) -> Result<(), String> {
@@ -76,19 +82,24 @@ impl Installation {
             fs::write(&self.opt_out, b"")
                 .map_err(|error| format!("{}: {error}", self.opt_out.display()))?;
         }
-        self.apply(register)
+        self.apply(register, &|| false).map(|_| ())
     }
 
-    fn apply(&self, register: bool) -> Result<(), String> {
+    fn apply(&self, register: bool, defer: &dyn Fn() -> bool) -> Result<bool, String> {
         let mut errors = Vec::new();
+        let mut deferred = false;
         for file in &self.files {
-            if let Err(error) = registry::reconcile(file, &self.source, register) {
-                errors.push(error);
+            match registry::reconcile(file, &self.source, register, defer) {
+                Ok(pending) => deferred |= pending,
+                Err(error) => errors.push(error),
             }
         }
         let error = (!errors.is_empty()).then(|| errors.join("\n"));
         *LAST_ERROR.lock().expect("SteamVR registration status") = error.clone();
-        error.map_or(Ok(()), Err)
+        if deferred {
+            return Ok(true);
+        }
+        error.map_or(Ok(false), Err)
     }
 
     pub(crate) fn inspect(&self) -> (SteamVrDriverPathsReport, Value) {
