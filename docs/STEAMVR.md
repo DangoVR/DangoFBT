@@ -21,7 +21,7 @@ Aim either controller at **Cancel** and release the trigger to stop. If the meas
 
 Start SteamVR and open DangoFBT. Under **Settings → Resets**, choose **Step mounting → Guided**. Clear space for a step, do a full reset and start mounting calibration. Keep facing forward. The text follows the headset, so you can close the dashboard and minimize DangoFBT. Wait for the movement cue before moving. Guided instructions explain each motion and how to check the result.
 
-For step mounting, only Guided opens the panel. Its instructions sit below eye level so you can see where to step. The 3D example plays once and holds a key pose. With Windows animations off, it shows that pose immediately. No controller input is needed to follow the instructions.
+For step mounting, only Guided opens the panel. The left third shows the 3D example and the right side shows instructions in the app language selected when calibration starts. The example plays once and holds a key pose. With Windows animations off, it shows that pose immediately. No controller input is needed to follow the instructions.
 
 Point either controller at a button. Press and release the trigger while the same button is highlighted. Moving off the button cancels the press. The game can also receive the trigger, so use the controls when it is safe to do so.
 
