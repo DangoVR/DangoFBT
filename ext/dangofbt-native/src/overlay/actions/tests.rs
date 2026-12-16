@@ -29,6 +29,7 @@ fn completed() -> (Session, CalibrationStatusSnapshot) {
         step_has_trackers: true,
         driver_connected: true,
         tracked_physical_bones: 0,
+        routing_bones: 0,
         last_tap_setup: None,
         autobone: Default::default(),
     };

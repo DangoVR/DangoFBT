@@ -201,6 +201,8 @@ pub struct CalibrationStatusSnapshot {
     pub driver_connected: bool,
     /// Active, assigned UDP/HID trackers, indexed by `Bone::index()`.
     pub tracked_physical_bones: u64,
+    /// Physical and fallback bones eligible for automatic routing, frozen during tracking pause.
+    pub routing_bones: u64,
     /// Monotonic tap/button setup-mode event `(seq, tracker_key)`.
     pub last_tap_setup: Option<(u64, dangofbt_domain::TrackerKey)>,
     pub autobone: AutoBoneStatusSnapshot,

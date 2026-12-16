@@ -100,6 +100,9 @@ impl World {
         if self.paused == paused {
             return Ok(Change::None);
         }
+        if paused {
+            self.telemetry.paused_routing_bones = self.routing_bones();
+        }
         self.paused = paused;
         solver.set_paused(paused);
         if paused {
@@ -107,6 +110,7 @@ impl World {
             self.glove.cancel();
             self.invalidate_autobone(AutoBoneFailure::InterruptedByPause, true, sink);
         } else {
+            self.topology_dirty = true;
             solver.reset_filters();
             for bone in Bone::ALL {
                 if !matches!(bone, Bone::Head | Bone::Neck) {

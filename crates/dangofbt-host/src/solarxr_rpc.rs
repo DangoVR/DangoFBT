@@ -513,7 +513,7 @@ impl OwnedBoneRouting {
         let vmc_active = vmc_enabled
             && vmc_status.output_error.is_none()
             && (vmc_status.output_state == "active" || vmc_status.output_address.is_some());
-        let tracked = engine.calibration_status().tracked_physical_bones;
+        let tracked = engine.calibration_status().routing_bones;
         let route_masks = settings.effective_routes(tracked, driver_active, vrc_active, vmc_active);
         Self {
             automatic: settings.automatic_routing(),
@@ -1497,7 +1497,7 @@ impl DriverPeer {
         let routing_key = (
             engine.persisted_generation(),
             overview_rev,
-            engine.calibration_status().tracked_physical_bones,
+            engine.calibration_status().routing_bones,
             settings.settings().vrchat_osc_enabled() && engine.vrchat_osc_output().is_some(),
         );
         let routing_changed = if self.last_routing_key != Some(routing_key) {
@@ -3413,6 +3413,62 @@ mod tests {
         }
         set("driverTrackerOutput", true);
         assert!(hip_active(&peer.poll_outgoing(&engine)));
+        drop(peer);
+        server.shutdown().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn driver_routing_defers_a_new_physical_hip_until_resume() {
+        let (dir, server) = routing_server();
+        let engine = server.handle();
+        let apply = |command| engine.submit(command).unwrap().wait_blocking().unwrap();
+        let mut peer = DriverPeer::with_registry_and_extensions(
+            server.mint_ingress(dangofbt_domain::TransportOrigin::Driver),
+            Arc::new(DriverRegistry::new()),
+            true,
+        );
+        let request = handshake("SteamVR", DriverExtensions::NONE);
+        peer.handle_incoming(&request, &engine, |_| false);
+        apply(Command::SetPauseTracking(true));
+        let hid = server.mint_ingress(dangofbt_domain::TransportOrigin::HidV3);
+        hid.push_lifecycle(IngressEvent::TrackerRegistered {
+            channel: LiveChannel {
+                session: hid.open_session().unwrap(),
+                channel: ChannelIndex(1),
+            },
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::HidRadioV3 {
+                hardware_id: [1; 8],
+            }),
+            meta: TrackerHardwareMeta::default(),
+        })
+        .unwrap();
+        let wait_until = |ready: &dyn Fn() -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while !ready() {
+                assert!(Instant::now() < deadline, "routing snapshot did not update");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        wait_until(&|| !engine.overview_snapshot().trackers.is_empty());
+        let overview = engine.overview_snapshot();
+        apply(Command::AssignTracker {
+            tracker: overview.trackers[0].key,
+            epoch: overview.profile_epoch,
+            bone: Some(Bone::Hip),
+        });
+        wait_until(&|| engine.calibration_status().tracked_physical_bones != 0);
+        let hip_active = |peer: &mut DriverPeer| {
+            let bytes = peer.poll_outgoing(&engine);
+            let routing = solarxr::decode_bone_routing_responses(&bytes).unwrap();
+            routing[0].routes.iter().any(|(bone, outputs)| {
+                *bone == Bone::Hip && outputs.contains(&RoutingOutput::Driver)
+            })
+        };
+        assert!(!hip_active(&mut peer));
+        apply(Command::SetPauseTracking(false));
+        wait_until(&|| engine.calibration_status().routing_bones != 0);
+        assert!(hip_active(&mut peer));
         drop(peer);
         server.shutdown().unwrap();
         let _ = std::fs::remove_dir_all(&dir);

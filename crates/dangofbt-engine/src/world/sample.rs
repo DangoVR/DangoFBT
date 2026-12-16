@@ -1342,11 +1342,20 @@ impl World {
             step_has_trackers: self.step_has_trackers(self.last_engine_at),
             driver_connected: self.connected(TransportOrigin::Driver),
             tracked_physical_bones: self.telemetry.tracked_physical_bones,
+            routing_bones: self.routing_bones(),
             last_tap_setup: self.calibration.tap_detector.last_setup_tap(),
             autobone: self.autobone.autobone.snapshot(
                 self.autobone.autobone_worker_available,
                 self.autobone_readiness(self.last_engine_at),
             ),
+        }
+    }
+
+    pub(super) fn routing_bones(&self) -> u64 {
+        if self.paused {
+            self.telemetry.paused_routing_bones
+        } else {
+            self.telemetry.tracked_physical_bones | self.telemetry.fallback_physical_bones
         }
     }
 
@@ -1356,15 +1365,9 @@ impl World {
         }
         let driver_active =
             self.profiles.settings.driver_enabled() && self.connected(TransportOrigin::Driver);
-        let routing_bones = self.telemetry.tracked_physical_bones
-            | if self.profiles.settings.fallback_tracking() {
-                self.telemetry.fallback_physical_bones
-            } else {
-                0
-            };
         // The host can also explicitly start OSC bridges independently of the profile.
         let mut routes = self.profiles.settings.effective_routes(
-            routing_bones,
+            self.routing_bones(),
             driver_active,
             self.profiles.settings.vrchat_osc_enabled()
                 || self.connected(TransportOrigin::VrChatOsc),

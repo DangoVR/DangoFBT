@@ -1054,6 +1054,11 @@ fn fallback_routing_persists_torso_and_legs_only_excluding_arms_and_sole_tracker
         0
     );
 
+    let status = core.calibration_status();
+    let thigh = 1 << Bone::LeftUpperLeg.index();
+    assert_eq!(status.tracked_physical_bones & thigh, 0);
+    assert_ne!(status.routing_bones & thigh, 0);
+
     // Turning fallbackTracking off drops the fallback route immediately.
     admit(
         &mut ring,
@@ -1068,6 +1073,7 @@ fn fallback_routing_persists_torso_and_legs_only_excluding_arms_and_sole_tracker
     );
     core.advance(ring.seal(ms(6_100)), &mut out);
     let ov_off = core.project_overview();
+    assert_eq!(core.calibration_status().routing_bones & thigh, 0);
     assert!(
         !ov_off
             .trackers

@@ -658,7 +658,7 @@ impl DangoFbtEngineSession {
             .engine()
             .map(|engine| {
                 let cal = engine.calibration_status();
-                (cal.tracked_physical_bones, cal.driver_connected)
+                (cal.routing_bones, cal.driver_connected)
             })
             .unwrap_or((0, false));
         let routing = Self::engine_routing_json(&snapshot, tracked_bones, driver_connected);

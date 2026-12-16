@@ -293,6 +293,111 @@ fn physical_shin_routes_a_foot_to_the_highest_priority_connected_output() {
 }
 
 #[test]
+fn pause_freezes_automatic_routing_across_disconnect_swap_and_reconnect() {
+    let mut rig = Rig::new();
+    let left = channel(1, 0);
+    let right = channel(2, 0);
+    let reconnected = channel(3, 0);
+    let id = |n| HardwareTrackerId::HidRadio {
+        wireless_addr: [n; 6],
+    };
+    rig.advance(
+        0,
+        [
+            open(left, TransportOrigin::HidV3),
+            registered(left, id(1), None),
+            open(right, TransportOrigin::HidV3),
+            registered(right, id(2), None),
+            open(channel(4, 0), TransportOrigin::Driver),
+        ],
+    );
+    let overview = rig.core.project_overview();
+    let epoch = overview.profile_epoch;
+    let tracker = overview.trackers[0].key;
+    let other = overview.trackers[1].key;
+    let bone = Bone::LeftLowerLeg;
+    let other_bone = Bone::RightLowerLeg;
+    let assign = |tracker, bone| Command::AssignTracker {
+        tracker,
+        epoch,
+        bone: Some(bone),
+    };
+    rig.advance(
+        2,
+        [
+            command(1, assign(tracker, bone)),
+            command(2, assign(other, other_bone)),
+            sample(left, 2, 0.1),
+            sample(right, 2, 0.2),
+            close(right),
+            command(3, flag("vrcEnabled", true)),
+            command(4, flag("vmcEnabled", true)),
+            command(5, Command::SetPauseTracking(true)),
+        ],
+    );
+    let feet = |rig: &Rig| [rig.route(Bone::LeftFoot), rig.route(Bone::RightFoot)];
+    let frozen = [ROUTE_DRIVER | ROUTE_VMC, ROUTE_VMC];
+    assert_eq!(feet(&rig), frozen);
+    rig.advance(
+        4,
+        [command(
+            6,
+            Command::SwapTrackerAssignments {
+                tracker,
+                bone,
+                other,
+                other_bone,
+                epoch,
+            },
+        )],
+    );
+    let status = rig.core.calibration_status();
+    assert_eq!(status.tracked_physical_bones, 1 << other_bone.index());
+    assert_eq!(status.routing_bones, 1 << bone.index());
+    assert_eq!(feet(&rig), frozen);
+    rig.advance(
+        6,
+        [close(left), command(7, Command::SetPauseTracking(true))],
+    );
+    assert_eq!(rig.core.calibration_status().tracked_physical_bones, 0);
+    assert_eq!(feet(&rig), frozen);
+    rig.advance(
+        8,
+        [
+            open(reconnected, TransportOrigin::HidV3),
+            registered(reconnected, id(1), None),
+            sample(reconnected, 8, 0.3),
+            command(8, flag("driverTrackerOutput", false)),
+        ],
+    );
+    assert_eq!(feet(&rig), [ROUTE_VRCHAT | ROUTE_VMC, ROUTE_VMC]);
+    rig.advance(
+        10,
+        [
+            command(9, flag("automaticRouting", false)),
+            command(
+                10,
+                Command::SetBoneRouting {
+                    bones: Box::new([Bone::RightFoot]),
+                    output: RoutingOutput::VrChat,
+                    enabled: true,
+                    epoch,
+                },
+            ),
+        ],
+    );
+    assert_eq!(feet(&rig), [ROUTE_VMC, ROUTE_VRCHAT | ROUTE_VMC]);
+    rig.advance(12, [command(11, flag("automaticRouting", true))]);
+    assert_eq!(feet(&rig), [ROUTE_VRCHAT | ROUTE_VMC, ROUTE_VMC]);
+    rig.advance(14, [command(12, Command::SetPauseTracking(false))]);
+    assert_eq!(
+        rig.core.calibration_status().routing_bones,
+        1 << other_bone.index()
+    );
+    assert_eq!(feet(&rig), [ROUTE_VMC, ROUTE_VRCHAT | ROUTE_VMC]);
+}
+
+#[test]
 fn switching_tracker_destination_keeps_driver_input_and_manual_picks() {
     let mut rig = Rig::new();
     let settings = SettingsProfile::from_json(

@@ -120,6 +120,7 @@ struct TelemetryState {
     active_inputs: u64,
     tracked_physical_bones: u64,
     fallback_physical_bones: u64,
+    paused_routing_bones: u64,
     connection_health: ConnectionHealthTracker,
     drift_estimators: BTreeMap<TrackerKey, DriftEstimator>,
     last_warmup_eval_at: Option<MonoTime>,
