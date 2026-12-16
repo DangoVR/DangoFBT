@@ -10,6 +10,8 @@ Choose a controller and edit its bindings. You can assign yaw reset, full reset,
 
 If DangoFBT is missing, open **Settings → Maintenance → SteamVR controller shortcuts** in DangoFBT. Turn on **Enable automatically with SteamVR** or expand **Advanced diagnostics** to check the status and start or restart the shortcut service.
 
+After three consecutive failures, automatic retries stop. Check **Advanced diagnostics** for the error, then select **Restart** or restart SteamVR. If OpenVR stops responding, DangoFBT keeps tracking but waits for the old session to finish before allowing another connection. If it stays blocked, restart DangoFBT. See **Settings → Logs** for the error history.
+
 ## Open the VR menu on Windows
 
 With DangoFBT running, open the SteamVR dashboard and select the **DangoFBT** tab. To bring up the same controls in a game, select **DangoFBT VR** in **Manage Controller Bindings** and bind **Show or hide the DangoFBT menu**. Choose a free button. The menu has no default shortcut.
@@ -159,6 +161,10 @@ Only Windows and Linux builds include the OpenVR input library and controller re
 The host watches for `vrserver` and opens a background OpenVR session on a dedicated thread. It registers the **DangoFBT** name and logo and identifies the desktop process under `dev.dangovr.dangofbt.bindings-provider`. This key keeps existing bindings separate from the desktop startup registration (`dev.dangovr.dangofbt.server`). The startup setting reuses the live OpenVR connection or opens a temporary utility session.
 
 The input thread polls at about 30 Hz. Each active rising edge submits one engine command. Mounting calibration follows the configured method; feet-only calibration targets the left and right feet. Pause/resume reads the engine’s current pause state. Quitting SteamVR releases the session; the next SteamVR process gets fresh action handles. The tracker driver still uses the desktop IPC listener.
+
+Desktop OpenVR calls stay on the input thread or, when no input session exists, a temporary utility thread. Live startup changes wait up to two seconds for a reply. If SteamVR reports an error or does not reply, check the setting in SteamVR before trying again. DangoFBT does not overwrite the startup setting on disk after a failed live request.
+
+The host checks for stalled initialization after 40 seconds and stalled input after five seconds. Stopping waits up to 250 ms for the worker. A native crash inside the OpenVR library can still terminate the desktop process.
 
 ## Tracker driver: Rust core with a thin C++ ABI boundary
 
