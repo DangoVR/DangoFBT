@@ -40,7 +40,7 @@ DangoFBT/
     ├── dangofbt-engine/           # Deterministic Sans-I/O `TrackingCore`, replay journal and 3-slot `PosePool` (`#![forbid(unsafe_code)]`)
     ├── dangofbt-protocol/         # Sans-I/O codecs: UDP 6969, HID v2/v3, SolarXR FlatBuffers, OSC/OSCQuery, VMC/VRM, BVH
     ├── dangofbt-host/             # Runtime threads, pose publication, HID/serial and network I/O, CLI
-    ├── dangofbt-bindings-provider/ # SteamVR input helper
+    ├── dangofbt-bindings-provider/ # In-process OpenVR input library
     ├── dangofbt-openvr-driver/    # OpenVR tracker driver and C++ ABI adapter
     ├── dangofbt-overlay/          # SteamVR calibration panel
     └── dangofbt-viewport/         # Custom `wgpu = "30"` + `gltf` rigid-mesh/line renderer & camera (`#![forbid(unsafe_code)]`)
@@ -89,7 +89,7 @@ DangoFBT/
 - A render failure triggers a bounded software projection immediately. Hosts that never report a GPU result get the same fallback after 1.5 seconds of nonzero layout. A GPU frame supersedes the projection, which shares the same input, pose and IMU data.
 
 ### 3.3 Localization & Persistence Compatibility
-- **Fluent `.ftl` in Rust**: `ext/dangofbt-native` parses `assets/i18n/*/translation.ftl` (30 locales + optional `override.ftl`), injecting runtime brand terms (`-app-name = DangoFBT`, `-bundled-driver-name = dangofbt`, `-bindings-provider-name = dangofbt-bindings-provider`) and returning structured `UiLocaleSpan[]` so plural rules, selectors, `.label`/`.placeholder` attributes, and `<docs>` rich links work identically without duplicating FTL parsers in QuickJS.
+- **Fluent `.ftl` in Rust**: `ext/dangofbt-native` parses `assets/i18n/*/translation.ftl` (30 locales + optional `override.ftl`), injecting runtime brand terms (`-app-name = DangoFBT`, `-bundled-driver-name = dangofbt`) and returning structured `UiLocaleSpan[]` so plural rules, selectors, `.label`/`.placeholder` attributes, and `<docs>` rich links work identically without duplicating FTL parsers in QuickJS.
 - **Persistence & Upgrade Migration**: The app stores versioned split JSON under `<config_root>/dangofbt` (automatically and non-destructively copying existing legacy `slimevr-rust` config on first launch via `config_migration.rs`) and supports explicit atomic import of SlimeVR classic `vrconfig.yml` (`modelVersion >= 14`) and v22 directories into both the running engine and disk store with rollback on failure. Writes coalesce adjacent same-profile snapshots in `SaveQueue` and use per-document atomic replacement with `500 ms` debounce and a `2 s` max dirty window.
 - **Step mounting**: The engine pairs each device’s acceleration with its attitude at observation time. The solver keeps provisional results in one attempt, then checks device identity and alignment at application. `StepProgress` carries instructions and per-bone outcomes to both the page and the quick-reset modal. The recorded motion never crosses QuickJS. The calibration guide describes the independent heading and bone-length measurements.
 - **Local AutoBone (`AutoBone` optimizer)**: Runs locally via `ext/dangofbt-native` and NSH UI (`BodyProportionsAutoPage`), backed by `dangofbt_solver::autobone` and `dangofbt-host`'s persistent worker, and is also exposed over SolarXR WebSocket RPC (`AutoBoneProcessRequest` / `AutoBoneApplyRequest` / `AutoBoneCancelRecordingRequest` / `AutoBoneEpochResponse`).

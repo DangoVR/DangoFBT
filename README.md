@@ -15,7 +15,7 @@ An open-source full-body VR tracking server inspired by [`SlimeVR/SlimeVR-Server
 - **Single-process desktop & mobile app**: NSH views talk in-process to `dangofbt-host` through `ext/dangofbt-native`. Windows and Linux are primary desktop targets; macOS builds, tests, and packages on Apple silicon; `scripts/package-android.ps1` builds an Android APK (`dev.dangovr.dangofbt`) for `arm64-v8a` and `x86_64`.
 - **Rust tracking and device I/O**: Wi-Fi UDP (`6969`), discovery (`35903`), SlimeNRF USB HID (`0x1209:0x7690`/`0x7692`, v2/v3), serial console, local `.bin` ESP OTA (`8266`), a 500 Hz 61-bone FK/CCD-IK solver, 6-axis Continuous Calibration, VRChat OSC/OSCQuery (`9000`/`9001`), VMC (`39539`/`39540`), and BVH recording.
 - **Dual-IPC & Dual-WS ecosystem compatibility**:
-  - **Desktop IPC (`AF_UNIX`)**: Primary listener on `DangoFBTRpc` plus an automatic non-fatal compatibility listener on `SlimeVRRpc` (disableable with `DANGOFBT_DISABLE_SLIMEVR_IPC_COMPAT=1`), allowing both the bundled `dangofbt` OpenVR tracker driver + `dangofbt-bindings-provider` and existing SlimeVR/Monado clients to connect seamlessly.
+  - **Desktop IPC (`AF_UNIX`)**: The bundled `dangofbt` OpenVR tracker driver and existing SlimeVR/Monado clients can connect to `DangoFBTRpc` or the optional `SlimeVRRpc` compatibility listener (`DANGOFBT_DISABLE_SLIMEVR_IPC_COMPAT=1` disables it). SteamVR controller shortcuts run inside DangoFBT and send commands directly to the engine.
   - **SolarXR WebSocket**: Primary port `:21115` with an automatic non-fatal compatibility listener on `:21110` (disableable with `DANGOFBT_DISABLE_SLIMEVR_WS_COMPAT=1`).
 - **Seamless automatic upgrade from `SlimeVR-Rust`**:
   - Configuration directory `dangofbt` automatically copies existing settings, profiles, devices, custom sounds, and VRM models non-destructively from legacy `slimevr-rust` on first launch.
@@ -40,7 +40,7 @@ Run SteamVR once, then launch DangoFBT. It registers the `dangofbt` driver (and 
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Crate boundaries, data structures, clock invariants, and platform viewport design |
 | [`docs/COMPLETED_FEATURES.md`](docs/COMPLETED_FEATURES.md) | Completed capabilities organized by subsystem |
 | [`docs/UPSTREAM_DIFFERENCES.md`](docs/UPSTREAM_DIFFERENCES.md) | Confirmed upstream fixes, intentional improvements, and current behavior differences |
-| [`docs/STEAMVR.md`](docs/STEAMVR.md) | Bundled `dangofbt` OpenVR driver, `dangofbt-bindings-provider`, and dual-IPC behavior |
+| [`docs/STEAMVR.md`](docs/STEAMVR.md) | SteamVR controller shortcuts, the bundled `dangofbt` OpenVR driver and dual IPC listeners |
 | [`docs/SOLARXR_RPC.md`](docs/SOLARXR_RPC.md) | SolarXR FlatBuffers RPC, data feeds, dual-IPC/WS transports, and `DGFB`/`SLRS` extensions |
 | [`assets/CREDITS.md`](assets/CREDITS.md) | Asset provenance, font licenses, and OpenVR SDK notices |
 
