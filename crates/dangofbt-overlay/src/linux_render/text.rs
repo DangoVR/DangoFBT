@@ -1,3 +1,6 @@
+use std::ffi::{CString, c_int, c_void};
+use std::os::unix::ffi::OsStrExt;
+
 use dangofbt_overlay::{Menu, Panel};
 use pangocairo::{cairo, functions, pango};
 
@@ -6,6 +9,29 @@ use super::{
     rounded,
 };
 use crate::pointer::{HEADROOM, TEXT_LEFT, TEXT_WIDTH, TOOL_BOTTOM};
+
+#[link(name = "fontconfig")]
+unsafe extern "C" {
+    fn FcConfigAppFontAddDir(config: *mut c_void, dir: *const u8) -> c_int;
+}
+
+pub(super) fn register_fonts() -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| format!("Cannot locate overlay: {e}"))?;
+    let fonts = exe.with_file_name("overlay-fonts");
+    if !fonts
+        .try_exists()
+        .map_err(|e| format!("{}: {e}", fonts.display()))?
+    {
+        return Ok(());
+    }
+
+    let dir = CString::new(fonts.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+    // SAFETY: null selects the current config, and dir stays NUL-terminated through the call.
+    if unsafe { FcConfigAppFontAddDir(std::ptr::null_mut(), dir.as_ptr().cast()) } == 0 {
+        return Err(format!("Fontconfig could not load {}", fonts.display()));
+    }
+    Ok(())
+}
 
 pub(super) fn paragraph(cr: &Context, text: &str, width: f32, locale: &str) -> pango::Layout {
     let context = functions::create_context(cr);

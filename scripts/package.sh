@@ -98,6 +98,8 @@ if [ "$target" != linux ]; then
   exec nsh package "${pkg_args[@]}"
 fi
 
+command -v woff2_decompress >/dev/null || { echo "woff2_decompress is required for Linux overlay fonts" >&2; exit 1; }
+
 step "build SteamVR driver and overlay"
 cargo build --release -p dangofbt-openvr-driver -p dangofbt-overlay
 
@@ -115,6 +117,15 @@ install -m 644 "$resources/dashboard.vrmanifest" "$app_dir/"
 install -m 644 "$resources"/input/*.json "$app_dir/input/"
 install -m 644 assets/icon.png "$app_dir/dango-dashboard.png"
 install -m 755 "scripts/steamvr-driver.sh" "$app_dir/steamvr-driver.sh"
+
+# GNOME 51 can index WOFF2 fonts but Pango needs the decompressed faces.
+install -Dm644 packaging/linux/fonts/LICENSE.txt "$app_dir/overlay-fonts/LICENSE.txt"
+for font in 'assets/fonts/NotoSansSC-UI[wght].woff2' packaging/linux/fonts/NotoSansCJKkr-Hangul.woff2; do
+  name="${font##*/}"
+  cp "$font" "$work/$name"
+  woff2_decompress "$work/$name"
+  install -m644 "$work/${name%.woff2}.ttf" "$app_dir/overlay-fonts/"
+done
 
 driver_stage="$app_dir/drivers/dangofbt"
 mkdir -p "$driver_stage/bin/linux64"
@@ -193,7 +204,7 @@ if [ "$format" = flatpak ]; then
   flatpak build-init "$build" "$flatpak_id" org.gnome.Platform org.gnome.Platform 51
   files="$build/files"
   mkdir -p "$files/bin" "$files/share"
-  cp -a "$app_dir"/{DangoFBT,nsh,drivers,steamvr-driver.sh,dangofbt-overlay,dashboard.vrmanifest,dango-dashboard.png,input} "$files/bin/"
+  cp -a "$app_dir"/{DangoFBT,nsh,drivers,steamvr-driver.sh,dangofbt-overlay,overlay-fonts,dashboard.vrmanifest,dango-dashboard.png,input} "$files/bin/"
   if [ -f "$app_dir/libopenvr_api.so" ]; then
     cp "$app_dir/libopenvr_api.so" "$files/bin/"
   fi

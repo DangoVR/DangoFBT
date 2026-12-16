@@ -38,6 +38,7 @@ fn surface() -> Result<ImageSurface, cairo::Error> {
 
 impl Renderer {
     pub(super) fn new(_adapter: u32) -> Result<Self, String> {
+        text::register_fonts()?;
         let frame = surface().map_err(|e| e.to_string())?;
         Ok(Self {
             frame: Some(frame.take_data().map_err(|e| e.to_string())?),
