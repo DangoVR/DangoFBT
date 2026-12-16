@@ -681,70 +681,89 @@ fn read_log_file_window(
     let mut file = File::open(path)?;
     let len = file.metadata()?.len();
     let effective_min = if min_offset <= len { min_offset } else { 0 };
-    if len <= effective_min {
+    if len <= effective_min || max_lines == 0 {
         return Ok(Vec::new());
     }
     let window_start = len.saturating_sub(max_bytes).max(effective_min);
-    let mut skip_first_partial = window_start > effective_min && window_start > 0;
-    if skip_first_partial {
-        let mut prev = [0u8; 1];
-        file.seek(SeekFrom::Start(window_start - 1))?;
-        if file
-            .read(&mut prev)
-            .is_ok_and(|n| n == 1 && prev[0] == b'\n')
-        {
-            skip_first_partial = false;
-        }
-    }
-    file.seek(SeekFrom::Start(window_start))?;
-    let mut buf = Vec::with_capacity((len - window_start) as usize);
-    file.read_to_end(&mut buf)?;
+    // A tail or clear boundary can fall inside a stack trace. Never emit the lookback.
+    let read_start = window_start.saturating_sub(MAX_EXTERNAL_TAIL_BYTES);
+    let mut buf = Vec::with_capacity((len - read_start) as usize);
+    file.seek(SeekFrom::Start(read_start))?;
+    file.take(len - read_start).read_to_end(&mut buf)?;
 
-    let mut collected: Vec<(u64, &str)> = Vec::new();
-    let mut cursor = 0usize;
-    let mut first = true;
-    for raw_line in buf.split(|&b| b == b'\n') {
-        let line_offset = window_start + cursor as u64;
-        cursor += raw_line.len() + 1;
-        if first {
-            first = false;
-            if skip_first_partial {
+    let mut end = buf.len();
+    let mut lines = buf
+        .rsplit(|&b| b == b'\n')
+        .map(|raw| {
+            let start = end - raw.len();
+            end = start.saturating_sub(1);
+            (start, raw)
+        })
+        .take_while(|(start, _)| read_start + *start as u64 >= window_start)
+        .filter(|(_, raw)| !raw.iter().all(u8::is_ascii_whitespace))
+        .take(max_lines)
+        .collect::<Vec<_>>();
+    lines.reverse();
+    let mut entries = Vec::with_capacity(lines.len());
+    for (start, raw) in lines {
+        let id = read_start + start as u64 + 1;
+        let line = String::from_utf8_lossy(raw);
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(entry) = parse_log_header(id, default_source, trimmed) {
+            entries.push(entry);
+            continue;
+        }
+        let standalone = standalone_log_level(trimmed);
+        if standalone.is_none() && !trimmed.starts_with("=== ") {
+            let context;
+            let previous = if entries.is_empty() {
+                context = preceding_log_header(&buf[..start], default_source);
+                context.as_ref()
+            } else {
+                entries.last()
+            };
+            if let Some(previous) = previous.filter(|entry| !entry.timestamp.is_empty()) {
+                entries.push(LogEntry {
+                    id,
+                    timestamp: previous.timestamp.clone(),
+                    level: previous.level,
+                    source: previous.source.clone(),
+                    message: trimmed.into(),
+                });
                 continue;
             }
         }
-        if let Ok(text) = std::str::from_utf8(raw_line) {
-            let clean = text.trim_end_matches('\r');
-            if !clean.trim().is_empty() {
-                collected.push((line_offset, clean));
-            }
-        } else {
-            // Fall back via lossy UTF-8 only on non-UTF-8 slices below if needed.
-            let owned = String::from_utf8_lossy(raw_line);
-            let trimmed = owned.trim();
-            if !trimmed.is_empty() {
-                // Rare non-UTF-8 fallback handled separately when materializing.
-                collected.push((line_offset, ""));
-            }
+        entries.push(LogEntry {
+            id,
+            timestamp: Box::from(""),
+            source: default_source.into(),
+            level: standalone.unwrap_or_else(|| infer_log_level(trimmed)),
+            message: trimmed.into(),
+        });
+    }
+    Ok(entries)
+}
+
+fn preceding_log_header(buf: &[u8], default_source: &str) -> Option<LogEntry> {
+    for raw in buf.rsplit(|&b| b == b'\n') {
+        let text = String::from_utf8_lossy(raw);
+        let line = text.trim();
+        if let Some(header) = parse_log_header(0, default_source, line) {
+            return Some(header);
+        }
+        if standalone_log_level(line).is_some() || line.starts_with("=== ") {
+            break;
         }
     }
-    let start = collected.len().saturating_sub(max_lines);
-    Ok(collected[start..]
-        .iter()
-        .map(|&(byte_offset, slice)| {
-            let line = if slice.is_empty() {
-                let rel = (byte_offset - window_start) as usize;
-                let end = buf[rel..]
-                    .iter()
-                    .position(|&b| b == b'\n')
-                    .map_or(buf.len(), |p| rel + p);
-                let lossy = String::from_utf8_lossy(&buf[rel..end]);
-                return parse_external_log_line(byte_offset + 1, default_source, &lossy);
-            } else {
-                slice
-            };
-            parse_external_log_line(byte_offset + 1, default_source, line)
-        })
-        .collect())
+    None
+}
+
+fn standalone_log_level(line: &str) -> Option<LogLevel> {
+    let (tag, _) = line.strip_prefix('[')?.split_once(']')?;
+    LogLevel::parse(tag)
 }
 
 fn unique_log_path(logs_dir: &Path, stem: &str) -> PathBuf {
@@ -963,45 +982,37 @@ pub fn install_local_crash_hook(config_dir: &Path) {
     });
 }
 
-fn parse_external_log_line(id: u64, default_source: &str, line: &str) -> LogEntry {
-    let trimmed = line.trim();
-    // Matches upstream OpenVR driver (`[2026-10-15 23:09:49.011753034+0000] [INFO] msg`),
-    // bindings-provider (`[2026-10-07 03:56:11] [INFO] msg`), and server (`2026-...Z [INFO] (src) msg`).
-    if let Some((ts, rest)) = trimmed.split_once(" [")
-        && let Some((lvl_raw, after_lvl)) = rest.split_once(']')
+fn parse_log_header(id: u64, default_source: &str, line: &str) -> Option<LogEntry> {
+    let (ts, rest) = line.split_once(" [")?;
+    let (level, message) = rest.split_once(']')?;
+    let timestamp = ts.trim();
+    let timestamp = timestamp
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(timestamp);
+    parse_log_timestamp_ns(timestamp)?;
+    let mut source = default_source;
+    let mut message = message.trim_start();
+    if let Some(rest) = message.strip_prefix('(')
+        && let Some((src, msg)) = rest.split_once(')')
     {
-        let clean_ts = ts
-            .trim()
-            .strip_prefix('[')
-            .and_then(|s| s.strip_suffix(']'))
-            .unwrap_or_else(|| ts.trim());
-        let level = LogLevel::parse(lvl_raw).unwrap_or(LogLevel::Info);
-        let after_lvl = after_lvl.trim_start();
-        if let Some(after_paren) = after_lvl.strip_prefix('(')
-            && let Some((src, msg)) = after_paren.split_once(')')
-        {
-            return LogEntry {
-                id,
-                timestamp: clean_ts.trim().into(),
-                source: if default_source == "dangofbt_server" {
-                    src.trim().into()
-                } else {
-                    default_source.into()
-                },
-                level,
-                message: msg.trim().into(),
-            };
+        if default_source == "dangofbt_server" {
+            source = src.trim();
         }
-        return LogEntry {
-            id,
-            timestamp: clean_ts.trim().into(),
-            source: default_source.into(),
-            level,
-            message: after_lvl.into(),
-        };
+        message = msg.trim_start();
     }
+    Some(LogEntry {
+        id,
+        timestamp: timestamp.into(),
+        source: source.into(),
+        level: LogLevel::parse(level).unwrap_or(LogLevel::Info),
+        message: message.into(),
+    })
+}
+
+fn infer_log_level(trimmed: &str) -> LogLevel {
     let lower = trimmed.to_ascii_lowercase();
-    let level = if lower.contains("error") {
+    if lower.contains("error") {
         LogLevel::Error
     } else if lower.contains("warn") {
         LogLevel::Warn
@@ -1011,13 +1022,6 @@ fn parse_external_log_line(id: u64, default_source: &str, line: &str) -> LogEntr
         LogLevel::Trace
     } else {
         LogLevel::Info
-    };
-    LogEntry {
-        id,
-        timestamp: Box::from(""),
-        source: default_source.into(),
-        level,
-        message: trimmed.into(),
     }
 }
 
@@ -1316,6 +1320,45 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn multiline_driver_tail_keeps_metadata_across_line_byte_and_clear_boundaries() {
+        let path = std::env::temp_dir().join(format!("dangofbt-stack-{}.log", std::process::id()));
+        let header = "[2026-10-15 23:09:49.011753034+0000] [ERROR] disconnect\r\n";
+        let trace = "  at driver [slot 2]\r\ncaused by: timeout\r\n";
+        let rest = "[2026-10-15 23:09:50] [DEBUG] connected\n[WARN] unrelated error\n";
+        fs::write(&path, format!("{header}{trace}{rest}")).unwrap();
+        let offset = header.len() as u64;
+        let full = read_log_file_full(&path, "openvr_driver").unwrap();
+        assert_eq!(full[1].id, offset + 1);
+        assert_eq!(full[1].message.as_ref(), "at driver [slot 2]");
+        for entry in &full[1..=2] {
+            assert_eq!(entry.timestamp, full[0].timestamp);
+            assert_eq!(entry.level, LogLevel::Error);
+            assert_eq!(entry.source.as_ref(), "openvr_driver");
+        }
+        assert_eq!(full[3].level, LogLevel::Debug);
+        assert_eq!(full[3].timestamp.as_ref(), "2026-10-15 23:09:50");
+        assert_eq!(full[4].level, LogLevel::Warn);
+        assert!(full[4].timestamp.is_empty());
+        let since = read_log_file_tail_since(&path, "openvr_driver", offset, 10).unwrap();
+        assert_eq!(since, full[1..]);
+        let tail = read_log_file_tail(&path, "openvr_driver", 3).unwrap();
+        assert_eq!(tail, full[2..]);
+        let bytes = (trace.len() + rest.len() - 2) as u64;
+        let window = read_log_file_window(&path, "openvr_driver", 0, bytes, 10).unwrap();
+        assert_eq!(window, full[2..]);
+
+        fs::write(
+            &path,
+            "2026-10-15T23:09:49Z [WARN] (ipc) close\n   at read\n",
+        )
+        .unwrap();
+        let tail = read_log_file_tail(&path, "dangofbt_server", 1).unwrap();
+        assert_eq!(tail[0].source.as_ref(), "ipc");
+        assert_eq!(tail[0].level, LogLevel::Warn);
+        fs::remove_file(path).unwrap();
     }
 
     #[test]
