@@ -1142,12 +1142,6 @@ impl GpuViewportRenderer {
             return Ok(false);
         }
         let budget = ViewportMemoryBudget::default();
-        if spec.width.max(spec.height) as f32 > budget.max_edge_px
-            || u64::from(spec.width) * u64::from(spec.height) > budget.max_area_px as u64
-        {
-            self.view_target = None;
-            return Err("host frame exceeds the viewport pixel budget".into());
-        }
         let size = extent(spec.width, spec.height);
         let texture = output.texture();
         if Some(texture.format()) != self.shared.host_format
@@ -2264,7 +2258,7 @@ mod tests {
             show_accel: true,
             show_mag: true,
         };
-        let draw = |renderer: &mut GpuViewportRenderer| {
+        let draw = |renderer: &mut GpuViewportRenderer, target: ViewportTargetSpec| {
             let output = texture(
                 host.device(),
                 "test IMU output",
@@ -2290,7 +2284,7 @@ mod tests {
             );
             read_host_pixels(&host, encoder, &output)
         };
-        let pixels = draw(&mut first);
+        let pixels = draw(&mut first, target);
         assert!(
             pixels
                 .as_chunks::<4>()
@@ -2299,7 +2293,14 @@ mod tests {
                 .any(|pixel| pixel[3] == 255)
         );
         drop(first);
-        assert_eq!(draw(&mut second), pixels);
+        let wide = ViewportTargetSpec {
+            width: 2560,
+            height: 256,
+            ..target
+        };
+        let pixels_wide = draw(&mut second, wide);
+        assert!(pixels_wide.as_chunks::<4>().0.iter().any(|p| p[3] == 255));
+        assert_eq!(draw(&mut second, target), pixels);
         drop(second);
         assert!(weak.upgrade().is_none());
     }
@@ -2328,28 +2329,58 @@ mod tests {
             let draw = |format| {
                 let mut renderer =
                     GpuViewportRenderer::from_host(host.device(), host.queue(), format).unwrap();
-                let output = texture(
-                    host.device(),
-                    "test skeleton output",
-                    extent(target.width, target.height),
-                    1,
-                    format,
-                    wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-                );
-                let mut encoder = host.device().create_command_encoder(&Default::default());
-                renderer
-                    .encode_skeleton_to_view(
-                        &pose,
-                        1.7,
-                        SkeletonStyle::RigidMesh,
-                        &OrbitCamera::default(),
-                        target,
-                        &output.create_view(&Default::default()),
-                        &mut encoder,
-                    )
-                    .unwrap();
-                assert!(!renderer.has_readback_buffer());
-                read_host_pixels(&host, encoder, &output)
+                let samples = renderer.sample_count();
+                let mut render = |target: ViewportTargetSpec, expected_samples: u32| {
+                    let output = texture(
+                        host.device(),
+                        "test skeleton output",
+                        extent(target.width, target.height),
+                        1,
+                        format,
+                        wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                    );
+                    let mut encoder = host.device().create_command_encoder(&Default::default());
+                    renderer
+                        .encode_skeleton_to_view(
+                            &pose,
+                            1.7,
+                            SkeletonStyle::RigidMesh,
+                            &OrbitCamera::default(),
+                            target,
+                            &output.create_view(&Default::default()),
+                            &mut encoder,
+                        )
+                        .unwrap();
+                    assert!(!renderer.has_readback_buffer());
+                    let view = renderer.view_target.as_ref().unwrap();
+                    assert_eq!(view.size, output.size());
+                    assert_eq!(view.sample_count, expected_samples);
+                    read_host_pixels(&host, encoder, &output)
+                };
+                let pixels = render(target, samples);
+                if unorm == Bgra8Unorm {
+                    let large = ViewportTargetSpec {
+                        width: 2560,
+                        height: 1440,
+                        scale_factor: 2.0,
+                    };
+                    let frame = render(large, 1);
+                    let rgba = frame.as_chunks::<4>().0;
+                    assert!(
+                        rgba.iter().any(|p| p[3] == 255 && p[..3] != [0; 3]),
+                        "missing mesh"
+                    );
+                    assert!(
+                        rgba.chunks_exact(large.width as usize)
+                            .skip(large.height as usize / 2)
+                            .any(|row| row[..row.len() / 3]
+                                .iter()
+                                .any(|p| (1..255).contains(&p[3]))),
+                        "missing floor"
+                    );
+                    assert_eq!(render(target, samples), pixels);
+                }
+                pixels
             };
             let pixels = draw(unorm);
             let encoded = draw(srgb);
@@ -2650,18 +2681,10 @@ mod tests {
         let mut encoder = renderer
             .device()
             .create_command_encoder(&Default::default());
-        let oversized = ViewportTargetSpec {
-            height: 1025,
+        let mismatched = ViewportTargetSpec {
+            height: large.height - 1,
             ..large
         };
-        let oversized_tex = texture(
-            renderer.device(),
-            "test oversized output",
-            extent(oversized.width, oversized.height),
-            1,
-            format,
-            wgpu::TextureUsages::RENDER_ATTACHMENT,
-        );
         assert!(
             hosted
                 .encode_skeleton_to_view(
@@ -2669,8 +2692,8 @@ mod tests {
                     1.7,
                     SkeletonStyle::RigidMesh,
                     &camera,
-                    oversized,
-                    &oversized_tex.create_view(&Default::default()),
+                    mismatched,
+                    &shared_view,
                     &mut encoder,
                 )
                 .is_err()
