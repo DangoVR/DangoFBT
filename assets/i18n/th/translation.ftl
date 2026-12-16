@@ -2554,6 +2554,10 @@ settings-interface-behavior-start_with_steamvr = เริ่มทำงาน�
 settings-interface-behavior-start_with_steamvr-description = ลงทะเบียน { -app-name } เป็นแอปโอเวอร์เลย์เริ่มต้นของ SteamVR เพื่อให้เปิดทำงานโดยอัตโนมัติเมื่อ SteamVR เริ่มทำงาน
 settings-interface-behavior-close_with_steamvr = ปิดพร้อม SteamVR
 settings-interface-behavior-close_with_steamvr-description = ออกจาก { -app-name } โดยอัตโนมัติหลังจาก SteamVR ปิดลงระหว่างการใช้งาน
+settings-interface-behavior-steamvr_overlay = แอปโอเวอร์เลย์ SteamVR
+settings-interface-behavior-steamvr_overlay-description = แสดง { -app-name } ในแดชบอร์ด SteamVR พร้อมเมนูลอยและการแจ้งเตือนใน VR
+settings-interface-behavior-steamvr_calibration_guide = คู่มือปรับเทียบใน VR
+settings-interface-behavior-steamvr_calibration_guide-description = แสดงขั้นตอนการปรับเทียบในแว่น VR คุณเริ่มปรับเทียบจากเดสก์ท็อปได้แม้จะปิดแอปโอเวอร์เลย์อยู่
 
 ## Windows installer
 installer-group-steamvr = การผสานรวมกับ SteamVR:

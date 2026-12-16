@@ -23,6 +23,8 @@ function SteamVrLifecycleFixture() {
     startOnBoot: false,
     startWithSteamVr: false,
     closeWithSteamVr: false,
+    steamVrOverlay: true,
+    steamVrCalibrationGuide: true,
     discordPresence: false,
     bvhDirectory: "",
   });

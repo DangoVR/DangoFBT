@@ -2627,6 +2627,10 @@ settings-interface-behavior-start_with_steamvr = Stawt with SteamVR
 settings-interface-behavior-start_with_steamvr-description = Wegistew { -app-name } as a SteamVR stawtup ovewway app so it waunches automaticawwy when SteamVR stawts~
 settings-interface-behavior-close_with_steamvr = Cwose with SteamVR
 settings-interface-behavior-close_with_steamvr-description = Automaticawwy quit { -app-name } aftew SteamVR cwoses duwing a session~
+settings-interface-behavior-steamvr_overlay = SteamVR ovewway app
+settings-interface-behavior-steamvr_overlay-description = Show { -app-name } in the SteamVR dashboawd, with a fwoating menu and awewts in VR~
+settings-interface-behavior-steamvr_calibration_guide = In-VR cawibwation guide
+settings-interface-behavior-steamvr_calibration_guide-description = Show cawibwation instwuctions in youw headset. You can stawt cawibwation on the desktop even with the ovewway app off~
 
 ## Windows installer
 installer-group-steamvr = SteamVR Integwation OwO:

@@ -20,6 +20,7 @@ mod tests;
 #[derive(Default)]
 pub(super) struct MenuState {
     page: Page,
+    guide_disabled: bool,
     glove_save: Option<(ProfileEpoch, Revision)>,
 }
 
@@ -196,6 +197,42 @@ impl Task {
 }
 
 impl MenuState {
+    pub(super) fn guide_enabled(&self) -> bool {
+        !self.guide_disabled
+    }
+
+    pub(super) fn set_guide_enabled(&mut self, enabled: bool) {
+        self.guide_disabled = !enabled;
+        if !enabled
+            && matches!(
+                self.page,
+                Page::Calibrate
+                    | Page::Preflight(..)
+                    | Page::Countdown(Task::Open | Task::Fist, ..)
+                    | Page::Applied(..)
+                    | Page::Feedback(..)
+            )
+        {
+            self.home();
+        }
+    }
+
+    pub(super) fn allows(&self, action: Action) -> bool {
+        !self.guide_disabled
+            || !matches!(
+                action,
+                Action::Calibrate
+                    | Action::Results
+                    | Action::Guided
+                    | Action::Height
+                    | Action::AutoBone
+                    | Action::Glove
+                    | Action::GloveOpen
+                    | Action::GloveFist
+                    | Action::Start
+            )
+    }
+
     pub(super) fn home(&mut self) {
         self.page = Page::Home;
     }
@@ -243,6 +280,9 @@ impl MenuState {
         action: Option<Action>,
         now: Instant,
     ) -> bool {
+        if action.is_some_and(|a| !self.allows(a)) {
+            return true;
+        }
         if action == Some(Action::Exit) {
             self.home();
             return false;
@@ -310,16 +350,15 @@ impl MenuState {
                     (Page::Devices(Some(device)), Action::Assign) if !busy(s) => {
                         Edit::assignment(&overview, device)
                     }
-                    (Page::Calibrate, Action::Profiles)
+                    (Page::Calibrate | Page::Home, Action::Profiles)
                         if !busy(s) && self.pending_glove(&overview).is_none() =>
                     {
                         Page::Edit(epoch, Edit::profiles(engine, &overview))
                     }
-                    (Page::Calibrate | Page::Preflight(Task::Guided, _), Action::Modes)
-                        if !busy(s) =>
-                    {
-                        Page::Edit(epoch, Edit::Modes)
-                    }
+                    (
+                        Page::Calibrate | Page::Home | Page::Preflight(Task::Guided, _),
+                        Action::Modes,
+                    ) if !busy(s) => Page::Edit(epoch, Edit::Modes),
                     (Page::Edit(expected, edit), action) => {
                         if expected != epoch || busy(s) || busy(&engine.calibration_status()) {
                             Page::Calibrate
@@ -342,6 +381,9 @@ impl MenuState {
                     (_, Action::Back) => Page::Home,
                     (other, _) => other,
                 };
+                if self.guide_disabled && matches!(self.page, Page::Calibrate) {
+                    self.home();
+                }
                 return true;
             }
             (page, None) => {

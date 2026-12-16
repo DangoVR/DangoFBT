@@ -2640,6 +2640,10 @@ settings-interface-behavior-start_with_steamvr = Εκκίνηση με το Stea
 settings-interface-behavior-start_with_steamvr-description = Καταχωρίστε το { -app-name } ως εφαρμογή επικάλυψης εκκίνησης του SteamVR ώστε να εκκινείται αυτόματα κατά την έναρξη του SteamVR.
 settings-interface-behavior-close_with_steamvr = Κλείσιμο με το SteamVR
 settings-interface-behavior-close_with_steamvr-description = Αυτόματη έξοδος από το { -app-name } μετά το κλείσιμο του SteamVR κατά τη διάρκεια μιας συνεδρίας.
+settings-interface-behavior-steamvr_overlay = Εφαρμογή επικάλυψης SteamVR
+settings-interface-behavior-steamvr_overlay-description = Εμφανίζει το { -app-name } στον πίνακα ελέγχου του SteamVR, με αιωρούμενο μενού και ειδοποιήσεις σε VR.
+settings-interface-behavior-steamvr_calibration_guide = Οδηγός βαθμονόμησης σε VR
+settings-interface-behavior-steamvr_calibration_guide-description = Εμφανίζει οδηγίες βαθμονόμησης στο σετ VR. Μπορείτε να ξεκινήσετε τη βαθμονόμηση από την επιφάνεια εργασίας ακόμη και με την εφαρμογή επικάλυψης απενεργοποιημένη.
 
 ## Windows installer
 installer-group-steamvr = Ενσωμάτωση SteamVR:

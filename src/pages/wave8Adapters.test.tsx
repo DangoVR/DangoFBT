@@ -477,12 +477,23 @@ test("liveSettingsBackend hydrates startWithSteamVr, guards errors on sync, pers
   expect(calls).toContain("pref:closeWithSteamVr=true");
   expect(backend.values?.()?.closeWithSteamVr).toBe(true);
 
+  expect(backend.values?.()?.steamVrOverlay).toBe(true);
+  expect(backend.values?.()?.steamVrCalibrationGuide).toBe(true);
+  await backend.set!("steamVrCalibrationGuide", false, 3);
+  await backend.set!("steamVrOverlay", false, 3);
+  expect(storedPrefs.steamVrOverlay).toBe(false);
+  expect(storedPrefs.steamVrCalibrationGuide).toBe(false);
+  expect(backend.values?.()?.steamVrOverlay).toBe(false);
+  expect(backend.values?.()?.steamVrCalibrationGuide).toBe(false);
+
   // Resetting GUI preferences also disables SteamVR autolaunch.
   await backend.resetSettings!("gui");
   expect(calls).toContain("reset:gui");
   expect(calls).toContain("syncSteamVr:false");
   expect(backend.values?.()?.startWithSteamVr).toBe(false);
   expect(backend.values?.()?.closeWithSteamVr).toBe(false);
+  expect(backend.values?.()?.steamVrOverlay).toBe(true);
+  expect(backend.values?.()?.steamVrCalibrationGuide).toBe(true);
 });
 
 test("liveSettingsBackend manages multi-VRM avatar library and custom feedback sound overrides", async () => {

@@ -59,6 +59,7 @@ pub(super) struct App {
     menu: MenuState,
     display: Display,
     notifications: Notifications,
+    dashboard: bool,
     tab: bool,
     page: Page,
     session: Option<Session>,
@@ -72,12 +73,51 @@ impl App {
             menu: MenuState::default(),
             display: Display::load(config),
             notifications: Notifications::default(),
+            dashboard: true,
             tab: false,
             page: Page::Standby,
             session: None,
             was_running: false,
             last: None,
         }
+    }
+
+    pub(super) fn set_features(&mut self, dashboard: bool, guide: bool) {
+        if self.dashboard != dashboard {
+            self.dashboard = dashboard;
+            self.tab = false;
+            self.notifications = Notifications::default();
+            if self.page != Page::Guidance {
+                self.leave_menu();
+            } else if let Some(session) = &mut self.session {
+                session.cancel_countdown();
+            }
+        }
+        if self.menu.guide_enabled() != guide {
+            self.menu.set_guide_enabled(guide);
+            if !guide {
+                self.session = None;
+                self.last = None;
+                self.was_running = false;
+                if matches!(
+                    self.page,
+                    Page::Guidance | Page::Results(_) | Page::AwaitClose
+                ) {
+                    self.leave_menu();
+                }
+            }
+        }
+    }
+
+    pub(super) fn needs_helper(&self, engine: &EngineHandle) -> bool {
+        if self.dashboard || self.page == Page::Guidance {
+            return true;
+        }
+        if !self.menu.guide_enabled() {
+            return false;
+        }
+        let status = engine.calibration_status();
+        guidance::active(&status) || Measurement::starting(&status).is_some()
     }
 
     pub(super) fn standby(&self) -> bool {
@@ -106,6 +146,9 @@ impl App {
     }
 
     pub(super) fn system(&mut self, engine: &EngineHandle, event: SystemEvent, now: Instant) {
+        if !self.dashboard {
+            return;
+        }
         match event {
             SystemEvent::DashboardOpened => {
                 self.tab = true;
@@ -197,7 +240,9 @@ impl App {
         locale: &str,
         now: Instant,
     ) -> (u64, Panel) {
-        self.follow(engine, s);
+        if self.menu.guide_enabled() {
+            self.follow(engine, s);
+        }
         if self.page == Page::Menu && self.menu.confirmed(engine, now) {
             self.leave_menu();
         }
@@ -215,10 +260,13 @@ impl App {
             self.menu.home();
             self.page = if self.tab { Page::Menu } else { Page::Standby };
         }
-        let idle = self.standby() && !super::menu::busy(s);
-        let notification =
+        let notification = if self.dashboard {
+            let idle = self.standby() && (!self.menu.guide_enabled() || !super::menu::busy(s));
             self.notifications
-                .update(&engine.overview_snapshot(), locale, now, idle);
+                .update(&engine.overview_snapshot(), locale, now, idle)
+        } else {
+            None
+        };
         let mut content = if self.display.is_open() {
             Panel::default()
         } else {
@@ -307,6 +355,7 @@ impl App {
         }
         let cancel = self.menu.counting_down() && click.action == Action::Cancel;
         !self.standby()
+            && self.menu.allows(click.action)
             && click.attempt == update.attempt
             && (click.revision == update.revision || cancel && click.revision < update.revision)
             && update.panel.offers(click.action)
@@ -328,6 +377,9 @@ impl App {
         now: Instant,
     ) {
         let action = click.map(|c| c.action);
+        if action.is_some_and(|a| !self.menu.allows(a)) {
+            return;
+        }
         if action.is_some_and(|a| self.display.handle(a)) {
             if let Some(session) = &mut self.session {
                 session.interact(now);

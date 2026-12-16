@@ -2624,6 +2624,10 @@ settings-interface-behavior-start_with_steamvr = הפעלה עם SteamVR
 settings-interface-behavior-start_with_steamvr-description = רשום את { -app-name } כיישום שכבת-על להפעלה עם SteamVR כך שיופעל אוטומטית בעת הפעלת SteamVR.
 settings-interface-behavior-close_with_steamvr = סגירה עם SteamVR
 settings-interface-behavior-close_with_steamvr-description = צא אוטומטית מ-{ -app-name } לאחר ש-SteamVR נסגר במהלך הפעלה.
+settings-interface-behavior-steamvr_overlay = יישום שכבת התצוגה של SteamVR
+settings-interface-behavior-steamvr_overlay-description = הצגת { -app-name } בלוח הבקרה של SteamVR, עם תפריט צף והתראות במציאות מדומה.
+settings-interface-behavior-steamvr_calibration_guide = מדריך כיול במציאות מדומה
+settings-interface-behavior-steamvr_calibration_guide-description = הצגת הוראות הכיול במשקפיים. אפשר להתחיל את הכיול משולחן העבודה גם כשיישום שכבת התצוגה כבוי.
 
 ## Windows installer
 installer-group-steamvr = שילוב SteamVR:

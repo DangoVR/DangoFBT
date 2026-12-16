@@ -318,6 +318,28 @@ fn tracker_pages_resets_and_cancellable_glove_captures_use_live_inputs() {
         click(&mut menu, Action::Previous);
         assert_eq!(panel(&menu).prompt, first.prompt);
         click(&mut menu, Action::Back);
+        click(&mut menu, Action::Calibrate);
+        click(&mut menu, Action::Glove);
+        click(&mut menu, Action::GloveOpen);
+        let later = now + Duration::from_secs(30);
+        assert!(menu.due(later));
+        menu.set_guide_enabled(false);
+        assert!(!menu.due(later));
+        for stale in [
+            Action::Calibrate,
+            Action::Glove,
+            Action::GloveOpen,
+            Action::GloveFist,
+            Action::Guided,
+            Action::Height,
+            Action::AutoBone,
+            Action::Start,
+        ] {
+            menu.advance(engine, &engine.calibration_status(), Some(stale), now);
+            assert!(menu.is_home());
+        }
+        menu.advance(engine, &engine.calibration_status(), None, later);
+        assert!(!menu.due(later));
         for (action, kind) in [
             (Action::FullReset, ResetFeedbackKind::Full),
             (Action::YawReset, ResetFeedbackKind::Yaw),
@@ -338,6 +360,7 @@ fn tracker_pages_resets_and_cancellable_glove_captures_use_live_inputs() {
             });
             click(&mut menu, Action::Home);
         }
+        menu.set_guide_enabled(true);
         click(&mut menu, Action::Calibrate);
         click(&mut menu, Action::Glove);
         assert!(!panel(&menu).offers(Action::GloveFist));

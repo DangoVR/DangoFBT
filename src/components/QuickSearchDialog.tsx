@@ -112,6 +112,10 @@ const messages = {
       "settings-interface-behavior-start_on_boot",
       "settings-interface-behavior-start_with_steamvr",
       "settings-interface-behavior-close_with_steamvr",
+      ...(supportsSteamVrOutputs() ? [
+        "settings-interface-behavior-steamvr_overlay",
+        "settings-interface-behavior-steamvr_calibration_guide",
+      ] : []),
       "settings-general-interface-discord_presence",
       "settings-interface-behavior-bvh_directory",
       "settings-interface-behavior-fast_mode",

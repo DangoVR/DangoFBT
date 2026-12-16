@@ -2624,6 +2624,10 @@ settings-interface-behavior-start_with_steamvr = SteamVR ile başlat
 settings-interface-behavior-start_with_steamvr-description = SteamVR başladığında otomatik olarak açılması için { -app-name } uygulamasını bir SteamVR başlangıç katmanı (overlay) uygulaması olarak kaydeder.
 settings-interface-behavior-close_with_steamvr = SteamVR ile kapat
 settings-interface-behavior-close_with_steamvr-description = Bir oturum sırasında SteamVR kapandıktan sonra { -app-name } uygulamasını otomatik olarak kapatır.
+settings-interface-behavior-steamvr_overlay = SteamVR katman uygulaması
+settings-interface-behavior-steamvr_overlay-description = SteamVR panelinde { -app-name } uygulamasını, VR'da ise kayan menüyü ve bildirimleri göster.
+settings-interface-behavior-steamvr_calibration_guide = VR kalibrasyon kılavuzu
+settings-interface-behavior-steamvr_calibration_guide-description = Kalibrasyon adımlarını VR gözlüğünde göster. Katman uygulaması kapalıyken bile kalibrasyonu masaüstünden başlatabilirsiniz.
 
 ## Windows installer
 installer-group-steamvr = SteamVR Entegrasyonu:

@@ -106,12 +106,23 @@ impl MenuState {
                     panel.prompt.detail = t("overlay-tracking-paused");
                 }
                 panel.menu = Some(metrics(&overview, t));
-                panel.buttons = vec![calibrate(), resets(), button(Action::Exit, "overlay-close")];
-                panel.tools = vec![
-                    button(Action::Devices, "overlay-devices"),
-                    button(Action::Results, "overlay-results"),
-                    button(Action::Settings, "overlay-display"),
-                ];
+                panel.tools.push(button(Action::Devices, "overlay-devices"));
+                if self.guide_enabled() {
+                    panel.buttons.push(calibrate());
+                    panel.tools.push(button(Action::Results, "overlay-results"));
+                } else if !busy(s) {
+                    if self.pending_glove(&overview).is_none() {
+                        panel
+                            .buttons
+                            .push(button(Action::Profiles, "settings-profiles-user"));
+                    }
+                    panel.tools.push(modes());
+                }
+                panel.buttons.push(resets());
+                panel.buttons.push(button(Action::Exit, "overlay-close"));
+                panel
+                    .tools
+                    .push(button(Action::Settings, "overlay-display"));
                 if !busy(s) {
                     panel.tools.push(button(
                         Action::ToggleTracking,
@@ -308,7 +319,11 @@ impl MenuState {
                     title: t(title),
                     detail: t(detail),
                 };
-                panel.buttons = vec![calibrate(), resets(), button(Action::Home, "overlay-menu")];
+                if self.guide_enabled() {
+                    panel.buttons.push(calibrate());
+                }
+                panel.buttons.push(resets());
+                panel.buttons.push(button(Action::Home, "overlay-menu"));
             }
         }
         panel

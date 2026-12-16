@@ -189,6 +189,35 @@ test("formatLocalLogTimestamp converts UTC/offset timestamps to local time and p
   expect(noMs).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
 });
 
+test("SteamVR overlay and calibration guide can each run on their own", async () => {
+  const app = await open("./fixtures/steamvrLifecycleFixture.tsx", {
+    platform: "linux",
+    width: 1100,
+    height: 1800,
+  });
+  const overlay = `label:${NativeI18n.format("en", "settings-interface-behavior-steamvr_overlay")}`;
+  const guide = `label:${NativeI18n.format("en", "settings-interface-behavior-steamvr_calibration_guide")}`;
+  await app.waitFor(guide);
+  expect(app.accessibility(overlay)?.checked).toBe("true");
+  expect(app.accessibility(guide)?.checked).toBe("true");
+  await app.press(overlay);
+  await app.waitUntil(() => app.accessibility(overlay)?.checked === "false");
+  expect(app.accessibility(guide)?.checked).toBe("true");
+  await app.press(guide);
+  await app.waitUntil(() => app.accessibility(guide)?.checked === "false");
+  expect(app.accessibility(overlay)?.checked).toBe("false");
+  await app.press(overlay);
+  await app.waitUntil(() => app.accessibility(overlay)?.checked === "true");
+  expect(app.accessibility(guide)?.checked).toBe("false");
+});
+
+test("macOS omits SteamVR overlay controls", async () => {
+  const app = await open("./fixtures/steamvrLifecycleFixture.tsx", { platform: "macos", width: 1100, height: 1800 });
+  await app.waitFor(`label:${NativeI18n.format("en", "settings-interface-behavior-close_with_steamvr")}`);
+  expect(app.shows(`label:${NativeI18n.format("en", "settings-interface-behavior-steamvr_overlay")}`)).toBe(false);
+  expect(app.shows(`label:${NativeI18n.format("en", "settings-interface-behavior-steamvr_calibration_guide")}`)).toBe(false);
+});
+
 test("closeWithSteamVr quits directly on SteamVR exit even with connected trackers and minimizeToTray, without retroactive quit", async () => {
   let quitCalls = 0;
   const app = await open("./fixtures/steamvrLifecycleFixture.tsx", {

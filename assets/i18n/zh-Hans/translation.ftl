@@ -2554,6 +2554,10 @@ settings-interface-behavior-start_with_steamvr = 随 SteamVR 启动
 settings-interface-behavior-start_with_steamvr-description = 将 { -app-name } 注册为 SteamVR 启动叠加层应用，在 SteamVR 启动时自动启动服务器。
 settings-interface-behavior-close_with_steamvr = 随 SteamVR 关闭
 settings-interface-behavior-close_with_steamvr-description = 在本次会话中检测到 SteamVR 关闭后自动退出 { -app-name }。
+settings-interface-behavior-steamvr_overlay = SteamVR 叠加层应用
+settings-interface-behavior-steamvr_overlay-description = 在 SteamVR 仪表板中显示 { -app-name }，并在 VR 中显示悬浮菜单和提醒。
+settings-interface-behavior-steamvr_calibration_guide = VR 校准引导
+settings-interface-behavior-steamvr_calibration_guide-description = 在头显中显示校准步骤。即使关闭叠加层应用，也可以从桌面启动校准并在头显中查看引导。
 
 ## Windows installer
 installer-group-steamvr = SteamVR 集成：

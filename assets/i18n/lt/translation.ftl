@@ -2675,6 +2675,10 @@ settings-interface-behavior-start_with_steamvr = Paleisti su „SteamVR“
 settings-interface-behavior-start_with_steamvr-description = Užregistruoti { -app-name } kaip „SteamVR“ paleisties perdangos programą, kad ji pasileistų automatiškai paleidus „SteamVR“.
 settings-interface-behavior-close_with_steamvr = Uždaryti su „SteamVR“
 settings-interface-behavior-close_with_steamvr-description = Automatiškai uždaryti { -app-name }, kai seanso metu uždaroma „SteamVR“.
+settings-interface-behavior-steamvr_overlay = „SteamVR“ perdangos programa
+settings-interface-behavior-steamvr_overlay-description = Rodyti „{ -app-name }“ „SteamVR“ valdymo skydelyje, o VR aplinkoje – slankųjį meniu ir pranešimus.
+settings-interface-behavior-steamvr_calibration_guide = Kalibravimo vadovas VR aplinkoje
+settings-interface-behavior-steamvr_calibration_guide-description = Rodyti kalibravimo instrukcijas VR akiniuose. Kalibravimą galite pradėti darbalaukyje net ir išjungę perdangos programą.
 
 ## Windows installer
 installer-group-steamvr = SteamVR integracija:

@@ -2625,6 +2625,10 @@ settings-interface-behavior-start_with_steamvr = Start med SteamVR
 settings-interface-behavior-start_with_steamvr-description = Registrer { -app-name } som en oppstartsoverlegg-app i SteamVR slik at den starter automatisk når SteamVR starter.
 settings-interface-behavior-close_with_steamvr = Lukk med SteamVR
 settings-interface-behavior-close_with_steamvr-description = Avslutt { -app-name } automatisk etter at SteamVR lukkes i løpet av en økt.
+settings-interface-behavior-steamvr_overlay = SteamVR-overleggsapp
+settings-interface-behavior-steamvr_overlay-description = Vis { -app-name } i SteamVR-dashbordet samt en flytende meny og varsler i VR.
+settings-interface-behavior-steamvr_calibration_guide = Kalibreringsveiledning i VR
+settings-interface-behavior-steamvr_calibration_guide-description = Vis kalibreringstrinnene i hodesettet. Du kan starte kalibreringen fra skrivebordet selv når overleggsappen er slått av.
 
 ## Windows installer
 installer-group-steamvr = SteamVR-integrasjon:

@@ -1256,12 +1256,15 @@ fn preferences_round_trip_and_restore_ui_and_rate() {
         ("font", json!("system")),
         ("uiScalePercent", json!(115)),
         ("setupWizardHandled", json!(true)),
+        ("steamVrOverlay", json!(false)),
+        ("steamVrCalibrationGuide", json!(false)),
     ] {
         session.set_preference(key.to_owned(), value).unwrap();
     }
     let expected = json!({
         "themeId": "hanami", "locale": "zh-Hans", "fastMode": true,
         "font": "system", "uiScalePercent": 115, "setupWizardHandled": true,
+        "steamVrOverlay": false, "steamVrCalibrationGuide": false,
     });
     assert_eq!(session.get_preferences(), expected);
     let saved: JsonValue =
@@ -1289,6 +1292,29 @@ fn preferences_round_trip_and_restore_ui_and_rate() {
 }
 
 #[test]
+fn overlay_preferences_are_independent_and_gui_reset_restores_both() {
+    let directory = TestConfigDir::new();
+    let mut session = directory.session();
+    let set = |session: &mut DangoFbtEngineSession, key: &str, value| {
+        session.set_preference(key.into(), json!(value)).unwrap();
+    };
+    set(&mut session, "steamVrOverlay", false);
+    let saved = directory.session().get_preferences();
+    assert_eq!(saved["steamVrOverlay"], false);
+    assert_eq!(saved["steamVrCalibrationGuide"], true);
+    set(&mut session, "steamVrCalibrationGuide", false);
+    set(&mut session, "steamVrOverlay", true);
+    let saved = directory.session().get_preferences();
+    assert_eq!(saved["steamVrOverlay"], true);
+    assert_eq!(saved["steamVrCalibrationGuide"], false);
+    set(&mut session, "steamVrOverlay", false);
+    session.reset_settings("gui".into()).unwrap();
+    let saved = directory.session().get_preferences();
+    assert_eq!(saved["steamVrOverlay"], true);
+    assert_eq!(saved["steamVrCalibrationGuide"], true);
+}
+
+#[test]
 fn preferences_normalize_invalid_values_and_leave_ui_unchanged_on_write_failure() {
     let directory = TestConfigDir::new();
     fs::write(
@@ -1303,6 +1329,7 @@ fn preferences_normalize_invalid_values_and_leave_ui_unchanged_on_write_failure(
         json!({
             "themeId": "dango-dark", "locale": default_locale(), "fastMode": true,
             "homeLayout": "table", "setupWizardHandled": false,
+            "steamVrOverlay": true, "steamVrCalibrationGuide": true,
         })
     );
 

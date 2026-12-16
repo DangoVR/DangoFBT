@@ -16,17 +16,33 @@ use super::i18n_glue::I18N_STORE;
 use crate::i18n::FluentValue::Number;
 
 #[cfg(any(windows, target_os = "linux"))]
-pub(crate) static LOCALE_CHANGED: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+#[derive(Debug)]
+pub(crate) struct OverlayPreferences {
+    pub(crate) dashboard: bool,
+    pub(crate) guide: bool,
+    pub(crate) locale: String,
+}
 
 #[cfg(any(windows, target_os = "linux"))]
-pub(crate) fn locale() -> String {
-    let config = dangofbt_state::ConfigStore::new(crate::runtime_singleton::config_dir());
-    let mut preferences = super::ui_state::load_preferences(&config);
-    let Some(serde_json::Value::String(locale)) = preferences.remove("locale") else {
-        unreachable!("load_preferences normalizes the locale")
-    };
-    locale
+impl OverlayPreferences {
+    pub(crate) fn load(config: &dangofbt_state::ConfigStore) -> Self {
+        Self::from_preferences(&super::ui_state::load_preferences(config))
+    }
+
+    pub(super) fn from_preferences(values: &serde_json::Map<String, serde_json::Value>) -> Self {
+        Self {
+            dashboard: values["steamVrOverlay"]
+                .as_bool()
+                .expect("normalized overlay"),
+            guide: values["steamVrCalibrationGuide"]
+                .as_bool()
+                .expect("normalized guide"),
+            locale: values["locale"]
+                .as_str()
+                .expect("normalized locale")
+                .to_owned(),
+        }
+    }
 }
 
 pub(crate) fn active(status: &CalibrationStatusSnapshot) -> bool {

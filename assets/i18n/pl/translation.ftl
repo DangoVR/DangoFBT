@@ -2652,6 +2652,10 @@ settings-interface-behavior-start_with_steamvr = Uruchamiaj ze SteamVR
 settings-interface-behavior-start_with_steamvr-description = Zarejestruj { -app-name } jako aplikację nakładki startowej SteamVR, aby uruchamiała się automatycznie przy starcie SteamVR.
 settings-interface-behavior-close_with_steamvr = Zamykaj ze SteamVR
 settings-interface-behavior-close_with_steamvr-description = Automatycznie zamykaj { -app-name } po zamknięciu SteamVR w trakcie sesji.
+settings-interface-behavior-steamvr_overlay = Aplikacja nakładki SteamVR
+settings-interface-behavior-steamvr_overlay-description = Wyświetlaj { -app-name } w panelu SteamVR oraz pływające menu i powiadomienia w VR.
+settings-interface-behavior-steamvr_calibration_guide = Przewodnik kalibracji w VR
+settings-interface-behavior-steamvr_calibration_guide-description = Wyświetlaj instrukcje kalibracji w goglach. Kalibrację można rozpocząć z pulpitu także po wyłączeniu aplikacji nakładki.
 
 ## Windows installer
 installer-group-steamvr = Integracja ze SteamVR:

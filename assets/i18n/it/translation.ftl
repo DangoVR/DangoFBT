@@ -2624,6 +2624,10 @@ settings-interface-behavior-start_with_steamvr = Avvia con SteamVR
 settings-interface-behavior-start_with_steamvr-description = Registra { -app-name } come app overlay di avvio di SteamVR in modo che si avvii automaticamente all'avvio di SteamVR.
 settings-interface-behavior-close_with_steamvr = Chiudi con SteamVR
 settings-interface-behavior-close_with_steamvr-description = Chiudi automaticamente { -app-name } dopo la chiusura di SteamVR durante una sessione.
+settings-interface-behavior-steamvr_overlay = App in sovrimpressione di SteamVR
+settings-interface-behavior-steamvr_overlay-description = Mostra { -app-name } nella dashboard di SteamVR, con un menu fluttuante e avvisi in VR.
+settings-interface-behavior-steamvr_calibration_guide = Guida alla calibrazione in VR
+settings-interface-behavior-steamvr_calibration_guide-description = Mostra le istruzioni di calibrazione nel visore. Puoi avviare la calibrazione dal desktop anche se l’app in sovrimpressione è disattivata.
 
 ## Windows installer
 installer-group-steamvr = Integrazione SteamVR:

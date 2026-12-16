@@ -2640,6 +2640,10 @@ settings-interface-behavior-start_with_steamvr = Käivita koos SteamVR-iga
 settings-interface-behavior-start_with_steamvr-description = Registreeri { -app-name } SteamVR-i käivituva ülekatterakendusena, et see käivituks automaatselt SteamVR-i käivitamisel.
 settings-interface-behavior-close_with_steamvr = Sulge koos SteamVR-iga
 settings-interface-behavior-close_with_steamvr-description = Sulge { -app-name } automaatselt pärast seda, kui SteamVR seansi ajal suletakse.
+settings-interface-behavior-steamvr_overlay = SteamVR-i ülekatte rakendus
+settings-interface-behavior-steamvr_overlay-description = Näita rakendust { -app-name } SteamVR-i juhtpaneelil ning hõljuvat menüüd ja teavitusi VR-is.
+settings-interface-behavior-steamvr_calibration_guide = Kalibreerimisjuhend VR-is
+settings-interface-behavior-steamvr_calibration_guide-description = Näita kalibreerimisjuhiseid VR-prillides. Kalibreerimist saad alustada töölaualt ka siis, kui ülekatte rakendus on välja lülitatud.
 
 ## Windows installer
 installer-group-steamvr = SteamVR-i integratsioon:

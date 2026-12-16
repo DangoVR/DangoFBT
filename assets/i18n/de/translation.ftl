@@ -2610,6 +2610,10 @@ settings-interface-behavior-start_with_steamvr = Mit SteamVR starten
 settings-interface-behavior-start_with_steamvr-description = { -app-name } als SteamVR-Start-Overlay-App registrieren, damit die Anwendung beim Start von SteamVR automatisch gestartet wird.
 settings-interface-behavior-close_with_steamvr = Mit SteamVR schließen
 settings-interface-behavior-close_with_steamvr-description = { -app-name } automatisch beenden, nachdem SteamVR während einer Sitzung geschlossen wurde.
+settings-interface-behavior-steamvr_overlay = SteamVR-Overlay-App
+settings-interface-behavior-steamvr_overlay-description = Zeigt { -app-name } im SteamVR-Dashboard sowie ein schwebendes Menü und Benachrichtigungen in VR an.
+settings-interface-behavior-steamvr_calibration_guide = Kalibrierungsanleitung in VR
+settings-interface-behavior-steamvr_calibration_guide-description = Zeigt die Kalibrierungsschritte im Headset an. Du kannst die Kalibrierung auch bei ausgeschalteter Overlay-App auf dem Desktop starten.
 
 ## Windows installer
 installer-group-steamvr = SteamVR-Integration:

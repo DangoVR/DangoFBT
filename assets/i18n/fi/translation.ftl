@@ -2625,6 +2625,10 @@ settings-interface-behavior-start_with_steamvr = Käynnistä SteamVR:n kanssa
 settings-interface-behavior-start_with_steamvr-description = Rekisteröi { -app-name } SteamVR:n käynnistyksen yhteydessä avattavaksi peittokuvasovellukseksi, jotta se käynnistyy automaattisesti SteamVR:n käynnistyessä.
 settings-interface-behavior-close_with_steamvr = Sulje SteamVR:n kanssa
 settings-interface-behavior-close_with_steamvr-description = Lopeta { -app-name } automaattisesti, kun SteamVR sulkeutuu istunnon aikana.
+settings-interface-behavior-steamvr_overlay = SteamVR-peittokuvasovellus
+settings-interface-behavior-steamvr_overlay-description = Näytä { -app-name } SteamVR:n hallintapaneelissa sekä kelluva valikko ja ilmoitukset VR:ssä.
+settings-interface-behavior-steamvr_calibration_guide = Kalibrointiopas VR:ssä
+settings-interface-behavior-steamvr_calibration_guide-description = Näytä kalibrointiohjeet VR-laseissa. Voit aloittaa kalibroinnin työpöydältä, vaikka peittokuvasovellus olisi pois käytöstä.
 
 ## Windows installer
 installer-group-steamvr = SteamVR-integraatio:

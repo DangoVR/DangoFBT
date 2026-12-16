@@ -2651,6 +2651,10 @@ settings-interface-behavior-start_with_steamvr = Pokreni uz SteamVR
 settings-interface-behavior-start_with_steamvr-description = Registrira { -app-name } kao SteamVR overlay aplikaciju pri pokretanju tako da se automatski pokreće kad se SteamVR pokrene.
 settings-interface-behavior-close_with_steamvr = Zatvori uz SteamVR
 settings-interface-behavior-close_with_steamvr-description = Automatski zatvara { -app-name } nakon što se SteamVR zatvori tijekom sesije.
+settings-interface-behavior-steamvr_overlay = Aplikacija preklopa za SteamVR
+settings-interface-behavior-steamvr_overlay-description = Prikaži { -app-name } na nadzornoj ploči SteamVR-a te plutajući izbornik i obavijesti u VR-u.
+settings-interface-behavior-steamvr_calibration_guide = Vodič za kalibraciju u VR-u
+settings-interface-behavior-steamvr_calibration_guide-description = Prikaži upute za kalibraciju u VR naočalama. Kalibraciju možeš pokrenuti s radne površine i kada je aplikacija preklopa isključena.
 
 ## Windows installer
 installer-group-steamvr = Integracija sa SteamVR-om:

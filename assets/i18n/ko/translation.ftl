@@ -2560,6 +2560,10 @@ settings-interface-behavior-start_with_steamvr = SteamVR과 함께 시작
 settings-interface-behavior-start_with_steamvr-description = { -app-name }을(를) SteamVR 시작 오버레이 앱으로 등록하여 SteamVR이 시작될 때 자동으로 실행되도록 합니다.
 settings-interface-behavior-close_with_steamvr = SteamVR과 함께 종료
 settings-interface-behavior-close_with_steamvr-description = 세션 중 SteamVR이 종료되면 { -app-name }을(를) 자동으로 종료합니다.
+settings-interface-behavior-steamvr_overlay = SteamVR 오버레이 앱
+settings-interface-behavior-steamvr_overlay-description = SteamVR 대시보드에 { -app-name } 앱을 표시하고 VR에서 플로팅 메뉴와 알림을 표시합니다.
+settings-interface-behavior-steamvr_calibration_guide = VR 보정 가이드
+settings-interface-behavior-steamvr_calibration_guide-description = 헤드셋에 보정 절차를 표시합니다. 오버레이 앱을 꺼도 데스크톱에서 보정을 시작할 수 있습니다.
 
 ## Windows installer
 installer-group-steamvr = SteamVR 통합:

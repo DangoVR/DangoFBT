@@ -2563,6 +2563,10 @@ settings-interface-behavior-start_with_steamvr = 隨 SteamVR 啟動
 settings-interface-behavior-start_with_steamvr-description = 將 { -app-name } 註冊為 SteamVR 啟動疊加層應用程式，以便在 SteamVR 啟動時自動啟動。
 settings-interface-behavior-close_with_steamvr = 隨 SteamVR 關閉
 settings-interface-behavior-close_with_steamvr-description = 在工作階段期間 SteamVR 關閉後，自動結束 { -app-name }。
+settings-interface-behavior-steamvr_overlay = SteamVR 覆蓋層應用程式
+settings-interface-behavior-steamvr_overlay-description = 在 SteamVR 儀表板中顯示 { -app-name }，並在 VR 中顯示浮動選單和提醒。
+settings-interface-behavior-steamvr_calibration_guide = VR 校正引導
+settings-interface-behavior-steamvr_calibration_guide-description = 在頭戴式裝置中顯示校正步驟。即使關閉覆蓋層應用程式，也可以從桌面啟動校正並在頭戴式裝置中查看引導。
 
 ## Windows installer
 installer-group-steamvr = SteamVR 整合：

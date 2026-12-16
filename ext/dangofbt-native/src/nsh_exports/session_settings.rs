@@ -265,12 +265,21 @@ impl DangoFbtEngineSession {
             }
             return Err(error.to_string());
         }
-        self.apply_preferences();
+        self.apply_preferences(Some(&key));
         self.post_ui_state();
         Ok(self.get_preferences_impl())
     }
 
-    fn apply_preferences(&mut self) {
+    fn apply_preferences(&mut self, _changed_key: Option<&str>) {
+        #[cfg(any(windows, target_os = "linux"))]
+        if matches!(
+            _changed_key,
+            None | Some("locale" | "steamVrOverlay" | "steamVrCalibrationGuide")
+        ) {
+            crate::runtime_singleton::update_overlay_preferences(
+                super::guidance::OverlayPreferences::from_preferences(&self.preferences),
+            );
+        }
         let theme = self.preferences["themeId"]
             .as_str()
             .expect("normalized theme");
@@ -287,8 +296,6 @@ impl DangoFbtEngineSession {
             }
             if ui.locale != locale {
                 ui.locale = locale.to_owned();
-                #[cfg(any(windows, target_os = "linux"))]
-                super::guidance::LOCALE_CHANGED.store(true, std::sync::atomic::Ordering::Release);
             }
             if ui.fast_mode != fast_mode {
                 ui.fast_mode = fast_mode;
@@ -1544,7 +1551,7 @@ impl DangoFbtEngineSession {
                 .save_ui_preferences(&json)
                 .map_err(|err| err.to_string())?;
             self.preferences = next;
-            self.apply_preferences();
+            self.apply_preferences(None);
             self.post_ui_state();
         }
         Ok(json!({

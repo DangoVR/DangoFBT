@@ -2571,6 +2571,10 @@ settings-interface-behavior-start_with_steamvr = Khởi động cùng SteamVR
 settings-interface-behavior-start_with_steamvr-description = Đăng ký { -app-name } làm ứng dụng lớp phủ khởi động của SteamVR để tự động mở khi SteamVR khởi động.
 settings-interface-behavior-close_with_steamvr = Đóng cùng SteamVR
 settings-interface-behavior-close_with_steamvr-description = Tự động thoát { -app-name } sau khi SteamVR đóng trong phiên làm việc.
+settings-interface-behavior-steamvr_overlay = Ứng dụng lớp phủ SteamVR
+settings-interface-behavior-steamvr_overlay-description = Hiển thị { -app-name } trên bảng điều khiển SteamVR cùng với menu nổi và thông báo trong VR.
+settings-interface-behavior-steamvr_calibration_guide = Hướng dẫn hiệu chỉnh trong VR
+settings-interface-behavior-steamvr_calibration_guide-description = Hiển thị hướng dẫn hiệu chỉnh trong kính VR. Bạn có thể bắt đầu hiệu chỉnh từ màn hình máy tính ngay cả khi đã tắt ứng dụng lớp phủ.
 
 ## Windows installer
 installer-group-steamvr = Tích hợp SteamVR:

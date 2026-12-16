@@ -2716,6 +2716,10 @@ settings-interface-behavior-start_with_steamvr = التشغيل مع SteamVR
 settings-interface-behavior-start_with_steamvr-description = تسجيل { -app-name } كتطبيق طبقة بدء تشغيل في SteamVR ليعمل تلقائيًا عند بدء تشغيل SteamVR.
 settings-interface-behavior-close_with_steamvr = الإغلاق مع SteamVR
 settings-interface-behavior-close_with_steamvr-description = إنهاء { -app-name } تلقائيًا بعد إغلاق SteamVR أثناء الجلسة.
+settings-interface-behavior-steamvr_overlay = تطبيق تراكب SteamVR
+settings-interface-behavior-steamvr_overlay-description = اعرض { -app-name } في لوحة تحكم SteamVR مع قائمة عائمة وتنبيهات في الواقع الافتراضي.
+settings-interface-behavior-steamvr_calibration_guide = دليل المعايرة في الواقع الافتراضي
+settings-interface-behavior-steamvr_calibration_guide-description = اعرض إرشادات المعايرة في النظارة. يمكنك بدء المعايرة من سطح المكتب حتى عند تعطيل تطبيق التراكب.
 
 ## Windows installer
 installer-group-steamvr = تكامل SteamVR:

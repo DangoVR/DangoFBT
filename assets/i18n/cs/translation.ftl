@@ -2683,6 +2683,10 @@ settings-interface-behavior-start_with_steamvr = Spustit se SteamVR
 settings-interface-behavior-start_with_steamvr-description = Zaregistruje { -app-name } jako překryvnou aplikaci při spuštění SteamVR, takže se spustí automaticky při startu SteamVR.
 settings-interface-behavior-close_with_steamvr = Zavřít se SteamVR
 settings-interface-behavior-close_with_steamvr-description = Automaticky ukončit aplikaci { -app-name } poté, co se během relace zavře SteamVR.
+settings-interface-behavior-steamvr_overlay = Překryvná aplikace SteamVR
+settings-interface-behavior-steamvr_overlay-description = Zobrazí { -app-name } na panelu SteamVR a plovoucí nabídku a upozornění ve VR.
+settings-interface-behavior-steamvr_calibration_guide = Průvodce kalibrací ve VR
+settings-interface-behavior-steamvr_calibration_guide-description = Zobrazí pokyny ke kalibraci v headsetu. Kalibraci můžete spustit z počítače i při vypnuté překryvné aplikaci.
 
 ## Windows installer
 installer-group-steamvr = Integrace SteamVR:

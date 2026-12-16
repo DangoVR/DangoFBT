@@ -77,6 +77,20 @@ enum ServerState {
 
 static SERVER: Mutex<Option<ServerState>> = Mutex::new(None);
 
+#[cfg(any(windows, target_os = "linux"))]
+pub(crate) fn update_overlay_preferences(
+    preferences: crate::nsh_exports::guidance::OverlayPreferences,
+) {
+    let guard = SERVER.lock().expect("runtime server lock poisoned");
+    if let Some(ServerState::Running {
+        overlay: Some(overlay),
+        ..
+    }) = guard.as_ref()
+    {
+        overlay.update(preferences);
+    }
+}
+
 fn start_state() -> ServerState {
     match start() {
         Ok(server) => {

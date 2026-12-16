@@ -5,8 +5,8 @@ use std::io::{self, Read, Write};
 use std::os::windows::{io::AsRawHandle, process::CommandExt};
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -19,7 +19,7 @@ use windows::Win32::{
     System::Pipes::{PIPE_NOWAIT, PeekNamedPipe, SetNamedPipeHandleState},
 };
 
-use crate::nsh_exports::guidance;
+use crate::nsh_exports::guidance::OverlayPreferences;
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -29,6 +29,7 @@ const RETRY_DELAY: Duration = Duration::from_secs(3);
 
 #[derive(Debug)]
 pub(crate) struct Supervisor {
+    preferences: mpsc::Sender<OverlayPreferences>,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
@@ -46,6 +47,7 @@ impl Supervisor {
         if !exe.with_file_name("libopenvr_api.so").is_file() {
             return None;
         }
+        let (preferences, updates) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = Arc::clone(&stop);
         let engine = server.handle();
@@ -55,13 +57,22 @@ impl Supervisor {
                 if !engine.wake_on_calibration_change(thread::current()) {
                     return;
                 }
-                supervise(&engine, &exe, &stopping);
+                supervise(&engine, &exe, &stopping, &updates);
             })
             .ok()?;
         Some(Self {
+            preferences,
             stop,
             worker: Some(worker),
         })
+    }
+
+    pub(crate) fn update(&self, preferences: OverlayPreferences) {
+        if self.preferences.send(preferences).is_ok()
+            && let Some(worker) = &self.worker
+        {
+            worker.thread().unpark();
+        }
     }
 }
 
@@ -81,11 +92,16 @@ enum SteamSession {
     Driver,
 }
 
-fn supervise(engine: &EngineHandle, exe: &Path, stop: &AtomicBool) {
-    let mut app = App::new(dangofbt_state::ConfigStore::new(
-        crate::runtime_singleton::config_dir(),
-    ));
-    let mut locale = guidance::locale();
+fn supervise(
+    engine: &EngineHandle,
+    exe: &Path,
+    stop: &AtomicBool,
+    updates: &mpsc::Receiver<OverlayPreferences>,
+) {
+    let config = dangofbt_state::ConfigStore::new(engine.config_dir());
+    let mut preferences = OverlayPreferences::load(&config);
+    let mut app = App::new(config);
+    app.set_features(preferences.dashboard, preferences.guide);
     let mut child: Option<OverlayProcess> = None;
     let mut message = Message::default();
     let sandboxed = cfg!(target_os = "linux") && std::env::var_os("FLATPAK_ID").is_some();
@@ -96,12 +112,29 @@ fn supervise(engine: &EngineHandle, exe: &Path, stop: &AtomicBool) {
     let mut refresh_at = probe_at;
     let mut last = None;
     while !stop.load(Ordering::Acquire) {
+        let mut changed = false;
+        for next in updates.try_iter() {
+            if next.dashboard != preferences.dashboard {
+                child = None;
+                retry_at = Instant::now();
+            }
+            app.set_features(next.dashboard, next.guide);
+            preferences = next;
+            changed = true;
+        }
+        let guide_closed = !preferences.dashboard && child.is_some() && app.standby();
+        if guide_closed || !app.needs_helper(engine) {
+            child = None;
+            session = None;
+            last = None;
+            if !stop.load(Ordering::Acquire) {
+                thread::park();
+            }
+            probe_at = Instant::now();
+            continue;
+        }
         let now = Instant::now();
         if now >= probe_at {
-            if guidance::LOCALE_CHANGED.swap(false, Ordering::AcqRel) {
-                locale = guidance::locale();
-                refresh_at = now;
-            }
             // Flatpak cannot see the host's vrserver in its PID namespace.
             let current = if sandboxed {
                 engine
@@ -126,7 +159,10 @@ fn supervise(engine: &EngineHandle, exe: &Path, stop: &AtomicBool) {
         let result = (|| -> io::Result<()> {
             if child.is_none() {
                 let mut command = Command::new(exe);
-                command.arg("--dashboard").env_remove("STEAMVR_APPKEY");
+                if preferences.dashboard {
+                    command.arg("--dashboard");
+                }
+                command.env_remove("STEAMVR_APPKEY");
                 child = Some(OverlayProcess::spawn(command)?);
                 refresh_at = now;
                 send_at = now;
@@ -137,7 +173,6 @@ fn supervise(engine: &EngineHandle, exe: &Path, stop: &AtomicBool) {
                 return Err(io::ErrorKind::TimedOut.into());
             }
             let status = engine.calibration_status();
-            let mut changed = false;
             let fresh = engine.latest_pose_age().is_some_and(|age| age < EXPIRES);
             process.receive(|event| {
                 match event {
@@ -178,7 +213,10 @@ fn supervise(engine: &EngineHandle, exe: &Path, stop: &AtomicBool) {
                 } else {
                     status
                 };
-                let (attempt, panel) = app.panel(engine, &status, &locale, now);
+                let (attempt, panel) = app.panel(engine, &status, &preferences.locale, now);
+                if !preferences.dashboard && app.standby() {
+                    return Ok(());
+                }
                 if message.set(attempt, panel) {
                     send_at = now;
                 }
@@ -205,6 +243,9 @@ fn supervise(engine: &EngineHandle, exe: &Path, stop: &AtomicBool) {
             app.disconnect();
             child = None;
             retry_at = now + RETRY_DELAY;
+            continue;
+        }
+        if !preferences.dashboard && app.standby() {
             continue;
         }
         let poll = if app.standby() {

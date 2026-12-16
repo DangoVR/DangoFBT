@@ -2,7 +2,7 @@ import { batch, cleanup, computed, effect, platform, signal, Text, untracked, Vi
 import { CUSTOM_SOUND_SLOTS, type CustomSoundSlot } from "../../desktop/audio";
 import type { AndroidNotificationPermission } from "../../lib/androidNotifications";
 import { DATE_FORMATS, formatCalendarParts, type DateFormatPreference } from "../../lib/dateFormat";
-import { defaultHomeLayout, getPlatformCapabilities, type PlatformCapabilities } from "../../lib/platformCapabilities";
+import { defaultHomeLayout, getPlatformCapabilities, supportsSteamVrOutputs, type PlatformCapabilities } from "../../lib/platformCapabilities";
 import { LocaleSelect } from "../../components/LocaleSelect";
 import { CHECKLIST_STEPS } from "../../store";
 import { DANGOFBT_FONTS, type DangoFbtFontId } from "../../themes/fonts";
@@ -901,6 +901,22 @@ export function BehaviorSettings(
               defaultValue={false}
               label={t("settings-interface-behavior-close_with_steamvr")}
               description={t("settings-interface-behavior-close_with_steamvr-description")}
+            />
+          </If>
+          <If when={supportsSteamVrOutputs(capabilities)}>
+            <SettingSwitch
+              form={form}
+              name="steamVrOverlay"
+              defaultValue={true}
+              label={t("settings-interface-behavior-steamvr_overlay")}
+              description={t("settings-interface-behavior-steamvr_overlay-description")}
+            />
+            <SettingSwitch
+              form={form}
+              name="steamVrCalibrationGuide"
+              defaultValue={true}
+              label={t("settings-interface-behavior-steamvr_calibration_guide")}
+              description={t("settings-interface-behavior-steamvr_calibration_guide-description")}
             />
           </If>
           <SettingSwitch

@@ -111,8 +111,14 @@ pub(super) fn decimate_imu_samples(
 
 // Completing or bypassing setup changes where the GUI opens, not tracking configuration.
 pub(super) const SETUP_WIZARD_HANDLED: &str = "setupWizardHandled";
-pub(super) const DEFAULT_PREFERENCE_KEYS: [&str; 4] =
-    ["themeId", "locale", "fastMode", SETUP_WIZARD_HANDLED];
+pub(super) const DEFAULT_PREFERENCE_KEYS: [&str; 6] = [
+    "themeId",
+    "locale",
+    "fastMode",
+    "steamVrOverlay",
+    "steamVrCalibrationGuide",
+    SETUP_WIZARD_HANDLED,
+];
 
 pub(super) fn normalized_preference(key: &str, value: JsonValue) -> JsonValue {
     match key {
@@ -132,7 +138,9 @@ pub(super) fn normalized_preference(key: &str, value: JsonValue) -> JsonValue {
                 None => JsonValue::String(default_locale()),
             }
         }
-        "fastMode" => JsonValue::Bool(value.as_bool().unwrap_or(true)),
+        "fastMode" | "steamVrOverlay" | "steamVrCalibrationGuide" => {
+            JsonValue::Bool(value.as_bool().unwrap_or(true))
+        }
         SETUP_WIZARD_HANDLED => JsonValue::Bool(value.as_bool().unwrap_or(false)),
         _ => value,
     }

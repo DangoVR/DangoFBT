@@ -2685,6 +2685,10 @@ settings-interface-behavior-start_with_steamvr = Запускати зі SteamVR
 settings-interface-behavior-start_with_steamvr-description = Зареєструвати { -app-name } як оверлей автозапуску SteamVR, щоб він запускався автоматично разом зі SteamVR.
 settings-interface-behavior-close_with_steamvr = Закривати зі SteamVR
 settings-interface-behavior-close_with_steamvr-description = Автоматично завершувати роботу { -app-name } після закриття SteamVR протягом сеансу.
+settings-interface-behavior-steamvr_overlay = Застосунок оверлею SteamVR
+settings-interface-behavior-steamvr_overlay-description = Показувати { -app-name } на панелі SteamVR, а у VR — рухоме меню та сповіщення.
+settings-interface-behavior-steamvr_calibration_guide = Посібник із калібрування у VR
+settings-interface-behavior-steamvr_calibration_guide-description = Показувати вказівки з калібрування в гарнітурі. Калібрування можна почати з робочого столу, навіть коли оверлей вимкнено.
 
 ## Windows installer
 installer-group-steamvr = Інтеграція зі SteamVR:

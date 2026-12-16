@@ -67,6 +67,8 @@ export interface SettingValues {
   startOnBoot: boolean;
   startWithSteamVr: boolean;
   closeWithSteamVr: boolean;
+  steamVrOverlay: boolean;
+  steamVrCalibrationGuide: boolean;
   fastMode: boolean;
   resetSounds: boolean;
   resetVolumePercent: number;

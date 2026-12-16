@@ -2545,6 +2545,10 @@ settings-interface-behavior-start_with_steamvr = SteamVR と同時に起動
 settings-interface-behavior-start_with_steamvr-description = { -app-name } を SteamVR の起動時オーバーレイアプリとして登録し、SteamVR の起動時に自動起動するようにします。
 settings-interface-behavior-close_with_steamvr = SteamVR の終了時に閉じる
 settings-interface-behavior-close_with_steamvr-description = セッション中に SteamVR が終了すると、{ -app-name } を自動的に終了します。
+settings-interface-behavior-steamvr_overlay = SteamVR オーバーレイアプリ
+settings-interface-behavior-steamvr_overlay-description = SteamVR ダッシュボードに { -app-name } を表示し、VR 内にフローティングメニューと通知を表示します。
+settings-interface-behavior-steamvr_calibration_guide = VR 内のキャリブレーションガイド
+settings-interface-behavior-steamvr_calibration_guide-description = ヘッドセットにキャリブレーション手順を表示します。オーバーレイアプリがオフでも、デスクトップからキャリブレーションを開始できます。
 
 ## Windows installer
 installer-group-steamvr = SteamVR 連携：

@@ -401,6 +401,94 @@ fn last_results_retries_a_failed_guided_save_after_exit_without_new_samples() {
 }
 
 #[test]
+fn dashboard_and_guide_can_run_independently() {
+    use crate::overlay::app::App;
+    use dangofbt_overlay::{Surface, SystemEvent};
+
+    let (server, dir) = start_server("overlay-features");
+    let engine = server.handle();
+    let now = Instant::now();
+    let mut app = App::new(dangofbt_state::ConfigStore::new(&dir));
+    let mut running = completed().1;
+    running.step_attempt_id = engine.step_attempt_id();
+    running.step_mounting_lifecycle = ResetLifecycle::Running;
+    running.step_mounting_status = StepMountingStatus::Recording;
+
+    app.set_features(false, false);
+    app.system(&engine, SystemEvent::ToggleMenu, now);
+    app.panel(&engine, &running, "en", now);
+    assert!(app.standby());
+    assert!(!app.needs_helper(&engine));
+
+    app.set_features(false, true);
+    assert!(!app.needs_helper(&engine));
+    app.system(&engine, SystemEvent::DashboardOpened, now);
+    app.system(&engine, SystemEvent::ToggleMenu, now);
+    assert!(app.standby());
+    let (attempt, panel) = app.panel(&engine, &running, "en", now);
+    assert!(app.needs_helper(&engine));
+    assert_eq!(panel.surface, Surface::Floating);
+    assert!(panel.offers(Action::Retry));
+    let update = Update {
+        attempt,
+        revision: 1,
+        panel,
+    };
+    let retry = Click {
+        attempt,
+        revision: 1,
+        action: Action::Retry,
+    };
+    assert!(app.accepts(&update, retry));
+
+    app.set_features(true, false);
+    assert!(!app.accepts(&update, retry));
+    app.panel(&engine, &running, "en", now);
+    assert!(app.standby());
+    assert!(app.needs_helper(&engine));
+    app.system(&engine, SystemEvent::DashboardOpened, now);
+    let home = app
+        .panel(&engine, &engine.calibration_status(), "en", now)
+        .1;
+    assert_eq!(home.surface, Surface::Dashboard);
+    for action in [Action::Calibrate, Action::Results] {
+        assert!(!home.offers(action));
+    }
+    for action in [
+        Action::Devices,
+        Action::Settings,
+        Action::ToggleTracking,
+        Action::Resets,
+        Action::Profiles,
+        Action::Modes,
+    ] {
+        assert!(home.offers(action), "missing {action:?}");
+    }
+    app.set_features(true, true);
+    let home = app
+        .panel(&engine, &engine.calibration_status(), "en", now)
+        .1;
+    assert!(home.offers(Action::Calibrate) && home.offers(Action::Results));
+    assert!(
+        app.panel(&engine, &running, "en", now)
+            .1
+            .offers(Action::Retry)
+    );
+    app.set_features(false, true);
+    assert_eq!(
+        app.panel(&engine, &running, "en", now).1.surface,
+        Surface::Floating
+    );
+    let mut finished = completed().1;
+    finished.step_attempt_id = attempt;
+    app.panel(&engine, &finished, "en", now);
+    app.panel(&engine, &finished, "en", now + RESULT_DWELL);
+    assert!(!app.needs_helper(&engine));
+    server.shutdown().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn guided_controls_stop_measurement_and_require_a_fresh_uncanceled_countdown() {
     let (server, dir) = start_server("controls");
     let engine = server.handle();
@@ -536,6 +624,14 @@ fn guided_controls_stop_measurement_and_require_a_fresh_uncanceled_countdown() {
     select(&mut app, Action::FullReset);
     app.disconnect();
     assert!(!app.due(now + Duration::from_secs(100)));
+    app.system(&engine, SystemEvent::DashboardOpened, now);
+    select(&mut app, Action::Calibrate);
+    select(&mut app, Action::Guided);
+    select(&mut app, Action::Start);
+    app.set_features(true, false);
+    app.system(&engine, SystemEvent::DashboardClosed, now);
+    assert!(!guidance::active(&engine.calibration_status()));
+    app.set_features(true, true);
     for event in [SystemEvent::DashboardTabLeft, SystemEvent::DashboardClosed] {
         feed();
         app.system(&engine, SystemEvent::DashboardOpened, now);
@@ -563,7 +659,12 @@ fn guided_controls_stop_measurement_and_require_a_fresh_uncanceled_countdown() {
         std::thread::sleep(Duration::from_millis(5));
     }
     let attempt = engine.calibration_status().step_attempt_id;
+    app.set_features(false, false);
+    assert!(!app.needs_helper(&engine));
+    app.set_features(false, true);
+    assert!(app.needs_helper(&engine));
     select(&mut app, Action::Pause);
+    app.set_features(true, true);
     assert!(engine.calibration_status().measurement_paused);
     assert!(!engine.overview_snapshot().tracking_paused);
     feed();
