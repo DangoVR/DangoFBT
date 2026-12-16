@@ -93,6 +93,7 @@ pub(crate) struct Control {
     pub(super) fast_subscribers: AtomicUsize,
     pub(super) next_session: AtomicU64,
     pub(super) persisted_gen: AtomicU64,
+    pub(super) failed_save_revision: AtomicU64,
     pub(super) logs: Arc<ServerLogBuffer>,
     pub(super) admission: Mutex<AdmissionState>,
     pub(super) wifi_access: Mutex<WifiAccess>,

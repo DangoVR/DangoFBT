@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::num::NonZeroU64;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -203,6 +204,9 @@ fn coalesce_and_save_snapshot(
     let result = store.save(&snapshot);
     let ok = result.is_ok();
     if let Err(failure) = result {
+        control
+            .failed_save_revision
+            .store(snapshot.revision().0, Ordering::Relaxed);
         control.logs().error(
             "config",
             format!(
@@ -426,4 +430,51 @@ pub(super) fn run_saver(
         }
     }
     error.map_or(Ok(()), |error| Err(error.into()))
+}
+
+#[cfg(test)]
+#[test]
+fn failed_save_reports_latest_snapshot_revision() {
+    use crate::runtime::{HostOptions, RunningServer};
+    use dangofbt_domain::{Command, Revision};
+    use std::fs;
+
+    let dir = std::env::temp_dir().join(format!("dangofbt-save-failure-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let server = RunningServer::start(HostOptions {
+        config_dir: dir.clone(),
+        udp_tracker_port: 0,
+        solarxr_ws_port: None,
+        solarxr_ws_compat_port: None,
+        enable_desktop_ipc: false,
+        enable_hid: false,
+        auto_allow_unknown_udp: false,
+        enable_oscquery: false,
+        bindings_provider_auto_start: false,
+        bind_loopback_only: true,
+    })
+    .unwrap();
+    let engine = server.handle();
+    assert_eq!(engine.failed_save_revision(), Revision(0));
+
+    let selector = dir.join("global.json");
+    fs::remove_file(&selector).unwrap();
+    fs::create_dir(selector).unwrap();
+    for eye_height_metres in [1.64, 1.72] {
+        engine
+            .submit(Command::SetUserEyeHeight {
+                eye_height_metres,
+                epoch: engine.latest_overview().profile_epoch,
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+    }
+    let result = server.shutdown();
+    fs::remove_dir_all(dir).unwrap();
+    assert!(result.is_err());
+    let target = engine.persistent_snapshot().revision();
+    assert!(target > Revision(0));
+    assert_eq!(engine.failed_save_revision(), target);
+    assert!(engine.latest_overview().durable_revision < target);
 }

@@ -468,6 +468,17 @@ impl EngineHandle {
             .clone()
     }
 
+    /// Last failed snapshot revision, or zero if none failed. A later durable revision takes precedence.
+    #[must_use]
+    pub fn failed_save_revision(&self) -> Revision {
+        Revision(
+            self.inner
+                .control
+                .failed_save_revision
+                .load(Ordering::Relaxed),
+        )
+    }
+
     /// Returns the active user profile's eye height in metres without cloning [`PersistentSnapshot`].
     #[must_use]
     pub fn user_eye_height(&self) -> f32 {

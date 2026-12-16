@@ -265,6 +265,7 @@ fn build_control(
         fast_subscribers: AtomicUsize::new(0),
         next_session: AtomicU64::new(1),
         persisted_gen: AtomicU64::new(1),
+        failed_save_revision: AtomicU64::new(0),
         logs: Arc::clone(logs),
         admission: Mutex::new(AdmissionState {
             ring: AdmissionRing::new(ADMISSION_CAPACITY, CONTROL_RESERVE),

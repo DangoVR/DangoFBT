@@ -20,6 +20,7 @@ use super::user::UserProfile;
 pub(super) const GLOBAL_FILE: &str = "global.json";
 const DEVICES_FILE: &str = "devices.json";
 const UI_PREFERENCES_FILE: &str = "ui_preferences.json";
+const OVERLAY_PREFERENCES_FILE: &str = "overlay.json";
 pub(super) const LEGACY_FILE: &str = "vrconfig.yml";
 pub(super) const DEFAULT_PROFILE: &str = "default";
 
@@ -63,8 +64,28 @@ impl ConfigStore {
     /// # Errors
     /// Returns an error if the directory cannot be created or the file cannot be saved.
     pub fn save_ui_preferences(&self, json: &[u8]) -> Result<(), ConfigError> {
+        self.save_preferences(UI_PREFERENCES_FILE, json)
+    }
+
+    /// Reads the headset overlay's preferences independently of desktop settings.
+    ///
+    /// # Errors
+    /// Returns an error if the preferences file exists but cannot be read.
+    pub fn load_overlay_preferences(&self) -> Result<Option<String>, ConfigError> {
+        read_optional(&self.root.join(OVERLAY_PREFERENCES_FILE))
+    }
+
+    /// Atomically replaces the headset overlay's preferences.
+    ///
+    /// # Errors
+    /// Returns an error if the directory cannot be created or the file cannot be saved.
+    pub fn save_overlay_preferences(&self, json: &[u8]) -> Result<(), ConfigError> {
+        self.save_preferences(OVERLAY_PREFERENCES_FILE, json)
+    }
+
+    fn save_preferences(&self, file: &str, json: &[u8]) -> Result<(), ConfigError> {
         fs::create_dir_all(&self.root).map_err(|error| ConfigError::io(&self.root, error))?;
-        atomic_replace(&self.root.join(UI_PREFERENCES_FILE), json)
+        atomic_replace(&self.root.join(file), json)
     }
 
     /// Reads the global, active profile, device, and UI documents without changing them.
@@ -659,4 +680,31 @@ fn missing_profile(path: &Path) -> ConfigError {
         path,
         io::Error::new(io::ErrorKind::NotFound, "profile does not exist"),
     )
+}
+
+#[cfg(test)]
+#[test]
+fn overlay_placement_survives_independent_desktop_writes() {
+    let dir = std::env::temp_dir().join(format!("dangofbt-overlay-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let store = ConfigStore::new(&dir);
+    store.save_ui_preferences(br#"{"theme":"dark"}"#).unwrap();
+    assert_eq!(store.load_overlay_preferences().unwrap(), None);
+    store
+        .save_overlay_preferences(br#"{"distance":1.0}"#)
+        .unwrap();
+    store
+        .save_overlay_preferences(br#"{"distance":1.5}"#)
+        .unwrap();
+    assert_eq!(
+        store.load_ui_preferences().unwrap().as_deref(),
+        Some(r#"{"theme":"dark"}"#)
+    );
+    store.save_ui_preferences(br#"{"theme":"light"}"#).unwrap();
+    let reopened = ConfigStore::new(&dir);
+    assert_eq!(
+        reopened.load_overlay_preferences().unwrap().as_deref(),
+        Some(r#"{"distance":1.5}"#)
+    );
+    fs::remove_dir_all(dir).unwrap();
 }
