@@ -1,8 +1,8 @@
 use super::{ClientEvent, Panel, Update, app::App};
 
 use std::io::{self, Read, Write};
-use std::os::windows::io::AsRawHandle;
-use std::os::windows::process::CommandExt;
+#[cfg(windows)]
+use std::os::windows::{io::AsRawHandle, process::CommandExt};
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Arc;
@@ -13,11 +13,15 @@ use std::time::{Duration, Instant};
 use dangofbt_host::steamvr_status::steamvr_process_pid;
 use dangofbt_host::{EngineHandle, LogLevel, RunningServer};
 use dangofbt_overlay::{EXPIRES, HEARTBEAT};
-use windows::Win32::Foundation::HANDLE;
-use windows::Win32::System::Pipes::{PIPE_NOWAIT, PeekNamedPipe, SetNamedPipeHandleState};
+#[cfg(windows)]
+use windows::Win32::{
+    Foundation::HANDLE,
+    System::Pipes::{PIPE_NOWAIT, PeekNamedPipe, SetNamedPipeHandleState},
+};
 
 use crate::nsh_exports::guidance;
 
+#[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const CLICK_POLL: Duration = Duration::from_millis(40);
 const PROCESS_CHECK: Duration = Duration::from_secs(1);
@@ -33,8 +37,13 @@ impl Supervisor {
     pub(crate) fn start(server: &RunningServer) -> Option<Self> {
         let exe = std::env::current_exe()
             .ok()?
-            .with_file_name("dangofbt-overlay.exe");
+            .with_file_name("dangofbt-overlay")
+            .with_extension(std::env::consts::EXE_EXTENSION);
         if !exe.is_file() {
+            return None;
+        }
+        #[cfg(target_os = "linux")]
+        if !exe.with_file_name("libopenvr_api.so").is_file() {
             return None;
         }
         let stop = Arc::new(AtomicBool::new(false));
@@ -232,15 +241,27 @@ struct OverlayProcess {
 
 impl OverlayProcess {
     fn spawn(mut command: Command) -> io::Result<Self> {
+        #[cfg(windows)]
+        command.creation_flags(CREATE_NO_WINDOW);
         let process = Self {
             child: command
-                .creation_flags(CREATE_NO_WINDOW)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .spawn()?,
             partial: Vec::new(),
         };
         let stdin = process.child.stdin.as_ref().expect("piped stdin");
+        #[cfg(target_os = "linux")]
+        {
+            use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+            use std::os::fd::AsFd;
+
+            let stdout = process.child.stdout.as_ref().expect("piped stdout");
+            for pipe in [stdin.as_fd(), stdout.as_fd()] {
+                fcntl_setfl(pipe, fcntl_getfl(pipe)? | OFlags::NONBLOCK)?;
+            }
+        }
+        #[cfg(windows)]
         // SAFETY: the child owns this writable pipe handle throughout the call.
         unsafe {
             SetNamedPipeHandleState(
@@ -258,27 +279,33 @@ impl OverlayProcess {
         let stdout = self.child.stdout.as_mut().expect("piped stdout");
         let mut input = [0; 512];
         loop {
-            let mut available = 0;
-            // SAFETY: stdout owns the handle and available lives through the call.
-            unsafe {
-                PeekNamedPipe(
-                    HANDLE(stdout.as_raw_handle()),
-                    None,
-                    0,
-                    None,
-                    Some(&mut available),
-                    None,
-                )
-            }
-            .map_err(io::Error::other)?;
-            if available == 0 {
-                break;
-            }
-            let len = input.len().min(available as usize);
-            let read = stdout.read(&mut input[..len])?;
-            if read == 0 {
-                return Err(io::ErrorKind::UnexpectedEof.into());
-            }
+            let len = input.len();
+            #[cfg(windows)]
+            let len = {
+                let mut available = 0;
+                // SAFETY: stdout owns the handle and available lives through the call.
+                unsafe {
+                    PeekNamedPipe(
+                        HANDLE(stdout.as_raw_handle()),
+                        None,
+                        0,
+                        None,
+                        Some(&mut available),
+                        None,
+                    )
+                }
+                .map_err(io::Error::other)?;
+                if available == 0 {
+                    break;
+                }
+                len.min(available as usize)
+            };
+            let read = match stdout.read(&mut input[..len]) {
+                Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+                Ok(n) => n,
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
+                Err(err) => return Err(err),
+            };
             for &byte in &input[..read] {
                 if byte == b'\n' {
                     if let Ok(event) = serde_json::from_slice(&self.partial) {
@@ -345,12 +372,24 @@ mod tests {
         command
             .args([
                 "--exact",
-                "overlay::windows::tests::stalled_reader_cannot_block_overlay_shutdown",
+                "overlay::supervisor::tests::stalled_reader_cannot_block_overlay_shutdown",
             ])
             .env(STALL, "1");
         let mut child = OverlayProcess::spawn(command).expect("open nonblocking stdin");
-        let packet = [b' '; 1024];
-        assert!((0..1024).any(|_| child.send(&packet).is_err()));
+        #[cfg(windows)]
+        {
+            let packet = [b' '; 1024];
+            assert!((0..1024).any(|_| child.send(&packet).is_err()));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            // Larger than a fresh pipe so the first write only transfers part of the frame.
+            let frame = vec![b' '; 2 * 1024 * 1024];
+            assert_eq!(
+                child.send(&frame).unwrap_err().kind(),
+                io::ErrorKind::WouldBlock
+            );
+        }
         assert!(
             child
                 .child
@@ -398,7 +437,7 @@ mod tests {
         command
             .args([
                 "--exact",
-                "overlay::windows::tests::guided_pipe_delivers_heartbeats_and_retries_until_eof",
+                "overlay::supervisor::tests::guided_pipe_delivers_heartbeats_and_retries_until_eof",
             ])
             .env(READER, "1");
         let mut child = OverlayProcess::spawn(command).expect("open nonblocking stdin");

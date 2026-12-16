@@ -1,17 +1,17 @@
 use std::ffi::{CStr, c_char, c_void};
-use std::mem::{offset_of, size_of, transmute};
-use std::os::windows::ffi::OsStrExt;
+use std::mem::{offset_of, size_of};
 
-use windows::Win32::Foundation::HMODULE;
-use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
-use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-use windows::core::{Interface, Owned, PCSTR, PCWSTR};
+use libloading::Library;
+#[cfg(windows)]
+use windows::{Win32::Graphics::Direct3D11::ID3D11Texture2D, core::Interface};
 
+mod anchor;
 mod dashboard;
 mod input;
 
 use crate::pointer::{HEADROOM, HEIGHT, Ray, WIDTH};
-use dangofbt_overlay::Placement;
+use anchor::Anchor;
+use dangofbt_overlay::{Panel, Placement};
 use dashboard::Dashboard;
 use input::{Input, TrackedPose};
 
@@ -22,12 +22,13 @@ const STANDING: i32 = 1;
 const PANEL_WIDTH: f32 = 1.133_333;
 const INPUT_NONE: i32 = 0;
 const IS_PREMULTIPLIED: i32 = 1 << 21;
+#[cfg(windows)]
 const TEXTURE_DIRECTX: i32 = 0;
+#[cfg(windows)]
 const COLOR_SPACE_GAMMA: i32 = 1;
 
 // ValveSoftware/openvr v2.12.14, src/openvr_api_public.cpp: exports are cdecl;
 // VR_InitInternal returns a uint32_t token, not the flattened header's intptr_t.
-type Export = unsafe extern "system" fn() -> isize;
 type Init = unsafe extern "C" fn(*mut i32, i32) -> u32;
 type Shutdown = unsafe extern "C" fn();
 type GetInterface = unsafe extern "C" fn(*const c_char, *mut i32) -> *const c_void;
@@ -62,7 +63,9 @@ struct OverlayTable {
     set_flag: unsafe extern "system" fn(u64, i32, bool) -> i32,
     _before_width: [Slot; 10],
     set_width: unsafe extern "system" fn(u64, f32) -> i32,
-    _before_relative: [Slot; 12],
+    _before_absolute: [Slot; 10],
+    set_absolute: unsafe extern "system" fn(u64, i32, *const [[f32; 4]; 3]) -> i32,
+    _get_absolute: Slot,
     set_relative: unsafe extern "system" fn(u64, u32, *const [[f32; 4]; 3]) -> i32,
     _before_show: [Slot; 7],
     show: unsafe extern "system" fn(u64) -> i32,
@@ -77,7 +80,7 @@ struct OverlayTable {
     _before_texture: [Slot; 7],
     set_texture: unsafe extern "system" fn(u64, *const Texture) -> i32,
     clear_texture: unsafe extern "system" fn(u64) -> i32,
-    _set_raw: Slot,
+    set_raw: unsafe extern "system" fn(u64, *mut c_void, u32, u32, u32) -> i32,
     set_from_file: unsafe extern "system" fn(u64, *const c_char) -> i32,
     _before_dashboard: [Slot; 3],
     create_dashboard:
@@ -105,7 +108,12 @@ struct Event {
 }
 
 const _: () = {
+    #[cfg(windows)]
     assert!(size_of::<Event>() == 64 && offset_of!(Event, data) == 16);
+    #[cfg(target_os = "linux")]
+    assert!(size_of::<Event>() == 60 && offset_of!(Event, data) == 12);
+    assert!(offset_of!(OverlayTable, set_absolute) == 33 * size_of::<Slot>());
+    assert!(offset_of!(OverlayTable, set_raw) == 62 * size_of::<Slot>());
     assert!(offset_of!(SystemTable, poses) == 11 * size_of::<Slot>());
     assert!(offset_of!(SystemTable, controller_role) == 18 * size_of::<Slot>());
     assert!(offset_of!(OverlayTable, primary_device) == 73 * size_of::<Slot>());
@@ -125,13 +133,13 @@ const _: () = {
 };
 
 struct Session {
-    _dll: Owned<HMODULE>,
+    _library: Library,
     shutdown: Shutdown,
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
-        // SAFETY: A session owns one successful initialization and still holds the DLL.
+        // SAFETY: The library outlives this session's single successful initialization.
         unsafe { (self.shutdown)() };
     }
 }
@@ -166,8 +174,10 @@ pub(super) struct Overlay {
     api: *const OverlayTable,
     input: Option<Input>,
     geometry: Option<Geometry>,
+    anchor: Anchor,
     handle: u64,
     shown: bool,
+    #[cfg(windows)]
     submitted: Option<ID3D11Texture2D>,
     dashboard: Option<Dashboard>,
 }
@@ -190,26 +200,26 @@ impl Overlay {
     ) -> Result<Self, String> {
         let path = std::env::current_exe()
             .map_err(|e| format!("locate overlay executable: {e}"))?
-            .with_file_name("openvr_api.dll");
-        let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
-        // SAFETY: NUL-terminated absolute path to the staged DLL; we own the returned reference.
-        let dll = unsafe {
-            Owned::new(
-                LoadLibraryW(PCWSTR(wide.as_ptr()))
-                    .map_err(|e| format!("load {}: {e}", path.display()))?,
-            )
-        };
-        let symbol = |name: &CStr| {
-            // SAFETY: The module is loaded and name is NUL-terminated.
-            unsafe { GetProcAddress(*dll, PCSTR(name.as_ptr().cast())) }
-                .ok_or_else(|| format!("openvr_api.dll missing {name:?}"))
-        };
-        // SAFETY: Each named export has the signature from openvr_api_public.cpp above.
+            .with_file_name(if cfg!(windows) {
+                "openvr_api.dll"
+            } else {
+                "libopenvr_api.so"
+            });
+        // SAFETY: Only the packaged OpenVR client is loaded, and Session retains its handle.
+        let library =
+            unsafe { Library::new(&path) }.map_err(|e| format!("load {}: {e}", path.display()))?;
+        // SAFETY: These C exports match openvr_api_public.cpp and live until shutdown.
         let (init, shutdown, interface) = unsafe {
             (
-                transmute::<Export, Init>(symbol(c"VR_InitInternal")?),
-                transmute::<Export, Shutdown>(symbol(c"VR_ShutdownInternal")?),
-                transmute::<Export, GetInterface>(symbol(c"VR_GetGenericInterface")?),
+                *library
+                    .get::<Init>(c"VR_InitInternal".to_bytes_with_nul())
+                    .map_err(|e| e.to_string())?,
+                *library
+                    .get::<Shutdown>(c"VR_ShutdownInternal".to_bytes_with_nul())
+                    .map_err(|e| e.to_string())?,
+                *library
+                    .get::<GetInterface>(c"VR_GetGenericInterface".to_bytes_with_nul())
+                    .map_err(|e| e.to_string())?,
             )
         };
         let mut error = 0;
@@ -221,7 +231,7 @@ impl Overlay {
             ));
         }
         let session = Session {
-            _dll: dll,
+            _library: library,
             shutdown,
         };
         let table = |version: &CStr| {
@@ -235,23 +245,23 @@ impl Overlay {
             }
             Ok(ptr)
         };
+        let resources = path.parent().expect("absolute executable path");
+        #[cfg(target_os = "linux")]
+        let shared = std::env::var_os("DANGOFBT_OVERLAY_RESOURCES").map(std::path::PathBuf::from);
+        #[cfg(target_os = "linux")]
+        let resources = shared.as_deref().unwrap_or(resources);
         let system = table(c"FnTable:IVRSystem_023")?.cast::<SystemTable>();
         let api = table(c"FnTable:IVROverlay_028")?.cast::<OverlayTable>();
         if dashboard {
             let applications =
                 table(c"FnTable:IVRApplications_007")?.cast::<dashboard::Applications>();
             // SAFETY: The applications table belongs to the initialized session.
-            unsafe { &*applications }.identify(&path.with_file_name("dashboard.vrmanifest"))?;
+            unsafe { &*applications }.identify(&resources.join("dashboard.vrmanifest"))?;
         }
         let input = table(c"FnTable:IVRInput_010")
             .and_then(|ptr| {
                 // SAFETY: The session owns IVRInput_010 through the last pointer sample.
-                unsafe {
-                    Input::connect(
-                        ptr.cast(),
-                        &path.with_file_name("input").join("actions.json"),
-                    )
-                }
+                unsafe { Input::connect(ptr.cast(), &resources.join("input/actions.json")) }
             })
             .inspect_err(|error| {
                 eprintln!("DangoFBT Guided: controller input unavailable: {error}")
@@ -280,8 +290,10 @@ impl Overlay {
             api,
             input,
             geometry: None,
+            anchor: Anchor::default(),
             handle,
             shown: false,
+            #[cfg(windows)]
             submitted: None,
             dashboard: None,
         };
@@ -297,12 +309,10 @@ impl Overlay {
         overlay.place(placement, centered)?;
         if dashboard {
             // SAFETY: Both dashboard handles are destroyed before the session shuts down.
-            overlay.dashboard = Dashboard::create(
-                unsafe { &*api },
-                &path.with_file_name("dango-dashboard.png"),
-            )
-            .inspect_err(|error| eprintln!("DangoFBT dashboard unavailable: {error}"))
-            .ok();
+            overlay.dashboard =
+                Dashboard::create(unsafe { &*api }, &resources.join("dango-dashboard.png"))
+                    .inspect_err(|error| eprintln!("DangoFBT dashboard unavailable: {error}"))
+                    .ok();
         }
         Ok(overlay)
     }
@@ -320,7 +330,10 @@ impl Overlay {
                 current.height = next.height;
             }
         }
-        if self.geometry.is_none_or(|g| g.y != next.y || g.z != next.z) {
+        let release = self.anchor.pinned() && !placement.pinned;
+        self.anchor.set_enabled(placement.pinned);
+        if release || self.geometry.is_none_or(|g| g.y != next.y || g.z != next.z) {
+            self.anchor.reset();
             let transform = [
                 [1.0, 0.0, 0.0, 0.0],
                 [0.0, 1.0, 0.0, next.y],
@@ -380,7 +393,7 @@ impl Overlay {
         self.dashboard.as_mut()?.ray(unsafe { &*self.api }, open)
     }
 
-    pub(super) fn pointers(&self) -> Option<[Option<Ray>; 2]> {
+    pub(super) fn pointers(&mut self, panel: &Panel) -> Option<[Option<Ray>; 2]> {
         let input = self.input.as_ref()?;
         let mut head = TrackedPose::default();
         // SAFETY: The session owns both tables. One pose requests only device 0 (HMD).
@@ -391,13 +404,16 @@ impl Overlay {
                 || (api.dashboard_visible)()
                 || !(system.input_available)()
             {
+                self.anchor.cancel_drag();
                 return None;
             }
             (system.poses)(STANDING, 0.0, &mut head, 1);
+            self.anchor
+                .sample(input, &head, self.geometry?, api, self.handle, panel)
         }
-        input.sample(&head, self.geometry?)
     }
 
+    #[cfg(windows)]
     pub(super) fn adapter_index(&self) -> Result<u32, String> {
         let mut index = -1;
         // SAFETY: IVRSystem_023 writes a single signed adapter index, or -1 on error.
@@ -405,41 +421,66 @@ impl Overlay {
         u32::try_from(index).map_err(|_| format!("OpenVR GetDXGIOutputInfo returned {index}"))
     }
 
-    pub(super) fn submit(&mut self, image: ID3D11Texture2D, dashboard: bool) -> Result<(), String> {
-        let (handle, submitted) = if dashboard {
-            let tab = self
-                .dashboard
-                .as_mut()
-                .ok_or("DangoFBT dashboard unavailable")?;
-            (tab.main, &mut tab.submitted)
+    pub(super) fn submit(
+        &mut self,
+        #[cfg(windows)] image: ID3D11Texture2D,
+        #[cfg(target_os = "linux")] image: &mut [u8],
+        dashboard: bool,
+    ) -> Result<(), String> {
+        let handle = if dashboard {
+            self.dashboard
+                .as_ref()
+                .ok_or("DangoFBT dashboard unavailable")?
+                .main
         } else {
-            (self.handle, &mut self.submitted)
+            self.handle
         };
-        let texture = Texture {
-            handle: image.as_raw(),
-            kind: TEXTURE_DIRECTX,
-            color_space: COLOR_SPACE_GAMMA,
-        };
-        // SAFETY: Keep each submitted texture alive through replacement or ClearOverlayTexture.
-        unsafe {
-            let api = &*self.api;
-            check("SetOverlayTexture", (api.set_texture)(handle, &texture))?;
-            *submitted = Some(image);
-            if !dashboard && !self.shown {
-                check("ShowOverlay", (api.show)(handle))?;
-                self.shown = true;
+        // SAFETY: The session owns the API and both overlay handles.
+        let api = unsafe { &*self.api };
+        #[cfg(windows)]
+        {
+            let texture = Texture {
+                handle: image.as_raw(),
+                kind: TEXTURE_DIRECTX,
+                color_space: COLOR_SPACE_GAMMA,
+            };
+            // SAFETY: Retain the D3D11 texture until replacement or ClearOverlayTexture.
+            check("SetOverlayTexture", unsafe {
+                (api.set_texture)(handle, &texture)
+            })?;
+            if dashboard {
+                self.dashboard.as_mut().expect("dashboard handle").submitted = Some(image);
+            } else {
+                self.submitted = Some(image);
             }
-            Ok(())
         }
+        #[cfg(target_os = "linux")]
+        {
+            assert_eq!(image.len(), (WIDTH * HEIGHT * 4) as usize);
+            // SAFETY: SetOverlayRaw reads one tightly packed RGBA image during this call.
+            check("SetOverlayRaw", unsafe {
+                (api.set_raw)(handle, image.as_mut_ptr().cast(), WIDTH, HEIGHT, 4)
+            })?;
+        }
+        if !dashboard && !self.shown {
+            // SAFETY: The floating handle has a submitted frame.
+            check("ShowOverlay", unsafe { (api.show)(handle) })?;
+            self.shown = true;
+        }
+        Ok(())
     }
 
     pub(super) fn hide(&mut self) {
+        self.anchor.cancel_drag();
         // SAFETY: Keep the texture alive if OpenVR still holds it.
         unsafe {
             let api = &*self.api;
             if self.shown && (api.hide)(self.handle) == 0 {
                 self.shown = false;
+                #[cfg(target_os = "linux")]
+                (api.clear_texture)(self.handle);
             }
+            #[cfg(windows)]
             if self.submitted.is_some() && (api.clear_texture)(self.handle) == 0 {
                 self.submitted = None;
             }
@@ -448,7 +489,7 @@ impl Overlay {
 
     pub(super) fn quit_requested(&self) -> bool {
         let mut event = Event::default();
-        // SAFETY: The buffer and byte count match the Windows VREvent_t layout.
+        // SAFETY: Event matches this platform's VREvent_t layout.
         unsafe {
             let system = &*self.system;
             while (system.poll_next_event)(&mut event, size_of::<Event>() as u32) {

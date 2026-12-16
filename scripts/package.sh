@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Packages DangoFBT for Linux or macOS.
-# Linux bundles the `dangofbt` SteamVR OpenVR driver.
+# Linux bundles the SteamVR driver and dashboard overlay.
 #
 # Usage:
 #   scripts/package.sh [--target linux|macos] [--format tar|deb|rpm|appimage|flatpak] [--out <dir>]
@@ -93,45 +93,30 @@ if [ "$format" = flatpak ]; then
 elif [ -n "$format" ] && [ "$format" != "tar" ]; then
   pkg_args+=(--format "$format")
 fi
-if [ "$target" = linux ]; then
-  manifest_name="$(python3 -c 'import json; print(json.load(open("nsh.json"))["name"])')"
-  manifest_lower="$(printf '%s' "$manifest_name" | tr '[:upper:]' '[:lower:]')"
-  app_dirs=("$out_dir/$manifest_name" "$out_dir/$manifest_lower")
-  for dir in "${app_dirs[@]}"; do
-    rm -f -- "$dir"/{dangofbt,slimevr}-bindings-provider
-  done
-fi
-step "nsh package ${pkg_args[*]}"
-nsh package "${pkg_args[@]}"
-
-if [ "$target" != "linux" ]; then
-  step "packaged $target"
-  exit 0
+if [ "$target" != linux ]; then
+  step "nsh package ${pkg_args[*]}"
+  exec nsh package "${pkg_args[@]}"
 fi
 
-step "cargo build --release -p dangofbt-openvr-driver"
-cargo build --release -p dangofbt-openvr-driver
+step "build SteamVR driver and overlay"
+cargo build --release -p dangofbt-openvr-driver -p dangofbt-overlay
 
 target_dir="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')"
 driver_lib="$target_dir/release/libdangofbt_openvr_driver.so"
 [ -f "$driver_lib" ] || { echo "missing built driver: $driver_lib" >&2; exit 1; }
 
-# Locate the staged app directory produced by `nsh package --target linux`.
-app_dir=""
-for candidate in "${app_dirs[@]}"; do
-  if [ -d "$candidate" ]; then
-    app_dir="$candidate"
-    break
-  fi
-done
-[ -n "$app_dir" ] || { echo "could not find staged Linux app directory under $out_dir" >&2; exit 1; }
-app_name="$(basename "$app_dir")"
-
-step "stage dangofbt OpenVR driver into $app_dir"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+app_dir="$work/steamvr"
+resources=crates/dangofbt-overlay/resources
+mkdir -p "$app_dir/input"
+install -m 755 "$target_dir/release/dangofbt-overlay" "$app_dir/"
+install -m 644 "$resources/dashboard.vrmanifest" "$app_dir/"
+install -m 644 "$resources"/input/*.json "$app_dir/input/"
+install -m 644 assets/icon.png "$app_dir/dango-dashboard.png"
 install -m 755 "scripts/steamvr-driver.sh" "$app_dir/steamvr-driver.sh"
 
 driver_stage="$app_dir/drivers/dangofbt"
-rm -rf "$driver_stage"
 mkdir -p "$driver_stage/bin/linux64"
 install -m 644 "crates/dangofbt-openvr-driver/resources/driver.vrdrivermanifest" "$driver_stage/driver.vrdrivermanifest"
 cp -R "crates/dangofbt-openvr-driver/resources/resources" "$driver_stage/resources"
@@ -164,23 +149,51 @@ if [ -n "$openvr_src" ]; then
   install -m 755 "$openvr_src" "$app_dir/libopenvr_api.so"
   echo "staged OpenVR runtime: $app_dir/libopenvr_api.so"
 else
-  echo "note: libopenvr_api.so not staged (set DANGOFBT_OPENVR_LIB to bundle it alongside $manifest_name)"
+  echo "note: libopenvr_api.so not staged (set DANGOFBT_OPENVR_LIB to bundle it alongside DangoFBT)"
 fi
 
-tar_path="$out_dir/$app_name.tar.gz"
-step "rebuild $tar_path with bundled OpenVR driver"
-tar -C "$out_dir" -czf "$tar_path" "$app_name"
-echo "packaged: $app_dir and $tar_path"
+# NSH recreates the stage, then invokes tar before copying it into deb, rpm and AppImage.
+cat >"$work/tar" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ $# == 5 && $1 == -czf && $3 == -C && $4 -ef $DANGOFBT_OUT &&
+      ${5,,} == dangofbt && $2 == "${4%/}/$5.tar.gz" ]]; then
+  work="$(dirname "$0")"
+  cp -a "$work/steamvr/." "$4/$5/"
+  python3 - "$4/$5" <<'PY'
+import json, os, sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+app = json.loads((root / "dashboard.vrmanifest").read_bytes())["applications"][0]
+for binary in (app["binary_path_linux"], "dangofbt-overlay"):
+    if not os.access(root / binary, os.X_OK):
+        sys.exit(f"Missing SteamVR executable: {root / binary}")
+actions = root / app["action_manifest_path"]
+bindings = json.loads(actions.read_bytes())["default_bindings"]
+for path in [root / app["image_path"], *(actions.parent / b["binding_url"] for b in bindings)]:
+    if not path.is_file():
+        sys.exit(f"Missing SteamVR resource: {path}")
+PY
+  printf '%s\n' "$5" >"$work/staged"
+fi
+exec "$DANGOFBT_TAR" "$@"
+EOF
+chmod 755 "$work/tar"
+step "nsh package ${pkg_args[*]}"
+DANGOFBT_TAR="$(command -v tar)" DANGOFBT_OUT="$(realpath -m "$out_dir")" \
+  PATH="$work:$PATH" nsh package "${pkg_args[@]}"
+[ -s "$work/staged" ] || { echo "NSH skipped SteamVR staging before archiving" >&2; exit 1; }
+app_name="$(<"$work/staged")"
+app_dir="$out_dir/$app_name"
+echo "packaged: $app_dir and $app_dir.tar.gz"
 if [ "$format" = flatpak ]; then
   step "bundle the complete Linux app for GNOME 51"
-  work=$(mktemp -d)
-  trap 'rm -rf "$work"' EXIT
   build="$work/build"
-  # NSH already built the binaries; staging needs only the runtime.
   flatpak build-init "$build" "$flatpak_id" org.gnome.Platform org.gnome.Platform 51
   files="$build/files"
   mkdir -p "$files/bin" "$files/share"
-  cp -a "$app_dir"/{DangoFBT,nsh,drivers,steamvr-driver.sh} "$files/bin/"
+  cp -a "$app_dir"/{DangoFBT,nsh,drivers,steamvr-driver.sh,dangofbt-overlay,dashboard.vrmanifest,dango-dashboard.png,input} "$files/bin/"
   if [ -f "$app_dir/libopenvr_api.so" ]; then
     cp "$app_dir/libopenvr_api.so" "$files/bin/"
   fi
@@ -202,17 +215,38 @@ for dir in "$steam/.config/openvr" "$steam/config/openvr"; do
     break
   fi
 done
+# vrserver reads manifests and images outside this sandbox.
+registry="${VR_PATHREG_OVERRIDE:-$socket_dir/openvrpaths.vrpath}"
+if [ ! -f "$registry" ]; then
+  registry="${HOST_XDG_CONFIG_HOME:-$HOME/.config}/openvr/openvrpaths.vrpath"
+fi
+if [ -f "$registry" ]; then
+  export VR_PATHREG_OVERRIDE="$registry"
+  dashboard="${registry%/*}/dangofbt-dashboard"
+  if mkdir -p "$dashboard" &&
+     cp -R /app/bin/dashboard.vrmanifest /app/bin/dango-dashboard.png /app/bin/input "$dashboard/" &&
+     cp /app/bin/launch-dashboard "$dashboard/DangoFBT"; then
+    export DANGOFBT_OVERLAY_RESOURCES="$dashboard"
+  fi
+fi
 export DANGOFBT_SOCKET_DIR="${DANGOFBT_SOCKET_DIR:-${SLIMEVR_SOCKET_DIR:-$socket_dir}}"
 export SLIMEVR_SOCKET_DIR="${SLIMEVR_SOCKET_DIR:-$DANGOFBT_SOCKET_DIR}"
 exec /app/bin/DangoFBT.bin "$@"
 EOF
-  chmod 755 "$files/bin/DangoFBT"
+  cat >"$files/bin/launch-dashboard" <<'EOF'
+#!/bin/sh
+exec flatpak run dev.dangovr.DangoFBT "$@"
+EOF
+  chmod 755 "$files/bin/DangoFBT" "$files/bin/launch-dashboard"
   # hidraw and serial devices are not accessible through the USB portal.
   flatpak build-finish "$build" --command=DangoFBT --sdk="org.gnome.Sdk/$(flatpak --default-arch)/51" \
     --socket=wayland --socket=fallback-x11 --share=ipc --socket=pulseaudio \
     --share=network --device=all --filesystem=/run/udev:ro \
     --talk-name=org.kde.StatusNotifierWatcher \
     --filesystem=xdg-config/openvr \
+    --filesystem=~/.local/share/Steam/steamapps/common/SteamVR:ro \
+    --filesystem=~/.var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/common/SteamVR:ro \
+    --filesystem=~/.var/app/com.valvesoftware.Steam/data/Steam/steamapps/common/SteamVR:ro \
     --filesystem=~/.var/app/com.valvesoftware.Steam/.config/openvr \
     --filesystem=~/.var/app/com.valvesoftware.Steam/config/openvr \
     --filesystem=~/.var/app/io.slimevr_rust.SlimeVR/config/slimevr-rust:ro \
@@ -225,6 +259,4 @@ EOF
   flatpak build-bundle --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo \
     "$work/repo" "$out_dir/$app_name.flatpak" "$flatpak_id" stable
   echo "packaged: $out_dir/$app_name.flatpak"
-elif [ -n "$format" ] && [ "$format" != "tar" ]; then
-  echo "note: native $format package was written under $out_dir by nsh package (staged OpenVR files live in $app_dir and $tar_path)"
 fi

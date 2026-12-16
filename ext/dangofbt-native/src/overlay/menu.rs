@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use dangofbt_domain::{
     ActiveStatus, AutoBoneCommand, Bone, BoneRegion, Command, GlovePhase, ProfileEpoch, ResetKind,
-    Revision,
+    Revision, TrackerKey,
 };
 use dangofbt_host::{AutoBonePhase, CalibrationStatusSnapshot, EngineHandle};
 use dangofbt_solver::ResetLifecycle;
@@ -11,39 +11,48 @@ use dangofbt_state::{OverviewSnapshot, TrackerSummary};
 use super::{Action, actions::apply};
 use crate::nsh_exports::guidance::Measurement;
 
+mod edits;
 mod panels;
+use edits::Edit;
 #[cfg(test)]
 mod tests;
 
 #[derive(Default)]
-pub(super) struct MenuState(Page);
+pub(super) struct MenuState {
+    page: Page,
+    glove_save: Option<(ProfileEpoch, Revision)>,
+}
 
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 enum Page {
     #[default]
     Home,
-    Devices(DevicePage),
+    Devices(Option<DevicePage>),
+    Edit(ProfileEpoch, Edit),
     Calibrate,
     Resets,
     Preflight(Task, ProfileEpoch),
     Countdown(Task, ProfileEpoch, Instant),
-    Applied(ProfileEpoch, Option<Revision>, Instant),
+    Applied(ProfileEpoch, Instant),
     Feedback(&'static str, &'static str),
 }
 
 #[derive(Clone, Copy)]
 struct DevicePage {
-    index: usize,
-    signal: Option<(dangofbt_domain::TrackerKey, i8)>,
+    key: TrackerKey,
+    signal: Option<i8>,
 }
 
 impl DevicePage {
     fn at(overview: &OverviewSnapshot, index: usize) -> Page {
-        let signal = overview
-            .trackers
-            .get(index)
-            .and_then(|row| Some((row.key, row.rssi_dbm?)));
-        Page::Devices(Self { index, signal })
+        Page::Devices(overview.trackers.get(index).map(|row| Self {
+            key: row.key,
+            signal: row.rssi_dbm,
+        }))
+    }
+
+    fn index(self, overview: &OverviewSnapshot) -> Option<usize> {
+        overview.trackers.iter().position(|row| row.key == self.key)
     }
 }
 
@@ -188,37 +197,43 @@ impl Task {
 
 impl MenuState {
     pub(super) fn home(&mut self) {
-        self.0 = Page::Home;
+        self.page = Page::Home;
     }
 
     pub(super) fn is_home(&self) -> bool {
-        matches!(self.0, Page::Home)
+        matches!(self.page, Page::Home)
     }
 
     pub(super) fn starts_measurement(&self, action: Action) -> bool {
         action == Action::Start
             && matches!(
-                self.0,
+                self.page,
                 Page::Preflight(Task::Guided | Task::Height | Task::AutoBone, _)
             )
     }
 
     pub(super) fn confirmed(&self, engine: &EngineHandle, now: Instant) -> bool {
-        let Page::Applied(epoch, target, since) = self.0 else {
+        let Page::Applied(epoch, since) = self.page else {
             return false;
         };
         let overview = engine.overview_snapshot();
         overview.profile_epoch == epoch
-            && target.is_none_or(|revision| overview.durable_revision >= revision)
+            && self.pending_glove(&overview).is_none()
             && now.saturating_duration_since(since) >= Duration::from_secs(1)
     }
 
+    fn pending_glove(&self, overview: &OverviewSnapshot) -> Option<Revision> {
+        let (epoch, revision) = self.glove_save?;
+        (epoch == overview.profile_epoch && revision > overview.durable_revision)
+            .then_some(revision)
+    }
+
     pub(super) fn counting_down(&self) -> bool {
-        matches!(self.0, Page::Countdown(..))
+        matches!(self.page, Page::Countdown(..))
     }
 
     pub(super) fn due(&self, now: Instant) -> bool {
-        matches!(self.0, Page::Countdown(_, _, deadline) if now >= deadline)
+        matches!(self.page, Page::Countdown(_, _, deadline) if now >= deadline)
     }
 
     pub(super) fn advance(
@@ -240,33 +255,32 @@ impl MenuState {
         }
         let overview = engine.overview_snapshot();
         let epoch = overview.profile_epoch;
-        let (task, expected) = match (self.0, action) {
+        let starts_measurement = self.starts_measurement(Action::Start);
+        let (task, expected) = match (std::mem::take(&mut self.page), action) {
             (Page::Countdown(task, epoch, _), None) => (task, epoch),
             (Page::Countdown(Task::Full | Task::Yaw, _, _), Some(Action::Cancel)) => {
-                self.0 = Page::Resets;
+                self.page = Page::Resets;
                 return true;
             }
             (Page::Countdown(task, epoch, _), Some(Action::Cancel)) => {
-                self.0 = Page::Preflight(task, epoch);
+                self.page = Page::Preflight(task, epoch);
                 return true;
             }
-            (Page::Preflight(task, epoch), Some(Action::Start))
-                if self.starts_measurement(Action::Start) =>
-            {
+            (Page::Preflight(task, epoch), Some(Action::Start)) if starts_measurement => {
                 (task, epoch)
             }
             (Page::Preflight(Task::Open, epoch), Some(Action::GloveOpen)) => (Task::Open, epoch),
             (Page::Preflight(Task::Fist, epoch), Some(Action::GloveFist)) => (Task::Fist, epoch),
             (Page::Resets, Some(Action::FullReset)) => (Task::Full, epoch),
             (Page::Resets, Some(Action::YawReset)) => (Task::Yaw, epoch),
-            (Page::Applied(expected, Some(revision), _), Some(Action::RetrySave)) => {
-                if epoch == expected
-                    && overview.durable_revision < revision
+            (page @ (Page::Applied(..) | Page::Calibrate), Some(Action::RetrySave)) => {
+                self.page = page;
+                if let Some(revision) = self.pending_glove(&overview)
                     && engine.failed_save_revision() >= revision
                     && apply(engine, Command::RetrySave { epoch, revision })
                 {
-                    self.0 =
-                        Page::Applied(epoch, Some(engine.persistent_snapshot().revision()), now);
+                    self.glove_save = Some((epoch, engine.persistent_snapshot().revision()));
+                    self.page = Page::Applied(epoch, now);
                 }
                 return true;
             }
@@ -275,26 +289,44 @@ impl MenuState {
                     && !busy(&engine.calibration_status())
                     && !apply(engine, Command::SetPauseTracking(!overview.tracking_paused))
                 {
-                    self.0 = Page::Feedback("overlay-menu", "overlay-action-error");
+                    self.page = Page::Feedback("overlay-menu", "overlay-action-error");
                 }
                 return true;
             }
             (page, Some(action)) => {
-                self.0 = match (page, action) {
+                self.page = match (page, action) {
                     (_, Action::Home) => Page::Home,
                     (Page::Home, Action::Devices) => DevicePage::at(&overview, 0),
-                    (Page::Devices(device), Action::Next)
-                        if device.index + 1 < overview.trackers.len() =>
-                    {
-                        DevicePage::at(&overview, device.index + 1)
+                    (Page::Devices(device), Action::Next | Action::Previous) => {
+                        let index = device.and_then(|d| d.index(&overview)).map_or(0, |i| {
+                            if action == Action::Next {
+                                (i + 1).min(overview.trackers.len() - 1)
+                            } else {
+                                i.saturating_sub(1)
+                            }
+                        });
+                        DevicePage::at(&overview, index)
                     }
-                    (Page::Devices(device), Action::Previous) => DevicePage::at(
-                        &overview,
-                        device
-                            .index
-                            .min(overview.trackers.len().saturating_sub(1))
-                            .saturating_sub(1),
-                    ),
+                    (Page::Devices(Some(device)), Action::Assign) if !busy(s) => {
+                        Edit::assignment(&overview, device)
+                    }
+                    (Page::Calibrate, Action::Profiles)
+                        if !busy(s) && self.pending_glove(&overview).is_none() =>
+                    {
+                        Page::Edit(epoch, Edit::profiles(engine, &overview))
+                    }
+                    (Page::Calibrate | Page::Preflight(Task::Guided, _), Action::Modes)
+                        if !busy(s) =>
+                    {
+                        Page::Edit(epoch, Edit::Modes)
+                    }
+                    (Page::Edit(expected, edit), action) => {
+                        if expected != epoch || busy(s) || busy(&engine.calibration_status()) {
+                            Page::Calibrate
+                        } else {
+                            edit.advance(engine, &overview, action)
+                        }
+                    }
                     (Page::Home | Page::Feedback(..), Action::Calibrate) => Page::Calibrate,
                     (
                         Page::Home | Page::Preflight(Task::Guided, _) | Page::Feedback(..),
@@ -303,14 +335,19 @@ impl MenuState {
                     (Page::Calibrate, Action::Guided) => Page::Preflight(Task::Guided, epoch),
                     (Page::Calibrate, Action::Height) => Page::Preflight(Task::Height, epoch),
                     (Page::Calibrate, Action::AutoBone) => Page::Preflight(Task::AutoBone, epoch),
-                    (Page::Calibrate, Action::Glove) => Page::Preflight(Task::Open, epoch),
+                    (Page::Calibrate, Action::Glove) if self.pending_glove(&overview).is_none() => {
+                        Page::Preflight(Task::Open, epoch)
+                    }
                     (Page::Preflight(..), Action::Back) => Page::Calibrate,
                     (_, Action::Back) => Page::Home,
-                    _ => page,
+                    (other, _) => other,
                 };
                 return true;
             }
-            (_, None) => return true,
+            (page, None) => {
+                self.page = page;
+                return true;
+            }
         };
         if epoch != expected {
             self.home();
@@ -320,7 +357,7 @@ impl MenuState {
             .blocker(engine, &overview, s)
             .or_else(|| task.blocker(engine, &overview, &engine.calibration_status()))
         {
-            self.0 = Page::Feedback(task.title(), key);
+            self.page = Page::Feedback(task.title(), key);
             return true;
         }
         if action.is_some() {
@@ -343,14 +380,14 @@ impl MenuState {
                 _ => None,
             };
             if let Some(seconds) = delay {
-                self.0 =
+                self.page =
                     Page::Countdown(task, epoch, now + Duration::from_secs_f32(seconds.max(3.0)));
                 return true;
             }
         }
         let previous = matches!(task, Task::Fist).then(|| engine.persistent_snapshot().revision());
         if !apply(engine, task.command(epoch)) {
-            self.0 = Page::Feedback(
+            self.page = Page::Feedback(
                 task.title(),
                 match task {
                     Task::Fist => "glove_calibration-recapture",
@@ -360,16 +397,15 @@ impl MenuState {
             );
             return true;
         }
-        self.0 = match task {
+        self.page = match task {
             Task::Full | Task::Yaw => Page::Feedback(task.title(), "step_mounting-status-DONE"),
             Task::Open => Page::Preflight(Task::Fist, epoch),
             Task::Fist => {
                 let target = engine.persistent_snapshot().revision();
-                Page::Applied(
-                    epoch,
-                    previous.is_some_and(|old| target > old).then_some(target),
-                    now,
-                )
+                self.glove_save = previous
+                    .is_some_and(|old| target > old)
+                    .then_some((epoch, target));
+                Page::Applied(epoch, now)
             }
             _ => {
                 self.home();

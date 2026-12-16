@@ -15,11 +15,11 @@ pub(crate) use results::part_name;
 use super::i18n_glue::I18N_STORE;
 use crate::i18n::FluentValue::Number;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) static LOCALE_CHANGED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) fn locale() -> String {
     let config = dangofbt_state::ConfigStore::new(crate::runtime_singleton::config_dir());
     let mut preferences = super::ui_state::load_preferences(&config);

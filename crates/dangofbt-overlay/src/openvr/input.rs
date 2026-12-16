@@ -9,7 +9,7 @@ use crate::pointer::Ray;
 
 const IPC_ERROR: i32 = 7;
 
-type Matrix = [[f32; 4]; 3];
+pub(super) type Matrix = [[f32; 4]; 3];
 type GetHandle = unsafe extern "system" fn(*const c_char, *mut u64) -> i32;
 
 // ValveSoftware/openvr v2.12.14, headers/openvr_capi.h: VR_IVRInput_FnTable (010).
@@ -47,6 +47,19 @@ pub(super) struct TrackedPose {
     result: i32,
     valid: bool,
     connected: bool,
+}
+
+impl TrackedPose {
+    pub(super) fn matrix(&self) -> Option<&Matrix> {
+        (self.valid && self.connected).then_some(&self.transform)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Hand {
+    pub tip: Matrix,
+    pub down: bool,
+    pub changed: bool,
 }
 
 #[repr(C)]
@@ -175,8 +188,8 @@ impl Input {
         unsafe { ((*self.api).haptic)(action, 0.0, duration, 150.0, amplitude, source) };
     }
 
-    pub(super) fn sample(&self, head: &TrackedPose, panel: Geometry) -> Option<[Option<Ray>; 2]> {
-        if !self.updated.get() || !head.valid || !head.connected {
+    pub(super) fn sample(&self) -> Option<[Option<Hand>; 2]> {
+        if !self.updated.get() {
             return None;
         }
         // SAFETY: The overlay's session still owns this table.
@@ -199,7 +212,7 @@ impl Input {
                     return None;
                 }
             }
-            ray(&head.transform, &aim, &click, panel)
+            Hand::from_actions(aim, click)
         }))
     }
 }
@@ -209,36 +222,52 @@ fn fresh_press(released: &Cell<bool>, state: &Digital) -> bool {
     was_released && state.active && state.down && state.changed
 }
 
-fn ray(head: &Matrix, aim: &PoseAction, click: &Digital, panel: Geometry) -> Option<Ray> {
-    if !aim.active || !aim.pose.valid || !aim.pose.connected || !click.active {
-        return None;
+impl Hand {
+    fn from_actions(aim: PoseAction, click: Digital) -> Option<Self> {
+        if !aim.active || !click.active {
+            return None;
+        }
+        Some(Self {
+            tip: *aim.pose.matrix()?,
+            down: click.down,
+            changed: click.changed,
+        })
     }
-    Some(Ray {
-        point: project(head, &aim.pose.transform, panel),
-        down: click.down,
-    })
+
+    pub(super) fn ray(&self, pose: &Matrix, panel: Geometry) -> Ray {
+        Ray {
+            point: project(pose, &self.tip, panel),
+            down: self.down,
+        }
+    }
 }
 
-fn project(head: &Matrix, tip: &Matrix, panel: Geometry) -> Option<[f32; 2]> {
-    // Invert the rigid HMD transform by projecting onto its basis columns. Tip points down -Z.
+impl Geometry {
+    pub(super) fn pose(self, head: &Matrix) -> Matrix {
+        head.map(|[x, y, z, t]| [x, y, z, t + y * self.y + z * self.z])
+    }
+}
+
+fn project(pose: &Matrix, tip: &Matrix, panel: Geometry) -> Option<[f32; 2]> {
+    // Project onto the panel's basis columns. The controller points down -Z.
     let local = |axis: usize| {
         let mut origin = 0.0;
         let mut direction = 0.0;
-        for (h, t) in head.iter().zip(tip) {
+        for (h, t) in pose.iter().zip(tip) {
             origin += h[axis] * (t[3] - h[3]);
             direction -= h[axis] * t[2];
         }
         (origin, direction)
     };
     let (z, dz) = local(2);
-    if dz >= 0.0 || z <= panel.z {
+    if dz >= 0.0 || z <= 0.0 {
         return None;
     }
-    let distance = (panel.z - z) / dz;
+    let distance = -z / dz;
     let (x, dx) = local(0);
     let (y, dy) = local(1);
     let u = 0.5 + (x + distance * dx) / panel.width;
-    let v = 0.5 - (y + distance * dy - panel.y) / panel.height;
+    let v = 0.5 - (y + distance * dy) / panel.height;
     ((0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v)).then_some([u, v])
 }
 
@@ -285,12 +314,12 @@ mod tests {
     #[test]
     fn centered_panel_tracks_the_gaze_axis_and_trigger() {
         let panel = Geometry::new(true, Placement::default());
-        let [u, v] = project(&HEAD, &HEAD, panel).unwrap();
+        let [u, v] = project(&panel.pose(&HEAD), &HEAD, panel).unwrap();
         assert!((u - 0.5).abs() < 0.001);
         assert!((v * HEIGHT as f32 - (HEADROOM + 250) as f32).abs() < 0.5);
         let mut tip = HEAD;
         tip[1][3] -= 0.115;
-        let [u, v] = project(&HEAD, &tip, panel).unwrap();
+        let [u, v] = project(&panel.pose(&HEAD), &tip, panel).unwrap();
         let controls = Panel {
             buttons: vec![Button {
                 action: String::from("exit"),
@@ -321,7 +350,7 @@ mod tests {
             let mut tip = HEAD;
             tip[1][3] += cue_y;
             tip[2][2] = dx;
-            let [u, v] = project(&HEAD, &tip, panel).unwrap();
+            let [u, v] = project(&panel.pose(&HEAD), &tip, panel).unwrap();
             assert!((u - expected_u).abs() < 0.001);
             assert!((v * HEIGHT as f32 - (HEADROOM + 250) as f32).abs() < 0.5);
         }
@@ -347,14 +376,14 @@ mod tests {
         tip[1][3] = panel.y;
         for side in [-1.0, 1.0] {
             tip[0][3] = side * panel.width * 0.5;
-            let [u, _] = project(&head, &tip, panel).unwrap();
+            let [u, _] = project(&panel.pose(&head), &tip, panel).unwrap();
             assert!((u - (0.5 + side * 0.5)).abs() < 0.001);
             tip[0][3] += side * 0.001;
-            assert!(project(&head, &tip, panel).is_none());
+            assert!(project(&panel.pose(&head), &tip, panel).is_none());
         }
         tip[0][3] = 0.0;
         tip[2][3] = -1.0;
-        assert!(project(&head, &tip, panel).is_none());
+        assert!(project(&panel.pose(&head), &tip, panel).is_none());
     }
 
     #[test]
@@ -366,7 +395,7 @@ mod tests {
         tip[2][3] = 2.716667;
         tip[0][2] = 0.9961;
         tip[1][2] = 0.0882;
-        let point = project(&HEAD, &tip, geometry);
+        let point = project(&geometry.pose(&HEAD), &tip, geometry);
         let [u, v] = point.unwrap();
         assert!((u - 0.75).abs() < 0.001);
         assert!((v * HEIGHT as f32 - 735.0).abs() < 0.5);
@@ -385,38 +414,37 @@ mod tests {
         assert_eq!(sample(false).1, Some(2));
 
         tip[0][2] = -1.0;
-        assert!(project(&HEAD, &tip, geometry).is_none());
+        assert!(project(&geometry.pose(&HEAD), &tip, geometry).is_none());
         tip[0][2] = 1.0;
         tip[0][3] = 0.4;
-        assert!(project(&HEAD, &tip, geometry).is_none());
+        assert!(project(&geometry.pose(&HEAD), &tip, geometry).is_none());
     }
 
     #[test]
     fn a_miss_preserves_pressed_state_but_input_loss_never_reports_release() {
-        let mut aim = PoseAction {
-            active: true,
-            pose: TrackedPose {
-                valid: true,
-                connected: true,
-                transform: HEAD,
+        let sample = |valid, active| {
+            let mut aim = PoseAction {
+                active: true,
+                pose: TrackedPose {
+                    valid,
+                    connected: true,
+                    transform: HEAD,
+                    ..Default::default()
+                },
                 ..Default::default()
-            },
-            ..Default::default()
+            };
+            aim.pose.transform[1][3] = 1.9;
+            let click = Digital {
+                active,
+                down: active,
+                ..Default::default()
+            };
+            Hand::from_actions(aim, click)
         };
-        let mut click = Digital {
-            active: true,
-            down: true,
-            ..Default::default()
-        };
-        aim.pose.transform[1][3] = 1.9;
         let panel = Geometry::new(false, Placement::default());
-        let miss = ray(&HEAD, &aim, &click, panel).unwrap();
+        let miss = sample(true, true).unwrap().ray(&panel.pose(&HEAD), panel);
         assert!(miss.down && miss.point.is_none());
-        click.active = false;
-        click.down = false;
-        assert!(ray(&HEAD, &aim, &click, panel).is_none());
-        click.active = true;
-        aim.pose.valid = false;
-        assert!(ray(&HEAD, &aim, &click, panel).is_none());
+        assert!(sample(true, false).is_none());
+        assert!(sample(false, true).is_none());
     }
 }

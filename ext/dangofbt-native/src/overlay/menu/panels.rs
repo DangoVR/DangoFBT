@@ -40,7 +40,7 @@ fn metrics(overview: &OverviewSnapshot, t: impl Fn(&str) -> String) -> Menu {
     }
 }
 
-fn tracker_prompt(engine: &EngineHandle, locale: &str, row: &TrackerSummary) -> Prompt {
+pub(super) fn tracker_prompt(engine: &EngineHandle, locale: &str, row: &TrackerSummary) -> Prompt {
     let t = |key| guidance::text(locale, key);
     let snapshot = engine.persistent_snapshot();
     let name = match &row.identity {
@@ -96,7 +96,8 @@ impl MenuState {
         let calibrate = || button(Action::Calibrate, "overlay-calibrate");
         let resets = || button(Action::Resets, "overlay-resets");
         let mut panel = Panel::default();
-        match self.0 {
+        let modes = || button(Action::Modes, "settings-general-step_mounting_algorithm");
+        match self.page {
             Page::Home => {
                 panel.prompt.title = "DangoFBT".into();
                 if busy(s) {
@@ -124,11 +125,12 @@ impl MenuState {
             }
             Page::Devices(device) => {
                 let total = overview.trackers.len();
-                let i = device.index.min(total.saturating_sub(1));
-                if let Some(row) = overview.trackers.get(i) {
+                if let Some(device) = device
+                    && let Some(i) = device.index(&overview)
+                {
+                    let row = &overview.trackers[i];
                     panel.prompt = tracker_prompt(engine, locale, row);
-                    if let Some((key, rssi)) = device.signal
-                        && row.key == key
+                    if let Some(rssi) = device.signal
                         && connected(row)
                     {
                         panel.prompt.detail.push_str(&format!(" · {rssi} dBm"));
@@ -137,6 +139,12 @@ impl MenuState {
                         .prompt
                         .detail
                         .push_str(&format!("\n{} / {total}", i + 1));
+                    if !busy(s) {
+                        panel.buttons.push(button(
+                            Action::Assign,
+                            "tracker-settings-assignment_section-edit",
+                        ));
+                    }
                     if i > 0 {
                         panel
                             .buttons
@@ -148,10 +156,30 @@ impl MenuState {
                 } else {
                     panel.prompt = Prompt {
                         title: t("overlay-devices"),
-                        detail: t("overlay-no-devices"),
+                        detail: t(if total == 0 {
+                            "overlay-no-devices"
+                        } else {
+                            "overlay-unavailable"
+                        }),
                     };
+                    if total > 0 {
+                        panel.buttons.push(button(Action::Next, "overlay-next"));
+                    }
                 }
                 panel.buttons.push(back());
+            }
+            Page::Edit(epoch, ref edit) => {
+                if epoch != overview.profile_epoch || busy(s) {
+                    panel.prompt.title = t("overlay-calibrate");
+                    panel.prompt.detail = t(if busy(s) {
+                        "overlay-calibration-active"
+                    } else {
+                        "overlay-action-error"
+                    });
+                    panel.buttons.push(back());
+                } else {
+                    panel = edit.panel(engine, &overview, locale);
+                }
             }
             Page::Calibrate => {
                 panel.prompt.title = t("overlay-calibrate");
@@ -161,7 +189,27 @@ impl MenuState {
                     button(Action::Height, Task::Height.title()),
                     button(Action::AutoBone, Task::AutoBone.title()),
                 ];
-                panel.tools = vec![button(Action::Glove, Task::Open.title()), back()];
+                if let Some(target) = self.pending_glove(&overview) {
+                    panel.prompt.detail = if engine.failed_save_revision() >= target {
+                        panel
+                            .tools
+                            .push(button(Action::RetrySave, "overlay-retry-save"));
+                        t("overlay-save-failed")
+                    } else {
+                        t("overlay-saving")
+                    };
+                } else {
+                    panel.tools.push(button(Action::Glove, Task::Open.title()));
+                    if !busy(s) {
+                        panel
+                            .tools
+                            .push(button(Action::Profiles, "settings-profiles-user"));
+                    }
+                }
+                if !busy(s) {
+                    panel.tools.push(modes());
+                }
+                panel.tools.push(back());
             }
             Page::Resets => {
                 panel.prompt.title = t("overlay-resets");
@@ -184,6 +232,8 @@ impl MenuState {
                     panel.prompt.detail = t(key);
                     if key == "reset-error-mounting-need_full_reset" {
                         panel.buttons.push(resets());
+                    } else if key == "overlay-require-guided" {
+                        panel.buttons.push(modes());
                     }
                 } else {
                     let (action, label, text) = match task {
@@ -232,13 +282,11 @@ impl MenuState {
                     _ => task.title(),
                 });
             }
-            Page::Applied(epoch, target, _) => {
+            Page::Applied(epoch, _) => {
                 panel.prompt.title = t("glove_calibration-title");
                 panel.prompt.detail = if epoch != overview.profile_epoch {
                     t("overlay-action-error")
-                } else if let Some(revision) = target
-                    && overview.durable_revision < revision
-                {
+                } else if let Some(revision) = self.pending_glove(&overview) {
                     if engine.failed_save_revision() >= revision {
                         panel
                             .buttons
@@ -248,7 +296,7 @@ impl MenuState {
                         t("overlay-saving")
                     }
                 } else {
-                    if target.is_some() {
+                    if self.glove_save.is_some_and(|(saved, _)| saved == epoch) {
                         panel.prompt.title = t("overlay-saved");
                     }
                     t("glove_calibration-saved")

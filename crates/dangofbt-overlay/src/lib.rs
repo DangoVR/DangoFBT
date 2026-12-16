@@ -61,6 +61,7 @@ pub struct Placement {
     pub height_cm: i16,
     pub width_percent: u16,
     pub opacity_percent: u8,
+    pub pinned: bool,
 }
 
 impl Default for Placement {
@@ -70,6 +71,7 @@ impl Default for Placement {
             height_cm: 0,
             width_percent: 100,
             opacity_percent: 100,
+            pinned: false,
         }
     }
 }
@@ -81,6 +83,7 @@ impl Placement {
             height_cm: self.height_cm.clamp(-30, 30),
             width_percent: self.width_percent.clamp(70, 130),
             opacity_percent: self.opacity_percent.clamp(40, 100),
+            pinned: self.pinned,
         }
     }
 }

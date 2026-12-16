@@ -2,7 +2,7 @@ use std::ffi::CString;
 use std::mem::{offset_of, size_of};
 use std::path::Path;
 
-use super::{Event, HEIGHT, ID3D11Texture2D, IS_PREMULTIPLIED, OverlayTable, Ray, WIDTH, check};
+use super::{Event, HEIGHT, IS_PREMULTIPLIED, OverlayTable, Ray, WIDTH, check};
 
 const KEY: &std::ffi::CStr = c"dev.dangovr.dangofbt.dashboard";
 
@@ -43,15 +43,16 @@ const OVERLAY_HIDDEN: u32 = 501;
 const DASHBOARD_DEACTIVATED: u32 = 503;
 const PRIMARY_DEVICE_CHANGED: u32 = 525;
 
-// VREvent_Mouse_t occupies the first 16 bytes of VREvent_Data_t on Windows.
+// OpenVR preserves four-byte packing for Linux events and eight-byte alignment on Windows.
 #[repr(C)]
+#[cfg_attr(windows, repr(align(8)))]
 #[derive(Default)]
 pub(super) struct EventData {
     x: f32,
     y: f32,
     button: u32,
     cursor_index: u32,
-    _reserved: [u64; 4],
+    _reserved: [u32; 8],
 }
 
 const _: () = {
@@ -64,7 +65,8 @@ const _: () = {
 pub(super) struct Dashboard {
     pub(super) main: u64,
     thumbnail: u64,
-    pub(super) submitted: Option<ID3D11Texture2D>,
+    #[cfg(windows)]
+    pub(super) submitted: Option<super::ID3D11Texture2D>,
     mouse: Mouse,
 }
 
@@ -86,6 +88,7 @@ impl Dashboard {
         let tab = Self {
             main,
             thumbnail,
+            #[cfg(windows)]
             submitted: None,
             mouse: Mouse::default(),
         };
@@ -133,7 +136,7 @@ impl Dashboard {
     pub(super) fn ray(&mut self, api: &OverlayTable, open: bool) -> Option<Ray> {
         let events = std::iter::from_fn(|| {
             let mut event = Event::default();
-            // SAFETY: The event buffer matches the Windows VREvent_t size and alignment.
+            // SAFETY: The event buffer matches the native VREvent_t size and alignment.
             let ready = unsafe {
                 (api.poll_overlay_event)(self.main, &mut event, size_of::<Event>() as u32)
             };

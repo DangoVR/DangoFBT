@@ -8,6 +8,7 @@ use dangofbt_state::ConfigStore;
 
 use super::{
     Action, Button, Click, Panel, Update, actions::Session, display::Display, menu::MenuState,
+    notifications::Notifications,
 };
 use crate::nsh_exports::guidance::{self, Measurement, Screen};
 
@@ -57,6 +58,7 @@ fn back(locale: &str) -> Button {
 pub(super) struct App {
     menu: MenuState,
     display: Display,
+    notifications: Notifications,
     tab: bool,
     page: Page,
     session: Option<Session>,
@@ -69,6 +71,7 @@ impl App {
         Self {
             menu: MenuState::default(),
             display: Display::load(config),
+            notifications: Notifications::default(),
             tab: false,
             page: Page::Standby,
             session: None,
@@ -83,6 +86,7 @@ impl App {
 
     pub(super) fn disconnect(&mut self) {
         self.tab = false;
+        self.notifications = Notifications::default();
         self.leave_menu();
     }
 
@@ -211,6 +215,9 @@ impl App {
             self.menu.home();
             self.page = if self.tab { Page::Menu } else { Page::Standby };
         }
+        let notification =
+            self.notifications
+                .update(&engine.overview_snapshot(), locale, now, self.standby());
         let mut content = if self.display.is_open() {
             Panel::default()
         } else {
@@ -218,10 +225,10 @@ impl App {
                 Page::Standby => {
                     return (
                         0,
-                        Panel {
+                        notification.unwrap_or_else(|| Panel {
                             surface: Surface::Dashboard,
                             ..Panel::default()
-                        },
+                        }),
                     );
                 }
                 Page::Menu => self.menu.panel(engine, s, locale, now),

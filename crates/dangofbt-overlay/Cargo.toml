@@ -1,6 +1,6 @@
 [package]
 name = "dangofbt-overlay"
-description = "Interactive SteamVR guidance for DangoFBT step mounting"
+description = "DangoFBT SteamVR dashboard, tracker alerts and calibration guidance"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -16,11 +16,18 @@ workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
-[target.'cfg(windows)'.dependencies]
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 dangofbt-viewport = { path = "../dangofbt-viewport" }
-gltf = { version = "1.4", default-features = false, features = ["names", "utils"] }
+libloading = "0.8"
 png = "0.18"
 image-webp = "0.2.5"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+dangofbt-domain.workspace = true
+pangocairo = "0.22"
+
+[target.'cfg(windows)'.dependencies]
+gltf = { version = "1.4", default-features = false, features = ["names", "utils"] }
 windows-numerics = { version = "0.3", default-features = false }
 windows = { version = "0.62", default-features = false, features = [
     "Win32_Foundation",
@@ -32,6 +39,5 @@ windows = { version = "0.62", default-features = false, features = [
     "Win32_Graphics_DirectWrite",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
-    "Win32_System_LibraryLoader",
     "Win32_UI_WindowsAndMessaging",
 ] }

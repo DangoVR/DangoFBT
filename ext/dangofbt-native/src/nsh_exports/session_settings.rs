@@ -287,7 +287,7 @@ impl DangoFbtEngineSession {
             }
             if ui.locale != locale {
                 ui.locale = locale.to_owned();
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "linux"))]
                 super::guidance::LOCALE_CHANGED.store(true, std::sync::atomic::Ordering::Release);
             }
             if ui.fast_mode != fast_mode {

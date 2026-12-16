@@ -94,11 +94,14 @@ impl Display {
             Action::Back => self.close(),
             Action::Next => self.setting = Some(setting.next()),
             Action::Previous => self.setting = Some(setting.previous()),
-            Action::Decrease | Action::Increase | Action::Defaults => {
-                let value = if action == Action::Defaults {
-                    Placement::default()
-                } else {
-                    setting.adjusted(self.placement, action == Action::Increase)
+            Action::Decrease | Action::Increase | Action::Defaults | Action::TogglePin => {
+                let value = match action {
+                    Action::Defaults => Placement::default(),
+                    Action::TogglePin => Placement {
+                        pinned: !self.placement.pinned,
+                        ..self.placement
+                    },
+                    _ => setting.adjusted(self.placement, action == Action::Increase),
                 };
                 let json = serde_json::to_vec(&value).expect("integer placement");
                 if self.config.save_overlay_preferences(&json).is_ok() {
@@ -140,6 +143,9 @@ impl Display {
             if self.save_error {
                 detail.push('\n');
                 detail.push_str(&t("overlay-display-error"));
+            } else if p.pinned {
+                detail.push('\n');
+                detail.push_str(&t("overlay-drag"));
             }
             let mut buttons = Vec::with_capacity(3);
             for (action, label) in [(Action::Decrease, "−"), (Action::Increase, "+")] {
@@ -154,6 +160,14 @@ impl Display {
             let mut tools = vec![
                 button(Action::Previous, "overlay-previous"),
                 button(Action::Next, "overlay-next"),
+                button(
+                    Action::TogglePin,
+                    if p.pinned {
+                        "overlay-unpin"
+                    } else {
+                        "overlay-pin"
+                    },
+                ),
             ];
             if p != Placement::default() {
                 tools.push(button(Action::Defaults, "overlay-defaults"));
@@ -207,9 +221,15 @@ mod tests {
                 distance_cm: 80,
                 height_cm: -5,
                 width_percent: 95,
-                opacity_percent: 95
+                opacity_percent: 95,
+                pinned: false,
             }
         );
+        display.handle(Action::TogglePin);
+        assert!(load().placement.pinned);
+        let pinned = display.panel(Panel::default(), true, str::to_owned);
+        assert!(pinned.tools.iter().any(|b| b.label == "overlay-unpin"));
+        assert!(pinned.prompt.detail.contains("overlay-drag"));
         display.handle(Action::Defaults);
         assert_eq!(load().placement, Placement::default());
         assert!(display.handle(Action::Back));

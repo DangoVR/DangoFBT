@@ -1,29 +1,33 @@
 //! SteamVR owns presentation and pointer input. The desktop owns navigation and commands.
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 mod feed;
 #[cfg(windows)]
 mod guide;
-#[cfg(windows)]
+#[cfg(target_os = "linux")]
+mod linux_render;
+#[cfg(any(windows, target_os = "linux"))]
 mod openvr;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 mod pointer;
 #[cfg(windows)]
 mod render;
+#[cfg(target_os = "linux")]
+use linux_render as render;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use std::io::{self, BufReader, IsTerminal, Write};
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 use std::time::Duration;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use std::time::Instant;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use dangofbt_overlay::{Click, Prompt, Surface, Update};
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 use dangofbt_overlay::{Motion, Panel, SystemEvent};
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 fn phase(motion: Option<Motion>, elapsed: Duration, animate: bool) -> f32 {
     if !animate
         || matches!(motion, None | Some(Motion::Stand | Motion::Height(_)))
@@ -54,7 +58,7 @@ fn animations_enabled() -> bool {
     }
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 fn visible_panel(panel: &Panel, unavailable: bool) -> std::borrow::Cow<'_, Panel> {
     if unavailable && !panel.input_hint.is_empty() {
         std::borrow::Cow::Owned(Panel {
@@ -70,7 +74,7 @@ fn visible_panel(panel: &Panel, unavailable: bool) -> std::borrow::Cow<'_, Panel
     }
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 fn dashboard_event(was_open: bool, open: bool, visible: bool) -> Option<SystemEvent> {
     match (was_open, open) {
         (false, true) => Some(SystemEvent::DashboardOpened),
@@ -80,7 +84,7 @@ fn dashboard_event(was_open: bool, open: bool, visible: bool) -> Option<SystemEv
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn send(event: &impl serde::Serialize) -> Result<(), String> {
     let mut out = io::stdout().lock();
     serde_json::to_writer(&mut out, event).map_err(|e| e.to_string())?;
@@ -89,7 +93,7 @@ fn send(event: &impl serde::Serialize) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn present(
     mut update: Update,
     live: Option<feed::Subscription>,
@@ -101,7 +105,11 @@ fn present(
         update.panel.placement,
         dashboard,
     )?;
-    let mut renderer = render::Renderer::new(overlay.adapter_index()?)?;
+    #[cfg(windows)]
+    let adapter = overlay.adapter_index()?;
+    #[cfg(target_os = "linux")]
+    let adapter = 0;
+    let mut renderer = render::Renderer::new(adapter)?;
     let mut tab_open = false;
     let mut unavailable = update.panel.surface != Surface::Dashboard && !overlay.has_input();
     let mut scene = renderer.prepare(&visible_panel(&update.panel, unavailable))?;
@@ -112,7 +120,10 @@ fn present(
     } else {
         30
     };
+    #[cfg(windows)]
     let autoplay = animations_enabled();
+    #[cfg(target_os = "linux")]
+    let autoplay = true;
     let mut animate = autoplay;
     let mut slot = 0;
     let mut pointer = pointer::Pointer::default();
@@ -188,7 +199,7 @@ fn present(
             let rays = if in_tab {
                 Some([mouse, None])
             } else {
-                overlay.pointers()
+                overlay.pointers(panel)
             };
             let hands = rays.unwrap_or_default();
             if hands.iter().any(Option::is_some) {
@@ -280,7 +291,7 @@ fn present(
     Ok(())
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn run() -> Result<(), String> {
     use std::ffi::OsString;
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -305,7 +316,14 @@ fn run() -> Result<(), String> {
             let mut renderer = render::Renderer::new(0)?;
             let scene = renderer.prepare(&example(rest)?)?;
             let image = renderer.draw(&scene, 0, 0.5, pointer::Cursor::default())?;
-            renderer.save_preview(&image, path.as_ref())
+            #[cfg(windows)]
+            {
+                renderer.save_preview(&image, path.as_ref())
+            }
+            #[cfg(target_os = "linux")]
+            {
+                render::save_preview(image, path.as_ref())
+            }
         }
         [mode, rest @ ..] if mode == "--show" => {
             let update = Update {
@@ -336,7 +354,7 @@ fn run() -> Result<(), String> {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn main() -> std::process::ExitCode {
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
@@ -347,9 +365,9 @@ fn main() -> std::process::ExitCode {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn main() -> std::process::ExitCode {
-    eprintln!("SteamVR guidance requires Windows and Direct3D 11.");
+    eprintln!("The SteamVR overlay requires Windows or Linux.");
     std::process::ExitCode::FAILURE
 }
 

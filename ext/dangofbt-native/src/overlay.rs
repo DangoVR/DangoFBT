@@ -2,11 +2,12 @@ mod actions;
 mod app;
 mod display;
 mod menu;
-#[cfg(windows)]
-mod windows;
+mod notifications;
+#[cfg(any(windows, target_os = "linux"))]
+mod supervisor;
 
-#[cfg(windows)]
-pub(crate) use windows::Supervisor;
+#[cfg(any(windows, target_os = "linux"))]
+pub(crate) use supervisor::Supervisor;
 
 const RESULT_DWELL: std::time::Duration = std::time::Duration::from_secs(20);
 
@@ -22,7 +23,19 @@ type ClientEvent = dangofbt_overlay::ClientEvent<Action>;
 pub(crate) enum Action {
     Home,
     Devices,
+    Assign,
+    SelectBone,
+    SelectBone2,
+    SelectBone3,
+    Unassign,
+    Confirm,
+    Profiles,
+    SelectProfile,
     Calibrate,
+    Modes,
+    ModeGuided,
+    ModeQuick,
+    ModeClassic,
     Results,
     Resets,
     YawReset,
@@ -54,6 +67,7 @@ pub(crate) enum Action {
     Next,
     Back,
     Settings,
+    TogglePin,
     Decrease,
     Increase,
     Defaults,

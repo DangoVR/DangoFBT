@@ -65,7 +65,7 @@ impl StartupFailure {
 
 enum ServerState {
     Running {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         overlay: Option<crate::overlay::Supervisor>,
         server: RunningServer,
         #[cfg(target_os = "android")]
@@ -89,7 +89,7 @@ fn start_state() -> ServerState {
             #[cfg(target_os = "android")]
             let usb_otg = crate::android_platform::AndroidUsbOtgSupervisor::start(&server);
             ServerState::Running {
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "linux"))]
                 overlay: server
                     .ipc_path()
                     .and_then(|_| crate::overlay::Supervisor::start(&server)),
@@ -163,13 +163,13 @@ pub fn shutdown_runtime() -> Result<(), String> {
     };
     if let Some(ServerState::Running {
         server,
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         overlay,
         #[cfg(target_os = "android")]
         usb_otg,
     }) = taken
     {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         drop(overlay);
         #[cfg(target_os = "android")]
         {

@@ -11,7 +11,7 @@ mod flatpak_driver;
 mod gpu_viewport;
 pub mod i18n;
 pub mod nsh_exports;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 mod overlay;
 pub mod runtime_singleton;
 pub mod steamvr_autolaunch;

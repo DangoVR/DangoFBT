@@ -1,7 +1,7 @@
 //! NSH modules and classes exported to TSX by `dangofbt-native`.
 
 mod formatters;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 pub(crate) mod guidance;
 mod i18n_glue;
 mod media_storage;
