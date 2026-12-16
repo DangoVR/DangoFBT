@@ -24,6 +24,14 @@ impl PanelView {
         let source =
             std::fs::read_to_string(&path).map_err(|err| format!("{}: {err}", path.display()))?;
         let view = Self::new(source, locale)?;
+        #[cfg(windows)]
+        if locale == "zh-Hans" {
+            let font = dir.join("nsh/assets/assets/fonts/NotoSansSC-UI[wght].woff2");
+            if font.try_exists().map_err(|e| e.to_string())? {
+                view.surface
+                    .register_font(std::fs::read(font).map_err(|e| e.to_string())?);
+            }
+        }
         #[cfg(target_os = "linux")]
         {
             let fonts = dir.join("overlay-fonts");

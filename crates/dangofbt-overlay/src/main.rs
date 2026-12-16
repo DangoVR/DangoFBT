@@ -171,7 +171,13 @@ fn present(
                 (value.revision != update.revision).then(|| value.clone())
             };
             if let Some(next) = next {
-                if controls_changed(&update, &next) {
+                if next.panel.locale != update.panel.locale {
+                    // NSH's text engine and controller capture belong to the old locale.
+                    if view.take().is_some() {
+                        overlay.hide();
+                    }
+                    displayed = None;
+                } else if controls_changed(&update, &next) {
                     displayed = None;
                     if let Some(view) = &mut view {
                         view.surface.cancel_input();

@@ -136,16 +136,16 @@ impl Surface {
         let (tx, updates) = mpsc::channel();
         let clock = config.clock.clone();
         let start = clock.now();
-        let mut engine =
-            LocalEngine::start(config, Fonts::new(scale), Sink(tx)).ok_or_else(|| {
-                updates
-                    .try_iter()
-                    .find_map(|update| match update {
-                        Update::Error(error) => Some(error),
-                        _ => None,
-                    })
-                    .unwrap_or_else(|| "NSH root failed to start".into())
-            })?;
+        let fonts = Fonts::new(scale, config.environment.locale);
+        let mut engine = LocalEngine::start(config, fonts, Sink(tx)).ok_or_else(|| {
+            updates
+                .try_iter()
+                .find_map(|update| match update {
+                    Update::Error(error) => Some(error),
+                    _ => None,
+                })
+                .unwrap_or_else(|| "NSH root failed to start".into())
+        })?;
         let thread = std::thread::current();
         engine.set_wake(Arc::new(move || thread.unpark()));
         let mut scene = Scene::default();

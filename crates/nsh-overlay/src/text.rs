@@ -5,7 +5,9 @@ use cosmic_text::{
     Align, Attrs, AttrsList, Buffer, Color, Ellipsize, EllipsizeHeightLimit, Family, FeatureTag,
     FontSystem, LayoutRun, Metrics, PhysicalGlyph, Renderer, Shaping, Style, SwashCache,
     UnderlineStyle, Weight, Wrap, fontdb, render_decoration,
+    skrifa::{FontRef, MetadataProvider, Tag},
 };
+use nsh_core::platform::Locale;
 use nsh_core::{
     AttributedText, DecorationStyle, EllipsizeMode, FamilyName, Points, ResolvedTextStyle, Size,
     TextAlign, TextEngine, TextLayout, TextLine, font_families, text_edit,
@@ -15,6 +17,8 @@ use tiny_skia::{FilterQuality, IntRect, Paint, Pattern, Pixmap, SpreadMode, Tran
 pub(crate) struct Fonts {
     scale: f32,
     system: RefCell<FontSystem>,
+    sans_families: &'static [&'static str],
+    regional_sans: RefCell<Option<RegionalSans>>,
     cache: RefCell<SwashCache>,
 }
 
@@ -60,10 +64,104 @@ struct Layout {
     raster: Option<(IntRect, Pixmap)>,
 }
 
+fn sans_families(locale: Locale) -> &'static [&'static str] {
+    let script = locale.as_str().split('-').nth(1);
+    match (locale.language(), script, locale.region()) {
+        ("zh", Some("Hans"), _) => SIMPLIFIED_CHINESE,
+        ("zh", _, Some("HK" | "MO")) => &[
+            "Noto Sans HK",
+            "Noto Sans CJK HK",
+            "PingFang HK",
+            "Noto Sans TC",
+            "Noto Sans CJK TC",
+            "Microsoft JhengHei UI",
+            "Microsoft JhengHei",
+        ],
+        ("zh", Some("Hant"), _) | ("zh", _, Some("TW")) => &[
+            "Noto Sans TC",
+            "Noto Sans CJK TC",
+            "Microsoft JhengHei UI",
+            "Microsoft JhengHei",
+            "PingFang TC",
+        ],
+        ("zh", _, _) => SIMPLIFIED_CHINESE,
+        ("ja", _, _) => &[
+            "Noto Sans JP",
+            "Noto Sans CJK JP",
+            "Yu Gothic UI",
+            "Yu Gothic",
+            "Meiryo UI",
+            "Meiryo",
+            "Hiragino Sans",
+        ],
+        ("ko", _, _) => &[
+            "Noto Sans KR",
+            "Noto Sans CJK KR",
+            "Malgun Gothic",
+            "Apple SD Gothic Neo",
+        ],
+        _ => &[],
+    }
+}
+
+const SIMPLIFIED_CHINESE: &[&str] = &[
+    "Noto Sans SC UI",
+    "Noto Sans SC",
+    "Noto Sans CJK SC",
+    "Microsoft YaHei UI",
+    "Microsoft YaHei",
+    "PingFang SC",
+];
+
+struct RegionalSans {
+    name: &'static str,
+    weights: Vec<(u16, u16)>,
+}
+
+impl RegionalSans {
+    fn resolve(db: &fontdb::Database, names: &[&'static str]) -> Option<Self> {
+        for &name in names {
+            let mut weights = Vec::new();
+            for face in db
+                .faces()
+                .filter(|f| f.families.iter().any(|(n, _)| n == name))
+            {
+                let range = db.with_face_data(face.id, |data, index| {
+                    let font = FontRef::from_index(data, index).ok()?;
+                    let axis = font.axes().get_by_tag(Tag::new(b"wght"))?;
+                    Some((
+                        axis.min_value().ceil() as u16,
+                        axis.max_value().floor() as u16,
+                    ))
+                });
+                weights.push(range.flatten().unwrap_or((face.weight.0, face.weight.0)));
+            }
+            if !weights.is_empty() {
+                return Some(Self { name, weights });
+            }
+        }
+        None
+    }
+
+    // cosmic-text skips a family entirely if no face supports the requested weight.
+    fn nearest_weight(&self, requested: u16) -> Weight {
+        Weight(
+            self.weights
+                .iter()
+                .map(|&(min, max)| requested.clamp(min, max))
+                .min_by_key(|w| w.abs_diff(requested))
+                .unwrap_or(requested),
+        )
+    }
+}
+
 impl Fonts {
-    pub(crate) fn new(scale: f32) -> Self {
-        let mut system = FontSystem::new();
-        let db = system.db_mut();
+    pub(crate) fn new(scale: f32, locale: Locale) -> Self {
+        let mut db = fontdb::Database::new();
+        db.load_system_fonts();
+        db.set_monospace_family("Noto Sans Mono");
+        db.set_sans_serif_family("Open Sans");
+        db.set_serif_family("DejaVu Serif");
         for (generic, names) in [
             (
                 Family::SansSerif,
@@ -102,9 +200,16 @@ impl Fonts {
                 }
             }
         }
+        let sans_families = sans_families(locale);
+        let regional_sans = RegionalSans::resolve(&db, sans_families);
         Self {
             scale,
-            system: RefCell::new(system),
+            sans_families,
+            regional_sans: RefCell::new(regional_sans),
+            system: RefCell::new(FontSystem::new_with_locale_and_db(
+                locale.as_str().into(),
+                db,
+            )),
             cache: RefCell::new(SwashCache::new()),
         }
     }
@@ -135,6 +240,7 @@ fn metrics(style: &ResolvedTextStyle, scale: f32) -> Metrics {
 fn attributes<'a>(
     style: &ResolvedTextStyle,
     db: &'a fontdb::Database,
+    regional_sans: Option<&RegionalSans>,
     scale: f32,
     strut: f32,
 ) -> Attrs<'a> {
@@ -151,11 +257,18 @@ fn attributes<'a>(
             _ => Some(Family::SansSerif),
         })
     });
+    let (family, weight) = match (family.unwrap_or(Family::SansSerif), regional_sans) {
+        (Family::SansSerif, Some(sans)) => (
+            Family::Name(sans.name),
+            sans.nearest_weight(style.font_weight),
+        ),
+        (family, _) => (family, Weight(style.font_weight)),
+    };
     let mut m = metrics(style, scale);
     m.line_height = m.line_height.max(strut);
     let mut attrs = Attrs::new()
-        .family(family.unwrap_or(Family::SansSerif))
-        .weight(Weight(style.font_weight))
+        .family(family)
+        .weight(weight)
         .style(if style.italic {
             Style::Italic
         } else {
@@ -198,15 +311,12 @@ impl TextEngine for Fonts {
     fn register_font(&self, data: &[u8]) -> Result<(), String> {
         let data = nsh_core::font_data(data)?.into_owned();
         let source = fontdb::Source::Binary(Arc::new(data));
-        if self
-            .system
-            .borrow_mut()
-            .db_mut()
-            .load_font_source(source)
-            .is_empty()
-        {
+        let mut system = self.system.borrow_mut();
+        let db = system.db_mut();
+        if db.load_font_source(source).is_empty() {
             return Err("No font faces found in overlay font data".into());
         }
+        *self.regional_sans.borrow_mut() = RegionalSans::resolve(db, self.sans_families);
         Ok(())
     }
 
@@ -214,7 +324,9 @@ impl TextEngine for Fonts {
         let system = self.system.borrow();
         let root = text.paragraph_strut_or_first();
         let m = metrics(&root, self.scale);
-        let attrs = |style| attributes(style, system.db(), self.scale, m.line_height);
+        let sans = self.regional_sans.borrow();
+        let attrs =
+            |style| attributes(style, system.db(), sans.as_ref(), self.scale, m.line_height);
         let default = attrs(text.spans.first().map_or(&root, |s| &s.style));
         let mut buffer = Buffer::new_empty(m);
         let align = match text.align {
@@ -473,8 +585,67 @@ mod tests {
     use super::*;
 
     #[test]
+    fn semibold_uses_the_nearest_static_face_or_the_exact_variable_weight() {
+        let mut sans = RegionalSans {
+            name: "Noto Sans CJK SC",
+            weights: vec![(400, 400), (700, 700)],
+        };
+        assert_eq!(sans.nearest_weight(600), Weight(700));
+        sans.weights = vec![(400, 700)];
+        assert_eq!(sans.nearest_weight(600), Weight(600));
+    }
+
+    #[test]
+    #[ignore = "uses installed regional CJK fonts"]
+    fn regional_sans_shapes_han_at_body_and_heading_weights() {
+        for (tag, region) in [
+            ("zh-Hans-CN", "SC"),
+            ("zh-Hant", "TC"),
+            ("zh-TW", "TC"),
+            ("zh-Hant-HK", "HK"),
+            ("ja-JP", "JP"),
+            ("ko-KR", "KR"),
+        ] {
+            let fonts = Fonts::new(1.0, Locale::parse(tag).unwrap());
+            let family = format!("Noto Sans CJK {region}");
+            let standalone = format!("Noto Sans {region}");
+            let matches_region = |face: &fontdb::FaceInfo| {
+                face.families.iter().any(|(name, _)| {
+                    name == &family
+                        || name == &standalone
+                        || (region == "SC" && name == "Noto Sans SC UI")
+                })
+            };
+            if !fonts.system.borrow().db().faces().any(matches_region) {
+                continue;
+            }
+            for font_weight in [400, 600] {
+                let mut text = AttributedText::default();
+                text.push(
+                    "浅",
+                    ResolvedTextStyle {
+                        font_weight,
+                        ..Default::default()
+                    },
+                );
+                let prepared = fonts.prepare(&text);
+                let buffer = fonts.flow(&prepared, None);
+                let glyph = &buffer.layout_runs().next().unwrap().glyphs[0];
+                assert_ne!(glyph.glyph_id, 0, "{tag} {font_weight}");
+                let system = fonts.system.borrow();
+                let face = system.db().face(glyph.font_id).unwrap();
+                assert!(
+                    matches_region(face),
+                    "{tag} {font_weight}: {:?}",
+                    face.families
+                );
+            }
+        }
+    }
+
+    #[test]
     fn scaled_right_aligned_text_respects_clip_and_alpha() {
-        let fonts = Fonts::new(2.0);
+        let fonts = Fonts::new(2.0, Locale::EN_US);
         let mut text = AttributedText {
             align: TextAlign::Right,
             ..Default::default()
