@@ -17,7 +17,8 @@ mount(() => {
   const tracking = signal(false);
   host.on("tracking", () => tracking.set(true));
   const values = signal<Partial<SettingValues>>({
-    mountingMethod: "pose", stepMountingAlgorithm: "quick", kneeSeparationDeg: 0, kneeValgusStandingLeftDeg: -3.5,
+    mountingMethod: "pose", mountingFootYawDeg: 15, stepMountingAlgorithm: "quick",
+    kneeSeparationDeg: 0, kneeValgusStandingLeftDeg: -3.5,
   });
   const settings: SettingsBackend = {
     values,

@@ -620,7 +620,7 @@ export function ResetsSettings(props: SettingsFormProps) {
             form={form}
             name="mountingFootYawDeg"
             format="degrees"
-            defaultValue={15}
+            defaultValue={0}
             label={t("settings-general-fk_settings-leg_fk-mounting_foot_yaw")}
             description={t("settings-general-fk_settings-leg_fk-mounting_foot_yaw-description")}
             min={0}

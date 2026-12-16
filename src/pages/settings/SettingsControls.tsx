@@ -348,7 +348,7 @@ export function SettingNumber(props: {
       descriptionRef={(el) => descriptionRef.set(el ?? null)}
       resetControl={props.defaultValue !== undefined ? (
         <SettingResetButton
-          modified={modified()} disabled={isDisabled()} label={props.form.resetLabel()}
+          modified={modified()} disabled={isDisabled()} label={`${props.label}: ${props.form.resetLabel()}`}
           onReset={() => props.form.set(props.name, props.defaultValue!)}
         />
       ) : undefined}

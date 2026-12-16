@@ -152,7 +152,7 @@ impl Default for ResetOptions {
         Self {
             reset_hmd_attitude: false,
             mounting_feet: false,
-            mounting_foot_yaw_deg: 15.0,
+            mounting_foot_yaw_deg: 0.0,
             arms_pose: ArmsMountingPose::default(),
             yaw_reset_smooth_time: Duration::ZERO,
             step_mounting_algorithm: StepMountingAlgorithm::default(),
@@ -1325,7 +1325,7 @@ fn pose_yaw_offset(bone: Option<Bone>, arms: ArmsMountingPose, mounting_foot_yaw
     let foot_yaw_rad = if mounting_foot_yaw_deg.is_finite() {
         mounting_foot_yaw_deg.clamp(0.0, 30.0).to_radians()
     } else {
-        15.0_f32.to_radians()
+        0.0
     };
     match bone.region() {
         BoneRegion::Feet | BoneRegion::Toes => PI + side * foot_yaw_rad,
@@ -2171,6 +2171,61 @@ mod tests {
                 trackers[idx].bone,
                 err.to_degrees()
             );
+        }
+    }
+
+    #[test]
+    fn straight_tip_toe_mounting_preserves_foot_pitch_after_standing_yaw_reset() {
+        let facing = yaw(0.73);
+        let mut head = tracker(Bone::Head, facing);
+        head.is_hmd = true;
+        head.position = Some(Point::new(0.0, 1.65, 0.0));
+        head.calibration.reliable_reference = true;
+        let left = Basis::from_euler_yxz(0.32, 1.1, -0.18);
+        let right = Basis::from_euler_yxz(0.25, -0.8, 0.14);
+        let raised = Basis::from_axis_angle(Vector::X, -0.6);
+        let sample = |pose: Basis, sensor: Basis| {
+            RawRotation::from_wire_xyzw((facing * pose * sensor).xyzw())
+        };
+
+        let cases = [(None, 0.0_f32), (Some(f32::NAN), 0.0), (Some(15.0), 15.0)];
+        for (setting, expected_deg) in cases {
+            let mut manager = ResetsManager::default();
+            manager.options.mounting_feet = true;
+            if let Some(deg) = setting {
+                manager.options.mounting_foot_yaw_deg = deg;
+            }
+            let mut trackers = [
+                head,
+                tracker(Bone::LeftFoot, facing * left),
+                tracker(Bone::RightFoot, facing * right),
+            ];
+            manager.apply(at(0), &ResetKind::Full, &mut trackers);
+            trackers[1].raw = sample(raised, left);
+            trackers[2].raw = sample(raised, right);
+            manager.apply(
+                at(1),
+                &ResetKind::MountingPose { parts: None },
+                &mut trackers,
+            );
+
+            let drift = yaw(0.2);
+            trackers[1].raw = sample(drift, left);
+            trackers[2].raw = sample(drift, right);
+            manager.apply(at(2), &ResetKind::Yaw, &mut trackers);
+            for (foot, sensor, sign) in [(trackers[1], left, 1.0), (trackers[2], right, -1.0)] {
+                let actual = foot
+                    .calibration
+                    .calibrated(sample(drift * raised, sensor), 0.0)
+                    .rotate_vector(Vector::Y);
+                let expected = (facing * yaw(sign * expected_deg.to_radians()) * raised)
+                    .rotate_vector(Vector::Y);
+                assert!(
+                    (actual - expected).length() < 0.002,
+                    "{setting:?} {:?}: {actual:?} expected {expected:?}",
+                    foot.bone
+                );
+            }
         }
     }
 

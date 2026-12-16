@@ -911,14 +911,17 @@ fn apply_autobone_proportions_preserves_non_target_measurements_and_unknown_keys
 
 #[test]
 fn knee_alignment_and_mounting_foot_yaw_persist_and_validate_bounds() {
-    // Existing profile missing new sections/fields loads with default 0.0 / 15.0.
+    let saved =
+        SettingsProfile::from_json(r#"{"version":2,"resetsConfig":{"mountingFootYawDeg":15.0}}"#)
+            .unwrap();
+    assert_eq!(saved.mounting_foot_yaw_deg(), 15.0);
     let mut profile =
         SettingsProfile::from_json(r#"{"version":2,"resetsConfig":{"resetMountingFeet":true}}"#)
             .unwrap();
     assert_eq!(profile.knee_separation_deg(), 0.0);
     assert_eq!(profile.knee_valgus_standing_deg(), [0.0, 0.0]);
     assert_eq!(profile.knee_valgus_bent_deg(), [0.0, 0.0]);
-    assert_eq!(profile.mounting_foot_yaw_deg(), 15.0);
+    assert_eq!(profile.mounting_foot_yaw_deg(), 0.0);
 
     assert!(
         profile

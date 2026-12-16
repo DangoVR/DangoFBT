@@ -54,7 +54,7 @@ const SETTINGS_DEFAULTS: &str = r#"{
         "mountingResetAction":{"enabled":true,"delay":1.0,"bodyPart":"RIGHT_UPPER_LEG","method":"BOTH","taps":3},
         "tapsTrackersOverThreshold":1
     },
-    "resetsConfig": {"resetMountingFeet":false,"mountingFootYawDeg":15.0,"armsMountingResetMode":"BACK","yawResetSmoothTime":0.0,"saveMountingReset":false,"resetHmdAttitude":false,"autoLyingYawReset":true,"mountingMethod":"UNKNOWN","stepMountingAlgorithm":"ENHANCED"},
+    "resetsConfig": {"resetMountingFeet":false,"mountingFootYawDeg":0.0,"armsMountingResetMode":"BACK","yawResetSmoothTime":0.0,"saveMountingReset":false,"resetHmdAttitude":false,"autoLyingYawReset":true,"mountingMethod":"UNKNOWN","stepMountingAlgorithm":"ENHANCED"},
     "keybinds": [
         {"id":"FULL_RESET","binding":"CTRL+ALT+SHIFT+Y","delay":0.0},
         {"id":"YAW_RESET","binding":"CTRL+ALT+SHIFT+U","delay":0.0},
@@ -136,7 +136,7 @@ impl SettingsProfile {
         self.field("resetsConfig", "mountingFootYawDeg")
             .as_f32()
             .filter(|v| v.is_finite())
-            .unwrap_or(15.0)
+            .unwrap_or(0.0)
             .clamp(0.0, 30.0)
     }
     pub fn save_mounting_reset(&self) -> bool {
