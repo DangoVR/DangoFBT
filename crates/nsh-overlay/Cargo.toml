@@ -7,6 +7,9 @@ license = "MIT OR Apache-2.0"
 
 [workspace]
 
+[features]
+default = ["nsh-engine/js"]
+
 [lints.rust]
 unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"
@@ -20,7 +23,7 @@ tiny-skia = { version = "0.12", default-features = false, features = ["std", "si
 openvr-overlay = { path = "../openvr-overlay" }
 nsh-base = { version = "=0.10.0", default-features = false }
 nsh-core = "=0.10.0"
-nsh-engine = { version = "=0.10.0", features = ["shader"] }
+nsh-engine = { version = "=0.10.0", default-features = false, features = ["js-core", "shader"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", default-features = false, features = [

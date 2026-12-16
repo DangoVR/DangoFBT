@@ -96,7 +96,7 @@ step "Windows windowless NSH overlay and timer"
 run_ps 600 "
   nsh.exe check crates\dangofbt-overlay\ui
   if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
-  cargo.exe test -p dangofbt-overlay --bin dangofbt-overlay -- --ignored --skip gpu_guide
+  cargo.exe test -p dangofbt-overlay --lib --features panel -- --ignored --skip gpu_guide
   if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }
   nsh.exe check crates\nsh-overlay\examples\timer
   if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }

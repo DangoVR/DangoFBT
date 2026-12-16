@@ -36,11 +36,8 @@ pub(crate) struct Supervisor {
 
 impl Supervisor {
     pub(crate) fn start(server: &RunningServer) -> Option<Self> {
-        let exe = std::env::current_exe()
-            .ok()?
-            .with_file_name("dangofbt-overlay")
-            .with_extension(std::env::consts::EXE_EXTENSION);
-        if !exe.is_file() {
+        let exe = std::env::current_exe().ok()?;
+        if !exe.with_file_name("overlay.js").is_file() {
             return None;
         }
         #[cfg(target_os = "linux")]
@@ -159,6 +156,7 @@ fn supervise(
         let result = (|| -> io::Result<()> {
             if child.is_none() {
                 let mut command = Command::new(exe);
+                command.arg(super::PROCESS_ARG);
                 if preferences.dashboard {
                     command.arg("--dashboard");
                 }

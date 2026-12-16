@@ -1,27 +1,17 @@
 //! SteamVR owns presentation and pointer input. The desktop owns navigation and commands.
 
 #[cfg(any(windows, target_os = "linux"))]
-mod demonstration;
-#[cfg(any(windows, target_os = "linux", test))]
-mod feed;
-#[cfg(any(windows, target_os = "linux"))]
-mod panel;
-#[cfg(any(windows, target_os = "linux"))]
-mod steamvr;
-
+use std::ffi::OsString;
 #[cfg(any(windows, target_os = "linux"))]
 use std::io::{self, BufReader, IsTerminal, Write};
-#[cfg(any(windows, target_os = "linux", test))]
 use std::time::Duration;
 #[cfg(any(windows, target_os = "linux"))]
 use std::time::Instant;
 
 #[cfg(any(windows, target_os = "linux"))]
-use dangofbt_overlay::{Click, Prompt, Surface, Update};
-#[cfg(any(windows, target_os = "linux", test))]
-use dangofbt_overlay::{Motion, Panel, SystemEvent};
+use crate::{Click, Prompt, Update, feed, panel, steamvr};
+use crate::{Motion, Panel, Surface, SystemEvent};
 
-#[cfg(any(windows, target_os = "linux", test))]
 fn playback(motion: Option<Motion>, elapsed: Duration, animate: bool) -> Option<f32> {
     if !animate
         || matches!(motion, None | Some(Motion::Stand | Motion::Height(_)))
@@ -32,9 +22,8 @@ fn playback(motion: Option<Motion>, elapsed: Duration, animate: bool) -> Option<
     Some((elapsed.as_secs_f32() * 30.0).floor() / 144.0)
 }
 
-#[cfg(any(windows, target_os = "linux", test))]
 fn panel_visible(panel: &Panel, tab_open: bool, dashboard_visible: bool) -> bool {
-    if panel.surface == dangofbt_overlay::Surface::Dashboard {
+    if panel.surface == Surface::Dashboard {
         // The host publishes an empty dashboard panel between sessions.
         tab_open
             && (!panel.prompt.title.is_empty()
@@ -64,8 +53,7 @@ fn animations_enabled() -> bool {
     }
 }
 
-#[cfg(any(windows, target_os = "linux", test))]
-fn visible_panel(panel: &Panel, unavailable: bool) -> std::borrow::Cow<'_, Panel> {
+pub(super) fn visible_panel(panel: &Panel, unavailable: bool) -> std::borrow::Cow<'_, Panel> {
     if unavailable && !panel.input_hint.is_empty() {
         std::borrow::Cow::Owned(Panel {
             prompt: panel.prompt.clone(),
@@ -80,7 +68,6 @@ fn visible_panel(panel: &Panel, unavailable: bool) -> std::borrow::Cow<'_, Panel
     }
 }
 
-#[cfg(any(windows, target_os = "linux", test))]
 fn dashboard_event(was_open: bool, open: bool, visible: bool) -> Option<SystemEvent> {
     match (was_open, open) {
         (false, true) => Some(SystemEvent::DashboardOpened),
@@ -100,7 +87,7 @@ fn send(event: &impl serde::Serialize) -> Result<(), String> {
 }
 
 #[cfg(any(windows, target_os = "linux"))]
-fn controls_changed(old: &Update, new: &Update) -> bool {
+pub(super) fn controls_changed(old: &Update, new: &Update) -> bool {
     let (a, b) = (&old.panel, &new.panel);
     old.attempt != new.attempt
         || a.buttons != b.buttons
@@ -353,10 +340,9 @@ fn present(
     Ok(())
 }
 
+/// Runs the overlay child with the arguments following `--overlay`.
 #[cfg(any(windows, target_os = "linux"))]
-fn run() -> Result<(), String> {
-    use std::ffi::OsString;
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
+pub fn run(args: &[OsString]) -> Result<(), String> {
     let centered = args.first().is_some_and(|arg| arg == "--centered");
     let dashboard = args.first().is_some_and(|arg| arg == "--dashboard");
     let args = &args[usize::from(centered || dashboard)..];
@@ -401,27 +387,10 @@ fn run() -> Result<(), String> {
             Ok(())
         }
         _ => Err(
-            "usage: dangofbt-overlay [--centered | --dashboard] [--preview FILE.png | --show] [TITLE DETAIL]"
+            "usage: DangoFBT --overlay [--dashboard | --centered] [--preview FILE.png | --show] [TITLE DETAIL]"
                 .into(),
         ),
     }
-}
-
-#[cfg(any(windows, target_os = "linux"))]
-fn main() -> std::process::ExitCode {
-    match run() {
-        Ok(()) => std::process::ExitCode::SUCCESS,
-        Err(err) => {
-            eprintln!("SteamVR guidance: {err}");
-            std::process::ExitCode::FAILURE
-        }
-    }
-}
-
-#[cfg(not(any(windows, target_os = "linux")))]
-fn main() -> std::process::ExitCode {
-    eprintln!("The SteamVR overlay requires Windows or Linux.");
-    std::process::ExitCode::FAILURE
 }
 
 #[cfg(test)]
@@ -470,7 +439,7 @@ mod tests {
     #[test]
     fn standby_and_other_tabs_never_present_the_previous_panel() {
         let mut panel = Panel {
-            surface: dangofbt_overlay::Surface::Dashboard,
+            surface: Surface::Dashboard,
             ..Panel::default()
         };
         assert!(!panel_visible(&panel, true, true));
@@ -478,7 +447,7 @@ mod tests {
         assert!(panel_visible(&panel, true, true));
         assert!(!panel_visible(&panel, false, true));
         assert!(!panel_visible(&panel, false, false));
-        panel.surface = dangofbt_overlay::Surface::Centered;
+        panel.surface = Surface::Centered;
         assert!(!panel_visible(&panel, false, true));
         assert!(panel_visible(&panel, false, false));
     }

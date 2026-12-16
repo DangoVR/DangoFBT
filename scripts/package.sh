@@ -102,8 +102,8 @@ fi
 
 command -v woff2_decompress >/dev/null || { echo "woff2_decompress is required for Linux overlay fonts" >&2; exit 1; }
 
-step "build SteamVR driver and overlay"
-cargo build --release -p dangofbt-openvr-driver -p dangofbt-overlay
+step "build SteamVR driver"
+cargo build --release -p dangofbt-openvr-driver
 
 target_dir="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')"
 driver_lib="$target_dir/release/libdangofbt_openvr_driver.so"
@@ -118,7 +118,6 @@ nsh build crates/dangofbt-overlay/ui --out "$work/overlay-ui"
 app_dir="$work/steamvr"
 resources=crates/dangofbt-overlay/resources
 mkdir -p "$app_dir/input"
-install -m 755 "$target_dir/release/dangofbt-overlay" "$app_dir/"
 install -m 644 "$work/overlay-ui/bundle.js" "$app_dir/overlay.js"
 install -m 644 "$resources/dashboard.vrmanifest" "$app_dir/"
 install -m 644 "$resources"/input/*.json "$app_dir/input/"
@@ -177,6 +176,7 @@ set -euo pipefail
 if [[ $# == 5 && $1 == -czf && $3 == -C && $4 -ef $DANGOFBT_OUT &&
       ${5,,} == dangofbt && $2 == "${4%/}/$5.tar.gz" ]]; then
   work="$(dirname "$0")"
+  rm -f "$4/$5/dangofbt-overlay"
   cp -a "$work/steamvr/." "$4/$5/"
   python3 - "$4/$5" <<'PY'
 import json, os, sys
@@ -184,9 +184,9 @@ from pathlib import Path
 
 root = Path(sys.argv[1])
 app = json.loads((root / "dashboard.vrmanifest").read_bytes())["applications"][0]
-for binary in (app["binary_path_linux"], "dangofbt-overlay"):
-    if not os.access(root / binary, os.X_OK):
-        sys.exit(f"Missing SteamVR executable: {root / binary}")
+binary = root / app["binary_path_linux"]
+if not os.access(binary, os.X_OK):
+    sys.exit(f"Missing SteamVR executable: {binary}")
 actions = root / app["action_manifest_path"]
 bindings = json.loads(actions.read_bytes())["default_bindings"]
 for path in [root / app["image_path"], *(actions.parent / b["binding_url"] for b in bindings)]:
@@ -211,7 +211,7 @@ if [ "$format" = flatpak ]; then
   flatpak build-init "$build" "$flatpak_id" org.gnome.Platform org.gnome.Platform 51
   files="$build/files"
   mkdir -p "$files/bin" "$files/share"
-  cp -a "$app_dir"/{DangoFBT,nsh,drivers,steamvr-driver.sh,dangofbt-overlay,overlay.js,overlay-fonts,dashboard.vrmanifest,dango-dashboard.png,input} "$files/bin/"
+  cp -a "$app_dir"/{DangoFBT,nsh,drivers,steamvr-driver.sh,overlay.js,overlay-fonts,dashboard.vrmanifest,dango-dashboard.png,input} "$files/bin/"
   if [ -f "$app_dir/libopenvr_api.so" ]; then
     cp "$app_dir/libopenvr_api.so" "$files/bin/"
   fi

@@ -2,11 +2,11 @@ use std::path::Path;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use dangofbt_overlay::Panel;
 use nsh_overlay::Surface;
 use nsh_overlay::engine::{Bundle, ColorScheme, EngineConfig, HostChannel, JsonValue, Locale};
 use tiny_skia::PixmapRef;
 
+use crate::Panel;
 use crate::demonstration::{self, Guide};
 use crate::steamvr::{HEIGHT, WIDTH};
 

@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
 
-use dangofbt_overlay::{EXPIRES, Update};
+use crate::{EXPIRES, Update};
 
 /// The renderer may still be opening the device when a retry or cancellation arrives.
 pub(super) struct Feed {
@@ -72,7 +72,7 @@ pub(super) fn subscribe(input: impl BufRead + Send + 'static) -> io::Result<Subs
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dangofbt_overlay::{HEARTBEAT, Panel, Prompt};
+    use crate::{HEARTBEAT, Panel, Prompt};
 
     fn start(now: Instant) -> Feed {
         Feed {

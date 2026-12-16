@@ -3,8 +3,8 @@
 Packages DangoFBT for Windows with the guided calibration overlay and OpenVR driver.
 
 .DESCRIPTION
-Runs `nsh package . --target windows`, builds the overlay and OpenVR driver in release
-mode, stages them (plus optional `openvr_api.dll` from
+Runs `nsh package . --target windows`, builds the overlay UI and the release OpenVR
+driver, stages them (plus optional `openvr_api.dll` from
 `$env:DANGOFBT_OPENVR_LIB` / `$env:SLIMEVR_OPENVR_LIB` or `third_party\openvr\win64\openvr_api.dll`)
 into `.nsh\out\DangoFBT`, rebuilds `.nsh\out\DangoFBT.zip`, and compiles `.nsh\out\DangoFBT.iss`
 if Inno Setup (`ISCC.exe`) is installed.
@@ -54,7 +54,7 @@ if ([string]::IsNullOrWhiteSpace($appName)) {
     throw "Missing 'name' in nsh.json"
 }
 $appDir = Join-Path $OutDir $appName
-$obsoleteHelpers = @("dangofbt-bindings-provider.exe", "slimevr-bindings-provider.exe")
+$obsoleteHelpers = @("dangofbt-overlay.exe", "dangofbt-bindings-provider.exe", "slimevr-bindings-provider.exe")
 foreach ($file in $obsoleteHelpers) {
     $path = Join-Path $appDir $file
     if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force }
@@ -71,13 +71,12 @@ try {
     }
 }
 
-Write-Host "`n== build SteamVR overlay and driver" -ForegroundColor Cyan
-& $CargoExe build --release -p dangofbt-overlay -p dangofbt-openvr-driver
+Write-Host "`n== build SteamVR driver" -ForegroundColor Cyan
+& $CargoExe build --release -p dangofbt-openvr-driver
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $metadata = (& $CargoExe metadata --format-version 1 --no-deps) | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-$overlayBin = Join-Path $metadata.target_directory "release\dangofbt-overlay.exe"
 $driverDll = Join-Path $metadata.target_directory "release\dangofbt_openvr_driver.dll"
 if (-not (Test-Path -LiteralPath $driverDll -PathType Leaf)) {
     throw "Missing built OpenVR driver: $driverDll"
@@ -109,8 +108,7 @@ try {
     if (Test-Path -LiteralPath $overlayOut) { Remove-Item -LiteralPath $overlayOut -Recurse -Force }
 }
 
-Write-Host "`n== stage SteamVR overlay, tools, and $bundledDriverId OpenVR driver into $appDir" -ForegroundColor Cyan
-Copy-Item -LiteralPath $overlayBin -Destination $appDir -Force
+Write-Host "`n== stage SteamVR resources, tools, and $bundledDriverId OpenVR driver into $appDir" -ForegroundColor Cyan
 Copy-Item -LiteralPath "crates\dangofbt-overlay\resources\dashboard.vrmanifest" -Destination $appDir -Force
 Copy-Item -LiteralPath "assets\icon.png" -Destination (Join-Path $appDir "dango-dashboard.png") -Force
 $inputDir = Join-Path $appDir "input"
@@ -273,6 +271,7 @@ if (Test-Path -LiteralPath $issPath -PathType Leaf) {
         $issContent = $issContent -replace '(?m)^(WizardStyle=.*\r?\n)', "`$1ShowLanguageDialog=yes`r`nLanguageDetectionMethod=uilanguage`r`n"
     }
     if ($issContent -notmatch '(?m)^CloseApplicationsFilter=') {
+        # Upgrades can still encounter a running standalone overlay from an earlier install.
         $issContent = $issContent -replace '(?m)^(CloseApplications=.*\r?\n)', "`$1CloseApplicationsFilter=$appName.exe,dangofbt-overlay.exe`r`n"
     }
 

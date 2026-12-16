@@ -1,5 +1,6 @@
-use dangofbt_overlay::Placement;
 use openvr_overlay::{Config, DashboardConfig, Geometry, InputConfig, Overlay};
+
+use crate::Placement;
 
 pub(super) const WIDTH: u32 = 1600;
 pub(super) const HEIGHT: u32 = 860;
@@ -70,7 +71,7 @@ pub(super) fn connect(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dangofbt_overlay::{Button, Panel};
+    use crate::{Button, Panel};
     use openvr_overlay::Hit;
 
     // Facing world -X with a translated tracking origin.

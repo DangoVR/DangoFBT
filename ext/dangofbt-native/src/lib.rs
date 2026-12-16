@@ -28,6 +28,10 @@ pub const VIEWPORT_COMPONENT: &str = "dangofbt.viewport3d";
 /// Registers the `dangofbt-native` exports used by TSX.
 #[nsh_core::element::native_module("dangofbt-native")]
 fn native(registry: &mut nsh_core::element::Registry) {
+    // NSH registers native modules before it checks for an existing desktop instance.
+    #[cfg(any(windows, target_os = "linux"))]
+    overlay::run_if_requested();
+
     registry
         .module::<nsh_exports::NativeI18n>()
         .class::<nsh_exports::DangoFbtEngineSession>()

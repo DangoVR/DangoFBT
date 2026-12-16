@@ -2,10 +2,11 @@ use std::process::Command;
 use std::sync::LazyLock;
 use std::time::Instant;
 
-use dangofbt_overlay::{Button, HeightPose, Menu, Metric, Motion, Prompt, Update};
 use openvr_overlay::{Hit, Ray};
 
 use super::*;
+use crate::runtime::{controls_changed, visible_panel};
+use crate::{Button, HeightPose, Menu, Metric, Motion, Prompt, Update};
 
 const TIMEOUT: Duration = Duration::from_secs(12);
 
@@ -114,7 +115,7 @@ fn dashboard_rows_and_drag_area_follow_the_rendered_controls() {
         revision: 2,
         panel: panel.clone(),
     };
-    assert!(crate::controls_changed(&old, &next));
+    assert!(controls_changed(&old, &next));
     view.surface.cancel_input();
     view.update(&panel).unwrap();
     view.surface.render().unwrap();
@@ -193,7 +194,7 @@ fn height_cue_and_input_hint_replace_each_other_without_hidden_actions() {
     panel.motion = Some(Motion::Height(HeightPose::TouchFloor));
     view.update(&panel).unwrap();
     assert!(first != illustration(&mut view));
-    view.update(&crate::visible_panel(&panel, true)).unwrap();
+    view.update(&visible_panel(&panel, true)).unwrap();
     view.surface.render().unwrap();
     assert_ne!(view.surface.hit(uv(800, 770)), Hit::Control);
     assert_ne!(view.surface.hit(uv(940, 90)), Hit::Control);

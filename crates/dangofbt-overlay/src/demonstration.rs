@@ -1,6 +1,5 @@
 use std::sync::{Arc, Mutex};
 
-use dangofbt_overlay::Motion;
 use dangofbt_viewport::camera::{GuideView, OrbitCamera};
 use dangofbt_viewport::frame::ViewportTargetSpec;
 use dangofbt_viewport::gpu_renderer::GpuViewportRenderer;
@@ -8,6 +7,8 @@ use dangofbt_viewport::guide::GuideMotion;
 use nsh_core::element::Registry;
 use nsh_gpu::{GpuContext, GpuFrame, GpuRegistry, GpuRenderer, GpuWaker};
 use tiny_skia::Pixmap;
+
+use crate::Motion;
 
 #[derive(Default)]
 struct State {

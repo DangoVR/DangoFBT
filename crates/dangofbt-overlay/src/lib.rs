@@ -4,6 +4,20 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(all(feature = "panel", any(windows, target_os = "linux")))]
+mod demonstration;
+#[cfg(all(feature = "panel", any(windows, target_os = "linux", test)))]
+mod feed;
+#[cfg(all(feature = "panel", any(windows, target_os = "linux")))]
+mod panel;
+#[cfg(all(feature = "panel", any(windows, target_os = "linux", test)))]
+mod runtime;
+#[cfg(all(feature = "panel", any(windows, target_os = "linux")))]
+mod steamvr;
+
+#[cfg(all(feature = "panel", any(windows, target_os = "linux")))]
+pub use runtime::run;
+
 pub const HEARTBEAT: Duration = Duration::from_millis(300);
 pub const EXPIRES: Duration = Duration::from_millis(1500);
 

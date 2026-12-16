@@ -79,7 +79,7 @@ if [ "$run_nsh" = 1 ]; then
 
   step "Windowless NSH overlay and timer"
   nsh check crates/dangofbt-overlay/ui
-  cargo test -p dangofbt-overlay --bin dangofbt-overlay -- --ignored --skip gpu_guide
+  cargo test -p dangofbt-overlay --lib --features panel -- --ignored --skip gpu_guide
   nsh check crates/nsh-overlay/examples/timer
   cargo clippy --manifest-path crates/nsh-overlay/Cargo.toml --all-targets -- -D warnings
   cargo test --manifest-path crates/nsh-overlay/Cargo.toml --lib --test timer -- --include-ignored

@@ -9,6 +9,22 @@ mod supervisor;
 #[cfg(any(windows, target_os = "linux"))]
 pub(crate) use supervisor::Supervisor;
 
+#[cfg(any(windows, target_os = "linux"))]
+const PROCESS_ARG: &str = "--overlay";
+
+#[cfg(any(windows, target_os = "linux"))]
+pub(super) fn run_if_requested() {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() != Some(std::ffi::OsStr::new(PROCESS_ARG)) {
+        return;
+    }
+    if let Err(err) = dangofbt_overlay::run(&args.collect::<Vec<_>>()) {
+        eprintln!("SteamVR guidance: {err}");
+        std::process::exit(1);
+    }
+    std::process::exit(0);
+}
+
 const RESULT_DWELL: std::time::Duration = std::time::Duration::from_secs(20);
 
 use serde::{Deserialize, Serialize};
