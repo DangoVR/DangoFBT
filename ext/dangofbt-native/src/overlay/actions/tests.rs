@@ -556,6 +556,12 @@ fn guided_controls_stop_measurement_and_require_a_fresh_uncanceled_countdown() {
             event == SystemEvent::DashboardClosed
         );
     }
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while engine.latest_pose_age().is_none_or(|age| age >= EXPIRES) {
+        assert!(Instant::now() < deadline, "missing fresh pose before pause");
+        feed();
+        std::thread::sleep(Duration::from_millis(5));
+    }
     let attempt = engine.calibration_status().step_attempt_id;
     select(&mut app, Action::Pause);
     assert!(engine.calibration_status().measurement_paused);
@@ -565,11 +571,6 @@ fn guided_controls_stop_measurement_and_require_a_fresh_uncanceled_countdown() {
     assert!(!engine.calibration_status().measurement_paused);
     assert_eq!(engine.calibration_status().step_attempt_id, attempt);
     let start = Instant::now();
-    while engine.latest_pose_age().is_none() {
-        assert!(start.elapsed() < Duration::from_secs(1));
-        feed();
-        std::thread::sleep(Duration::from_millis(5));
-    }
     let live = engine.calibration_status();
     assert!(guidance::active(&live));
     let mut finished = completed().1;
