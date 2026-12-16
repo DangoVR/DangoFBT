@@ -31,8 +31,8 @@ DangoFBT ships 10 original palettes (5 dark + 5 light) inspired by Hanami Dango,
 
 ## 3. Typography, Iconography & Audio Rules
 
-- **UI sans**: Bundled `Noto Sans SC UI` default, with user-selectable accessibility fonts (`OpenDyslexic`, `Lexend`, `Ubuntu`, `Noto Sans`, system sans). Dynamic UI text scaling (`80%`–`150%`) drives `--type-*` length tokens via `setTheme(...)`.
-- **Monospace caveat**: `font-mono` defaults to `monospace` on macOS/Linux and `Cascadia Mono`, `Consolas` on Windows. NSH 0.7.2 passes only the first family of a theme font token to the renderer, so non-Windows defaults must not rely on a later fallback.
+- **UI sans**: The default and `Noto Sans` use bundled `Noto Sans SC UI` for Simplified Chinese. Traditional Chinese, Japanese and Korean prefer the corresponding desktop fonts so shared characters keep their local forms. On Linux, install Noto Sans CJK for full coverage. `OpenDyslexic`, `Lexend` and `Ubuntu` stay first when selected. System sans follows the OS. Text scaling (`80%`–`150%`) drives `--type-*` length tokens via `setTheme(...)`.
+- **Font inheritance**: NSH theme tokens keep only the first family. The desktop root and popup surfaces use `activeSansStyle()` for the full fallback list. Child views inherit it. Use `font-mono` for fixed-width text (`monospace` on macOS and Linux, `Cascadia Mono` on Windows).
 - **Icons**: Use `src/ui/` SVG `Icon` primitives; never use Unicode symbols or emoji as UI icons.
 - **Audio cues**: All built-in reset, countdown, and tracking pause/resume cues are pure-code synthesized 24 kHz 16-bit mono PCM Dango marimba/chime/bell tones in `src/desktop/audio.ts` (zero bundled binary audio assets). Users may override any slot (including `chime`, with automatic fallback read from legacy `mew` overrides) in Settings → Interface.
 
