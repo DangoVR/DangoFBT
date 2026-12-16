@@ -1,17 +1,33 @@
-use dangofbt_overlay::{Action, Button};
+use dangofbt_overlay::{Action, Button, Panel};
 
 pub(crate) const WIDTH: u32 = 1600;
 pub(crate) const HEADROOM: u32 = 360;
 pub(crate) const HEIGHT: u32 = 500 + HEADROOM;
-const BUTTON_WIDTH: f32 = 456.0;
-const GAP: f32 = 32.0;
+pub(super) const GUIDE_RIGHT: f32 = 544.0;
+pub(super) const TEXT_LEFT: f32 = GUIDE_RIGHT + 52.0;
+pub(super) const TEXT_WIDTH: f32 = WIDTH as f32 - TEXT_LEFT - 64.0;
+pub(super) const FOOTER: [f32; 4] = [84.0, 722.0, 1516.0, 824.0];
+pub(super) const TOOL_BOTTOM: f32 = 142.0;
 
 /// Drawing and picking use the same top-left texture coordinates.
-pub(super) fn bounds(index: usize, count: usize) -> [f32; 4] {
-    let stride = BUTTON_WIDTH + GAP;
-    let left = (WIDTH as f32 - stride * count as f32 + GAP) * 0.5 + stride * index as f32;
-    let offset = HEADROOM as f32;
-    [left, offset + 362.0, left + BUTTON_WIDTH, offset + 464.0]
+pub(super) fn controls(panel: &Panel) -> impl Iterator<Item = (&Button, [f32; 4])> {
+    let [left, top, right, bottom] = FOOTER;
+    let (start, span) = if panel.motion.is_some() {
+        (TEXT_LEFT, TEXT_WIDTH)
+    } else {
+        (left, right - left)
+    };
+    let row = |start: f32, span: f32, count: usize, gap: f32, y, end| {
+        let stride = ((span + gap) / count.max(1) as f32).min(456.0 + gap);
+        let first = start + (span + gap - stride * count as f32) * 0.5;
+        (0..count).map(move |index| {
+            let x = first + stride * index as f32;
+            [x, y, x + stride - gap, end]
+        })
+    };
+    let buttons = row(left, right - left, panel.buttons.len(), 32.0, top, bottom);
+    let tools = row(start, span, panel.tools.len(), 20.0, 40.0, TOOL_BOTTOM);
+    panel.controls().zip(buttons.chain(tools))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -31,14 +47,14 @@ pub(super) struct Cursor {
 pub(super) struct Pointer {
     // A controller first seen with the trigger down must release before it can click.
     released: [bool; 2],
-    capture: Option<(usize, Action)>,
+    capture: Option<(usize, usize, Action)>,
 }
 
 impl Pointer {
     pub(super) fn sample(
         &mut self,
         rays: [Option<Ray>; 2],
-        buttons: &[Button],
+        panel: &Panel,
     ) -> (Cursor, Option<Action>) {
         let mut cursor = Cursor::default();
         let mut hits = [None; 2];
@@ -47,27 +63,29 @@ impl Pointer {
                 let x = u * WIDTH as f32;
                 let y = v * HEIGHT as f32;
                 cursor.points[i] = Some([x as u32, y as u32]);
-                hits[i] = (0..buttons.len()).find(|&index| {
-                    let [left, top, right, bottom] = bounds(index, buttons.len());
-                    (left..right).contains(&x) && (top..bottom).contains(&y)
-                });
+                hits[i] = controls(panel).enumerate().find_map(
+                    |(index, (button, [left, top, right, bottom]))| {
+                        ((left..right).contains(&x) && (top..bottom).contains(&y))
+                            .then_some((index, button.action))
+                    },
+                );
             }
         }
         if self.capture.is_none() {
             for (i, ray) in rays.iter().enumerate() {
                 if self.released[i]
                     && ray.is_some_and(|r| r.down)
-                    && let Some(hit) = hits[i]
+                    && let Some((index, action)) = hits[i]
                 {
-                    self.capture = Some((i, buttons[hit].action));
+                    self.capture = Some((i, index, action));
                     break;
                 }
             }
         }
         self.released = rays.map(|ray| ray.is_some_and(|r| !r.down));
         let mut click = None;
-        if let Some((hand, action)) = self.capture {
-            cursor.hover = hits[hand].filter(|&index| buttons[index].action == action);
+        if let Some((hand, index, action)) = self.capture {
+            cursor.hover = (hits[hand] == Some((index, action))).then_some(index);
             cursor.pressed = cursor.hover.is_some() && !self.released[hand];
             if self.released[hand] && cursor.hover.is_some() {
                 click = Some(action);
@@ -76,7 +94,7 @@ impl Pointer {
                 self.capture = None;
             }
         } else {
-            cursor.hover = hits[0].or(hits[1]);
+            cursor.hover = hits[0].or(hits[1]).map(|(index, _)| index);
         }
         (cursor, click)
     }
@@ -86,11 +104,76 @@ impl Pointer {
 mod tests {
     use super::*;
 
-    fn buttons() -> [Button; 3] {
-        [Action::Retry, Action::FullReset, Action::Exit].map(|action| Button {
+    use dangofbt_overlay::Motion;
+
+    fn button(action: Action) -> Button {
+        Button {
             action,
             label: String::new(),
-        })
+        }
+    }
+
+    fn panel() -> Panel {
+        Panel {
+            buttons: [Action::Retry, Action::FullReset, Action::Exit]
+                .map(button)
+                .into(),
+            tools: [
+                Action::Details,
+                Action::Replay,
+                Action::RepeatMotion,
+                Action::Settings,
+            ]
+            .map(button)
+            .into(),
+            ..Panel::default()
+        }
+    }
+
+    fn tool(x: f32, down: bool) -> Ray {
+        Ray {
+            point: Some([x / WIDTH as f32, 90.0 / HEIGHT as f32]),
+            down,
+        }
+    }
+
+    #[test]
+    fn tool_targets_shift_out_of_the_guide_and_keep_their_actions() {
+        let mut panel = panel();
+        for (motion, positions) in [
+            (None, [260.0, 620.0, 980.0, 1340.0]),
+            (Some(Motion::Stand), [700.0, 940.0, 1180.0, 1420.0]),
+        ] {
+            panel.motion = motion;
+            let mut input = Pointer::default();
+            for (index, x) in positions.into_iter().enumerate() {
+                let mut sample = |down| input.sample([None, Some(tool(x, down))], &panel);
+                assert_eq!(sample(false).0.hover, Some(3 + index));
+                assert!(sample(true).0.pressed);
+                assert_eq!(sample(false).1, Some(panel.tools[index].action));
+            }
+        }
+        let mut input = Pointer::default();
+        for x in [260.0, 544.0, 826.0] {
+            assert_eq!(
+                input.sample([Some(tool(x, false)), None], &panel).0.hover,
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn changing_a_tool_or_releasing_on_the_other_row_cancels_the_press() {
+        let mut panel = panel();
+        panel.tools.truncate(1);
+        let mut input = Pointer::default();
+        let center = |down| Some(tool(800.0, down));
+        input.sample([center(false), None], &panel);
+        input.sample([center(true), None], &panel);
+        panel.tools[0].action = Action::Settings;
+        assert_eq!(input.sample([center(false), None], &panel).1, None);
+        input.sample([center(true), None], &panel);
+        assert_eq!(input.sample([Some(aim(0.5, false)), None], &panel).1, None);
     }
 
     fn aim(x: f32, down: bool) -> Ray {
@@ -102,7 +185,7 @@ mod tests {
 
     #[test]
     fn either_hand_can_release_each_button_but_holding_never_repeats() {
-        let buttons = buttons();
+        let buttons = panel();
         for hand in 0..2 {
             for (x, action) in [
                 (0.2, Action::Retry),
@@ -126,7 +209,7 @@ mod tests {
 
     #[test]
     fn crossing_buttons_losing_focus_or_losing_tracking_drops_the_press() {
-        let buttons = buttons();
+        let buttons = panel();
         for interruption in [
             None,
             Some(aim(0.2, true)),
@@ -148,7 +231,7 @@ mod tests {
 
     #[test]
     fn other_hand_cannot_steal_a_press_and_a_new_button_cannot_inherit_it() {
-        let buttons = buttons();
+        let buttons = panel();
         let mut input = Pointer::default();
         let right = |down| Some(aim(0.5, down));
         let left = |down| Some(aim(0.8, down));
@@ -163,10 +246,10 @@ mod tests {
             Some(Action::FullReset)
         );
         input.sample([None, right(true)], &buttons);
-        let cancel = [Button {
-            action: Action::Cancel,
-            label: String::new(),
-        }];
+        let cancel = Panel {
+            buttons: vec![button(Action::Cancel)],
+            ..Panel::default()
+        };
         assert_eq!(input.sample([None, right(false)], &cancel).1, None);
         input.sample([None, right(true)], &cancel);
         assert_eq!(

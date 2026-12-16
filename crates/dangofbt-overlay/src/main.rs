@@ -14,14 +14,12 @@ mod render;
 #[cfg(windows)]
 use std::io::{self, BufReader, IsTerminal, Write};
 #[cfg(any(windows, test))]
-use std::time::Duration;
-#[cfg(windows)]
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[cfg(any(windows, test))]
-use dangofbt_overlay::Motion;
+use dangofbt_overlay::{Action, Motion, Panel};
 #[cfg(windows)]
-use dangofbt_overlay::{Action, Click, Panel, Prompt, Update};
+use dangofbt_overlay::{Click, Prompt, Update};
 
 #[cfg(any(windows, test))]
 fn phase(motion: Option<Motion>, elapsed: Duration, animate: bool) -> f32 {
@@ -54,22 +52,51 @@ fn animations_enabled() -> bool {
     }
 }
 
+#[cfg(any(windows, test))]
+fn visible_panel(panel: &Panel, unavailable: bool) -> std::borrow::Cow<'_, Panel> {
+    if unavailable && !panel.input_hint.is_empty() {
+        std::borrow::Cow::Owned(Panel {
+            prompt: panel.prompt.clone(),
+            motion: panel.motion,
+            placement: panel.placement,
+            input_hint: panel.input_hint.clone(),
+            locale: panel.locale.clone(),
+            ..Panel::default()
+        })
+    } else {
+        std::borrow::Cow::Borrowed(panel)
+    }
+}
+
+#[cfg(any(windows, test))]
+fn command(action: Action, started: &mut Instant, now: Instant) -> Option<Action> {
+    if action == Action::Replay {
+        *started = now;
+        None
+    } else {
+        Some(action)
+    }
+}
+
 #[cfg(windows)]
 fn present(
     mut update: Update,
     live: Option<feed::Subscription>,
     centered: bool,
 ) -> Result<(), String> {
-    let mut overlay = openvr::Overlay::connect(centered)?;
+    let mut overlay = openvr::Overlay::connect(centered, update.panel.placement)?;
     let mut renderer = render::Renderer::new(overlay.adapter_index()?)?;
-    let mut scene = renderer.prepare(&update.panel)?;
+    let mut unavailable = !overlay.has_input();
+    let mut scene = renderer.prepare(&visible_panel(&update.panel, unavailable))?;
     let mut started = Instant::now();
-    let timeout = if update.panel.buttons.is_empty() {
+    let mut last_input = started;
+    let timeout = if update.panel.controls().next().is_none() {
         10
     } else {
         30
     };
-    let animate = animations_enabled();
+    let autoplay = animations_enabled();
+    let mut animate = autoplay;
     let mut slot = 0;
     let mut pointer = pointer::Pointer::default();
     let mut previous = None;
@@ -85,38 +112,61 @@ fn present(
                 (value.revision != update.revision).then(|| value.clone())
             };
             if let Some(next) = next {
-                if next.panel.buttons != update.panel.buttons {
+                if next.panel.buttons != update.panel.buttons
+                    || next.panel.tools != update.panel.tools
+                    || next.panel.motion != update.panel.motion
+                    || next.panel.placement != update.panel.placement
+                    || (next.panel.prompt != update.panel.prompt
+                        && !next.panel.offers(Action::Cancel))
+                {
                     pointer = pointer::Pointer::default();
                 }
                 if next.panel.motion != update.panel.motion {
                     started = now;
+                    animate = autoplay;
                 }
+                overlay.place(next.panel.placement)?;
                 update = next;
-                scene = renderer.prepare(&update.panel)?;
+                scene = renderer.prepare(&visible_panel(&update.panel, unavailable))?;
                 focus_cancel_sent = false;
             }
         } else if now.duration_since(started) >= Duration::from_secs(timeout) {
             break;
         }
-        let buttons = &update.panel.buttons;
+        let interactive = update.panel.controls().next().is_some();
         let mut cursor = pointer::Cursor::default();
-        if previous.is_some() && !buttons.is_empty() {
+        if previous.is_some() && interactive {
             let rays = overlay.pointers();
-            let (tips, mut click) = pointer.sample(rays.unwrap_or_default(), buttons);
+            let hands = rays.unwrap_or_default();
+            if hands.iter().any(Option::is_some) {
+                last_input = now;
+            }
+            let missing = !overlay.has_input()
+                || now.duration_since(last_input) >= Duration::from_millis(500);
+            if missing != unavailable {
+                unavailable = missing;
+                pointer = pointer::Pointer::default();
+                scene = renderer.prepare(&visible_panel(&update.panel, unavailable))?;
+            }
+            let (tips, mut click) = pointer.sample(hands, &update.panel);
             cursor = tips;
-            if update.panel.motion.is_none() {
+            if update.panel.motion.is_none() && update.panel.tools.is_empty() {
                 cursor.points = tips
                     .points
                     .map(|point| point.filter(|&[_, y]| y >= pointer::HEADROOM));
             }
-            if rays.is_none()
+            if (rays.is_none() || unavailable)
                 && !focus_cancel_sent
-                && buttons.iter().any(|b| b.action == Action::Cancel)
+                && update.panel.offers(Action::Cancel)
             {
                 click = Some(Action::Cancel);
                 focus_cancel_sent = true;
             }
             if let Some(action) = click {
+                let Some(action) = command(action, &mut started, now) else {
+                    animate = true;
+                    continue;
+                };
                 let msg = Click {
                     attempt: update.attempt,
                     revision: update.revision,
@@ -137,7 +187,7 @@ fn present(
             now.saturating_duration_since(started),
             animate,
         );
-        let frame = (update.revision, pose, cursor);
+        let frame = (update.revision, pose, cursor, unavailable);
         if previous != Some(frame) {
             let texture = renderer.draw(&scene, slot, pose, cursor)?;
             // Device, model or font initialization can outlast a cue or cancellation.
@@ -155,7 +205,7 @@ fn present(
             slot = (slot + 1) % 3;
             previous = Some(frame);
         }
-        let poll = if buttons.is_empty() && update.panel.motion.is_none() {
+        let poll = if !interactive && update.panel.motion.is_none() {
             100
         } else {
             16
@@ -177,8 +227,7 @@ fn run() -> Result<(), String> {
                 title: title.to_string_lossy().into_owned(),
                 detail: detail.to_string_lossy().into_owned(),
             },
-            buttons: Vec::new(),
-            motion: None,
+            ..Panel::default()
         }),
         [] if !io::stdin().is_terminal() => {
             serde_json::from_reader(io::stdin().lock()).map_err(|e| e.to_string())
@@ -241,6 +290,29 @@ fn main() -> std::process::ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replay_is_local_but_repeating_a_measurement_goes_to_the_host() {
+        let mut start = Instant::now();
+        let now = start + Duration::from_secs(8);
+        assert_eq!(command(Action::Replay, &mut start, now), None);
+        assert_eq!(phase(Some(Motion::Bend), now - start, true), 0.0);
+        assert_eq!(
+            command(Action::RepeatMotion, &mut start, now),
+            Some(Action::RepeatMotion)
+        );
+    }
+
+    #[test]
+    fn missing_input_hides_controls_without_losing_the_guidance() {
+        let mut panel: Panel = serde_json::from_str(r#"{"prompt":{"title":"Bend","detail":"Slowly"},"motion":"Bend","buttons":[{"action":"Exit","label":"Exit"}]}"#).unwrap();
+        panel.input_hint = "Use the desktop".into();
+        let hint = visible_panel(&panel, true);
+        assert_eq!(hint.motion, panel.motion);
+        assert_eq!(hint.prompt, panel.prompt);
+        assert!(!hint.offers(Action::Exit));
+        assert!(visible_panel(&panel, false).offers(Action::Exit));
+    }
 
     #[test]
     fn guide_plays_once_and_restores_the_key_pose() {

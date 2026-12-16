@@ -1,7 +1,7 @@
 use std::fs::File;
 use std::path::Path;
 
-use dangofbt_overlay::{Action, HeightPose, Motion, Panel, Prompt};
+use dangofbt_overlay::{HeightPose, Motion, Panel};
 use dangofbt_viewport::guide::GuideMotion;
 use windows::Win32::Graphics::Direct2D::{Common::*, *};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
@@ -13,13 +13,12 @@ use windows::core::{Interface, w};
 use windows_numerics::Vector2;
 
 use crate::guide::Guide;
-use crate::pointer::{Cursor, HEADROOM, HEIGHT, WIDTH, bounds};
+pub(super) use crate::pointer::GUIDE_RIGHT;
+use crate::pointer::{
+    Cursor, FOOTER, HEADROOM, HEIGHT, TEXT_LEFT, TEXT_WIDTH, TOOL_BOTTOM, WIDTH, controls,
+};
 
-pub(super) const GUIDE_RIGHT: f32 = 544.0;
 const GUIDE_CENTER_Y: f32 = 360.0;
-const TEXT_LEFT: f32 = GUIDE_RIGHT + 52.0;
-const TEXT_WIDTH: f32 = WIDTH as f32 - TEXT_LEFT - 64.0;
-const TEXT_HEIGHT: f32 = 584.0;
 const TITLE_SIZE: f32 = 64.0;
 const DETAIL_SIZE: f32 = 48.0;
 
@@ -115,7 +114,52 @@ impl Visual {
 pub(super) struct Scene {
     text: Layout,
     visual: Option<Visual>,
-    buttons: Vec<(Action, IDWriteTextLayout, f32)>,
+    buttons: Vec<Label>,
+    primary: bool,
+    hint: Option<Label>,
+    canvas: D2D1_COLOR_F,
+}
+
+struct Label {
+    rect: [f32; 4],
+    layout: IDWriteTextLayout,
+    origin: Vector2,
+}
+
+impl Label {
+    fn fit(
+        write: &IDWriteFactory,
+        text: &str,
+        rect: [f32; 4],
+        secondary: bool,
+        locale: &str,
+    ) -> Result<Self, String> {
+        let [left, top, right, bottom] = rect;
+        let (size, padding) = if secondary { (34, 10.0) } else { (44, 16.0) };
+        let width = right - left - padding * 2.0;
+        let layout = paragraph(
+            write,
+            text,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            size as f32,
+            width,
+            locale,
+        )?;
+        for pixels in (14..=size).rev().step_by(2) {
+            let (w, h) = measure(&layout, size as f32, pixels as f32 / size as f32)?;
+            if w <= width && h <= bottom - top - 14.0 {
+                return Ok(Self {
+                    rect,
+                    layout,
+                    origin: Vector2 {
+                        X: left + padding,
+                        Y: (top + bottom - h) * 0.5,
+                    },
+                });
+            }
+        }
+        Err(format!("overlay label does not fit: {text}"))
+    }
 }
 
 impl Renderer {
@@ -157,31 +201,20 @@ impl Renderer {
     }
 
     pub(super) fn prepare(&mut self, panel: &Panel) -> Result<Scene, String> {
-        let text = Layout::fit(&self.write, &panel.prompt, panel.motion.is_some())?;
-        let mut buttons = Vec::with_capacity(panel.buttons.len());
-        for (index, button) in panel.buttons.iter().enumerate() {
-            let [left, _, right, _] = bounds(index, panel.buttons.len());
-            let width = right - left - 32.0;
-            let label = paragraph(
+        let text = Layout::fit(&self.write, panel)?;
+        let mut buttons = Vec::with_capacity(panel.buttons.len() + panel.tools.len());
+        for (index, (button, rect)) in controls(panel).enumerate() {
+            buttons.push(Label::fit(
                 &self.write,
                 &button.label,
-                DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                44.0,
-                width,
-            )?;
-            let mut height = 0.0;
-            for size in (22..=44).rev().step_by(2) {
-                let (w, h) = measure(&label, 44.0, size as f32 / 44.0)?;
-                if w <= width && h <= 88.0 {
-                    height = h;
-                    break;
-                }
-            }
-            if height == 0.0 {
-                return Err(format!("button label does not fit: {}", button.label));
-            }
-            buttons.push((button.action, label, height));
+                rect,
+                index >= panel.buttons.len(),
+                &panel.locale,
+            )?);
         }
+        let hint = (buttons.is_empty() && !panel.input_hint.is_empty())
+            .then(|| Label::fit(&self.write, &panel.input_hint, FOOTER, true, &panel.locale))
+            .transpose()?;
         let visual = panel.motion.map(Visual::prepare).transpose()?;
         if matches!(visual, Some(Visual::Rig(_))) && self.guide.is_none() {
             self.guide = Some(Guide::new(&self.device)?);
@@ -190,6 +223,12 @@ impl Renderer {
             text,
             buttons,
             visual,
+            primary: !panel.buttons.is_empty(),
+            hint,
+            canvas: D2D1_COLOR_F {
+                a: CANVAS.a * (f32::from(panel.placement.bounded().opacity_percent) / 100.0),
+                ..CANVAS
+            },
         })
     }
 
@@ -293,32 +332,17 @@ impl Renderer {
         let brush = &*brush;
         let text = &scene.text;
         let split = scene.visual.is_some();
-        let plain = scene.buttons.is_empty() && !split;
-        let center_y = if split {
-            GUIDE_CENTER_Y
+        let top = text.top;
+        let panel = if scene.buttons.is_empty() && scene.hint.is_none() && !split {
+            rounded([216.0, top - 32.0, 1384.0, top + text.height + 32.0], 32.0)
         } else {
-            HEADROOM as f32 + if plain { 250.0 } else { 185.0 }
-        };
-        let top = center_y - text.height * 0.5;
-        let panel = if plain {
-            rounded(
-                [
-                    216.0,
-                    top - 32.0,
-                    1384.0,
-                    center_y + text.height * 0.5 + 32.0,
-                ],
-                32.0,
-            )
-        } else {
-            let y = if split { 0.0 } else { HEADROOM as f32 };
-            rounded([12.0, y + 10.0, 1588.0, HEIGHT as f32 - 10.0], 36.0)
+            rounded([12.0, text.canvas_top, 1588.0, HEIGHT as f32 - 10.0], 36.0)
         };
         // SAFETY: The D2D target is idle before the guide writes the same D3D11 surface.
         unsafe {
             target.BeginDraw();
             target.Clear(None);
-            brush.SetColor(&CANVAS);
+            brush.SetColor(&scene.canvas);
             target.FillRoundedRectangle(&panel, brush);
             if split {
                 brush.SetColor(&DIVIDER);
@@ -349,18 +373,33 @@ impl Renderer {
                 },
                 Y: top,
             };
-            brush.SetColor(&PRIMARY);
-            target.DrawTextLayout(origin, &text.title, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+            let draw_text = |at: Vector2, layout: &IDWriteTextLayout, color: &D2D1_COLOR_F| {
+                if scene.canvas.a < CANVAS.a {
+                    brush.SetColor(&DARK);
+                    for (dx, dy) in [(-1.5, 0.0), (1.5, 0.0), (0.0, -1.5), (0.0, 1.5)] {
+                        let edge = Vector2 {
+                            X: at.X + dx,
+                            Y: at.Y + dy,
+                        };
+                        target.DrawTextLayout(edge, layout, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                    }
+                }
+                brush.SetColor(color);
+                target.DrawTextLayout(at, layout, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+            };
+            draw_text(origin, &text.title, &PRIMARY);
             if let Some(detail) = &text.detail {
                 origin.Y += text.title_height + text.gap;
-                brush.SetColor(&INK);
-                target.DrawTextLayout(origin, detail, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                draw_text(origin, detail, &INK);
             }
-            for (index, (action, label, height)) in scene.buttons.iter().enumerate() {
-                let rect @ [left, y, _, bottom] = bounds(index, scene.buttons.len());
+            if let Some(hint) = &scene.hint {
+                draw_text(hint.origin, &hint.layout, &INK);
+            }
+            for (index, label) in scene.buttons.iter().enumerate() {
+                let rect @ [left, y, _, bottom] = label.rect;
                 let shape = rounded(rect, 22.0);
                 let hovering = cursor.hover == Some(index);
-                let primary = matches!(action, Action::Retry | Action::Cancel);
+                let primary = scene.primary && index == 0;
                 brush.SetColor(if hovering && cursor.pressed {
                     &INK
                 } else if primary {
@@ -379,11 +418,12 @@ impl Renderer {
                 } else {
                     &INK
                 });
-                let at = Vector2 {
-                    X: left + 16.0,
-                    Y: (y + bottom - height) * 0.5,
-                };
-                target.DrawTextLayout(at, label, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                target.DrawTextLayout(
+                    label.origin,
+                    &label.layout,
+                    brush,
+                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                );
             }
             target
                 .EndDraw(None, None)
@@ -504,14 +544,42 @@ struct Layout {
     gap: f32,
     width: f32,
     height: f32,
+    top: f32,
+    canvas_top: f32,
 }
 
 impl Layout {
-    fn fit(write: &IDWriteFactory, prompt: &Prompt, with_model: bool) -> Result<Self, String> {
-        let (available, max_height, gap) = if with_model {
-            (TEXT_WIDTH, TEXT_HEIGHT, 24.0)
+    fn fit(write: &IDWriteFactory, panel: &Panel) -> Result<Self, String> {
+        let prompt = &panel.prompt;
+        let split = panel.motion.is_some();
+        let tools = !panel.tools.is_empty();
+        let footer = !panel.buttons.is_empty() || (!tools && !panel.input_hint.is_empty());
+        let available = if split {
+            TEXT_WIDTH
+        } else if tools {
+            FOOTER[2] - FOOTER[0]
         } else {
-            (1104.0, 282.0, 12.0)
+            1104.0
+        };
+        let gap = if split { 24.0 } else { 12.0 };
+        let start = if tools {
+            TOOL_BOTTOM + 32.0
+        } else if split {
+            68.0
+        } else {
+            48.0
+        };
+        let end = if split && !tools {
+            652.0
+        } else if footer {
+            FOOTER[1] - 36.0
+        } else {
+            HEIGHT as f32 - 48.0
+        };
+        let center = if tools || split {
+            (start + end) * 0.5
+        } else {
+            HEADROOM as f32 + if footer { 185.0 } else { 250.0 }
         };
         let title = paragraph(
             write,
@@ -519,6 +587,7 @@ impl Layout {
             DWRITE_FONT_WEIGHT_SEMI_BOLD,
             TITLE_SIZE,
             available,
+            &panel.locale,
         )?;
         let detail = (!prompt.detail.is_empty())
             .then(|| {
@@ -528,6 +597,7 @@ impl Layout {
                     DWRITE_FONT_WEIGHT_NORMAL,
                     DETAIL_SIZE,
                     available,
+                    &panel.locale,
                 )
             })
             .transpose()?;
@@ -541,8 +611,15 @@ impl Layout {
                 }
                 None => (title_width, title_height),
             };
-            if width <= available && height <= max_height {
+            if width <= available && height <= end - start {
+                let top = (center - height * 0.5).min(end - height);
                 return Ok(Self {
+                    top,
+                    canvas_top: if split || tools {
+                        10.0
+                    } else {
+                        (top - 36.0).min(HEADROOM as f32 + 10.0)
+                    },
                     title,
                     detail,
                     title_height,
@@ -562,10 +639,16 @@ fn paragraph(
     weight: DWRITE_FONT_WEIGHT,
     size: f32,
     width: f32,
+    locale: &str,
 ) -> Result<IDWriteTextLayout, String> {
     let wide: Vec<_> = text.encode_utf16().collect();
-    // SAFETY: DirectWrite copies the UTF-16 slice. The system collection supplies script
-    // fallback, with simplified Chinese glyphs preferred for unified Han characters.
+    let locale = windows::core::HSTRING::from(match locale {
+        "" | "zh-Hans" => "zh-CN",
+        "zh-Hant" => "zh-TW",
+        "en-x-owo" => "en",
+        other => other,
+    });
+    // SAFETY: DirectWrite copies the text and locale before either buffer is dropped.
     unsafe {
         let format = write
             .CreateTextFormat(
@@ -575,7 +658,7 @@ fn paragraph(
                 DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL,
                 size,
-                w!("zh-CN"),
+                &locale,
             )
             .map_err(|e| format!("create cue text format: {e}"))?;
         // A Hebrew or Arabic cue can start with a number or a Latin product name.
@@ -591,7 +674,7 @@ fn paragraph(
             .SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK)
             .map_err(|e| format!("wrap cue text: {e}"))?;
         write
-            .CreateTextLayout(&wide, &format, width, TEXT_HEIGHT)
+            .CreateTextLayout(&wide, &format, width, HEIGHT as f32)
             .map_err(|e| format!("lay out cue text: {e}"))
     }
 }
@@ -621,6 +704,7 @@ fn measure(layout: &IDWriteTextLayout, size: f32, scale: f32) -> Result<(f32, f3
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dangofbt_overlay::{Action, Button, Prompt};
 
     #[test]
     fn full_stop_follows_the_cue_in_reading_order() {
@@ -640,6 +724,7 @@ mod tests {
                     DWRITE_FONT_WEIGHT_NORMAL,
                     DETAIL_SIZE,
                     TEXT_WIDTH,
+                    "en",
                 )
                 .unwrap();
                 let left = |position| {
@@ -657,6 +742,28 @@ mod tests {
     }
 
     #[test]
+    fn long_review_grows_upward_and_leaves_room_for_controller_feedback() {
+        // SAFETY: DirectWrite owns the returned factory and layouts.
+        let write = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }.unwrap();
+        let mut panel = Panel {
+            prompt: Prompt {
+                title: "Calibration results".into(),
+                detail: "Left foot: 24 cm\nRight foot: 25 cm\nLeft leg: 82 cm\nRight leg: 82 cm\nTorso: 53 cm\nNeck: 10 cm".into(),
+            },
+            ..Panel::default()
+        };
+        let plain = Layout::fit(&write, &panel).unwrap();
+        assert!(plain.height > 282.0);
+        assert!(plain.top >= 32.0 && plain.top + plain.height + 32.0 <= HEIGHT as f32);
+
+        panel.input_hint = "Die Controller sind nicht verfügbar. Verwende die Desktop-Anwendung, um die Kalibrierung fortzusetzen.".into();
+        let review = Layout::fit(&write, &panel).unwrap();
+        let hint = Label::fit(&write, &panel.input_hint, FOOTER, true, "de").unwrap();
+        assert!(review.top + review.height < hint.origin.Y);
+        assert!(hint.origin.Y >= 720.0);
+    }
+
+    #[test]
     fn wrapped_instruction_keeps_its_last_character_inside_the_panel() {
         let prompt = Prompt {
             title: "保持站立，双脚与肩同宽".into(),
@@ -667,7 +774,46 @@ mod tests {
         // SAFETY: Only DirectWrite is used. All hit-test outputs live through the call.
         unsafe {
             let write = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).unwrap();
-            let layout = Layout::fit(&write, &prompt, true).unwrap();
+            let panel = Panel {
+                prompt,
+                motion: Some(Motion::Step),
+                buttons: vec![Button {
+                    action: Action::Cancel,
+                    label: "Cancel".into(),
+                }],
+                tools: [
+                    Action::RetryUnapplied,
+                    Action::RepeatMotion,
+                    Action::Replay,
+                    Action::Settings,
+                ]
+                .map(|action| Button {
+                    action,
+                    label: "Fehlende Körperteile erneut vermessen".into(),
+                })
+                .into(),
+                ..Panel::default()
+            };
+            let layout = Layout::fit(&write, &panel).unwrap();
+            assert!(layout.top >= TOOL_BOTTOM);
+            for (button, rect) in controls(&panel).skip(1) {
+                let label = Label::fit(&write, &button.label, rect, true, "de").unwrap();
+                let mut hit = DWRITE_HIT_TEST_METRICS::default();
+                let (mut x, mut y) = (0.0, 0.0);
+                label
+                    .layout
+                    .HitTestTextPosition(
+                        button.label.encode_utf16().count() as u32 - 1,
+                        false,
+                        &mut x,
+                        &mut y,
+                        &mut hit,
+                    )
+                    .unwrap();
+                assert!(!hit.isTrimmed.as_bool());
+                assert!(label.origin.X + hit.left + hit.width <= rect[2]);
+                assert!(label.origin.Y + hit.top + hit.height <= rect[3]);
+            }
             let mut hit = DWRITE_HIT_TEST_METRICS::default();
             let (mut x, mut y) = (0.0, 0.0);
             layout
@@ -678,7 +824,9 @@ mod tests {
             assert!(!hit.isTrimmed.as_bool());
             assert!(hit.top > 0.0);
             assert!(hit.left + hit.width <= TEXT_WIDTH);
-            assert!(layout.title_height + layout.gap + hit.top + hit.height <= TEXT_HEIGHT);
+            assert!(
+                layout.top + layout.title_height + layout.gap + hit.top + hit.height <= FOOTER[1]
+            );
         }
     }
 }

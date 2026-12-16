@@ -84,8 +84,7 @@ mod tests {
                         title: "Hold still".into(),
                         detail: String::new(),
                     },
-                    motion: None,
-                    buttons: Vec::new(),
+                    ..Panel::default()
                 },
             },
             received: now,

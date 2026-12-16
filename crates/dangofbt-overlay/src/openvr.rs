@@ -9,7 +9,8 @@ use windows::core::{Interface, Owned, PCSTR, PCWSTR};
 
 mod input;
 
-use crate::pointer::{HEADROOM, Ray, WIDTH};
+use crate::pointer::{HEADROOM, HEIGHT, Ray, WIDTH};
+use dangofbt_overlay::Placement;
 use input::{Input, TrackedPose};
 
 const VR_APPLICATION_OVERLAY: i32 = 2;
@@ -17,10 +18,6 @@ const VR_EVENT_QUIT: u32 = 700;
 const HMD: u32 = 0;
 const STANDING: i32 = 1;
 const PANEL_WIDTH: f32 = 1.133_333;
-// The transparent space above the cue belongs to the demonstrator, not the text panel.
-const CENTER_Y: f32 = 0.5 * PANEL_WIDTH * HEADROOM as f32 / WIDTH as f32;
-const PANEL_Y: f32 = CENTER_Y - 0.30;
-const PANEL_Z: f32 = -1.50;
 const INPUT_NONE: i32 = 0;
 const IS_PREMULTIPLIED: i32 = 1 << 21;
 const TEXTURE_DIRECTX: i32 = 0;
@@ -116,12 +113,37 @@ impl Drop for Session {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Geometry {
+    width: f32,
+    height: f32,
+    y: f32,
+    z: f32,
+}
+
+impl Geometry {
+    fn new(centered: bool, placement: Placement) -> Self {
+        let placement = placement.bounded();
+        let width = PANEL_WIDTH * (f32::from(placement.width_percent) / 100.0);
+        // Keep the cue, not the transparent space above it, anchored as the panel scales.
+        let center_y = 0.5 * width * HEADROOM as f32 / WIDTH as f32;
+        let cue_y = if centered { center_y } else { center_y - 0.30 };
+        Self {
+            width,
+            height: width * HEIGHT as f32 / WIDTH as f32,
+            y: cue_y + f32::from(placement.height_cm) / 100.0,
+            z: -f32::from(placement.distance_cm) / 100.0,
+        }
+    }
+}
+
 pub(super) struct Overlay {
     _session: Session,
     system: *const SystemTable,
     api: *const OverlayTable,
     input: Option<Input>,
-    panel_y: f32,
+    centered: bool,
+    geometry: Option<Geometry>,
     handle: u64,
     submitted: Option<ID3D11Texture2D>,
 }
@@ -137,7 +159,7 @@ fn check(operation: &str, error: i32) -> Result<(), String> {
 }
 
 impl Overlay {
-    pub(super) fn connect(centered: bool) -> Result<Self, String> {
+    pub(super) fn connect(centered: bool, placement: Placement) -> Result<Self, String> {
         let path = std::env::current_exe()
             .map_err(|e| format!("locate overlay executable: {e}"))?
             .with_file_name("openvr_api.dll");
@@ -213,22 +235,17 @@ impl Overlay {
                 ),
             )?;
         }
-        let panel_y = if centered { CENTER_Y } else { PANEL_Y };
-        let overlay = Self {
+        let mut overlay = Self {
             _session: session,
             system,
             api,
             input,
-            panel_y,
+            centered,
+            geometry: None,
             handle,
             submitted: None,
         };
-        let transform = [
-            [1.0, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, panel_y],
-            [0.0, 0.0, 1.0, PANEL_Z],
-        ];
-        // SAFETY: The overlay owns the handle and session. The matrix matches HmdMatrix34_t.
+        // SAFETY: The overlay owns the handle and session.
         unsafe {
             let api = &*api;
             check("SetOverlayInputMethod", (api.set_input)(handle, INPUT_NONE))?;
@@ -236,16 +253,41 @@ impl Overlay {
                 "SetOverlayFlag",
                 (api.set_flag)(handle, IS_PREMULTIPLIED, true),
             )?;
-            check(
-                "SetOverlayWidthInMeters",
-                (api.set_width)(handle, PANEL_WIDTH),
-            )?;
-            check(
-                "SetOverlayTransformTrackedDeviceRelative",
-                (api.set_relative)(handle, HMD, &transform),
-            )?;
         }
+        overlay.place(placement)?;
         Ok(overlay)
+    }
+
+    pub(super) fn place(&mut self, placement: Placement) -> Result<(), String> {
+        let next = Geometry::new(self.centered, placement);
+        if self.geometry.is_none_or(|g| g.width != next.width) {
+            // SAFETY: The session owns the handle and IVROverlay table.
+            check("SetOverlayWidthInMeters", unsafe {
+                ((*self.api).set_width)(self.handle, next.width)
+            })?;
+            // Picking must reflect a successful resize even if the transform fails.
+            if let Some(current) = &mut self.geometry {
+                current.width = next.width;
+                current.height = next.height;
+            }
+        }
+        if self.geometry.is_none_or(|g| g.y != next.y || g.z != next.z) {
+            let transform = [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, next.y],
+                [0.0, 0.0, 1.0, next.z],
+            ];
+            // SAFETY: The overlay owns the handle and session. The matrix matches HmdMatrix34_t.
+            check("SetOverlayTransformTrackedDeviceRelative", unsafe {
+                ((*self.api).set_relative)(self.handle, HMD, &transform)
+            })?;
+        }
+        self.geometry = Some(next);
+        Ok(())
+    }
+
+    pub(super) fn has_input(&self) -> bool {
+        self.input.is_some()
     }
 
     pub(super) fn pointers(&self) -> Option<[Option<Ray>; 2]> {
@@ -263,7 +305,7 @@ impl Overlay {
             }
             (system.poses)(STANDING, 0.0, &mut head, 1);
         }
-        input.sample(&head, self.panel_y)
+        input.sample(&head, self.geometry?)
     }
 
     pub(super) fn adapter_index(&self) -> Result<u32, String> {

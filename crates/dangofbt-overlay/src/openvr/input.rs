@@ -3,10 +3,9 @@ use std::mem::{offset_of, size_of};
 use std::path::Path;
 use std::time::Duration;
 
-use super::{PANEL_WIDTH, PANEL_Z, STANDING, Slot};
-use crate::pointer::{HEIGHT, Ray, WIDTH};
+use super::{Geometry, STANDING, Slot};
+use crate::pointer::Ray;
 
-const PANEL_HEIGHT: f32 = PANEL_WIDTH * HEIGHT as f32 / WIDTH as f32;
 const IPC_ERROR: i32 = 7;
 
 type Matrix = [[f32; 4]; 3];
@@ -126,7 +125,7 @@ impl Input {
         })
     }
 
-    pub(super) fn sample(&self, head: &TrackedPose, panel_y: f32) -> Option<[Option<Ray>; 2]> {
+    pub(super) fn sample(&self, head: &TrackedPose, panel: Geometry) -> Option<[Option<Ray>; 2]> {
         if !head.valid || !head.connected {
             return None;
         }
@@ -159,22 +158,22 @@ impl Input {
                     return None;
                 }
             }
-            ray(&head.transform, &aim, &click, panel_y)
+            ray(&head.transform, &aim, &click, panel)
         }))
     }
 }
 
-fn ray(head: &Matrix, aim: &PoseAction, click: &Digital, panel_y: f32) -> Option<Ray> {
+fn ray(head: &Matrix, aim: &PoseAction, click: &Digital, panel: Geometry) -> Option<Ray> {
     if !aim.active || !aim.pose.valid || !aim.pose.connected || !click.active {
         return None;
     }
     Some(Ray {
-        point: project(head, &aim.pose.transform, panel_y),
+        point: project(head, &aim.pose.transform, panel),
         down: click.down,
     })
 }
 
-fn project(head: &Matrix, tip: &Matrix, panel_y: f32) -> Option<[f32; 2]> {
+fn project(head: &Matrix, tip: &Matrix, panel: Geometry) -> Option<[f32; 2]> {
     // Invert the rigid HMD transform by projecting onto its basis columns. Tip points down -Z.
     let local = |axis: usize| {
         let mut origin = 0.0;
@@ -186,21 +185,22 @@ fn project(head: &Matrix, tip: &Matrix, panel_y: f32) -> Option<[f32; 2]> {
         (origin, direction)
     };
     let (z, dz) = local(2);
-    if dz >= 0.0 || z <= PANEL_Z {
+    if dz >= 0.0 || z <= panel.z {
         return None;
     }
-    let distance = (PANEL_Z - z) / dz;
+    let distance = (panel.z - z) / dz;
     let (x, dx) = local(0);
     let (y, dy) = local(1);
-    let u = 0.5 + (x + distance * dx) / PANEL_WIDTH;
-    let v = 0.5 - (y + distance * dy - panel_y) / PANEL_HEIGHT;
+    let u = 0.5 + (x + distance * dx) / panel.width;
+    let v = 0.5 - (y + distance * dy - panel.y) / panel.height;
     ((0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v)).then_some([u, v])
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::{CENTER_Y, PANEL_Y};
     use super::*;
+    use crate::pointer::{HEADROOM, HEIGHT, Pointer, WIDTH};
+    use dangofbt_overlay::{Action, Button, Panel, Placement};
 
     // Facing world -X with a translated tracking origin.
     const HEAD: Matrix = [
@@ -211,29 +211,89 @@ mod tests {
 
     #[test]
     fn centered_panel_tracks_the_gaze_axis_and_trigger() {
-        let [u, v] = project(&HEAD, &HEAD, CENTER_Y).unwrap();
+        let panel = Geometry::new(true, Placement::default());
+        let [u, v] = project(&HEAD, &HEAD, panel).unwrap();
         assert!((u - 0.5).abs() < 0.001);
-        assert!((v * HEIGHT as f32 - (crate::pointer::HEADROOM + 250) as f32).abs() < 0.5);
+        assert!((v * HEIGHT as f32 - (HEADROOM + 250) as f32).abs() < 0.5);
         let mut tip = HEAD;
         tip[1][3] -= 0.115;
-        let [u, v] = project(&HEAD, &tip, CENTER_Y).unwrap();
-        let [left, top, right, bottom] = crate::pointer::bounds(0, 1);
+        let [u, v] = project(&HEAD, &tip, panel).unwrap();
+        let controls = Panel {
+            buttons: vec![Button {
+                action: Action::Exit,
+                label: String::new(),
+            }],
+            ..Panel::default()
+        };
+        let [left, top, right, bottom] = crate::pointer::controls(&controls).next().unwrap().1;
         assert!((left..right).contains(&(u * WIDTH as f32)));
         assert!((top..bottom).contains(&(v * HEIGHT as f32)));
     }
 
     #[test]
-    fn original_lower_right_aim_still_clicks_exit() {
-        use crate::pointer::Pointer;
-        use dangofbt_overlay::{Action, Button};
+    fn scaled_cue_stays_on_its_adjusted_axis_at_both_distance_limits() {
+        for (centered, distance_cm, height_cm, width_percent, cue_y, dx, expected_u) in [
+            (true, 0, 40, 150, 0.30, 0.46, 0.75),
+            (false, 300, -40, 50, -0.60, -0.079333, 0.25),
+        ] {
+            let panel = Geometry::new(
+                centered,
+                Placement {
+                    distance_cm,
+                    height_cm,
+                    width_percent,
+                    ..Placement::default()
+                },
+            );
+            let mut tip = HEAD;
+            tip[1][3] += cue_y;
+            tip[2][2] = dx;
+            let [u, v] = project(&HEAD, &tip, panel).unwrap();
+            assert!((u - expected_u).abs() < 0.001);
+            assert!((v * HEIGHT as f32 - (HEADROOM + 250) as f32).abs() < 0.5);
+        }
+    }
 
+    #[test]
+    fn resized_panel_accepts_edges_but_not_rays_outside_or_on_the_plane() {
+        let panel = Geometry::new(
+            false,
+            Placement {
+                width_percent: 120,
+                distance_cm: 100,
+                height_cm: 15,
+                ..Placement::default()
+            },
+        );
+        let head = [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ];
+        let mut tip = head;
+        tip[1][3] = panel.y;
+        for side in [-1.0, 1.0] {
+            tip[0][3] = side * panel.width * 0.5;
+            let [u, _] = project(&head, &tip, panel).unwrap();
+            assert!((u - (0.5 + side * 0.5)).abs() < 0.001);
+            tip[0][3] += side * 0.001;
+            assert!(project(&head, &tip, panel).is_none());
+        }
+        tip[0][3] = 0.0;
+        tip[2][3] = -1.0;
+        assert!(project(&head, &tip, panel).is_none());
+    }
+
+    #[test]
+    fn original_lower_right_aim_still_clicks_exit() {
+        let geometry = Geometry::new(false, Placement::default());
         let mut tip = HEAD;
         tip[0][3] = 1.5;
         tip[1][3] = 1.3;
         tip[2][3] = 2.716667;
         tip[0][2] = 0.9961;
         tip[1][2] = 0.0882;
-        let point = project(&HEAD, &tip, PANEL_Y);
+        let point = project(&HEAD, &tip, geometry);
         let [u, v] = point.unwrap();
         assert!((u - 0.75).abs() < 0.001);
         assert!((v * HEIGHT as f32 - 735.0).abs() < 0.5);
@@ -241,17 +301,21 @@ mod tests {
             action,
             label: String::new(),
         });
+        let panel = Panel {
+            buttons: buttons.into(),
+            ..Panel::default()
+        };
         let mut pointer = Pointer::default();
-        let mut sample = |down| pointer.sample([Some(Ray { point, down }), None], &buttons);
+        let mut sample = |down| pointer.sample([Some(Ray { point, down }), None], &panel);
         sample(false);
         sample(true);
         assert_eq!(sample(false).1, Some(Action::Exit));
 
         tip[0][2] = -1.0;
-        assert!(project(&HEAD, &tip, PANEL_Y).is_none());
+        assert!(project(&HEAD, &tip, geometry).is_none());
         tip[0][2] = 1.0;
         tip[0][3] = 0.4;
-        assert!(project(&HEAD, &tip, PANEL_Y).is_none());
+        assert!(project(&HEAD, &tip, geometry).is_none());
     }
 
     #[test]
@@ -272,13 +336,14 @@ mod tests {
             ..Default::default()
         };
         aim.pose.transform[1][3] = 1.9;
-        let miss = ray(&HEAD, &aim, &click, PANEL_Y).unwrap();
+        let panel = Geometry::new(false, Placement::default());
+        let miss = ray(&HEAD, &aim, &click, panel).unwrap();
         assert!(miss.down && miss.point.is_none());
         click.active = false;
         click.down = false;
-        assert!(ray(&HEAD, &aim, &click, PANEL_Y).is_none());
+        assert!(ray(&HEAD, &aim, &click, panel).is_none());
         click.active = true;
         aim.pose.valid = false;
-        assert!(ray(&HEAD, &aim, &click, PANEL_Y).is_none());
+        assert!(ray(&HEAD, &aim, &click, panel).is_none());
     }
 }

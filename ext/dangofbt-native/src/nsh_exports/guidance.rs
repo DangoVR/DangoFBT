@@ -1,5 +1,7 @@
 mod proportions;
+mod results;
 
+#[cfg(test)]
 use dangofbt_domain::Bone;
 use dangofbt_host::{CalibrationStatusSnapshot, StepSwapStatus};
 use dangofbt_overlay::{Action, Button, Motion, Panel, Prompt};
@@ -10,6 +12,10 @@ pub(crate) use proportions::Measurement;
 
 use super::i18n_glue::I18N_STORE;
 use crate::i18n::FluentValue::Number;
+
+#[cfg(windows)]
+pub(crate) static LOCALE_CHANGED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(windows)]
 pub(crate) fn locale() -> String {
@@ -53,6 +59,13 @@ pub(crate) fn complete(status: &CalibrationStatusSnapshot) -> bool {
 pub(crate) enum Screen {
     Guidance,
     Measurement(Measurement),
+    Review(Measurement, u8),
+    Details(u8),
+    Saving,
+    SaveFailed,
+    ApplySaveFailed,
+    Applied,
+    ActionError,
     Complete,
     Countdown(Action, u32),
     Canceled,
@@ -60,16 +73,39 @@ pub(crate) enum Screen {
     Error(Action),
 }
 
+fn live_motion(status: &CalibrationStatusSnapshot) -> bool {
+    active(status)
+        && status.step_has_positional_head
+        && status.step_has_trackers
+        && status.step_progress.prepare_seconds == 0
+        && matches!(
+            status.step_mounting_status,
+            Stage::WaitingForMovement | Stage::NeedMoreMovement
+        )
+}
+
 pub(crate) fn available(status: &CalibrationStatusSnapshot, action: Action) -> bool {
+    let tracked = status.step_has_positional_head && status.step_has_trackers;
     match action {
-        Action::Retry | Action::FullReset => {
-            status.step_has_positional_head
-                && status.step_has_trackers
-                && (action == Action::FullReset || !status.step_mounting_needs_full)
+        Action::FullReset => tracked,
+        Action::Retry => tracked && !status.step_mounting_needs_full,
+        Action::RetryUnapplied => {
+            tracked && !status.step_mounting_needs_full && results::can_retry(status)
         }
+        Action::RepeatMotion | Action::Replay => {
+            live_motion(status) && status.step_progress.motion != StepMotion::Stand
+        }
+        Action::Details => results::has_details(status),
+        Action::ArmSwap => status.step_swap == Some(StepSwapStatus::Suggested),
+        Action::DisarmSwap => status.step_swap == Some(StepSwapStatus::Armed),
+        Action::UndoSwap => status.step_swap == Some(StepSwapStatus::Swapped),
         Action::Exit => true,
-        Action::Cancel => false,
+        _ => false,
     }
+}
+
+pub(crate) fn text(locale: &str, key: &str) -> String {
+    I18N_STORE.1.format(locale, key, &[])
 }
 
 fn label(action: Action) -> &'static str {
@@ -78,6 +114,24 @@ fn label(action: Action) -> &'static str {
         Action::FullReset => "reset-full",
         Action::Exit => "android-notification-exit",
         Action::Cancel => "step_mounting-cancel",
+        Action::Replay => "step_mounting-replay",
+        Action::RepeatMotion => "overlay-repeat-motion",
+        Action::RetryUnapplied => "overlay-retry-unapplied",
+        Action::Details => "overlay-details",
+        Action::ArmSwap => "step_mounting-side-arm",
+        Action::DisarmSwap => "step_mounting-side-disarm",
+        Action::UndoSwap => "step_mounting-side-undo",
+        Action::Previous => "overlay-previous",
+        Action::Next => "overlay-next",
+        Action::Back => "overlay-back",
+        _ => "overlay-action-error",
+    }
+}
+
+fn button(locale: &str, action: Action) -> Button {
+    Button {
+        action,
+        label: text(locale, label(action)),
     }
 }
 
@@ -86,24 +140,17 @@ pub(crate) fn panel(
     locale: &str,
     screen: Screen,
 ) -> Option<Panel> {
-    let t = |key: &str| I18N_STORE.1.format(locale, key, &[]);
-    let button = |action| Button {
-        action,
-        label: t(label(action)),
-    };
+    let t = |key: &str| text(locale, key);
+    let button = |action| button(locale, action);
     let mut motion = None;
+    let mut tools = Vec::new();
     let prompt = match screen {
         Screen::Measurement(measurement) => return measurement.panel(status, locale),
+        Screen::Review(measurement, page) => return measurement.review(status, locale, page),
+        Screen::Details(page) => return results::details(status, locale, page),
         Screen::Guidance => {
             let prompt = prompt(status, locale)?;
-            if active(status)
-                && available(status, Action::FullReset)
-                && status.step_progress.prepare_seconds == 0
-                && matches!(
-                    status.step_mounting_status,
-                    Stage::WaitingForMovement | Stage::NeedMoreMovement
-                )
-            {
+            if live_motion(status) {
                 motion = Some(match status.step_progress.motion {
                     StepMotion::Stand => Motion::Stand,
                     StepMotion::Step => Motion::Step,
@@ -112,16 +159,33 @@ pub(crate) fn panel(
                     StepMotion::Arms => Motion::Arms,
                     StepMotion::Lean => Motion::Lean,
                 });
+                if status.step_progress.motion != StepMotion::Stand {
+                    tools = vec![button(Action::Replay), button(Action::RepeatMotion)];
+                }
             }
             prompt
         }
-        Screen::Complete => {
-            return Some(Panel {
-                prompt: result(status, locale),
-                motion: None,
-                buttons: Vec::new(),
-            });
-        }
+        Screen::SaveFailed => Prompt {
+            title: t("overlay-save-failed"),
+            detail: results::summary(status, locale).detail,
+        },
+        Screen::Complete => results::summary(status, locale),
+        Screen::Saving => Prompt {
+            title: t("overlay-saving"),
+            ..Prompt::default()
+        },
+        Screen::Applied | Screen::ApplySaveFailed => Prompt {
+            title: t(if screen == Screen::Applied {
+                "onboarding-automatic_proportions-done-title"
+            } else {
+                "overlay-save-failed"
+            }),
+            detail: t("calibration-autobone-applied"),
+        },
+        Screen::ActionError => Prompt {
+            title: t("overlay-action-error"),
+            ..Prompt::default()
+        },
         Screen::Countdown(action, seconds) => {
             return Some(Panel {
                 prompt: Prompt {
@@ -132,14 +196,14 @@ pub(crate) fn panel(
                     ),
                     detail: t(label(action)),
                 },
-                motion: None,
                 buttons: vec![button(Action::Cancel)],
+                ..Panel::default()
             });
         }
         Screen::Error(action) => Prompt {
             title: t(label(action)),
             detail: t(match action {
-                Action::Retry => "step_mounting-error-start",
+                Action::Retry | Action::RetryUnapplied => "step_mounting-error-start",
                 Action::FullReset => "step_mounting-error-reset",
                 _ => "step_mounting-error-cancel",
             }),
@@ -163,15 +227,38 @@ pub(crate) fn panel(
             }),
         },
     };
-    let buttons = [Action::Retry, Action::FullReset, Action::Exit]
+    if matches!(
+        screen,
+        Screen::Guidance | Screen::SaveFailed | Screen::Error(_)
+    ) && matches!(status.step_mounting_status, Stage::Done | Stage::Partial)
+    {
+        tools = [
+            Action::Details,
+            Action::RetryUnapplied,
+            Action::ArmSwap,
+            Action::DisarmSwap,
+            Action::UndoSwap,
+        ]
         .into_iter()
         .filter(|&action| available(status, action))
         .map(button)
         .collect();
+    }
+    let buttons = match screen {
+        Screen::Saving | Screen::Applied | Screen::Complete => Vec::new(),
+        Screen::ActionError | Screen::ApplySaveFailed => vec![button(Action::Exit)],
+        _ => [Action::Retry, Action::FullReset, Action::Exit]
+            .into_iter()
+            .filter(|&action| available(status, action))
+            .map(button)
+            .collect(),
+    };
     Some(Panel {
         prompt,
         motion,
         buttons,
+        tools,
+        ..Panel::default()
     })
 }
 
@@ -185,7 +272,7 @@ fn prompt(status: &CalibrationStatusSnapshot, locale: &str) -> Option<Prompt> {
     {
         return None;
     }
-    let t = |key: &str| I18N_STORE.1.format(locale, key, &[]);
+    let t = |key: &str| text(locale, key);
     let pair = |title, detail| Prompt {
         title: t(title),
         detail: t(detail),
@@ -209,7 +296,7 @@ fn prompt(status: &CalibrationStatusSnapshot, locale: &str) -> Option<Prompt> {
         Stage::ErrorNoData => failure("step_mounting-status-ERROR_NO_DATA"),
         Stage::ErrorThresholdExceeded => failure("step_mounting-error-directions"),
         Stage::ErrorTimeout => failure("step_mounting-status-ERROR_TIMEOUT"),
-        Stage::Done | Stage::Partial => result(status, locale),
+        Stage::Done | Stage::Partial => results::summary(status, locale),
         _ if !running => return None,
         Stage::Recording => pair(
             "step_mounting-status-RECORDING",
@@ -256,74 +343,6 @@ fn prompt(status: &CalibrationStatusSnapshot, locale: &str) -> Option<Prompt> {
             }
         }
     })
-}
-
-fn result(status: &CalibrationStatusSnapshot, locale: &str) -> Prompt {
-    let t = |key: &str| I18N_STORE.1.format(locale, key, &[]);
-    if status.step_swap == Some(StepSwapStatus::Swapped) {
-        return Prompt {
-            title: t("step_mounting-verify-title"),
-            detail: t("step_mounting-side-swapped"),
-        };
-    }
-    let mut total = 0;
-    let mut applied = 0;
-    let mut unchanged = String::new();
-    for bone in Bone::ALL {
-        let Some(issue) = status.step_progress.bones[bone.index()] else {
-            continue;
-        };
-        total += 1;
-        if is_applied(issue) {
-            applied += 1;
-            continue;
-        }
-        let mut key = String::from("body_part-");
-        for (i, c) in format!("{bone:?}").chars().enumerate() {
-            if i != 0 && c.is_ascii_uppercase() {
-                key.push('_');
-            }
-            key.push(c.to_ascii_uppercase());
-        }
-        if !unchanged.is_empty() {
-            unchanged.push_str(" · ");
-        }
-        unchanged.push_str(&t(&key));
-    }
-    let mut detail = if applied == 0 {
-        t("step_mounting-result-none")
-    } else {
-        I18N_STORE.1.format(
-            locale,
-            if applied == total {
-                "step_mounting-result-applied"
-            } else {
-                "step_mounting-result-partial"
-            },
-            &[
-                ("applied", Number(applied.into())),
-                ("total", Number(total.into())),
-            ],
-        )
-    };
-    if !unchanged.is_empty() {
-        detail.push('\n');
-        detail.push_str(&unchanged);
-    }
-    if status.step_swap.is_some() {
-        detail.push('\n');
-        detail.push_str(&t("step_mounting-side-warning"));
-    }
-    Prompt {
-        title: t(
-            if applied == total && applied > 0 && status.step_swap.is_none() {
-                "step_mounting-status-DONE"
-            } else {
-                "step_mounting-body-results"
-            },
-        ),
-        detail,
-    }
 }
 
 #[cfg(test)]
@@ -427,7 +446,7 @@ mod tests {
         assert!(panel(&s, "en", screen).unwrap().motion.is_none());
         s.autobone.phase = AutoBonePhase::Ready;
         let ready = panel(&s, "en", screen).unwrap();
-        assert!(ready.prompt.detail.contains("DangoFBT"));
+        assert!(!ready.offers(Action::AutoBoneApply));
         assert!(run.command(&s, Action::Exit).is_none());
         s.autobone.phase = AutoBonePhase::Failed;
         s.autobone.failure = Some(AutoBoneFailure::HighResidual);
@@ -469,6 +488,7 @@ mod tests {
         let show = |s: &CalibrationStatusSnapshot| panel(s, "en", Screen::Guidance).unwrap();
         let live = show(&s);
         assert_eq!(live.motion, Some(Motion::Bend));
+        assert!(live.offers(Action::Replay) && live.offers(Action::RepeatMotion));
         assert_eq!(
             live.buttons
                 .iter()
@@ -480,9 +500,15 @@ mod tests {
         assert_eq!(restart.prompt.detail, "重新开始校准");
         s.step_progress.prepare_seconds = 1;
         assert_eq!(show(&s).motion, None);
+        assert!(show(&s).tools.is_empty());
         s.step_progress.prepare_seconds = 0;
         s.step_mounting_status = Stage::Recording;
         assert_eq!(show(&s).motion, None);
+        assert!(show(&s).tools.is_empty());
+        s.step_mounting_status = Stage::NeedMoreMovement;
+        assert!(show(&s).offers(Action::RepeatMotion));
+        s.step_progress.motion = StepMotion::Stand;
+        assert!(show(&s).tools.is_empty());
         s.step_mounting_status = Stage::WaitingForMovement;
         s.step_has_trackers = false;
         let lost = show(&s);
@@ -528,7 +554,7 @@ mod tests {
         assert_eq!(reset.buttons[0].action, Action::Retry);
     }
 
-    fn guided() -> CalibrationStatusSnapshot {
+    pub(super) fn guided() -> CalibrationStatusSnapshot {
         CalibrationStatusSnapshot {
             mounting_available: true,
             arm_from_controllers_available: false,
@@ -718,6 +744,120 @@ mod tests {
                 .detail
                 .contains("No mounting changes were applied")
         );
+    }
+
+    fn partial() -> CalibrationStatusSnapshot {
+        let mut s = guided();
+        s.step_mounting_lifecycle = ResetLifecycle::Done;
+        s.step_mounting_status = Stage::Partial;
+        s.step_progress.bones[Bone::LeftUpperLeg.index()] = Some(StepIssue::AppliedEstimate);
+        s.step_progress.bones[Bone::RightLowerLeg.index()] = Some(StepIssue::Weak);
+        s
+    }
+
+    #[test]
+    fn details_show_the_unresolved_shin_first_and_stop_at_the_last_part() {
+        let mut s = partial();
+        assert!(
+            panel(&s, "en", Screen::Guidance)
+                .unwrap()
+                .offers(Action::Details)
+        );
+        let first = panel(&s, "en", Screen::Details(0)).unwrap();
+        assert_eq!(first.prompt.title, "Right ankle");
+        assert!(first.prompt.detail.contains("direction was unclear"));
+        assert!(first.prompt.detail.contains("heels flat"));
+        assert!(first.offers(Action::Back) && first.offers(Action::Next));
+        assert!(!first.offers(Action::Previous));
+        let last = panel(&s, "en", Screen::Details(1)).unwrap();
+        assert_eq!(last.prompt.title, "Left thigh");
+        assert!(last.prompt.detail.contains("Applied (estimate)"));
+        assert!(last.offers(Action::Previous) && !last.offers(Action::Next));
+        assert!(panel(&s, "en", Screen::Details(2)).is_none());
+        s.step_progress.bones[Bone::RightLowerLeg.index()] = Some(StepIssue::ReadyEstimate);
+        assert!(
+            panel(&s, "en", Screen::Details(0))
+                .unwrap()
+                .prompt
+                .detail
+                .contains("not applied")
+        );
+    }
+
+    #[test]
+    fn remeasure_requires_a_mixed_result_without_assignment_or_tracking_conflicts() {
+        let mut s = partial();
+        let retry = |s: &CalibrationStatusSnapshot| available(s, Action::RetryUnapplied);
+        assert!(retry(&s));
+        let countdown = panel(&s, "en", Screen::Countdown(Action::RetryUnapplied, 2)).unwrap();
+        assert!(countdown.offers(Action::Cancel));
+        let error = panel(&s, "en", Screen::Error(Action::RetryUnapplied)).unwrap();
+        assert_eq!(error.prompt.title, countdown.prompt.detail);
+        assert!(error.prompt.detail.contains("start mounting calibration"));
+        s.step_progress.reversed[Bone::LeftUpperLeg.index()] = true;
+        assert!(!retry(&s));
+        s.step_progress.reversed.fill(false);
+        s.step_has_positional_head = false;
+        assert!(!retry(&s));
+        s.step_has_positional_head = true;
+        s.step_has_trackers = false;
+        assert!(!retry(&s));
+        s.step_has_trackers = true;
+        s.step_mounting_needs_full = true;
+        assert!(!retry(&s));
+        s.step_mounting_needs_full = false;
+        s.step_progress.algorithm = StepMountingAlgorithm::Quick;
+        assert!(!retry(&s));
+        s.step_progress.algorithm = StepMountingAlgorithm::Enhanced;
+        s.step_progress.bones[Bone::RightLowerLeg.index()] = Some(StepIssue::Applied);
+        assert!(!retry(&s));
+        s.step_progress.bones.fill(Some(StepIssue::Missing));
+        assert!(!retry(&s));
+        let summary = panel(&s, "en", Screen::Guidance).unwrap();
+        assert!(summary.prompt.detail.ends_with('…'));
+        assert!(!summary.prompt.detail.contains("Right foot"));
+    }
+
+    #[test]
+    fn saving_and_autobone_do_not_offer_step_actions() {
+        let s = partial();
+        let show = |screen| panel(&s, "en", screen).unwrap();
+        let saving = show(Screen::Saving);
+        assert!(saving.controls().next().is_none());
+        assert!(saving.prompt.detail.is_empty());
+        let failed = show(Screen::SaveFailed);
+        assert_eq!(failed.prompt.detail, show(Screen::Guidance).prompt.detail);
+        assert!(failed.offers(Action::RetryUnapplied) && failed.offers(Action::Details));
+        let applied = show(Screen::Applied);
+        assert!(applied.prompt.detail.contains("AutoBone"));
+        assert!(applied.controls().next().is_none());
+        let unsaved = show(Screen::ApplySaveFailed);
+        assert_eq!(unsaved.prompt.title, failed.prompt.title);
+        assert_eq!(unsaved.prompt.detail, applied.prompt.detail);
+        for error in [unsaved, show(Screen::ActionError)] {
+            assert!(error.controls().map(|b| b.action).eq([Action::Exit]));
+        }
+    }
+
+    #[test]
+    fn side_checks_offer_only_the_matching_swap_action_instead_of_remeasurement() {
+        let mut s = partial();
+        for (swap, action) in [
+            (StepSwapStatus::Suggested, Action::ArmSwap),
+            (StepSwapStatus::Armed, Action::DisarmSwap),
+            (StepSwapStatus::Swapped, Action::UndoSwap),
+        ] {
+            s.step_swap = Some(swap);
+            let result = panel(&s, "en", Screen::Guidance).unwrap();
+            assert!(
+                result
+                    .tools
+                    .iter()
+                    .map(|b| b.action)
+                    .eq([Action::Details, action])
+            );
+            assert!(!available(&s, Action::RetryUnapplied));
+        }
     }
 
     #[test]

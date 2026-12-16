@@ -1,4 +1,8 @@
-use dangofbt_domain::{AutoBoneCommand, Command, JobId};
+mod review;
+#[cfg(test)]
+mod tests;
+
+use dangofbt_domain::{AutoBoneCommand, Command, JobId, ProfileEpoch};
 use dangofbt_host::{AutoBonePhase, CalibrationStatusSnapshot};
 use dangofbt_overlay::{Action, Button, HeightPose, Motion, Panel, Prompt};
 use dangofbt_solver::HeightCalibrationStatus as Height;
@@ -11,6 +15,7 @@ pub(crate) enum Measurement {
     Height,
     AutoBone {
         job: JobId,
+        epoch: ProfileEpoch,
         preserve_user_height: bool,
     },
 }
@@ -20,10 +25,16 @@ impl Measurement {
         if let Some(rec) = &s.autobone.recording {
             return Some(Self::AutoBone {
                 job: s.autobone.job_id?,
+                epoch: s.autobone.epoch?,
                 preserve_user_height: rec.preserve_user_height,
             });
         }
         Self::Height.running(s).then_some(Self::Height)
+    }
+
+    fn matches_job(self, s: &CalibrationStatusSnapshot) -> bool {
+        matches!(self, Self::AutoBone { job, epoch, .. }
+            if s.autobone.job_id == Some(job) && s.autobone.epoch == Some(epoch))
     }
 
     pub(crate) fn running(self, s: &CalibrationStatusSnapshot) -> bool {
@@ -36,8 +47,8 @@ impl Measurement {
                     | Height::WaitingForForwardLook
                     | Height::RecordingHeight
             ),
-            Self::AutoBone { job, .. } => {
-                s.autobone.job_id == Some(job)
+            Self::AutoBone { .. } => {
+                self.matches_job(s)
                     && matches!(
                         s.autobone.phase,
                         AutoBonePhase::Recording | AutoBonePhase::Processing
@@ -57,15 +68,18 @@ impl Measurement {
                 Some(Command::StartHeightCalibration)
             }
             Self::AutoBone {
-                job,
+                epoch,
                 preserve_user_height,
-            } if s.autobone.phase == AutoBonePhase::Failed
-                && s.autobone.job_id == Some(job)
+                ..
+            } if matches!(
+                s.autobone.phase,
+                AutoBonePhase::Failed | AutoBonePhase::Ready
+            ) && self.matches_job(s)
                 && s.autobone.readiness.is_ready() =>
             {
                 Some(Command::AutoBone(AutoBoneCommand::StartRecording {
                     preserve_user_height,
-                    epoch: s.autobone.epoch?,
+                    epoch,
                 }))
             }
             _ => None,
@@ -79,6 +93,20 @@ impl Measurement {
                 Self::AutoBone { job, .. } => Command::AutoBone(AutoBoneCommand::Cancel { job }),
             }),
             Action::Retry => self.retry(s),
+            Action::AutoBoneApply | Action::AutoBoneDiscard
+                if s.autobone.phase == AutoBonePhase::Ready && self.matches_job(s) =>
+            {
+                let job = s.autobone.job_id?;
+                Some(Command::AutoBone(if action == Action::AutoBoneApply {
+                    s.autobone.result.as_ref()?;
+                    AutoBoneCommand::Apply {
+                        job,
+                        epoch: s.autobone.epoch?,
+                    }
+                } else {
+                    AutoBoneCommand::Cancel { job }
+                }))
+            }
             _ => None,
         }
     }
@@ -127,9 +155,9 @@ impl Measurement {
                 };
                 Prompt { title, detail }
             }
-            Self::AutoBone { job, .. } => {
+            Self::AutoBone { .. } => {
                 let ab = &s.autobone;
-                if ab.job_id != Some(job) {
+                if !self.matches_job(s) {
                     return None;
                 }
                 match ab.phase {
@@ -160,10 +188,7 @@ impl Measurement {
                         title: t("calibration-autobone-processing-title"),
                         detail: String::new(),
                     },
-                    AutoBonePhase::Ready => Prompt {
-                        title: t("calibration-autobone-review-title"),
-                        detail: t("calibration-autobone-review-desktop"),
-                    },
+                    AutoBonePhase::Ready => return self.review(s, locale, 0),
                     AutoBonePhase::Failed => Prompt {
                         title: t("calibration-autobone-failure-title"),
                         detail: t(&format!(
@@ -174,9 +199,27 @@ impl Measurement {
                 }
             }
         };
-        let mut buttons = Vec::new();
+        let mut panel = Panel {
+            prompt,
+            motion,
+            ..Panel::default()
+        };
+        if matches!(
+            motion,
+            Some(Motion::Bend | Motion::ReachLeft | Motion::ReachRight)
+        ) {
+            panel.tools.push(Button {
+                action: Action::Replay,
+                label: t("step_mounting-replay"),
+            });
+        }
+        Some(self.with_controls(s, locale, panel))
+    }
+
+    fn with_controls(self, s: &CalibrationStatusSnapshot, locale: &str, mut panel: Panel) -> Panel {
+        let t = |key: &str| I18N_STORE.1.format(locale, key, &[]);
         if self.retry(s).is_some() {
-            buttons.push(Button {
+            panel.buttons.push(Button {
                 action: Action::Retry,
                 label: t(match self {
                     Self::Height => "settings-continuous_calibration-recorder-start_over",
@@ -185,7 +228,7 @@ impl Measurement {
             });
         }
         // Cancel is reserved for countdowns: losing controller focus sends it automatically.
-        buttons.push(Button {
+        panel.buttons.push(Button {
             action: Action::Exit,
             label: t(if self.running(s) {
                 "step_mounting-cancel"
@@ -193,10 +236,6 @@ impl Measurement {
                 "step_mounting-close"
             }),
         });
-        Some(Panel {
-            prompt,
-            motion,
-            buttons,
-        })
+        panel
     }
 }

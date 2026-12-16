@@ -48,6 +48,7 @@ const PENDING: SaveProgress = SaveProgress {
     enabled: true,
     persistent: Revision(8),
     durable: Revision(7),
+    failed: Revision(0),
 };
 
 #[test]
@@ -97,7 +98,7 @@ fn pending_save_restores_controls_and_tracks_only_the_completion_revision() {
     };
     assert_eq!(
         session.screen(&status, later, after(2)),
-        Some(Screen::Complete)
+        Some(Screen::Saving)
     );
     let screen = session.screen(&status, later, after(3)).unwrap();
     let update = Update {
@@ -120,6 +121,66 @@ fn pending_save_restores_controls_and_tracks_only_the_completion_revision() {
         ..later
     };
     assert_eq!(session.screen(&status, saved, after(4)), None);
+}
+
+#[test]
+fn a_failed_write_is_not_a_slow_save_and_a_later_success_closes_the_result() {
+    let now = Instant::now();
+    let (mut session, status) = completed();
+    let mut progress = PENDING;
+    progress.failed = Revision(7);
+    assert_eq!(
+        session.screen(&status, progress, now),
+        Some(Screen::Complete)
+    );
+    progress.failed = Revision(9);
+    assert_eq!(
+        session.screen(&status, progress, now),
+        Some(Screen::SaveFailed)
+    );
+    progress.durable = Revision(10);
+    assert_eq!(session.screen(&status, progress, now + CONFIRMATION), None);
+}
+
+#[test]
+fn details_are_attempt_and_page_bound_and_do_not_restart_the_measurement() {
+    let (mut session, mut status) = completed();
+    status.step_mounting_status = StepMountingStatus::Partial;
+    status.step_progress.bones[Bone::LeftLowerLeg.index()] = Some(StepIssue::Weak);
+    let now = Instant::now();
+    assert!(session.navigate(Action::Details, now));
+    let screen = session.screen(&status, PENDING, now).unwrap();
+    let page = Update {
+        attempt: session.attempt,
+        revision: 4,
+        panel: guidance::panel(&status, "en", screen).unwrap(),
+    };
+    let back = Click {
+        attempt: 1,
+        revision: 4,
+        action: Action::Back,
+    };
+    assert!(session.accepts(&page, back));
+    assert!(!session.accepts(
+        &page,
+        Click {
+            revision: 3,
+            ..back
+        }
+    ));
+    assert!(!session.accepts(
+        &page,
+        Click {
+            action: Action::FullReset,
+            ..back
+        }
+    ));
+    assert!(session.navigate(Action::Back, now));
+    assert_eq!(
+        session.screen(&status, PENDING, now),
+        Some(Screen::Guidance)
+    );
+    assert!(!session.due(now));
 }
 
 #[test]
@@ -278,6 +339,7 @@ fn guided_controls_stop_measurement_and_require_a_fresh_uncanceled_countdown() {
     assert!(guidance::active(&live));
     let attempt = live.step_attempt_id;
     let mut session = Session::new(&engine, attempt);
+    assert_eq!(session.view(&engine, &live, start), Some(Screen::Guidance));
     let click = |revision, action| Click {
         attempt,
         revision,

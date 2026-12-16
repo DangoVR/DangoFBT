@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use dangofbt_domain::{Command, CommandReceipt, ProfileEpoch, ResetKind, Revision};
-use dangofbt_host::{CalibrationStatusSnapshot, EngineHandle, LogLevel};
+use dangofbt_host::{AutoBonePhase, CalibrationStatusSnapshot, EngineHandle, LogLevel};
 use dangofbt_overlay::{Action, Click, EXPIRES, Update};
 use dangofbt_solver::{ResetLifecycle, StepMountingStatus};
 use dangofbt_state::{ResetFeedbackEvent, ResetFeedbackKind};
@@ -20,6 +20,7 @@ pub(super) struct SaveProgress {
     enabled: bool,
     persistent: Revision,
     durable: Revision,
+    failed: Revision,
 }
 
 struct ResultDwell {
@@ -74,14 +75,36 @@ impl Session {
             }
             if run.running(status) {
                 self.finish = None;
-            } else {
-                let dwell = self.finish.get_or_insert(ResultDwell {
-                    since: now,
-                    close_at_revision: None,
-                });
-                if now.duration_since(dwell.since) >= RESULT_DWELL {
-                    return None;
+                return Some(Screen::Measurement(run));
+            }
+            let dwell = self.finish.get_or_insert(ResultDwell {
+                since: now,
+                close_at_revision: None,
+            });
+            let elapsed = now.duration_since(dwell.since);
+            if elapsed >= RESULT_DWELL {
+                return None;
+            }
+            if let Some(target) = dwell.close_at_revision {
+                if engine.overview_snapshot().durable_revision >= target {
+                    return (elapsed < CONFIRMATION).then_some(Screen::Applied);
                 }
+                return Some(if engine.failed_save_revision() >= target {
+                    Screen::ApplySaveFailed
+                } else {
+                    Screen::Saving
+                });
+            }
+            if self.menu == Screen::ActionError {
+                return Some(self.menu);
+            }
+            if matches!(run, guidance::Measurement::AutoBone { .. })
+                && status.autobone.phase == AutoBonePhase::Ready
+            {
+                return Some(match self.menu {
+                    Screen::Review(_, _) => self.menu,
+                    _ => Screen::Review(run, 0),
+                });
             }
             return Some(Screen::Measurement(run));
         }
@@ -126,6 +149,7 @@ impl Session {
             enabled: settings.save_mounting_reset(),
             persistent: persistent.revision(),
             durable: overview.durable_revision,
+            failed: engine.failed_save_revision(),
         })
     }
 
@@ -173,8 +197,14 @@ impl Session {
             if elapsed >= CONFIRMATION && save.durable >= target {
                 return None;
             }
-            if elapsed < RESTORE_ACTIONS {
+            if save.durable < target && save.failed >= target {
+                return Some(Screen::SaveFailed);
+            }
+            if elapsed < CONFIRMATION {
                 return Some(Screen::Complete);
+            }
+            if elapsed < RESTORE_ACTIONS {
+                return Some(Screen::Saving);
             }
         }
         Some(self.menu)
@@ -187,17 +217,45 @@ impl Session {
             .map_or(update.revision, |c| c.first_revision);
         click.attempt == self.attempt
             && (first..=update.revision).contains(&click.revision)
-            && update
-                .panel
-                .buttons
-                .iter()
-                .any(|button| button.action == click.action)
+            && click.action != Action::Replay
+            && update.panel.offers(click.action)
     }
 
     pub(super) fn due(&self, now: Instant) -> bool {
         self.countdown
             .as_ref()
             .is_some_and(|pending| now >= pending.deadline)
+    }
+
+    pub(super) fn interact(&mut self, now: Instant) {
+        if let Some(result) = &mut self.finish {
+            result.since = now;
+        }
+    }
+
+    fn navigate(&mut self, action: Action, now: Instant) -> bool {
+        self.menu = match action {
+            Action::Details => Screen::Details(0),
+            Action::Back => Screen::Guidance,
+            Action::Previous | Action::Next => {
+                let change = |page: u8| {
+                    if action == Action::Next {
+                        page.saturating_add(1)
+                    } else {
+                        page.saturating_sub(1)
+                    }
+                };
+                match (self.menu, self.measurement) {
+                    (Screen::Details(page), _) => Screen::Details(change(page)),
+                    (Screen::Review(run, page), _) => Screen::Review(run, change(page)),
+                    (_, Some(run)) => Screen::Review(run, change(0)),
+                    _ => return false,
+                }
+            }
+            _ => return false,
+        };
+        self.interact(now);
+        true
     }
 
     pub(super) fn advance(
@@ -210,19 +268,36 @@ impl Session {
         if engine.latest_pose_age().is_none_or(|age| age >= EXPIRES) {
             return false;
         }
+        if click.is_some_and(|click| self.navigate(click.action, now)) {
+            return true;
+        }
         if let Some(run) = self.measurement {
             let Some(click) = click else { return true };
             let latest = engine.calibration_status();
             if engine.overview_snapshot().profile_epoch != self.profile {
                 return false;
             }
-            if run.running(&latest) != run.running(status) {
+            if run.running(&latest) != run.running(status)
+                || latest.autobone.job_id != status.autobone.job_id
+                || latest.autobone.phase != status.autobone.phase
+            {
                 return true;
             }
             let Some(command) = run.command(&latest, click.action) else {
                 return click.action != Action::Exit;
             };
-            return !apply(engine, command);
+            if !apply(engine, command) {
+                self.menu = Screen::ActionError;
+                return true;
+            }
+            if click.action != Action::AutoBoneApply {
+                return false;
+            }
+            self.finish = Some(ResultDwell {
+                since: now,
+                close_at_revision: Some(engine.persistent_snapshot().revision()),
+            });
+            return true;
         }
         if self.current(engine, status).is_none() {
             return false;
@@ -247,8 +322,33 @@ impl Session {
             }
             return true;
         }
-        self.finish = manual;
         if let Some(click) = click {
+            let command = match click.action {
+                Action::RepeatMotion => Some(Command::RepeatStepMotion {
+                    attempt_id: self.attempt,
+                    motion: status.step_progress.motion,
+                    retry: status.step_progress.retry,
+                }),
+                Action::ArmSwap | Action::DisarmSwap => Some(Command::SetStepSwap {
+                    attempt_id: self.attempt,
+                    enabled: click.action == Action::ArmSwap,
+                }),
+                Action::UndoSwap => Some(Command::UndoStepSwap {
+                    attempt_id: self.attempt,
+                }),
+                Action::FullReset | Action::Retry | Action::RetryUnapplied | Action::Exit => None,
+                _ => return true,
+            };
+            if let Some(command) = command {
+                self.menu = if apply(engine, command) {
+                    Screen::Guidance
+                } else {
+                    Screen::ActionError
+                };
+                self.interact(now);
+                return true;
+            }
+            self.finish = manual;
             if guidance::active(status) {
                 if !apply(engine, Command::CancelStepMounting) {
                     self.menu = Screen::Error(Action::Cancel);
@@ -263,7 +363,7 @@ impl Session {
                 .persistent_snapshot()
                 .settings()
                 .tracker_action_config();
-            let seconds = if click.action == Action::Retry {
+            let seconds = if click.action != Action::FullReset {
                 delays.mounting
             } else {
                 delays.full
@@ -283,16 +383,19 @@ impl Session {
         if !guidance::available(status, pending.action) {
             return true;
         }
-        let kind = match pending.action {
-            Action::Retry => ResetKind::MountingStep,
-            Action::FullReset => ResetKind::Full,
+        let command = match pending.action {
+            Action::Retry => Command::Reset(ResetKind::MountingStep),
+            Action::RetryUnapplied => Command::RetryUnappliedStep {
+                attempt_id: self.attempt,
+            },
+            Action::FullReset => Command::Reset(ResetKind::Full),
             _ => unreachable!("only reset buttons start a countdown"),
         };
-        if !apply(engine, Command::Reset(kind)) {
+        if !apply(engine, command) {
             self.menu = Screen::Error(pending.action);
             return true;
         }
-        if pending.action == Action::Retry {
+        if pending.action != Action::FullReset {
             return false;
         }
         self.expected_feedback = Some(ResetFeedbackKind::Full);
