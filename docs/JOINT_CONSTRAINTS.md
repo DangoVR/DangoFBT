@@ -46,14 +46,14 @@ In `dangofbt-domain`, bone-local frames are right-handed (`+X` right, `+Y` up, `
 | **Fingers (Intermediate / Distal)** | `hinge(±Z, -5°..+110°, 3.0)` **(Bug: 3.0 rad = 171.9°)** | PIP/DIP Flexion `90°–110°`, Extension `0°–5°`, Sideways `~0°–3°` | **Confirmed upstream bug** (`bodypart-constraints.kt:30` omitted `* FastMath.DEG_TO_RAD`). | Fixed to `3.0°` (`rad(3.0)`) in **both** `Anatomical` and `Classic` modes. |
 | **Toes** (`Foot → Toes`) | `hinge(-X, -70°..+90°, dev=30°)` | Extension `70°–90°`, Flexion `30°–45°` | Slightly loose, minimal practical impact. | Retained. |
 
-## 4. Pipeline Order Fix (Post-IK / Post-Foot-Attitude Ankle Re-Constraint)
+## 4. Tracked feet after leg IK
 
-In `SkeletonSolver::solve`, `constrain_observations` runs during input imputation, *before*:
+With joint limits enabled, both modes constrain the measured foot rotation relative to the shin before leg IK. Skating correction or floor contact can then change the shin angle.
 
-1. `leg_tweaks::foot_attitude` (`foot_plant` / `toe_snap`), which overwrites `Foot` orientation when near the floor; and
-2. `kinematics::solve_targets` (CCD-IK for `skating_correction` and `floor_clip`), whose leg chains (`[UpperLeg, LowerLeg]`) rotate `LowerLeg` without rotating or re-constraining `Foot`.
+- **Classic** keeps the foot rotation from the input pass, even if IK moves the shin.
+- **Anatomical** checks the original measurement against the updated shin after leg IK and again if floor clipping requires a second solve. This limits ankle twist when sitting cross-legged.
 
-When sitting cross-legged, feet are close to the floor and frequently trigger these adjustments, twisting the ankle past its limit even when `enforce_constraints` is enabled. When `enforce_constraints` is enabled, `SkeletonSolver::solve` re-applies `constrain_feet` after `foot_attitude` and `solve_targets` so post-processing can never violate ankle limits; disabling `enforce_constraints` skips post-IK `constrain_feet` and falls back to `Classic` CCD-IK cones cleanly in both modes.
+With joint limits disabled, neither mode clamps the measured foot rotation. The leg IK solver still uses its Classic limits. Foot planting and toe snapping apply only to feet without active rotation tracking.
 
 ## 5. Gimbal-Lock-Free Decompositions
 
