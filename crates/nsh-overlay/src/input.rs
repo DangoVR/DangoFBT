@@ -16,7 +16,7 @@ pub(super) struct Input {
     hover: Option<Target>,
     pressed: bool,
     focused: Option<Target>,
-    tips: [Option<[u32; 2]>; 2],
+    pub(super) tips: [Option<[u32; 2]>; 2],
     page: Point<Points>,
 }
 
@@ -156,6 +156,12 @@ impl Input {
 }
 
 impl Surface {
+    /// Release capture when a new screen reuses a button for a different command.
+    pub fn cancel_input(&mut self) {
+        self.cursor_dirty |= self.input.tips.iter().any(Option::is_some);
+        self.input.clear(&self.control);
+    }
+
     /// Normalized top-left rays. Hide tips when the dashboard draws its own pointer.
     /// A new hover or a click returns the originating hand and whether it clicked.
     pub fn point(&mut self, rays: [Option<Ray>; 2], show_tips: bool) -> Option<(usize, bool)> {
@@ -167,7 +173,7 @@ impl Surface {
                 .map(|t| (t.id as usize, "press"))
         });
         let tips = if show_tips { cursor.points } else { [None; 2] };
-        self.dirty |= self.input.tips != tips;
+        self.cursor_dirty |= self.input.tips != tips;
         self.input.tips = tips;
         let position = cursor
             .hand
@@ -233,7 +239,6 @@ impl Surface {
         overlay: &mut openvr_overlay::Overlay,
         dashboard: bool,
     ) -> Result<bool, String> {
-        use openvr_overlay::Hit;
         self.resize(overlay.pixels())?;
         if self.submitted_dashboard.is_some_and(|old| old != dashboard) {
             overlay.hide();
@@ -246,23 +251,13 @@ impl Surface {
             [overlay.dashboard_ray(open), None]
         } else if !visible {
             overlay
-                .pointers(|[u, v]| {
-                    let point = [
-                        u * self.pixels[0] as f32 / self.scale,
-                        v * self.pixels[1] as f32 / self.scale,
-                    ];
-                    if self.scene.hit(point).is_some() {
-                        Hit::Control
-                    } else {
-                        Hit::Empty
-                    }
-                })
+                .pointers(|point| self.hit(point))
                 .unwrap_or_default()
         } else {
             [None; 2]
         };
         if (dashboard && !open) || (!dashboard && visible) {
-            if self.canvas.is_some() {
+            if self.submitted_dashboard.is_some() {
                 overlay.hide();
                 self.suspend();
             }
@@ -278,14 +273,6 @@ impl Surface {
             overlay.pulse(hand, click);
         }
         self.dirty |= self.submitted_dashboard.is_none();
-        let Some(frame) = self.render()? else {
-            return Ok(false);
-        };
-        if let Err(error) = overlay.submit_rgba(frame, dashboard) {
-            self.dirty = true;
-            return Err(error);
-        }
-        self.submitted_dashboard = Some(dashboard);
-        Ok(true)
+        self.submit_if(overlay, dashboard, || true)
     }
 }

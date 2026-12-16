@@ -2066,6 +2066,7 @@ dependencies = [
  "nsh-gpu",
  "openvr-overlay",
  "tiny-skia",
+ "windows",
 ]
 
 [[package]]

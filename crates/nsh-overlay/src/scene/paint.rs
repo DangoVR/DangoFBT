@@ -1,5 +1,6 @@
 use nsh_core::{
-    Borders, Color, CornerRadii, Corners, NodeId, Point, Points, ROOT_ID, Size,
+    Borders, Color, CornerRadii, Corners, NodeId, ObjectPosition, Point, Points, ROOT_ID,
+    ResizeMode, Size,
     shape::{self, Segment},
 };
 use nsh_engine::gpu::GpuViews;
@@ -10,25 +11,87 @@ use tiny_skia::{
 
 use super::{Frame, Node, Scene};
 
+pub(crate) struct Layers {
+    pub back: Pixmap,
+    pub front: Pixmap,
+    pub origin: [i32; 2],
+    pub clip: IntRect,
+}
+
+enum Source<'a> {
+    Live(&'a GpuViews),
+    Split(NodeId),
+    Behind {
+        back: Pixmap,
+        origin: [i32; 2],
+        clip: IntRect,
+    },
+}
+
 impl Scene {
     pub(crate) fn draw(&self, target: &mut Pixmap, scale: f32, gpu: &GpuViews) {
         Painter {
             scene: self,
             scale,
-            gpu,
+            source: Source::Live(gpu),
         }
         .draw_node(ROOT_ID, Point::default(), target);
+    }
+
+    pub(crate) fn split(&self, id: NodeId, scale: f32, pixels: [u32; 2]) -> Option<Layers> {
+        let mut ancestor = id;
+        loop {
+            let node = self.node(ancestor)?;
+            let style = &node.style;
+            if !node.shown()
+                || node.opacity() < 1.0
+                || style.blend_mode != Default::default()
+                || ((ancestor == id || style.overflow_hidden || node.image.is_some())
+                    && !style.radii().fit(node.frame.size).is_zero())
+                || style.effects.as_ref().is_some_and(|effects| {
+                    !effects.filters.is_empty()
+                        || !effects.backdrop_filters.is_empty()
+                        || !effects.mask_images.is_empty()
+                        || effects
+                            .clip_path
+                            .as_ref()
+                            .is_some_and(|path| !path.resolve(node.frame.size).1.is_zero())
+                })
+            {
+                return None;
+            }
+            if ancestor == ROOT_ID {
+                break;
+            }
+            ancestor = node.parent?;
+        }
+        let mut front = Pixmap::new(pixels[0], pixels[1])?;
+        let mut painter = Painter {
+            scene: self,
+            scale,
+            source: Source::Split(id),
+        };
+        painter.draw_node(ROOT_ID, Point::default(), &mut front);
+        let Source::Behind { back, origin, clip } = painter.source else {
+            return None;
+        };
+        Some(Layers {
+            back,
+            front,
+            origin,
+            clip,
+        })
     }
 }
 
 struct Painter<'a> {
     scene: &'a Scene,
     scale: f32,
-    gpu: &'a GpuViews,
+    source: Source<'a>,
 }
 
 impl Painter<'_> {
-    fn draw_node(&self, id: NodeId, parent: Point<Points>, target: &mut Pixmap) {
+    fn draw_node(&mut self, id: NodeId, parent: Point<Points>, target: &mut Pixmap) {
         let Some(node) = self.scene.node(id) else {
             return;
         };
@@ -42,10 +105,12 @@ impl Painter<'_> {
         let group = node.opacity() < 1.0
             && (!node.children.is_empty()
                 || node.text.is_some()
-                || self.gpu.has(id)
+                || node.image.is_some()
+                || matches!(self.source, Source::Live(gpu) if gpu.has(id))
                 || style.borders.is_visible());
-        let clip_children = style.overflow_hidden && !node.children.is_empty();
-        if path.is_none() && !group && !clip_children {
+        let clip_contents = (style.overflow_hidden && !node.children.is_empty())
+            || (node.image.is_some() && !rounded.is_zero());
+        if path.is_none() && !group && !clip_contents {
             self.contents(id, node, frame, target, node.opacity());
             return;
         }
@@ -70,8 +135,25 @@ impl Painter<'_> {
             Points(area.y() as f32 / self.scale),
         );
         let local = frame - origin;
+        let pending = matches!(self.source, Source::Split(_));
         self.contents(id, node, local, &mut layer, 1.0);
-        if clip_children && !rounded.is_zero() {
+        if pending && let Source::Behind { back, origin, clip } = &mut self.source {
+            // The view split this clip layer. Lift both halves into the parent coordinates.
+            target.draw_pixmap(
+                area.x(),
+                area.y(),
+                back.as_ref(),
+                &PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
+            let front = Pixmap::new(target.width(), target.height()).unwrap();
+            *back = std::mem::replace(target, front);
+            origin[0] += area.x();
+            origin[1] += area.y();
+            *clip = clip.translate(area.x(), area.y()).unwrap();
+        }
+        if clip_contents && !rounded.is_zero() {
             mask_layer(&mut layer, local, rounded, self.scale);
         }
         if let Some((bounds, radii)) = path
@@ -93,7 +175,14 @@ impl Painter<'_> {
         );
     }
 
-    fn contents(&self, id: NodeId, node: &Node, frame: Frame, target: &mut Pixmap, opacity: f32) {
+    fn contents(
+        &mut self,
+        id: NodeId,
+        node: &Node,
+        frame: Frame,
+        target: &mut Pixmap,
+        opacity: f32,
+    ) {
         let scale = self.scale;
         let radii = node.style.radii().fit(frame.size);
         let visible = pixels(frame, scale, target);
@@ -105,8 +194,45 @@ impl Painter<'_> {
             if !color.is_transparent() {
                 fill(target, frame, radii, scale, &solid(color, opacity));
             }
-            if self.gpu.has(id) {
-                self.gpu.with_frame(id, |image| {
+            if let Some(image) = &node.image {
+                let source = image.pixels.as_ref();
+                let natural = Size::new(
+                    Points(source.width() as f32),
+                    Points(source.height() as f32),
+                );
+                let fitted = ResizeMode::Contain.fit(natural, frame.size, ObjectPosition::CENTER)
+                    + frame.origin;
+                let transform = Transform::from_row(
+                    fitted.size.width.0 * scale / natural.width.0,
+                    0.0,
+                    0.0,
+                    fitted.size.height.0 * scale / natural.height.0,
+                    fitted.left().0 * scale,
+                    fitted.top().0 * scale,
+                );
+                let paint = PixmapPaint {
+                    opacity,
+                    quality: FilterQuality::Bilinear,
+                    ..Default::default()
+                };
+                target.draw_pixmap(0, 0, source, &paint, transform, None);
+            }
+            if matches!(self.source, Source::Split(view) if id == view) {
+                let x = frame.left().0 * scale;
+                let y = frame.top().0 * scale;
+                let edges = [x, y, frame.right().0 * scale, frame.bottom().0 * scale];
+                if edges.iter().all(|v| v.round() == *v) {
+                    let front = Pixmap::new(target.width(), target.height()).unwrap();
+                    self.source = Source::Behind {
+                        back: std::mem::replace(target, front),
+                        origin: [x as i32, y as i32],
+                        clip,
+                    };
+                }
+            } else if let Source::Live(gpu) = self.source
+                && gpu.has(id)
+            {
+                gpu.with_frame(id, |image| {
                     // The pattern includes padding columns. Sample only the live width.
                     let Some(source) =
                         PixmapRef::from_bytes(&image.pixels, image.stride / 4, image.height)

@@ -1,9 +1,13 @@
 //! Windowless NSH roots. Drive [`Surface::render`] from the thread that created
 //! the surface, on input, at its next deadline, and when that thread is unparked.
 
+mod composite;
 mod input;
 mod scene;
 mod text;
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod windows;
 
 use std::collections::HashMap;
 use std::sync::{Arc, mpsc};
@@ -94,6 +98,12 @@ pub struct Surface {
     scale: f32,
     pixels: [u32; 2],
     canvas: Option<Pixmap>,
+    layers: Option<(NodeId, scene::Layers)>,
+    #[cfg(windows)]
+    shared: Option<(NodeId, windows::Compositor)>,
+    #[cfg(windows)]
+    sharing_failed: bool,
+    cursor_dirty: bool,
     submitted_dashboard: Option<bool>,
     dirty: bool,
 }
@@ -159,6 +169,12 @@ impl Surface {
             scale,
             pixels,
             canvas: None,
+            layers: None,
+            #[cfg(windows)]
+            shared: None,
+            #[cfg(windows)]
+            sharing_failed: false,
+            cursor_dirty: false,
             submitted_dashboard: None,
             dirty: true,
         };
@@ -206,6 +222,31 @@ impl Surface {
         Ok(())
     }
 
+    /// Register a bundled typeface with this root's text engine.
+    pub fn register_font(&self, data: Vec<u8>) {
+        self.control.register_font(data);
+    }
+
+    /// Capture a still, waiting for the first readback of each visible GPU view.
+    /// Interactive presenters should use `render` instead of blocking on the GPU.
+    pub fn snapshot(&mut self, timeout: std::time::Duration) -> Result<&[u8], String> {
+        let end = Instant::now() + timeout;
+        loop {
+            self.render()?;
+            if self.sources.keys().all(|&id| {
+                !self.scene.visible(id)
+                    || self.gpu.with_frame(id, |frame| !frame.pixels.is_empty()) == Some(true)
+            }) {
+                return Ok(self.canvas.as_ref().expect("rendered surface").data());
+            }
+            let remaining = end.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err("GPU view did not produce a frame before the snapshot deadline".into());
+            }
+            std::thread::park_timeout(remaining.min(nsh_core::time::FRAME));
+        }
+    }
+
     /// The engine's next timer or requested frame. Input and wakeups can arrive earlier.
     pub fn deadline(&self) -> Option<Instant> {
         self.deadline
@@ -221,6 +262,8 @@ impl Surface {
                 frame: Bounds::new(Default::default(), size),
             })?;
             self.control.resize(size);
+            #[cfg(windows)]
+            self.stop_sharing();
             self.pixels = pixels;
             self.dirty = true;
         }
@@ -232,6 +275,12 @@ impl Surface {
     pub fn suspend(&mut self) {
         self.input.clear(&self.control);
         self.canvas = None;
+        self.layers = None;
+        #[cfg(windows)]
+        {
+            self.shared = None;
+            self.sharing_failed = false;
+        }
         self.submitted_dashboard = None;
         self.deadline = None;
         if !self.sources.is_empty() {
@@ -240,10 +289,11 @@ impl Surface {
         self.dirty = true;
     }
 
-    /// Pump NSH and return only changed frames. The buffer belongs to the surface
-    /// and stays valid through a synchronous `Overlay::submit_rgba` call.
-    pub fn render(&mut self) -> Result<Option<&mut [u8]>, String> {
-        if self.canvas.is_none() && self.sources.keys().any(|&id| !self.gpu.has(id)) {
+    fn prepare(
+        &mut self,
+        #[cfg(windows)] adapter: Option<&dyn Fn() -> Result<u32, String>>,
+    ) -> Result<bool, String> {
+        if self.sources.keys().any(|&id| !self.gpu.has(id)) {
             // Remount replays component props, but not the renderer factories.
             for (&id, source) in &self.sources {
                 self.gpu.set(id, Some(source.clone()));
@@ -283,33 +333,25 @@ impl Surface {
                 }
                 self.gpu.set_hidden(id, !self.scene.visible(id));
             }
+            self.layers = if self.sources.len() == 1 {
+                let id = *self.sources.keys().next().unwrap();
+                self.scene
+                    .split(id, self.scale, self.pixels)
+                    .map(|layers| (id, layers))
+            } else {
+                None
+            };
         }
+        #[cfg(windows)]
+        self.configure_sharing(adapter);
+        let mut changed = self.dirty || self.cursor_dirty;
         if self.gpu.wants_frame() {
-            self.gpu.tick(|_| self.dirty = true);
+            self.gpu.tick(|_| changed = true);
         }
         if self.request_frame || self.animator.wants_frames(|_| true) || self.gpu.wants_frame() {
             let next = now + nsh_core::time::FRAME;
             self.deadline = Some(self.deadline.map_or(next, |at| at.min(next)));
         }
-        if !self.dirty {
-            return Ok(None);
-        }
-        let [width, height] = self.pixels;
-        if self
-            .canvas
-            .as_ref()
-            .is_none_or(|p| p.width() != width || p.height() != height)
-        {
-            self.canvas = Pixmap::new(width, height);
-        }
-        let canvas = self
-            .canvas
-            .as_mut()
-            .ok_or("cannot allocate overlay frame")?;
-        canvas.fill(tiny_skia::Color::TRANSPARENT);
-        self.scene.draw(canvas, self.scale, &self.gpu);
-        self.input.draw(canvas, self.scale);
-        self.dirty = false;
-        Ok(Some(canvas.data_mut()))
+        Ok(changed)
     }
 }
