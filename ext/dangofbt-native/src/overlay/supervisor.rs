@@ -75,6 +75,12 @@ impl Drop for Supervisor {
     }
 }
 
+#[derive(PartialEq, Eq)]
+enum SteamSession {
+    Process(u32),
+    Driver,
+}
+
 fn supervise(engine: &EngineHandle, exe: &Path, stop: &AtomicBool) {
     let mut app = App::new(dangofbt_state::ConfigStore::new(
         crate::runtime_singleton::config_dir(),
@@ -82,7 +88,8 @@ fn supervise(engine: &EngineHandle, exe: &Path, stop: &AtomicBool) {
     let mut locale = guidance::locale();
     let mut child: Option<OverlayProcess> = None;
     let mut message = Message::default();
-    let mut pid = None;
+    let sandboxed = cfg!(target_os = "linux") && std::env::var_os("FLATPAK_ID").is_some();
+    let mut session = None;
     let mut probe_at = Instant::now();
     let mut retry_at = probe_at;
     let mut send_at = probe_at;
@@ -95,16 +102,24 @@ fn supervise(engine: &EngineHandle, exe: &Path, stop: &AtomicBool) {
                 locale = guidance::locale();
                 refresh_at = now;
             }
-            let current = steamvr_process_pid();
-            if current != pid {
+            // Flatpak cannot see the host's vrserver in its PID namespace.
+            let current = if sandboxed {
+                engine
+                    .calibration_status()
+                    .driver_connected
+                    .then_some(SteamSession::Driver)
+            } else {
+                steamvr_process_pid().map(SteamSession::Process)
+            };
+            if current != session {
                 app.disconnect();
                 child = None;
-                pid = current;
+                session = current;
                 retry_at = now;
             }
             probe_at = now + PROCESS_CHECK;
         }
-        if pid.is_none() || now < retry_at {
+        if session.is_none() || now < retry_at {
             thread::park_timeout(probe_at.saturating_duration_since(now));
             continue;
         }

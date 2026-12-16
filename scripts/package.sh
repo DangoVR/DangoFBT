@@ -181,7 +181,7 @@ exec "$DANGOFBT_TAR" "$@"
 EOF
 chmod 755 "$work/tar"
 step "nsh package ${pkg_args[*]}"
-DANGOFBT_TAR="$(command -v tar)" DANGOFBT_OUT="$(realpath -m "$out_dir")" \
+DANGOFBT_TAR="$(type -P tar)" DANGOFBT_OUT="$(realpath -m "$out_dir")" \
   PATH="$work:$PATH" nsh package "${pkg_args[@]}"
 [ -s "$work/staged" ] || { echo "NSH skipped SteamVR staging before archiving" >&2; exit 1; }
 app_name="$(<"$work/staged")"
