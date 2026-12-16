@@ -40,6 +40,13 @@ impl Change {
 }
 
 impl World {
+    pub(super) fn apply_user_proportions(&mut self, solver: &mut SkeletonSolver) {
+        solver.set_proportions(self.profiles.user.skeleton_proportions());
+        if solver.floor_level_calibrated() {
+            self.handoff_record_floor_level(solver);
+        }
+    }
+
     pub(super) fn command(
         &mut self,
         at: MonoTime,
@@ -376,12 +383,11 @@ impl World {
                 if let Some(height) = self.calibration.height.result()
                     && self.profiles.user.set_user_height(height.0).is_ok()
                 {
-                    solver.set_proportions(self.profiles.user.skeleton_proportions());
-                    self.fallback.invalidate_both();
                     if let Some(floor) = self.calibration.height.floor() {
                         solver.set_floor_level(floor);
-                        self.handoff_record_floor_level(floor.0);
                     }
+                    self.apply_user_proportions(solver);
+                    self.fallback.invalidate_both();
                     save = true;
                 }
             }

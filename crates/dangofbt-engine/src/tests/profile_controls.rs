@@ -703,6 +703,101 @@ fn positioned(
 }
 
 #[test]
+fn inferred_floor_follows_edits_and_profile_switches_across_restart() {
+    let hip = channel(2, 0);
+    let head = channel(1, 0);
+    let id = HardwareTrackerId::HidRadio {
+        wireless_addr: [1, 3, 5, 7, 9, 11],
+    };
+    let mut devices = dangofbt_state::DevicesConfig::default();
+    devices.set_assignment(&id, Some(Bone::Hip));
+    let snapshot = PersistentSnapshot::from_profiles(
+        dangofbt_domain::Revision(0),
+        Default::default(),
+        SettingsProfile::from_json(r#"{"driverConfig":{"keepOutputOnExit":true}}"#).unwrap(),
+        Default::default(),
+        devices,
+    );
+    let start = || Rig {
+        core: TrackingCore::with_snapshot(
+            SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]),
+            &snapshot,
+        ),
+        ring: AdmissionRing::new(32, 4),
+    };
+    let connect = || {
+        [
+            open(hip, TransportOrigin::HidLegacy),
+            registered(hip, id.clone(), None),
+        ]
+    };
+    let mut rig = start();
+    rig.advance(0, connect());
+    rig.advance(
+        10,
+        [
+            open(head, TransportOrigin::Driver),
+            driver_tracker(head, "HMD", Bone::Head),
+            positioned(head, 10, 1.72, Rotation::IDENTITY),
+            sample(hip, 10, 0.0),
+            command(1, Command::Reset(ResetKind::Full)),
+        ],
+    );
+    let revision = rig.core.session_handoff_revision();
+    let out = rig.edit(
+        20,
+        Command::SetBoneProportions {
+            updates: Box::new([("NECK".into(), 0.16)]),
+            reset_to_defaults: false,
+            epoch: ProfileEpoch(0),
+        },
+    );
+    let eye = saved(&out).user().skeleton_proportions().eye_height().0;
+    assert!((rig.core.floor_level().0 + eye - 1.72).abs() < 1e-5);
+    assert!(rig.core.session_handoff_revision() > revision);
+    let mut handoff = rig.core.export_session_handoff(100).unwrap();
+    assert_eq!(handoff.floor_eye_height_m, Some(eye));
+    assert_eq!(handoff.floor_level_m, Some(rig.core.floor_level().0));
+
+    for inferred in [true, false] {
+        if !inferred {
+            handoff.floor_eye_height_m = None;
+        }
+        let decoded = crate::SessionHandoff::from_json(&handoff.to_json()).unwrap();
+        let mut restarted = start();
+        restarted.core.install_pending_handoff(decoded, ms(0));
+        restarted.edit(
+            1,
+            Command::SetUserEyeHeight {
+                eye_height_metres: 1.63,
+                epoch: ProfileEpoch(0),
+            },
+        );
+        assert_eq!(restarted.core.floor_level(), Metres(0.0));
+        restarted.advance(10, connect());
+        let expected = |height: f32| {
+            if inferred {
+                1.72 - height
+            } else {
+                rig.core.floor_level().0
+            }
+        };
+        assert!((restarted.core.floor_level().0 - expected(1.63)).abs() < 1e-5);
+        let mut other = dangofbt_state::UserProfile::default();
+        other.set_user_height(1.80).unwrap();
+        restarted.core.register_user_profile("other".into(), other);
+        restarted.advance(
+            20,
+            [command(10, Command::SwitchUserProfile("other".into()))],
+        );
+        assert!((restarted.core.floor_level().0 - expected(1.80)).abs() < 1e-5);
+        let exported = restarted.core.export_session_handoff(200).unwrap();
+        assert_eq!(exported.floor_level_m, Some(restarted.core.floor_level().0));
+        assert_eq!(exported.floor_eye_height_m.is_some(), inferred);
+    }
+}
+
+#[test]
 fn paused_height_keeps_the_floor_and_requires_a_fresh_head_dwell() {
     let mut rig = Rig::new();
     let head = channel(1, 0);
@@ -883,8 +978,10 @@ fn height_status_tracks_cancel_and_a_fresh_measurement_from_floor_to_headset() {
     let status = rig.core.calibration_status();
     assert_eq!(status.height_status, HeightCalibrationStatus::Done);
     assert!((status.height_result_metres.unwrap() - 1.70).abs() < 1e-5);
+    let measured_floor = rig.core.floor_level();
     let out = rig.edit(4400, edit);
     assert_eq!(saved(&out).user().user_height, 1.58);
+    assert_eq!(rig.core.floor_level(), measured_floor);
     let status = rig.core.calibration_status();
     assert_eq!(status.height_status, HeightCalibrationStatus::None);
     assert_eq!(status.height_result_metres, None);
@@ -1141,18 +1238,22 @@ fn calibrate_arm_proportions_from_controllers_measures_reach_preserves_ratio_and
     assert_ne!(rig.core.calibration_status_revision(), rev_before_head);
     assert!(!rig.core.calibration_status().arm_from_controllers_available);
 
-    // Set custom 60/40 upper/lower ratio first to verify ratio preservation.
+    // Fix the shoulder pivots and a 60/40 arm ratio independently of profile defaults.
     rig.edit(
         6,
         Command::SetBoneProportions {
-            updates: Box::new([("UPPER_ARM".into(), 0.30), ("LOWER_ARM".into(), 0.20)]),
+            updates: Box::new([
+                ("NECK".into(), 0.10),
+                ("SHOULDERS_DISTANCE".into(), 0.05),
+                ("SHOULDERS_WIDTH".into(), 0.35),
+                ("UPPER_ARM".into(), 0.30),
+                ("LOWER_ARM".into(), 0.20),
+            ]),
             reset_to_defaults: false,
             epoch,
         },
     );
 
-    // Default shoulder offsets at default height: neck = 0.10, shoulders_distance = 0.05,
-    // shoulders_width = 0.35 -> left shoulder at (-0.175, 1.55, 0.0), right at (+0.175, 1.55, 0.0).
     // Single active left controller extended 0.640 m laterally along -X:
     let rev_before_ctrl = rig.core.calibration_status_revision();
     rig.advance(

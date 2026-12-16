@@ -41,7 +41,7 @@ export interface BodyProportionsScaledPageProps extends CalibrationPageProps {
 type Unit = "metric" | "imperial";
 const metrePerInch = 0.0254;
 const eyeHeightRatio = 0.936;
-const defaultStandingHeight = 1.6 / eyeHeightRatio;
+const defaultStandingHeight = 1.65;
 const minHeight = 0.97;
 const maxHeight = 2.56;
 

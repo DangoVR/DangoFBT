@@ -178,6 +178,13 @@ const FALLBACK_ARMS: [[Bone; 4]; 2] = [
     ],
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FloorSource {
+    Uncalibrated,
+    Absolute,
+    Inferred,
+}
+
 /// Contiguous zero-allocation 61-bone forward/inverse kinematics solver.
 #[derive(Debug)]
 pub struct SkeletonSolver {
@@ -185,7 +192,7 @@ pub struct SkeletonSolver {
     geometry: [Geometry; BONE_COUNT],
     eye_height: f32,
     floor: f32,
-    floor_calibrated: bool,
+    floor_source: FloorSource,
     initial_head: Option<Position>,
     inputs: [Input; BONE_COUNT],
     supine_foot_twists: [Option<crate::resets::SupineFootTwist>; 2],
@@ -241,7 +248,11 @@ impl SkeletonSolver {
             geometry,
             eye_height,
             floor: initial_head.map_or(0.0, |head| head.0[1] - eye_height),
-            floor_calibrated: initial_head.is_some(),
+            floor_source: if initial_head.is_some() {
+                FloorSource::Inferred
+            } else {
+                FloorSource::Uncalibrated
+            },
             initial_head,
             inputs: std::array::from_fn(|_| Input::default()),
             supine_foot_twists: [None; 2],
@@ -423,7 +434,11 @@ impl SkeletonSolver {
     pub fn set_proportions(&mut self, proportions: SkeletonProportions) {
         self.clear_supine_foot_reset();
         self.geometry = Bone::ALL.map(|bone| Geometry::new(proportions, bone));
-        self.eye_height = proportions.eye_height().0;
+        let eye_height = proportions.eye_height().0;
+        if self.floor_source == FloorSource::Inferred {
+            self.floor += self.eye_height - eye_height;
+        }
+        self.eye_height = eye_height;
         self.initial_head = None;
         self.reset_filters();
     }
@@ -437,23 +452,35 @@ impl SkeletonSolver {
     /// Reports whether the ground height has been explicitly calibrated by height or full reset.
     #[must_use]
     pub const fn floor_level_calibrated(&self) -> bool {
-        self.floor_calibrated
+        !matches!(self.floor_source, FloorSource::Uncalibrated)
+    }
+
+    /// Eye height used to infer the current floor, absent for independent measurements.
+    #[must_use]
+    pub fn inferred_floor_eye_height(&self) -> Option<Metres> {
+        (self.floor_source == FloorSource::Inferred).then_some(Metres(self.eye_height))
     }
 
     /// Sets the absolute ground height for leg tweaks and the head position fallback.
     pub fn set_floor_level(&mut self, level: Metres) {
         self.floor = level.0;
-        self.floor_calibrated = true;
+        self.floor_source = FloorSource::Absolute;
+        self.skating = SkatingCorrection::default();
+    }
+
+    /// Restores a headset-derived floor even if proportions changed before the tracker reconnected.
+    pub fn set_inferred_floor_level(&mut self, level: Metres, prior_eye_height: Metres) {
+        self.floor = level.0 + (prior_eye_height.0 - self.eye_height);
+        self.floor_source = FloorSource::Inferred;
         self.skating = SkatingCorrection::default();
     }
 
     /// Recomputes floor height from the latest positional headset and current eye height.
     pub fn reset_floor_level(&mut self) {
-        self.set_floor_level(Metres(
-            self.inputs[Bone::Head.index()]
-                .position()
-                .map_or(0.0, |head| head.0[1] - self.eye_height),
-        ));
+        if let Some(head) = self.inputs[Bone::Head.index()].position() {
+            let level = Metres(head.0[1] - self.eye_height);
+            self.set_inferred_floor_level(level, Metres(self.eye_height));
+        }
     }
 
     /// Updates floor height from the headset only when the user appears upright and standing.
@@ -475,10 +502,10 @@ impl SkeletonSolver {
             return false;
         }
         let proposed = head.0[1] - self.eye_height;
-        if self.floor_calibrated && proposed < self.floor - 0.25 {
+        if self.floor_level_calibrated() && proposed < self.floor - 0.25 {
             return false;
         }
-        self.set_floor_level(Metres(proposed));
+        self.set_inferred_floor_level(Metres(proposed), Metres(self.eye_height));
         true
     }
 
@@ -1740,6 +1767,34 @@ mod tests {
             pitch <= 0.15,
             "CCD should remain constrained, got pitch={pitch}"
         );
+    }
+
+    #[test]
+    fn proportion_edits_move_only_headset_inferred_floors() {
+        let mut s = solver();
+        let mut p = SkeletonProportions::DEFAULT;
+        p.neck += 0.03;
+        s.set_proportions(p);
+        assert_eq!(s.floor_level(), Metres(0.0));
+        assert!(!s.floor_level_calibrated());
+
+        s.set_position(Bone::Head, Point::new(0.0, 1.72, 0.0));
+        assert!(s.reset_floor_level_if_standing(None));
+        let floor = s.floor_level();
+        s.set_position(Bone::Head, Point::new(0.0, 1.15, 0.0));
+        assert!(!s.reset_floor_level_if_standing(None));
+        p.upper_leg += 0.08;
+        s.set_proportions(p);
+        assert!((s.floor_level().0 - (floor.0 - 0.08)).abs() < 1e-6);
+        p.hand += 0.02;
+        let unchanged = s.floor_level();
+        s.set_proportions(p);
+        assert_eq!(s.floor_level(), unchanged);
+
+        s.set_floor_level(unchanged);
+        s.set_proportions(SkeletonProportions::DEFAULT);
+        assert_eq!(s.floor_level(), unchanged);
+        assert!(s.floor_level_calibrated());
     }
 
     #[test]

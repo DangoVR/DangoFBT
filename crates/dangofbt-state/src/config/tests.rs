@@ -220,6 +220,22 @@ fn vrm_text_and_muted_warnings_preserve_upstream_settings_format() {
 }
 
 #[test]
+fn new_user_stature_does_not_rescale_saved_or_legacy_eye_heights() {
+    let user = UserProfile::default();
+    assert!((user.user_height - 1.5444).abs() < 1e-6);
+    assert!((user.skeleton_proportions().eye_height().0 - 1.5444).abs() < 1e-6);
+    for (json, height) in [
+        (r#"{"version":2,"userHeight":1.65}"#, 1.65),
+        (r#"{"userHeight":1.6}"#, 1.6),
+        (r#"{"version":1}"#, 1.6),
+    ] {
+        let saved = UserProfile::from_json(json).unwrap();
+        assert_eq!(saved.user_height, height);
+        assert!((saved.skeleton_proportions().eye_height().0 - height).abs() < 1e-6);
+    }
+}
+
+#[test]
 fn proportion_batches_are_atomic_and_reset_at_the_profiles_eye_height() {
     let mut user =
         UserProfile::from_json(r#"{"userHeight":1.94,"proportions":{"NECK":0.4,"future":0.82}}"#)

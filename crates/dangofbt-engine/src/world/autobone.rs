@@ -504,7 +504,7 @@ impl World {
                 }
                 if changed {
                     self.fallback.invalidate_both();
-                    solver.set_proportions(self.profiles.user.skeleton_proportions());
+                    self.apply_user_proportions(solver);
                     Ok(Change::Persistent)
                 } else {
                     self.bump_calibration_status();

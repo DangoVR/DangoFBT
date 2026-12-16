@@ -8,7 +8,8 @@ use super::json::{
     encode_object, float, get_float, object, parse_object, read_version, take_object,
 };
 
-pub(crate) const DEFAULT_USER_HEIGHT: f32 = 1.6;
+const DEFAULT_USER_HEIGHT: f32 = 1.65 * SkeletonProportions::EYE_HEIGHT_TO_HEIGHT_RATIO;
+pub(crate) const LEGACY_USER_HEIGHT: f32 = 1.6;
 pub(crate) const MIN_USER_HEIGHT: f32 = 0.9;
 
 /// Height and measurements (`user/<name>.json`).
@@ -22,17 +23,21 @@ pub struct UserProfile {
 
 impl Default for UserProfile {
     fn default() -> Self {
-        Self {
-            version: Self::VERSION,
-            user_height: DEFAULT_USER_HEIGHT,
-            proportions: proportions_at(DEFAULT_USER_HEIGHT),
-            glove: BTreeMap::new(),
-        }
+        Self::at_eye_height(DEFAULT_USER_HEIGHT)
     }
 }
 
 impl UserProfile {
     pub const VERSION: i32 = 2;
+
+    pub(crate) fn at_eye_height(user_height: f32) -> Self {
+        Self {
+            version: Self::VERSION,
+            user_height,
+            proportions: proportions_at(user_height),
+            glove: BTreeMap::new(),
+        }
+    }
 
     pub fn version(&self) -> i32 {
         self.version
@@ -63,7 +68,7 @@ impl UserProfile {
         let mut fields = parse_object(raw)?;
         let raw_version = fields.get("version").and_then(crate::codec::Value::as_i32);
         let version = read_version(&mut fields, Self::VERSION)?;
-        let user_height = get_float(&fields, "userHeight", DEFAULT_USER_HEIGHT)?;
+        let user_height = get_float(&fields, "userHeight", LEGACY_USER_HEIGHT)?;
         let mut proportions = proportions_at(user_height);
         let mut explicit = BTreeMap::new();
         for (key, value) in take_object(&mut fields, "proportions")? {
@@ -154,7 +159,7 @@ pub(crate) fn migrate_legacy_foot_distance(props: &mut BTreeMap<String, f32>, us
         let h = if user_height.is_finite() && user_height > 0.0 {
             user_height
         } else {
-            DEFAULT_USER_HEIGHT
+            LEGACY_USER_HEIGHT
         };
         let delta = (0.044 * h).min((ll_old - 0.10).max(0.0));
         props.insert("LOWER_LEG".to_owned(), ll_old - delta);

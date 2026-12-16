@@ -602,6 +602,9 @@ fn autobone_invalidations_and_apply_preserve_non_autobone_proportions() {
         setup_autobone_rig(TransportOrigin::Driver, TransportOrigin::Udp);
     let epoch = core.project_overview().profile_epoch;
 
+    admit(&mut ring, 265, command(99, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(265)), &mut out);
+
     // Set distinctive non-AutoBone proportions on the active user profile.
     admit(
         &mut ring,
@@ -735,6 +738,7 @@ fn autobone_invalidations_and_apply_preserve_non_autobone_proportions() {
             .any(|e| matches!(e, EngineEffect::CommandReply { result: Ok(_), .. }))
     );
     let after = core.skeleton_proportions();
+    assert!((core.floor_level().0 + after.eye_height().0 - 1.65).abs() < 1e-5);
     assert!((after.neck - 0.11).abs() < 1e-6);
     assert!((after.lower_leg - 0.41).abs() < 1e-6);
     assert!((after.shoulders_distance - base.shoulders_distance).abs() < 1e-6);

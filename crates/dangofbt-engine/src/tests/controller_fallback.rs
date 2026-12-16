@@ -995,6 +995,7 @@ fn automatic_height_completion_invalidates_both_fallback_windows() {
 #[test]
 fn config_import_invalidates_both_fallback_windows_on_commit() {
     let (mut core, mut out, mut ring) = calibrated_arms();
+    let floor_before = core.floor_level();
     let before = *out.fallback_metas.last().unwrap();
     let ticket_id = NonZeroU64::new(9).unwrap();
     let mut active_user = dangofbt_state::UserProfile::default();
@@ -1015,6 +1016,7 @@ fn config_import_invalidates_both_fallback_windows_on_commit() {
         },
     );
     core.advance(ring.seal(ms(28)), &mut out);
+    assert_eq!(core.floor_level(), floor_before);
     let pending = out.fallback_metas.last().unwrap();
     assert_eq!(pending.left.source_epoch, before.left.source_epoch);
     assert_eq!(pending.right.source_epoch, before.right.source_epoch);
@@ -1029,6 +1031,7 @@ fn config_import_invalidates_both_fallback_windows_on_commit() {
     sample_both_arms(&mut ring, 32);
     core.advance(ring.seal(ms(32)), &mut out);
     assert_geometry_invalidated(before, out.fallback_metas.last().unwrap());
+    assert!((core.floor_level().0 - (1.7 - 1.9)).abs() < 1e-5);
 }
 
 #[test]

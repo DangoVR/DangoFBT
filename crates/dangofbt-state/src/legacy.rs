@@ -25,7 +25,7 @@ pub(crate) fn migrate(raw: &str) -> Result<Option<ImportedProfiles>, ConfigError
     }
     Ok(Some(ImportedProfiles {
         settings: settings(&root),
-        user: user(&root)?,
+        user: user(&root),
         devices: devices(&root),
     }))
 }
@@ -220,18 +220,18 @@ fn trim_vrm(text: &str) -> Option<String> {
     Some(codec::encode_json(&Value::Object(gltf)))
 }
 
-fn user(root: &Object) -> Result<UserProfile, ConfigError> {
-    let mut user = UserProfile::default();
+fn user(root: &Object) -> UserProfile {
     let height = at(root, &["skeleton", "hmdHeight"])
         .and_then(legacy_float)
         .unwrap_or_default()
         - at(root, &["skeleton", "floorHeight"])
             .and_then(legacy_float)
             .unwrap_or_default();
-    if height.is_finite() && height >= MIN_USER_HEIGHT {
-        user.set_user_height(height)?;
-    }
-    Ok(user)
+    UserProfile::at_eye_height(if height.is_finite() && height >= MIN_USER_HEIGHT {
+        height
+    } else {
+        config::LEGACY_USER_HEIGHT
+    })
 }
 
 fn devices(root: &Object) -> DevicesConfig {

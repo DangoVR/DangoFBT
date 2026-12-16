@@ -40,6 +40,8 @@ pub struct SessionHandoff {
     pub version: u32,
     pub saved_at_unix_ms: u64,
     pub floor_level_m: Option<f32>,
+    /// Eye height at the time of headset-based inference. Missing for absolute and legacy floors.
+    pub floor_eye_height_m: Option<f32>,
     pub trackers: BTreeMap<String, SessionHandoffTracker>,
 }
 
@@ -64,6 +66,9 @@ impl SessionHandoff {
         );
         if let Some(floor) = self.floor_level_m.filter(|v| v.is_finite()) {
             let _ = write!(out, ",\"floorLevelM\":{floor}");
+            if let Some(eye) = self.floor_eye_height_m.filter(|v| v.is_finite()) {
+                let _ = write!(out, ",\"floorEyeHeightM\":{eye}");
+            }
         }
         out.push_str(",\"trackers\":{");
         for (idx, (id, entry)) in self.trackers.iter().enumerate() {
@@ -101,16 +106,16 @@ impl SessionHandoff {
             .get("savedAtUnixMs")
             .and_then(JsonValue::as_u64)
             .ok_or_else(|| "missing or invalid savedAtUnixMs".to_owned())?;
-        let floor_level_m = match root.get("floorLevelM") {
-            None | Some(JsonValue::Null) => None,
-            Some(val) => {
-                let f = val
-                    .as_f32()
-                    .filter(|v| v.is_finite())
-                    .ok_or_else(|| "invalid floorLevelM".to_owned())?;
-                Some(f)
-            }
+        let optional_metres = |key: &str| match root.get(key) {
+            None | Some(JsonValue::Null) => Ok(None),
+            Some(val) => val
+                .as_f32()
+                .filter(|v| v.is_finite())
+                .map(Some)
+                .ok_or_else(|| format!("invalid {key}")),
         };
+        let floor_level_m = optional_metres("floorLevelM")?;
+        let floor_eye_height_m = optional_metres("floorEyeHeightM")?;
 
         let mut trackers = BTreeMap::new();
         if let Some(trackers_val) = root.get("trackers") {
@@ -131,9 +136,16 @@ impl SessionHandoff {
             version,
             saved_at_unix_ms,
             floor_level_m,
+            floor_eye_height_m,
             trackers,
         })
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct HandoffFloor {
+    level: f32,
+    eye_height: Option<f32>,
 }
 
 /// World-owned runtime state tracking calibrated trackers for restart handoff and pending restores.
@@ -142,11 +154,11 @@ pub(crate) struct SessionHandoffState {
     active_entries: BTreeMap<String, SessionHandoffTracker>,
     pending_restore: BTreeMap<String, SessionHandoffTracker>,
     pending_loaded_at: Option<MonoTime>,
-    pending_floor_level_m: Option<f32>,
+    pending_floor: Option<HandoffFloor>,
     restored_boot_nonces: BTreeMap<TrackerKey, Option<u32>>,
     observed_boot_nonces: BTreeMap<TrackerKey, u32>,
     reboot_invalidated_ids: BTreeSet<String>,
-    floor_level_m: Option<f32>,
+    floor: Option<HandoffFloor>,
     revision: u64,
 }
 
@@ -166,7 +178,13 @@ impl World {
         }
         self.handoff.pending_restore = handoff.trackers;
         self.handoff.pending_loaded_at = Some(loaded_at);
-        self.handoff.pending_floor_level_m = handoff.floor_level_m.filter(|v| v.is_finite());
+        self.handoff.pending_floor = handoff
+            .floor_level_m
+            .filter(|v| v.is_finite())
+            .map(|level| HandoffFloor {
+                level,
+                eye_height: handoff.floor_eye_height_m.filter(|v| v.is_finite()),
+            });
     }
 
     /// Exports the current session calibration snapshot when `driverConfig.keepOutputOnExit`
@@ -208,15 +226,21 @@ impl World {
         Some(SessionHandoff {
             version: SESSION_HANDOFF_VERSION,
             saved_at_unix_ms,
-            floor_level_m: self.handoff.floor_level_m.filter(|v| v.is_finite()),
+            floor_level_m: self.handoff.floor.map(|floor| floor.level),
+            floor_eye_height_m: self.handoff.floor.and_then(|floor| floor.eye_height),
             trackers,
         })
     }
 
     /// Records a calibrated floor height for inclusion in subsequent restart handoffs.
-    pub(super) fn handoff_record_floor_level(&mut self, floor_level_m: f32) {
-        if floor_level_m.is_finite() && self.handoff.floor_level_m != Some(floor_level_m) {
-            self.handoff.floor_level_m = Some(floor_level_m);
+    pub(super) fn handoff_record_floor_level(&mut self, solver: &SkeletonSolver) {
+        let floor = HandoffFloor {
+            level: solver.floor_level().0,
+            eye_height: solver.inferred_floor_eye_height().map(|eye| eye.0),
+        };
+        self.handoff.pending_floor = None;
+        if floor.level.is_finite() && self.handoff.floor != Some(floor) {
+            self.handoff.floor = Some(floor);
             self.handoff.revision = self.handoff.revision.wrapping_add(1);
         }
     }
@@ -237,7 +261,7 @@ impl World {
     pub(super) fn handoff_clear_pending(&mut self) {
         self.handoff.pending_restore.clear();
         self.handoff.pending_loaded_at = None;
-        self.handoff.pending_floor_level_m = None;
+        self.handoff.pending_floor = None;
     }
 
     /// Evicts `id` from both live export entries and unclaimed pending startup handoffs.
@@ -402,7 +426,7 @@ impl World {
             handoff.revision = handoff.revision.wrapping_add(1);
         }
         if handoff.active_entries.is_empty() {
-            handoff.floor_level_m = None;
+            handoff.floor = None;
         }
         if handoff.pending_restore.is_empty() {
             self.handoff_clear_pending();
@@ -414,7 +438,7 @@ impl World {
         self.handoff_clear_pending();
         self.handoff.restored_boot_nonces.clear();
         self.handoff.reboot_invalidated_ids.clear();
-        self.handoff.floor_level_m = None;
+        self.handoff.floor = None;
         if !self.handoff.active_entries.is_empty() {
             self.handoff.active_entries.clear();
             self.handoff.revision = self.handoff.revision.wrapping_add(1);
@@ -581,9 +605,13 @@ impl World {
         if bone != Some(entry.body_part) {
             return None;
         }
-        if let Some(floor) = self.handoff.pending_floor_level_m.take() {
-            solver.set_floor_level(Metres(floor));
-            self.handoff.floor_level_m = Some(floor);
+        if let Some(floor) = self.handoff.pending_floor.take() {
+            if let Some(eye) = floor.eye_height {
+                solver.set_inferred_floor_level(Metres(floor.level), Metres(eye));
+            } else {
+                solver.set_floor_level(Metres(floor.level));
+            }
+            self.handoff_record_floor_level(solver);
         }
         Some(entry)
     }
@@ -1114,6 +1142,7 @@ mod tests {
             version: SESSION_HANDOFF_VERSION,
             saved_at_unix_ms: 1_700_000_000_000,
             floor_level_m: Some(-0.05),
+            floor_eye_height_m: Some(1.58),
             trackers,
         };
         assert!(handoff.is_fresh(1_700_000_120_000));
@@ -1124,6 +1153,7 @@ mod tests {
         assert_eq!(decoded.version, SESSION_HANDOFF_VERSION);
         assert_eq!(decoded.saved_at_unix_ms, handoff.saved_at_unix_ms);
         assert_eq!(decoded.floor_level_m, handoff.floor_level_m);
+        assert_eq!(decoded.floor_eye_height_m, handoff.floor_eye_height_m);
         let rt = decoded.trackers.get(&id.to_string()).unwrap();
         assert_eq!(rt.body_part, Bone::Hip);
         assert_eq!(rt.mounting_method, Some(MountingMethod::Pose));

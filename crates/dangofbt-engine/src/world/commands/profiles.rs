@@ -383,8 +383,7 @@ impl World {
         self.heading.reset_drift_all(true);
         self.reset_continuous_calibration_cached_outputs(solver);
         self.fallback.invalidate_both();
-        solver.set_proportions(self.profiles.user.skeleton_proportions());
-        solver.reset_filters();
+        self.apply_user_proportions(solver);
         Ok(Change::Persistent)
     }
 
@@ -445,8 +444,7 @@ impl World {
         self.apply_settings(at, solver);
         self.reset_continuous_calibration_cached_outputs(solver);
         self.fallback.invalidate_both();
-        solver.set_proportions(self.profiles.user.skeleton_proportions());
-        solver.reset_filters();
+        self.apply_user_proportions(solver);
         Ok(Change::Persistent)
     }
 
@@ -469,7 +467,7 @@ impl World {
         if changed {
             self.calibration.height.cancel();
             self.fallback.invalidate_both();
-            solver.set_proportions(self.profiles.user.skeleton_proportions());
+            self.apply_user_proportions(solver);
             self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
         }
         Ok(Change::persistent(changed))
@@ -508,7 +506,7 @@ impl World {
             if affects_upper {
                 self.fallback.invalidate_both();
             }
-            solver.set_proportions(self.profiles.user.skeleton_proportions());
+            self.apply_user_proportions(solver);
             self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
         }
         Ok(Change::persistent(changed))

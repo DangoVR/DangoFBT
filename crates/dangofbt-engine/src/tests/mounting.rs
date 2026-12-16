@@ -2115,6 +2115,7 @@ fn keep_output_on_exit_disabled_ignores_pending_handoff() {
         version: crate::SESSION_HANDOFF_VERSION,
         saved_at_unix_ms: 1_700_000_000_000,
         floor_level_m: None,
+        floor_eye_height_m: None,
         trackers,
     };
 
@@ -2330,6 +2331,7 @@ fn handoff_floor_level_applies_only_on_claim_and_offline_manual_mounting_invalid
         version: crate::SESSION_HANDOFF_VERSION,
         saved_at_unix_ms: 1_700_000_000_000,
         floor_level_m: Some(-0.25),
+        floor_eye_height_m: None,
         trackers,
     };
 

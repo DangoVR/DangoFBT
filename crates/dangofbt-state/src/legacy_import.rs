@@ -310,12 +310,12 @@ pub fn parse_official_json_file(
 }
 
 fn parse_exported_proportions(obj: &Object) -> Result<UserProfile, ConfigError> {
-    let mut user = UserProfile::default();
-    if let Some(eye_h) = obj.get("eyeHeightMetres").and_then(legacy_float)
-        && eye_h >= MIN_USER_HEIGHT
-    {
-        user.set_user_height(eye_h)?;
-    }
+    let eye_height = obj
+        .get("eyeHeightMetres")
+        .and_then(legacy_float)
+        .filter(|h| *h >= MIN_USER_HEIGHT)
+        .unwrap_or(config::LEGACY_USER_HEIGHT);
+    let mut user = UserProfile::at_eye_height(eye_height);
     let imported = crate::proportions::parse_body_proportions_object(obj, user.user_height)?;
     user.set_proportions_iter(
         imported
@@ -796,7 +796,6 @@ fn migrate_bridge_routes(root: &Object, settings: &mut SettingsProfile) {
 }
 
 fn migrate_user(root: &Object) -> Result<(UserProfile, usize), ConfigError> {
-    let mut user = UserProfile::default();
     let raw_height = at(root, &["skeleton", "hmdHeight"])
         .and_then(legacy_float)
         .unwrap_or_default()
@@ -804,9 +803,11 @@ fn migrate_user(root: &Object) -> Result<(UserProfile, usize), ConfigError> {
             .and_then(legacy_float)
             .unwrap_or_default();
     let has_calibrated_height = raw_height.is_finite() && raw_height >= MIN_USER_HEIGHT;
-    if has_calibrated_height {
-        user.set_user_height(raw_height)?;
-    }
+    let mut user = UserProfile::at_eye_height(if has_calibrated_height {
+        raw_height
+    } else {
+        config::LEGACY_USER_HEIGHT
+    });
 
     // Read explicit bone lengths from `skeleton.offsets` (official Classic SlimeVR) with
     // fallback to `skeleton.values` so both layouts import seamlessly.

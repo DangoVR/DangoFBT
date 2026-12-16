@@ -6,7 +6,7 @@ use dangofbt_domain::{Metres, SkeletonProportions};
 
 use crate::ConfigError;
 use crate::codec::{self, Object, Value};
-use crate::config::{self, DEFAULT_USER_HEIGHT, MIN_USER_HEIGHT};
+use crate::config::{self, LEGACY_USER_HEIGHT, MIN_USER_HEIGHT};
 
 // SolarXR measurement IDs, not BodyPart IDs. Both upstream export schemas use version 1.
 const CURRENT_BONES: [&str; 17] = [
@@ -225,7 +225,7 @@ fn file_eye_height(root: &Object, fallback: f32) -> Result<f32, ConfigError> {
             Ok(if fallback.is_finite() && fallback >= MIN_USER_HEIGHT {
                 fallback
             } else {
-                DEFAULT_USER_HEIGHT
+                LEGACY_USER_HEIGHT
             })
         },
         |value| {

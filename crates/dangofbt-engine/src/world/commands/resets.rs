@@ -334,7 +334,7 @@ impl World {
             if let Some(head_rot) = head_reset_orientation
                 && solver.reset_floor_level_if_standing(Some(head_rot))
             {
-                self.handoff_record_floor_level(solver.floor_level().0);
+                self.handoff_record_floor_level(solver);
             }
         }
         match kind {

@@ -244,6 +244,9 @@ impl SkeletonProportions {
     /// `DEFAULT_HEIGHT` in `skeleton/proportions.kt`: neck through hip plus one leg's vertical lengths.
     pub const DEFAULT_HEIGHT: Metres = Self::DEFAULT.eye_height();
 
+    /// Fraction of standing stature used for the headset's eye height.
+    pub const EYE_HEIGHT_TO_HEIGHT_RATIO: f32 = 0.936;
+
     /// Standing eye height; measures vertical components, not lengths of diagonals.
     pub const fn eye_height(self) -> Metres {
         // Match HeightContributingBones.sumOf { it.toDouble() }.toFloat().
@@ -263,9 +266,7 @@ impl SkeletonProportions {
     /// Default measurements for a standing eye height, using the survey curves and
     /// trunk/leg renormalization from `skeleton/proportions.kt` (`computeDefaultProportionsByBone`).
     pub fn for_eye_height(height: Metres) -> Self {
-        // vrchat/module.kt EYE_HEIGHT_TO_HEIGHT_RATIO.
-        const EYE_HEIGHT_TO_HEIGHT_RATIO: f32 = 0.936;
-        let stature = height.0 / EYE_HEIGHT_TO_HEIGHT_RATIO;
+        let stature = height.0 / Self::EYE_HEIGHT_TO_HEIGHT_RATIO;
         let d = Self::DEFAULT;
         let reference = Self::DEFAULT_HEIGHT.0;
         let scale = |metres| metres / reference;
