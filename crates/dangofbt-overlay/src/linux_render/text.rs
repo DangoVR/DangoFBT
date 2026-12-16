@@ -15,7 +15,7 @@ unsafe extern "C" {
     fn FcConfigAppFontAddDir(config: *mut c_void, dir: *const u8) -> c_int;
 }
 
-pub(super) fn register_fonts() -> Result<(), String> {
+pub(crate) fn register_fonts() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| format!("Cannot locate overlay: {e}"))?;
     let fonts = exe.with_file_name("overlay-fonts");
     if !fonts

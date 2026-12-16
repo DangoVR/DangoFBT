@@ -100,6 +100,12 @@ fn guide_animates_inside_its_column_and_returns_to_standing() -> Result<(), Stri
     assert!(changed > 4000);
     let end = renderer.draw(&scene, 1, 1.0, Cursor::default())?;
     assert!(end == standing.as_slice());
+
+    let menu = renderer.prepare(&Panel::default())?;
+    assert!(renderer.guide.is_none());
+    assert!(renderer.draw(&menu, 0, 0.0, Cursor::default())? != standing.as_slice());
+    let resumed = renderer.prepare(&panel)?;
+    assert!(renderer.draw(&resumed, 0, 0.0, Cursor::default())? == standing.as_slice());
     Ok(())
 }
 

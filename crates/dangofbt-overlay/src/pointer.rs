@@ -43,76 +43,47 @@ pub(super) fn controls(panel: &Panel) -> impl Iterator<Item = (&Button, [f32; 4]
     panel.controls().zip(buttons.chain(tools))
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Ray {
-    pub point: Option<[f32; 2]>,
-    pub down: bool,
+pub(super) use openvr_overlay::Cursor;
+use openvr_overlay::{Hit, Pointer, Ray};
+
+fn button_at(panel: &Panel, [x, y]: [f32; 2]) -> Option<(usize, &str)> {
+    controls(panel)
+        .enumerate()
+        .find_map(|(index, (button, [left, top, right, bottom]))| {
+            ((left..right).contains(&x) && (top..bottom).contains(&y))
+                .then_some((index, button.action.as_str()))
+        })
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct Cursor {
-    pub points: [Option<[u32; 2]>; 2],
-    pub hover: Option<usize>,
-    pub hand: Option<usize>,
-    pub pressed: bool,
+pub(super) fn sample(
+    pointer: &mut Pointer,
+    rays: [Option<Ray>; 2],
+    panel: &Panel,
+) -> (Cursor, Option<usize>) {
+    pointer.sample(rays, [WIDTH, HEIGHT], |point| button_at(panel, point))
 }
 
-#[derive(Default)]
-pub(super) struct Pointer {
-    // A controller first seen with the trigger down must release before it can click.
-    released: [bool; 2],
-    capture: Option<(usize, usize, String)>,
-}
-
-impl Pointer {
-    pub(super) fn sample(
-        &mut self,
-        rays: [Option<Ray>; 2],
-        panel: &Panel,
-    ) -> (Cursor, Option<usize>) {
-        let mut cursor = Cursor::default();
-        let mut hits = [None; 2];
-        for (i, ray) in rays.iter().enumerate() {
-            if let Some([u, v]) = ray.and_then(|r| r.point) {
-                let x = u * WIDTH as f32;
-                let y = v * HEIGHT as f32;
-                cursor.points[i] = Some([x as u32, y as u32]);
-                hits[i] = controls(panel).enumerate().find_map(
-                    |(index, (button, [left, top, right, bottom]))| {
-                        ((left..right).contains(&x) && (top..bottom).contains(&y))
-                            .then_some((index, button.action.as_str()))
-                    },
-                );
-            }
-        }
-        if self.capture.is_none() {
-            for (i, ray) in rays.iter().enumerate() {
-                if self.released[i]
-                    && ray.is_some_and(|r| r.down)
-                    && let Some((index, action)) = hits[i]
-                {
-                    self.capture = Some((i, index, action.to_owned()));
-                    break;
-                }
-            }
-        }
-        self.released = rays.map(|ray| ray.is_some_and(|r| !r.down));
-        let mut click = None;
-        if let Some((hand, index, ref action)) = self.capture {
-            cursor.hover = (hits[hand] == Some((index, action.as_str()))).then_some(index);
-            cursor.hand = cursor.hover.map(|_| hand);
-            cursor.pressed = cursor.hover.is_some() && !self.released[hand];
-            if self.released[hand] && cursor.hover.is_some() {
-                click = Some(index);
-            }
-            if !cursor.pressed {
-                self.capture = None;
-            }
-        } else if let Some(hand) = hits.iter().position(Option::is_some) {
-            cursor.hand = Some(hand);
-            cursor.hover = hits[hand].map(|(index, _)| index);
-        }
-        (cursor, click)
+pub(super) fn hit(panel: &Panel, [u, v]: [f32; 2]) -> Hit {
+    let [x, y] = [u * WIDTH as f32, v * HEIGHT as f32];
+    if button_at(panel, [x, y]).is_some() {
+        return Hit::Control;
+    }
+    let left = if panel.motion.is_some() {
+        TEXT_LEFT
+    } else {
+        320.0
+    };
+    let band = if panel.menu.is_some() {
+        30.0..234.0
+    } else if panel.motion.is_some() || !panel.tools.is_empty() {
+        TOOL_BOTTOM + 32.0..510.0
+    } else {
+        HEADROOM as f32..640.0
+    };
+    if (left..1280.0).contains(&x) && band.contains(&y) {
+        Hit::Drag
+    } else {
+        Hit::Empty
     }
 }
 
@@ -127,6 +98,17 @@ mod tests {
             action: action.into(),
             label: String::new(),
         }
+    }
+
+    #[test]
+    fn dragging_does_not_cover_button_targets_or_the_motion() {
+        let mut panel = panel();
+        let hit_at = |p: &Panel, x, y| hit(p, [x / WIDTH as f32, y / HEIGHT as f32]);
+        assert_eq!(hit_at(&panel, 800.0, 370.0), Hit::Drag);
+        assert_eq!(hit_at(&panel, 800.0, 770.0), Hit::Control);
+        panel.motion = Some(Motion::Bend);
+        assert_eq!(hit_at(&panel, 380.0, 370.0), Hit::Empty);
+        assert_eq!(hit_at(&panel, 1010.0, 370.0), Hit::Drag);
     }
 
     fn panel() -> Panel {
@@ -156,7 +138,8 @@ mod tests {
             panel.motion = motion;
             let mut input = Pointer::default();
             for (index, x) in positions.into_iter().enumerate() {
-                let mut sample = |down| input.sample([None, Some(tool(x, down))], &panel);
+                let mut sample =
+                    |down| super::sample(&mut input, [None, Some(tool(x, down))], &panel);
                 assert_eq!(sample(false).0.hover, Some(3 + index));
                 assert!(sample(true).0.pressed);
                 assert_eq!(sample(false).1, Some(3 + index));
@@ -165,7 +148,9 @@ mod tests {
         let mut input = Pointer::default();
         for x in [260.0, 544.0, 826.0] {
             assert_eq!(
-                input.sample([Some(tool(x, false)), None], &panel).0.hover,
+                super::sample(&mut input, [Some(tool(x, false)), None], &panel)
+                    .0
+                    .hover,
                 None
             );
         }
@@ -181,7 +166,7 @@ mod tests {
                 point: Some([x / WIDTH as f32, y / HEIGHT as f32]),
                 down,
             };
-            input.sample([None, Some(ray)], &panel)
+            super::sample(&mut input, [None, Some(ray)], &panel)
         };
         for (x, y) in [(260.0, 340.0), (800.0, 550.0), (800.0, 632.0)] {
             let (cursor, _) = sample(x, y, false);
@@ -212,12 +197,18 @@ mod tests {
         panel.tools.truncate(1);
         let mut input = Pointer::default();
         let center = |down| Some(tool(800.0, down));
-        input.sample([center(false), None], &panel);
-        input.sample([center(true), None], &panel);
+        super::sample(&mut input, [center(false), None], &panel);
+        super::sample(&mut input, [center(true), None], &panel);
         panel.tools[0].action = "settings".into();
-        assert_eq!(input.sample([center(false), None], &panel).1, None);
-        input.sample([center(true), None], &panel);
-        assert_eq!(input.sample([Some(aim(0.5, false)), None], &panel).1, None);
+        assert_eq!(
+            super::sample(&mut input, [center(false), None], &panel).1,
+            None
+        );
+        super::sample(&mut input, [center(true), None], &panel);
+        assert_eq!(
+            super::sample(&mut input, [Some(aim(0.5, false)), None], &panel).1,
+            None
+        );
     }
 
     fn aim(x: f32, down: bool) -> Ray {
@@ -236,7 +227,7 @@ mod tests {
                 let mut sample = |down| {
                     let mut hands = [None; 2];
                     hands[hand] = Some(aim(x, down));
-                    input.sample(hands, &buttons).1
+                    super::sample(&mut input, hands, &buttons).1
                 };
                 for down in [true, false, true, true] {
                     assert_eq!(sample(down), None);
@@ -259,11 +250,14 @@ mod tests {
             }),
         ] {
             let mut input = Pointer::default();
-            input.sample([Some(aim(0.5, false)), None], &buttons);
-            input.sample([Some(aim(0.5, true)), None], &buttons);
-            assert_eq!(input.sample([interruption, None], &buttons).1, None);
+            super::sample(&mut input, [Some(aim(0.5, false)), None], &buttons);
+            super::sample(&mut input, [Some(aim(0.5, true)), None], &buttons);
             assert_eq!(
-                input.sample([Some(aim(0.5, false)), None], &buttons).1,
+                super::sample(&mut input, [interruption, None], &buttons).1,
+                None
+            );
+            assert_eq!(
+                super::sample(&mut input, [Some(aim(0.5, false)), None], &buttons).1,
                 None
             );
         }
@@ -275,24 +269,32 @@ mod tests {
         let mut input = Pointer::default();
         let right = |down| Some(aim(0.5, down));
         let left = |down| Some(aim(0.8, down));
-        input.sample([left(false), right(false)], &buttons);
-        let (cursor, _) = input.sample([left(false), right(true)], &buttons);
+        super::sample(&mut input, [left(false), right(false)], &buttons);
+        let (cursor, _) = super::sample(&mut input, [left(false), right(true)], &buttons);
         assert_eq!(cursor.hand, Some(1));
         assert_eq!(
-            input.sample([left(true), right(true)], &buttons).0.hover,
+            super::sample(&mut input, [left(true), right(true)], &buttons)
+                .0
+                .hover,
             Some(1)
         );
         assert_eq!(
-            input.sample([left(false), right(false)], &buttons).1,
+            super::sample(&mut input, [left(false), right(false)], &buttons).1,
             Some(1)
         );
-        input.sample([None, right(true)], &buttons);
+        super::sample(&mut input, [None, right(true)], &buttons);
         let cancel = Panel {
             buttons: vec![button("cancel")],
             ..Panel::default()
         };
-        assert_eq!(input.sample([None, right(false)], &cancel).1, None);
-        input.sample([None, right(true)], &cancel);
-        assert_eq!(input.sample([None, right(false)], &cancel).1, Some(0));
+        assert_eq!(
+            super::sample(&mut input, [None, right(false)], &cancel).1,
+            None
+        );
+        super::sample(&mut input, [None, right(true)], &cancel);
+        assert_eq!(
+            super::sample(&mut input, [None, right(false)], &cancel).1,
+            Some(0)
+        );
     }
 }

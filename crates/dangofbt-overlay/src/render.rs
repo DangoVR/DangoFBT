@@ -216,8 +216,20 @@ impl Renderer {
             })
             .transpose()?;
         let visual = panel.motion.map(Visual::prepare).transpose()?;
-        if matches!(visual, Some(Visual::Rig(_))) && self.guide.is_none() {
-            self.guide = Some(Guide::new(&self.device)?);
+        if matches!(visual, Some(Visual::Rig(_))) {
+            if self.guide.is_none() {
+                self.guide = Some(Guide::new(&self.device)?);
+            }
+        } else if self.guide.take().is_some() {
+            // SAFETY: Between draws, only the guide uses this context's pipeline bindings.
+            unsafe { self.context.ClearState() };
+        }
+        for frame in &mut self.frames {
+            if let Some((cached, _)) = &frame.picture
+                && !matches!(&visual, Some(Visual::Pose { pose, .. }) if pose == cached)
+            {
+                frame.picture = None;
+            }
         }
         Ok(Scene {
             text,

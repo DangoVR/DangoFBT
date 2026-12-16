@@ -1,8 +1,5 @@
-use dangofbt_overlay::Panel;
-
-use super::input::{Hand, Input, Matrix, TrackedPose};
-use super::{Geometry, OverlayTable, STANDING};
-use crate::pointer::{HEADROOM, HEIGHT, Ray, TEXT_LEFT, TOOL_BOTTOM, WIDTH, controls};
+use super::input::{Hand, Input, TrackedPose};
+use super::{Geometry, Hit, Matrix, OverlayTable, Ray, STANDING};
 
 #[derive(Default)]
 pub(super) struct Anchor {
@@ -46,7 +43,7 @@ impl Anchor {
         geometry: Geometry,
         api: &OverlayTable,
         handle: u64,
-        panel: &Panel,
+        hit: impl Fn([f32; 2]) -> Hit,
     ) -> Option<[Option<Ray>; 2]> {
         let Some(head) = head.matrix() else {
             self.cancel_drag();
@@ -56,7 +53,7 @@ impl Anchor {
             self.cancel_drag();
             return None;
         };
-        Some(self.update(head, geometry, hands, panel, |pose| {
+        Some(self.update(head, geometry, hands, hit, |pose| {
             // SAFETY: The live overlay owns the handle. OpenVR borrows one HmdMatrix34_t.
             unsafe { (api.set_absolute)(handle, STANDING, pose) == 0 }
         }))
@@ -67,7 +64,7 @@ impl Anchor {
         head: &Matrix,
         geometry: Geometry,
         hands: [Option<Hand>; 2],
-        panel: &Panel,
+        hit: impl Fn([f32; 2]) -> Hit,
         mut place: impl FnMut(&Matrix) -> bool,
     ) -> [Option<Ray>; 2] {
         let mut pose = self.pose.unwrap_or_else(|| geometry.pose(head));
@@ -96,9 +93,9 @@ impl Anchor {
                     && hand.down
                     && hand.changed
                     && let Some(point) = rays[i].and_then(|ray| ray.point)
-                    && title_hit(panel, point)
+                    && hit(point) == Hit::Drag
                     && !rays[1 - i].is_some_and(|ray| {
-                        ray.down && ray.point.is_some_and(|point| button_hit(panel, point))
+                        ray.down && ray.point.is_some_and(|point| hit(point) == Hit::Control)
                     })
                 {
                     self.drag = Some(Drag {
@@ -116,30 +113,6 @@ impl Anchor {
         self.released = rays.map(|ray| ray.is_some_and(|ray| !ray.down));
         rays
     }
-}
-
-fn button_hit(panel: &Panel, [u, v]: [f32; 2]) -> bool {
-    controls(panel).any(|(_, [left, top, right, bottom])| {
-        (left..right).contains(&(u * WIDTH as f32)) && (top..bottom).contains(&(v * HEIGHT as f32))
-    })
-}
-
-fn title_hit(panel: &Panel, [u, v]: [f32; 2]) -> bool {
-    let left = if panel.motion.is_some() {
-        TEXT_LEFT
-    } else {
-        320.0
-    };
-    let band = if panel.menu.is_some() {
-        30.0..234.0
-    } else if panel.motion.is_some() || !panel.tools.is_empty() {
-        TOOL_BOTTOM + 32.0..510.0
-    } else {
-        HEADROOM as f32..640.0
-    };
-    (left..1280.0).contains(&(u * WIDTH as f32))
-        && band.contains(&(v * HEIGHT as f32))
-        && !button_hit(panel, [u, v])
 }
 
 fn compose(a: &Matrix, b: &Matrix) -> Matrix {
@@ -160,8 +133,6 @@ fn inverse(m: &Matrix) -> Matrix {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pointer::Pointer;
-    use dangofbt_overlay::Button;
 
     const HEAD: Matrix = [
         [1.0, 0.0, 0.0, 1.0],
@@ -195,15 +166,20 @@ mod tests {
                 [0.0, 1.0, 0.0, 1.7],
                 [-1.0, 0.0, 0.0, 2.0],
             ];
-            let panel = Panel::default();
             let mut poses = Vec::new();
             let mut sample = |head: &Matrix, tip, down| {
                 let mut hands = [None; 2];
                 hands[owner] = hand(tip, down);
-                let rays = anchor.update(head, PANEL, hands, &panel, |pose| {
-                    poses.push(*pose);
-                    true
-                });
+                let rays = anchor.update(
+                    head,
+                    PANEL,
+                    hands,
+                    |_| Hit::Drag,
+                    |pose| {
+                        poses.push(*pose);
+                        true
+                    },
+                );
                 let [u, v] = rays[owner].unwrap().point.unwrap();
                 assert!((u - 0.625).abs() < 0.001 && (v - 0.5).abs() < 0.001);
             };
@@ -226,22 +202,21 @@ mod tests {
     #[test]
     fn loss_cancels_capture_without_handing_it_to_a_held_trigger() {
         let mut anchor = Anchor::default();
-        let panel = Panel::default();
         let up = hand(HEAD, false);
         let down = hand(HEAD, true);
         let mut moved = HEAD;
         moved[0][3] += 0.4;
         let held = hand(moved, true);
         let reject = |_: &Matrix| -> bool { panic!("unexpected move") };
-        anchor.update(&HEAD, PANEL, [up, up], &panel, reject);
+        anchor.update(&HEAD, PANEL, [up, up], |_| Hit::Drag, reject);
         anchor.set_enabled(true);
-        anchor.update(&HEAD, PANEL, [down, down], &panel, |_| true);
-        anchor.update(&HEAD, PANEL, [held, held], &panel, reject);
-        anchor.update(&HEAD, PANEL, [up, up], &panel, reject);
-        anchor.update(&HEAD, PANEL, [down, down], &panel, reject);
-        anchor.update(&HEAD, PANEL, [None, held], &panel, reject);
-        anchor.update(&HEAD, PANEL, [down, down], &panel, reject);
-        let rays = anchor.update(&moved, PANEL, [held, held], &panel, reject);
+        anchor.update(&HEAD, PANEL, [down, down], |_| Hit::Drag, |_| true);
+        anchor.update(&HEAD, PANEL, [held, held], |_| Hit::Drag, reject);
+        anchor.update(&HEAD, PANEL, [up, up], |_| Hit::Drag, reject);
+        anchor.update(&HEAD, PANEL, [down, down], |_| Hit::Drag, reject);
+        anchor.update(&HEAD, PANEL, [None, held], |_| Hit::Drag, reject);
+        anchor.update(&HEAD, PANEL, [down, down], |_| Hit::Drag, reject);
+        let rays = anchor.update(&moved, PANEL, [held, held], |_| Hit::Drag, reject);
         let [u, v] = rays[0].unwrap().point.unwrap();
         assert!((u - 0.75).abs() < 0.001 && (v - 0.5).abs() < 0.001);
     }
@@ -250,49 +225,52 @@ mod tests {
     fn picking_uses_only_accepted_poses() {
         let mut anchor = Anchor::default();
         anchor.set_enabled(true);
-        let panel = Panel::default();
         let hands = [None, hand(HEAD, false)];
-        anchor.update(&HEAD, PANEL, hands, &panel, |_| false);
+        anchor.update(&HEAD, PANEL, hands, |_| Hit::Drag, |_| false);
         assert!(!anchor.pinned());
-        anchor.update(&HEAD, PANEL, hands, &panel, |_| true);
-        anchor.update(&HEAD, PANEL, [None, hand(HEAD, true)], &panel, |_| true);
+        anchor.update(&HEAD, PANEL, hands, |_| Hit::Drag, |_| true);
+        anchor.update(
+            &HEAD,
+            PANEL,
+            [None, hand(HEAD, true)],
+            |_| Hit::Drag,
+            |_| true,
+        );
         let mut moved = HEAD;
         moved[0][3] += 1.0;
-        let rays = anchor.update(&HEAD, PANEL, [None, hand(moved, true)], &panel, |_| false);
+        let rays = anchor.update(
+            &HEAD,
+            PANEL,
+            [None, hand(moved, true)],
+            |_| Hit::Drag,
+            |_| false,
+        );
         assert!(rays[1].unwrap().point.is_none());
         anchor.cancel_drag();
-        let rays = anchor.update(&moved, PANEL, hands, &panel, |_| false);
+        let rays = anchor.update(&moved, PANEL, hands, |_| Hit::Drag, |_| false);
         assert_eq!(rays[1].unwrap().point, Some([0.5, 0.5]));
         anchor.reset();
-        let rays = anchor.update(&moved, PANEL, hands, &panel, |_| true);
+        let rays = anchor.update(&moved, PANEL, hands, |_| Hit::Drag, |_| true);
         assert!(anchor.pinned());
         assert!(rays[1].unwrap().point.is_none());
     }
 
     #[test]
     fn simultaneous_button_press_wins_over_a_title_grab() {
-        let panel = Panel {
-            buttons: vec![Button {
-                action: "exit".into(),
-                label: "Exit".into(),
-            }],
-            ..Panel::default()
-        };
         let mut anchor = Anchor::default();
         anchor.set_enabled(true);
-        let mut pointer = Pointer::default();
         let mut button = HEAD;
         button[1][3] -= 0.34;
+        let hit = |[_, v]: [f32; 2]| if v > 0.8 { Hit::Control } else { Hit::Drag };
         let mut sample = |title, down| {
             let hands = [hand(title, down), hand(button, down)];
-            let rays = anchor.update(&HEAD, PANEL, hands, &panel, |_| true);
-            pointer.sample(rays, &panel)
+            anchor.update(&HEAD, PANEL, hands, hit, |_| true)
         };
         sample(HEAD, false);
-        assert!(sample(HEAD, true).0.pressed);
+        assert!(sample(HEAD, true)[1].unwrap().down);
         let mut moved = HEAD;
         moved[0][3] += 0.5;
-        assert!(sample(moved, true).0.pressed);
-        assert_eq!(sample(moved, false).1, Some(0));
+        assert!(sample(moved, true)[1].unwrap().down);
+        assert!(!sample(moved, false)[1].unwrap().down);
     }
 }

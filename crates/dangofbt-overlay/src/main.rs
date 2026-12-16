@@ -8,12 +8,12 @@ mod feed;
 mod guide;
 #[cfg(target_os = "linux")]
 mod linux_render;
-#[cfg(any(windows, target_os = "linux"))]
-mod openvr;
 #[cfg(any(windows, target_os = "linux", test))]
 mod pointer;
 #[cfg(windows)]
 mod render;
+#[cfg(any(windows, target_os = "linux"))]
+mod steamvr;
 #[cfg(target_os = "linux")]
 use linux_render as render;
 
@@ -30,15 +30,27 @@ use dangofbt_overlay::{Click, Prompt, Surface, Update};
 use dangofbt_overlay::{Motion, Panel, SystemEvent};
 
 #[cfg(any(windows, target_os = "linux", test))]
-fn phase(motion: Option<Motion>, elapsed: Duration, animate: bool) -> f32 {
+fn playback(motion: Option<Motion>, elapsed: Duration, animate: bool) -> Option<f32> {
     if !animate
         || matches!(motion, None | Some(Motion::Stand | Motion::Height(_)))
         || elapsed >= Duration::from_millis(4800)
     {
-        return 0.5;
+        return None;
     }
-    // The desktop plays one 4.8 s example, then holds the representative pose.
-    (elapsed.as_secs_f32() * 30.0).floor() / 144.0
+    Some((elapsed.as_secs_f32() * 30.0).floor() / 144.0)
+}
+
+#[cfg(any(windows, target_os = "linux", test))]
+fn panel_visible(panel: &Panel, tab_open: bool, dashboard_visible: bool) -> bool {
+    if panel.surface == dangofbt_overlay::Surface::Dashboard {
+        // The host publishes an empty dashboard panel between sessions.
+        tab_open
+            && (!panel.prompt.title.is_empty()
+                || panel.controls().next().is_some()
+                || panel.motion.is_some())
+    } else {
+        !dashboard_visible
+    }
 }
 
 #[cfg(windows)]
@@ -96,13 +108,20 @@ fn send(event: &impl serde::Serialize) -> Result<(), String> {
 }
 
 #[cfg(any(windows, target_os = "linux"))]
+struct Canvas {
+    renderer: render::Renderer,
+    scene: render::Scene,
+    slot: usize,
+}
+
+#[cfg(any(windows, target_os = "linux"))]
 fn present(
     mut update: Update,
     live: Option<feed::Subscription>,
     centered: bool,
     dashboard: bool,
 ) -> Result<(), String> {
-    let mut overlay = openvr::Overlay::connect(
+    let mut overlay = steamvr::connect(
         centered || update.panel.surface == Surface::Centered,
         update.panel.placement,
         dashboard,
@@ -111,10 +130,9 @@ fn present(
     let adapter = overlay.adapter_index()?;
     #[cfg(target_os = "linux")]
     let adapter = 0;
-    let mut renderer = render::Renderer::new(adapter)?;
+    let mut canvas: Option<Canvas> = None;
     let mut tab_open = false;
     let mut unavailable = update.panel.surface != Surface::Dashboard && !overlay.has_input();
-    let mut scene = renderer.prepare(&visible_panel(&update.panel, unavailable))?;
     let mut started = Instant::now();
     let mut last_input = started;
     let timeout = if update.panel.controls().next().is_none() {
@@ -127,24 +145,29 @@ fn present(
     #[cfg(target_os = "linux")]
     let autoplay = true;
     let mut animate = autoplay;
-    let mut slot = 0;
-    let mut pointer = pointer::Pointer::default();
+    let mut pointer = openvr_overlay::Pointer::default();
     let mut previous = None;
     let mut focus_cancel_sent = false;
     let mut hovered = None;
     while !overlay.quit_requested() {
         let now = Instant::now();
-        let toggle = overlay.menu_pressed();
-        let open = overlay.dashboard_open();
-        let mouse = overlay.dashboard_ray();
-        if let Some(event) = dashboard_event(tab_open, open, overlay.dashboard_visible()) {
+        let toggle =
+            (dashboard || update.panel.controls().next().is_some()) && overlay.poll_input();
+        let visible = dashboard && overlay.dashboard_visible();
+        let open = visible && overlay.dashboard_active();
+        let mouse = if visible || tab_open {
+            overlay.dashboard_ray(open)
+        } else {
+            None
+        };
+        if let Some(event) = dashboard_event(tab_open, open, visible) {
             tab_open = open;
-            pointer = pointer::Pointer::default();
+            pointer = openvr_overlay::Pointer::default();
             hovered = None;
             previous = None;
             send(&event)?;
         }
-        if dashboard && toggle && !overlay.dashboard_visible() {
+        if dashboard && toggle && !visible {
             send(&SystemEvent::ToggleMenu)?;
         }
         if let Some(feed) = &live {
@@ -163,7 +186,7 @@ fn present(
                     || next.panel.surface != update.panel.surface
                     || next.panel.menu.is_some() != update.panel.menu.is_some()
                 {
-                    pointer = pointer::Pointer::default();
+                    pointer = openvr_overlay::Pointer::default();
                     hovered = None;
                 }
                 if next.panel.motion != update.panel.motion {
@@ -176,14 +199,19 @@ fn present(
                     last_input = now;
                     unavailable = next.panel.surface != Surface::Dashboard && !overlay.has_input();
                 }
-                if next.panel.surface != Surface::Dashboard {
+                if next.panel.surface != Surface::Dashboard
+                    && (next.panel.placement != update.panel.placement
+                        || next.panel.surface != update.panel.surface)
+                {
                     overlay.place(
-                        next.panel.placement,
-                        centered || next.panel.surface == Surface::Centered,
+                        steamvr::geometry(
+                            centered || next.panel.surface == Surface::Centered,
+                            next.panel.placement,
+                        ),
+                        next.panel.placement.pinned,
                     )?;
                 }
                 update = next;
-                scene = renderer.prepare(&visible_panel(&update.panel, unavailable))?;
                 focus_cancel_sent = false;
             }
         } else if now.duration_since(started) >= Duration::from_secs(timeout) {
@@ -191,8 +219,26 @@ fn present(
         }
         let panel = &update.panel;
         let in_tab = dashboard && panel.surface == Surface::Dashboard;
-        if in_tab && !tab_open {
-            std::thread::park_timeout(Duration::from_millis(50));
+        if dashboard && !panel_visible(panel, tab_open, visible) {
+            if canvas.is_some() {
+                overlay.hide();
+                canvas = None;
+                previous = None;
+                pointer = openvr_overlay::Pointer::default();
+                hovered = None;
+            }
+            if !in_tab
+                && !focus_cancel_sent
+                && let Some(action) = panel.cancel_on_blur.as_ref()
+            {
+                send(&Click {
+                    attempt: update.attempt,
+                    revision: update.revision,
+                    action,
+                })?;
+                focus_cancel_sent = true;
+            }
+            std::thread::park_timeout(Duration::from_millis(80));
             continue;
         }
         let interactive = panel.controls().next().is_some();
@@ -201,7 +247,7 @@ fn present(
             let rays = if in_tab {
                 Some([mouse, None])
             } else {
-                overlay.pointers(panel)
+                overlay.pointers(|uv| pointer::hit(panel, uv))
             };
             let hands = rays.unwrap_or_default();
             if hands.iter().any(Option::is_some) {
@@ -212,10 +258,9 @@ fn present(
                     || now.duration_since(last_input) >= Duration::from_millis(500));
             if missing != unavailable {
                 unavailable = missing;
-                pointer = pointer::Pointer::default();
-                scene = renderer.prepare(&visible_panel(panel, unavailable))?;
+                pointer = openvr_overlay::Pointer::default();
             }
-            let (tips, click) = pointer.sample(hands, panel);
+            let (tips, click) = pointer::sample(&mut pointer, hands, panel);
             cursor = tips;
             if in_tab {
                 // SteamVR already draws the pointing ray and its tip.
@@ -260,14 +305,34 @@ fn present(
                 }
             }
         }
-        let pose = phase(
-            update.panel.motion,
+        let playing = playback(
+            panel.motion,
             now.saturating_duration_since(started),
             animate,
         );
+        let pose = playing.unwrap_or(0.5);
         let frame = (update.revision, pose, cursor, unavailable);
         if previous != Some(frame) {
-            let texture = renderer.draw(&scene, slot, pose, cursor)?;
+            let view = match &mut canvas {
+                None => {
+                    let mut renderer = render::Renderer::new(adapter)?;
+                    let scene = renderer.prepare(&visible_panel(panel, unavailable))?;
+                    canvas.insert(Canvas {
+                        renderer,
+                        scene,
+                        slot: 0,
+                    })
+                }
+                Some(view) => {
+                    if previous.is_none_or(|(revision, _, _, hint)| {
+                        revision != update.revision || hint != unavailable
+                    }) {
+                        view.scene = view.renderer.prepare(&visible_panel(panel, unavailable))?;
+                    }
+                    view
+                }
+            };
+            let texture = view.renderer.draw(&view.scene, view.slot, pose, cursor)?;
             // Device, model or font initialization can outlast a cue or cancellation.
             if let Some(feed) = &live {
                 let guard = feed.lock().expect("overlay input lock");
@@ -280,13 +345,15 @@ fn present(
                 }
             }
             overlay.submit(texture, in_tab)?;
-            slot = (slot + 1) % 3;
+            view.slot = (view.slot + 1) % 3;
             previous = Some(frame);
         }
-        let poll = if !interactive && update.panel.motion.is_none() {
-            100
-        } else {
+        let poll = if interactive {
             16
+        } else if playing.is_some() {
+            33
+        } else {
+            100
         };
         std::thread::park_timeout(Duration::from_millis(poll).saturating_sub(now.elapsed()));
     }
@@ -296,6 +363,8 @@ fn present(
 #[cfg(any(windows, target_os = "linux"))]
 fn run() -> Result<(), String> {
     use std::ffi::OsString;
+    #[cfg(target_os = "linux")]
+    render::register_fonts()?;
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let centered = args.first().is_some_and(|arg| arg == "--centered");
     let dashboard = args.first().is_some_and(|arg| arg == "--dashboard");
@@ -409,10 +478,26 @@ mod tests {
     fn guide_plays_once_and_restores_the_key_pose() {
         let step = Some(Motion::Step);
         let early = Duration::from_millis(1200);
-        assert_eq!(phase(step, early, true), 0.25);
-        assert_eq!(phase(step, early, false), 0.5);
-        assert_eq!(phase(Some(Motion::Stand), early, true), 0.5);
-        assert_eq!(phase(step, Duration::from_millis(4800), true), 0.5);
-        assert_eq!(phase(step, Duration::from_secs(7), true), 0.5);
+        assert_eq!(playback(step, early, true), Some(0.25));
+        assert_eq!(playback(step, early, false), None);
+        assert_eq!(playback(Some(Motion::Stand), early, true), None);
+        assert_eq!(playback(step, Duration::from_millis(4800), true), None);
+        assert_eq!(playback(step, Duration::from_secs(7), true), None);
+    }
+
+    #[test]
+    fn standby_and_other_tabs_never_present_the_previous_panel() {
+        let mut panel = Panel {
+            surface: dangofbt_overlay::Surface::Dashboard,
+            ..Panel::default()
+        };
+        assert!(!panel_visible(&panel, true, true));
+        panel.prompt.title = "Reset".into();
+        assert!(panel_visible(&panel, true, true));
+        assert!(!panel_visible(&panel, false, true));
+        assert!(!panel_visible(&panel, false, false));
+        panel.surface = dangofbt_overlay::Surface::Centered;
+        assert!(!panel_visible(&panel, false, true));
+        assert!(panel_visible(&panel, false, false));
     }
 }

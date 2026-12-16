@@ -13,6 +13,8 @@ mod guide;
 mod tests;
 mod text;
 
+pub(super) use text::register_fonts;
+
 const PRIMARY: u32 = 0x36d9d9;
 const INK: u32 = 0xfff9f2;
 const BUTTON: u32 = 0x39414a;
@@ -38,7 +40,6 @@ fn surface() -> Result<ImageSurface, cairo::Error> {
 
 impl Renderer {
     pub(super) fn new(_adapter: u32) -> Result<Self, String> {
-        text::register_fonts()?;
         let frame = surface().map_err(|e| e.to_string())?;
         Ok(Self {
             frame: Some(frame.take_data().map_err(|e| e.to_string())?),
@@ -47,7 +48,11 @@ impl Renderer {
     }
 
     pub(super) fn prepare(&mut self, panel: &Panel) -> Result<Scene, String> {
-        Scene::prepare(panel).map_err(|e| format!("prepare VR panel: {e}"))
+        let scene = Scene::prepare(panel).map_err(|e| format!("prepare VR panel: {e}"))?;
+        if scene.motion.is_none() {
+            self.guide = None;
+        }
+        Ok(scene)
     }
 
     pub(super) fn draw(

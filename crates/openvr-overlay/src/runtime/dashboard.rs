@@ -1,10 +1,7 @@
 use std::ffi::CString;
 use std::mem::{offset_of, size_of};
-use std::path::Path;
 
-use super::{Event, HEIGHT, IS_PREMULTIPLIED, OverlayTable, Ray, WIDTH, check};
-
-const KEY: &std::ffi::CStr = c"dev.dangovr.dangofbt.dashboard";
+use super::{DashboardConfig, Event, IS_PREMULTIPLIED, OverlayTable, Ray, Submitted, check};
 
 #[repr(C)]
 pub(super) struct Applications {
@@ -14,16 +11,16 @@ pub(super) struct Applications {
 }
 
 impl Applications {
-    pub(super) fn identify(&self, manifest: &Path) -> Result<(), String> {
-        let path =
-            CString::new(manifest.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
+    pub(super) fn identify(&self, config: &DashboardConfig<'_>) -> Result<(), String> {
+        let path = CString::new(config.manifest.to_string_lossy().as_bytes())
+            .map_err(|e| e.to_string())?;
         // SAFETY: SteamVR borrows each C string only for this call. Registration ends with the session.
         unsafe {
             let error = (self.add_manifest)(path.as_ptr(), true);
             if error != 0 {
                 return Err(format!("OpenVR AddApplicationManifest failed ({error})"));
             }
-            let error = (self.identify)(std::process::id(), KEY.as_ptr());
+            let error = (self.identify)(std::process::id(), config.key.as_ptr());
             if error != 0 {
                 return Err(format!("OpenVR IdentifyApplication failed ({error})"));
             }
@@ -33,7 +30,6 @@ impl Applications {
 }
 
 const INPUT_MOUSE: i32 = 1;
-const MOUSE_SCALE: [f32; 2] = [WIDTH as f32, HEIGHT as f32];
 const LEFT_BUTTON: u32 = 1;
 const MOUSE_MOVE: u32 = 300;
 const MOUSE_DOWN: u32 = 301;
@@ -65,13 +61,18 @@ const _: () = {
 pub(super) struct Dashboard {
     pub(super) main: u64,
     thumbnail: u64,
-    #[cfg(windows)]
-    pub(super) submitted: Option<super::ID3D11Texture2D>,
+    pub(super) submitted: Option<Submitted>,
+    scale: [f32; 2],
     mouse: Mouse,
 }
 
 impl Dashboard {
-    pub(super) fn create(api: &OverlayTable, icon: &Path) -> Result<Self, String> {
+    pub(super) fn create(
+        api: &OverlayTable,
+        config: DashboardConfig<'_>,
+        pixels: [u32; 2],
+    ) -> Result<Self, String> {
+        let icon = config.icon;
         let path = CString::new(icon.to_string_lossy().as_bytes())
             .map_err(|error| format!("dashboard icon path: {error}"))?;
         let mut main = 0;
@@ -79,8 +80,8 @@ impl Dashboard {
         // SAFETY: OpenVR borrows both strings and writes two distinct handles.
         check("CreateDashboardOverlay", unsafe {
             (api.create_dashboard)(
-                KEY.as_ptr(),
-                c"DangoFBT".as_ptr(),
+                config.key.as_ptr(),
+                config.name.as_ptr(),
                 &mut main,
                 &mut thumbnail,
             )
@@ -88,8 +89,8 @@ impl Dashboard {
         let tab = Self {
             main,
             thumbnail,
-            #[cfg(windows)]
             submitted: None,
+            scale: pixels.map(|side| side as f32),
             mouse: Mouse::default(),
         };
         if let Err(error) = tab.configure(api) {
@@ -100,7 +101,7 @@ impl Dashboard {
         if let Err(error) = check("SetOverlayFromFile", unsafe {
             (api.set_from_file)(thumbnail, path.as_ptr())
         }) {
-            eprintln!("DangoFBT dashboard icon {}: {error}", icon.display());
+            eprintln!("OpenVR dashboard icon {}: {error}", icon.display());
         }
         Ok(tab)
     }
@@ -119,7 +120,7 @@ impl Dashboard {
             )?;
             check(
                 "SetOverlayMouseScale",
-                (api.set_mouse_scale)(self.main, &MOUSE_SCALE),
+                (api.set_mouse_scale)(self.main, &self.scale),
             )
         }
     }
@@ -127,7 +128,6 @@ impl Dashboard {
     pub(super) fn destroy(&self, api: &OverlayTable) {
         // SAFETY: The handles and any submitted texture outlive these calls.
         unsafe {
-            (api.clear_texture)(self.main);
             (api.destroy)(self.thumbnail);
             (api.destroy)(self.main);
         }
@@ -142,7 +142,7 @@ impl Dashboard {
             };
             ready.then_some(event)
         });
-        self.mouse.sample(open, events)
+        self.mouse.sample(open, self.scale, events)
     }
 }
 
@@ -156,7 +156,12 @@ enum Mouse {
 }
 
 impl Mouse {
-    fn sample(&mut self, open: bool, events: impl Iterator<Item = Event>) -> Option<Ray> {
+    fn sample(
+        &mut self,
+        open: bool,
+        scale: [f32; 2],
+        events: impl Iterator<Item = Event>,
+    ) -> Option<Ray> {
         if !open {
             *self = Self::Away;
             events.for_each(drop);
@@ -170,12 +175,7 @@ impl Mouse {
             // Leave later edges in OpenVR's queue so a fast down/up spans two samples.
             for event in events {
                 let mouse = event.data;
-                let point = || {
-                    [
-                        mouse.x / MOUSE_SCALE[0],
-                        (MOUSE_SCALE[1] - mouse.y) / MOUSE_SCALE[1],
-                    ]
-                };
+                let point = || [mouse.x / scale[0], (scale[1] - mouse.y) / scale[1]];
                 match event.kind {
                     FOCUS_LEAVE
                     | OVERLAY_HIDDEN
@@ -223,12 +223,14 @@ impl Mouse {
 mod tests {
     use super::*;
 
+    const SCALE: [f32; 2] = [800.0, 600.0];
+
     fn event(kind: u32) -> Event {
         Event {
             kind,
             data: EventData {
-                x: WIDTH as f32 * 0.25,
-                y: HEIGHT as f32 * 0.75,
+                x: SCALE[0] * 0.25,
+                y: SCALE[1] * 0.75,
                 button: LEFT_BUTTON,
                 ..Default::default()
             },
@@ -241,7 +243,7 @@ mod tests {
         let mut mouse = Mouse::default();
         let mut events = [event(MOUSE_MOVE)].into_iter();
         for _ in 0..2 {
-            let ray = mouse.sample(true, &mut events).unwrap();
+            let ray = mouse.sample(true, SCALE, &mut events).unwrap();
             assert_eq!(ray.point, Some([0.25, 0.25]));
             assert!(!ray.down);
         }
@@ -252,7 +254,7 @@ mod tests {
         let mut mouse = Mouse::default();
         let mut events = [event(MOUSE_MOVE), event(MOUSE_DOWN), event(MOUSE_UP)].into_iter();
         for down in [false, true, false, false] {
-            assert_eq!(mouse.sample(true, &mut events).unwrap().down, down);
+            assert_eq!(mouse.sample(true, SCALE, &mut events).unwrap().down, down);
         }
     }
 
@@ -266,18 +268,18 @@ mod tests {
             event(MOUSE_MOVE),
         ]
         .into_iter();
-        assert!(!mouse.sample(true, &mut events).unwrap().down);
-        assert!(mouse.sample(true, &mut events).unwrap().down);
-        assert!(mouse.sample(true, &mut events).is_none());
-        assert!(!mouse.sample(true, &mut events).unwrap().down);
+        assert!(!mouse.sample(true, SCALE, &mut events).unwrap().down);
+        assert!(mouse.sample(true, SCALE, &mut events).unwrap().down);
+        assert!(mouse.sample(true, SCALE, &mut events).is_none());
+        assert!(!mouse.sample(true, SCALE, &mut events).unwrap().down);
     }
 
     #[test]
     fn closing_tab_discards_pending_press_and_queued_events() {
         let mut mouse = Mouse::default();
         let mut events = [event(MOUSE_DOWN), event(MOUSE_UP), event(MOUSE_MOVE)].into_iter();
-        assert!(!mouse.sample(true, &mut events).unwrap().down);
-        assert!(mouse.sample(false, &mut events).is_none());
-        assert!(mouse.sample(true, &mut events).is_none());
+        assert!(!mouse.sample(true, SCALE, &mut events).unwrap().down);
+        assert!(mouse.sample(false, SCALE, &mut events).is_none());
+        assert!(mouse.sample(true, SCALE, &mut events).is_none());
     }
 }
