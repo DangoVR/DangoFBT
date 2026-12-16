@@ -8,15 +8,22 @@ use std::time::Duration;
 use dangofbt_protocol::ipc::{self, FrameDecoder};
 use dangofbt_protocol::{DESKTOP_IPC_SOCKET_NAME, SLIMEVR_COMPAT_IPC_SOCKET_NAME};
 
+fn explicit_socket_dir() -> Option<PathBuf> {
+    std::env::var_os("DANGOFBT_SOCKET_DIR")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("SLIMEVR_SOCKET_DIR").filter(|v| !v.is_empty()))
+        .map(PathBuf::from)
+}
+
 /// Returns candidate desktop IPC socket paths in connection priority order
 /// (primary `DangoFBTRpc` paths first, then compatibility `SlimeVRRpc` paths).
 #[must_use]
 pub fn candidate_socket_paths() -> Vec<PathBuf> {
-    if let Some(dir) = std::env::var_os("DANGOFBT_SOCKET_DIR")
-        .filter(|v| !v.is_empty())
-        .or_else(|| std::env::var_os("SLIMEVR_SOCKET_DIR").filter(|v| !v.is_empty()))
-    {
-        let dir = PathBuf::from(dir);
+    socket_paths(explicit_socket_dir().as_deref())
+}
+
+fn socket_paths(directory: Option<&Path>) -> Vec<PathBuf> {
+    if let Some(dir) = directory {
         return vec![
             dir.join(DESKTOP_IPC_SOCKET_NAME),
             dir.join(SLIMEVR_COMPAT_IPC_SOCKET_NAME),
@@ -59,6 +66,18 @@ pub fn candidate_socket_paths() -> Vec<PathBuf> {
             for config in [".config/openvr", "config/openvr"] {
                 push_unique(steam.join(config).join(DESKTOP_IPC_SOCKET_NAME));
             }
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(dir) = &data_home {
+            push_unique(
+                dir.join("dev.slimevr.SlimeVR")
+                    .join(DESKTOP_IPC_SOCKET_NAME),
+            );
+        } else if let Some(home) = &home {
+            push_unique(
+                home.join(".local/share/dev.slimevr.SlimeVR")
+                    .join(DESKTOP_IPC_SOCKET_NAME),
+            );
         }
         push_unique(temp_dir.join(DESKTOP_IPC_SOCKET_NAME));
 
@@ -147,6 +166,47 @@ pub fn candidate_socket_paths() -> Vec<PathBuf> {
     paths
 }
 
+pub(crate) fn connect_any(
+    override_path: Option<&Path>,
+) -> Option<(IpcReader, IpcWriter, Option<PathBuf>)> {
+    if let Some(path) = override_path {
+        let (reader, writer) = IpcReader::connect(path).ok()?;
+        return Some((reader, writer, Some(path.to_owned())));
+    }
+    let dir = explicit_socket_dir();
+    connect_candidates(
+        socket_paths(dir.as_deref()),
+        #[cfg(target_os = "linux")]
+        if dir.is_none() {
+            ipc::abstract_socket_addr(rustix::process::geteuid().as_raw()).ok()
+        } else {
+            None
+        },
+    )
+}
+
+fn connect_candidates(
+    paths: Vec<PathBuf>,
+    #[cfg(target_os = "linux")] mut abstract_addr: Option<std::os::unix::net::SocketAddr>,
+) -> Option<(IpcReader, IpcWriter, Option<PathBuf>)> {
+    for path in paths {
+        #[cfg(target_os = "linux")]
+        if path.file_name() == Some(SLIMEVR_COMPAT_IPC_SOCKET_NAME.as_ref())
+            && let Some(addr) = abstract_addr.take()
+            && let Ok(stream) = std::os::unix::net::UnixStream::connect_addr(&addr)
+            && rustix::net::sockopt::socket_peercred(&stream)
+                .is_ok_and(|cred| cred.uid == rustix::process::geteuid())
+        {
+            let (reader, writer) = IpcReader::from_socket(PlatformSocket(stream));
+            return Some((reader, writer, None));
+        }
+        if let Ok((reader, writer)) = IpcReader::connect(&path) {
+            return Some((reader, writer, Some(path)));
+        }
+    }
+    None
+}
+
 /// Shared write + shutdown handle for an active desktop IPC connection.
 #[derive(Debug, Clone)]
 pub struct IpcWriter {
@@ -188,7 +248,11 @@ pub struct IpcReader {
 impl IpcReader {
     /// Connects to `path` and returns `(reader, writer)`.
     pub fn connect(path: &Path) -> Result<(Self, IpcWriter), String> {
-        let sock = Arc::new(PlatformSocket::connect(path)?);
+        Ok(Self::from_socket(PlatformSocket::connect(path)?))
+    }
+
+    fn from_socket(socket: PlatformSocket) -> (Self, IpcWriter) {
+        let sock = Arc::new(socket);
         let _ = sock.set_read_timeout(Some(Duration::from_millis(50)));
         let writer = IpcWriter {
             inner: Arc::clone(&sock),
@@ -199,7 +263,7 @@ impl IpcReader {
             decoder: FrameDecoder::new(),
             read_buf: [0u8; 8192],
         };
-        Ok((reader, writer))
+        (reader, writer)
     }
 
     /// Reads available bytes (up to the 50 ms socket timeout) and invokes `on_frame` for
@@ -447,6 +511,54 @@ mod windows_unix_socket {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn abstract_ipc_follows_primary_files_and_precedes_compat_unless_overridden() {
+        use std::io::{Read, Write};
+        use std::os::linux::net::SocketAddrExt;
+        use std::os::unix::net::{SocketAddr, UnixListener};
+
+        let dir = std::env::temp_dir().join(format!("dango-driver-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let addr =
+            SocketAddr::from_abstract_name(format!("dango-driver-test-{}", std::process::id()))
+                .unwrap();
+        let abstract_listener = UnixListener::bind_addr(&addr).unwrap();
+        abstract_listener.set_nonblocking(true).unwrap();
+        let primary = dir.join(DESKTOP_IPC_SOCKET_NAME);
+        let compat = dir.join(SLIMEVR_COMPAT_IPC_SOCKET_NAME);
+        let primary_listener = UnixListener::bind(&primary).unwrap();
+        let compat_listener = UnixListener::bind(&compat).unwrap();
+        let paths = || socket_paths(Some(&dir));
+        let (_, _, selected) = connect_candidates(paths(), Some(addr.clone())).unwrap();
+        assert_eq!(selected.as_ref(), Some(&primary));
+        drop(primary_listener);
+        std::fs::remove_file(&primary).unwrap();
+        assert!(connect_any(Some(&primary)).is_none());
+        let (_, _, selected) = connect_candidates(paths(), None).unwrap();
+        assert_eq!(selected.as_ref(), Some(&compat));
+        assert_eq!(
+            abstract_listener.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+
+        let (mut reader, writer, selected) = connect_candidates(paths(), Some(addr)).unwrap();
+        assert!(selected.is_none());
+        let (mut server, _) = abstract_listener.accept().unwrap();
+        writer.send_bundle(b"abc").unwrap();
+        let mut data = [0; 7];
+        server.read_exact(&mut data).unwrap();
+        assert_eq!(&data, b"\x07\0\0\0abc");
+        server.write_all(b"\x07\0\0\0xyz").unwrap();
+        let mut reply = Vec::new();
+        reader
+            .poll_frames(|frame| reply.extend_from_slice(frame))
+            .unwrap();
+        assert_eq!(reply, b"xyz");
+        drop(compat_listener);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn candidate_socket_paths_prioritize_dangofbt_before_slimevr_compat() {

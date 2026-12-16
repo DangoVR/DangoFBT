@@ -16,6 +16,9 @@ crate-type = ["cdylib", "rlib"]
 dangofbt-domain = { workspace = true }
 dangofbt-protocol = { workspace = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["net", "process"] }
+
 [build-dependencies]
 cc = "1.12"
 

@@ -69,6 +69,27 @@ impl Drop for TempDir {
     }
 }
 
+fn run_in_isolated_ipc_dir(test: &str) -> bool {
+    const CHILD: &str = "DANGOFBT_HOST_IPC_TEST_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        return false;
+    }
+    let dir = TempDir::new();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--nocapture"])
+        .env(CHILD, "1")
+        .env("DANGOFBT_SOCKET_DIR", dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed;"),
+        "{test} failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    true
+}
+
 fn eventually<T>(description: &str, mut check: impl FnMut() -> Option<T>) -> T {
     let deadline = Instant::now() + TIMEOUT;
     loop {
@@ -736,34 +757,7 @@ fn desktop_ipc_dispatches_solarxr_and_closes_oversized_streams() {
         }
     }
 
-    // Override the desktop socket directory in a child, leaving both the
-    // user's live desktop socket and this process's environment alone.
-    const IPC_TEST_CHILD: &str = "DANGOFBT_HOST_IPC_TEST_CHILD";
-    if std::env::var_os(IPC_TEST_CHILD).is_none() {
-        let dir = TempDir::new();
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "desktop_ipc_dispatches_solarxr_and_closes_oversized_streams",
-                "--nocapture",
-            ])
-            .env(IPC_TEST_CHILD, "1")
-            .env(
-                if cfg!(windows) {
-                    "TEMP"
-                } else {
-                    "XDG_RUNTIME_DIR"
-                },
-                dir.path(),
-            )
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "desktop IPC test subprocess failed:\n{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-        );
+    if run_in_isolated_ipc_dir("desktop_ipc_dispatches_solarxr_and_closes_oversized_streams") {
         return;
     }
 
@@ -1577,32 +1571,9 @@ fn driver_ipc_filters_inactive_phantom_handl_suppresses_burst_accel_spikes_and_o
 {
     use dangofbt_protocol::ipc::{self, FrameDecoder};
 
-    const IPC_TEST_CHILD: &str = "DANGOFBT_HOST_DRIVER_IPC_TEST_CHILD";
-    if std::env::var_os(IPC_TEST_CHILD).is_none() {
-        let dir = TempDir::new();
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "driver_ipc_filters_inactive_phantom_handl_suppresses_burst_accel_spikes_and_omits_fake_voltage",
-                "--nocapture",
-            ])
-            .env(IPC_TEST_CHILD, "1")
-            .env(
-                if cfg!(windows) {
-                    "TEMP"
-                } else {
-                    "XDG_RUNTIME_DIR"
-                },
-                dir.path(),
-            )
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "driver IPC test subprocess failed:\n{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-        );
+    if run_in_isolated_ipc_dir(
+        "driver_ipc_filters_inactive_phantom_handl_suppresses_burst_accel_spikes_and_omits_fake_voltage",
+    ) {
         return;
     }
 
@@ -1863,6 +1834,12 @@ fn driver_receives_bone_routing_on_handshake_tracker_assignment_and_rpc_request(
 
     use dangofbt_protocol::ipc;
 
+    if run_in_isolated_ipc_dir(
+        "driver_receives_bone_routing_on_handshake_tracker_assignment_and_rpc_request",
+    ) {
+        return;
+    }
+
     let dir = TempDir::new();
     let server = RunningServer::start(HostOptions {
         enable_desktop_ipc: true,
@@ -2069,32 +2046,9 @@ fn desktop_ipc_processes_fire_and_forget_and_half_closed_solarxr_requests() {
 
     use dangofbt_protocol::ipc;
 
-    const IPC_FIRE_FORGET_CHILD: &str = "DANGOFBT_HOST_IPC_FIRE_FORGET_CHILD";
-    if std::env::var_os(IPC_FIRE_FORGET_CHILD).is_none() {
-        let dir = TempDir::new();
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "desktop_ipc_processes_fire_and_forget_and_half_closed_solarxr_requests",
-                "--nocapture",
-            ])
-            .env(IPC_FIRE_FORGET_CHILD, "1")
-            .env(
-                if cfg!(windows) {
-                    "TEMP"
-                } else {
-                    "XDG_RUNTIME_DIR"
-                },
-                dir.path(),
-            )
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "desktop IPC fire-and-forget test subprocess failed:\n{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-        );
+    if run_in_isolated_ipc_dir(
+        "desktop_ipc_processes_fire_and_forget_and_half_closed_solarxr_requests",
+    ) {
         return;
     }
 

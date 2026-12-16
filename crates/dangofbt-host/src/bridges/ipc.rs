@@ -156,7 +156,7 @@ pub(crate) fn is_ipc_compat_disabled() -> bool {
     std::env::var_os("DANGOFBT_DISABLE_SLIMEVR_IPC_COMPAT").is_some_and(|val| !val.is_empty())
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) fn has_explicit_socket_dir_env() -> bool {
     std::env::var_os("DANGOFBT_SOCKET_DIR").is_some_and(|dir| !dir.is_empty())
         || std::env::var_os("SLIMEVR_SOCKET_DIR").is_some_and(|dir| !dir.is_empty())
@@ -641,6 +641,8 @@ mod desktop_ipc {
         primary: BoundUnixListener,
         compat: Option<BoundUnixListener>,
         compat_error: Option<String>,
+        #[cfg(target_os = "linux")]
+        abstract_listener: Option<io::Result<UnixListener>>,
     }
 
     impl DesktopIpc {
@@ -650,12 +652,22 @@ mod desktop_ipc {
             Self::bind_paths(
                 primary_path,
                 (!is_ipc_compat_disabled()).then_some(compat_path),
+                #[cfg(target_os = "linux")]
+                if super::has_explicit_socket_dir_env() {
+                    None
+                } else {
+                    dangofbt_protocol::ipc::abstract_socket_addr(
+                        rustix::process::geteuid().as_raw(),
+                    )
+                    .ok()
+                },
             )
         }
 
         pub(crate) fn bind_paths(
             primary_path: PathBuf,
             compat_path: Option<PathBuf>,
+            #[cfg(target_os = "linux")] abstract_addr: Option<std::os::unix::net::SocketAddr>,
         ) -> io::Result<Self> {
             let primary = bind_unix_listener(primary_path)?;
             let (compat, compat_error) = match compat_path {
@@ -669,6 +681,12 @@ mod desktop_ipc {
                 primary,
                 compat,
                 compat_error,
+                #[cfg(target_os = "linux")]
+                abstract_listener: abstract_addr.map(|addr| {
+                    let listener = UnixListener::bind_addr(&addr)?;
+                    listener.set_nonblocking(true)?;
+                    Ok(listener)
+                }),
             })
         }
 
@@ -684,6 +702,36 @@ mod desktop_ipc {
             self.compat_error.as_deref()
         }
 
+        fn accept(&self) -> io::Result<UnixStream> {
+            match self.primary.listener.accept() {
+                Ok((stream, _)) => {
+                    stream.set_nonblocking(true)?;
+                    return Ok(stream);
+                }
+                Err(error) if !transient(&error) => return Err(error),
+                Err(_) => {}
+            }
+            if let Some(compat) = &self.compat
+                && let Ok((stream, _)) = compat.listener.accept()
+            {
+                stream.set_nonblocking(true)?;
+                return Ok(stream);
+            }
+            #[cfg(target_os = "linux")]
+            if let Some(Ok(listener)) = &self.abstract_listener {
+                while let Ok((stream, _)) = listener.accept() {
+                    // Abstract sockets have no filesystem permissions.
+                    if rustix::net::sockopt::socket_peercred(&stream)
+                        .is_ok_and(|cred| cred.uid == rustix::process::geteuid())
+                    {
+                        stream.set_nonblocking(true)?;
+                        return Ok(stream);
+                    }
+                }
+            }
+            Err(io::ErrorKind::WouldBlock.into())
+        }
+
         pub(crate) fn run(
             &self,
             control: &Control,
@@ -693,8 +741,18 @@ mod desktop_ipc {
         ) -> io::Result<()> {
             let mut socket_paths = Vec::with_capacity(2);
             socket_paths.push(self.primary.path.0.as_path());
-            let mut listeners = Vec::with_capacity(2);
+            let mut listeners = Vec::with_capacity(3);
             listeners.push(&self.primary.listener);
+            #[cfg(target_os = "linux")]
+            if let Some(result) = &self.abstract_listener {
+                match result {
+                    Ok(listener) => listeners.push(listener),
+                    Err(err) => control.logs().info(
+                        "desktop-ipc",
+                        format!("Abstract socket unavailable ({err}); using file sockets"),
+                    ),
+                }
+            }
             if let Some(compat) = &self.compat {
                 socket_paths.push(compat.path.0.as_path());
                 listeners.push(&compat.listener);
@@ -705,27 +763,7 @@ mod desktop_ipc {
                 engine,
                 driver_ingress,
                 driver_registry,
-                || match self.primary.listener.accept() {
-                    Ok((stream, _)) => {
-                        stream.set_nonblocking(true)?;
-                        Ok(stream)
-                    }
-                    Err(error) if transient(&error) => {
-                        if let Some(compat) = &self.compat {
-                            match compat.listener.accept() {
-                                Ok((stream, _)) => {
-                                    stream.set_nonblocking(true)?;
-                                    Ok(stream)
-                                }
-                                Err(compat_err) if transient(&compat_err) => Err(compat_err),
-                                Err(_) => Err(error),
-                            }
-                        } else {
-                            Err(error)
-                        }
-                    }
-                    Err(error) => Err(error),
-                },
+                || self.accept(),
                 |clients, interests, timeout| {
                     wait_ready(
                         &listeners,
@@ -745,6 +783,42 @@ mod desktop_ipc {
         use crate::bridges::DesktopIpcWaker;
         use std::sync::mpsc;
         use std::time::{SystemTime, UNIX_EPOCH};
+
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn abstract_ipc_accepts_data_and_a_name_conflict_preserves_file_sockets() {
+            use std::io::{Read, Write};
+            use std::os::linux::net::SocketAddrExt;
+            use std::os::unix::net::SocketAddr;
+
+            let dir = std::env::temp_dir().join(format!("dango-ipc-{}", std::process::id()));
+            fs::create_dir(&dir).unwrap();
+            let addr =
+                SocketAddr::from_abstract_name(format!("dango-host-test-{}", std::process::id()))
+                    .unwrap();
+            let ipc =
+                DesktopIpc::bind_paths(dir.join("primary"), None, Some(addr.clone())).unwrap();
+            let mut client = UnixStream::connect_addr(&addr).unwrap();
+            client.write_all(b"\x07\0\0\0abc").unwrap();
+            let mut stream = ipc.accept().unwrap();
+            let mut data = [0; 7];
+            stream.read_exact(&mut data).unwrap();
+            assert_eq!(&data, b"\x07\0\0\0abc");
+
+            let files =
+                DesktopIpc::bind_paths(dir.join("other"), Some(dir.join("compat")), Some(addr))
+                    .unwrap();
+            assert!(matches!(files.abstract_listener, Some(Err(_))));
+            for path in [files.path(), files.compat_path().unwrap()] {
+                let mut client = UnixStream::connect(path).unwrap();
+                client.write_all(b"file").unwrap();
+                files.accept().unwrap().read_exact(&mut data[..4]).unwrap();
+                assert_eq!(&data[..4], b"file");
+            }
+            drop(files);
+            drop(ipc);
+            fs::remove_dir(dir).unwrap();
+        }
 
         #[test]
         fn pose_wakes_a_blocked_ipc_poll() {

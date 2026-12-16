@@ -427,6 +427,7 @@ dependencies = [
  "dangofbt-solver",
  "dangofbt-state",
  "hidapi",
+ "rustix",
  "serialport",
  "socket2",
  "windows-sys 0.52.0",

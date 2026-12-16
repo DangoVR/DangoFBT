@@ -16,7 +16,7 @@ use crate::core::{
     CoreActions, DriverCore, DriverHost, DriverPose, FallbackHookSync, FeederPoseSample,
 };
 use crate::fallback::{ControllerPoseSubmission, NativePoseSample, os_monotonic_ns};
-use crate::ipc::{IpcReader, IpcWriter, candidate_socket_paths};
+use crate::ipc::{IpcWriter, connect_any};
 use crate::log::{DriverLogger, LOG_INFO, LOG_WARN};
 use crate::math::{FullDriverPose, UniverseTranslation};
 
@@ -568,24 +568,10 @@ impl Drop for DriverRuntime {
     }
 }
 
-fn connect_any(override_path: Option<&PathBuf>) -> Option<(IpcReader, IpcWriter, PathBuf)> {
-    if let Some(path) = override_path {
-        return IpcReader::connect(path)
-            .ok()
-            .map(|(r, w)| (r, w, path.clone()));
-    }
-    for path in candidate_socket_paths() {
-        if let Ok((r, w)) = IpcReader::connect(&path) {
-            return Some((r, w, path));
-        }
-    }
-    None
-}
-
 fn run_ipc_loop(shared: Arc<SharedState>) {
     while !shared.stop.load(Ordering::Acquire) {
         let Some((mut reader, writer, connected_path)) =
-            connect_any(shared.socket_override.as_ref())
+            connect_any(shared.socket_override.as_deref())
         else {
             if shared.wait_or_stop(RECONNECT_BACKOFF) {
                 break;
@@ -593,10 +579,14 @@ fn run_ipc_loop(shared: Arc<SharedState>) {
             continue;
         };
 
-        shared.log(
-            LOG_INFO,
-            &format!("connected to DangoFBT IPC at {}", connected_path.display()),
-        );
+        if let Some(path) = &connected_path {
+            shared.log(
+                LOG_INFO,
+                &format!("connected to DangoFBT IPC at {}", path.display()),
+            );
+        } else {
+            shared.log(LOG_INFO, "connected to abstract DangoFBT IPC");
+        }
         if let Ok(mut guard) = shared.active_writer.lock() {
             *guard = Some(writer.clone());
         }
@@ -664,7 +654,8 @@ fn run_ipc_loop(shared: Arc<SharedState>) {
         if let Ok(mut q) = shared.outbound_queue.lock() {
             q.clear();
         }
-        let keep_output = connected_path.with_extension("keep_output").exists();
+        let keep_output =
+            connected_path.is_some_and(|path| path.with_extension("keep_output").exists());
         if keep_output {
             shared.log(
                 LOG_INFO,

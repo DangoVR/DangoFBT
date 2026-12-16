@@ -14,6 +14,13 @@ pub const LEGACY_WINDOWS_IPC_FALLBACK_DIR: &str = "slimevr-rust";
 pub const DESKTOP_IPC_MAX_FRAME_BYTES: usize = 256 * 1024;
 const HEADER: usize = 4;
 
+/// Linux abstract name shared across Steam's mount namespace and the desktop.
+#[cfg(target_os = "linux")]
+pub fn abstract_socket_addr(uid: u32) -> std::io::Result<std::os::unix::net::SocketAddr> {
+    use std::os::linux::net::SocketAddrExt;
+    std::os::unix::net::SocketAddr::from_abstract_name(format!("{DESKTOP_IPC_SOCKET_NAME}-{uid}"))
+}
+
 fn total_length(header: [u8; HEADER]) -> Result<usize, DecodeError> {
     let size = u32::from_le_bytes(header) as usize;
     if !(HEADER..=DESKTOP_IPC_MAX_FRAME_BYTES).contains(&size) {

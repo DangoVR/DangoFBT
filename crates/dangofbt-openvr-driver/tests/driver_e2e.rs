@@ -142,6 +142,31 @@ fn temp_test_dir(label: &str) -> PathBuf {
 
 static IPC_TEST_LOCK: Mutex<()> = Mutex::new(());
 
+#[cfg(target_os = "linux")]
+fn run_in_isolated_ipc_dir() -> bool {
+    const CHILD: &str = "DANGOFBT_DRIVER_IPC_TEST_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        return false;
+    }
+    let thread = std::thread::current();
+    let test = thread.name().expect("libtest test thread");
+    let dir = temp_test_dir("ipc");
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--nocapture"])
+        .env(CHILD, "1")
+        .env("DANGOFBT_SOCKET_DIR", &dir)
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed;"),
+        "{test} failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    true
+}
+
 fn start_test_server(config_dir: PathBuf) -> RunningServer {
     let mut opts = HostOptions::desktop_default(config_dir);
     opts.udp_tracker_port = 0;
@@ -225,6 +250,10 @@ fn driver_discovers_fallback_after_socket_name_conflict_and_restart() {
 #[test]
 fn virtual_trackers_feeder_blacklist_and_reconnect_work_end_to_end() {
     let _guard = IPC_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    #[cfg(target_os = "linux")]
+    if run_in_isolated_ipc_dir() {
+        return;
+    }
     let dir = temp_test_dir("full");
     let server = start_test_server(dir.clone());
     let ipc_path = server.ipc_path().expect("desktop IPC path").to_path_buf();
@@ -504,6 +533,10 @@ fn virtual_trackers_feeder_blacklist_and_reconnect_work_end_to_end() {
 #[test]
 fn skeletal_hand_follows_a_single_finger_through_ipc_until_disconnect() {
     let _guard = IPC_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    #[cfg(target_os = "linux")]
+    if run_in_isolated_ipc_dir() {
+        return;
+    }
     let dir = temp_test_dir("finger");
     let server = start_test_server(dir.clone());
     let handle = server.handle();
@@ -617,6 +650,10 @@ fn skeletal_hand_follows_a_single_finger_through_ipc_until_disconnect() {
 #[test]
 fn skeletal_hand_tracks_one_imu_per_digit_and_optional_distals_through_ipc() {
     let _guard = IPC_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    #[cfg(target_os = "linux")]
+    if run_in_isolated_ipc_dir() {
+        return;
+    }
     let dir = temp_test_dir("sparse-hand");
     let server = start_test_server(dir.clone());
     let handle = server.handle();
@@ -762,6 +799,10 @@ fn skeletal_hand_tracks_one_imu_per_digit_and_optional_distals_through_ipc() {
 #[test]
 fn virtual_poses_dispatch_without_run_frame_while_batteries_wait() {
     let _guard = IPC_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    #[cfg(target_os = "linux")]
+    if run_in_isolated_ipc_dir() {
+        return;
+    }
     let dir = temp_test_dir("immediate-pose");
     let server = start_test_server(dir.clone());
     let ipc_path = server.ipc_path().expect("desktop IPC path").to_path_buf();
@@ -1384,6 +1425,10 @@ fn fallback_negotiation_status_and_virtual_hand_suppression_work_end_to_end() {
     }
 
     let _guard = IPC_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    #[cfg(target_os = "linux")]
+    if run_in_isolated_ipc_dir() {
+        return;
+    }
     let dir = temp_test_dir("fallback-e2e");
     let server = start_test_server(dir.clone());
     let ipc_path = server.ipc_path().expect("desktop IPC path").to_path_buf();
@@ -1682,6 +1727,10 @@ fn generic_tracker_reaches_engine_without_run_frame_after_readiness() {
     }
 
     let _guard = IPC_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    #[cfg(target_os = "linux")]
+    if run_in_isolated_ipc_dir() {
+        return;
+    }
     let dir = temp_test_dir("tracker-feed");
     let server = start_test_server(dir.clone());
     let ipc_path = server.ipc_path().expect("desktop IPC path").to_path_buf();
@@ -1818,6 +1867,10 @@ fn unresolved_nonzero_universe_id_throttles_chaperone_queries_and_resolves_immed
     }
 
     let _guard = IPC_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    #[cfg(target_os = "linux")]
+    if run_in_isolated_ipc_dir() {
+        return;
+    }
     let dir = temp_test_dir("unresolved_universe_throttle");
     let server = start_test_server(dir.clone());
     let ipc_path = server.ipc_path().expect("desktop IPC path").to_path_buf();
