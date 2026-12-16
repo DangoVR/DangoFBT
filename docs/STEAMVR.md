@@ -75,7 +75,11 @@ Partial results and warnings stay open for 20 seconds after your last selection.
 
 Choose **Display** to adjust distance, vertical offset, size or background opacity. **Previous** and **Next** switch settings. Use **−** and **+** to adjust the current value, or **Restore defaults** to reset all four. Changes apply immediately and carry over to the next session. **Back** returns to the previous page. Opening the controls does not pause the measurement.
 
-From the Linux package directory, `./dangofbt-overlay --preview cue.png DangoFBT "保持静止"` renders a PNG without SteamVR. Replace `--preview cue.png` with `--show` to check the panel in a running headset.
+From the Linux package directory, render a 3D cue without SteamVR. This exercises the graphics adapter and the bundled fonts. Replace `--preview cue.png` with `--show` to check the panel in a running headset.
+
+```sh
+echo '{"locale":"zh-Hans","prompt":{"title":"浅屈膝一次","detail":"脚跟贴地，站直后保持片刻。"},"motion":"Bend","buttons":[]}' | ./dangofbt-overlay --preview cue.png
+```
 
 To check placement without starting a calibration, run this in PowerShell from the packaged app folder with SteamVR running. The sample disappears after ten seconds.
 

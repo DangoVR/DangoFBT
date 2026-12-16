@@ -28,7 +28,7 @@ An open-source full-body VR tracking server inspired by [`SlimeVR/SlimeVR-Server
 
 Install the local bundle with `flatpak install --user ./DangoFBT.flatpak`, then run `flatpak run dev.dangovr.DangoFBT`. The app uses GNOME 51, stores settings under `~/.var/app/dev.dangovr.DangoFBT/config/dangofbt` (automatically migrating legacy `io.slimevr_rust.SlimeVR` / `slimevr-rust` config read-only on first run), and requests device access for HID receivers and serial trackers.
 
-To build the bundle, install `org.gnome.Platform//51` from Flathub and run `scripts/package.sh --target linux --format flatpak`. Both the `.flatpak` and `.tar.gz` are written to `.nsh/out/`.
+Linux packaging requires `woff2_decompress` (the `woff2` package) to prepare the headset fonts. For Flatpak, install `org.gnome.Platform//51` from Flathub and run `scripts/package.sh --target linux --format flatpak`. Both the `.flatpak` and `.tar.gz` are written to `.nsh/out/`.
 
 Run SteamVR once, then launch DangoFBT. It registers the `dangofbt` driver (and cleans up any legacy Flatpak-owned `slimevr_rust` registration) for [native and Flatpak Steam](docs/STEAMVR.md#flatpak-on-linux). Use **Settings → Maintenance → Unregister** to stop automatic registration. USB access also requires the [udev rules](packaging/linux/99-dangofbt.rules) on the host.
 
