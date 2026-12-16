@@ -14,7 +14,9 @@ After three consecutive failures, automatic retries stop. Check **Advanced diagn
 
 ## Open the VR menu
 
-On Windows or Linux, start DangoFBT and open the SteamVR dashboard and select the **DangoFBT** tab. To bring up the same controls in a game, select **DangoFBT VR** in **Manage Controller Bindings** and bind **Show or hide the DangoFBT menu**. Choose a free button. The menu has no default shortcut.
+On Windows or Linux, start DangoFBT and select the **DangoFBT** tab on the SteamVR dashboard. The [Flatpak](#flatpak-on-linux) waits for a tracker driver connection before it opens the tab.
+
+To bring up the same controls in a game, select **DangoFBT VR** in **Manage Controller Bindings** and bind **Show or hide the DangoFBT menu**. Choose a free button. The menu has no default shortcut.
 
 Point either controller at a button and release the trigger over it. Moving off the button cancels the selection. Controllers with a haptic binding give a light pulse on entry and a stronger pulse on selection.
 
