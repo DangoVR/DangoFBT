@@ -15,7 +15,7 @@ On Windows, start SteamVR and open **VR Mode** in DangoFBT. Choose **Height** or
 - **Height:** Rest either controller on the floor for half a second, flat or tip down. Keep it in view of the headset cameras if they track your controllers. When the picture changes, stand up slowly, look straight ahead and hold still for a second. If the picture never changes, check the floor level in SteamVR and make sure the controller stays tracked near the floor. Scaling to a new height replaces custom lengths.
 - **AutoBone:** Keep both heels down. Follow the 40-second routine and the countdown for each movement. Review the estimated lengths in DangoFBT before applying them.
 
-Aim either controller at **Cancel** and release the trigger to stop. If the measurement fails, the panel shows the reason and offers **Try again** when the devices are ready.
+Aim either controller at **Cancel** and release the trigger to stop. If the measurement fails, the panel shows the reason. Once the devices are ready, choose **Start over** to measure height again or **Record Again** to repeat the whole AutoBone routine.
 
 ## Guided calibration in a headset on Windows
 
@@ -25,8 +25,8 @@ For step mounting, only Guided opens the panel. The left third shows the 3D exam
 
 Point either controller at a button. Press and release the trigger while the same button is highlighted. Moving off the button cancels the press. The game can also receive the trigger, so use the controls when it is safe to do so.
 
-- **Try again** stops the current attempt and starts a new one after the countdown.
-- **Full Reset** stops the attempt and resets your standing reference after the countdown. Face forward, lower your arms and stand still. Select **Try again** when you are ready to recalibrate.
+- **Start new calibration** ends the current attempt immediately. After the countdown, calibration starts from the first movement. If the instructions ask you to repeat just one movement, follow the prompt without pressing a button.
+- **Full Reset** stops the attempt and resets your standing reference after the countdown. Face forward, lower your arms and stand still. Select **Start new calibration** when you are ready to recalibrate.
 - **Exit** cancels a running attempt or dismisses the result. DangoFBT and the game stay open.
 
 The countdown uses your mounting or full reset delay, with a minimum of three seconds. **Cancel** stops the countdown without resuming an interrupted measurement.
@@ -46,7 +46,7 @@ For a font and transparency check without SteamVR, use `.\dangofbt-overlay.exe -
 To test both hands without changing calibration, pipe a sample panel to `--show`. It prints the selected action and closes on selection or after 30 seconds. Use `--preview cue.png` instead of `--show` to save the key pose without SteamVR.
 
 ```powershell
-'{"prompt":{"title":"Controller test","detail":"Point and release the trigger."},"motion":"Step","buttons":[{"action":"Retry","label":"Try again"},{"action":"FullReset","label":"Full Reset"},{"action":"Exit","label":"Exit"}]}' | .\dangofbt-overlay.exe --show
+'{"prompt":{"title":"Controller test","detail":"Point and release the trigger."},"motion":"Step","buttons":[{"action":"Retry","label":"Start new calibration"},{"action":"FullReset","label":"Full Reset"},{"action":"Exit","label":"Exit"}]}' | .\dangofbt-overlay.exe --show
 ```
 
 ## Hand and finger tracking
