@@ -94,7 +94,7 @@ To check placement without starting a calibration, run this in PowerShell from t
 .\dangofbt-overlay.exe --show "DangoFBT" "Can you read this with the dashboard closed?"
 ```
 
-For a font and transparency check without SteamVR, use `.\dangofbt-overlay.exe --preview cue.png "DangoFBT" "保持静止"`. The PNG captures the NSH layout on the default adapter. Use a headset to check placement and SteamVR blending.
+To check regional glyphs on Windows, save the JSON from the Linux example as `cue.json` in UTF-8 and run `cmd /c ".\dangofbt-overlay.exe --preview cue.png < cue.json"` from PowerShell. The `zh-Hans` title should show two horizontal strokes on the right side of 浅. The PNG captures the NSH layout on the default adapter. Use a headset to check placement and SteamVR blending.
 
 When running a development build, run `nsh build crates/dangofbt-overlay/ui --out target/overlay-ui` from the repository root. Copy `target/overlay-ui/bundle.js` to `overlay.js` beside the helper. The Windows and Linux packages already include it.
 
