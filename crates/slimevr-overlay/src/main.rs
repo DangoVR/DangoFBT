@@ -104,13 +104,11 @@ fn present(
             let rays = overlay.pointers();
             let (tips, mut click) = pointer.sample(rays.unwrap_or_default(), buttons);
             cursor = tips;
-            // A ray moving over the transparent headset view must not invalidate the frame.
-            cursor.points = tips.points.map(|point| {
-                point.filter(|&[x, y]| {
-                    y >= pointer::HEADROOM
-                        || (update.panel.motion.is_some() && x < render::GUIDE_RIGHT)
-                })
-            });
+            if update.panel.motion.is_none() {
+                cursor.points = tips
+                    .points
+                    .map(|point| point.filter(|&[_, y]| y >= pointer::HEADROOM));
+            }
             if rays.is_none()
                 && !focus_cancel_sent
                 && buttons.iter().any(|b| b.action == Action::Cancel)

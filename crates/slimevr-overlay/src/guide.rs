@@ -110,11 +110,12 @@ impl Guide {
                 emissive: src.emissive_rgba,
             };
         }
+        const SIDE: f32 = 720.0;
         let viewport = D3D11_VIEWPORT {
-            TopLeftX: -136.0,
+            TopLeftX: (12.0 + crate::render::GUIDE_RIGHT - SIDE) * 0.5,
             TopLeftY: 36.0,
-            Width: 720.0,
-            Height: 720.0,
+            Width: SIDE,
+            Height: SIDE,
             MinDepth: 0.0,
             MaxDepth: 1.0,
         };

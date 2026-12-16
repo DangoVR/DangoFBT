@@ -15,14 +15,16 @@ use windows_numerics::Vector2;
 use crate::guide::Guide;
 use crate::pointer::{Cursor, HEADROOM, HEIGHT, WIDTH, bounds};
 
-pub(super) const GUIDE_RIGHT: u32 = 480;
-const TEXT_WIDTH: f32 = 1080.0;
-const TEXT_HEIGHT: f32 = 282.0;
-const GAP: f32 = 12.0;
+pub(super) const GUIDE_RIGHT: f32 = 544.0;
+const GUIDE_CENTER_Y: f32 = 360.0;
+const TEXT_LEFT: f32 = GUIDE_RIGHT + 52.0;
+const TEXT_WIDTH: f32 = WIDTH as f32 - TEXT_LEFT - 64.0;
+const TEXT_HEIGHT: f32 = 584.0;
 const TITLE_SIZE: f32 = 64.0;
 const DETAIL_SIZE: f32 = 48.0;
 
 const CANVAS: D2D1_COLOR_F = color(0x21252b, 0.94);
+const DIVIDER: D2D1_COLOR_F = color(0xfff9f2, 0.18);
 const PRIMARY: D2D1_COLOR_F = color(0x36d9d9, 1.0);
 const INK: D2D1_COLOR_F = color(0xfff9f2, 1.0);
 const BUTTON: D2D1_COLOR_F = color(0x39414a, 1.0);
@@ -271,16 +273,17 @@ impl Renderer {
                     &picture.insert((*pose, bitmap)).1
                 }
             };
-            let scale = (404.0 / size.width as f32).min(640.0 / size.height as f32);
+            let center_x = (12.0 + GUIDE_RIGHT) * 0.5;
+            let scale = ((GUIDE_RIGHT - 84.0) / size.width as f32).min(640.0 / size.height as f32);
             let w = size.width as f32 * scale * 0.5;
             let h = size.height as f32 * scale * 0.5;
             Some((
                 bitmap,
                 D2D_RECT_F {
-                    left: 228.0 - w,
-                    top: 366.0 - h,
-                    right: 228.0 + w,
-                    bottom: 366.0 + h,
+                    left: center_x - w,
+                    top: GUIDE_CENTER_Y - h,
+                    right: center_x + w,
+                    bottom: GUIDE_CENTER_Y + h,
                 },
             ))
         } else {
@@ -289,8 +292,13 @@ impl Renderer {
         let target = &*target;
         let brush = &*brush;
         let text = &scene.text;
-        let plain = scene.buttons.is_empty() && scene.visual.is_none();
-        let center_y = HEADROOM as f32 + if plain { 250.0 } else { 185.0 };
+        let split = scene.visual.is_some();
+        let plain = scene.buttons.is_empty() && !split;
+        let center_y = if split {
+            GUIDE_CENTER_Y
+        } else {
+            HEADROOM as f32 + if plain { 250.0 } else { 185.0 }
+        };
         let top = center_y - text.height * 0.5;
         let panel = if plain {
             rounded(
@@ -303,10 +311,8 @@ impl Renderer {
                 32.0,
             )
         } else {
-            rounded(
-                [12.0, HEADROOM as f32 + 10.0, 1588.0, HEIGHT as f32 - 10.0],
-                36.0,
-            )
+            let y = if split { 0.0 } else { HEADROOM as f32 };
+            rounded([12.0, y + 10.0, 1588.0, HEIGHT as f32 - 10.0], 36.0)
         };
         // SAFETY: The D2D target is idle before the guide writes the same D3D11 surface.
         unsafe {
@@ -314,25 +320,17 @@ impl Renderer {
             target.Clear(None);
             brush.SetColor(&CANVAS);
             target.FillRoundedRectangle(&panel, brush);
-            if scene.visual.is_some() {
-                // Replace the top-left corner rather than blending two translucent fills.
-                let cap = rounded(
-                    [
-                        panel.rect.left,
-                        10.0,
-                        GUIDE_RIGHT as f32,
-                        panel.rect.top + 2.0 * panel.radiusY,
-                    ],
-                    panel.radiusX,
+            if split {
+                brush.SetColor(&DIVIDER);
+                target.FillRectangle(
+                    &D2D_RECT_F {
+                        left: GUIDE_RIGHT - 1.0,
+                        top: 92.0,
+                        right: GUIDE_RIGHT + 1.0,
+                        bottom: 628.0,
+                    },
+                    brush,
                 );
-                let clip = D2D_RECT_F {
-                    bottom: panel.rect.top + panel.radiusY,
-                    ..cap.rect
-                };
-                target.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
-                target.Clear(None);
-                target.FillRoundedRectangle(&cap, brush);
-                target.PopAxisAlignedClip();
             }
             if let Some((bitmap, bounds)) = art {
                 target.DrawBitmap(
@@ -344,14 +342,17 @@ impl Renderer {
                 );
             }
             let mut origin = Vector2 {
-                X: (WIDTH as f32 - text.width) * 0.5
-                    + if scene.visual.is_some() { 176.0 } else { 0.0 },
+                X: if split {
+                    TEXT_LEFT
+                } else {
+                    (WIDTH as f32 - text.width) * 0.5
+                },
                 Y: top,
             };
             brush.SetColor(&PRIMARY);
             target.DrawTextLayout(origin, &text.title, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
             if let Some(detail) = &text.detail {
-                origin.Y += text.title_height + GAP;
+                origin.Y += text.title_height + text.gap;
                 brush.SetColor(&INK);
                 target.DrawTextLayout(origin, detail, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
             }
@@ -500,13 +501,18 @@ struct Layout {
     title: IDWriteTextLayout,
     detail: Option<IDWriteTextLayout>,
     title_height: f32,
+    gap: f32,
     width: f32,
     height: f32,
 }
 
 impl Layout {
     fn fit(write: &IDWriteFactory, prompt: &Prompt, with_model: bool) -> Result<Self, String> {
-        let available = if with_model { TEXT_WIDTH } else { 1104.0 };
+        let (available, max_height, gap) = if with_model {
+            (TEXT_WIDTH, TEXT_HEIGHT, 24.0)
+        } else {
+            (1104.0, 282.0, 12.0)
+        };
         let title = paragraph(
             write,
             &prompt.title,
@@ -531,15 +537,16 @@ impl Layout {
             let (width, height) = match &detail {
                 Some(line) => {
                     let (width, height) = measure(line, DETAIL_SIZE, scale)?;
-                    (title_width.max(width), title_height + GAP + height)
+                    (title_width.max(width), title_height + gap + height)
                 }
                 None => (title_width, title_height),
             };
-            if width <= available && height <= TEXT_HEIGHT {
+            if width <= available && height <= max_height {
                 return Ok(Self {
                     title,
                     detail,
                     title_height,
+                    gap,
                     width: available,
                     height,
                 });
@@ -631,7 +638,7 @@ mod tests {
             assert!(!hit.isTrimmed.as_bool());
             assert!(hit.top > 0.0);
             assert!(hit.left + hit.width <= TEXT_WIDTH);
-            assert!(layout.title_height + GAP + hit.top + hit.height <= TEXT_HEIGHT);
+            assert!(layout.title_height + layout.gap + hit.top + hit.height <= TEXT_HEIGHT);
         }
     }
 }

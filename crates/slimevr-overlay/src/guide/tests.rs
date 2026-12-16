@@ -73,9 +73,8 @@ fn animated_body_preserves_the_panel_and_reuses_depth() -> Result<(), String> {
                 if let Some((left, right)) = *span {
                     assert!(
                         left >= 12
-                            && right < 480
-                            && (10..712).contains(&y)
-                            && (y < 404 || right < 436),
+                            && right < crate::render::GUIDE_RIGHT as usize - 10
+                            && (10..712).contains(&y),
                         "{motion:?} at {phase} crossed the guide at row {y}, x={left}..={right}"
                     );
                 }
@@ -89,13 +88,27 @@ fn animated_body_preserves_the_panel_and_reuses_depth() -> Result<(), String> {
         };
         let standing = silhouette(Motion::Stand, 0.0)?;
         assert!((540..=620).contains(&standing.0), "height {}", standing.0);
+        assert!(
+            standing
+                .1
+                .iter()
+                .flatten()
+                .any(|&(left, right)| left <= 278 && right >= 278),
+            "standing silhouette misses the center of the preview"
+        );
         assert_eq!(standing, silhouette(Motion::Bend, 0.0)?);
         assert!(silhouette(Motion::Bend, 0.5)?.0 < standing.0);
         assert_eq!(standing, silhouette(Motion::Bend, 1.0)?);
         for phase in [0.0, 0.29, 0.5, 0.71, 1.0] {
             silhouette(Motion::Step, phase)?;
         }
-        for motion in [Motion::Heels, Motion::Arms, Motion::Lean] {
+        for motion in [
+            Motion::Heels,
+            Motion::Arms,
+            Motion::Lean,
+            Motion::ReachLeft,
+            Motion::ReachRight,
+        ] {
             silhouette(motion, 0.25)?;
             silhouette(motion, 0.5)?;
         }
