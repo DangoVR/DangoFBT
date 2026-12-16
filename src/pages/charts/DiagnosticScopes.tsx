@@ -454,7 +454,7 @@ export function DongleDiagnosticScopes(props: ScopeProps<DongleTelemetry>) {
   const allTrackers = computed(() => activeFrame()?.trackers ?? []);
   const visibleTrackers = computed(() => allTrackers().filter((item) => !hiddenIds().has(item.id)));
 
-  const rssiBounds = computed<readonly [number, number]>(() => {
+  const rssiBounds = computed((): readonly [number, number] => {
     let minVal = -80;
     for (const trk of visibleTrackers()) {
       if (trk.latestRssi != null && trk.latestRssi < minVal) minVal = Math.floor(trk.latestRssi / 20) * 20;

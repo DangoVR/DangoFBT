@@ -85,7 +85,9 @@ fi
 echo "build metadata: gitSha=${DANGOFBT_BUILD_GIT_SHA:-unknown} buildTime=${DANGOFBT_BUILD_TIME_UTC}"
 
 pkg_args=(. --target "$target" --out "$out_dir")
-if [ "$format" = flatpak ]; then
+if [ "$target" = macos ]; then
+  pkg_args+=(--sign -)
+elif [ "$format" = flatpak ]; then
   flatpak_id=dev.dangovr.DangoFBT
   command -v flatpak >/dev/null || { echo "flatpak is required for --format flatpak" >&2; exit 1; }
   flatpak info org.gnome.Platform//51 >/dev/null

@@ -12,6 +12,7 @@ import { createResetCountdown, formatResetError, MOUNTING_COUNTDOWN_MS } from ".
 
 const transports = ["hid", "wifi", "driver", "vrc", "vmc"] as const;
 type Transport = typeof transports[number];
+type TrackerPlacement = { key: TrackerKeyId; dongleId?: string; transport: Transport };
 const transportInfo = {
   hid: { label: "home-connection_group-hid", icon: "usb" },
   wifi: { label: "home-connection_group-wifi", icon: "wifi" },
@@ -578,9 +579,9 @@ export function HomePage(props: HomePageProps) {
   const layout = () => layoutOverride() ?? readProp(props.defaultLayout) ?? "table";
   const nextLayoutLabel = () => props.store.t(layout() === "table" ? "settings-home-list-layout-grid" : "settings-home-list-layout-table");
   const assignedOnly = () => readProp(props.trackerDisplay) === "assigned";
-  const placements = computed<readonly { key: TrackerKeyId; dongleId?: string; transport: Transport }[]>((previous) => {
+  const placements = computed((previous: readonly TrackerPlacement[] | undefined): readonly TrackerPlacement[] => {
     const filter = assignedOnly();
-    let next: NonNullable<typeof previous>[number][] | undefined;
+    let next: TrackerPlacement[] | undefined;
     let index = 0;
     for (const key of props.store.trackerKeys()) {
       const tracker = props.store.tracker(key);

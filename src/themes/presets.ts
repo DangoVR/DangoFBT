@@ -251,8 +251,7 @@ export function applyDangoFbtTheme(
     ...defaultTheme.cssVars.theme,
     ...scaledTypeTokens(options?.uiScalePercent, options?.locale),
   };
-  // NSH 0.7.2 keeps only the first family in theme tokens. Use the native
-  // monospace generic outside Windows rather than falling back to system sans.
+  // Outside Windows, keep the native monospace generic first.
   if (platform.os === "windows") theme["font-mono"] = WINDOWS_MONO_STACK;
 
   const family = resolveSansFontStack(options?.font ?? "poppins", options?.fallbackFont, options?.locale);

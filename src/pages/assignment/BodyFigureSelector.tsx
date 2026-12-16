@@ -165,7 +165,7 @@ function SlotCard(props: {
 }) {
   let unregister: (() => void) | undefined;
   cleanup(() => unregister?.());
-  const resolvedOccupants = computed<readonly SlotOccupant[]>(() => {
+  const resolvedOccupants = computed((): readonly SlotOccupant[] => {
     if (props.occupants && props.occupants.length > 0) return props.occupants;
     if (!props.trackerName) return [];
     return [{
