@@ -242,14 +242,13 @@ bvh-save_title = BVH kaydını kaydet
 
 ## Motion recording and playback
 motion-title = Hareket kayıtları
-motion-privacy = Bilgisayarında saklanan .dango dosyaları takipçi verilerini, eylemleri, kalibrasyon bilgilerini, ayarları ve vücut ölçülerini içerir. Cihaz kimlikleri ve adları değiştirilir ancak hareketlerinden ve vücut oranlarından kimliğin yine de belirlenebilir. Yalnızca gereken kısmı paylaş.
 motion-record = Kaydı başlat
 motion-open = Kayıt aç
 motion-recent = Son kayıtlar
 motion-forget = { $name } dosyasını son kayıtlar listesinden kaldır
 motion-open-error = { $name } açılamadı.
 motion-record-description = Takipçi verilerini, ayar değişikliklerini ve kalibrasyonları kaydet.
-motion-open-description = Bir .dango dosyasını oynat ve her eylemi incele.
+motion-open-description = Bir .dangofbt_rec dosyasını oynat ve her eylemi incele.
 motion-starting = Kayıt başlatılıyor…
 motion-recording = Kayıt sürüyor · { $time }
 motion-saving = Dosyaya kaydediliyor…

@@ -243,14 +243,13 @@ bvh-save_title = Tallenna BVH-nauhoite
 
 ## Liikkeen tallennus ja toisto
 motion-title = Liiketallenteet
-motion-privacy = Paikalliset .dango-tiedostot sisältävät jäljittimien tiedot, toiminnot, kalibrointitiedot, asetukset ja kehon mitat. Laitteiden tunnisteet ja nimet korvataan, mutta sinut voi silti tunnistaa liikkeistäsi ja kehosi mittasuhteista. Jaa vain tarvittava osa.
 motion-record = Aloita tallennus
 motion-open = Avaa tallenne
 motion-recent = Viimeisimmät tallenteet
 motion-forget = Poista { $name } viimeisimpien tallenteiden luettelosta
 motion-open-error = Tiedostoa { $name } ei voitu avata.
 motion-record-description = Tallenna jäljittimien tiedot, asetusmuutokset ja kalibroinnit.
-motion-open-description = Toista .dango-tiedosto ja tarkastele yksittäisiä toimintoja.
+motion-open-description = Toista .dangofbt_rec-tiedosto ja tarkastele yksittäisiä toimintoja.
 motion-starting = Käynnistetään tallennusta…
 motion-recording = Tallennetaan · { $time }
 motion-saving = Tallennetaan tiedostoa…

@@ -1,9 +1,12 @@
 import { cleanup, computed, effect, Scroll, signal, Text, untracked, View, windowSize, type Accessor } from "nsh";
 import { pickSavePath } from "nsh/desktop";
 import { Viewport3D } from "../../components/Viewport3D";
+import { formatLocalDateTime, type DateFormatPreference } from "../../lib/dateFormat";
 import type { AppRouter, Translate } from "../../store";
 import { Button, Card, Icon, IconButton, Slider, Tooltip } from "../../ui";
 import { MotionMarkers, type MotionMarker } from "./MotionMarkers";
+
+const RECORDING_EXTENSION = "dangofbt_rec";
 
 type Snapshot = {
   capture: {
@@ -38,7 +41,7 @@ function clock(ms: number, precise = true) {
 }
 
 interface RecordingHistory {
-  entries: { path: string; durationMs: number }[];
+  entries: { path: string; durationMs: number; recordedAtMs: number }[];
   error?: string | null;
 }
 
@@ -118,8 +121,8 @@ export function createMotionSession(
     try {
       const path = action === "open" ? await pick(t("motion-open")) : await save({
         title: t(action === "record" ? "motion-record" : "motion-export"),
-        fileName: `DangoFBT-${new Date().toISOString().slice(0, 19).replace(/:/g, "-")}.dango`,
-        filters: [{ name: "DangoFBT", extensions: ["dango"] }],
+        fileName: `DangoFBT-${new Date().toISOString().slice(0, 19).replace(/:/g, "-")}.${RECORDING_EXTENSION}`,
+        filters: [{ name: "DangoFBT", extensions: [RECORDING_EXTENSION] }],
       });
       if (path) send(action, start, path, end);
     } catch (error) {
@@ -166,7 +169,14 @@ export function MotionStrip(props: { session: MotionSession; router: AppRouter }
   );
 }
 
-export function RecordingsPage(props: { session: MotionSession; router: AppRouter }) {
+interface RecordingsPageProps {
+  session: MotionSession;
+  router: AppRouter;
+  locale?: Accessor<string>;
+  dateFormat?: Accessor<DateFormatPreference | undefined>;
+}
+
+export function RecordingsPage(props: RecordingsPageProps) {
   const s = props.session;
   const t = s.t;
   cleanup(untracked(s.enterPage));
@@ -183,7 +193,7 @@ export function RecordingsPage(props: { session: MotionSession; router: AppRoute
             {t(s.reviewing() ? "motion-review" : "motion-title")}
           </Text>
         </View>
-        <If when={s.reviewing()} else={<RecordingChoices session={s} router={props.router} />}>
+        <If when={s.reviewing()} else={<RecordingChoices {...props} />}>
           <Player session={s} />
         </If>
         <If when={s.failure() || (s.reviewing() && s.replay()?.error)}>{(message) => <Text class="text-destructive">{message()}</Text>}</If>
@@ -192,7 +202,7 @@ export function RecordingsPage(props: { session: MotionSession; router: AppRoute
   );
 }
 
-function RecordingChoices(props: { session: MotionSession; router: AppRouter }) {
+function RecordingChoices(props: RecordingsPageProps) {
   const s = props.session;
   const t = s.t;
   return (
@@ -215,13 +225,13 @@ function RecordingChoices(props: { session: MotionSession; router: AppRouter }) 
       </If>
       <If when={s.capture()?.error}>{(message) => <Text class="text-destructive">{message()}</Text>}</If>
       <If when={!s.active()}>
-        <RecordingFiles session={s} />
+        <RecordingFiles {...props} />
       </If>
     </View>
   );
 }
 
-function RecordingFiles(props: { session: MotionSession }) {
+function RecordingFiles(props: RecordingsPageProps) {
   const s = props.session;
   const t = s.t;
   const history = signal(untracked(() => s.history("recent")));
@@ -261,7 +271,6 @@ function RecordingFiles(props: { session: MotionSession }) {
       <If when={openError() && !recentPath()}>
         <Text accessibilityLiveRegion="polite" class="text-destructive">{openError()}</Text>
       </If>
-      <Text class="text-muted-foreground leading-relaxed">{t("motion-privacy")}</Text>
       <If when={history().error}>
         <Text accessibilityLiveRegion="polite" class="text-destructive">{history().error}</Text>
         <If when={s.capture()?.phase === "saved" && !entries().some(entry => entry.path === s.capture()?.path)}>
@@ -282,23 +291,28 @@ function RecordingFiles(props: { session: MotionSession }) {
               const path = entry().path;
               const name = fileName(path);
               const directory = path.slice(0, -name.length);
+              const recordedAt = computed(() => formatLocalDateTime(
+                new Date(entry().recordedAtMs), props.dateFormat?.() ?? "auto", props.locale?.() ?? "en",
+              ));
               const loading = () => recentPath() === path && s.replay()?.phase === "loading";
               const removeLabel = () => t("motion-forget", { name });
               return (
                 <View class="gap-1 border-t border-border pt-2">
                   <View class="flex-row items-center gap-1">
                     <Button testID={`motion-recent-${index()}`} variant="ghost" class="min-w-0 flex-1 justify-start gap-3 px-2 py-2"
-                      accessibilityLabel={`${t("motion-review")}: ${path}`} tooltip={<Tooltip label={path} />}
+                      accessibilityLabel={`${t("motion-review")}: ${path}, ${recordedAt()}`} tooltip={<Tooltip label={path} />}
                       busy={loading()} disabled={s.busy()} onPress={() => s.send("open", 0, path)}>
                       <If when={!loading()}><Icon name="play" size={18} tone="primary" /></If>
                       <View class="min-w-0 flex-1 gap-0.5">
-                        <Text style={{ numberOfLines: 1, textOverflow: "ellipsis-middle", writingDirection: "ltr" }}>{name}</Text>
-                        <If when={directory}>
-                          <Text class="font-normal text-muted-foreground text-(length:--type-xs)"
-                            style={{ numberOfLines: 1, textOverflow: "ellipsis-start", writingDirection: "ltr" }}>{directory}</Text>
-                        </If>
+                        <View class="flex-row items-center gap-3">
+                          <Text class="min-w-0 flex-1" style={{ numberOfLines: 1, textOverflow: "ellipsis-middle", writingDirection: "ltr" }}>{name}</Text>
+                          <Text class="tabular-nums text-muted-foreground" style={{ writingDirection: "ltr" }}>{clock(entry().durationMs, entry().durationMs < 1000)}</Text>
+                        </View>
+                        <View class="flex-row items-center gap-3 font-normal text-muted-foreground text-(length:--type-xs)">
+                          <Text class="min-w-0 flex-1" style={{ numberOfLines: 1, textOverflow: "ellipsis-start", writingDirection: "ltr" }}>{directory}</Text>
+                          <Text class="tabular-nums" style={{ writingDirection: "ltr" }}>{recordedAt()}</Text>
+                        </View>
                       </View>
-                      <Text class="tabular-nums text-muted-foreground" style={{ writingDirection: "ltr" }}>{clock(entry().durationMs, entry().durationMs < 1000)}</Text>
                     </Button>
                     <IconButton testID={`motion-forget-${index()}`} icon="close" accessibilityLabel={removeLabel()}
                       tooltip={<Tooltip label={removeLabel()} />} disabled={s.busy()} onPress={() => forget(path)} />
@@ -433,7 +447,6 @@ function Player(props: { session: MotionSession }) {
               <Text testID="motion-diagnostics" class="text-(length:--type-xs) tabular-nums" style={{ userSelect: "text", writingDirection: "ltr" }}>{replay().diagnostics}</Text>
             </If>
             <If when={panel() === "excerpt"}>
-              <Text class="text-muted-foreground">{t("motion-privacy")}</Text>
               <Text style={{ writingDirection: "ltr" }} class="tabular-nums font-medium">{clock(start())} – {clock(end())}</Text>
               <Slider style={{ direction: "ltr" }} value={[start(), end()]} min={0} max={duration()} disabled={s.busy()}
                 startAccessibilityLabel={t("motion-in")} accessibilityLabel={t("motion-out")}

@@ -18,8 +18,9 @@ pub use capture::{CaptureStatus, Observation};
 pub use player::TakePlayer;
 
 // The version covers the checkpoint type graph as well as the framing and event schema.
-const MAGIC: &[u8; 8] = b"DANGO\x01\r\n";
+const MAGIC: &[u8; 8] = b"DANGO\x02\r\n";
 const TRAILER: &[u8; 8] = b"DANGOEND";
+const MAX_UNIX_MS: u64 = 253_402_300_799_999; // 9999-12-31 23:59:59.999 UTC
 const HEADER: u8 = 1;
 const CHECKPOINT: u8 = 2;
 const EVENTS: u8 = 3;
@@ -35,6 +36,7 @@ const CODEC: bincode::config::Configuration<
 #[derive(Debug, Encode, Decode)]
 struct Header {
     origin: MonoTime,
+    recorded_at_ms: u64,
     build: String,
     platform: String,
     active_tick: Duration,
@@ -77,7 +79,7 @@ fn elapsed_ms(at: MonoTime, origin: MonoTime) -> u64 {
         .as_duration()
         .saturating_sub(origin.as_duration())
         .as_nanos();
-    ns.div_ceil(1_000_000) as u64
+    u64::try_from(ns.div_ceil(1_000_000)).unwrap_or(u64::MAX)
 }
 
 impl Index {
@@ -249,9 +251,11 @@ impl TakeWriter {
         core: Box<TrackingCore>,
         origin: MonoTime,
         build: String,
+        recorded_at_ms: u64,
     ) -> io::Result<Self> {
         let header = Header {
             origin,
+            recorded_at_ms,
             build,
             platform: format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
             active_tick: dangofbt_engine::ACTIVE_TICK,

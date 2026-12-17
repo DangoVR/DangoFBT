@@ -243,14 +243,13 @@ bvh-save_title = Uložit BVH záznam
 
 ## Nahrávání a přehrávání pohybu
 motion-title = Záznamy pohybu
-motion-privacy = Místní soubory .dango obsahují data z trackerů, akce, údaje o kalibraci, nastavení a tělesné míry. Aplikace nahrazuje identifikátory a názvy zařízení, ale podle pohybů a tělesných proporcí vás lze stále poznat. Sdílejte jen nezbytnou část záznamu.
 motion-record = Spustit nahrávání
 motion-open = Otevřít záznam
 motion-recent = Nedávné záznamy
 motion-forget = Odebrat { $name } ze seznamu nedávných záznamů
 motion-open-error = Soubor { $name } se nepodařilo otevřít.
 motion-record-description = Zaznamenejte data z trackerů, změny nastavení a kalibrace.
-motion-open-description = Přehrajte soubor .dango a prohlédněte si jednotlivé akce.
+motion-open-description = Přehrajte soubor .dangofbt_rec a prohlédněte si jednotlivé akce.
 motion-starting = Spouští se nahrávání…
 motion-recording = Nahrávání · { $time }
 motion-saving = Ukládá se záznam…

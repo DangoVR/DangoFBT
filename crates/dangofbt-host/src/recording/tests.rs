@@ -11,6 +11,8 @@ use dangofbt_solver::SkeletonSolver;
 
 use super::*;
 
+const RECORDED_AT_MS: u64 = 1_765_432_109_876;
+
 fn ms(t: u64) -> MonoTime {
     MonoTime::from_elapsed(Duration::from_millis(t))
 }
@@ -92,6 +94,7 @@ fn record(path: &Path) -> PoseFrame {
         core.recording_checkpoint(),
         ms(2),
         "test-build".into(),
+        RECORDED_AT_MS,
     )
     .unwrap();
     let mut run = |at, inputs: Vec<WorldInput>, checkpoint| {
@@ -170,7 +173,7 @@ fn with_take(test: fn(&Path, PoseFrame)) {
                 std::thread::current().id()
             ));
             std::fs::create_dir(&dir).unwrap();
-            let path = dir.join("source.dango");
+            let path = dir.join("source.dangofbt_rec");
             let expected = record(&path);
             test(&path, expected);
             std::fs::remove_dir_all(dir).unwrap();
@@ -231,6 +234,7 @@ fn recording_replays_mid_motion_controls_gaps_and_excerpts() {
     with_take(|path, expected| {
         let mut replay = TakePlayer::open(path).unwrap();
         assert_eq!(replay.build(), "test-build");
+        assert_eq!(replay.recording_time_ms(0), RECORDED_AT_MS);
         assert_eq!(replay.tracker_count(), 1);
         assert_eq!(replay.duration_ms(), 22);
         assert!(
@@ -264,17 +268,24 @@ fn recording_replays_mid_motion_controls_gaps_and_excerpts() {
         replay.seek(22).unwrap();
         replay.step(false).unwrap();
         same_pose(replay.pose().unwrap(), &expected);
-        let gap = path.with_extension("gap.dango");
+        let gap = path.with_extension("gap.dangofbt_rec");
         replay.excerpt(&gap, 5, 8).unwrap();
         let mut still = TakePlayer::open(&gap).unwrap();
         still.seek(3).unwrap();
         assert_eq!(still.pose().unwrap().solved_at, PoseTime(ms(6)));
         assert_eq!(still.duration_ms(), 3);
-        let clip = path.with_extension("clip.dango");
+        let clip = path.with_extension("clip.dangofbt_rec");
         replay.excerpt(&clip, 3, 21).unwrap();
         assert!(replay.excerpt(path, 0, 20).is_err());
         let mut cut = TakePlayer::open(&clip).unwrap();
         assert_eq!(cut.duration_ms(), 18);
+        assert_eq!(cut.recording_time_ms(0), RECORDED_AT_MS + 3);
+        let nested = path.with_extension("nested.dangofbt_rec");
+        cut.excerpt(&nested, 2, 5).unwrap();
+        assert_eq!(
+            TakePlayer::open(&nested).unwrap().recording_time_ms(0),
+            RECORDED_AT_MS + 5
+        );
         cut.seek(17).unwrap();
         same_pose(cut.pose().unwrap(), &expected);
         assert!(
@@ -296,6 +307,27 @@ fn recording_replays_mid_motion_controls_gaps_and_excerpts() {
 }
 
 #[test]
+fn recording_rejects_an_excerpt_ending_beyond_the_calendar_range() {
+    with_take(|path, _| {
+        let mut source = File::open(path).unwrap();
+        source.seek(SeekFrom::Start(MAGIC.len() as u64)).unwrap();
+        let mut header: Header = read(&mut source, HEADER).unwrap();
+        let core = read(&mut source, CHECKPOINT).unwrap();
+        header.recorded_at_ms = MAX_UNIX_MS;
+        header.clip_end = Some(ms(3));
+        let broken = path.with_extension("late.dangofbt_rec");
+        TakeWriter::begin(File::create_new(&broken).unwrap(), core, header)
+            .unwrap()
+            .finish()
+            .unwrap();
+        assert_eq!(
+            TakePlayer::open(&broken).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+    });
+}
+
+#[test]
 fn recording_rejects_events_older_than_their_checkpoint() {
     with_take(|path, _| {
         let mut source = File::open(path).unwrap();
@@ -305,7 +337,7 @@ fn recording_rejects_events_older_than_their_checkpoint() {
         let (_, bytes) = read_block(&mut source).unwrap();
         let (mut record, _): (Record, _) = bincode::decode_from_slice(&bytes, CODEC).unwrap();
         record.batch.events[0].stamp.at = ms(1);
-        let broken = path.with_extension("invalid.dango");
+        let broken = path.with_extension("invalid.dangofbt_rec");
         let mut writer =
             TakeWriter::begin(File::create_new(&broken).unwrap(), core, header).unwrap();
         writer.write(&mut record).unwrap();
@@ -326,6 +358,7 @@ fn recording_recovers_complete_blocks_but_rejects_an_unknown_format() {
         file.set_len(file.metadata().unwrap().len() - 19).unwrap();
         let mut player = TakePlayer::open(path).unwrap();
         assert!(player.incomplete());
+        assert_eq!(player.recording_time_ms(0), RECORDED_AT_MS);
         player.seek(20).unwrap();
         same_pose(player.pose().unwrap(), &expected);
         file.write_all(b"DANGO\x07\r\n").unwrap();

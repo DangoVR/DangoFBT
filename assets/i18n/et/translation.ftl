@@ -243,14 +243,13 @@ bvh-save_title = Salvesta BVH-salvestis
 
 ## Liikumise salvestamine ja taasesitus
 motion-title = Liikumissalvestised
-motion-privacy = Kohalikud .dango-failid sisaldavad jälgijate andmeid, toiminguid, kalibreerimisandmeid, sätteid ja kehamõõte. Seadmete tunnused ja nimed asendatakse, kuid teie liikumise ja kehaproportsioonide järgi võib teid siiski ära tunda. Jagage ainult vajalikku osa.
 motion-record = Alusta salvestamist
 motion-open = Ava salvestis
 motion-recent = Hiljutised salvestised
 motion-forget = Eemalda { $name } hiljutiste salvestiste loendist
 motion-open-error = Faili { $name } ei saanud avada.
 motion-record-description = Salvestage jälgijate andmed, sätete muudatused ja kalibreerimised.
-motion-open-description = Esitage .dango-fail ja vaadake iga toiming eraldi üle.
+motion-open-description = Esitage .dangofbt_rec-fail ja vaadake iga toiming eraldi üle.
 motion-starting = Salvestamine algab…
 motion-recording = Salvestamine · { $time }
 motion-saving = Salvestise talletamine…

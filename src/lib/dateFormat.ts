@@ -142,7 +142,13 @@ export function formatLocalTimestamp(
       ? `${tzRaw.slice(0, 3)}:${tzRaw.slice(3)}`
       : tzRaw;
   const parsed = new Date(`${datePart}T${timePart}${frac}${tz}`);
-  if (Number.isNaN(parsed.getTime())) return raw;
+  const base = formatLocalDateTime(parsed, preference, locale);
+  if (!base) return raw;
+  return includeMs && match[3] !== undefined ? `${base}.${pad3(parsed.getMilliseconds())}` : base;
+}
+
+export function formatLocalDateTime(parsed: Date, preference: DateFormatPreference, locale: string): string {
+  if (Number.isNaN(parsed.getTime())) return "";
   const dateStr = formatCalendarParts(
     parsed.getFullYear(),
     parsed.getMonth() + 1,
@@ -151,6 +157,5 @@ export function formatLocalTimestamp(
     locale,
   );
   const timeStr = `${pad2(parsed.getHours())}:${pad2(parsed.getMinutes())}:${pad2(parsed.getSeconds())}`;
-  const base = `${dateStr} ${timeStr}`;
-  return includeMs && match[3] !== undefined ? `${base}.${pad3(parsed.getMilliseconds())}` : base;
+  return `${dateStr} ${timeStr}`;
 }

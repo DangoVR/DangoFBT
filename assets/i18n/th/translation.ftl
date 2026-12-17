@@ -242,14 +242,13 @@ bvh-save_title = บันทึกไฟล์ BVH
 
 ## Motion recording and playback
 motion-title = บันทึกการเคลื่อนไหว
-motion-privacy = ไฟล์ .dango ที่เก็บไว้ในเครื่องมีข้อมูลแทร็กเกอร์ การสั่งงาน การปรับเทียบ การตั้งค่า และขนาดส่วนต่าง ๆ ของร่างกาย แม้จะเปลี่ยนรหัสและชื่ออุปกรณ์แล้ว แต่ผู้อื่นอาจยังระบุตัวคุณได้จากการเคลื่อนไหวและสัดส่วนร่างกาย โปรดแชร์เฉพาะช่วงที่จำเป็น
 motion-record = เริ่มบันทึก
 motion-open = เปิดไฟล์บันทึก
 motion-recent = ไฟล์บันทึกล่าสุด
 motion-forget = นำ { $name } ออกจากรายการไฟล์บันทึกล่าสุด
 motion-open-error = ไม่สามารถเปิด { $name } ได้
 motion-record-description = บันทึกข้อมูลแทร็กเกอร์ การเปลี่ยนการตั้งค่า และการปรับเทียบ
-motion-open-description = เล่นไฟล์ .dango และตรวจสอบแต่ละการกระทำ
+motion-open-description = เล่นไฟล์ .dangofbt_rec และตรวจสอบแต่ละการกระทำ
 motion-starting = กำลังเริ่มบันทึก…
 motion-recording = กำลังบันทึก · { $time }
 motion-saving = กำลังบันทึกไฟล์…

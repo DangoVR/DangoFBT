@@ -243,14 +243,13 @@ bvh-save_title = Guardar grabación BVH
 
 ## Grabación y reproducción de movimientos
 motion-title = Grabaciones de movimiento
-motion-privacy = Los archivos .dango locales incluyen datos de los rastreadores, acciones, calibración, configuración y medidas corporales. Se reemplazan los nombres e identificadores de los dispositivos, pero tus movimientos y proporciones aún pueden identificarte. Comparte solo la parte necesaria.
 motion-record = Iniciar grabación
 motion-open = Abrir grabación
 motion-recent = Grabaciones recientes
 motion-forget = Quitar { $name } de las grabaciones recientes
 motion-open-error = No se pudo abrir { $name }.
 motion-record-description = Registra datos de los rastreadores, cambios de configuración y calibraciones.
-motion-open-description = Reproduce un archivo .dango y revisa cada acción.
+motion-open-description = Reproduce un archivo .dangofbt_rec y revisa cada acción.
 motion-starting = Iniciando grabación…
 motion-recording = Grabando · { $time }
 motion-saving = Guardando grabación…

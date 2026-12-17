@@ -243,14 +243,13 @@ bvh-save_title = Save BVH wecowding
 
 ## Motion recording and playback
 motion-title = motion wecowdings
-motion-privacy = The .dango files on youw device contain twackew data, actions, calibration, settings and body measurements. Device IDs and names get replaced, but people can still identify you by how you move and by youw body proportions. Pwease share only the part you need.
 motion-record = stawt wecowding
 motion-open = open wecowding
 motion-recent = wecent wecowdings
 motion-forget = wemove { $name } fwom wecent wecowdings
 motion-open-error = couwd not open { $name }.
 motion-record-description = Captuwe twackew data, settings an' calibwations.
-motion-open-description = Wepway a .dango file an' inspect each action.
+motion-open-description = Wepway a .dangofbt_rec file an' inspect each action.
 motion-starting = stawting wecowding…
 motion-recording = wecowding · { $time }
 motion-saving = saving wecowding…

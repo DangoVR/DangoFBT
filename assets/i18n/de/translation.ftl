@@ -241,14 +241,13 @@ bvh-save_title = BVH-Aufnahme speichern
 
 ## Motion recording and playback
 motion-title = Bewegungsaufnahmen
-motion-privacy = Lokale .dango-Dateien enthalten Trackerdaten, Aktionen, Kalibrierungsdaten, Einstellungen und Körpermaße. Geräte-IDs und Gerätenamen werden ersetzt. An Ihren Bewegungen und Körperproportionen können Sie dennoch erkannt werden. Teilen Sie nur den nötigen Ausschnitt.
 motion-record = Aufnahme starten
 motion-open = Aufnahme öffnen
 motion-recent = Letzte Aufnahmen
 motion-forget = { $name } aus der Liste der letzten Aufnahmen entfernen
 motion-open-error = { $name } konnte nicht geöffnet werden.
 motion-record-description = Zeichnen Sie Trackerdaten, Einstellungsänderungen und Kalibrierungen auf.
-motion-open-description = Spielen Sie eine .dango-Datei ab und prüfen Sie einzelne Aktionen.
+motion-open-description = Spielen Sie eine .dangofbt_rec-Datei ab und prüfen Sie einzelne Aktionen.
 motion-starting = Aufnahme wird gestartet…
 motion-recording = Aufnahme läuft · { $time }
 motion-saving = Aufnahme wird gespeichert…

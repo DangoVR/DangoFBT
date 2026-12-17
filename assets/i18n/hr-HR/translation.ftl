@@ -243,14 +243,13 @@ bvh-save_title = Spremi BVH snimku
 
 ## Snimanje i reprodukcija pokreta
 motion-title = Snimke pokreta
-motion-privacy = Lokalne datoteke .dango sadrže podatke s trackera, radnje, podatke o kalibraciji, postavke i tjelesne mjere. Aplikacija zamjenjuje identifikatore i nazive uređaja, ali vas je i dalje moguće prepoznati po pokretima i proporcijama tijela. Podijelite samo potreban dio snimke.
 motion-record = Pokreni snimanje
 motion-open = Otvori snimku
 motion-recent = Nedavne snimke
 motion-forget = Ukloni { $name } s popisa nedavnih snimki
 motion-open-error = Nije moguće otvoriti { $name }.
 motion-record-description = Snimite podatke s trackera, promjene postavki i kalibracije.
-motion-open-description = Reproducirajte datoteku .dango i pregledajte svaku radnju.
+motion-open-description = Reproducirajte datoteku .dangofbt_rec i pregledajte svaku radnju.
 motion-starting = Pokretanje snimanja…
 motion-recording = Snimanje · { $time }
 motion-saving = Spremanje snimke…

@@ -1522,7 +1522,7 @@ export function App(props: AppProps) {
         );
       case "/recordings":
         return motion
-          ? <RecordingsPage session={motion} router={router} />
+          ? <RecordingsPage session={motion} router={router} locale={store.locale} dateFormat={() => settings?.values?.()?.dateFormat} />
           : <Text class="p-4 text-muted-foreground">{store.t("settings-routing-legend-unsupported")}</Text>;
       case "/checklist":
         return (

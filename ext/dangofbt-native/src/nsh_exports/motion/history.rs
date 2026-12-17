@@ -6,11 +6,12 @@ use nsh_core::JsonValue;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Entry {
     pub path: String,
     pub duration_ms: u64,
+    pub recorded_at_ms: u64,
 }
 
 #[derive(Default)]
@@ -50,6 +51,7 @@ impl History {
                 Entry {
                     path: status.path.clone(),
                     duration_ms: status.elapsed_ms,
+                    recorded_at_ms: status.recorded_at_ms,
                 },
             );
         }
@@ -57,11 +59,9 @@ impl History {
     }
 
     pub(super) fn remember(&mut self, config: &ConfigStore, entry: Entry) {
-        let path = config.directory().join("recent_recordings.json");
+        let path = config.directory().join("recording_history.json");
         let result = load(&path).and_then(|mut entries| {
-            if entries.first().is_some_and(|last| {
-                last.path == entry.path && last.duration_ms == entry.duration_ms
-            }) {
+            if entries.first() == Some(&entry) {
                 return Ok(());
             }
             entries.retain(|e| !same_path(&e.path, &entry.path));
@@ -75,7 +75,7 @@ impl History {
     }
 
     pub(super) fn query(&mut self, config: &ConfigStore, forget: Option<&str>) -> JsonValue {
-        let path = config.directory().join("recent_recordings.json");
+        let path = config.directory().join("recording_history.json");
         let mut error = self.error.take();
         let mut entries = match load(&path) {
             Ok(entries) => entries,

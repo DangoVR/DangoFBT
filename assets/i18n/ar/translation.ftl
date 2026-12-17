@@ -242,14 +242,13 @@ bvh-save_title = حفظ تسجيل BVH
 
 ## Motion recording and playback
 motion-title = تسجيلات الحركة
-motion-privacy = تتضمن ملفات ‎.dango المحلية بيانات التتبع والإجراءات والمعايرة والإعدادات وقياسات الجسم. تُستبدل الأسماء ومعرّفات الأجهزة، لكن قد تكشف حركتك ونسب جسمك عن هويتك. شارك المقطع المطلوب فقط.
 motion-record = بدء التسجيل
 motion-open = فتح تسجيل
 motion-recent = التسجيلات الأخيرة
 motion-forget = إزالة { $name } من قائمة التسجيلات الأخيرة
 motion-open-error = تعذّر فتح { $name }.
 motion-record-description = سجّل بيانات التتبع وتغييرات الإعدادات وعمليات المعايرة.
-motion-open-description = شغّل ملف ‎.dango وراجع كل إجراء.
+motion-open-description = شغّل ملف ‎.dangofbt_rec وراجع كل إجراء.
 motion-starting = جارٍ بدء التسجيل…
 motion-recording = جارٍ التسجيل · { $time }
 motion-saving = جارٍ حفظ التسجيل…

@@ -243,14 +243,13 @@ bvh-save_title = Lưu bản ghi BVH
 
 ## Motion recording and playback
 motion-title = Bản ghi chuyển động
-motion-privacy = Tệp .dango lưu trên máy chứa dữ liệu tracker, thao tác, thông tin hiệu chỉnh, cài đặt và số đo cơ thể. Dù ID và tên thiết bị đã được thay thế, người khác vẫn có thể nhận ra bạn qua chuyển động và tỷ lệ cơ thể. Chỉ chia sẻ đoạn cần thiết.
 motion-record = Bắt đầu ghi
 motion-open = Mở bản ghi
 motion-recent = Bản ghi gần đây
 motion-forget = Bỏ { $name } khỏi danh sách bản ghi gần đây
 motion-open-error = Không thể mở { $name }.
 motion-record-description = Ghi dữ liệu tracker, thay đổi cài đặt và các lần hiệu chỉnh.
-motion-open-description = Phát lại tệp .dango và kiểm tra từng thao tác.
+motion-open-description = Phát lại tệp .dangofbt_rec và kiểm tra từng thao tác.
 motion-starting = Đang bắt đầu ghi…
 motion-recording = Đang ghi · { $time }
 motion-saving = Đang lưu bản ghi…

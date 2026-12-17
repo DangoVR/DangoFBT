@@ -304,10 +304,12 @@ mod osc_status_tests {
     fn capture_keeps_commands_at_both_edges_and_drains_on_shutdown() {
         let (dir, server) = test_server();
         let engine = server.handle();
-        let path = dir.join("commands.dango");
+        let path = dir.join("commands.dangofbt_rec");
         engine
             .start_capture(path.clone(), "live-host".into())
             .unwrap();
+        let start = engine.capture_status().recorded_at_ms;
+        assert_ne!(start, 0);
         let first = engine.submit(Command::SetPauseTracking(true)).unwrap();
         let last = engine.submit(Command::SetPauseTracking(false)).unwrap();
         engine.stop_capture().unwrap();
@@ -316,11 +318,13 @@ mod osc_status_tests {
         server.shutdown().unwrap();
         let status = engine.capture_status();
         assert_eq!(status.phase, "saved", "{status:?}");
+        assert_eq!(status.recorded_at_ms, start);
 
         thread::Builder::new()
             .stack_size(32 * 1024 * 1024)
             .spawn(move || {
                 let player = crate::recording::TakePlayer::open(&path).unwrap();
+                assert_eq!(player.recording_time_ms(0), start);
                 assert!(!player.incomplete());
                 assert_eq!(
                     player
@@ -341,7 +345,7 @@ mod osc_status_tests {
     fn capture_refuses_existing_file_and_reports_failure_after_shutdown() {
         let (dir, server) = test_server();
         let engine = server.handle();
-        let path = dir.join("existing.dango");
+        let path = dir.join("existing.dangofbt_rec");
         std::fs::write(&path, b"previous take").unwrap();
         engine
             .start_capture(path.clone(), "live-host".into())

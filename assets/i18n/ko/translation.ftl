@@ -243,14 +243,13 @@ bvh-save_title = BVH 녹화 저장
 
 ## Motion recording and playback
 motion-title = 동작 기록
-motion-privacy = 기기에 저장되는 .dango 파일에는 트래커 데이터, 조작 내역, 캘리브레이션 정보, 설정 및 신체 치수가 포함됩니다. 기기 ID와 이름은 다른 값으로 바뀌지만 움직임과 신체 비율로도 개인을 식별할 수 있습니다. 필요한 구간만 공유하세요.
 motion-record = 기록 시작
 motion-open = 기록 열기
 motion-recent = 최근 기록
 motion-forget = 최근 기록 목록에서 { $name } 제거
 motion-open-error = { $name } 파일을 열 수 없습니다.
 motion-record-description = 트래커 데이터, 설정 변경 내역, 캘리브레이션 정보를 기록합니다.
-motion-open-description = .dango 파일을 재생하고 각 조작 시점의 동작을 확인합니다.
+motion-open-description = .dangofbt_rec 파일을 재생하고 각 조작 시점의 동작을 확인합니다.
 motion-starting = 기록을 시작하는 중…
 motion-recording = 기록 중 · { $time }
 motion-saving = 기록을 저장하는 중…

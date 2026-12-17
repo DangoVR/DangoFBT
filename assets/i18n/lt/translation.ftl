@@ -244,14 +244,13 @@ bvh-save_title = Išsaugoti BVH įrašą
 
 ## Judesių įrašymas ir atkūrimas
 motion-title = Judesių įrašai
-motion-privacy = Vietiniuose .dango failuose saugomi sekiklių duomenys, veiksmai, kalibravimo duomenys, nuostatos ir kūno matmenys. Įrenginių identifikatoriai ir pavadinimai pakeičiami, tačiau jus vis tiek galima atpažinti iš judesių ir kūno proporcijų. Bendrinkite tik reikiamą dalį.
 motion-record = Pradėti įrašymą
 motion-open = Atverti įrašą
 motion-recent = Naujausi įrašai
 motion-forget = Pašalinti „{ $name }“ iš naujausių įrašų sąrašo
 motion-open-error = Nepavyko atverti „{ $name }“.
 motion-record-description = Įrašykite sekiklių duomenis, nuostatų pakeitimus ir kalibravimus.
-motion-open-description = Paleiskite .dango failą ir peržiūrėkite kiekvieną veiksmą.
+motion-open-description = Paleiskite .dangofbt_rec failą ir peržiūrėkite kiekvieną veiksmą.
 motion-starting = Pradedama įrašyti…
 motion-recording = Įrašoma · { $time }
 motion-saving = Išsaugomas įrašas…

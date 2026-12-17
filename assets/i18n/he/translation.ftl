@@ -243,14 +243,13 @@ bvh-save_title = שמירת הקלטת BVH
 
 ## Motion recording and playback
 motion-title = הקלטות תנועה
-motion-privacy = קובצי ‎.dango שנשמרים במחשב שלך כוללים נתוני גששים, פעולות, נתוני כיול, הגדרות ומידות גוף. המזהים והשמות של המכשירים מוחלפים, אבל עדיין אפשר לזהות אותך לפי התנועות ופרופורציות הגוף שלך. יש לשתף רק את הקטע הנחוץ.
 motion-record = התחלת הקלטה
 motion-open = פתיחת הקלטה
 motion-recent = הקלטות אחרונות
 motion-forget = הסרת { $name } מרשימת ההקלטות האחרונות
 motion-open-error = לא ניתן היה לפתוח את { $name }.
 motion-record-description = הקליטו נתוני גששים, שינויי הגדרות וכיולים.
-motion-open-description = הפעילו קובץ ‎.dango ובדקו כל פעולה בנפרד.
+motion-open-description = הפעילו קובץ ‎.dangofbt_rec ובדקו כל פעולה בנפרד.
 motion-starting = ההקלטה מתחילה…
 motion-recording = מקליט · { $time }
 motion-saving = שומר את ההקלטה…

@@ -243,14 +243,13 @@ bvh-save_title = Sauvegarder l’enregistrement BVH
 
 ## Enregistrement et lecture des mouvements
 motion-title = Enregistrements de mouvements
-motion-privacy = Les fichiers .dango locaux contiennent les données des trackers, les actions, les données de calibrage, les paramètres et vos mensurations. Les noms et identifiants des appareils sont remplacés, mais vos mouvements et vos proportions peuvent encore permettre de vous identifier. Ne partagez que l’extrait nécessaire.
 motion-record = Démarrer l’enregistrement
 motion-open = Ouvrir un enregistrement
 motion-recent = Enregistrements récents
 motion-forget = Retirer { $name } des enregistrements récents
 motion-open-error = Impossible d’ouvrir { $name }.
 motion-record-description = Enregistrez les données des trackers, les modifications des paramètres et les calibrages.
-motion-open-description = Lisez un fichier .dango et examinez chaque action.
+motion-open-description = Lisez un fichier .dangofbt_rec et examinez chaque action.
 motion-starting = Démarrage de l’enregistrement…
 motion-recording = Enregistrement en cours · { $time }
 motion-saving = Sauvegarde de l’enregistrement…

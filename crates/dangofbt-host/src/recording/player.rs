@@ -91,14 +91,22 @@ impl TakePlayer {
             return Err(invalid("Incompatible solver clock"));
         }
         let (index, incomplete) = read_index(&mut file, header.origin)?;
+        let end = header.clip_end.unwrap_or(index.end);
+        if end < index.end {
+            return Err(invalid("Excerpt exceeds selected interval"));
+        }
+        if header
+            .recorded_at_ms
+            .saturating_add(elapsed_ms(end, header.origin))
+            > MAX_UNIX_MS
+        {
+            return Err(invalid("Recording date out of range"));
+        }
         let core = restore(&mut file, &index.checkpoints[0])?;
         let sink = Offline {
             pose: core.recording_pose(),
             ..Default::default()
         };
-        if header.clip_end.is_some_and(|end| end < index.end) {
-            return Err(invalid("Excerpt exceeds selected interval"));
-        }
         let mut player = Self {
             path: path.to_owned(),
             file,
@@ -127,6 +135,10 @@ impl TakePlayer {
     }
     pub fn position_ms(&self) -> u64 {
         self.position
+    }
+    /// Unix milliseconds at an offset within this take.
+    pub fn recording_time_ms(&self, offset_ms: u64) -> u64 {
+        self.header.recorded_at_ms + offset_ms
     }
     pub fn build(&self) -> &str {
         &self.header.build
@@ -316,6 +328,7 @@ impl TakePlayer {
         let end = source.time(end_ms);
         let header = Header {
             origin: start,
+            recorded_at_ms: source.recording_time_ms(start_ms),
             build: self.header.build.clone(),
             platform: self.header.platform.clone(),
             active_tick: self.header.active_tick,

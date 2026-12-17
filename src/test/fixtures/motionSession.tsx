@@ -14,10 +14,11 @@ function MotionFixture() {
     diagnostics: "Right foot", error: null as string | null,
   };
   const router = createRouter();
-  const missing = "/media/removed/walk.dango";
+  const missing = "/media/removed/walk.dangofbt_rec";
+  const recordedAtMs = new Date(2026, 0, 23, 8, 5, 9).getTime();
   let entries = host.params.withRecents ? [
-    { path: missing, durationMs: 10000 },
-    { path: "D:\\captures\\walk.dango", durationMs: 6400 },
+    { path: missing, durationMs: 10000, recordedAtMs: recordedAtMs + 60_000 },
+    { path: "D:\\captures\\walk.dangofbt_rec", durationMs: 6400, recordedAtMs },
   ] : [];
   const operations = [
     { ms: 1250, label: "Reset(MountingPose)", kind: "reset-mounting" },
@@ -43,10 +44,10 @@ function MotionFixture() {
         case "stop":
           capture.phase = "saved";
           capture.elapsedMs = 6400;
-          entries = [{ path: capture.path, durationMs: capture.elapsedMs }, ...entries];
+          entries = [{ path: capture.path, durationMs: capture.elapsedMs, recordedAtMs }, ...entries];
           break;
         case "open": replay.path = path; replay.positionMs = 0; replay.phase = "loading"; replay.error = null; break;
-        case "markers": return replay.path === "walk.dango" ? operations : [];
+        case "markers": return replay.path === "walk.dangofbt_rec" ? operations : [];
         case "play":
           if (replay.positionMs >= replay.durationMs) replay.positionMs = 0;
           replay.phase = "playing";
@@ -74,8 +75,8 @@ function MotionFixture() {
       }
       return { capture: { ...capture }, replay: { ...replay } };
     },
-    async () => "walk.dango",
-    async () => "take.dango",
+    async () => "walk.dangofbt_rec",
+    async () => "take.dangofbt_rec",
   );
   return (
     <View class="flex-1 bg-background text-foreground">
@@ -85,7 +86,7 @@ function MotionFixture() {
           <MotionStrip session={session} router={router} />
         </View>
       )}>
-        <RecordingsPage session={session} router={router} />
+        <RecordingsPage session={session} router={router} dateFormat={() => "DD.MM.YYYY"} />
       </If>
     </View>
   );

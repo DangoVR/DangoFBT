@@ -120,8 +120,8 @@ pub(super) fn pick_path_in_os(title: &str, picker: Picker) -> Result<Option<Stri
             Picker::Directory => opts |= FOS_PICKFOLDERS,
             Picker::Recording => dialog
                 .SetFileTypes(&[COMDLG_FILTERSPEC {
-                    pszName: w!("DangoFBT (*.dango)"),
-                    pszSpec: w!("*.dango"),
+                    pszName: w!("DangoFBT (*.dangofbt_rec)"),
+                    pszSpec: w!("*.dangofbt_rec"),
                 }])
                 .map_err(|err| err.to_string())?,
         }
@@ -153,8 +153,8 @@ pub(super) fn pick_path_in_os(title: &str, picker: Picker) -> Result<Option<Stri
     let (zenity, kdialog) = match picker {
         Picker::Directory => ("--directory", vec!["--getexistingdirectory", "."]),
         Picker::Recording => (
-            "--file-filter=*.dango",
-            vec!["--getopenfilename", ".", "*.dango"],
+            "--file-filter=*.dangofbt_rec",
+            vec!["--getopenfilename", ".", "*.dangofbt_rec"],
         ),
     };
     for (bin, args) in [
@@ -191,7 +191,7 @@ pub(super) fn pick_path_in_os(title: &str, picker: Picker) -> Result<Option<Stri
     let escaped = title.replace('\\', "\\\\").replace('"', "\\\"");
     let command = match picker {
         Picker::Directory => "choose folder",
-        Picker::Recording => "choose file of type {\"dango\"}",
+        Picker::Recording => "choose file of type {\"dangofbt_rec\"}",
     };
     let script = if escaped.trim().is_empty() {
         format!("POSIX path of ({command})")

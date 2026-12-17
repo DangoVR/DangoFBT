@@ -12,10 +12,10 @@ test("returning to tracking keeps capture active and the stop action returns to 
   await app.press("id:motion-hide");
   expect(app.shows("id:recordings-page")).toBe(false);
   await app.press("id:motion-strip-stop");
-  await app.waitFor("text:take.dango");
+  await app.waitFor("text:take.dangofbt_rec");
   await app.press("id:motion-recent-0");
   await app.waitFor("id:motion-viewport");
-  expect(app.texts().includes("take.dango")).toBe(true);
+  expect(app.texts()).toContain("take.dangofbt_rec");
   expect(app.layout("id:motion-viewport")!.width).toBeGreaterThan(0);
 });
 
@@ -25,15 +25,19 @@ test("recent entries show their folders, open directly and can be removed after 
   await app.waitFor("id:motion-recent-1");
   expect(app.texts()).toContain("/media/removed/");
   expect(app.texts()).toContain("D:\\captures\\");
+  expect(app.texts()).toContain("23.01.2026 08:05:09");
+  expect(app.texts()).toContain("23.01.2026 08:06:09");
+  expect(app.accessibility("id:motion-recent-1")?.label).toContain("23.01.2026 08:05:09");
   await app.press("id:motion-recent-0");
-  await app.waitUntil(() => app.texts().some(text => text.includes("walk.dango") && text.includes("File not found")));
+  await app.waitUntil(() => app.texts().some(text => text.includes("walk.dangofbt_rec") && text.includes("File not found")));
   expect(app.shows("id:motion-viewport")).toBe(false);
   await app.press("id:motion-forget-0");
   await app.waitUntil(() => !app.shows("id:motion-recent-1"));
   expect(app.texts().some(text => text.includes("File not found"))).toBe(false);
+  expect(app.texts()).toContain("23.01.2026 08:05:09");
   await app.press("id:motion-recent-0");
   await app.waitFor("id:motion-timeline");
-  expect(app.texts()).toContain("walk.dango");
+  expect(app.texts()).toContain("walk.dangofbt_rec");
   expect(app.shows("id:motion-marker-0")).toBe(false);
   await app.press("id:motion-back");
   await app.press("id:motion-forget-0");

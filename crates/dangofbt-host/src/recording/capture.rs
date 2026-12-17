@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use dangofbt_domain::{CommandReceipt, MonoTime};
 use dangofbt_engine::{EngineEffect, ReplayBatch, StampedWorldInput, TrackingCore};
@@ -116,6 +116,8 @@ impl Observation {
 pub struct CaptureStatus {
     pub phase: &'static str,
     pub elapsed_ms: u64,
+    /// Capture start in Unix milliseconds, independent of the solver clock.
+    pub recorded_at_ms: u64,
     pub path: String,
     pub error: Option<String>,
 }
@@ -125,6 +127,7 @@ impl Default for CaptureStatus {
         Self {
             phase: "idle",
             elapsed_ms: 0,
+            recorded_at_ms: 0,
             path: String::new(),
             error: None,
         }
@@ -206,8 +209,15 @@ pub(crate) struct Start {
 
 impl Start {
     pub(crate) fn prepare(path: PathBuf, build: String) -> io::Result<Self> {
+        let recorded_at_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|age| u64::try_from(age.as_millis()).ok())
+            .filter(|&ms| ms <= super::MAX_UNIX_MS)
+            .ok_or_else(|| io::Error::other("System clock outside supported recording dates"))?;
         let status = Arc::new(Mutex::new(CaptureStatus {
             phase: "starting",
+            recorded_at_ms,
             path: path.to_string_lossy().into_owned(),
             ..CaptureStatus::default()
         }));
@@ -218,7 +228,7 @@ impl Start {
             .name("dangofbt-capture".into())
             .stack_size(32 * 1024 * 1024)
             .spawn(move || {
-                let result = write_capture(&path, build, rx, recycle, &shared);
+                let result = write_capture(&path, build, recorded_at_ms, rx, recycle, &shared);
                 let mut status = shared.lock().expect("capture status poisoned");
                 if let Err(err) = result {
                     status.error = Some(err.to_string());
@@ -244,6 +254,7 @@ impl Start {
 fn write_capture(
     path: &Path,
     build: String,
+    recorded_at_ms: u64,
     rx: Receiver<Message>,
     recycle: SyncSender<Record>,
     status: &Status,
@@ -254,7 +265,7 @@ fn write_capture(
         ));
     };
     let origin = core.recording_origin();
-    let mut writer = TakeWriter::new(File::create_new(path)?, core, origin, build)?;
+    let mut writer = TakeWriter::new(File::create_new(path)?, core, origin, build, recorded_at_ms)?;
     {
         let mut status = status.lock().expect("capture status poisoned");
         if status.phase == "starting" {

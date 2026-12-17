@@ -55,9 +55,9 @@ fn output_path(mut path: String) -> Result<String, String> {
     }
     if !Path::new(&path)
         .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("dango"))
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("dangofbt_rec"))
     {
-        path.push_str(".dango");
+        path.push_str(".dangofbt_rec");
     }
     Ok(path)
 }
@@ -358,6 +358,7 @@ impl Playback {
                 return Ok(Some(Entry {
                     path,
                     duration_ms: end - start,
+                    recorded_at_ms: player.recording_time_ms(start),
                 }));
             }
             None => {
@@ -434,6 +435,7 @@ fn run(mailbox: &Mutex<Mailbox>) {
                         completed = Some(Entry {
                             path: path.clone(),
                             duration_ms: player.duration_ms(),
+                            recorded_at_ms: player.recording_time_ms(0),
                         });
                         playback = Some(Playback {
                             player,
@@ -590,7 +592,7 @@ mod tests {
         };
         {
             let mut mail = session.replay.lock().unwrap();
-            mail.status = empty_status("paused", "walk.dango", None);
+            mail.status = empty_status("paused", "walk.dangofbt_rec", None);
             mail.markers = operation_markers(&[event(0, "Mounting reset")]);
         }
         request(&mut session, "seek");
@@ -620,22 +622,25 @@ mod tests {
         let request = |session: &mut MotionSession, action, path| {
             session.request(&config, None, action, path, 0.0, 0.0)
         };
-        let file = dir.0.join("Walk.dango");
+        let file = dir.0.join("Walk.dangofbt_rec");
         std::fs::write(&file, b"media").unwrap();
         let path = file.to_str().unwrap();
         let mut completed = vec![Entry {
             path: path.into(),
             duration_ms: 1,
+            recorded_at_ms: 1_700_000_000_000,
         }];
         for i in 0..10 {
             completed.push(Entry {
-                path: format!("{i}.dango"),
+                path: format!("{i}.dangofbt_rec"),
                 duration_ms: i,
+                recorded_at_ms: 1_700_000_000_000,
             });
         }
         completed.push(Entry {
             path: path.into(),
             duration_ms: 20,
+            recorded_at_ms: 1_700_000_000_000,
         });
         completed.push(Entry {
             path: if cfg!(windows) {
@@ -644,6 +649,7 @@ mod tests {
                 path.into()
             },
             duration_ms: 30,
+            recorded_at_ms: 1_700_000_000_000,
         });
         session.replay.lock().unwrap().completed = completed;
         request(&mut session, "close", String::new());
@@ -652,13 +658,34 @@ mod tests {
         let entries = recent["entries"].as_array().unwrap();
         assert_eq!(entries.len(), 10);
         assert_eq!(entries[0]["durationMs"], 30);
-        assert_eq!(entries[1]["path"], "9.dango");
-        assert_eq!(entries[9]["path"], "1.dango");
+        assert_eq!(entries[1]["path"], "9.dangofbt_rec");
+        assert_eq!(entries[9]["path"], "1.dangofbt_rec");
         let after = request(&mut fresh, "forget", path.into());
         assert_eq!(after["entries"], json!(&entries[1..]));
         request(&mut session, "status", String::new());
         assert_eq!(request(&mut session, "recent", String::new()), after);
         assert_eq!(std::fs::read(file).unwrap(), b"media");
+    }
+
+    #[test]
+    fn history_replaces_recording_time_for_the_same_path_and_duration() {
+        let dir = TestConfigDir::new();
+        let config = ConfigStore::new(&dir.0);
+        let mut history = History::default();
+        for ms in [1_700_000_000_000, 1_700_000_060_000] {
+            history.remember(
+                &config,
+                Entry {
+                    path: "walk.dangofbt_rec".into(),
+                    duration_ms: 500,
+                    recorded_at_ms: ms,
+                },
+            );
+            assert_eq!(
+                history.query(&config, None)["entries"],
+                json!([{"path":"walk.dangofbt_rec","durationMs":500,"recordedAtMs":ms}])
+            );
+        }
     }
 
     #[test]
@@ -668,7 +695,12 @@ mod tests {
         let dir = TestConfigDir::new();
         let config = ConfigStore::new(&dir.0);
         let mut session = MotionSession::default();
-        let missing = dir.0.join("missing.dango").to_str().unwrap().to_owned();
+        let missing = dir
+            .0
+            .join("missing.dangofbt_rec")
+            .to_str()
+            .unwrap()
+            .to_owned();
         session
             .replay
             .lock()
@@ -676,13 +708,14 @@ mod tests {
             .enqueue(Action::Open(missing));
         run(&session.replay);
         let request = |session: &mut MotionSession, action| {
-            session.request(&config, None, action, "take.dango".into(), 0.0, 0.0)
+            session.request(&config, None, action, "take.dangofbt_rec".into(), 0.0, 0.0)
         };
         assert_eq!(request(&mut session, "status")["replay"]["phase"], "error");
         let mut capture = CaptureStatus {
             phase: "saving",
-            path: "take.dango".into(),
+            path: "take.dangofbt_rec".into(),
             elapsed_ms: 1200,
+            recorded_at_ms: 1_700_000_000_000,
             error: None,
         };
         session.history.capture(&config, &capture);
@@ -695,7 +728,7 @@ mod tests {
         session.history.capture(&config, &capture);
         assert_eq!(
             request(&mut session, "recent")["entries"],
-            json!([{"path":"take.dango","durationMs":1200}])
+            json!([{"path":"take.dangofbt_rec","durationMs":1200,"recordedAtMs":1_700_000_000_000_u64}])
         );
         request(&mut session, "forget");
         session.history.capture(&config, &capture);
@@ -706,15 +739,16 @@ mod tests {
     fn history_write_errors_are_reported_separately_from_playback() {
         let dir = TestConfigDir::new();
         let config = ConfigStore::new(&dir.0);
-        let index = dir.0.join("recent_recordings.json");
+        let index = dir.0.join("recording_history.json");
         std::fs::create_dir(&index).unwrap();
         let mut session = MotionSession::default();
         {
             let mut mail = session.replay.lock().unwrap();
-            mail.status = empty_status("paused", "walk.dango", None);
+            mail.status = empty_status("paused", "walk.dangofbt_rec", None);
             mail.completed.push(Entry {
-                path: "walk.dango".into(),
+                path: "walk.dangofbt_rec".into(),
                 duration_ms: 50,
+                recorded_at_ms: 1_700_000_000_000,
             });
         }
         let request = |session: &mut MotionSession, action| {
@@ -742,9 +776,16 @@ mod tests {
     }
 
     #[test]
-    fn excerpt_paths_preserve_user_suffixes_and_reject_empty_paths() {
-        assert_eq!(output_path("walk.001".into()).unwrap(), "walk.001.dango");
-        assert_eq!(output_path("WALK.DANGO".into()).unwrap(), "WALK.DANGO");
+    fn recording_paths_append_the_extension_once_and_reject_empty_paths() {
+        for (input, expected) in [
+            ("walk", "walk.dangofbt_rec"),
+            ("walk.001", "walk.001.dangofbt_rec"),
+            ("walk.dangofbt_rec", "walk.dangofbt_rec"),
+            ("WALK.DANGOFBT_REC", "WALK.DANGOFBT_REC"),
+        ] {
+            assert_eq!(output_path(input.into()).unwrap(), expected);
+        }
         assert!(output_path(String::new()).is_err());
+        assert!(output_path("  ".into()).is_err());
     }
 }

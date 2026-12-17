@@ -272,14 +272,13 @@ bvh-save_title = Save BVH recording
 
 ## Motion recording and playback
 motion-title = Motion recordings
-motion-privacy = Local .dango files include tracker data, actions, calibration, settings and body measurements. Device IDs and names are replaced, but your movement and proportions can still identify you. Share only the part you need.
 motion-record = Start recording
 motion-open = Open recording
 motion-recent = Recent recordings
 motion-forget = Remove { $name } from recent recordings
 motion-open-error = Could not open { $name }.
 motion-record-description = Capture tracker data, settings and calibrations.
-motion-open-description = Replay a .dango file and inspect each action.
+motion-open-description = Replay a .dangofbt_rec file and inspect each action.
 motion-starting = Starting recording…
 motion-recording = Recording · { $time }
 motion-saving = Saving recording…

@@ -243,14 +243,13 @@ bvh-save_title = Spara BVH-inspelning
 
 ## Motion recording and playback
 motion-title = Rörelseinspelningar
-motion-privacy = Lokala .dango-filer innehåller data från spårare, åtgärder, kalibrering, inställningar och kroppsmått. Enheternas id:n och namn ersätts, men du kan fortfarande kännas igen på dina rörelser och kroppsproportioner. Dela bara den del som behövs.
 motion-record = Starta inspelning
 motion-open = Öppna inspelning
 motion-recent = Senaste inspelningar
 motion-forget = Ta bort { $name } från listan över senaste inspelningar
 motion-open-error = Det gick inte att öppna { $name }.
 motion-record-description = Spela in data från spårare, ändringar av inställningar och kalibreringar.
-motion-open-description = Spela upp en .dango-fil och granska varje åtgärd.
+motion-open-description = Spela upp en .dangofbt_rec-fil och granska varje åtgärd.
 motion-starting = Startar inspelningen…
 motion-recording = Spelar in · { $time }
 motion-saving = Sparar inspelningen…
