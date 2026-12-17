@@ -105,6 +105,106 @@ fn eventually<T>(description: &str, mut check: impl FnMut() -> Option<T>) -> T {
 }
 
 #[test]
+fn tracker_telemetry_survives_disconnect_but_not_unpairing_or_slot_reuse() {
+    let dir = TempDir::new();
+    let server = RunningServer::start(dir.options()).unwrap();
+    let engine = server.handle();
+    let ingress = server.mint_ingress(TransportOrigin::Udp);
+    let register = |reliable_reference| {
+        let channel = LiveChannel {
+            session: ingress.open_session().unwrap(),
+            channel: ChannelIndex(0),
+        };
+        ingress
+            .push_lifecycle(IngressEvent::TrackerRegistered {
+                channel,
+                identity: TrackerIdentity::Persistent(HardwareTrackerId::Udp {
+                    device_mac_or_host: "aa:bb:cc:dd:ee:ff".into(),
+                    sensor_index: 0,
+                }),
+                meta: TrackerHardwareMeta {
+                    reliable_reference,
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        channel
+    };
+    let has_samples = |topic| {
+        let mut samples = Vec::new();
+        engine.read_telemetry_ring(&topic, &mut 0, &mut samples);
+        !samples.is_empty()
+    };
+    let sample = |channel| {
+        let at = ingress.now();
+        ingress
+            .try_push_sample(
+                channel,
+                RawSample {
+                    captured_at: at,
+                    pose_time: PoseTime(at.0),
+                    rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0])),
+                    position: None,
+                    accel_mps2: None,
+                    mag_ut: None,
+                },
+            )
+            .unwrap();
+        eventually("tracker IMU history", || {
+            let key = engine.overview_snapshot().trackers.first()?.key;
+            has_samples(TelemetryTopic::TrackerImu(key)).then_some(key)
+        })
+    };
+    let unpair = |channel| {
+        ingress
+            .push_lifecycle(IngressEvent::TrackerUnpaired { channel })
+            .unwrap();
+        eventually("tracker removal", || {
+            engine.overview_snapshot().trackers.is_empty().then_some(())
+        });
+    };
+
+    let console = TelemetryTopic::SerialConsole("device".into());
+    ingress.publish_telemetry(
+        console.clone(),
+        TelemetrySample::Line {
+            t_ms: 0.0,
+            text: "connected".into(),
+        },
+    );
+    let channel = register(true);
+    let old = sample(channel);
+    assert!(!has_samples(TelemetryTopic::TrackerRadio(old)));
+    ingress
+        .push_lifecycle(IngressEvent::SessionClosed {
+            session: channel.session,
+        })
+        .unwrap();
+    eventually("offline tracker", || {
+        let overview = engine.overview_snapshot();
+        let row = overview.trackers.first()?;
+        (row.key == old && row.status == dangofbt_domain::TrackerStatus::Disconnected).then_some(())
+    });
+    assert!(has_samples(TelemetryTopic::TrackerImu(old)));
+    unpair(register(true));
+    assert!(!has_samples(TelemetryTopic::TrackerImu(old)));
+
+    let channel = register(false);
+    let new = sample(channel);
+    assert_eq!(old.slot, new.slot);
+    assert_ne!(old.generation, new.generation);
+    eventually("radio history", || {
+        has_samples(TelemetryTopic::TrackerRadio(new)).then_some(())
+    });
+    assert!(!has_samples(TelemetryTopic::TrackerImu(old)));
+    unpair(channel);
+    assert!(!has_samples(TelemetryTopic::TrackerImu(new)));
+    assert!(!has_samples(TelemetryTopic::TrackerRadio(new)));
+    assert!(has_samples(console));
+    server.shutdown().unwrap();
+}
+
+#[test]
 fn applies_tracking_commands_publishes_pose_and_flushes_on_shutdown() {
     let dir = TempDir::new();
     let server = RunningServer::start(dir.options()).unwrap();

@@ -862,15 +862,7 @@ fn push_tracker_radio_samples(
     let periodic_due = horizon >= *radio_due;
     let mut any_connected = false;
 
-    radio_states.retain(|&key, _prev| {
-        if snapshots.iter().any(|snap| snap.key == key) {
-            return true;
-        }
-        // Only reached after permanent tracker removal (`ConnectionHealthTracker::remove`),
-        // not temporary disconnect/sleep/timeout, so free its bounded telemetry ring.
-        inner.remove_tracker_radio(key);
-        false
-    });
+    radio_states.retain(|&key, _| snapshots.iter().any(|snap| snap.key == key));
 
     for snap in snapshots {
         let entry = radio_states.entry(snap.key).or_default();
@@ -1027,6 +1019,10 @@ pub(super) fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostRe
                     &mut last_user_profile,
                     &snapshot,
                 );
+                if urgent != last_urgent_revision {
+                    // The full roster includes offline and non-radio trackers, even when radio snapshots don't.
+                    inner.retain_tracker_telemetry(|key| prev_trackers.contains_key(&key));
+                }
                 *inner.overview.lock().expect("overview lock poisoned") =
                     (revision, Arc::new(snapshot));
                 *inner.checklist.lock().expect("checklist lock poisoned") = checklist;

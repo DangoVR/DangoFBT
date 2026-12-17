@@ -221,11 +221,16 @@ impl EngineShared {
         );
     }
 
-    pub(super) fn remove_tracker_radio(&self, key: TrackerKey) {
+    pub(super) fn retain_tracker_telemetry(&self, registered: impl Fn(TrackerKey) -> bool) {
         self.telemetry
             .lock()
             .expect("telemetry lock poisoned")
-            .remove(&TelemetryTopic::TrackerRadio(key));
+            .retain(|topic, _| match topic {
+                TelemetryTopic::TrackerImu(key) | TelemetryTopic::TrackerRadio(key) => {
+                    registered(*key)
+                }
+                _ => true,
+            });
     }
 }
 
