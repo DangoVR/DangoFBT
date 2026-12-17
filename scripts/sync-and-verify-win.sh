@@ -64,12 +64,18 @@ sha="$(git -C "$repo_root" rev-parse --short HEAD)"
 manifest="$win_mirror/.dangofbt-mirror-files"
 files="$(mktemp)"
 trap 'rm -f "$files"' EXIT
-git -C "$repo_root" ls-files -z --cached --others --exclude-standard > "$files"
-sources=("$files")
+git -C "$repo_root" ls-files -z --cached --others --exclude-standard | LC_ALL=C sort -zu > "$files"
 if [[ -f "$manifest" ]]; then
-  sources+=("$manifest")
+  # A retired source may still exist locally as an ignored file.
+  LC_ALL=C comm -z -23 "$manifest" "$files" | while IFS= read -r -d '' path; do
+    if [[ "$path" == /* || "/$path/" == */../* ]]; then
+      echo "Invalid relative path in $manifest: $path" >&2
+      exit 2
+    fi
+    rm -f -- "$win_mirror/$path"
+  done
 fi
-sort -zu "${sources[@]}" | rsync -a --from0 --files-from=- --delete-missing-args \
+rsync -a --from0 --files-from="$files" --delete-missing-args \
   --exclude=.git --exclude=.codegraph --exclude=.dangofbt-mirror-files \
   --exclude=target --exclude=.nsh --exclude=node_modules \
   "$repo_root/" "$win_mirror/"
