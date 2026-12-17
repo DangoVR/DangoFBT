@@ -63,6 +63,10 @@ foreach ($file in $obsoleteHelpers) {
 & "$PSScriptRoot\prepare-nsh-gpu.ps1" -CargoExe $CargoExe
 Write-Host "`n== $NshExe package . --target windows --out $OutDir" -ForegroundColor Cyan
 try {
+    # Let Cargo check the embedded Fluent catalogs and build metadata outside NSH's input list.
+    if (Test-Path -LiteralPath ".nsh\rust-describe\.built") {
+        Remove-Item -Path ".nsh\rust-describe\.built\*-nsh-app-dangofbt-native-windows-app-*---profile-runner.json" -Force
+    }
     & $NshExe package . --target windows --out $OutDir
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {

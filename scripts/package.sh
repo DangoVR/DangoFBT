@@ -95,6 +95,10 @@ elif [ "$format" = flatpak ]; then
 elif [ -n "$format" ] && [ "$format" != "tar" ]; then
   pkg_args+=(--format "$format")
 fi
+
+# Let Cargo check the embedded Fluent catalogs and build metadata outside NSH's input list.
+rm -f .nsh/rust-describe/.built/*-nsh-app-dangofbt-native-"$target"-app-*---profile-runner.json
+
 if [ "$target" != linux ]; then
   step "nsh package ${pkg_args[*]}"
   exec nsh package "${pkg_args[@]}"
