@@ -27,6 +27,8 @@ use crate::{ImuModelKind, SkeletonStyle, StagedSkeletonPose};
 
 const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
+const SCRATCH_ATTACHMENT: wgpu::TextureUsages =
+    wgpu::TextureUsages::RENDER_ATTACHMENT.union(wgpu::TextureUsages::TRANSIENT_ATTACHMENT);
 const CAMERA_BYTES: usize = 80;
 const GRID_BYTES: usize = 8;
 const MESH_VERTEX_BYTES: usize = 32;
@@ -202,7 +204,7 @@ impl RenderTarget {
                 size,
                 sample_count,
                 COLOR_FORMAT,
-                wgpu::TextureUsages::RENDER_ATTACHMENT,
+                SCRATCH_ATTACHMENT,
             )
             .create_view(&Default::default())
         });
@@ -212,7 +214,7 @@ impl RenderTarget {
             size,
             sample_count,
             DEPTH_FORMAT,
-            wgpu::TextureUsages::RENDER_ATTACHMENT,
+            SCRATCH_ATTACHMENT,
         )
         .create_view(&Default::default());
         let readback = buffer(
@@ -288,7 +290,7 @@ impl ViewTarget {
                 size,
                 sample_count,
                 shared.scene_format,
-                wgpu::TextureUsages::RENDER_ATTACHMENT,
+                SCRATCH_ATTACHMENT,
             )
             .create_view(&Default::default())
         });
@@ -298,7 +300,7 @@ impl ViewTarget {
             size,
             sample_count,
             DEPTH_FORMAT,
-            wgpu::TextureUsages::RENDER_ATTACHMENT,
+            SCRATCH_ATTACHMENT,
         )
         .create_view(&Default::default());
         Self {
@@ -1134,7 +1136,7 @@ impl GpuViewportRenderer {
             .as_ref()
             .is_none_or(|target| target.size != size || target.sample_count != sample_count)
         {
-            self.clear_pending_readback();
+            self.release_targets();
             self.target = Some(RenderTarget::new(&self.shared.device, size, sample_count)?);
         }
         self.mesh_bytes.clear();
@@ -1193,6 +1195,7 @@ impl GpuViewportRenderer {
             .as_ref()
             .is_none_or(|target| target.size != size || target.sample_count != sample_count)
         {
+            self.release_targets();
             self.view_target = Some(ViewTarget::new(&self.shared, size, sample_count));
         }
         self.mesh_bytes.clear();
