@@ -64,7 +64,7 @@ pub(crate) fn recording_queue(
 ) -> (RecordingSink, RecordingWorker) {
     let queue = Arc::new(RecordingQueue {
         pending: Mutex::new(RecordingPending {
-            frames: VecDeque::with_capacity(MAX_RECORDING_FRAMES),
+            frames: VecDeque::new(),
             controls: VecDeque::new(),
             written_to_queue: 0,
             closed: false,
@@ -184,8 +184,18 @@ impl RecordingWorker {
                     .controls
                     .pop_front()
                     .expect("control at the current frame boundary");
+                if matches!(control, RecordingControl::Start { .. }) {
+                    // The solver waits for the start reply before sending frames.
+                    pending.frames.reserve_exact(MAX_RECORDING_FRAMES);
+                }
                 drop(pending);
                 reader.apply(control, &self.logs);
+                if reader.writer.is_none() {
+                    let mut pending = self.queue.pending.lock().expect("recording lock poisoned");
+                    if pending.controls.is_empty() && pending.frames.is_empty() {
+                        pending.frames = VecDeque::new();
+                    }
+                }
             } else if let Some(frame) = pending.frames.pop_front() {
                 frames_read += 1;
                 drop(pending);
@@ -437,5 +447,48 @@ impl RecordingFile {
                 self.error = None;
             }
         }
+    }
+}
+
+#[test]
+fn bvh_recording_reserves_frames_before_start_reply_and_releases_after_stop() {
+    use dangofbt_domain::{BONE_COUNT, BoneState, MonoTime, PoseTime, ProfileEpoch, Revision};
+
+    let (mut sink, worker) = recording_queue(
+        Arc::new(ServerLogBuffer::default()),
+        Arc::new(Mutex::new(BvhRecordingStatus::default())),
+        Arc::new(|| {}),
+    );
+    let queue = Arc::clone(&sink.queue);
+    let capacity = || queue.pending.lock().unwrap().frames.capacity();
+    assert_eq!(capacity(), 0);
+    let thread = std::thread::spawn(move || worker.run());
+    let frame = PoseFrame {
+        sequence: 1,
+        profile_epoch: ProfileEpoch(0),
+        topology_revision: Revision(1),
+        solved_at: PoseTime(MonoTime::ZERO),
+        bones: [BoneState::DEFAULT; BONE_COUNT],
+        head_position: None,
+    };
+    let path = std::env::temp_dir().join("dangofbt-bvh-queue.bvh");
+    let record = |sink: &mut RecordingSink| {
+        let output = sink
+            .start(path.clone(), SkeletonProportions::default())
+            .unwrap();
+        assert!(capacity() >= MAX_RECORDING_FRAMES);
+        sink.frame(&frame);
+        sink.stop();
+        output
+    };
+    let first = record(&mut sink);
+    let second = record(&mut sink);
+    drop(sink);
+    thread.join().unwrap().unwrap();
+    assert_eq!(capacity(), 0);
+    for output in [first, second] {
+        let data = fs::read_to_string(&output).unwrap();
+        fs::remove_file(output).unwrap();
+        assert!(data.lines().any(|line| line.trim_end() == "Frames: 1"));
     }
 }
