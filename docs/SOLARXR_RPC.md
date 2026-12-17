@@ -25,7 +25,7 @@ Both desktop IPC (`AF_UNIX` primary `DangoFBTRpc` + optional non-fatal compatibi
 
 ## Wire Versions
 
-- **Rewrite** (`WireVersion::Rewrite`, `solarxr-protocol` `ab3d73e`): Primary schema for desktop IPC, driver sessions, bone routing, reset cancellation, and telemetry.
+- **Rewrite** (`WireVersion::Rewrite`, `solarxr-protocol` `0cc2fc93f`): Primary schema for desktop IPC, driver sessions, bone routing, reset cancellation, and telemetry. Clients that read `TrackerInfo` or send `UpdateTrackerRequest` need this layout: `force_manual_mounting` precedes `display_name` in both tables.
 - **Legacy** (`WireVersion::Legacy`, SlimeVR v21 `00c38a6`): Supported for backwards-compatible RPC and data-feed clients.
 
 ## Supported Client RPCs
@@ -38,7 +38,7 @@ Both desktop IPC (`AF_UNIX` primary `DangoFBTRpc` + optional non-fatal compatibi
 | `ClearMountingResetRequest` | Rewrite, Legacy | Submits `Command::Reset(ResetKind::ClearMounting)`. |
 | `SetPauseTrackingRequest` | Rewrite, Legacy | Submits `Command::SetPauseTracking(paused)` and replies `TrackingPauseStateResponse(paused)`. |
 | `TrackingPauseStateRequest` | Rewrite, Legacy | Replies `TrackingPauseStateResponse` with current `tracking_paused` state. |
-| `AssignTrackerRequest` / `UpdateTrackerRequest` | Rewrite, Legacy | Updates bone assignment, optional manual mounting quaternion, and optional custom tracker name. |
+| `AssignTrackerRequest` / `UpdateTrackerRequest` | Rewrite, Legacy | Updates the assignment, optional manual orientation and custom name together. Rewrite also sets `force_manual_mounting` (omitted means false) and accepts `bone_offset` for the assigned role. A Legacy edit to the same role preserves the existing lock. |
 | `ResetTrackerAssignments` | Rewrite | Clears bone assignments for all assigned trackers in the active profile epoch. |
 | `AddUnknownDeviceRequest` | Rewrite | Allows (`add = true`) or dismisses (`add = false`) a pending Wi-Fi device by MAC/host. |
 | `ForgetDeviceRequest` | Rewrite | Submits `Command::ForgetWifiDevice` for the given MAC/host. |
