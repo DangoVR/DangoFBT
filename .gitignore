@@ -1,5 +1,6 @@
 .nsh/
 .dangofbt-git-sha
+/AGENTS.local.md
 .codegraph/
 target/
 node_modules/
