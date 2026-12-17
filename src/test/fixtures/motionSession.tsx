@@ -1,5 +1,5 @@
 import { NativeI18n } from "dangofbt-native";
-import { host, mount, View } from "nsh";
+import { host, mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Button } from "../../ui";
 import { createRouter } from "../../store";
@@ -15,6 +15,11 @@ function MotionFixture() {
   };
   const router = createRouter();
   const missing = "/media/removed/walk.dangofbt_rec";
+  const folderTarget = signal("");
+  async function openDirectory(path: string) {
+    folderTarget.set(path);
+    if (path === missing) throw new Error("Directory missing");
+  }
   const recordedAtMs = new Date(2026, 0, 23, 8, 5, 9).getTime();
   let entries = host.params.withRecents ? [
     { path: missing, durationMs: 10000, recordedAtMs: recordedAtMs + 60_000 },
@@ -86,8 +91,9 @@ function MotionFixture() {
           <MotionStrip session={session} router={router} />
         </View>
       )}>
-        <RecordingsPage session={session} router={router} dateFormat={() => "DD.MM.YYYY"} />
+        <RecordingsPage session={session} router={router} dateFormat={() => "DD.MM.YYYY"} openDirectory={openDirectory} />
       </If>
+      <If when={folderTarget()}><Text>{folderTarget()}</Text></If>
     </View>
   );
 }

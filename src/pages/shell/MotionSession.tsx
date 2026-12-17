@@ -172,6 +172,7 @@ export function MotionStrip(props: { session: MotionSession; router: AppRouter }
 interface RecordingsPageProps {
   session: MotionSession;
   router: AppRouter;
+  openDirectory: (recordingPath: string) => Promise<void>;
   locale?: Accessor<string>;
   dateFormat?: Accessor<DateFormatPreference | undefined>;
 }
@@ -296,6 +297,18 @@ function RecordingFiles(props: RecordingsPageProps) {
               ));
               const loading = () => recentPath() === path && s.replay()?.phase === "loading";
               const removeLabel = () => t("motion-forget", { name });
+              const folder = signal<"idle" | "opening" | "failed">("idle");
+
+              async function openFolder() {
+                folder.set("opening");
+                try {
+                  await props.openDirectory(path);
+                  folder.set("idle");
+                } catch {
+                  folder.set("failed");
+                }
+              }
+
               return (
                 <View class="gap-1 border-t border-border pt-2">
                   <View class="flex-row items-center gap-1">
@@ -314,9 +327,16 @@ function RecordingFiles(props: RecordingsPageProps) {
                         </View>
                       </View>
                     </Button>
+                    <IconButton testID={`motion-folder-${index()}`} icon="folder"
+                      accessibilityLabel={`${t("motion-open-folder")}: ${directory || name}`}
+                      tooltip={<Tooltip label={t("motion-open-folder")} />} busy={folder() === "opening"}
+                      disabled={s.busy()} onPress={() => { void openFolder(); }} />
                     <IconButton testID={`motion-forget-${index()}`} icon="close" accessibilityLabel={removeLabel()}
                       tooltip={<Tooltip label={removeLabel()} />} disabled={s.busy()} onPress={() => forget(path)} />
                   </View>
+                  <If when={folder() === "failed"}>
+                    <Text accessibilityLiveRegion="polite" class="text-destructive">{t("motion-folder-error")}</Text>
+                  </If>
                   <If when={openError() && recentPath() === path}>
                     <Text accessibilityLiveRegion="polite" class="text-destructive">{openError()}</Text>
                   </If>

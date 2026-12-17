@@ -45,6 +45,23 @@ test("recent entries show their folders, open directly and can be removed after 
   expect(app.shows("id:motion-open")).toBe(true);
 });
 
+test("opening a recent folder targets the right take without playing, forgetting or reordering it", async () => {
+  const app = await open(fixture, { platform: "linux", width: 540, height: 820, host: { params: { withRecents: true } } });
+  await app.press("id:nav-/recordings");
+  await app.press("id:motion-folder-1");
+  expect(app.texts()).toContain("D:\\captures\\walk.dangofbt_rec");
+  expect(app.shows("id:motion-viewport")).toBe(false);
+  expect(app.accessibility("id:motion-folder-0")?.name).toBe("Open containing folder: /media/removed/");
+  await app.press("id:motion-folder-0");
+  await app.waitFor("text:Could not open the folder.");
+  await app.press("id:motion-forget-0");
+  expect(app.shows("text:Could not open the folder.")).toBe(false);
+  await app.press("id:motion-folder-0");
+  expect(app.texts()).toContain("D:\\captures\\walk.dangofbt_rec");
+  await app.press("id:motion-recent-0");
+  await app.waitFor("id:motion-viewport");
+});
+
 async function openPlayer(width = 1280) {
   const app = await open(fixture, { platform: "linux", width, height: 900 });
   await app.press("id:nav-/recordings");

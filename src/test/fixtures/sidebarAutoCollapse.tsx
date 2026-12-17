@@ -1,3 +1,4 @@
+import { DangoFbtEngineSession } from "dangofbt-native";
 import { computed, host, mount, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { ChecklistSidebarWidget, createChecklistCollapseState, readChecklist } from "../../pages/checklist";
@@ -75,7 +76,7 @@ function SidebarAutoCollapseFixture() {
       )}
     >
       <If when={router.route() === "/recordings"} else={<View testID="fixture-content" class="flex-1" />}>
-        <RecordingsPage session={motion} router={router} />
+        <RecordingsPage session={motion} router={router} openDirectory={(path) => DangoFbtEngineSession.openRecordingDirectory(path)} />
       </If>
     </MainLayout>
   );

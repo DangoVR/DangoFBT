@@ -622,6 +622,11 @@ impl DangoFbtEngineSession {
         Self::pick_path_impl(this, title, os_dialogs::Picker::Recording).await
     }
 
+    /// Opens the recording's containing directory in the system file manager.
+    pub async fn open_recording_directory(path: String) -> Result<(), String> {
+        os_dialogs::open_recording_directory(path).await
+    }
+
     /// Controls capture and replay, including the local file history and operation markers.
     pub fn motion_session(
         &mut self,
