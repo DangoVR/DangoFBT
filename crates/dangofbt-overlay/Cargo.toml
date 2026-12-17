@@ -10,7 +10,7 @@ default = ["panel"]
 panel = [
     "dep:openvr-overlay", "dep:serde_json", "dep:dangofbt-viewport",
     "dep:nsh-overlay", "dep:nsh-base", "dep:nsh-core", "dep:nsh-gpu",
-    "dep:tiny-skia", "dep:image-webp", "dep:windows",
+    "dep:tiny-skia", "dep:image-webp", "dep:windows", "dep:x11rb",
 ]
 
 [lints]
@@ -30,5 +30,16 @@ nsh-gpu = { version = "=0.10.0", optional = true }
 tiny-skia = { version = "0.12", optional = true }
 image-webp = { version = "0.2.5", optional = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.13.2", optional = true, features = ["composite", "res", "damage"] }
+
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", default-features = false, optional = true, features = ["Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", default-features = false, optional = true, features = [
+    "Foundation", "Graphics_Capture", "Graphics_DirectX_Direct3D11",
+    "Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dwm", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi",
+    "Win32_System_Diagnostics_ToolHelp", "Win32_UI_Controls",
+    "Win32_System_Threading", "Win32_System_WinRT_Direct3D11",
+    "Win32_System_WinRT_Graphics_Capture", "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }

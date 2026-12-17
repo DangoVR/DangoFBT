@@ -30,11 +30,13 @@ impl Applications {
 }
 
 const INPUT_MOUSE: i32 = 1;
+const SEND_DISCRETE_SCROLL: i32 = 1 << 6;
 const LEFT_BUTTON: u32 = 1;
 const MOUSE_MOVE: u32 = 300;
 const MOUSE_DOWN: u32 = 301;
 const MOUSE_UP: u32 = 302;
 const FOCUS_LEAVE: u32 = 304;
+const SCROLL_DISCRETE: u32 = 305;
 const OVERLAY_HIDDEN: u32 = 501;
 const DASHBOARD_DEACTIVATED: u32 = 503;
 const PRIMARY_DEVICE_CHANGED: u32 = 525;
@@ -115,6 +117,10 @@ impl Dashboard {
                 (api.set_flag)(self.main, IS_PREMULTIPLIED, true),
             )?;
             check(
+                "SetOverlayFlag",
+                (api.set_flag)(self.main, SEND_DISCRETE_SCROLL, true),
+            )?;
+            check(
                 "SetOverlayInputMethod",
                 (api.set_input)(self.main, INPUT_MOUSE),
             )?;
@@ -133,7 +139,7 @@ impl Dashboard {
         }
     }
 
-    pub(super) fn ray(&mut self, api: &OverlayTable, open: bool) -> Option<Ray> {
+    pub(super) fn input(&mut self, api: &OverlayTable, open: bool) -> (Option<Ray>, f32) {
         let events = std::iter::from_fn(|| {
             let mut event = Event::default();
             // SAFETY: The event buffer matches the native VREvent_t size and alignment.
@@ -142,7 +148,7 @@ impl Dashboard {
             };
             ready.then_some(event)
         });
-        self.mouse.sample(open, self.scale, events)
+        self.mouse.input(open, self.scale, events)
     }
 }
 
@@ -156,6 +162,26 @@ enum Mouse {
 }
 
 impl Mouse {
+    fn input(
+        &mut self,
+        open: bool,
+        scale: [f32; 2],
+        events: impl Iterator<Item = Event>,
+    ) -> (Option<Ray>, f32) {
+        let mut scroll = 0.0;
+        let ray = self.sample(
+            open,
+            scale,
+            events.inspect(|event| {
+                if event.kind == SCROLL_DISCRETE {
+                    // VREvent_Scroll_t::ydelta shares mouse.y's offset in VREvent_Data_t.
+                    scroll += event.data.y;
+                }
+            }),
+        );
+        (ray, if ray.is_some() { scroll } else { 0.0 })
+    }
+
     fn sample(
         &mut self,
         open: bool,
@@ -184,6 +210,7 @@ impl Mouse {
                         *self = Self::Away;
                         return None;
                     }
+                    SCROLL_DISCRETE => break,
                     MOUSE_MOVE => {
                         *self = if matches!(self, Self::Pressed(_)) {
                             Self::Pressed(point())
@@ -247,6 +274,20 @@ mod tests {
             assert_eq!(ray.point, Some([0.25, 0.25]));
             assert!(!ray.down);
         }
+    }
+
+    #[test]
+    fn wheel_uses_the_hover_at_the_event_and_does_not_repeat() {
+        let mut mouse = Mouse::default();
+        let mut wheel = event(SCROLL_DISCRETE);
+        wheel.data.y = -1.0;
+        let mut events = [event(MOUSE_MOVE), wheel, event(FOCUS_LEAVE)].into_iter();
+        let (ray, scroll) = mouse.input(true, SCALE, &mut events);
+        assert_eq!(ray.unwrap().point, Some([0.25, 0.25]));
+        assert_eq!(scroll, -1.0);
+        let (ray, scroll) = mouse.input(true, SCALE, &mut events);
+        assert!(ray.is_none());
+        assert_eq!(scroll, 0.0);
     }
 
     #[test]

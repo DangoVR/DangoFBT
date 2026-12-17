@@ -79,7 +79,11 @@ if [ "$run_nsh" = 1 ]; then
 
   step "Windowless NSH overlay and timer"
   nsh check crates/dangofbt-overlay/ui
-  cargo test -p dangofbt-overlay --lib --features panel -- --ignored --skip gpu_guide
+  cargo test -p dangofbt-overlay --lib --features panel -- --ignored --skip gpu_guide --skip x11_client_pixels_input_resize_and_unmap
+  if [ "$(uname)" = Linux ] && command -v xvfb-run > /dev/null; then
+    xvfb-run -a cargo test -p dangofbt-overlay --lib x11_client_pixels_input_resize_and_unmap -- --ignored
+    GDK_BACKEND=x11 xvfb-run -a cargo test --manifest-path ext/dangofbt-native/Cargo.toml --lib x11_dashboard_click_reaches_gtk -- --ignored
+  fi
   nsh check crates/nsh-overlay/examples/timer
   cargo clippy --manifest-path crates/nsh-overlay/Cargo.toml --all-targets -- -D warnings
   cargo test --manifest-path crates/nsh-overlay/Cargo.toml --lib --test timer -- --include-ignored

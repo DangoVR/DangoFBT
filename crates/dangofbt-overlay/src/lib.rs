@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(all(feature = "panel", any(windows, target_os = "linux")))]
 mod demonstration;
+#[cfg(all(feature = "panel", any(windows, target_os = "linux")))]
+mod desktop;
 #[cfg(all(feature = "panel", any(windows, target_os = "linux", test)))]
 mod feed;
 #[cfg(all(feature = "panel", any(windows, target_os = "linux")))]

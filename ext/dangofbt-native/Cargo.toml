@@ -36,6 +36,9 @@ dangofbt-host = { path = "../../crates/dangofbt-host", features = ["hid", "seria
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 dangofbt-overlay = { path = "../../crates/dangofbt-overlay", default-features = false, features = ["panel"] }
 [target.'cfg(target_os = "linux")'.dependencies]
+gtk4 = { version = "0.11", features = ["v4_14"] }
+libloading = "0.8"
+x11 = { version = "2.21", features = ["xlib"] }
 rustix = { version = "1", features = ["fs"] }
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", default-features = false, features = [

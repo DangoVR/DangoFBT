@@ -158,7 +158,9 @@ fn supervise(
                 let mut command = Command::new(exe);
                 command.arg(super::PROCESS_ARG);
                 if preferences.dashboard {
-                    command.arg("--dashboard");
+                    command
+                        .args(["--dashboard", "--desktop-pid"])
+                        .arg(std::process::id().to_string());
                 }
                 command.env_remove("STEAMVR_APPKEY");
                 child = Some(OverlayProcess::spawn(command)?);

@@ -9,7 +9,7 @@ use std::time::Duration;
 use std::time::Instant;
 
 #[cfg(any(windows, target_os = "linux"))]
-use crate::{Click, Prompt, Update, feed, panel, steamvr};
+use crate::{Click, Prompt, Update, desktop::Mirror, feed, panel, steamvr};
 use crate::{Motion, Panel, Surface, SystemEvent};
 
 fn playback(motion: Option<Motion>, elapsed: Duration, animate: bool) -> Option<f32> {
@@ -103,8 +103,9 @@ fn present(
     mut update: Update,
     live: Option<feed::Subscription>,
     centered: bool,
-    dashboard: bool,
+    desktop_pid: Option<u32>,
 ) -> Result<(), String> {
+    let dashboard = desktop_pid.is_some();
     let mut overlay = steamvr::connect(
         centered || update.panel.surface == Surface::Centered,
         update.panel.placement,
@@ -115,6 +116,8 @@ fn present(
     let mut unavailable = update.panel.surface != Surface::Dashboard && !overlay.has_input();
     let mut started = Instant::now();
     let mut last_input = started;
+    let mut mirror: Option<Mirror> = None;
+    let mut retry_at = started;
     let timeout = if update.panel.controls().next().is_none() {
         10
     } else {
@@ -133,13 +136,17 @@ fn present(
             (dashboard || update.panel.controls().next().is_some()) && overlay.poll_input();
         let visible = overlay.dashboard_visible();
         let open = dashboard && visible && overlay.dashboard_active();
-        let mouse = if visible || tab_open {
-            overlay.dashboard_ray(open)
+        let (mouse, scroll) = if visible || tab_open {
+            overlay.dashboard_input(open)
         } else {
-            None
+            (None, 0.0)
         };
         if let Some(event) = dashboard_event(tab_open, open, visible) {
             tab_open = open;
+            retry_at = now;
+            if mirror.take().is_some() {
+                overlay.hide();
+            }
             displayed = None;
             if let Some(view) = &mut view {
                 view.surface.cancel_input();
@@ -175,6 +182,7 @@ fn present(
                     animate = autoplay;
                 }
                 if next.panel.surface != update.panel.surface {
+                    mirror = None;
                     overlay.hide();
                     if let Some(view) = &mut view {
                         view.surface.suspend();
@@ -203,7 +211,8 @@ fn present(
         let panel = &update.panel;
         let in_tab = dashboard && panel.surface == Surface::Dashboard;
         if live.is_some() && !panel_visible(panel, tab_open, visible) {
-            if view.take().is_some() {
+            let had_mirror = mirror.take().is_some();
+            if view.take().is_some() || had_mirror {
                 overlay.hide();
                 displayed = None;
             }
@@ -220,6 +229,36 @@ fn present(
             }
             std::thread::park_timeout(Duration::from_millis(80));
             continue;
+        }
+        if let Some(pid) = desktop_pid
+            && tab_open
+            && in_tab
+        {
+            if mirror.is_none() && now >= retry_at && !mouse.is_some_and(|ray| ray.down) {
+                match Mirror::open(pid) {
+                    Ok(session) => mirror = Some(session),
+                    Err(_) => retry_at = now + Duration::from_secs(1),
+                }
+            }
+            if let Some(session) = &mut mirror {
+                match session.present(&mut overlay, mouse, scroll) {
+                    Ok(next) if session.showing() || view.is_none() => {
+                        view = None;
+                        displayed = None;
+                        std::thread::park_timeout(next.saturating_duration_since(Instant::now()));
+                        continue;
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        eprintln!("Dashboard capture: {error}");
+                        if session.showing() {
+                            overlay.hide();
+                        }
+                        mirror = None;
+                        retry_at = Instant::now() + Duration::from_secs(2);
+                    }
+                }
+            }
         }
         let interactive = panel.controls().next().is_some();
         let view = match &mut view {
@@ -344,8 +383,20 @@ fn present(
 #[cfg(any(windows, target_os = "linux"))]
 pub fn run(args: &[OsString]) -> Result<(), String> {
     let centered = args.first().is_some_and(|arg| arg == "--centered");
-    let dashboard = args.first().is_some_and(|arg| arg == "--dashboard");
-    let args = &args[usize::from(centered || dashboard)..];
+    let desktop_pid = match args {
+        [mode, flag, pid] if mode == "--dashboard" && flag == "--desktop-pid" => Some(
+            pid.to_str()
+                .and_then(|s| s.parse::<u32>().ok())
+                .filter(|pid| *pid != 0)
+                .ok_or("invalid desktop PID")?,
+        ),
+        _ => None,
+    };
+    let args = if desktop_pid.is_some() {
+        &args[3..]
+    } else {
+        &args[usize::from(centered)..]
+    };
     let example = |args: &[OsString]| match args {
         [title, detail] => Ok(Panel {
             prompt: Prompt {
@@ -370,7 +421,7 @@ pub fn run(args: &[OsString]) -> Result<(), String> {
                 revision: 1,
                 panel: example(rest)?,
             };
-            present(update, None, centered, false)
+            present(update, None, centered, None)
         }
         [] if !io::stdin().is_terminal() => {
             let feed = feed::subscribe(BufReader::new(io::stdin()))
@@ -382,12 +433,12 @@ pub fn run(args: &[OsString]) -> Result<(), String> {
                 .and_then(|f| f.latest(Instant::now()))
                 .cloned();
             if let Some(update) = first {
-                present(update, Some(feed), centered, dashboard)?;
+                present(update, Some(feed), centered, desktop_pid)?;
             }
             Ok(())
         }
         _ => Err(
-            "usage: DangoFBT --overlay [--dashboard | --centered] [--preview FILE.png | --show] [TITLE DETAIL]"
+            "usage: DangoFBT --overlay --dashboard --desktop-pid PID | DangoFBT --overlay [--centered] [--preview FILE.png | --show] [TITLE DETAIL]"
                 .into(),
         ),
     }

@@ -10,6 +10,8 @@ pub mod engine_bridge;
 mod flatpak_driver;
 mod gpu_viewport;
 pub mod i18n;
+#[cfg(target_os = "linux")]
+mod linux_pointer;
 pub mod nsh_exports;
 #[cfg(any(windows, target_os = "linux", test))]
 mod overlay;
@@ -31,6 +33,8 @@ fn native(registry: &mut nsh_core::element::Registry) {
     // NSH registers native modules before it checks for an existing desktop instance.
     #[cfg(any(windows, target_os = "linux"))]
     overlay::run_if_requested();
+    #[cfg(target_os = "linux")]
+    linux_pointer::install();
 
     registry
         .module::<nsh_exports::NativeI18n>()

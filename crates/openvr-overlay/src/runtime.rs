@@ -379,8 +379,16 @@ impl Overlay {
     }
 
     pub fn dashboard_ray(&mut self, open: bool) -> Option<Ray> {
+        self.dashboard_input(open).0
+    }
+
+    /// Poll once per tick. Positive wheel deltas scroll up at the returned ray.
+    pub fn dashboard_input(&mut self, open: bool) -> (Option<Ray>, f32) {
+        let Some(tab) = &mut self.dashboard else {
+            return (None, 0.0);
+        };
         // SAFETY: The table stays live through event polling.
-        self.dashboard.as_mut()?.ray(unsafe { &*self.api }, open)
+        tab.input(unsafe { &*self.api }, open)
     }
 
     /// The hit test receives normalized coordinates with the origin at top left.
