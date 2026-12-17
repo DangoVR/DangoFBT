@@ -5,7 +5,10 @@ use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use dangofbt_host::{EngineHandle, recording::TakePlayer};
+use dangofbt_host::{
+    EngineHandle,
+    recording::{Marker, TakePlayer},
+};
 use dangofbt_viewport::StagedSkeletonPose;
 use nsh_core::JsonValue;
 use serde_json::json;
@@ -64,6 +67,9 @@ impl MotionSession {
         end: f64,
     ) -> JsonValue {
         let mut replay = match action {
+            "markers" => {
+                return JsonValue::Array(std::mem::take(&mut self.replay.lock().unwrap().markers));
+            }
             "record" | "stop" => {
                 self.capture_error = engine
                     .ok_or_else(|| "Tracking server is offline".to_owned())
@@ -108,8 +114,7 @@ impl MotionSession {
                 return JsonValue::Null;
             }
             "open" => {
-                mail.queue.clear();
-                mail.pose = None;
+                mail.clear_take();
                 mail.status = empty_status("loading", &path, None);
                 *ACTIVE.lock().unwrap() = Arc::downgrade(&self.replay);
                 if mail.worker.is_none() {
@@ -164,14 +169,20 @@ struct Mailbox {
     worker: Option<thread::Thread>,
     queue: VecDeque<Action>,
     status: JsonValue,
+    markers: Vec<JsonValue>,
     pose: Option<StagedSkeletonPose>,
 }
 
 impl Mailbox {
-    fn close(&mut self) {
-        self.status = JsonValue::Null;
+    fn clear_take(&mut self) {
+        self.markers.clear();
         self.pose = None;
         self.queue.clear();
+    }
+
+    fn close(&mut self) {
+        self.clear_take();
+        self.status = JsonValue::Null;
         if self.worker.is_some() {
             self.enqueue(Action::Close);
         }
@@ -201,6 +212,72 @@ fn empty_status(phase: &str, path: &str, error: Option<String>) -> JsonValue {
     json!({"phase": phase, "path": path, "positionMs": 0, "durationMs": 0, "speed": 1.0,
         "incomplete": false, "build": "", "platform": "", "trackerCount": 0,
         "events": [], "diagnostics": "", "error": error})
+}
+
+fn operation_label(raw: &str) -> Option<&str> {
+    let Some((_, input)) = raw.split_once(" · ") else {
+        return matches!(
+            raw,
+            "Yaw reset" | "Full reset" | "Mounting reset" | "BVH started" | "BVH stopped"
+        )
+        .then_some(raw);
+    };
+    if let Some(ticket) = input.strip_prefix('#') {
+        let (_, command) = ticket.split_once(' ')?;
+        return (!command.starts_with("Settings imported: ")
+            && command != "AutoBone(QueryAvailability)")
+            .then_some(command);
+    }
+    if input.starts_with("ButtonAction {") {
+        return Some("Tracker button");
+    }
+    let (_, firmware) = input
+        .strip_prefix("Tracker ")?
+        .split_once(" · TrackerFirmwareEvent { ")?;
+    let (_, kind) = firmware.split_once(", kind: ")?;
+    if kind.starts_with("ButtonClickGroup {") {
+        return kind.strip_suffix(" }");
+    }
+    let (sensor, _) = kind
+        .strip_prefix("Calibration { kind: ")?
+        .split_once(", auto_origin: false, event: Begin,")?;
+    Some(sensor)
+}
+
+fn operation_markers(events: &[Marker]) -> Vec<JsonValue> {
+    let mut markers: Vec<JsonValue> = Vec::new();
+    for Marker { ms, label } in events {
+        let Some(label) = operation_label(label) else {
+            continue;
+        };
+        let kind = match label {
+            "Reset(Yaw)" | "Yaw reset" => Some("reset-yaw"),
+            "Reset(Full)" | "Full reset" => Some("reset-full"),
+            "Reset(MountingStep)" | "Mounting reset" => Some("reset-mounting"),
+            s if s.starts_with("Reset(MountingPose {") => Some("reset-mounting"),
+            "StartHeightCalibration" => Some("overlay-height-calibration"),
+            s if s.starts_with("CalibrateGlove {") => Some("glove_calibration-title"),
+            s if s.starts_with("ManualMounting {") || s.starts_with("ManualMountingAtEpoch {") => {
+                Some("mounting_method-manual")
+            }
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            if label.ends_with(" reset")
+                && markers
+                    .iter()
+                    .rev()
+                    .take_while(|m| m["ms"] == *ms)
+                    .any(|m| m["kind"] == kind)
+            {
+                continue;
+            }
+            markers.push(json!({"ms": ms, "label": label, "kind": kind}));
+        } else {
+            markers.push(json!({"ms": ms, "label": label}));
+        }
+    }
+    markers
 }
 
 struct Playback {
@@ -300,6 +377,7 @@ fn run(mailbox: &Mutex<Mailbox>) {
         let started = Instant::now();
         let requested = command.is_some();
         let mut error = None;
+        let mut markers = None;
         match command {
             Some(Action::Close) => {
                 playback = None;
@@ -309,6 +387,7 @@ fn run(mailbox: &Mutex<Mailbox>) {
                 playback = None;
                 match TakePlayer::open(Path::new(&path)) {
                     Ok(player) => {
+                        markers = Some(operation_markers(player.events()));
                         playback = Some(Playback {
                             player,
                             path,
@@ -349,9 +428,12 @@ fn run(mailbox: &Mutex<Mailbox>) {
                 continue;
             }
             if playback.is_none() {
-                mail.queue.clear();
+                mail.clear_take();
             } else if !mail.queue.is_empty() {
                 continue;
+            }
+            if let Some(markers) = markers {
+                mail.markers = markers;
             }
             mail.pose = playback
                 .as_ref()
@@ -370,6 +452,111 @@ fn run(mailbox: &Mutex<Mailbox>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn event(ms: u64, label: &str) -> Marker {
+        Marker {
+            ms,
+            label: label.into(),
+        }
+    }
+
+    #[test]
+    fn operations_keep_settings_and_device_resets_without_receipts_or_telemetry() {
+        let markers = operation_markers(&[
+            event(4, "10 · #1 Reset(Full)"),
+            event(4, "11 · #2 skeleton.foo = \"a · b\""),
+            event(4, "Command #1: applied r2"),
+            event(4, "Full reset"),
+            event(4, "Yaw reset"),
+            event(4, "Yaw reset"),
+            event(5, "12 · Tracker 1:2 · Ok"),
+            event(6, "13 · Tracker 1:2 · lost 4 packets"),
+            event(7, "14 · #3 AutoBone(QueryAvailability)"),
+            event(8, "15 · #4 Settings imported: true"),
+            event(9, "Skipped 1 pose slots"),
+            event(10, "Save requested r2"),
+            event(11, "16 · #5 Reset(MountingPose { parts: None })"),
+            event(11, "Mounting reset"),
+            event(12, "17 · #6 StartHeightCalibration"),
+            event(13, "18 · #7 Reset(MountingStep)"),
+            event(14, "19 · #8 SetPauseTracking(true)"),
+            event(80000, "Full reset"),
+        ]);
+        assert_eq!(
+            JsonValue::Array(markers),
+            json!([
+                {"ms":4,"label":"Reset(Full)","kind":"reset-full"},
+                {"ms":4,"label":"skeleton.foo = \"a · b\""},
+                {"ms":4,"label":"Yaw reset","kind":"reset-yaw"},
+                {"ms":11,"label":"Reset(MountingPose { parts: None })","kind":"reset-mounting"},
+                {"ms":12,"label":"StartHeightCalibration","kind":"overlay-height-calibration"},
+                {"ms":13,"label":"Reset(MountingStep)","kind":"reset-mounting"},
+                {"ms":14,"label":"SetPauseTracking(true)"},
+                {"ms":80000,"label":"Full reset","kind":"reset-full"},
+            ])
+        );
+    }
+
+    #[test]
+    fn tracker_operations_exclude_rest_and_automatic_calibration_reports() {
+        let firmware = "3 · Tracker 1:2 · TrackerFirmwareEvent { source: Tracker, boot_nonce: 123, event_seq: 5, kind: ";
+        let markers = operation_markers(&[
+            event(
+                1,
+                &format!("{firmware}FusionRest {{ state: Rest, backend: Vqf }} }}"),
+            ),
+            event(
+                2,
+                &format!(
+                    "{firmware}Calibration {{ kind: TcalBoot, auto_origin: true, event: Begin, outcome: None, operation_id: 2, phase: 1, detail: 0 }} }}"
+                ),
+            ),
+            event(3, &format!("{firmware}ButtonClickGroup {{ count: 2 }} }}")),
+            event(
+                4,
+                &format!(
+                    "{firmware}Calibration {{ kind: MagManual, auto_origin: false, event: Begin, outcome: None, operation_id: 3, phase: 1, detail: 0 }} }}"
+                ),
+            ),
+        ]);
+        assert_eq!(
+            JsonValue::Array(markers),
+            json!([
+                {"ms":3,"label":"ButtonClickGroup { count: 2 }"},
+                {"ms":4,"label":"MagManual"},
+            ])
+        );
+    }
+
+    #[test]
+    fn markers_survive_seeking_and_are_consumed_once_per_take() {
+        let mut session = MotionSession::default();
+        let request = |session: &mut MotionSession, action| {
+            session.request(None, action, String::new(), 60000.0, 0.0)
+        };
+        {
+            let mut mail = session.replay.lock().unwrap();
+            mail.status = empty_status("paused", "walk.dango", None);
+            mail.markers = operation_markers(&[event(0, "Mounting reset")]);
+        }
+        request(&mut session, "seek");
+        let status = request(&mut session, "status");
+        assert!(status["replay"].get("markers").is_none());
+        assert_eq!(
+            request(&mut session, "markers"),
+            json!([{"ms":0,"label":"Mounting reset","kind":"reset-mounting"}])
+        );
+        assert_eq!(request(&mut session, "markers"), json!([]));
+        {
+            let mut mail = session.replay.lock().unwrap();
+            mail.markers = operation_markers(&[event(1, "Full reset")]);
+            mail.clear_take();
+        }
+        assert_eq!(request(&mut session, "markers"), json!([]));
+        session.replay.lock().unwrap().markers = operation_markers(&[event(2, "Yaw reset")]);
+        request(&mut session, "close");
+        assert_eq!(request(&mut session, "markers"), json!([]));
+    }
 
     #[test]
     fn scrubbing_coalesces_without_losing_ordered_steps() {
