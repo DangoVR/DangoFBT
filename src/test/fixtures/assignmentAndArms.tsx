@@ -1,4 +1,5 @@
 import { host, mount, signal, Text, View } from "nsh";
+import { setLocale } from "nsh/i18n";
 import { Window } from "nsh/desktop";
 import { BodyAssignmentPage, type TapSetupEvent } from "../../pages/assignment/BodyAssignmentPage";
 import { BodyProportionsManualPage, type ProportionsUpdate } from "../../pages/calibration/BodyProportionsManualPage";
@@ -105,6 +106,8 @@ overviewRef.current?.({
   updatedTrackers: currentTrackers,
   removedTrackers: [],
 });
+
+host.on<string>("uiLocale", setLocale);
 
 host.on<boolean>("fallbackActive", (active) => {
   currentTrackers = currentTrackers.map((tr) =>

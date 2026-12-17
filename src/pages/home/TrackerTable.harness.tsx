@@ -1,4 +1,5 @@
-import { mount, signal } from "nsh";
+import { host, mount, signal } from "nsh";
+import { setLocale } from "nsh/i18n";
 import { createEngineStore, createRouter, type OverviewDelta, type DangoFbtNativeBridge, type TrackerSummary } from "../../store";
 import { TrackerTable, type HomeTableColumnWidths, type HomeTableDataColumnId } from "./TrackerTable";
 
@@ -19,6 +20,7 @@ const bridge: DangoFbtNativeBridge = {
   formatRich: (_locale, key) => [{ kind: "Text", text: key }],
 };
 
+if (typeof host.params.uiLocale === "string") setLocale(host.params.uiLocale);
 const store = createEngineStore(bridge);
 const router = createRouter("/");
 const tracker: TrackerSummary = {

@@ -573,7 +573,7 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
                     <Icon name={collapsed() ? "chevron-right" : "chevron-down"} size={14} tone="muted-foreground" />
                   </Button>
                   <If when={!collapsed()}>
-                    <View class="ml-3 gap-2 border-l border-dashed border-border pl-3">
+                    <View class="ms-3 gap-2 border-s border-dashed border-border ps-3">
                       <Each of={group().keys}>{(key) => renderTrackerRow(key())}</Each>
                     </View>
                   </If>
@@ -592,7 +592,7 @@ export function BodyAssignmentPage(props: BodyAssignmentPageProps) {
   );
 
   const renderLeftPanel = () => (
-    <View class="w-72 xl:w-80 min-h-0 shrink-0 border-r border-border flex-col" ref={unassignZoneRef}>
+    <View class="w-72 xl:w-80 min-h-0 shrink-0 border-e border-border flex-col" ref={unassignZoneRef}>
       <View class="shrink-0 gap-2.5 p-4 pb-2">
         <View class="gap-1">
           <Text role="header" class="text-(length:--type-xl) font-bold text-foreground">{t("onboarding-assign_trackers-title")}</Text>

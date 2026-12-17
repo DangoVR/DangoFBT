@@ -196,7 +196,7 @@ function ProfileRowItem(props: SettingsFormProps & {
       </If>
 
       <If when={mode() === "rename" || mode() === "duplicate"}>
-        <View class="gap-2 py-1 sm:pl-9">
+        <View class="gap-2 py-1 sm:ps-9">
           <View class="flex-row flex-wrap items-center gap-2">
             <Input
               class="min-w-44 flex-1"
@@ -232,7 +232,7 @@ function ProfileRowItem(props: SettingsFormProps & {
       </If>
 
       <If when={mode() === "delete"}>
-        <View class="gap-2 py-1 sm:pl-9">
+        <View class="gap-2 py-1 sm:ps-9">
           <View class="flex-row flex-wrap items-center justify-between gap-2">
             <Text class="min-w-0 flex-1 text-(length:--type-sm) text-foreground">{t("settings-profiles-delete_confirm", { name: props.name })}</Text>
             <View class="flex-row items-center gap-2">
@@ -1036,7 +1036,7 @@ export function BehaviorSettings(
               <Text class="text-(length:--type-xs) font-medium text-muted-foreground">
                 {t("settings-interface-behavior-error_tracking-collects")}
               </Text>
-              <View class="gap-1.5 pl-1">
+              <View class="gap-1.5 ps-1">
                 <Each of={ERROR_TRACKING_ITEMS} key={(key) => key}>
                   {(key) => (
                     <View class="flex-row items-center gap-2">
@@ -1597,13 +1597,13 @@ export function KeybindSettings(props: SettingsFormProps) {
       )}>
         <SettingsGroup>
           <View class="flex-row items-center gap-3 border-b border-border px-4 py-3">
-            <Text class="w-52 shrink-0 pl-9 text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
+            <Text class="w-52 shrink-0 ps-9 text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
               {t("keybind_config-keybind_name")}
             </Text>
             <Text class="min-w-0 flex-1 text-center text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
               {t("keybind_config-keybind_value")}
             </Text>
-            <Text class="w-36 shrink-0 text-right text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
+            <Text class="w-36 shrink-0 text-end text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
               {t("keybind_config-keybind_delay")}
             </Text>
           </View>

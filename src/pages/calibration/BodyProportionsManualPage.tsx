@@ -204,7 +204,7 @@ function GroupRows(props: EditorProps & { group: typeof groups[number]; byBone: 
           disabled={props.disabled}
           onStep={(cm) => props.onSave({ kind: "groupLength", group: props.group.id, metres: cm / 100 })}
         />
-        <View class="pl-4">
+        <View class="ps-4">
           <Collapsible open={open()} label={props.t("calibration-proportions-adjust_ratios", { group: props.t(props.group.label) })} onOpenChange={(event) => open.set(event.open)}>
             <Text class="text-(length:--type-xs) text-muted-foreground">{props.t("calibration-proportions-ratios_desc")}</Text>
             <Each of={measurements()} key={(row) => row.bone}>
@@ -492,7 +492,7 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
       </View>
 
       <If when={props.skeletonSlot}>
-        <View class="relative h-52 w-full shrink-0 flex-col border-t border-border bg-background sm:h-72 lg:h-auto lg:w-96 lg:border-l lg:border-t-0">
+        <View class="relative h-52 w-full shrink-0 flex-col border-t border-border bg-background sm:h-72 lg:h-auto lg:w-96 lg:border-s lg:border-t-0">
           <View class="shrink-0 flex-row items-center gap-2 p-3">
             <Button
               testID="manual-full-reset"
@@ -510,7 +510,7 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
             </View>
           </View>
           <View class="min-h-0 flex-1 border-t border-border bg-viewport">{typeof props.skeletonSlot === "function" ? props.skeletonSlot() : props.skeletonSlot}</View>
-          <View class="absolute bottom-3 right-3 flex-row items-center gap-1.5">
+          <View class="absolute bottom-3 end-3 flex-row items-center gap-1.5">
             <If when={props.onResetCamera}>
               <IconButton
                 testID="manual-reset-camera"

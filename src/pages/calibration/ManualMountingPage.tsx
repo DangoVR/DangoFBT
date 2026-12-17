@@ -88,7 +88,7 @@ function OrientationWheel(props: {
   return (
     <View
       class="relative self-center"
-      style={{ width: size, height: size }}
+      style={{ direction: "ltr", width: size, height: size }}
       captureKeys={["left", "right", "up", "down"]}
       onKeyDown={(event) => {
         if (props.disabled || !(event.key in keyActions)) return;

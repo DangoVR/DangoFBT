@@ -351,7 +351,7 @@ function BodyDiagram(props: BodyFigureSelectorProps & { viewport: ViewportSize }
 
   return (
     <If when={props.wide} else={(
-      <View class="gap-3">
+      <View class="gap-3" style={{ direction: "ltr" }}>
         <View class="self-center" style={{ width: COMPACT_BODY_W, height: COMPACT_BODY_H }}>
           <Image
             src={figures.body.src}
@@ -406,7 +406,7 @@ function BodyDiagram(props: BodyFigureSelectorProps & { viewport: ViewportSize }
         </View>
       </View>
     )}>
-      <View testID="body-figure-stage" class="self-center" style={{ width: metrics().stageW, height: metrics().stageH }}>
+      <View testID="body-figure-stage" class="self-center" style={{ direction: "ltr", width: metrics().stageW, height: metrics().stageH }}>
         <Canvas
           class="pointer-events-none absolute inset-0 h-full w-full"
           draw={(cx) => {
@@ -638,7 +638,7 @@ function FingersDiagram(props: BodyFigureSelectorProps & { side: Side; viewport:
   });
 
   return (
-    <View class={props.wide ? "flex-row items-center justify-center gap-6" : "gap-3"}>
+    <View style={{ direction: "ltr" }} class={props.wide ? "flex-row items-center justify-center gap-6" : "gap-3"}>
       <View class={props.wide ? "w-48 gap-3" : "w-full gap-2.5"}>
         <DigitGroupCard {...props} title={props.t("onboarding-assign_trackers-finger-middle")} bones={joints("Middle")} align={props.wide ? "right" : "left"} />
         <DigitGroupCard {...props} title={props.t("onboarding-assign_trackers-finger-index")} bones={joints("Index")} align={props.wide ? "right" : "left"} />
@@ -733,7 +733,7 @@ function ToesDiagram(props: BodyFigureSelectorProps & { side: Side; viewport: Vi
   );
 
   return (
-    <View class="items-center gap-4">
+    <View class="items-center gap-4" style={{ direction: "ltr" }}>
       <View class="flex-row flex-wrap items-center justify-center gap-6">
         <View class={props.wide ? "w-40 self-end" : "w-full"}>
           <SlotCard bone={`${props.side}BigToe` as Bone} t={props.t} trackerName={props.tName?.(`${props.side}BigToe` as Bone)} trackerKey={props.slotTrackerKey?.(`${props.side}BigToe` as Bone)} velocityFor={props.velocityFor} warning={props.partWarnings?.[`${props.side}BigToe` as Bone]} required={props.requiredRoles?.has(`${props.side}BigToe` as Bone)} isTargeting={props.isTargeting} selected={props.selected === `${props.side}BigToe`} disabled={props.disabled} wide={props.wide} align={props.wide ? "right" : "left"} onSelect={() => props.onSelect({ bone: `${props.side}BigToe` as Bone })} onDragAssignedStart={props.onDragAssignedStart} onDragAssignedEnd={props.onDragAssignedEnd} registerDropTarget={props.registerDropTarget} />
@@ -862,7 +862,7 @@ export function BodyFigureSelector(props: BodyFigureSelectorProps) {
           />
         </View>
         <If when={tab() === "body"} else={(
-          <View class="shrink-0 flex-row items-center gap-1 rounded-full border border-border bg-card p-1">
+          <View style={{ direction: "ltr" }} class="shrink-0 flex-row items-center gap-1 rounded-full border border-border bg-card p-1">
             <Button
               size="sm"
               variant={side() === "Left" ? "secondary" : "ghost"}
@@ -891,6 +891,7 @@ export function BodyFigureSelector(props: BodyFigureSelectorProps) {
             size="sm"
             variant="secondary"
             class="h-8 shrink-0 gap-2 rounded-full border border-border px-3"
+            style={{ direction: "ltr" }}
             accessibilityLabel={props.t("onboarding-assign_trackers-mirror")}
             onPress={() => props.onMirrorChange({ mirror: !props.mirror })}
           >

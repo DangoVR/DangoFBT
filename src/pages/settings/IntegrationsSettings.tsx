@@ -1655,13 +1655,13 @@ function VrcWarningsTable(props: {
             <Text class="min-w-44 flex-1 text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
               {props.t("vrc_config-setting_name")}
             </Text>
-            <Text class="w-32 shrink-0 text-right text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
+            <Text class="w-32 shrink-0 text-end text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
               {props.t("vrc_config-recommended_value")}
             </Text>
-            <Text class="w-32 shrink-0 text-right text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
+            <Text class="w-32 shrink-0 text-end text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
               {props.t("vrc_config-current_value")}
             </Text>
-            <Text class="w-28 shrink-0 text-right text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
+            <Text class="w-28 shrink-0 text-end text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
               {props.t("vrc_config-mute")}
             </Text>
           </View>
@@ -1681,11 +1681,11 @@ function VrcWarningsTable(props: {
                     {warning().label}
                   </Text>
                 </View>
-                <Text class="w-32 shrink-0 text-right text-(length:--type-sm) tabular-nums text-muted-foreground">
+                <Text class="w-32 shrink-0 text-end text-(length:--type-sm) tabular-nums text-muted-foreground">
                   {warning().recommended}
                 </Text>
                 <Text
-                  class={`w-32 shrink-0 text-right text-(length:--type-sm) font-medium tabular-nums ${
+                  class={`w-32 shrink-0 text-end text-(length:--type-sm) font-medium tabular-nums ${
                     !warning().valid && !warning().muted ? "text-warning-text" : "text-foreground"
                   }`}
                 >

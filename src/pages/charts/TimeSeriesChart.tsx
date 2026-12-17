@@ -241,7 +241,7 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
         </View>
       </View>
       {props.subHeader}
-      <View class="flex-row gap-1.5">
+      <View class="flex-row gap-1.5" style={{ direction: "ltr" }}>
         <View class={`${plotHeight()} w-14 items-end justify-between`}>
           <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">{tick(bounds()[1], props.leftUnit)}</Text>
           <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">{tick((bounds()[0] + bounds()[1]) / 2, props.leftUnit)}</Text>

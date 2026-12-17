@@ -21,7 +21,7 @@ const fixtureUiListeners = new WeakMap<DangoFbtEngineSession, Set<(state: Record
 const lastUiState = new WeakMap<DangoFbtEngineSession, Record<string, unknown>>();
 
 function sessionLocale(session: DangoFbtEngineSession): string {
-  return fixtureLocale.get(session) ?? "en";
+  return fixtureLocale.get(session) ?? (typeof host.params.uiLocale === "string" ? host.params.uiLocale : "en");
 }
 
 function emitIsolatedLocale(session: DangoFbtEngineSession, locale: string): void {

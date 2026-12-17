@@ -172,7 +172,7 @@ function ProfileQuickSwitch(props: ProfileProps) {
             accessibilityLabel={title()}
             accessibilityHint={summary()}
             tooltip={!open() ? <Tooltip label={props.store.t("titlebar-profiles-tooltip")} /> : undefined}
-            class={`min-h-0 h-7 min-w-0 shrink items-center justify-center gap-2 rounded-lg pl-2.5 pr-2 py-0 ${open() ? "bg-secondary" : "bg-card hover:bg-secondary"}`}
+            class={`min-h-0 h-7 min-w-0 shrink items-center justify-center gap-2 rounded-lg ps-2.5 pe-2 py-0 ${open() ? "bg-secondary" : "bg-card hover:bg-secondary"}`}
           >
             <Icon name="sliders" size={13} tone="foreground" />
             <Text

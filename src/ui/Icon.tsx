@@ -274,7 +274,7 @@ export function Icon(props: { name: IconName; size?: number; tone?: IconTone; ac
   return (
     <Image
       src={sources.get(props.name)!}
-      class={`shrink-0 ${props.class ?? ""}`}
+      class={`shrink-0 ${props.name === "arrow-left" || props.name === "arrow-right" || props.name === "chevron-left" || props.name === "chevron-right" ? "rtl:-scale-x-100" : ""} ${props.class ?? ""}`}
       style={{ width: props.size ?? 16, height: props.size ?? 16, tintColor: token(props.tone ?? "foreground") }}
       accessible={props.accessibilityLabel !== undefined}
       accessibilityLabel={props.accessibilityLabel}

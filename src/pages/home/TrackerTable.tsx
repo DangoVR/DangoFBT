@@ -352,8 +352,8 @@ function resolveHeaderOuterStyle(
 }
 
 const tableInset = "gap-2 px-2.5 sm:px-3";
-const groupInset = "ml-3.5 border-l pl-2";
-const compactGroupInset = "ml-2 border-l pl-2";
+const groupInset = "ms-3.5 border-s ps-2";
+const compactGroupInset = "ms-2 border-s ps-2";
 const groupInsetWidth = 23; // 14pt margin + 1pt guide + 8pt padding.
 const compactGroupInsetWidth = 17; // 8pt margin + 1pt guide + 8pt padding.
 const missing = "—";
@@ -926,7 +926,7 @@ function TrackerGroupSection(props: GroupProps) {
     <View class="gap-1">
       <View
         class="flex-row items-center gap-2 bg-background"
-        style={props.table ? { position: "sticky", left: 0, width: props.viewportWidth } : undefined}
+        style={props.table ? { position: "sticky", start: 0, width: props.viewportWidth } : undefined}
       >
         <View class="size-7 shrink-0 items-center justify-center rounded-full bg-primary/25">
           <Icon name={props.group.icon} tone={props.group.connected === false ? "muted-foreground" : "primary"} />
@@ -989,7 +989,7 @@ function TrackerGroupSection(props: GroupProps) {
             <If when={sections().assigned.length > 0}>
               <View
                 class="flex-row items-center gap-2 bg-background py-1"
-                style={props.table ? { position: "sticky", left: 0, width: props.viewportWidth == null ? undefined : Math.max(0, props.viewportWidth - (props.compact ? compactGroupInsetWidth : groupInsetWidth)) } : undefined}
+                style={props.table ? { position: "sticky", start: 0, width: props.viewportWidth == null ? undefined : Math.max(0, props.viewportWidth - (props.compact ? compactGroupInsetWidth : groupInsetWidth)) } : undefined}
               >
                 <View class="h-px flex-1 bg-border" />
                 <Text class="text-(length:--type-xs) text-muted-foreground">{props.store.t("toolbar-unassigned_trackers", { count: sections().unassigned.length })}</Text>
@@ -1034,6 +1034,7 @@ function ColumnResizeHandle(props: {
   columnId: HomeTableColumnId;
   accessibilityLabel: string;
   getStartWidth: () => number;
+  inlineDelta: (dx: number) => number;
   onDrag: (width: number) => void;
   onCommit: (width: number) => void;
   onCancel: () => void;
@@ -1061,7 +1062,7 @@ function ColumnResizeHandle(props: {
     onPanResponderMove: (_e, g) => {
       if (!moved && Math.abs(g.dx) < 2) return;
       moved = true;
-      lastWidth = clampColumnWidth(props.columnId, Math.round(startWidth + g.dx));
+      lastWidth = clampColumnWidth(props.columnId, Math.round(startWidth + props.inlineDelta(g.dx)));
       props.onDrag(lastWidth);
     },
     onPanResponderRelease: () => {
@@ -1107,7 +1108,7 @@ function ColumnResizeHandle(props: {
       }}
       captureKeys={["left", "right", "home", "backspace", "delete", "enter"]}
       onKeyDown={(e) => {
-        const step = e.modifiers.shift ? 24 : 12;
+        const step = props.inlineDelta(e.modifiers.shift ? 24 : 12);
         if (e.key === "ArrowLeft") {
           props.onCommit(clampColumnWidth(props.columnId, props.getStartWidth() - step));
         } else if (e.key === "ArrowRight") {
@@ -1134,7 +1135,7 @@ function ColumnResizeHandle(props: {
 interface ReorderDragState {
   readonly id: HomeTableDataColumnId;
   readonly targetId: HomeTableDataColumnId;
-  readonly edge: "left" | "right";
+  readonly edge: "start" | "end";
 }
 
 function ColumnHeaderCell(props: {
@@ -1143,7 +1144,7 @@ function ColumnHeaderCell(props: {
   sortState: SortState;
   dragState: ReorderDragState | null;
   onSort: (key: SortKey) => void;
-  onMeasureName?: (width: number) => void;
+  onMeasureName?: (width: number, x: number) => void;
   onDragMove?: (id: HomeTableDataColumnId, dx: number) => void;
   onDragEnd?: () => void;
   onDragCancel?: () => void;
@@ -1184,14 +1185,14 @@ function ColumnHeaderCell(props: {
       class={`min-w-0 flex-1 flex-row items-center overflow-hidden rounded-sm ${
         isDragging()
           ? "bg-accent/40 opacity-60"
-          : dropEdge() === "left"
-            ? "border-l-2 border-primary"
-            : dropEdge() === "right"
-              ? "border-r-2 border-primary"
+          : dropEdge() === "start"
+            ? "border-s-2 border-primary"
+            : dropEdge() === "end"
+              ? "border-e-2 border-primary"
               : ""
       }`}
       style={isDragging() ? { cursor: "grabbing" } : isName() ? undefined : { cursor: "grab" }}
-      onLayout={props.onMeasureName ? ({ bounds }) => props.onMeasureName!(bounds.size.width) : undefined}
+      onLayout={props.onMeasureName ? ({ bounds }) => props.onMeasureName!(bounds.size.width, bounds.origin.x) : undefined}
       {...panResponder.panHandlers}
     >
       <If when={props.column.sortKey} else={(
@@ -1226,6 +1227,8 @@ export function TrackerTable(props: TrackerTableProps) {
   const activeDrag = signal<{ readonly id: HomeTableColumnId; readonly width: number } | null>(null);
   const reorderDrag = signal<ReorderDragState | null>(null);
   let measuredNameWidth: number | undefined;
+  let handleOnLeft = false;
+  const inlineDelta = (dx: number) => handleOnLeft ? -dx : dx;
 
   const effectiveWidths = computed<HomeTableColumnWidths>(() => {
     const base = localWidths();
@@ -1299,7 +1302,7 @@ export function TrackerTable(props: TrackerTableProps) {
       centers.push({ id: colId, center: cursor + span / 2 });
       cursor += span;
     }
-    const dragCenter = centers[fromIdx].center + dx;
+    const dragCenter = centers[fromIdx].center + inlineDelta(dx);
     let targetIdx = fromIdx;
     let bestDist = Infinity;
     for (let i = 0; i < centers.length; i++) {
@@ -1310,7 +1313,7 @@ export function TrackerTable(props: TrackerTableProps) {
       }
     }
     const targetId = centers[targetIdx].id;
-    const edge: "left" | "right" = targetIdx < fromIdx ? "left" : "right";
+    const edge = targetIdx < fromIdx ? "start" : "end";
     reorderDrag.set({ id, targetId, edge });
   }
 
@@ -1382,7 +1385,10 @@ export function TrackerTable(props: TrackerTableProps) {
                     sortState={activeSort()}
                     dragState={reorderDrag()}
                     onSort={cycleSort}
-                    onMeasureName={column().id === "name" ? (w) => { measuredNameWidth = w; } : undefined}
+                    onMeasureName={column().id === "name" ? (w, x) => {
+                      measuredNameWidth = w;
+                      handleOnLeft = x > 0;
+                    } : undefined}
                     onDragMove={updateReorderDrag}
                     onDragEnd={finishReorderDrag}
                     onDragCancel={() => reorderDrag.set(null)}
@@ -1390,6 +1396,7 @@ export function TrackerTable(props: TrackerTableProps) {
                   <ColumnResizeHandle
                     columnId={column().id}
                     accessibilityLabel={props.store.t(column().label)}
+                    inlineDelta={inlineDelta}
                     getStartWidth={() => {
                       const custom = effectiveWidths()[column().id];
                       if (custom != null) return custom;

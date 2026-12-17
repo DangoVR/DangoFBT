@@ -61,6 +61,20 @@ test("dragging a wrist row swaps only the selected device class", async () => {
   }
 });
 
+test("Arabic moves the assignment panel but leaves hand targets on their anatomical sides", async () => {
+  const app = await open("../../test/fixtures/assignmentAndArms.tsx", {
+    width: 1380, height: 960, platform: "linux", host: {},
+  });
+  await app.waitFor("id:body-slot-LeftUpperLeg");
+  await app.host.send("uiLocale", "ar");
+  await app.waitUntil(() => center(app, "id:tab-assign").x > center(app, "id:tab-manual-props").x);
+  expect(center(app, "onboarding-assign_trackers-drag_description").x).toBeGreaterThan(center(app, "id:body-figure-stage-viewport").x);
+  expect(center(app, "id:body-slot-LeftHand").x).toBeLessThan(center(app, "id:body-slot-RightHand").x);
+  await app.press("onboarding-assign_trackers-tab-fingers");
+  await app.waitFor("id:body-slot-RightIndexDistal");
+  expect(center(app, "id:body-slot-RightIndexDistal").x).toBeLessThan(center(app, "id:body-slot-RightRingDistal").x);
+});
+
 test("finger joint and toe rows can be dragged to other slots", async () => {
   const app = await assignment();
   await app.press("onboarding-assign_trackers-tab-fingers");

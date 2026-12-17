@@ -212,6 +212,27 @@ test("TrackerTable widens battery column by default and supports drag, keyboard,
   expect(app.layout("text:-38 dBm")!.x).toBeLessThan(app.layout("text:27h 23m")!.x);
 });
 
+test("RTL column handles grow toward the left and drag past the next column", async () => {
+  const app = await open("./TrackerTable.harness.tsx", {
+    width: 1280, height: 800, platform: "linux", host: { params: { uiLocale: "ar" } },
+  });
+  const handle = "id:tracker-col-resize-battery";
+  const battery = "id:tracker-col-header-battery";
+  const ping = "id:tracker-col-header-ping";
+  await app.waitFor(handle);
+  expect(app.layout(handle)!.x).toBeLessThan(app.layout(battery)!.x);
+  const width = app.layout(battery)!.width;
+  await app.drag(handle, { x: -40, y: 0 });
+  const wider = app.layout(battery)!.width;
+  expect(wider).toBeGreaterThan(width + 30);
+  await app.press(handle);
+  await app.keyboard.press("right");
+  expect(app.layout(battery)!.width).toBeLessThan(wider);
+  await app.drag(battery, { x: -160, y: 0 });
+  expect(app.layout(ping)!.x).toBeGreaterThan(app.layout(battery)!.x);
+  expect(app.layout("text:-38 dBm")!.x).toBeGreaterThan(app.layout("text:27h 23m")!.x);
+});
+
 test("home table sort helpers, boneSortRank hierarchy, and homeTableSort/dateFormat persistence", async () => {
   expect(parseHomeTableSort("")).toBeNull();
   expect(parseHomeTableSort(null)).toBeNull();

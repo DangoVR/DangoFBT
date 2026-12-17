@@ -261,7 +261,7 @@ function RadioCard(props: {
       disabled={props.disabled}
       selected={props.selected}
       onPress={props.onSelect}
-      class={`h-auto w-full flex-col items-start justify-start gap-1.5 rounded-xl border p-3 text-left sm:flex-1 sm:p-3.5 ${
+      class={`h-auto w-full flex-col items-start justify-start gap-1.5 rounded-xl border p-3 text-start sm:flex-1 sm:p-3.5 ${
         props.selected
           ? "border-primary bg-primary/15"
           : "border-border bg-secondary/40 hover:bg-secondary/70"
@@ -279,9 +279,9 @@ function RadioCard(props: {
         </View>
         <Text class="min-w-0 flex-1 text-(length:--type-sm) font-semibold leading-tight text-foreground">{props.title}</Text>
       </View>
-      <Text class="min-w-0 pl-6 text-(length:--type-xs) leading-relaxed text-muted-foreground">{props.description}</Text>
+      <Text class="min-w-0 ps-6 text-(length:--type-xs) leading-relaxed text-muted-foreground">{props.description}</Text>
       <If when={props.warning}>
-        {(warning) => <Text class="min-w-0 pl-6 text-(length:--type-xs) text-warning-text">{warning()}</Text>}
+        {(warning) => <Text class="min-w-0 ps-6 text-(length:--type-xs) text-warning-text">{warning()}</Text>}
       </If>
     </Button>
   );
@@ -528,7 +528,7 @@ export function ResetsSettings(props: SettingsFormProps) {
           </View>
         </View>
 
-        <View class={`gap-2.5 border-t border-border pt-3.5 sm:gap-3 sm:pt-4 sm:pl-4 ${!stepMounting() ? "opacity-65" : ""}`}>
+        <View class={`gap-2.5 border-t border-border pt-3.5 sm:gap-3 sm:pt-4 sm:ps-4 ${!stepMounting() ? "opacity-65" : ""}`}>
           <View class="min-w-0 gap-1">
             <View class="flex-row items-center justify-between gap-2 sm:justify-start">
               <Text class="min-w-0 flex-1 sm:flex-initial text-(length:--type-sm) font-semibold text-foreground">{t("settings-general-step_mounting_algorithm")}</Text>
@@ -570,7 +570,7 @@ export function ResetsSettings(props: SettingsFormProps) {
           </View>
         </View>
 
-        <View class={`gap-3.5 border-t border-border pt-3.5 sm:gap-4 sm:pt-4 sm:pl-4 ${!poseMounting() ? "opacity-65" : ""}`}>
+        <View class={`gap-3.5 border-t border-border pt-3.5 sm:gap-4 sm:pt-4 sm:ps-4 ${!poseMounting() ? "opacity-65" : ""}`}>
           <View class="gap-2.5 sm:gap-3">
             <View class="min-w-0 gap-1">
               <View class="flex-row items-center justify-between gap-2 sm:justify-start">
@@ -635,7 +635,7 @@ export function ResetsSettings(props: SettingsFormProps) {
       <Text class="text-(length:--type-xs) text-muted-foreground">{t("settings-general-gesture_control-description")}</Text>
       <Card class="gap-0 py-1">
         <View class="hidden flex-row flex-wrap items-center gap-2 border-b border-border py-2.5 sm:flex">
-          <Text class="min-w-60 flex-1 pl-9 text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
+          <Text class="min-w-60 flex-1 ps-9 text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">
             {t("settings-general-gesture_control-column-action")}
           </Text>
           <Text class="w-44 shrink-0 text-(length:--type-xs) font-bold uppercase tracking-wider text-muted-foreground">

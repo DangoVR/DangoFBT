@@ -56,7 +56,7 @@ export function ChecklistSidebarWidget(props: ChecklistSidebarWidgetProps) {
       <If when={!collapsed() && !report().checking}>
         <Scroll class="min-h-0 flex-1">
           <View class="relative">
-            <View class="absolute left-[9.5px] top-3 bottom-3 border-l border-dashed border-border" />
+            <View class="absolute start-[9.5px] top-3 bottom-3 border-l border-dashed border-border" />
             <Each of={report().active} key={(row) => row.step.id}>
               {(row) => {
                 const done = () => row().status === "clear";

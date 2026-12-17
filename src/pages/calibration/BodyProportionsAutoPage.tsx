@@ -634,7 +634,7 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
           </View>
           {content}
         </Scroll>
-        <View class="relative h-64 w-full shrink-0 border-t border-border bg-viewport lg:h-auto lg:w-80 lg:border-l lg:border-t-0">
+        <View class="relative h-64 w-full shrink-0 border-t border-border bg-viewport lg:h-auto lg:w-80 lg:border-s lg:border-t-0">
           <View class="min-h-0 flex-1">
             {typeof props.skeletonSlot === "function" ? props.skeletonSlot() : props.skeletonSlot}
           </View>

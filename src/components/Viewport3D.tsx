@@ -172,7 +172,7 @@ export function Viewport3D(props: ViewportProps) {
     <GpuViewport
       testID={props.testID}
       class={`bg-viewport ${props.class ?? ""}`}
-      style={props.style}
+      style={[props.style, { direction: "ltr" }]}
       config={config()}
       onAvailability={availability}
       onLayout={({ bounds }) => size.set(bounds.size)}

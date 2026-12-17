@@ -94,7 +94,7 @@ export function GapEventsChart(props: GapEventsChartProps) {
       <If when={lanes().length > 0 && props.endMs !== null} else={
         <Text class="text-muted-foreground">{props.emptyLabel ?? (props.t ? props.t("charts-no_receiver_history") : "No receiver history")}</Text>
       }>
-        <View class="flex-row gap-2">
+        <View class="flex-row gap-2" style={{ direction: "ltr" }}>
           <View class="w-28">
             <Each of={lanes()} key={(lane) => lane.id}>
               {(lane) => (

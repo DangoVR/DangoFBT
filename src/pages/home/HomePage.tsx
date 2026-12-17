@@ -803,7 +803,7 @@ export function HomePage(props: HomePageProps) {
             <View class="gap-3">
               <Text role="header" class="text-(length:--type-lg) font-semibold text-foreground">{props.store.t("home-settings")}</Text>
               <Scroll class="max-h-96">
-                <View class="pr-2">{renderSettings()()}</View>
+                <View class="pe-2">{renderSettings()()}</View>
               </Scroll>
               <View class="flex-row justify-end">
                 <Button testID="home-settings-close" variant="secondary" label={props.store.t("home-settings-close")} onPress={() => settingsOpen.set(false)} />

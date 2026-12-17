@@ -2,6 +2,7 @@ import { Clipboard, cleanup, computed, effect, LayoutAnimation, lifecycle, mount
 import { Viewport3D } from "./src/components/Viewport3D";
 import { currentWindow, isAvailable as isDesktopAvailable, pickSavePath, Window, type WindowRef } from "nsh/desktop";
 import { BackHandler } from "nsh/mobile";
+import { setLocale as setNshLocale } from "nsh/i18n";
 import { NativeI18n, DangoFbtEngineSession } from "dangofbt-native";
 import {
   createEngineStore,
@@ -231,7 +232,12 @@ export function App(props: AppProps) {
     ...baseBridge,
     onUiState(listener) {
       let lastAttempt = 0;
+      let lastLocale: string | undefined;
       return baseBridge.onUiState((state) => {
+        if (state.locale !== lastLocale) {
+          lastLocale = state.locale;
+          setNshLocale(state.locale);
+        }
         listener(state);
         if (state.stepAttemptId && state.stepAttemptId !== lastAttempt) {
           lastAttempt = state.stepAttemptId;

@@ -66,7 +66,7 @@ export function DetailMetric(props: { label: string; value?: number | string | n
       <Text style={{ numberOfLines: 1 }} class="min-w-0 shrink truncate text-(length:--type-xs) text-muted-foreground">{props.label}</Text>
       <View class="shrink-0 flex-row items-center gap-1">
         {props.icon}
-        <Text style={{ numberOfLines: 1 }} class="shrink-0 text-right text-(length:--type-xs) font-medium tabular-nums text-card-foreground">
+        <Text style={{ numberOfLines: 1 }} class="shrink-0 text-end text-(length:--type-xs) font-medium tabular-nums text-card-foreground">
           {props.value ?? "—"}
         </Text>
       </View>

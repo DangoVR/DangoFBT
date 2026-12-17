@@ -105,7 +105,7 @@ export function TrackerIdentityCell(props: {
         <Icon name={trackerGlyphIcon(props.tracker)} size={18} tone="primary" />
         <If when={props.warning}>
           {(warn) => (
-            <View class="absolute -right-1.5 -bottom-1 rounded-full bg-card p-0.5">
+            <View class="absolute -end-1.5 -bottom-1 rounded-full bg-card p-0.5">
               <Icon
                 name="alert-triangle"
                 size={12}
