@@ -61,7 +61,7 @@ On Linux and macOS, `scripts/verify.sh --nsh` checks Rust, translations and the 
 | Linux archive | `scripts/package.sh --target linux` with `woff2_decompress` for the headset fonts |
 | Linux Flatpak | `scripts/package.sh --target linux --format flatpak` with Flatpak and `org.gnome.Platform//51` |
 | macOS app | `scripts/package.sh --target macos` with Xcode command line tools. The default signature is ad hoc. |
-| Windows ZIP and installer | Run `.\scripts\package-windows.ps1` in PowerShell. Install Inno Setup 6 to build the installer. |
+| Windows ZIP and installer | Run `.\scripts\package-windows.ps1` in PowerShell with the Windows SDK installed. Install Inno Setup 6 to build the installer. Keep `DangoFBT.exe` and `dangofbt_native.dll` together when extracting the ZIP. |
 | Android APK | Run `.\scripts\package-android.ps1` in PowerShell with a JDK, Android SDK 37, NDK and LLVM. Set `ANDROID_HOME` and `ANDROID_NDK_HOME`. Install the Rust targets for your ABIs with `rustup target add aarch64-linux-android x86_64-linux-android`. |
 
 For Windows builds from WSL, set `DANGOFBT_WIN_MIRROR` to the absolute WSL path of a dedicated, initially empty directory on a Windows drive. `scripts/sync-and-verify-win.sh` synchronizes the sources, runs Windows checks and builds the package. Use `--sync-only` to skip checks and packaging.

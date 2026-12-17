@@ -200,9 +200,9 @@ Changing the interface language moves navigation, checklists, settings and dialo
 
 ### 3D viewports (`dangofbt.viewport3d`)
 
-NSH `GpuView` presents calibration demonstrations, live skeletons and IMU models. The skeleton supports rigid meshes, 4 px region-colored lines, a radial grid, five presets and HMD follow. The IMU shows acceleration and magnetometer arrows and selects a model from hardware metadata. Drag to orbit, Shift-drag or middle/right drag to pan, and scroll to zoom. Touch supports pinch, two-finger pan and double-tap reset.
+The desktop and mobile apps share calibration demonstrations, live skeletons and IMU models. The skeleton supports rigid meshes, 4 px region-colored lines, a radial grid, five presets and HMD follow. The IMU shows acceleration and magnetometer arrows and selects a model from hardware metadata. Drag to orbit, Shift-drag or middle/right drag to pan, and scroll to zoom. Touch supports pinch, two-finger pan and double-tap reset.
 
-`src/components/Viewport3D.tsx`, `ext/dangofbt-native/src/viewport_scene.rs`, `ext/dangofbt-native/src/gpu_viewport.rs`, `crates/dangofbt-viewport/src/`
+`src/components/Viewport3D.tsx`, `ext/dangofbt-native/src/viewport_scene.rs`, `ext/dangofbt-native/src/windows_viewport.rs`, `ext/dangofbt-native/src/gpu_viewport.rs`, `crates/dangofbt-viewport/src/`
 
 ### Settings navigation
 
