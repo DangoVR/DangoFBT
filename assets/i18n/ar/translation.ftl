@@ -239,6 +239,40 @@ bvh-stop_recording = حفظ تسجيل BVH
 bvh-recording = تسجيل...
 bvh-save_title = حفظ تسجيل BVH
 
+## Motion recording and playback
+motion-title = تسجيلات الحركة
+motion-privacy = تتضمن ملفات ‎.dango المحلية بيانات التتبع والإجراءات والمعايرة والإعدادات وقياسات الجسم. تُستبدل الأسماء ومعرّفات الأجهزة، لكن قد تكشف حركتك ونسب جسمك عن هويتك. شارك المقطع المطلوب فقط.
+motion-record = بدء التسجيل
+motion-open = فتح تسجيل
+motion-starting = جارٍ بدء التسجيل…
+motion-recording = جارٍ التسجيل · { $time }
+motion-saving = جارٍ حفظ التسجيل…
+motion-saved = حُفظ التسجيل · { $time }
+motion-error = فشل التسجيل · { $time }
+motion-background = يستمر التسجيل عند إغلاق هذه اللوحة. أوقفه من الشريط أعلى التطبيق.
+motion-stop = إيقاف وحفظ
+motion-hide = العودة إلى التتبع
+motion-review = مراجعة التسجيل
+motion-info = أجهزة التتبع: { $count } · { $build } · { $platform }
+motion-back = إغلاق التسجيل
+motion-incomplete = انقطع التسجيل. لا يتوفر سوى الجزء المستعاد.
+motion-offline = تشغيل محلي
+motion-comparison = أُجري التسجيل بإصدار مختلف أو على منصة أخرى. قد تختلف الحركة قليلًا عند إعادة حسابها.
+motion-timeline = موضع التشغيل
+motion-prev = الإطار السابق
+motion-next = الإطار التالي
+motion-play = تشغيل
+motion-pause = إيقاف مؤقت
+motion-speed = السرعة
+motion-events = الأحداث
+motion-inspect = فحص
+motion-excerpt = مقطع
+motion-no-events = لا توجد أحداث في هذا التسجيل.
+motion-in = تحديد البداية
+motion-out = تحديد النهاية
+motion-export = حفظ المقطع باسم…
+motion-exported = حُفظ المقطع.
+
 ## Tracking pause
 tracking-unpaused = إيقاف التعقب مؤقتا
 tracking-paused = إلغاء الإيقاف التعقب

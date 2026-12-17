@@ -11,7 +11,7 @@ use crate::{
 };
 
 /// Statuses counted as active inputs by the skeleton solver and Continuous Calibration.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, bincode::Encode, bincode::Decode)]
 pub enum ActiveStatus {
     Ok,
     Sleeping,
@@ -19,7 +19,7 @@ pub enum ActiveStatus {
 }
 
 /// Domain tracker status encoding exact active vs present predicates.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, bincode::Encode, bincode::Decode)]
 pub enum TrackerStatus {
     Active(ActiveStatus),
     Occluded,
@@ -45,7 +45,7 @@ impl TrackerStatus {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct PoseFrame {
     pub sequence: u64,
     pub profile_epoch: ProfileEpoch,
@@ -55,7 +55,7 @@ pub struct PoseFrame {
     pub head_position: Option<Point<WorldSpace>>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub struct RawSample {
     pub captured_at: CaptureTime,
     pub pose_time: PoseTime,
@@ -65,7 +65,7 @@ pub struct RawSample {
     pub mag_ut: Option<Vector<SensorSpace>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub enum TransportOrigin {
     Udp,
     HidLegacy,
@@ -75,17 +75,17 @@ pub enum TransportOrigin {
     Vmc,
 }
 
-pub const ROUTE_DRIVER: u8 = 1 << 0;
-pub const ROUTE_VRCHAT: u8 = 1 << 1;
-pub const ROUTE_VMC: u8 = 1 << 2;
+pub const ROUTE_DRIVER: u8 = RoutingOutput::Driver.bit();
+pub const ROUTE_VRCHAT: u8 = RoutingOutput::VrChat.bit();
+pub const ROUTE_VMC: u8 = RoutingOutput::Vmc.bit();
 
 /// Output selected by a bit in a bone's routing mask.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, bincode::Encode, bincode::Decode)]
 #[repr(u8)]
 pub enum RoutingOutput {
-    Driver = ROUTE_DRIVER,
-    VrChat = ROUTE_VRCHAT,
-    Vmc = ROUTE_VMC,
+    Driver = 1,
+    VrChat = 2,
+    Vmc = 4,
 }
 
 impl RoutingOutput {
@@ -95,7 +95,7 @@ impl RoutingOutput {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct TrackerHardwareMeta {
     pub imu_type: u16,
     pub board_type: u16,
@@ -116,7 +116,7 @@ pub struct TrackerHardwareMeta {
 }
 
 /// Receiver information carried by HID identity reports.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub struct DongleHardwareMeta {
     pub firmware: Box<str>,
     /// Negotiated HID report format (2 for legacy, 3 for v3).
@@ -129,7 +129,7 @@ pub struct DongleHardwareMeta {
 }
 
 /// Origin of a firmware tracker event record forwarded by a SlimeNRF receiver.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, bincode::Encode, bincode::Decode)]
 pub enum TrackerEventSource {
     /// Emitted by the tracker itself over ESB (`RCV_HID_OP_TRACKER_EVENT`).
     Tracker,
@@ -138,7 +138,7 @@ pub enum TrackerEventSource {
 }
 
 /// Power lifecycle phase reported by SlimeNRF tracker events (`kind = 0x30`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, bincode::Encode, bincode::Decode)]
 pub enum TrackerPowerPhase {
     WillWom { forced: bool },
     WillShutdown,
@@ -150,7 +150,7 @@ pub enum TrackerPowerPhase {
 }
 
 /// On-tracker rest detector state (`kind = 0x20`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, bincode::Encode, bincode::Decode)]
 pub enum TrackerRestState {
     NotRest,
     Rest,
@@ -158,7 +158,7 @@ pub enum TrackerRestState {
 }
 
 /// Qualifier for an on-tracker rest detector state update.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, bincode::Encode, bincode::Decode)]
 pub enum TrackerRestDetail {
     Observed,
     Reset,
@@ -168,7 +168,7 @@ pub enum TrackerRestDetail {
 }
 
 /// On-tracker sensor fusion rest detector state (`kind = 0x21`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, bincode::Encode, bincode::Decode)]
 pub enum FusionRestState {
     NotRestDetected,
     RestDetected,
@@ -177,7 +177,7 @@ pub enum FusionRestState {
 }
 
 /// Sensor fusion algorithm reported by a fusion-rest event.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, bincode::Encode, bincode::Decode)]
 pub enum FusionBackend {
     Unknown,
     Vqf,
@@ -185,7 +185,7 @@ pub enum FusionBackend {
 }
 
 /// On-tracker calibration kind (`kind & 0x7F` in `1..=7`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, bincode::Encode, bincode::Decode)]
 pub enum TrackerCalibrationKind {
     ImuZro,
     AccelPoses,
@@ -197,7 +197,7 @@ pub enum TrackerCalibrationKind {
 }
 
 /// Lifecycle stage of an on-tracker calibration operation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, bincode::Encode, bincode::Decode)]
 pub enum TrackerCalibrationEvent {
     Accepted,
     Begin,
@@ -207,7 +207,7 @@ pub enum TrackerCalibrationEvent {
 }
 
 /// Terminal or intermediate outcome of an on-tracker calibration operation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, bincode::Encode, bincode::Decode)]
 pub enum TrackerCalibrationOutcome {
     None,
     Success,
@@ -218,7 +218,7 @@ pub enum TrackerCalibrationOutcome {
 }
 
 /// Typed payload of a SlimeNRF firmware tracker event.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, bincode::Encode, bincode::Decode)]
 pub enum TrackerFirmwareEventKind {
     Power(TrackerPowerPhase),
     TrackerRest {
@@ -244,7 +244,7 @@ pub enum TrackerFirmwareEventKind {
 }
 
 /// Decoded SlimeNRF tracker event record forwarded over receiver HID.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, bincode::Encode, bincode::Decode)]
 pub struct TrackerFirmwareEvent {
     pub source: TrackerEventSource,
     pub boot_nonce: u32,
@@ -252,7 +252,7 @@ pub struct TrackerFirmwareEvent {
     pub kind: TrackerFirmwareEventKind,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub enum IngressEvent {
     SessionOpened {
         session: SessionId,
@@ -337,7 +337,7 @@ pub enum IngressEvent {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub enum ResetKind {
     Full,
     Yaw,
@@ -346,7 +346,7 @@ pub enum ResetKind {
     ClearMounting,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub enum StepMotion {
     #[default]
     Stand,
@@ -358,7 +358,7 @@ pub enum StepMotion {
 }
 
 /// AutoBone calibration commands for recording, completion, cancellation, and applying proportions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub enum AutoBoneCommand {
     QueryAvailability,
     StartRecording {
@@ -377,21 +377,21 @@ pub enum AutoBoneCommand {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub enum GlovePhase {
     Open,
     Fist,
     Clear,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub enum CalibrationTarget {
     Guided(u64),
     Height,
     AutoBone(JobId),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub enum Command {
     SetCalibrationPaused {
         paused: bool,
@@ -557,7 +557,7 @@ pub enum Command {
     AutoBone(AutoBoneCommand),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub struct TrackerUpdate {
     pub tracker: TrackerKey,
     pub epoch: ProfileEpoch,
@@ -569,7 +569,7 @@ pub struct TrackerUpdate {
 }
 
 /// Explicit-presence patch for driver settings (atomic across coupled fallback ranges).
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct DriverSettingsPatch {
     pub enabled: Option<bool>,
     pub send_velocity: Option<bool>,
@@ -580,7 +580,7 @@ pub struct DriverSettingsPatch {
 }
 
 /// Authoritative per-hand engine eligibility state for controller tracking fallback.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 #[repr(u8)]
 pub enum FallbackHandAvailability {
     #[default]
@@ -597,7 +597,7 @@ pub enum FallbackHandAvailability {
 }
 
 /// Bounded calibration window opened by a committed `Full` reset.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub struct FallbackCalibrationWindow {
     pub full_generation: u64,
     pub opened_at: MonoTime,
@@ -608,7 +608,7 @@ pub struct FallbackCalibrationWindow {
 pub const MAX_FALLBACK_DEP_CHANNELS: usize = 4;
 
 /// Per-hand engine fallback metadata captured atomically with a solved `PoseFrame`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub struct FallbackHandMeta {
     pub source_epoch: u64,
     pub availability: FallbackHandAvailability,
@@ -622,7 +622,7 @@ pub struct FallbackHandMeta {
 }
 
 /// Physical arm-chain capability tier available on one side for short controller occlusions.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 #[repr(u8)]
 pub enum FallbackChainTier {
     #[default]
@@ -640,7 +640,7 @@ pub const FALLBACK_OBS_SHOULDER: u8 = 1 << 3;
 pub const FALLBACK_OBS_TORSO: u8 = 1 << 4;
 
 /// Independent un-leaded pure-IMU physical arm geometry in standing space (zero main-IK velocities).
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct FallbackArmAnchor {
     /// Physical shoulder pivot (`UpperArm.head`) in standing space.
     pub shoulder_pos: [f32; 3],
@@ -663,7 +663,7 @@ pub struct FallbackArmAnchor {
 }
 
 /// Reduced-chain per-hand eligibility metadata, kept separate from V1 three-IMU `FallbackHandMeta`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub struct FallbackReducedHandMeta {
     pub chain_tier: FallbackChainTier,
     pub availability: FallbackHandAvailability,
@@ -678,7 +678,7 @@ pub struct FallbackReducedHandMeta {
 }
 
 /// Engine-side fallback state captured atomically alongside `PoseFrame`.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct FallbackFrameMeta {
     pub full_reset_generation: u64,
     pub tracking_paused: bool,
@@ -695,7 +695,7 @@ pub struct FallbackFrameMeta {
     pub fallback_arms: [Option<FallbackArmAnchor>; 2],
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub enum CommandReceipt {
     Applied { accepted_rev: Revision },
     Unchanged { current_rev: Revision },

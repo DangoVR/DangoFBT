@@ -239,6 +239,40 @@ bvh-stop_recording = หยุดบันทึกไฟล์ BVH
 bvh-recording = กำลังบันทึก...
 bvh-save_title = บันทึกไฟล์ BVH
 
+## Motion recording and playback
+motion-title = บันทึกการเคลื่อนไหว
+motion-privacy = ไฟล์ .dango ที่เก็บไว้ในเครื่องมีข้อมูลแทร็กเกอร์ การสั่งงาน การปรับเทียบ การตั้งค่า และขนาดส่วนต่าง ๆ ของร่างกาย แม้จะเปลี่ยนรหัสและชื่ออุปกรณ์แล้ว แต่ผู้อื่นอาจยังระบุตัวคุณได้จากการเคลื่อนไหวและสัดส่วนร่างกาย โปรดแชร์เฉพาะช่วงที่จำเป็น
+motion-record = เริ่มบันทึก
+motion-open = เปิดไฟล์บันทึก
+motion-starting = กำลังเริ่มบันทึก…
+motion-recording = กำลังบันทึก · { $time }
+motion-saving = กำลังบันทึกไฟล์…
+motion-saved = บันทึกไฟล์แล้ว · { $time }
+motion-error = บันทึกไม่สำเร็จ · { $time }
+motion-background = เมื่อปิดหน้าต่างนี้ แอปจะยังบันทึกต่อไป หากต้องการหยุดบันทึก ให้ใช้แถบด้านบนของแอป
+motion-stop = หยุดและบันทึกไฟล์
+motion-hide = กลับไปที่หน้าติดตาม
+motion-review = ดูบันทึกย้อนหลัง
+motion-info = แทร็กเกอร์: { $count } ตัว · { $build } · { $platform }
+motion-back = ปิดไฟล์บันทึก
+motion-incomplete = การบันทึกหยุดชะงัก เล่นได้เฉพาะส่วนที่กู้คืนมาได้เท่านั้น
+motion-offline = เล่นแบบออฟไลน์
+motion-comparison = ไฟล์นี้บันทึกด้วยบิลด์อื่นหรือบนแพลตฟอร์มอื่น เมื่อเปรียบเทียบการเคลื่อนไหว คุณอาจพบความแตกต่างเล็กน้อย
+motion-timeline = ตำแหน่งการเล่น
+motion-prev = เฟรมก่อนหน้า
+motion-next = เฟรมถัดไป
+motion-play = เล่น
+motion-pause = หยุดชั่วคราว
+motion-speed = ความเร็วในการเล่น
+motion-events = เหตุการณ์
+motion-inspect = ดูรายละเอียด
+motion-excerpt = ตัดคลิป
+motion-no-events = ไม่มีเหตุการณ์ในบันทึกนี้
+motion-in = กำหนดจุดเริ่มต้น
+motion-out = กำหนดจุดสิ้นสุด
+motion-export = บันทึกคลิปเป็น…
+motion-exported = บันทึกคลิปแล้ว
+
 ## Tracking pause
 tracking-unpaused = หยุดการติดตามชั่วคราว
 tracking-paused = ยกเลิกหยุดการติดตาม

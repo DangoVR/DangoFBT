@@ -240,6 +240,40 @@ bvh-stop_recording = Zapisz nagranie BVH
 bvh-recording = Nagrywanie...
 bvh-save_title = Zapisz nagranie BVH
 
+## Nagrywanie i odtwarzanie ruchu
+motion-title = Nagrania ruchu
+motion-privacy = Lokalne pliki .dango zawierają dane z trackerów, czynności, dane kalibracji, ustawienia i wymiary ciała. Aplikacja zastępuje identyfikatory i nazwy urządzeń, ale po ruchach i proporcjach ciała nadal można Cię rozpoznać. Udostępniaj tylko niezbędny fragment nagrania.
+motion-record = Rozpocznij nagrywanie
+motion-open = Otwórz nagranie
+motion-starting = Rozpoczynanie nagrywania…
+motion-recording = Nagrywanie · { $time }
+motion-saving = Zapisywanie nagrania…
+motion-saved = Zapisano nagranie · { $time }
+motion-error = Nagrywanie nie powiodło się · { $time }
+motion-background = Po zamknięciu tego okna nagrywanie będzie trwało dalej. Aby je zatrzymać, użyj paska u góry aplikacji.
+motion-stop = Zatrzymaj i zapisz
+motion-hide = Wróć do śledzenia
+motion-review = Przejrzyj nagranie
+motion-info = Liczba trackerów: { $count } · { $build } · { $platform }
+motion-back = Zamknij nagranie
+motion-incomplete = Nagrywanie zostało przerwane. Dostępna jest tylko odzyskana część nagrania.
+motion-offline = Odtwarzanie offline
+motion-comparison = Nagranie powstało w innej kompilacji aplikacji lub na innej platformie. Przy porównywaniu ruchów mogą wystąpić niewielkie różnice.
+motion-timeline = Pozycja odtwarzania
+motion-prev = Poprzednia klatka
+motion-next = Następna klatka
+motion-play = Odtwórz
+motion-pause = Wstrzymaj
+motion-speed = Prędkość
+motion-events = Zdarzenia
+motion-inspect = Szczegóły
+motion-excerpt = Fragment
+motion-no-events = W tym nagraniu nie ma zdarzeń.
+motion-in = Ustaw początek
+motion-out = Ustaw koniec
+motion-export = Zapisz fragment jako…
+motion-exported = Zapisano fragment.
+
 ## Tracking pause
 tracking-unpaused = Wstrzymaj śledzenie
 tracking-paused = Wznów śledzenie

@@ -12,6 +12,7 @@ type Availability = { backend: "gpu" | "projected-fallback" };
 interface ViewportProps extends Pick<ViewProps, "class" | "testID" | "style"> {
   t: Translate;
   scene: "skeleton" | "imu";
+  replay?: boolean;
   guideMotion?: GuideMotion;
   guideView?: "front" | "side" | "feet";
   guideRun?: number;
@@ -148,6 +149,7 @@ export function Viewport3D(props: ViewportProps) {
   const camera = createViewportCamera(() => props.resetCamera ?? 0);
   const config = computed(() => JSON.stringify({
     scene: props.scene, guideMotion: props.guideMotion, guideView: props.guideView,
+    replay: props.replay,
     guideRun: props.guideRun, guidePlaying: props.guidePlaying, guideLoop: props.guideLoop, styleMode: props.styleMode,
     cameraPreset: props.cameraPreset, trackerKey: props.trackerKey, imuModel: props.imuModel,
     paused: props.paused, throttled: props.throttled, ...size(), ...camera.state(),

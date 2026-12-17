@@ -11,7 +11,7 @@ use super::json::{
 };
 
 /// Persisted 2-DoF functional joint axes in the tracker's sensor PCB frame.
-#[derive(Debug, Default, Clone, Copy, PartialEq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct JointAxesConfig {
     /// Axis used when this tracker is the child of a 2-DoF joint (Knee child, Ankle child, Elbow child).
     pub proximal: Option<[f32; 3]>,
@@ -27,7 +27,7 @@ impl JointAxesConfig {
 }
 
 /// Per-tracker preferences shared between profiles. Quaternions are stored in XYZW order.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct TrackerConfig {
     pub body_part: Option<Bone>,
     pub custom_name: Option<String>,
@@ -59,13 +59,13 @@ impl Default for TrackerConfig {
 }
 
 /// Durable preferences for one receiver.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub struct DongleConfig {
     pub custom_name: Option<String>,
 }
 
 /// `devices.json`: the UDP allowlist and hardware preferences shared by all profiles.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct DevicesConfig {
     version: i32,
     pub allowed_udp_devices: BTreeSet<String>,

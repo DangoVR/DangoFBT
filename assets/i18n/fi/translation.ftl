@@ -240,6 +240,40 @@ bvh-stop_recording = Tallenna BVH-nauhoite
 bvh-recording = Tallennetaan...
 bvh-save_title = Tallenna BVH-nauhoite
 
+## Liikkeen tallennus ja toisto
+motion-title = Liiketallenteet
+motion-privacy = Paikalliset .dango-tiedostot sisältävät jäljittimien tiedot, toiminnot, kalibrointitiedot, asetukset ja kehon mitat. Laitteiden tunnisteet ja nimet korvataan, mutta sinut voi silti tunnistaa liikkeistäsi ja kehosi mittasuhteista. Jaa vain tarvittava osa.
+motion-record = Aloita tallennus
+motion-open = Avaa tallenne
+motion-starting = Käynnistetään tallennusta…
+motion-recording = Tallennetaan · { $time }
+motion-saving = Tallennetaan tiedostoa…
+motion-saved = Tallenne tallennettu · { $time }
+motion-error = Tallennus epäonnistui · { $time }
+motion-background = Tallennus jatkuu, vaikka suljet tämän ikkunan. Voit lopettaa tallennuksen sovelluksen yläpalkista.
+motion-stop = Lopeta ja tallenna
+motion-hide = Palaa jäljitykseen
+motion-review = Katso tallenne
+motion-info = Jäljittimiä: { $count } · { $build } · { $platform }
+motion-back = Sulje tallenne
+motion-incomplete = Tallennus keskeytyi. Vain palautettu osa on käytettävissä.
+motion-offline = Toisto ilman verkkoyhteyttä
+motion-comparison = Tallenne on tehty toisella versiolla tai alustalla. Liikkeitä vertaillessa saatat huomata pieniä eroja.
+motion-timeline = Toistokohta
+motion-prev = Edellinen kuva
+motion-next = Seuraava kuva
+motion-play = Toista
+motion-pause = Keskeytä
+motion-speed = Nopeus
+motion-events = Tapahtumat
+motion-inspect = Tarkastele
+motion-excerpt = Leike
+motion-no-events = Tässä tallenteessa ei ole tapahtumia.
+motion-in = Merkitse alku
+motion-out = Merkitse loppu
+motion-export = Tallenna leike nimellä…
+motion-exported = Leike tallennettu.
+
 ## Tracking pause
 tracking-unpaused = Keskeytä jäljitys
 tracking-paused = Jatka jäljitystä

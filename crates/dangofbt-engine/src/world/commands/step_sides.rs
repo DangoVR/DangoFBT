@@ -5,7 +5,7 @@ use super::Change;
 use crate::world::{OK, World, tracker_key_id};
 use crate::{EngineSink, StepSwapStatus};
 
-#[derive(Debug)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub(in crate::world) struct StepSides {
     attempt: u64,
     epoch: ProfileEpoch,

@@ -238,6 +238,40 @@ bvh-stop_recording = BVH-Aufnahme speichern
 bvh-recording = Aufnahme läuft...
 bvh-save_title = BVH-Aufnahme speichern
 
+## Motion recording and playback
+motion-title = Bewegungsaufnahmen
+motion-privacy = Lokale .dango-Dateien enthalten Trackerdaten, Aktionen, Kalibrierungsdaten, Einstellungen und Körpermaße. Geräte-IDs und Gerätenamen werden ersetzt. An Ihren Bewegungen und Körperproportionen können Sie dennoch erkannt werden. Teilen Sie nur den nötigen Ausschnitt.
+motion-record = Aufnahme starten
+motion-open = Aufnahme öffnen
+motion-starting = Aufnahme wird gestartet…
+motion-recording = Aufnahme läuft · { $time }
+motion-saving = Aufnahme wird gespeichert…
+motion-saved = Aufnahme gespeichert · { $time }
+motion-error = Aufnahme fehlgeschlagen · { $time }
+motion-background = Die Aufnahme läuft weiter, wenn Sie dieses Fenster schließen. Sie können sie über die Leiste oben in der App stoppen.
+motion-stop = Stoppen und speichern
+motion-hide = Zurück zum Tracking
+motion-review = Aufnahme ansehen
+motion-info = Tracker: { $count } · { $build } · { $platform }
+motion-back = Aufnahme schließen
+motion-incomplete = Die Aufnahme wurde unterbrochen. Nur der wiederhergestellte Teil ist verfügbar.
+motion-offline = Offline-Wiedergabe
+motion-comparison = Die Aufnahme stammt aus einer anderen Programmversion oder von einer anderen Plattform. Beim Vergleich der Bewegungen kann es zu kleinen Abweichungen kommen.
+motion-timeline = Wiedergabeposition
+motion-prev = Vorheriges Einzelbild
+motion-next = Nächstes Einzelbild
+motion-play = Abspielen
+motion-pause = Pausieren
+motion-speed = Geschwindigkeit
+motion-events = Ereignisse
+motion-inspect = Untersuchen
+motion-excerpt = Ausschnitt
+motion-no-events = Diese Aufnahme enthält keine Ereignisse.
+motion-in = Anfang festlegen
+motion-out = Ende festlegen
+motion-export = Ausschnitt speichern unter…
+motion-exported = Ausschnitt gespeichert.
+
 ## Tracking pause
 tracking-unpaused = Tracking pausieren
 tracking-paused = Tracking fortsetzen

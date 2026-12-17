@@ -40,7 +40,7 @@ const RIGHT_ARM_MASK: u64 = (1u64 << Bone::RightShoulder.index())
     | (1u64 << Bone::RightLowerArm.index())
     | (1u64 << Bone::RightHand.index());
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, bincode::Encode, bincode::Decode)]
 pub(super) struct FallbackWorldState {
     full_reset_generation: u64,
     hand_source_epoch: [u64; 2],

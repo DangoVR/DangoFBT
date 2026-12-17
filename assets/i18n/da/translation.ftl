@@ -240,6 +240,40 @@ bvh-stop_recording = Gem BVH-optagelse
 bvh-recording = Optager...
 bvh-save_title = Gem BVH-optagelse
 
+## Motion recording and playback
+motion-title = Bevægelsesoptagelser
+motion-privacy = Lokale .dango-filer indeholder trackerdata, handlinger, kalibrering, indstillinger og kropsmål. Enhedernes id’er og navne erstattes, men du kan stadig genkendes på dine bevægelser og kropsproportioner. Del kun det nødvendige udsnit.
+motion-record = Start optagelse
+motion-open = Åbn optagelse
+motion-starting = Starter optagelsen…
+motion-recording = Optager · { $time }
+motion-saving = Gemmer optagelsen…
+motion-saved = Optagelse gemt · { $time }
+motion-error = Optagelsen mislykkedes · { $time }
+motion-background = Optagelsen fortsætter, når du lukker dette vindue. Du kan stoppe den i bjælken øverst i appen.
+motion-stop = Stop og gem
+motion-hide = Tilbage til sporing
+motion-review = Gennemse optagelse
+motion-info = Trackere: { $count } · { $build } · { $platform }
+motion-back = Luk optagelse
+motion-incomplete = Optagelsen blev afbrudt. Kun den del, der kunne gendannes, er tilgængelig.
+motion-offline = Offlineafspilning
+motion-comparison = Optagelsen er lavet med en anden programversion eller på en anden platform. Du kan sammenligne bevægelserne, men der kan være små forskelle.
+motion-timeline = Afspilningsposition
+motion-prev = Forrige billede
+motion-next = Næste billede
+motion-play = Afspil
+motion-pause = Pause
+motion-speed = Hastighed
+motion-events = Hændelser
+motion-inspect = Undersøg
+motion-excerpt = Klip
+motion-no-events = Der er ingen hændelser i denne optagelse.
+motion-in = Angiv start
+motion-out = Angiv slutning
+motion-export = Gem klip som…
+motion-exported = Klippet er gemt.
+
 ## Tracking pause
 tracking-unpaused = Sæt sporing på pause
 tracking-paused = Genoptag sporing

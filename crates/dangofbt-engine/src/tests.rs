@@ -8,6 +8,7 @@ mod ingress;
 mod mounting;
 mod profile_controls;
 mod profiles_and_config;
+mod recording;
 mod resets;
 mod step_mounting;
 mod watchdog_and_replay;

@@ -18,6 +18,8 @@ hid = ["dep:hidapi"]
 serial = ["dep:serialport", "dep:windows-sys"]
 
 [dependencies]
+bincode.workspace = true
+flate2 = "1"
 dangofbt-domain.workspace = true
 dangofbt-state.workspace = true
 dangofbt-engine.workspace = true

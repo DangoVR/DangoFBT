@@ -1,5 +1,8 @@
 //! Causal advance loop shared by the live runtime and virtual-clock replay.
 
+#[path = "core/recording.rs"]
+mod recording;
+
 use std::time::Duration;
 
 use dangofbt_domain::{Bone, MonoTime, PoseFrame, PoseTime, Revision, Stamp};
@@ -12,7 +15,7 @@ use crate::{ACTIVE_TICK, BridgeTopologyLog, EngineEffect, EngineSink, IDLE_TICK,
 const MAX_TICK_LATENESS: Duration = Duration::from_micros(500);
 
 /// Single owner of tracking state, admission time, and the absolute solver grid.
-#[derive(Debug)]
+#[derive(Debug, bincode::Encode, bincode::Decode)]
 pub struct TrackingCore {
     solver: SkeletonSolver,
     world: World,

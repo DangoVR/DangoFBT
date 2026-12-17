@@ -9,10 +9,10 @@ const MAX_GAP: Duration = Duration::from_millis(150);
 const MAX_RATE: f32 = 0.4_f32.to_radians();
 const DEADBAND: f32 = 0.15_f32.to_radians();
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, bincode::Encode, bincode::Decode)]
 pub(super) struct LyingChest(Option<Window>);
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 struct Window {
     chest: Orientation,
     hip: Orientation,

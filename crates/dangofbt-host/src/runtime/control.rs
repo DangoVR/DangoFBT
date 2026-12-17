@@ -158,6 +158,7 @@ impl WifiAccess {
 
 #[derive(Debug)]
 pub(super) struct AdmissionState {
+    pub(super) capture: crate::recording::capture::CaptureControl,
     pub(super) ring: AdmissionRing,
     pub(super) last_stamp: MonoTime,
     pub(super) next_ticket: NonZeroU64,

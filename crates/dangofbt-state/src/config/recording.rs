@@ -1,0 +1,180 @@
+use std::mem;
+
+use bincode::{
+    Decode, Encode,
+    de::Decoder,
+    enc::Encoder,
+    error::{DecodeError, EncodeError},
+};
+use dangofbt_domain::RecordingAliases;
+
+use super::ui_fields::{UI_FIELDS, UiField, find_ui_field, parse_ui_value, ui_slot_mut};
+use super::{
+    DevicesConfig, GlobalConfig, SettingsProfile, UserProfile, parse_bone, proportion_fields,
+};
+use crate::ChecklistStep;
+use crate::codec::{self, Value};
+
+impl Encode for SettingsProfile {
+    fn encode<E: Encoder>(&self, encoder: &mut E) -> Result<(), EncodeError> {
+        self.to_json().encode(encoder)
+    }
+}
+
+impl<Context> Decode<Context> for SettingsProfile {
+    fn decode<D: Decoder<Context = Context>>(decoder: &mut D) -> Result<Self, DecodeError> {
+        let json = String::decode(decoder)?;
+        Self::from_json(&json).map_err(|_| DecodeError::Other("invalid recording settings"))
+    }
+}
+
+bincode::impl_borrow_decode!(SettingsProfile);
+
+impl GlobalConfig {
+    pub fn redact_recording(&mut self, aliases: &mut RecordingAliases) {
+        self.selected_settings_profile = aliases.profile(&self.selected_settings_profile);
+        self.selected_user_profile = aliases.profile(&self.selected_user_profile);
+        self.error_reporting = Default::default();
+    }
+}
+
+impl UserProfile {
+    pub fn redact_recording(&mut self, aliases: &mut RecordingAliases) {
+        let mut proportions = self.skeleton_proportions();
+        let fields = proportion_fields(&mut proportions);
+        self.proportions
+            .retain(|key, _| fields.iter().any(|(name, _)| *name == key.as_str()));
+        for glove in self.glove.values_mut() {
+            aliases.hardware(&mut glove.wrist);
+            aliases.hardware(&mut glove.tracker);
+        }
+    }
+}
+
+impl DevicesConfig {
+    pub fn redact_recording(&mut self, aliases: &mut RecordingAliases) {
+        self.allowed_udp_devices = mem::take(&mut self.allowed_udp_devices)
+            .into_iter()
+            .map(|id| aliases.network(&id))
+            .collect();
+        self.trackers = mem::take(&mut self.trackers)
+            .into_iter()
+            .map(|(id, mut tracker)| {
+                tracker.custom_name = tracker.custom_name.map(|name| aliases.label(&name));
+                (aliases.tracker(&id), tracker)
+            })
+            .collect();
+        self.dongles = mem::take(&mut self.dongles)
+            .into_iter()
+            .map(|(id, mut dongle)| {
+                dongle.custom_name = dongle.custom_name.map(|name| aliases.label(&name));
+                (aliases.dongle(&id), dongle)
+            })
+            .collect();
+    }
+}
+
+impl SettingsProfile {
+    pub fn redact_recording(&mut self, aliases: &mut RecordingAliases) {
+        let mut source = mem::take(self);
+        for &(_, path, rule) in UI_FIELDS {
+            let value = ui_slot_mut(&mut source.fields, path);
+            let dest = ui_slot_mut(&mut self.fields, path);
+            match rule {
+                UiField::Address => *dest = "redacted".into(),
+                UiField::Integer(1, 65535) => *dest = 0.into(),
+                UiField::Choice(_) if path.ends_with(".bodyPart") => {
+                    *dest = if value.as_str().and_then(parse_bone).is_some()
+                        || value.as_str() == Some("NONE")
+                    {
+                        mem::replace(value, Value::Null)
+                    } else {
+                        Value::Null
+                    };
+                }
+                UiField::Choice(choices)
+                    if !value.as_str().is_some_and(|s| {
+                        choices.iter().any(|choice| s.eq_ignore_ascii_case(choice))
+                    }) => {}
+                _ => mem::swap(dest, value),
+            }
+        }
+
+        let routes = source.field_mut("boneRoutingConfig", "manualRoutes");
+        if let Value::Object(entries) = routes {
+            entries.retain(|name, outputs| {
+                if let Value::Array(names) = outputs {
+                    names
+                        .retain(|name| matches!(name.as_str(), Some("DRIVER" | "VRC_OSC" | "VMC")));
+                }
+                parse_bone(name).is_some()
+            });
+            mem::swap(self.field_mut("boneRoutingConfig", "manualRoutes"), routes);
+        }
+
+        let steps = source.array_mut("mutedChecklistSteps");
+        steps.retain(|s| {
+            ChecklistStep::ALL
+                .iter()
+                .any(|step| s.as_str() == Some(step.name()))
+        });
+        mem::swap(self.array_mut("mutedChecklistSteps"), steps);
+        for warning in source.muted_ids("mutedVRCWarnings") {
+            self.array_mut("mutedVRCWarnings")
+                .push(aliases.label(warning).into());
+        }
+        let bindings = source.array_mut("keybinds");
+        let defaults = self.array_mut("keybinds");
+        for binding in bindings.iter_mut() {
+            let fields = binding.as_object_mut().expect("validated keybind");
+            fields.retain(|name, _| matches!(name.as_str(), "id" | "binding" | "delay"));
+            for name in ["id", "binding"] {
+                if let Some(Value::String(text)) = fields.get_mut(name) {
+                    if name == "id"
+                        && defaults.iter().any(|default| {
+                            default
+                                .as_object()
+                                .and_then(|obj| obj.get("id"))
+                                .and_then(Value::as_str)
+                                == Some(text.as_str())
+                        })
+                    {
+                        continue;
+                    }
+                    *text = aliases.label(text);
+                }
+            }
+        }
+        mem::swap(defaults, bindings);
+    }
+}
+
+/// Returns false when the command key itself is not part of the engine schema.
+pub fn redact_recording_setting(key: &str, json: &mut Box<str>) -> bool {
+    if key == "vrcTrackerDestination" {
+        if !matches!(
+            codec::parse_json(json)
+                .ok()
+                .as_ref()
+                .and_then(Value::as_str),
+            Some("driver" | "vrchat")
+        ) {
+            *json = "null".into();
+        }
+        return true;
+    }
+    let Ok((_, rule)) = find_ui_field(key) else {
+        *json = "null".into();
+        return false;
+    };
+    if parse_ui_value(rule, json).is_err() {
+        *json = "null".into();
+    } else {
+        match rule {
+            UiField::Address => *json = r#""redacted""#.into(),
+            UiField::Integer(1, 65535) => *json = "1".into(),
+            _ => {}
+        }
+    }
+    true
+}

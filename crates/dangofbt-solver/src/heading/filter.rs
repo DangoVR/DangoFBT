@@ -26,7 +26,7 @@ const SPARSE_MAX_STEP_RAD: f64 = 1.2_f64.to_radians();
 // A relative joint error cannot identify which of two free sensors drifted.
 const MAX_UNANCHORED_RAD: f64 = 5.0_f64.to_radians();
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
 struct HeadingState {
     delta: f64,
     variance: f64,
@@ -48,7 +48,7 @@ impl Default for HeadingState {
 }
 
 /// Only bones on the same knee/ankle or elbow chain can develop cross-covariance.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, bincode::Encode, bincode::Decode)]
 pub(super) struct HeadingFilter {
     states: [HeadingState; BONE_COUNT],
     legs: [[[f64; 3]; 3]; 2],

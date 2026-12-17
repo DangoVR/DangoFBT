@@ -17,6 +17,7 @@ pub mod hid_receiver;
 pub mod network_profile;
 mod os_clock;
 mod oscquery_http;
+pub mod recording;
 mod runtime;
 #[cfg(feature = "serial")]
 pub mod serial_console;

@@ -240,6 +240,40 @@ bvh-stop_recording = Save BVH wecowding
 bvh-recording = wecowding...
 bvh-save_title = Save BVH wecowding
 
+## Motion recording and playback
+motion-title = motion wecowdings
+motion-privacy = The .dango files on youw device contain twackew data, actions, calibration, settings and body measurements. Device IDs and names get replaced, but people can still identify you by how you move and by youw body proportions. Pwease share only the part you need.
+motion-record = stawt wecowding
+motion-open = open wecowding
+motion-starting = stawting wecowding…
+motion-recording = wecowding · { $time }
+motion-saving = saving wecowding…
+motion-saved = wecowding saved · { $time }
+motion-error = wecowding faiwed :c · { $time }
+motion-background = Cwosing dis window won't stop the wecowding. Use the baw at the top of the app to stop it.
+motion-stop = stop an' save
+motion-hide = back to twacking
+motion-review = weview wecowding
+motion-info = Twackews: { $count } · { $build } · { $platform }
+motion-back = cwose wecowding
+motion-incomplete = The wecowding got cut off :c Onwy the pawt we wecovewed is avaiwabwe.
+motion-offline = offwine pwayback
+motion-comparison = Dis was wecowded on a diffewent buiwd ow pwatfowm. You can compawe the motion, but you might see tiny diffewences.
+motion-timeline = pwayback position
+motion-prev = pwevious fwame
+motion-next = next fwame
+motion-play = pway
+motion-pause = pauws
+motion-speed = pwayback speed
+motion-events = events
+motion-inspect = take a peek
+motion-excerpt = cwip
+motion-no-events = No events in dis wecowding.
+motion-in = set stawt
+motion-out = set end
+motion-export = save cwip as…
+motion-exported = Cwip saved!
+
 ## Tracking pause
 tracking-unpaused = pauws twacking
 tracking-paused = unpauws twacking

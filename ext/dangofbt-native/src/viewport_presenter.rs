@@ -381,6 +381,17 @@ impl ViewportPresenter {
         stage_pose_if_visually_changed(&mut self.staged, pose, [None; BONE_COUNT])
     }
 
+    pub(crate) fn stage_replay(&mut self, next: Option<&StagedSkeletonPose>) -> bool {
+        // Seek and replacement files can reuse a sequence number for a different pose.
+        match (&self.staged, next) {
+            (None, None) => return false,
+            (Some(prev), Some(next)) if prev.visually_matches_bones(&next.bones) => return false,
+            _ => {}
+        }
+        self.staged = next.copied();
+        true
+    }
+
     /// Stages directly from the running host, dropping the engine borrow before returning.
     ///
     /// Updates `sequence` without redrawing if neither bones nor tracker mounts changed visually.
@@ -499,6 +510,19 @@ mod tests {
             height,
             scale_factor: 1.0,
         }
+    }
+
+    #[test]
+    fn replay_replaces_equal_sequence_and_clears_on_close() {
+        let mut presenter = ViewportPresenter::default();
+        let first = GuideMotion::Step.sample(0.0);
+        let mut next = GuideMotion::Step.sample(0.25);
+        next.sequence = first.sequence;
+        assert!(presenter.stage_replay(Some(&first)));
+        assert!(presenter.stage_replay(Some(&next)));
+        assert!(!presenter.stage_replay(Some(&next)));
+        assert!(presenter.stage_replay(None));
+        assert!(presenter.latest_staged_pose().is_none());
     }
 
     #[test]

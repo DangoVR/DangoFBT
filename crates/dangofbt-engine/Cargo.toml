@@ -9,6 +9,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+bincode.workspace = true
 dangofbt-domain.workspace = true
 dangofbt-solver.workspace = true
 dangofbt-state.workspace = true

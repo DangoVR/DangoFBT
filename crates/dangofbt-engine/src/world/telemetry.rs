@@ -51,7 +51,7 @@ pub(super) fn fallback_group_index(bone: Bone) -> Option<usize> {
         .position(|group| group.contains(&bone))
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, bincode::Encode, bincode::Decode)]
 pub(super) struct DriftEstimator {
     last_reset_at: Option<MonoTime>,
     ema_deg_per_min: Option<f32>,
@@ -129,7 +129,7 @@ impl DriftEstimator {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, bincode::Encode, bincode::Decode)]
 struct ConnectionEventRecord {
     seq: u64,
     at: MonoTime,
@@ -149,7 +149,7 @@ pub struct TrackerRadioSnapshot {
     pub total_packets_lost: u64,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, bincode::Encode, bincode::Decode)]
 struct TrackerConnectionState {
     last_rotation_at: Option<MonoTime>,
     is_frozen: bool,
@@ -163,7 +163,7 @@ struct TrackerConnectionState {
     total_packets_lost: u64,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub(super) struct ConnectionHealthTracker {
     events: [Option<ConnectionEventRecord>; MAX_CONNECTION_EVENTS],
     head: usize,
@@ -413,6 +413,24 @@ impl ConnectionHealthTracker {
 }
 
 impl super::World {
+    pub(super) fn validate_recording_telemetry(&self) -> Result<(), &'static str> {
+        let history = &self.telemetry.connection_health;
+        if history.head >= MAX_CONNECTION_EVENTS
+            || history.len > MAX_CONNECTION_EVENTS
+            || self
+                .inputs
+                .values()
+                .any(|input| input.temp_history.head >= TEMP_HISTORY_LEN)
+            || self.telemetry.drift_estimators.values().any(|d| {
+                d.sample_cursor as usize >= DRIFT_HISTORY_LEN
+                    || d.sample_count as usize > DRIFT_HISTORY_LEN
+            })
+        {
+            return Err("invalid tracker history cursor");
+        }
+        Ok(())
+    }
+
     /// Returns un-deadbanded radio telemetry snapshots for all eligible radio trackers.
     #[must_use]
     pub(crate) fn tracker_radio_snapshots(&self) -> Vec<TrackerRadioSnapshot> {
@@ -444,7 +462,7 @@ fn tracker_display_name(row: &TrackerSummary, devices: &DevicesConfig) -> Box<st
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, bincode::Encode, bincode::Decode)]
 pub(super) struct TempWarmupHistory {
     samples: [Option<(MonoTime, f32)>; TEMP_HISTORY_LEN],
     head: usize,
@@ -555,7 +573,7 @@ impl TempWarmupHistory {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub(super) struct PacketRate {
     pub(super) since: MonoTime,
     pub(super) count: u32,
@@ -575,7 +593,7 @@ impl PacketRate {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, bincode::Encode, bincode::Decode)]
 struct PacketLossSample {
     at: MonoTime,
     received: u32,
@@ -591,7 +609,7 @@ pub(super) struct PacketLossSnapshot {
     pub(super) fraction: Option<f32>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, bincode::Encode, bincode::Decode)]
 pub(super) struct PacketLossHistory {
     samples: VecDeque<PacketLossSample>,
     cumulative_received: u32,

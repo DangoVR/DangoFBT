@@ -238,6 +238,40 @@ bvh-stop_recording = Salva registrazione BVH
 bvh-recording = Registrazione in corso...
 bvh-save_title = Salva registrazione BVH
 
+## Registrazione e riproduzione dei movimenti
+motion-title = Registrazioni dei movimenti
+motion-privacy = I file .dango salvati in locale includono i dati dei tracker, le azioni, la calibrazione, le impostazioni e le misure corporee. I nomi e gli identificativi dei dispositivi vengono sostituiti, ma i tuoi movimenti e le tue proporzioni possono comunque rivelare la tua identità. Condividi solo la parte necessaria.
+motion-record = Avvia registrazione
+motion-open = Apri registrazione
+motion-starting = Avvio della registrazione…
+motion-recording = Registrazione in corso · { $time }
+motion-saving = Salvataggio della registrazione…
+motion-saved = Registrazione salvata · { $time }
+motion-error = Registrazione non riuscita · { $time }
+motion-background = La registrazione continua se chiudi questa finestra. Per interromperla, usa la barra in alto nell’app.
+motion-stop = Interrompi e salva
+motion-hide = Torna al tracciamento
+motion-review = Rivedi registrazione
+motion-info = Tracker: { $count } · { $build } · { $platform }
+motion-back = Chiudi registrazione
+motion-incomplete = La registrazione si è interrotta. È disponibile solo la parte recuperata.
+motion-offline = Riproduzione offline
+motion-comparison = La registrazione è stata effettuata con un’altra versione o su un’altra piattaforma. Puoi confrontare i movimenti, ma potresti notare piccole differenze.
+motion-timeline = Posizione di riproduzione
+motion-prev = Fotogramma precedente
+motion-next = Fotogramma successivo
+motion-play = Riproduci
+motion-pause = Pausa
+motion-speed = Velocità
+motion-events = Eventi
+motion-inspect = Ispeziona
+motion-excerpt = Estratto
+motion-no-events = Nessun evento in questa registrazione.
+motion-in = Imposta inizio
+motion-out = Imposta fine
+motion-export = Salva estratto con nome…
+motion-exported = Estratto salvato.
+
 ## Tracking pause
 tracking-unpaused = Pausa il Tracciamento
 tracking-paused = Riprendi il tracciamento

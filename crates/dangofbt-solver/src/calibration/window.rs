@@ -8,13 +8,13 @@ const QUIET: Duration = Duration::from_millis(120);
 const HOLD: Duration = Duration::from_millis(300);
 const POSE_DRIFT: f32 = 2.0 * std::f32::consts::PI / 180.0;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, bincode::Encode, bincode::Decode)]
 pub(super) struct StepPose {
     pub(super) at: MonoTime,
     pub(super) rotation: Rotation<BoneSpace, WorldSpace>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, bincode::Encode, bincode::Decode)]
 pub(super) struct Movement {
     pub(super) poses: Vec<StepPose>,
     pub(super) gap: bool,

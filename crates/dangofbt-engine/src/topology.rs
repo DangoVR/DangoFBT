@@ -23,7 +23,7 @@ pub enum TopologyRead<'a> {
 }
 
 /// Ordered transition ring. All records are retained until overwritten by newer transitions.
-#[derive(Debug)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub struct BridgeTopologyLog {
     records: VecDeque<BridgeTopology>,
     capacity: usize,
@@ -31,6 +31,24 @@ pub struct BridgeTopologyLog {
 }
 
 impl BridgeTopologyLog {
+    pub(crate) fn validate_recording(&self, capacity: NonZeroUsize) -> Result<(), &'static str> {
+        if self.capacity != capacity.get()
+            || self.records.is_empty()
+            || self.records.len() > self.capacity
+            || self.published == u64::MAX
+            || self.published + 1 < self.records.len() as u64
+            || !self
+                .records
+                .iter()
+                .map(|t| t.topology_revision)
+                .is_sorted_by(|a, b| a < b)
+            || self.latest().topology_revision.0 == u64::MAX
+        {
+            return Err("invalid topology history");
+        }
+        Ok(())
+    }
+
     /// Preallocates capacity and installs the initial topology.
     #[must_use]
     pub fn new(capacity: NonZeroUsize, initial: BridgeTopology) -> Self {

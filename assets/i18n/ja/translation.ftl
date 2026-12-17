@@ -222,6 +222,40 @@ bvh-stop_recording = BVH キャプチャを保存
 bvh-recording = レコーディング中...
 bvh-save_title = BVH キャプチャを保存
 
+## Motion recording and playback
+motion-title = モーションの記録と再生
+motion-privacy = 端末に保存される .dango ファイルには、トラッカーのデータ、操作履歴、キャリブレーション情報、設定、身体の寸法が含まれます。デバイスの ID と名前は置き換えられますが、動きや身体の比率から個人を特定できる場合があります。必要な部分だけを共有してください。
+motion-record = 記録を開始
+motion-open = 記録を開く
+motion-starting = 記録を開始しています…
+motion-recording = 記録中 · { $time }
+motion-saving = 記録を保存しています…
+motion-saved = 記録を保存しました · { $time }
+motion-error = 記録に失敗しました · { $time }
+motion-background = このウィンドウを閉じても記録は続きます。停止するには、アプリ上部のバーを使ってください。
+motion-stop = 停止して保存
+motion-hide = トラッキングに戻る
+motion-review = 記録を確認
+motion-info = トラッカー：{ $count } 台 · { $build } · { $platform }
+motion-back = 記録を閉じる
+motion-incomplete = 記録が中断されました。復元できた部分のみ再生できます。
+motion-offline = オフライン再生
+motion-comparison = 別のビルドまたはプラットフォームで記録されています。動きを比較すると、わずかな違いが見られる場合があります。
+motion-timeline = 再生位置
+motion-prev = 前のフレーム
+motion-next = 次のフレーム
+motion-play = 再生
+motion-pause = 一時停止
+motion-speed = 再生速度
+motion-events = イベント
+motion-inspect = 詳細を確認
+motion-excerpt = 切り抜き
+motion-no-events = この記録にイベントはありません。
+motion-in = 開始位置を設定
+motion-out = 終了位置を設定
+motion-export = クリップに名前を付けて保存…
+motion-exported = クリップを保存しました。
+
 ## Tracking pause
 tracking-unpaused = トラッキング停止
 tracking-paused = トラッキング再開

@@ -240,6 +240,40 @@ bvh-stop_recording = Salvesta BVH-salvestis
 bvh-recording = Salvestamine...
 bvh-save_title = Salvesta BVH-salvestis
 
+## Liikumise salvestamine ja taasesitus
+motion-title = Liikumissalvestised
+motion-privacy = Kohalikud .dango-failid sisaldavad jälgijate andmeid, toiminguid, kalibreerimisandmeid, sätteid ja kehamõõte. Seadmete tunnused ja nimed asendatakse, kuid teie liikumise ja kehaproportsioonide järgi võib teid siiski ära tunda. Jagage ainult vajalikku osa.
+motion-record = Alusta salvestamist
+motion-open = Ava salvestis
+motion-starting = Salvestamine algab…
+motion-recording = Salvestamine · { $time }
+motion-saving = Salvestise talletamine…
+motion-saved = Salvestis salvestatud · { $time }
+motion-error = Salvestamine nurjus · { $time }
+motion-background = Salvestamine jätkub ka pärast selle akna sulgemist. Lõpetamiseks kasutage rakenduse ülaosas olevat riba.
+motion-stop = Lõpeta ja salvesta
+motion-hide = Tagasi jälgimise juurde
+motion-review = Vaata salvestist
+motion-info = Jälgijaid: { $count } · { $build } · { $platform }
+motion-back = Sulge salvestis
+motion-incomplete = Salvestamine katkes. Saadaval on ainult taastatud osa.
+motion-offline = Võrguühenduseta taasesitus
+motion-comparison = Salvestis on tehtud teise versiooniga või teisel platvormil. Liikumist võrreldes võib märgata väikseid erinevusi.
+motion-timeline = Taasesituse asukoht
+motion-prev = Eelmine kaader
+motion-next = Järgmine kaader
+motion-play = Esita
+motion-pause = Peata
+motion-speed = Kiirus
+motion-events = Sündmused
+motion-inspect = Uuri
+motion-excerpt = Lõik
+motion-no-events = Selles salvestises pole sündmusi.
+motion-in = Märgi algus
+motion-out = Märgi lõpp
+motion-export = Salvesta lõik nimega…
+motion-exported = Lõik salvestatud.
+
 ## Tracking pause
 tracking-unpaused = Peata jälgimine
 tracking-paused = Jätka jälgimine

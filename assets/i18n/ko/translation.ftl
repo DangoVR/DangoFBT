@@ -240,6 +240,40 @@ bvh-stop_recording = BVH 녹화 저장
 bvh-recording = 기록중...
 bvh-save_title = BVH 녹화 저장
 
+## Motion recording and playback
+motion-title = 동작 기록
+motion-privacy = 기기에 저장되는 .dango 파일에는 트래커 데이터, 조작 내역, 캘리브레이션 정보, 설정 및 신체 치수가 포함됩니다. 기기 ID와 이름은 다른 값으로 바뀌지만 움직임과 신체 비율로도 개인을 식별할 수 있습니다. 필요한 구간만 공유하세요.
+motion-record = 기록 시작
+motion-open = 기록 열기
+motion-starting = 기록을 시작하는 중…
+motion-recording = 기록 중 · { $time }
+motion-saving = 기록을 저장하는 중…
+motion-saved = 기록 저장 완료 · { $time }
+motion-error = 기록 실패 · { $time }
+motion-background = 이 창을 닫아도 기록은 계속됩니다. 기록을 멈추려면 앱 상단의 표시줄을 사용하세요.
+motion-stop = 중지하고 저장
+motion-hide = 트래킹으로 돌아가기
+motion-review = 기록 확인
+motion-info = 트래커 { $count }개 · { $build } · { $platform }
+motion-back = 기록 닫기
+motion-incomplete = 기록이 중단되었습니다. 복구된 구간만 재생할 수 있습니다.
+motion-offline = 오프라인 재생
+motion-comparison = 다른 빌드 또는 플랫폼에서 기록한 동작입니다. 동작을 비교할 때 약간의 차이가 있을 수 있습니다.
+motion-timeline = 재생 위치
+motion-prev = 이전 프레임
+motion-next = 다음 프레임
+motion-play = 재생
+motion-pause = 일시 정지
+motion-speed = 재생 속도
+motion-events = 이벤트
+motion-inspect = 상세 정보
+motion-excerpt = 구간 자르기
+motion-no-events = 이 기록에는 이벤트가 없습니다.
+motion-in = 시작점 설정
+motion-out = 종료점 설정
+motion-export = 클립을 다른 이름으로 저장…
+motion-exported = 클립을 저장했습니다.
+
 ## Tracking pause
 tracking-unpaused = 트래킹 일시 중지
 tracking-paused = 트래킹 재개

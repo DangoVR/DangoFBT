@@ -1,0 +1,59 @@
+use super::*;
+use crate::{AsyncOutcome, HostChecklistFacts, ReplayBatch};
+use dangofbt_domain::RecordingAliases;
+
+#[test]
+fn checkpoint_keeps_pending_profile_and_live_channels_without_private_names() {
+    std::thread::Builder::new().stack_size(32 * 1024 * 1024).spawn(|| {
+        let mut core = engine();
+        let mut ring = AdmissionRing::new(32, 8);
+        let mut out = Collect::default();
+        let ch = channel(1, 0);
+        let profile = "private-profile";
+        admit(&mut ring, 0, open(ch, TransportOrigin::HidLegacy));
+        admit(&mut ring, 0, WorldInput::Ingress(IngressEvent::DongleAttached {
+            session: ch.session,
+            dongle: DongleId("private-receiver".into()),
+            meta: Default::default(),
+        }));
+        admit(&mut ring, 0, registered(ch, HardwareTrackerId::HidRadio { wireless_addr: [7;6] }, Some(Bone::UpperChest)));
+        admit(&mut ring, 0, sample(ch, 0, 0.3));
+        admit(&mut ring, 0, WorldInput::AsyncCompleted(AsyncOutcome::HostChecklistUpdated(HostChecklistFacts {
+            public_networks: Some(Box::new([Some("private-network".into())])),
+            ..HostChecklistFacts::default()
+        })));
+        admit(&mut ring, 0, command(1, Command::CreateProfile { user: false, name: profile.into() }));
+        core.advance(ring.seal(ms(0)), &mut out);
+        let mut aliases = RecordingAliases::default();
+        let mut checkpoint = core.recording_checkpoint();
+        checkpoint.redact_recording(&mut aliases);
+        let config = bincode::config::standard();
+        let bytes = bincode::encode_to_vec(&checkpoint, config).unwrap();
+        assert!(!bytes.windows(8).any(|w| w == b"private-"));
+        let (mut restored, _): (TrackingCore, _) = bincode::decode_from_slice(&bytes,config).unwrap();
+        restored.validate_recording().unwrap();
+        assert_eq!(restored.recording_horizon(), Some(ms(0)));
+        assert_frame_bits(out.poses.last().unwrap(), &restored.recording_pose().unwrap());
+
+        admit(&mut ring, 2, WorldInput::AsyncCompleted(AsyncOutcome::ProfileEdited {
+            ticket_id: NonZeroU64::MIN, result: Ok(()),
+        }));
+        admit(&mut ring, 2, command(2, Command::SwitchSettingsProfile(profile.into())));
+        admit(&mut ring, 2, sample(ch, 2, 0.5));
+        let sealed = ring.seal(ms(2));
+        let mut batch = ReplayBatch { horizon: sealed.horizon, events: sealed.events.to_vec() };
+        core.advance(sealed, &mut out);
+        batch.redact_recording(&mut aliases);
+        let bytes = bincode::encode_to_vec(&batch, config).unwrap();
+        assert!(!bytes.windows(8).any(|w| w == b"private-"));
+        let (batch, _): (ReplayBatch, _) = bincode::decode_from_slice(&bytes, config).unwrap();
+        let mut replay = Collect::default();
+        restored.advance(batch.as_advance(), &mut replay);
+        assert!(replay.effects.iter().any(|effect| matches!(effect, EngineEffect::CommandReply { ticket_id, result: Ok(_) } if ticket_id.get() == 2)));
+        let next = ring.seal(ms(100));
+        core.advance(SealedAdvance { horizon: next.horizon, events: next.events }, &mut out);
+        restored.advance(next, &mut replay);
+        assert_eq!(replay.poses.last().unwrap().solved_at, PoseTime(ms(100)));
+        assert_frame_bits(out.poses.last().unwrap(), replay.poses.last().unwrap());
+    }).unwrap().join().unwrap();
+}

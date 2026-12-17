@@ -53,6 +53,111 @@ impl Drop for TestDir {
 }
 
 #[test]
+fn recording_keeps_motion_fields_without_free_form_profile_data() {
+    let mut settings = SettingsProfile::from_json(r#"{
+        "secret": {"login": "secret"},
+        "keybinds": [{"id":"YAW_RESET","binding":"secret","delay":1.25,"secret":3}],
+        "mutedChecklistSteps": ["secret","TRACKER_ERROR"],
+        "mutedVRCWarnings": ["secret"],
+        "trackerActionConfig": {"yawResetAction":{"bodyPart":null,"method":"BUTTON"}},
+        "resetsConfig": {"stepMountingAlgorithm":"QUICK", "armsMountingResetMode":"secret"},
+        "skeletonConfig": {"toggles":{"mocapMode":true,"secret":true},"ratios":{"predictionStrength":0.7134567}},
+        "vmcConfig": {"enabled":true,"mirrorTracking":true,"address":"secret","vrmJson":"secret"},
+        "boneRoutingConfig": {"manualRoutes":{"LEFT_HAND":["DRIVER","secret"],"secret":["VMC"]}}
+    }"#).unwrap();
+    let actions = settings.tracker_action_config();
+    let routes = settings.manual_routes();
+    let prediction = settings.skeleton_ratio("predictionStrength");
+    settings.redact_recording(&mut Default::default());
+    let config = bincode::config::standard().with_limit::<65536>();
+    let bytes = bincode::encode_to_vec(&settings, config).unwrap();
+    assert!(!String::from_utf8_lossy(&bytes).contains("secret"));
+    let (restored, _) = bincode::decode_from_slice::<SettingsProfile, _>(&bytes, config).unwrap();
+    assert_eq!(restored.tracker_action_config(), actions);
+    assert_eq!(restored.manual_routes(), routes);
+    assert_eq!(
+        restored.skeleton_ratio("predictionStrength").to_bits(),
+        prediction.to_bits()
+    );
+    assert_eq!(restored.step_mounting_algorithm(), "QUICK");
+    assert!(restored.skeleton_toggle("mocapMode"));
+    assert!(restored.checklist_step_muted("TRACKER_ERROR"));
+    assert!(restored.flag("vmcConfig", "mirrorTracking"));
+    assert!(restored.vmc_vrm_json().is_none());
+}
+
+#[test]
+fn recording_preserves_glove_and_device_links() {
+    let mut user = UserProfile::from_json(
+        r#"{
+        "version":2, "proportions":{"NECK":0.124,"secret":0.6},
+        "glove":{"LEFT_INDEX_INTERMEDIATE":{
+            "wrist":"driver:secret","tracker":"udp:secret:1",
+            "open":{"x":0,"y":0,"z":0,"w":1},"fist":{"x":1,"y":0,"z":0,"w":0}
+        }}
+    }"#,
+    )
+    .unwrap();
+    let mut devices = DevicesConfig::default();
+    devices.allowed_udp_devices.insert("secret".into());
+    for id in ["driver:secret", "udp:secret:1"] {
+        devices.trackers.insert(
+            id.into(),
+            TrackerConfig {
+                custom_name: Some("secret".into()),
+                heading_correction: Some([0.0, 1.0, 0.0, 0.0]),
+                ..Default::default()
+            },
+        );
+    }
+    let mut aliases = dangofbt_domain::RecordingAliases::default();
+    devices.redact_recording(&mut aliases);
+    user.redact_recording(&mut aliases);
+    let glove = user.glove.values().next().unwrap();
+    for id in [&glove.wrist, &glove.tracker] {
+        assert_eq!(
+            devices.trackers[&id.to_string()].heading_correction,
+            Some([0.0, 1.0, 0.0, 0.0])
+        );
+    }
+    assert_eq!(user.skeleton_proportions().neck, 0.124);
+    assert!(!user.to_json().unwrap().contains("secret"));
+    assert!(!devices.to_json().unwrap().contains("secret"));
+}
+
+#[test]
+fn recording_settings_decode_rejects_invalid_or_recursive_documents() {
+    let config = bincode::config::standard().with_limit::<65536>();
+    let nested = format!(r#"{{"unknown":{}0{}}}"#, "[".repeat(256), "]".repeat(256));
+    for json in [nested.as_str(), r#"{"skeletonConfig":{"toggles":false}}"#] {
+        let bytes = bincode::encode_to_vec(json, config).unwrap();
+        assert!(bincode::decode_from_slice::<SettingsProfile, _>(&bytes, config).is_err());
+    }
+}
+
+#[test]
+fn recording_setting_keeps_choices_but_removes_unknown_or_rejected_payloads() {
+    let mut json = Box::from(r#""quick""#);
+    assert!(redact_recording_setting("stepMountingAlgorithm", &mut json));
+    assert_eq!(&*json, r#""quick""#);
+    for (key, value) in [
+        ("vmcHost", r#""secret""#),
+        ("floorClip", r#"{"secret":1}"#),
+        ("secret", "true"),
+    ] {
+        let mut json = Box::from(value);
+        assert_eq!(redact_recording_setting(key, &mut json), key != "secret");
+        assert!(!json.contains("secret"));
+        assert_eq!(
+            SettingsProfile::default()
+                .set_ui_value_json(key, &json)
+                .is_ok(),
+            key == "vmcHost"
+        );
+    }
+}
+
+#[test]
 fn desktop_settings_round_trip_preserves_unedited_fields() {
     let mut profile = SettingsProfile::from_json(r#"{"extra":{"keep":1}}"#).unwrap();
     fn ui_fields(profile: &SettingsProfile) -> Object {

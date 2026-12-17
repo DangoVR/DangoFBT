@@ -6,6 +6,7 @@ mod formatters;
 pub(crate) mod guidance;
 mod i18n_glue;
 mod media_storage;
+pub(crate) mod motion;
 mod os_dialogs;
 mod session_calibration;
 mod session_devices;
@@ -79,6 +80,7 @@ pub struct DangoFbtEngineSession {
     pub(super) ui_listeners: Rc<RefCell<BTreeMap<u64, Callback<JsonValue>>>>,
     pub(super) next_listener: u64,
     pub(super) bvh_revision: Option<Revision>,
+    motion: motion::MotionSession,
     pub(super) window_visible: bool,
     pub(super) window_focused: bool,
     pub(super) presenter: ViewportPresenter,
@@ -609,7 +611,32 @@ impl DangoFbtEngineSession {
         this: Instance<Self>,
         title: String,
     ) -> Result<Option<String>, String> {
-        Self::pick_directory_impl(this, title).await
+        Self::pick_path_impl(this, title, os_dialogs::Picker::Directory).await
+    }
+
+    /// Picks a recording by path without copying the file through QuickJS.
+    pub async fn pick_motion_path(
+        this: Instance<Self>,
+        title: String,
+    ) -> Result<Option<String>, String> {
+        Self::pick_path_impl(this, title, os_dialogs::Picker::Recording).await
+    }
+
+    /// Queues transport actions and returns a low-rate snapshot, excluding poses.
+    pub fn motion_session(
+        &mut self,
+        action: String,
+        path: String,
+        value: f64,
+        end: f64,
+    ) -> JsonValue {
+        self.motion.request(
+            self.overview.borrow().bridge.engine(),
+            &action,
+            path,
+            value,
+            end,
+        )
     }
 
     /// Applies a setting to the active engine profile (or global consent) and schedules persistence.

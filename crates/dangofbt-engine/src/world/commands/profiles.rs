@@ -28,7 +28,7 @@ pub(super) enum ProfileMutation {
     Delete,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub(super) enum PendingProfileAction {
     CreateSettings(Box<str>),
     CreateUser(Box<str>),
@@ -55,7 +55,7 @@ pub(super) enum PendingProfileAction {
     ImportConfig(Box<ImportedConfigPayload>),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub(in crate::world) struct PendingProfileEdit {
     pub(super) action: PendingProfileAction,
     pub(super) revision: Revision,
@@ -63,6 +63,37 @@ pub(in crate::world) struct PendingProfileEdit {
 }
 
 impl PendingProfileEdit {
+    pub(in crate::world) fn redact_recording(
+        &mut self,
+        aliases: &mut dangofbt_domain::RecordingAliases,
+    ) {
+        use PendingProfileAction as Action;
+        match &mut self.action {
+            Action::CreateSettings(name)
+            | Action::CreateUser(name)
+            | Action::DeleteSettings(name)
+            | Action::DeleteUser(name) => *name = aliases.profile(name).into(),
+            Action::DuplicateSettings { name, profile } => {
+                *name = aliases.profile(name).into();
+                profile.redact_recording(aliases);
+            }
+            Action::DuplicateUser { name, profile } => {
+                *name = aliases.profile(name).into();
+                profile.redact_recording(aliases);
+            }
+            Action::RenameSettings {
+                old_name, new_name, ..
+            }
+            | Action::RenameUser {
+                old_name, new_name, ..
+            } => {
+                *old_name = aliases.profile(old_name).into();
+                *new_name = aliases.profile(new_name).into();
+            }
+            Action::ImportConfig(payload) => payload.redact_recording(aliases),
+        }
+    }
+
     fn touches_profile(&self, user: bool, name: &str) -> bool {
         match &self.action {
             PendingProfileAction::CreateSettings(n) | PendingProfileAction::DeleteSettings(n) => {

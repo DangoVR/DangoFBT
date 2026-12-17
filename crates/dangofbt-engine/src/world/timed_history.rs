@@ -14,7 +14,7 @@ pub(super) const TORSO_STATIONARY_MAX_ANGLE_DEG: f32 = 4.5;
 pub(super) const MAX_HISTORY_SAMPLES: usize = 200;
 
 /// Monotonically ordered bounded sample history keyed by [`PoseTime`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub(super) struct TimedHistory<T: Copy> {
     pub(super) samples: VecDeque<(PoseTime, T)>,
 }

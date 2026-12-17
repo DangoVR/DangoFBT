@@ -9,7 +9,7 @@ const WINDOW_S: f32 = 3.0;
 const MAX_RATE: f32 = 0.5_f32.to_radians();
 const MAX_GAP: Duration = Duration::from_millis(150);
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, bincode::Encode, bincode::Decode)]
 struct Sample {
     at: MonoTime,
     chest: Orientation,
@@ -18,7 +18,7 @@ struct Sample {
     position: Point<WorldSpace>,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, bincode::Encode, bincode::Decode)]
 struct Window {
     start: Sample,
     last: MonoTime,
@@ -30,7 +30,7 @@ struct Window {
 
 /// A seated wearer can type without ever satisfying the firmware's rest detector.
 /// Only changes over consecutive quiet windows count; the initial torso twist is unknown.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, bincode::Encode, bincode::Decode)]
 pub(super) struct SeatedChest(Option<Window>);
 
 impl SeatedChest {

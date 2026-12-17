@@ -14,7 +14,7 @@ pub enum ImuModelKind {
 
 /// Durable tracker key persisted in `devices.json` (`udp:<mac_or_host>:<sensor>`,
 /// `hid:<addr>`, or `driver:<id>`).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, bincode::Encode, bincode::Decode)]
 pub enum HardwareTrackerId {
     Udp {
         device_mac_or_host: Box<str>,
@@ -204,32 +204,40 @@ fn hex_nibble(byte: u8) -> Option<u8> {
 }
 
 /// Durable USB HID receiver key (`devices.json` dongle serial or fallback path key).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, bincode::Encode, bincode::Decode)]
 pub struct DongleId(pub Box<str>);
 
 /// Generational runtime handle for a tracker in the live registry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, bincode::Encode, bincode::Decode,
+)]
 pub struct TrackerKey {
     pub slot: u32,
     pub generation: NonZeroU64,
 }
 
 /// Generational runtime handle for an open transport connection.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, bincode::Encode, bincode::Decode,
+)]
 pub struct SessionId(pub NonZeroU64);
 
 /// Ephemeral sensor/slot index within one [`SessionId`] (never persisted as hardware identity).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, bincode::Encode, bincode::Decode,
+)]
 pub struct ChannelIndex(pub u16);
 
 /// Scoped channel within an active transport session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, bincode::Encode, bincode::Decode,
+)]
 pub struct LiveChannel {
     pub session: SessionId,
     pub channel: ChannelIndex,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, bincode::Encode, bincode::Decode)]
 pub enum TrackerIdentity {
     Persistent(HardwareTrackerId),
     Ephemeral {
@@ -238,7 +246,7 @@ pub enum TrackerIdentity {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, bincode::Encode, bincode::Decode)]
 pub enum EphemeralOrigin {
     VrChatOsc,
     Vmc,

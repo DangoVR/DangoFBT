@@ -1,6 +1,6 @@
 //! Core domain ontology for DangoFBT (`server-rewrite` parity).
 //!
-//! Pure `std` crate (`#![forbid(unsafe_code)]`). Zero I/O, zero async, zero FlatBuffers/JSON/UI types.
+//! No I/O, async, FlatBuffers, JSON or UI types.
 
 #![forbid(unsafe_code)]
 
@@ -9,6 +9,7 @@ mod clock;
 mod event;
 mod identity;
 mod math;
+mod recording;
 
 pub use bone::{BONE_COUNT, Bone, BoneRegion, BoneSide, BoneState, SkeletonProportions};
 pub use clock::{CaptureTime, JobId, MonoTime, PoseTime, ProfileEpoch, Revision, Stamp};
@@ -33,6 +34,8 @@ pub use math::{
     Angle, BoneSpace, GltfSpace, Metres, OpenVrSpace, ParentSpace, Point, RawRotation, Rotation,
     SensorSpace, TrackingSpace, UnitySpace, ValidationError, Vector, WorldSpace,
 };
+
+pub use recording::RecordingAliases;
 
 #[cfg(test)]
 mod bone_tests;

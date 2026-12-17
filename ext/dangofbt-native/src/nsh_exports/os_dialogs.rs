@@ -72,17 +72,23 @@ pub(super) fn open_directory_in_os(directory: &std::path::Path) -> Result<(), St
     Ok(())
 }
 
+pub(super) enum Picker {
+    Directory,
+    Recording,
+}
+
 #[cfg(target_os = "windows")]
-pub(super) fn pick_directory_in_os(title: &str) -> Result<Option<String>, String> {
+pub(super) fn pick_path_in_os(title: &str, picker: Picker) -> Result<Option<String>, String> {
     use windows::Win32::Foundation::{ERROR_CANCELLED, RPC_E_CHANGED_MODE, S_FALSE, S_OK};
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance,
         CoInitializeEx, CoTaskMemFree, CoUninitialize,
     };
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
     use windows::Win32::UI::Shell::{
         FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH,
     };
-    use windows::core::{HRESULT, HSTRING};
+    use windows::core::{HRESULT, HSTRING, w};
 
     struct ComGuard(bool);
     impl Drop for ComGuard {
@@ -101,9 +107,7 @@ pub(super) fn pick_directory_in_os(title: &str) -> Result<Option<String>, String
     } else if hr == RPC_E_CHANGED_MODE {
         false
     } else {
-        return Err(format!(
-            "could not initialize COM for folder picker: {hr:?}"
-        ));
+        return Err(format!("could not initialize COM for path picker: {hr:?}"));
     };
     let _guard = ComGuard(needs_uninit);
 
@@ -111,9 +115,18 @@ pub(super) fn pick_directory_in_os(title: &str) -> Result<Option<String>, String
     unsafe {
         let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)
             .map_err(|err| err.to_string())?;
-        let opts = dialog.GetOptions().map_err(|err| err.to_string())?;
+        let mut opts = dialog.GetOptions().map_err(|err| err.to_string())?;
+        match picker {
+            Picker::Directory => opts |= FOS_PICKFOLDERS,
+            Picker::Recording => dialog
+                .SetFileTypes(&[COMDLG_FILTERSPEC {
+                    pszName: w!("DangoFBT (*.dango)"),
+                    pszSpec: w!("*.dango"),
+                }])
+                .map_err(|err| err.to_string())?,
+        }
         dialog
-            .SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)
+            .SetOptions(opts | FOS_FORCEFILESYSTEM)
             .map_err(|err| err.to_string())?;
         if !title.trim().is_empty() {
             dialog
@@ -136,23 +149,23 @@ pub(super) fn pick_directory_in_os(title: &str) -> Result<Option<String>, String
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn pick_directory_in_os(title: &str) -> Result<Option<String>, String> {
-    let prompt = if title.trim().is_empty() {
-        "Select directory"
-    } else {
-        title
+pub(super) fn pick_path_in_os(title: &str, picker: Picker) -> Result<Option<String>, String> {
+    let (zenity, kdialog) = match picker {
+        Picker::Directory => ("--directory", vec!["--getexistingdirectory", "."]),
+        Picker::Recording => (
+            "--file-filter=*.dango",
+            vec!["--getopenfilename", ".", "*.dango"],
+        ),
     };
     for (bin, args) in [
-        (
-            "zenity",
-            vec!["--file-selection", "--directory", "--title", prompt],
-        ),
-        (
-            "kdialog",
-            vec!["--getexistingdirectory", ".", "--title", prompt],
-        ),
+        ("zenity", vec!["--file-selection", zenity]),
+        ("kdialog", kdialog),
     ] {
-        match ProcessCommand::new(bin).args(&args).output() {
+        match ProcessCommand::new(bin)
+            .args(args)
+            .args(["--title", title])
+            .output()
+        {
             Ok(out) if out.status.success() => {
                 let picked = String::from_utf8_lossy(&out.stdout).trim().to_owned();
                 return Ok((!picked.is_empty()).then_some(picked));
@@ -170,16 +183,20 @@ pub(super) fn pick_directory_in_os(title: &str) -> Result<Option<String>, String
             Err(err) => return Err(format!("could not launch {bin}: {err}")),
         }
     }
-    Err("no supported folder picker found (install zenity or kdialog)".into())
+    Err("no supported path picker found (install zenity or kdialog)".into())
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn pick_directory_in_os(title: &str) -> Result<Option<String>, String> {
+pub(super) fn pick_path_in_os(title: &str, picker: Picker) -> Result<Option<String>, String> {
     let escaped = title.replace('\\', "\\\\").replace('"', "\\\"");
+    let command = match picker {
+        Picker::Directory => "choose folder",
+        Picker::Recording => "choose file of type {\"dango\"}",
+    };
     let script = if escaped.trim().is_empty() {
-        "POSIX path of (choose folder)".to_owned()
+        format!("POSIX path of ({command})")
     } else {
-        format!("POSIX path of (choose folder with prompt \"{escaped}\")")
+        format!("POSIX path of ({command} with prompt \"{escaped}\")")
     };
     let out = ProcessCommand::new("osascript")
         .args(["-e", &script])
@@ -197,8 +214,8 @@ pub(super) fn pick_directory_in_os(title: &str) -> Result<Option<String>, String
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
-pub(super) fn pick_directory_in_os(_title: &str) -> Result<Option<String>, String> {
-    Err("picking folders is not supported on this platform".into())
+pub(super) fn pick_path_in_os(_title: &str, _picker: Picker) -> Result<Option<String>, String> {
+    Err("picking paths is not supported on this platform".into())
 }
 
 #[cfg_attr(

@@ -240,6 +240,40 @@ bvh-stop_recording = Lagre BVH-opptak
 bvh-recording = Spiller inn...
 bvh-save_title = Lagre BVH-opptak
 
+## Motion recording and playback
+motion-title = Bevegelsesopptak
+motion-privacy = Lokale .dango-filer inneholder data fra sporere, handlinger, kalibrering, innstillinger og kroppsmål. Enhets-ID-er og enhetsnavn erstattes, men du kan fortsatt gjenkjennes på bevegelsene og kroppsproporsjonene dine. Del bare det nødvendige utdraget.
+motion-record = Start opptak
+motion-open = Åpne opptak
+motion-starting = Starter opptaket…
+motion-recording = Tar opp · { $time }
+motion-saving = Lagrer opptaket…
+motion-saved = Opptak lagret · { $time }
+motion-error = Opptaket mislyktes · { $time }
+motion-background = Opptaket fortsetter når du lukker dette vinduet. Du kan stoppe det fra linjen øverst i appen.
+motion-stop = Stopp og lagre
+motion-hide = Tilbake til sporing
+motion-review = Se gjennom opptaket
+motion-info = Sporere: { $count } · { $build } · { $platform }
+motion-back = Lukk opptaket
+motion-incomplete = Opptaket ble avbrutt. Bare den delen som kunne gjenopprettes, er tilgjengelig.
+motion-offline = Frakoblet avspilling
+motion-comparison = Opptaket ble gjort med en annen programversjon eller på en annen plattform. Du kan sammenligne bevegelsene, men regn med små forskjeller.
+motion-timeline = Avspillingsposisjon
+motion-prev = Forrige bilde
+motion-next = Neste bilde
+motion-play = Spill av
+motion-pause = Sett på pause
+motion-speed = Hastighet
+motion-events = Hendelser
+motion-inspect = Undersøk
+motion-excerpt = Klipp
+motion-no-events = Det er ingen hendelser i dette opptaket.
+motion-in = Angi startpunkt
+motion-out = Angi sluttpunkt
+motion-export = Lagre klipp som…
+motion-exported = Klippet er lagret.
+
 ## Tracking pause
 tracking-unpaused = Sett sporing på pause
 tracking-paused = Gjenoppta sporing

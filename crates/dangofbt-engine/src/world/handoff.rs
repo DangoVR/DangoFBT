@@ -23,7 +23,7 @@ pub const SESSION_HANDOFF_CONNECT_WINDOW: Duration = Duration::from_secs(60);
 const SESSION_HANDOFF_MAX_FUTURE_SKEW_MS: u64 = 60_000;
 
 /// Per-tracker live calibration captured for restart handoff.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct SessionHandoffTracker {
     pub body_part: Bone,
     pub attitude_alignment: [f32; 4],
@@ -142,14 +142,14 @@ impl SessionHandoff {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
 struct HandoffFloor {
     level: f32,
     eye_height: Option<f32>,
 }
 
 /// World-owned runtime state tracking calibrated trackers for restart handoff and pending restores.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, bincode::Encode, bincode::Decode)]
 pub(crate) struct SessionHandoffState {
     active_entries: BTreeMap<String, SessionHandoffTracker>,
     pending_restore: BTreeMap<String, SessionHandoffTracker>,
@@ -160,6 +160,22 @@ pub(crate) struct SessionHandoffState {
     reboot_invalidated_ids: BTreeSet<String>,
     floor: Option<HandoffFloor>,
     revision: u64,
+}
+
+impl SessionHandoffState {
+    pub(super) fn redact_recording(&mut self, aliases: &mut dangofbt_domain::RecordingAliases) {
+        for entries in [&mut self.active_entries, &mut self.pending_restore] {
+            *entries = std::mem::take(entries)
+                .into_iter()
+                .map(|(id, tracker)| (aliases.tracker(&id), tracker))
+                .collect();
+        }
+        self.reboot_invalidated_ids = self
+            .reboot_invalidated_ids
+            .iter()
+            .map(|id| aliases.tracker(id))
+            .collect();
+    }
 }
 
 impl World {

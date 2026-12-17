@@ -18,7 +18,7 @@ pub(super) fn curl_axis(hand: Bone, thumb: bool) -> Vector<BoneSpace> {
 }
 
 /// One directly observed segment, calibrated in the wrist's frame.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, bincode::Encode, bincode::Decode)]
 pub struct GloveSegment {
     bone: Bone,
     hand: Bone,
@@ -115,7 +115,7 @@ impl GloveSegment {
     }
 }
 
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy, bincode::Encode, bincode::Decode)]
 enum ControllerFrame {
     #[default]
     Direct,
@@ -124,7 +124,7 @@ enum ControllerFrame {
     Missing,
 }
 
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy, bincode::Encode, bincode::Decode)]
 pub(super) struct Reference {
     offsets: [Option<LocalRotation>; 2],
     frame: ControllerFrame,

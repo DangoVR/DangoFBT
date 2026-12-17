@@ -300,6 +300,60 @@ mod osc_status_tests {
         (dir, server)
     }
 
+    #[test]
+    fn capture_keeps_commands_at_both_edges_and_drains_on_shutdown() {
+        let (dir, server) = test_server();
+        let engine = server.handle();
+        let path = dir.join("commands.dango");
+        engine
+            .start_capture(path.clone(), "live-host".into())
+            .unwrap();
+        let first = engine.submit(Command::SetPauseTracking(true)).unwrap();
+        let last = engine.submit(Command::SetPauseTracking(false)).unwrap();
+        engine.stop_capture().unwrap();
+        first.wait_blocking().unwrap();
+        last.wait_blocking().unwrap();
+        server.shutdown().unwrap();
+        let status = engine.capture_status();
+        assert_eq!(status.phase, "saved", "{status:?}");
+
+        thread::Builder::new()
+            .stack_size(32 * 1024 * 1024)
+            .spawn(move || {
+                let player = crate::recording::TakePlayer::open(&path).unwrap();
+                assert!(!player.incomplete());
+                assert_eq!(
+                    player
+                        .events()
+                        .iter()
+                        .filter(|marker| marker.label.starts_with("Command #"))
+                        .count(),
+                    2
+                );
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn capture_refuses_existing_file_and_reports_failure_after_shutdown() {
+        let (dir, server) = test_server();
+        let engine = server.handle();
+        let path = dir.join("existing.dango");
+        std::fs::write(&path, b"previous take").unwrap();
+        engine
+            .start_capture(path.clone(), "live-host".into())
+            .unwrap();
+        server.shutdown().unwrap();
+        let status = engine.capture_status();
+        assert_eq!(status.phase, "error", "{status:?}");
+        assert!(status.error.is_some());
+        assert_eq!(std::fs::read(path).unwrap(), b"previous take");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     fn unused_udp_port() -> u16 {
         std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
             .expect("bind ephemeral udp port")

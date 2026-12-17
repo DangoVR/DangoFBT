@@ -27,7 +27,7 @@ impl EndpointKind {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, bincode::Encode, bincode::Decode)]
 struct EndpointAnchor {
     head_pos: [f64; 3],
     bone_vecs_base: [[f64; 3]; CHAIN_MAX],
@@ -38,7 +38,7 @@ struct EndpointAnchor {
 }
 
 /// Horizontal displacement diagnostics for stationary endpoints against the optical HMD.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, bincode::Encode, bincode::Decode)]
 pub(super) struct ClosedChainManager {
     anchors: [Option<EndpointAnchor>; 3],
     prev_head_rot: Option<[f64; 4]>,

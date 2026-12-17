@@ -34,7 +34,7 @@ const MIN_YAW_TIME_INFORMATION: f64 = 0.04;
 const HUBER_C: f64 = 2.0;
 
 /// 2nd-order Butterworth low-pass filter (`fc = 3.0 Hz` at `fs = 50 Hz`), Direct Form II Transposed.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, bincode::Encode, bincode::Decode)]
 struct BiquadVec2 {
     initialized: bool,
     z1: [f64; 2],
@@ -74,7 +74,7 @@ impl BiquadVec2 {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, bincode::Encode, bincode::Decode)]
 struct TorsoState {
     prev_a_xz: Option<[f64; 2]>,
     prev_v_hmd_bp: Option<[f64; 2]>,
@@ -110,7 +110,7 @@ impl TorsoState {
 
 /// Factor D: Isomorphic `[0.5 Hz, 3.0 Hz]` velocity-domain 2D Procrustes alignment between
 /// neck-lever-arm-compensated 6DoF HMD motion and midline torso IMU linear acceleration.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, bincode::Encode, bincode::Decode)]
 pub(super) struct AccelProcrustesManager {
     prev_p_ref: Option<[f64; 3]>,
     prev_head_q: Option<[f64; 4]>,

@@ -240,6 +240,40 @@ bvh-stop_recording = Spremi BVH snimku
 bvh-recording = Snimanje...
 bvh-save_title = Spremi BVH snimku
 
+## Snimanje i reprodukcija pokreta
+motion-title = Snimke pokreta
+motion-privacy = Lokalne datoteke .dango sadrže podatke s trackera, radnje, podatke o kalibraciji, postavke i tjelesne mjere. Aplikacija zamjenjuje identifikatore i nazive uređaja, ali vas je i dalje moguće prepoznati po pokretima i proporcijama tijela. Podijelite samo potreban dio snimke.
+motion-record = Pokreni snimanje
+motion-open = Otvori snimku
+motion-starting = Pokretanje snimanja…
+motion-recording = Snimanje · { $time }
+motion-saving = Spremanje snimke…
+motion-saved = Snimka je spremljena · { $time }
+motion-error = Snimanje nije uspjelo · { $time }
+motion-background = Snimanje se nastavlja i nakon zatvaranja ovog prozora. Zaustavite ga na traci pri vrhu aplikacije.
+motion-stop = Zaustavi i spremi
+motion-hide = Povratak na praćenje
+motion-review = Pregledaj snimku
+motion-info = Broj trackera: { $count } · { $build } · { $platform }
+motion-back = Zatvori snimku
+motion-incomplete = Snimanje je prekinuto. Dostupan je samo dio snimke koji je bilo moguće obnoviti.
+motion-offline = Izvanmrežna reprodukcija
+motion-comparison = Snimka je nastala u drugoj međuverziji aplikacije ili na drugoj platformi. Pri usporedbi pokreta očekujte manje razlike.
+motion-timeline = Položaj reprodukcije
+motion-prev = Prethodni okvir
+motion-next = Sljedeći okvir
+motion-play = Reproduciraj
+motion-pause = Pauziraj
+motion-speed = Brzina
+motion-events = Događaji
+motion-inspect = Pojedinosti
+motion-excerpt = Isječak
+motion-no-events = U ovoj snimci nema događaja.
+motion-in = Postavi početak
+motion-out = Postavi kraj
+motion-export = Spremi isječak kao…
+motion-exported = Isječak je spremljen.
+
 ## Tracking pause
 tracking-unpaused = Pauziraj praćenje
 tracking-paused = Nastavi praćenje

@@ -10,7 +10,7 @@ use super::{
     scale_rotation, twist_about,
 };
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, bincode::Encode, bincode::Decode)]
 pub(super) struct Geometry {
     pub(super) head: Vector<BoneSpace>,
     pub(super) tail: Vector<BoneSpace>,
@@ -1367,7 +1367,7 @@ pub(super) fn upper_legs_twist(
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, bincode::Encode, bincode::Decode)]
 struct VelocitySample {
     position: Position,
     orientation: Orientation,
@@ -1375,7 +1375,7 @@ struct VelocitySample {
     angular: Displacement,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub(super) struct VelocityHistory([Option<VelocitySample>; BONE_COUNT]);
 
 impl Default for VelocityHistory {
@@ -1416,7 +1416,7 @@ impl VelocityHistory {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, bincode::Encode, bincode::Decode)]
 pub(super) struct HandVelocityHistory([Option<VelocitySample>; 2]);
 
 impl HandVelocityHistory {

@@ -29,6 +29,7 @@ export interface SidebarProps {
   onToggleSkeletonPreview?: () => void;
   /** Supply a native save picker when available; null cancels recording. */
   chooseBvhPath?: () => Promise<string | null>;
+  onMotionSession?: () => void;
   /** Configured BVH directory (string or reactive getter); skips the save dialog when non-empty. */
   defaultBvhDirectory?: (() => string | undefined) | string;
 }
@@ -137,6 +138,10 @@ export function Sidebar(props: SidebarProps) {
         : "min-h-0 flex-1 overflow-hidden rounded-(--radius) border border-border bg-background p-4"}
       >
         {checklistNode}
+        <If when={props.onMotionSession && !checklistCollapsed()}>
+          <Button testID="sidebar-motion" class="mt-2" icon="activity" size="sm"
+            label={props.store.t("motion-title")} onPress={() => props.onMotionSession?.()} />
+        </If>
       </View>
       <If when={checklistCollapsed()}>
         <View
@@ -231,6 +236,12 @@ export function Sidebar(props: SidebarProps) {
                 disabled={action() != null}
                 onPress={pressRecord}
               />
+              <If when={props.onMotionSession}>
+                <IconButton testID="sidebar-motion" size="sm" variant="ghost" icon="activity"
+                  accessibilityLabel={props.store.t("motion-title")}
+                  tooltip={<Tooltip label={props.store.t("motion-title")} />}
+                  onPress={() => props.onMotionSession?.()} />
+              </If>
               <IconButton
                 testID="sidebar-pause"
                 size="md"

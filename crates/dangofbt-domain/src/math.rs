@@ -43,15 +43,17 @@ impl fmt::Display for ValidationError {
 impl std::error::Error for ValidationError {}
 
 /// Position in coordinate space `S`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
+#[bincode(bounds = "")]
 pub struct Point<S>(pub [f32; 3], pub PhantomData<S>);
 
 /// Displacement or direction in coordinate space `S`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
+#[bincode(bounds = "")]
 pub struct Vector<S>(pub [f32; 3], pub PhantomData<S>);
 
 /// A length measured in metres.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct Metres(pub f32);
 
 impl<S> Point<S> {
@@ -233,7 +235,7 @@ fn lerp_xyz([x, y, z]: [f32; 3], [a, b, c]: [f32; 3], t: f32) -> [f32; 3] {
 ///
 /// Use the plain radians returned by [`Angle::radians`] or [`Angle::signed_radians_to`]
 /// for non-periodic quantities such as a weighted residual or correction budget.
-#[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Default, bincode::Encode, bincode::Decode)]
 pub struct Angle(f32);
 
 impl Angle {
@@ -324,7 +326,8 @@ impl Div<f32> for Angle {
 }
 
 /// Unit quaternion `[x, y, z, w]` mapping from `From` to `To`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
+#[bincode(bounds = "")]
 pub struct Rotation<From, To>([f32; 4], PhantomData<(From, To)>);
 
 impl<From, To> Rotation<From, To> {
@@ -735,7 +738,7 @@ const fn mirror_quat_z([x, y, z, w]: [f32; 4]) -> [f32; 4] {
 
 /// Preserves raw wire quaternion observation BEFORE twin-polarity alignment so
 /// Continuous Calibration's distinct-raw-emission clock matches `server-rewrite` semantics.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct RawRotation {
     attitude: Rotation<SensorSpace, TrackingSpace>,
     observed_xyzw: [f32; 4],

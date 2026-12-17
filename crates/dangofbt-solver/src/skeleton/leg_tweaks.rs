@@ -47,8 +47,11 @@ const SLIP_RELEASE_M: f32 = 0.012;
 const SLIP_SETTLE_MPS: f32 = 0.06;
 const SLIP_SETTLE_S: f32 = 0.06;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, bincode::Encode, bincode::Decode)]
 struct Support {
+    part: Bone,
+    weight: f32,
+    residual: Displacement,
     measured: bool,
     local_contact: Vector<BoneSpace>,
     world_anchor: Position,
@@ -66,6 +69,7 @@ struct Motion {
 impl Support {
     fn observe(
         slot: &mut Option<Self>,
+        part: Bone,
         contact: FloorContact,
         height: f32,
         input: &InputSample,
@@ -85,6 +89,9 @@ impl Support {
         }
 
         let current = slot.insert(Self {
+            part,
+            weight: 0.0,
+            residual: Vector::ZERO,
             measured,
             local_contact: contact.local_contact,
             world_anchor: contact.world_contact,
@@ -129,6 +136,8 @@ impl Support {
     fn advance(&mut self, motion: Motion, travel: Displacement, dt: f32) {
         self.world_anchor = self.world_anchor + travel;
         let residual = motion.delta - travel.project_xz();
+        self.weight = motion.weight;
+        self.residual = residual;
         if self.rearm_in_s > 0.0 {
             self.rearm_in_s = if residual.length_sq() <= (SLIP_SETTLE_MPS * dt).powi(2) {
                 (self.rearm_in_s - dt).max(0.0)
@@ -176,7 +185,7 @@ fn horizontal_travel(motions: &[Option<Motion>], dt: f32) -> Displacement {
     mean(Some(mean(None)))
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub(super) struct Localizer {
     pub(super) root: Option<Position>,
     supports: [Option<Support>; SUPPORT_COUNT],
@@ -194,6 +203,80 @@ impl Default for Localizer {
             sitting_since: None,
             hip_target: None,
         }
+    }
+}
+
+impl super::SkeletonSolver {
+    pub fn recording_diagnostics(&self) -> String {
+        use std::fmt::Write;
+
+        let mut text = format!(
+            "Root XYZ (m) {:.4?}  floor {:.4} m ({:?})\n",
+            self.published[Bone::Head.index()].head.0,
+            self.floor,
+            self.floor_source
+        );
+        let opts = &self.options;
+        writeln!(
+            text,
+            "Mocap {} · tracker positions {} · constraints {}",
+            opts.mocap_mode, opts.use_tracker_positions, opts.enforce_constraints
+        )
+        .unwrap();
+        writeln!(
+            text,
+            "Filter: smoothing {:.3} · adaptive {} · prediction {:.3}",
+            opts.smoothing_strength, opts.adaptive_smoothing, opts.prediction_strength
+        )
+        .unwrap();
+        writeln!(
+            text,
+            "Floor clip {} · skating {} ({:.3}) · foot plant {} · toe snap {}",
+            opts.floor_clip,
+            opts.skating_correction,
+            opts.skating_strength,
+            opts.foot_plant,
+            opts.toe_snap
+        )
+        .unwrap();
+        for (id, slot) in self.localizer.supports.iter().enumerate() {
+            let Some(s) = slot else { continue };
+            let state = if s.rearm_in_s > 0.0 {
+                "released"
+            } else if s.age < SUPPORT_LOAD_S {
+                "loading"
+            } else {
+                "loaded"
+            };
+            writeln!(text, "#{id} {:?} {state} {}  weight {:.3}  residual {:.2} mm  slip {:.2} mm  rearm {:.0} ms",
+                s.part, if s.measured { "measured" } else { "inferred" }, s.weight,
+                s.residual.length() * 1000.0, s.slip.length() * 1000.0, s.rearm_in_s * 1000.0).unwrap();
+        }
+        for ([_, _, foot], contact) in LEGS.into_iter().zip(&self.skating.0) {
+            writeln!(
+                text,
+                "{foot:?} locked={} supporting={} sliding={} offset={:.2} mm",
+                contact.locked.is_some(),
+                contact.locked.as_ref().is_some_and(|lock| lock.supporting),
+                contact.sliding,
+                contact.offset.length() * 1000.0
+            )
+            .unwrap();
+        }
+        for (bone, input) in Bone::ALL.into_iter().zip(&self.inputs) {
+            if let Some(q) = input.active_rotation() {
+                writeln!(text, "{bone:?} calibrated XYZW {:.5?}", q.xyzw()).unwrap();
+            }
+        }
+        for (hand, input) in [Bone::LeftHand, Bone::RightHand]
+            .into_iter()
+            .zip(&self.hand_imu_inputs)
+        {
+            if let Some(q) = input.active_rotation() {
+                writeln!(text, "{hand:?} IMU calibrated XYZW {:.5?}", q.xyzw()).unwrap();
+            }
+        }
+        text
     }
 }
 
@@ -224,6 +307,7 @@ impl Localizer {
             let i = part.index();
             motions[id] = Support::observe(
                 &mut self.supports[id],
+                part,
                 contact,
                 height,
                 &inputs[i],
@@ -488,7 +572,7 @@ pub(super) fn floor_clip(
     lifted
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, bincode::Encode, bincode::Decode)]
 struct LockedFootContact {
     local_contact: Vector<BoneSpace>,
     world_anchor: Position,
@@ -497,7 +581,7 @@ struct LockedFootContact {
     supporting: bool,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 struct SkateContact {
     locked: Option<LockedFootContact>,
     locking_since: Option<(MonoTime, Position, Vector<BoneSpace>)>,
@@ -610,7 +694,7 @@ impl SkateContact {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, bincode::Encode, bincode::Decode)]
 pub(super) struct SkatingCorrection([SkateContact; 2]);
 
 /// Shared frame parameters for both skating correction targets.

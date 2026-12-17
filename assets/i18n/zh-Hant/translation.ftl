@@ -238,6 +238,40 @@ bvh-stop_recording = 儲存 BVH 紀錄
 bvh-recording = 錄製中…
 bvh-save_title = 儲存 BVH 紀錄
 
+## Motion recording and playback
+motion-title = 動作錄製與回放
+motion-privacy = 儲存在本機的 .dango 檔案包含追蹤器資料、操作、校正資料、設定和身體尺寸。裝置 ID 和名稱雖已替換，但他人仍可能從動作和身體比例認出你。請只分享必要的片段。
+motion-record = 開始錄製
+motion-open = 開啟動作紀錄
+motion-starting = 正在啟動錄製…
+motion-recording = 錄製中 · { $time }
+motion-saving = 正在儲存動作紀錄…
+motion-saved = 已儲存動作紀錄 · { $time }
+motion-error = 錄製失敗 · { $time }
+motion-background = 關閉此視窗後仍會繼續錄製。要停止錄製，請使用應用程式頂端的控制列。
+motion-stop = 停止並儲存
+motion-hide = 返回追蹤畫面
+motion-review = 檢視動作紀錄
+motion-info = 追蹤器：{ $count } · { $build } · { $platform }
+motion-back = 關閉動作紀錄
+motion-incomplete = 錄製中斷，只能播放已復原的部分。
+motion-offline = 離線回放
+motion-comparison = 這段動作是在其他版本或平台上錄製的。比對動作時，可能會看到些微差異。
+motion-timeline = 播放位置
+motion-prev = 上一影格
+motion-next = 下一影格
+motion-play = 播放
+motion-pause = 暫停
+motion-speed = 播放速度
+motion-events = 事件
+motion-inspect = 檢視詳細資料
+motion-excerpt = 剪輯
+motion-no-events = 這段動作紀錄中沒有事件。
+motion-in = 設定起點
+motion-out = 設定終點
+motion-export = 另存片段為…
+motion-exported = 已儲存片段。
+
 ## Tracking pause
 tracking-unpaused = 暫停追蹤
 tracking-paused = 解除暫停追蹤

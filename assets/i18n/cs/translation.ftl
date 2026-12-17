@@ -240,6 +240,40 @@ bvh-stop_recording = Uložit BVH záznam
 bvh-recording = Nahrávání...
 bvh-save_title = Uložit BVH záznam
 
+## Nahrávání a přehrávání pohybu
+motion-title = Záznamy pohybu
+motion-privacy = Místní soubory .dango obsahují data z trackerů, akce, údaje o kalibraci, nastavení a tělesné míry. Aplikace nahrazuje identifikátory a názvy zařízení, ale podle pohybů a tělesných proporcí vás lze stále poznat. Sdílejte jen nezbytnou část záznamu.
+motion-record = Spustit nahrávání
+motion-open = Otevřít záznam
+motion-starting = Spouští se nahrávání…
+motion-recording = Nahrávání · { $time }
+motion-saving = Ukládá se záznam…
+motion-saved = Záznam uložen · { $time }
+motion-error = Nahrávání selhalo · { $time }
+motion-background = Nahrávání pokračuje i po zavření tohoto okna. Zastavíte ho na horní liště aplikace.
+motion-stop = Zastavit a uložit
+motion-hide = Zpět ke sledování
+motion-review = Prohlédnout záznam
+motion-info = Počet trackerů: { $count } · { $build } · { $platform }
+motion-back = Zavřít záznam
+motion-incomplete = Nahrávání se přerušilo. K dispozici je jen část záznamu, kterou se podařilo obnovit.
+motion-offline = Přehrávání offline
+motion-comparison = Záznam vznikl v jiném sestavení aplikace nebo na jiné platformě. Při porovnávání pohybů počítejte s drobnými rozdíly.
+motion-timeline = Pozice přehrávání
+motion-prev = Předchozí snímek
+motion-next = Další snímek
+motion-play = Přehrát
+motion-pause = Pozastavit
+motion-speed = Rychlost
+motion-events = Události
+motion-inspect = Podrobnosti
+motion-excerpt = Úsek
+motion-no-events = V tomto záznamu nejsou žádné události.
+motion-in = Nastavit začátek
+motion-out = Nastavit konec
+motion-export = Uložit úsek jako…
+motion-exported = Úsek uložen.
+
 ## Tracking pause
 tracking-unpaused = Pozastavit sledování
 tracking-paused = Pokračovat v sledování

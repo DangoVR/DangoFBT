@@ -239,6 +239,40 @@ bvh-stop_recording = Зберегти запис BVH
 bvh-recording = Запис...
 bvh-save_title = Зберегти запис BVH
 
+## Запис і відтворення рухів
+motion-title = Записи рухів
+motion-privacy = Локальні файли .dango містять дані трекерів, дії, дані калібрування, налаштування та розміри тіла. Застосунок замінює ідентифікатори й назви пристроїв, але за рухами та пропорціями тіла вас усе одно можна впізнати. Діліться лише потрібним фрагментом запису.
+motion-record = Почати запис
+motion-open = Відкрити запис
+motion-starting = Початок запису…
+motion-recording = Триває запис · { $time }
+motion-saving = Збереження запису…
+motion-saved = Запис збережено · { $time }
+motion-error = Помилка запису · { $time }
+motion-background = Запис триватиме й після закриття цього вікна. Зупинити його можна на верхній панелі застосунку.
+motion-stop = Зупинити й зберегти
+motion-hide = Повернутися до трекінгу
+motion-review = Переглянути запис
+motion-info = Трекерів: { $count } · { $build } · { $platform }
+motion-back = Закрити запис
+motion-incomplete = Запис перервався. Доступна лише та частина, яку вдалося відновити.
+motion-offline = Автономне відтворення
+motion-comparison = Запис зроблено в іншій збірці застосунку або на іншій платформі. Під час порівняння рухів можливі незначні розбіжності.
+motion-timeline = Позиція відтворення
+motion-prev = Попередній кадр
+motion-next = Наступний кадр
+motion-play = Відтворити
+motion-pause = Пауза
+motion-speed = Швидкість
+motion-events = Події
+motion-inspect = Подробиці
+motion-excerpt = Фрагмент
+motion-no-events = У цьому записі немає подій.
+motion-in = Задати початок
+motion-out = Задати кінець
+motion-export = Зберегти фрагмент як…
+motion-exported = Фрагмент збережено.
+
 ## Tracking pause
 tracking-unpaused = Призупинити трекінг
 tracking-paused = Продовжити трекінг

@@ -12,7 +12,7 @@ type Basis = Rotation<WorldSpace, WorldSpace>;
 type Orientation = Rotation<BoneSpace, WorldSpace>;
 
 /// Session calibration shared by reset processing and Continuous Calibration candidate scoring.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct TrackerCalibration {
     pub heading_correction: Basis,
     pub attitude_alignment: Basis,
@@ -93,7 +93,7 @@ impl TrackerCalibration {
 }
 
 /// Interpolated yaw reset state when `yaw_reset_smooth_time` is non-zero.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct YawResetSmoothing {
     pub from: Basis,
     pub to: Basis,
@@ -102,7 +102,7 @@ pub struct YawResetSmoothing {
 }
 
 /// Tracker inputs and mutable calibration for one reset operation.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, bincode::Encode, bincode::Decode)]
 pub struct ResetTracker {
     pub tracker_id: Option<u64>,
     pub bone: Option<Bone>,
@@ -126,7 +126,7 @@ pub enum ResetAvailability {
 }
 
 /// Arm position used when estimating pose mounting yaw.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, bincode::Encode, bincode::Decode)]
 pub enum ArmsMountingPose {
     #[default]
     Back,
@@ -135,7 +135,7 @@ pub enum ArmsMountingPose {
 }
 
 /// Pose mounting, lying yaw reset, and HMD attitude options.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct ResetOptions {
     pub reset_hmd_attitude: bool,
     pub mounting_feet: bool,
@@ -169,7 +169,7 @@ const LYING_MIN_BONE_XZ: f32 = 0.25;
 const LYING_SIDE_MIN_RIGHT_Y: f32 = 0.55;
 
 /// Lifecycle of the latest accepted reset request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, bincode::Encode, bincode::Decode)]
 pub enum ResetLifecycle {
     #[default]
     Idle,
@@ -179,14 +179,14 @@ pub enum ResetLifecycle {
     Failed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
 pub(crate) struct SupineFootTwist {
     pub source: Bone,
     pub rotation: Rotation<BoneSpace, BoneSpace>,
 }
 
 /// Deterministic reset availability, countdown, and per-tracker calibration.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, bincode::Encode, bincode::Decode)]
 pub struct ResetsManager {
     pub options: ResetOptions,
     pub step_mounting: StepMounting,

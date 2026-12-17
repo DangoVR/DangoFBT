@@ -240,6 +240,40 @@ bvh-stop_recording = Lưu bản ghi BVH
 bvh-recording = Đang ghi...
 bvh-save_title = Lưu bản ghi BVH
 
+## Motion recording and playback
+motion-title = Bản ghi chuyển động
+motion-privacy = Tệp .dango lưu trên máy chứa dữ liệu tracker, thao tác, thông tin hiệu chỉnh, cài đặt và số đo cơ thể. Dù ID và tên thiết bị đã được thay thế, người khác vẫn có thể nhận ra bạn qua chuyển động và tỷ lệ cơ thể. Chỉ chia sẻ đoạn cần thiết.
+motion-record = Bắt đầu ghi
+motion-open = Mở bản ghi
+motion-starting = Đang bắt đầu ghi…
+motion-recording = Đang ghi · { $time }
+motion-saving = Đang lưu bản ghi…
+motion-saved = Đã lưu bản ghi · { $time }
+motion-error = Ghi không thành công · { $time }
+motion-background = Ứng dụng vẫn tiếp tục ghi khi bạn đóng cửa sổ này. Để dừng ghi, hãy dùng thanh ở đầu cửa sổ ứng dụng.
+motion-stop = Dừng và lưu
+motion-hide = Quay lại màn hình theo dõi
+motion-review = Xem lại bản ghi
+motion-info = Số tracker: { $count } · { $build } · { $platform }
+motion-back = Đóng bản ghi
+motion-incomplete = Quá trình ghi bị gián đoạn. Bạn chỉ có thể phát lại phần đã khôi phục được.
+motion-offline = Phát lại ngoại tuyến
+motion-comparison = Bản ghi này được tạo trên bản dựng hoặc nền tảng khác. Khi so sánh chuyển động, bạn có thể thấy một số khác biệt nhỏ.
+motion-timeline = Vị trí phát
+motion-prev = Khung hình trước
+motion-next = Khung hình tiếp theo
+motion-play = Phát
+motion-pause = Tạm dừng
+motion-speed = Tốc độ phát
+motion-events = Sự kiện
+motion-inspect = Xem chi tiết
+motion-excerpt = Cắt đoạn
+motion-no-events = Bản ghi này không có sự kiện nào.
+motion-in = Đặt điểm đầu
+motion-out = Đặt điểm cuối
+motion-export = Lưu đoạn trích dưới dạng…
+motion-exported = Đã lưu đoạn trích.
+
 ## Tracking pause
 tracking-unpaused = Tạm dừng tracking
 tracking-paused = Bỏ dừng theo dõi

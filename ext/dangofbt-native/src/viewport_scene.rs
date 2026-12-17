@@ -31,6 +31,7 @@ type Matrix = [[f32; 4]; 4];
 #[serde(default, rename_all = "camelCase", bound(deserialize = "'de: 'a"))]
 struct Config<'a> {
     scene: Option<&'a str>,
+    replay: bool,
     guide_motion: Option<&'a str>,
     guide_view: Option<&'a str>,
     guide_run: Option<f64>,
@@ -88,6 +89,7 @@ pub(crate) struct Scene {
     paused: bool,
     throttled: bool,
     is_imu: bool,
+    replay: bool,
     tracker: Option<TrackerKey>,
     imu_model_override: Option<ImuModelKind>,
     detected_imu_model: ImuModelKind,
@@ -113,6 +115,7 @@ impl Default for Scene {
             paused: false,
             throttled: false,
             is_imu: false,
+            replay: false,
             tracker: None,
             imu_model_override: None,
             detected_imu_model: ImuModelKind::Generic,
@@ -130,6 +133,15 @@ impl Scene {
             return;
         };
         let is_imu = next.scene == Some("imu");
+        let replay = next.replay && !is_imu;
+        let source_changed = replay != self.replay;
+        if source_changed {
+            self.presenter = ViewportPresenter::default();
+            self.generation = None;
+            self.last_tick = None;
+            self.standing_height = STANDING_HEIGHT;
+            self.replay = replay;
+        }
         let tracker = next.tracker_key.and_then(parse_tracker_key);
         let model = match next.imu_model {
             Some("Wifi") => Some(ImuModelKind::Wifi),
@@ -157,9 +169,14 @@ impl Scene {
             Some("lines") => SkeletonStyle::LineSegments,
             _ => SkeletonStyle::RigidMesh,
         };
-        let mut reset = self.reset_camera != next.reset_camera
+        let mut reset = source_changed
+            || self.reset_camera != next.reset_camera
             || prefs.camera_preset != self.presenter.preferences().camera_preset;
-        let motion = if is_imu { None } else { next.guide_motion };
+        let motion = if is_imu || replay {
+            None
+        } else {
+            next.guide_motion
+        };
         if self.presenter.set_guide_motion(motion) || self.is_imu != is_imu {
             self.last_tick = None;
             reset = true;
@@ -225,7 +242,9 @@ impl Scene {
             if self.presenter.guide_playing().is_some() {
                 changed |= self.presenter.refresh_guide(now);
             } else {
-                if let Some(engine) = try_shared_engine_handle() {
+                if self.replay {
+                    changed |= crate::nsh_exports::motion::refresh_replay(&mut self.presenter);
+                } else if let Some(engine) = try_shared_engine_handle() {
                     if self.is_imu {
                         changed |= self.refresh_imu(&engine);
                     } else {

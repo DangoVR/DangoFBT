@@ -1593,6 +1593,12 @@ export function App(props: AppProps) {
         onToggleSkeletonMesh={toggleSkeletonMesh}
         onToggleSkeletonPreview={toggleSkeletonPreview}
         chooseBvhPath={chooseBvhPath}
+        motionSession={nativeHandle && capabilities.desktopFileDialogs
+          ? (action, path, value, end) => nativeHandle.session.motionSession(action, path, value, end)
+          : undefined}
+        pickMotionPath={nativeHandle && capabilities.desktopFileDialogs
+          ? (title) => nativeHandle.session.pickMotionPath(title)
+          : undefined}
         defaultBvhDirectory={() => settings?.values?.()?.bvhDirectory || undefined}
         skeletonSlot={() => renderSkeleton("sidebar", sidebarCameraReset)}
         checklistCollapsed={checklistCollapse.collapsed}

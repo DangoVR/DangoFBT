@@ -40,7 +40,7 @@ impl World {
             }
             self.invalidate_autobone(AutoBoneFailure::Cancelled, false, sink);
         }
-        let change = self.reset(at, kind, solver)?;
+        let change = self.reset(at, kind, solver, sink)?;
         if matches!(
             kind,
             ResetKind::Full
@@ -285,6 +285,7 @@ impl World {
         at: MonoTime,
         kind: &ResetKind,
         solver: &mut SkeletonSolver,
+        sink: &mut impl EngineSink,
     ) -> Result<Change, CommandError> {
         if self.calibration.height_in_progress {
             return Err(CommandError::Busy);
@@ -338,10 +339,14 @@ impl World {
             }
         }
         match kind {
-            ResetKind::Full => self.record_reset_feedback(dangofbt_state::ResetFeedbackKind::Full),
-            ResetKind::Yaw => self.record_reset_feedback(dangofbt_state::ResetFeedbackKind::Yaw),
+            ResetKind::Full => {
+                self.record_reset_feedback(at, dangofbt_state::ResetFeedbackKind::Full, sink)
+            }
+            ResetKind::Yaw => {
+                self.record_reset_feedback(at, dangofbt_state::ResetFeedbackKind::Yaw, sink)
+            }
             ResetKind::MountingPose { .. } => {
-                self.record_reset_feedback(dangofbt_state::ResetFeedbackKind::Mounting);
+                self.record_reset_feedback(at, dangofbt_state::ResetFeedbackKind::Mounting, sink);
             }
             ResetKind::MountingStep | ResetKind::ClearMounting => {}
         }

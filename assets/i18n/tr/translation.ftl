@@ -239,6 +239,40 @@ bvh-stop_recording = BVH kaydını kaydet
 bvh-recording = Kaydediliyor
 bvh-save_title = BVH kaydını kaydet
 
+## Motion recording and playback
+motion-title = Hareket kayıtları
+motion-privacy = Bilgisayarında saklanan .dango dosyaları takipçi verilerini, eylemleri, kalibrasyon bilgilerini, ayarları ve vücut ölçülerini içerir. Cihaz kimlikleri ve adları değiştirilir ancak hareketlerinden ve vücut oranlarından kimliğin yine de belirlenebilir. Yalnızca gereken kısmı paylaş.
+motion-record = Kaydı başlat
+motion-open = Kayıt aç
+motion-starting = Kayıt başlatılıyor…
+motion-recording = Kayıt sürüyor · { $time }
+motion-saving = Dosyaya kaydediliyor…
+motion-saved = Kayıt dosyası kaydedildi · { $time }
+motion-error = Kayıt başarısız oldu · { $time }
+motion-background = Bu pencereyi kapatsan da kayıt devam eder. Kaydı durdurmak için uygulamanın üst kısmındaki çubuğu kullan.
+motion-stop = Durdur ve kaydet
+motion-hide = Takibe dön
+motion-review = Kaydı incele
+motion-info = Takipçi sayısı: { $count } · { $build } · { $platform }
+motion-back = Kaydı kapat
+motion-incomplete = Kayıt yarıda kesildi. Yalnızca kurtarılan kısmı izleyebilirsin.
+motion-offline = Çevrimdışı oynatma
+motion-comparison = Bu kayıt farklı bir derlemede veya platformda oluşturuldu. Hareketleri karşılaştırabilirsin ancak küçük farklar görebilirsin.
+motion-timeline = Oynatma konumu
+motion-prev = Önceki kare
+motion-next = Sonraki kare
+motion-play = Oynat
+motion-pause = Duraklat
+motion-speed = Hız
+motion-events = Olaylar
+motion-inspect = İncele
+motion-excerpt = Klip
+motion-no-events = Bu kayıtta olay yok.
+motion-in = Başlangıcı belirle
+motion-out = Bitişi belirle
+motion-export = Klibi farklı kaydet…
+motion-exported = Klip kaydedildi.
+
 ## Tracking pause
 tracking-unpaused = Takibi duraklat
 tracking-paused = Takibi devam ettir

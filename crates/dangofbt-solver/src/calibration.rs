@@ -22,7 +22,7 @@ pub struct HeightObservation {
 }
 
 /// Current instruction or terminal outcome of a height calibration.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, bincode::Encode, bincode::Decode)]
 pub enum HeightCalibrationStatus {
     #[default]
     None,
@@ -37,7 +37,7 @@ pub enum HeightCalibrationStatus {
     ErrorTimeout,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, bincode::Encode, bincode::Decode)]
 struct Stability {
     filtered: Option<f32>,
     energy: f32,
@@ -65,7 +65,7 @@ impl Stability {
 }
 
 /// Floor and eye-height calibration driven by externally sampled observations and monotonic time.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, bincode::Encode, bincode::Decode)]
 pub struct HeightCalibration {
     status: HeightCalibrationStatus,
     started: Option<MonoTime>,
@@ -276,7 +276,7 @@ impl HeightCalibration {
 }
 
 /// Algorithm used by Step Mounting calibration.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, bincode::Encode, bincode::Decode)]
 pub enum StepMountingAlgorithm {
     /// Rest-to-rest translation with functional rotation axes and directed recovery.
     #[default]
@@ -288,7 +288,7 @@ pub enum StepMountingAlgorithm {
 }
 
 /// Step Mounting state as shown to the user.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, bincode::Encode, bincode::Decode)]
 pub enum StepMountingStatus {
     #[default]
     None,
@@ -306,7 +306,7 @@ pub enum StepMountingStatus {
 
 pub use dangofbt_domain::StepMotion;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub enum StepIssue {
     Pending,
     Missing,
@@ -322,7 +322,7 @@ pub enum StepIssue {
 }
 
 /// Both ready states are provisional until the live tracker accepts the alignment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub struct StepProgress {
     pub algorithm: StepMountingAlgorithm,
     pub motion: StepMotion,
@@ -347,20 +347,20 @@ impl Default for StepProgress {
 }
 
 /// Calibrated world-space acceleration with its monotonic capture timestamp.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, bincode::Encode, bincode::Decode)]
 pub struct AccelerationSample {
     pub at: MonoTime,
     pub acceleration: Vector<WorldSpace>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct StepMountingResult {
     pub heading_alignment: Rotation<WorldSpace, WorldSpace>,
     /// Directed rotation alone provides no displacement measurement.
     pub stride: Option<StrideFit>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct StrideFit {
     pub error_metres: f32,
     pub tracker_offset: Vector<WorldSpace>,
@@ -469,13 +469,13 @@ const ARM_MAX_SCALE: f32 = 2.35;
 const LIMB_MAX_ERROR_METRES: f32 = 0.35;
 const ENERGY_EPS: f32 = 1e-5;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, bincode::Encode, bincode::Decode)]
 struct HeadSample {
     at: MonoTime,
     position: Point<WorldSpace>,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, bincode::Encode, bincode::Decode)]
 struct AccumulatedBone {
     disp_head_len_sum: f32,
     max_segment_error_metres: f32,
@@ -770,7 +770,7 @@ fn active_head_walk_onset(samples: &[HeadSample]) -> Option<MonoTime> {
     (win_start < samples.last()?.at).then_some(win_start)
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, bincode::Encode, bincode::Decode)]
 enum StepEstimate {
     #[default]
     Empty,
@@ -779,7 +779,7 @@ enum StepEstimate {
 }
 
 /// Sans-I/O Step Mounting session with fixed per-bone storage.
-#[derive(Debug)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub struct StepMounting {
     status: StepMountingStatus,
     paused: bool,

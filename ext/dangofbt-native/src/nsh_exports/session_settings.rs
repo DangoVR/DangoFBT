@@ -84,6 +84,7 @@ impl DangoFbtEngineSession {
             ui_listeners,
             next_listener: 0,
             bvh_revision: None,
+            motion: Default::default(),
             window_visible: true,
             window_focused: true,
             presenter: ViewportPresenter::default(),

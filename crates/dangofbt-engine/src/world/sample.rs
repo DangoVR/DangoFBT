@@ -27,7 +27,7 @@ const ANKLE_SOURCES: [Bone; 4] = [
     Bone::RightFoot,
 ];
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq, Clone, bincode::Encode, bincode::Decode)]
 pub(super) struct GloveReference {
     controller: Option<TrackerKey>,
     wrist: Option<TrackerKey>,

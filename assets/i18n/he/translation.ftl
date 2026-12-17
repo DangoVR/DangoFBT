@@ -240,6 +240,40 @@ bvh-stop_recording = שמירת הקלטת BVH
 bvh-recording = מקליט...
 bvh-save_title = שמירת הקלטת BVH
 
+## Motion recording and playback
+motion-title = הקלטות תנועה
+motion-privacy = קובצי ‎.dango שנשמרים במחשב שלך כוללים נתוני גששים, פעולות, נתוני כיול, הגדרות ומידות גוף. המזהים והשמות של המכשירים מוחלפים, אבל עדיין אפשר לזהות אותך לפי התנועות ופרופורציות הגוף שלך. יש לשתף רק את הקטע הנחוץ.
+motion-record = התחלת הקלטה
+motion-open = פתיחת הקלטה
+motion-starting = ההקלטה מתחילה…
+motion-recording = מקליט · { $time }
+motion-saving = שומר את ההקלטה…
+motion-saved = ההקלטה נשמרה · { $time }
+motion-error = ההקלטה נכשלה · { $time }
+motion-background = ההקלטה תימשך גם לאחר סגירת החלון הזה. אפשר לעצור אותה בסרגל שבראש היישום.
+motion-stop = עצירה ושמירה
+motion-hide = חזרה למעקב
+motion-review = צפייה בהקלטה
+motion-info = גששים: { $count } · { $build } · { $platform }
+motion-back = סגירת ההקלטה
+motion-incomplete = ההקלטה נקטעה. רק החלק ששוחזר זמין לצפייה.
+motion-offline = ניגון לא מקוון
+motion-comparison = ההקלטה נוצרה בגרסה אחרת או בפלטפורמה אחרת. אפשר להשוות את התנועה, אך ייתכנו הבדלים קטנים.
+motion-timeline = מיקום בהקלטה
+motion-prev = הפריים הקודם
+motion-next = הפריים הבא
+motion-play = ניגון
+motion-pause = השהיה
+motion-speed = מהירות
+motion-events = אירועים
+motion-inspect = בדיקה
+motion-excerpt = קטע
+motion-no-events = אין אירועים בהקלטה הזו.
+motion-in = קביעת נקודת התחלה
+motion-out = קביעת נקודת סיום
+motion-export = שמירת הקטע בשם…
+motion-exported = הקטע נשמר.
+
 ## Tracking pause
 tracking-unpaused = השהיית מעקב
 tracking-paused = חידוש מעקב

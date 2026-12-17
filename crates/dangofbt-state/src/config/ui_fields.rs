@@ -463,7 +463,7 @@ fn read_ui_field<'a>(fields: &'a Object, path: &str, rule: UiField) -> UiSetting
     }
 }
 
-fn find_ui_field(key: &str) -> Result<(&'static str, UiField), ConfigError> {
+pub(super) fn find_ui_field(key: &str) -> Result<(&'static str, UiField), ConfigError> {
     let canonical = if key == "stayAlignedEnabled" {
         "continuousCalibrationEnabled"
     } else {
@@ -483,7 +483,7 @@ fn decimal_value(value: &Value) -> Option<f64> {
     }
 }
 
-fn parse_ui_value(rule: UiField, json: &str) -> Result<Value, ConfigError> {
+pub(super) fn parse_ui_value(rule: UiField, json: &str) -> Result<Value, ConfigError> {
     let mut value = codec::parse_json(json)?;
     let valid = match rule {
         UiField::Flag => value.as_bool().is_some(),
@@ -524,7 +524,7 @@ fn parse_ui_value(rule: UiField, json: &str) -> Result<Value, ConfigError> {
     Ok(value)
 }
 
-fn ui_slot_mut<'a>(fields: &'a mut Object, path: &str) -> &'a mut Value {
+pub(super) fn ui_slot_mut<'a>(fields: &'a mut Object, path: &str) -> &'a mut Value {
     let mut parts = path.split('.');
     let mut slot = fields
         .get_mut(parts.next().expect("settings path"))

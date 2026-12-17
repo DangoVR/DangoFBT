@@ -33,7 +33,7 @@ macro_rules! define_topology {
         /// Canonical 61-bone topological enum (parents always precede children).
         /// SolarXR `BodyPart::NONE` (`0`) does not exist in [`Bone`]; use `Option<Bone>`.
         #[repr(u8)]
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, bincode::Encode, bincode::Decode)]
         pub enum Bone {
             $($bone),+
         }
@@ -197,7 +197,7 @@ impl Bone {
 
 /// SolarXR `SkeletonBone` measurements in metres. Unlike [`Bone`], measurements
 /// can control both sides at once, or specify widths rather than tail lengths.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct SkeletonProportions {
     pub neck: f32,
     pub upper_chest: f32,
@@ -541,7 +541,7 @@ fn interpolate(curve: &[(f32, f32)], stature: f32) -> f32 {
 }
 
 /// State of a solved bone. Output-only orientation corrections do not alter geometry.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct BoneState {
     pub head: Point<WorldSpace>,
     pub tail: Point<WorldSpace>,

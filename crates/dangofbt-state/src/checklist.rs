@@ -3,7 +3,9 @@ use dangofbt_domain::{ActiveStatus, Bone, TrackerKey, TrackerStatus, TransportOr
 use crate::{SettingsProfile, TrackerRegistry};
 
 /// Server-independent steps in the order displayed by the upstream checklist.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, bincode::Encode, bincode::Decode,
+)]
 #[repr(u8)]
 pub enum ChecklistStep {
     NetworkProfilePublic,
@@ -145,7 +147,7 @@ impl ChecklistReport {
 }
 
 /// Owns transient ignores; permanent ignores live with the active settings profile.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, bincode::Encode, bincode::Decode)]
 pub struct TrackingChecklist {
     session_muted: u32,
 }

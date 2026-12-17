@@ -1,0 +1,337 @@
+use std::num::NonZeroU64;
+use std::path::Path;
+
+use dangofbt_domain::{
+    BONE_COUNT, Bone, BoneState, CaptureTime, ChannelIndex, Command, HardwareTrackerId,
+    LiveChannel, PoseFrame, PoseTime, RawRotation, RawSample, ResetKind, Rotation, SessionId,
+    TrackerHardwareMeta, TrackerIdentity, TransportOrigin, WorldSpace,
+};
+use dangofbt_engine::{AdmissionRing, EngineEffect, EngineSink};
+use dangofbt_solver::SkeletonSolver;
+
+use super::*;
+
+fn ms(t: u64) -> MonoTime {
+    MonoTime::from_elapsed(Duration::from_millis(t))
+}
+
+#[derive(Default)]
+struct Live {
+    frame: Option<PoseFrame>,
+    observed: Vec<Observation>,
+}
+
+impl EngineSink for Live {
+    fn on_pose_solved(&mut self, frame: &PoseFrame) {
+        self.frame = Some(*frame);
+        self.observed.push(Observation::Solved(frame.solved_at.0));
+    }
+    fn on_reset(&mut self, at: MonoTime, kind: dangofbt_state::ResetFeedbackKind) {
+        self.observed.push(Observation::reset(at, kind));
+    }
+    fn on_effect(&mut self, e: EngineEffect) {
+        self.observed.extend(Observation::effect(&e));
+    }
+}
+
+fn record(path: &Path) -> PoseFrame {
+    let mut core = TrackingCore::new(SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]));
+    let mut live = Live::default();
+    let mut ring = AdmissionRing::new(32, 8);
+    let ch = LiveChannel {
+        session: SessionId(NonZeroU64::MIN),
+        channel: ChannelIndex(0),
+    };
+    let open = || {
+        WorldInput::Ingress(IngressEvent::SessionOpened {
+            session: ch.session,
+            origin: TransportOrigin::Driver,
+        })
+    };
+    let register = || {
+        WorldInput::Ingress(IngressEvent::TrackerRegistered {
+            channel: ch,
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::Driver {
+                hardware_id: "private-head-serial".into(),
+            }),
+            meta: TrackerHardwareMeta {
+                intended_role: Some(Bone::UpperChest),
+                ..Default::default()
+            },
+        })
+    };
+    let command = |ticket, command| WorldInput::Command {
+        ticket_id: NonZeroU64::new(ticket).unwrap(),
+        command,
+    };
+    let sample = |at, yaw| {
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: ch,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(at)),
+                pose_time: PoseTime(ms(at)),
+                rotation: Some(RawRotation::from_wire_xyzw(
+                    Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(0.0, yaw, 0.0).xyzw(),
+                )),
+                position: None,
+                accel_mps2: None,
+                mag_ut: None,
+            },
+        })
+    };
+    for e in [open(), register(), sample(0, 0.1)] {
+        ring.admit(ms(0), e).unwrap();
+    }
+    core.advance(ring.seal(ms(0)), &mut live);
+    for e in [sample(2, 0.2), command(1, Command::StartHeightCalibration)] {
+        ring.admit(ms(2), e).unwrap();
+    }
+    core.advance(ring.seal(ms(2)), &mut live);
+    let mut writer = TakeWriter::new(
+        File::create_new(path).unwrap(),
+        core.recording_checkpoint(),
+        ms(2),
+        "test-build".into(),
+    )
+    .unwrap();
+    let mut run = |at, inputs: Vec<WorldInput>, checkpoint| {
+        for e in inputs {
+            ring.admit(ms(at), e).unwrap();
+        }
+        let sealed = ring.seal(ms(at));
+        live.observed.clear();
+        let batch = ReplayBatch {
+            horizon: sealed.horizon,
+            events: sealed.events.to_vec(),
+        };
+        core.advance(sealed, &mut live);
+        let mut record = Record {
+            batch,
+            observed: std::mem::take(&mut live.observed),
+        };
+        writer.write(&mut record).unwrap();
+        if checkpoint {
+            writer.checkpoint(core.recording_checkpoint()).unwrap();
+        }
+        live.frame.unwrap()
+    };
+    run(
+        4,
+        vec![
+            command(2, Command::CancelHeightCalibration),
+            command(
+                3,
+                Command::SetEngineSetting {
+                    key: "smoothingStrength".into(),
+                    json: "0.65".into(),
+                },
+            ),
+            sample(3, 0.4),
+        ],
+        false,
+    );
+    run(
+        6,
+        vec![command(4, Command::Reset(ResetKind::Full)), sample(5, 0.7)],
+        false,
+    );
+    run(16, vec![], true);
+    run(
+        18,
+        vec![WorldInput::Ingress(IngressEvent::SessionClosed {
+            session: ch.session,
+        })],
+        false,
+    );
+    run(20, vec![open(), register(), sample(20, 0.9)], false);
+    let frame = run(
+        22,
+        vec![
+            WorldInput::AsyncCompleted(AsyncOutcome::ConfigSaved {
+                durable_revision: dangofbt_domain::Revision(1),
+                ok: true,
+            }),
+            sample(22, 1.1),
+        ],
+        false,
+    );
+    run(24, vec![sample(24, 1.2)], false);
+    writer.finish().unwrap();
+    frame
+}
+
+fn with_take(test: fn(&Path, PoseFrame)) {
+    std::thread::Builder::new()
+        .stack_size(32 << 20)
+        .spawn(move || {
+            let dir = std::env::temp_dir().join(format!(
+                "dango-play-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+            std::fs::create_dir(&dir).unwrap();
+            let path = dir.join("source.dango");
+            let expected = record(&path);
+            test(&path, expected);
+            std::fs::remove_dir_all(dir).unwrap();
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn same_pose(actual: &PoseFrame, expected: &PoseFrame) {
+    assert_eq!(actual.solved_at, PoseTime(ms(22)));
+    assert_eq!(
+        bincode::encode_to_vec(actual, CODEC).unwrap(),
+        bincode::encode_to_vec(expected, CODEC).unwrap()
+    );
+}
+
+#[test]
+fn recording_replays_in_a_fresh_process() {
+    const SOURCE: &str = "DANGOFBT_TEST_TAKE";
+    if let Some(path) = std::env::var_os(SOURCE) {
+        let path = std::path::PathBuf::from(path);
+        let mut player = TakePlayer::open(&path).unwrap();
+        player.seek(20).unwrap();
+        assert!(!player.diagnostics().contains("outcomes differ"));
+        std::fs::write(
+            path.with_extension("pose"),
+            bincode::encode_to_vec(player.pose().unwrap(), CODEC).unwrap(),
+        )
+        .unwrap();
+        return;
+    }
+    with_take(|path, expected| {
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "recording::tests::recording_replays_in_a_fresh_process",
+            ])
+            .env(SOURCE, path)
+            .env("RUST_MIN_STACK", (32 << 20).to_string())
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{} {}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(
+            std::fs::read(path.with_extension("pose")).unwrap(),
+            bincode::encode_to_vec(expected, CODEC).unwrap()
+        );
+    });
+}
+
+#[test]
+fn recording_replays_mid_motion_controls_gaps_and_excerpts() {
+    with_take(|path, expected| {
+        let mut replay = TakePlayer::open(path).unwrap();
+        assert_eq!(replay.build(), "test-build");
+        assert_eq!(replay.tracker_count(), 1);
+        assert_eq!(replay.duration_ms(), 22);
+        assert!(
+            replay
+                .events()
+                .iter()
+                .any(|e| e.ms == 2 && e.label.contains("CancelHeightCalibration"))
+        );
+        assert!(
+            replay
+                .events()
+                .iter()
+                .any(|e| e.ms == 4 && e.label.contains("Full reset"))
+        );
+        assert!(
+            replay
+                .events()
+                .iter()
+                .any(|e| e.ms == 14 && e.label.contains("Skipped"))
+        );
+        replay.step(true).unwrap();
+        assert_eq!(replay.position_ms(), 2);
+        assert!(replay.diagnostics().contains("smoothing 0.65"));
+        replay.step(true).unwrap();
+        assert_eq!(replay.position_ms(), 4);
+        replay.step(true).unwrap();
+        assert_eq!(replay.position_ms(), 14);
+        replay.seek(20).unwrap();
+        same_pose(replay.pose().unwrap(), &expected);
+        assert!(!replay.diagnostics().contains("outcomes differ"));
+        replay.seek(22).unwrap();
+        replay.step(false).unwrap();
+        same_pose(replay.pose().unwrap(), &expected);
+        let gap = path.with_extension("gap.dango");
+        replay.excerpt(&gap, 5, 8).unwrap();
+        let mut still = TakePlayer::open(&gap).unwrap();
+        still.seek(3).unwrap();
+        assert_eq!(still.pose().unwrap().solved_at, PoseTime(ms(6)));
+        assert_eq!(still.duration_ms(), 3);
+        let clip = path.with_extension("clip.dango");
+        replay.excerpt(&clip, 3, 21).unwrap();
+        assert!(replay.excerpt(path, 0, 20).is_err());
+        let mut cut = TakePlayer::open(&clip).unwrap();
+        assert_eq!(cut.duration_ms(), 18);
+        cut.seek(17).unwrap();
+        same_pose(cut.pose().unwrap(), &expected);
+        assert!(
+            !cut.events()
+                .iter()
+                .any(|e| e.label.contains("CancelHeightCalibration"))
+        );
+        assert!(!cut.diagnostics().contains("outcomes differ"));
+        let mut file = File::open(path).unwrap();
+        file.seek(SeekFrom::Start(8)).unwrap();
+        loop {
+            let (kind, data) = read_block(&mut file).unwrap();
+            assert!(!data.windows(8).any(|part| part == b"private-"));
+            if kind == INDEX {
+                break;
+            }
+        }
+    });
+}
+
+#[test]
+fn recording_rejects_events_older_than_their_checkpoint() {
+    with_take(|path, _| {
+        let mut source = File::open(path).unwrap();
+        source.seek(SeekFrom::Start(MAGIC.len() as u64)).unwrap();
+        let header = read(&mut source, HEADER).unwrap();
+        let core = read(&mut source, CHECKPOINT).unwrap();
+        let (_, bytes) = read_block(&mut source).unwrap();
+        let (mut record, _): (Record, _) = bincode::decode_from_slice(&bytes, CODEC).unwrap();
+        record.batch.events[0].stamp.at = ms(1);
+        let broken = path.with_extension("invalid.dango");
+        let mut writer =
+            TakeWriter::begin(File::create_new(&broken).unwrap(), core, header).unwrap();
+        writer.write(&mut record).unwrap();
+        writer.finish().unwrap();
+        let mut player = TakePlayer::open(&broken).unwrap();
+        assert_eq!(
+            player.seek(2).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(player.pose().unwrap().solved_at, PoseTime(ms(2)));
+    });
+}
+
+#[test]
+fn recording_recovers_complete_blocks_but_rejects_an_unknown_format() {
+    with_take(|path, expected| {
+        let mut file = File::options().write(true).open(path).unwrap();
+        file.set_len(file.metadata().unwrap().len() - 19).unwrap();
+        let mut player = TakePlayer::open(path).unwrap();
+        assert!(player.incomplete());
+        player.seek(20).unwrap();
+        same_pose(player.pose().unwrap(), &expected);
+        file.write_all(b"DANGO\x07\r\n").unwrap();
+        assert_eq!(
+            TakePlayer::open(path).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+    });
+}

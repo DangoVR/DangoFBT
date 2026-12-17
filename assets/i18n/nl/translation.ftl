@@ -239,6 +239,40 @@ bvh-stop_recording = Sla BVH-opname op
 bvh-recording = Opname bezig...
 bvh-save_title = Sla BVH-opname op
 
+## Motion recording and playback
+motion-title = Bewegingsopnamen
+motion-privacy = Lokale .dango-bestanden bevatten trackergegevens, acties, kalibratiegegevens, instellingen en lichaamsmaten. De ID’s en namen van apparaten worden vervangen, maar je kunt nog steeds worden herkend aan je bewegingen en lichaamsverhoudingen. Deel alleen het fragment dat nodig is.
+motion-record = Start opname
+motion-open = Open opname
+motion-starting = Opname wordt gestart…
+motion-recording = Opname bezig · { $time }
+motion-saving = Opname wordt opgeslagen…
+motion-saved = Opname opgeslagen · { $time }
+motion-error = Opname mislukt · { $time }
+motion-background = De opname gaat door als je dit venster sluit. Je kunt de opname stoppen via de balk bovenaan de app.
+motion-stop = Stop en sla op
+motion-hide = Terug naar tracking
+motion-review = Bekijk opname
+motion-info = Trackers: { $count } · { $build } · { $platform }
+motion-back = Sluit opname
+motion-incomplete = De opname is onderbroken. Alleen het herstelde deel is beschikbaar.
+motion-offline = Offline afspelen
+motion-comparison = De opname is gemaakt met een andere programmaversie of op een ander platform. Je kunt de bewegingen vergelijken, maar houd rekening met kleine verschillen.
+motion-timeline = Afspeelpositie
+motion-prev = Vorig beeld
+motion-next = Volgend beeld
+motion-play = Afspelen
+motion-pause = Pauzeren
+motion-speed = Snelheid
+motion-events = Gebeurtenissen
+motion-inspect = Inspecteren
+motion-excerpt = Fragment
+motion-no-events = Deze opname bevat geen gebeurtenissen.
+motion-in = Stel beginpunt in
+motion-out = Stel eindpunt in
+motion-export = Sla fragment op als…
+motion-exported = Fragment opgeslagen.
+
 ## Tracking pause
 tracking-unpaused = Pauzeer tracking
 tracking-paused = Hervat tracking

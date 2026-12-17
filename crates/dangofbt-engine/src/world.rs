@@ -7,6 +7,7 @@ mod glove;
 mod handoff;
 mod heading;
 mod ingress;
+mod recording;
 mod sample;
 mod step_mounting;
 mod tap_detection;
@@ -51,7 +52,7 @@ const OK: TrackerStatus = TrackerStatus::Active(ActiveStatus::Ok);
 type Orientation = Rotation<BoneSpace, WorldSpace>;
 type Mounting = Rotation<SensorSpace, BoneSpace>;
 
-#[derive(Debug)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 struct RevisionState {
     overview_revision: Revision,
     urgent_overview_revision: Revision,
@@ -83,7 +84,7 @@ impl RevisionState {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 struct ProfileState {
     epoch: ProfileEpoch,
     global: GlobalConfig,
@@ -115,7 +116,7 @@ impl ProfileState {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, bincode::Encode, bincode::Decode)]
 struct TelemetryState {
     active_inputs: u64,
     tracked_physical_bones: u64,
@@ -126,7 +127,7 @@ struct TelemetryState {
     last_warmup_eval_at: Option<MonoTime>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 struct CalibrationState {
     resets: ResetsManager,
     last_full_reset: Option<MonoTime>,
@@ -173,7 +174,7 @@ impl CalibrationState {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 struct AutoBoneRuntime {
     autobone: autobone::AutoBoneWorldState,
     autobone_worker_available: bool,
@@ -194,7 +195,7 @@ impl Default for AutoBoneRuntime {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub(crate) struct World {
     trackers: TrackerRegistry,
     dongles: DongleRegistry,
@@ -357,12 +358,18 @@ impl World {
             self.calibration.calibration_status_rev.wrapping_add(1);
     }
 
-    fn record_reset_feedback(&mut self, kind: ResetFeedbackKind) {
+    fn record_reset_feedback(
+        &mut self,
+        at: MonoTime,
+        kind: ResetFeedbackKind,
+        sink: &mut impl EngineSink,
+    ) {
         let seq = self
             .calibration
             .last_reset
             .map_or(1, |event| event.seq.saturating_add(1));
         self.calibration.last_reset = Some(ResetFeedbackEvent { seq, kind });
+        sink.on_reset(at, kind);
         self.changed();
     }
 

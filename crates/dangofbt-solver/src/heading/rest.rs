@@ -32,7 +32,7 @@ const COMMON_MODE_SLOW_RATE_RAD_S: f32 = 0.2_f32.to_radians();
 const COMMON_MODE_MIN_RATE_TOL_RAD_S: f32 = 1.0_f32.to_radians();
 const COMMON_MODE_REL_RATE_TOL: f32 = 0.45;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, bincode::Encode, bincode::Decode)]
 struct RestReference {
     at: MonoTime,
     tilt_ref: Orientation,
@@ -52,7 +52,7 @@ impl RestReference {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, bincode::Encode, bincode::Decode)]
 pub(super) enum RestMotion {
     #[default]
     Moving,
@@ -60,7 +60,7 @@ pub(super) enum RestMotion {
 }
 
 /// Factor A drift absorption with a one-shot corrected rest reference and motion vetoes.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub(super) struct RestDetector {
     anchor: Option<(MonoTime, RawRotation)>,
     prev_step_base: Option<Orientation>,

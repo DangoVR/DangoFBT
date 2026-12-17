@@ -37,7 +37,7 @@ const SHIN_PIVOT_RATE_RAD_S: f32 = 1.5;
 const SWING_RATE_RAD_S: f32 = 4.0;
 
 /// Calibrated 2-DoF functional joint axes in a tracker's sensor PCB frame.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct JointSensorAxes {
     /// Axis used when this bone is the child of a 2-DoF joint (Knee child, Ankle child, Elbow child).
     pub proximal: Option<[f32; 3]>,
@@ -53,7 +53,7 @@ impl JointSensorAxes {
 }
 
 /// Synchronized 50 Hz snapshot for one physical tracker or optical reference.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, bincode::Encode, bincode::Decode)]
 pub struct HeadingTrackerSnapshot {
     pub bone: Bone,
     pub status: ActiveStatus,
@@ -94,7 +94,7 @@ pub struct HeadingOutput {
     pub cleared_stale_distal: bool,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, bincode::Encode, bincode::Decode)]
 struct ChestDrift {
     seated: seated::SeatedChest,
     lying: lying_chest::LyingChest,
@@ -102,7 +102,7 @@ struct ChestDrift {
 
 /// Estimates heading from rest, observable joint motion and synchronized torso translation.
 /// Stationary-endpoint displacement is diagnostic only: a foot can slide without rotating.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub struct HeadingEstimator {
     filter: HeadingFilter,
     rest: [RestDetector; BONE_COUNT],

@@ -24,7 +24,7 @@ pub use config::{
     GlobalConfig, GloveConfig, JointAxesConfig, KeybindConfig, MountingMethod, OscBridgeMode,
     OscBridgeSettings, SettingsProfile, TrackerActionConfig, TrackerActionEntry,
     TrackerActionMethod, TrackerConfig, UiSettingValue, UserProfile, atomic_replace,
-    validate_driver_fallback_range,
+    redact_recording_setting, validate_driver_fallback_range,
 };
 pub use legacy_import::{
     OfficialConfigBundle, OfficialConfigKind, OfficialImportError, OfficialImportSummary,
@@ -130,7 +130,7 @@ impl PersistentSnapshot {
 pub const IMU_TYPE_BMI160: u16 = 8;
 
 /// Informational thermal/startup readiness state computed per tracker.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, bincode::Encode, bincode::Decode)]
 pub enum TrackerWarmupState {
     #[default]
     Unknown,
@@ -144,7 +144,7 @@ pub enum TrackerWarmupState {
     Stable,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub struct TrackerSummary {
     pub key: TrackerKey,
     pub row_revision: Revision,
@@ -229,7 +229,7 @@ impl TrackerSummary {
 }
 
 /// Snapshot of the latest on-tracker calibration operation reported via firmware tracker events.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub struct TrackerCalibrationSummary {
     pub kind: TrackerCalibrationKind,
     pub auto_origin: bool,
@@ -253,7 +253,7 @@ impl TrackerCalibrationSummary {
 }
 
 /// Latest firmware-reported lifecycle, rest, and calibration states for a tracker.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, bincode::Encode, bincode::Decode)]
 pub struct TrackerFirmwareState {
     pub tracker_rest: Option<(TrackerRestState, TrackerRestDetail)>,
     pub fusion_rest: Option<(FusionRestState, FusionBackend)>,
@@ -271,7 +271,7 @@ impl TrackerFirmwareState {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub struct DongleSummary {
     pub id: DongleId,
     pub hardware: Arc<DongleHardwareMeta>,
@@ -280,7 +280,7 @@ pub struct DongleSummary {
 }
 
 /// Authoritative reset completion class emitted to UI feedback consumers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub enum ResetFeedbackKind {
     Full,
     Yaw,
@@ -288,7 +288,7 @@ pub enum ResetFeedbackKind {
 }
 
 /// Monotonic reset-completion cue recorded when an engine reset succeeds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub struct ResetFeedbackEvent {
     pub seq: u64,
     pub kind: ResetFeedbackKind,
@@ -313,7 +313,7 @@ pub struct OverviewSnapshot {
 
 /// Reliable topology snapshot consumed by external bridges (SteamVR driver, VRChat OSC, VMC)
 /// so slow consumers resynchronize cleanly instead of missing disconnect+reconnect pairs.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub struct BridgeTopology {
     pub topology_revision: Revision,
     /// Per-bone `dangofbt_domain::RoutingOutput` bits. The driver bit on Head also

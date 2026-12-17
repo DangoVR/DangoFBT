@@ -3,7 +3,7 @@ use dangofbt_domain::{Bone, BoneSpace, BoneState, SkeletonProportions, Vector};
 use super::{BONE_COUNT, Geometry, InputSample, LEGS, Position};
 
 /// Zero-allocation thickness volume attached to a bone for floor contact and rolling localization.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
 pub(super) enum BoneCollider {
     None,
     Capsule {

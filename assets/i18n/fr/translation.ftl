@@ -240,6 +240,40 @@ bvh-stop_recording = Sauvegarder l’enregistrement BVH
 bvh-recording = Enregistrement...
 bvh-save_title = Sauvegarder l’enregistrement BVH
 
+## Enregistrement et lecture des mouvements
+motion-title = Enregistrements de mouvements
+motion-privacy = Les fichiers .dango locaux contiennent les données des trackers, les actions, les données de calibrage, les paramètres et vos mensurations. Les noms et identifiants des appareils sont remplacés, mais vos mouvements et vos proportions peuvent encore permettre de vous identifier. Ne partagez que l’extrait nécessaire.
+motion-record = Démarrer l’enregistrement
+motion-open = Ouvrir un enregistrement
+motion-starting = Démarrage de l’enregistrement…
+motion-recording = Enregistrement en cours · { $time }
+motion-saving = Sauvegarde de l’enregistrement…
+motion-saved = Enregistrement sauvegardé · { $time }
+motion-error = Échec de l’enregistrement · { $time }
+motion-background = L’enregistrement continue si vous fermez cette fenêtre. Pour l’arrêter, utilisez la barre en haut de l’application.
+motion-stop = Arrêter et sauvegarder
+motion-hide = Revenir à la capture
+motion-review = Revoir l’enregistrement
+motion-info = Trackers : { $count } · { $build } · { $platform }
+motion-back = Fermer l’enregistrement
+motion-incomplete = L’enregistrement a été interrompu. Seule la partie récupérée est disponible.
+motion-offline = Lecture hors ligne
+motion-comparison = Cet enregistrement provient d’une autre version ou plateforme. Vous pouvez comparer les mouvements, mais de légères différences sont possibles.
+motion-timeline = Position de lecture
+motion-prev = Image précédente
+motion-next = Image suivante
+motion-play = Lire
+motion-pause = Pause
+motion-speed = Vitesse
+motion-events = Événements
+motion-inspect = Inspecter
+motion-excerpt = Extrait
+motion-no-events = Cet enregistrement ne contient aucun événement.
+motion-in = Marquer le début
+motion-out = Marquer la fin
+motion-export = Enregistrer l’extrait sous…
+motion-exported = Extrait enregistré.
+
 ## Tracking pause
 tracking-unpaused = Pause de la capture
 tracking-paused = Arrêter la pause de la capture

@@ -65,7 +65,7 @@ pub(super) const fn is_valid_body_origin(origin: TransportOrigin) -> bool {
     )
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub(super) struct ActiveRecording {
     job: JobId,
     epoch: ProfileEpoch,
@@ -100,7 +100,7 @@ pub(super) struct ActiveRecording {
     last_snapshot: Option<AutoBoneRecordingProgressSnapshot>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, bincode::Encode, bincode::Decode)]
 struct MotionCoverage {
     head_range: Option<(f32, f32)>,
     knee_range: [Option<(f32, f32)>; 2],
@@ -151,7 +151,7 @@ impl MotionCoverage {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, bincode::Encode, bincode::Decode)]
 pub(super) enum AutoBoneWorldState {
     #[default]
     Idle,

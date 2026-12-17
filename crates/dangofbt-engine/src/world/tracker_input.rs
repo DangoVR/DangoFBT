@@ -20,14 +20,14 @@ pub(super) const WOM_ROLLOVER_GRACE: Duration = Duration::from_secs(15);
 pub(super) const UNANNOUNCED_WAKE_NONCE_WINDOW: Duration = Duration::from_secs(5);
 pub(super) const FIRMWARE_NOTICE_TTL: Duration = Duration::from_secs(3);
 
-#[derive(Debug)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub(super) struct Session {
     pub(super) origin: TransportOrigin,
     pub(super) dongle: Option<DongleId>,
     pub(super) channels: BTreeMap<ChannelIndex, TrackerKey>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub(super) struct TrackerInput {
     pub(super) channel: LiveChannel,
     pub(super) origin: TransportOrigin,

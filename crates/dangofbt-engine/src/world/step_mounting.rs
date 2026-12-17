@@ -19,7 +19,7 @@ pub(super) const MAX_SENSOR_AGE: Duration = Duration::from_millis(200);
 const NEUTRAL_WINDOW: Duration = Duration::from_millis(300);
 
 /// Engine observation that triggered a solver discontinuity.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub enum StepGap {
     Source,
     Stale,
@@ -31,7 +31,7 @@ pub enum StepGap {
 }
 
 /// Raw ingress and solver observations in call order, not sorted by sensor time.
-#[derive(Debug)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub enum StepEvent {
     Raw(MonoTime, Bone, RawSample),
     Head(MonoTime, Point<WorldSpace>, Rotation<BoneSpace, WorldSpace>),
@@ -46,7 +46,7 @@ pub enum StepEvent {
 }
 
 /// One accepted mounting attempt. Cancellation resets the solver status to `None`.
-#[derive(Debug)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub struct StepRecording {
     pub started: MonoTime,
     pub attempt: u64,
@@ -59,7 +59,7 @@ pub struct StepRecording {
     pub applied_yaw_deg: [Option<f32>; BONE_COUNT],
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, bincode::Encode, bincode::Decode)]
 pub(super) struct StepRecorder {
     current: Option<StepRecording>,
     finished: VecDeque<StepRecording>,
@@ -90,7 +90,7 @@ impl StepRecorder {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, bincode::Encode, bincode::Decode)]
 pub(super) struct StepCursor {
     recorded_bone: Option<Bone>,
     pose: Option<MonoTime>,

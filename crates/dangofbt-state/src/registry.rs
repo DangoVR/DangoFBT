@@ -10,19 +10,19 @@ use dangofbt_domain::{
 
 use crate::{DongleSummary, MountingMethod, OverviewSnapshot, ResetFeedbackEvent, TrackerSummary};
 
-#[derive(Debug)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 enum Entry<T> {
     Occupied(T),
     Vacant(Option<u32>),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 struct Slot<T> {
     generation: NonZeroU64,
     entry: Entry<T>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 struct Arena<T> {
     slots: Vec<Slot<T>>,
     free: Option<u32>,
@@ -38,6 +38,46 @@ impl<T> Default for Arena<T> {
 }
 
 impl<T> Arena<T> {
+    fn validate_recording(
+        &self,
+        mut validate: impl FnMut(TrackerKey, &T) -> bool,
+    ) -> Result<(), &'static str> {
+        let mut next = self.free;
+        let mut remaining = self.slots.len();
+        while let Some(index) = next {
+            let Some(Slot {
+                entry: Entry::Vacant(link),
+                ..
+            }) = self.slots.get(index as usize)
+            else {
+                return Err("invalid registry free slot");
+            };
+            remaining = remaining.checked_sub(1).ok_or("registry free list cycle")?;
+            next = *link;
+        }
+        for (index, slot) in self.slots.iter().enumerate() {
+            let key = TrackerKey {
+                slot: u32::try_from(index).map_err(|_| "registry slot overflow")?,
+                generation: slot.generation,
+            };
+            if let Entry::Occupied(row) = &slot.entry
+                && !validate(key, row)
+            {
+                return Err("registry key mismatch");
+            }
+        }
+        Ok(())
+    }
+
+    fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.slots
+            .iter_mut()
+            .filter_map(|slot| match &mut slot.entry {
+                Entry::Occupied(value) => Some(value),
+                Entry::Vacant(_) => None,
+            })
+    }
+
     fn insert(&mut self, make: impl FnOnce(TrackerKey) -> T) -> TrackerKey {
         if let Some(index) = self.free {
             let slot = &mut self.slots[index as usize];
@@ -105,7 +145,7 @@ impl<T> Arena<T> {
 }
 
 /// Slowly-changing tracker properties used by the checklist.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub struct TrackerFacts {
     pub origin: TransportOrigin,
     pub intended_bone: Option<Bone>,
@@ -151,7 +191,7 @@ impl TrackerFacts {
 }
 
 /// Reset requirements are session state, not device preferences.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub struct CalibrationState {
     pub needs_full_reset: bool,
     pub needs_mounting_reset: bool,
@@ -168,7 +208,7 @@ impl Default for CalibrationState {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 struct TrackerEntry {
     summary: TrackerSummary,
     facts: TrackerFacts,
@@ -301,7 +341,7 @@ pub const fn hand_side_for_bone(bone: Bone) -> Option<usize> {
 }
 
 /// One live row per persistent identity, with generations guarding reused slots.
-#[derive(Debug)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub struct TrackerRegistry {
     arena: Arena<TrackerEntry>,
     hardware: BTreeMap<HardwareTrackerId, TrackerKey>,
@@ -323,6 +363,61 @@ impl Default for TrackerRegistry {
 }
 
 impl TrackerRegistry {
+    pub fn redact_recording(&mut self, aliases: &mut dangofbt_domain::RecordingAliases) {
+        self.hardware.clear();
+        for entry in self.arena.iter_mut() {
+            let row = &mut entry.summary;
+            aliases.identity(&mut row.identity);
+            if let TrackerIdentity::Persistent(id) = &row.identity {
+                self.hardware.insert(id.clone(), row.key);
+            }
+            if let Some(id) = &mut row.dongle_id {
+                id.0 = aliases.dongle(&id.0).into_boxed_str();
+            }
+            if let Some(meta) = &mut row.hardware {
+                aliases.tracker_meta(Arc::make_mut(meta));
+            }
+        }
+    }
+
+    pub fn validate_recording(&self) -> Result<(), &'static str> {
+        let mut persistent = 0;
+        let mut assigned = 0;
+        self.arena.validate_recording(|key, entry| {
+            let row = &entry.summary;
+            if let TrackerIdentity::Persistent(id) = &row.identity {
+                persistent += 1;
+                if self.by_hardware_id(id) != Some(key) {
+                    return false;
+                }
+            }
+            if let Some(bone) = row.assigned_bone {
+                assigned += 1;
+                let occupant = match hand_side_for_bone(bone) {
+                    Some(side) => {
+                        self.hand_occupant(side, HandSlotClass::for_identity(&row.identity))
+                    }
+                    None => self.assigned_to(bone),
+                };
+                if occupant != Some(key) {
+                    return false;
+                }
+            }
+            row.key == key
+        })?;
+        let occupied = self
+            .assignments
+            .iter()
+            .chain(&self.hand_external)
+            .chain(&self.hand_physical)
+            .flatten()
+            .count();
+        if persistent != self.hardware.len() || assigned != occupied {
+            return Err("tracker index mismatch");
+        }
+        Ok(())
+    }
+
     /// Reuses the live key for a known hardware identity; ephemeral rows are distinct.
     pub fn register(&mut self, identity: TrackerIdentity, revision: Revision) -> TrackerKey {
         if let TrackerIdentity::Persistent(id) = &identity
@@ -787,17 +882,42 @@ impl TrackerRegistry {
 }
 
 /// A generational handle to a receiver row.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, bincode::Encode, bincode::Decode,
+)]
 pub struct DongleKey(TrackerKey);
 
 /// Receiver rows keyed by durable ID and by a generation-checked runtime key.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, bincode::Encode, bincode::Decode)]
 pub struct DongleRegistry {
     arena: Arena<DongleSummary>,
     ids: BTreeMap<DongleId, DongleKey>,
 }
 
 impl DongleRegistry {
+    pub fn redact_recording(&mut self, aliases: &mut dangofbt_domain::RecordingAliases) {
+        self.ids = std::mem::take(&mut self.ids)
+            .into_iter()
+            .map(|(id, key)| (DongleId(aliases.dongle(&id.0).into_boxed_str()), key))
+            .collect();
+        for row in self.arena.iter_mut() {
+            row.id.0 = aliases.dongle(&row.id.0).into_boxed_str();
+            aliases.dongle_meta(Arc::make_mut(&mut row.hardware));
+        }
+    }
+
+    pub fn validate_recording(&self) -> Result<(), &'static str> {
+        let mut occupied = 0;
+        self.arena.validate_recording(|key, row| {
+            occupied += 1;
+            self.by_id(&row.id) == Some(DongleKey(key))
+        })?;
+        if occupied != self.ids.len() {
+            return Err("dongle index mismatch");
+        }
+        Ok(())
+    }
+
     pub fn upsert(&mut self, summary: DongleSummary) -> DongleKey {
         if let Some(key) = self.by_id(&summary.id) {
             *self
@@ -882,6 +1002,34 @@ impl OverviewBuilder<'_> {
 mod tests {
     use super::*;
     use dangofbt_domain::ActiveStatus;
+
+    #[test]
+    fn recording_keeps_registry_generations_and_rejects_broken_indices() {
+        let mut trackers = TrackerRegistry::default();
+        let mut aliases = dangofbt_domain::RecordingAliases::default();
+        let mut id: HardwareTrackerId = "driver:private".parse().unwrap();
+        let key = trackers.register(TrackerIdentity::Persistent(id.clone()), Revision(1));
+        trackers
+            .assign(key, Some(Bone::LeftHand), Revision(2))
+            .unwrap();
+        trackers.redact_recording(&mut aliases);
+        aliases.hardware(&mut id);
+        let config = bincode::config::standard().with_limit::<65536>();
+        let bytes = bincode::encode_to_vec(&trackers, config).unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("private"));
+        let (mut decoded, _) =
+            bincode::decode_from_slice::<TrackerRegistry, _>(&bytes, config).unwrap();
+        decoded.validate_recording().unwrap();
+        assert_eq!(decoded.by_hardware_id(&id), Some(key));
+        assert_eq!(decoded.hand_controller(0), Some(key));
+        decoded.arena.free = Some(key.slot);
+        assert!(decoded.validate_recording().is_err());
+        decoded.arena.free = None;
+        decoded.remove(key).unwrap();
+        decoded.validate_recording().unwrap();
+        decoded.arena.slots[key.slot as usize].entry = Entry::Vacant(Some(key.slot));
+        assert!(decoded.validate_recording().is_err());
+    }
 
     #[test]
     fn role_conflict_and_slot_reuse() {

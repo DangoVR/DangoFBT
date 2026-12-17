@@ -5,7 +5,7 @@ use super::json::{encode_object, object, parse_object, read_string, read_version
 use super::store::{DEFAULT_PROFILE, safe_profile_name};
 
 /// Reporting preferences shared by all settings and user profiles.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub struct ErrorReportingConfig {
     pub consent: String,
     pub consent_version: i32,
@@ -24,7 +24,7 @@ impl Default for ErrorReportingConfig {
 }
 
 /// `global.json`: the two active profile selectors and installation preferences.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub struct GlobalConfig {
     version: i32,
     pub selected_settings_profile: String,

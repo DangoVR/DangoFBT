@@ -1,17 +1,51 @@
 //! Replay uses original admission stamps and original live advance horizons.
 
-use dangofbt_domain::MonoTime;
+use dangofbt_domain::{Command, MonoTime, RecordingAliases};
 
-use crate::{EngineSink, SealedAdvance, StampedWorldInput, TrackingCore};
+use crate::{
+    AsyncOutcome, EngineSink, JobProgress, SealedAdvance, StampedWorldInput, TrackingCore,
+    WorldInput,
+};
 
 /// One owned live batch, including empty advances and their observed wake-up time.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub struct ReplayBatch {
     pub horizon: MonoTime,
     pub events: Vec<StampedWorldInput>,
 }
 
 impl ReplayBatch {
+    /// Replaces private data using the same aliases as the starting checkpoint.
+    pub fn redact_recording(&mut self, aliases: &mut RecordingAliases) {
+        for event in &mut self.events {
+            match &mut event.input {
+                WorldInput::Ingress(event) => aliases.ingress(event),
+                WorldInput::Command { command, .. } => {
+                    aliases.command(command);
+                    if let Command::SetEngineSetting { key, json } = command
+                        && !dangofbt_state::redact_recording_setting(key, json)
+                    {
+                        *key = Box::default();
+                    }
+                }
+                WorldInput::ImportConfig { payload, .. } => payload.redact_recording(aliases),
+                WorldInput::ConfigImported { .. } => {}
+                WorldInput::AsyncCompleted(outcome) => match outcome {
+                    AsyncOutcome::HostChecklistUpdated(facts) => facts.redact_recording(aliases),
+                    AsyncOutcome::DeviceJobUpdated {
+                        status: JobProgress::Failed(message),
+                        ..
+                    } => *message = Box::default(),
+                    AsyncOutcome::ConfigSaved { .. }
+                    | AsyncOutcome::ProfileEdited { .. }
+                    | AsyncOutcome::AutoBoneProgress { .. }
+                    | AsyncOutcome::AutoBoneFinished { .. }
+                    | AsyncOutcome::DeviceJobUpdated { .. } => {}
+                },
+            }
+        }
+    }
+
     /// Borrows this replay record in the live core's input format.
     #[must_use]
     pub fn as_advance(&self) -> SealedAdvance<'_> {

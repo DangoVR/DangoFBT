@@ -8,7 +8,7 @@ use crate::codec::{Object, Value};
 
 const XYZW: [&str; 4] = ["x", "y", "z", "w"];
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct GloveConfig {
     pub wrist: HardwareTrackerId,
     pub tracker: HardwareTrackerId,

@@ -36,7 +36,7 @@ const RAW_RING_MIN_REPLAY: usize = 10;
 const VERIFY_MIN_SAMPLES: usize = 50;
 const VERIFY_MAX_RMS: f64 = 0.28;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub(super) enum JointKind {
     LeftKnee,
     RightKnee,
@@ -113,7 +113,7 @@ impl JointKind {
 }
 
 /// 2nd-order Butterworth low-pass filter (`fc = 5 Hz` at `fs = 50 Hz`), Direct Form II Transposed.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, bincode::Encode, bincode::Decode)]
 struct BiquadVec3 {
     initialized: bool,
     z1: [f64; 3],
@@ -158,7 +158,7 @@ impl BiquadVec3 {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, bincode::Encode, bincode::Decode)]
 struct AxisSample {
     q1: [f64; 4],
     q2: [f64; 4],
@@ -177,7 +177,7 @@ impl Default for AxisSample {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, bincode::Encode, bincode::Decode)]
 struct RawPairSample {
     raw1: RawRotation,
     raw2: RawRotation,
@@ -210,7 +210,7 @@ pub(super) struct JointStepInput {
     pub global_enabled: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 struct JointTracker {
     kind: JointKind,
     /// Calibrated functional axes in each tracker's sensor PCB frame (`(A * H) * j_bone`).
@@ -1000,7 +1000,7 @@ impl AxisChart {
 }
 
 /// Manages 2-DoF kinematic constraints for Left/Right Knee, Elbow, and Ankle.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub(super) struct Joint2DofManager {
     joints: [JointTracker; 6],
 }

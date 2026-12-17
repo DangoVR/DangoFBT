@@ -269,6 +269,40 @@ bvh-stop_recording = Save BVH recording
 bvh-recording = Recording...
 bvh-save_title = Save BVH recording
 
+## Motion recording and playback
+motion-title = Motion recordings
+motion-privacy = Local .dango files include tracker data, actions, calibration, settings and body measurements. Device IDs and names are replaced, but your movement and proportions can still identify you. Share only the part you need.
+motion-record = Start recording
+motion-open = Open recording
+motion-starting = Starting recording…
+motion-recording = Recording · { $time }
+motion-saving = Saving recording…
+motion-saved = Recording saved · { $time }
+motion-error = Recording failed · { $time }
+motion-background = Recording continues when you close this window. Use the bar at the top of the app to stop.
+motion-stop = Stop and save
+motion-hide = Return to tracking
+motion-review = Review recording
+motion-info = Trackers: { $count } · { $build } · { $platform }
+motion-back = Close recording
+motion-incomplete = The recording was interrupted. Only the recovered portion is available.
+motion-offline = Offline playback
+motion-comparison = Recorded on another build or platform. Compare the motion, but expect small differences.
+motion-timeline = Playback position
+motion-prev = Previous frame
+motion-next = Next frame
+motion-play = Play
+motion-pause = Pause
+motion-speed = Speed
+motion-events = Events
+motion-inspect = Inspect
+motion-excerpt = Clip
+motion-no-events = No events in this recording.
+motion-in = Set start
+motion-out = Set end
+motion-export = Save clip as…
+motion-exported = Clip saved.
+
 ## Tracking pause
 tracking-unpaused = Pause tracking
 tracking-paused = Unpause tracking

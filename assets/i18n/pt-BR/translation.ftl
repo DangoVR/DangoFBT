@@ -239,6 +239,40 @@ bvh-stop_recording = Salvar gravação BVH
 bvh-recording = Gravando...
 bvh-save_title = Salvar gravação BVH
 
+## Gravação e reprodução de movimentos
+motion-title = Gravações de movimento
+motion-privacy = Os arquivos .dango salvos localmente incluem dados dos rastreadores, ações, calibração, configurações e medidas corporais. Os nomes e identificadores dos dispositivos são substituídos, mas seus movimentos e proporções ainda podem identificar você. Compartilhe apenas o trecho necessário.
+motion-record = Iniciar gravação
+motion-open = Abrir gravação
+motion-starting = Iniciando gravação…
+motion-recording = Gravando · { $time }
+motion-saving = Salvando gravação…
+motion-saved = Gravação salva · { $time }
+motion-error = Falha na gravação · { $time }
+motion-background = A gravação continua se você fechar esta janela. Para interrompê-la, use a barra na parte superior do aplicativo.
+motion-stop = Parar e salvar
+motion-hide = Voltar ao rastreamento
+motion-review = Rever gravação
+motion-info = Rastreadores: { $count } · { $build } · { $platform }
+motion-back = Fechar gravação
+motion-incomplete = A gravação foi interrompida. Apenas a parte recuperada está disponível.
+motion-offline = Reprodução offline
+motion-comparison = A gravação foi feita em outra versão ou plataforma. Você pode comparar os movimentos, mas pode haver pequenas diferenças.
+motion-timeline = Posição de reprodução
+motion-prev = Quadro anterior
+motion-next = Próximo quadro
+motion-play = Reproduzir
+motion-pause = Pausar
+motion-speed = Velocidade
+motion-events = Eventos
+motion-inspect = Inspecionar
+motion-excerpt = Trecho
+motion-no-events = Não há eventos nesta gravação.
+motion-in = Marcar início
+motion-out = Marcar fim
+motion-export = Salvar trecho como…
+motion-exported = Trecho salvo.
+
 ## Tracking pause
 tracking-unpaused = Pausar rastreamento
 tracking-paused = Retomar rastreamento

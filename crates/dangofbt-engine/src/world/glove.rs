@@ -17,13 +17,13 @@ const MISSING: CommandError =
     CommandError::Precondition("fresh wrist and finger rotations required");
 const CHANGED: CommandError = CommandError::Precondition("glove trackers changed");
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 struct Pair {
     wrist: TrackerKey,
     tracker: TrackerKey,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, bincode::Encode, bincode::Decode)]
 pub(super) struct GloveState {
     open: BTreeMap<Bone, (Pair, Local, MonoTime)>,
     session: BTreeMap<Bone, (Pair, GloveSegment)>,

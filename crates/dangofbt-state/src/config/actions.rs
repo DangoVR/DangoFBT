@@ -1,7 +1,7 @@
 use dangofbt_domain::Bone;
 
 /// A profile's chosen mounting method, also used to track the last reset on a tracker.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub enum MountingMethod {
     #[default]
     Unknown,

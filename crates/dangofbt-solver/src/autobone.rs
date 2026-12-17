@@ -64,7 +64,7 @@ pub enum AutoBoneAvailability {
 }
 
 /// Live sensor readiness checks required before starting an AutoBone recording.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, bincode::Encode, bincode::Decode)]
 pub struct AutoBoneReadiness {
     pub worker_available: bool,
     pub has_head_position: bool,
@@ -89,7 +89,7 @@ impl AutoBoneReadiness {
 }
 
 /// Recording sub-phase for the three-stage closure protocol.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub enum AutoBoneRecordingSubPhase {
     StartNeutral,
     Moving,
@@ -97,7 +97,7 @@ pub enum AutoBoneRecordingSubPhase {
 }
 
 /// Single source-synchronized frame captured during AutoBone recording.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct AutoBoneFrame {
     pub pose_time: PoseTime,
     pub head_position: Point<WorldSpace>,
@@ -137,7 +137,7 @@ impl Default for AutoBoneOptions {
 }
 
 /// Fixed 9-bone output produced by AutoBone; all other 8 proportions stay unchanged.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct AutoBoneAppliedValues {
     pub neck: f32,
     pub upper_chest: f32,
@@ -170,7 +170,7 @@ impl AutoBoneAppliedValues {
 }
 
 /// Honest observability classification for an estimated bone length.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub enum BoneSupport {
     DataDriven,
     BandCoupled,
@@ -187,8 +187,64 @@ pub struct AutoBoneBoneEstimate {
     pub support: BoneSupport,
 }
 
+const ESTIMATE_KEYS: [&str; 9] = [
+    "NECK",
+    "UPPER_CHEST",
+    "LOWER_CHEST",
+    "UPPER_WAIST",
+    "LOWER_WAIST",
+    "HIP",
+    "HIPS_WIDTH",
+    "UPPER_LEG",
+    "LOWER_LEG",
+];
+
+impl bincode::Encode for AutoBoneBoneEstimate {
+    fn encode<E: bincode::enc::Encoder>(
+        &self,
+        encoder: &mut E,
+    ) -> Result<(), bincode::error::EncodeError> {
+        let key = ESTIMATE_KEYS
+            .iter()
+            .position(|&key| key == self.bone_key)
+            .ok_or(bincode::error::EncodeError::Other(
+                "unknown AutoBone estimate key",
+            ))?;
+        (
+            key as u8,
+            self.previous_metres,
+            self.estimated_metres,
+            self.support,
+        )
+            .encode(encoder)
+    }
+}
+
+impl<C> bincode::Decode<C> for AutoBoneBoneEstimate {
+    fn decode<D: bincode::de::Decoder<Context = C>>(
+        decoder: &mut D,
+    ) -> Result<Self, bincode::error::DecodeError> {
+        let (key, previous_metres, estimated_metres, support): (u8, f32, f32, BoneSupport) =
+            bincode::Decode::decode(decoder)?;
+        let bone_key =
+            *ESTIMATE_KEYS
+                .get(usize::from(key))
+                .ok_or(bincode::error::DecodeError::Other(
+                    "unknown AutoBone estimate key",
+                ))?;
+        Ok(Self {
+            bone_key,
+            previous_metres,
+            estimated_metres,
+            support,
+        })
+    }
+}
+
+bincode::impl_borrow_decode!(AutoBoneBoneEstimate);
+
 /// Self-contained AutoBone solution ready for user verification and atomic application.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct AutoBoneResult {
     pub initial_proportions: SkeletonProportions,
     pub proposed_proportions: SkeletonProportions,
@@ -210,7 +266,7 @@ pub struct AutoBoneResult {
 }
 
 /// Explicit typed failure reasons reported by AutoBone recording and optimization.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub enum AutoBoneFailure {
     WorkerUnavailable,
     MissingTrackers,
@@ -230,7 +286,7 @@ pub enum AutoBoneFailure {
 }
 
 /// Incremental optimization progress emitted during off-thread IRLS fitting.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct AutoBoneProgress {
     pub step: u16,
     pub total_steps: u16,
@@ -2409,6 +2465,26 @@ mod tests {
 
     use super::*;
     use crate::skeleton::pure_fk_lower_leg_tails;
+
+    #[test]
+    fn recording_rejects_unknown_estimate_keys() {
+        let config = bincode::config::standard();
+        let estimate = AutoBoneBoneEstimate {
+            bone_key: "HIPS_WIDTH",
+            previous_metres: 0.32,
+            estimated_metres: 0.34,
+            support: BoneSupport::DataDriven,
+        };
+        let mut bytes = bincode::encode_to_vec(estimate, config).unwrap();
+        assert_eq!(
+            bincode::decode_from_slice::<AutoBoneBoneEstimate, _>(&bytes, config)
+                .unwrap()
+                .0,
+            estimate
+        );
+        bytes[0] = u8::MAX;
+        assert!(bincode::decode_from_slice::<AutoBoneBoneEstimate, _>(&bytes, config).is_err());
+    }
 
     fn rot_yxz(p_deg: f32, y_deg: f32, r_deg: f32) -> Rotation<BoneSpace, WorldSpace> {
         Rotation::from_euler_yxz(p_deg.to_radians(), y_deg.to_radians(), r_deg.to_radians())

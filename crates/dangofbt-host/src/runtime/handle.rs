@@ -67,6 +67,43 @@ fn osc_input_state(
 }
 
 impl EngineHandle {
+    /// Starts with the next sealed batch. File creation and writes run on the recorder.
+    pub fn start_capture(&self, path: PathBuf, build: String) -> Result<(), String> {
+        let request = crate::recording::capture::Start::prepare(path, build)
+            .map_err(|err| err.to_string())?;
+        let control = &self.inner.control;
+        let mut state = control.admission.lock().expect("admission lock poisoned");
+        if !state.solver_running || control.is_stopping() {
+            return Err(CommandError::ShuttingDown.to_string());
+        }
+        state.capture.start(request)?;
+        control.ready.notify_one();
+        Ok(())
+    }
+
+    /// Includes the next seal so commands already admitted are never lost.
+    pub fn stop_capture(&self) -> Result<(), String> {
+        let control = &self.inner.control;
+        let mut state = control.admission.lock().expect("admission lock poisoned");
+        if !state.solver_running || control.is_stopping() {
+            return Err(CommandError::ShuttingDown.to_string());
+        }
+        state.capture.stop()?;
+        control.ready.notify_one();
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn capture_status(&self) -> crate::recording::CaptureStatus {
+        self.inner
+            .control
+            .admission
+            .lock()
+            .expect("admission lock poisoned")
+            .capture
+            .status()
+    }
+
     /// Borrows the latest solved pose without blocking the solver. Stage needed data promptly.
     pub fn with_latest_pose<R>(
         &self,

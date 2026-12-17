@@ -28,6 +28,7 @@ use super::saver::{SaveJob, SaveSender};
 use super::subscriptions::{TelemetrySample, TelemetryTopic, TrackerRadioSample};
 use super::types::{HostResult, Reply};
 use crate::bridges;
+use crate::recording::capture::{Boundary, Capture, Observation};
 use crate::server_logs::ServerLogBuffer;
 
 pub(super) const SESSION_HANDOFF_FILE: &str = "session_handoff.json";
@@ -116,6 +117,7 @@ fn remove_session_handoff(config_dir: &Path, logs: &ServerLogBuffer) {
 }
 
 pub(super) struct SolverSink {
+    pub(super) capture: Capture,
     pub(super) inner: Arc<EngineShared>,
     pub(super) pose: PosePool,
     pub(super) saves: Option<SaveSender>,
@@ -255,6 +257,8 @@ impl SolverSink {
 impl EngineSink for SolverSink {
     fn on_pose_solved(&mut self, frame: &PoseFrame) {
         self.pose.publish(frame);
+        self.capture
+            .observe(|| Some(Observation::Solved(frame.solved_at.0)));
         self.inner.control.wake_desktop_ipc_for_pose();
     }
 
@@ -264,7 +268,13 @@ impl EngineSink for SolverSink {
         fallback: &dangofbt_domain::FallbackFrameMeta,
     ) {
         self.pose.publish_with_fallback(frame, fallback);
+        self.capture
+            .observe(|| Some(Observation::Solved(frame.solved_at.0)));
         self.inner.control.wake_desktop_ipc_for_pose();
+    }
+
+    fn on_reset(&mut self, at: MonoTime, kind: ResetFeedbackKind) {
+        self.capture.observe(|| Some(Observation::reset(at, kind)));
     }
 
     fn on_bvh_start(
@@ -272,7 +282,8 @@ impl EngineSink for SolverSink {
         path: &Path,
         proportions: SkeletonProportions,
     ) -> Result<(), &'static str> {
-        self.bvh
+        let result = self
+            .bvh
             .start(path.to_path_buf(), proportions)
             .map(|_| ())
             .map_err(|err| {
@@ -280,7 +291,10 @@ impl EngineSink for SolverSink {
                     .logs
                     .error("bvh", format!("Failed to start BVH recording: {err}"));
                 "failed to open BVH output file"
-            })
+            });
+        self.capture
+            .observe(|| Some(Observation::BvhStart(result.is_ok())));
+        result
     }
 
     fn on_bvh_frame(&mut self, frame: &PoseFrame) {
@@ -307,6 +321,7 @@ impl EngineSink for SolverSink {
     }
 
     fn on_effect(&mut self, effect: EngineEffect) {
+        self.capture.observe(|| Observation::effect(&effect));
         match effect {
             EngineEffect::CommandReply { ticket_id, result } => {
                 self.pending_replies.push((ticket_id, result));
@@ -719,9 +734,10 @@ fn seal_solver_batch(
     saver_drained: bool,
     wake_at: MonoTime,
     events: &mut Vec<StampedWorldInput>,
-) -> (MonoTime, bool, bool) {
+) -> (MonoTime, bool, bool, Boundary) {
     let mut state = control.admission.lock().expect("admission lock poisoned");
     while !state.pending
+        && !state.capture.pending()
         && (!control.is_stopping() || (saver_drained && state.saver_running))
         && let Some(delay) = wake_at
             .checked_since(control.now())
@@ -742,7 +758,12 @@ fn seal_solver_batch(
     if std::mem::take(&mut state.pending) && state.waiting_capacity > 0 {
         control.capacity.notify_all();
     }
-    (horizon, control.is_stopping(), state.saver_running)
+    (
+        horizon,
+        control.is_stopping(),
+        state.saver_running,
+        state.capture.seal(),
+    )
 }
 
 fn sync_solver_snapshots(
@@ -928,8 +949,10 @@ pub(super) fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostRe
         )
     };
     loop {
-        let (horizon, stopping, saver_running) =
+        let (horizon, stopping, saver_running, boundary) =
             seal_solver_batch(&core, control, sink.saves.is_none(), wake_at, &mut events);
+        let stop_capture = boundary.stop;
+        sink.capture.begin(boundary, &mut core);
         core.advance(
             SealedAdvance {
                 horizon,
@@ -937,6 +960,7 @@ pub(super) fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostRe
             },
             &mut sink,
         );
+        sink.capture.append(horizon, &mut events, stop_capture);
         while let Some(recording) = core.take_step_recording() {
             if !sink.saves.as_ref().is_some_and(|saves| {
                 saves

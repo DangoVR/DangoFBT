@@ -4,10 +4,11 @@
 
 mod admission;
 mod coalescer;
-mod core;
 mod pose_pool;
 mod replay;
 mod topology;
+#[path = "core.rs"]
+mod tracking;
 mod world;
 
 #[cfg(test)]
@@ -15,7 +16,6 @@ mod tests;
 
 pub use admission::{Admission, AdmissionFull, AdmissionRing};
 pub use coalescer::{OverviewCadence, OverviewCoalescer, OverviewDelta, OverviewHeader};
-pub use core::TrackingCore;
 pub use dangofbt_solver::{
     AutoBoneAppliedValues, AutoBoneAvailability, AutoBoneBoneEstimate, AutoBoneFailure,
     AutoBoneOptions, AutoBoneProgress, AutoBoneReadiness, AutoBoneRecording,
@@ -24,6 +24,7 @@ pub use dangofbt_solver::{
 pub use pose_pool::{PosePin, PosePool, PoseReader};
 pub use replay::{ReplayBatch, ReplayJournal, ReplayRunner};
 pub use topology::{BridgeTopologyLog, TopologyCursor, TopologyRead};
+pub use tracking::TrackingCore;
 pub use world::{
     SESSION_HANDOFF_CONNECT_WINDOW, SESSION_HANDOFF_TTL_MS, SESSION_HANDOFF_VERSION,
     SessionHandoff, SessionHandoffTracker, StepEvent, StepGap, StepRecording, TrackerRadioSnapshot,
@@ -51,7 +52,7 @@ pub const CHECKLIST_STANDABLE_INSTALLED_BIT: u32 = 1 << 13;
 pub const CHECKLIST_STEAMVR_OSC_TRACKERS_BIT: u32 = 1 << 14;
 
 /// Host-evaluated OS and external-bridge facts consumed by the tracking checklist.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub struct HostChecklistFacts {
     /// Connected public network adapter names (`None` when network profile inspection is unsupported).
     pub public_networks: Option<Box<[Option<Box<str>>]>>,
@@ -104,7 +105,7 @@ pub const ACTIVE_TICK: Duration = Duration::from_millis(2); // 500 Hz
 pub const IDLE_TICK: Duration = Duration::from_millis(100); // 10 Hz
 pub const MAX_CONNECTION_EVENTS: usize = 64;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub enum ConnectionEventReason {
     Disconnected,
     TimedOut,
@@ -148,7 +149,7 @@ pub enum AutoBonePhase {
     Failed,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct AutoBoneRecordingProgressSnapshot {
     pub sub_phase: AutoBoneRecordingSubPhase,
     pub elapsed_secs: f32,
@@ -174,7 +175,7 @@ pub struct AutoBoneStatusSnapshot {
     pub failure: Option<AutoBoneFailure>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub enum StepSwapStatus {
     Suggested,
     Armed,
@@ -216,7 +217,7 @@ pub struct ProfileCatalog {
 }
 
 /// Full imported configuration bundle applied atomically to the live engine world.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub struct ImportedConfigPayload {
     pub global: GlobalConfig,
     pub active_settings: SettingsProfile,
@@ -256,7 +257,7 @@ pub enum ProfileEditOp {
 }
 
 /// Inputs admitted to the engine's single ordered world timeline.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub enum WorldInput {
     Ingress(IngressEvent),
     Command {
@@ -275,7 +276,7 @@ pub enum WorldInput {
 }
 
 /// Typed failure category reported when an off-thread profile I/O operation fails.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub enum ProfileIoFailure {
     /// Underlying filesystem or persistence error.
     DiskIo,
@@ -301,7 +302,7 @@ impl ProfileIoFailure {
 }
 
 /// Completions from work performed off the tracking thread.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub enum AsyncOutcome {
     ConfigSaved {
         durable_revision: Revision,
@@ -327,7 +328,7 @@ pub enum AsyncOutcome {
     HostChecklistUpdated(HostChecklistFacts),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub enum JobProgress {
     Running { pct: u8 },
     Completed,
@@ -336,7 +337,7 @@ pub enum JobProgress {
 }
 
 /// World input with its admission time and globally ordered sequence.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub struct StampedWorldInput {
     pub stamp: Stamp,
     pub input: WorldInput,
@@ -438,6 +439,9 @@ pub trait EngineSink {
     fn on_pose_solved_with_fallback(&mut self, frame: &PoseFrame, _fallback: &FallbackFrameMeta) {
         self.on_pose_solved(frame);
     }
+
+    /// Called when a reset takes effect, including delayed taps and completed step mounting.
+    fn on_reset(&mut self, _at: MonoTime, _kind: dangofbt_state::ResetFeedbackKind) {}
 
     /// Receives one tracker IMU diagnostic sample at its source capture timestamp.
     fn on_tracker_imu(&mut self, _sample: TrackerImuSample) {}

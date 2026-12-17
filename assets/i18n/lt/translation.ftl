@@ -241,6 +241,40 @@ bvh-stop_recording = Išsaugoti BVH įrašą
 bvh-recording = Įrašoma...
 bvh-save_title = Išsaugoti BVH įrašą
 
+## Judesių įrašymas ir atkūrimas
+motion-title = Judesių įrašai
+motion-privacy = Vietiniuose .dango failuose saugomi sekiklių duomenys, veiksmai, kalibravimo duomenys, nuostatos ir kūno matmenys. Įrenginių identifikatoriai ir pavadinimai pakeičiami, tačiau jus vis tiek galima atpažinti iš judesių ir kūno proporcijų. Bendrinkite tik reikiamą dalį.
+motion-record = Pradėti įrašymą
+motion-open = Atverti įrašą
+motion-starting = Pradedama įrašyti…
+motion-recording = Įrašoma · { $time }
+motion-saving = Išsaugomas įrašas…
+motion-saved = Įrašas išsaugotas · { $time }
+motion-error = Įrašyti nepavyko · { $time }
+motion-background = Uždarius šį langą įrašymas tęsis. Įrašymą galite sustabdyti programos viršuje esančioje juostoje.
+motion-stop = Sustabdyti ir išsaugoti
+motion-hide = Grįžti prie sekimo
+motion-review = Peržiūrėti įrašą
+motion-info = Sekiklių skaičius: { $count } · { $build } · { $platform }
+motion-back = Uždaryti įrašą
+motion-incomplete = Įrašymas nutrūko. Galima peržiūrėti tik atkurtą dalį.
+motion-offline = Atkūrimas neprisijungus
+motion-comparison = Įrašas sukurtas naudojant kitą programos versiją arba kitą platformą. Lygindami judesius galite pastebėti nedidelių skirtumų.
+motion-timeline = Atkūrimo vieta
+motion-prev = Ankstesnis kadras
+motion-next = Kitas kadras
+motion-play = Leisti
+motion-pause = Pristabdyti
+motion-speed = Greitis
+motion-events = Įvykiai
+motion-inspect = Nagrinėti
+motion-excerpt = Ištrauka
+motion-no-events = Šiame įraše nėra įvykių.
+motion-in = Pažymėti pradžią
+motion-out = Pažymėti pabaigą
+motion-export = Išsaugoti ištrauką kaip…
+motion-exported = Ištrauka išsaugota.
+
 ## Tracking pause
 tracking-unpaused = Pristabdyti sekimą
 tracking-paused = Tęsti sekimą

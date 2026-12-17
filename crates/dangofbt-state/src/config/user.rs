@@ -13,7 +13,7 @@ pub(crate) const LEGACY_USER_HEIGHT: f32 = 1.6;
 pub(crate) const MIN_USER_HEIGHT: f32 = 0.9;
 
 /// Height and measurements (`user/<name>.json`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct UserProfile {
     pub(super) version: i32,
     pub user_height: f32,

@@ -377,7 +377,7 @@ impl World {
             if self.calibration.resets.lifecycle() == ResetLifecycle::Done {
                 save |= self.check_step_sides(at, solver, sink);
                 save |= self.commit_resets(at, None, solver);
-                self.record_reset_feedback(dangofbt_state::ResetFeedbackKind::Mounting);
+                self.record_reset_feedback(at, dangofbt_state::ResetFeedbackKind::Mounting, sink);
             }
         }
         self.update_step_recording(at);

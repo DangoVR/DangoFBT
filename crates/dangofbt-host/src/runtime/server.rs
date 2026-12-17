@@ -268,6 +268,7 @@ fn build_control(
         failed_save_revision: AtomicU64::new(0),
         logs: Arc::clone(logs),
         admission: Mutex::new(AdmissionState {
+            capture: Default::default(),
             ring: AdmissionRing::new(ADMISSION_CAPACITY, CONTROL_RESERVE),
             last_stamp: MonoTime::ZERO,
             next_ticket: NonZeroU64::MIN,
@@ -507,6 +508,7 @@ impl RunningServer {
             on_bvh_stopped,
         );
         let solver = SolverSink {
+            capture: Default::default(),
             inner: Arc::clone(&self.handle.inner),
             pose,
             saves: Some(saves),

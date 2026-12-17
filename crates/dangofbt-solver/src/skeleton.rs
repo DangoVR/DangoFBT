@@ -39,7 +39,7 @@ const SPINE: [Bone; 7] = [
 ];
 
 /// Joint range-of-motion constraint profile used when `enforce_constraints` is enabled.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, bincode::Encode, bincode::Decode)]
 pub enum JointConstraintMode {
     /// Decoupled anatomical limits (AAOS / Norkin & White ROM + VR margins) and post-IK ankle re-constraint.
     #[default]
@@ -49,7 +49,7 @@ pub enum JointConstraintMode {
 }
 
 /// Tuning for input resampling and optional pose processors, with server defaults.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct SkeletonOptions {
     pub floor_clip: bool,
     pub skating_correction: bool,
@@ -178,7 +178,7 @@ const FALLBACK_ARMS: [[Bone; 4]; 2] = [
     ],
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 enum FloorSource {
     Uncalibrated,
     Absolute,
@@ -186,7 +186,7 @@ enum FloorSource {
 }
 
 /// Contiguous zero-allocation 61-bone forward/inverse kinematics solver.
-#[derive(Debug)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub struct SkeletonSolver {
     pub options: SkeletonOptions,
     geometry: [Geometry; BONE_COUNT],
@@ -1076,6 +1076,42 @@ mod tests {
                     * solver.geometry[parent.index()].orientation_offset.inverse();
                 let expected = parent_state.tail + rotation.rotate_vector(offsets.head);
                 assert!(state.head.distance(expected) < 2e-6, "{bone:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn recording_continues_mid_crouch_with_contact_and_filter_history() {
+        let mut live = solver();
+        live.options.mocap_mode = true;
+        let dt = Duration::from_millis(2);
+        for tick in 0..60 {
+            let at = pose_time(tick * 2);
+            for [thigh, _, _] in LEGS {
+                live.set_rotation(
+                    thigh,
+                    at,
+                    Rotation::from_axis_angle(Vector::X, tick as f32 * 0.004),
+                );
+            }
+            live.step(at, dt);
+        }
+        let config = bincode::config::standard();
+        let checkpoint = bincode::encode_to_vec(&live, config).unwrap();
+        let (mut resumed, _) =
+            bincode::decode_from_slice::<SkeletonSolver, _>(&checkpoint, config).unwrap();
+        assert_eq!(
+            live.recording_diagnostics(),
+            resumed.recording_diagnostics()
+        );
+        for tick in 60..65 {
+            let at = pose_time(tick * 2);
+            let expected = live.step(at, dt);
+            let actual = resumed.step(at, dt);
+            for (a, b) in expected.iter().zip(actual.iter()) {
+                assert_eq!(a.head, b.head);
+                assert_eq!(a.rotation.xyzw(), b.rotation.xyzw());
+                assert_eq!(a.linear_velocity, b.linear_velocity);
             }
         }
     }

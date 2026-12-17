@@ -37,20 +37,20 @@ const FALSE_POSITIVE_BONES: [Bone; 11] = [
     Bone::RightFoot,
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, bincode::Encode, bincode::Decode)]
 pub(super) enum TapResetKind {
     Yaw,
     Full,
     Mounting,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, bincode::Encode, bincode::Decode)]
 struct PendingReset {
     due: MonoTime,
     kind: TapResetKind,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, bincode::Encode, bincode::Decode)]
 struct PerTrackerTap {
     accel_window: VecDeque<(f32, MonoTime)>,
     tap_times: VecDeque<MonoTime>,
@@ -69,7 +69,7 @@ pub(super) struct TapContext {
     pub(super) rotation: Option<Rotation<SensorSpace, TrackingSpace>>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, bincode::Encode, bincode::Decode)]
 pub(super) struct TapDetector {
     setup_mode: bool,
     setup_seq: u64,

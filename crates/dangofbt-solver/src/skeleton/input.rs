@@ -15,7 +15,7 @@ const MAX_INTERPOLATION_INTERVAL_SECS: f32 = 0.25;
 const ADAPTIVE_SMOOTHING_VEL_TAU_SECS: f32 = 0.05;
 const ADAPTIVE_SMOOTHING_SPEED_GAIN: f32 = 0.4;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, bincode::Encode, bincode::Decode)]
 pub(super) struct InputSample {
     pub(super) rotation: Orientation,
     pub(super) rotation_active: bool,
@@ -36,7 +36,7 @@ impl Default for InputSample {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 struct Filter {
     source_at: PoseTime,
     start_at: PoseTime,
@@ -87,7 +87,7 @@ impl Filter {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, bincode::Encode, bincode::Decode)]
 pub(super) struct Input {
     source: InputSample,
     sample_time: Option<PoseTime>,
