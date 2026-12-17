@@ -203,6 +203,7 @@ impl TrackingCore {
             .and_then(|last| at.checked_since(last))
             .unwrap_or(self.interval);
         self.sequence += 1;
+        self.world.expire_leg_positions(at, &mut self.solver);
         let hand_coverage = self.world.prepare_hand_inputs(at, &mut self.solver);
         let bones = *self.solver.step(PoseTime(at), dt);
         let fallback_meta = self

@@ -168,6 +168,13 @@ impl TrackerInput {
         }
     }
 
+    pub(super) fn clear_ankle_position(&mut self) {
+        self.position = None;
+        self.raw_position = None;
+        self.last_raw_position_at = None;
+        self.last_sent_position = None;
+    }
+
     pub(super) fn effective_position(
         &self,
         bone: Option<Bone>,

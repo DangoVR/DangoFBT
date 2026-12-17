@@ -20,6 +20,13 @@ use super::tracker_input::{
 use super::{Orientation, World, is_output_transport, tap_detection};
 use crate::{EngineEffect, EngineSink};
 
+const ANKLE_SOURCES: [Bone; 4] = [
+    Bone::LeftLowerLeg,
+    Bone::RightLowerLeg,
+    Bone::LeftFoot,
+    Bone::RightFoot,
+];
+
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct GloveReference {
     controller: Option<TrackerKey>,
@@ -243,12 +250,16 @@ impl World {
                 input.first_seen = self.last_engine_at;
                 input.temp_history.clear();
             }
-            // Leaving `Active(Ok)` on a wrist controller (e.g. `Ok -> Occluded` or disconnect)
-            // purges cached 6DoF pose so recovery requires a genuinely fresh post-occlusion pose.
-            if is_wrist_controller && status != TrackerStatus::Active(ActiveStatus::Ok) {
+            if is_wrist_controller && status != super::OK {
                 input.position = None;
                 input.raw_position = None;
                 input.clear_last_sent();
+            } else if status != super::OK
+                && input.position.is_some()
+                && let Some(bone) = bone.filter(|b| ANKLE_SOURCES.contains(b))
+            {
+                input.clear_ankle_position();
+                solver.clear_position(bone);
             }
         }
         if status != TrackerStatus::Active(ActiveStatus::Ok) {
@@ -525,6 +536,24 @@ impl World {
             return false;
         };
         input.position.is_some()
+    }
+
+    pub(crate) fn expire_leg_positions(&mut self, at: MonoTime, solver: &mut SkeletonSolver) {
+        for bone in ANKLE_SOURCES {
+            if !solver.has_active_input(bone).1 {
+                continue;
+            }
+            // Rotation-only packets keep the tracker online but cannot refresh an ankle target.
+            if let Some(key) = self.trackers.assigned_to(bone)
+                && let Some(input) = self.inputs.get_mut(&key)
+            {
+                if input.status() == super::OK && super::step_mounting::fresh_position(input, at) {
+                    continue;
+                }
+                input.clear_ankle_position();
+            }
+            solver.clear_position(bone);
+        }
     }
 
     pub(super) fn sync_bone(&mut self, bone: Option<Bone>, solver: &mut SkeletonSolver) {

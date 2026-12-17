@@ -145,6 +145,65 @@ fn occluded_input_holds_last_valid_pose_until_disconnected() {
 }
 
 #[test]
+fn mixed_leg_ik_releases_stale_and_occluded_positions_without_losing_rotation() {
+    for source in [Bone::RightLowerLeg, Bone::RightFoot] {
+        let mut core = engine();
+        let mut out = Collect::default();
+        let mut ring = AdmissionRing::new(16, 4);
+        let thigh = channel(1, 0);
+        let target = channel(2, 0);
+        for (ch, bone) in [(thigh, Bone::RightUpperLeg), (target, source)] {
+            admit(&mut ring, 0, open(ch, TransportOrigin::Driver));
+            admit(
+                &mut ring,
+                0,
+                registered(
+                    ch,
+                    HardwareTrackerId::Driver {
+                        hardware_id: format!("{bone:?}").into(),
+                    },
+                    Some(bone),
+                ),
+            );
+            admit(
+                &mut ring,
+                0,
+                sample_pose(ch, 0, Some(Rotation::IDENTITY), None),
+            );
+        }
+        core.advance(ring.seal(ms(4)), &mut out);
+        let ankle = Bone::RightLowerLeg.index();
+        let rest = out.poses.last().unwrap().bones[ankle].tail;
+        let goal = rest + Vector::Y.scale(0.15);
+        let pose = |at, position| sample_pose(target, at, Some(Rotation::IDENTITY), position);
+        admit(&mut ring, 6, pose(6, Some(goal)));
+        core.advance(ring.seal(ms(20)), &mut out);
+        assert!(out.poses.last().unwrap().bones[ankle].tail.distance(goal) < 0.01);
+
+        admit(&mut ring, 220, pose(220, None));
+        core.advance(ring.seal(ms(220)), &mut out);
+        assert_eq!(core.solver_input_active(source), (true, false));
+        assert!(out.poses.last().unwrap().bones[ankle].tail.distance(rest) < 0.01);
+
+        admit(&mut ring, 222, pose(222, Some(goal)));
+        core.advance(ring.seal(ms(226)), &mut out);
+        assert_eq!(core.solver_input_active(source), (true, true));
+        for (at, occluded) in [(228, true), (230, false)] {
+            admit(
+                &mut ring,
+                at,
+                WorldInput::Ingress(IngressEvent::OcclusionChanged {
+                    channel: target,
+                    occluded,
+                }),
+            );
+            core.advance(ring.seal(ms(at)), &mut out);
+            assert_eq!(core.solver_input_active(source), (true, false));
+        }
+    }
+}
+
+#[test]
 fn occluded_hand_controller_clears_solver_position_target_until_active_again() {
     let mut core = engine();
     let mut out = Collect::default();

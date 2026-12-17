@@ -108,27 +108,13 @@ pub(super) fn positional_targets(inputs: &[InputSample; BONE_COUNT], enabled: bo
     if !enabled {
         return targets;
     }
-    for (source, target, unavailable) in [
-        (LeftHand, LeftLowerArm, &[][..]),
-        (RightHand, RightLowerArm, &[][..]),
-        (LeftUpperLeg, LeftUpperLeg, &[][..]),
-        (RightUpperLeg, RightUpperLeg, &[][..]),
-        (LeftLowerLeg, LeftLowerLeg, &[LeftUpperLeg][..]),
-        (RightLowerLeg, RightLowerLeg, &[RightUpperLeg][..]),
-        (LeftFoot, LeftLowerLeg, &[LeftLowerLeg, LeftUpperLeg][..]),
-        (
-            RightFoot,
-            RightLowerLeg,
-            &[RightLowerLeg, RightUpperLeg][..],
-        ),
-    ] {
-        if let Some(position) = inputs[source.index()].position
-            && unavailable
-                .iter()
-                .all(|bone| !inputs[bone.index()].rotation_active)
-        {
-            targets[target.index()] = Some(position);
-        }
+    targets[LeftLowerArm.index()] = inputs[LeftHand.index()].position;
+    targets[RightLowerArm.index()] = inputs[RightHand.index()].position;
+    for [thigh, shin, foot] in super::LEGS {
+        targets[thigh.index()] = inputs[thigh.index()].position;
+        targets[shin.index()] = inputs[foot.index()]
+            .position
+            .or(inputs[shin.index()].position);
     }
     targets
 }
@@ -1176,7 +1162,7 @@ fn constrain(
             if anatomical {
                 constrain_elbow_anatomical(local, side)
             } else {
-                hinge(local, Vector::Z.scale(-side), -160.0, 0.0, rad(55.0))
+                hinge(local, Vector::Z.scale(-side), -160.0, 0.0, rad(90.0))
             }
         }
         LeftHand | RightHand => swing_twist(local, 70.0, 95.0),
@@ -1602,6 +1588,25 @@ mod tests {
     }
 
     #[test]
+    fn classic_forearm_allows_pronation_up_to_ninety_degrees() {
+        for bone in [Bone::LeftLowerArm, Bone::RightLowerArm] {
+            for (input, expected) in [(80.0_f32, 80.0), (110.0, 90.0)] {
+                let proposed = Orientation::from_axis_angle(Vector::Y, input.to_radians());
+                let limited = constrain(
+                    bone,
+                    Orientation::IDENTITY,
+                    proposed,
+                    JointConstraintMode::Classic,
+                );
+                assert!(
+                    (limited.angle_between(Orientation::IDENTITY).to_degrees() - expected).abs()
+                        < 1e-3
+                );
+            }
+        }
+    }
+
+    #[test]
     fn constraints_limit_knee_hyperextension() {
         let proposed = Orientation::from_axis_angle(Vector::X, 40.0_f32.to_radians());
         let limited = constrain(
@@ -1970,6 +1975,29 @@ mod tests {
     }
 
     #[test]
+    fn mixed_leg_targets_prefer_foot_and_fall_back_to_shin_with_active_imus() {
+        let mut inputs = [InputSample::default(); BONE_COUNT];
+        for [thigh, shin, foot] in super::super::LEGS {
+            inputs[thigh.index()].rotation_active = true;
+            inputs[shin.index()].rotation_active = true;
+            let ankle = shin.index();
+            assert_eq!(positional_targets(&inputs, true)[ankle], None);
+            let shin_position = Position::new(0.1, 0.3, -0.1);
+            inputs[ankle].position = Some(shin_position);
+            assert_eq!(
+                positional_targets(&inputs, true)[ankle],
+                Some(shin_position)
+            );
+            inputs[foot.index()].position = Some(Position::ORIGIN);
+            assert_eq!(
+                positional_targets(&inputs, true)[ankle],
+                Some(Position::ORIGIN)
+            );
+            assert_eq!(positional_targets(&inputs, false)[ankle], None);
+        }
+    }
+
+    #[test]
     fn analytical_two_bone_leg_ik_preserves_outward_imu_knee_plane() {
         let mut bones = [BoneState::DEFAULT; BONE_COUNT];
         let mut inputs = [InputSample::default(); BONE_COUNT];
@@ -1985,10 +2013,9 @@ mod tests {
         inputs[Bone::LeftLowerLeg.index()].rotation_active = true;
 
         build_all(&mut bones, &geometry, &inputs, Position::ORIGIN);
-        // Nudge ankle target slightly upward by 4 cm (like floor_clip).
         let target = bones[Bone::LeftLowerLeg.index()].tail + Vector::new(0.0, 0.04, 0.0);
-        let mut targets = [None; BONE_COUNT];
-        targets[Bone::LeftLowerLeg.index()] = Some(target);
+        inputs[Bone::LeftFoot.index()].position = Some(target);
+        let targets = positional_targets(&inputs, true);
 
         solve_targets(
             &mut bones,
