@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Manages the bundled `dangofbt` OpenVR driver with SteamVR via `vrpathreg`,
 # auto-migrates legacy `slimevr_rust` registrations, and switches between `dangofbt`
-# and official `slimevr` in SteamVR settings without ever unregistering or modifying
-# the official `slimevr` driver installation.
+# and `slimevr` in SteamVR settings without changing the SlimeVR installation.
 #
 # Usage:
 #   steamvr-driver.sh register [driver_dir] [--keep-official-enabled]
@@ -263,14 +262,14 @@ if [ "$action" = "status" ]; then
     echo "legacy $LEGACY_ID registered: $(IFS='; '; echo "${legacy_paths[*]}")"
     echo "legacy $LEGACY_ID setting: $(get_vrsettings_state "$settings_path" "$LEGACY_ID")"
   fi
-  echo "slimevr detected: $([ "${#official_paths[@]}" -gt 0 ] && IFS='; ' echo "${official_paths[*]}" || echo No)"
-  echo "slimevr setting: $(get_vrsettings_state "$settings_path" "slimevr")"
+  echo "SlimeVR driver detected: $([ "${#official_paths[@]}" -gt 0 ] && IFS='; ' echo "${official_paths[*]}" || echo No)"
+  echo "SlimeVR driver setting: $(get_vrsettings_state "$settings_path" "slimevr")"
   exit 0
 fi
 
 if [ "$action" = "switch-official" ]; then
   set_drivers slimevr true "$BUNDLED_ID" false "$LEGACY_ID" false
-  echo "Switched SteamVR settings to official 'slimevr' (enabled) and disabled '$BUNDLED_ID'/'$LEGACY_ID'."
+  echo "Enabled the SlimeVR driver in SteamVR and disabled '$BUNDLED_ID'/'$LEGACY_ID'."
   exit 0
 fi
 

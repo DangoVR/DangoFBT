@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Runs the verification suite on macOS or Linux.
+# Verifies DangoFBT on macOS or Linux.
 #
 #   scripts/verify.sh              core Rust: check, clippy, tests (workspace, host hid+serial, native)
 #   scripts/verify.sh --nsh        + nsh check and headless nsh test (isolated config dir)
 #   scripts/verify.sh --package    + nsh package for the host platform (macOS .app / Linux)
-#   scripts/verify.sh --fmt        + cargo fmt --check (the tree is not yet fmt-clean)
+#   scripts/verify.sh --fmt        + cargo fmt --check
 #
-# Flags combine. Uses rust-toolchain.toml via rustup; put ~/.cargo/bin ahead of
+# Flags combine. Uses rust-toolchain.toml via rustup; put rustup's bin directory ahead of
 # any Homebrew/distro rustc on PATH.
 set -euo pipefail
 
@@ -27,9 +27,8 @@ step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 
 rustc_path="$(command -v rustc || true)"
 case "$rustc_path" in
-  "$HOME/.cargo/bin/rustc") ;;
-  *) echo "warning: rustc resolves to '${rustc_path:-nothing}', not rustup's ~/.cargo/bin/rustc;" \
-       "rust-toolchain.toml will be ignored" >&2 ;;
+  "${CARGO_HOME:-$HOME/.cargo}/bin/rustc") ;;
+  *) echo "warning: rustc resolves to '${rustc_path:-nothing}'; check that rustup is using rust-toolchain.toml" >&2 ;;
 esac
 step "toolchain: $(rustc --version)"
 

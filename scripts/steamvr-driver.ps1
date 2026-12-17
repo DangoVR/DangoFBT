@@ -2,8 +2,7 @@
 .SYNOPSIS
 Manages the bundled `dangofbt` driver in the OpenVR path registry,
 auto-migrates legacy `slimevr_rust` registrations, and switches between `dangofbt`
-and official `slimevr` in SteamVR settings without ever unregistering or modifying
-the official `slimevr` driver installation.
+and `slimevr` in SteamVR settings without changing the SlimeVR installation.
 #>
 [CmdletBinding()]
 param(
@@ -326,8 +325,8 @@ if ($Action -eq "status") {
         Write-Host "legacy $LegacyDriverId registered: $($drivers.LegacyRustPaths -join '; ')"
         Write-Host "legacy $LegacyDriverId setting: $(Get-SteamVrDriverStateDisk -SettingsPath $settingsPath -DriverId $LegacyDriverId)"
     }
-    Write-Host "slimevr detected: $(if ($drivers.OfficialPaths.Count -gt 0) { $drivers.OfficialPaths -join '; ' } else { 'No' })"
-    Write-Host "slimevr setting: $(Get-SteamVrDriverStateDisk -SettingsPath $settingsPath -DriverId 'slimevr')"
+    Write-Host "SlimeVR driver detected: $(if ($drivers.OfficialPaths.Count -gt 0) { $drivers.OfficialPaths -join '; ' } else { 'No' })"
+    Write-Host "SlimeVR driver setting: $(Get-SteamVrDriverStateDisk -SettingsPath $settingsPath -DriverId 'slimevr')"
     exit 0
 }
 
@@ -339,10 +338,10 @@ if (-not $settingsPath) { throw "Cannot locate SteamVR config in $OpenVrPathsFil
 if ($Action -eq "switch-official") {
     Set-SteamVrDrivers ([ordered]@{ slimevr = $true; $BundledDriverId = $false; $LegacyDriverId = $false })
     if ($drivers.OfficialPaths.Count -eq 0) {
-        Write-Warning "SlimeVR driver was not detected in SteamVR config; settings were still updated."
+        Write-Warning "Updated SteamVR settings, but the SlimeVR driver was not found in the configuration."
     }
     if ([IO.File]::Exists($pending)) { [IO.File]::Delete($pending) }
-    Write-Host "Switched SteamVR settings to official 'slimevr' (enabled) and disabled '$BundledDriverId'/'$LegacyDriverId'."
+    Write-Host "Enabled the SlimeVR driver in SteamVR and disabled '$BundledDriverId'/'$LegacyDriverId'."
     if (Test-SteamVrRunning) {
         Write-Host "Note: Restart SteamVR for driver changes to take effect."
     }

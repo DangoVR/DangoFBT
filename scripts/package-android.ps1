@@ -4,8 +4,9 @@ Packages DangoFBT as an Android APK using the installed Android SDK, NDK, and `n
 
 .DESCRIPTION
 Auto-detects ANDROID_HOME (`%LOCALAPPDATA%\Android\Sdk`) and ANDROID_NDK_HOME (latest under `ndk\`),
-compiles `android\libs\dangofbt-android-glue.jar` if missing or stale, stamps build metadata, and
-runs `nsh.exe package . --target android`.
+stamps build metadata, and runs `nsh.exe package . --target android`.
+`nsh.json` uses the checked-in `android\libs\dangofbt-android-glue.jar`.
+After changing the Java sources, rebuild the JAR with `scripts/build-android-glue.sh` before packaging.
 #>
 [CmdletBinding()]
 param(
@@ -56,7 +57,7 @@ if (Test-Path -LiteralPath $ndkLlvmBin) {
     $env:Path = "$ndkLlvmBin;$env:Path"
 }
 if ([string]::IsNullOrWhiteSpace($env:LIBCLANG_PATH)) {
-    $systemLlvmBin = "C:\Program Files\LLVM\bin"
+    $systemLlvmBin = Join-Path $env:ProgramFiles "LLVM\bin"
     if (Test-Path -LiteralPath (Join-Path $systemLlvmBin "libclang.dll")) {
         $env:LIBCLANG_PATH = $systemLlvmBin
     } elseif (Test-Path -LiteralPath (Join-Path $ndkLlvmBin "libclang.dll")) {

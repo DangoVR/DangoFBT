@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Syncs the DangoFBT Linux repo to the Windows mirror, stamps
-# .dangofbt-git-sha, and sequentially runs Windows clippy, tests, isolated nsh
-# checks/tests, and package-windows.ps1 from WSL.
+# Set DANGOFBT_WIN_MIRROR to the absolute WSL path of a dedicated Windows build
+# directory. Start with an empty directory or reuse a stamped DangoFBT mirror.
+# DANGOFBT_WIN_MIRROR_PS overrides the Windows path reported by wslpath -w.
+# DANGOFBT_WIN_RUSTUP_TOOLCHAIN overrides the Windows Rust toolchain.
 #
 #   scripts/sync-and-verify-win.sh                sync + verify + package
 #   scripts/sync-and-verify-win.sh --sync-only    sync + stamp SHA only (doc-only updates)
@@ -9,9 +10,9 @@
 #   scripts/sync-and-verify-win.sh --no-package   sync + verify without package-windows.ps1
 set -euo pipefail
 
-repo_root="$(cd "$(dirname "$0")/.." && pwd)"
-win_mirror="${DANGOFBT_WIN_MIRROR:-${SLIMEVR_WIN_MIRROR:?Set a dedicated Windows mirror directory}}"
-win_mirror_ps="${DANGOFBT_WIN_MIRROR_PS:-${SLIMEVR_WIN_MIRROR_PS:-$(wslpath -w "$win_mirror")}}"
+repo_root="$(cd "$(dirname "$0")/.." && pwd -P)"
+win_mirror="${DANGOFBT_WIN_MIRROR:-${SLIMEVR_WIN_MIRROR:-}}"
+win_mirror_ps="${DANGOFBT_WIN_MIRROR_PS:-${SLIMEVR_WIN_MIRROR_PS:-}}"
 rustup_toolchain="${DANGOFBT_WIN_RUSTUP_TOOLCHAIN:-${SLIMEVR_WIN_RUSTUP_TOOLCHAIN:-1.100.0-x86_64-pc-windows-msvc}}"
 
 sync_only=0
@@ -30,16 +31,51 @@ done
 
 step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 
-step "rsync -> $win_mirror"
-rsync -a --delete \
-  --exclude "target" \
-  --exclude ".nsh" \
-  --exclude ".git" \
-  --exclude "node_modules" \
-  "$repo_root/" "$win_mirror/"
+if [[ "$win_mirror" != /* ]]; then
+  echo "Set DANGOFBT_WIN_MIRROR to an absolute WSL path for a dedicated Windows build directory (see --help)." >&2
+  exit 2
+fi
+win_mirror="$(realpath -m -- "$win_mirror")"
+if [[ "$win_mirror" == / || "$win_mirror" == /mnt/[a-zA-Z] ||
+      "$win_mirror/" == "$repo_root/"* || "$repo_root/" == "$win_mirror/"* ||
+      -e "$win_mirror/.git" ]]; then
+  echo "Unsafe mirror: $win_mirror. Use a dedicated directory outside the checkout." >&2
+  exit 2
+fi
 
-git -C "$repo_root" rev-parse --short HEAD > "$win_mirror/.dangofbt-git-sha"
-echo "Stamped .dangofbt-git-sha: $(cat "$win_mirror/.dangofbt-git-sha")"
+stamp="$win_mirror/.dangofbt-git-sha"
+if [[ -d "$win_mirror" && ( ! -f "$stamp" || ! -f "$win_mirror/nsh.json" ) &&
+      -n "$(find "$win_mirror" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
+  echo "Not a DangoFBT mirror: $win_mirror. Choose an empty directory." >&2
+  exit 2
+fi
+
+mkdir -p "$win_mirror"
+if [[ "$sync_only" == 0 && -z "$win_mirror_ps" ]]; then
+  win_mirror_ps="$(wslpath -w "$win_mirror")" || {
+    echo "Cannot convert the mirror path. Set DANGOFBT_WIN_MIRROR_PS to its Windows path." >&2
+    exit 2
+  }
+fi
+
+step "rsync -> $win_mirror"
+sha="$(git -C "$repo_root" rev-parse --short HEAD)"
+# Only remove paths from prior syncs, never Windows-only files.
+manifest="$win_mirror/.dangofbt-mirror-files"
+files="$(mktemp)"
+trap 'rm -f "$files"' EXIT
+git -C "$repo_root" ls-files -z --cached --others --exclude-standard > "$files"
+sources=("$files")
+if [[ -f "$manifest" ]]; then
+  sources+=("$manifest")
+fi
+sort -zu "${sources[@]}" | rsync -a --from0 --files-from=- --delete-missing-args \
+  --exclude=.git --exclude=.codegraph --exclude=.dangofbt-mirror-files \
+  --exclude=target --exclude=.nsh --exclude=node_modules \
+  "$repo_root/" "$win_mirror/"
+cp "$files" "$manifest"
+echo "$sha" > "$stamp"
+echo "Stamped .dangofbt-git-sha: $sha"
 
 if [ "$clear_ffi" = 1 ]; then
   step "clear FFI build cache ($win_mirror/target/*/nsh-app-*)"
@@ -60,7 +96,7 @@ run_ps() {
                 [Environment]::GetEnvironmentVariable('Path','User') + ';' +
                 \"\$env:USERPROFILE\\.cargo\\bin\"
     \$env:RUSTUP_TOOLCHAIN = '$rustup_toolchain'
-    Set-Location '$win_mirror_ps'
+    Set-Location -LiteralPath '${win_mirror_ps//\'/\'\'}'
     $body
   " < /dev/null
 }

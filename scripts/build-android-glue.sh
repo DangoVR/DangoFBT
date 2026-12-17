@@ -7,7 +7,7 @@ src_dir="$repo_root/android/java/src"
 out_jar="$repo_root/android/libs/dangofbt-android-glue.jar"
 
 find_android_jar() {
-  local candidates=()
+  local sdk_root jar
   if [ -n "${ANDROID_JAR:-}" ] && [ -f "$ANDROID_JAR" ]; then
     echo "$ANDROID_JAR"
     return 0
@@ -15,19 +15,17 @@ find_android_jar() {
   for sdk_root in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" \
     "$HOME/Android/Sdk" "$HOME/Library/Android/sdk"; do
     [ -n "$sdk_root" ] && [ -d "$sdk_root/platforms" ] || continue
-    while IFS= read -r jar; do
-      candidates+=("$jar")
-    done < <(find "$sdk_root/platforms" -maxdepth 2 -name android.jar 2>/dev/null | sort -V)
+    jar="$(find "$sdk_root/platforms" -maxdepth 2 -name android.jar | sort -V | tail -n 1)"
+    if [ -n "$jar" ]; then
+      echo "$jar"
+      return 0
+    fi
   done
-  if [ "${#candidates[@]}" -gt 0 ]; then
-    echo "${candidates[-1]}"
-    return 0
-  fi
   return 1
 }
 
 android_jar="$(find_android_jar)" || {
-  echo "error: could not locate Android SDK android.jar (set ANDROID_HOME or ANDROID_JAR)" >&2
+  echo "error: set ANDROID_JAR to android.jar or ANDROID_HOME / ANDROID_SDK_ROOT to the SDK directory (use WSL paths under WSL)" >&2
   exit 1
 }
 

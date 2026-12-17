@@ -48,7 +48,7 @@ Allowed types:
 Examples:
   feat(engine): add yaw reset smoothing
   fix(hid): keep packet loss counts in 5s rolling window
-  docs: update handoff notes
+  docs: update the SteamVR setup guide
 
 Bypass for one commit: git commit --no-verify
 EOF
