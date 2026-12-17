@@ -7,7 +7,8 @@ use std::io::Cursor;
 use std::path::Path;
 
 use gltf::mesh::{Mode, Primitive};
-use gltf::texture::{MagFilter, MinFilter, WrappingMode};
+pub use gltf::texture::WrappingMode as Wrap;
+use gltf::texture::{MagFilter, MinFilter};
 
 use crate::ImuModelKind;
 use crate::math::{self, Mat4, Vec3};
@@ -62,23 +63,23 @@ pub(crate) struct MeshPrimitive {
 }
 
 #[derive(Debug)]
-pub(crate) struct TextureAsset {
-    pub(crate) width: u32,
-    pub(crate) height: u32,
-    pub(crate) rgba: Vec<u8>,
-    pub(crate) linear_min: bool,
-    pub(crate) linear_mag: bool,
-    pub(crate) wrap: [WrappingMode; 2],
+pub struct TextureAsset {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+    pub linear_min: bool,
+    pub linear_mag: bool,
+    pub wrap: [Wrap; 2],
 }
 
-/// Decoded geometry and materials for the headless GPU renderer.
+/// Decoded geometry and materials for the viewport renderers.
 #[derive(Debug)]
 pub struct ViewportAssets {
     pub(crate) body: HashMap<String, Vec<MeshPrimitive>>,
     pub(crate) fallback: MeshPrimitive,
     pub(crate) arrow_cone: MeshPrimitive,
     pub(crate) imu: [Vec<MeshPrimitive>; 3],
-    pub(crate) textures: Vec<TextureAsset>,
+    pub textures: Vec<TextureAsset>,
 }
 
 impl ViewportAssets {

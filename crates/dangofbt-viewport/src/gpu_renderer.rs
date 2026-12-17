@@ -1,28 +1,23 @@
 //! WebGPU viewport passes for host encoders and headless RGBA readback.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
-use std::ops::Range;
 use std::pin::pin;
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, Weak};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread;
 
-use dangofbt_domain::BONE_COUNT;
 use wgpu::util::{DeviceExt, StagingBelt, TextureBlitter};
 
-use crate::assets::{MeshPrimitive, TextureAsset, ViewportAssets, imu_index};
+use crate::assets::{TextureAsset, ViewportAssets, Wrap};
 use crate::camera::OrbitCamera;
 use crate::frame::{RgbaFrame, ViewportMemoryBudget, ViewportRenderPath, ViewportTargetSpec};
-use crate::imu_scene::{
-    ImuTelemetryView, build_imu_grid_into, build_imu_shaft_lines_into, imu_view_projection_matrix,
+use crate::imu_scene::ImuTelemetryView;
+use crate::math::Mat4;
+use crate::scene_buffers::{
+    Floor, Geometry, LINE_BUFFER_BYTES, LINE_INSTANCE_BYTES, MESH_INSTANCE_BYTES,
+    MESH_VERTEX_BYTES, SceneBuffers, camera_uniform, imu_floor_bytes,
 };
-use crate::math::{self, Mat4, Vec3};
 use crate::shaders::{LINE_SEGMENT_WGSL, RADIAL_GRID_WGSL, RIGID_MESH_WGSL};
-use crate::skeleton_scene::{
-    LineSegmentVertex, MAX_MOUNT_PRIMITIVES, MountPrimitive, RigidPartInstance,
-    build_skeleton_instances_into, build_skeleton_lines_into, draw_mounts,
-};
 use crate::{ImuModelKind, SkeletonStyle, StagedSkeletonPose};
 
 const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -31,9 +26,6 @@ const SCRATCH_ATTACHMENT: wgpu::TextureUsages =
     wgpu::TextureUsages::RENDER_ATTACHMENT.union(wgpu::TextureUsages::TRANSIENT_ATTACHMENT);
 const CAMERA_BYTES: usize = 80;
 const GRID_BYTES: usize = 8;
-const MESH_VERTEX_BYTES: usize = 32;
-const MESH_INSTANCE_BYTES: usize = 132;
-const LINE_INSTANCE_BYTES: usize = 60;
 const MESH_VERTEX_ATTRS: [wgpu::VertexAttribute; 3] =
     wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2];
 const MESH_INSTANCE_ATTRS: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
@@ -43,96 +35,6 @@ const MESH_INSTANCE_ATTRS: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array!
 const LINE_INSTANCE_ATTRS: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
     0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32x4, 4 => Float32
 ];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Winding {
-    Ccw,
-    Cw,
-    DoubleSided,
-}
-
-#[derive(Debug)]
-struct Primitive {
-    indices: Range<u32>,
-    base_rgba: [f32; 4],
-    material: usize,
-    double_sided: bool,
-}
-
-#[derive(Debug)]
-struct Draw {
-    primitive: usize,
-    instance: u32,
-    winding: Winding,
-}
-
-#[derive(Debug)]
-struct Geometry {
-    vertices: wgpu::Buffer,
-    indices: wgpu::Buffer,
-    primitives: Vec<Primitive>,
-    body: HashMap<String, Range<usize>>,
-    imu: [Range<usize>; 3],
-    fallback: Range<usize>,
-    arrow_cone: Range<usize>,
-}
-
-impl Geometry {
-    fn upload(device: &wgpu::Device, assets: &ViewportAssets) -> Self {
-        let mut vertex_bytes = Vec::new();
-        let mut index_bytes = Vec::new();
-        let mut primitives = Vec::new();
-        let mut append = |meshes: &[MeshPrimitive]| {
-            let start = primitives.len();
-            for mesh in meshes {
-                let base_vertex = (vertex_bytes.len() / MESH_VERTEX_BYTES) as u32;
-                let first_index = (index_bytes.len() / size_of::<u32>()) as u32;
-                for vertex in &mesh.vertices {
-                    append_floats(&mut vertex_bytes, vertex.position);
-                    append_floats(&mut vertex_bytes, vertex.normal);
-                    append_floats(&mut vertex_bytes, vertex.uv);
-                }
-                for &index in &mesh.indices {
-                    index_bytes.extend((base_vertex + index).to_le_bytes());
-                }
-                primitives.push(Primitive {
-                    indices: first_index..(first_index + mesh.indices.len() as u32),
-                    base_rgba: mesh.base_rgba,
-                    material: mesh.texture.map_or(0, |index| index + 1),
-                    double_sided: mesh.double_sided,
-                });
-            }
-            start..primitives.len()
-        };
-        let fallback = append(std::slice::from_ref(&assets.fallback));
-        let arrow_cone = append(std::slice::from_ref(&assets.arrow_cone));
-        let body = assets
-            .body
-            .iter()
-            .map(|(key, meshes)| (key.clone(), append(meshes)))
-            .collect();
-        let imu = std::array::from_fn(|index| append(&assets.imu[index]));
-        Self {
-            vertices: buffer_with_data(
-                device,
-                "viewport vertices",
-                wgpu::BufferUsages::VERTEX,
-                &vertex_bytes,
-            ),
-            indices: buffer_with_data(
-                device,
-                "viewport indices",
-                wgpu::BufferUsages::INDEX,
-                &index_bytes,
-            ),
-            primitives,
-            body,
-            imu,
-            fallback,
-            arrow_cone,
-        }
-    }
-}
 
 #[derive(Debug)]
 struct Pipelines {
@@ -327,10 +229,11 @@ struct SharedGpuState {
     grid_layout: wgpu::BindGroupLayout,
     material_layout: wgpu::BindGroupLayout,
     geometry: Geometry,
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
     materials: Vec<wgpu::BindGroup>,
     imu_floor: wgpu::Buffer,
     imu_floor_segments: u32,
-    mesh_slots: usize,
 }
 
 impl SharedGpuState {
@@ -388,7 +291,20 @@ impl SharedGpuState {
         } else {
             (4, pipelines)
         };
-        let geometry = Geometry::upload(&device, assets);
+        let (geometry, vertex_bytes, index_bytes) = Geometry::pack(assets);
+        let vertices = buffer_with_data(
+            &device,
+            "viewport vertices",
+            wgpu::BufferUsages::VERTEX,
+            &vertex_bytes,
+        );
+        let indices = buffer_with_data(
+            &device,
+            "viewport indices",
+            wgpu::BufferUsages::INDEX,
+            &index_bytes,
+        );
+        drop((vertex_bytes, index_bytes));
         let mut materials = Vec::with_capacity(1 + assets.textures.len());
         materials.push(upload_material(&device, &queue, &material_layout, None));
         materials.extend(
@@ -397,14 +313,8 @@ impl SharedGpuState {
                 .iter()
                 .map(|asset| upload_material(&device, &queue, &material_layout, Some(asset))),
         );
-        let body = assets.body.values().map(Vec::len).max().unwrap_or(1).max(1);
-        let tracker = assets.imu.iter().map(Vec::len).max().unwrap_or_default();
-        let mesh_slots = BONE_COUNT * (body + tracker);
-        let mut lines = Vec::with_capacity(2 * BONE_COUNT);
-        build_imu_grid_into(&mut lines);
-        let imu_floor_segments = (lines.len() / 2) as u32;
-        let mut line_bytes = Vec::with_capacity(LINE_INSTANCE_BYTES * lines.len() / 2);
-        pack_lines(&mut line_bytes, &lines);
+        let line_bytes = imu_floor_bytes();
+        let imu_floor_segments = (line_bytes.len() / LINE_INSTANCE_BYTES) as u32;
         let imu_floor = buffer_with_data(
             &device,
             "viewport IMU floor",
@@ -427,10 +337,11 @@ impl SharedGpuState {
             grid_layout,
             material_layout,
             geometry,
+            vertices,
+            indices,
             materials,
             imu_floor,
             imu_floor_segments,
-            mesh_slots,
         })
     }
 
@@ -554,13 +465,7 @@ pub struct GpuViewportRenderer {
     target: Option<RenderTarget>,
     view_target: Option<ViewTarget>,
     pending_readback: Option<PendingReadback>,
-    parts: Vec<RigidPartInstance>,
-    lines: Vec<LineSegmentVertex>,
-    mesh_bytes: Vec<u8>,
-    line_bytes: Vec<u8>,
-    uniform_bytes: Vec<u8>,
-    draws: Vec<Draw>,
-    first_mount: Option<usize>,
+    scene: SceneBuffers,
 }
 
 impl GpuViewportRenderer {
@@ -637,8 +542,8 @@ impl GpuViewportRenderer {
             wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         );
         let grid_group = uniform_group(device, &shared.grid_layout, &grid);
-        let mesh_size = MESH_INSTANCE_BYTES * shared.mesh_slots;
-        let line_size = LINE_INSTANCE_BYTES * BONE_COUNT * (1 + MAX_MOUNT_PRIMITIVES);
+        let mesh_size = MESH_INSTANCE_BYTES * shared.geometry.mesh_slots;
+        let line_size = LINE_BUFFER_BYTES;
         let mesh_instances = buffer(
             device,
             "viewport mesh instances",
@@ -655,6 +560,7 @@ impl GpuViewportRenderer {
             mesh_size + line_size + CAMERA_BYTES + GRID_BYTES + 4 * wgpu::MAP_ALIGNMENT as usize;
         let uploads = StagingBelt::new(device.clone(), upload_chunk as u64);
         Self {
+            scene: SceneBuffers::new(&shared.geometry),
             shared,
             camera,
             camera_group,
@@ -666,13 +572,6 @@ impl GpuViewportRenderer {
             target: None,
             view_target: None,
             pending_readback: None,
-            parts: Vec::with_capacity(BONE_COUNT),
-            lines: Vec::with_capacity(2 * BONE_COUNT),
-            mesh_bytes: Vec::with_capacity(mesh_size),
-            line_bytes: Vec::with_capacity(line_size),
-            uniform_bytes: Vec::with_capacity(CAMERA_BYTES),
-            draws: Vec::with_capacity(mesh_size / MESH_INSTANCE_BYTES),
-            first_mount: None,
         }
     }
 
@@ -759,7 +658,13 @@ impl GpuViewportRenderer {
         if self.pending_readback.is_some() || !self.prepare_offscreen(target)? {
             return Ok(false);
         }
-        self.encode_skeleton_scene(pose, user_height_m, style, camera.position());
+        self.scene.skeleton(
+            &self.shared.geometry,
+            pose,
+            user_height_m,
+            style,
+            camera.position(),
+        );
         let projection = camera.view_projection_matrix(target.width as f32 / target.height as f32);
         let [x, _, z] = camera.follow_center();
         self.submit_readback(projection, target, Floor::Radial([x, z]), generation)?;
@@ -783,7 +688,13 @@ impl GpuViewportRenderer {
         if !self.prepare(target, frame)? {
             return Ok(());
         }
-        self.encode_skeleton_scene(pose, user_height_m, style, camera.position());
+        self.scene.skeleton(
+            &self.shared.geometry,
+            pose,
+            user_height_m,
+            style,
+            camera.position(),
+        );
         let projection = camera.view_projection_matrix(target.width as f32 / target.height as f32);
         let [x, _, z] = camera.follow_center();
         self.render(projection, target, Floor::Radial([x, z]), frame)
@@ -805,7 +716,8 @@ impl GpuViewportRenderer {
         if !self.prepare_view(target, output)? {
             return Ok(());
         }
-        self.encode_skeleton_scene(
+        self.scene.skeleton(
+            &self.shared.geometry,
             &motion.sample(phase),
             crate::guide::HEIGHT_M,
             SkeletonStyle::RigidMesh,
@@ -837,65 +749,17 @@ impl GpuViewportRenderer {
         if !self.prepare_view(target, output)? {
             return Ok(());
         }
-        self.encode_skeleton_scene(pose, user_height_m, style, camera.position());
+        self.scene.skeleton(
+            &self.shared.geometry,
+            pose,
+            user_height_m,
+            style,
+            camera.position(),
+        );
         let projection = camera.view_projection_matrix(target.width as f32 / target.height as f32);
         let [x, _, z] = camera.follow_center();
         self.encode_view(projection, target, Floor::Radial([x, z]), output, encoder);
         Ok(())
-    }
-
-    fn encode_skeleton_scene(
-        &mut self,
-        pose: &StagedSkeletonPose,
-        user_height_m: f32,
-        style: SkeletonStyle,
-        eye: Vec3,
-    ) {
-        match style {
-            SkeletonStyle::RigidMesh => {
-                build_skeleton_instances_into(pose, user_height_m, &mut self.parts);
-                for part in &self.parts {
-                    let primitives = self
-                        .shared
-                        .geometry
-                        .body
-                        .get(part.mesh_node_name)
-                        .unwrap_or(&self.shared.geometry.fallback);
-                    append_meshes(
-                        &self.shared.geometry,
-                        primitives.clone(),
-                        &mut self.draws,
-                        &mut self.mesh_bytes,
-                        MeshPlacement {
-                            model: &part.model_matrix,
-                            normals: &part.normal_matrix(),
-                            tint: part.base_rgba,
-                            emissive: part.emissive_rgba,
-                            winding: if part.mirrored {
-                                Winding::Cw
-                            } else {
-                                Winding::Ccw
-                            },
-                        },
-                    );
-                }
-            }
-            SkeletonStyle::LineSegments => {
-                build_skeleton_lines_into(pose, &mut self.lines);
-                pack_lines(&mut self.line_bytes, &self.lines);
-            }
-        }
-        self.first_mount = Some(self.draws.len());
-        draw_mounts(pose, user_height_m, eye, |primitive| match primitive {
-            MountPrimitive::Case(kind, matrix) => self.append_tracker(kind, &matrix),
-            MountPrimitive::Stroke([start, end], radius, color) => {
-                append_floats(&mut self.line_bytes, start);
-                append_floats(&mut self.line_bytes, end);
-                append_floats(&mut self.line_bytes, color.linear);
-                append_floats(&mut self.line_bytes, color.linear);
-                append_floats(&mut self.line_bytes, [radius]);
-            }
-        });
     }
 
     /// Submits an IMU render and asynchronous readback without blocking on GPU completion.
@@ -915,7 +779,9 @@ impl GpuViewportRenderer {
         if self.pending_readback.is_some() || !self.prepare_offscreen(target)? {
             return Ok(false);
         }
-        let projection = self.encode_imu_scene(telemetry, model, camera, target);
+        let projection = self
+            .scene
+            .imu(&self.shared.geometry, telemetry, model, camera, target);
         self.submit_readback(projection, target, Floor::Imu, generation)?;
         Ok(true)
     }
@@ -936,7 +802,9 @@ impl GpuViewportRenderer {
         if !self.prepare(target, frame)? {
             return Ok(());
         }
-        let projection = self.encode_imu_scene(telemetry, model, camera, target);
+        let projection = self
+            .scene
+            .imu(&self.shared.geometry, telemetry, model, camera, target);
         self.render(projection, target, Floor::Imu, frame)
     }
 
@@ -956,75 +824,11 @@ impl GpuViewportRenderer {
         if !self.prepare_view(target, output)? {
             return Ok(());
         }
-        let projection = self.encode_imu_scene(telemetry, model, camera, target);
+        let projection = self
+            .scene
+            .imu(&self.shared.geometry, telemetry, model, camera, target);
         self.encode_view(projection, target, Floor::Imu, output, encoder);
         Ok(())
-    }
-
-    fn append_tracker(&mut self, model: ImuModelKind, matrix: &Mat4) {
-        let [x, y, z, _] = matrix.map(|[x, y, z, _]| [x, y, z]);
-        let inv_scale_sq = math::dot(x, x).recip();
-        let normals = [x, y, z].map(|col| math::scale(col, inv_scale_sq));
-        append_meshes(
-            &self.shared.geometry,
-            self.shared.geometry.imu[imu_index(model)].clone(),
-            &mut self.draws,
-            &mut self.mesh_bytes,
-            MeshPlacement {
-                model: matrix,
-                normals: &normals,
-                tint: [1.0; 4],
-                emissive: [0.0; 4],
-                winding: Winding::Ccw,
-            },
-        );
-    }
-
-    fn encode_imu_scene(
-        &mut self,
-        telemetry: &ImuTelemetryView,
-        model: ImuModelKind,
-        camera: &OrbitCamera,
-        target: ViewportTargetSpec,
-    ) -> Mat4 {
-        let telemetry = ImuTelemetryView {
-            model_kind: model,
-            ..*telemetry
-        };
-        let matrix = telemetry.model_instance().model_matrix;
-        self.first_mount = None;
-        self.append_tracker(model, &matrix);
-        for arrow in [
-            telemetry.acceleration_arrow(),
-            telemetry.magnetometer_arrow(),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            if let Some((cone_model, cone_normals)) = arrow.cone_transform() {
-                append_meshes(
-                    &self.shared.geometry,
-                    self.shared.geometry.arrow_cone.clone(),
-                    &mut self.draws,
-                    &mut self.mesh_bytes,
-                    MeshPlacement {
-                        model: &cone_model,
-                        normals: &cone_normals,
-                        tint: arrow.color,
-                        emissive: [arrow.color[0], arrow.color[1], arrow.color[2], 0.55],
-                        winding: Winding::Ccw,
-                    },
-                );
-            }
-        }
-        build_imu_shaft_lines_into(&telemetry, &mut self.lines);
-        pack_lines(&mut self.line_bytes, &self.lines);
-        let aspect = target.width as f32 / target.height as f32;
-        let mut lens = camera.projection_matrix(aspect);
-        let imu_lens = imu_view_projection_matrix(aspect);
-        lens[0][0] = imu_lens[0][0];
-        lens[1][1] = imu_lens[1][1];
-        math::view_projection(&lens, camera.view_matrix())
     }
 
     /// Returns the adapter name, backend, and device type for diagnostics.
@@ -1139,9 +943,6 @@ impl GpuViewportRenderer {
             self.release_targets();
             self.target = Some(RenderTarget::new(&self.shared.device, size, sample_count)?);
         }
-        self.mesh_bytes.clear();
-        self.line_bytes.clear();
-        self.draws.clear();
         Ok(true)
     }
 
@@ -1198,9 +999,6 @@ impl GpuViewportRenderer {
             self.release_targets();
             self.view_target = Some(ViewTarget::new(&self.shared, size, sample_count));
         }
-        self.mesh_bytes.clear();
-        self.line_bytes.clear();
-        self.draws.clear();
         Ok(true)
     }
 
@@ -1211,51 +1009,32 @@ impl GpuViewportRenderer {
         spec: ViewportTargetSpec,
         floor: Floor,
     ) {
-        self.uniform_bytes.clear();
-        for column in projection {
-            append_floats(&mut self.uniform_bytes, column);
-        }
-        let scale = if spec.scale_factor.is_finite() && spec.scale_factor > 0.0 {
-            spec.scale_factor
-        } else {
-            1.0
-        };
-        let line_half_width = match floor {
-            Floor::None => 0.0,
-            Floor::Radial(_) => 2.0,
-            Floor::Imu => 0.75,
-        };
-        append_floats(
-            &mut self.uniform_bytes,
-            [
-                spec.width as f32,
-                spec.height as f32,
-                scale,
-                line_half_width,
-            ],
-        );
+        let camera = camera_uniform(projection, spec, floor).map(f32::to_le_bytes);
         stage(
             &mut self.uploads,
             encoder,
             &self.camera,
-            &self.uniform_bytes,
+            camera.as_flattened(),
         );
         if let Floor::Radial(center) = floor {
-            self.uniform_bytes.clear();
-            append_floats(&mut self.uniform_bytes, center);
-            stage(&mut self.uploads, encoder, &self.grid, &self.uniform_bytes);
+            stage(
+                &mut self.uploads,
+                encoder,
+                &self.grid,
+                center.map(f32::to_le_bytes).as_flattened(),
+            );
         }
         stage(
             &mut self.uploads,
             encoder,
             &self.mesh_instances,
-            &self.mesh_bytes,
+            &self.scene.mesh_bytes,
         );
         stage(
             &mut self.uploads,
             encoder,
             &self.line_instances,
-            &self.line_bytes,
+            &self.scene.line_bytes,
         );
     }
 
@@ -1308,12 +1087,12 @@ impl GpuViewportRenderer {
                 pass.draw(0..6, 0..self.shared.imu_floor_segments);
             }
         }
-        if !self.line_bytes.is_empty() {
+        if !self.scene.line_bytes.is_empty() {
             pass.set_pipeline(&pipelines.line);
             pass.set_vertex_buffer(0, self.line_instances.slice(..));
             pass.draw(
                 0..6,
-                0..(self.line_bytes.len() / LINE_INSTANCE_BYTES) as u32,
+                0..(self.scene.line_bytes.len() / LINE_INSTANCE_BYTES) as u32,
             );
         }
     }
@@ -1459,19 +1238,17 @@ impl GpuViewportRenderer {
         pipelines: &Pipelines,
         size: wgpu::Extent3d,
     ) {
-        if self.draws.is_empty() {
+        let scene = &self.scene;
+        if scene.draws.is_empty() {
             return;
         }
-        pass.set_vertex_buffer(0, self.shared.geometry.vertices.slice(..));
+        pass.set_vertex_buffer(0, self.shared.vertices.slice(..));
         pass.set_vertex_buffer(1, self.mesh_instances.slice(..));
-        pass.set_index_buffer(
-            self.shared.geometry.indices.slice(..),
-            wgpu::IndexFormat::Uint32,
-        );
+        pass.set_index_buffer(self.shared.indices.slice(..), wgpu::IndexFormat::Uint32);
         let mut winding = None;
         let mut bound_material = None;
-        for (i, draw) in self.draws.iter().enumerate() {
-            if self.first_mount == Some(i) {
+        for (i, draw) in scene.draws.iter().enumerate() {
+            if scene.first_mount == Some(i) {
                 // Keep the calibrated mount visible through the body, behind its direction arrows.
                 pass.set_viewport(0.0, 0.0, size.width as f32, size.height as f32, 0.0, 0.01);
             }
@@ -1487,17 +1264,10 @@ impl GpuViewportRenderer {
             let instance = draw.instance;
             pass.draw_indexed(primitive.indices.clone(), 0, instance..instance + 1);
         }
-        if self.first_mount.is_some_and(|i| i < self.draws.len()) {
+        if scene.first_mount.is_some_and(|i| i < scene.draws.len()) {
             pass.set_viewport(0.0, 0.0, size.width as f32, size.height as f32, 0.0, 1.0);
         }
     }
-}
-
-#[derive(Clone, Copy)]
-enum Floor {
-    None,
-    Radial([f32; 2]),
-    Imu,
 }
 
 fn pending_is_mapped(pending: &PendingReadback) -> bool {
@@ -1751,11 +1521,11 @@ fn upload_material(
             wgpu::FilterMode::Nearest
         }
     }
-    fn wrap(mode: gltf::texture::WrappingMode) -> wgpu::AddressMode {
+    fn wrap(mode: Wrap) -> wgpu::AddressMode {
         match mode {
-            gltf::texture::WrappingMode::ClampToEdge => wgpu::AddressMode::ClampToEdge,
-            gltf::texture::WrappingMode::MirroredRepeat => wgpu::AddressMode::MirrorRepeat,
-            gltf::texture::WrappingMode::Repeat => wgpu::AddressMode::Repeat,
+            Wrap::ClampToEdge => wgpu::AddressMode::ClampToEdge,
+            Wrap::MirroredRepeat => wgpu::AddressMode::MirrorRepeat,
+            Wrap::Repeat => wgpu::AddressMode::Repeat,
         }
     }
     let (size, rgba, sampler) = asset.map_or_else(
@@ -1853,73 +1623,6 @@ fn stage(
         uploads
             .write_buffer(encoder, buffer, 0, size)
             .copy_from_slice(data);
-    }
-}
-
-fn append_floats<const N: usize>(bytes: &mut Vec<u8>, values: [f32; N]) {
-    for value in values {
-        bytes.extend(value.to_le_bytes());
-    }
-}
-
-fn pack_lines(bytes: &mut Vec<u8>, lines: &[LineSegmentVertex]) {
-    bytes.clear();
-    for [start, end] in lines.as_chunks::<2>().0 {
-        append_floats(bytes, start.position);
-        append_floats(bytes, end.position);
-        append_floats(bytes, start.color);
-        append_floats(bytes, end.color);
-        append_floats(bytes, [0.0]);
-    }
-}
-
-struct MeshPlacement<'a> {
-    model: &'a Mat4,
-    normals: &'a [Vec3; 3],
-    tint: [f32; 4],
-    emissive: [f32; 4],
-    winding: Winding,
-}
-
-fn append_meshes(
-    geometry: &Geometry,
-    primitives: Range<usize>,
-    draws: &mut Vec<Draw>,
-    bytes: &mut Vec<u8>,
-    placement: MeshPlacement<'_>,
-) {
-    let mut last_instance = None;
-    for index in primitives {
-        let primitive = &geometry.primitives[index];
-        // The body's two painted sides usually share one transform and color factor.
-        let instance = match last_instance {
-            Some((color, instance)) if color == primitive.base_rgba => instance,
-            _ => {
-                let instance = (bytes.len() / MESH_INSTANCE_BYTES) as u32;
-                for &column in placement.model {
-                    append_floats(bytes, column);
-                }
-                for &column in placement.normals {
-                    append_floats(bytes, column);
-                }
-                append_floats(
-                    bytes,
-                    std::array::from_fn::<_, 4, _>(|i| primitive.base_rgba[i] * placement.tint[i]),
-                );
-                append_floats(bytes, placement.emissive);
-                last_instance = Some((primitive.base_rgba, instance));
-                instance
-            }
-        };
-        draws.push(Draw {
-            primitive: index,
-            instance,
-            winding: if primitive.double_sided {
-                Winding::DoubleSided
-            } else {
-                placement.winding
-            },
-        });
     }
 }
 
@@ -2114,7 +1817,7 @@ mod tests {
             yaw_deg: 45.0,
             model: ImuModelKind::Generic,
         }));
-        let capacity = renderer.line_bytes.capacity();
+        let capacity = renderer.scene.line_bytes.capacity();
         renderer
             .render_skeleton_rgba_into(
                 &pose,
@@ -2125,7 +1828,7 @@ mod tests {
                 &mut frame,
             )
             .expect("draw all bones with mounts");
-        assert_eq!(renderer.line_bytes.capacity(), capacity);
+        assert_eq!(renderer.scene.line_bytes.capacity(), capacity);
     }
 
     #[test]

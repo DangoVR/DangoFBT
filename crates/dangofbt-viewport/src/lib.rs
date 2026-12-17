@@ -13,6 +13,8 @@ pub mod frame;
 pub mod gpu_renderer;
 pub mod guide;
 pub mod imu_scene;
+#[cfg(feature = "gpu")]
+pub mod scene_buffers;
 pub mod shaders;
 pub mod skeleton_scene;
 #[cfg(feature = "gpu")]
