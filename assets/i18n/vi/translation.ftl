@@ -376,6 +376,15 @@ tracker-settings-update-title = Phiên bản firmware
 tracker-settings-current-version = Hiện tại
 tracker-settings-latest-version = Mới nhất
 tracker-settings-build-date = Ngày biên dịch
+tracker-settings-bootloader = Bootloader
+device-firmware-target = Bo mạch đích
+device-firmware-size = Kích thước firmware
+device-firmware-ota = Giao thức OTA
+device-firmware-flash-base = Địa chỉ cơ sở bộ nhớ flash
+device-firmware-refresh = Làm mới thông tin firmware
+device-firmware-pending = Đang làm mới…
+device-firmware-success = Đã làm mới thông tin
+device-firmware-failed = Không thể làm mới thông tin
 
 ## Dongle settings
 dongle-infos-model = Kiểu máy

@@ -14,6 +14,7 @@ use serde_json::{Map, json};
 
 use crate::engine_bridge::{EngineBridge, OverviewRate, SubscriptionToken};
 
+use super::device_firmware::FirmwareCache;
 use super::i18n_glue::{I18N_STORE, default_locale, supported_locale};
 use super::wire::overview_json;
 
@@ -323,6 +324,7 @@ pub(super) async fn sleep_or_wake(
 // the NSH timer task drains it and posts callbacks on the engine thread.
 pub(crate) struct OverviewListeners {
     pub(super) bridge: EngineBridge,
+    pub(super) firmware: FirmwareCache,
     pub(super) listeners: BTreeMap<u64, (Callback<JsonValue>, SubscriptionToken)>,
     outbox: Arc<Mutex<Vec<(u64, JsonValue)>>>,
     pub(super) poll_running: bool,
@@ -337,11 +339,13 @@ pub(crate) struct OverviewListeners {
 impl OverviewListeners {
     pub(super) fn new(
         bridge: EngineBridge,
+        config: &ConfigStore,
         ui: Rc<RefCell<UiState>>,
         ui_listeners: Rc<RefCell<BTreeMap<u64, Callback<JsonValue>>>>,
     ) -> Self {
         Self {
             bridge,
+            firmware: FirmwareCache::load(config.directory()),
             listeners: BTreeMap::new(),
             outbox: Arc::default(),
             poll_running: false,
@@ -430,14 +434,19 @@ impl OverviewListeners {
     pub(super) fn poll(&mut self, immediate: bool) {
         self.sync_bvh_status();
         self.sync_steamvr_lifecycle();
+        let now = Instant::now();
         if let Some(engine) = self.bridge.engine() {
+            self.firmware.tick(
+                engine,
+                now,
+                self.last_steamvr_running || self.ui.borrow().bvh_recording,
+            );
             let attempt = engine.step_attempt_id();
             if self.ui.borrow().step_attempt_id != attempt {
                 self.ui.borrow_mut().step_attempt_id = attempt;
                 broadcast_ui_state(&self.ui.borrow(), &self.ui_listeners);
             }
         }
-        let now = Instant::now();
         let delivered = if immediate {
             self.bridge.poll_now(now)
         } else {

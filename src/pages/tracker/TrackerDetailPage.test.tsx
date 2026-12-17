@@ -28,6 +28,56 @@ test("a replacement detail feed clears failures and ignores late frames from the
   expect(stopped).toEqual(["foot", "hip"]);
 });
 
+test("Tracker details show the reported UF2 version only while available", async () => {
+  const app = await open("../../test/fixtures/manualMounting.tsx", {
+    width: 1280, height: 940, platform: "linux", host: {},
+  });
+  await app.waitFor("Firmware version");
+  expect(app.shows("Bootloader")).toBe(false);
+  expect(app.accessibility("id:firmware-refresh")).toBeNull();
+  await app.host.send("details", { bootloaderVersion: "0.11.0" });
+  await app.waitFor("UF2 0.11.0");
+  expect(app.shows("Bootloader")).toBe(true);
+  await app.host.send("details", { bootloaderVersion: "0.12.1" });
+  await app.waitFor("UF2 0.12.1");
+  await app.host.send("details", {});
+  await app.waitUntil(() => !app.shows("Bootloader"));
+  expect(app.shows("UF2 0.12.1")).toBe(false);
+});
+
+test("firmware details refresh only the selected device and retain its data until a reply", async () => {
+  const app = await open("../../test/fixtures/deviceFirmware.tsx", {
+    width: 1120, height: 920, platform: "linux", host: {},
+  });
+  for (const dongle of [false, true]) {
+    if (dongle) await app.host.send("dongle", true);
+    const target = dongle ? "promicro_nrf52840/nrf52840/receiver_cdc_usb" : "xiao_ble/nrf54l15/cpuapp/sense_ext_ant_spi_imu";
+    await app.waitFor(target);
+    expect(app.shows(dongle ? "UF2 0.11.0" : "MCUboot")).toBe(true);
+    expect(app.shows("12/17/2026 08:04:31")).toBe(true);
+    expect(app.shows("196608 B")).toBe(true);
+    expect(app.shows("0x00027000")).toBe(true);
+    const texts = app.texts();
+    expect(texts[texts.indexOf("Protocol Version") + 1]).toBe("2");
+    expect(texts[texts.indexOf("OTA protocol") + 1]).toBe("4");
+    const card = app.layout("id:device-hardware")!;
+    const board = app.layout("id:firmware-target")!;
+    expect(board.x).toBeGreaterThan(card.x);
+    expect(board.x + board.width).toBeLessThan(card.x + card.width);
+    if (!dongle) expect(board.height).toBeGreaterThan(20);
+
+    await app.press("label:Refresh firmware info");
+    await app.waitFor("Refreshing…");
+    expect(app.enabled("id:firmware-refresh")).toBe(false);
+    expect(app.shows("1.2.3")).toBe(true);
+    await app.host.send("result", dongle ? "success" : "failed");
+    await app.waitFor(dongle ? "Info refreshed" : "Refresh failed");
+    expect(app.enabled("id:firmware-refresh")).toBe(true);
+    expect(app.shows(dongle ? "1.2.4" : "1.2.3")).toBe(true);
+    expect(app.shows(target)).toBe(true);
+  }
+});
+
 test("Tracker details keep raw rotation, output rotation and position independent", async () => {
   const app = await open("../../test/fixtures/manualMounting.tsx", {
     width: 1280, height: 940, platform: "linux", host: {},

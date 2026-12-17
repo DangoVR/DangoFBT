@@ -376,6 +376,15 @@ tracker-settings-update-title = Laiteohjelmistoversio
 tracker-settings-current-version = Nykyinen
 tracker-settings-latest-version = Uusin
 tracker-settings-build-date = Koontipäivä
+tracker-settings-bootloader = Käynnistyslatain
+device-firmware-target = Kohdelevy
+device-firmware-size = Laiteohjelmiston koko
+device-firmware-ota = OTA-protokolla
+device-firmware-flash-base = Flash-muistin perusosoite
+device-firmware-refresh = Päivitä laiteohjelmiston tiedot
+device-firmware-pending = Päivitetään…
+device-firmware-success = Tiedot päivitetty
+device-firmware-failed = Tietojen päivitys epäonnistui
 
 ## Dongle settings
 dongle-infos-model = Malli

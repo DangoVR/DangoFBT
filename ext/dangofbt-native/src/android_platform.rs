@@ -511,6 +511,7 @@ fn request_usb_permission(device_name: &str) {
 
 struct UsbOtgHidTransport {
     handle: i32,
+    usb_ids: (u16, u16),
     serial: Option<String>,
     product: Option<String>,
     manufacturer: Option<String>,
@@ -549,6 +550,7 @@ impl UsbOtgHidTransport {
         };
         Ok(Self {
             handle,
+            usb_ids: (device.vid, device.pid),
             serial: device.serial.clone(),
             product: device.product.clone(),
             manufacturer: device.manufacturer.clone(),
@@ -644,6 +646,10 @@ impl HidDeviceTransport for UsbOtgHidTransport {
         } else {
             Ok(written as usize)
         }
+    }
+
+    fn usb_ids(&self) -> Option<(u16, u16)> {
+        Some(self.usb_ids)
     }
 
     fn serial_number(&self) -> Option<&str> {

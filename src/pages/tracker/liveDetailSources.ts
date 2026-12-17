@@ -1,5 +1,5 @@
 import { untracked } from "nsh";
-import { persistentTrackerId, trackerKeyId, type Bone, type DeviceMetadata, type EngineStore, type ProfileEpoch, type Stop, type TrackerKey, type TrackerSummary } from "../../store";
+import { persistentTrackerId, trackerKeyId, type Bone, type DeviceFirmware, type DeviceMetadata, type EngineStore, type ProfileEpoch, type Stop, type TrackerKey, type TrackerSummary } from "../../store";
 import type { ChartSample, DongleTelemetry, GapEvent, GapLane, TrackerTelemetry } from "../../store/telemetry";
 import type { DongleDetailSnapshot, DongleDetailSource } from "./DongleDetailPage";
 import type { TrackerDetailSnapshot, TrackerDetailSource } from "./TrackerDetailPage";
@@ -46,6 +46,7 @@ export interface LiveDetailAdapter {
   store: EngineStore;
   active?(): boolean;
   getDeviceMetadata(): unknown;
+  requestDeviceFirmware?(kind: "tracker" | "dongle", id: string, force: boolean): void;
   readTrackerImu?(key: TrackerKey, cursor: number, minIntervalMs: number): TrackerImuBatch;
   readTrackerRadio?(key: TrackerKey, cursor: number): TrackerRadioBatch;
   renameDongle(dongleId: string, name: string | null): void | Promise<void>;
@@ -77,15 +78,44 @@ function poll(update: () => void, intervalMs: number, active?: () => boolean): S
   return () => clearInterval(timer);
 }
 
-function detailFeed<K, S>(adapter: LiveDetailAdapter, snapshot: (key: K, metadata: DeviceMetadata) => S) {
+function firmwareFields(device?: DeviceFirmware): DeviceFirmware {
+  return {
+    firmwareVersion: device?.firmwareVersion?.trim() || undefined,
+    firmwareDate: device?.firmwareDate?.trim() || undefined,
+    buildTime: device?.buildTime?.trim() || undefined,
+    boardTarget: device?.boardTarget?.trim() || undefined,
+    bootloaderType: device?.bootloaderType?.trim() || undefined,
+    bootloaderVersion: device?.bootloaderVersion?.trim() || undefined,
+    firmwareSize: device?.firmwareSize ?? undefined,
+    otaProtocolVersion: device?.otaProtocolVersion ?? undefined,
+    flashBase: device?.flashBase?.trim() || undefined,
+    firmwareQueryState: device?.firmwareQueryState ?? undefined,
+    protocolVersion: device?.protocolVersion ?? undefined,
+  };
+}
+
+function detailFeed<K, S>(
+  adapter: LiveDetailAdapter,
+  request: (key: K, force: boolean) => void,
+  snapshot: (key: K, metadata: DeviceMetadata) => S,
+) {
   const subscribers = new Set<(metadata: DeviceMetadata) => void>();
   const readMetadata = () => adapter.getDeviceMetadata() as DeviceMetadata;
   return {
     onDetails(key: K, publish: (value: S) => void): Stop {
       const update = (metadata: DeviceMetadata) => publish(snapshot(key, metadata));
-      const stop = poll(() => update(readMetadata()), 1000, adapter.active);
+      const stop = poll(() => {
+        if (adapter.active && !adapter.active()) return;
+        request(key, false);
+        update(readMetadata());
+      }, 1000);
       subscribers.add(update);
       return () => { stop(); subscribers.delete(update); };
+    },
+    refreshFirmware(key: K) {
+      if (!subscribers.size || (adapter.active && !adapter.active())) return;
+      request(key, true);
+      this.refresh();
     },
     refresh() {
       if (!subscribers.size) return;
@@ -151,7 +181,13 @@ function percent(fraction: number | null | undefined): number | null {
 
 /** Samples the selected generation only. Missing readings break the line rather than drawing zeros. */
 export function createLiveTrackerDetailSource(adapter: LiveDetailAdapter): TrackerDetailSource<TrackerTelemetry> {
-  const feed = detailFeed<TrackerKey, TrackerDetailSnapshot>(adapter, (key, metadata) => {
+  const request = (key: TrackerKey, force: boolean) => {
+    const row = adapter.store.tracker(key);
+    if (row?.identity.kind !== "Persistent" || row.identity.hardwareId.kind !== "HidRadio") return;
+    const id = persistentTrackerId(row);
+    if (id) adapter.requestDeviceFirmware?.("tracker", id, force);
+  };
+  const feed = detailFeed<TrackerKey, TrackerDetailSnapshot>(adapter, request, (key, metadata) => {
     const row = adapter.store.tracker(key);
     if (!row) return {};
     const id = persistentTrackerId(row);
@@ -183,9 +219,7 @@ export function createLiveTrackerDetailSource(adapter: LiveDetailAdapter): Track
       mcu: saved?.mcu?.trim() || undefined,
       manufacturer: saved?.manufacturer?.trim() || undefined,
       model: saved?.model?.trim() || undefined,
-      firmwareVersion: saved?.firmwareVersion?.trim() || undefined,
-      firmwareDate: saved?.firmwareDate?.trim() || undefined,
-      protocolVersion: saved?.protocolVersion ?? undefined,
+      ...firmwareFields(saved),
       pairingId: saved?.pairingId ?? undefined,
       address: saved?.ipAddress?.trim() || undefined,
       macAddress: saved?.macAddress?.trim() || undefined,
@@ -199,6 +233,7 @@ export function createLiveTrackerDetailSource(adapter: LiveDetailAdapter): Track
   });
   return {
     onDetails: feed.onDetails,
+    refreshFirmware: adapter.requestDeviceFirmware ? (key) => feed.refreshFirmware(key) : undefined,
     onTelemetry(key, windowSec, publish) {
       const initialWindowSec = typeof windowSec === "function" ? untracked(windowSec) : windowSec;
       const imuSpan = Math.max(initialWindowSec, 60) * 1000;
@@ -420,7 +455,8 @@ export function sampleVisibleSeries(
 
 /** Receiver metrics and per-tracker multi-series radio + gap-event telemetry. */
 export function createLiveDongleDetailSource(adapter: LiveDetailAdapter): DongleDetailSource<DongleTelemetry> {
-  const feed = detailFeed<string, DongleDetailSnapshot>(adapter, (id, metadata) => {
+  const request = (id: string, force: boolean) => adapter.requestDeviceFirmware?.("dongle", id, force);
+  const feed = detailFeed<string, DongleDetailSnapshot>(adapter, request, (id, metadata) => {
     const { rows, rssiDbm, packetLoss, packetsLost, packetsReceived } = receiverLinks(adapter.store, id);
     const device = metadata.dongles[id];
     return {
@@ -429,8 +465,7 @@ export function createLiveDongleDetailSource(adapter: LiveDetailAdapter): Dongle
       board: device?.board?.trim() || undefined,
       manufacturer: device?.manufacturer?.trim() || undefined,
       model: device?.model?.trim() || undefined,
-      firmwareVersion: device?.firmwareVersion?.trim() || undefined,
-      firmwareDate: device?.firmwareDate?.trim() || undefined,
+      ...firmwareFields(device),
       hardwareRevision: device?.hardwareRevision?.trim() || undefined,
       rssiDbm, packetLoss, packetsLost, packetsReceived,
       pairedTrackers: rows.map((row) => {
@@ -446,6 +481,7 @@ export function createLiveDongleDetailSource(adapter: LiveDetailAdapter): Dongle
   });
   return {
     onDetails: feed.onDetails,
+    refreshFirmware: adapter.requestDeviceFirmware ? (key) => feed.refreshFirmware(key) : undefined,
     onTelemetry(id, windowSec, publish) {
       const readWindowSec = () => (typeof windowSec === "function" ? untracked(windowSec) : windowSec);
       const span = Math.max(readWindowSec() * 1000, DONGLE_HISTORY_MS);

@@ -667,6 +667,8 @@ export function App(props: AppProps) {
         store,
         active: () => windowVisible(),
         getDeviceMetadata: () => nativeHandle.session.getDeviceMetadata(),
+        requestDeviceFirmware: (kind: "tracker" | "dongle", id: string, force: boolean) =>
+          nativeHandle.session.requestDeviceFirmware(kind, id, force),
         readTrackerImu: (key: TrackerKey, cursor: number, minIntervalMs: number) =>
           nativeHandle.session.readTrackerImu(key.slot, key.generation, cursor, minIntervalMs) as ReturnType<
             NonNullable<import("./src/pages/tracker").LiveDetailAdapter["readTrackerImu"]>

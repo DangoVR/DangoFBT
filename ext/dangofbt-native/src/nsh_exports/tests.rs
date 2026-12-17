@@ -110,6 +110,18 @@ fn device_metadata_distinguishes_imu_models_and_adc_resistance() {
 }
 
 #[test]
+fn device_metadata_keeps_bootloader_and_application_versions_separate() {
+    let hardware = TrackerHardwareMeta {
+        firmware: "1.2.3".into(),
+        bootloader_version: Some([0, 11, 0]),
+        ..Default::default()
+    };
+    let metadata = tracker_metadata(None, Some(&hardware), None, None);
+    assert_eq!(metadata["firmwareVersion"], "1.2.3");
+    assert_eq!(metadata["bootloaderVersion"], "0.11.0");
+}
+
+#[test]
 fn device_metadata_distinguishes_unknown_codes_from_unreported_fields() {
     let hardware = TrackerHardwareMeta {
         board_type: 80,
@@ -123,6 +135,7 @@ fn device_metadata_distinguishes_unknown_codes_from_unreported_fields() {
     for missing in [
         "mcu",
         "firmwareVersion",
+        "bootloaderVersion",
         "protocolVersion",
         "pairingId",
         "customName",
@@ -472,10 +485,10 @@ fn serializes_tracker_statuses_and_initial_ui_state() {
     );
 }
 
-struct TestConfigDir(PathBuf);
+pub(super) struct TestConfigDir(pub(super) PathBuf);
 
 impl TestConfigDir {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let unique = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -637,6 +650,7 @@ fn active_engine_settings_profiles_and_devices_round_trip() {
                     mcu_type: 9,
                     firmware: "1.0.0".into(),
                     firmware_date: Some("2026-11-27".into()),
+                    bootloader_version: None,
                     protocol_version: Some(3),
                     pairing_id: Some(0),
                     custom_board: None,

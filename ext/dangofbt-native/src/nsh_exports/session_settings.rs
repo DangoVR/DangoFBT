@@ -61,6 +61,7 @@ impl DangoFbtEngineSession {
         discord.set_log_buffer(bridge.engine().map(|e| e.log_buffer()));
         let overview = Rc::new(RefCell::new(OverviewListeners::new(
             bridge,
+            &config,
             Rc::clone(&ui),
             Rc::clone(&ui_listeners),
         )));

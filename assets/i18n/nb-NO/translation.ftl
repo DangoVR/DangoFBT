@@ -376,6 +376,15 @@ tracker-settings-update-title = Fastvareversjon
 tracker-settings-current-version = Nåværende
 tracker-settings-latest-version = Nyeste
 tracker-settings-build-date = Byggedato
+tracker-settings-bootloader = Oppstartslaster
+device-firmware-target = Målkort
+device-firmware-size = Fastvarestørrelse
+device-firmware-ota = OTA-protokoll
+device-firmware-flash-base = Basisadresse for flashminne
+device-firmware-refresh = Oppdater fastvareinformasjon
+device-firmware-pending = Oppdaterer…
+device-firmware-success = Informasjon oppdatert
+device-firmware-failed = Oppdatering mislyktes
 
 ## Dongle settings
 dongle-infos-model = Modell

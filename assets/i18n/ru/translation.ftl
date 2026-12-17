@@ -377,6 +377,15 @@ tracker-settings-update-title = Версия прошивки
 tracker-settings-current-version = Текущая
 tracker-settings-latest-version = Последняя
 tracker-settings-build-date = Дата сборки
+tracker-settings-bootloader = Загрузчик
+device-firmware-target = Целевая плата
+device-firmware-size = Размер прошивки
+device-firmware-ota = Протокол OTA
+device-firmware-flash-base = Базовый адрес флеш-памяти
+device-firmware-refresh = Обновить сведения о прошивке
+device-firmware-pending = Обновление данных…
+device-firmware-success = Данные обновлены
+device-firmware-failed = Не удалось обновить данные
 
 ## Dongle settings
 dongle-infos-model = Модель

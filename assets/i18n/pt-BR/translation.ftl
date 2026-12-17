@@ -375,6 +375,15 @@ tracker-settings-update-title = Versão do firmware
 tracker-settings-current-version = Atual
 tracker-settings-latest-version = Último
 tracker-settings-build-date = Data da Compilação
+tracker-settings-bootloader = Bootloader
+device-firmware-target = Placa de destino
+device-firmware-size = Tamanho do firmware
+device-firmware-ota = Protocolo OTA
+device-firmware-flash-base = Endereço base da flash
+device-firmware-refresh = Atualizar informações do firmware
+device-firmware-pending = Atualizando…
+device-firmware-success = Informações atualizadas
+device-firmware-failed = Falha ao atualizar informações
 
 ## Dongle settings
 dongle-infos-model = Modelo

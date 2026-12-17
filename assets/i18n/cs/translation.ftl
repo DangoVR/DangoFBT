@@ -376,6 +376,15 @@ tracker-settings-update-title = Verze Firmwareu
 tracker-settings-current-version = Současný
 tracker-settings-latest-version = Nejnovější
 tracker-settings-build-date = Datum sestavení
+tracker-settings-bootloader = Bootloader
+device-firmware-target = Cílová deska
+device-firmware-size = Velikost firmwaru
+device-firmware-ota = Protokol OTA
+device-firmware-flash-base = Základní adresa flash
+device-firmware-refresh = Obnovit informace o firmwaru
+device-firmware-pending = Načítání…
+device-firmware-success = Informace obnoveny
+device-firmware-failed = Informace se nepodařilo obnovit
 
 ## Dongle settings
 dongle-infos-model = Model

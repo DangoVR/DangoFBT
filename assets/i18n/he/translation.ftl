@@ -376,6 +376,15 @@ tracker-settings-update-title = גרסת קושחה
 tracker-settings-current-version = נוכחית
 tracker-settings-latest-version = עדכנית
 tracker-settings-build-date = תאריך בנייה
+tracker-settings-bootloader = טוען האתחול
+device-firmware-target = לוח יעד
+device-firmware-size = גודל הקושחה
+device-firmware-ota = פרוטוקול OTA
+device-firmware-flash-base = כתובת בסיס בזיכרון הבזק
+device-firmware-refresh = רענון פרטי הקושחה
+device-firmware-pending = מתבצע רענון…
+device-firmware-success = הפרטים רועננו
+device-firmware-failed = הרענון נכשל
 
 ## Dongle settings
 dongle-infos-model = דגם

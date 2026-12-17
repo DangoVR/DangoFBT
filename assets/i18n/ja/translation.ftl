@@ -358,6 +358,15 @@ tracker-settings-update-title = ファームウェアバージョン
 tracker-settings-current-version = 現在のバージョン
 tracker-settings-latest-version = 最新バージョン
 tracker-settings-build-date = ビルド日
+tracker-settings-bootloader = ブートローダー
+device-firmware-target = ターゲットボード
+device-firmware-size = ファームウェアサイズ
+device-firmware-ota = OTA プロトコル
+device-firmware-flash-base = フラッシュ開始アドレス
+device-firmware-refresh = ファームウェア情報を再取得
+device-firmware-pending = 取得中…
+device-firmware-success = 情報を取得しました
+device-firmware-failed = 情報の取得に失敗しました
 
 ## Dongle settings
 dongle-infos-model = モデル

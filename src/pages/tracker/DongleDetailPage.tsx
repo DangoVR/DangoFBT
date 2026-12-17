@@ -1,7 +1,8 @@
 import { computed, Scroll, signal, Text, View } from "nsh";
 import { TrackerStatusBadge } from "../../components";
-import { formatCalendarDate, type DateFormatPreference } from "../../lib/dateFormat";
-import { trackerRoute, type AppRouter, type EngineStore, type Stop, type TrackerKey, type Translate } from "../../store";
+import type { DateFormatPreference } from "../../lib/dateFormat";
+import { trackerRoute, type AppRouter, type DeviceFirmware, type EngineStore, type Stop, type TrackerKey, type Translate } from "../../store";
+import { FirmwareDetails, HardwareHeader } from "./FirmwareDetails";
 import { Badge, Button, Card, CardDescription, CardTitle, Input } from "../../ui";
 import { detailAction, DetailMetric, measurement, observeDetail, percentage, trackerDisplayName, type DetailWindow, type DiagnosticSlot, type DiagnosticSlotProps } from "./detailState";
 
@@ -15,15 +16,13 @@ export interface PairedTracker {
   readonly packetLoss?: number;
 }
 
-export interface DongleDetailSnapshot {
+export interface DongleDetailSnapshot extends DeviceFirmware {
   readonly displayName?: string;
   readonly customName?: string | null;
   readonly manufacturer?: string;
   readonly model?: string;
   readonly board?: string;
   readonly hardwareRevision?: string;
-  readonly firmwareVersion?: string;
-  readonly firmwareDate?: string;
   readonly pairedTrackers?: readonly PairedTracker[];
   readonly rssiDbm?: number;
   /** Receiver-wide loss ratio (0–1), measured by the native receiver feed. */
@@ -35,6 +34,7 @@ export interface DongleDetailSnapshot {
 /** Native receiver capabilities that are not part of the overview stream. */
 export interface DongleDetailSource<T> {
   onDetails?: (id: string, publish: (snapshot: DongleDetailSnapshot) => void) => Stop;
+  refreshFirmware?: (id: string) => void;
   onTelemetry?: (id: string, windowSec: DetailWindow | (() => DetailWindow), publish: (frame: T) => void) => Stop;
   /** Null restores the default receiver name. */
   rename?: (id: string, name: string | null) => Promise<void>;
@@ -127,21 +127,18 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
                     {(message) => <Text class="text-destructive">{message()}</Text>}
                   </If>
                 </Card>
-                <Card>
-                  <CardTitle>{t("tracker-detail-hardware_radio")}</CardTitle>
-                  <View class="grid grid-cols-2 gap-x-3 gap-y-2">
+                <Card class="min-w-0" testID="device-hardware">
+                  <HardwareHeader
+                    t={t} state={props.source?.refreshFirmware ? details.value()?.firmwareQueryState : undefined}
+                    onRefresh={() => props.source?.refreshFirmware?.(props.id)}
+                  />
+                  <View class="grid min-w-0 grid-cols-1 gap-x-3 gap-y-2 sm:grid-cols-2">
                     <DetailMetric label={t("tracker-infos-hardware_identifier")} value={entry().id} />
                     <DetailMetric label={t("tracker-infos-manufacturer")} value={details.value()?.manufacturer} />
                     <DetailMetric label={t("dongle-infos-model")} value={details.value()?.model} />
                     <DetailMetric label={t("tracker-infos-board_type")} value={details.value()?.board} />
                     <DetailMetric label={t("dongle-infos-hardware_revision")} value={details.value()?.hardwareRevision} />
-                    <DetailMetric label={t("dongle-settings-update-title")} value={details.value()?.firmwareVersion} />
-                    <DetailMetric
-                      label={t("tracker-settings-build-date")}
-                      value={details.value()?.firmwareDate
-                        ? formatCalendarDate(details.value()!.firmwareDate!, props.dateFormat?.() ?? "auto", props.store.locale())
-                        : undefined}
-                    />
+                    <FirmwareDetails device={details.value()} kind="dongle" store={props.store} dateFormat={props.dateFormat} />
                     <DetailMetric label={t("tracker-detail-rssi")} value={measurement(details.value()?.rssiDbm, " dBm")} />
                     <DetailMetric label={t("tracker-infos-packet_loss")} value={percentage(details.value()?.packetLoss, 1)} />
                     <DetailMetric label={t("tracker-infos-packets_lost")} value={details.value()?.packetsLost} />

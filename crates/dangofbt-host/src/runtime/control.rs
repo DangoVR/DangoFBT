@@ -70,6 +70,7 @@ pub(super) struct EngineShared {
     pub(super) vrc_osc: bridges::VrchatOscSharedState,
     pub(super) vmc: bridges::VmcSharedState,
     pub(super) firmware: FirmwareManager,
+    pub(super) hid_firmware: crate::hid_receiver::FirmwareRoutes,
     pub(super) bvh_status: Arc<Mutex<BvhRecordingStatus>>,
     pub(super) bindings_provider_health:
         Arc<std::sync::RwLock<crate::bindings_provider::BindingsProviderHealth>>,

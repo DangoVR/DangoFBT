@@ -2,7 +2,7 @@ import { cleanup, host, mount, signal, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { NativeI18n } from "dangofbt-native";
 import { ManualMountingPage, type ManualMountingUpdate } from "../../pages/calibration/ManualMountingPage";
-import { TrackerDetailPage } from "../../pages/tracker/TrackerDetailPage";
+import { TrackerDetailPage, type TrackerDetailSnapshot, type TrackerDetailSource } from "../../pages/tracker/TrackerDetailPage";
 import { createEngineStore, createRouter, type TrackerSummary } from "../../store";
 
 function ManualFixture() {
@@ -40,10 +40,13 @@ function ManualFixture() {
     store.applyDelta({ initial: false, profileEpoch: 7, updatedTrackers: [foot], removedTrackers: [] });
   });
   host.on("wizard", () => wizard.set(true));
+  const source: TrackerDetailSource<never> = {
+    onDetails: (_, publish) => host.on("details", (data) => publish(data as TrackerDetailSnapshot)),
+  };
   return (
     <View class="flex-1 bg-background">
       <If when={wizard()} else={
-        <TrackerDetailPage store={store} router={router} trackerKey={foot.key} mounting={mounting} charts={() => <View />} />
+        <TrackerDetailPage store={store} router={router} trackerKey={foot.key} source={source} mounting={mounting} charts={() => <View />} />
       }>
         <ManualMountingPage store={store} router={router} mountingYawDeg={mounting.mountingYawDeg} onSetMountingYaw={mounting.onSetMountingYaw} />
       </If>

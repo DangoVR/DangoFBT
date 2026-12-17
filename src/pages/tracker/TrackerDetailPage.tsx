@@ -1,8 +1,9 @@
 import { computed, linkedSignal, Scroll, signal, Text, View, type JSX } from "nsh";
 import { TrackerStatusBadge } from "../../components";
 import { MountingEditor, type ManualMountingPageProps } from "../calibration";
-import { formatCalendarDate, type DateFormatPreference } from "../../lib/dateFormat";
-import { trackerKeyId, type AppRouter, type Bone, type EngineStore, type ProfileEpoch, type Stop, type TrackerKey, type Translate } from "../../store";
+import type { DateFormatPreference } from "../../lib/dateFormat";
+import { trackerKeyId, type AppRouter, type Bone, type DeviceFirmware, type EngineStore, type ProfileEpoch, type Stop, type TrackerKey, type Translate } from "../../store";
+import { FirmwareDetails, HardwareHeader } from "./FirmwareDetails";
 import { AlertDialog, Badge, Button, Card, CardDescription, CardTitle, Icon, Input, NumberInput, Select, Switch } from "../../ui";
 import {
   conflictsOnBone,
@@ -31,7 +32,7 @@ function formatDriftRate(
   return `${sign}${rate.toFixed(2)} °/min${stab}`;
 }
 
-export interface TrackerDetailSnapshot {
+export interface TrackerDetailSnapshot extends DeviceFirmware {
   readonly displayName?: string;
   readonly customName?: string | null;
   readonly manufacturer?: string;
@@ -39,11 +40,8 @@ export interface TrackerDetailSnapshot {
   readonly board?: string;
   readonly imu?: string;
   readonly mcu?: string;
-  readonly firmwareVersion?: string;
-  readonly firmwareDate?: string;
   readonly address?: string;
   readonly macAddress?: string;
-  readonly protocolVersion?: number;
   readonly pairingId?: number;
   readonly packetsLost?: number;
   readonly packetsReceived?: number;
@@ -62,6 +60,7 @@ export interface TrackerDetailSnapshot {
 /** Native tracker capabilities that are not part of the overview stream. */
 export interface TrackerDetailSource<T> {
   onDetails?: (key: TrackerKey, publish: (snapshot: TrackerDetailSnapshot) => void) => Stop;
+  refreshFirmware?: (key: TrackerKey) => void;
   onTelemetry?: (key: TrackerKey, windowSec: DetailWindow | (() => DetailWindow), publish: (frame: T) => void) => Stop;
   /** Null restores the default tracker name. */
   rename?: (key: TrackerKey, name: string | null) => Promise<void>;
@@ -357,7 +356,10 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
               </View>
               <View class="flex-col gap-4 lg:flex-row lg:items-start">
                 <View class="w-full shrink-0 gap-3 lg:w-80">
-                  <Card class="gap-2">
+                  <Card class="min-w-0 gap-2" testID="device-hardware">
+                    <If when={props.source?.refreshFirmware && details.value()?.firmwareQueryState}>
+                      <HardwareHeader t={t} state={details.value()?.firmwareQueryState} onRefresh={() => props.source?.refreshFirmware?.(props.trackerKey)} />
+                    </If>
                     <View class="gap-1">
                       <DetailMetric label={t("tracker-infos-manufacturer")} value={details.value()?.manufacturer} />
                       <DetailMetric label={t("tracker-infos-display_name")} value={details.value()?.displayName} />
@@ -369,14 +371,7 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                       <DetailMetric label={t("tracker-infos-board_type")} value={details.value()?.board} />
                       <DetailMetric label={t("tracker-detail-mcu")} value={details.value()?.mcu} />
                       <DetailMetric label={t("tracker-infos-magnetometer")} value={magnetometerStatus()} />
-                      <DetailMetric label={t("tracker-settings-update-title")} value={details.value()?.firmwareVersion} />
-                      <DetailMetric
-                        label={t("tracker-settings-build-date")}
-                        value={details.value()?.firmwareDate
-                          ? formatCalendarDate(details.value()!.firmwareDate!, props.dateFormat?.() ?? "auto", props.store.locale())
-                          : undefined}
-                      />
-                      <DetailMetric label={t("tracker-infos-network_version")} value={details.value()?.protocolVersion} />
+                      <FirmwareDetails device={details.value()} kind="tracker" store={props.store} dateFormat={props.dateFormat} />
                       <DetailMetric
                         label={t("tracker-infos-pairing_id")}
                         value={details.value()?.pairingId != null ? `#${details.value()!.pairingId}` : undefined}

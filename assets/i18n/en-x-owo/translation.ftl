@@ -378,6 +378,15 @@ tracker-settings-update-title = Fiwmwawe vewsion
 tracker-settings-current-version = Cuwwent
 tracker-settings-latest-version = Watest
 tracker-settings-build-date = Buiwd Date
+tracker-settings-bootloader = Bootwoadew
+device-firmware-target = Boawd tawget
+device-firmware-size = Fiwmwawe size
+device-firmware-ota = OTA pwotocow
+device-firmware-flash-base = Fwash base addwess
+device-firmware-refresh = Wefwesh fiwmwawe info
+device-firmware-pending = Wefweshing…
+device-firmware-success = Info wefweshed
+device-firmware-failed = Wefwesh faiwed
 
 ## Dongle settings
 dongle-infos-model = Modew

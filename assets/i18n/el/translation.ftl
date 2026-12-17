@@ -376,6 +376,15 @@ tracker-settings-update-title = Έκδοση υλικολογισμικού
 tracker-settings-current-version = Τρέχουσα
 tracker-settings-latest-version = Τελευταία
 tracker-settings-build-date = Ημερομηνία δόμησης
+tracker-settings-bootloader = Bootloader
+device-firmware-target = Πλακέτα προορισμού
+device-firmware-size = Μέγεθος υλικολογισμικού
+device-firmware-ota = Πρωτόκολλο OTA
+device-firmware-flash-base = Διεύθυνση βάσης flash
+device-firmware-refresh = Ανανέωση πληροφοριών υλικολογισμικού
+device-firmware-pending = Ανανέωση…
+device-firmware-success = Οι πληροφορίες ανανεώθηκαν
+device-firmware-failed = Αποτυχία ανανέωσης
 
 ## Dongle settings
 dongle-infos-model = Μοντέλο

@@ -936,6 +936,23 @@ impl EngineHandle {
             .clone()
     }
 
+    /// Whether this USB serial has a live SlimeNRF v2 receiver session.
+    #[must_use]
+    pub fn supports_hid_firmware(&self, dongle: &str) -> bool {
+        self.inner.hid_firmware.supports(dongle)
+    }
+
+    /// Queries the receiver itself or a paired tracker (slot and display-order address).
+    /// Missing or full routes return `None`; errors and timeouts disconnect the reply.
+    #[must_use]
+    pub fn query_hid_firmware(
+        &self,
+        dongle: &str,
+        tracker: Option<(u8, [u8; 6])>,
+    ) -> Option<mpsc::Receiver<dangofbt_protocol::hid::FirmwareInfo>> {
+        self.inner.hid_firmware.query(dongle, tracker)
+    }
+
     /// Returns the shared firmware staging and OTA upload manager.
     #[must_use]
     pub fn firmware(&self) -> &FirmwareManager {

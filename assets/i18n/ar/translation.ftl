@@ -375,6 +375,15 @@ tracker-settings-update-title = إصدار البرنامج الثابت
 tracker-settings-current-version = الحالي
 tracker-settings-latest-version = الأحدث
 tracker-settings-build-date = تاريخ البناء
+tracker-settings-bootloader = محمّل الإقلاع
+device-firmware-target = اللوحة المستهدفة
+device-firmware-size = حجم البرنامج الثابت
+device-firmware-ota = بروتوكول OTA
+device-firmware-flash-base = عنوان أساس ذاكرة الفلاش
+device-firmware-refresh = تحديث معلومات البرنامج الثابت
+device-firmware-pending = جارٍ التحديث…
+device-firmware-success = تم تحديث المعلومات
+device-firmware-failed = تعذّر تحديث المعلومات
 
 ## Dongle settings
 dongle-infos-model = الطراز

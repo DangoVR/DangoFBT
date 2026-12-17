@@ -744,6 +744,8 @@ pub(super) fn tracker_metadata(
         "model": hw.and_then(|h| h.model.as_deref()).filter(|s| !s.is_empty()),
         "firmwareVersion": hw.map(|h| h.firmware.as_ref()).filter(|s| !s.is_empty()),
         "firmwareDate": hw.and_then(|h| h.firmware_date.as_deref()),
+        "bootloaderVersion": hw.and_then(|h| h.bootloader_version)
+            .map(|[major, minor, patch]| format!("{major}.{minor}.{patch}")),
         "protocolVersion": hw.and_then(|h| h.protocol_version),
         "pairingId": hw.and_then(|h| h.pairing_id),
         "ipAddress": ip_address,

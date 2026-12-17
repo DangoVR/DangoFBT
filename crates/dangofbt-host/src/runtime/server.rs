@@ -419,6 +419,7 @@ impl RunningServer {
                 vrc_osc: bridges::VrchatOscSharedState::default(),
                 vmc: bridges::VmcSharedState::default(),
                 firmware: FirmwareManager::default(),
+                hid_firmware: Default::default(),
                 bvh_status: Arc::new(Mutex::new(BvhRecordingStatus::default())),
                 bindings_provider_health: Arc::new(std::sync::RwLock::new(
                     crate::bindings_provider::BindingsProviderHealth::default(),

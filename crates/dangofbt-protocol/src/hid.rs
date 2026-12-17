@@ -15,6 +15,9 @@ use dangofbt_domain::{
 
 use crate::{DecodeError, tracker_axes};
 
+mod firmware_info;
+pub use firmware_info::{FirmwareInfo, FirmwareInfoAssembler, RECEIVER_OTA_ID};
+
 pub const HID_REPORT_SIZE: usize = 64;
 pub const SLIME_HID_SERVER_HELLO: [u8; 5] = [0, 204, 3, 1, 0];
 pub const RCV_HID_TYPE_CMD: u8 = 254;
@@ -48,6 +51,9 @@ pub enum HidProtocolVersion {
 pub enum Command {
     ServerHello,
     SendTrackersList,
+    QueryFirmwareInfo {
+        target: u8,
+    },
     ClearPairing {
         tracker: Option<u8>,
     },
@@ -106,6 +112,7 @@ impl Command {
         match self {
             Self::ServerHello => bytes[..5].copy_from_slice(&SLIME_HID_SERVER_HELLO),
             Self::SendTrackersList => bytes[1] = 207,
+            Self::QueryFirmwareInfo { target } => bytes[1..3].copy_from_slice(&[0xF0, target]),
             Self::ClearPairing { tracker } => {
                 bytes[1] = 206;
                 bytes[2] = tracker.unwrap_or(ALL_TRACKERS);
@@ -227,6 +234,7 @@ pub struct LegacyAction {
 pub enum TrackerData<'a> {
     LegacyRegister {
         address: [u8; 6],
+        bootloader_version: Option<[u8; 3]>,
     },
     LegacyInfo {
         tracker: TrackerInfo,
@@ -573,6 +581,7 @@ fn legacy_data(raw: &[u8]) -> Option<TrackerData<'_>> {
         },
         255 => TrackerData::LegacyRegister {
             address: std::array::from_fn(|index| raw[7 - index]),
+            bootloader_version: firmware_info::uf2_version(&raw[8..12]),
         },
         _ => return None,
     })
@@ -850,6 +859,7 @@ impl PacketLossWindow {
 #[derive(Debug, Default)]
 struct TrackerSlot {
     hardware_id: Option<HardwareId>,
+    bootloader_version: Option<[u8; 3]>,
     info: Option<TrackerInfo>,
     protocol: Option<u8>,
     custom_board: Option<Box<str>>,
@@ -919,6 +929,7 @@ impl TrackerSlot {
                     ((1..=12).contains(&month) && (1..=31).contains(&day))
                         .then(|| format!("{year:04}-{month:02}-{day:02}").into_boxed_str())
                 }),
+                bootloader_version: self.bootloader_version,
                 protocol_version: self.protocol.map(u32::from).or(fallback_proto),
                 pairing_id: u8::try_from(channel.channel.0).ok(),
                 intended_role: Bone::from_solarxr_body_part_id(self.sensor.default_body_position),
@@ -953,6 +964,7 @@ impl SlimeHidDecoder {
     pub const fn new(session: SessionId) -> Self {
         const SLOT: TrackerSlot = TrackerSlot {
             hardware_id: None,
+            bootloader_version: None,
             info: None,
             protocol: None,
             custom_board: None,
@@ -997,6 +1009,15 @@ impl SlimeHidDecoder {
     #[must_use]
     pub const fn version(&self) -> HidProtocolVersion {
         self.version
+    }
+
+    #[must_use]
+    pub fn legacy_tracker_address(&self, slot: u8) -> Option<[u8; 6]> {
+        let slot = &self.slots[usize::from(slot)];
+        match slot.hardware_id {
+            Some(HardwareId::Legacy(address)) if slot.registered => Some(address),
+            _ => None,
+        }
     }
 
     /// Emits the session opening, metadata, and samples without a report-sized allocation.
@@ -1186,8 +1207,14 @@ impl SlimeHidDecoder {
         let mut registration_changed = false;
         let mut status_update: Option<TrackerStatus> = None;
         match data {
-            TrackerData::LegacyRegister { address } => {
-                registration_changed = slot.attach(HardwareId::Legacy(address)) && slot.seen_data;
+            TrackerData::LegacyRegister {
+                address,
+                bootloader_version,
+            } => {
+                let attached = slot.attach(HardwareId::Legacy(address));
+                registration_changed =
+                    slot.seen_data && (attached || slot.bootloader_version != bootloader_version);
+                slot.bootloader_version = bootloader_version;
             }
             TrackerData::LegacyInfo {
                 tracker,
@@ -1720,6 +1747,84 @@ mod tests {
     }
 
     #[test]
+    fn legacy_register_decodes_only_tagged_nonzero_bootloader_versions() {
+        let mut packet = [255, 2, 1, 2, 3, 4, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0];
+        for (extension, expected) in [
+            ([0; 4], None),
+            ([0xB0, 1, 2, 3], None),
+            ([0xB1, 0, 0, 0], None),
+            ([0xB1, 0, 11, 0], Some([0, 11, 0])),
+            ([0xB1, 1, 2, 3], Some([1, 2, 3])),
+        ] {
+            packet[8..12].copy_from_slice(&extension);
+            assert_eq!(
+                legacy_data(&packet),
+                Some(TrackerData::LegacyRegister {
+                    address: [6, 5, 4, 3, 2, 1],
+                    bootloader_version: expected,
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_bootloader_updates_register_only_active_slots_and_reset_on_replacement() {
+        let mut codec = decoder();
+        let mut registrations = |packet: &[u8]| {
+            let mut versions = Vec::new();
+            codec
+                .decode_report_bytes(packet, CaptureTime(MonoTime::ZERO), |event| {
+                    if let IngressEvent::TrackerRegistered { meta, .. } = event {
+                        versions.push((meta.pairing_id, meta.bootloader_version));
+                    }
+                })
+                .unwrap();
+            versions
+        };
+        let mut address = [255, 2, 1, 2, 3, 4, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0];
+        let mut status = [0; LEGACY_PACKET_SIZE];
+        status[..3].copy_from_slice(&[3, 2, 1]);
+
+        assert!(registrations(&address).is_empty());
+        address[8..12].copy_from_slice(&[0xB1, 0, 11, 0]);
+        assert!(registrations(&address).is_empty());
+        assert_eq!(registrations(&status), [(Some(2), Some([0, 11, 0]))]);
+        assert!(registrations(&address).is_empty());
+
+        address[8..12].fill(0);
+        assert_eq!(registrations(&address), [(Some(2), None)]);
+        assert!(registrations(&address).is_empty());
+        address[8..12].copy_from_slice(&[0xB1, 0, 12, 0]);
+        assert_eq!(registrations(&address), [(Some(2), Some([0, 12, 0]))]);
+        address[11] = 1;
+        assert_eq!(registrations(&address), [(Some(2), Some([0, 12, 1]))]);
+
+        address[2] = 7;
+        address[8..12].fill(0);
+        assert!(registrations(&address).is_empty());
+        assert_eq!(registrations(&status), [(Some(2), None)]);
+    }
+
+    #[test]
+    fn legacy_bootloader_is_per_slot_when_addresses_arrive_after_info() {
+        let mut codec = decoder();
+        let mut report = [0; HID_REPORT_SIZE];
+        report[1] = 2;
+        report[17] = 3;
+        report[32..44].copy_from_slice(&[255, 2, 1, 2, 3, 4, 5, 6, 0xB1, 0, 11, 0]);
+        report[48..56].copy_from_slice(&[255, 3, 7, 8, 9, 10, 11, 12]);
+        let mut versions = Vec::new();
+        codec
+            .decode_report(&report, CaptureTime(MonoTime::ZERO), |event| {
+                if let IngressEvent::TrackerRegistered { meta, .. } = event {
+                    versions.push((meta.pairing_id, meta.bootloader_version));
+                }
+            })
+            .unwrap();
+        assert_eq!(versions, [(Some(2), Some([0, 11, 0])), (Some(3), None)]);
+    }
+
+    #[test]
     fn legacy_register_alone_does_not_register_until_data_packet_arrives() {
         let mut codec = decoder();
         let at = CaptureTime(MonoTime::from_elapsed(Duration::from_secs(1)));
@@ -1733,6 +1838,7 @@ mod tests {
         codec
             .decode_report(&reg_only, at, |event| events.push(event))
             .unwrap();
+        assert_eq!(codec.legacy_tracker_address(2), None);
         assert!(
             !events
                 .iter()
@@ -1753,6 +1859,13 @@ mod tests {
         codec
             .decode_report(&status_report, at, |event| events.push(event))
             .unwrap();
+        assert_eq!(
+            codec.legacy_tracker_address(2),
+            Some([0x3B, 0x61, 0x60, 0x3E, 0x43, 0x67])
+        );
+        reg_only[2] = 1;
+        codec.decode_report(&reg_only, at, |_| {}).unwrap();
+        assert_eq!(codec.legacy_tracker_address(2), None);
 
         let reg_pos = events
             .iter()

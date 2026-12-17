@@ -1,5 +1,6 @@
 //! NSH modules and classes exported to TSX by `dangofbt-native`.
 
+mod device_firmware;
 mod formatters;
 #[cfg(any(windows, target_os = "linux", test))]
 pub(crate) mod guidance;
@@ -833,6 +834,11 @@ impl DangoFbtEngineSession {
     /// Returns persistent preferences and the latest hardware reports, including unsaved devices.
     pub fn get_device_metadata(&self) -> JsonValue {
         self.get_device_metadata_impl()
+    }
+
+    /// Requests one SlimeNRF report. Manual refresh bypasses the cached result.
+    pub fn request_device_firmware(&self, kind: String, id: String, force: bool) {
+        self.request_device_firmware_impl(&kind, id, force);
     }
 
     /// Sets a persistent tracker-specific magnetometer preference.

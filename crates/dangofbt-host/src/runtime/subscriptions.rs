@@ -262,6 +262,10 @@ impl EngineHandle {
 }
 
 impl IngressPort {
+    pub(crate) fn hid_firmware(&self) -> &crate::hid_receiver::FirmwareRoutes {
+        &self.inner.hid_firmware
+    }
+
     pub(crate) fn with_origin(&self, origin: TransportOrigin) -> Self {
         Self {
             inner: Arc::clone(&self.inner),

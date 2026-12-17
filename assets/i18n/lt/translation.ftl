@@ -377,6 +377,15 @@ tracker-settings-update-title = Programinės įrangos versija
 tracker-settings-current-version = Dabartinė
 tracker-settings-latest-version = Naujausia
 tracker-settings-build-date = Sukūrimo data
+tracker-settings-bootloader = Paleidyklė
+device-firmware-target = Tikslinė plokštė
+device-firmware-size = Programinės aparatinės įrangos dydis
+device-firmware-ota = OTA protokolas
+device-firmware-flash-base = Atmintinės bazinis adresas
+device-firmware-refresh = Atnaujinti programinės aparatinės įrangos duomenis
+device-firmware-pending = Atnaujinama…
+device-firmware-success = Duomenys atnaujinti
+device-firmware-failed = Nepavyko atnaujinti duomenų
 
 ## Dongle settings
 dongle-infos-model = Modelis

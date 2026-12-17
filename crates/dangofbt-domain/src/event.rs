@@ -105,6 +105,7 @@ pub struct TrackerHardwareMeta {
     pub model: Option<Box<str>>,
     pub firmware: Box<str>,
     pub firmware_date: Option<Box<str>>,
+    pub bootloader_version: Option<[u8; 3]>,
     pub protocol_version: Option<u32>,
     pub pairing_id: Option<u8>,
     pub intended_role: Option<Bone>,

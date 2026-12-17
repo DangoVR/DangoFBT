@@ -12,6 +12,9 @@ use dangofbt_protocol::hid::{
 
 use crate::{IngressError, IngressPort, RunningServer};
 
+mod firmware;
+pub(crate) use firmware::FirmwareRoutes;
+
 /// Number of consecutive empty reads before the receiver must be reopened.
 pub const REOPEN_EMPTY_READ_THRESHOLD: u8 = 30;
 const READ_TIMEOUT: Duration = Duration::from_millis(100);
@@ -225,6 +228,11 @@ pub trait HidDeviceTransport {
     /// Returns a transport error if the report cannot be written.
     fn write_report(&mut self, buf: &[u8]) -> io::Result<usize>;
 
+    /// USB vendor and product IDs, when available.
+    fn usb_ids(&self) -> Option<(u16, u16)> {
+        None
+    }
+
     /// Returns the USB serial number, when available.
     fn serial_number(&self) -> Option<&str>;
 
@@ -367,6 +375,7 @@ impl HidReceiverLoop {
         let mut buf = [0; HID_REPORT_SIZE];
         let mut empty_reads: u8 = 0;
         let mut events_client = LegacyEventsClient::new();
+        let mut firmware: Option<firmware::Client<'_>> = None;
         while !should_stop() {
             let len = match device.read_report(&mut buf, READ_TIMEOUT) {
                 Ok(len) => len,
@@ -389,7 +398,11 @@ impl HidReceiverLoop {
                 {
                     return Ok(HidReceiverExit::Reopen);
                 }
-                events_client.tick(device, self.legacy_ingress.now().0)?;
+                let now = self.legacy_ingress.now().0;
+                events_client.tick(device, now)?;
+                if let (Some(client), Some((decoder, _))) = (&mut firmware, &*session) {
+                    client.poll(device, decoder, &[], now);
+                }
                 continue;
             }
             let captured_at = self.legacy_ingress.now();
@@ -417,6 +430,9 @@ impl HidReceiverLoop {
                     send_command(device, Command::SendTrackersList)?;
                 } else {
                     if let Some(serial) = device.serial_number() {
+                        if device.usb_ids() == Some((0x1209, 0x7690)) && !serial.is_empty() {
+                            firmware = ingress.hid_firmware().register(serial);
+                        }
                         ingress.push_lifecycle(IngressEvent::DongleAttached {
                             session: id,
                             dongle: DongleId(serial.into()),
@@ -465,6 +481,9 @@ impl HidReceiverLoop {
                 events_client.on_ack(device, ack, captured_at.0)?;
             }
             events_client.tick(device, captured_at.0)?;
+            if let Some(client) = &mut firmware {
+                client.poll(device, decoder, report, captured_at.0);
+            }
         }
         events_client.unsubscribe_best_effort(device);
         Ok(HidReceiverExit::Stopped)
@@ -515,6 +534,10 @@ mod tests {
         fn write_report(&mut self, buf: &[u8]) -> io::Result<usize> {
             self.writes.push(buf.to_vec());
             Ok(buf.len())
+        }
+
+        fn usb_ids(&self) -> Option<(u16, u16)> {
+            Some((0x1209, 0x7690))
         }
 
         fn serial_number(&self) -> Option<&str> {
@@ -616,6 +639,126 @@ mod tests {
     }
 
     #[test]
+    fn firmware_queries_share_the_legacy_stream_and_close_with_it() {
+        const SERIAL: &str = "test-receiver";
+        const TRACKER: Option<(u8, [u8; 6])> = Some((3, [6, 5, 4, 3, 2, 1]));
+        let (_dir, server) = test_server("firmware");
+        let engine = server.handle();
+        let runtime = HidReceiverLoop::new(&server);
+        let mut writes = Vec::new();
+        let mut tracker = None;
+        let mut receiver = None;
+        let step = std::cell::Cell::new(0);
+        let device = MockDevice {
+            writes: &mut writes,
+            read: |buf: &mut [u8; HID_REPORT_SIZE]| {
+                buf.fill(0);
+                step.set(step.get() + 1);
+                match step.get() {
+                    1 => {
+                        buf[..8].copy_from_slice(&[255, 3, 1, 2, 3, 4, 5, 6]);
+                        buf[16..18].copy_from_slice(&[3, 3]);
+                        Ok(32)
+                    }
+                    2 => {
+                        assert!(engine.supports_hid_firmware(SERIAL));
+                        assert!(engine.query_hid_firmware("other", None).is_none());
+                        tracker = engine.query_hid_firmware(SERIAL, TRACKER);
+                        assert!(engine.query_hid_firmware(SERIAL, TRACKER).is_none());
+                        receiver = engine.query_hid_firmware(SERIAL, None);
+                        Ok(0)
+                    }
+                    3 => {
+                        buf[..16].copy_from_slice(&[
+                            0xf1, 3, 0, 1, 4, 9, 8, 0x5d, 0xbf, 0x7d, 0x45, 0x23, 5, 0, 1, 1,
+                        ]);
+                        buf[16..32].copy_from_slice(b"\xf1\x03\x01xiao_ble/nrf5");
+                        buf[32..39].copy_from_slice(b"\xf1\x03\x022840");
+                        buf[48..50].copy_from_slice(&[1, 3]);
+                        buf[56..58].copy_from_slice(&[255, 127]);
+                        Ok(64)
+                    }
+                    4 => {
+                        buf[..3].copy_from_slice(&[0xf1, 3, 3]);
+                        buf[16..19].copy_from_slice(&[0xf1, 3, 4]);
+                        buf[29..31].copy_from_slice(&[0x27, 0x96]);
+                        buf[32..39].copy_from_slice(&[0xf1, 3, 5, 0xb1, 0, 11, 1]);
+                        Ok(48)
+                    }
+                    _ => unreachable!(),
+                }
+            },
+        };
+        runtime.run(device, || step.get() == 4).unwrap();
+        let info = tracker.unwrap().try_recv().unwrap();
+        assert_eq!(info.board_target, "xiao_ble/nrf52840");
+        assert_eq!(info.bootloader_version, Some([0, 11, 1]));
+        assert!(matches!(
+            receiver.unwrap().try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Disconnected)
+        ));
+        assert!(!engine.supports_hid_firmware(SERIAL));
+        assert_eq!(writes.len(), 4);
+        assert_eq!(&writes[2][..3], &[0, 0xf0, 3]);
+        assert_eq!(&writes[3][..3], &[0, 0xf0, 0xfe]);
+    }
+
+    #[test]
+    fn firmware_queries_reject_changed_slots_and_active_ota() {
+        let (_dir, server) = test_server("firmware-guard");
+        let engine = server.handle();
+        let runtime = HidReceiverLoop::new(&server);
+        let mut writes = Vec::new();
+        let mut replies = Vec::new();
+        let step = std::cell::Cell::new(0);
+        let device = MockDevice {
+            writes: &mut writes,
+            read: |buf: &mut [u8; HID_REPORT_SIZE]| {
+                let query = |tracker| engine.query_hid_firmware("test-receiver", tracker).unwrap();
+                step.set(step.get() + 1);
+                buf.fill(0);
+                match step.get() {
+                    1 => {
+                        buf[..8].copy_from_slice(&[255, 3, 1, 2, 3, 4, 5, 6]);
+                        buf[16..18].copy_from_slice(&[3, 3]);
+                        Ok(32)
+                    }
+                    2 => {
+                        replies.push(query(Some((3, [9; 6]))));
+                        Ok(0)
+                    }
+                    3 => {
+                        replies.push(query(Some((3, [6, 5, 4, 3, 2, 1]))));
+                        Ok(0)
+                    }
+                    4 => {
+                        buf[..8].copy_from_slice(&[255, 3, 2, 2, 3, 4, 5, 6]);
+                        Ok(16)
+                    }
+                    5 => {
+                        replies.push(query(None));
+                        buf[..3].copy_from_slice(&[0xf4, 3, 2]);
+                        Ok(16)
+                    }
+                    6 => {
+                        for reply in &replies {
+                            assert!(matches!(
+                                reply.try_recv(),
+                                Err(std::sync::mpsc::TryRecvError::Disconnected)
+                            ));
+                        }
+                        Ok(0)
+                    }
+                    _ => unreachable!(),
+                }
+            },
+        };
+        runtime.run(device, || step.get() == 6).unwrap();
+        assert_eq!(writes.len(), 3);
+        assert_eq!(&writes[2][..3], &[0, 0xf0, 3]);
+    }
+
+    #[test]
     fn decodes_legacy_and_v3_reports_and_closes_each_ingress_session() {
         let (_dir, server) = test_server("reports");
         let runtime = HidReceiverLoop::new(&server);
@@ -648,6 +791,9 @@ mod tests {
             let device = MockDevice {
                 writes: &mut writes,
                 read: |buf: &mut [u8; HID_REPORT_SIZE]| {
+                    if next.get() != 0 && reports[0][1] == 205 {
+                        assert!(!server.handle().supports_hid_firmware("test-receiver"));
+                    }
                     let report = reports[next.get()];
                     next.set(next.get() + 1);
                     buf[..report.len()].copy_from_slice(report);

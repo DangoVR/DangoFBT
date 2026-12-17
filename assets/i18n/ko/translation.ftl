@@ -376,6 +376,15 @@ tracker-settings-update-title = 펌웨어 버전
 tracker-settings-current-version = 현재 버전
 tracker-settings-latest-version = 최신 버전
 tracker-settings-build-date = 빌드 날짜
+tracker-settings-bootloader = 부트로더
+device-firmware-target = 대상 보드
+device-firmware-size = 펌웨어 크기
+device-firmware-ota = OTA 프로토콜
+device-firmware-flash-base = 플래시 기준 주소
+device-firmware-refresh = 펌웨어 정보 새로 고침
+device-firmware-pending = 새로 고치는 중…
+device-firmware-success = 정보를 새로 고쳤습니다
+device-firmware-failed = 새로 고침 실패
 
 ## Dongle settings
 dongle-infos-model = 모델

@@ -239,7 +239,7 @@ impl DangoFbtEngineSession {
             let task_overview = overview.clone();
             cx.start(async move {
                 loop {
-                    let (interval, wake, seq) = {
+                    let (interval, wake, seq, save) = {
                         let Some(overview) = task_overview.upgrade() else {
                             break;
                         };
@@ -251,8 +251,24 @@ impl DangoFbtEngineSession {
                         overview.poll(false);
                         let wake = Rc::clone(&overview.poll_wake);
                         let seq = wake.borrow().seq;
-                        (overview.interval(), wake, seq)
+                        (
+                            overview.interval(),
+                            wake,
+                            seq,
+                            overview.firmware.take_save(),
+                        )
                     };
+                    if let Some(save) = save
+                        && let Err(error) = blocking(save).await
+                        && let Some(listeners) = task_overview.upgrade()
+                        && let Some(engine) = listeners.borrow().bridge.engine()
+                    {
+                        engine.push_log(
+                            LogLevel::Warn,
+                            "hid",
+                            format!("Could not save firmware information: {error}"),
+                        );
+                    }
                     sleep_or_wake(interval, &wake, seq).await;
                 }
             });

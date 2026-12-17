@@ -375,6 +375,15 @@ tracker-settings-update-title = เวอร์ชันเฟิร์มแว
 tracker-settings-current-version = ปัจจุบัน
 tracker-settings-latest-version = ล่าสุด
 tracker-settings-build-date = วันที่สร้าง
+tracker-settings-bootloader = Bootloader
+device-firmware-target = บอร์ดเป้าหมาย
+device-firmware-size = ขนาดเฟิร์มแวร์
+device-firmware-ota = โปรโตคอล OTA
+device-firmware-flash-base = ที่อยู่ฐานหน่วยความจำแฟลช
+device-firmware-refresh = รีเฟรชข้อมูลเฟิร์มแวร์
+device-firmware-pending = กำลังรีเฟรช…
+device-firmware-success = รีเฟรชข้อมูลแล้ว
+device-firmware-failed = รีเฟรชไม่สำเร็จ
 
 ## Dongle settings
 dongle-infos-model = รุ่น

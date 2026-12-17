@@ -375,6 +375,15 @@ tracker-settings-update-title = Aygıt yazılımı sürümü
 tracker-settings-current-version = Mevcut
 tracker-settings-latest-version = En son
 tracker-settings-build-date = Derleme Tarihi
+tracker-settings-bootloader = Önyükleyici
+device-firmware-target = Hedef kart
+device-firmware-size = Ürün yazılımı boyutu
+device-firmware-ota = OTA protokolü
+device-firmware-flash-base = Flaş bellek taban adresi
+device-firmware-refresh = Ürün yazılımı bilgilerini yenile
+device-firmware-pending = Yenileniyor…
+device-firmware-success = Bilgiler yenilendi
+device-firmware-failed = Yenileme başarısız
 
 ## Dongle settings
 dongle-infos-model = Model

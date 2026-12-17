@@ -376,6 +376,15 @@ tracker-settings-update-title = Püsivara versioon
 tracker-settings-current-version = Praegune
 tracker-settings-latest-version = Uusim
 tracker-settings-build-date = Koostamise kuupäev
+tracker-settings-bootloader = Alglaadur
+device-firmware-target = Sihtplaat
+device-firmware-size = Püsivara suurus
+device-firmware-ota = OTA-protokoll
+device-firmware-flash-base = Välkmälu baasaadress
+device-firmware-refresh = Värskenda püsivara andmeid
+device-firmware-pending = Värskendamine…
+device-firmware-success = Andmed värskendatud
+device-firmware-failed = Värskendamine nurjus
 
 ## Dongle settings
 dongle-infos-model = Mudel

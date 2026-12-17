@@ -94,6 +94,7 @@ fn receiver_devices(api: &HidApi, trackers_over_hid: bool) -> impl Iterator<Item
 
 struct HidApiTransport {
     device: HidDevice,
+    usb_ids: (u16, u16),
     serial: Option<String>,
     product: Option<Box<str>>,
     manufacturer: Option<Box<str>>,
@@ -125,6 +126,10 @@ impl HidDeviceTransport for HidApiTransport {
         }
         // The connection's write count refers to the command before HIDAPI padding.
         Ok(buf.len())
+    }
+
+    fn usb_ids(&self) -> Option<(u16, u16)> {
+        Some(self.usb_ids)
     }
 
     fn serial_number(&self) -> Option<&str> {
@@ -278,6 +283,7 @@ fn spawn_receiver(
     let name = format!("dangofbt-hid-{}", serial.unwrap_or("unknown"));
     let transport = HidApiTransport {
         device,
+        usb_ids: (info.vendor_id(), info.product_id()),
         serial: serial.map(str::to_owned),
         product: info.product_string().map(Box::from),
         manufacturer: info.manufacturer_string().map(Box::from),

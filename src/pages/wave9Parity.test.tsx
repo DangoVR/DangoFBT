@@ -228,6 +228,51 @@ test("home table columns, display preferences, and device detail sources propaga
   store.dispose();
 });
 
+test("only visible device details request firmware for the selected HID v2 tracker or receiver", () => {
+  const { store, pushOverview } = createTestStore();
+  const identities = [
+    { kind: "HidRadio", wirelessAddr: [1, 2, 3, 4, 5, 0xab] },
+    { kind: "HidRadioV3", hardwareId: [1, 2, 3, 4, 5, 6, 7, 8] },
+    { kind: "Udp", deviceMacOrHost: "wifi", sensorIndex: 0 },
+  ] as const;
+  const rows = identities.map((hardwareId, slot): TrackerSummary => ({
+    key: { slot, generation: 1 }, rowRevision: 1, identity: { kind: "Persistent", hardwareId },
+    status: { kind: "Active", status: "Ok" }, tps: 100, dongleId: "rx-1",
+  }));
+  pushOverview({ initial: true, profileEpoch: 1, updatedTrackers: rows, removedTrackers: [],
+    dongles: [{ id: "rx-1", connected: true, pairedCount: 3 }] });
+  const requests: unknown[] = [];
+  let visible = false;
+  const adapter = {
+    store, active: () => visible,
+    requestDeviceFirmware: (kind: string, id: string, force: boolean) => { requests.push([kind, id, force]); },
+    getDeviceMetadata: () => ({ trackers: {}, dongles: {} }),
+    renameDongle() {},
+    setTrackerMagnetometer() {},
+  };
+  const tracker = createLiveTrackerDetailSource(adapter);
+  const receiver = createLiveDongleDetailSource(adapter);
+  const key = rows[0]!.key;
+  tracker.onDetails!(key, () => {})();
+  receiver.onDetails!("rx-1", () => {})();
+  visible = true;
+  tracker.onTelemetry!(key, 30, () => {})();
+  receiver.onTelemetry!("rx-1", 30, () => {})();
+  for (const row of rows.slice(1)) tracker.onDetails!(row.key, () => {})();
+  expect(requests).toEqual([]);
+  const stop = tracker.onDetails!(key, () => {});
+  tracker.refreshFirmware!(key);
+  stop();
+  const close = receiver.onDetails!("rx-1", () => {});
+  receiver.refreshFirmware!("rx-1");
+  close();
+  expect(requests).toEqual([
+    ["tracker", "hid:0102030405AB", false], ["tracker", "hid:0102030405AB", true],
+    ["dongle", "rx-1", false], ["dongle", "rx-1", true],
+  ]);
+  store.dispose();
+});
+
 test("HID magnetometer follows the device report even when server preferences disagree", () => {
   const { store, pushOverview } = createTestStore();
   const key = { slot: 3, generation: 1 };
@@ -293,6 +338,7 @@ test("Wave 10 HID naming, address omission, battery runtime, and gap severity co
           imu: "ICM45686",
           mcu: "NRF52",
           manufacturer: "SlimeVR",
+          bootloaderVersion: "0.11.0",
           protocolVersion: 2,
           pairingId: 3,
           hasMag: false,
@@ -316,6 +362,7 @@ test("Wave 10 HID naming, address omission, battery runtime, and gap severity co
   expect(detail?.board).toBe("GENERIC_NRF");
   expect(detail?.imu).toBe("ICM45686");
   expect(detail?.mcu).toBe("NRF52");
+  expect(detail?.bootloaderVersion).toBe("0.11.0");
 
   expect(gapDurationColor(50)).not.toBe(gapDurationColor(300));
   expect(gapDurationColor(300)).not.toBe(gapDurationColor(800));

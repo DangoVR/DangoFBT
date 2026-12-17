@@ -376,6 +376,15 @@ tracker-settings-update-title = Verzija firmvera
 tracker-settings-current-version = Trenutna
 tracker-settings-latest-version = Najnovija
 tracker-settings-build-date = Datum izrade
+tracker-settings-bootloader = Bootloader
+device-firmware-target = Ciljna pločica
+device-firmware-size = Veličina firmvera
+device-firmware-ota = OTA protokol
+device-firmware-flash-base = Osnovna adresa flash memorije
+device-firmware-refresh = Osvježi podatke o firmveru
+device-firmware-pending = Osvježavanje…
+device-firmware-success = Podaci osvježeni
+device-firmware-failed = Osvježavanje nije uspjelo
 
 ## Dongle settings
 dongle-infos-model = Model

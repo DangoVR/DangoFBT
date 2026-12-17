@@ -450,7 +450,8 @@ impl DangoFbtEngineSession {
         let devices = snapshot.devices();
         let mut dongles = Map::new();
         let mut trackers = Map::new();
-        if let Some(engine) = self.overview.borrow().bridge.engine() {
+        let listeners = self.overview.borrow();
+        if let Some(engine) = listeners.bridge.engine() {
             let overview = engine.overview_snapshot();
             let udp_peers = engine.udp_peer_addrs();
             for row in &overview.dongles {
@@ -464,12 +465,15 @@ impl DangoFbtEngineSession {
                 if let TrackerIdentity::Persistent(hardware_id) = &row.identity {
                     let id = hardware_id.to_string();
                     let (ip, mac) = tracker_network_addresses(Some(hardware_id), &udp_peers);
-                    let metadata = tracker_metadata(
+                    let mut metadata = tracker_metadata(
                         devices.trackers.get(&id),
                         row.hardware.as_deref(),
                         ip.as_deref(),
                         mac.as_deref(),
                     );
+                    listeners
+                        .firmware
+                        .apply(&id, row.hardware.as_deref(), &mut metadata);
                     trackers.insert(id, metadata);
                 }
             }
@@ -481,8 +485,15 @@ impl DangoFbtEngineSession {
         }
         for (id, config) in &devices.trackers {
             if !trackers.contains_key(id) {
-                trackers.insert(id.clone(), tracker_metadata(Some(config), None, None, None));
+                let mut metadata = tracker_metadata(Some(config), None, None, None);
+                listeners.firmware.apply(id, None, &mut metadata);
+                trackers.insert(id.clone(), metadata);
             }
+        }
+        for (serial, metadata) in &mut dongles {
+            listeners
+                .firmware
+                .apply(&format!("dongle:{serial}"), None, metadata);
         }
         wire_object([
             ("dongles", JsonValue::Object(dongles)),

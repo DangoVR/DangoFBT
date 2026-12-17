@@ -55,13 +55,25 @@ export function persistentTrackerId(row: TrackerSummary): string | undefined {
 
 type QuaternionXyzw = readonly [number, number, number, number];
 
-interface DeviceInfo {
+export interface DeviceFirmware {
+  readonly firmwareVersion?: string | null;
+  readonly firmwareDate?: string | null;
+  readonly buildTime?: string | null;
+  readonly boardTarget?: string | null;
+  readonly bootloaderType?: string | null;
+  readonly bootloaderVersion?: string | null;
+  readonly firmwareSize?: number | null;
+  readonly otaProtocolVersion?: number | null;
+  readonly flashBase?: string | null;
+  readonly firmwareQueryState?: "idle" | "pending" | "success" | "failed" | null;
+  readonly protocolVersion?: number | null;
+}
+
+interface DeviceInfo extends DeviceFirmware {
   readonly customName?: string | null;
   readonly board?: string | null;
   readonly manufacturer?: string | null;
   readonly model?: string | null;
-  readonly firmwareVersion?: string | null;
-  readonly firmwareDate?: string | null;
 }
 
 /** The native session's live device descriptions and persisted overrides, keyed by hardware ID. */
@@ -75,14 +87,12 @@ export interface DeviceMetadata {
     readonly boneOffsets?: Readonly<Record<string, { readonly x: number; readonly y: number; readonly z: number }>>;
     readonly imu?: string | null;
     readonly mcu?: string | null;
-    readonly protocolVersion?: number | null;
     readonly pairingId?: number | null;
     readonly ipAddress?: string | null;
     readonly macAddress?: string | null;
   }>>;
   readonly dongles: Readonly<Record<string, DeviceInfo & {
     readonly hardwareRevision?: string | null;
-    readonly protocolVersion?: number | null;
   }>>;
 }
 

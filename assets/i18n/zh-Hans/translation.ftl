@@ -375,7 +375,16 @@ tracker-settings-update = 立即更新
 tracker-settings-update-title = 固件版本
 tracker-settings-current-version = 当前版本
 tracker-settings-latest-version = 最新版本
-tracker-settings-build-date = 生成日期
+tracker-settings-build-date = 构建日期
+tracker-settings-bootloader = 引导程序
+device-firmware-target = 目标板
+device-firmware-size = 固件大小
+device-firmware-ota = OTA 协议版本
+device-firmware-flash-base = 闪存基址
+device-firmware-refresh = 刷新固件信息
+device-firmware-pending = 正在刷新…
+device-firmware-success = 信息已刷新
+device-firmware-failed = 刷新失败
 
 ## Dongle settings
 dongle-infos-model = 型号
