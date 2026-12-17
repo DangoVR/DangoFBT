@@ -1,4 +1,4 @@
-import { computed, effect, gpuView, linkedSignal, signal, View, type KeyEvent, type MouseEvent, type TouchPoint, type ViewProps } from "nsh";
+import { computed, effect, gpuView, linkedSignal, nativeComponent, platform, signal, View, type KeyEvent, type MouseEvent, type TouchPoint, type ViewProps } from "nsh";
 import { SoftwareViewport } from "dangofbt-native";
 import type { Translate } from "../store/types";
 
@@ -28,7 +28,8 @@ interface ViewportProps extends Pick<ViewProps, "class" | "testID" | "style"> {
   onAvailability?: (event: Availability) => void;
 }
 
-const GpuViewport = gpuView<{ config: string }, { availability: Availability }>("dangofbt.viewport3d", {
+const viewport = platform.os === "windows" ? nativeComponent : gpuView;
+const GpuViewport = viewport<{ config: string }, { availability: Availability }>("dangofbt.viewport3d", {
   props: ["config"],
   events: ["availability"],
 });
@@ -169,12 +170,10 @@ export function Viewport3D(props: ViewportProps) {
   }
 
   return (
-    <GpuViewport
+    <View
       testID={props.testID}
-      class={`bg-viewport ${props.class ?? ""}`}
+      class={`bg-viewport overflow-hidden ${props.class ?? ""}`}
       style={[props.style, { direction: "ltr" }]}
-      config={config()}
-      onAvailability={availability}
       onLayout={({ bounds }) => size.set(bounds.size)}
       accessibilityLabel={props.t("preview-tracking")}
       accessibilityDescription={props.t("preview-camera_controls")}
@@ -194,11 +193,12 @@ export function Viewport3D(props: ViewportProps) {
       onWheel={(event) => camera.wheel(event.delta.y, event.deltaMode === "lines")}
       onPinch={(event) => camera.pinch(event.delta)}
     >
+      <GpuViewport class="absolute inset-0 pointer-events-none" config={config()} onAvailability={availability} />
       <If when={backend() === "projected-fallback"}>
         <View class="absolute inset-0 pointer-events-none" testID={props.testID && `${props.testID}-software`}>
           <SoftwareViewport config={config()} />
         </View>
       </If>
-    </GpuViewport>
+    </View>
   );
 }

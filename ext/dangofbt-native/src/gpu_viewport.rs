@@ -2,22 +2,27 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Instant;
 
 use dangofbt_viewport::frame::ViewportTargetSpec;
+#[cfg(not(windows))]
 use dangofbt_viewport::gpu_renderer::GpuViewportRenderer;
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
-use nsh_gpu::{GpuContext, GpuFrame, GpuRenderer, GpuWaker, wgpu};
+#[cfg(not(windows))]
+use nsh_gpu::{GpuContext, GpuFrame, GpuRenderer, wgpu};
 
 use crate::viewport_scene::Scene;
 
 #[derive(Default)]
-struct Preview {
-    scene: Scene,
-    target: Option<ViewportTargetSpec>,
+pub(super) struct Preview {
+    pub(super) scene: Scene,
+    pub(super) target: Option<ViewportTargetSpec>,
 }
 
 // One outstanding wake per view. A hidden surface stops sampling as soon as it has
 // a changed frame; NSH delivers that wake when the view becomes visible again.
-fn watch(preview: Arc<Mutex<Preview>>, waker: GpuWaker) -> mpsc::SyncSender<()> {
+pub(super) fn watch(
+    preview: Arc<Mutex<Preview>>,
+    wake: impl Fn() + Send + 'static,
+) -> mpsc::SyncSender<()> {
     let (tx, rx) = mpsc::sync_channel(1);
     std::thread::spawn(move || {
         while rx.recv().is_ok() {
@@ -38,8 +43,9 @@ fn watch(preview: Arc<Mutex<Preview>>, waker: GpuWaker) -> mpsc::SyncSender<()> 
                 if let Some(target) = state.target
                     && state.scene.refresh(Instant::now(), target)
                 {
+                    state.target = None;
                     drop(state);
-                    waker.wake();
+                    wake();
                     break;
                 }
             }
@@ -48,6 +54,7 @@ fn watch(preview: Arc<Mutex<Preview>>, waker: GpuWaker) -> mpsc::SyncSender<()> 
     tx
 }
 
+#[cfg(not(windows))]
 #[derive(Default)]
 pub(crate) struct Viewport {
     preview: Arc<Mutex<Preview>>,
@@ -56,10 +63,12 @@ pub(crate) struct Viewport {
     available: Option<bool>,
 }
 
+#[cfg(not(windows))]
 impl GpuRenderer for Viewport {
     fn prepare(&mut self, cx: &GpuContext<'_>) {
         self.renderer = None;
-        self.clock = Some(watch(Arc::clone(&self.preview), cx.waker()));
+        let waker = cx.waker();
+        self.clock = Some(watch(Arc::clone(&self.preview), move || waker.wake()));
     }
 
     fn set_prop(&mut self, name: &str, value: Option<&nsh_core::JsonValue>) {
@@ -98,6 +107,7 @@ impl GpuRenderer for Viewport {
     }
 }
 
+#[cfg(not(windows))]
 fn encode(
     renderer: &mut Option<(wgpu::TextureFormat, GpuViewportRenderer)>,
     scene: &mut Scene,

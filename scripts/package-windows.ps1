@@ -3,7 +3,7 @@
 Packages DangoFBT for Windows with the guided calibration overlay and OpenVR driver.
 
 .DESCRIPTION
-Runs `nsh package . --target windows`, builds the overlay UI and the release OpenVR
+Builds the NSH bundle, desktop runtime, overlay UI and release OpenVR
 driver, stages them (plus optional `openvr_api.dll` from
 `$env:DANGOFBT_OPENVR_LIB` / `$env:SLIMEVR_OPENVR_LIB` or `third_party\openvr\win64\openvr_api.dll`)
 into `.nsh\out\DangoFBT`, rebuilds `.nsh\out\DangoFBT.zip`, and compiles `.nsh\out\DangoFBT.iss`
@@ -54,26 +54,46 @@ if ([string]::IsNullOrWhiteSpace($appName)) {
     throw "Missing 'name' in nsh.json"
 }
 $appDir = Join-Path $OutDir $appName
-$obsoleteHelpers = @("dangofbt-overlay.exe", "dangofbt-bindings-provider.exe", "slimevr-bindings-provider.exe")
-foreach ($file in $obsoleteHelpers) {
-    $path = Join-Path $appDir $file
-    if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force }
-}
+$nativeManifest = "ext\dangofbt-native\Cargo.toml"
+$native = (& $CargoExe metadata --manifest-path $nativeManifest --format-version 1 --no-deps) | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$stagedFont = Join-Path $native.target_directory 'NotoSansSC-UI[wght].ttf'
+$runtime = Join-Path $native.target_directory 'release\dangofbt_native.dll'
 
+Write-Host "`n== build Windows desktop runtime" -ForegroundColor Cyan
 & "$PSScriptRoot\prepare-nsh-gpu.ps1" -CargoExe $CargoExe
-Write-Host "`n== $NshExe package . --target windows --out $OutDir" -ForegroundColor Cyan
 try {
-    # Let Cargo check the embedded Fluent catalogs and build metadata outside NSH's input list.
-    if (Test-Path -LiteralPath ".nsh\rust-describe\.built") {
-        Remove-Item -Path ".nsh\rust-describe\.built\*-nsh-app-dangofbt-native-windows-app-*---profile-runner.json" -Force
-    }
-    & $NshExe package . --target windows --out $OutDir
+    $env:DANGOFBT_PACKAGE_TTF = $stagedFont
+    & $CargoExe rustc --locked --release --manifest-path $nativeManifest --lib --crate-type cdylib --features windows-desktop
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {
+    Remove-Item Env:DANGOFBT_PACKAGE_TTF -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath "target\nsh-gpu.toml") {
         Remove-Item -LiteralPath "target\nsh-gpu.toml" -Force
     }
 }
+
+Write-Host "`n== build desktop bundle and executable" -ForegroundColor Cyan
+$bundleDir = Join-Path $appDir 'nsh'
+$bundleOut = Join-Path $PWD 'target\windows-bundle'
+& $NshExe build . --release --out $bundleOut
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+# Keep the executable small: on a fresh install Windows can fault in its first 16 MiB.
+$res = Join-Path $PWD 'target\DangoFBT.res'
+New-Item -ItemType Directory -Path $bundleDir -Force | Out-Null
+& "$PSScriptRoot\windows-resources.ps1" -Icon $manifest.icon -AppDir $appDir -ResourceFile $res
+$exe = Join-Path $PWD "target\$appName.exe"
+& rustc.exe --edition 2024 -C opt-level=s -C strip=symbols -C "link-arg=$res" packaging\windows\main.rs -o $exe
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+Copy-Item -LiteralPath $exe, $runtime -Destination $appDir -Force
+Copy-Item -LiteralPath (Join-Path $bundleOut 'bundle.nshc') -Destination $bundleDir -Force
+$info = $manifest | Select-Object name, id, version, appearance, window, singleInstance | ConvertTo-Json -Compress -Depth 10
+[IO.File]::WriteAllText((Join-Path (Resolve-Path $bundleDir).Path 'app.json'), $info)
+$assets = Join-Path $bundleDir 'assets'
+if (Test-Path -LiteralPath $assets) { Remove-Item -LiteralPath $assets -Recurse -Force }
+Copy-Item -LiteralPath (Join-Path $bundleOut 'assets') -Destination $assets -Recurse
+Copy-Item -LiteralPath $stagedFont -Destination (Join-Path $assets 'assets\fonts') -Force
 
 Write-Host "`n== build SteamVR driver" -ForegroundColor Cyan
 & $CargoExe build --release -p dangofbt-openvr-driver
@@ -94,10 +114,6 @@ if (Test-Path -LiteralPath $steamvrStatusRs -PathType Leaf) {
     if ($statusText -match 'pub const BUNDLED_DRIVER_ID:\s*&str\s*=\s*"([^"]+)"') {
         $bundledDriverId = $Matches[1]
     }
-}
-
-if (-not (Test-Path -LiteralPath $appDir -PathType Container)) {
-    throw "Missing staged Windows app directory: $appDir"
 }
 
 Write-Host "`n== build SteamVR overlay UI" -ForegroundColor Cyan
@@ -173,9 +189,9 @@ if (-not [string]::IsNullOrWhiteSpace($openvrSrc)) {
     Write-Host "note: openvr_api.dll not staged (set DANGOFBT_OPENVR_LIB to bundle it alongside $appName.exe)"
 }
 
-# GpuView uses Windows' FXC. NSH stages DXC for any app with the shader feature.
-$dxcFiles = @('dxcompiler.dll', 'dxcompiler.LICENSE-LLVM.txt', 'dxcompiler.LICENSE-MIT.txt', 'dxcompiler.LICENSE-MS.txt')
-foreach ($file in $dxcFiles) {
+# Remove obsolete files from previously staged packages.
+foreach ($file in 'dxcompiler.dll', 'dxcompiler.LICENSE-LLVM.txt', 'dxcompiler.LICENSE-MIT.txt', 'dxcompiler.LICENSE-MS.txt',
+                  'dangofbt-overlay.exe', 'dangofbt-bindings-provider.exe', 'slimevr-bindings-provider.exe') {
     $path = Join-Path $appDir $file
     if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }
 }
@@ -263,222 +279,108 @@ if ($isccCmd) {
 }
 $innoRoot = if ($isccExe) { Split-Path -Parent $isccExe } else { $null }
 
-$issPath = Join-Path $OutDir "$appName.iss"
-if (Test-Path -LiteralPath $issPath -PathType Leaf) {
-    $issContent = Get-Content -LiteralPath $issPath -Raw
+$installerLanguages = @(
+    @{ Inno = "en";    Ftl = "en";      CompilerIsl = "Default.isl";                 RepoIsl = $null },
+    @{ Inno = "zh_CN"; Ftl = "zh-Hans"; CompilerIsl = $null;                         RepoIsl = "packaging\windows\languages\ChineseSimplified.isl" },
+    @{ Inno = "zh_TW"; Ftl = "zh-Hant"; CompilerIsl = $null;                         RepoIsl = "packaging\windows\languages\ChineseTraditional.isl" },
+    @{ Inno = "ja";    Ftl = "ja";      CompilerIsl = "Languages\Japanese.isl";      RepoIsl = $null },
+    @{ Inno = "ko";    Ftl = "ko";      CompilerIsl = "Languages\Korean.isl";        RepoIsl = $null },
+    @{ Inno = "de";    Ftl = "de";      CompilerIsl = "Languages\German.isl";        RepoIsl = $null },
+    @{ Inno = "fr";    Ftl = "fr";      CompilerIsl = "Languages\French.isl";        RepoIsl = $null },
+    @{ Inno = "es";    Ftl = "es-ES";   CompilerIsl = "Languages\Spanish.isl";       RepoIsl = $null },
+    @{ Inno = "pt_BR"; Ftl = "pt-BR";   CompilerIsl = "Languages\BrazilianPortuguese.isl"; RepoIsl = $null },
+    @{ Inno = "ru";    Ftl = "ru";      CompilerIsl = "Languages\Russian.isl";       RepoIsl = $null },
+    @{ Inno = "it";    Ftl = "it";      CompilerIsl = "Languages\Italian.isl";       RepoIsl = $null },
+    @{ Inno = "nl";    Ftl = "nl";      CompilerIsl = "Languages\Dutch.isl";         RepoIsl = $null },
+    @{ Inno = "pl";    Ftl = "pl";      CompilerIsl = "Languages\Polish.isl";        RepoIsl = $null },
+    @{ Inno = "cs";    Ftl = "cs";      CompilerIsl = "Languages\Czech.isl";         RepoIsl = $null },
+    @{ Inno = "uk";    Ftl = "uk";      CompilerIsl = "Languages\Ukrainian.isl";     RepoIsl = $null },
+    @{ Inno = "tr";    Ftl = "tr";      CompilerIsl = "Languages\Turkish.isl";       RepoIsl = $null },
+    @{ Inno = "vi";    Ftl = "vi";      CompilerIsl = $null;                         RepoIsl = "packaging\windows\languages\Vietnamese.isl" },
+    @{ Inno = "th";    Ftl = "th";      CompilerIsl = "Languages\Thai.isl";          RepoIsl = $null },
+    @{ Inno = "ar";    Ftl = "ar";      CompilerIsl = "Languages\Arabic.isl";        RepoIsl = $null },
+    @{ Inno = "he";    Ftl = "he";      CompilerIsl = "Languages\Hebrew.isl";        RepoIsl = $null },
+    @{ Inno = "sv";    Ftl = "sv-SE";   CompilerIsl = "Languages\Swedish.isl";       RepoIsl = $null },
+    @{ Inno = "nb";    Ftl = "nb-NO";   CompilerIsl = "Languages\Norwegian.isl";     RepoIsl = $null },
+    @{ Inno = "da";    Ftl = "da";      CompilerIsl = "Languages\Danish.isl";        RepoIsl = $null },
+    @{ Inno = "fi";    Ftl = "fi";      CompilerIsl = "Languages\Finnish.isl";       RepoIsl = $null },
+    @{ Inno = "et";    Ftl = "et";      CompilerIsl = $null;                         RepoIsl = "packaging\windows\languages\Estonian.isl" },
+    @{ Inno = "lt";    Ftl = "lt";      CompilerIsl = $null;                         RepoIsl = "packaging\windows\languages\Lithuanian.isl" },
+    @{ Inno = "el";    Ftl = "el";      CompilerIsl = $null;                         RepoIsl = "packaging\windows\languages\Greek.isl" },
+    @{ Inno = "hr";    Ftl = "hr-HR";   CompilerIsl = $null;                         RepoIsl = "packaging\windows\languages\Croatian.isl" }
+)
+$taskMessageMap = @(
+    @{ Cm = "TaskGroupSteamVr";      Ftl = "installer-group-steamvr" },
+    @{ Cm = "TaskGroupSystem";       Ftl = "installer-group-system" },
+    @{ Cm = "TaskSteamVrKeep";       Ftl = "installer-task-steamvr_keep" },
+    @{ Cm = "TaskSteamVrInstall";    Ftl = "installer-task-steamvr_install" },
+    @{ Cm = "TaskSteamVrRemove";     Ftl = "installer-task-steamvr_remove" },
+    @{ Cm = "TaskSteamVrOfficial";   Ftl = "installer-task-steamvr_official" },
+    @{ Cm = "TaskFirewall";          Ftl = "installer-task-firewall" },
+    @{ Cm = "TaskEspCh340";          Ftl = "installer-task-esp_ch340" },
+    @{ Cm = "TaskEspCp210x";         Ftl = "installer-task-esp_cp210x" },
+    @{ Cm = "TaskEspCh343";          Ftl = "installer-task-esp_ch343" }
+)
 
-    # Keep PrivilegesRequired=lowest; avoid re-running optional tasks on upgrade; never force-close SteamVR
-    if ($issContent -notmatch '(?m)^UsePreviousTasks=') {
-        $issContent = $issContent -replace '(?m)^(PrivilegesRequired=lowest\r?\n)', "`$1UsePreviousTasks=no`r`n"
-    }
-    if ($issContent -notmatch '(?m)^ShowLanguageDialog=') {
-        $issContent = $issContent -replace '(?m)^(WizardStyle=.*\r?\n)', "`$1ShowLanguageDialog=yes`r`nLanguageDetectionMethod=uilanguage`r`n"
-    }
-    if ($issContent -notmatch '(?m)^CloseApplicationsFilter=') {
-        # Upgrades can still encounter a running standalone overlay from an earlier install.
-        $issContent = $issContent -replace '(?m)^(CloseApplications=.*\r?\n)', "`$1CloseApplicationsFilter=$appName.exe,dangofbt-overlay.exe`r`n"
-    }
+$enMessages = Read-InstallerFtlMessages -Locale "en" -RepoRoot $repoRoot -AppName $appName -BundledDriverId $bundledDriverId
+$langLines = [System.Collections.Generic.List[string]]::new()
+$cmLines = [System.Collections.Generic.List[string]]::new()
 
-    # A running vrserver can keep the previous DLL mapped until the session ends.
-    $driverBuild = 'build-' + ($env:DANGOFBT_BUILD_TIME_UTC -replace '[^0-9]', '') + '-' + ($displaySha -replace '[^a-zA-Z0-9]', '')
-    $driverDest = "{app}\drivers\$driverBuild\$bundledDriverId"
-    [IO.File]::WriteAllText((Join-Path (Resolve-Path $OutDir).Path "current.txt"), $driverBuild, [Text.Encoding]::ASCII)
-    $escapedApp = [regex]::Escape($appName)
-    $escapedDriverId = [regex]::Escape($bundledDriverId)
-    if ($issContent -notmatch "Excludes:\s*`"drivers\\$escapedDriverId\\\*`"") {
-        $issContent = $issContent -replace "(?m)^Source:\s*`"$escapedApp\\\*`";\s*DestDir:\s*`"\{app\}`";\s*Flags:\s*ignoreversion recursesubdirs createallsubdirs\r?$", (
-            "Source: `"$appName\*`"; Excludes: `"drivers\$bundledDriverId\*`"; DestDir: `"{app}`"; Flags: ignoreversion recursesubdirs createallsubdirs`r`n" +
-            "Source: `"$appName\drivers\$bundledDriverId\*`"; DestDir: `"$driverDest`"; Flags: ignoreversion recursesubdirs createallsubdirs`r`n" +
-            "Source: `"current.txt`"; DestDir: `"{app}\drivers`"; Flags: ignoreversion`r`n" +
-            "Source: `"current.txt`"; DestDir: `"{app}\drivers`"; DestName: `"install.pending`"; Tasks: steamvr_install; Flags: ignoreversion`r`n" +
-            "Source: `"current.txt`"; DestDir: `"{app}\drivers`"; DestName: `"keep`"; Tasks: steamvr_keep; Flags: ignoreversion"
-        )
-    }
-
-    # Inject multilingual [Languages] and [CustomMessages] backed by .isl + assets/i18n/*/translation.ftl
-    if ($issContent -notmatch '(?m)^\[Languages\]') {
-        $installerLanguages = @(
-            @{ Inno = "en";    Ftl = "en";      CompilerIsl = "Default.isl";                 RepoIsl = $null },
-            @{ Inno = "zh_CN"; Ftl = "zh-Hans"; CompilerIsl = $null;                         RepoIsl = "packaging\windows\languages\ChineseSimplified.isl" },
-            @{ Inno = "zh_TW"; Ftl = "zh-Hant"; CompilerIsl = $null;                         RepoIsl = "packaging\windows\languages\ChineseTraditional.isl" },
-            @{ Inno = "ja";    Ftl = "ja";      CompilerIsl = "Languages\Japanese.isl";      RepoIsl = $null },
-            @{ Inno = "ko";    Ftl = "ko";      CompilerIsl = "Languages\Korean.isl";        RepoIsl = $null },
-            @{ Inno = "de";    Ftl = "de";      CompilerIsl = "Languages\German.isl";        RepoIsl = $null },
-            @{ Inno = "fr";    Ftl = "fr";      CompilerIsl = "Languages\French.isl";        RepoIsl = $null },
-            @{ Inno = "es";    Ftl = "es-ES";   CompilerIsl = "Languages\Spanish.isl";       RepoIsl = $null },
-            @{ Inno = "pt_BR"; Ftl = "pt-BR";   CompilerIsl = "Languages\BrazilianPortuguese.isl"; RepoIsl = $null },
-            @{ Inno = "ru";    Ftl = "ru";      CompilerIsl = "Languages\Russian.isl";       RepoIsl = $null },
-            @{ Inno = "it";    Ftl = "it";      CompilerIsl = "Languages\Italian.isl";       RepoIsl = $null },
-            @{ Inno = "nl";    Ftl = "nl";      CompilerIsl = "Languages\Dutch.isl";         RepoIsl = $null },
-            @{ Inno = "pl";    Ftl = "pl";      CompilerIsl = "Languages\Polish.isl";        RepoIsl = $null },
-            @{ Inno = "cs";    Ftl = "cs";      CompilerIsl = "Languages\Czech.isl";         RepoIsl = $null },
-            @{ Inno = "uk";    Ftl = "uk";      CompilerIsl = "Languages\Ukrainian.isl";     RepoIsl = $null },
-            @{ Inno = "tr";    Ftl = "tr";      CompilerIsl = "Languages\Turkish.isl";       RepoIsl = $null },
-            @{ Inno = "vi";    Ftl = "vi";      CompilerIsl = $null;                         RepoIsl = "packaging\windows\languages\Vietnamese.isl" },
-            @{ Inno = "th";    Ftl = "th";      CompilerIsl = "Languages\Thai.isl";          RepoIsl = $null },
-            @{ Inno = "ar";    Ftl = "ar";      CompilerIsl = "Languages\Arabic.isl";        RepoIsl = $null },
-            @{ Inno = "he";    Ftl = "he";      CompilerIsl = "Languages\Hebrew.isl";        RepoIsl = $null },
-            @{ Inno = "sv";    Ftl = "sv-SE";   CompilerIsl = "Languages\Swedish.isl";       RepoIsl = $null },
-            @{ Inno = "nb";    Ftl = "nb-NO";   CompilerIsl = "Languages\Norwegian.isl";     RepoIsl = $null },
-            @{ Inno = "da";    Ftl = "da";      CompilerIsl = "Languages\Danish.isl";        RepoIsl = $null },
-            @{ Inno = "fi";    Ftl = "fi";      CompilerIsl = "Languages\Finnish.isl";       RepoIsl = $null },
-            @{ Inno = "et";    Ftl = "et";      CompilerIsl = $null;                         RepoIsl = "packaging\windows\languages\Estonian.isl" },
-            @{ Inno = "lt";    Ftl = "lt";      CompilerIsl = $null;                         RepoIsl = "packaging\windows\languages\Lithuanian.isl" },
-            @{ Inno = "el";    Ftl = "el";      CompilerIsl = $null;                         RepoIsl = "packaging\windows\languages\Greek.isl" },
-            @{ Inno = "hr";    Ftl = "hr-HR";   CompilerIsl = $null;                         RepoIsl = "packaging\windows\languages\Croatian.isl" }
-        )
-        $taskMessageMap = @(
-            @{ Cm = "TaskGroupSteamVr";      Ftl = "installer-group-steamvr" },
-            @{ Cm = "TaskGroupSystem";       Ftl = "installer-group-system" },
-            @{ Cm = "TaskSteamVrKeep";       Ftl = "installer-task-steamvr_keep" },
-            @{ Cm = "TaskSteamVrInstall";    Ftl = "installer-task-steamvr_install" },
-            @{ Cm = "TaskSteamVrRemove";     Ftl = "installer-task-steamvr_remove" },
-            @{ Cm = "TaskSteamVrOfficial";   Ftl = "installer-task-steamvr_official" },
-            @{ Cm = "TaskFirewall";          Ftl = "installer-task-firewall" },
-            @{ Cm = "TaskEspCh340";          Ftl = "installer-task-esp_ch340" },
-            @{ Cm = "TaskEspCp210x";         Ftl = "installer-task-esp_cp210x" },
-            @{ Cm = "TaskEspCh343";          Ftl = "installer-task-esp_ch343" }
-        )
-
-        $enMessages = Read-InstallerFtlMessages -Locale "en" -RepoRoot $repoRoot -AppName $appName -BundledDriverId $bundledDriverId
-        $langLines = [System.Collections.Generic.List[string]]::new()
-        $cmLines = [System.Collections.Generic.List[string]]::new()
-
-        foreach ($entry in $installerLanguages) {
-            $msgFile = $null
-            if ($entry.RepoIsl) {
-                $fullRepoIsl = Join-Path $repoRoot $entry.RepoIsl
-                if (-not (Test-Path -LiteralPath $fullRepoIsl -PathType Leaf)) {
-                    throw "Missing bundled Inno Setup language file: $fullRepoIsl"
-                }
-                $msgFile = (Resolve-Path -LiteralPath $fullRepoIsl).Path
-            } elseif ($entry.CompilerIsl) {
-                if ($innoRoot -and -not (Test-Path -LiteralPath (Join-Path $innoRoot $entry.CompilerIsl) -PathType Leaf)) {
-                    if ($entry.Inno -eq "en") {
-                        throw "Missing Inno Setup Default.isl under $innoRoot"
-                    }
-                    Write-Warning "Skipping optional Inno Setup language $($entry.Inno): missing $($entry.CompilerIsl)"
-                    continue
-                }
-                $msgFile = "compiler:$($entry.CompilerIsl)"
-            }
-
-            $langLines.Add("Name: `"$($entry.Inno)`"; MessagesFile: `"$msgFile`"")
-            $locMessages = if ($entry.Ftl -eq "en") {
-                $enMessages
-            } else {
-                Read-InstallerFtlMessages -Locale $entry.Ftl -RepoRoot $repoRoot -AppName $appName -BundledDriverId $bundledDriverId
-            }
-            foreach ($mapEntry in $taskMessageMap) {
-                $text = if ($locMessages.ContainsKey($mapEntry.Ftl)) { $locMessages[$mapEntry.Ftl] } else { $enMessages[$mapEntry.Ftl] }
-                if ([string]::IsNullOrWhiteSpace($text)) {
-                    throw "Missing installer translation key '$($mapEntry.Ftl)' for locale '$($entry.Ftl)'"
-                }
-                $cmLines.Add("$($entry.Inno).$($mapEntry.Cm)=$text")
-            }
+foreach ($entry in $installerLanguages) {
+    $msgFile = $null
+    if ($entry.RepoIsl) {
+        $fullRepoIsl = Join-Path $repoRoot $entry.RepoIsl
+        if (-not (Test-Path -LiteralPath $fullRepoIsl -PathType Leaf)) {
+            throw "Missing bundled Inno Setup language file: $fullRepoIsl"
         }
-
-        $i18nSections = "[Languages]`r`n" + ($langLines -join "`r`n") + "`r`n`r`n[CustomMessages]`r`n" + ($cmLines -join "`r`n") + "`r`n`r`n"
-        $issContent = $issContent -replace '(\[Tasks\]\r?\n)', "$i18nSections`$1"
+        $msgFile = (Resolve-Path -LiteralPath $fullRepoIsl).Path
+    } elseif ($entry.CompilerIsl) {
+        if ($innoRoot -and -not (Test-Path -LiteralPath (Join-Path $innoRoot $entry.CompilerIsl) -PathType Leaf)) {
+            if ($entry.Inno -eq "en") {
+                throw "Missing Inno Setup Default.isl under $innoRoot"
+            }
+            Write-Warning "Skipping optional Inno Setup language $($entry.Inno): missing $($entry.CompilerIsl)"
+            continue
+        }
+        $msgFile = "compiler:$($entry.CompilerIsl)"
     }
 
-    # Inject SteamVR driver radio options + optional on-demand admin tasks
-    if ($issContent -notmatch 'Name:\s*"steamvr_keep"') {
-        $tasksBlock = @(
-            'Name: "steamvr_install"; Description: "{cm:TaskSteamVrInstall}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Flags: exclusive',
-            'Name: "steamvr_keep"; Description: "{cm:TaskSteamVrKeep}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Flags: exclusive unchecked',
-            'Name: "steamvr_remove"; Description: "{cm:TaskSteamVrRemove}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Flags: exclusive unchecked',
-            'Name: "steamvr_official"; Description: "{cm:TaskSteamVrOfficial}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Flags: exclusive unchecked',
-            'Name: "firewall"; Description: "{cm:TaskFirewall}"; GroupDescription: "{cm:TaskGroupSystem}"; Flags: unchecked',
-            'Name: "esp_ch340"; Description: "{cm:TaskEspCh340}"; GroupDescription: "{cm:TaskGroupSystem}"; Flags: unchecked',
-            'Name: "esp_cp210x"; Description: "{cm:TaskEspCp210x}"; GroupDescription: "{cm:TaskGroupSystem}"; Flags: unchecked',
-            'Name: "esp_ch343"; Description: "{cm:TaskEspCh343}"; GroupDescription: "{cm:TaskGroupSystem}"; Flags: unchecked'
-        ) -join "`r`n"
-        $issContent = $issContent -replace '(\[Tasks\]\r?\n)', "`$1$tasksBlock`r`n"
+    $langLines.Add("Name: `"$($entry.Inno)`"; MessagesFile: `"$msgFile`"")
+    $locMessages = if ($entry.Ftl -eq "en") {
+        $enMessages
+    } else {
+        Read-InstallerFtlMessages -Locale $entry.Ftl -RepoRoot $repoRoot -AppName $appName -BundledDriverId $bundledDriverId
     }
-
-    # Inject [Run] entries (non-admin driver actions + single on-demand elevated runner)
-    if ($issContent -notmatch 'steamvr-driver\.ps1.*-Action register') {
-        $runBlock = @(
-            "Filename: `"powershell.exe`"; Parameters: `"-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"`"{app}\steamvr-driver.ps1`"`" -Action register -DriverDir `"`"$driverDest`"`"`"; Tasks: steamvr_install; Flags: runhidden waituntilterminated",
-            'Filename: "powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\steamvr-driver.ps1"" -Action unregister"; Tasks: steamvr_remove; Flags: runhidden waituntilterminated',
-            'Filename: "powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\steamvr-driver.ps1"" -Action switch-official"; Tasks: steamvr_official; Flags: runhidden waituntilterminated',
-            'Filename: "powershell.exe"; Parameters: "{code:GetAdminSetupParams}"; Verb: "runas"; Check: NeedsAdminSetup; Flags: shellexec waituntilterminated'
-        ) -join "`r`n"
-        $issContent = $issContent -replace '(\[Run\]\r?\n)', "`$1$runBlock`r`n"
+    foreach ($mapEntry in $taskMessageMap) {
+        $text = if ($locMessages.ContainsKey($mapEntry.Ftl)) { $locMessages[$mapEntry.Ftl] } else { $enMessages[$mapEntry.Ftl] }
+        if ([string]::IsNullOrWhiteSpace($text)) {
+            throw "Missing installer translation key '$($mapEntry.Ftl)' for locale '$($entry.Ftl)'"
+        }
+        $cmLines.Add("$($entry.Inno).$($mapEntry.Cm)=$text")
     }
-
-    $installDeleteEntries = @(
-        'Type: files; Name: "{app}\drivers\install.pending"',
-        'Type: files; Name: "{app}\drivers\keep"',
-        "Type: files; Name: `"{app}\SlimeVR-Rust-Tools.cmd`""
-    )
-    $obsoleteFiles = ($dxcFiles + $obsoleteHelpers) | ForEach-Object { "Type: files; Name: `"{app}\$_`"" }
-    if ($issContent -notmatch '\[InstallDelete\]') {
-        $issContent = $issContent -replace '(\[Code\]\r?\n)', "[InstallDelete]`r`n`r`n`$1"
-    }
-    if ($issContent -notmatch 'Type: files; Name: "\{app\}\\drivers\\install\.pending"') {
-        $allDeletes = ($installDeleteEntries + $obsoleteFiles) -join "`r`n"
-        $issContent = $issContent -replace '\[InstallDelete\]', "[InstallDelete]`r`n$allDeletes"
-    }
-
-    if ($issContent -notmatch '\[UninstallRun\]') {
-        $issContent = $issContent -replace '(\[Code\]\r?\n)', "[UninstallRun]`r`nFilename: `"powershell.exe`"; Parameters: `"-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"`"{app}\steamvr-driver.ps1`"`" -Action unregister -RestoreOfficial`"; RunOnceId: `"UnregisterDangoFbtDriver`"; Check: ShouldUnregisterDriver; Flags: runhidden waituntilterminated`r`n`r`n`$1"
-    }
-
-    if ($issContent -notmatch 'function NeedsAdminSetup') {
-        $pascalHelpers = @"
-function ShouldUnregisterDriver: Boolean;
-begin
-  Result := not FileExists(ExpandConstant('{app}\drivers\keep'));
-end;
-
-function NeedsAdminSetup: Boolean;
-begin
-  Result := WizardIsTaskSelected('firewall')
-    or WizardIsTaskSelected('esp_ch340')
-    or WizardIsTaskSelected('esp_cp210x')
-    or WizardIsTaskSelected('esp_ch343');
-end;
-
-function GetAdminSetupParams(Param: String): String;
-var
-  EspList: String;
-begin
-  Result := '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\tools\windows-elevated-setup.ps1') + '"';
-  Result := Result + ' -AppDir "' + ExpandConstant('{app}') + '"';
-  Result := Result + ' -AppExe "' + ExpandConstant('{app}\$appName.exe') + '"';
-  if WizardIsTaskSelected('firewall') then
-    Result := Result + ' -Firewall';
-  EspList := '';
-  if WizardIsTaskSelected('esp_ch340') then
-    EspList := 'CH340';
-  if WizardIsTaskSelected('esp_cp210x') then
-  begin
-    if EspList <> '' then EspList := EspList + ',';
-    EspList := EspList + 'CP210x';
-  end;
-  if WizardIsTaskSelected('esp_ch343') then
-  begin
-    if EspList <> '' then EspList := EspList + ',';
-    EspList := EspList + 'CH343';
-  end;
-  if EspList <> '' then
-    Result := Result + ' -EspDrivers "' + EspList + '"';
-end;
-
-"@
-        $issContent = $issContent -replace '(\[Code\]\r?\n)', "`$1$pascalHelpers"
-    }
-
-    [System.IO.File]::WriteAllText((Resolve-Path -LiteralPath $issPath).Path, $issContent, [System.Text.UTF8Encoding]::new($true))
 }
-if ($isccExe -and (Test-Path -LiteralPath $issPath -PathType Leaf)) {
-    $resolvedOut = (Resolve-Path -LiteralPath $OutDir).Path
+
+# A running vrserver can keep the previous DLL mapped until the session ends.
+$driverBuild = 'build-' + ($env:DANGOFBT_BUILD_TIME_UTC -replace '[^0-9]', '') + '-' + ($displaySha -replace '[^a-zA-Z0-9]', '')
+$resolvedOut = (Resolve-Path -LiteralPath $OutDir).Path
+[IO.File]::WriteAllText((Join-Path $resolvedOut 'current.txt'), $driverBuild, [Text.Encoding]::ASCII)
+
+$issPath = Join-Path $resolvedOut "$appName.iss"
+$issContent = [IO.File]::ReadAllText((Join-Path $repoRoot 'packaging\windows\installer.iss'))
+$issContent = $issContent.Replace('@AppId@', $manifest.id)
+$issContent = $issContent.Replace('@AppName@', $appName)
+$issContent = $issContent.Replace('@Version@', $manifest.version)
+$issContent = $issContent.Replace('@DriverBuild@', $driverBuild)
+$issContent = $issContent.Replace('@DriverId@', $bundledDriverId)
+$issContent = $issContent.Replace('@Languages@', ($langLines -join "`r`n"))
+$issContent = $issContent.Replace('@CustomMessages@', ($cmLines -join "`r`n"))
+[IO.File]::WriteAllText($issPath, $issContent, [Text.UTF8Encoding]::new($true))
+
+if ($isccExe) {
     Write-Host "`n== compile $issPath -> $resolvedOut" -ForegroundColor Cyan
     & $isccExe "/O$resolvedOut" $issPath
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-} elseif (Test-Path -LiteralPath $issPath -PathType Leaf) {
+} else {
     Write-Warning "ISCC.exe not found; $OutDir\$appName-setup.exe was NOT rebuilt with the SteamVR overlay and driver."
 }
 

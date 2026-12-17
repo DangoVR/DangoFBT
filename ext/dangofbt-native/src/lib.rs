@@ -19,7 +19,10 @@ pub mod runtime_singleton;
 pub mod steamvr_autolaunch;
 pub mod viewport_presenter;
 mod viewport_scene;
+#[cfg(windows)]
+mod windows_viewport;
 
+#[cfg(not(windows))]
 use nsh_gpu::GpuRegistry;
 
 /// Native Shell import specifier for the engine and localization modules.
@@ -39,6 +42,30 @@ fn native(registry: &mut nsh_core::element::Registry) {
     registry
         .module::<nsh_exports::NativeI18n>()
         .class::<nsh_exports::DangoFbtEngineSession>()
-        .register::<gpu_viewport::SoftwareViewport>()
-        .gpu_renderer(VIEWPORT_COMPONENT, gpu_viewport::Viewport::default);
+        .register::<gpu_viewport::SoftwareViewport>();
+    #[cfg(not(windows))]
+    registry.gpu_renderer(VIEWPORT_COMPONENT, gpu_viewport::Viewport::default);
+}
+
+#[cfg(windows)]
+#[nsh_core::element::native_components(windows)]
+fn windows_components(components: &nsh_platform_windows::Components) {
+    components.register(
+        VIEWPORT_COMPONENT,
+        std::rc::Rc::new(windows_viewport::create),
+    );
+}
+
+/// Runs the packaged desktop and its overlay entry point on the calling thread.
+#[cfg(all(windows, feature = "windows-desktop"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn dangofbt_main() -> i32 {
+    use nsh_base::parts::{Part, core, fields, overlays, select};
+
+    nsh_platform_windows::set_ui_sets(vec![
+        nsh_base::registry_of([core as Part, overlays, select, fields]),
+        __nsh_native_module(),
+    ]);
+    nsh_platform_windows::set_components(windows_components);
+    i32::from(nsh_windows_app::main() != std::process::ExitCode::SUCCESS)
 }

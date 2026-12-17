@@ -5,6 +5,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(windows)]
+#[path = "build/windows_shaders.rs"]
+mod windows_shaders;
+
 fn format_utc_iso_secs(now: SystemTime) -> String {
     let secs = now
         .duration_since(UNIX_EPOCH)
@@ -224,5 +228,17 @@ fn main() {
     out.push_str("];\n");
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
+    #[cfg(windows)]
+    if env::var_os("CARGO_CFG_WINDOWS").is_some() {
+        windows_shaders::build(&out_dir);
+        println!("cargo:rerun-if-env-changed=DANGOFBT_PACKAGE_TTF");
+        if let Some(path) = env::var_os("DANGOFBT_PACKAGE_TTF") {
+            const FONT: &str = "../../assets/fonts/NotoSansSC-UI[wght].woff2";
+            println!("cargo:rerun-if-changed={FONT}");
+            let font = fs::read(manifest_dir.join(FONT)).expect("read Noto Sans SC");
+            let ttf = wuff::decompress_woff2(&font).expect("decode Noto Sans SC");
+            fs::write(path, ttf).expect("stage Noto Sans SC for DirectWrite");
+        }
+    }
     fs::write(out_dir.join("embedded_i18n.rs"), out).expect("write embedded_i18n.rs");
 }

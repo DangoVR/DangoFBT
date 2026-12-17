@@ -1,0 +1,185 @@
+--- a/nsh-engine/src/lib.rs
++++ b/nsh-engine/src/lib.rs
+@@ -1584,6 +1584,11 @@
+     /// pool for the app's requests (in WebAssembly on its thread).
+     fn read(&self, uri: &str) -> Result<Vec<u8>, String>;
+ 
++    /// Returns true only when the platform registered the font directly from disk.
++    fn register_font_file(&self, _uri: &str) -> bool {
++        false
++    }
++
+     /// Where `uri` is served, for files [`Assets::read`] does not have at
+     /// hand: the engine downloads them from there with its network stack
+     /// (the web page, which holds only the files it preloaded). `None`, the
+@@ -5182,6 +5187,10 @@
+         let mut fonts = Vec::new();
+         script.take_fonts(&mut fonts);
+         for uri in fonts {
++            if assets.is_some_and(|assets| assets.register_font_file(&uri)) {
++                self.core.fonts_changed();
++                continue;
++            }
+             let late = uri.clone();
+             let report = self
+                 .late_fonts
+--- a/nsh-platform-windows/src/image.rs
++++ b/nsh-platform-windows/src/image.rs
+@@ -124,6 +124,27 @@
+ pub(crate) struct AssetReader(pub(crate) Option<AssetBase>);
+ 
+ impl nsh_engine::Assets for AssetReader {
++    fn register_font_file(&self, uri: &str) -> bool {
++        if !uri.starts_with("asset:/") {
++            return false;
++        }
++        let context = Context {
++            asset_base: self.0.clone(),
++            ..Context::default()
++        };
++        let Some(nsh_core::image::loader::Location::File(path)) = context.resolve(uri) else {
++            return false;
++        };
++        if path.file_name().and_then(|s| s.to_str()) != Some("NotoSansSC-UI[wght].woff2") {
++            return false;
++        }
++        let ttf = path.with_extension("ttf");
++        ttf.is_file()
++            && crate::text::add_noto_ui(&ttf)
++                .inspect_err(|e| log::debug!("using {uri} instead of its TTF companion: {e}"))
++                .is_ok()
++    }
++
+     fn read(&self, uri: &str) -> Result<Vec<u8>, String> {
+         if !uri.starts_with("asset:/") {
+             return Err(format!("not an asset URI: {uri}"));
+--- a/nsh-platform-windows/src/text.rs
++++ b/nsh-platform-windows/src/text.rs
+@@ -138,21 +138,25 @@
+ 
+ // --- Custom fonts ---------------------------------------------------------------------
+ 
++#[derive(PartialEq)]
++enum FontKey {
++    Memory(u64),
++    NotoSansScUi,
++}
++
+ /// Fonts registered by any engine (`register_font`): one collection every
+ /// engine searches before the system's.
+ struct Registry {
+     /// The loader of in-memory font files (registered once with the
+     /// shared factory).
+     loader: Option<IDWriteInMemoryFontFileLoader>,
+-    /// The registered files, with a hash of their data.
+-    files: Vec<(u64, IDWriteFontFile)>,
++    files: Vec<(FontKey, IDWriteFontFile)>,
+     /// A collection of all of them.
+     collection: Option<IDWriteFontCollection1>,
+     /// Process-private GDI font handles for windowless RichEdit (`<Input>`),
+     /// kept alive for the process lifetime.
+     gdi_handles: Vec<HANDLE>,
+-    /// Lowercased family names successfully loaded into GDI via
+-    /// `AddFontMemResourceEx`.
++    /// Lowercased family names successfully loaded into GDI.
+     gdi_families: Option<FxHashSet<String>>,
+ }
+ 
+@@ -179,12 +183,67 @@
+     hasher.finish()
+ }
+ 
++fn collection_with(
++    factory: &IDWriteFactory5,
++    registry: &Registry,
++    file: &IDWriteFontFile,
++) -> Result<IDWriteFontCollection1, String> {
++    // SAFETY: All files and the factory remain live while building the collection.
++    unsafe {
++        let builder = factory.CreateFontSetBuilder().map_err(|e| e.to_string())?;
++        builder
++            .AddFontFile(file)
++            .map_err(|e| format!("font rejected: {e}"))?;
++        for (_, f) in &registry.files {
++            builder.AddFontFile(f).map_err(|e| e.to_string())?;
++        }
++        let set = builder.CreateFontSet().map_err(|e| e.to_string())?;
++        factory
++            .CreateFontCollectionFromFontSet(&set)
++            .map_err(|e| e.to_string())
++    }
++}
++
++pub(crate) fn add_noto_ui(path: &std::path::Path) -> Result<(), String> {
++    use windows::Win32::Graphics::Gdi::{AddFontResourceExW, FR_PRIVATE};
++
++    const FAMILY: &str = "Noto Sans SC UI";
++    let mut registry = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
++    let r = &mut registry.0;
++    if r.files.iter().any(|(k, _)| *k == FontKey::NotoSansScUi) {
++        return Ok(());
++    }
++    let factory: IDWriteFactory5 = crate::gfx::dwrite().cast().map_err(|e| e.to_string())?;
++    let path = HSTRING::from(path);
++    // SAFETY: The nul-terminated path lives through both calls. GDI keeps the
++    // private registration until process exit, like the in-memory fonts.
++    unsafe {
++        let file = factory
++            .CreateFontFileReference(&path, None)
++            .map_err(|e| e.to_string())?;
++        let collection = collection_with(&factory, r, &file)?;
++        if find_matching_font(&collection, FAMILY, 400, false).is_none() {
++            return Err(format!("missing font family: {FAMILY}"));
++        }
++        if AddFontResourceExW(&path, FR_PRIVATE, None) == 0 {
++            return Err(format!("GDI rejected {FAMILY}"));
++        }
++        r.gdi_families
++            .get_or_insert_with(FxHashSet::default)
++            .insert(FAMILY.to_lowercase());
++        r.files.push((FontKey::NotoSansScUi, file));
++        r.collection = Some(collection);
++    }
++    FONT_GENERATION.fetch_add(1, Ordering::Release);
++    Ok(())
++}
++
+ /// Adds the font in `data` to the registry's collection.
+ fn add_font(data: &[u8]) -> Result<(), String> {
+     let factory: IDWriteFactory5 = crate::gfx::dwrite()
+         .cast()
+         .map_err(|_| "custom fonts need Windows 10 1703 or later".to_owned())?;
+-    let key = hash(data);
++    let key = FontKey::Memory(hash(data));
+     let mut registry = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
+     let r = &mut registry.0;
+     if r.files.iter().any(|(k, _)| *k == key) {
+@@ -215,17 +274,7 @@
+                 None::<&IUnknown>,
+             )
+             .map_err(|e| e.to_string())?;
+-        let builder = factory.CreateFontSetBuilder().map_err(|e| e.to_string())?;
+-        builder
+-            .AddFontFile(&file)
+-            .map_err(|e| format!("font rejected: {e}"))?;
+-        for (_, f) in &r.files {
+-            let _ = builder.AddFontFile(f);
+-        }
+-        let set = builder.CreateFontSet().map_err(|e| e.to_string())?;
+-        let collection = factory
+-            .CreateFontCollectionFromFontSet(&set)
+-            .map_err(|e| e.to_string())?;
++        let collection = collection_with(&factory, r, &file)?;
+         r.files.push((key, file));
+         r.collection = Some(collection);
+         // Also expose the decoded TrueType/OpenType bytes to GDI so windowless
+@@ -256,8 +305,7 @@
+     Ok(())
+ }
+ 
+-/// Whether `family` was successfully registered in GDI via
+-/// `AddFontMemResourceEx`.
++/// Whether `family` was successfully registered in GDI.
+ fn has_gdi_family(family: &str) -> bool {
+     let registry = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
+     registry
