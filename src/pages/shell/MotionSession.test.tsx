@@ -2,13 +2,15 @@ import { expect, open, test } from "nsh/test";
 
 const fixture = "../../test/fixtures/motionSession.tsx";
 
-test("closing the recorder leaves a compact stop control and the saved take can be reviewed", async () => {
+test("returning to tracking keeps capture active and the stop action returns to the saved take", async () => {
   const app = await open(fixture, { platform: "linux", width: 540, height: 760 });
   expect(app.shows("id:motion-strip")).toBe(false);
-  await app.press("id:nav-recordings");
+  await app.press("id:nav-/recordings");
   await app.press("id:motion-record");
   await app.waitFor("id:motion-stop");
-  await app.press("id:motion-close");
+  expect(app.shows("id:motion-strip")).toBe(false);
+  await app.press("id:motion-hide");
+  expect(app.shows("id:recordings-page")).toBe(false);
   await app.press("id:motion-strip-stop");
   await app.press("id:motion-review");
   await app.waitFor("id:motion-viewport");
@@ -18,11 +20,62 @@ test("closing the recorder leaves a compact stop control and the saved take can 
 
 async function openPlayer(width = 1280) {
   const app = await open(fixture, { platform: "linux", width, height: 900 });
-  await app.press("id:nav-recordings");
+  await app.press("id:nav-/recordings");
   await app.press("id:motion-open");
   await app.waitFor("id:motion-timeline");
   return app;
 }
+
+test("calibration markers seek and pause independently of the nearby events, then clear with the file", async () => {
+  const app = await openPlayer();
+  await app.press("id:motion-play");
+  await app.press("id:motion-marker-7");
+  await app.waitFor("text:0:06.400 / 0:06.400");
+  expect(app.shows("text:Play")).toBe(true);
+  await app.hover("id:motion-marker-0");
+  await app.waitFor("text:0:01.250 Mounting Calibration");
+  expect(app.shows("text:0:06.400 / 0:06.400")).toBe(true);
+  await app.press("id:motion-marker-0");
+  await app.waitFor("text:0:01.250 / 0:06.400");
+  await app.press("id:motion-back");
+  await app.waitFor("id:motion-record");
+  await app.press("id:motion-record");
+  await app.press("id:motion-stop");
+  await app.press("id:motion-review");
+  await app.waitFor("id:motion-timeline");
+  expect(app.shows("id:motion-marker-0")).toBe(false);
+});
+
+test("nearby operations share a pin without losing individual calibration timestamps", async () => {
+  const app = await openPlayer(540);
+  await app.press("id:motion-marker-1");
+  await app.waitFor("text:0:04.100 / 0:06.400");
+  await app.waitFor("id:motion-marker-choice-2");
+  await app.press("id:motion-marker-next");
+  await app.waitFor("id:motion-marker-choice-6");
+  await app.press("id:motion-marker-previous");
+  await app.press("id:motion-marker-choice-2");
+  await app.waitFor("text:0:04.110 / 0:06.400");
+  await app.waitUntil(() => !app.shows("id:motion-marker-choice-2"));
+  expect(app.shows("text:0:04.110 Yaw Reset")).toBe(true);
+  await app.press("id:motion-marker-1");
+  await app.press("id:motion-marker-next");
+  await app.press("id:motion-marker-choice-6");
+  await app.waitFor("text:0:04.150 / 0:06.400");
+  await app.waitFor("text:0:04.150 Full Reset");
+});
+
+test("leaving playback pauses it and returning keeps the current take and markers", async () => {
+  const app = await openPlayer();
+  await app.press("id:motion-marker-0");
+  await app.press("id:motion-play");
+  await app.press("id:motion-back-page");
+  await app.press("id:nav-/recordings");
+  await app.waitFor("text:0:01.250 / 0:06.400");
+  expect(app.shows("text:Play")).toBe(true);
+  await app.press("id:motion-marker-7");
+  await app.waitFor("text:0:06.400 / 0:06.400");
+});
 
 test("five-second jumps preserve playback and stop at either boundary without wrapping", async () => {
   const app = await openPlayer();

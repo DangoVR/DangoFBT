@@ -5,7 +5,7 @@ import {
 } from "./types";
 
 const STATIC_ROUTES = new Set<string>([
-  "/", "/vr-mode", "/checklist", "/firmware-update", "/connecting", "/error-reporting-consent",
+  "/", "/vr-mode", "/checklist", "/recordings", "/firmware-update", "/connecting", "/error-reporting-consent",
   "/settings", "/onboarding",
   ...SETTINGS_SECTIONS.map((section) => `/settings/${section}`),
   ...ONBOARDING_STEPS.map((step) => `/onboarding/${step}`),

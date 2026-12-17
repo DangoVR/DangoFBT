@@ -14,6 +14,7 @@ const home: Destination = { route: "/", label: "navbar-home", icon: "home" };
 const checklist: Destination = { route: "/checklist", label: "tracking_checklist", shortLabelKey: "navbar-checklist", icon: "checklist" };
 const settings: Destination = { route: "/settings", label: "navbar-settings", icon: "settings", match: "/settings/" };
 const vrMode: Destination = { route: "/vr-mode", label: "navbar-vr_mode", icon: "activity" };
+const recordings: Destination = { route: "/recordings", label: "motion-title", shortLabelKey: "navbar-recordings", icon: "play" };
 const setup: readonly Destination[] = [
   { route: "/onboarding/trackers-assign", label: "navbar-trackers_assign", icon: "tracker" },
   { route: "/onboarding/mounting/choose", label: "navbar-mounting", icon: "reset", match: "/onboarding/mounting/" },
@@ -21,6 +22,7 @@ const setup: readonly Destination[] = [
   { route: "/onboarding/add-trackers", label: "navbar-connect_trackers", icon: "wifi", match: "/onboarding/connect-trackers" },
 ];
 const desktopLinks = [home, ...setup];
+const setupWithRecordings = [...setup, recordings];
 const compactLinks = [home, checklist, vrMode, settings];
 
 function isActive(route: RouteId, item: Destination) {
@@ -33,7 +35,7 @@ export interface NavbarProps {
   router: AppRouter;
   t: Translate;
   compact?: boolean;
-  onMotionSession?: () => void;
+  recordings?: boolean;
 }
 
 const railButton = "h-auto min-h-16 w-full flex-col gap-1.5 px-1.5 py-2.5";
@@ -51,7 +53,7 @@ function RailLink(props: Pick<NavbarProps, "router" | "t"> & { destination: Dest
     >
       <Icon name={props.destination.icon} size={22} tone={active() ? "primary" : "muted-foreground"} />
       <Text class={`${railLabel} ${active() ? "font-semibold text-foreground" : "text-muted-foreground"}`}>
-        {props.t(props.destination.label)}
+        {props.t(props.destination.shortLabelKey ?? props.destination.label)}
       </Text>
     </Button>
   );
@@ -61,7 +63,8 @@ function RailLink(props: Pick<NavbarProps, "router" | "t"> & { destination: Dest
 export function Navbar(props: NavbarProps) {
   const more = signal(false);
   const route = () => props.router.route();
-  const setupActive = computed(() => setup.some((item) => isActive(route(), item)));
+  const moreLinks = computed(() => props.recordings ? setupWithRecordings : setup);
+  const moreActive = computed(() => moreLinks().some((item) => isActive(route(), item)));
 
   return (
     <If when={props.compact} else={(
@@ -70,14 +73,8 @@ export function Navbar(props: NavbarProps) {
           <Each of={desktopLinks} key={(item) => item.route}>
             {(item) => <RailLink destination={item()} alonePage={item().route.startsWith("/onboarding/")} router={props.router} t={props.t} />}
           </Each>
-          <If when={props.onMotionSession}>
-            <Button
-              testID="nav-recordings" variant="ghost" size="sm" class={railButton}
-              accessibilityLabel={props.t("motion-title")} onPress={props.onMotionSession}
-            >
-              <Icon name="play" size={22} tone="muted-foreground" />
-              <Text class={`${railLabel} text-muted-foreground`}>{props.t("navbar-recordings")}</Text>
-            </Button>
+          <If when={props.recordings}>
+            <RailLink destination={recordings} router={props.router} t={props.t} />
           </If>
         </Scroll>
         <View class="mt-auto shrink-0">
@@ -104,8 +101,8 @@ export function Navbar(props: NavbarProps) {
           )}
         </Each>
         <Button
-          variant={setupActive() ? "secondary" : "ghost"}
-          selected={setupActive() || more()}
+          variant={moreActive() ? "secondary" : "ghost"}
+          selected={moreActive() || more()}
           accessibilityLabel={props.t("navbar-more")}
           class="min-h-12 min-w-12 flex-1 flex-col gap-1 px-1"
           size="sm"
@@ -117,7 +114,7 @@ export function Navbar(props: NavbarProps) {
       </View>
       <Sheet open={more()} onOpenChange={({ open }) => more.set(open)} accessibilityLabel={props.t("navbar-more")} closeOnSwipe>
         <Text role="header" class="font-semibold">{props.t("navbar-more")}</Text>
-        <Each of={setup} key={(item) => item.route}>
+        <Each of={moreLinks()} key={(item) => item.route}>
           {(item) => (
             <Button
               testID={`nav-${item().route}`}
@@ -134,16 +131,6 @@ export function Navbar(props: NavbarProps) {
             />
           )}
         </Each>
-        <If when={props.onMotionSession}>
-          <Button
-            testID="nav-recordings" variant="ghost" class="min-h-12 justify-start"
-            label={props.t("motion-title")} icon="play"
-            onPress={() => {
-              more.set(false);
-              props.onMotionSession?.();
-            }}
-          />
-        </If>
       </Sheet>
     </If>
   );

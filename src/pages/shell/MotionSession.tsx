@@ -1,13 +1,9 @@
-import { computed, effect, Scroll, signal, Text, View, windowSize, type Accessor } from "nsh";
+import { cleanup, computed, effect, Scroll, signal, Text, untracked, View, windowSize, type Accessor } from "nsh";
 import { pickSavePath } from "nsh/desktop";
 import { Viewport3D } from "../../components/Viewport3D";
-import type { Translate } from "../../store";
-import { Button, Dialog, IconButton, Slider, Tooltip } from "../../ui";
-
-export interface MotionFiles {
-  motionSession?: (action: string, path: string, value: number, end: number) => unknown;
-  pickMotionPath?: (title: string) => Promise<string | null>;
-}
+import type { AppRouter, Translate } from "../../store";
+import { Button, Card, Icon, IconButton, Slider, Tooltip } from "../../ui";
+import { MotionMarkers, type MotionMarker } from "./MotionMarkers";
 
 type Snapshot = {
   capture: {
@@ -41,18 +37,16 @@ function clock(ms: number, precise = true) {
   return `${minutes}:${seconds}${precise ? `.${String(ms % 1000).padStart(3, "0")}` : ""}`;
 }
 
-interface Session {
+export interface MotionSession {
   t: Translate;
-  open: Accessor<boolean>;
-  show(): void;
-  hide(): void;
+  enterPage(): () => void;
   busy: Accessor<boolean>;
-  picking: Accessor<boolean>;
   active: Accessor<boolean>;
   recording: Accessor<boolean>;
   reviewing: Accessor<boolean>;
   capture: Accessor<Snapshot["capture"] | undefined>;
   replay: Accessor<Snapshot["replay"] | undefined>;
+  markers: Accessor<readonly MotionMarker[]>;
   status: Accessor<string>;
   failure: Accessor<string>;
   exported: Accessor<boolean>;
@@ -62,11 +56,12 @@ interface Session {
 
 export function createMotionSession(
   t: Translate,
-  request: NonNullable<MotionFiles["motionSession"]>,
-  pick: NonNullable<MotionFiles["pickMotionPath"]>,
+  request: (action: string, path: string, value: number, end: number) => unknown,
+  pick: (title: string) => Promise<string | null>,
   save = pickSavePath,
-): Session {
-  const open = signal(false);
+): MotionSession {
+  const visible = signal(false);
+  const markers = signal<readonly MotionMarker[]>([]);
   const picking = signal(false);
   const failure = signal("");
   const exported = signal(false);
@@ -84,6 +79,11 @@ export function createMotionSession(
       const next = request(action, path, value, end) as Snapshot;
       if (replay()?.phase === "saving" && next.replay.phase === "paused" && !next.replay.error) exported.set(true);
       if (action === "excerpt" || action === "open") exported.set(false);
+      if (!reviewing() && next.replay.phase === "paused") {
+        markers.set(request("markers", "", 0, 0) as MotionMarker[]);
+      } else if (reviewing() && (next.replay.phase === "closed" || next.replay.phase === "error")) {
+        markers.set([]);
+      }
       state.set(next);
     } catch (error) {
       failure.set(error instanceof Error ? error.message : String(error));
@@ -91,7 +91,7 @@ export function createMotionSession(
   }
 
   const interval = computed(() => {
-    if (open() && (replay()?.phase === "loading" || reviewing())) return 200;
+    if (replay()?.phase === "saving" || (visible() && (replay()?.phase === "loading" || reviewing()))) return 200;
     return active() ? 500 : 0;
   });
   effect(() => {
@@ -119,85 +119,112 @@ export function createMotionSession(
     }
   }
 
-  function show() {
-    failure.set("");
+  function enterPage() {
     send("status");
-    open.set(true);
-  }
-  function hide() {
-    if (picking() || replay()?.phase === "saving") return;
-    if (replay() && replay()?.phase !== "closed") send("close");
-    open.set(false);
+    visible.set(true);
+    return () => {
+      visible.set(false);
+      if (reviewing() && replay()?.phase !== "saving") send("pause");
+    };
   }
   const status = computed(() => {
     const current = capture();
     if (!current || current.phase === "idle") return "";
     return t(`motion-${current.phase}`, { time: clock(current.elapsedMs, false) });
   });
-  return { t, open, show, hide, busy, picking, active, recording, reviewing, capture, replay, status, failure, exported, send, choose };
+  return { t, enterPage, busy, active, recording, reviewing, capture, replay, markers, status, failure, exported, send, choose };
 }
 
-export function MotionStrip(props: { session: Session }) {
+export function MotionStrip(props: { session: MotionSession; router: AppRouter }) {
   const s = props.session;
+  const show = () => props.router.navigate("/recordings");
   return (
-    <If when={s.active() || (!s.open() && (s.failure() || s.capture()?.phase === "error"))}>
+    <If when={s.active() || s.failure() || s.capture()?.phase === "error"}>
       <View class="flex-row items-center justify-center gap-2 bg-background px-2 py-1">
         <Button testID="motion-strip" variant="ghost" size="sm" class="min-w-0 shrink" icon={s.active() ? "record" : "activity"}
-          label={s.active() || s.capture()?.phase === "error" ? s.status() : s.failure()} onPress={s.show} />
+          label={s.active() || s.capture()?.phase === "error" ? s.status() : s.failure()} onPress={show} />
         <If when={s.recording()}>
           <Button testID="motion-strip-stop" variant="destructive" size="sm" label={s.t("motion-stop")}
-            onPress={() => { s.show(); s.send("stop"); }} />
+            onPress={() => { s.send("stop"); show(); }} />
         </If>
       </View>
     </If>
   );
 }
 
-export function MotionDialog(props: { session: Session }) {
+export function RecordingsPage(props: { session: MotionSession; router: AppRouter }) {
   const s = props.session;
   const t = s.t;
+  cleanup(untracked(s.enterPage));
+
   return (
-    <Dialog open={s.open()} onOpenChange={({ open }) => { if (!open) s.hide(); }}
-      accessibilityLabel={t("motion-title")} class={s.reviewing() ? "w-[94%] max-w-[1000px] max-h-[94%]" : "w-[92%] max-w-lg max-h-[94%]"}>
-      <View class="flex-row items-center justify-between gap-2">
-        <Text role="header" class="min-w-0 shrink text-(length:--type-lg) font-semibold">{t(s.reviewing() ? "motion-review" : "motion-title")}</Text>
-        <IconButton testID="motion-close" icon="close" size="sm" variant="ghost" accessibilityLabel={t("titlebar-close")}
-          disabled={s.picking() || s.replay()?.phase === "saving"} onPress={s.hide} />
-      </View>
-      <Scroll class="min-h-0 shrink" contentClass="gap-3">
-        <If when={s.reviewing()} else={(
-          <View class="gap-3">
-            <Text class="text-muted-foreground">{t("motion-privacy")}</Text>
-            <If when={s.status()}>
-              <Text class="font-medium tabular-nums">{s.status()}</Text>
-              <Text style={{ userSelect: "text", writingDirection: "ltr" }} class="text-(length:--type-xs) text-muted-foreground">{s.capture()?.path}</Text>
-            </If>
-            <If when={s.capture()?.error}>{(message) => <Text class="text-destructive">{message()}</Text>}</If>
-            <If when={s.active()} else={(
-              <View class="flex-row flex-wrap gap-2">
-                <If when={s.capture()?.phase === "saved"}>
-                  <Button testID="motion-review" variant="primary" icon="play" label={t("motion-review")} disabled={s.busy()}
-                    onPress={() => s.send("open", 0, s.capture()!.path)} />
-                </If>
-                <Button testID="motion-record" icon="record" variant={s.capture()?.phase === "saved" ? "secondary" : "primary"}
-                  label={t("motion-record")} disabled={s.busy()} onPress={() => { void s.choose("record"); }} />
-                <Button testID="motion-open" icon="folder" busy={s.replay()?.phase === "loading"} disabled={s.busy()}
-                  label={t("motion-open")} onPress={() => { void s.choose("open"); }} />
-              </View>
-            )}>
-              <Text>{t("motion-background")}</Text>
-              <View class="flex-row flex-wrap gap-2">
-                <Button testID="motion-stop" variant="destructive" label={t("motion-stop")} disabled={!s.recording()} onPress={() => s.send("stop")} />
-                <Button label={t("motion-hide")} onPress={s.hide} />
-              </View>
-            </If>
-          </View>
-        )}>
+    <Scroll testID="recordings-page" class="min-h-0 flex-1 bg-background">
+      <View class={`w-full self-center gap-4 p-4 ${s.reviewing() ? "max-w-6xl" : "max-w-3xl"}`}>
+        <View class="flex-row items-center gap-2">
+          <If when={props.router.canGoBack()}>
+            <IconButton testID="motion-back-page" icon="arrow-left" size="sm" accessibilityLabel={t("tracker-rotation-back")}
+              onPress={() => props.router.goBack()} />
+          </If>
+          <Text role="header" class="min-w-0 flex-1 text-(length:--type-xl) font-semibold">
+            {t(s.reviewing() ? "motion-review" : "motion-title")}
+          </Text>
+        </View>
+        <If when={s.reviewing()} else={<RecordingChoices session={s} router={props.router} />}>
           <Player session={s} />
         </If>
         <If when={s.failure() || s.replay()?.error}>{(message) => <Text class="text-destructive">{message()}</Text>}</If>
-      </Scroll>
-    </Dialog>
+      </View>
+    </Scroll>
+  );
+}
+
+function RecordingChoices(props: { session: MotionSession; router: AppRouter }) {
+  const s = props.session;
+  const t = s.t;
+  return (
+    <View class="gap-4">
+      <If when={s.status()}>
+        <Card class="gap-2">
+          <View class="flex-row items-center gap-2">
+            <Icon name={s.active() ? "record" : "folder"} size={20} tone={s.active() ? "destructive" : "primary"} />
+            <Text class="min-w-0 flex-1 font-semibold tabular-nums">{s.status()}</Text>
+          </View>
+          <Text style={{ userSelect: "text", writingDirection: "ltr" }} class="text-(length:--type-sm) text-muted-foreground">{s.capture()?.path}</Text>
+          <If when={s.active()}>
+            <Text>{t("motion-background")}</Text>
+            <View class="flex-row flex-wrap gap-2 pt-2">
+              <Button testID="motion-hide" variant="primary" label={t("motion-hide")} onPress={() => props.router.navigate("/")} />
+              <Button testID="motion-stop" variant="destructive" label={t("motion-stop")} disabled={!s.recording()} onPress={() => s.send("stop")} />
+            </View>
+          </If>
+          <If when={s.capture()?.phase === "saved"}>
+            <Button testID="motion-review" variant="primary" icon="play" class="self-start" label={t("motion-review")}
+              disabled={s.busy()} onPress={() => s.send("open", 0, s.capture()!.path)} />
+          </If>
+        </Card>
+      </If>
+      <If when={s.capture()?.error}>{(message) => <Text class="text-destructive">{message()}</Text>}</If>
+      <If when={!s.active()}>
+        <View class="gap-3">
+          <Each of={["record", "open"] as const}>
+            {(action) => (
+              <Button testID={`motion-${action()}`} variant="card" class="justify-start gap-4 p-5"
+                accessibilityLabel={t(`motion-${action()}`)} accessibilityHint={t(`motion-${action()}-description`)}
+                busy={action() === "open" && s.replay()?.phase === "loading"}
+                disabled={s.busy()} onPress={() => { void s.choose(action()); }}>
+                <Icon name={action() === "record" ? "record" : "play"} size={26} tone="primary" />
+                <View class="min-w-0 flex-1 gap-1">
+                  <Text class="font-semibold text-(length:--type-base)">{t(`motion-${action()}`)}</Text>
+                  <Text class="font-normal text-muted-foreground">{t(`motion-${action()}-description`)}</Text>
+                </View>
+                <Icon name="chevron-right" size={18} tone="muted-foreground" />
+              </Button>
+            )}
+          </Each>
+        </View>
+        <Text class="text-muted-foreground leading-relaxed">{t("motion-privacy")}</Text>
+      </If>
+    </View>
   );
 }
 
@@ -223,7 +250,7 @@ function TimeScale(props: { duration: number }) {
 
 const jumpSeconds = 5;
 
-function Player(props: { session: Session }) {
+function Player(props: { session: MotionSession }) {
   const s = props.session;
   const t = s.t;
   const replay = () => s.replay()!;
@@ -251,7 +278,7 @@ function Player(props: { session: Session }) {
           <Text style={{ numberOfLines: 1, writingDirection: "ltr" }} class="font-medium">{replay().path.split(/[\\/]/).pop()}</Text>
           <Text class="text-muted-foreground text-(length:--type-xs)">{t("motion-info", { count: replay().trackerCount, build: replay().build, platform: replay().platform })}</Text>
         </View>
-        <Button size="sm" variant="ghost" label={t("motion-back")} disabled={s.busy()} onPress={() => s.send("close")} />
+        <Button testID="motion-back" size="sm" variant="ghost" label={t("motion-back")} disabled={s.busy()} onPress={() => s.send("close")} />
       </View>
       <If when={replay().incomplete}><Text class="text-destructive">{t("motion-incomplete")}</Text></If>
       <If when={replay().comparison}><Text class="text-muted-foreground">{t("motion-comparison")}</Text></If>
@@ -259,10 +286,8 @@ function Player(props: { session: Session }) {
         <View class={wide() ? "min-w-0 flex-1 gap-2" : "gap-2"}>
           <Viewport3D testID="motion-viewport" scene="skeleton" replay t={t} styleMode="mesh" style={{ height: height() }} class="rounded-(--radius) overflow-hidden" />
           <View style={{ direction: "ltr" }}>
-            <View class="flex-row flex-wrap justify-between items-center gap-2">
-              <Text testID="motion-time" style={{ writingDirection: "ltr" }} class="font-medium tabular-nums">{clock(position())} / {clock(duration())}</Text>
-              <Text class="text-muted-foreground text-(length:--type-xs)">{t("motion-offline")}</Text>
-            </View>
+            <MotionMarkers markers={s.markers()} position={position()} duration={duration()} t={t} clock={clock}
+              busy={s.busy()} onSeek={(ms) => seek(ms, false)} />
             <Slider testID="motion-timeline" accessibilityLabel={t("motion-timeline")} value={position()} max={duration()}
               disabled={s.busy() || !duration()}
               onChange={({ value }) => {
@@ -309,7 +334,7 @@ function Player(props: { session: Session }) {
                 {(event, index) => (
                   <Button testID={`motion-event-${index()}`} size="sm" variant="ghost" class="justify-start" disabled={s.busy()}
                     accessibilityLabel={`${clock(event().ms)} ${event().label}`} tooltip={<Tooltip label={event().label} />}
-                    onPress={() => s.send("seek", event().ms)}>
+                    onPress={() => seek(event().ms, false)}>
                     <Text class="tabular-nums text-primary" style={{ writingDirection: "ltr" }}>{clock(event().ms)}</Text>
                     <Text class="min-w-0 shrink" style={{ numberOfLines: 1 }}>{event().label}</Text>
                   </Button>

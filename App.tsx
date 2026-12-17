@@ -26,6 +26,7 @@ import {
 import { CloseConfirmDialog, createAudioController, createResetFeedbackObserver, isWindowForeground, isWindowSurfaceVisible, readStartOnBoot, setupDesktopIntegrations, syncStartOnBoot, type DangoFbtAudioController } from "./src/desktop";
 import { DriverUpdateDialog } from "./src/desktop/DriverUpdateDialog";
 import { MainLayout } from "./src/pages/shell";
+import { createMotionSession, RecordingsPage } from "./src/pages/shell/MotionSession";
 import { HomePage, parseHomeTableColumnOrder, parseHomeTableColumnWidths, parseHomeTableSort, serializeHomeTableColumnOrder, serializeHomeTableColumnWidths, serializeHomeTableSort, type PendingWifiDevice, type TrackerDetailsLookup, type WifiDeviceDecision } from "./src/pages/home";
 import { VrModePage } from "./src/pages/vr-mode";
 import { ChecklistPage, ChecklistSidebarWidget, createChecklistCollapseState, readChecklist } from "./src/pages/checklist";
@@ -266,6 +267,13 @@ export function App(props: AppProps) {
         fileName: "dangofbt-recording.bvh",
         filters: [{ name: "BVH", extensions: ["bvh"] }],
       })
+    : undefined;
+  const motion = nativeHandle && capabilities.desktopFileDialogs
+    ? createMotionSession(
+        store.t,
+        (action, path, value, end) => nativeHandle.session.motionSession(action, path, value, end),
+        (title) => nativeHandle.session.pickMotionPath(title),
+      )
     : undefined;
   const setupWizardHandled = () =>
     (nativeHandle?.session.getPreferences() as { setupWizardHandled?: boolean } | undefined)?.setupWizardHandled === true;
@@ -906,6 +914,7 @@ export function App(props: AppProps) {
       "/onboarding/mounting/choose",
       "/onboarding/body-proportions/scaled",
       "/onboarding/add-trackers",
+      ...(motion ? ["/recordings" as const] : []),
       "/settings",
     ];
     let gamepadBusy = false;
@@ -1511,6 +1520,10 @@ export function App(props: AppProps) {
             skeletonSlot={() => renderSkeleton("vr-mode")}
           />
         );
+      case "/recordings":
+        return motion
+          ? <RecordingsPage session={motion} router={router} />
+          : <Text class="p-4 text-muted-foreground">{store.t("settings-routing-legend-unsupported")}</Text>;
       case "/checklist":
         return (
           <ChecklistPage
@@ -1599,12 +1612,7 @@ export function App(props: AppProps) {
         onToggleSkeletonMesh={toggleSkeletonMesh}
         onToggleSkeletonPreview={toggleSkeletonPreview}
         chooseBvhPath={chooseBvhPath}
-        motionSession={nativeHandle && capabilities.desktopFileDialogs
-          ? (action, path, value, end) => nativeHandle.session.motionSession(action, path, value, end)
-          : undefined}
-        pickMotionPath={nativeHandle && capabilities.desktopFileDialogs
-          ? (title) => nativeHandle.session.pickMotionPath(title)
-          : undefined}
+        motion={motion}
         defaultBvhDirectory={() => settings?.values?.()?.bvhDirectory || undefined}
         skeletonSlot={() => renderSkeleton("sidebar", sidebarCameraReset)}
         checklistCollapsed={checklistCollapse.collapsed}

@@ -2,6 +2,7 @@ import { computed, host, mount, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { ChecklistSidebarWidget, createChecklistCollapseState, readChecklist } from "../../pages/checklist";
 import { MainLayout } from "../../pages/shell";
+import { createMotionSession, RecordingsPage } from "../../pages/shell/MotionSession";
 import { createEngineStore, createRouter, type OverviewDelta, type RouteId, type DangoFbtNativeBridge } from "../../store";
 
 let deliverOverview: ((delta: OverviewDelta) => void) | null = null;
@@ -33,6 +34,11 @@ const bridge: DangoFbtNativeBridge = {
 function SidebarAutoCollapseFixture() {
   const store = createEngineStore(bridge);
   const router = createRouter("/", 1280);
+  const motion = createMotionSession(
+    store.t,
+    () => ({ capture: { phase: "idle" }, replay: { phase: "closed" } }),
+    async () => null,
+  );
   const report = computed(() => readChecklist({ store, router }));
   const checklistCollapse = createChecklistCollapseState(() => report().completion);
 
@@ -55,8 +61,7 @@ function SidebarAutoCollapseFixture() {
     <MainLayout
       store={store}
       router={router}
-      motionSession={() => ({ capture: { phase: "idle" }, replay: { phase: "closed" } })}
-      pickMotionPath={async () => null}
+      motion={motion}
       skeletonSlot={() => <View testID="mock-3d-view" class="flex-1" />}
       checklistCollapsed={checklistCollapse.collapsed}
       onChecklistCollapsedChange={checklistCollapse.setCollapsed}
@@ -69,7 +74,9 @@ function SidebarAutoCollapseFixture() {
         />
       )}
     >
-      <View testID="fixture-content" class="flex-1" />
+      <If when={router.route() === "/recordings"} else={<View testID="fixture-content" class="flex-1" />}>
+        <RecordingsPage session={motion} router={router} />
+      </If>
     </MainLayout>
   );
 }

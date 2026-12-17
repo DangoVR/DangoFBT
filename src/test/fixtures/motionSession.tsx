@@ -2,7 +2,8 @@ import { NativeI18n } from "dangofbt-native";
 import { mount, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Button } from "../../ui";
-import { createMotionSession, MotionDialog, MotionStrip } from "../../pages/shell/MotionSession";
+import { createRouter } from "../../store";
+import { createMotionSession, MotionStrip, RecordingsPage } from "../../pages/shell/MotionSession";
 
 function MotionFixture() {
   const capture = { phase: "idle", elapsedMs: 0, path: "", error: null };
@@ -12,6 +13,17 @@ function MotionFixture() {
     events: [{ ms: 1250, label: "Mounting calibration" }],
     diagnostics: "Right foot", error: null as string | null,
   };
+  const router = createRouter();
+  const operations = [
+    { ms: 1250, label: "Reset(MountingPose)", kind: "reset-mounting" },
+    { ms: 4100, label: "smoothingStrength = 0.65" },
+    { ms: 4110, label: "Reset(Yaw)", kind: "reset-yaw" },
+    { ms: 4120, label: "smoothingStrength = 0.70" },
+    { ms: 4130, label: "smoothingStrength = 0.75" },
+    { ms: 4140, label: "smoothingStrength = 0.80" },
+    { ms: 4150, label: "Reset(Full)", kind: "reset-full" },
+    { ms: 6400, label: "SetPauseTracking" },
+  ];
   let clipError: string | null = null;
   let first = true;
   const session = createMotionSession(
@@ -20,7 +32,8 @@ function MotionFixture() {
       switch (action) {
         case "record": capture.phase = "recording"; capture.path = path; break;
         case "stop": capture.phase = "saved"; capture.elapsedMs = 6400; break;
-        case "open": replay.path = path; replay.phase = "loading"; break;
+        case "open": replay.path = path; replay.positionMs = 0; replay.phase = "loading"; break;
+        case "markers": return replay.path === "walk.dango" ? operations : [];
         case "play":
           if (replay.positionMs >= replay.durationMs) replay.positionMs = 0;
           replay.phase = "playing";
@@ -50,9 +63,14 @@ function MotionFixture() {
   );
   return (
     <View class="flex-1 bg-background text-foreground">
-      <Button testID="nav-recordings" label={session.t("navbar-recordings")} onPress={session.show} />
-      <MotionStrip session={session} />
-      <MotionDialog session={session} />
+      <If when={router.route() === "/recordings"} else={(
+        <View>
+          <Button testID="nav-/recordings" label={session.t("navbar-recordings")} onPress={() => router.navigate("/recordings")} />
+          <MotionStrip session={session} router={router} />
+        </View>
+      )}>
+        <RecordingsPage session={session} router={router} />
+      </If>
     </View>
   );
 }

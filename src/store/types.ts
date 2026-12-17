@@ -366,6 +366,6 @@ export type OnboardingRoute = `/onboarding/${typeof ONBOARDING_STEPS[number]}`;
 
 export type TrackerRoute = `/tracker/${number}/${number | "null"}`;
 export type DongleRoute = `/dongle/${string}`;
-export type RouteId = "/" | "/vr-mode" | "/checklist" | "/firmware-update" | "/connecting"
+export type RouteId = "/" | "/vr-mode" | "/checklist" | "/recordings" | "/firmware-update" | "/connecting"
   | "/error-reporting-consent" | "/settings" | "/onboarding"
   | TrackerRoute | DongleRoute | SettingsRoute | OnboardingRoute;
