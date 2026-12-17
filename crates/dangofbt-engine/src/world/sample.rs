@@ -1535,10 +1535,18 @@ impl World {
         }
         .build(&self.trackers, &self.dongles);
         for row in &mut overview.trackers {
-            if self.trackers.has_active_mounting(row.key)
-                && let Some(input) = self.inputs.get(&row.key)
-            {
-                row.mounting_yaw_deg = input.calibration.mounting_yaw_deg();
+            if let Some(calibration) = self.trackers.calibration(row.key) {
+                row.last_mounting_method = calibration.last_mounting_method;
+            }
+            if let Some(input) = self.inputs.get(&row.key) {
+                row.mounting_orientation = Some(input.manual_mounting.xyzw());
+                row.mounting_reset_orientation = Some(input.calibration.heading_alignment.xyzw());
+                row.bone_offset = row
+                    .assigned_bone
+                    .and_then(|b| input.bone_offsets.get(&b).copied());
+                if self.trackers.has_active_mounting(row.key) {
+                    row.mounting_yaw_deg = input.calibration.mounting_yaw_deg();
+                }
             }
         }
         (overview, checklist)

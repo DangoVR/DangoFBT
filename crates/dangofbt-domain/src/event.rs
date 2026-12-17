@@ -410,6 +410,7 @@ pub enum Command {
         epoch: ProfileEpoch,
         bone: Option<Bone>,
     },
+    UpdateTracker(TrackerUpdate),
     SwapTrackerAssignments {
         tracker: TrackerKey,
         bone: Bone,
@@ -553,6 +554,17 @@ pub enum Command {
     },
     StopBvhRecording,
     AutoBone(AutoBoneCommand),
+}
+
+#[derive(Debug, Clone)]
+pub struct TrackerUpdate {
+    pub tracker: TrackerKey,
+    pub epoch: ProfileEpoch,
+    pub bone: Option<Bone>,
+    pub mounting: Option<Rotation<SensorSpace, BoneSpace>>,
+    pub fixed: Option<bool>,
+    pub name: Option<Box<str>>,
+    pub bone_offset: Option<[f32; 3]>,
 }
 
 /// Explicit-presence patch for driver settings (atomic across coupled fallback ranges).

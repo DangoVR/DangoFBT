@@ -852,6 +852,7 @@ knownDevices:
                 "bodyPart": "UPPER_CHEST",
                 "customName": "Chest",
                 "mountingOrientation": {"x": 0, "y": 1, "z": 0, "w": 0},
+                "forceManualMounting": true,
                 "mountingResetOrientation": {"x": 0, "y": 0, "z": 0, "w": 1},
                 "magEnabled": true,
                 "boneOffsets": {"UPPER_CHEST": {"x": 0.02, "y": 0, "z": 0}}
@@ -928,6 +929,7 @@ knownDevices:
         let tracker = &loaded.devices().trackers["udp:11:22:33:44:55:66:0"];
         assert_eq!(tracker.body_part, Some(Bone::UpperChest));
         assert_eq!(tracker.mounting_orientation, [0.0, 1.0, 0.0, 0.0]);
+        assert!(tracker.mounting_fixed);
         assert_eq!(tracker.mag_enabled, Some(true));
         assert_eq!(tracker.bone_offsets[&Bone::UpperChest], [0.02, 0.0, 0.0]);
         assert_eq!(

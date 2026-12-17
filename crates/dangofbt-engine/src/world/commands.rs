@@ -30,6 +30,14 @@ pub(super) enum Change {
 }
 
 impl Change {
+    fn merge_edit(&mut self, next: Self) {
+        *self = match (*self, next) {
+            (Self::Persistent, _) | (_, Self::Persistent) => Self::Persistent,
+            (Self::Transient, _) | (_, Self::Transient) => Self::Transient,
+            _ => *self,
+        };
+    }
+
     fn persistent(changed: bool) -> Self {
         if changed {
             Self::Persistent
@@ -140,6 +148,7 @@ impl World {
                 epoch,
                 bone,
             } => self.cmd_assign_tracker(at, *tracker, *epoch, *bone, solver, sink),
+            Command::UpdateTracker(update) => self.cmd_update_tracker(at, update, solver, sink),
             Command::SwapTrackerAssignments {
                 tracker,
                 bone,

@@ -11,7 +11,7 @@ use dangofbt_domain::{
     FallbackReducedHandMeta, HardwareTrackerId, ImuModelKind, IngressEvent, JobId, LiveChannel,
     MonoTime, Point, PoseTime, ROUTE_DRIVER, ROUTE_VMC, ROUTE_VRCHAT, RawRotation, RawSample,
     ResetKind, Rotation, RoutingOutput as StateRoutingOutput, SensorSpace, SessionId,
-    TrackerHardwareMeta, TrackerIdentity, TrackerStatus, Vector, WorldSpace,
+    TrackerHardwareMeta, TrackerIdentity, TrackerStatus, TrackerUpdate, Vector, WorldSpace,
 };
 use dangofbt_engine::{AutoBonePhase, AutoBoneStatusSnapshot};
 use dangofbt_protocol::solarxr::{
@@ -2102,7 +2102,9 @@ impl Session {
                     tracker_id,
                     body_part,
                     mounting,
+                    force_manual_mounting,
                     name,
+                    bone_offset,
                 } => {
                     let overview = engine.overview_snapshot();
                     if let Some(tracker) = overview
@@ -2110,29 +2112,18 @@ impl Session {
                         .iter()
                         .find(|t| t.key.slot == u32::from(tracker_id))
                     {
-                        let _ = engine.submit_command(Command::AssignTracker {
+                        let _ = engine.submit_command(Command::UpdateTracker(TrackerUpdate {
                             tracker: tracker.key,
                             epoch: overview.profile_epoch,
                             bone: version.bone(body_part),
-                        });
-                        if let Some(q) = mounting
-                            && let Ok(rot) = Rotation::<SensorSpace, BoneSpace>::try_from_xyzw(q)
-                        {
-                            let _ = engine.submit_command(Command::ManualMounting {
-                                tracker: tracker.key,
-                                mounting: rot,
-                            });
-                        }
-                        if let Some(custom_name) = name {
-                            let id_str = match &tracker.identity {
-                                TrackerIdentity::Persistent(id) => id.to_string(),
-                                TrackerIdentity::Ephemeral { name, .. } => name.to_string(),
-                            };
-                            let _ = engine.submit_command(Command::RenameTracker {
-                                id: id_str.into(),
-                                name: (!custom_name.is_empty()).then(|| custom_name.into()),
-                            });
-                        }
+                            mounting: mounting.and_then(|q| {
+                                Rotation::<SensorSpace, BoneSpace>::try_from_xyzw(q).ok()
+                            }),
+                            fixed: (version == WireVersion::Rewrite)
+                                .then_some(force_manual_mounting),
+                            name: name.map(Into::into),
+                            bone_offset,
+                        }));
                     }
                     continue;
                 }
@@ -2185,12 +2176,7 @@ impl Session {
                         "TPOSE_UP" | "TPOSE_DOWN" | "SIDE" => 2,
                         _ => 0,
                     };
-                    let mounting_method = match s.mounting_method() {
-                        MountingMethod::Unknown => 0,
-                        MountingMethod::Manual => 1,
-                        MountingMethod::Pose => 2,
-                        MountingMethod::Step => 3,
-                    };
+                    let mounting_method = mounting_method_id(s.mounting_method());
                     Response::ResetsSettings {
                         reset_mounting_feet: s.reset_mounting_feet(),
                         arms_mounting_reset_mode: arms_mode,
@@ -2535,6 +2521,15 @@ impl Session {
     }
 }
 
+fn mounting_method_id(method: MountingMethod) -> u8 {
+    match method {
+        MountingMethod::Unknown => 0,
+        MountingMethod::Manual => 1,
+        MountingMethod::Pose => 2,
+        MountingMethod::Step => 3,
+    }
+}
+
 fn encode_feed_update(
     version: WireVersion,
     replies: &[RpcResponse<'_>],
@@ -2542,6 +2537,13 @@ fn encode_feed_update(
     engine: &EngineHandle,
 ) -> Vec<u8> {
     let overview = engine.overview_snapshot();
+    let settings = (version == WireVersion::Rewrite
+        && feeds.iter().any(|(_, feed)| {
+            feed.data_mask
+                .and_then(|mask| mask.tracker_data)
+                .is_some_and(|mask| mask.info)
+        }))
+    .then(|| engine.persistent_snapshot());
     engine.with_latest_pose(|pose| {
         let trackers: Vec<TrackerData<'_>> = overview
             .trackers
@@ -2552,6 +2554,16 @@ fn encode_feed_update(
                     .zip(tracker.assigned_bone)
                     .filter(|_| tracker.status.is_present())
                     .map(|(pose, bone)| &pose.bones[bone.index()]);
+                let name = match &tracker.identity {
+                    TrackerIdentity::Persistent(id) => Cow::Owned(id.to_string()),
+                    TrackerIdentity::Ephemeral { name, .. } => Cow::Borrowed(name.as_ref()),
+                };
+                let config = match &tracker.identity {
+                    TrackerIdentity::Persistent(_) => settings
+                        .as_ref()
+                        .and_then(|s| s.devices().tracker_by_key(&name)),
+                    TrackerIdentity::Ephemeral { .. } => None,
+                };
                 Some(TrackerData {
                     id,
                     status: match tracker.status {
@@ -2575,12 +2587,29 @@ fn encode_feed_update(
                                 | HardwareTrackerId::HidRadioV3 { .. }
                         )
                     ),
-                    name: match &tracker.identity {
-                        TrackerIdentity::Persistent(id) => Cow::Owned(id.to_string()),
-                        TrackerIdentity::Ephemeral { name, .. } => Cow::Borrowed(name.as_ref()),
-                    },
-                    custom_name: None,
+                    name,
+                    custom_name: config
+                        .and_then(|c| c.custom_name.as_deref())
+                        .map(Cow::Borrowed),
                     assigned_bone: tracker.assigned_bone,
+                    mounting_orientation: tracker
+                        .mounting_orientation
+                        .or_else(|| config.map(|c| c.mounting_orientation)),
+                    mounting_reset_orientation: tracker.mounting_reset_orientation.or_else(|| {
+                        config
+                            .filter(|_| !tracker.mounting_fixed)?
+                            .mounting_reset_orientation
+                    }),
+                    force_manual_mounting: tracker.mounting_fixed,
+                    last_mounting_method: mounting_method_id(tracker.last_mounting_method),
+                    magnetometer: tracker
+                        .hardware
+                        .as_ref()
+                        .filter(|meta| meta.has_mag)
+                        .map_or(0, |meta| 1 + u8::from(meta.mag_enabled)),
+                    bone_offset: tracker
+                        .bone_offset
+                        .or_else(|| config?.bone_offsets.get(&tracker.assigned_bone?).copied()),
                     tps: tracker.tps,
                     temperature: tracker.temp_c,
                     battery_pct: tracker.battery_pct,
@@ -3524,6 +3553,99 @@ mod tests {
     }
 
     #[test]
+    fn rewrite_tracker_update_persists_and_feeds_the_same_assignment() {
+        let (dir, server) = routing_server();
+        let engine = server.handle();
+        let hid = server.mint_ingress(dangofbt_domain::TransportOrigin::HidV3);
+        let id = HardwareTrackerId::HidRadioV3 {
+            hardware_id: [7; 8],
+        };
+        hid.push_lifecycle(IngressEvent::TrackerRegistered {
+            channel: LiveChannel {
+                session: hid.open_session().unwrap(),
+                channel: ChannelIndex(1),
+            },
+            identity: TrackerIdentity::Persistent(id.clone()),
+            meta: TrackerHardwareMeta::default(),
+        })
+        .unwrap();
+        let wait_until = |ready: &dyn Fn() -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while !ready() {
+                assert!(Instant::now() < deadline, "tracker update timed out");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        wait_until(&|| !engine.overview_snapshot().trackers.is_empty());
+        let tracker_id = engine.overview_snapshot().trackers[0].key.slot as u16;
+        let mut session = Session::default();
+        let rotation = [0.0, 1.0, 0.0, 0.0];
+        let offset = [0.1, 0.0, -0.2];
+        for (version, mounting, force, expected) in [
+            (WireVersion::Rewrite, Some(rotation), true, true),
+            (WireVersion::Legacy, None, false, true),
+            (WireVersion::Rewrite, None, false, false),
+            (WireVersion::Rewrite, None, true, true),
+        ] {
+            let name = if version == WireVersion::Legacy {
+                "Legacy"
+            } else {
+                "Hip"
+            };
+            session.dispatch_requests(
+                Requests {
+                    version: Some(version),
+                    rpc: vec![solarxr::RpcRequest {
+                        tx_id: None,
+                        message: Request::AssignTracker {
+                            tracker_id,
+                            body_part: match version {
+                                WireVersion::Rewrite => Bone::Hip.solarxr_body_part_id(),
+                                WireVersion::Legacy => 5,
+                            },
+                            mounting,
+                            force_manual_mounting: force,
+                            name: Some(name),
+                            bone_offset: mounting.map(|_| offset),
+                        },
+                    }],
+                    ..Requests::default()
+                },
+                &engine,
+                version,
+                false,
+                Instant::now(),
+            );
+            wait_until(&|| {
+                engine
+                    .persistent_snapshot()
+                    .devices()
+                    .tracker(&id)
+                    .is_some_and(|c| {
+                        c.custom_name.as_deref() == Some(name) && c.mounting_fixed == expected
+                    })
+                    && engine.overview_snapshot().trackers[0].mounting_fixed == expected
+            });
+            let bytes = encode_feed_update(
+                WireVersion::Rewrite,
+                &[],
+                &[(0, DataFeedConfig::full(20))],
+                &engine,
+            );
+            let response = solarxr::decode_responses(&bytes, WireVersion::Rewrite).unwrap();
+            let tracker = &response.feeds[0].trackers[0];
+            assert_eq!(tracker.assigned_bone, Some(Bone::Hip));
+            assert_eq!(tracker.custom_name.as_deref(), Some(name));
+            assert_eq!(tracker.force_manual_mounting, expected);
+            assert_eq!(tracker.mounting_orientation, Some(rotation));
+            assert_eq!(tracker.mounting_reset_orientation, Some(rotation));
+            assert_eq!(tracker.bone_offset, Some(offset));
+        }
+        server.shutdown().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn data_feed_field_masks_omit_unrequested_sections() {
         let tracker = TrackerData {
             id: 1,
@@ -3532,6 +3654,12 @@ mod tests {
             name: Cow::Borrowed("imu-1"),
             custom_name: Some(Cow::Borrowed("Left Foot")),
             assigned_bone: Some(Bone::LeftFoot),
+            mounting_orientation: None,
+            mounting_reset_orientation: None,
+            force_manual_mounting: false,
+            last_mounting_method: 0,
+            magnetometer: 0,
+            bone_offset: None,
             tps: 100,
             temperature: Some(29.5),
             battery_pct: Some(0.85),

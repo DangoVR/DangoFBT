@@ -22,7 +22,7 @@ pub use event::{
     RawSample, ResetKind, RoutingOutput, StepMotion, TrackerCalibrationEvent,
     TrackerCalibrationKind, TrackerCalibrationOutcome, TrackerEventSource, TrackerFirmwareEvent,
     TrackerFirmwareEventKind, TrackerHardwareMeta, TrackerPowerPhase, TrackerRestDetail,
-    TrackerRestState, TrackerStatus, TransportOrigin,
+    TrackerRestState, TrackerStatus, TrackerUpdate, TransportOrigin,
 };
 pub use identity::{
     ChannelIndex, DongleId, EphemeralOrigin, HardwareTrackerId, ImuModelKind, LiveChannel,

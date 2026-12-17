@@ -2,7 +2,7 @@ use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
 use dangofbt_domain::{
     Bone, CommandError, HardwareTrackerId, MonoTime, ProfileEpoch, Rotation, TrackerIdentity,
-    TrackerKey, Vector,
+    TrackerKey, TrackerUpdate, Vector,
 };
 use dangofbt_solver::{AutoBoneFailure, SkeletonSolver};
 use dangofbt_state::{HandSlotClass, MountingMethod, hand_side_for_bone};
@@ -94,6 +94,83 @@ impl World {
                 .tap_detector
                 .on_tracker_assigned(tracker, at);
             self.invalidate_autobone(AutoBoneFailure::InterruptedByConfigChange, false, sink);
+        }
+        Ok(change)
+    }
+
+    pub(super) fn cmd_update_tracker(
+        &mut self,
+        at: MonoTime,
+        update: &TrackerUpdate,
+        solver: &mut SkeletonSolver,
+        sink: &mut impl EngineSink,
+    ) -> Result<Change, CommandError> {
+        let TrackerUpdate {
+            tracker,
+            epoch,
+            bone,
+            mounting,
+            fixed,
+            ref name,
+            bone_offset,
+        } = *update;
+        let offset = bone.zip(bone_offset);
+        if offset.is_some_and(|(_, v)| !v.iter().all(|n| n.is_finite())) {
+            return Err(CommandError::Precondition("invalid bone offset"));
+        }
+        let mut change = self.cmd_assign_tracker(at, tracker, epoch, bone, solver, sink)?;
+        // Assignment may replace the manual orientation and clear the previous role's lock.
+        let row = self
+            .trackers
+            .get(tracker)
+            .expect("assignment target exists");
+        let fixed = bone.is_some() && fixed.unwrap_or(row.mounting_fixed);
+        if let Some(mounting) = mounting {
+            change.merge_edit(self.cmd_manual_mounting(tracker, mounting, fixed, solver, sink)?);
+        } else if fixed && !row.mounting_fixed {
+            let manual = if let Some(input) = self.inputs.get(&tracker) {
+                input.manual_mounting
+            } else if let TrackerIdentity::Persistent(id) = &row.identity {
+                self.profiles
+                    .devices
+                    .tracker(id)
+                    .and_then(|c| Mounting::try_from_xyzw(c.mounting_orientation).ok())
+                    .unwrap_or(Mounting::IDENTITY)
+            } else {
+                return Err(CommandError::NotFound);
+            };
+            change.merge_edit(self.cmd_manual_mounting(tracker, manual, true, solver, sink)?);
+        } else if !fixed && row.mounting_fixed {
+            if let TrackerIdentity::Persistent(id) = &row.identity {
+                let entry = self
+                    .profiles
+                    .devices
+                    .trackers
+                    .entry(id.to_string())
+                    .or_default();
+                entry.mounting_fixed = false;
+                entry.mounting_reset_orientation = None;
+                change.merge_edit(Change::Persistent);
+            } else {
+                change.merge_edit(Change::Transient);
+            }
+            let revision = self.changed();
+            self.trackers
+                .set_mounting_fixed(tracker, false, revision)
+                .expect("assignment target exists");
+        }
+        if let Some((bone, offset)) = offset {
+            change.merge_edit(
+                self.cmd_set_tracker_bone_offset(tracker, epoch, bone, offset, solver, sink)?,
+            );
+        }
+        if let Some(name) = name
+            && let Some(TrackerIdentity::Persistent(id)) =
+                self.trackers.get(tracker).map(|row| &row.identity)
+        {
+            let id = id.to_string();
+            let name = (!name.is_empty()).then_some(name.as_ref());
+            change.merge_edit(self.cmd_rename_tracker(&id, name)?);
         }
         Ok(change)
     }
@@ -478,23 +555,16 @@ impl World {
         }
 
         let mut change = Change::None;
-        let mut merge = |next: Change| {
-            change = match (change, next) {
-                (Change::Persistent, _) | (_, Change::Persistent) => Change::Persistent,
-                (Change::Transient, _) | (_, Change::Transient) => Change::Transient,
-                _ => change,
-            };
-        };
         // Unassign displaced/non-winning trackers first so subsequent assignments do not
         // collide with a tracker that is vacating its slot.
         for &(key, target) in &desired {
             if target.is_none() {
-                merge(self.assign(key, None, None, solver)?);
+                change.merge_edit(self.assign(key, None, None, solver)?);
             }
         }
         for &(key, target) in &desired {
             if target.is_some() {
-                merge(self.assign(key, target, None, solver)?);
+                change.merge_edit(self.assign(key, target, None, solver)?);
             }
         }
         Ok(change)

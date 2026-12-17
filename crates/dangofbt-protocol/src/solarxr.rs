@@ -1,4 +1,4 @@
-//! FlatBuffers MessageBundle codecs for SolarXR 77cabf5 and 00c38a6 (SlimeVR v21).
+//! FlatBuffers MessageBundle codecs for SolarXR 0cc2fc93f and 00c38a6 (SlimeVR v21).
 
 use std::borrow::Cow;
 
@@ -347,7 +347,7 @@ impl FbBuilder {
 /// SolarXR changed its RPC header and feed tables between v21 and the rewrite.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum WireVersion {
-    /// Rewrite schema at 77cabf5.
+    /// Rewrite schema at 0cc2fc93f.
     #[default]
     Rewrite,
     /// SlimeVR v21 schema at 00c38a6.
@@ -500,7 +500,9 @@ pub enum Request<'a> {
         tracker_id: u16,
         body_part: u8,
         mounting: Option<[f32; 4]>,
+        force_manual_mounting: bool,
         name: Option<&'a str>,
+        bone_offset: Option<[f32; 3]>,
     },
     ResetTrackerAssignments,
     Settings,
@@ -1329,7 +1331,16 @@ pub fn decode_requests(payload: &[u8]) -> Result<Requests<'_>, DecodeError> {
                 },
                 body_part: message.u8(1)?,
                 mounting: message.floats(2)?,
-                name: message.string(3)?,
+                force_manual_mounting: version == WireVersion::Rewrite && message.u8(3)? != 0,
+                name: message.string(if version == WireVersion::Rewrite {
+                    4
+                } else {
+                    3
+                })?,
+                bone_offset: match version {
+                    WireVersion::Rewrite => message.floats(5)?,
+                    WireVersion::Legacy => None,
+                },
             },
             (WireVersion::Legacy, 6) => Request::Settings,
             (WireVersion::Rewrite, 6) => Request::ResetTrackerAssignments,
@@ -1660,6 +1671,12 @@ pub struct TrackerData<'a> {
     pub name: Cow<'a, str>,
     pub custom_name: Option<Cow<'a, str>>,
     pub assigned_bone: Option<Bone>,
+    pub mounting_orientation: Option<[f32; 4]>,
+    pub mounting_reset_orientation: Option<[f32; 4]>,
+    pub force_manual_mounting: bool,
+    pub last_mounting_method: u8,
+    pub magnetometer: u8,
+    pub bone_offset: Option<[f32; 3]>,
     pub tps: u16,
     pub temperature: Option<f32>,
     pub battery_pct: Option<f32>,
@@ -2018,9 +2035,20 @@ fn encode_tracker(
                 .map(|c| Ref(b.byte_vector(c.as_bytes(), true)))
                 .unwrap_or(Absent);
             match version {
-                WireVersion::Rewrite => {
-                    Ref(b.table([is_imu, Absent, part, Absent, Absent, Absent, name, custom]))
-                }
+                WireVersion::Rewrite => Ref(b.table([
+                    is_imu,
+                    Absent,
+                    part,
+                    Absent,
+                    tracker.mounting_orientation.map_or(Absent, Quat),
+                    tracker.mounting_reset_orientation.map_or(Absent, Quat),
+                    Byte(u8::from(tracker.force_manual_mounting)),
+                    name,
+                    custom,
+                    Byte(tracker.last_mounting_method),
+                    Byte(tracker.magnetometer),
+                    tracker.bone_offset.map_or(Absent, Vec3),
+                ])),
                 WireVersion::Legacy => {
                     Ref(b.table([Absent, part, Absent, Absent, Byte(1), Absent, is_imu, name]))
                 }
@@ -3223,21 +3251,22 @@ fn decode_tracker(
     tracker: Table<'_>,
     version: WireVersion,
 ) -> Result<TrackerData<'_>, DecodeError> {
-    let (id, info_slot, status_slot, position_slot, imu_slot, part_slot, name_slot) = match version
-    {
-        WireVersion::Rewrite => (tracker.u16(1)?.unwrap_or_default(), 2, 3, 5, 0, 2, 6),
+    let (id, info_slot, status_slot, position_slot, imu_slot, part_slot) = match version {
+        WireVersion::Rewrite => (tracker.u16(1)?.unwrap_or_default(), 2, 3, 5, 0, 2),
         WireVersion::Legacy => {
             let id = tracker
                 .table(0)?
                 .map_or(Ok(0), |id| id.u8(1).map(u16::from))?;
-            (id, 1, 2, 4, 6, 1, 7)
+            (id, 1, 2, 4, 6, 1)
         }
     };
-    let (is_imu, assigned_bone, name) = match tracker.table(info_slot)? {
+    let info = tracker.table(info_slot)?;
+    let rewrite = info.filter(|_| version == WireVersion::Rewrite);
+    let (is_imu, assigned_bone, name) = match info {
         Some(info) => (
             info.u8(imu_slot)? != 0,
             version.bone(info.u8(part_slot)?),
-            info.string(name_slot)?.unwrap_or_default(),
+            info.string(7)?.unwrap_or_default(),
         ),
         None => (false, None, ""),
     };
@@ -3246,7 +3275,15 @@ fn decode_tracker(
         is_imu,
         assigned_bone,
         name: Cow::Borrowed(name),
-        custom_name: None,
+        custom_name: rewrite
+            .map_or(Ok(None), |i| i.string(8))?
+            .map(Cow::Borrowed),
+        mounting_orientation: rewrite.map_or(Ok(None), |i| i.floats(4))?,
+        mounting_reset_orientation: rewrite.map_or(Ok(None), |i| i.floats(5))?,
+        force_manual_mounting: rewrite.map_or(Ok(0), |i| i.u8(6))? != 0,
+        last_mounting_method: rewrite.map_or(Ok(0), |i| i.u8(9))?,
+        magnetometer: rewrite.map_or(Ok(0), |i| i.u8(10))?,
+        bone_offset: rewrite.map_or(Ok(None), |i| i.floats(11))?,
         status: tracker.u8(status_slot)?,
         tps: tracker.u16(11)?.unwrap_or_default(),
         temperature: tracker.floats::<1>(7)?.map(|[temperature]| temperature),
@@ -3377,6 +3414,42 @@ mod tests {
     }
 
     #[test]
+    fn tracker_update_separates_rewrite_force_and_offset_from_legacy_name() {
+        for (version, flag) in [
+            (WireVersion::Rewrite, Byte(1)),
+            (WireVersion::Rewrite, Absent),
+            (WireVersion::Legacy, Absent),
+        ] {
+            let mut b = FbBuilder::new();
+            let name = Ref(b.byte_vector(b"Foot", true));
+            let rotation = [0.0, 1.0, 0.0, 0.0];
+            let offset = [0.1, 0.2, 0.3];
+            let table = match version {
+                WireVersion::Rewrite => {
+                    b.table([Short(8), Byte(4), Quat(rotation), flag, name, Vec3(offset)])
+                }
+                WireVersion::Legacy => {
+                    let id = b.table([Byte(1), Byte(8)]);
+                    b.table([Ref(id), Byte(4), Quat(rotation), name])
+                }
+            };
+            let header = version.header(&mut b, Some(1), 5, table, false);
+            let bytes = b.finish(&[], &[header]);
+            assert_eq!(
+                decode_requests(&bytes).unwrap().rpc[0].message,
+                Request::AssignTracker {
+                    tracker_id: 8,
+                    body_part: 4,
+                    mounting: Some(rotation),
+                    force_manual_mounting: matches!(flag, Byte(1)),
+                    name: Some("Foot"),
+                    bone_offset: (version == WireVersion::Rewrite).then_some(offset),
+                }
+            );
+        }
+    }
+
+    #[test]
     fn feed_structs_have_aligned_vtable_fields_and_real_coordinates() {
         let mut pose = PoseFrame {
             sequence: 1,
@@ -3398,6 +3471,12 @@ mod tests {
             name: "Tracker".into(),
             custom_name: None,
             assigned_bone: Some(Bone::Head),
+            mounting_orientation: None,
+            mounting_reset_orientation: None,
+            force_manual_mounting: false,
+            last_mounting_method: 0,
+            magnetometer: 0,
+            bone_offset: None,
             tps: 120,
             temperature: Some(30.0),
             battery_pct: None,
@@ -3408,6 +3487,16 @@ mod tests {
             adjusted_rotation: Some([0.0, 0.0, 0.0, 1.0]),
         };
         for version in [WireVersion::Rewrite, WireVersion::Legacy] {
+            let mut tracker = tracker.clone();
+            if version == WireVersion::Rewrite {
+                tracker.custom_name = Some("Headset".into());
+                tracker.mounting_orientation = Some([0.0, 1.0, 0.0, 0.0]);
+                tracker.mounting_reset_orientation = Some([0.0, 0.0, 0.0, 1.0]);
+                tracker.force_manual_mounting = true;
+                tracker.last_mounting_method = 1;
+                tracker.magnetometer = 2;
+                tracker.bone_offset = Some([0.0, 0.0, 0.1]);
+            }
             let payload = encode_responses(version, &[], &[7], [tracker.clone()], Some(&pose));
             let root = Table::root(&payload).unwrap();
             let header = root.tables(0).unwrap().next().unwrap().unwrap();
@@ -3424,6 +3513,17 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert_eq!(head.u8(0).unwrap(), 1);
+            if version == WireVersion::Rewrite {
+                let device = update.tables(0).unwrap().next().unwrap().unwrap();
+                let data = device.tables(4).unwrap().next().unwrap().unwrap();
+                let info = data.table(2).unwrap().unwrap();
+                assert_eq!(info.u8(6).unwrap(), 1);
+                assert_eq!(info.string(7).unwrap(), Some("Tracker"));
+                assert_eq!(info.string(8).unwrap(), Some("Headset"));
+                assert_eq!(info.u8(9).unwrap(), 1);
+                assert_eq!(info.u8(10).unwrap(), 2);
+                assert_eq!(info.floats::<3>(11).unwrap(), tracker.bone_offset);
+            }
             let (rotation_slot, position_slot) = if version == WireVersion::Rewrite {
                 (2, 4)
             } else {

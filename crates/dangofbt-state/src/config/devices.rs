@@ -336,7 +336,9 @@ fn parse_tracker_entry(value: &Value) -> Result<TrackerConfig, ConfigError> {
     Ok(TrackerConfig {
         body_part,
         mounting_orientation,
-        mounting_fixed: get_opt(fields, "mountingFixed", Value::as_bool)?.unwrap_or(false),
+        mounting_fixed: get_opt(fields, "mountingFixed", Value::as_bool)?
+            .or(get_opt(fields, "forceManualMounting", Value::as_bool)?)
+            .unwrap_or(false),
         mounting_reset_orientation,
         full_reset_attitude,
         heading_correction,

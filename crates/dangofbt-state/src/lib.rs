@@ -187,6 +187,10 @@ pub struct TrackerSummary {
     /// Posterior heading uncertainty (1-sigma, degrees) from the 6-axis heading estimator.
     pub continuous_calibration_sigma_deg: Option<f32>,
     pub mounting_yaw_deg: Option<f32>,
+    pub mounting_orientation: Option<[f32; 4]>,
+    pub mounting_reset_orientation: Option<[f32; 4]>,
+    pub last_mounting_method: MountingMethod,
+    pub bone_offset: Option<[f32; 3]>,
     pub mounting_fixed: bool,
     /// Diagnosed functional-axis mounting mismatch (degrees) from Laidig 5D joint identification.
     pub mounting_mismatch_deg: Option<f32>,

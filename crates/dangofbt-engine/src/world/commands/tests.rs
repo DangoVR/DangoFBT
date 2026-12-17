@@ -384,6 +384,38 @@ fn import_config_applies_atomically_and_survives_save_and_profile_switch() {
         &mut out,
     );
     assert!((world.profiles.user.user_height - 1.81).abs() < 1e-5);
+
+    let update = dangofbt_domain::TrackerUpdate {
+        tracker: tracker_key,
+        epoch: world.profiles.epoch,
+        bone: Some(Bone::Hip),
+        mounting: None,
+        fixed: Some(true),
+        name: None,
+        bone_offset: None,
+    };
+    assert_eq!(
+        world.inputs[&tracker_key]
+            .calibration
+            .heading_alignment
+            .xyzw(),
+        [0.0, 1.0, 0.0, 0.0]
+    );
+    world.command(
+        MonoTime::ZERO,
+        NonZeroU64::new(44).unwrap(),
+        &Command::UpdateTracker(update),
+        &mut solver,
+        &mut out,
+    );
+    let row = &world.project_overview().0.trackers[0];
+    assert!(row.mounting_fixed);
+    assert_eq!(row.last_mounting_method, MountingMethod::Manual);
+    assert_eq!(row.mounting_reset_orientation, Some([0.0, 0.0, 0.0, 1.0]));
+    let saved = world.profiles.devices.tracker(&hw_id).unwrap();
+    assert!(saved.mounting_fixed);
+    assert_eq!(saved.mounting_reset_orientation, None);
+    assert_eq!(saved.custom_name.as_deref(), Some("Hip Puck"));
 }
 
 #[test]
