@@ -1912,6 +1912,12 @@ vrc_config-tracker_model = 全追追踪器模型
 vrc_config-avatar_measurement_type = 虚拟形象测量
 vrc_config-calibration_visuals = 显示全追校准范围
 vrc_config-user_height = 用户真实身高
+vrc_config-spine_mode = 全追脊柱模式
+vrc_config-spine_mode-UNKNOWN = 未知
+vrc_config-spine_mode-LOCK_HIP = 锁定髋部
+vrc_config-spine_mode-LOCK_HEAD = 锁定头部
+vrc_config-spine_mode-LOCK_BOTH = 两者都锁定
+
 vrc_config-tracker_model-UNKNOWN = 未知
 vrc_config-tracker_model-AXIS = 十字轴
 vrc_config-tracker_model-BOX = 方盒

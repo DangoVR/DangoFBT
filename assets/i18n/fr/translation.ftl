@@ -1966,6 +1966,12 @@ vrc_config-tracker_model = Apparence des traqueurs du suivi du corps
 vrc_config-avatar_measurement_type = Mesure de l'avatar
 vrc_config-calibration_visuals = Afficher les visuels de calibration
 vrc_config-user_height = Taille réelle de l'utilisateur
+vrc_config-spine_mode = Mode de la colonne vertébrale (FBT)
+vrc_config-spine_mode-UNKNOWN = Inconnu
+vrc_config-spine_mode-LOCK_HIP = Fixer le bassin
+vrc_config-spine_mode-LOCK_HEAD = Fixer la tête
+vrc_config-spine_mode-LOCK_BOTH = Fixer les deux
+
 vrc_config-tracker_model-UNKNOWN = Inconnu
 vrc_config-tracker_model-AXIS = Axe
 vrc_config-tracker_model-BOX = Cube

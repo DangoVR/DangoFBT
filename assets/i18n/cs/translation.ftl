@@ -1999,6 +1999,12 @@ vrc_config-tracker_model = Model FBT trackeru
 vrc_config-avatar_measurement_type = Meření avataru
 vrc_config-calibration_visuals = Zobrazit vizualizaci kalibrace
 vrc_config-user_height = Reálná výška uživatele
+vrc_config-spine_mode = Režim páteře FBT
+vrc_config-spine_mode-UNKNOWN = Neznámý
+vrc_config-spine_mode-LOCK_HIP = Uzamknout boky
+vrc_config-spine_mode-LOCK_HEAD = Uzamknout hlavu
+vrc_config-spine_mode-LOCK_BOTH = Uzamknout obojí
+
 vrc_config-tracker_model-UNKNOWN = Neznýmý
 vrc_config-tracker_model-AXIS = Osy
 vrc_config-tracker_model-BOX = Krabice

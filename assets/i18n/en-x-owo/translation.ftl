@@ -1965,6 +1965,12 @@ vrc_config-tracker_model = FBT twackew modew
 vrc_config-avatar_measurement_type = avataw measuwement
 vrc_config-calibration_visuals = dispway calibwation visyuals
 vrc_config-user_height = usew weaw height
+vrc_config-spine_mode = FBT Spine Mode
+vrc_config-spine_mode-UNKNOWN = unnown
+vrc_config-spine_mode-LOCK_HIP = Wock Hip
+vrc_config-spine_mode-LOCK_HEAD = Wock Head
+vrc_config-spine_mode-LOCK_BOTH = Wock Both
+
 vrc_config-tracker_model-UNKNOWN = unnown
 vrc_config-tracker_model-AXIS = axis
 vrc_config-tracker_model-BOX = box

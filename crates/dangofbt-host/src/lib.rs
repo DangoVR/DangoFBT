@@ -72,8 +72,8 @@ pub use server_logs::{
     read_log_file_tail_since, write_crash_report,
 };
 pub use vrc_warnings::{
-    VrcAvatarMeasurementType, VrcConfigValues, VrcTrackerModel, VrcWarningKind, VrcWarningReport,
-    VrcWarningValue,
+    VrcAvatarMeasurementType, VrcConfigValues, VrcSpineMode, VrcTrackerModel, VrcWarningKind,
+    VrcWarningReport, VrcWarningValue,
 };
 #[cfg(windows)]
 #[doc(hidden)]

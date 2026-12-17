@@ -1998,6 +1998,12 @@ vrc_config-tracker_model = Модель трекеров FBT
 vrc_config-avatar_measurement_type = Измерение аватара
 vrc_config-calibration_visuals = Подробные визуальные подсказки при калибровке
 vrc_config-user_height = Реальный рост пользователя
+vrc_config-spine_mode = Режим позвоночника FBT
+vrc_config-spine_mode-UNKNOWN = Неизвестен
+vrc_config-spine_mode-LOCK_HIP = Фиксация таза
+vrc_config-spine_mode-LOCK_HEAD = Фиксация головы
+vrc_config-spine_mode-LOCK_BOTH = Фиксация обоих
+
 vrc_config-tracker_model-UNKNOWN = Неизвестно
 vrc_config-tracker_model-AXIS = Оси
 vrc_config-tracker_model-BOX = Кубики

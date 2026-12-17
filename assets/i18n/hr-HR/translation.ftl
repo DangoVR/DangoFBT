@@ -1974,6 +1974,12 @@ vrc_config-tracker_model = Model FBT uređaja za praćenje
 vrc_config-avatar_measurement_type = Mjerenje avatara
 vrc_config-calibration_visuals = Prikaži vizuale kalibracije
 vrc_config-user_height = Stvarna visina korisnika
+vrc_config-spine_mode = Način rada kralježnice za FBT
+vrc_config-spine_mode-UNKNOWN = Nepoznat
+vrc_config-spine_mode-LOCK_HIP = Zaključaj kukove
+vrc_config-spine_mode-LOCK_HEAD = Zaključaj glavu
+vrc_config-spine_mode-LOCK_BOTH = Zaključaj oboje
+
 vrc_config-tracker_model-UNKNOWN = Nepoznato
 vrc_config-tracker_model-AXIS = Os
 vrc_config-tracker_model-BOX = Kutija

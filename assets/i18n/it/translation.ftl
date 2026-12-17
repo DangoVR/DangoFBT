@@ -1962,6 +1962,12 @@ vrc_config-tracker_model = Modello Tracker FBT
 vrc_config-avatar_measurement_type = Misurazione dell'avatar
 vrc_config-calibration_visuals = Mostra Aiuto Visivo Calibrazione
 vrc_config-user_height = Altezza reale dell'utente
+vrc_config-spine_mode = Modalità colonna vertebrale FBT
+vrc_config-spine_mode-UNKNOWN = Sconosciuta
+vrc_config-spine_mode-LOCK_HIP = Blocca il bacino
+vrc_config-spine_mode-LOCK_HEAD = Blocca la testa
+vrc_config-spine_mode-LOCK_BOTH = Blocca entrambi
+
 vrc_config-tracker_model-UNKNOWN = Sconosciuto
 vrc_config-tracker_model-AXIS = Assi
 vrc_config-tracker_model-BOX = Cubo

@@ -9,7 +9,7 @@ use dangofbt_host::serial_console::{SerialConsoleSnapshot, SerialPortInfo};
 use dangofbt_host::{
     AutoBonePhase, AutoBoneStatusSnapshot, DiscoveredOfficialConfig, FirmwareJobSnapshot,
     FirmwareTargetInfo, FirmwareTargetMethod, FirmwareTransferStage, OfficialImportMode,
-    OfficialImportResult, VrcWarningReport, VrcWarningValue,
+    OfficialImportResult, VrcSpineMode, VrcWarningReport, VrcWarningValue,
 };
 use dangofbt_solver::{
     AutoBoneAvailability, AutoBoneFailure, AutoBoneRecordingSubPhase, AutoBoneResult, BoneSupport,
@@ -199,6 +199,8 @@ fn vrc_warning_value_json(value: VrcWarningValue) -> JsonValue {
         VrcWarningValue::Bool(b) => JsonValue::Bool(b),
         VrcWarningValue::HeightMetres(h) => json!(h),
         VrcWarningValue::TrackerModel(m) => JsonValue::String(m.as_str().to_owned()),
+        VrcWarningValue::SpineMode(mode) => mode.as_str().into(),
+        VrcWarningValue::SpineModes(modes) => json!(modes.map(VrcSpineMode::as_str)),
         VrcWarningValue::AvatarMeasurementType(a) => JsonValue::String(a.as_str().to_owned()),
         VrcWarningValue::Unknown => JsonValue::Null,
     }

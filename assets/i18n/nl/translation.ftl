@@ -1963,6 +1963,12 @@ vrc_config-tracker_model = FBT-trackermodel
 vrc_config-avatar_measurement_type = Avatar Measurement
 vrc_config-calibration_visuals = Kalibratievisualisaties weergeven
 vrc_config-user_height = Werkelijke lengte van gebruiker
+vrc_config-spine_mode = FBT-wervelkolommodus
+vrc_config-spine_mode-UNKNOWN = Onbekend
+vrc_config-spine_mode-LOCK_HIP = Heup vastzetten
+vrc_config-spine_mode-LOCK_HEAD = Hoofd vastzetten
+vrc_config-spine_mode-LOCK_BOTH = Beide vastzetten
+
 vrc_config-tracker_model-UNKNOWN = Onbekend
 vrc_config-tracker_model-AXIS = Axis
 vrc_config-tracker_model-BOX = Box

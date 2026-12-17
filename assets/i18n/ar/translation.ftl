@@ -2018,6 +2018,12 @@ vrc_config-tracker_model = نموذج متتبّع FBT
 vrc_config-avatar_measurement_type = قياس الشخصية الافتراضية
 vrc_config-calibration_visuals = عرض مرئيات المعايرة
 vrc_config-user_height = الطول الحقيقي للمستخدم
+vrc_config-spine_mode = وضع العمود الفقري في FBT
+vrc_config-spine_mode-UNKNOWN = مجهول
+vrc_config-spine_mode-LOCK_HIP = تثبيت الورك
+vrc_config-spine_mode-LOCK_HEAD = تثبيت الرأس
+vrc_config-spine_mode-LOCK_BOTH = تثبيت كليهما
+
 vrc_config-tracker_model-UNKNOWN = مجهول
 vrc_config-tracker_model-AXIS = محاور
 vrc_config-tracker_model-BOX = مكعّب

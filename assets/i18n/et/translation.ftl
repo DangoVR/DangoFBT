@@ -1967,6 +1967,12 @@ vrc_config-tracker_model = FBT-jälgija mudel
 vrc_config-avatar_measurement_type = Avatari mõõtmine
 vrc_config-calibration_visuals = Kuva kalibreerimise visuaalid
 vrc_config-user_height = Kasutaja tegelik pikkus
+vrc_config-spine_mode = FBT selgroorežiim
+vrc_config-spine_mode-UNKNOWN = Tundmatu
+vrc_config-spine_mode-LOCK_HIP = Lukusta puusad
+vrc_config-spine_mode-LOCK_HEAD = Lukusta pea
+vrc_config-spine_mode-LOCK_BOTH = Lukusta mõlemad
+
 vrc_config-tracker_model-UNKNOWN = Tundmatu
 vrc_config-tracker_model-AXIS = Telg
 vrc_config-tracker_model-BOX = Kast

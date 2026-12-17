@@ -42,9 +42,9 @@ export interface RawShortcut {
 export interface RawVrcWarning {
   readonly id: string;
   readonly label?: string;
-  readonly kind?: "bool" | "heightMetres" | "trackerModel" | "avatarMeasurementType";
+  readonly kind?: "bool" | "heightMetres" | "trackerModel" | "spineMode" | "avatarMeasurementType";
   readonly current: boolean | number | string | null;
-  readonly recommended: boolean | number | string;
+  readonly recommended: boolean | number | string | readonly string[];
   readonly valid: boolean;
   readonly muted: boolean;
 }
@@ -209,6 +209,7 @@ const VRC_WARNING_LABEL_KEYS: Readonly<Record<string, string>> = {
   userHeightOk: "vrc_config-user_height",
   calibrationVisualsOk: "vrc_config-calibration_visuals",
   trackerModelOk: "vrc_config-tracker_model",
+  spineModeOk: "vrc_config-spine_mode",
   avatarMeasurementTypeOk: "vrc_config-avatar_measurement_type",
 };
 
@@ -268,7 +269,7 @@ function readPreferences(json: unknown): UiPreferences {
   return merged;
 }
 
-function formatVrcValue(t: Translate, kind: RawVrcWarning["kind"], value: boolean | number | string | null): string {
+function formatVrcValue(t: Translate, kind: RawVrcWarning["kind"], value: RawVrcWarning["recommended"] | null): string {
   if (value === null) return "—";
   switch (kind) {
     case "bool":
@@ -277,6 +278,10 @@ function formatVrcValue(t: Translate, kind: RawVrcWarning["kind"], value: boolea
       return typeof value === "number" && Number.isFinite(value) ? `${(value * 100).toFixed(1)} cm` : String(value);
     case "trackerModel":
       return t(`vrc_config-tracker_model-${String(value).toUpperCase()}`);
+    case "spineMode":
+      return Array.isArray(value)
+        ? value.map((mode) => t(`vrc_config-spine_mode-${mode}`)).join("\n")
+        : t(`vrc_config-spine_mode-${value}`);
     case "avatarMeasurementType":
       return t(`vrc_config-avatar_measurement_type-${String(value).toUpperCase()}`);
     default:

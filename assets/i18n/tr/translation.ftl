@@ -1962,6 +1962,12 @@ vrc_config-tracker_model = FBT Takipçi Modeli
 vrc_config-avatar_measurement_type = Avatar Ölçümü
 vrc_config-calibration_visuals = Kalibrasyon Görsellerini Göster
 vrc_config-user_height = Kullanıcının Gerçek Boyu
+vrc_config-spine_mode = FBT omurga modu
+vrc_config-spine_mode-UNKNOWN = Bilinmeyen
+vrc_config-spine_mode-LOCK_HIP = Kalçayı kilitle
+vrc_config-spine_mode-LOCK_HEAD = Başı kilitle
+vrc_config-spine_mode-LOCK_BOTH = İkisini de kilitle
+
 vrc_config-tracker_model-UNKNOWN = Bilinmeyen
 vrc_config-tracker_model-AXIS = Eksen
 vrc_config-tracker_model-BOX = Kutu

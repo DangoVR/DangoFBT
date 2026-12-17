@@ -1963,6 +1963,12 @@ vrc_config-tracker_model = FBT-sporermodell
 vrc_config-avatar_measurement_type = Avatarmåling
 vrc_config-calibration_visuals = Vis kalibreringsgrafikk
 vrc_config-user_height = Brukerens virkelige høyde
+vrc_config-spine_mode = FBT-ryggsøylemodus
+vrc_config-spine_mode-UNKNOWN = Ukjent
+vrc_config-spine_mode-LOCK_HIP = Lås hoften
+vrc_config-spine_mode-LOCK_HEAD = Lås hodet
+vrc_config-spine_mode-LOCK_BOTH = Lås begge
+
 vrc_config-tracker_model-UNKNOWN = Ukjent
 vrc_config-tracker_model-AXIS = Akse
 vrc_config-tracker_model-BOX = Boks

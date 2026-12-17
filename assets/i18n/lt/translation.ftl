@@ -1991,6 +1991,12 @@ vrc_config-tracker_model = FBT sekiklio modelis
 vrc_config-avatar_measurement_type = Avataro matavimas
 vrc_config-calibration_visuals = Rodyti kalibravimo vizualizacijas
 vrc_config-user_height = Tikrasis naudotojo ūgis
+vrc_config-spine_mode = FBT stuburo režimas
+vrc_config-spine_mode-UNKNOWN = Nežinomas
+vrc_config-spine_mode-LOCK_HIP = Fiksuoti klubus
+vrc_config-spine_mode-LOCK_HEAD = Fiksuoti galvą
+vrc_config-spine_mode-LOCK_BOTH = Fiksuoti abu
+
 vrc_config-tracker_model-UNKNOWN = Nežinoma
 vrc_config-tracker_model-AXIS = Ašys
 vrc_config-tracker_model-BOX = Dėžutė

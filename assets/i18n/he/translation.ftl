@@ -1962,6 +1962,12 @@ vrc_config-tracker_model = מודל גשש FBT
 vrc_config-avatar_measurement_type = מדידת אווטאר
 vrc_config-calibration_visuals = הצג עזרים חזותיים לכיול
 vrc_config-user_height = גובה אמיתי של המשתמש
+vrc_config-spine_mode = מצב עמוד השדרה ב־FBT
+vrc_config-spine_mode-UNKNOWN = לא ידוע
+vrc_config-spine_mode-LOCK_HIP = נעילת האגן
+vrc_config-spine_mode-LOCK_HEAD = נעילת הראש
+vrc_config-spine_mode-LOCK_BOTH = נעילת שניהם
+
 vrc_config-tracker_model-UNKNOWN = לא ידוע
 vrc_config-tracker_model-AXIS = ציר
 vrc_config-tracker_model-BOX = קופסה

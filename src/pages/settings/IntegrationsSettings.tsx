@@ -1630,7 +1630,10 @@ export function VmcSettings(props: IntegrationProps) {
   );
 }
 
-const WRIST_MENU_IDS = new Set(["avatarMeasurementTypeOk"]);
+function isWristMenuSetting(warning: VrcWarning): boolean {
+  return warning.id === "spineModeOk" || warning.id === "avatarMeasurementTypeOk";
+}
+
 const vrcDocsLinks = {
   a: DOCS_LINKS.vrchatConfig,
 };
@@ -1674,16 +1677,15 @@ function VrcWarningsTable(props: {
                     size={16}
                     tone={warning().valid ? "success" : warning().muted ? "muted-foreground" : "warning-text"}
                   />
-                  <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 truncate text-(length:--type-sm) font-medium text-foreground">
+                  <Text class="min-w-0 flex-1 text-(length:--type-sm) font-medium text-foreground">
                     {warning().label}
                   </Text>
                 </View>
-                <Text style={{ numberOfLines: 1 }} class="w-32 shrink-0 truncate text-right text-(length:--type-sm) tabular-nums text-muted-foreground">
+                <Text class="w-32 shrink-0 text-right text-(length:--type-sm) tabular-nums text-muted-foreground">
                   {warning().recommended}
                 </Text>
                 <Text
-                  style={{ numberOfLines: 1 }}
-                  class={`w-32 shrink-0 truncate text-right text-(length:--type-sm) font-medium tabular-nums ${
+                  class={`w-32 shrink-0 text-right text-(length:--type-sm) font-medium tabular-nums ${
                     !warning().valid && !warning().muted ? "text-warning-text" : "text-foreground"
                   }`}
                 >
@@ -1712,8 +1714,8 @@ export function VrcWarningsSettings(props: SettingsFormProps) {
   const action = createAction();
   const t = props.store.t;
   const warnings = () => props.settings?.vrcWarnings?.() ?? null;
-  const bigMenuRows = computed(() => (warnings() ?? []).filter((w) => !WRIST_MENU_IDS.has(w.id)));
-  const wristMenuRows = computed(() => (warnings() ?? []).filter((w) => WRIST_MENU_IDS.has(w.id)));
+  const bigMenuRows = computed(() => (warnings() ?? []).filter((w) => !isWristMenuSetting(w)));
+  const wristMenuRows = computed(() => (warnings() ?? []).filter(isWristMenuSetting));
 
   function toggleMute(id: string, muted: boolean) {
     const command = props.settings?.setVrcWarningMuted;

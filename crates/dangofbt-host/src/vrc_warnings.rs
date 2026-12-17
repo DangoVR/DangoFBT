@@ -42,6 +42,38 @@ impl VrcTrackerModel {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VrcSpineMode {
+    #[default]
+    Unknown,
+    LockHip,
+    LockHead,
+    LockBoth,
+}
+
+impl VrcSpineMode {
+    const RECOMMENDED: [Self; 2] = [Self::LockHip, Self::LockHead];
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Unknown => "UNKNOWN",
+            Self::LockHip => "LOCK_HIP",
+            Self::LockHead => "LOCK_HEAD",
+            Self::LockBoth => "LOCK_BOTH",
+        }
+    }
+
+    fn from_code(code: Option<i32>) -> Self {
+        match code {
+            Some(0) => Self::LockHip,
+            Some(1) => Self::LockHead,
+            Some(2) => Self::LockBoth,
+            _ => Self::Unknown,
+        }
+    }
+}
+
 /// VRChat's avatar measurement mode (`ARM_SPAN` vs `HEIGHT`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum VrcAvatarMeasurementType {
@@ -78,6 +110,7 @@ pub struct VrcConfigValues {
     pub user_height: Option<f64>,
     pub calibration_visuals: bool,
     pub tracker_model: VrcTrackerModel,
+    pub spine_mode: VrcSpineMode,
     pub avatar_measurement_type: VrcAvatarMeasurementType,
 }
 
@@ -87,6 +120,7 @@ pub enum VrcWarningKind {
     Bool,
     HeightMetres,
     TrackerModel,
+    SpineMode,
     AvatarMeasurementType,
 }
 
@@ -97,6 +131,7 @@ impl VrcWarningKind {
             Self::Bool => "bool",
             Self::HeightMetres => "heightMetres",
             Self::TrackerModel => "trackerModel",
+            Self::SpineMode => "spineMode",
             Self::AvatarMeasurementType => "avatarMeasurementType",
         }
     }
@@ -108,6 +143,8 @@ pub enum VrcWarningValue {
     Bool(bool),
     HeightMetres(f64),
     TrackerModel(VrcTrackerModel),
+    SpineMode(VrcSpineMode),
+    SpineModes([VrcSpineMode; 2]),
     AvatarMeasurementType(VrcAvatarMeasurementType),
     Unknown,
 }
@@ -141,7 +178,7 @@ pub fn read_system_vrc_config() -> Option<VrcConfigValues> {
     }
 }
 
-/// Evaluates all six upstream VRChat IK configuration checks.
+/// Evaluates the upstream VRChat IK configuration checks.
 ///
 /// `active_bones_mask` encodes currently assigned trackers using `1u64 << Bone::index()`.
 #[must_use]
@@ -212,6 +249,14 @@ pub fn evaluate_vrc_warnings(
             muted: is_muted("trackerModelOk"),
         },
         VrcWarningReport {
+            id: "spineModeOk",
+            kind: VrcWarningKind::SpineMode,
+            current: VrcWarningValue::SpineMode(current.spine_mode),
+            recommended: VrcWarningValue::SpineModes(VrcSpineMode::RECOMMENDED),
+            valid: VrcSpineMode::RECOMMENDED.contains(&current.spine_mode),
+            muted: is_muted("spineModeOk"),
+        },
+        VrcWarningReport {
             id: "avatarMeasurementTypeOk",
             kind: VrcWarningKind::AvatarMeasurementType,
             current: VrcWarningValue::AvatarMeasurementType(current.avatar_measurement_type),
@@ -243,6 +288,7 @@ fn build_values(
         user_height: double_value("PlayerHeight").filter(|v| v.is_finite() && *v > 0.0),
         calibration_visuals: int_value("VRC_IK_CALIBRATION_VIS") == Some(1),
         tracker_model: VrcTrackerModel::from_code(int_value("VRC_IK_TRACKER_MODEL")),
+        spine_mode: VrcSpineMode::from_code(int_value("VRC_IK_FBT_SPINE_MODE")),
         avatar_measurement_type: VrcAvatarMeasurementType::from_code(int_value(
             "VRC_IK_AVATAR_MEASUREMENT_TYPE",
         )),
@@ -554,7 +600,7 @@ mod tests {
         let hands_only = (1u64 << Bone::LeftHand.index()) | (1u64 << Bone::RightHand.index());
         let muted = vec!["legacyModeOk".to_owned()];
         let reports = evaluate_vrc_warnings(&parsed, eye_height, hands_only, &muted);
-        assert_eq!(reports.len(), 6);
+        assert_eq!(reports.len(), 7);
         let by_id = |id: &str| reports.iter().find(|r| r.id == id).unwrap();
         assert!(!by_id("legacyModeOk").valid);
         assert!(by_id("legacyModeOk").muted);
@@ -567,7 +613,39 @@ mod tests {
         assert!(by_id("userHeightOk").valid);
         assert!(by_id("calibrationVisualsOk").valid);
         assert!(by_id("trackerModelOk").valid);
+        assert_eq!(
+            by_id("spineModeOk").current,
+            VrcWarningValue::SpineMode(VrcSpineMode::Unknown)
+        );
+        assert!(!by_id("spineModeOk").valid);
         assert!(!by_id("avatarMeasurementTypeOk").valid);
+    }
+
+    #[test]
+    fn spine_mode_distinguishes_unavailable_unknown_and_muted_settings() {
+        use VrcSpineMode::{LockBoth, LockHead, LockHip, Unknown};
+
+        let section = r"[Software\\VRChat\\VRChat]";
+        assert!(parse_wine_user_reg(section).is_none());
+        for (code, mode, valid) in [
+            (0, LockHip, true),
+            (1, LockHead, true),
+            (2, LockBoth, false),
+            (3, Unknown, false),
+        ] {
+            let reg = format!("{section}\n\"VRC_IK_FBT_SPINE_MODE_h123\"=dword:{code:08x}");
+            let values = parse_wine_user_reg(&reg).unwrap();
+            let reports = evaluate_vrc_warnings(&values, 1.6, 0, &["spineModeOk".into()]);
+            let spine = reports.iter().find(|r| r.id == "spineModeOk").unwrap();
+            assert_eq!(spine.current, VrcWarningValue::SpineMode(mode));
+            assert_eq!(
+                spine.recommended,
+                VrcWarningValue::SpineModes([LockHip, LockHead])
+            );
+            assert_eq!(spine.valid, valid);
+            assert!(spine.muted);
+            assert!(reports.iter().all(|r| !r.muted || r.id == "spineModeOk"));
+        }
     }
 
     #[test]
@@ -578,6 +656,7 @@ mod tests {
             user_height: Some(1.70),
             calibration_visuals: true,
             tracker_model: VrcTrackerModel::Axis,
+            spine_mode: VrcSpineMode::LockHead,
             avatar_measurement_type: VrcAvatarMeasurementType::Height,
         };
         let full_arms = [

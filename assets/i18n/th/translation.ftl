@@ -1912,6 +1912,12 @@ vrc_config-tracker_model = โมเดลแทร็กเกอร์ FBT
 vrc_config-avatar_measurement_type = การวัดขนาดอวาตาร์
 vrc_config-calibration_visuals = แสดงภาพการตั้งศูนย์
 vrc_config-user_height = ความสูงจริงของผู้ใช้
+vrc_config-spine_mode = โหมดกระดูกสันหลัง FBT
+vrc_config-spine_mode-UNKNOWN = ไม่ทราบ
+vrc_config-spine_mode-LOCK_HIP = ล็อกสะโพก
+vrc_config-spine_mode-LOCK_HEAD = ล็อกศีรษะ
+vrc_config-spine_mode-LOCK_BOTH = ล็อกทั้งคู่
+
 vrc_config-tracker_model-UNKNOWN = ไม่ทราบ
 vrc_config-tracker_model-AXIS = แกนหมุน
 vrc_config-tracker_model-BOX = กล่อง

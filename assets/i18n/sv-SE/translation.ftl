@@ -1959,6 +1959,12 @@ vrc_config-tracker_model = FBT Spårnings-modell
 vrc_config-avatar_measurement_type = Avatar-mätning
 vrc_config-calibration_visuals = Visa visuella kalibrerings-element
 vrc_config-user_height = Användarens riktiga längd
+vrc_config-spine_mode = FBT-ryggradsläge
+vrc_config-spine_mode-UNKNOWN = Okänd
+vrc_config-spine_mode-LOCK_HIP = Lås höften
+vrc_config-spine_mode-LOCK_HEAD = Lås huvudet
+vrc_config-spine_mode-LOCK_BOTH = Lås båda
+
 vrc_config-tracker_model-UNKNOWN = Okänd
 vrc_config-tracker_model-AXIS = Vridaxel
 vrc_config-tracker_model-BOX = Låda

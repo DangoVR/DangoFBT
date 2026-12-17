@@ -1929,6 +1929,12 @@ vrc_config-tracker_model = Mô hình bộ theo dõi FBT
 vrc_config-avatar_measurement_type = Đo lường avatar
 vrc_config-calibration_visuals = Hiển thị khung hiệu chuẩn
 vrc_config-user_height = Chiều cao thực của người dùng
+vrc_config-spine_mode = Chế độ cột sống FBT
+vrc_config-spine_mode-UNKNOWN = Không rõ
+vrc_config-spine_mode-LOCK_HIP = Khóa hông
+vrc_config-spine_mode-LOCK_HEAD = Khóa đầu
+vrc_config-spine_mode-LOCK_BOTH = Khóa cả hai
+
 vrc_config-tracker_model-UNKNOWN = Không rõ
 vrc_config-tracker_model-AXIS = Trục tọa độ
 vrc_config-tracker_model-BOX = Hình hộp

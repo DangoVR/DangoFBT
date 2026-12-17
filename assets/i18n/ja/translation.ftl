@@ -1903,6 +1903,12 @@ vrc_config-tracker_model = FBT トラッカーモデル
 vrc_config-avatar_measurement_type = アバターの計測
 vrc_config-calibration_visuals = キャリブレーション視覚表示を表示
 vrc_config-user_height = ユーザーの実際の身長
+vrc_config-spine_mode = FBT 脊椎モード
+vrc_config-spine_mode-UNKNOWN = 不明
+vrc_config-spine_mode-LOCK_HIP = 腰を固定
+vrc_config-spine_mode-LOCK_HEAD = 頭を固定
+vrc_config-spine_mode-LOCK_BOTH = 両方を固定
+
 vrc_config-tracker_model-UNKNOWN = 不明
 vrc_config-tracker_model-AXIS = 軸
 vrc_config-tracker_model-BOX = ボックス

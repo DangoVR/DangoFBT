@@ -1963,6 +1963,12 @@ vrc_config-tracker_model = FBT-paikantimen malli
 vrc_config-avatar_measurement_type = Avatarin mittaus
 vrc_config-calibration_visuals = Näytä kalibroinnin apuviivat
 vrc_config-user_height = Käyttäjän todellinen pituus
+vrc_config-spine_mode = FBT-selkärankatila
+vrc_config-spine_mode-UNKNOWN = Tuntematon
+vrc_config-spine_mode-LOCK_HIP = Lukitse lantio
+vrc_config-spine_mode-LOCK_HEAD = Lukitse pää
+vrc_config-spine_mode-LOCK_BOTH = Lukitse molemmat
+
 vrc_config-tracker_model-UNKNOWN = Tuntematon
 vrc_config-tracker_model-AXIS = Akseli
 vrc_config-tracker_model-BOX = Laatikko

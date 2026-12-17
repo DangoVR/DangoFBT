@@ -1918,6 +1918,12 @@ vrc_config-tracker_model = FBT 트래커 모델
 vrc_config-avatar_measurement_type = 아바타 측정 기준
 vrc_config-calibration_visuals = 캘리브레이션 시각화 표시
 vrc_config-user_height = 사용자 실제 키
+vrc_config-spine_mode = FBT 척추 모드
+vrc_config-spine_mode-UNKNOWN = 알 수 없음
+vrc_config-spine_mode-LOCK_HIP = 골반 고정
+vrc_config-spine_mode-LOCK_HEAD = 머리 고정
+vrc_config-spine_mode-LOCK_BOTH = 둘 다 고정
+
 vrc_config-tracker_model-UNKNOWN = 알 수 없음
 vrc_config-tracker_model-AXIS = 축
 vrc_config-tracker_model-BOX = 상자

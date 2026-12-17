@@ -1966,6 +1966,12 @@ vrc_config-tracker_model = Μοντέλο ιχνηλάτη FBT
 vrc_config-avatar_measurement_type = Μέτρηση avatar
 vrc_config-calibration_visuals = Εμφάνιση οπτικών στοιχείων βαθμονόμησης
 vrc_config-user_height = Πραγματικό ύψος χρήστη
+vrc_config-spine_mode = Λειτουργία σπονδυλικής στήλης FBT
+vrc_config-spine_mode-UNKNOWN = Άγνωστη
+vrc_config-spine_mode-LOCK_HIP = Κλείδωμα λεκάνης
+vrc_config-spine_mode-LOCK_HEAD = Κλείδωμα κεφαλιού
+vrc_config-spine_mode-LOCK_BOTH = Κλείδωμα και των δύο
+
 vrc_config-tracker_model-UNKNOWN = Άγνωστο
 vrc_config-tracker_model-AXIS = Άξονας
 vrc_config-tracker_model-BOX = Κουτί

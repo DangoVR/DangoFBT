@@ -121,6 +121,10 @@ test("liveSettingsBackend wires keybinds, routing, VMC avatar, VRC warnings, log
   };
   let warnings = [
     { id: "legacyModeOk", kind: "bool", current: true, recommended: false, valid: false, muted: false },
+    {
+      id: "spineModeOk", kind: "spineMode", current: "LOCK_BOTH",
+      recommended: ["LOCK_HIP", "LOCK_HEAD"], valid: false, muted: false,
+    },
   ];
   const calls: string[] = [];
   const backend = createNativeSettingsBackend({
@@ -193,8 +197,17 @@ test("liveSettingsBackend wires keybinds, routing, VMC avatar, VRC warnings, log
     valid: false,
     muted: false,
   });
-  await backend.setVrcWarningMuted!("legacyModeOk", true);
-  expect(backend.vrcWarnings?.()?.[0]?.muted).toBe(true);
+  expect(backend.vrcWarnings?.()?.[1]).toMatchObject({
+    id: "spineModeOk",
+    label: "vrc_config-spine_mode",
+    current: "vrc_config-spine_mode-LOCK_BOTH",
+    recommended: "vrc_config-spine_mode-LOCK_HIP\nvrc_config-spine_mode-LOCK_HEAD",
+    valid: false,
+    muted: false,
+  });
+  await backend.setVrcWarningMuted!("spineModeOk", true);
+  expect(backend.vrcWarnings?.()?.[1]?.muted).toBe(true);
+  expect(backend.vrcWarnings?.()?.[0]?.muted).toBe(false);
 
   expect(backend.logs?.()).toHaveLength(1);
   await backend.exportLogs!("warn");
