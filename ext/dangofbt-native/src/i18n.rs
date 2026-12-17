@@ -10,6 +10,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::sync::OnceLock;
 
 mod rich;
 pub use rich::{UiLocaleSpan, parse_rich_text};
@@ -49,6 +50,13 @@ impl FluentCatalog {
     /// Parses entries from an in-memory catalog; unsupported top-level lines are skipped.
     #[must_use]
     pub fn parse(locale: &str, source: &str) -> Self {
+        Self {
+            locale: locale.to_ascii_lowercase(),
+            patterns: Self::parse_patterns(source),
+        }
+    }
+
+    fn parse_patterns(source: &str) -> Patterns {
         let mut patterns = HashMap::new();
         let mut entry = None;
         let mut key = String::new();
@@ -92,10 +100,7 @@ impl FluentCatalog {
             blank_lines = 0;
         }
         store_pattern(&mut patterns, &mut key, &mut pattern);
-        Self {
-            locale: locale.to_ascii_lowercase(),
-            patterns,
-        }
+        patterns
     }
 }
 
@@ -133,10 +138,19 @@ fn append_line(pattern: &mut String, text: &str, blank_lines: usize) {
     pattern.push_str(text);
 }
 
+#[derive(Debug, Clone)]
+enum Catalog {
+    Parsed(Patterns),
+    Embedded {
+        source: &'static str,
+        patterns: OnceLock<Patterns>,
+    },
+}
+
 /// Resolves and formats a set of locale catalogs with English as the final fallback.
 #[derive(Debug, Clone, Default)]
 pub struct FluentI18n {
-    catalogs: HashMap<String, Patterns>,
+    catalogs: HashMap<String, Catalog>,
     brand_terms: HashMap<String, String>,
 }
 
@@ -147,7 +161,7 @@ impl FluentI18n {
         Self {
             catalogs: catalogs
                 .into_iter()
-                .map(|catalog| (catalog.locale, catalog.patterns))
+                .map(|catalog| (catalog.locale, Catalog::Parsed(catalog.patterns)))
                 .collect(),
             brand_terms: HashMap::new(),
         }
@@ -180,7 +194,7 @@ impl FluentI18n {
                 let locale = locale?;
                 let catalog =
                     FluentCatalog::load(&locale, &i18n_dir.join(&locale).join(CATALOG_NAME))?;
-                Ok((catalog.locale, catalog.patterns))
+                Ok((catalog.locale, Catalog::Parsed(catalog.patterns)))
             })
             .collect::<io::Result<_>>()?;
         Ok(Self {
@@ -244,7 +258,13 @@ impl FluentI18n {
         })
         .chain(std::iter::once(FALLBACK))
         .find_map(|candidate| {
-            let (locale, patterns) = self.catalogs.get_key_value(candidate)?;
+            let (locale, catalog) = self.catalogs.get_key_value(candidate)?;
+            let patterns = match catalog {
+                Catalog::Parsed(patterns) => patterns,
+                Catalog::Embedded { source, patterns } => {
+                    patterns.get_or_init(|| FluentCatalog::parse_patterns(source))
+                }
+            };
             Some((patterns.get(key)?.as_str(), locale.as_str()))
         })
     }
@@ -271,31 +291,33 @@ pub fn embedded_locales() -> Vec<String> {
         .collect()
 }
 
-/// Parses all compile-time embedded Fluent catalogs.
+/// Parses each embedded catalog on its first lookup.
 #[must_use]
 pub fn load_embedded() -> FluentI18n {
-    FluentI18n::new(
-        EMBEDDED_I18N_CATALOGS
+    FluentI18n {
+        catalogs: EMBEDDED_I18N_CATALOGS
             .iter()
-            .map(|(locale, source)| FluentCatalog::parse(locale, source)),
-    )
+            .map(|&(locale, source)| {
+                (
+                    locale.to_ascii_lowercase(),
+                    Catalog::Embedded {
+                        source,
+                        patterns: OnceLock::new(),
+                    },
+                )
+            })
+            .collect(),
+        ..FluentI18n::default()
+    }
     .with_brand_terms(default_brand_terms())
 }
 
-/// Loads all compile-time embedded catalogs and optionally overlays any valid on-disk
-/// `<locale>/translation.ftl` files from `override_dir`.
+/// Readable `<locale>/translation.ftl` files in `override_dir` replace the embedded
+/// catalog for that locale or add a new locale.
 #[must_use]
 pub fn load_with_fallback(override_dir: Option<&Path>) -> (Vec<String>, FluentI18n) {
     let mut locales = embedded_locales();
-    let mut catalogs: HashMap<String, FluentCatalog> = EMBEDDED_I18N_CATALOGS
-        .iter()
-        .map(|(locale, source)| {
-            (
-                locale.to_ascii_lowercase(),
-                FluentCatalog::parse(locale, source),
-            )
-        })
-        .collect();
+    let mut i18n = load_embedded();
 
     if let Some(dir) = override_dir
         && let Ok(entries) = locale_dirs(dir)
@@ -304,18 +326,16 @@ pub fn load_with_fallback(override_dir: Option<&Path>) -> (Vec<String>, FluentI1
             if let Ok(catalog) = FluentCatalog::load(&locale, &dir.join(&locale).join(CATALOG_NAME))
             {
                 if !locales.iter().any(|existing| existing == &locale) {
-                    locales.push(locale.clone());
+                    locales.push(locale);
                 }
-                catalogs.insert(locale.to_ascii_lowercase(), catalog);
+                i18n.catalogs
+                    .insert(catalog.locale, Catalog::Parsed(catalog.patterns));
             }
         }
         locales.sort_unstable();
     }
 
-    (
-        locales,
-        FluentI18n::new(catalogs.into_values()).with_brand_terms(default_brand_terms()),
-    )
+    (locales, i18n)
 }
 
 /// Discovers locale directories containing `translation.ftl`, sorted by their on-disk names.
@@ -862,6 +882,58 @@ example = { $amount ->
         assert_ne!(
             fallback_i18n.format("zh-Hans", "navbar-home", &[]),
             "navbar-home"
+        );
+    }
+
+    #[test]
+    fn only_requested_locales_and_needed_fallbacks_are_parsed() {
+        let (_, i18n) = load_with_fallback(None);
+        let parsed = || {
+            i18n.catalogs
+                .values()
+                .filter(|catalog| match catalog {
+                    Catalog::Embedded { patterns, .. } => patterns.get().is_some(),
+                    Catalog::Parsed(_) => true,
+                })
+                .count()
+        };
+        let key = "tracking_checklist-collapse";
+        assert_eq!(
+            i18n.format("en", "-app-name", &[]),
+            dangofbt_host::brand::APP_NAME
+        );
+        assert_eq!(parsed(), 0);
+        assert_eq!(i18n.format("ZH-hans-CN", key, &[]), "收起检查清单");
+        assert_eq!(parsed(), 1);
+        assert_eq!(i18n.format("xx-YY", key, &[]), "Collapse checklist");
+        assert_eq!(i18n.format("zh-Hans", key, &[]), "收起检查清单");
+        assert_eq!(parsed(), 2);
+    }
+
+    #[test]
+    fn readable_overrides_replace_whole_locales_and_invalid_utf8_keeps_embedded_catalog() {
+        let dir = std::env::temp_dir().join(format!("dangofbt-i18n-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        for (locale, source) in [
+            ("zh-Hans", b"navbar-home = Custom { -app-name }".as_slice()),
+            ("en", b"\xff"),
+            ("xx", b"navbar-home = Extra"),
+        ] {
+            fs::create_dir(dir.join(locale)).unwrap();
+            fs::write(dir.join(locale).join(CATALOG_NAME), source).unwrap();
+        }
+        let (locales, i18n) = load_with_fallback(Some(&dir));
+        fs::remove_dir_all(dir).unwrap();
+
+        assert!(locales.iter().any(|locale| locale == "xx"));
+        assert_eq!(i18n.format("xx", "navbar-home", &[]), "Extra");
+        assert_eq!(
+            i18n.format("zh-Hans", "navbar-home", &[]),
+            format!("Custom {}", dangofbt_host::brand::APP_NAME)
+        );
+        assert_eq!(
+            i18n.format("zh-Hans", "tracking_checklist-collapse", &[]),
+            "Collapse checklist"
         );
     }
 
