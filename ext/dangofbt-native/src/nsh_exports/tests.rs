@@ -97,7 +97,7 @@ fn device_metadata_distinguishes_imu_models_and_adc_resistance() {
     for (imu_type, name) in [
         (13, "LSM6DSV"),
         (18, "ADC_RESISTANCE"),
-        (19, "ICM55686"),
+        (19, "ICM-56686"),
         (20, "ISM330BX"),
     ] {
         let hardware = TrackerHardwareMeta {

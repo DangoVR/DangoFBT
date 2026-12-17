@@ -628,7 +628,7 @@ const IMUS: &[&str] = &[
     "ICM45686",
     "ICM45605",
     "ADC_RESISTANCE",
-    "ICM55686",
+    "ICM-56686",
     "ISM330BX",
 ];
 const MCUS: &[&str] = &[
