@@ -1,6 +1,6 @@
-# DESIGN.md — DangoFBT Native Shell Design System & Motion Inventory
+# DangoFBT design system and motion
 
-Normative UI specification for **DangoFBT** (by DangoVR). Semantic tokens live in `theme.json` and `src/themes/presets.ts` (10 original WCAG AA-verified DangoFBT palettes: 5 dark + 5 light), shared controls live in `src/ui/`, and boundary rules (no raw hex in `src/pages/` or `src/ui/`, no direct `nsh/base` or sibling-page internal imports) are enforced by `scripts/check_boundaries.py`.
+Define semantic tokens in `theme.json` and `src/themes/presets.ts`. Use shared controls from `src/ui/`. `scripts/check_boundaries.py` checks for raw hex colors, direct `nsh/base` imports in pages, and imports of another page's internal modules.
 
 ## 1. Color System & Themes
 
@@ -19,15 +19,15 @@ DangoFBT ships 10 original palettes (5 dark + 5 light) inspired by Hanami Dango,
 | `chocolat-light` | Chocolat Cream | Light | Soft taro-blush canvas (`#EFE7F0`), crisp white cards (`#FFFFFF`), plum-taupe borders (`#BDA7C1`), deep plum ink (`#241925`), plum-berry primary (`#853763`), cocoa-plum 3D studio stage (`#3E3644`). |
 | `daikazoku` | Dango Daikazoku | Light | Soft pastel lavender canvas (`#ECE7F5`), crisp white cards (`#FFFFFF`), lilac borders (`#B5A7D1`), ink (`#1F1E2C`), berry-rose primary (`#B33260`), lavender-slate 3D studio stage (`#3D3C50`). |
 
-- **Legacy theme migration**: Persisted `ui_preferences.json` or imported official configs normalize automatically via `normalizeThemeId(...)` (`light` / `trans` → `hanami`, `oled` → `oled`, all other legacy IDs such as `slime` / `space` / `fox` → `dango-dark`).
+- **Legacy theme migration**: For saved preferences and imported SlimeVR configurations, `normalizeThemeId(...)` maps `light` and `trans` to `hanami`, keeps `oled`, and maps other legacy IDs such as `slime`, `space` and `fox` to `dango-dark`.
 - **Status independence**: Brand colors never convey connection health alone; connected, sleeping, disconnected, error, and left/right limb indicators always combine distinct icons/labels with high-contrast semantic tokens.
 
 ## 2. Target Platforms & Responsive Breakpoints
 
 | Target Family | Platforms | Layout & Interaction Rules |
 |---|---|---|
-| **Desktop (Tier 1: Windows, Linux; compile-verified: macOS)** | Win32/Direct2D, GTK 4, AppKit | Custom hidden titlebar (`42px`, `windowDrag`, native window control insets, profile quick-switch), persistent left `Navbar`, right `Sidebar` (`Checklist` ↔ `3D Skeleton` toggle + reset/BVH/pause bar). Breakpoints: **`800px`** (desktop vs compact shell), **`900px`** (settings two-column vs stacked), **`1100px`** (body-part drag/drop vs tap-sheet assignment). |
-| **Mobile (Android, emulator-verified)** | Android Views (`API 26+`, `targetSdk 37`) | Safe-area insets (top/bottom/landscape, wizard footer, bottom sheets and select menus), `48dp` minimum touch targets, bottom navigation, system `BackHandler`, sheets instead of hover popovers, platform capability gating (`src/lib/platformCapabilities.ts`) hiding desktop-only SteamVR/serial/tray/shortcuts/file-dialog controls, standalone OSC onboarding, and narrow-viewport adaptations across Home, Proportions, and About/Licenses. |
+| **Desktop (Windows, Linux, macOS)** | Win32/Direct2D, GTK 4, AppKit | Custom hidden titlebar (`42px`, `windowDrag`, native window control insets, profile quick-switch), persistent left `Navbar`, right `Sidebar` (`Checklist` ↔ `3D Skeleton` toggle + reset/BVH/pause bar). Breakpoints: **`800px`** (desktop vs compact shell), **`900px`** (settings two-column vs stacked), **`1100px`** (body-part drag/drop vs tap-sheet assignment). |
+| **Mobile (Android)** | Android Views (`API 26+`, `targetSdk 37`) | Safe-area insets (top/bottom/landscape, wizard footer, bottom sheets and select menus), `48dp` minimum touch targets, bottom navigation, system `BackHandler`, sheets instead of hover popovers, platform capability gating (`src/lib/platformCapabilities.ts`) hiding desktop-only SteamVR/serial/tray/shortcuts/file-dialog controls, standalone OSC onboarding, and narrow-viewport adaptations across Home, Proportions, and About/Licenses. |
 
 ## 3. Typography, Iconography & Audio Rules
 

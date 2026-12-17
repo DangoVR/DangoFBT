@@ -1,55 +1,97 @@
-# DangoFBT (by DangoVR)
+# DangoFBT
 
-> **Third-party project Disclaimer:** DangoFBT (by [DangoVR](https://dangovr.dev)) is an independent third-party Rust + NSH rewrite compatible with the SlimeVR ecosystem. It is **not** produced, endorsed, affiliated with, or supported by SlimeVR B.V. or the SlimeVR project. See the [disclaimer](#disclaimer) below.
->
-> **第三方项目声明：** DangoFBT（由 [DangoVR](https://dangovr.dev) 开发）是面向 SlimeVR 生态的独立第三方 Rust + NSH 重写实现，与 SlimeVR B.V. 及 SlimeVR 项目**没有任何从属、合作、背书或支持关系**。请勿向 SlimeVR 社区反馈本项目的故障或寻求支持。
+DangoFBT turns motion from wearable trackers into a full-body pose for SteamVR, VRChat and motion capture. It runs on Windows, Linux, macOS and Android. The tracking server and interface run in one process. You can also run the server without a display.
 
-- **Website:** [https://dangovr.dev](https://dangovr.dev)
-- **Repository:** [https://github.com/DangoVR/DangoFBT](https://github.com/DangoVR/DangoFBT)
-- **Organization:** [https://github.com/DangoVR](https://github.com/DangoVR)
+[DangoVR](https://dangovr.dev) develops DangoFBT in Rust and [Native Shell](https://github.com/longbridge/nsh). It works with SlimeVR protocols, trackers and configuration files.
 
-An open-source full-body VR tracking server inspired by [`SlimeVR/SlimeVR-Server`](https://github.com/SlimeVR/SlimeVR-Server) (`server-rewrite` branch, reference commit `476d8158`), built in **Rust** and **Native Shell (`longbridge/nsh`)** using a **TSX + Rust (`nshm` Mixed) single-process architecture**.
+## Connect your trackers
 
-## Key Properties
+1. For Wi-Fi trackers, connect your computer or phone to the same network as the trackers. Allow UDP 6969 for tracker data and 35903 for discovery. For SlimeNRF, plug in the USB receiver. DangoFBT supports HID v2 and v3 (`1209:7690` and `1209:7692`).
+2. Open DangoFBT and follow setup to assign each tracker to a body part. If you already have a SlimeVR configuration, open **Settings → Advanced → Import from SlimeVR**. Choose `vrconfig.yml` for v21 (standalone or Steam) or the folder containing `global.json` for v22. Import into a new profile to keep your current settings.
+3. Check your height, calibrate [tracker mounting](#step-mounting) and adjust your body proportions. The preview should move on the same side as your body.
+4. On Windows or Linux, follow the [SteamVR setup guide](docs/STEAMVR.md) to enable the bundled `dangofbt` driver. Use only one tracker driver at a time. To send tracker poses over [VRChat OSC](docs/STEAMVR.md#using-vrchat-osc-with-steamvr), check the output settings before opening VRChat. VMC applications can use ports 39539 and 39540.
 
-- **Single-process desktop & mobile app**: NSH views talk in-process to `dangofbt-host` through `ext/dangofbt-native`. Windows and Linux are primary desktop targets. Apple silicon verification is pending for NSH v0.10.0. `scripts/package-android.ps1` builds an Android APK (`dev.dangovr.dangofbt`) for `arm64-v8a` and `x86_64`.
-- **Rust tracking and device I/O**: Wi-Fi UDP (`6969`), discovery (`35903`), SlimeNRF USB HID (`0x1209:0x7690`/`0x7692`, v2/v3), serial console, local `.bin` ESP OTA (`8266`), a 500 Hz 61-bone FK/CCD-IK solver, 6-axis Continuous Calibration, [VRChat OSC with automatic port discovery](docs/STEAMVR.md#using-vrchat-osc-with-steamvr), VMC (`39539`/`39540`), and BVH recording.
-- **Dual-IPC & Dual-WS ecosystem compatibility**:
-  - **Desktop IPC (`AF_UNIX`)**: The bundled `dangofbt` OpenVR tracker driver and existing SlimeVR/Monado clients can connect to `DangoFBTRpc` or the optional `SlimeVRRpc` compatibility listener (`DANGOFBT_DISABLE_SLIMEVR_IPC_COMPAT=1` disables it). SteamVR controller shortcuts run inside DangoFBT and send commands directly to the engine.
-  - **SolarXR WebSocket**: Primary port `:21115` with an automatic non-fatal compatibility listener on `:21110` (disableable with `DANGOFBT_DISABLE_SLIMEVR_WS_COMPAT=1`).
-- **Seamless automatic upgrade from `SlimeVR-Rust`**:
-  - Configuration directory `dangofbt` automatically copies existing settings, profiles, devices, custom sounds, and VRM models non-destructively from legacy `slimevr-rust` on first launch.
-  - SteamVR driver registration (`dangofbt`), SteamVR autolaunch (`dev.dangovr.dangofbt.server`), Windows Firewall rules (`DangoFBT`), and persisted UI theme IDs migrate automatically without touching any separately installed official `slimevr` driver.
-- **Native pose delivery**: The 3D viewport reads the latest solved 61-bone pose directly from a preallocated three-slot Rust `PosePool` using an original procedural 3D mannequin. Pose frames never cross QuickJS.
-- **Original DangoFBT UI & Audio**: Native NSH TSX interface with 4 original WCAG-verified palettes (`dango-dark`, `hanami`, `daikazoku`, `oled`), colorblind-safe telemetry charts, and pure-code synthesized PCM marimba/chime feedback cues.
-- **Headless CLI**: `cargo run -p dangofbt-host --bin dangofbt-server` starts the standalone server without NSH, QuickJS, or GPU dependencies (supports `--udp-port`, `--ws-port`, `--no-ipc`, `--no-compat`). Add `--features hid,serial` before `--bin` for USB HID and serial. To replay a step calibration, use `cargo run -p dangofbt-host --example replay_step -- <recording.tsv>`.
+The serial console can help diagnose connection problems. For ESP firmware updates over Wi-Fi, select a `.bin` image for your board and allow UDP 8266.
+
+## Step mounting
+
+Tighten the straps, clear enough room for a step and do a full reset facing forward. **Guided** is the default for new profiles.
+
+- Stand still with your feet parallel under your hips and your arms at your sides. Look straight ahead.
+- When prompted, step forward with your **left** foot, bring your right foot alongside it and stop. If you led with your right foot, repeat the step before changing any assignments.
+- Follow any prompts for additional movements. For a knee bend, keep both heels down and move your knees forward over your toes.
+- Lift each knee in turn, then raise your toes one foot at a time. If the other leg moves in the preview, check the assignments. You can repeat a measurement for just the affected trackers.
+
+**Quick Step** estimates every direction from one stride, even when the estimate is uncertain. **Classic** uses the upstream SlimeVR displacement algorithm. For troubleshooting, the latest eight step logs are retained as `step-*.tsv`. Replay a log with `cargo run -p dangofbt-host --example replay_step -- step-recording.tsv`.
+
+For automatic body proportions, start **AutoBone** after checking your height and mounting. Keep both feet flat through the 40-second recording. Stand tall, squat gently, reach toward each knee in turn, squat again and return to your starting stance. Review the measurements before applying them.
+
+## Motion recordings
+
+Open **Recordings** in the sidebar or under **More**, then choose **Start recording**. You can leave the page and use **Stop and save** in the top bar. Open a `.dangofbt_rec` file to replay it offline. Use markers and **Inspect** to locate a movement, then **Clip → Save clip as…** to share just that segment.
+
+Recordings omit personal names and local paths, but movement and body measurements can still identify someone. Get permission before sharing. For animation software, use BVH export instead.
 
 ## Linux Flatpak
 
-Install the local bundle with `flatpak install --user ./DangoFBT.flatpak`, then run `flatpak run dev.dangovr.DangoFBT`. The app uses GNOME 51, stores settings under `~/.var/app/dev.dangovr.DangoFBT/config/dangofbt` (automatically migrating legacy `io.slimevr_rust.SlimeVR` / `slimevr-rust` config read-only on first run), and requests device access for HID receivers and serial trackers.
+With the GNOME 51 runtime installed, run these commands from the directory containing the bundle:
 
-To build the app, install the prebuilt [NSH v0.10.0 CLI](https://github.com/longbridge/nsh/releases/tag/v0.10.0). `nsh --version` should print `nsh 0.10.0 (138a434)`. Linux packaging also requires `woff2_decompress` (the `woff2` package) to prepare the headset fonts. For Flatpak, install `org.gnome.Platform//51` from Flathub and run `scripts/package.sh --target linux --format flatpak`. Both the `.flatpak` and `.tar.gz` are written to `.nsh/out/`.
+```sh
+flatpak install --user ./DangoFBT.flatpak
+flatpak run dev.dangovr.DangoFBT
+```
 
-Run SteamVR once, then launch DangoFBT. It registers the `dangofbt` driver (and cleans up any legacy Flatpak-owned `slimevr_rust` registration) for [native and Flatpak Steam](docs/STEAMVR.md#flatpak-on-linux). Use **Settings → Maintenance → Unregister** to stop automatic registration. USB access also requires the [udev rules](packaging/linux/99-dangofbt.rules) on the host.
+Settings live in `~/.var/app/dev.dangovr.DangoFBT/config/dangofbt`. USB devices need [udev permissions](packaging/linux/99-dangofbt.rules) on the host, outside the sandbox. Run SteamVR once before launching DangoFBT. The app registers its driver for [native and Flatpak Steam](docs/STEAMVR.md#flatpak-on-linux). **Settings → Maintenance → Unregister** stops automatic registration.
 
-## Navigation
+## Build from source
 
-| Document | Purpose |
-|---|---|
-| [`DESIGN.md`](DESIGN.md) | 4 DangoFBT palettes, `src/ui/` contract, breakpoints, audio & motion inventory |
-| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Crate boundaries, data structures, clock invariants, and platform viewport design |
-| [`docs/COMPLETED_FEATURES.md`](docs/COMPLETED_FEATURES.md) | Completed capabilities organized by subsystem |
-| [`docs/UPSTREAM_DIFFERENCES.md`](docs/UPSTREAM_DIFFERENCES.md) | Confirmed upstream fixes, intentional improvements, and current behavior differences |
-| [`docs/STEAMVR.md`](docs/STEAMVR.md) | SteamVR controller shortcuts, the bundled `dangofbt` OpenVR driver and dual IPC listeners |
-| [`docs/SOLARXR_RPC.md`](docs/SOLARXR_RPC.md) | SolarXR FlatBuffers RPC, data feeds, dual-IPC/WS transports, and `DGFB`/`SLRS` extensions |
-| [`assets/CREDITS.md`](assets/CREDITS.md) | Asset provenance, font licenses, and OpenVR SDK notices |
+Install Git, Python 3, a C/C++ toolchain, [rustup](https://rustup.rs/) and the prebuilt [NSH v0.10.0 CLI](https://github.com/longbridge/nsh/releases/tag/v0.10.0). Rustup uses [the pinned Rust toolchain](rust-toolchain.toml). On Linux, install the development packages for GTK 4.14 or later, WebKitGTK 6.0 and libudev. On Windows, use the MSVC toolchain.
 
-## Licensing
+Run from the repository root:
 
-Dual-licensed under MIT (`LICENSE-MIT`) and Apache 2.0 (`LICENSE-APACHE`), preserving unmodified upstream SlimeVR copyright attribution (`Copyright (c) 2020 Eiren Rain and SlimeVR Contributors`) when redistributing.
+```sh
+python3 scripts/prepare-nsh-reactivity.py
+nsh run .
+```
 
-## Disclaimer
+On Linux and macOS, `scripts/verify.sh --nsh` checks Rust, translations and the interface, then runs tests with an isolated app configuration.
 
-**English:** DangoFBT (by DangoVR) is an independent third-party rewrite compatible with the SlimeVR ecosystem. It is **not** produced, endorsed, affiliated with, or supported by SlimeVR B.V. or the SlimeVR project. All trademarks (including "SlimeVR") belong to their respective owners and are used solely for factual compatibility descriptions. Underlying protocol design and reference behavior originate from [`SlimeVR/SlimeVR-Server`](https://github.com/SlimeVR/SlimeVR-Server) by [Eiren Rain](https://github.com/Eirenliel) and the [SlimeVR Contributors](https://github.com/SlimeVR/SlimeVR-Server/graphs/contributors) under MIT / Apache-2.0 (see `LICENSE-MIT` and `LICENSE-APACHE`). Please do **not** report bugs or request support for DangoFBT in SlimeVR channels; file issues at [DangoVR/DangoFBT](https://github.com/DangoVR/DangoFBT/issues). For the official supported software, visit the [SlimeVR project](https://github.com/SlimeVR).
+| Package | Command and prerequisites |
+| --- | --- |
+| Linux archive | `scripts/package.sh --target linux` with `woff2_decompress` for the headset fonts |
+| Linux Flatpak | `scripts/package.sh --target linux --format flatpak` with Flatpak and `org.gnome.Platform//51` |
+| macOS app | `scripts/package.sh --target macos` with Xcode command line tools. The default signature is ad hoc. |
+| Windows ZIP and installer | Run `.\scripts\package-windows.ps1` in PowerShell. Install Inno Setup 6 to build the installer. |
+| Android APK | Run `.\scripts\package-android.ps1` in PowerShell with a JDK, Android SDK 37, NDK and LLVM. Set `ANDROID_HOME` and `ANDROID_NDK_HOME`. Install the Rust targets for your ABIs with `rustup target add aarch64-linux-android x86_64-linux-android`. |
 
-**中文：** DangoFBT（由 DangoVR 开发）是面向 SlimeVR 生态的独立第三方重写实现，与 SlimeVR B.V. 及 SlimeVR 项目**没有任何从属、合作、背书或支持关系**。文中出现的 “SlimeVR” 等商标归其各自所有者所有，仅用于客观描述协议、驱动与硬件兼容性。本软件参考并遵循了 Eiren Rain 及 SlimeVR 贡献者在 MIT / Apache-2.0 协议下开源的 [`SlimeVR/SlimeVR-Server`](https://github.com/SlimeVR/SlimeVR-Server)（完整许可见 `LICENSE-MIT` / `LICENSE-APACHE`）。请勿向 SlimeVR 社区反馈本项目的故障或寻求支持，问题反馈请提交至 [DangoVR/DangoFBT](https://github.com/DangoVR/DangoFBT/issues)；如需使用上游版本，请访问 [SlimeVR 项目](https://github.com/SlimeVR)。
+For Windows builds from WSL, set `DANGOFBT_WIN_MIRROR` to the absolute WSL path of a dedicated, initially empty directory on a Windows drive. `scripts/sync-and-verify-win.sh` synchronizes the sources, runs Windows checks and builds the package. Use `--sync-only` to skip checks and packaging.
+
+## Headless server
+
+```sh
+cargo run -p dangofbt-host --bin dangofbt-server
+```
+
+For USB HID and serial devices, add `--features hid,serial` before `--bin`. Pass server options after `--`, for example `-- --udp-port 6969 --ws-port 21115`. Use `--no-ipc` to disable local sockets or `--no-compat` to disable the additional SlimeVR endpoints.
+
+| Transport | DangoFBT | SlimeVR compatibility | Disable compatibility |
+| --- | --- | --- | --- |
+| Local IPC | `DangoFBTRpc` | `SlimeVRRpc` | `DANGOFBT_DISABLE_SLIMEVR_IPC_COMPAT=1` |
+| SolarXR WebSocket | `21115` | `21110` | `DANGOFBT_DISABLE_SLIMEVR_WS_COMPAT=1` |
+
+## Developer references
+
+- [Architecture](docs/ARCHITECTURE.md): tracking clocks, the 500 Hz solver, the 61-bone skeleton and persistence. On first launch, existing `slimevr-rust` profiles are copied into `dangofbt` without changing the originals.
+- [SolarXR RPC and data feeds](docs/SOLARXR_RPC.md): framing, client requests and driver negotiation.
+- [Joint constraints](docs/JOINT_CONSTRAINTS.md) and [differences from SlimeVR](docs/UPSTREAM_DIFFERENCES.md): tracking behavior, continuous calibration and compatibility choices.
+- [Interface design](DESIGN.md): layouts, themes and motion.
+
+## Project disclaimer
+
+DangoFBT is a third-party version of [SlimeVR Server](https://github.com/SlimeVR/SlimeVR-Server), rewritten, modified and released under a different name. It is not affiliated with, endorsed by, or supported by SlimeVR. SlimeVR is not responsible for issues with this version. Please [report them to DangoFBT](https://github.com/DangoVR/DangoFBT/issues). All names and trademarks belong to their respective owners.
+
+DangoFBT 是基于 SlimeVR Server 重写、修改并更名的第三方版本。本项目与 SlimeVR 无隶属关系，也未获得其认可或支持。SlimeVR 不对本版本出现的问题负责。如遇问题，请向[本项目](https://github.com/DangoVR/DangoFBT/issues)反馈。相关名称和商标归各自所有者所有。
+
+## License
+
+DangoFBT is available under the [MIT License](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), at your choice. Portions from SlimeVR Server are copyright © 2020 Eiren Rain and SlimeVR Contributors. See [asset credits](assets/CREDITS.md) for artwork, models, fonts, translations and the OpenVR SDK.

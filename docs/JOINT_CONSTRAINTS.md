@@ -1,6 +1,6 @@
 # Joint Constraints Audit & Biomechanical Design
 
-This document records the biomechanical audit of SlimeVR's joint constraint parameters (`SlimeVR Server/server/core/src/main/java/dev/slimevr/skeleton/bodypart-constraints.kt` vs clinical range-of-motion literature) and the design of DangoFBT's selectable `JointConstraintMode` (`Anatomical` default vs `Classic` upstream).
+DangoFBT offers two joint constraint modes: `Anatomical` (default) and `Classic`. The table compares the limits in [SlimeVR’s `bodypart-constraints.kt`](https://github.com/SlimeVR/SlimeVR-Server/blob/476d8158/server/core/src/main/java/dev/slimevr/skeleton/bodypart-constraints.kt) with clinical range-of-motion references and explains where the modes differ.
 
 ## 1. Clinical Literature References
 

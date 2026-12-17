@@ -39,7 +39,7 @@ Point either controller at a button and release the trigger over it. Moving off 
 
 ### Manage tracking without leaving VR
 
-- **Calibrate → Step mounting algorithm** changes the desktop setting to Guided, Quick Step or Official (Classic). Selecting a mode does not start a measurement. Only Guided shows the movement cues.
+- **Calibrate → Step mounting algorithm** changes the desktop setting to Guided, Quick Step or Classic. Selecting a mode does not start a measurement. Only Guided shows the movement cues.
 - **Calibrate → User profiles** lists existing wearer profiles. Select a name, check the current and destination names, then confirm the switch. Finish or cancel a measurement before switching users or editing assignments.
 - **Display → Pin in room** keeps the floating panel in place when you turn your head. Hold the trigger over the title, move the controller and release. Choose **Follow head** to bring the panel back. The setting persists, but a new SteamVR session places the panel in front of you again. The dashboard tab stays in SteamVR.
 
@@ -60,7 +60,7 @@ The Windows uninstaller restores the SlimeVR driver. For manual removal, use `un
 Choose **Calibrate** in the [VR menu](#open-the-vr-menu) or open **VR Mode** on the desktop. Choose height or AutoBone and start the measurement. The instructions follow the center of your view, even with the dashboard closed. AutoBone started from the headset keeps your standing height.
 
 - **Height:** Rest either controller on the floor for half a second, flat or tip down. Keep it in view of the headset cameras if they track your controllers. When the picture changes, stand up slowly, look straight ahead and hold still for a second. If the picture never changes, check the floor level in SteamVR and make sure the controller stays tracked near the floor. Scaling to a new height replaces custom lengths.
-- **AutoBone:** Keep both heels down. Follow the 40-second routine and the countdown for each movement. Use **Next** and **Previous** to compare foot slide and review the nine estimated lengths. Each length shows its previous value, proposed value and how strongly the recording supports it.
+- **AutoBone:** Keep both heels down. Follow the 40-second countdown. Stand still for 4 seconds, then take 8 seconds for two gentle squats. Reach toward each knee in turn, standing back up between sides (6 seconds per side). Squat again for 8 seconds, return to your starting stance over 4 seconds and hold still for the last 4 seconds. Use **Next** and **Previous** to compare foot slide and review the nine estimated lengths. Each length shows its previous value, proposed value and how strongly the recording supports it.
 
 Select **Apply Proportions** to update your profile. **Record Again** replaces the estimate with a new recording. **Discard** clears the estimate without changing your profile. **Close** leaves it available on the desktop.
 
@@ -68,7 +68,7 @@ Aim either controller at **Cancel** and release the trigger to stop. If the meas
 
 ## Guided calibration in a headset
 
-Start SteamVR and open DangoFBT. In the [VR menu](#open-the-vr-menu), choose **Calibrate → Step mounting algorithm → Guided**. Clear space for a step, do a full reset and start mounting calibration. Keep facing forward. By default the text follows the headset, so you can close the dashboard and minimize DangoFBT. Wait for the movement cue before moving. Guided instructions explain each motion and how to check the result.
+Start SteamVR and open DangoFBT. In the [VR menu](#open-the-vr-menu), choose **Calibrate → Step mounting algorithm → Guided**. Clear space for a step, do a full reset and start mounting calibration. Keep facing forward. By default the text follows the headset, so you can close the dashboard and minimize DangoFBT. Wait for the movement cue before moving. See [Step mounting](../README.md#step-mounting) for the movement sequence.
 
 For step mounting, only Guided opens the panel. The left third shows the 3D example and the right side shows instructions in the current DangoFBT language. The example plays once and holds a key pose. With Windows animations off, it shows that pose immediately. If the controllers are unavailable, the panel keeps showing the instructions and you can use the desktop controls.
 
@@ -141,7 +141,7 @@ Mixed tracking requires a Windows or Linux x64 controller driver that registers 
 With **Controller Tracking Fallback** on, losing optical tracking and disconnecting a controller have different effects:
 
 - **Controller connected but out of view:** Fingers calibrated against the controller use the last known alignment with the wrist IMU, or the forearm IMU if the wrist is unavailable. Without either reference, those joints return to controller input until tracking recovers.
-- **Controller position:** Finger sensors alone cannot recover position. Upper-arm and forearm IMUs without a wrist IMU provide short occlusion support for up to 250 ms with just the headset as a reference, or 500 ms with a torso IMU. Add a wrist IMU for full arm fallback.
+- **Controller position:** Finger sensors alone cannot recover position. Upper-arm and forearm IMUs without a wrist IMU provide position estimates for up to 250 ms with just the headset as a reference, or 500 ms with a torso IMU. Add a wrist IMU for full arm fallback.
 - **Controller disconnected:** A virtual hand takes over only if a wrist IMU and at least one finger sensor are live on that side. Without a wrist IMU, finger output on that side waits for the controller to reconnect.
 - **Controller reconnected:** The virtual hand steps aside and finger tracking returns to the controller. The other hand keeps its own input source.
 
@@ -177,7 +177,7 @@ The bundled `dangofbt` driver checks `DangoFBTRpc` first (including `%TEMP%\Dang
 
 ## Flatpak on Linux
 
-Start SteamVR once to create `openvrpaths.vrpath`. Close SteamVR, launch DangoFBT (`dev.dangovr.DangoFBT`), then start SteamVR again. If you use Steam in both environments, run SteamVR once in each. DangoFBT checks each existing registry on startup, installs or repairs the `dangofbt` driver beside it, and cleans up any legacy Flatpak-owned `slimevr_rust` directory (identified by `.slimevr-rust-flatpak`) without ever touching an official `slimevr` installation.
+Start SteamVR once to create `openvrpaths.vrpath`. Close SteamVR, launch DangoFBT (`dev.dangovr.DangoFBT`), then start SteamVR again. If you use Steam in both environments, run SteamVR once in each. DangoFBT checks each existing registry on startup, installs or repairs the `dangofbt` driver beside it, and cleans up any legacy Flatpak-owned `slimevr_rust` directory (identified by `.slimevr-rust-flatpak`) without ever touching a `slimevr` installation.
 
 | Steam installation | OpenVR directory |
 |---|---|
@@ -190,8 +190,8 @@ Choose **Unregister** before uninstalling or to stop automatic registration for 
 
 ## Reference implementations
 
-- **Bindings provider:** [`SlimeVR-Server` `server-rewrite` at `476d8158`](https://github.com/SlimeVR/SlimeVR-Server/tree/476d8158/bindings-provider). `src/main.cpp` defines the five actions and their press-edge behavior; `src/resources/` defines the SteamVR action manifest and controller profiles.
-- **Tracker driver:** [`SlimeVR-OpenVR-Driver` `sapphire/solarxr-external-trackers-rewrite` at `e189960bd7fe48474c5f5b331b93511f682421d3`](https://github.com/SlimeVR/SlimeVR-OpenVR-Driver/tree/e189960bd7fe48474c5f5b331b93511f682421d3). Use its `BridgeClient.cpp`, `VRDriver.cpp` and `TrackerDevice.cpp` as the compatibility baseline. Do not substitute the [official `v6.0.0` release](https://github.com/SlimeVR/SlimeVR-OpenVR-Driver/blob/v6.0.0/src/bridge/BridgeClient.cpp): it sends Protobuf, while our host and the pinned driver use SolarXR FlatBuffers over `AF_UNIX`. The pinned driver's SolarXR submodule is `64f3850`; verify the messages we use against the host's rewrite codec rather than treating branch names as protocol versions.
+- **Bindings provider:** [`SlimeVR-Server` at `476d8158`](https://github.com/SlimeVR/SlimeVR-Server/tree/476d8158/bindings-provider). `src/main.cpp` defines the five actions and their press-edge behavior; `src/resources/` defines the SteamVR action manifest and controller profiles.
+- **Tracker driver:** [SlimeVR-OpenVR-Driver at `e189960`](https://github.com/SlimeVR/SlimeVR-OpenVR-Driver/tree/e189960bd7fe48474c5f5b331b93511f682421d3) uses SolarXR FlatBuffers over `AF_UNIX`, as does DangoFBT. See `BridgeClient.cpp`, `VRDriver.cpp` and `TrackerDevice.cpp`. That revision uses SolarXR `64f3850`; compare individual messages with the [DangoFBT wire contract](SOLARXR_RPC.md). The [v6.0.0 driver](https://github.com/SlimeVR/SlimeVR-OpenVR-Driver/blob/v6.0.0/src/bridge/BridgeClient.cpp) sends Protobuf instead.
 
 ## Controller shortcut lifecycle
 
@@ -212,11 +212,11 @@ Build a separate OpenVR driver DLL/`.so` loaded by `vrserver`. Use Valve's [`ope
 - **Server → SteamVR:** use `BoneRoutingSettingsResponse` to decide which virtual trackers are active. Use `SkeletonUpdate` for output orientation, tail position and optional linear/angular velocity; use `BoneBatteryUpdate` for battery state. Keep tracker serials (`human://WAIST`, etc.) stable across releases so SteamVR role assignments persist.
 - **SteamVR → server:** after the handshake, a dedicated worker polls HMDs, controllers and physical trackers every 2 ms on Windows and Linux, independently of `RunFrame`. It skips missed polls. For each device, a change in pose, velocity, tracking state or tracking origin sends the next available sample immediately. Identical snapshots refresh the server every 20 ms. Controllers managed by fallback keep their native callback sequence. Keep our own virtual trackers out of this input and apply controller offsets only once. Test recentering, tracking loss, reconnect and unload with real devices.
 - **OpenVR TPS:** the first pose counts, then only changes in position or orientation count. A stationary device can stay online at 0 TPS. Even small changes from noise or prediction count, so TPS does not measure the hardware sample rate.
-- **Compatibility and performance:** serve primary `DangoFBTRpc` alongside non-fatal compatibility `SlimeVRRpc` with little-endian total-length framing and the existing `driver_protocol`, cross-negotiating `DGFB` (`0x4447_4642`) and legacy `SLRS` (`0x534C_5253`) driver extensions. Retain host support for the `slimevr` driver and auto-migrate legacy `slimevr_rust` registrations on startup and install. Use the pinned C++ driver as the A/B baseline: compare CPU, pose update intervals, and P95/P99 from solver output to OpenVR pose submission with the same host, trackers and refresh rate. Measure host IPC wakeups and pose age before changing polling or buffering; a Rust port alone is not a speedup claim.
+- **Compatibility and performance:** serve primary `DangoFBTRpc` alongside non-fatal compatibility `SlimeVRRpc` with little-endian total-length framing and the existing `driver_protocol`, cross-negotiating `DGFB` (`0x4447_4642`) and legacy `SLRS` (`0x534C_5253`) driver extensions. The host also supports the SolarXR `slimevr` driver. For performance comparisons, run both drivers separately with the same host, trackers and refresh rate. Compare CPU use, IPC wakeups, pose update intervals and P95/P99 latency from solver output to OpenVR pose submission.
 
 ## Release assembly and acceptance
 
-Stage the OpenVR library, tracker driver (manifest, platform binary and resources) and platform tools alongside the `nsh package` output. The desktop app embeds the controller profiles, action manifest and artwork. Windows also ships the guided calibration overlay. Create the final archive and installer from the staged tree.
+Stage the OpenVR library, tracker driver (manifest, platform binary and resources) and platform tools alongside the `nsh package` output. The desktop app embeds the controller profiles, action manifest and artwork. Include the calibration overlay on Windows and Linux. Create the final archive and installer from the staged tree.
 
 Match the manifest, folder and `driver_<id>` binary names. The Windows installer updates `external_drivers` in `openvrpaths.vrpath` in one write and checks the result. `VR_PATHREG_OVERRIDE` selects an alternate registry. Unregister only DangoFBT and its legacy ID. Retain the notices for any upstream code or assets reused and bundle [Valve's OpenVR SDK license](https://github.com/ValveSoftware/openvr/blob/master/LICENSE) with the SDK material.
 
