@@ -231,6 +231,7 @@ navbar-body_proportions = Kroppsproportioner
 navbar-trackers_assign = Tracker Uppgift
 navbar-mounting = Kalibrering av montering
 navbar-onboarding = Inställningsguide
+navbar-recordings = Inspelningar
 navbar-settings = Inställningar
 navbar-connect_trackers = Anslut spårare
 
@@ -264,6 +265,8 @@ motion-prev = Föregående bildruta
 motion-next = Nästa bildruta
 motion-play = Spela upp
 motion-pause = Pausa
+motion-rewind = { $seconds } s bakåt
+motion-forward = { $seconds } s framåt
 motion-speed = Hastighet
 motion-events = Händelser
 motion-inspect = Inspektera
@@ -2039,7 +2042,7 @@ tracking_checklist-settings-close = Stäng
 # Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
 tracking_checklist-collapse = Fäll ihop checklista
 tracking_checklist-expand = Expandera checklista
-tracking_checklist-status-incomplete = Du är inte redo att använda { -app-name }!
+tracking_checklist-status-incomplete = Inte redo än
 tracking_checklist-status-partial =
     { $count ->
     [one] Du har 1 varning!

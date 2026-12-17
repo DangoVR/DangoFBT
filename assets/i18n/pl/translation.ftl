@@ -231,6 +231,7 @@ navbar-body_proportions = Proporcje Ciała
 navbar-trackers_assign = Przydzielenie Trackerów
 navbar-mounting = Kalibracja Pozycji
 navbar-onboarding = Wstępna konfiguracja
+navbar-recordings = Nagrania
 navbar-settings = Ustawienia
 navbar-connect_trackers = Połącz Urządzenia
 
@@ -264,6 +265,8 @@ motion-prev = Poprzednia klatka
 motion-next = Następna klatka
 motion-play = Odtwórz
 motion-pause = Wstrzymaj
+motion-rewind = { $seconds } s wstecz
+motion-forward = { $seconds } s do przodu
 motion-speed = Prędkość
 motion-events = Zdarzenia
 motion-inspect = Szczegóły
@@ -2073,7 +2076,7 @@ tracking_checklist-settings-close = Zamknij
 # Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
 tracking_checklist-collapse = Zwiń listę kontrolną
 tracking_checklist-expand = Rozwiń listę kontrolną
-tracking_checklist-status-incomplete = Nie jesteś przygotowany aby korzystać ze { -app-name }!
+tracking_checklist-status-incomplete = Przygotowania niezakończone
 tracking_checklist-status-partial =
     { $count ->
     [one] Masz { $count } ostrzeżenie!

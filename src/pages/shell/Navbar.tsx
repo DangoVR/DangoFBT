@@ -33,7 +33,11 @@ export interface NavbarProps {
   router: AppRouter;
   t: Translate;
   compact?: boolean;
+  onMotionSession?: () => void;
 }
+
+const railButton = "h-auto min-h-16 w-full flex-col gap-1.5 px-1.5 py-2.5";
+const railLabel = "w-full text-center text-(length:--type-xs) leading-tight";
 
 function RailLink(props: Pick<NavbarProps, "router" | "t"> & { destination: Destination; alonePage?: boolean }) {
   const active = () => isActive(props.router.route(), props.destination);
@@ -42,11 +46,11 @@ function RailLink(props: Pick<NavbarProps, "router" | "t"> & { destination: Dest
       testID={`nav-${props.destination.route}`}
       role="link" variant="ghost" selected={active()} size="sm"
       accessibilityLabel={props.t(props.destination.label)}
-      class={`h-auto min-h-16 w-full flex-col gap-1.5 px-1.5 py-2.5 ${active() ? "bg-primary/20" : ""}`}
+      class={`${railButton} ${active() ? "bg-primary/20" : ""}`}
       onPress={() => props.router.navigate(props.destination.route, props.alonePage ? { alonePage: true } : undefined)}
     >
       <Icon name={props.destination.icon} size={22} tone={active() ? "primary" : "muted-foreground"} />
-      <Text class={`w-full text-center text-(length:--type-xs) leading-tight ${active() ? "font-semibold text-foreground" : "text-muted-foreground"}`}>
+      <Text class={`${railLabel} ${active() ? "font-semibold text-foreground" : "text-muted-foreground"}`}>
         {props.t(props.destination.label)}
       </Text>
     </Button>
@@ -66,6 +70,15 @@ export function Navbar(props: NavbarProps) {
           <Each of={desktopLinks} key={(item) => item.route}>
             {(item) => <RailLink destination={item()} alonePage={item().route.startsWith("/onboarding/")} router={props.router} t={props.t} />}
           </Each>
+          <If when={props.onMotionSession}>
+            <Button
+              testID="nav-recordings" variant="ghost" size="sm" class={railButton}
+              accessibilityLabel={props.t("motion-title")} onPress={props.onMotionSession}
+            >
+              <Icon name="play" size={22} tone="muted-foreground" />
+              <Text class={`${railLabel} text-muted-foreground`}>{props.t("navbar-recordings")}</Text>
+            </Button>
+          </If>
         </Scroll>
         <View class="mt-auto shrink-0">
           <RailLink destination={settings} router={props.router} t={props.t} />
@@ -102,8 +115,8 @@ export function Navbar(props: NavbarProps) {
           <Text class="text-(length:--type-xs)">{props.t("navbar-more")}</Text>
         </Button>
       </View>
-      <Sheet open={more()} onOpenChange={({ open }) => more.set(open)} accessibilityLabel={props.t("navbar-onboarding")} closeOnSwipe>
-        <Text role="header" class="font-semibold">{props.t("navbar-onboarding")}</Text>
+      <Sheet open={more()} onOpenChange={({ open }) => more.set(open)} accessibilityLabel={props.t("navbar-more")} closeOnSwipe>
+        <Text role="header" class="font-semibold">{props.t("navbar-more")}</Text>
         <Each of={setup} key={(item) => item.route}>
           {(item) => (
             <Button
@@ -121,6 +134,16 @@ export function Navbar(props: NavbarProps) {
             />
           )}
         </Each>
+        <If when={props.onMotionSession}>
+          <Button
+            testID="nav-recordings" variant="ghost" class="min-h-12 justify-start"
+            label={props.t("motion-title")} icon="play"
+            onPress={() => {
+              more.set(false);
+              props.onMotionSession?.();
+            }}
+          />
+        </If>
       </Sheet>
     </If>
   );

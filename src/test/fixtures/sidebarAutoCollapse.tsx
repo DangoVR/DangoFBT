@@ -55,6 +55,8 @@ function SidebarAutoCollapseFixture() {
     <MainLayout
       store={store}
       router={router}
+      motionSession={() => ({ capture: { phase: "idle" }, replay: { phase: "closed" } })}
+      pickMotionPath={async () => null}
       skeletonSlot={() => <View testID="mock-3d-view" class="flex-1" />}
       checklistCollapsed={checklistCollapse.collapsed}
       onChecklistCollapsedChange={checklistCollapse.setCollapsed}

@@ -231,6 +231,7 @@ navbar-body_proportions = body pwopowshons
 navbar-trackers_assign = twackaws assigwment
 navbar-mounting = meownting calibwation
 navbar-onboarding = suwep wisawd
+navbar-recordings = wecowdings
 navbar-settings = sewtings
 navbar-connect_trackers = Connect Twackews
 
@@ -264,6 +265,8 @@ motion-prev = pwevious fwame
 motion-next = next fwame
 motion-play = pway
 motion-pause = pauws
+motion-rewind = back { $seconds } s
+motion-forward = fowwawd { $seconds } s
 motion-speed = pwayback speed
 motion-events = events
 motion-inspect = take a peek
@@ -2045,7 +2048,7 @@ tracking_checklist-settings-close = cwose
 # Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
 tracking_checklist-collapse = cowwapse checkwist
 tracking_checklist-expand = expand checkwist
-tracking_checklist-status-incomplete = u r nawt pwepawed to use { -app-name } yet! :o
+tracking_checklist-status-incomplete = nawt weady yet
 tracking_checklist-status-partial =
     { $count ->
     [one] u have 1 wawning!

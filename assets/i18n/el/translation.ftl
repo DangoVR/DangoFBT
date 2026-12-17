@@ -231,6 +231,7 @@ navbar-body_proportions = Αναλογίες Σώματος
 navbar-trackers_assign = Ανάθεση ανιχνευτή
 navbar-mounting = Βαθμονόμηση τοποθέτησης
 navbar-onboarding = Οδηγός εγκατάστασης
+navbar-recordings = Εγγραφές
 navbar-settings = Ρυθμίσεις
 navbar-connect_trackers = Σύνδεση ανιχνευτών
 
@@ -264,6 +265,8 @@ motion-prev = Προηγούμενο καρέ
 motion-next = Επόμενο καρέ
 motion-play = Αναπαραγωγή
 motion-pause = Παύση
+motion-rewind = { $seconds } δευτ. πίσω
+motion-forward = { $seconds } δευτ. μπροστά
 motion-speed = Ταχύτητα
 motion-events = Συμβάντα
 motion-inspect = Επιθεώρηση
@@ -2046,7 +2049,7 @@ tracking_checklist-settings-close = Κλείσιμο
 # Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
 tracking_checklist-collapse = Σύμπτυξη λίστας ελέγχου
 tracking_checklist-expand = Ανάπτυξη λίστας ελέγχου
-tracking_checklist-status-incomplete = Δεν είστε έτοιμοι να χρησιμοποιήσετε το { -app-name }!
+tracking_checklist-status-incomplete = Ημιτελής προετοιμασία
 tracking_checklist-status-partial =
     { $count ->
     [one] Έχετε 1 προειδοποίηση!

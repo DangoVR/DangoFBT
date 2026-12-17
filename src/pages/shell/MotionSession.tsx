@@ -137,13 +137,13 @@ export function createMotionSession(
   return { t, open, show, hide, busy, picking, active, recording, reviewing, capture, replay, status, failure, exported, send, choose };
 }
 
-export function MotionStrip(props: { session: Session; compactHome: boolean }) {
+export function MotionStrip(props: { session: Session }) {
   const s = props.session;
   return (
-    <If when={props.compactHome || s.active() || (!s.open() && (s.failure() || s.capture()?.phase === "error"))}>
+    <If when={s.active() || (!s.open() && (s.failure() || s.capture()?.phase === "error"))}>
       <View class="flex-row items-center justify-center gap-2 bg-background px-2 py-1">
         <Button testID="motion-strip" variant="ghost" size="sm" class="min-w-0 shrink" icon={s.active() ? "record" : "activity"}
-          label={s.active() || s.capture()?.phase === "error" ? s.status() : s.t("motion-title")} onPress={s.show} />
+          label={s.active() || s.capture()?.phase === "error" ? s.status() : s.failure()} onPress={s.show} />
         <If when={s.recording()}>
           <Button testID="motion-strip-stop" variant="destructive" size="sm" label={s.t("motion-stop")}
             onPress={() => { s.show(); s.send("stop"); }} />
@@ -201,6 +201,28 @@ export function MotionDialog(props: { session: Session }) {
   );
 }
 
+function TimeScale(props: { duration: number }) {
+  const midpoint = computed(() => Math.round(props.duration / 2));
+  return (
+    <If when={props.duration > 0}>
+      <View class="flex-row justify-between px-2">
+        <Each of={[0, 1, 2, 3, 4]}>
+          {(tick) => <View class={tick() % 2 ? "w-px h-1 bg-muted-foreground" : "w-px h-2 bg-muted-foreground"} />}
+        </Each>
+      </View>
+      <View class="flex-row items-center tabular-nums text-muted-foreground text-(length:--type-xs)">
+        <Text class="flex-1" style={{ writingDirection: "ltr" }}>{clock(0, false)}</Text>
+        <If when={props.duration > 1}>
+          <Text style={{ writingDirection: "ltr" }}>{clock(midpoint(), midpoint() % 1000 !== 0)}</Text>
+        </If>
+        <Text class="flex-1 text-end" style={{ writingDirection: "ltr" }}>{clock(props.duration, props.duration % 1000 !== 0)}</Text>
+      </View>
+    </If>
+  );
+}
+
+const jumpSeconds = 5;
+
 function Player(props: { session: Session }) {
   const s = props.session;
   const t = s.t;
@@ -208,6 +230,15 @@ function Player(props: { session: Session }) {
   const playing = computed(() => replay().phase === "playing");
   const drag = signal<number | null>(null);
   const position = computed(() => drag() ?? replay().positionMs);
+  const duration = computed(() => replay().durationMs);
+  let resumeAfterDrag = false;
+
+  function seek(ms: number, resume: boolean) {
+    const target = Math.max(0, Math.min(ms, duration()));
+    s.send("seek", target);
+    if (resume && target < duration() && !s.failure() && !replay().error) s.send("play");
+  }
+
   const panel = signal<"events" | "inspect" | "excerpt">("events");
   const start = signal(0);
   const end = signal(replay().durationMs);
@@ -227,22 +258,34 @@ function Player(props: { session: Session }) {
       <View class={wide() ? "flex-row gap-3" : "gap-3"}>
         <View class={wide() ? "min-w-0 flex-1 gap-2" : "gap-2"}>
           <Viewport3D testID="motion-viewport" scene="skeleton" replay t={t} styleMode="mesh" style={{ height: height() }} class="rounded-(--radius) overflow-hidden" />
-          <View class="flex-row justify-between items-center gap-2">
-            <Text testID="motion-time" style={{ writingDirection: "ltr" }} class="font-medium tabular-nums">{clock(position())} / {clock(replay().durationMs)}</Text>
-            <Text class="text-muted-foreground text-(length:--type-xs)">{t("motion-offline")}</Text>
+          <View style={{ direction: "ltr" }}>
+            <View class="flex-row flex-wrap justify-between items-center gap-2">
+              <Text testID="motion-time" style={{ writingDirection: "ltr" }} class="font-medium tabular-nums">{clock(position())} / {clock(duration())}</Text>
+              <Text class="text-muted-foreground text-(length:--type-xs)">{t("motion-offline")}</Text>
+            </View>
+            <Slider testID="motion-timeline" accessibilityLabel={t("motion-timeline")} value={position()} max={duration()}
+              disabled={s.busy() || !duration()}
+              onChange={({ value }) => {
+                if (drag() == null) {
+                  resumeAfterDrag = playing();
+                  if (resumeAfterDrag) s.send("pause");
+                }
+                drag.set(Number(value));
+              }}
+              onChangeEnd={({ value }) => { seek(Number(value), resumeAfterDrag); drag.set(null); }} />
+            <TimeScale duration={duration()} />
           </View>
-          <Slider testID="motion-timeline" accessibilityLabel={t("motion-timeline")} value={position()} max={replay().durationMs}
-            disabled={s.busy() || !replay().durationMs}
-            onChange={({ value }) => {
-              if (drag() == null && playing()) s.send("pause");
-              drag.set(Number(value));
-            }}
-            onChangeEnd={({ value }) => { s.send("seek", Number(value)); drag.set(null); }} />
-          <View class="flex-row flex-wrap items-center justify-center gap-2">
-            <Button testID="motion-prev" size="sm" label={t("motion-prev")} disabled={s.busy()} onPress={() => s.send("prev")} />
-            <Button testID="motion-play" size="sm" icon={playing() ? "pause" : "play"} variant="primary" disabled={s.busy()}
+          <View class="flex-row flex-wrap items-center justify-center gap-1" style={{ direction: "ltr" }}>
+            <IconButton testID="motion-prev" size="sm" icon="chevron-left" accessibilityLabel={t("motion-prev")}
+              tooltip={<Tooltip label={t("motion-prev")} />} disabled={s.busy()} onPress={() => s.send("prev")} />
+            <Button testID="motion-rewind" size="sm" label={t("motion-rewind", { seconds: jumpSeconds })}
+              disabled={s.busy() || position() <= 0} onPress={() => seek(position() - jumpSeconds * 1000, playing())} />
+            <Button testID="motion-play" size="sm" icon={playing() ? "pause" : "play"} variant="primary" disabled={s.busy() || !duration()}
               label={t(playing() ? "motion-pause" : "motion-play")} onPress={() => s.send(playing() ? "pause" : "play")} />
-            <Button testID="motion-next" size="sm" label={t("motion-next")} disabled={s.busy()} onPress={() => s.send("next")} />
+            <Button testID="motion-forward" size="sm" label={t("motion-forward", { seconds: jumpSeconds })}
+              disabled={s.busy() || position() >= duration()} onPress={() => seek(position() + jumpSeconds * 1000, playing())} />
+            <IconButton testID="motion-next" size="sm" icon="chevron-right" accessibilityLabel={t("motion-next")}
+              tooltip={<Tooltip label={t("motion-next")} />} disabled={s.busy()} onPress={() => s.send("next")} />
           </View>
           <View class="flex-row flex-wrap items-center justify-center gap-1">
             <Text class="text-muted-foreground text-(length:--type-xs)">{t("motion-speed")}</Text>
@@ -279,7 +322,7 @@ function Player(props: { session: Session }) {
             <If when={panel() === "excerpt"}>
               <Text class="text-muted-foreground">{t("motion-privacy")}</Text>
               <Text style={{ writingDirection: "ltr" }} class="tabular-nums font-medium">{clock(start())} – {clock(end())}</Text>
-              <Slider value={[start(), end()]} min={0} max={replay().durationMs} disabled={s.busy()}
+              <Slider style={{ direction: "ltr" }} value={[start(), end()]} min={0} max={duration()} disabled={s.busy()}
                 startAccessibilityLabel={t("motion-in")} accessibilityLabel={t("motion-out")}
                 onChange={({ value }) => { if (typeof value !== "number") { start.set(value[0]); end.set(value[1]); } }} />
               <View class="flex-row flex-wrap gap-2">

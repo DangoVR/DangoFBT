@@ -231,6 +231,7 @@ navbar-body_proportions = Tělesné proporce
 navbar-trackers_assign = Přiřazení trackerů
 navbar-mounting = Kalibrace nasazení
 navbar-onboarding = Průvodce nastavením
+navbar-recordings = Záznamy
 navbar-settings = Nastavení
 navbar-connect_trackers = Připojte Trackery
 
@@ -264,6 +265,8 @@ motion-prev = Předchozí snímek
 motion-next = Další snímek
 motion-play = Přehrát
 motion-pause = Pozastavit
+motion-rewind = O { $seconds } s zpět
+motion-forward = O { $seconds } s vpřed
 motion-speed = Rychlost
 motion-events = Události
 motion-inspect = Podrobnosti
@@ -2079,7 +2082,7 @@ tracking_checklist-settings-close = Zavřít
 # Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
 tracking_checklist-collapse = Sbalit kontrolní seznam
 tracking_checklist-expand = Rozbalit kontrolní seznam
-tracking_checklist-status-incomplete = Nejste připraveni používat { -app-name }!
+tracking_checklist-status-incomplete = Příprava nedokončena
 tracking_checklist-status-partial =
     { $count ->
     [one] Máte 1 varování!

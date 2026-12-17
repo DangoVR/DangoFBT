@@ -17,10 +17,6 @@ export function ChecklistSidebarWidget(props: ChecklistSidebarWidgetProps) {
   const summary = computed(() => {
     const current = report();
     if (current.checking) return props.store.t("tracking_checklist-checking");
-    if (props.store.locale() === "en") {
-      if (current.required) return "Setup not complete";
-      if (current.remaining === 0) return "Ready to track";
-    }
     const key = current.required ? "tracking_checklist-status-incomplete"
       : current.remaining ? "tracking_checklist-status-partial" : "tracking_checklist-status-complete";
     return props.store.t(key, { count: current.remaining });

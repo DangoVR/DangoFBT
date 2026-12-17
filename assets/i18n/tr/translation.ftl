@@ -230,6 +230,7 @@ navbar-body_proportions = Vücut Oranları
 navbar-trackers_assign = Takipçi Atama
 navbar-mounting = Takma Kalibrasyonu
 navbar-onboarding = Kurulum Sihirbazı
+navbar-recordings = Kayıtlar
 navbar-settings = Ayarlar
 navbar-connect_trackers = Takipçileri Bağla
 
@@ -263,6 +264,8 @@ motion-prev = Önceki kare
 motion-next = Sonraki kare
 motion-play = Oynat
 motion-pause = Duraklat
+motion-rewind = { $seconds } sn geri
+motion-forward = { $seconds } sn ileri
 motion-speed = Hız
 motion-events = Olaylar
 motion-inspect = İncele
@@ -2042,7 +2045,7 @@ tracking_checklist-settings-close = Kapat
 # Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
 tracking_checklist-collapse = Kontrol listesini daralt
 tracking_checklist-expand = Kontrol listesini genişlet
-tracking_checklist-status-incomplete = { -app-name } kullanmaya henüz hazır değilsiniz!
+tracking_checklist-status-incomplete = Hazırlık tamamlanmadı
 tracking_checklist-status-partial =
     { $count ->
     [one] 1 uyarınız var!

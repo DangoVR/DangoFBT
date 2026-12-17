@@ -260,6 +260,7 @@ navbar-body_proportions = Body Proportions
 navbar-trackers_assign = Tracker Assignment
 navbar-mounting = Mounting Calibration
 navbar-onboarding = Setup Wizard
+navbar-recordings = Recordings
 navbar-settings = Settings
 navbar-connect_trackers = Connect Trackers
 
@@ -293,6 +294,8 @@ motion-prev = Previous frame
 motion-next = Next frame
 motion-play = Play
 motion-pause = Pause
+motion-rewind = Back { $seconds } s
+motion-forward = Forward { $seconds } s
 motion-speed = Speed
 motion-events = Events
 motion-inspect = Inspect
@@ -2102,12 +2105,12 @@ tracking_checklist-settings-close = Close
 # Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
 tracking_checklist-collapse = Collapse checklist
 tracking_checklist-expand = Expand checklist
-tracking_checklist-status-incomplete = You are not prepared to use { -app-name }!
+tracking_checklist-status-incomplete = Setup incomplete
 tracking_checklist-status-partial = {$count ->
     [one] You have 1 warning!
     *[many] You have {$count} warnings!
 }
-tracking_checklist-status-complete = You are prepared to use { -app-name }!
+tracking_checklist-status-complete = Ready to track
 tracking_checklist-MOUNTING_METHOD = Pick a mounting calibration method
 tracking_checklist-MOUNTING_METHOD-desc = Choose how your trackers are calibrated to the way they are mounted on your body.
 tracking_checklist-MOUNTING_METHOD-settings_desc = Shown when you have not picked a mounting calibration method.

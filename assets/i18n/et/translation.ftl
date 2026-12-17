@@ -231,6 +231,7 @@ navbar-body_proportions = Keha Proportsioonid
 navbar-trackers_assign = Jälgija Määramine
 navbar-mounting = Jälgijate Paigalduse Kalibreerimine
 navbar-onboarding = Häälestusviisard
+navbar-recordings = Salvestised
 navbar-settings = Seaded
 navbar-connect_trackers = Ühenda jälgijad
 
@@ -264,6 +265,8 @@ motion-prev = Eelmine kaader
 motion-next = Järgmine kaader
 motion-play = Esita
 motion-pause = Peata
+motion-rewind = { $seconds } s tagasi
+motion-forward = { $seconds } s edasi
 motion-speed = Kiirus
 motion-events = Sündmused
 motion-inspect = Uuri
@@ -2047,7 +2050,7 @@ tracking_checklist-settings-close = Sulge
 # Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
 tracking_checklist-collapse = Ahenda kontrollnimekiri
 tracking_checklist-expand = Laienda kontrollnimekiri
-tracking_checklist-status-incomplete = Te ei ole valmis rakendust { -app-name } kasutama!
+tracking_checklist-status-incomplete = Ettevalmistus pooleli
 tracking_checklist-status-partial =
     { $count ->
     [one] Teil on 1 hoiatus!

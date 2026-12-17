@@ -229,6 +229,7 @@ navbar-body_proportions = 軀幹比例
 navbar-trackers_assign = 追蹤器分配
 navbar-mounting = 配戴校正
 navbar-onboarding = 快速設定
+navbar-recordings = 錄製與回放
 navbar-settings = 詳細設定
 navbar-connect_trackers = 連接追蹤器
 
@@ -262,6 +263,8 @@ motion-prev = 上一影格
 motion-next = 下一影格
 motion-play = 播放
 motion-pause = 暫停
+motion-rewind = 快退 { $seconds } 秒
+motion-forward = 快轉 { $seconds } 秒
 motion-speed = 播放速度
 motion-events = 事件
 motion-inspect = 檢視詳細資料
@@ -1998,7 +2001,7 @@ tracking_checklist-settings-close = 關閉
 # Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
 tracking_checklist-collapse = 收合檢查清單
 tracking_checklist-expand = 展開檢查清單
-tracking_checklist-status-incomplete = 還沒做完 { -app-name } 使用前的準備！
+tracking_checklist-status-incomplete = 準備工作未完成
 tracking_checklist-status-partial = 你有 { $count } 項警告！
 tracking_checklist-status-complete = 已經準備好使用 { -app-name } 了！
 tracking_checklist-MOUNTING_METHOD = 選擇配戴校正的方法

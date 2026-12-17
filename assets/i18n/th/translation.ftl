@@ -230,6 +230,7 @@ navbar-body_proportions = สัดส่วนร่างกาย
 navbar-trackers_assign = กำหนดแทร็กเกอร์
 navbar-mounting = ตั้งศูนย์การติดตั้ง
 navbar-onboarding = ตัวช่วยการตั้งค่า
+navbar-recordings = รายการบันทึก
 navbar-settings = ตั้งค่า
 navbar-connect_trackers = เชื่อมต่อแทร็กเกอร์
 
@@ -263,6 +264,8 @@ motion-prev = เฟรมก่อนหน้า
 motion-next = เฟรมถัดไป
 motion-play = เล่น
 motion-pause = หยุดชั่วคราว
+motion-rewind = ย้อนกลับ { $seconds } วินาที
+motion-forward = ไปข้างหน้า { $seconds } วินาที
 motion-speed = ความเร็วในการเล่น
 motion-events = เหตุการณ์
 motion-inspect = ดูรายละเอียด
@@ -1992,7 +1995,7 @@ tracking_checklist-settings-close = ปิด
 # Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
 tracking_checklist-collapse = ย่อรายการเตรียมพร้อม
 tracking_checklist-expand = ขยายรายการเตรียมพร้อม
-tracking_checklist-status-incomplete = คุณยังไม่พร้อมที่จะใช้ { -app-name }!
+tracking_checklist-status-incomplete = ยังไม่พร้อมใช้งาน
 tracking_checklist-status-partial = คุณมี { $count } คำเตือน!
 tracking_checklist-status-complete = คุณพร้อมที่จะใช้ { -app-name } แล้ว!
 tracking_checklist-MOUNTING_METHOD = เลือกวิธีการปรับเทียบการติดตั้ง

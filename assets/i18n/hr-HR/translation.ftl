@@ -231,6 +231,7 @@ navbar-body_proportions = Tjelesne proporcije
 navbar-trackers_assign = Dodjela tragača
 navbar-mounting = Kalibracija postavljanja
 navbar-onboarding = Čarobnjak za postavljanje
+navbar-recordings = Snimke
 navbar-settings = Postavke
 navbar-connect_trackers = Poveži tragače
 
@@ -264,6 +265,8 @@ motion-prev = Prethodni okvir
 motion-next = Sljedeći okvir
 motion-play = Reproduciraj
 motion-pause = Pauziraj
+motion-rewind = { $seconds } s unatrag
+motion-forward = { $seconds } s unaprijed
 motion-speed = Brzina
 motion-events = Događaji
 motion-inspect = Pojedinosti
@@ -2054,7 +2057,7 @@ tracking_checklist-settings-close = Zatvori
 # Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
 tracking_checklist-collapse = Sažmi popis
 tracking_checklist-expand = Proširi popis
-tracking_checklist-status-incomplete = Niste spremni za korištenje aplikacije { -app-name }!
+tracking_checklist-status-incomplete = Priprema nije dovršena
 tracking_checklist-status-partial =
     { $count ->
     [one] Imate { $count } upozorenje!

@@ -45,11 +45,11 @@ export function MainLayout(props: MainLayoutProps) {
         updateBanner={props.updateBanner}
       />
       <If when={motion}>
-        {(session) => <MotionStrip session={session()} compactHome={compact() && props.router.route() === "/"} />}
+        {(session) => <MotionStrip session={session()} />}
       </If>
       <View class={compact() || wizard() ? "min-h-0 flex-1" : "min-h-0 flex-1 flex-row gap-2 p-2"}>
         <If when={!compact() && !wizard()}>
-          <Navbar router={props.router} t={props.store.t} />
+          <Navbar router={props.router} t={props.store.t} onMotionSession={motion?.show} />
         </If>
         <View class={compact() || wizard()
           ? "min-h-0 min-w-0 flex-1 bg-background"
@@ -71,13 +71,12 @@ export function MainLayout(props: MainLayoutProps) {
             onToggleSkeletonMesh={props.onToggleSkeletonMesh}
             onToggleSkeletonPreview={props.onToggleSkeletonPreview}
             chooseBvhPath={props.chooseBvhPath}
-            onMotionSession={motion?.show}
             defaultBvhDirectory={props.defaultBvhDirectory}
           />
         </If>
       </View>
       <If when={compact() && !wizard()}>
-        <Navbar router={props.router} t={props.store.t} compact />
+        <Navbar router={props.router} t={props.store.t} onMotionSession={motion?.show} compact />
       </If>
       <If when={motion}>
         {(session) => <MotionDialog session={session()} />}

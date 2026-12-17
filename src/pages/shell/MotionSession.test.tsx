@@ -4,7 +4,8 @@ const fixture = "../../test/fixtures/motionSession.tsx";
 
 test("closing the recorder leaves a compact stop control and the saved take can be reviewed", async () => {
   const app = await open(fixture, { platform: "linux", width: 540, height: 760 });
-  await app.press("id:motion-strip");
+  expect(app.shows("id:motion-strip")).toBe(false);
+  await app.press("id:nav-recordings");
   await app.press("id:motion-record");
   await app.waitFor("id:motion-stop");
   await app.press("id:motion-close");
@@ -15,11 +16,67 @@ test("closing the recorder leaves a compact stop control and the saved take can 
   expect(app.layout("id:motion-viewport")!.width).toBeGreaterThan(0);
 });
 
-test("a failed clip export keeps the calibration selection for another save", async () => {
-  const app = await open(fixture, { platform: "linux", width: 1280, height: 900 });
-  await app.press("id:motion-strip");
+async function openPlayer(width = 1280) {
+  const app = await open(fixture, { platform: "linux", width, height: 900 });
+  await app.press("id:nav-recordings");
   await app.press("id:motion-open");
-  await app.waitFor("id:motion-event-0");
+  await app.waitFor("id:motion-timeline");
+  return app;
+}
+
+test("five-second jumps preserve playback and stop at either boundary without wrapping", async () => {
+  const app = await openPlayer();
+  expect(app.enabled("id:motion-rewind")).toBe(false);
+  await app.press("id:motion-forward");
+  await app.waitFor("text:0:05.000 / 0:06.400");
+  expect(app.shows("text:Play")).toBe(true);
+  await app.press("id:motion-play");
+  await app.press("id:motion-forward");
+  await app.waitFor("text:0:06.400 / 0:06.400");
+  expect(app.enabled("id:motion-forward")).toBe(false);
+  expect(app.shows("text:Play")).toBe(true);
+  await app.press("id:motion-rewind");
+  await app.waitFor("text:0:01.400 / 0:06.400");
+  await app.press("id:motion-play");
+  await app.press("id:motion-rewind");
+  await app.waitFor("text:0:00.000 / 0:06.400");
+  expect(app.shows("text:Pause")).toBe(true);
+  await app.press("id:motion-forward");
+  await app.waitFor("text:0:05.000 / 0:06.400");
+  expect(app.shows("text:Pause")).toBe(true);
+});
+
+test("the timeline seeks from the thumb, previews a drag and stops at the end", async () => {
+  const app = await openPlayer(540);
+  const timeline = "id:motion-timeline";
+  const track = app.layout(timeline)!;
+  const middle = app.layout("text:0:03.200")!;
+  expect(Math.abs(middle.x + middle.width / 2 - track.x - track.width / 2)).toBeLessThan(2);
+  await app.press("id:motion-play");
+  const thumb = "label:Playback position";
+  const knob = app.layout(thumb)!;
+  await app.drag(thumb, { x: (track.width - knob.width) / 2, y: 0 });
+  expect(app.texts()).toContain("0:03.200 / 0:06.400");
+  expect(app.shows("text:Pause")).toBe(true);
+  await app.dragAndHold(thumb, { x: track.width / 2, y: 0 });
+  expect(app.shows("text:0:06.400 / 0:06.400")).toBe(true);
+  await app.drop();
+  expect(app.shows("text:0:06.400 / 0:06.400")).toBe(true);
+  expect(app.shows("text:Play")).toBe(true);
+});
+
+test("changing playback speed keeps the selected rate across seeks", async () => {
+  const app = await openPlayer();
+  await app.press("id:motion-rate-0.25");
+  expect(app.accessibility("id:motion-rate-0.25")?.selected).toBe(true);
+  await app.press("id:motion-rate-4");
+  await app.press("id:motion-forward");
+  expect(app.accessibility("id:motion-rate-4")?.selected).toBe(true);
+  expect(app.accessibility("id:motion-rate-0.25")?.selected).toBe(false);
+});
+
+test("a failed clip export keeps the calibration selection for another save", async () => {
+  const app = await openPlayer();
   await app.press("id:motion-event-0");
   await app.waitFor("text:0:01.250 / 0:06.400");
   await app.press("id:motion-excerpt");

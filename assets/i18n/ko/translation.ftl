@@ -231,6 +231,7 @@ navbar-body_proportions = 신체 비율
 navbar-trackers_assign = 트래커 위치
 navbar-mounting = 착용 방향 정렬
 navbar-onboarding = 설정 마법사
+navbar-recordings = 기록 및 재생
 navbar-settings = 설정
 navbar-connect_trackers = 트래커 연결
 
@@ -264,6 +265,8 @@ motion-prev = 이전 프레임
 motion-next = 다음 프레임
 motion-play = 재생
 motion-pause = 일시 정지
+motion-rewind = { $seconds }초 뒤로
+motion-forward = { $seconds }초 앞으로
 motion-speed = 재생 속도
 motion-events = 이벤트
 motion-inspect = 상세 정보
@@ -1998,7 +2001,7 @@ tracking_checklist-settings-close = 닫기
 # Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
 tracking_checklist-collapse = 체크리스트 접기
 tracking_checklist-expand = 체크리스트 펼치기
-tracking_checklist-status-incomplete = { -app-name } 사용 준비가 아직 완료되지 않았습니다!
+tracking_checklist-status-incomplete = 준비 미완료
 tracking_checklist-status-partial = 경고 { $count }개가 있습니다!
 tracking_checklist-status-complete = { -app-name } 사용 준비가 완료되었습니다!
 tracking_checklist-MOUNTING_METHOD = 장착 방향 캘리브레이션 방법 선택

@@ -231,6 +231,7 @@ navbar-body_proportions = פרופורציות גוף
 navbar-trackers_assign = שיוך חיישנים
 navbar-mounting = כיול ההרכבה
 navbar-onboarding = אשף ההגדרה
+navbar-recordings = הקלטות
 navbar-settings = הגדרות
 navbar-connect_trackers = חיבור גששים
 
@@ -264,6 +265,8 @@ motion-prev = הפריים הקודם
 motion-next = הפריים הבא
 motion-play = ניגון
 motion-pause = השהיה
+motion-rewind = { $seconds } שניות אחורה
+motion-forward = { $seconds } שניות קדימה
 motion-speed = מהירות
 motion-events = אירועים
 motion-inspect = בדיקה
@@ -2042,7 +2045,7 @@ tracking_checklist-settings-close = סגור
 # Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
 tracking_checklist-collapse = כווץ רשימת בדיקות
 tracking_checklist-expand = הרחב רשימת בדיקות
-tracking_checklist-status-incomplete = אינך מוכן לשימוש ב-{ -app-name }!
+tracking_checklist-status-incomplete = ההכנות לא הושלמו
 tracking_checklist-status-partial =
     { $count ->
     [one] יש לך אזהרה אחת!

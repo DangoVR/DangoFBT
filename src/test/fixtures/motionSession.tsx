@@ -1,6 +1,7 @@
 import { NativeI18n } from "dangofbt-native";
 import { mount, View } from "nsh";
 import { Window } from "nsh/desktop";
+import { Button } from "../../ui";
 import { createMotionSession, MotionDialog, MotionStrip } from "../../pages/shell/MotionSession";
 
 function MotionFixture() {
@@ -20,8 +21,15 @@ function MotionFixture() {
         case "record": capture.phase = "recording"; capture.path = path; break;
         case "stop": capture.phase = "saved"; capture.elapsedMs = 6400; break;
         case "open": replay.path = path; replay.phase = "loading"; break;
-        case "seek": replay.positionMs = value; break;
-        case "next": replay.positionMs += 10; break;
+        case "play":
+          if (replay.positionMs >= replay.durationMs) replay.positionMs = 0;
+          replay.phase = "playing";
+          break;
+        case "pause": replay.phase = "paused"; break;
+        case "speed": replay.speed = value; break;
+        case "seek": replay.phase = "paused"; replay.positionMs = value; break;
+        case "prev": replay.phase = "paused"; replay.positionMs = Math.max(0, replay.positionMs - 10); break;
+        case "next": replay.phase = "paused"; replay.positionMs = Math.min(replay.durationMs, replay.positionMs + 10); break;
         case "excerpt":
           replay.phase = "saving";
           clipError = value !== 1250 || end !== 1260 ? "Wrong range" : first ? "Disk full" : null;
@@ -42,7 +50,8 @@ function MotionFixture() {
   );
   return (
     <View class="flex-1 bg-background text-foreground">
-      <MotionStrip session={session} compactHome />
+      <Button testID="nav-recordings" label={session.t("navbar-recordings")} onPress={session.show} />
+      <MotionStrip session={session} />
       <MotionDialog session={session} />
     </View>
   );

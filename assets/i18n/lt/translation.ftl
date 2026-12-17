@@ -232,6 +232,7 @@ navbar-body_proportions = Kūno proporcijos
 navbar-trackers_assign = Sekiklių priskyrimas
 navbar-mounting = Tvirtinimo kalibravimas
 navbar-onboarding = Sąrankos vedlys
+navbar-recordings = Įrašai
 navbar-settings = Nustatymai
 navbar-connect_trackers = Prijungti sekiklius
 
@@ -265,6 +266,8 @@ motion-prev = Ankstesnis kadras
 motion-next = Kitas kadras
 motion-play = Leisti
 motion-pause = Pristabdyti
+motion-rewind = { $seconds } s atgal
+motion-forward = { $seconds } s pirmyn
 motion-speed = Greitis
 motion-events = Įvykiai
 motion-inspect = Nagrinėti
@@ -2071,7 +2074,7 @@ tracking_checklist-settings-close = Uždaryti
 # Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
 tracking_checklist-collapse = Suskleisti sąrašą
 tracking_checklist-expand = Išskleisti sąrašą
-tracking_checklist-status-incomplete = Dar nesate pasiruošę naudoti { -app-name }!
+tracking_checklist-status-incomplete = Pasiruošimas nebaigtas
 tracking_checklist-status-partial =
     { $count ->
     [one] Turite { $count } įspėjimą!

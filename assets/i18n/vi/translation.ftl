@@ -231,6 +231,7 @@ navbar-body_proportions = Tỉ lệ cơ thể
 navbar-trackers_assign = Phân bố tracker
 navbar-mounting = Cân chỉnh hướng gắn tracker
 navbar-onboarding = Trình thiết lập
+navbar-recordings = Bản ghi
 navbar-settings = Cài đặt
 navbar-connect_trackers = Kết nối tracker
 
@@ -264,6 +265,8 @@ motion-prev = Khung hình trước
 motion-next = Khung hình tiếp theo
 motion-play = Phát
 motion-pause = Tạm dừng
+motion-rewind = Lùi { $seconds } giây
+motion-forward = Tiến { $seconds } giây
 motion-speed = Tốc độ phát
 motion-events = Sự kiện
 motion-inspect = Xem chi tiết
@@ -2009,7 +2012,7 @@ tracking_checklist-settings-close = Đóng
 # Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
 tracking_checklist-collapse = Thu gọn danh sách
 tracking_checklist-expand = Mở rộng danh sách
-tracking_checklist-status-incomplete = Bạn chưa sẵn sàng để sử dụng { -app-name }!
+tracking_checklist-status-incomplete = Chưa sẵn sàng
 tracking_checklist-status-partial = Bạn có { $count } cảnh báo!
 tracking_checklist-status-complete = Bạn đã sẵn sàng sử dụng { -app-name }!
 tracking_checklist-MOUNTING_METHOD = Chọn phương pháp hiệu chuẩn cách đeo

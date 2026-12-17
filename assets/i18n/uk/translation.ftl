@@ -230,6 +230,7 @@ navbar-body_proportions = Пропорції тіла
 navbar-trackers_assign = Призначення трекера
 navbar-mounting = Калібрування положення
 navbar-onboarding = Майстер налаштування
+navbar-recordings = Записи
 navbar-settings = Параметри
 navbar-connect_trackers = Підключити трекери
 
@@ -263,6 +264,8 @@ motion-prev = Попередній кадр
 motion-next = Наступний кадр
 motion-play = Відтворити
 motion-pause = Пауза
+motion-rewind = На { $seconds } с назад
+motion-forward = На { $seconds } с уперед
 motion-speed = Швидкість
 motion-events = Події
 motion-inspect = Подробиці
@@ -2076,7 +2079,7 @@ tracking_checklist-settings-close = Закрити
 # Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
 tracking_checklist-collapse = Згорнути список
 tracking_checklist-expand = Розгорнути список
-tracking_checklist-status-incomplete = Ви ще не готові до використання { -app-name }!
+tracking_checklist-status-incomplete = Підготовку не завершено
 tracking_checklist-status-partial =
     { $count ->
     [one] У вас { $count } попередження!

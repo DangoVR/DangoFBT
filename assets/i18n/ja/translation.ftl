@@ -213,6 +213,7 @@ navbar-body_proportions = ボディプロポーション
 navbar-trackers_assign = トラッカー割り当て
 navbar-mounting = マウントキャリブレーション
 navbar-onboarding = セットアップ ウィザード
+navbar-recordings = 記録と再生
 navbar-settings = 設定
 navbar-connect_trackers = トラッカーを接続
 
@@ -246,6 +247,8 @@ motion-prev = 前のフレーム
 motion-next = 次のフレーム
 motion-play = 再生
 motion-pause = 一時停止
+motion-rewind = { $seconds } 秒戻る
+motion-forward = { $seconds } 秒進む
 motion-speed = 再生速度
 motion-events = イベント
 motion-inspect = 詳細を確認
@@ -1983,7 +1986,7 @@ tracking_checklist-settings-close = 閉じる
 # Accessible name and tooltip for the icon-only button that collapses/expands the checklist panel
 tracking_checklist-collapse = チェックリストを折りたたむ
 tracking_checklist-expand = チェックリストを展開
-tracking_checklist-status-incomplete = { -app-name } を使用する準備が完了していません！
+tracking_checklist-status-incomplete = 準備が未完了です
 tracking_checklist-status-partial = { $count } 件の警告があります！
 tracking_checklist-status-complete = { -app-name } を使用する準備が整いました！
 tracking_checklist-MOUNTING_METHOD = 装着向きキャリブレーション方法を選択
