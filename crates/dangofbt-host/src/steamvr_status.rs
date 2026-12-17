@@ -22,7 +22,7 @@ pub const BUNDLED_DRIVER_ID: &str = "dangofbt";
 /// Legacy SteamVR driver ID shipped by older SlimeVR-Rust releases.
 pub const LEGACY_BUNDLED_DRIVER_ID: &str = "slimevr_rust";
 
-/// Upstream SlimeVR OpenVR driver ID.
+/// SlimeVR OpenVR driver ID.
 pub const UPSTREAM_DRIVER_ID: &str = "slimevr";
 
 /// Identifies which SteamVR tracker driver provider is active or targeted.

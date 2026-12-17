@@ -513,7 +513,9 @@ mod tests {
         #[cfg(windows)]
         {
             assert_eq!(
-                normalize_steamvr_path(Path::new(r"\\?\C:\Users\example\AppData\Local\DangoFBT.exe")),
+                normalize_steamvr_path(Path::new(
+                    r"\\?\C:\Users\example\AppData\Local\DangoFBT.exe"
+                )),
                 r"C:\Users\example\AppData\Local\DangoFBT.exe"
             );
             assert_eq!(

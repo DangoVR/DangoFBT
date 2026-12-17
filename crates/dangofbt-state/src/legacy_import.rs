@@ -1,5 +1,5 @@
-//! Full-fidelity migration and parsing for Official Classic SlimeVR (`vrconfig.yml`, `modelVersion >= 14`)
-//! and Official `SlimeVR-Server-rewrite` (`v22.0.0-rc.*` JSON documents).
+//! Migration and parsing for SlimeVR Classic (`vrconfig.yml`, `modelVersion >= 14`)
+//! and SlimeVR Server v22 JSON documents.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -13,7 +13,7 @@ use crate::{
     UserProfile,
 };
 
-/// Minimum supported Classic SlimeVR `vrconfig.yml` `modelVersion`.
+/// Minimum supported SlimeVR Classic `vrconfig.yml` `modelVersion`.
 pub const MIN_CLASSIC_VRCONFIG_VERSION: i32 = 14;
 
 /// Failure to parse or migrate a SlimeVR configuration document.
@@ -59,11 +59,11 @@ impl From<ConfigError> for OfficialImportError {
 /// Format of an imported SlimeVR configuration source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OfficialConfigKind {
-    /// Classic SlimeVR `vrconfig.yml` YAML file (`v0.12`–`v0.19+`, `modelVersion >= 14`).
+    /// SlimeVR Classic `vrconfig.yml` YAML file (`v0.12`–`v0.19+`, `modelVersion >= 14`).
     ClassicVrConfigYaml { model_version: i32 },
-    /// Official `SlimeVR-Server-rewrite` (`v22`) split-profile configuration directory.
+    /// SlimeVR v22 split-profile configuration directory.
     RewriteV22Directory,
-    /// Single `SlimeVR-Server-rewrite` (`v22`) JSON document (`devices.json`, profile `.json`, `global.json`).
+    /// Single SlimeVR v22 JSON document (`devices.json`, profile `.json`, `global.json`).
     RewriteV22File,
 }
 
@@ -78,7 +78,7 @@ impl OfficialConfigKind {
     }
 }
 
-/// Human-readable counts and flags describing what an official config contains or imported.
+/// Counts and flags summarizing the SlimeVR configuration before or after import.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OfficialImportSummary {
     pub kind: OfficialConfigKind,
@@ -194,7 +194,7 @@ fn count_custom_proportions(
         .count()
 }
 
-/// Parses an official Classic SlimeVR `vrconfig.yml` or `v22` `.json` file based on filename/content.
+/// Parses a SlimeVR Classic `vrconfig.yml` or `v22` `.json` file based on filename/content.
 pub fn parse_official_config_file(
     file_name: &str,
     raw: &str,
@@ -211,7 +211,7 @@ pub fn parse_official_config_file(
     }
 }
 
-/// Parses a single `SlimeVR-Server-rewrite` (`v22`) JSON document (`global.json`, `devices.json`,
+/// Parses a single SlimeVR v22 JSON document (`global.json`, `devices.json`,
 /// `settings/*.json`, `user/*.json`, or an exported `body-proportions.json`).
 pub fn parse_official_json_file(
     file_name: &str,
@@ -348,7 +348,7 @@ fn profile_stem(file_name: &str) -> String {
     }
 }
 
-/// Parses and migrates an official Classic SlimeVR `vrconfig.yml` (`modelVersion >= 14`).
+/// Parses and migrates a SlimeVR Classic `vrconfig.yml` (`modelVersion >= 14`).
 pub fn parse_classic_vrconfig_yaml(raw: &str) -> Result<OfficialConfigBundle, OfficialImportError> {
     let normalized = normalize_multiline_yaml(raw);
     let root = codec::parse_yaml(&normalized).map_err(ConfigError::from)?;
@@ -809,8 +809,7 @@ fn migrate_user(root: &Object) -> Result<(UserProfile, usize), ConfigError> {
         config::LEGACY_USER_HEIGHT
     });
 
-    // Read explicit bone lengths from `skeleton.offsets` (official Classic SlimeVR) with
-    // fallback to `skeleton.values` so both layouts import seamlessly.
+    // SlimeVR Classic can store both layouts. Prefer explicit offsets over values.
     let offsets_map = at(root, &["skeleton", "offsets"]).and_then(Value::as_object);
     let values_map = at(root, &["skeleton", "values"]).and_then(Value::as_object);
     let lookup = |key: &str| -> Option<f32> {

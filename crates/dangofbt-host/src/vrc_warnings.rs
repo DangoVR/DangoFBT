@@ -1,5 +1,5 @@
 //! VRChat IK configuration reader (Windows Registry & Linux Proton `user.reg`)
-//! and recommended-value validator matching upstream `SlimeVR-Server-rewrite`.
+//! and recommended-value validator matching SlimeVR Server.
 
 use std::collections::HashMap;
 

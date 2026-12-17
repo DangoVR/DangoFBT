@@ -2525,7 +2525,7 @@ onboarding-assign_trackers-undo = Hoàn tác
 onboarding-assign_trackers-reset_confirm_count = Toàn bộ { $count } bộ theo dõi đã gán sẽ bị hủy gán. Bạn có thể hoàn tác ngay sau đó.
 onboarding-assign_trackers-reset_undone = Đã khôi phục các vị trí gán trước đó.
 
-# Official Config Import & Serial Console Controls
+# SlimeVR Config Import & Serial Console Controls
 official-import-title = Nhập từ SlimeVR
 official-import-description = Nhập tỷ lệ cơ thể, vị trí và hướng đeo bộ theo dõi, tùy chọn hiệu chỉnh liên tục và đầu ra OSC/VMC. Với SlimeVR v21 (bản độc lập hoặc Steam), chọn vrconfig.yml. Với v22 bản độc lập, dùng thư mục cấu hình chứa global.json.
 official-import-rescan = Quét lại

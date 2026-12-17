@@ -72,10 +72,7 @@ function formatSummaryLine(
   return parts.join(" • ");
 }
 
-/**
- * Self-contained card for discovering and importing SlimeVR configurations
- * (`vrconfig.yml` `modelVersion >= 14` and `SlimeVR-Server-rewrite` `v22` JSON profiles/devices).
- */
+/** Imports SlimeVR vrconfig.yml (modelVersion 14 or later) and v22 JSON profiles and devices. */
 export function OfficialConfigImportCard(props: OfficialConfigImportCardProps) {
   const t = props.store.t;
   const discovery = createAction();

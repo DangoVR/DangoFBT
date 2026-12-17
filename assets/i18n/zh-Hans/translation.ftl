@@ -2508,7 +2508,7 @@ onboarding-assign_trackers-undo = 撤销
 onboarding-assign_trackers-reset_confirm_count = 将取消全部 { $count } 个已分配追踪器的绑定，重置后可随时点击“撤销”恢复。
 onboarding-assign_trackers-reset_undone = 已恢复上一次分配。
 
-# Official Config Import & Serial Console Controls
+# SlimeVR Config Import & Serial Console Controls
 official-import-title = 从 SlimeVR 导入配置
 official-import-description = 导入身体比例、追踪器分配、佩戴朝向、持续校准开关和 OSC/VMC 输出设置。SlimeVR v21 独立版和 Steam 版请选择 vrconfig.yml，v22 独立版请使用包含 global.json 的配置目录。
 official-import-rescan = 重新扫描

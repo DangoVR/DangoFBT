@@ -11,7 +11,7 @@ import iconSvg from "../../assets/icons/icon.svg";
 import icon32 from "../../assets/icons/32x32.png";
 import icon128 from "../../assets/icons/128x128.png";
 
-test("nsh.json declares official 512x512 PNG app icon and bundled desktop icon assets resolve", () => {
+test("nsh.json declares a 512x512 PNG app icon and bundled desktop icon assets resolve", () => {
   expect(manifest.name).toBe(APP_NAME);
   expect(manifest.version).toBe(APP_VERSION);
   expect(manifest.icon).toBe("assets/icon.png");

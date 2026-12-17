@@ -2648,7 +2648,7 @@ onboarding-assign_trackers-reset_undone = Previous assignments restored.
 
 
 
-# Official Config Import & Serial Console Controls
+# SlimeVR Config Import & Serial Console Controls
 official-import-title = Import from SlimeVR
 official-import-description = Import body proportions, tracker assignments, mounting orientations, the Continuous Calibration setting and OSC/VMC outputs. For SlimeVR v21 (standalone or Steam), choose vrconfig.yml. For standalone v22, use the configuration folder containing global.json.
 official-import-rescan = Rescan

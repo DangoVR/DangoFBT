@@ -1,5 +1,5 @@
-//! Auto-discovery and live/durable importing of SlimeVR configurations
-//! (`vrconfig.yml` `modelVersion >= 14` and `SlimeVR-Server-rewrite` `v22` JSON directories/files).
+//! Discovery and import of SlimeVR configurations
+//! (`vrconfig.yml` with `modelVersion >= 14` and v22 JSON directories or files).
 
 #![forbid(unsafe_code)]
 
@@ -21,7 +21,7 @@ use crate::server_logs::LogLevel;
 
 const OFFICIAL_IDENTIFIERS: &[&str] = &["dev.slimevr.SlimeVR", "SlimeVR"];
 
-/// A SlimeVR configuration installation or file discovered on the local machine.
+/// A SlimeVR configuration directory or file discovered on the local machine.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DiscoveredOfficialConfig {
     pub path: PathBuf,
@@ -50,7 +50,7 @@ pub struct OfficialImportResult {
     pub summary: OfficialImportSummary,
 }
 
-/// Scans standard OS locations on Windows, Linux (including Flatpak), and macOS for official
+/// Scans standard OS locations on Windows, Linux (including Flatpak), and macOS for
 /// SlimeVR configurations (`vrconfig.yml` and `v22` split-JSON directories), excluding `exclude_dir`.
 #[must_use]
 pub fn discover_official_configs(exclude_dir: Option<&Path>) -> Vec<DiscoveredOfficialConfig> {
@@ -115,10 +115,7 @@ pub fn discover_official_configs_in_dirs(
                     _ => 15,
                 };
                 discovered.push(DiscoveredOfficialConfig {
-                    label: format!(
-                        "Official Classic SlimeVR (v{version}) — {}",
-                        vrconfig.display()
-                    ),
+                    label: format!("SlimeVR Classic (v{version}) — {}", vrconfig.display()),
                     modified_unix_secs: file_mtime_secs(&vrconfig),
                     path: vrconfig,
                     kind: bundle.kind,
@@ -299,7 +296,7 @@ pub fn load_official_config_path(path: &Path) -> Result<OfficialConfigBundle, St
             return load_official_config_path(&config);
         }
         return Err(format!(
-            "{}: directory does not contain vrconfig.yml or SlimeVR v22 JSON files; choose the official configuration folder, not the application installation folder",
+            "{}: directory does not contain vrconfig.yml or SlimeVR v22 JSON files; choose the SlimeVR configuration folder, not the application installation folder",
             path.display()
         ));
     }
@@ -378,7 +375,7 @@ fn load_v22_directory(dir: &Path) -> Result<OfficialConfigBundle, String> {
         ] {
             if !present {
                 return Err(format!(
-                    "{}: selected {kind} profile {selected:?} is missing; choose the complete official configuration folder",
+                    "{}: selected {kind} profile {selected:?} is missing; choose the complete SlimeVR configuration folder",
                     dir.display()
                 ));
             }
@@ -496,7 +493,7 @@ fn unique_profile_name(existing: &[String], base: &str) -> String {
     }
 }
 
-/// Imports an official configuration path (`vrconfig.yml`, `.json`, or `v22` directory) into
+/// Imports a SlimeVR configuration path (`vrconfig.yml`, `.json`, or `v22` directory) into
 /// `store` and immediately synchronizes `engine` when running.
 pub fn import_official_config_from_path(
     path: &Path,
@@ -508,7 +505,7 @@ pub fn import_official_config_from_path(
     apply_official_config_bundle(&bundle, store, engine, mode)
 }
 
-/// Imports raw official configuration file contents (`vrconfig.yml` or `.json`) into `store` and
+/// Imports raw SlimeVR configuration file contents (`vrconfig.yml` or `.json`) into `store` and
 /// immediately synchronizes `engine` when running.
 pub fn import_official_config_from_str(
     file_name: &str,
@@ -534,7 +531,7 @@ pub fn apply_official_config_bundle(
         && bundle.devices.is_none()
     {
         return Err(
-            "global.json only selects profiles; choose its configuration folder or a profile file from the official installation"
+            "global.json only selects profiles; choose its configuration folder or a profile file from the SlimeVR installation"
                 .to_owned(),
         );
     }
@@ -829,7 +826,7 @@ knownDevices:
         "version": 1,
         "selectedSettingsProfile": "vrchat",
         "selectedUserProfile": "tall",
-        "errorReporting": {"consent": "ALLOWED", "consentVersion": 2, "userId": "official-installation"}
+        "errorReporting": {"consent": "ALLOWED", "consentVersion": 2, "userId": "source-installation"}
     }"#;
     const UPSTREAM_V22_SETTINGS: &str = r#"{
         "version": 2,

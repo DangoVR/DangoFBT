@@ -79,7 +79,7 @@ const HEIGHT_BONES: [&str; 8] = [
 pub enum BodyProportionsFormat {
     /// Native measurements, including a separate ankle height.
     Current,
-    /// Classic SlimeVR v21 measurements and neutral output-tracker offsets.
+    /// SlimeVR Classic v21 measurements and neutral output-tracker offsets.
     LegacyV21,
 }
 

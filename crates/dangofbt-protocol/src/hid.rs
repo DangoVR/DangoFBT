@@ -1697,7 +1697,7 @@ mod tests {
         assert_eq!(reg.manufacturer, None);
         assert_eq!(reg.pairing_id, Some(2));
 
-        // SlimeVR board (board_type = 25) gets "SlimeVR" manufacturer
+        // Board type 25 identifies SlimeVR hardware.
         let mut v3_official = decoder();
         let mut official_events = Vec::new();
         let v3_official_bytes = [
@@ -1714,7 +1714,7 @@ mod tests {
                 IngressEvent::TrackerRegistered { meta, .. } => Some(meta),
                 _ => None,
             })
-            .expect("v3 official registration");
+            .expect("v3 SlimeVR registration");
         assert_eq!(official_reg.manufacturer.as_deref(), Some("SlimeVR"));
         assert_eq!(official_reg.pairing_id, Some(4));
 

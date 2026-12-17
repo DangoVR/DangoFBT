@@ -2579,7 +2579,7 @@ onboarding-assign_trackers-undo = Kumoa
 onboarding-assign_trackers-reset_confirm_count = Kaikkien määritettyjen seurantalaitteiden ({ $count }) määritys poistetaan. Voit kumota tämän heti sen jälkeen.
 onboarding-assign_trackers-reset_undone = Aiemmat määritykset palautettu.
 
-# Official Config Import & Serial Console Controls
+# SlimeVR Config Import & Serial Console Controls
 official-import-title = Tuo SlimeVR:stä
 official-import-description = Tuo kehon mittasuhteet, jäljittimien määritykset ja kiinnityssuunnat, jatkuvan kalibroinnin asetus ja OSC/VMC-lähdöt. Valitse SlimeVR v21:lle (erillisversio tai Steam) vrconfig.yml ja v22:n erillisversiolle asetuskansio, jossa on global.json.
 official-import-rescan = Skannaa uudelleen

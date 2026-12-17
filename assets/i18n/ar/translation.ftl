@@ -2670,7 +2670,7 @@ onboarding-assign_trackers-undo = تراجع
 onboarding-assign_trackers-reset_confirm_count = سيتم إلغاء تعيين جميع أجهزة التتبّع المعيّنة ({ $count }). يمكنك التراجع عن هذا الإجراء فورًا بعد ذلك.
 onboarding-assign_trackers-reset_undone = تمت استعادة التعيينات السابقة.
 
-# Official Config Import & Serial Console Controls
+# SlimeVR Config Import & Serial Console Controls
 official-import-title = الاستيراد من SlimeVR
 official-import-description = استورد نسب الجسم وتعيينات أجهزة التتبع واتجاهات تثبيتها وإعداد المعايرة المستمرة ومخرجات OSC/VMC. اختر vrconfig.yml لإصدار SlimeVR v21 المستقل أو إصدار Steam، ومجلد الإعدادات الذي يحتوي على global.json لإصدار v22 المستقل.
 official-import-rescan = إعادة الفحص

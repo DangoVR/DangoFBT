@@ -871,7 +871,7 @@ mod tests {
     #[test]
     fn migrates_legacy_flatpak_slimevr_rust_driver_and_respects_owner_marker() {
         // 1. Legacy Flatpak-owned `slimevr_rust` directory is unregistered and removed on register,
-        //    while official `/opt/slimevr` is left untouched.
+        //    while the SlimeVR driver at `/opt/slimevr` is left untouched.
         let fixture = Fixture::new();
         let legacy_dir = fixture.registry.parent().unwrap().join(LEGACY_DRIVER_NAME);
         fs::create_dir_all(&legacy_dir).unwrap();

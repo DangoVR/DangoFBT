@@ -737,7 +737,7 @@ const fn mirror_quat_z([x, y, z, w]: [f32; 4]) -> [f32; 4] {
 }
 
 /// Preserves raw wire quaternion observation BEFORE twin-polarity alignment so
-/// Continuous Calibration's distinct-raw-emission clock matches `server-rewrite` semantics.
+/// Continuous Calibration advances on distinct raw emissions, as in SlimeVR Server.
 #[derive(Debug, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct RawRotation {
     attitude: Rotation<SensorSpace, TrackingSpace>,

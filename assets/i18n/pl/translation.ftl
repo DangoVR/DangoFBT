@@ -2606,7 +2606,7 @@ onboarding-assign_trackers-undo = Cofnij
 onboarding-assign_trackers-reset_confirm_count = Wszystkie przypisane trackery ({ $count }) utracą przypisanie. Możesz to od razu cofnąć.
 onboarding-assign_trackers-reset_undone = Przywrócono poprzednie przypisania.
 
-# Official Config Import & Serial Console Controls
+# SlimeVR Config Import & Serial Console Controls
 official-import-title = Importuj ze SlimeVR
 official-import-description = Zaimportuj proporcje ciała, przypisania i orientację trackerów, ustawienie ciągłej kalibracji i wyjścia OSC/VMC. Dla SlimeVR v21 (wersja samodzielna lub Steam) wybierz vrconfig.yml, a dla samodzielnej wersji v22 folder konfiguracji z plikiem global.json.
 official-import-rescan = Skanuj ponownie

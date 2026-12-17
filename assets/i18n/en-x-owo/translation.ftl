@@ -2581,7 +2581,7 @@ onboarding-assign_trackers-undo = Undo
 onboarding-assign_trackers-reset_confirm_count = Aww { $count } assigned twackews wiww be unassigned. You can undo this immediatewy aftew~
 onboarding-assign_trackers-reset_undone = Pwevious assignments westowed~
 
-# Official Config Import & Serial Console Controls
+# SlimeVR Config Import & Serial Console Controls
 official-import-title = Impowt fwom SlimeVR
 official-import-description = Impowt body pwopowtions, twackew assignments, mounting owientations, continuous cawibwation and OSC/VMC outputs. Choose vrconfig.yml fow SlimeVR v21 (standawone ow Steam) ow the fowdew containing global.json fow standawone v22~
 official-import-rescan = Wescan

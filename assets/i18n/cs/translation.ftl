@@ -2625,7 +2625,7 @@ onboarding-assign_trackers-reset_confirm_count =
     }
 onboarding-assign_trackers-reset_undone = Předchozí přiřazení byla obnovena.
 
-# Official Config Import & Serial Console Controls
+# SlimeVR Config Import & Serial Console Controls
 official-import-title = Importovat ze SlimeVR
 official-import-description = Importujte tělesné proporce, přiřazení a orientaci trackerů, nastavení průběžné kalibrace a výstupy OSC/VMC. Pro SlimeVR v21 (samostatně nebo na Steamu) vyberte vrconfig.yml, pro samostatnou v22 složku nastavení obsahující global.json.
 official-import-rescan = Znovu prohledat

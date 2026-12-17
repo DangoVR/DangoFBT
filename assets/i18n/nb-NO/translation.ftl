@@ -2579,7 +2579,7 @@ onboarding-assign_trackers-undo = Angre
 onboarding-assign_trackers-reset_confirm_count = Tilordningen for alle { $count } sporere blir fjernet. Du kan angre dette rett etterpå.
 onboarding-assign_trackers-reset_undone = Tidligere tilordninger gjenopprettet.
 
-# Official Config Import & Serial Console Controls
+# SlimeVR Config Import & Serial Console Controls
 official-import-title = Importer fra SlimeVR
 official-import-description = Importer kroppsproporsjoner, sporertilordninger, monteringsretninger, innstillingen for kontinuerlig kalibrering og OSC/VMC-utganger. Velg vrconfig.yml for SlimeVR v21 (frittstående eller Steam) eller innstillingsmappen med global.json for frittstående v22.
 official-import-rescan = Skann på nytt

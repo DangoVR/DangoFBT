@@ -1,4 +1,4 @@
-//! Core domain ontology for DangoFBT (`server-rewrite` parity).
+//! Core domain types for DangoFBT.
 //!
 //! No I/O, async, FlatBuffers, JSON or UI types.
 

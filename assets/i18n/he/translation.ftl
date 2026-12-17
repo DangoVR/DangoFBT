@@ -2578,7 +2578,7 @@ onboarding-assign_trackers-undo = בטל
 onboarding-assign_trackers-reset_confirm_count = כל { $count } הגששים שהוקצו יוסרו מהקצאתם. תוכל לבטל פעולה זו מיד לאחר מכן.
 onboarding-assign_trackers-reset_undone = ההקצאות הקודמות שוחזרו.
 
-# Official Config Import & Serial Console Controls
+# SlimeVR Config Import & Serial Console Controls
 official-import-title = ייבוא מ-SlimeVR
 official-import-description = ייבוא פרופורציות הגוף, שיוכי הגששים וכיווני ההרכבה, הגדרת הכיול הרציף ופלטי OSC/VMC. עבור SlimeVR v21 בגרסה העצמאית או ב־Steam בחרו בקובץ vrconfig.yml. עבור v22 העצמאית השתמשו בתיקיית ההגדרות שמכילה את global.json.
 official-import-rescan = סרוק מחדש

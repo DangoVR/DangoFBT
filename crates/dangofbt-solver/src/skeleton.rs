@@ -44,7 +44,7 @@ pub enum JointConstraintMode {
     /// Decoupled anatomical limits (AAOS / Norkin & White ROM + VR margins) and post-IK ankle re-constraint.
     #[default]
     Anatomical,
-    /// Upstream `SlimeVR-Server-rewrite` constraint cones (with the finger radian typo fixed).
+    /// SlimeVR constraint cones with the finger angles corrected to radians.
     Classic,
 }
 

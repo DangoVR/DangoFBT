@@ -2605,7 +2605,7 @@ onboarding-assign_trackers-undo = Poništi
 onboarding-assign_trackers-reset_confirm_count = Svim dodijeljenim trackerima ({ $count }) bit će uklonjena dodjela. Ovu radnju možete odmah poništiti.
 onboarding-assign_trackers-reset_undone = Prethodne dodjele su vraćene.
 
-# Official Config Import & Serial Console Controls
+# SlimeVR Config Import & Serial Console Controls
 official-import-title = Uvoz iz aplikacije SlimeVR
 official-import-description = Uvezite proporcije tijela, dodjele i smjerove postavljanja trackera, postavku kontinuirane kalibracije i OSC/VMC izlaze. Za SlimeVR v21 (samostalno ili na Steamu) odaberite vrconfig.yml, a za samostalni v22 mapu postavki koja sadrži global.json.
 official-import-rescan = Ponovno skeniraj

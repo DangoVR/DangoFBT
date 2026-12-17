@@ -2586,7 +2586,7 @@ onboarding-assign_trackers-reset_confirm_count =
     }
 onboarding-assign_trackers-reset_undone = Επαναφέρθηκαν οι προηγούμενες αντιστοιχίσεις.
 
-# Official Config Import & Serial Console Controls
+# SlimeVR Config Import & Serial Console Controls
 official-import-title = Εισαγωγή από το SlimeVR
 official-import-description = Εισαγωγή αναλογιών σώματος, αντιστοιχίσεων και προσανατολισμών ανιχνευτών, ρύθμισης συνεχούς βαθμονόμησης και εξόδων OSC/VMC. Για το SlimeVR v21 (αυτόνομο ή Steam) επιλέξτε το vrconfig.yml. Για την αυτόνομη έκδοση v22 χρησιμοποιήστε τον φάκελο ρυθμίσεων που περιέχει το global.json.
 official-import-rescan = Επανάληψη σάρωσης

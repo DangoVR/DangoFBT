@@ -2629,7 +2629,7 @@ onboarding-assign_trackers-undo = Atšaukti
 onboarding-assign_trackers-reset_confirm_count = Visų priskirtų sekiklių ({ $count }) priskyrimas bus panaikintas. Iškart po to galėsite tai atšaukti.
 onboarding-assign_trackers-reset_undone = Ankstesni priskyrimai atkurti.
 
-# Official Config Import & Serial Console Controls
+# SlimeVR Config Import & Serial Console Controls
 official-import-title = Importuoti iš SlimeVR
 official-import-description = Importuokite kūno proporcijas, sekiklių priskyrimus ir tvirtinimo kryptis, nuolatinio kalibravimo nuostatą ir OSC/VMC išvestis. Naudodami „SlimeVR v21“ (atskirai arba per „Steam“) pasirinkite vrconfig.yml, o atskirai v22 versijai – nustatymų aplanką su global.json.
 official-import-rescan = Nuskaityti iš naujo

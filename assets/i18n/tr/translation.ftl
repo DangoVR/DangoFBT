@@ -2578,7 +2578,7 @@ onboarding-assign_trackers-undo = Geri al
 onboarding-assign_trackers-reset_confirm_count = Atanan { $count } takipçinin tümünün ataması kaldırılacak. Bu işlemi hemen ardından geri alabilirsiniz.
 onboarding-assign_trackers-reset_undone = Önceki atamalar geri yüklendi.
 
-# Official Config Import & Serial Console Controls
+# SlimeVR Config Import & Serial Console Controls
 official-import-title = SlimeVR'dan İçe Aktar
 official-import-description = Vücut oranlarını, takipçi atamalarını, montaj yönlerini, sürekli kalibrasyon ayarını ve OSC/VMC çıkışlarını içe aktarın. SlimeVR v21 (bağımsız veya Steam) için vrconfig.yml dosyasını, bağımsız v22 için global.json içeren ayar klasörünü seçin.
 official-import-rescan = Yeniden tara

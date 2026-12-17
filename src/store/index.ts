@@ -131,7 +131,7 @@ function parseOfficialImportResult(raw: unknown): OfficialImportResult {
   };
 }
 
-/** Native-backed SlimeVR configuration discovery and migration entrypoints. */
+/** Discovers and imports SlimeVR configurations through the native bridge. */
 export const nativeOfficialConfigImporter: OfficialConfigImporter = {
   pickOfficialConfigFile: (title) => DangoFbtEngineSession.pickOfficialConfigFileAuto(title),
   async discoverOfficialConfigs() {

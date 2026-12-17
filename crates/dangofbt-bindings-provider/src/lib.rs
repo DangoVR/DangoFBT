@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Independent branded SteamVR application key (never a SlimeVR key or Steam App ID).
+/// DangoFBT SteamVR application key, distinct from SlimeVR keys and Steam App IDs.
 pub const APP_KEY: &str = "dev.dangovr.dangofbt.bindings-provider";
 
 /// OpenVR action set path defined in `resources/action_manifest.json`.

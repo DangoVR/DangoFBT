@@ -129,6 +129,6 @@ pub(super) fn run_steamvr_driver_action(action: &str) -> Result<String, String> 
     }
     match target {
         Bundled => Ok(format!("Switched to {BUNDLED_DRIVER_ID} ({mode})")),
-        Upstream => Ok(format!("Switched to slimevr ({mode})")),
+        Upstream => Ok(format!("Switched to SlimeVR ({mode})")),
     }
 }

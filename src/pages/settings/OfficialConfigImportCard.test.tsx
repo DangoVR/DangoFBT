@@ -8,7 +8,7 @@ const result = message("official-import-result-title", { settingsProfile: "impor
 
 test("desktop file selection imports into separate profiles and disables imports while the picker is open", async () => {
   const app = await open(fixture, options);
-  await app.waitFor("text:/official");
+  await app.waitFor("text:/SlimeVR");
   await app.host.send("picker", { path: "C:\\SlimeVR\\settings\\default.json", hold: true });
   await app.press("id:official-import-pick");
   await app.waitFor("id:official-import-picker-open");
@@ -48,7 +48,7 @@ test("a failed path import replaces old success with its useful error and keeps 
 
 test("detected and manual directory imports both show completion", async () => {
   const app = await open(fixture, options);
-  await app.waitFor("text:/official");
+  await app.waitFor("text:/SlimeVR");
   await app.press(`role:button[${message("official-import-action")}]`);
   await app.waitFor(`text:${result}`);
   await app.type("id:official-import-path", "C:\\SlimeVR\\config");

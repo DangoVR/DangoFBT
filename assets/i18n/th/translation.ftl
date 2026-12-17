@@ -2508,7 +2508,7 @@ onboarding-assign_trackers-undo = เลิกทำ
 onboarding-assign_trackers-reset_confirm_count = แทร็กเกอร์ที่กำหนดตำแหน่งไว้ทั้งหมด { $count } ตัวจะถูกยกเลิกการกำหนด คุณสามารถกดเลิกทำได้ทันทีหลังจากนั้น
 onboarding-assign_trackers-reset_undone = กู้คืนการกำหนดตำแหน่งก่อนหน้าแล้ว
 
-# Official Config Import & Serial Console Controls
+# SlimeVR Config Import & Serial Console Controls
 official-import-title = นำเข้าจาก SlimeVR
 official-import-description = นำเข้าสัดส่วนร่างกาย การกำหนดตำแหน่งและทิศทางติดตั้งแทร็กเกอร์ การตั้งค่าการปรับเทียบต่อเนื่อง และเอาต์พุต OSC/VMC สำหรับ SlimeVR v21 (รุ่นแยกหรือ Steam) ให้เลือก vrconfig.yml ส่วน v22 รุ่นแยก ให้ใช้โฟลเดอร์การตั้งค่าที่มี global.json
 official-import-rescan = สแกนอีกครั้ง

@@ -203,7 +203,7 @@ test("EngineStore and OfficialConfigImportCard discover and import SlimeVR confi
   const discoveredFixtures: readonly DiscoveredOfficialConfig[] = [
     {
       path: "/home/user/.config/dev.slimevr.SlimeVR/vrconfig.yml",
-      label: "Official Classic SlimeVR (v15)",
+      label: "SlimeVR Classic (v15)",
       kind: "vrconfig-yml",
       modifiedUnixSecs: 1_700_000_000,
       summary: {

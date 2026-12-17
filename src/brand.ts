@@ -9,7 +9,6 @@ export const HOMEPAGE_URL = "https://dangovr.dev";
 export const REPO_URL = "https://github.com/DangoVR/DangoFBT";
 export const ISSUES_URL = "https://github.com/DangoVR/DangoFBT/issues";
 
-/** Upstream SlimeVR compatibility technical reference docs (factual reference). */
 export const DOCS_BASE_URL = "https://docs.slimevr.dev";
 export const DOCS_LINKS = {
   home: `${HOMEPAGE_URL}/`,

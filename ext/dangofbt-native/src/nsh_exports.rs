@@ -784,7 +784,7 @@ impl DangoFbtEngineSession {
         .await
     }
 
-    /// Chooses an official configuration file, preserving its path to load sibling v22 profiles.
+    /// Chooses a SlimeVR configuration file, preserving its path to load sibling v22 profiles.
     pub async fn pick_official_config_file_auto(title: String) -> Result<Option<String>, String> {
         Self::pick_official_config_file_auto_impl(title).await
     }

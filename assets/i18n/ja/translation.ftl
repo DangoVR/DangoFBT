@@ -2499,7 +2499,7 @@ onboarding-assign_trackers-undo = 元に戻す
 onboarding-assign_trackers-reset_confirm_count = 割り当て済みの { $count } 個のトラッカーすべての割り当てが解除されます。この操作は直後に元に戻すことができます。
 onboarding-assign_trackers-reset_undone = 以前の割り当てを復元しました。
 
-# Official Config Import & Serial Console Controls
+# SlimeVR Config Import & Serial Console Controls
 official-import-title = SlimeVR からインポート
 official-import-description = 体格比率、トラッカーの割り当てと装着方向、継続キャリブレーションのオン・オフ、OSC/VMC 出力設定を取り込みます。SlimeVR v21（単体版・Steam 版）では vrconfig.yml、v22 単体版では global.json が入った設定フォルダーを指定してください。
 official-import-rescan = 再スキャン

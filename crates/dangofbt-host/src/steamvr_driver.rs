@@ -215,7 +215,7 @@ pub struct SteamVrDriverPathsReport {
 }
 
 /// Inspects `openvrpaths.vrpath` and the local bundle for registered `dangofbt`, legacy
-/// `slimevr_rust`, and official `slimevr` OpenVR drivers, without requiring SteamVR to be running.
+/// `slimevr_rust`, and upstream `slimevr` OpenVR drivers, without requiring SteamVR to be running.
 #[must_use]
 pub fn inspect_steamvr_driver_paths() -> SteamVrDriverPathsReport {
     let vrpaths = default_openvrpaths_file();
@@ -1088,14 +1088,14 @@ mod tests {
         let tmp = std::env::temp_dir().join(format!("dangofbt-stale-{}", std::process::id()));
         let (bundle, vrpaths, settings_file) = bundle_fixture(&tmp);
         let p = tmp.to_string_lossy().replace('\\', "/");
-        let official = tmp.join("official/dangofbt");
+        let official = tmp.join("upstream/dangofbt");
         fs::create_dir_all(&official).unwrap();
         fs::write(
             official.join("driver.vrdrivermanifest"),
             r#"{"name":"slimevr"}"#,
         )
         .unwrap();
-        let raw = fs::read_to_string(&vrpaths).unwrap().replace("null", &format!(r#"["{p}/old/dangofbt/","{p}/official/dangofbt","{p}/old/slimevr_rust","{p}/third party"]"#));
+        let raw = fs::read_to_string(&vrpaths).unwrap().replace("null", &format!(r#"["{p}/old/dangofbt/","{p}/upstream/dangofbt","{p}/old/slimevr_rust","{p}/third party"]"#));
         fs::write(&vrpaths, &raw).unwrap();
         let check =
             |running| update_bundled_driver_in(&vrpaths, &bundle, false, || running).unwrap();

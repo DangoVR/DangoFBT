@@ -2514,7 +2514,7 @@ onboarding-assign_trackers-undo = 실행 취소
 onboarding-assign_trackers-reset_confirm_count = 할당된 트래커 { $count }개의 할당이 모두 해제됩니다. 직후에 실행 취소할 수 있습니다.
 onboarding-assign_trackers-reset_undone = 이전 할당이 복원되었습니다.
 
-# Official Config Import & Serial Console Controls
+# SlimeVR Config Import & Serial Console Controls
 official-import-title = SlimeVR에서 가져오기
 official-import-description = 신체 비율, 트래커 할당과 장착 방향, 연속 보정 사용 여부, OSC/VMC 출력 설정을 가져옵니다. SlimeVR v21(독립 실행형 또는 Steam 버전)은 vrconfig.yml을, v22 독립 실행형은 global.json이 있는 설정 폴더를 지정하세요.
 official-import-rescan = 다시 스캔

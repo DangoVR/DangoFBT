@@ -2587,7 +2587,7 @@ onboarding-assign_trackers-reset_confirm_count =
     }
 onboarding-assign_trackers-reset_undone = Eelmised määramised taastati.
 
-# Official Config Import & Serial Console Controls
+# SlimeVR Config Import & Serial Console Controls
 official-import-title = Impordi SlimeVR-ist
 official-import-description = Impordi keha proportsioonid, jälgijate määrangud ja kinnitussuunad, pideva kalibreerimise säte ning OSC/VMC väljundid. SlimeVR v21 puhul (eraldi või Steamis) vali vrconfig.yml, eraldiseisva v22 puhul seadete kaust, milles on global.json.
 official-import-rescan = Skanni uuesti

@@ -1,7 +1,7 @@
 //! Centralized branding metadata derived from `nsh.json` at compile time.
 //!
 //! Protocol-level compatibility identifiers (such as `SlimeVRRpc`, upstream `"slimevr"`
-//! OpenVR driver ID, UDP magic, and official hardware board names) remain fixed elsewhere.
+//! OpenVR driver ID, UDP magic, and SlimeVR board names) remain fixed elsewhere.
 
 /// Organization / publisher name.
 pub const ORG_NAME: &str = "DangoVR";

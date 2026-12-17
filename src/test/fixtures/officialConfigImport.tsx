@@ -12,14 +12,14 @@ const summary: OfficialImportSummary = {
 };
 const applied = signal(0);
 const pickerOpen = signal(false);
-let selectedPath: string | null = "/official/settings/default.json";
+let selectedPath: string | null = "/SlimeVR/settings/default.json";
 let holdPicker = false;
 let failure = false;
 let resolvePicker: ((path: string | null) => void) | null = null;
 
 const importer: OfficialConfigImporter = {
   async discoverOfficialConfigs() {
-    return [{ path: "/official", label: "SlimeVR", kind: "v22-dir", modifiedUnixSecs: 1, summary }];
+    return [{ path: "/SlimeVR", label: "SlimeVR (v22)", kind: "v22-dir", modifiedUnixSecs: 1, summary }];
   },
   async pickOfficialConfigFile() {
     if (!holdPicker) return selectedPath;
@@ -67,7 +67,7 @@ host.on<string | null>("pickerResult", (path) => {
 host.on<boolean>("failure", (value) => { failure = value; });
 
 mount(() => (
-  <Window id="main" title="Official configuration import">
+  <Window id="main" title="SlimeVR configuration import">
     <View class="flex-1 bg-background">
       <OfficialConfigImportCard store={store} onImported={() => applied.update((count) => count + 1)} />
       <Text testID="official-import-applied" class="text-foreground">{`Imports applied: ${applied()}`}</Text>
