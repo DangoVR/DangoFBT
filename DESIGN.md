@@ -52,6 +52,7 @@ Every state transition uses native NSH transitions/springs and honors system `re
 | Onboarding 17-step wizard progression | `NavStack` / step slide + progress bar interpolation | `220ms` ease-out | Cross-fade `100ms` |
 | Settings Quick Search (`Mod+K`) | `Dialog` scale `0.96 -> 1.0` + fade | `150ms` ease-out | Instant focus |
 | Settings appearance / language selection | Existing `Select` popup motion; update text in place | Control closes without layout animation; keep keyboard focus |
+| Motion recordings | Start playback only on request. Keep the time, event list and 3D preview on the same playhead. | The recording strip updates elapsed time without pulsing. | Keep manual play, pause, seek and frame steps. |
 | Serial console device selection and reconnect | Shared `Select` and button feedback. Update the port label, connection status and available action in place as the device leaves or returns. | No animation on polling updates | Shared reduced-motion behavior |
 | Settings overscroll pull-to-switch | Damped `translateY` offset (max `40px`, deadzone `40px` wheel / `14px` touch) + `h-1.5` threshold bar | `150ms` ease-out release snap-back | Release snap-back disabled (`motion-reduce:transition-none`); threshold bar updates directly |
 | Mounting method and preparation | Shared button feedback and wizard slide. Hold the standing example during full reset, then show the selected movement when ready. | Existing wizard timing; follow the configured reset delay | Static pose and numeric countdown |

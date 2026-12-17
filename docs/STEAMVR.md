@@ -23,7 +23,11 @@ With both off, DangoFBT runs no overlay helper. Tracker output and desktop short
 
 On Windows or Linux, start DangoFBT and select the **DangoFBT** tab on the SteamVR dashboard. The [Flatpak](#flatpak-on-linux) waits for a tracker driver connection before it opens the tab.
 
-To bring up the same controls in a game, select **DangoFBT VR** in **Manage Controller Bindings** and bind **Show or hide the DangoFBT menu**. Choose a free button. The menu has no default shortcut.
+Keep the DangoFBT desktop window open and unminimized. On Windows and Linux X11, the tab shows that window, including its current page, language and 3D view. Use the trigger to click or drag, and the SteamVR scroll control to move through lists. You are operating the desktop app itself. Use the PC for typing and separate system windows such as file pickers.
+
+The tab switches to the quick menu if the window is hidden, minimized or unavailable for capture, including native Wayland sessions. Restore the desktop window to return to the full interface.
+
+To open the floating quick menu in a game, select **DangoFBT VR** in **Manage Controller Bindings** and bind **Show or hide the DangoFBT menu**. Choose a free button. The menu has no default shortcut.
 
 Point either controller at a button and release the trigger over it. Moving off the button cancels the selection. Controllers with a haptic binding give a light pulse on entry and a stronger pulse on selection.
 
