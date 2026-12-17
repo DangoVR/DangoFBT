@@ -1,5 +1,7 @@
 import { expect, open, test } from "nsh/test";
 import type { MenuItem, TrayOptions } from "nsh/desktop";
+import { mockStore } from "../test/fixtures/engineStore";
+import { countConnectedTrackers, formatNshShortcut } from "./trayAndLifecycle";
 import { formatLocalLogTimestamp } from "../pages/settings/DiagnosticsSettings";
 import { NativeI18n } from "dangofbt-native";
 import { APP_NAME, APP_VERSION } from "../brand";
@@ -30,6 +32,13 @@ test("nsh.json declares a 512x512 PNG app icon and bundled desktop icon assets r
   expect(NativeI18n.format("zh-Hans", "tray_menu-show")).toBe("显示窗口");
   expect(NativeI18n.format("zh-Hans", "tray_menu-hide")).toBe("隐藏窗口");
   expect(NativeI18n.format("zh-Hans", "tray_menu-quit")).toBe(`退出 ${APP_NAME}`);
+});
+
+test("desktop shortcut formatter and connected tracker counter", () => {
+  expect(formatNshShortcut([])).toBeNull();
+  expect(formatNshShortcut(["CTRL", "ALT", "SHIFT", "Y"])).toBe("ctrl+alt+shift+y");
+  expect(formatNshShortcut(["SUPER", "1"])).toBe("meta+1");
+  expect(countConnectedTrackers(mockStore())).toBe(1);
 });
 
 test("desktop startup always registers PNG tray icon with localized menu actions even when minimizeToTray is false", async () => {

@@ -882,7 +882,7 @@ fn active_engine_settings_profiles_and_devices_round_trip() {
 }
 
 #[test]
-fn wave8_exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
+fn exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
     use dangofbt_host::{HostOptions, RunningServer};
     let directory = TestConfigDir::new();
     let server = RunningServer::start(HostOptions {
