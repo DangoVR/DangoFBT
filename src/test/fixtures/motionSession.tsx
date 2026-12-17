@@ -1,5 +1,5 @@
 import { NativeI18n } from "dangofbt-native";
-import { mount, View } from "nsh";
+import { host, mount, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Button } from "../../ui";
 import { createRouter } from "../../store";
@@ -14,6 +14,11 @@ function MotionFixture() {
     diagnostics: "Right foot", error: null as string | null,
   };
   const router = createRouter();
+  const missing = "/media/removed/walk.dango";
+  let entries = host.params.withRecents ? [
+    { path: missing, durationMs: 10000 },
+    { path: "D:\\captures\\walk.dango", durationMs: 6400 },
+  ] : [];
   const operations = [
     { ms: 1250, label: "Reset(MountingPose)", kind: "reset-mounting" },
     { ms: 4100, label: "smoothingStrength = 0.65" },
@@ -30,9 +35,17 @@ function MotionFixture() {
     (key, args) => NativeI18n.format("en", key, args),
     (action, path, value, end) => {
       switch (action) {
+        case "recent": return { entries };
+        case "forget":
+          entries = entries.filter((entry) => entry.path !== path);
+          return { entries };
         case "record": capture.phase = "recording"; capture.path = path; break;
-        case "stop": capture.phase = "saved"; capture.elapsedMs = 6400; break;
-        case "open": replay.path = path; replay.positionMs = 0; replay.phase = "loading"; break;
+        case "stop":
+          capture.phase = "saved";
+          capture.elapsedMs = 6400;
+          entries = [{ path: capture.path, durationMs: capture.elapsedMs }, ...entries];
+          break;
+        case "open": replay.path = path; replay.positionMs = 0; replay.phase = "loading"; replay.error = null; break;
         case "markers": return replay.path === "walk.dango" ? operations : [];
         case "play":
           if (replay.positionMs >= replay.durationMs) replay.positionMs = 0;
@@ -49,12 +62,15 @@ function MotionFixture() {
           first = false;
           break;
         case "status":
-          if (replay.phase === "loading" || replay.phase === "saving") {
+          if (replay.phase === "loading" && replay.path === missing) {
+            replay.phase = "error";
+            replay.error = "File not found";
+          } else if (replay.phase === "loading" || replay.phase === "saving") {
             replay.phase = "paused";
             replay.error = clipError;
           }
           break;
-        case "close": replay.phase = "closed"; break;
+        case "close": replay.phase = "closed"; replay.path = ""; replay.error = null; break;
       }
       return { capture: { ...capture }, replay: { ...replay } };
     },

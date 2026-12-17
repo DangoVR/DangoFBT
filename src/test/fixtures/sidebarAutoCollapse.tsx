@@ -36,7 +36,7 @@ function SidebarAutoCollapseFixture() {
   const router = createRouter("/", 1280);
   const motion = createMotionSession(
     store.t,
-    () => ({ capture: { phase: "idle" }, replay: { phase: "closed" } }),
+    (action) => action === "recent" ? { entries: [] } : { capture: { phase: "idle" }, replay: { phase: "closed" } },
     async () => null,
   );
   const report = computed(() => readChecklist({ store, router }));

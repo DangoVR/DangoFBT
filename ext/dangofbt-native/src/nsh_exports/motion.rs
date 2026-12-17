@@ -1,6 +1,8 @@
+mod history;
+
 use std::collections::VecDeque;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -9,7 +11,9 @@ use dangofbt_host::{
     EngineHandle,
     recording::{Marker, TakePlayer},
 };
+use dangofbt_state::ConfigStore;
 use dangofbt_viewport::StagedSkeletonPose;
+use history::{Entry, History};
 use nsh_core::JsonValue;
 use serde_json::json;
 
@@ -36,6 +40,7 @@ pub(crate) fn refresh_replay(presenter: &mut ViewportPresenter) -> bool {
 pub(super) struct MotionSession {
     replay: Arc<Mutex<Mailbox>>,
     capture_error: Option<String>,
+    history: History,
 }
 
 impl Drop for MotionSession {
@@ -44,7 +49,7 @@ impl Drop for MotionSession {
     }
 }
 
-fn output_path(mut path: String) -> Result<PathBuf, String> {
+fn output_path(mut path: String) -> Result<String, String> {
     if path.trim().is_empty() {
         return Err("Select a recording path".into());
     }
@@ -54,42 +59,69 @@ fn output_path(mut path: String) -> Result<PathBuf, String> {
     {
         path.push_str(".dango");
     }
-    Ok(path.into())
+    Ok(path)
 }
 
 impl MotionSession {
     pub(super) fn request(
         &mut self,
+        config: &ConfigStore,
         engine: Option<&EngineHandle>,
         action: &str,
         path: String,
         value: f64,
         end: f64,
     ) -> JsonValue {
+        let mut mail = self.replay.lock().unwrap();
+        if action == "markers" {
+            return JsonValue::Array(std::mem::take(&mut mail.markers));
+        }
+        if !mail.completed.is_empty() {
+            let completed = std::mem::take(&mut mail.completed);
+            drop(mail);
+            for entry in completed {
+                self.history.remember(config, entry);
+            }
+            mail = self.replay.lock().unwrap();
+        }
         let mut replay = match action {
-            "markers" => {
-                return JsonValue::Array(std::mem::take(&mut self.replay.lock().unwrap().markers));
+            "recent" | "forget" => {
+                drop(mail);
+                if let Some(handle) = engine {
+                    self.history.capture(config, &handle.capture_status());
+                }
+                return self
+                    .history
+                    .query(config, (action == "forget").then_some(&path));
             }
             "record" | "stop" => {
+                let status = mail.status.clone();
+                drop(mail);
                 self.capture_error = engine
                     .ok_or_else(|| "Tracking server is offline".to_owned())
                     .and_then(|handle| {
                         if action == "record" {
-                            handle.start_capture(output_path(path)?, BUILD.to_owned())
+                            self.history.capture(config, &handle.capture_status());
+                            handle.start_capture(output_path(path)?.into(), BUILD.to_owned())
                         } else {
                             handle.stop_capture()
                         }
                     })
                     .err();
-                self.replay.lock().unwrap().status.clone()
+                status
             }
-            _ => self.transport(action, path, value, end),
+            _ => {
+                let status = self.transport(&mut mail, action, path, value, end);
+                drop(mail);
+                status
+            }
         };
         if replay.is_null() {
             replay = empty_status("closed", "", None);
         }
         let capture = if let Some(handle) = engine {
             let status = handle.capture_status();
+            self.history.capture(config, &status);
             json!({"phase": status.phase, "elapsedMs": status.elapsed_ms, "path": status.path,
                 "error": self.capture_error.as_ref().or(status.error.as_ref())})
         } else {
@@ -105,8 +137,14 @@ impl MotionSession {
         )
     }
 
-    fn transport(&self, action: &str, path: String, value: f64, end: f64) -> JsonValue {
-        let mut mail = self.replay.lock().unwrap();
+    fn transport(
+        &self,
+        mail: &mut Mailbox,
+        action: &str,
+        path: String,
+        value: f64,
+        end: f64,
+    ) -> JsonValue {
         let command = match action {
             "status" => return mail.status.clone(),
             "close" => {
@@ -168,6 +206,7 @@ enum Action {
 struct Mailbox {
     worker: Option<thread::Thread>,
     queue: VecDeque<Action>,
+    completed: Vec<Entry>,
     status: JsonValue,
     markers: Vec<JsonValue>,
     pose: Option<StagedSkeletonPose>,
@@ -288,7 +327,7 @@ struct Playback {
 }
 
 impl Playback {
-    fn apply(&mut self, command: Option<Action>) -> io::Result<Option<String>> {
+    fn apply(&mut self, command: Option<Action>) -> io::Result<Option<Entry>> {
         let player = &mut self.player;
         match command {
             Some(Action::Play) => {
@@ -314,9 +353,12 @@ impl Playback {
             }
             Some(Action::Excerpt(path, start, end)) => {
                 self.anchor = None;
-                return Ok(output_path(path)
-                    .and_then(|path| player.excerpt(&path, start, end).map_err(|e| e.to_string()))
-                    .err());
+                let path = output_path(path).map_err(io::Error::other)?;
+                player.excerpt(Path::new(&path), start, end)?;
+                return Ok(Some(Entry {
+                    path,
+                    duration_ms: end - start,
+                }));
             }
             None => {
                 if let Some((start, position)) = self.anchor {
@@ -378,6 +420,7 @@ fn run(mailbox: &Mutex<Mailbox>) {
         let requested = command.is_some();
         let mut error = None;
         let mut markers = None;
+        let mut completed = None;
         match command {
             Some(Action::Close) => {
                 playback = None;
@@ -388,6 +431,10 @@ fn run(mailbox: &Mutex<Mailbox>) {
                 match TakePlayer::open(Path::new(&path)) {
                     Ok(player) => {
                         markers = Some(operation_markers(player.events()));
+                        completed = Some(Entry {
+                            path: path.clone(),
+                            duration_ms: player.duration_ms(),
+                        });
                         playback = Some(Playback {
                             player,
                             path,
@@ -402,9 +449,10 @@ fn run(mailbox: &Mutex<Mailbox>) {
                 let Some(current) = playback.as_mut() else {
                     continue;
                 };
+                let exporting = matches!(command, Some(Action::Excerpt(..)));
                 match current.apply(command) {
-                    Ok(Some(message)) => error = Some(current.snapshot(Some(message))),
-                    Ok(None) => {}
+                    Ok(entry) => completed = entry,
+                    Err(err) if exporting => error = Some(current.snapshot(Some(err.to_string()))),
                     Err(err) => {
                         error = Some(empty_status("error", &current.path, Some(err.to_string())));
                         playback = None;
@@ -423,6 +471,9 @@ fn run(mailbox: &Mutex<Mailbox>) {
         });
         {
             let mut mail = mailbox.lock().unwrap();
+            if let Some(entry) = completed {
+                mail.completed.push(entry);
+            }
             // A close or replacement submitted during decoding supersedes this result.
             if matches!(mail.queue.front(), Some(Action::Open(_) | Action::Close)) {
                 continue;
@@ -451,6 +502,7 @@ fn run(mailbox: &Mutex<Mailbox>) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::TestConfigDir;
     use super::*;
 
     fn event(ms: u64, label: &str) -> Marker {
@@ -531,8 +583,10 @@ mod tests {
     #[test]
     fn markers_survive_seeking_and_are_consumed_once_per_take() {
         let mut session = MotionSession::default();
+        let dir = TestConfigDir::new();
+        let config = ConfigStore::new(&dir.0);
         let request = |session: &mut MotionSession, action| {
-            session.request(None, action, String::new(), 60000.0, 0.0)
+            session.request(&config, None, action, String::new(), 60000.0, 0.0)
         };
         {
             let mut mail = session.replay.lock().unwrap();
@@ -559,6 +613,121 @@ mod tests {
     }
 
     #[test]
+    fn recent_takes_persist_in_usage_order_and_forget_only_removes_the_entry() {
+        let dir = TestConfigDir::new();
+        let config = ConfigStore::new(&dir.0);
+        let mut session = MotionSession::default();
+        let request = |session: &mut MotionSession, action, path| {
+            session.request(&config, None, action, path, 0.0, 0.0)
+        };
+        let file = dir.0.join("Walk.dango");
+        std::fs::write(&file, b"media").unwrap();
+        let path = file.to_str().unwrap();
+        let mut completed = vec![Entry {
+            path: path.into(),
+            duration_ms: 1,
+        }];
+        for i in 0..10 {
+            completed.push(Entry {
+                path: format!("{i}.dango"),
+                duration_ms: i,
+            });
+        }
+        completed.push(Entry {
+            path: path.into(),
+            duration_ms: 20,
+        });
+        completed.push(Entry {
+            path: if cfg!(windows) {
+                path.to_lowercase()
+            } else {
+                path.into()
+            },
+            duration_ms: 30,
+        });
+        session.replay.lock().unwrap().completed = completed;
+        request(&mut session, "close", String::new());
+        let mut fresh = MotionSession::default();
+        let recent = request(&mut fresh, "recent", String::new());
+        let entries = recent["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 10);
+        assert_eq!(entries[0]["durationMs"], 30);
+        assert_eq!(entries[1]["path"], "9.dango");
+        assert_eq!(entries[9]["path"], "1.dango");
+        let after = request(&mut fresh, "forget", path.into());
+        assert_eq!(after["entries"], json!(&entries[1..]));
+        request(&mut session, "status", String::new());
+        assert_eq!(request(&mut session, "recent", String::new()), after);
+        assert_eq!(std::fs::read(file).unwrap(), b"media");
+    }
+
+    #[test]
+    fn failed_open_and_failed_capture_are_not_recent_and_saved_is_consumed_once() {
+        use dangofbt_host::recording::CaptureStatus;
+
+        let dir = TestConfigDir::new();
+        let config = ConfigStore::new(&dir.0);
+        let mut session = MotionSession::default();
+        let missing = dir.0.join("missing.dango").to_str().unwrap().to_owned();
+        session
+            .replay
+            .lock()
+            .unwrap()
+            .enqueue(Action::Open(missing));
+        run(&session.replay);
+        let request = |session: &mut MotionSession, action| {
+            session.request(&config, None, action, "take.dango".into(), 0.0, 0.0)
+        };
+        assert_eq!(request(&mut session, "status")["replay"]["phase"], "error");
+        let mut capture = CaptureStatus {
+            phase: "saving",
+            path: "take.dango".into(),
+            elapsed_ms: 1200,
+            error: None,
+        };
+        session.history.capture(&config, &capture);
+        capture.phase = "error";
+        session.history.capture(&config, &capture);
+        assert_eq!(request(&mut session, "recent")["entries"], json!([]));
+        capture.phase = "recording";
+        session.history.capture(&config, &capture);
+        capture.phase = "saved";
+        session.history.capture(&config, &capture);
+        assert_eq!(
+            request(&mut session, "recent")["entries"],
+            json!([{"path":"take.dango","durationMs":1200}])
+        );
+        request(&mut session, "forget");
+        session.history.capture(&config, &capture);
+        assert_eq!(request(&mut session, "recent")["entries"], json!([]));
+    }
+
+    #[test]
+    fn history_write_errors_are_reported_separately_from_playback() {
+        let dir = TestConfigDir::new();
+        let config = ConfigStore::new(&dir.0);
+        let index = dir.0.join("recent_recordings.json");
+        std::fs::create_dir(&index).unwrap();
+        let mut session = MotionSession::default();
+        {
+            let mut mail = session.replay.lock().unwrap();
+            mail.status = empty_status("paused", "walk.dango", None);
+            mail.completed.push(Entry {
+                path: "walk.dango".into(),
+                duration_ms: 50,
+            });
+        }
+        let request = |session: &mut MotionSession, action| {
+            session.request(&config, None, action, String::new(), 0.0, 0.0)
+        };
+        let status = request(&mut session, "status");
+        assert!(status["replay"]["error"].is_null());
+        std::fs::remove_dir(index).unwrap();
+        assert!(request(&mut session, "recent")["error"].is_string());
+        assert!(request(&mut session, "recent")["error"].is_null());
+    }
+
+    #[test]
     fn scrubbing_coalesces_without_losing_ordered_steps() {
         let mut mail = Mailbox::default();
         for ms in 0..80 {
@@ -574,14 +743,8 @@ mod tests {
 
     #[test]
     fn excerpt_paths_preserve_user_suffixes_and_reject_empty_paths() {
-        assert_eq!(
-            output_path("walk.001".into()).unwrap(),
-            Path::new("walk.001.dango")
-        );
-        assert_eq!(
-            output_path("WALK.DANGO".into()).unwrap(),
-            Path::new("WALK.DANGO")
-        );
+        assert_eq!(output_path("walk.001".into()).unwrap(), "walk.001.dango");
+        assert_eq!(output_path("WALK.DANGO".into()).unwrap(), "WALK.DANGO");
         assert!(output_path(String::new()).is_err());
     }
 }

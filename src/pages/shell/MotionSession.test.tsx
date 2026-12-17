@@ -12,10 +12,33 @@ test("returning to tracking keeps capture active and the stop action returns to 
   await app.press("id:motion-hide");
   expect(app.shows("id:recordings-page")).toBe(false);
   await app.press("id:motion-strip-stop");
-  await app.press("id:motion-review");
+  await app.waitFor("text:take.dango");
+  await app.press("id:motion-recent-0");
   await app.waitFor("id:motion-viewport");
   expect(app.texts().includes("take.dango")).toBe(true);
   expect(app.layout("id:motion-viewport")!.width).toBeGreaterThan(0);
+});
+
+test("recent entries show their folders, open directly and can be removed after a failed open", async () => {
+  const app = await open(fixture, { platform: "linux", width: 540, height: 820, host: { params: { withRecents: true } } });
+  await app.press("id:nav-/recordings");
+  await app.waitFor("id:motion-recent-1");
+  expect(app.texts()).toContain("/media/removed/");
+  expect(app.texts()).toContain("D:\\captures\\");
+  await app.press("id:motion-recent-0");
+  await app.waitUntil(() => app.texts().some(text => text.includes("walk.dango") && text.includes("File not found")));
+  expect(app.shows("id:motion-viewport")).toBe(false);
+  await app.press("id:motion-forget-0");
+  await app.waitUntil(() => !app.shows("id:motion-recent-1"));
+  expect(app.texts().some(text => text.includes("File not found"))).toBe(false);
+  await app.press("id:motion-recent-0");
+  await app.waitFor("id:motion-timeline");
+  expect(app.texts()).toContain("walk.dango");
+  expect(app.shows("id:motion-marker-0")).toBe(false);
+  await app.press("id:motion-back");
+  await app.press("id:motion-forget-0");
+  await app.waitUntil(() => !app.shows("id:motion-recents"));
+  expect(app.shows("id:motion-open")).toBe(true);
 });
 
 async function openPlayer(width = 1280) {
@@ -41,7 +64,7 @@ test("calibration markers seek and pause independently of the nearby events, the
   await app.waitFor("id:motion-record");
   await app.press("id:motion-record");
   await app.press("id:motion-stop");
-  await app.press("id:motion-review");
+  await app.press("id:motion-recent-0");
   await app.waitFor("id:motion-timeline");
   expect(app.shows("id:motion-marker-0")).toBe(false);
 });

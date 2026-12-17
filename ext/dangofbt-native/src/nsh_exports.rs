@@ -622,7 +622,7 @@ impl DangoFbtEngineSession {
         Self::pick_path_impl(this, title, os_dialogs::Picker::Recording).await
     }
 
-    /// Queues transport actions and returns a low-rate snapshot, excluding poses.
+    /// Controls capture and replay, including the local file history and operation markers.
     pub fn motion_session(
         &mut self,
         action: String,
@@ -631,6 +631,7 @@ impl DangoFbtEngineSession {
         end: f64,
     ) -> JsonValue {
         self.motion.request(
+            &self.config,
             self.overview.borrow().bridge.engine(),
             &action,
             path,
