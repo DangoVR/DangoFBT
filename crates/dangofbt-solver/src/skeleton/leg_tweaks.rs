@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use dangofbt_domain::{BONE_COUNT, Bone, BoneSpace, BoneState, MonoTime, Point, PoseTime, Vector};
 
-use super::colliders::BoneCollider;
+use super::colliders::{BoneCollider, FloorContact, SUPPORT_COUNT, visit_supports};
 use super::input::InputSample;
 use super::kinematics::Geometry;
 use super::{
@@ -37,17 +37,149 @@ fn center_of_mass(bones: &[BoneState; BONE_COUNT]) -> Position {
     })
 }
 
+const SUPPORT_ENTER_M: f32 = 0.030;
+const SUPPORT_EXIT_M: f32 = 0.043;
+const SUPPORT_LOAD_S: f32 = 0.08;
+const SUPPORT_MAX_GAP_S: f32 = 0.10;
+const SLIP_MEMORY_S: f32 = 0.12;
+const SLIP_HALF_WEIGHT_M: f32 = 0.004;
+const SLIP_RELEASE_M: f32 = 0.012;
+const SLIP_SETTLE_MPS: f32 = 0.06;
+const SLIP_SETTLE_S: f32 = 0.06;
+
 #[derive(Debug, Clone, Copy)]
-struct PlantedContact {
-    bone: Bone,
+struct Support {
+    measured: bool,
     local_contact: Vector<BoneSpace>,
     world_anchor: Position,
+    age: f32,
+    slip: Displacement,
+    rearm_in_s: f32,
+}
+
+#[derive(Clone, Copy)]
+struct Motion {
+    delta: Displacement,
+    weight: f32,
+}
+
+impl Support {
+    fn observe(
+        slot: &mut Option<Self>,
+        contact: FloorContact,
+        height: f32,
+        input: &InputSample,
+        bone: &BoneState,
+        dt: f32,
+    ) -> Option<Motion> {
+        let measured = input.rotation_active;
+        let previous = slot.take().filter(|s| s.measured == measured);
+        let acceleration_sq = input.acceleration.length_sq();
+        let clearance = if previous.is_some() {
+            SUPPORT_EXIT_M
+        } else {
+            SUPPORT_ENTER_M
+        };
+        if height > clearance || input.acceleration.0[1] >= 7.8 || acceleration_sq >= 81.0 {
+            return None;
+        }
+
+        let current = slot.insert(Self {
+            measured,
+            local_contact: contact.local_contact,
+            world_anchor: contact.world_contact,
+            age: 0.0,
+            slip: Vector::ZERO,
+            rearm_in_s: 0.0,
+        });
+        let seed = Motion {
+            delta: Vector::ZERO,
+            weight: 0.0,
+        };
+        let Some(old) = previous else {
+            return Some(seed);
+        };
+
+        // Follow the old material point through a roll, not the moving minimum of the surface.
+        let moved = bone.head + bone.rotation.rotate_vector(old.local_contact);
+        let delta = (old.world_anchor - moved).project_xz();
+        if old.rearm_in_s > 0.0 {
+            current.rearm_in_s = old.rearm_in_s;
+            return Some(Motion { delta, weight: 0.0 });
+        }
+        if dt <= 0.0 || delta.length_sq() > (0.03 + 5.0 * dt).powi(2) {
+            return Some(seed);
+        }
+
+        current.age = (old.age + dt).min(SUPPORT_LOAD_S);
+        current.slip = old.slip.scale(1.0 - dt / SLIP_MEMORY_S);
+        let reliability =
+            if measured { 1.0 } else { 0.35 } * if input.acceleration_active { 1.0 } else { 0.75 };
+        let load = remap(height, 0.0, SUPPORT_EXIT_M, 1.0, 0.05)
+            * remap(current.age, 0.0, SUPPORT_LOAD_S, 0.2, 1.0);
+        let activity = acceleration_sq / 9.0
+            + bone.angular_velocity.length_sq() / 25.0
+            + bone.linear_velocity.length_sq()
+            + delta.length_sq() / (0.22 * dt).powi(2);
+        let weight = reliability * load
+            / ((1.0 + activity) * (1.0 + current.slip.length_sq() / SLIP_HALF_WEIGHT_M.powi(2)));
+        Some(Motion { delta, weight })
+    }
+
+    fn advance(&mut self, motion: Motion, travel: Displacement, dt: f32) {
+        self.world_anchor = self.world_anchor + travel;
+        let residual = motion.delta - travel.project_xz();
+        if self.rearm_in_s > 0.0 {
+            self.rearm_in_s = if residual.length_sq() <= (SLIP_SETTLE_MPS * dt).powi(2) {
+                (self.rearm_in_s - dt).max(0.0)
+            } else {
+                SLIP_SETTLE_S
+            };
+        } else if motion.weight > 0.0 {
+            // A single bad sample must not release a support.
+            let limit = 0.5 * SLIP_RELEASE_M;
+            self.slip = self.slip
+                + if residual.length_sq() > limit * limit {
+                    residual.normalize_or_zero().scale(limit)
+                } else {
+                    residual
+                };
+            if self.slip.length_sq() >= SLIP_RELEASE_M.powi(2) {
+                self.rearm_in_s = SLIP_SETTLE_S;
+            }
+        }
+    }
+}
+
+fn horizontal_travel(motions: &[Option<Motion>], dt: f32) -> Displacement {
+    let mean = |center: Option<Displacement>| {
+        let mut sum = Vector::ZERO;
+        let mut total = 0.0;
+        for motion in motions.iter().flatten().filter(|m| m.weight > 0.0) {
+            let weight = match center {
+                None => motion.weight,
+                Some(center) => {
+                    let residual = (motion.delta - center).length_sq();
+                    motion.weight / (1.0 + residual / (0.10 * dt).powi(2))
+                }
+            };
+            sum = sum + motion.delta.scale(weight);
+            total += weight;
+        }
+        if total > 0.0 {
+            sum.scale(total.recip())
+        } else {
+            Vector::ZERO
+        }
+    };
+    // One robust reweighting rejects inconsistent motion without clipping a common stride.
+    mean(Some(mean(None)))
 }
 
 #[derive(Debug)]
 pub(super) struct Localizer {
     pub(super) root: Option<Position>,
-    planted: Option<PlantedContact>,
+    supports: [Option<Support>; SUPPORT_COUNT],
     velocity: Displacement,
     sitting_since: Option<MonoTime>,
     hip_target: Option<Position>,
@@ -57,7 +189,7 @@ impl Default for Localizer {
     fn default() -> Self {
         Self {
             root: None,
-            planted: None,
+            supports: [None; SUPPORT_COUNT],
             velocity: Vector::ZERO,
             sitting_since: None,
             hip_target: None,
@@ -75,39 +207,30 @@ impl Localizer {
         inputs: &[InputSample; BONE_COUNT],
         bones: &[BoneState; BONE_COUNT],
     ) -> Displacement {
-        let torso_and_legs = |bone| {
-            SPINE.contains(&bone)
-                || matches!(
-                    bone,
-                    Bone::LeftUpperLeg
-                        | Bone::RightUpperLeg
-                        | Bone::LeftLowerLeg
-                        | Bone::RightLowerLeg
-                        | Bone::LeftFoot
-                        | Bone::RightFoot
-                )
+        let dt = if dt > SUPPORT_MAX_GAP_S {
+            self.supports.fill(None);
+            self.velocity = Vector::ZERO;
+            self.sitting_since = None;
+            self.hip_target = None;
+            0.0
+        } else {
+            dt
         };
-        let mut lowest = None::<(f32, Displacement)>;
-        let mut planted = None::<(Bone, super::colliders::FloorContact, f32)>;
-        for part in Bone::ALL {
-            let i = part.index();
-            if !inputs[i].rotation_active && !torso_and_legs(part) {
-                continue;
-            }
-            let contact = geometry[i]
-                .collider
-                .lowest_contact(&bones[i], geometry[i].tail);
+        let mut lowest = f32::INFINITY;
+        let mut motions = [None; SUPPORT_COUNT];
+        visit_supports(geometry, inputs, bones, |id, part, contact| {
             let height = contact.min_y - floor;
-            let acceleration = inputs[i].acceleration;
-            if lowest.is_none_or(|(previous, _)| height < previous) {
-                lowest = Some((height, acceleration));
-            }
-            let strength = acceleration.length_sq();
-            if grounded(height, acceleration) && planted.is_none_or(|(_, _, best)| strength < best)
-            {
-                planted = Some((part, contact, strength));
-            }
-        }
+            lowest = lowest.min(height);
+            let i = part.index();
+            motions[id] = Support::observe(
+                &mut self.supports[id],
+                contact,
+                height,
+                &inputs[i],
+                &bones[i],
+                dt,
+            );
+        });
         let acceleration_h = MASSES.iter().fold(Vector::ZERO, |sum, &(part, mass)| {
             sum + inputs[part.index()].acceleration.project_xz().scale(mass)
         });
@@ -135,45 +258,19 @@ impl Localizer {
             self.sitting_since = None;
             false
         };
-        let use_floor = (sitting && !seated)
-            || (acceleration.0[1] < 8.0
-                && lowest.is_some_and(|(height, accel)| grounded(height, accel)));
+        let use_floor = !seated
+            && (sitting || (acceleration.0[1] < 8.0 && motions.iter().any(Option::is_some)));
         let use_velocity = !seated && !use_floor;
         let current_hip = bones[Bone::Hip.index()].tail;
         let travel = if seated {
-            self.planted = None;
             let target = self.hip_target.get_or_insert(current_hip);
-            target.0[1] -= lowest.map_or(0.0, |(height, _)| height.min(0.0));
+            target.0[1] -= lowest.min(0.0);
             *target - current_hip
         } else {
             self.hip_target = Some(current_hip);
-            let height = lowest.map_or(0.0, |(height, _)| height);
+            let height = lowest;
             if use_floor {
-                let horizontal = if let Some((part, contact, _)) = planted {
-                    if let Some(prev) = self.planted.filter(|old| old.bone == part) {
-                        let moved_prev = bones[part.index()].head
-                            + bones[part.index()]
-                                .rotation
-                                .rotate_vector(prev.local_contact);
-                        let horizontal = (prev.world_anchor - moved_prev).project_xz();
-                        self.planted = Some(PlantedContact {
-                            bone: part,
-                            local_contact: contact.local_contact,
-                            world_anchor: contact.world_contact + horizontal,
-                        });
-                        horizontal
-                    } else {
-                        self.planted = Some(PlantedContact {
-                            bone: part,
-                            local_contact: contact.local_contact,
-                            world_anchor: contact.world_contact,
-                        });
-                        Vector::ZERO
-                    }
-                } else {
-                    self.planted = None;
-                    Vector::ZERO
-                };
+                let horizontal = horizontal_travel(&motions, dt);
                 let vertical = if height > 0.0 {
                     (-1.5 * dt).max(-height)
                 } else {
@@ -181,7 +278,6 @@ impl Localizer {
                 };
                 horizontal + Vector::Y.scale(vertical * (height.abs() * 15.0).max(0.6))
             } else {
-                self.planted = None;
                 let vertical = if height > 0.0 {
                     (-1.95 * dt).max(-height)
                 } else {
@@ -192,6 +288,13 @@ impl Localizer {
                     + Vector::Y.scale(vertical)
             }
         };
+        for (slot, motion) in self.supports.iter_mut().zip(motions) {
+            if use_floor && let (Some(support), Some(motion)) = (slot.as_mut(), motion) {
+                support.advance(motion, travel, dt);
+            } else {
+                *slot = None;
+            }
+        }
         if !use_velocity {
             self.velocity = MASSES.iter().fold(Vector::ZERO, |sum, &(part, mass)| {
                 sum + bones[part.index()].linear_velocity.project_xz().scale(mass)
@@ -205,10 +308,6 @@ impl Localizer {
         self.velocity = self.velocity.scale((-3.8 * dt).exp()) + acceleration.scale(dt);
         travel
     }
-}
-
-fn grounded(height: f32, acceleration: Displacement) -> bool {
-    height <= 0.03 && acceleration.0[1] < 7.8 && acceleration.length_sq() < 81.0
 }
 
 pub(super) fn foot_attitude(
@@ -1579,6 +1678,133 @@ mod tests {
             (solved_ankle.0[2] - ankle.0[2]).abs() > 0.01,
             "ankle target should arc to keep forefoot anchored"
         );
+    }
+
+    fn sole_pose(
+        geometry: &[Geometry; BONE_COUNT],
+        soles: [[f32; 3]; 2],
+    ) -> [BoneState; BONE_COUNT] {
+        let raised = Point::new(0.0, 1.0, 0.0);
+        let mut bones = [BoneState::new(raised, raised, Rotation::IDENTITY); BONE_COUNT];
+        for ([_, _, foot], [x, height, z]) in LEGS.into_iter().zip(soles) {
+            let ankle = Point::new(x, height + SkeletonProportions::DEFAULT.foot_distance, z);
+            let toe = ankle + geometry[foot.index()].tail.into_space();
+            bones[foot.index()] = BoneState::new(ankle, toe, Rotation::IDENTITY);
+        }
+        bones
+    }
+
+    #[test]
+    fn localizer_shares_opposing_sole_errors_but_preserves_common_travel() {
+        let geometry = default_geometry();
+        let inputs = [InputSample::default(); BONE_COUNT];
+        let mut localizer = Localizer::default();
+        let start = sole_pose(&geometry, [[-0.1, 0.0, 0.0], [0.1, 0.0, 0.0]]);
+        localizer.travel(frame(0).at, 0.01, 0.0, &geometry, &inputs, &start);
+        let moving = sole_pose(&geometry, [[-0.101, 0.0, 0.006], [0.101, 0.0, 0.006]]);
+        let travel = localizer.travel(frame(10).at, 0.01, 0.0, &geometry, &inputs, &moving);
+        assert!(travel.project_xz().distance(Vector::new(0.0, 0.0, -0.006)) < 1e-5);
+    }
+
+    #[test]
+    fn localizer_rejects_a_sliding_sole_and_follows_the_other_through_height_jitter() {
+        let geometry = default_geometry();
+        let mut localizer = Localizer::default();
+        let mut inputs = [InputSample::default(); BONE_COUNT];
+        for [_, _, foot] in LEGS {
+            inputs[foot.index()].rotation_active = true;
+            inputs[foot.index()].acceleration_active = true;
+        }
+        let mut x = 0.0;
+        for tick in 0..=200 {
+            let slide = 0.001 * tick as f32;
+            let jitter = if tick % 2 == 0 { 0.028 } else { 0.032 };
+            let bones = sole_pose(
+                &geometry,
+                [[x - 0.1 - slide, 0.0, 0.0], [x + 0.1, jitter, 0.0]],
+            );
+            let travel =
+                localizer.travel(frame(2 * tick).at, 0.002, 0.0, &geometry, &inputs, &bones);
+            x += travel.0[0];
+        }
+        assert!(x.abs() < 0.01, "20 cm slide dragged the root {x} m");
+
+        inputs[Bone::LeftFoot.index()].acceleration = Vector::Y.scale(12.0);
+        let bones = sole_pose(&geometry, [[x - 0.3, 0.0, 0.0], [x + 0.099, 0.032, 0.0]]);
+        let travel = localizer.travel(frame(402).at, 0.002, 0.0, &geometry, &inputs, &bones);
+        assert!((travel.0[0] - 0.001).abs() < 1e-5);
+    }
+
+    #[test]
+    fn localizer_waits_for_a_sliding_foot_to_settle_after_the_other_lifts() {
+        let geometry = default_geometry();
+        let inputs = [InputSample::default(); BONE_COUNT];
+        let mut localizer = Localizer::default();
+        let mut x = 0.0;
+        let mut at_lift = 0.0;
+        for tick in 0_u64..=60 {
+            let slide = 0.004 * tick.min(40) as f32;
+            let lift = if tick > 20 { 0.1 } else { 0.0 };
+            let bones = sole_pose(
+                &geometry,
+                [[x - 0.1 - slide, 0.0, 0.0], [x + 0.1, lift, 0.0]],
+            );
+            x += localizer
+                .travel(frame(10 * tick).at, 0.01, 0.0, &geometry, &inputs, &bones)
+                .0[0];
+            if tick == 20 {
+                at_lift = x;
+            }
+        }
+        assert!(
+            (x - at_lift).abs() < 0.001,
+            "root drift after lift: {} m",
+            x - at_lift
+        );
+        let bones = sole_pose(&geometry, [[x - 0.265, 0.0, 0.0], [x + 0.1, 0.1, 0.0]]);
+        let step = localizer.travel(frame(610).at, 0.01, 0.0, &geometry, &inputs, &bones);
+        assert!((step.0[0] - 0.005).abs() < 1e-5);
+    }
+
+    #[test]
+    fn localizer_reseeds_after_a_long_frame_without_losing_the_next_stride() {
+        let geometry = default_geometry();
+        let inputs = [InputSample::default(); BONE_COUNT];
+        let mut localizer = Localizer::default();
+        let mut step = |ms, dt, z| {
+            let bones = sole_pose(&geometry, [[-0.1, 0.0, z], [0.1, 0.0, z]]);
+            localizer
+                .travel(frame(ms).at, dt, 0.0, &geometry, &inputs, &bones)
+                .0[2]
+        };
+        step(0, 0.002, 0.0);
+        assert!(step(250, 0.25, 0.3).abs() < 1e-5);
+        assert!((step(252, 0.002, 0.302) + 0.002).abs() < 1e-5);
+    }
+
+    #[test]
+    fn localizer_transfers_load_without_replaying_swing_or_tracker_loss() {
+        let geometry = default_geometry();
+        let mut localizer = Localizer::default();
+        let mut inputs = [InputSample::default(); BONE_COUNT];
+        let mut step = |ms, left, right, tracked| {
+            inputs[Bone::RightFoot.index()].rotation_active = tracked;
+            let bones = sole_pose(&geometry, [left, right]);
+            localizer
+                .travel(frame(ms).at, 0.01, 0.0, &geometry, &inputs, &bones)
+                .0[0]
+        };
+        step(0, [-0.1, 0.0, 0.0], [0.1, 0.1, 0.0], true);
+        let landing = step(10, [-0.106, 0.0, 0.0], [0.14, 0.0, 0.0], true);
+        assert!((landing - 0.006).abs() < 1e-5);
+        let transfer = step(20, [-0.08, 0.08, 0.0], [0.15, 0.0, 0.0], true);
+        assert!((transfer + 0.004).abs() < 1e-5);
+        let dropout = step(30, [-0.08, 0.08, 0.0], [0.12, 0.0, 0.0], false);
+        assert!(dropout.abs() < 1e-5);
+        let airborne = step(40, [-0.08, 0.08, 0.0], [0.13, 0.09, 0.0], false);
+        assert!(airborne.abs() < 1e-5);
+        let relanding = step(50, [-0.08, 0.08, 0.0], [0.16, 0.0, 0.0], false);
+        assert!(relanding.abs() < 1e-5);
     }
 
     #[test]

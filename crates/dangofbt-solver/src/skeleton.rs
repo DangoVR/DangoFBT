@@ -1101,6 +1101,91 @@ mod tests {
     }
 
     #[test]
+    fn mocap_transfers_from_feet_to_palms_then_follows_each_supporting_hand() {
+        use std::f32::consts::{FRAC_PI_2, PI};
+
+        let mut s = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+        s.options.mocap_mode = true;
+        s.options.prediction_strength = 0.0;
+        s.options.smoothing_strength = 0.0;
+        let dt = Duration::from_millis(4);
+        let mut ms = 0;
+        let mut solve = |inversion: f32, spread: [f32; 2], lean: f32| {
+            let at = pose_time(ms);
+            ms += 4;
+            let body = Orientation::from_axis_angle(Vector::X, inversion);
+            for bone in AUTOBONE_BONES {
+                s.set_rotation(bone, at, body);
+            }
+            for (side, [shoulder, upper, lower, _]) in FALLBACK_ARMS.into_iter().enumerate() {
+                let sign = [-1.0, 1.0][side];
+                let arm = Orientation::from_axis_angle(Vector::X, lean)
+                    * LocalRotation::from_axis_angle(Vector::Z, sign * spread[side]);
+                s.set_rotation(shoulder, at, body);
+                s.set_rotation(upper, at, arm);
+                s.set_rotation(lower, at, arm);
+                s.set_hand_imu_rotation(
+                    side,
+                    at,
+                    Orientation::from_axis_angle(Vector::Z, sign * FRAC_PI_2),
+                );
+            }
+            let pose = s.step(at, dt);
+            (
+                pose[Bone::Head.index()].head,
+                FALLBACK_ARMS.map(|[_, _, _, hand]| pose[hand.index()].head),
+            )
+        };
+
+        let (standing, _) = solve(0.0, [0.0; 2], 0.0);
+        assert!((standing.0[1] - SkeletonProportions::DEFAULT.eye_height().0).abs() < 0.001);
+        for tick in 1..=800 {
+            let turn = (tick as f32 / 500.0).min(1.0);
+            solve(PI * turn, [0.0; 2], 0.0);
+        }
+        let (inverted, wrists) = solve(PI, [0.0; 2], 0.0);
+        assert!((0.40..0.46).contains(&inverted.0[1]), "{inverted:?}");
+        for wrist in wrists {
+            assert!((0.01..0.025).contains(&wrist.0[1]), "{wrist:?}");
+        }
+
+        // Equal and opposite arm errors should not bias the root toward one palm.
+        for tick in 1..=100 {
+            let (head, _) = solve(PI, [tick as f32 * 0.001; 2], 0.0);
+            assert!((head.0[0] - inverted.0[0]).abs() < 0.002, "{head:?}");
+        }
+        for support in [0, 1] {
+            let mut spread = [0.0; 2];
+            for tick in 0..=150 {
+                spread[1 - support] = tick as f32 * 0.004;
+                solve(PI, spread, 0.0);
+            }
+            let (start, wrists) = solve(PI, spread, 0.0);
+            assert!(wrists[1 - support].0[1] - wrists[support].0[1] > 0.08);
+            for tick in 1..=100 {
+                let (head, hands) = solve(PI, spread, tick as f32 * 0.001);
+                assert!(
+                    hands[support].distance(wrists[support]) < 0.003,
+                    "{hands:?}"
+                );
+                if tick == 100 {
+                    assert!(head.0[2] - start.0[2] > 0.05, "{head:?}");
+                }
+            }
+            for tick in (0..100).rev() {
+                solve(PI, spread, tick as f32 * 0.001);
+            }
+            for tick in (0..150).rev() {
+                spread[1 - support] = tick as f32 * 0.004;
+                solve(PI, spread, 0.0);
+            }
+        }
+        let measured = Point::new(1.0, 1.4, -0.5);
+        s.set_position(Bone::Head, measured);
+        assert_eq!(s.step(pose_time(ms), dt)[Bone::Head.index()].head, measured);
+    }
+
+    #[test]
     fn planted_feet_do_not_twitch_across_small_lateral_ik_corrections() {
         let mut s = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
         for bone in LEGS.into_iter().flatten() {
