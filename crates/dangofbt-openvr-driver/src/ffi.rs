@@ -626,6 +626,8 @@ unsafe extern "C" {
     #[cfg(test)]
     fn adapter_test_feeder_slot_deactivation() -> c_int;
     #[cfg(test)]
+    fn adapter_test_native_hands_reentrancy_and_drain() -> c_int;
+    #[cfg(test)]
     fn adapter_test_hand_ranges(bones: *const crate::BoneTransform) -> c_int;
     #[cfg(test)]
     fn adapter_test_mixed_hands() -> c_int;
@@ -650,7 +652,9 @@ pub unsafe extern "C" fn HmdDriverFactory(
 
 #[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
 mod tests {
-    use super::adapter_test_feeder_slot_deactivation;
+    use super::{
+        adapter_test_feeder_slot_deactivation, adapter_test_native_hands_reentrancy_and_drain,
+    };
 
     #[test]
     fn skeletal_hand_wxyz_and_aux_bones_reach_both_openvr_motion_ranges() {
@@ -727,6 +731,16 @@ mod tests {
         assert_eq!(
             rc, 0,
             "C++ FeederSlotPropCache deactivation regression check failed at step {rc}"
+        );
+    }
+
+    #[test]
+    fn cpp_native_hands_never_holds_lock_across_submit_and_bounds_drains() {
+        // SAFETY: Pure self-contained test in `openvr_adapter.cpp` using isolated test state.
+        let rc = unsafe { adapter_test_native_hands_reentrancy_and_drain() };
+        assert_eq!(
+            rc, 0,
+            "C++ NativeHands reentrancy/drain regression check failed at step {rc}"
         );
     }
 }

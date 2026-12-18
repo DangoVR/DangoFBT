@@ -81,6 +81,10 @@ std::array<std::atomic<vr::IVRServerDriverHost*>, vr::k_unMaxTrackedDeviceCount>
 std::array<std::atomic<int32_t>, vr::k_unMaxTrackedDeviceCount> g_native_forward_inflight{};
 std::atomic<DangoFbtDriverRuntime*> g_runtime_ptr{nullptr};
 std::mutex g_hook_install_mutex;
+std::mutex g_skeleton_hook_mutex;
+
+constexpr uint64_t kRunFrameDrainTimeoutNs = 5ULL * 1000ULL * 1000ULL;
+constexpr uint64_t kCleanupDrainTimeoutNs = 50ULL * 1000ULL * 1000ULL;
 
 uint64_t monotonic_now_ns() {
 #if defined(_WIN32)
@@ -99,6 +103,30 @@ uint64_t monotonic_now_ns() {
     }
 #endif
     return 0;
+}
+
+bool drain_atomic_counter(const std::atomic<int32_t>& counter, uint64_t timeout_ns) {
+    if (counter.load(std::memory_order_acquire) <= 0) {
+        return true;
+    }
+    const uint64_t start_ns = monotonic_now_ns();
+    for (uint32_t spins = 0;; ++spins) {
+        if (counter.load(std::memory_order_acquire) <= 0) {
+            return true;
+        }
+        if (start_ns != 0) {
+            if (monotonic_now_ns() - start_ns >= timeout_ns) {
+                return false;
+            }
+        } else if (spins >= 1000) {
+            return false;
+        }
+        if (spins < 64) {
+            std::this_thread::yield();
+        } else {
+            std::this_thread::sleep_for(std::chrono::microseconds(100));
+        }
+    }
 }
 
 vr::DriverPose_t to_openvr_full_pose(const CFullDriverPose& src) {
@@ -492,65 +520,111 @@ class NativeHands {
         vr::VRInputComponentHandle_t handle;
         uint8_t side;
         Frame ranges[2]{};
-
-        vr::EVRInputError send(vr::EVRSkeletalMotionRange range, const vr::VRBoneTransform_t* bones,
-                               const Route& route) {
-            auto& frame = ranges[range];
-            SkeletonBypass bypass;
-            if (container == route.container && route.coverage) {
-                HandBones mixed;
-                if (dangofbt_driver_mix_hand(route.coverage, route.measured.data(),
-                        reinterpret_cast<const CBoneTransform*>(bones),
-                        reinterpret_cast<CBoneTransform*>(mixed.data())) &&
-                    submit(input, handle, range, mixed.data(), 31) == vr::VRInputError_None) {
-                    frame.mixed = true;
-                    return vr::VRInputError_None;
-                }
-            }
-            const auto error = submit(input, handle, range, bones, 31);
-            if (error == vr::VRInputError_None) frame.mixed = false;
-            return error;
-        }
-
-        void refresh(const Route& route) {
-            for (auto range : {vr::VRSkeletalMotionRange_WithController,
-                               vr::VRSkeletalMotionRange_WithoutController}) {
-                auto& frame = ranges[range];
-                if (frame.valid && (frame.mixed || route.container == container)) {
-                    send(range, frame.native.data(), route);
-                }
-            }
-        }
+    };
+    struct PendingSend {
+        void* input;
+        UpdateSkeletonFn submit;
+        vr::VRInputComponentHandle_t handle;
+        vr::EVRSkeletalMotionRange range;
+        HandBones bones;
+        HandBones fallback;
+        bool is_mixed;
     };
 
+    static void queue_refresh(Stream& stream, const Route& route, std::vector<PendingSend>& out) {
+        for (auto range : {vr::VRSkeletalMotionRange_WithController,
+                           vr::VRSkeletalMotionRange_WithoutController}) {
+            auto& frame = stream.ranges[range];
+            if (!frame.valid || (!frame.mixed && route.container != stream.container)) {
+                continue;
+            }
+            PendingSend send{
+                stream.input, stream.submit, stream.handle, range, {}, frame.native, false};
+            if (stream.container == route.container && route.coverage &&
+                dangofbt_driver_mix_hand(route.coverage, route.measured.data(),
+                    reinterpret_cast<const CBoneTransform*>(frame.native.data()),
+                    reinterpret_cast<CBoneTransform*>(send.bones.data()))) {
+                send.is_mixed = true;
+                frame.mixed = true;
+            } else {
+                send.bones = frame.native;
+                frame.mixed = false;
+            }
+            out.push_back(send);
+        }
+    }
+
+    void flush_sends(const std::vector<PendingSend>& sends) {
+        if (sends.empty()) return;
+        SkeletonBypass bypass;
+        for (const auto& send : sends) {
+            const auto err = send.submit(send.input, send.handle, send.range, send.bones.data(), 31);
+            if (err != vr::VRInputError_None && send.is_mixed) {
+                const auto fb_err =
+                    send.submit(send.input, send.handle, send.range, send.fallback.data(), 31);
+                if (fb_err == vr::VRInputError_None) {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    for (auto& stream : streams_) {
+                        if (stream.input == send.input && stream.handle == send.handle) {
+                            stream.ranges[send.range].mixed = false;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    void sync_atomics_locked() {
+        uint8_t mask = 0;
+        if (routes_[0].coverage != 0) mask |= 1;
+        if (routes_[1].coverage != 0) mask |= 2;
+        active_route_mask_.store(mask, std::memory_order_release);
+        stream_count_.store(streams_.size(), std::memory_order_release);
+    }
+
+    // Leaf lock: never held while calling OpenVR UpdateSkeletonComponent or CreateSkeletonComponent.
     std::mutex mutex_;
     std::vector<Stream> streams_;
     Route routes_[2];
     bool accepting_ = false;
+    std::atomic<uint8_t> active_route_mask_{0};
+    std::atomic<size_t> stream_count_{0};
+    std::atomic<uint64_t> route_epoch_{0};
 
 public:
     void start() {
         std::lock_guard<std::mutex> lock(mutex_);
         accepting_ = true;
+        sync_atomics_locked();
     }
 
     void stop() {
-        std::lock_guard<std::mutex> lock(mutex_);
-        accepting_ = false;
-        for (auto& route : routes_) {
-            route.container = vr::k_ulInvalidPropertyContainer;
-            route.coverage = 0;
+        std::vector<PendingSend> sends;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            accepting_ = false;
+            for (auto& route : routes_) {
+                route.container = vr::k_ulInvalidPropertyContainer;
+                route.coverage = 0;
+            }
+            route_epoch_.fetch_add(1, std::memory_order_acq_rel);
+            for (auto& stream : streams_) queue_refresh(stream, routes_[stream.side], sends);
+            streams_.clear();
+            sync_atomics_locked();
         }
-        for (auto& stream : streams_) stream.refresh(routes_[stream.side]);
-        streams_.clear();
+        flush_sends(sends);
     }
 
     vr::EVRInputError create(CreateSkeletonFn create_fn, UpdateSkeletonFn submit, void* input,
         vr::PropertyContainerHandle_t container, const char* name, const char* path, const char* base,
         vr::EVRSkeletalTrackingLevel level, const vr::VRBoneTransform_t* grip, uint32_t count,
         vr::VRInputComponentHandle_t* handle) {
-        SkeletonBypass bypass;
-        const auto error = create_fn(input, container, name, path, base, level, grip, count, handle);
+        vr::EVRInputError error;
+        {
+            SkeletonBypass bypass;
+            error = create_fn(input, container, name, path, base, level, grip, count, handle);
+        }
         if (error != vr::VRInputError_None || !path || !handle ||
             *handle == vr::k_ulInvalidInputComponentHandle ||
             container == vr::k_ulInvalidPropertyContainer) return error;
@@ -559,75 +633,231 @@ public:
         else if (std::strcmp(path, "/skeleton/hand/right") == 0) side = 1;
         else return error;
 
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (!accepting_) return error;
-        for (auto it = streams_.begin(); it != streams_.end();) {
-            const bool same_handle = it->input == input && it->handle == *handle;
-            const bool same_hand = it->container == container && it->side == side;
-            if (same_handle && same_hand) return error;
-            if (same_handle || same_hand) {
-                if (!same_handle) it->refresh(Route{});
-                it = streams_.erase(it);
-            } else {
-                ++it;
+        std::vector<PendingSend> sends;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!accepting_) return error;
+            for (auto it = streams_.begin(); it != streams_.end();) {
+                const bool same_handle = it->input == input && it->handle == *handle;
+                const bool same_hand = it->container == container && it->side == side;
+                if (same_handle && same_hand) return error;
+                if (same_handle || same_hand) {
+                    if (!same_handle) queue_refresh(*it, Route{}, sends);
+                    it = streams_.erase(it);
+                } else {
+                    ++it;
+                }
             }
+            streams_.push_back(Stream{input, submit, container, *handle, side});
+            sync_atomics_locked();
         }
-        streams_.push_back(Stream{input, submit, container, *handle, side});
+        flush_sends(sends);
         return error;
     }
 
     vr::EVRInputError update(UpdateSkeletonFn submit, void* input, vr::VRInputComponentHandle_t handle,
         vr::EVRSkeletalMotionRange range, const vr::VRBoneTransform_t* bones, uint32_t count) {
-        if (bones && count == 31 && (range == vr::VRSkeletalMotionRange_WithController ||
-                                     range == vr::VRSkeletalMotionRange_WithoutController)) {
-            // Serialize native sends with RunFrame replay so withdrawal is the last write.
-            std::lock_guard<std::mutex> lock(mutex_);
-            for (auto& stream : streams_) {
-                if (stream.handle != handle || stream.input != input) continue;
-                const auto error = stream.send(range, bones, routes_[stream.side]);
-                if (error == vr::VRInputError_None) {
+        const bool trackable = bones && count == 31 &&
+            (range == vr::VRSkeletalMotionRange_WithController ||
+             range == vr::VRSkeletalMotionRange_WithoutController);
+        if (!trackable || stream_count_.load(std::memory_order_acquire) == 0) {
+            SkeletonBypass bypass;
+            return submit(input, handle, range, bones, count);
+        }
+
+        // Fast path with no active glove route: pass straight through to OpenVR unlocked,
+        // then cache the native pose under the leaf lock for future route activation.
+        if (active_route_mask_.load(std::memory_order_acquire) == 0) {
+            vr::EVRInputError error;
+            {
+                SkeletonBypass bypass;
+                error = submit(input, handle, range, bones, count);
+            }
+            if (error != vr::VRInputError_None) {
+                return error;
+            }
+            HandBones mixed{};
+            bool replay_mixed = false;
+            uint64_t epoch = 0;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                for (auto& stream : streams_) {
+                    if (stream.handle != handle || stream.input != input) continue;
                     auto& frame = stream.ranges[range];
                     std::memcpy(frame.native.data(), bones, sizeof(HandBones));
                     frame.valid = true;
+                    const auto& route = routes_[stream.side];
+                    if (stream.container == route.container && route.coverage &&
+                        dangofbt_driver_mix_hand(route.coverage, route.measured.data(),
+                            reinterpret_cast<const CBoneTransform*>(bones),
+                            reinterpret_cast<CBoneTransform*>(mixed.data()))) {
+                        frame.mixed = true;
+                        replay_mixed = true;
+                        epoch = route_epoch_.load(std::memory_order_acquire);
+                    } else {
+                        frame.mixed = false;
+                    }
+                    break;
                 }
-                return error;
+            }
+            if (replay_mixed) {
+                SkeletonBypass bypass;
+                if (submit(input, handle, range, mixed.data(), 31) != vr::VRInputError_None) {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    for (auto& stream : streams_) {
+                        if (stream.handle == handle && stream.input == input) {
+                            stream.ranges[range].mixed = false;
+                            break;
+                        }
+                    }
+                } else if (route_epoch_.load(std::memory_order_acquire) != epoch) {
+                    bool withdrawn = false;
+                    {
+                        std::lock_guard<std::mutex> lock(mutex_);
+                        bool found = false;
+                        for (auto& stream : streams_) {
+                            if (stream.handle != handle || stream.input != input) continue;
+                            found = true;
+                            const auto& route = routes_[stream.side];
+                            if (stream.container != route.container || !route.coverage) {
+                                stream.ranges[range].mixed = false;
+                                withdrawn = true;
+                            }
+                            break;
+                        }
+                        if (!found) withdrawn = true;
+                    }
+                    if (withdrawn) {
+                        submit(input, handle, range, bones, 31);
+                    }
+                }
+            }
+            return error;
+        }
+
+        // Active route path: copy the route under the leaf lock and invoke OpenVR unlocked.
+        Route route_snapshot{};
+        bool has_stream = false;
+        bool should_mix = false;
+        uint64_t epoch = 0;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            epoch = route_epoch_.load(std::memory_order_acquire);
+            for (const auto& stream : streams_) {
+                if (stream.handle != handle || stream.input != input) continue;
+                has_stream = true;
+                const auto& route = routes_[stream.side];
+                if (stream.container == route.container && route.coverage) {
+                    route_snapshot = route;
+                    should_mix = true;
+                }
+                break;
             }
         }
-        SkeletonBypass bypass;
-        return submit(input, handle, range, bones, count);
+        if (!has_stream) {
+            SkeletonBypass bypass;
+            return submit(input, handle, range, bones, count);
+        }
+
+        HandBones mixed{};
+        bool sent_mixed = false;
+        vr::EVRInputError error = vr::VRInputError_None;
+        {
+            SkeletonBypass bypass;
+            if (should_mix &&
+                dangofbt_driver_mix_hand(route_snapshot.coverage, route_snapshot.measured.data(),
+                    reinterpret_cast<const CBoneTransform*>(bones),
+                    reinterpret_cast<CBoneTransform*>(mixed.data()))) {
+                error = submit(input, handle, range, mixed.data(), 31);
+                if (error == vr::VRInputError_None) {
+                    sent_mixed = true;
+                } else {
+                    error = submit(input, handle, range, bones, 31);
+                }
+            } else {
+                error = submit(input, handle, range, bones, 31);
+            }
+        }
+
+        bool withdrawn_after_mix = false;
+        if (error == vr::VRInputError_None) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            bool found = false;
+            for (auto& stream : streams_) {
+                if (stream.handle != handle || stream.input != input) continue;
+                found = true;
+                auto& frame = stream.ranges[range];
+                std::memcpy(frame.native.data(), bones, sizeof(HandBones));
+                frame.valid = true;
+                if (sent_mixed) {
+                    const auto& route = routes_[stream.side];
+                    if (route_epoch_.load(std::memory_order_acquire) != epoch &&
+                        (stream.container != route.container || !route.coverage)) {
+                        frame.mixed = false;
+                        withdrawn_after_mix = true;
+                    } else {
+                        frame.mixed = true;
+                    }
+                } else {
+                    frame.mixed = false;
+                }
+                break;
+            }
+            if (sent_mixed && !found) {
+                withdrawn_after_mix = true;
+            }
+        }
+        if (withdrawn_after_mix) {
+            SkeletonBypass bypass;
+            submit(input, handle, range, bones, 31);
+        }
+        return error;
     }
 
     // Report a missing component only when switching to a new physical target.
     bool route(uint8_t side, vr::PropertyContainerHandle_t container,
                const CBoneTransform* bones, uint16_t coverage) {
-        std::lock_guard<std::mutex> lock(mutex_);
-        auto& route = routes_[side];
-        const bool enabled = accepting_ && container != vr::k_ulInvalidPropertyContainer &&
-                             bones && (coverage & 0x7fff);
-        if (!enabled && !route.coverage) return true;
-        bool available = !enabled || route.container == container;
-        route.container = enabled ? container : vr::k_ulInvalidPropertyContainer;
-        route.coverage = enabled ? coverage : 0;
-        if (enabled) std::memcpy(route.measured.data(), bones, sizeof(route.measured));
-        for (auto& stream : streams_) {
-            if (stream.side != side) continue;
-            if (stream.container == container) available = true;
-            stream.refresh(route);
+        std::vector<PendingSend> sends;
+        bool available = true;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            auto& route = routes_[side];
+            const bool enabled = accepting_ && container != vr::k_ulInvalidPropertyContainer &&
+                                 bones && (coverage & 0x7fff);
+            if (!enabled && !route.coverage) return true;
+            available = !enabled || route.container == container;
+            route.container = enabled ? container : vr::k_ulInvalidPropertyContainer;
+            route.coverage = enabled ? coverage : 0;
+            if (enabled) std::memcpy(route.measured.data(), bones, sizeof(route.measured));
+            route_epoch_.fetch_add(1, std::memory_order_acq_rel);
+            sync_atomics_locked();
+            for (auto& stream : streams_) {
+                if (stream.side != side) continue;
+                if (stream.container == container) available = true;
+                queue_refresh(stream, route, sends);
+            }
         }
+        flush_sends(sends);
         return available;
     }
 
     void detach(vr::PropertyContainerHandle_t container) {
         std::lock_guard<std::mutex> lock(mutex_);
+        bool route_changed = false;
         for (auto& route : routes_) {
             if (route.container == container) {
                 route.container = vr::k_ulInvalidPropertyContainer;
                 route.coverage = 0;
+                route_changed = true;
             }
+        }
+        if (route_changed) {
+            route_epoch_.fetch_add(1, std::memory_order_acq_rel);
         }
         streams_.erase(std::remove_if(streams_.begin(), streams_.end(),
             [container](const Stream& stream) { return stream.container == container; }),
             streams_.end());
+        sync_atomics_locked();
     }
 };
 
@@ -637,50 +867,94 @@ template <int Version, NativeHands& hands = native_hands>
 struct SkeletonCallbacks {
     static inline std::atomic<CreateSkeletonFn> original_create{};
     static inline std::atomic<UpdateSkeletonFn> original_update{};
-    static inline void** table = nullptr;
+    static inline std::atomic<bool> accepting{true};
+    static inline std::atomic<int32_t> inflight{0};
+    static inline std::atomic<void**> table{nullptr};
 
     static vr::EVRInputError create(void* input, vr::PropertyContainerHandle_t container,
         const char* name, const char* path, const char* base, vr::EVRSkeletalTrackingLevel level,
         const vr::VRBoneTransform_t* grip, uint32_t count, vr::VRInputComponentHandle_t* handle) {
-        const auto fn = original_create.load();
-        if (bypass_skeleton) return fn(input, container, name, path, base, level, grip, count, handle);
-        return hands.create(fn, original_update.load(), input, container, name, path, base,
-                            level, grip, count, handle);
+        const auto fn = original_create.load(std::memory_order_acquire);
+        if (bypass_skeleton || !accepting.load(std::memory_order_acquire)) {
+            return fn(input, container, name, path, base, level, grip, count, handle);
+        }
+        inflight.fetch_add(1, std::memory_order_acq_rel);
+        vr::EVRInputError error;
+        if (!accepting.load(std::memory_order_acquire)) {
+            error = fn(input, container, name, path, base, level, grip, count, handle);
+        } else {
+            error = hands.create(fn, original_update.load(std::memory_order_acquire),
+                                 input, container, name, path, base, level, grip, count, handle);
+        }
+        inflight.fetch_sub(1, std::memory_order_acq_rel);
+        return error;
     }
 
     static vr::EVRInputError update(void* input, vr::VRInputComponentHandle_t handle,
         vr::EVRSkeletalMotionRange range, const vr::VRBoneTransform_t* bones, uint32_t count) {
-        const auto fn = original_update.load();
-        if (bypass_skeleton) return fn(input, handle, range, bones, count);
-        return hands.update(fn, input, handle, range, bones, count);
+        const auto fn = original_update.load(std::memory_order_acquire);
+        if (bypass_skeleton || !accepting.load(std::memory_order_acquire)) {
+            return fn(input, handle, range, bones, count);
+        }
+        inflight.fetch_add(1, std::memory_order_acq_rel);
+        vr::EVRInputError error;
+        if (!accepting.load(std::memory_order_acquire)) {
+            error = fn(input, handle, range, bones, count);
+        } else {
+            error = hands.update(fn, input, handle, range, bones, count);
+        }
+        inflight.fetch_sub(1, std::memory_order_acq_rel);
+        return error;
     }
 
 #if defined(_WIN64) || (defined(__linux__) && defined(__x86_64__))
     // IVRDriverInput_003 and _004 share slots 5 and 6. _002 lacks the tracking-level argument.
     static void install(void* input) {
-        if (!input || table) return;
+        std::lock_guard<std::mutex> lock(g_skeleton_hook_mutex);
+        if (!input || table.load(std::memory_order_acquire) != nullptr) return;
         auto** slots = *reinterpret_cast<void***>(input);
         if (!slots || !slots[5] || !slots[6]) return;
-        original_create.store(reinterpret_cast<CreateSkeletonFn>(slots[5]));
-        original_update.store(reinterpret_cast<UpdateSkeletonFn>(slots[6]));
-        if (!replace_callback(slots + 6, reinterpret_cast<void*>(original_update.load()),
-                              reinterpret_cast<void*>(&update))) return;
-        table = slots;
-        if (!replace_callback(slots + 5, reinterpret_cast<void*>(original_create.load()),
-                              reinterpret_cast<void*>(&create))) uninstall();
+        original_create.store(reinterpret_cast<CreateSkeletonFn>(slots[5]), std::memory_order_release);
+        original_update.store(reinterpret_cast<UpdateSkeletonFn>(slots[6]), std::memory_order_release);
+        accepting.store(true, std::memory_order_release);
+        if (!replace_callback(slots + 6,
+                              reinterpret_cast<void*>(original_update.load(std::memory_order_acquire)),
+                              reinterpret_cast<void*>(&update))) {
+            accepting.store(false, std::memory_order_release);
+            return;
+        }
+        table.store(slots, std::memory_order_release);
+        if (!replace_callback(slots + 5,
+                              reinterpret_cast<void*>(original_create.load(std::memory_order_acquire)),
+                              reinterpret_cast<void*>(&create))) {
+            uninstall_locked();
+        }
     }
 
     static void uninstall() {
-        if (!table) return;
-        if (table[5] == reinterpret_cast<void*>(&create)) {
-            replace_callback(table + 5, reinterpret_cast<void*>(&create),
-                             reinterpret_cast<void*>(original_create.load()));
+        {
+            std::lock_guard<std::mutex> lock(g_skeleton_hook_mutex);
+            uninstall_locked();
         }
-        if (table[6] == reinterpret_cast<void*>(&update)) {
-            replace_callback(table + 6, reinterpret_cast<void*>(&update),
-                             reinterpret_cast<void*>(original_update.load()));
+        if (!drain_atomic_counter(inflight, kCleanupDrainTimeoutNs)) {
+            log_fn(nullptr, 2, "Timed out draining in-flight skeleton hook callbacks during cleanup");
         }
-        table = nullptr;
+    }
+
+private:
+    static void uninstall_locked() {
+        accepting.store(false, std::memory_order_release);
+        auto** slots = table.load(std::memory_order_acquire);
+        if (!slots) return;
+        if (slots[5] == reinterpret_cast<void*>(&create)) {
+            replace_callback(slots + 5, reinterpret_cast<void*>(&create),
+                             reinterpret_cast<void*>(original_create.load(std::memory_order_acquire)));
+        }
+        if (slots[6] == reinterpret_cast<void*>(&update)) {
+            replace_callback(slots + 6, reinterpret_cast<void*>(&update),
+                             reinterpret_cast<void*>(original_update.load(std::memory_order_acquire)));
+        }
+        table.store(nullptr, std::memory_order_release);
     }
 #endif
 };
@@ -693,18 +967,18 @@ void start_native_hands(vr::IVRDriverContext* context) {
     void* legacy = context->GetGenericInterface("IVRDriverInput_003", &error);
     SkeletonCallbacks<4>::install(current);
     if (legacy && error == vr::VRInitError_None &&
-        *reinterpret_cast<void***>(legacy) != SkeletonCallbacks<4>::table) {
+        *reinterpret_cast<void***>(legacy) != SkeletonCallbacks<4>::table.load(std::memory_order_acquire)) {
         SkeletonCallbacks<3>::install(legacy);
     }
 #endif
 }
 
 void stop_native_hands() {
-    native_hands.stop();
 #if defined(_WIN64) || (defined(__linux__) && defined(__x86_64__))
     SkeletonCallbacks<3>::uninstall();
     SkeletonCallbacks<4>::uninstall();
 #endif
+    native_hands.stop();
 }
 
 class SkeletalHandDevice final : public VirtualDevice {
@@ -726,27 +1000,38 @@ public:
             left_ ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
         props->SetInt32Property(container, vr::Prop_ControllerHandSelectionPriority_Int32, -1);
 
-        std::lock_guard<std::mutex> lock(mutex_);
-        SkeletonBypass bypass;
-        const auto error = input->CreateSkeletonComponent(
-            container, left_ ? "/input/skeleton/left" : "/input/skeleton/right",
-            left_ ? "/skeleton/hand/left" : "/skeleton/hand/right",
-            "/pose/raw", level_, nullptr, 0, &handle_);
-        if (error != vr::VRInputError_None || handle_ == vr::k_ulInvalidInputComponentHandle) {
-            log_fn(nullptr, 2, "CreateSkeletonComponent failed for DangoFBT glove");
-            return vr::VRInitError_Driver_Failed;
+        vr::VRInputComponentHandle_t handle = vr::k_ulInvalidInputComponentHandle;
+        {
+            SkeletonBypass bypass;
+            const auto error = input->CreateSkeletonComponent(
+                container, left_ ? "/input/skeleton/left" : "/input/skeleton/right",
+                left_ ? "/skeleton/hand/left" : "/skeleton/hand/right",
+                "/pose/raw", level_, nullptr, 0, &handle);
+            if (error != vr::VRInputError_None || handle == vr::k_ulInvalidInputComponentHandle) {
+                log_fn(nullptr, 2, "CreateSkeletonComponent failed for DangoFBT glove");
+                return vr::VRInitError_Driver_Failed;
+            }
         }
-        id_ = id;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            id_ = id;
+            handle_ = handle;
+            pending_publish_ = true;
+        }
         if (id < 64) g_own_virtual_mask.fetch_or(1ULL << id, std::memory_order_acq_rel);
-        publish();
         return vr::VRInitError_None;
     }
 
     void Deactivate() override {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (id_ < 64) g_own_virtual_mask.fetch_and(~(1ULL << id_), std::memory_order_acq_rel);
-        id_ = vr::k_unTrackedDeviceIndexInvalid;
-        handle_ = vr::k_ulInvalidInputComponentHandle;
+        vr::TrackedDeviceIndex_t prev = vr::k_unTrackedDeviceIndexInvalid;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            prev = id_;
+            id_ = vr::k_unTrackedDeviceIndexInvalid;
+            handle_ = vr::k_ulInvalidInputComponentHandle;
+            pending_publish_ = false;
+        }
+        if (prev < 64) g_own_virtual_mask.fetch_and(~(1ULL << prev), std::memory_order_acq_rel);
     }
 
     vr::DriverPose_t GetPose() override {
@@ -755,34 +1040,84 @@ public:
     }
 
     void update(const CDriverPose* pose, const CBoneTransform* bones) {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (pose && bones) {
-            pose_ = to_openvr_pose(*pose);
-            copy_hand_bones(bones_, bones);
-        } else {
-            pose_.deviceIsConnected = false;
-            pose_.poseIsValid = false;
-            pose_.result = vr::TrackingResult_Uninitialized;
-        }
-        if (id_ != vr::k_unTrackedDeviceIndexInvalid) publish();
-    }
-
-private:
-    void publish() {
-        if (pose_.deviceIsConnected) {
-            auto* input = vr::VRDriverInput();
-            SkeletonBypass bypass;
-            if (!input || !submit_hand_bones(*input, handle_, bones_)) {
-                if (!failed_) log_fn(nullptr, 2, "UpdateSkeletonComponent failed for DangoFBT glove");
-                failed_ = true;
+        vr::TrackedDeviceIndex_t id = vr::k_unTrackedDeviceIndexInvalid;
+        vr::VRInputComponentHandle_t handle = vr::k_ulInvalidInputComponentHandle;
+        vr::DriverPose_t pose_snapshot{};
+        HandBones bones_snapshot{};
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (pose && bones) {
+                pose_ = to_openvr_pose(*pose);
+                copy_hand_bones(bones_, bones);
+            } else {
                 pose_.deviceIsConnected = false;
                 pose_.poseIsValid = false;
                 pose_.result = vr::TrackingResult_Uninitialized;
+            }
+            id = id_;
+            handle = handle_;
+            if (id != vr::k_unTrackedDeviceIndexInvalid) {
+                pose_snapshot = pose_;
+                bones_snapshot = bones_;
+                pending_publish_ = false;
+            }
+        }
+        if (id != vr::k_unTrackedDeviceIndexInvalid) {
+            publish_snapshot(id, handle, pose_snapshot, bones_snapshot);
+        }
+    }
+
+    void flush_if_activated() {
+        vr::TrackedDeviceIndex_t id = vr::k_unTrackedDeviceIndexInvalid;
+        vr::VRInputComponentHandle_t handle = vr::k_ulInvalidInputComponentHandle;
+        vr::DriverPose_t pose_snapshot{};
+        HandBones bones_snapshot{};
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!pending_publish_ || id_ == vr::k_unTrackedDeviceIndexInvalid) {
+                return;
+            }
+            pending_publish_ = false;
+            id = id_;
+            handle = handle_;
+            pose_snapshot = pose_;
+            bones_snapshot = bones_;
+        }
+        publish_snapshot(id, handle, pose_snapshot, bones_snapshot);
+    }
+
+private:
+    void publish_snapshot(vr::TrackedDeviceIndex_t id, vr::VRInputComponentHandle_t handle,
+                          vr::DriverPose_t pose, const HandBones& bones) {
+        if (pose.deviceIsConnected) {
+            auto* input = vr::VRDriverInput();
+            bool ok = false;
+            if (input) {
+                SkeletonBypass bypass;
+                ok = submit_hand_bones(*input, handle, bones);
+            }
+            if (!ok) {
+                bool log_failure = false;
+                {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    if (!failed_) {
+                        failed_ = true;
+                        log_failure = true;
+                    }
+                    pose_.deviceIsConnected = false;
+                    pose_.poseIsValid = false;
+                    pose_.result = vr::TrackingResult_Uninitialized;
+                }
+                if (log_failure) log_fn(nullptr, 2, "UpdateSkeletonComponent failed for DangoFBT glove");
+                pose.deviceIsConnected = false;
+                pose.poseIsValid = false;
+                pose.result = vr::TrackingResult_Uninitialized;
             } else {
+                std::lock_guard<std::mutex> lock(mutex_);
                 failed_ = false;
             }
         }
-        publish_virtual_pose(id_, pose_);
+        publish_virtual_pose(id, pose);
     }
 
     const bool left_;
@@ -793,6 +1128,7 @@ private:
     vr::DriverPose_t pose_{};
     HandBones bones_{};
     bool failed_ = false;
+    bool pending_publish_ = false;
 };
 
 struct StandaloneHand {
@@ -804,6 +1140,10 @@ struct StandaloneHand {
         if (active) active->update(nullptr, nullptr);
         active = nullptr;
         rejected[0] = rejected[1] = false;
+    }
+
+    void flush_pending() {
+        if (active) active->flush_if_activated();
     }
 
     template <typename Host>
@@ -826,6 +1166,7 @@ struct StandaloneHand {
                 hand.reset();
                 return;
             }
+            hand->flush_if_activated();
         } else {
             hand->update(pose, bones);
         }
@@ -835,11 +1176,19 @@ struct StandaloneHand {
 
 class VirtualTrackerDevice final : public VirtualDevice {
 public:
-    VirtualTrackerDevice(uint8_t body_part, DangoFbtDriverRuntime* runtime, const char* model)
-        : body_part_(body_part), runtime_(runtime), model_(model) {}
+    VirtualTrackerDevice(uint8_t body_part, DangoFbtDriverRuntime* runtime, const char* model,
+                         std::atomic<bool>* pending_replay_hint)
+        : body_part_(body_part),
+          runtime_(runtime),
+          model_(model),
+          pending_replay_hint_(pending_replay_hint) {}
 
     vr::TrackedDeviceIndex_t object_id() const {
         return object_id_.load(std::memory_order_acquire);
+    }
+
+    bool take_pending_activation_replay() {
+        return pending_activation_replay_.exchange(false, std::memory_order_acq_rel);
     }
 
     vr::EVRInitError Activate(uint32_t unObjectId) override {
@@ -855,10 +1204,12 @@ public:
                 props->TrackedDeviceToPropertyContainer(unObjectId);
             props->SetStringProperty(container, vr::Prop_ManufacturerName_String, kManufacturer);
             props->SetStringProperty(container, vr::Prop_ModelNumber_String, kModelNumber);
+            const char* model = nullptr;
             {
                 std::lock_guard<std::mutex> lock(model_mutex_);
-                props->SetStringProperty(container, vr::Prop_RenderModelName_String, model_);
+                model = model_;
             }
+            props->SetStringProperty(container, vr::Prop_RenderModelName_String, model);
 
             bool emulate_vives = false;
             if (auto* settings = vr::VRSettings(); settings != nullptr) {
@@ -874,11 +1225,15 @@ public:
                 emulate_vives ? kViveInputProfile : kInputProfile);
         }
 
-        dangofbt_driver_on_device_activated(runtime_, body_part_);
+        pending_activation_replay_.store(true, std::memory_order_release);
+        if (pending_replay_hint_ != nullptr) {
+            pending_replay_hint_->store(true, std::memory_order_release);
+        }
         return vr::VRInitError_None;
     }
 
     void Deactivate() override {
+        pending_activation_replay_.store(false, std::memory_order_release);
         const auto prev = object_id_.exchange(
             vr::k_unTrackedDeviceIndexInvalid,
             std::memory_order_acq_rel);
@@ -897,14 +1252,17 @@ public:
     }
 
     void set_model(const char* model) {
-        std::lock_guard<std::mutex> lock(model_mutex_);
-        if (model == model_) return;
-        model_ = model;
+        {
+            std::lock_guard<std::mutex> lock(model_mutex_);
+            if (model == model_) return;
+            model_ = model;
+        }
         const auto id = object_id();
         if (id != vr::k_unTrackedDeviceIndexInvalid) {
-            auto* props = vr::VRProperties();
-            props->SetStringProperty(props->TrackedDeviceToPropertyContainer(id),
-                                     vr::Prop_RenderModelName_String, model_);
+            if (auto* props = vr::VRProperties(); props != nullptr) {
+                props->SetStringProperty(props->TrackedDeviceToPropertyContainer(id),
+                                         vr::Prop_RenderModelName_String, model);
+            }
         }
     }
 
@@ -943,6 +1301,8 @@ private:
     DangoFbtDriverRuntime* runtime_;
     std::mutex model_mutex_;
     const char* model_;
+    std::atomic<bool>* pending_replay_hint_ = nullptr;
+    std::atomic<bool> pending_activation_replay_{false};
     std::atomic<vr::TrackedDeviceIndex_t> object_id_{vr::k_unTrackedDeviceIndexInvalid};
     bool battery_initialized_ = false;
     bool last_charging_ = false;
@@ -991,12 +1351,12 @@ public:
         g_managed_mask.store(0, std::memory_order_release);
         g_suppress_native_mask.store(0, std::memory_order_release);
         g_intercept_loss_mask.store(0, std::memory_order_release);
-        while (g_hook_inflight.load(std::memory_order_acquire) > 0) {
-            std::this_thread::yield();
+        if (!drain_atomic_counter(g_hook_inflight, kCleanupDrainTimeoutNs)) {
+            log_fn(nullptr, 2, "Timed out draining in-flight pose hook callbacks during cleanup");
         }
         for (uint32_t i = 0; i < vr::k_unMaxTrackedDeviceCount; ++i) {
-            while (g_native_forward_inflight[i].load(std::memory_order_acquire) > 0) {
-                std::this_thread::yield();
+            if (!drain_atomic_counter(g_native_forward_inflight[i], kCleanupDrainTimeoutNs)) {
+                log_fn(nullptr, 2, "Timed out draining in-flight native pose forwards during cleanup");
             }
             g_device_host[i].store(nullptr, std::memory_order_release);
         }
@@ -1020,6 +1380,7 @@ public:
             controller_containers_ = {};
             models_ = {};
         }
+        has_pending_activation_replays_.store(false, std::memory_order_release);
         g_own_virtual_mask.store(0, std::memory_order_release);
         cached_candidates_.clear();
         feeder_prop_cache_ = {};
@@ -1128,6 +1489,24 @@ public:
                 }
             }
         }
+        if (has_pending_activation_replays_.exchange(false, std::memory_order_acq_rel) &&
+            runtime_ != nullptr) {
+            std::vector<uint8_t> activated_parts;
+            {
+                std::lock_guard<std::mutex> lock(devices_mutex_);
+                for (auto& [part, device] : devices_) {
+                    if (device->take_pending_activation_replay()) {
+                        activated_parts.push_back(part);
+                    }
+                }
+            }
+            for (uint8_t part : activated_parts) {
+                dangofbt_driver_on_device_activated(runtime_, part);
+            }
+        }
+        for (auto& hand : hands_) {
+            hand.flush_pending();
+        }
         if (runtime_ != nullptr) {
             dangofbt_driver_run_frame(runtime_, hmd_ready_ ? 1 : 0);
         }
@@ -1162,7 +1541,8 @@ private:
                 return 1;
             }
             auto dev = std::make_unique<VirtualTrackerDevice>(
-                body_part, self->runtime_, self->models_.for_part(body_part));
+                body_part, self->runtime_, self->models_.for_part(body_part),
+                &self->has_pending_activation_replays_);
             raw_ptr = dev.get();
             self->devices_.emplace(body_part, std::move(dev));
         }
@@ -1180,6 +1560,9 @@ private:
             std::lock_guard<std::mutex> lock(self->devices_mutex_);
             self->devices_.erase(body_part);
             return 0;
+        }
+        if (raw_ptr->take_pending_activation_replay()) {
+            dangofbt_driver_on_device_activated(self->runtime_, body_part);
         }
         return 1;
     }
@@ -1346,10 +1729,9 @@ private:
         const uint64_t newly_suppressed = suppress & ~prev_suppress;
         if (newly_suppressed != 0) {
             for (uint32_t i = 0; i < vr::k_unMaxTrackedDeviceCount; ++i) {
-                if ((newly_suppressed & (1ULL << i)) != 0) {
-                    while (g_native_forward_inflight[i].load(std::memory_order_acquire) > 0) {
-                        std::this_thread::yield();
-                    }
+                if ((newly_suppressed & (1ULL << i)) != 0 &&
+                    !drain_atomic_counter(g_native_forward_inflight[i], kRunFrameDrainTimeoutNs)) {
+                    log_fn(nullptr, 2, "Timed out draining native pose forward on RunFrame");
                 }
             }
         }
@@ -1935,6 +2317,7 @@ private:
     uint64_t last_universe_poll_ns_ = 0;
     uint64_t reference_generation_ = 0;
     std::mutex devices_mutex_;
+    std::atomic<bool> has_pending_activation_replays_{false};
     TrackerModels models_;
     std::unordered_map<uint8_t, std::unique_ptr<VirtualTrackerDevice>> devices_;
     std::array<StandaloneHand, 2> hands_;
@@ -2072,6 +2455,90 @@ extern "C" int adapter_test_mixed_hands() {
 
 extern "C" int adapter_test_feeder_slot_deactivation() {
     return OpenVrProvider::test_feeder_slot_deactivation();
+}
+
+extern "C" int adapter_test_native_hands_reentrancy_and_drain() {
+    // 1. Bounded drain completes immediately for zero and returns false promptly when stuck.
+    std::atomic<int32_t> zero_counter{0};
+    if (!drain_atomic_counter(zero_counter, 1000000ULL)) return 1;
+    std::atomic<int32_t> stuck_counter{1};
+    if (drain_atomic_counter(stuck_counter, 2000000ULL)) return 2;
+
+    // 2. NativeHands never holds its mutex across UpdateSkeletonComponent, allowing reentrant
+    //    route/detach calls from OpenVR without deadlocking and preserving withdrawal ordering.
+    static NativeHands hands;
+    using Callbacks = SkeletonCallbacks<1, hands>;
+    struct Input {
+        int writes = 0;
+        bool withdraw_during_submit = false;
+        bool detach_during_submit = false;
+        vr::PropertyContainerHandle_t detach_target = 10;
+        HandBones last_bones{};
+    } input;
+    Callbacks::original_create = [](void*, vr::PropertyContainerHandle_t, const char*,
+        const char*, const char*, vr::EVRSkeletalTrackingLevel,
+        const vr::VRBoneTransform_t*, uint32_t, vr::VRInputComponentHandle_t* handle) {
+        *handle = 99;
+        return vr::VRInputError_None;
+    };
+    Callbacks::original_update = [](void* ctx, vr::VRInputComponentHandle_t,
+        vr::EVRSkeletalMotionRange, const vr::VRBoneTransform_t* bones, uint32_t count) {
+        if (count != 31) return vr::VRInputError_InvalidParam;
+        auto& out = *static_cast<Input*>(ctx);
+        ++out.writes;
+        std::memcpy(out.last_bones.data(), bones, sizeof(HandBones));
+        if (out.withdraw_during_submit) {
+            out.withdraw_during_submit = false;
+            // Re-entering NativeHands::route inside submit would deadlock if mutex_ were held.
+            hands.route(0, vr::k_ulInvalidPropertyContainer, nullptr, 0);
+        }
+        if (out.detach_during_submit) {
+            out.detach_during_submit = false;
+            hands.detach(out.detach_target);
+        }
+        return vr::VRInputError_None;
+    };
+
+    HandBones native{};
+    for (auto& bone : native) {
+        bone.orientation.w = 1.0f;
+        bone.position.v[0] = 0.02f;
+        bone.position.v[3] = 1.0f;
+    }
+    std::array<CBoneTransform, 31> measured{};
+    std::memcpy(measured.data(), native.data(), sizeof(native));
+    measured[2].orientation_wxyz[0] = 0.8f;
+    measured[2].orientation_wxyz[3] = 0.6f;
+
+    hands.start();
+    vr::VRInputComponentHandle_t handle = 0;
+    if (Callbacks::create(&input, 10, "/input/skeleton/left", "/skeleton/hand/left",
+            "/pose/raw", vr::VRSkeletalTracking_Estimated, nullptr, 0, &handle) !=
+            vr::VRInputError_None || handle != 99) {
+        return 3;
+    }
+
+    // Fast path (no active route): reentrant detach during submit must not deadlock.
+    input.detach_during_submit = true;
+    input.detach_target = 999;
+    if (Callbacks::update(&input, 99, vr::VRSkeletalMotionRange_WithoutController,
+            native.data(), 31) != vr::VRInputError_None) {
+        return 4;
+    }
+
+    // Active route: reentrant withdrawal during mixed submit must not deadlock and must
+    // leave the native unmixed pose as the final write.
+    hands.route(0, 10, measured.data(), 1);
+    input.withdraw_during_submit = true;
+    if (Callbacks::update(&input, 99, vr::VRSkeletalMotionRange_WithoutController,
+            native.data(), 31) != vr::VRInputError_None) {
+        return 5;
+    }
+    if (std::abs(input.last_bones[2].orientation.z) > 0.0001f) {
+        return 6;
+    }
+    hands.stop();
+    return 0;
 }
 
 extern "C" void* adapter_hmd_driver_factory(const char* interface_name, int* return_code) {
