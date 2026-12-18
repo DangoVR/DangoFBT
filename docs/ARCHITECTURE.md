@@ -90,6 +90,8 @@ DangoFBT/
 
 #### Measuring Windows preview performance
 
+The [Windows resource measurements](WINDOWS_PERFORMANCE.md) compare foreground and minimized windows with the 3D preview on and off, using both physical and simulated trackers.
+
 Record the desktop process’s peak working set at the checklist, after opening the skeleton, and after resizing with the skeleton visible. Keep the adapter, scene, locale, scale and cache conditions matched. Check the mesh and radial grid in the window so a software fallback cannot pass as a GPU measurement. Report private commit, GPU allocations and the SteamVR panel process separately.
 
 ### 3.3 Localization & Persistence Compatibility
