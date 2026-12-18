@@ -696,6 +696,8 @@ settings-general-tracker_mechanics-save_mounting_reset-description = Slaat de au
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Automatische liggende yaw-reset
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Lijnt automatisch de horizontale yaw uit met de lengteassen van hoofd en botten wanneer je op je rug of zij ligt.
     Houd je benen gestrekt en kin neutraal bij een reset op je zij.
+settings-ipad-hid-title = SlimeNRF USB HID
+settings-ipad-hid-description = Schakel op een iPad met een M-chip SlimeNRF in via Instellingen → Algemeen → Stuurprogramma’s.
 settings-general-tracker_mechanics-magnetometer_group = Magnetometer · Wifi-trackers
 settings-general-tracker_mechanics-connection_group = Verbinding
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Gebruik de magnetometer op alle IMU-trackers die dit ondersteunen

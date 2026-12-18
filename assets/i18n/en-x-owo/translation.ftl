@@ -701,6 +701,8 @@ settings-general-tracker_mechanics-save_mounting_reset-description = saves the a
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Auto wying yaw weset
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Automaticawwy awign howizontaw yaw using head and bone wongitudinaw axes when wying supine ow on youw side.
     Keep youw wegs stwaight and chin neutwaw when wesetting on youw side~
+settings-ipad-hid-title = SlimeNRF USB HID
+settings-ipad-hid-description = On a physical M-series iPad, enable SlimeNRF in Settings → General → Drivers.
 settings-general-tracker_mechanics-magnetometer_group = Magnetometew · Wi-Fi twackews
 settings-general-tracker_mechanics-connection_group = Connection
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Use magnetometew on aww IMU twackews that suppowt it

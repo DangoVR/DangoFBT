@@ -699,6 +699,8 @@ settings-general-tracker_mechanics-save_mounting_reset-description = שומר א
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = איפוס Yaw אוטומטי בשכיבה
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = מיישר אוטומטית את הסבסוב האופקי באמצעות הצירים האורכיים של הראש והעצמות בשכיבה על הגב או על הצד.
     שמור על רגליים ישרות ועל סנטר ניטרלי בעת איפוס על הצד.
+settings-ipad-hid-title = SlimeNRF USB HID
+settings-ipad-hid-description = ב‑iPad עם שבב מסדרת M, יש להפעיל את SlimeNRF בהגדרות ← כללי ← מנהלי התקנים.
 settings-general-tracker_mechanics-magnetometer_group = מגנטומטר · גששי Wi-Fi
 settings-general-tracker_mechanics-connection_group = חיבור
 settings-general-tracker_mechanics-use_mag_on_all_trackers = השתמש במגנטומטר בכל גששי ה-IMU התומכים בכך

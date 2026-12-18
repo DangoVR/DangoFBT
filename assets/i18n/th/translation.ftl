@@ -694,6 +694,8 @@ settings-general-tracker_mechanics-save_mounting_reset-description = บัน�
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = รีเซ็ตแกนตั้งอัตโนมัติขณะนอน
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = ปรับแนวแกนตั้งในแนวนอนอัตโนมัติโดยใช้แกนยาวของศีรษะและกระดูกเมื่อนอนหงายหรือนอนตะแคง
     กรุณาเหยียดขาตรงและตั้งคางให้อยู่ในแนวปกติขณะรีเซ็ตในท่านอนตะแคง
+settings-ipad-hid-title = SlimeNRF USB HID
+settings-ipad-hid-description = บน iPad ที่ใช้ชิปตระกูล M ให้เปิด SlimeNRF ในการตั้งค่า → ทั่วไป → ไดรเวอร์
 settings-general-tracker_mechanics-magnetometer_group = แมกนีโตมิเตอร์ · แทร็กเกอร์ Wi-Fi
 settings-general-tracker_mechanics-connection_group = การเชื่อมต่อ
 settings-general-tracker_mechanics-use_mag_on_all_trackers = ใช้เซ็นเซอร์สนามแม่เหล็กบนแทร็กเกอร์ที่ IMU รองรับ

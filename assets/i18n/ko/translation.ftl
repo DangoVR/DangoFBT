@@ -695,6 +695,8 @@ settings-general-tracker_mechanics-save_mounting_reset-description = 트래커�
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = 누운 자세 자동 Yaw 정렬
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = 반듯하게 눕거나 옆으로 누웠을 때 머리와 뼈대 장축을 사용해 수평 방향을 자동으로 맞춥니다.
     옆으로 누워 정렬할 때는 다리를 곧게 펴고 턱을 수평으로 유지하세요.
+settings-ipad-hid-title = SlimeNRF USB HID
+settings-ipad-hid-description = M 시리즈 칩이 탑재된 iPad에서는 설정 → 일반 → 드라이버에서 SlimeNRF를 켜세요.
 settings-general-tracker_mechanics-magnetometer_group = 지자기 센서 · Wi-Fi 트래커
 settings-general-tracker_mechanics-connection_group = 연결
 settings-general-tracker_mechanics-use_mag_on_all_trackers = 자력계를 지원하는 모든 IMU 트래커에서 자력계 활성화

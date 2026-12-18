@@ -708,6 +708,8 @@ settings-general-tracker_mechanics-save_mounting_reset-description = Сохра�
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Автосброс курса лёжа
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Автоматически выравнивает горизонтальный курс по продольным осям головы и костей, когда вы лежите на спине или на боку.
     При сбросе на боку держите ноги прямыми, а подбородок — в нейтральном положении.
+settings-ipad-hid-title = SlimeNRF USB HID
+settings-ipad-hid-description = На iPad с чипом серии M включите SlimeNRF в разделе «Настройки» → «Основные» → «Драйверы».
 settings-general-tracker_mechanics-magnetometer_group = Магнитометр · Wi-Fi-трекеры
 settings-general-tracker_mechanics-connection_group = Подключение
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Использовать магнитометр на всех IMU трекерах, которые его поддерживают

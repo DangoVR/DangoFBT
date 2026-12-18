@@ -707,6 +707,8 @@ settings-general-tracker_mechanics-save_mounting_reset-description = Uloží aut
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Automatický horizontální reset vleže
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Automaticky zarovná horizontální vybočení podle podélných os hlavy a kostí, když ležíte na zádech nebo na boku.
     Při resetu na boku mějte nohy natažené a bradu v neutrální poloze.
+settings-ipad-hid-title = SlimeNRF USB HID
+settings-ipad-hid-description = Na iPadu s čipem řady M zapněte SlimeNRF v Nastavení → Obecné → Ovladače.
 settings-general-tracker_mechanics-magnetometer_group = Magnetometr · Wi-Fi trackery
 settings-general-tracker_mechanics-connection_group = Připojení
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Použít magnetometr na všech IMU trackerech, které jej podporují

@@ -731,6 +731,8 @@ settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Auto lying ya
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description =
     Automatically align horizontal yaw using head and bone longitudinal axes when lying supine or on your side.
     Keep your legs straight and chin neutral when resetting on your side.
+settings-ipad-hid-title = SlimeNRF USB HID
+settings-ipad-hid-description = On a physical M-series iPad, enable SlimeNRF in Settings → General → Drivers.
 settings-general-tracker_mechanics-magnetometer_group = Magnetometer
 settings-general-tracker_mechanics-connection_group = Connection
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Enable magnetometers on supported Wi-Fi trackers

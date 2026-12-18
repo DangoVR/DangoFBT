@@ -7,16 +7,22 @@ import { NativeI18n } from "dangofbt-native";
 import { APP_NAME, APP_VERSION } from "../brand";
 import manifest from "../../nsh.json";
 import appIcon from "../../assets/icon.png";
+import ipadIcon from "../../assets/icons/ipados.png";
 import iconIcoUrl from "../../assets/icon.ico?url";
 import iconIcnsUrl from "../../assets/icons/icon.icns?url";
 import iconSvg from "../../assets/icons/icon.svg";
 import icon32 from "../../assets/icons/32x32.png";
 import icon128 from "../../assets/icons/128x128.png";
 
-test("nsh.json declares a 512x512 PNG app icon and bundled desktop icon assets resolve", () => {
+test("nsh.json keeps the desktop icon and supplies the iPad asset catalog with a 1024px icon", () => {
   expect(manifest.name).toBe(APP_NAME);
   expect(manifest.version).toBe(APP_VERSION);
-  expect(manifest.icon).toBe("assets/icon.png");
+  for (const os of ["windows", "macos", "linux", "android", "web"] as const) {
+    expect(manifest.icon[os]).toBe("assets/icon.png");
+  }
+  expect(manifest.icon.ios).toBe("assets/icons/ipados.png");
+  expect(ipadIcon.size).toEqual({ width: 1024, height: 1024 });
+  expect(manifest.ios.infoPlist.UIDeviceFamily).toEqual([2]);
   expect(appIcon.url).toMatch(/\.png$/);
   expect(appIcon.size).toEqual({ width: 512, height: 512 });
   expect(icon32.size).toEqual({ width: 32, height: 32 });

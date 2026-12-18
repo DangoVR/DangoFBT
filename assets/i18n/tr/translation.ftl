@@ -698,6 +698,8 @@ settings-general-tracker_mechanics-save_mounting_reset-description = Yeniden ba�
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Yatarken otomatik yaw sıfırlama
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Sırtüstü veya yan yatarken baş ve kemik uzunlamasına eksenlerini kullanarak yatay sapmayı otomatik hizalar.
     Yan yatarken sıfırlama yaparken bacaklarınızı düz ve çenenizi nötr tutun.
+settings-ipad-hid-title = SlimeNRF USB HID
+settings-ipad-hid-description = M serisi çipli iPad’de Ayarlar → Genel → Sürücüler bölümünde SlimeNRF’yi açın.
 settings-general-tracker_mechanics-magnetometer_group = Manyetometre · Wi-Fi takipçileri
 settings-general-tracker_mechanics-connection_group = Bağlantı
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Destekleyen tüm IMU takipçilerinde manyetometreyi kullan

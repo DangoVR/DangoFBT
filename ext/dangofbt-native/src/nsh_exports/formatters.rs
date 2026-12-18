@@ -4,7 +4,7 @@ use dangofbt_domain::{
     Bone, DongleHardwareMeta, HardwareTrackerId, RoutingOutput, SkeletonProportions,
     TrackerHardwareMeta,
 };
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use dangofbt_host::serial_console::{SerialConsoleSnapshot, SerialPortInfo};
 use dangofbt_host::{
     AutoBonePhase, AutoBoneStatusSnapshot, DiscoveredOfficialConfig, FirmwareJobSnapshot,
@@ -23,7 +23,7 @@ use serde_json::{Map, json};
 
 use super::wire::wire_object;
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn port_json(port: SerialPortInfo) -> JsonValue {
     wire_object([
         ("id", port.id.into()),
@@ -32,7 +32,7 @@ fn port_json(port: SerialPortInfo) -> JsonValue {
     ])
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(super) fn serial_json(snapshot: SerialConsoleSnapshot) -> JsonValue {
     wire_object([
         (

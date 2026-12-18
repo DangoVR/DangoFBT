@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>PreferenceSpecifiers</key>
+    <array>
+        <dict>
+            <key>Type</key>
+            <string>PSGroupSpecifier</string>
+            <key>FooterText</key>
+            <string>On an iPad with an M-series chip, enable SlimeNRF under Drivers, then connect your USB receiver or tracker.</string>
+        </dict>
+        <dict>
+            <key>Type</key>
+            <string>PSTitleValueSpecifier</string>
+            <key>Key</key>
+            <string>SlimeNRFDriverName</string>
+            <key>Title</key>
+            <string>USB HID</string>
+            <key>DefaultValue</key>
+            <string>SlimeNRF</string>
+        </dict>
+    </array>
+</dict>
+</plist>

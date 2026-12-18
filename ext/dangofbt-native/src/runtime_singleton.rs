@@ -8,6 +8,7 @@ use dangofbt_host::{EngineHandle, HostOptions, RunningServer, StartupError};
 use serde::Serialize;
 
 const DEFAULT_UDP_PORT: u16 = 6969;
+const DESKTOP: bool = !cfg!(any(target_os = "android", target_os = "ios"));
 
 /// Structured startup failure surfaced to the native shell UI.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -70,6 +71,8 @@ enum ServerState {
         server: RunningServer,
         #[cfg(target_os = "android")]
         usb_otg: crate::android_platform::AndroidUsbOtgSupervisor,
+        #[cfg(target_os = "ios")]
+        ipad_hid: Option<crate::ios_hid::Worker>,
     },
     Failed(StartupFailure),
     ShuttingDown,
@@ -99,6 +102,12 @@ fn start_state() -> ServerState {
             #[cfg(target_os = "android")]
             let usb_otg = crate::android_platform::AndroidUsbOtgSupervisor::start(&server);
             ServerState::Running {
+                #[cfg(target_os = "ios")]
+                ipad_hid: if env_flag_present("DANGOFBT_DISABLE_HID", "SLIMEVR_DISABLE_HID") {
+                    None
+                } else {
+                    crate::ios_hid::start(&server)
+                },
                 #[cfg(any(windows, target_os = "linux"))]
                 overlay: server
                     .ipc_path()
@@ -177,10 +186,14 @@ pub fn shutdown_runtime() -> Result<(), String> {
         overlay,
         #[cfg(target_os = "android")]
         usb_otg,
+        #[cfg(target_os = "ios")]
+        ipad_hid,
     }) = taken
     {
         #[cfg(any(windows, target_os = "linux"))]
         drop(overlay);
+        #[cfg(target_os = "ios")]
+        drop(ipad_hid);
         #[cfg(target_os = "android")]
         {
             usb_otg.stop();
@@ -261,10 +274,15 @@ fn legacy_config_sources(config_dir: &Path) -> Vec<PathBuf> {
 }
 
 fn start() -> Result<RunningServer, StartupFailure> {
+    #[cfg(all(target_os = "ios", target_abi = "sim"))]
+    let simulated_hid = crate::ios_hid::fixture_enabled();
+    #[cfg(not(all(target_os = "ios", target_abi = "sim")))]
+    let simulated_hid = false;
     let udp_tracker_port = match read_env_pair("DANGOFBT_UDP_PORT", "SLIMEVR_UDP_PORT") {
         Ok(Some((name, port))) => port.parse::<u16>().map_err(|error| {
             StartupFailure::invalid_env(name, format!("invalid {name}: {error}"))
         })?,
+        Ok(None) if simulated_hid => 0,
         Ok(None) => DEFAULT_UDP_PORT,
         Err((name, error)) => {
             return Err(StartupFailure::invalid_env(
@@ -313,11 +331,11 @@ fn start() -> Result<RunningServer, StartupFailure> {
         ),
         solarxr_ws_port,
         solarxr_ws_compat_port,
-        enable_desktop_ipc: !cfg!(target_os = "android") && !disable_ipc,
+        enable_desktop_ipc: DESKTOP && !disable_ipc,
         enable_oscquery: env_flag_present("DANGOFBT_ENABLE_OSCQUERY", "SLIMEVR_ENABLE_OSCQUERY"),
-        enable_hid: !cfg!(target_os = "android")
-            && !env_flag_present("DANGOFBT_DISABLE_HID", "SLIMEVR_DISABLE_HID"),
-        bind_loopback_only: env_flag_present("DANGOFBT_BIND_LOOPBACK", "SLIMEVR_BIND_LOOPBACK"),
+        enable_hid: DESKTOP && !env_flag_present("DANGOFBT_DISABLE_HID", "SLIMEVR_DISABLE_HID"),
+        bind_loopback_only: simulated_hid
+            || env_flag_present("DANGOFBT_BIND_LOOPBACK", "SLIMEVR_BIND_LOOPBACK"),
     };
     RunningServer::start(options).map_err(StartupFailure::from_host_error)
 }
@@ -347,6 +365,16 @@ pub(crate) fn config_dir() -> PathBuf {
             .filter(|dir| !dir.is_empty())
             .map(PathBuf::from)
     };
+    #[cfg(target_os = "ios")]
+    if let Some(home) = nonempty_path("HOME") {
+        let base = home.join("Library/Application Support/dev.dangovr.dangofbt");
+        // Keep synthetic identities out of the normal device catalog.
+        #[cfg(target_abi = "sim")]
+        if crate::ios_hid::fixture_enabled() {
+            return base.join("sim-hid");
+        }
+        return base;
+    }
     let base = if cfg!(windows) {
         nonempty_path("APPDATA")
     } else if cfg!(unix) {

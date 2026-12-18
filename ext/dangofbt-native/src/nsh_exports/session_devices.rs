@@ -7,7 +7,7 @@ use nsh_core::JsonValue;
 use serde_json::{Map, json};
 
 use super::DangoFbtEngineSession;
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use super::formatters::serial_json;
 use super::formatters::{
     dongle_metadata, firmware_job_json, firmware_target_json, tracker_metadata,
@@ -153,7 +153,7 @@ impl DangoFbtEngineSession {
         ))
     }
 
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     fn empty_serial_json() -> JsonValue {
         wire_object([
             ("ports", JsonValue::Array(Vec::new())),
@@ -177,25 +177,25 @@ impl DangoFbtEngineSession {
         selection: Option<String>,
         baud: u32,
     ) -> Result<JsonValue, String> {
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
             self.serial
                 .start(selection.as_deref(), baud)
                 .map(serial_json)
         }
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             let _ = (selection, baud);
-            Err("USB serial console is not supported on Android".into())
+            Err("USB serial console is not supported on this mobile platform".into())
         }
     }
 
     pub(super) fn serial_poll_impl(&mut self) -> JsonValue {
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
             serial_json(self.serial.poll())
         }
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             Self::empty_serial_json()
         }
@@ -206,14 +206,14 @@ impl DangoFbtEngineSession {
         port: String,
         command: String,
     ) -> Result<(), String> {
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
             self.serial.send_command(&port, &command)
         }
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             let _ = (port, command);
-            Err("USB serial console is not supported on Android".into())
+            Err("USB serial console is not supported on this mobile platform".into())
         }
     }
 
@@ -222,23 +222,23 @@ impl DangoFbtEngineSession {
         port: String,
         command: String,
     ) -> Result<(), String> {
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
             self.serial.send_raw_command(&port, &command)
         }
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             let _ = (port, command);
-            Err("USB serial console is not supported on Android".into())
+            Err("USB serial console is not supported on this mobile platform".into())
         }
     }
 
     pub(super) fn serial_disconnect_impl(&mut self) -> JsonValue {
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
             serial_json(self.serial.disconnect())
         }
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             Self::empty_serial_json()
         }
@@ -262,24 +262,24 @@ impl DangoFbtEngineSession {
         ssid: String,
         password: String,
     ) -> Result<(), String> {
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
             self.serial.set_wifi(&port, &ssid, &password)
         }
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             let _ = (port, ssid, password);
-            Err("USB serial provisioning is not supported on Android".into())
+            Err("USB serial provisioning is not supported on this mobile platform".into())
         }
     }
 
     pub(super) fn serial_clear_impl(&self) {
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         self.serial.clear();
     }
 
     pub(super) fn serial_stop_impl(&mut self) {
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         self.serial.stop();
     }
 

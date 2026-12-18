@@ -7,7 +7,7 @@ import {
 } from "./platformCapabilities";
 
 test("getPlatformCapabilities gates desktop-only features on Android", () => {
-  const android = getPlatformCapabilities("android", false);
+  const android = getPlatformCapabilities("android", "phone");
   expect(android.isAndroid).toBe(true);
   expect(android.isMobile).toBe(true);
   expect(android.steamvr).toBe(false);
@@ -35,7 +35,7 @@ test("getPlatformCapabilities gates desktop-only features on Android", () => {
   expect(isDestinationRouteSupported("/checklist", android)).toBe(true);
   expect(defaultHomeLayout(android)).toBe("cards");
 
-  const windows = getPlatformCapabilities("windows", true);
+  const windows = getPlatformCapabilities("windows", "desktop");
   expect(windows.isAndroid).toBe(false);
   expect(windows.isMobile).toBe(false);
   expect(windows.steamvr).toBe(true);
@@ -47,6 +47,21 @@ test("getPlatformCapabilities gates desktop-only features on Android", () => {
   expect(isSettingsRouteSupported("/settings/keybinds", windows)).toBe(true);
   expect(defaultHomeLayout(windows)).toBe("table");
   expect(isSettingsRouteSupported("/settings/serial", windows)).toBe(true);
+});
+
+test("iPad uses mobile features at any width without Android service or desktop routes", () => {
+  const ipad = getPlatformCapabilities("ios", "pad");
+  expect(ipad.isAndroid).toBe(false);
+  expect(ipad.isMobile).toBe(true);
+  expect(ipad.desktopLifecycle).toBe(false);
+  expect(ipad.desktopFileDialogs).toBe(false);
+  expect(isSettingsRouteSupported("/settings/driver", ipad)).toBe(false);
+  expect(isSettingsRouteSupported("/settings/keybinds", ipad)).toBe(false);
+  expect(isSettingsRouteSupported("/settings/serial", ipad)).toBe(false);
+  expect(isDestinationRouteSupported("/firmware-update", ipad)).toBe(false);
+  expect(isSettingsRouteSupported("/settings/osc/vrchat", ipad)).toBe(true);
+  expect(isDestinationRouteSupported("/vr-mode", ipad)).toBe(true);
+  expect(defaultHomeLayout(ipad)).toBe("cards");
 });
 
 test("compact 390x844 mobile viewport renders onboarding, bottom nav, stacked reset strip, and VR mode", async () => {

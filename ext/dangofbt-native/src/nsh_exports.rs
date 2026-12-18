@@ -25,7 +25,7 @@ use std::rc::Rc;
 use std::sync::Mutex;
 
 use dangofbt_domain::Revision;
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use dangofbt_host::serial_console::SerialConsoleManager;
 use dangofbt_host::{DiscordPresenceClient, GamepadPoller};
 use dangofbt_state::ConfigStore;
@@ -69,7 +69,7 @@ pub struct DangoFbtEngineSession {
     pub(super) overview: Rc<RefCell<OverviewListeners>>,
     pub(super) ui: Rc<RefCell<UiState>>,
     pub(super) config: ConfigStore,
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub(super) serial: SerialConsoleManager,
     pub(super) discord: DiscordPresenceClient,
     pub(super) gamepad: Mutex<GamepadPoller>,

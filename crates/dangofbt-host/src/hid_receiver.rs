@@ -225,7 +225,8 @@ pub trait HidDeviceTransport {
     ///
     /// # Errors
     ///
-    /// Returns a transport error if the report cannot be written.
+    /// Return [`io::ErrorKind::Unsupported`] for an input-only HID interface.
+    /// Short writes, disconnects and other transport failures remain errors.
     fn write_report(&mut self, buf: &[u8]) -> io::Result<usize>;
 
     /// USB vendor and product IDs, when available.
@@ -371,7 +372,14 @@ impl HidReceiverLoop {
         mut should_stop: impl FnMut() -> bool,
         session: &mut Option<DecoderSession<'a>>,
     ) -> Result<HidReceiverExit, HidReceiverError> {
-        send_command(device, Command::ServerHello)?;
+        // Older Zephyr receivers stream v2 reports but stall HID SET_REPORT.
+        // Only that explicit rejection permits passive reads. V3 still requires
+        // a successful tracker list request once its first report arrives.
+        let input_only = match send_command(device, Command::ServerHello) {
+            Ok(()) => false,
+            Err(error) if error.kind() == io::ErrorKind::Unsupported => true,
+            Err(error) => return Err(error.into()),
+        };
         let mut buf = [0; HID_REPORT_SIZE];
         let mut empty_reads: u8 = 0;
         let mut events_client = LegacyEventsClient::new();
@@ -430,7 +438,10 @@ impl HidReceiverLoop {
                     send_command(device, Command::SendTrackersList)?;
                 } else {
                     if let Some(serial) = device.serial_number() {
-                        if device.usb_ids() == Some((0x1209, 0x7690)) && !serial.is_empty() {
+                        if !input_only
+                            && device.usb_ids() == Some((0x1209, 0x7690))
+                            && !serial.is_empty()
+                        {
                             firmware = ingress.hid_firmware().register(serial);
                         }
                         ingress.push_lifecycle(IngressEvent::DongleAttached {
@@ -445,7 +456,9 @@ impl HidReceiverLoop {
                             ),
                         })?;
                     }
-                    events_client.start_probe(device, captured_at.0)?;
+                    if !input_only {
+                        events_client.start_probe(device, captured_at.0)?;
+                    }
                 }
             }
             let Some((decoder, ingress)) = session else {
@@ -756,6 +769,67 @@ mod tests {
         runtime.run(device, || step.get() == 6).unwrap();
         assert_eq!(writes.len(), 3);
         assert_eq!(&writes[2][..3], &[0, 0xf0, 3]);
+    }
+
+    #[test]
+    fn input_only_receivers_stream_v2_without_probing_for_events() {
+        struct InputOnly<'a> {
+            reads: &'a std::cell::Cell<u8>,
+            failure: io::ErrorKind,
+            engine: &'a crate::EngineHandle,
+        }
+
+        impl HidDeviceTransport for InputOnly<'_> {
+            fn read_report(
+                &mut self,
+                buf: &mut [u8; HID_REPORT_SIZE],
+                _: Duration,
+            ) -> io::Result<usize> {
+                assert!(!self.engine.supports_hid_firmware("input-only"));
+                buf.fill(254);
+                buf[..8].copy_from_slice(&[255, 4, 1, 2, 3, 4, 5, 6]);
+                self.reads.set(self.reads.get() + 1);
+                Ok(buf.len())
+            }
+
+            fn write_report(&mut self, buf: &[u8]) -> io::Result<usize> {
+                assert_eq!(buf, Command::ServerHello.encode());
+                Err(self.failure.into())
+            }
+
+            fn usb_ids(&self) -> Option<(u16, u16)> {
+                Some((0x1209, 0x7690))
+            }
+
+            fn serial_number(&self) -> Option<&str> {
+                Some("input-only")
+            }
+        }
+
+        let (_dir, server) = test_server("input-only");
+        let engine = server.handle();
+        let runtime = HidReceiverLoop::new(&server);
+        let reads = std::cell::Cell::new(0);
+        let run = |failure| {
+            runtime.run(
+                InputOnly {
+                    reads: &reads,
+                    failure,
+                    engine: &engine,
+                },
+                || reads.get() == 2,
+            )
+        };
+        assert!(matches!(
+            run(io::ErrorKind::BrokenPipe),
+            Err(HidReceiverError::Io(_))
+        ));
+        assert_eq!(reads.get(), 0);
+        assert_eq!(
+            run(io::ErrorKind::Unsupported).unwrap(),
+            HidReceiverExit::Stopped
+        );
+        assert_eq!(reads.get(), 2);
     }
 
     #[test]

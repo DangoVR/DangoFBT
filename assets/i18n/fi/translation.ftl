@@ -699,6 +699,8 @@ settings-general-tracker_mechanics-save_mounting_reset-description = Tallentaa j
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Automaattinen vaakasuunnan nollaus makuulla
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Kohdistaa vaakasuunnan kierron automaattisesti pään ja luiden pituusakseleiden avulla maatessasi selälläsi tai kyljelläsi.
     Pidä jalat suorina ja leuka neutraalina kyljellä nollattaessa.
+settings-ipad-hid-title = SlimeNRF USB HID
+settings-ipad-hid-description = Jos iPadissa on M-sarjan siru, ota SlimeNRF käyttöön kohdassa Asetukset → Yleiset → Ajurit.
 settings-general-tracker_mechanics-magnetometer_group = Magnetometri · Wi-Fi-jäljittimet
 settings-general-tracker_mechanics-connection_group = Yhteys
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Käytä magnetometria kaikissa sitä tukevissa IMU-jäljittimissä

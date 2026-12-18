@@ -699,6 +699,8 @@ settings-general-tracker_mechanics-save_mounting_reset-description = Enregistre 
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Réinitialisation horizontale automatique allongé
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Aligne automatiquement le lacet horizontal à l'aide des axes longitudinaux de la tête et des os lorsque vous êtes allongé sur le dos ou sur le côté.
     Gardez les jambes tendues et le menton neutre lors d'une réinitialisation sur le côté.
+settings-ipad-hid-title = SlimeNRF USB HID
+settings-ipad-hid-description = Sur un iPad avec une puce de série M, activez SlimeNRF dans Réglages → Général → Pilotes.
 settings-general-tracker_mechanics-magnetometer_group = Magnétomètre · Trackers Wi-Fi
 settings-general-tracker_mechanics-connection_group = Connexion
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Utiliser le magnétomètre sur tous les capteurs IMU qui le prennent en charge

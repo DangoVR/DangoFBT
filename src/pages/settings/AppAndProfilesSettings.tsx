@@ -1332,7 +1332,7 @@ export function ChecklistSettings(props: SettingsFormProps) {
     if (!caps.steamvr && (id === CHECKLIST_STEPS.STEAMVR_HANDS_ENABLED || id === CHECKLIST_STEPS.VRCHAT_SETTINGS)) {
       return false;
     }
-    if (caps.isAndroid && id === CHECKLIST_STEPS.NETWORK_PROFILE_PUBLIC) {
+    if (caps.isMobile && id === CHECKLIST_STEPS.NETWORK_PROFILE_PUBLIC) {
       return false;
     }
     return true;

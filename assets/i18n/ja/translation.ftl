@@ -676,6 +676,8 @@ settings-general-tracker_mechanics-save_mounting_reset-description = 再起動�
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = 横臥時の自動ヨーリセット
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = 仰向けや横向きに寝ている際、頭部とボーンの長軸を使って水平方向のヨーを自動的に揃えます。
     横向きでリセットする際は脚をまっすぐ伸ばし、顎を水平に保ってください。
+settings-ipad-hid-title = SlimeNRF USB HID
+settings-ipad-hid-description = M シリーズチップ搭載の iPad では、「設定」→「一般」→「ドライバ」で SlimeNRF をオンにしてください。
 settings-general-tracker_mechanics-magnetometer_group = 地磁気センサー · Wi-Fi トラッカー
 settings-general-tracker_mechanics-connection_group = 接続
 settings-general-tracker_mechanics-use_mag_on_all_trackers = 対応するすべての IMU トラッカーで地磁気センサーを使用

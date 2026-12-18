@@ -696,6 +696,8 @@ settings-general-tracker_mechanics-save_mounting_reset-description = 儲存自�
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = 躺姿自動偏擺重置
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = 偵測到平躺或側躺時，自動改用頭頂與骨骼縱軸的水平方向執行偏擺重置。
     側躺重置時請保持腿部伸直、頭部保持中立。
+settings-ipad-hid-title = SlimeNRF USB HID
+settings-ipad-hid-description = 在搭載 M 系列晶片的 iPad 實機上，前往「設定」→「一般」→「驅動程式」，開啟 SlimeNRF。
 settings-general-tracker_mechanics-magnetometer_group = 磁力計
 settings-general-tracker_mechanics-connection_group = 連線
 settings-general-tracker_mechanics-use_mag_on_all_trackers = 在支援的 Wi-Fi 追蹤器上啟用磁力計

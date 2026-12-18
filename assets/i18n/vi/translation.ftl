@@ -695,6 +695,8 @@ settings-general-tracker_mechanics-save_mounting_reset-description = Lưu thiế
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Tự động đặt lại hướng ngang khi nằm
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Tự động căn chỉnh góc xoay ngang bằng trục dọc của đầu và xương khi nằm ngửa hoặc nằm nghiêng.
     Giữ chân duỗi thẳng và cằm tự nhiên khi đặt lại ở tư thế nằm nghiêng.
+settings-ipad-hid-title = SlimeNRF USB HID
+settings-ipad-hid-description = Trên iPad dùng chip dòng M, hãy bật SlimeNRF trong Cài đặt → Cài đặt chung → Trình điều khiển.
 settings-general-tracker_mechanics-magnetometer_group = Từ kế · Bộ theo dõi Wi-Fi
 settings-general-tracker_mechanics-connection_group = Kết nối
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Dùng từ kế trên tất cả bộ theo dõi IMU hỗ trợ

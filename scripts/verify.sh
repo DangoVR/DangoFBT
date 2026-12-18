@@ -50,6 +50,16 @@ cargo test -p dangofbt-host --features hid,serial
 step "cargo test ext/dangofbt-native"
 cargo test --manifest-path ext/dangofbt-native/Cargo.toml
 
+if [[ $(uname -s) == Darwin ]]; then
+  step "SlimeNRF DriverKit user-client protocol"
+  (
+    test_dir="$(mktemp -d "${TMPDIR:-/tmp}/dangofbt-hid.XXXXXX")"
+    trap 'rm -rf "$test_dir"' EXIT
+    xcrun clang++ -std=c++20 -Wall -Wextra -Werror ios/tests/ProtocolTests.cpp -o "$test_dir/protocol"
+    "$test_dir/protocol"
+  )
+fi
+
 if command -v python3 > /dev/null; then
   step "boundary checks (scripts/check_boundaries.py)"
   python3 -m unittest scripts/test_check_boundaries.py
