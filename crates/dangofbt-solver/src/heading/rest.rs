@@ -217,9 +217,12 @@ impl RestDetector {
             bone,
             Bone::UpperChest | Bone::LowerChest | Bone::UpperWaist | Bone::LowerWaist
         );
-        let lying_rest =
-            lying && (torso || matches!(bone, Bone::LeftUpperLeg | Bone::RightUpperLeg));
-        let breathing = torso || lying_rest;
+        let lying_leg = lying && super::LEG_BONES.contains(&bone);
+        let lying_rest = (lying && torso) || lying_leg;
+        // Only hardware-confirmed rest permits the wider tilt band below the knee.
+        let breathing = torso
+            || (lying_leg
+                && (firmware_resting || matches!(bone, Bone::LeftUpperLeg | Bone::RightUpperLeg)));
 
         let head_turn = if lying_rest {
             self.head_turn(at, base_world, reliable_head)
@@ -372,7 +375,8 @@ impl RestDetector {
             bone,
             Bone::LeftUpperLeg | Bone::RightUpperLeg | Bone::LeftLowerLeg | Bone::RightLowerLeg
         ) && matrix[1][1].abs() < super::LEG_HORIZONTAL_MAX_UP_Y;
-        let smooth = lying_rest || horizontal_leg;
+        let smooth =
+            horizontal_leg || (lying && breathing) || (lying_leg && reliable_head.is_some());
         if self.pending_absorb_rad.abs() > REST_MAX_RESIDUAL_RAD {
             self.exit_resting(at, raw, false);
             return 0.0;
@@ -765,6 +769,47 @@ mod tests {
                 !rig.detector.is_resting(),
                 "head-supported turn stayed locked"
             );
+        }
+    }
+
+    #[test]
+    fn repeated_slow_turns_and_returns_do_not_pull_lying_legs_in_or_out() {
+        for bone in super::super::LEG_BONES {
+            for direction in [-1.0, 1.0] {
+                let mut rig = Rig::new(bone, true);
+                rig.warm(1000, true);
+                for second in 1_u64..=180 {
+                    let phase = second % 30;
+                    let turn = direction * 0.5 * phase.saturating_sub(4).min(16) as f32;
+                    let yaw = if phase < 21 { turn } else { 0.0 };
+                    rig.firmware_moving = phase == 21;
+                    rig.observe(2000 + second * 1000, yaw, 0.0, None, Some(yaw));
+                    assert!(rig.delta.to_degrees().abs() < 0.1, "{bone:?} at {second}s");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn six_hours_of_opposite_drift_preserve_both_straight_and_deliberately_crossed_legs() {
+        for bone in super::super::LEG_BONES {
+            for direction in [-1.0, 1.0] {
+                let mut rig = Rig::new(bone, true);
+                for second in 0..=21_600 {
+                    rig.firmware_moving = second == 10_800;
+                    rig.firmware_resting = !rig.firmware_moving;
+                    let pose = if second < 10_800 {
+                        0.0
+                    } else {
+                        -15.0 * direction
+                    };
+                    let tilt = [0.0, 2.1, 0.0, -2.1][second as usize % 4];
+                    let drift = direction * 0.05 * second as f32 / 60.0;
+                    rig.observe(second * 1000, pose + drift, tilt, None, Some(0.0));
+                    let error = drift + rig.delta.to_degrees();
+                    assert!(error.abs() < 0.1, "{bone:?} at {second}s: {error}°");
+                }
+            }
         }
     }
 

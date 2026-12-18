@@ -2212,6 +2212,111 @@ fn firmware_not_rest_persists_beyond_15s_from_both_tracker_and_receiver_snapshot
 }
 
 #[test]
+fn sleeping_hip_preserves_thigh_turns_and_yaw_reset_clears_rest_drift() {
+    let thighs = [Bone::LeftUpperLeg, Bone::RightUpperLeg];
+    let (mut core, mut ring, head, imus) =
+        setup_rig(true, true, &[Bone::Hip, thighs[0], thighs[1]]);
+    let head = head.unwrap();
+    let mut sink = LastPoseSink::default();
+    let bed = 32.0;
+    let supine = |offset: f32| pose_deg(90.0, bed + offset, 0.0);
+    let start = [3.0, -6.0];
+
+    const TURN_START: u64 = 300;
+    const CYCLE: u64 = 600;
+    const DRIFT_START: u64 = TURN_START + 4 * CYCLE;
+    const RESET: u64 = DRIFT_START + 1_000;
+    for tick in 2..=RESET + 250 {
+        let at = tick * 20;
+        if tick < 100 {
+            admit(
+                &mut ring,
+                at,
+                sample_rot(imus[0].1, at, supine(0.0), Some(Vector::ZERO)),
+            );
+        } else if tick == 100 {
+            admit(
+                &mut ring,
+                at,
+                WorldInput::Ingress(IngressEvent::WakeOnMotion {
+                    channel: imus[0].1,
+                    captured_at: CaptureTime(ms(at)),
+                    deadline: Some(ms(at + 2_500)),
+                }),
+            );
+        }
+
+        // Alternate thighs: 0.5 deg/s with the head, a quick return, then rest.
+        let elapsed = tick.saturating_sub(TURN_START);
+        let side = (elapsed / CYCLE % 2) as usize;
+        let phase = elapsed % CYCLE;
+        let turn = [1.0, -1.0][side]
+            * match phase {
+                _ if tick >= DRIFT_START => 0.0,
+                0..=400 => phase as f32 * 0.01,
+                401..420 => (420 - phase) as f32 * 0.2,
+                _ => 0.0,
+            };
+        admit(
+            &mut ring,
+            at,
+            sample_hmd(head, at, supine(turn), Point::new(0.0, 0.7, 0.0)),
+        );
+        let drift = tick.clamp(DRIFT_START, RESET) - DRIFT_START;
+        let drift_deg = drift as f32 * 0.003;
+        let mut physical = start;
+        physical[side] += turn;
+        for (i, bias) in [drift_deg, -drift_deg].into_iter().enumerate() {
+            let raw = supine(physical[i] + bias);
+            admit(
+                &mut ring,
+                at,
+                sample_rot(imus[i + 1].1, at, raw, Some(Vector::ZERO)),
+            );
+        }
+        if tick == RESET {
+            admit(&mut ring, at, command(300, Command::Reset(ResetKind::Yaw)));
+        }
+        core.advance(ring.seal(ms(at)), &mut sink);
+
+        if tick == TURN_START || tick == RESET - 1 {
+            let overview = core.project_overview();
+            let row = |bone| {
+                overview
+                    .trackers
+                    .iter()
+                    .find(|r| r.assigned_bone == Some(bone))
+                    .unwrap()
+            };
+            assert_eq!(
+                row(Bone::Hip).status,
+                TrackerStatus::Active(ActiveStatus::Sleeping)
+            );
+            if tick == RESET - 1 {
+                for (bone, sign) in thighs.into_iter().zip([-1.0, 1.0]) {
+                    let yaw = row(bone).continuous_calibration_yaw_deg.unwrap();
+                    assert!(sign * yaw > 1.5, "{bone:?} rest correction was {yaw} deg");
+                }
+            }
+        }
+        let expected = if (TURN_START..DRIFT_START).contains(&tick) && matches!(phase, 400 | 599) {
+            physical
+        } else if tick >= RESET + 100 {
+            [0.0; 2]
+        } else {
+            continue;
+        };
+        for (bone, offset) in thighs.into_iter().zip(expected) {
+            let up = sink.last.as_ref().unwrap().bones[bone.index()]
+                .rotation
+                .rotate_vector(Vector::Y);
+            let error = signed_angle_diff_deg(up.0[0].atan2(up.0[2]), (bed + offset).to_radians());
+            assert!(error.abs() < 1.0, "{bone:?} at {at} ms: {error} deg");
+        }
+    }
+}
+
+#[test]
 fn supine_yaw_reset_centres_both_feet_once_and_releases_on_standing() {
     let bones = [
         Bone::Hip,

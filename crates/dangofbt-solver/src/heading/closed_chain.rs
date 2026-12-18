@@ -1,7 +1,7 @@
-use dangofbt_domain::{Bone, Point, SkeletonProportions, Vector, WorldSpace};
+use dangofbt_domain::{ActiveStatus, Bone, Point, SkeletonProportions, Vector, WorldSpace};
 
-use super::Orientation;
 use super::filter::HeadingFilter;
+use super::{HeadingTrackerSnapshot, Orientation};
 
 const MIN_HEAD_DISPLACEMENT_M: f64 = 0.12;
 const PEAK_EMIT_DISPLACEMENT_M: f64 = 0.20;
@@ -92,10 +92,11 @@ impl ClosedChainManager {
         bone_slots: &[Option<usize>; dangofbt_domain::BONE_COUNT],
         obs_fresh: &[bool; dangofbt_domain::BONE_COUNT],
         resting_bones: &[bool; dangofbt_domain::BONE_COUNT],
+        lying: bool,
         filter: &HeadingFilter,
     ) -> [Option<f32>; dangofbt_domain::BONE_COUNT] {
         let mut errors_m = [None; dangofbt_domain::BONE_COUNT];
-        if !(dt_s > 0.0 && dt_s <= MAX_BASELINE_DT_S) {
+        if lying || !(dt_s > 0.0 && dt_s <= MAX_BASELINE_DT_S) {
             self.reset_all();
             return errors_m;
         }
@@ -103,10 +104,6 @@ impl ClosedChainManager {
             self.reset_all();
             return errors_m;
         };
-        if is_torso_lying(base_rots, obs_fresh) {
-            self.reset_all();
-            return errors_m;
-        }
 
         let head_q = head_rot.xyzw().map(f64::from);
         let head_omega = self
@@ -246,6 +243,7 @@ fn eval_chain_xz(
 pub(super) fn is_torso_lying(
     base_rots: &[Option<Orientation>; dangofbt_domain::BONE_COUNT],
     obs_fresh: &[bool; dangofbt_domain::BONE_COUNT],
+    snap_by_bone: &[Option<&HeadingTrackerSnapshot>; dangofbt_domain::BONE_COUNT],
 ) -> bool {
     const TORSO: [Bone; 5] = [
         Bone::UpperChest,
@@ -254,12 +252,16 @@ pub(super) fn is_torso_lying(
         Bone::LowerWaist,
         Bone::Hip,
     ];
+    let has_fresh = TORSO.iter().any(|bone| obs_fresh[bone.index()]);
     let mut saw_torso = false;
     for bone in TORSO {
         let idx = bone.index();
-        if obs_fresh[idx]
-            && let Some(rot) = base_rots[idx]
-        {
+        let selected = if has_fresh {
+            obs_fresh[idx]
+        } else {
+            snap_by_bone[idx].is_some_and(|snap| snap.status == ActiveStatus::Sleeping)
+        };
+        if selected && let Some(rot) = base_rots[idx] {
             saw_torso = true;
             if rot.to_mat3()[1][1].abs() >= TORSO_LYING_MAX_UP_Y {
                 return false;
@@ -452,6 +454,7 @@ mod tests {
         slots: [Option<usize>; dangofbt_domain::BONE_COUNT],
         fresh: [bool; dangofbt_domain::BONE_COUNT],
         resting: [bool; dangofbt_domain::BONE_COUNT],
+        lying: bool,
     }
 
     impl Fixture {
@@ -471,6 +474,7 @@ mod tests {
                 slots,
                 fresh: [true; dangofbt_domain::BONE_COUNT],
                 resting,
+                lying: false,
             }
         }
 
@@ -498,6 +502,7 @@ mod tests {
                 &self.slots,
                 &self.fresh,
                 &self.resting,
+                self.lying,
                 &self.filter,
             )
         }
@@ -546,10 +551,10 @@ mod tests {
                     fixture.resting[Bone::Hip.index()] = false;
                     fixture.step(head, tilted)
                 }
-                _ => fixture.step(
-                    head,
-                    Orientation::from_euler_yxz(90.0_f32.to_radians(), 0.0, 0.0),
-                ),
+                _ => {
+                    fixture.lying = true;
+                    fixture.step(head, tilted)
+                }
             };
             assert!(
                 errors.iter().all(Option::is_none),
@@ -557,6 +562,7 @@ mod tests {
             );
             fixture.resting[Bone::Hip.index()] = true;
             fixture.dt_s = 0.02;
+            fixture.lying = false;
             assert!(
                 fixture.step(head, tilted).iter().all(Option::is_none),
                 "{interruption} must discard the old displacement baseline"
