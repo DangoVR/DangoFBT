@@ -13,9 +13,21 @@ license = "MIT OR Apache-2.0"
 windows-desktop = ["dep:nsh-base", "dep:nsh-windows-app"]
 
 [profile.release]
+opt-level = "z"
 lto = "fat"
 codegen-units = 1
 strip = true
+
+# Keep the tracker, solver and frame paths optimized for throughput.
+[profile.release.package]
+dangofbt-domain.opt-level = 3
+dangofbt-solver.opt-level = 3
+dangofbt-engine.opt-level = 3
+dangofbt-protocol.opt-level = 3
+dangofbt-host.opt-level = 3
+dangofbt-viewport.opt-level = 3
+dangofbt-overlay.opt-level = 3
+nsh-overlay.opt-level = 3
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
@@ -34,6 +46,7 @@ dangofbt-solver = { path = "../../crates/dangofbt-solver" }
 dangofbt-state = { path = "../../crates/dangofbt-state" }
 dangofbt-host = { path = "../../crates/dangofbt-host" }
 dangofbt-viewport = { path = "../../crates/dangofbt-viewport", features = ["gpu"] }
+flate2 = "1"
 # Match the registry crates linked by the release CLI's generated runner.
 nsh-core = "=0.10.0"
 serde = { version = "1", features = ["derive"] }
@@ -52,7 +65,7 @@ rustix = { version = "1", features = ["fs"] }
 [target.'cfg(target_os = "windows")'.dependencies]
 nsh-base = { version = "=0.10.0", default-features = false, optional = true }
 nsh-windows-app = { version = "=0.10.0", default-features = false, optional = true, features = [
-    "js", "shader", "webview", "svg", "net", "media", "webp",
+    "js", "svg", "media", "webp",
 ] }
 nsh-platform-windows = { version = "=0.10.0", default-features = false }
 windows = { version = "0.62", default-features = false, features = [
@@ -72,6 +85,9 @@ windows = { version = "0.62", default-features = false, features = [
 log = "0.4"
 ndk-context = "0.1"
 nsh_platform_android = { package = "nsh-platform-android", version = "=0.10.0", default-features = false }
+
+[build-dependencies]
+flate2 = "1"
 
 [target.'cfg(windows)'.build-dependencies]
 dangofbt-viewport = { path = "../../crates/dangofbt-viewport" }

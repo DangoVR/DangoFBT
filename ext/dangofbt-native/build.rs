@@ -1,6 +1,7 @@
 use std::env;
 use std::fmt::Write as _;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -218,16 +219,26 @@ fn main() {
     }
     locales.sort_unstable();
 
-    let mut out = String::from("pub(crate) const EMBEDDED_I18N_CATALOGS: &[(&str, &str)] = &[\n");
+    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
+    let mut out = String::from("const EMBEDDED_I18N_CATALOGS: &[(&str, EmbeddedSource)] = &[\n");
     for locale in &locales {
+        let source = fs::read_to_string(i18n_root.join(locale).join("translation.ftl"))
+            .unwrap_or_else(|err| panic!("read {locale}/translation.ftl: {err}"));
+        let filename = format!("{locale}.ftl.deflate");
+        let file = fs::File::create(out_dir.join(&filename)).expect("create compressed catalog");
+        let mut encoder = flate2::write::DeflateEncoder::new(file, flate2::Compression::fast());
+        encoder
+            .write_all(source.as_bytes())
+            .expect("compress catalog");
+        encoder.finish().expect("finish compressed catalog");
         let _ = writeln!(
             out,
-            "    ({locale:?}, include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../assets/i18n/{locale}/translation.ftl\"))),"
+            "    ({locale:?}, EmbeddedSource {{ deflated: include_bytes!({filename:?}), len: {} }}),",
+            source.len()
         );
     }
     out.push_str("];\n");
 
-    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     #[cfg(windows)]
     if env::var_os("CARGO_CFG_WINDOWS").is_some() {
         windows_shaders::build(&out_dir);

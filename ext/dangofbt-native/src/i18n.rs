@@ -8,7 +8,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs;
-use std::io;
+use std::io::{self, Read as _};
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -138,11 +138,27 @@ fn append_line(pattern: &mut String, text: &str, blank_lines: usize) {
     pattern.push_str(text);
 }
 
+#[derive(Debug, Clone, Copy)]
+struct EmbeddedSource {
+    deflated: &'static [u8],
+    len: usize,
+}
+
+impl EmbeddedSource {
+    fn decode(self) -> String {
+        let mut source = String::with_capacity(self.len + 1);
+        flate2::bufread::DeflateDecoder::new(self.deflated)
+            .read_to_string(&mut source)
+            .expect("valid embedded UTF-8 catalog");
+        source
+    }
+}
+
 #[derive(Debug, Clone)]
 enum Catalog {
     Parsed(Patterns),
     Embedded {
-        source: &'static str,
+        source: EmbeddedSource,
         patterns: OnceLock<Patterns>,
     },
 }
@@ -262,7 +278,7 @@ impl FluentI18n {
             let patterns = match catalog {
                 Catalog::Parsed(patterns) => patterns,
                 Catalog::Embedded { source, patterns } => {
-                    patterns.get_or_init(|| FluentCatalog::parse_patterns(source))
+                    patterns.get_or_init(|| FluentCatalog::parse_patterns(&source.decode()))
                 }
             };
             Some((patterns.get(key)?.as_str(), locale.as_str()))
@@ -966,11 +982,9 @@ example = { $amount ->
 
     #[test]
     fn all_embedded_locales_cover_all_english_message_keys() {
-        let (_, en_source) = EMBEDDED_I18N_CATALOGS
-            .iter()
-            .find(|(locale, _)| *locale == "en")
-            .expect("en catalog embedded");
-        let en_catalog = FluentCatalog::parse("en", en_source);
+        let root = Path::new(ROOT);
+        assert_eq!(embedded_locales(), available_locales(root));
+        let en_catalog = FluentCatalog::parse("en", EN);
         let en_message_keys: Vec<&str> = en_catalog
             .patterns
             .keys()
@@ -979,11 +993,14 @@ example = { $amount ->
             .collect();
         assert!(!en_message_keys.is_empty());
 
-        for (locale, source) in EMBEDDED_I18N_CATALOGS {
+        for (locale, embedded) in EMBEDDED_I18N_CATALOGS {
+            let source = embedded.decode();
+            let original = fs::read_to_string(root.join(locale).join(CATALOG_NAME)).unwrap();
+            assert!(source == original, "{locale} catalog differs from source");
             if *locale == "en" {
                 continue;
             }
-            let catalog = FluentCatalog::parse(locale, source);
+            let catalog = FluentCatalog::parse(locale, &source);
             let missing: Vec<&str> = en_message_keys
                 .iter()
                 .copied()
