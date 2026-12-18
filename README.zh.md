@@ -8,19 +8,24 @@ DangoFBT 将穿戴式追踪器的运动数据解算为全身姿态，输出给 S
 
 ## 为什么选择 DangoFBT
 
-全身追踪软件在游玩期间需要长期与 SteamVR、游戏、头显悬浮面板和推流工具同时运行，任何额外的运行时和后台界面开销都会直接挤占内存、显存与 CPU 余量。DangoFBT 在保持兼容 SlimeVR 追踪器、协议与配置的前提下，将追踪引擎与界面重写为单一原生应用，重点解决以下问题：
+DangoFBT 使用 Rust 与 [Native Shell](https://github.com/longbridge/nsh) 将追踪服务端与界面重写为单个原生应用，无需随游戏一起运行 Java、Electron 或 WebView。
 
-- **无额外运行时依赖（Rust + NSH）：** 追踪解算、设备 I/O、本地化与 3D 渲染全部编译为原生 Rust 代码，配合 [Native Shell](https://github.com/longbridge/nsh) 调用各平台原生视图（Windows Win32/Direct2D、Linux GTK 4、macOS AppKit、Android 原生视图）在同一进程内运行。无需 Java/JVM、无需 Electron/Chromium 浏览器进程树，也不使用 WebView 渲染界面——消除了 JVM 内存与 GC 开销、前后端双进程冗余，以及界面与服务端之间内部 WebSocket/FlatBuffers 序列化开销。若完全不需要界面，可直接运行不依赖 NSH、QuickJS 与 `wgpu` 的无界面服务端 `dangofbt-server`。
-- **更低的内存、显存与 CPU 占用：** 500 Hz 61 骨骼解算器采用零分配管线，结果写入预分配的三槽 Rust `PosePool`，由原生 3D 视口直接读取；骨骼姿态与 250 Hz 原始 IMU 数据流从不跨越 QuickJS。在 Windows 桌面端，3D 预览直接复用窗口现有的 D3D11 设备而无需再建独立 GPU 上下文；安装包将小型 `DangoFBT.exe` 与 `dangofbt_native.dll` 分离以保持未用代码按需分页加载；桌面端与 SteamVR 面板共享同一份 Noto Sans SC UI 字体文件；30 种内置 Fluent 语言包逐语种压缩，首次使用时按需解压与解析。
-- **前台与后台资源行为对比：** VR 玩家在游玩时通常会将追踪软件最小化到系统托盘。DangoFBT 会在窗口隐藏或空闲时自动收紧界面与 GPU 开销，同时保持后台满频追踪：
+- **单进程原生运行**：服务端与界面合一，不依赖 Java 虚拟机或浏览器内核；也提供无界面的 `dangofbt-server`。
+- **500 Hz 追踪，后台接近零开销**：最小化窗口后自动停止 3D 预览渲染，同时继续为 SteamVR、VRChat OSC 和 VMC 满速输出姿态。
+- **开箱兼容并补强体验**：兼容 SlimeVR 追踪器与协议，支持导入 v21/v22 配置，并内置引导式/快速跨步校准、本地 AutoBone、SteamVR 头显内引导及离线动作录制回放。
 
-| 运行状态 | 追踪解算器 | 3D 预览与 GPU | 界面与遥测 | 可选功能 |
-| --- | --- | --- | --- | --- |
-| **前台（活跃追踪）** | 500 Hz 零分配 61 骨骼解算 + 50 Hz 持续校准 | 按需重绘（姿态提交上限 40 Hz）；Windows 复用窗口 D3D11 设备 | 按订阅者增量下发总览状态（默认 10 Hz）及原生降采样 IMU 图表 | 保持已启用的 VR 输出（SteamVR、OSC、VMC）；SteamVR 面板按需运行 |
-| **后台 / 最小化到托盘（活跃追踪）** | 保持完整 500 Hz 追踪，持续输出至 SteamVR、OSC、VMC 与 SolarXR | 卸载 3D 预览并释放预览渲染状态，后台无视口采样唤醒 | 总览桥接检查降频至 1 Hz；非活跃日志页暂停轮询并释放 JS 日志镜像 | 仅保留已启用的输出；隐藏 SteamVR 面板后立即释放其渲染资源 |
-| **空闲（无活跃骨骼输入）** | 解算器从 500 Hz 降频至 10 Hz（`100 ms` 节拍） | 暂停/空闲视图停止采样；Windows SteamVR `GpuView` 空闲 30 秒后回收 GPU 设备 | 状态未变化时不向 TSX 发送增量 | 未启用的功能（如 Discord RPC、BVH 录制）零线程、零管道、零帧缓冲占用 |
+### Windows 内存与资源占用对比
 
-- **兼容现有生态并带来实用追踪改进：** 直接兼容现有 SlimeVR Wi-Fi 与 SlimeNRF HID（`v2`/`v3`）追踪器，支持只读导入 SlimeVR v21（`vrconfig.yml`）与 v22（`global.json`）配置，同时提供 DangoFBT 原生与 SlimeVR 兼容的 IPC/WebSocket 端点；并内置引导式与快速跨步佩戴校准、解剖学分轴关节约束、两段肢体解析 IK、本地 AutoBone、SteamVR 头显内仪表盘与校准引导、随 SteamVR 自动启停，以及离线 `.dangofbt_rec` 动作录制与回放。
+基于 Windows 11、**9 个实体 SlimeNRF 追踪器在线**实测（DangoFBT 对比 SlimeVR Server 22.0.0-rc.6，内存为私有常驻内存；完整三组负载、GPU/显存详情与测试条件见 [docs/WINDOWS_PERFORMANCE.md](docs/WINDOWS_PERFORMANCE.md)）：
+
+| 窗口状态 | DangoFBT | SlimeVR Server |
+| --- | ---: | ---: |
+| **前台（开启 3D 预览）** | **51.5 MiB** 内存 · 0.87% CPU | 569.1 MiB 内存 · 1.50% CPU |
+| **前台（关闭 3D 预览）** | **45.0 MiB** 内存 · 0.66% CPU | 563.6 MiB 内存 · 1.05% CPU |
+| **最小化（持续追踪）** | **15.7 MiB** 内存 · 0.14% CPU · 19.6 MiB 显存 | 492.1 MiB 内存 · 0.94% CPU · 59.5 MiB 显存 |
+| **最小化（关闭 3D 预览）** | **14.4 MiB** 内存 · 0.19% CPU · 11.1 MiB 显存 | 479.7 MiB 内存 · 0.48% CPU · 60.4 MiB 显存 |
+
+在 10 个追踪器 100 Hz 持续运动测试中，DangoFBT 前台内存为 **58.5 MiB**（对比 **583.5 MiB**），最小化后为 **19.6 MiB**（对比 **498.8 MiB**）。前台开启 3D 预览时 GPU 与显存占用高于 SlimeVR Server，最小化后即降至 0% GPU 与 19.6 MiB 显存。
 
 ## AI 声明
 
@@ -115,6 +120,7 @@ cargo run -p dangofbt-host --bin dangofbt-server
 - [子系统与功能索引](docs/COMPLETED_FEATURES.md)：各子系统支持范围、平台限制与源码位置（英文）。
 - [开发指南](AGENTS.md)：工作区规范、协议兼容要求与验证指令（英文）。
 - [架构文档](docs/ARCHITECTURE.md)：时钟域、500 Hz 解算器、61 骨骼模型与持久化机制；首次启动时会将已有的 `slimevr-rust` 配置只读复制到 `dangofbt`（英文）。
+- [Windows 资源占用实测](docs/WINDOWS_PERFORMANCE.md)：与 SlimeVR Server 在前台与最小化状态下的内存、CPU、GPU 与显存对比（英文）。
 - [SolarXR RPC 与数据流](docs/SOLARXR_RPC.md)：帧格式、客户端请求与驱动协商（英文）。
 - [关节约束](docs/JOINT_CONSTRAINTS.md) 与 [与 SlimeVR 的差异](docs/UPSTREAM_DIFFERENCES.md)：追踪行为、持续校准与兼容性取舍（英文）。
 - [界面设计规范](DESIGN.md)：布局、主题与动效规范（英文）。

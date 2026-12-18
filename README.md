@@ -8,19 +8,24 @@ DangoFBT turns motion from wearable trackers into a full-body pose for SteamVR, 
 
 ## Why DangoFBT
 
-Full-body tracking software stays running alongside SteamVR, games, overlays and streaming tools, where extra runtimes and background UI work compete directly for RAM, VRAM and CPU headroom. DangoFBT addresses this by rewriting the tracking stack and interface as one native application while keeping compatibility with SlimeVR trackers, protocols and configs:
+DangoFBT rewrites the tracking server and interface as a single native Rust application using [Native Shell](https://github.com/longbridge/nsh), with no Java, Electron or WebView runtime running alongside your games.
 
-- **No extra runtimes (Rust + NSH):** The tracking engine, device I/O, localization and 3D renderer compile to native Rust, paired with [Native Shell](https://github.com/longbridge/nsh) native platform views (Win32/Direct2D on Windows, GTK 4 on Linux, AppKit on macOS and native Android views) inside a single process. There is no Java/JVM runtime, no Electron/Chromium browser process tree and no WebView-based UI layer — avoiding JVM GC overhead, multi-process duplication and internal WebSocket/FlatBuffers hops between UI and server. If you do not need a GUI at all, `dangofbt-server` runs standalone without NSH, QuickJS or `wgpu`.
-- **Lower memory, VRAM and CPU footprint:** The 500 Hz 61-bone solver runs zero-allocation passes into a preallocated three-slot Rust `PosePool` that the native 3D viewport reads directly; bone poses and 250 Hz raw IMU streams never cross QuickJS. On Windows desktop, 3D previews draw onto the window's existing D3D11 device instead of creating a second GPU context, the paired `DangoFBT.exe` + `dangofbt_native.dll` layout keeps unused code demand-paged, the desktop app and SteamVR overlay share one Noto Sans SC UI font file, and the 30 embedded Fluent locales decompress and parse lazily on first use.
-- **Foreground vs. background resource behavior:** VR users typically keep tracking software minimized to the system tray during play. DangoFBT scales down UI and GPU work automatically when hidden or idle while keeping tracking at full rate:
+- **Single native app:** Server and UI run in one process — no bundled JVM or browser engine, plus an optional headless `dangofbt-server` binary.
+- **500 Hz tracking, minimal background load:** Minimizing the window shuts down 3D preview rendering while keeping full-speed tracking for SteamVR, VRChat OSC and VMC.
+- **Drop-in ecosystem support:** Works with SlimeVR trackers and protocols, imports v21/v22 SlimeVR configs, and adds Guided and Quick Step mounting, local AutoBone, in-headset SteamVR calibration and offline motion recordings.
 
-| State | Tracking solver | 3D preview & GPU | UI & telemetry | Optional features |
-| --- | --- | --- | --- | --- |
-| **Foreground (active tracking)** | 500 Hz zero-allocation 61-bone solver + 50 Hz continuous calibration | Demand-driven redraws (up to 40 Hz pose staging); Windows reuses the window's D3D11 device | Subscriber-relative overview deltas (10 Hz default) and native-decimated IMU charts | Active VR outputs (SteamVR, OSC, VMC); SteamVR overlay runs on demand |
-| **Hidden / minimized to tray (active tracking)** | Full 500 Hz tracking continues for SteamVR, OSC, VMC and SolarXR | 3D previews unmount and release preview render state; no background viewport ticks | Overview bridge checks drop to 1 Hz; inactive log views suspend polling and release JS log mirrors | Only enabled outputs stay active; hiding the SteamVR panel releases its render resources |
-| **Idle (no active bone inputs)** | Solver drops from 500 Hz to 10 Hz (`100 ms` grid) | Paused/idle views stop sampling; Windows SteamVR `GpuView` retires idle GPU devices after 30 s | Unchanged snapshots emit no delta to TSX | Disabled features (such as Discord RPC and BVH recording) hold zero threads, pipes or frame buffers |
+### Windows memory and resource comparison
 
-- **Ecosystem compatibility with practical tracking upgrades:** Works with existing SlimeVR Wi-Fi and SlimeNRF HID (`v2`/`v3`) trackers, imports SlimeVR v21 (`vrconfig.yml`) and v22 (`global.json`) profiles read-only, exposes both DangoFBT and SlimeVR-compatible IPC/WebSocket endpoints, and adds Guided and Quick Step mounting, anatomical joint constraints, analytical two-bone limb IK, local AutoBone, in-headset SteamVR dashboard/guidance, Start/Close with SteamVR lifecycle options and offline `.dangofbt_rec` recording and replay.
+Measured on Windows 11 with **9 physical SlimeNRF trackers online** (DangoFBT vs. SlimeVR Server 22.0.0-rc.6, private resident memory; full workloads, GPU/VRAM details and test conditions in [docs/WINDOWS_PERFORMANCE.md](docs/WINDOWS_PERFORMANCE.md)):
+
+| Window state | DangoFBT | SlimeVR Server |
+| --- | ---: | ---: |
+| **Foreground (3D preview on)** | **51.5 MiB** RAM · 0.87% CPU | 569.1 MiB RAM · 1.50% CPU |
+| **Foreground (3D preview off)** | **45.0 MiB** RAM · 0.66% CPU | 563.6 MiB RAM · 1.05% CPU |
+| **Minimized (tracking active)** | **15.7 MiB** RAM · 0.14% CPU · 19.6 MiB VRAM | 492.1 MiB RAM · 0.94% CPU · 59.5 MiB VRAM |
+| **Minimized (3D preview off)** | **14.4 MiB** RAM · 0.19% CPU · 11.1 MiB VRAM | 479.7 MiB RAM · 0.48% CPU · 60.4 MiB VRAM |
+
+Under continuous 100 Hz motion (10 simulated trackers), foreground memory is **58.5 MiB vs. 583.5 MiB** and minimized memory is **19.6 MiB vs. 498.8 MiB**. Keeping the 3D preview open in the foreground uses more GPU and VRAM than SlimeVR Server, dropping to 0% GPU and 19.6 MiB VRAM once minimized.
 
 ## AI Disclaimer
 
@@ -115,6 +120,7 @@ For USB HID and serial devices, add `--features hid,serial` before `--bin`. Pass
 - [Feature index](docs/COMPLETED_FEATURES.md): what each subsystem supports, platform limits and where to find the implementation.
 - [Development guide](AGENTS.md): workspace conventions, compatibility requirements and verification commands.
 - [Architecture](docs/ARCHITECTURE.md): tracking clocks, the 500 Hz solver, the 61-bone skeleton and persistence. On first launch, existing `slimevr-rust` profiles are copied into `dangofbt` without changing the originals.
+- [Windows resource use](docs/WINDOWS_PERFORMANCE.md): foreground and minimized memory, CPU, GPU and VRAM comparisons against SlimeVR Server.
 - [SolarXR RPC and data feeds](docs/SOLARXR_RPC.md): framing, client requests and driver negotiation.
 - [Joint constraints](docs/JOINT_CONSTRAINTS.md) and [differences from SlimeVR](docs/UPSTREAM_DIFFERENCES.md): tracking behavior, continuous calibration and compatibility choices.
 - [Interface design](DESIGN.md): layouts, themes and motion.
