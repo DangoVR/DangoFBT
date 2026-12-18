@@ -22,6 +22,8 @@ try {
     if ($LASTEXITCODE) { throw 'Update the GpuView patch for this NSH revision' }
     git apply --no-index --directory=$root scripts/patches/nsh-windows-font.patch
     if ($LASTEXITCODE) { throw 'Update the file-backed font patch for this NSH revision' }
+    git apply --no-index --directory=$root scripts/patches/nsh-windows-redraw.patch
+    if ($LASTEXITCODE) { throw 'Update the native component redraw patch for this NSH revision' }
     [IO.File]::WriteAllText("$PWD/$config", "paths = [$($paths -join ', ')]")
 } finally {
     Pop-Location

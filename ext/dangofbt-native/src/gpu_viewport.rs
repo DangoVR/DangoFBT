@@ -120,7 +120,7 @@ fn encode(
         *renderer = Some((format, gpu));
     }
     let (_, gpu) = renderer.as_mut().unwrap();
-    scene.refresh(Instant::now(), target);
+    scene.prepare_draw(Instant::now(), target);
     let output = frame.target().clone();
     if let Some(imu) = scene.imu() {
         gpu.encode_imu_to_view(

@@ -51,8 +51,6 @@ impl NativeComponent for Viewport {
             let mut state = self.preview.lock().unwrap();
             state.scene.configure(config);
             state.target = None;
-            drop(state);
-            self.cx.redraw();
         }
     }
 
@@ -99,7 +97,7 @@ impl Viewport {
         let view = gpu.as_mut().unwrap();
         let mut state = self.preview.lock().unwrap();
         if state.target != Some(target) || view.bitmap.is_none() {
-            state.scene.refresh(Instant::now(), target);
+            state.scene.prepare_draw(Instant::now(), target);
             view.update(dc, &state.scene, target)
                 .map_err(|e| e.to_string())?;
             state.target = Some(target);

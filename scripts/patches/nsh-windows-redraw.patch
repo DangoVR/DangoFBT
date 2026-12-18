@@ -1,0 +1,18 @@
+--- a/nsh-platform-windows/src/native.rs
++++ b/nsh-platform-windows/src/native.rs
+@@ -433,10 +433,12 @@
+     /// thread).
+     pub fn redraw(&self) {
+-        let key = self.surface;
++        let (key, id) = (self.surface, self.id);
+         self.ui.invoke(move || {
+-            if let Some(surface) = Surface::by_key(key) {
+-                surface.invalidate();
++            if let Some(surface) = Surface::by_key(key)
++                && let Some(view) = surface.view(id)
++            {
++                view.redraw();
+             }
+         });
+     }
+ }

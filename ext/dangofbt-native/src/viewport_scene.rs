@@ -226,6 +226,19 @@ impl Scene {
         }
     }
 
+    pub(super) fn prepare_draw(&mut self, now: Instant, target: ViewportTargetSpec) {
+        // A hidden surface can deliver the watcher's wake long after its sample.
+        if !self.dirty
+            && let Some(last) = self.last_tick
+            && now.duration_since(last) < FRAME_INTERVAL
+            && let Some(id) = self.generation
+            && self.presenter.target(id) == Some(&target)
+        {
+            return;
+        }
+        self.refresh(now, target);
+    }
+
     pub(crate) fn refresh(&mut self, now: Instant, target: ViewportTargetSpec) -> bool {
         let id = match self.generation {
             Some(id) if self.presenter.target(id) == Some(&target) => id,
@@ -810,6 +823,33 @@ mod tests {
         assert_eq!(scene.cadence(), None);
         scene.refresh(now + 3 * FRAME_INTERVAL, target);
         assert!(!scene.refresh(now + Duration::from_secs(2), target));
+    }
+
+    #[test]
+    fn draw_reuses_only_a_fresh_unchanged_watcher_sample() {
+        let mut scene = Scene::default();
+        scene.configure(r#"{"guideMotion":"Step","guideLoop":true,"guidePlaying":true}"#);
+        let target = preview_target_spec(300.0, 180.0, 1.0).unwrap();
+        let now = Instant::now();
+        assert!(scene.refresh(now, target));
+        let start = *scene.pose();
+        scene.prepare_draw(now + Duration::from_millis(1), target);
+        assert!(scene.pose().visually_matches(&start));
+
+        let next = now + Duration::from_millis(550);
+        assert!(scene.refresh(next, target));
+        let lead = *scene.pose();
+        scene.prepare_draw(next + Duration::from_millis(550), target);
+        assert!(!scene.pose().visually_matches(&lead));
+
+        let next = now + Duration::from_millis(1650);
+        assert!(scene.refresh(next, target));
+        let before = scene.camera().clone();
+        scene.configure(
+            r#"{"guideMotion":"Step","guideLoop":true,"guidePlaying":true,"height":180,"camera":{"orbitX":20}}"#,
+        );
+        scene.prepare_draw(next + Duration::from_millis(1), target);
+        assert_ne!(scene.camera(), &before);
     }
 
     #[test]
