@@ -499,7 +499,7 @@ pub struct CommandTicket {
 }
 
 impl CommandTicket {
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(test, target_os = "linux", windows))]
     pub(crate) fn wait_timeout(self, timeout: Duration) -> Result<Reply, mpsc::RecvTimeoutError> {
         self.reply.recv_timeout(timeout)
     }
