@@ -61,7 +61,7 @@ pub(super) fn connect(
             set: c"/actions/guided",
             aim: c"/actions/guided/in/aim",
             click: c"/actions/guided/in/click",
-            menu: dashboard.then_some(c"/actions/guided/in/menu"),
+            menu: None,
             haptic: Some(c"/actions/guided/out/haptic"),
         }),
     };
@@ -127,15 +127,15 @@ mod tests {
     }
 
     #[test]
-    fn pinned_menu_and_guidance_share_the_same_ray_target() {
+    fn pinning_keeps_the_same_ray_target_when_centering_changes() {
         let placement = Placement {
             pinned: true,
             height_cm: -10,
             ..Placement::default()
         };
-        let menu = geometry(true, placement);
+        let centered = geometry(true, placement);
         let cue = geometry(false, placement);
-        assert_eq!(menu.project(&HEAD, &HEAD), cue.project(&HEAD, &HEAD));
+        assert_eq!(centered.project(&HEAD, &HEAD), cue.project(&HEAD, &HEAD));
     }
 
     #[test]

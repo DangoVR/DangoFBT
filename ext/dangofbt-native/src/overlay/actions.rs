@@ -43,7 +43,7 @@ pub(super) struct Session {
     profile: ProfileEpoch,
     last_reset: Option<ResetFeedbackEvent>,
     expected_feedback: Option<ResetFeedbackKind>,
-    menu: Screen,
+    screen: Screen,
     countdown: Option<Countdown>,
     finish: Option<ResultDwell>,
 }
@@ -57,31 +57,17 @@ impl Session {
             profile: overview.profile_epoch,
             last_reset: overview.last_reset,
             expected_feedback: Some(ResetFeedbackKind::Mounting),
-            menu: Screen::Guidance,
+            screen: Screen::Guidance,
             countdown: None,
             finish: None,
         }
-    }
-
-    pub(super) fn reopen(&mut self, now: Instant) {
-        self.menu = Screen::Guidance;
-        self.countdown = None;
-        self.interact(now);
     }
 
     pub(super) fn cancel_countdown(&mut self) {
         self.countdown = None;
     }
 
-    pub(super) fn profile(&self) -> ProfileEpoch {
-        self.profile
-    }
-
-    pub(super) fn can_reopen(
-        &mut self,
-        engine: &EngineHandle,
-        s: &CalibrationStatusSnapshot,
-    ) -> bool {
+    fn can_retry_save(&mut self, engine: &EngineHandle, s: &CalibrationStatusSnapshot) -> bool {
         let overview = engine.overview_snapshot();
         if overview.profile_epoch != self.profile
             || self.attempt != s.step_attempt_id
@@ -89,25 +75,19 @@ impl Session {
         {
             return false;
         }
-        let pending = self
-            .finish
-            .as_ref()
-            .and_then(|r| r.save_revision)
-            .is_some_and(|revision| revision > overview.durable_revision);
         match self.measurement {
             Some(guidance::Measurement::AutoBone { job, .. }) => {
-                (pending && s.autobone.job_id.is_none())
+                s.autobone.job_id.is_none()
                     || (s.autobone.job_id == Some(job) && s.autobone.phase == AutoBonePhase::Ready)
             }
             Some(guidance::Measurement::Height) => {
-                pending && s.height_status == dangofbt_solver::HeightCalibrationStatus::Done
+                s.height_status == dangofbt_solver::HeightCalibrationStatus::Done
             }
             None => {
                 matches!(
                     s.step_mounting_lifecycle,
                     ResetLifecycle::Done | ResetLifecycle::Failed
-                ) && (pending || !guidance::complete(s))
-                    && self.current(engine, s).is_some()
+                ) && self.current(engine, s).is_some()
             }
         }
     }
@@ -129,7 +109,7 @@ impl Session {
             {
                 return None;
             }
-            if run.running(status) && self.menu == Screen::ActionError {
+            if run.running(status) && self.screen == Screen::ActionError {
                 return Some(Screen::ActionError);
             }
             if run.running(status) {
@@ -164,14 +144,14 @@ impl Session {
                     Screen::Saving
                 });
             }
-            if self.menu == Screen::ActionError {
-                return Some(self.menu);
+            if self.screen == Screen::ActionError {
+                return Some(self.screen);
             }
             if matches!(run, guidance::Measurement::AutoBone { .. })
                 && status.autobone.phase == AutoBonePhase::Ready
             {
-                return Some(match self.menu {
-                    Screen::Review(_, _) => self.menu,
+                return Some(match self.screen {
+                    Screen::Review(_, _) => self.screen,
                     _ => Screen::Review(run, 0),
                 });
             }
@@ -228,12 +208,13 @@ impl Session {
         save: SaveProgress,
         now: Instant,
     ) -> Option<Screen> {
-        if matches!(self.menu, Screen::Guidance | Screen::Error(Action::Cancel))
-            && matches!(
-                status.step_mounting_lifecycle,
-                ResetLifecycle::Idle | ResetLifecycle::Canceled
-            )
-        {
+        if matches!(
+            self.screen,
+            Screen::Guidance | Screen::Error(Action::Cancel)
+        ) && matches!(
+            status.step_mounting_lifecycle,
+            ResetLifecycle::Idle | ResetLifecycle::Canceled
+        ) {
             return None;
         }
         if let Some(pending) = &self.countdown {
@@ -247,9 +228,9 @@ impl Session {
             self.countdown = None;
         }
         if guidance::active(status) {
-            return Some(self.menu);
+            return Some(self.screen);
         }
-        let complete = self.menu == Screen::Guidance && guidance::complete(status);
+        let complete = self.screen == Screen::Guidance && guidance::complete(status);
         let result = self.finish.get_or_insert_with(|| ResultDwell {
             since: now,
             save_revision: if save.enabled && (complete || guidance::has_applied_parts(status)) {
@@ -262,7 +243,7 @@ impl Session {
         if elapsed >= RESULT_DWELL {
             return None;
         }
-        if self.menu == Screen::Guidance
+        if self.screen == Screen::Guidance
             && let Some(target) = result.save_revision
         {
             if save.durable < target && save.failed >= target {
@@ -281,7 +262,7 @@ impl Session {
                 return Some(Screen::Saving);
             }
         }
-        Some(self.menu)
+        Some(self.screen)
     }
 
     pub(super) fn accepts(&self, update: &Update, click: Click) -> bool {
@@ -308,7 +289,7 @@ impl Session {
     }
 
     fn navigate(&mut self, action: Action, now: Instant) -> bool {
-        self.menu = match action {
+        self.screen = match action {
             Action::Details => Screen::Details(0),
             Action::Back => Screen::Guidance,
             Action::Previous | Action::Next => {
@@ -319,7 +300,7 @@ impl Session {
                         page.saturating_sub(1)
                     }
                 };
-                match (self.menu, self.measurement) {
+                match (self.screen, self.measurement) {
                     (Screen::Details(page), _) => Screen::Details(change(page)),
                     (Screen::Review(run, page), _) => Screen::Review(run, change(page)),
                     (_, Some(run)) => Screen::Review(run, change(0)),
@@ -357,7 +338,7 @@ impl Session {
                 }
                 None => CalibrationTarget::Guided(self.attempt),
             };
-            self.menu = Screen::Guidance;
+            self.screen = Screen::Guidance;
             if !apply(
                 engine,
                 Command::SetCalibrationPaused {
@@ -366,12 +347,12 @@ impl Session {
                     paused: action == Action::Pause,
                 },
             ) {
-                self.menu = Screen::ActionError;
+                self.screen = Screen::ActionError;
             }
             return true;
         }
         if click.is_some_and(|click| click.action == Action::RetrySave) {
-            if self.can_reopen(engine, status)
+            if self.can_retry_save(engine, status)
                 && let Some(result) = &mut self.finish
                 && let Some(revision) = result.save_revision
                 && engine.failed_save_revision() >= revision
@@ -405,7 +386,7 @@ impl Session {
                 return click.action != Action::Exit;
             };
             if !apply(engine, command) {
-                self.menu = Screen::ActionError;
+                self.screen = Screen::ActionError;
                 return true;
             }
             if click.action != Action::AutoBoneApply {
@@ -457,7 +438,7 @@ impl Session {
                 _ => return true,
             };
             if let Some(command) = command {
-                self.menu = if apply(engine, command) {
+                self.screen = if apply(engine, command) {
                     Screen::Guidance
                 } else {
                     Screen::ActionError
@@ -468,10 +449,10 @@ impl Session {
             self.interact(now);
             if guidance::active(status) {
                 if !apply(engine, Command::CancelStepMounting) {
-                    self.menu = Screen::Error(Action::Cancel);
+                    self.screen = Screen::Error(Action::Cancel);
                     return true;
                 }
-                self.menu = Screen::Canceled;
+                self.screen = Screen::Canceled;
             }
             if click.action == Action::Exit {
                 return false;
@@ -509,19 +490,19 @@ impl Session {
             _ => unreachable!("only reset buttons start a countdown"),
         };
         if !apply(engine, command) {
-            self.menu = Screen::Error(pending.action);
+            self.screen = Screen::Error(pending.action);
             return true;
         }
         if pending.action != Action::FullReset {
             return false;
         }
         self.expected_feedback = Some(ResetFeedbackKind::Full);
-        self.menu = Screen::ResetDone;
+        self.screen = Screen::ResetDone;
         true
     }
 }
 
-pub(super) fn apply(engine: &EngineHandle, command: Command) -> bool {
+fn apply(engine: &EngineHandle, command: Command) -> bool {
     match engine
         .submit_command(command)
         .and_then(|ticket| ticket.wait_blocking())

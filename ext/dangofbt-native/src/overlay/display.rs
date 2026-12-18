@@ -73,10 +73,6 @@ impl Display {
         }
     }
 
-    pub(super) fn is_open(&self) -> bool {
-        self.setting.is_some()
-    }
-
     pub(super) fn close(&mut self) {
         self.setting = None;
     }

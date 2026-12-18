@@ -53,21 +53,10 @@ pub enum HeightPose {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Surface {
-    Dashboard,
+    Idle,
     #[default]
     Floating,
     Centered,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Menu {
-    pub metrics: Vec<Metric>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Metric {
-    pub label: String,
-    pub value: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,7 +115,6 @@ pub struct Panel<A = String> {
     pub locale: String,
     #[serde(default)]
     pub surface: Surface,
-    pub menu: Option<Menu>,
     pub replay: Option<A>,
     pub cancel_on_blur: Option<A>,
 }
@@ -142,7 +130,6 @@ impl<A> Default for Panel<A> {
             input_hint: String::new(),
             locale: String::new(),
             surface: Surface::default(),
-            menu: None,
             replay: None,
             cancel_on_blur: None,
         }
@@ -171,18 +158,10 @@ pub struct Click<A = String> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum SystemEvent {
-    ToggleMenu,
-    DashboardOpened,
-    DashboardClosed,
-    DashboardTabLeft,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ClientEvent<A = String> {
     Click(Click<A>),
-    System(SystemEvent),
+    Dashboard { dashboard_open: bool },
 }
 
 /// A heartbeat repeats the current revision without requesting a redraw.

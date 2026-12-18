@@ -6,11 +6,6 @@ interface Control {
   label: string;
 }
 
-interface Metric {
-  label: string;
-  value: string;
-}
-
 interface Panel {
   prompt: { title: string; detail: string };
   motion: string | { Height: string } | null;
@@ -18,7 +13,6 @@ interface Panel {
   tools: Control[];
   placement: { opacity_percent: number };
   input_hint: string;
-  menu: { metrics: Metric[] } | null;
 }
 
 const Guide = gpuView("dangofbt/guide", { props: [] });
@@ -44,38 +38,16 @@ function Demonstration(props: { motion: NonNullable<Panel["motion"]> }) {
   );
 }
 
-function Metrics(props: { items: Metric[] }) {
-  return (
-    <View class="absolute left-[42px] right-[42px] top-[117px] h-[103px] flex-row rounded-[11px] bg-primary-foreground">
-      <Each of={props.items} key="index">
-        {(item, index) => (
-          <View class="flex-1 min-w-0 px-[9px] py-[7px]">
-            <If when={index() > 0}>
-              <View class="absolute left-0 top-[18px] bottom-[18px] w-[1px] bg-border" />
-            </If>
-            <Text adjustsFontSizeToFit class="flex-1 text-center text-[17px] font-semibold text-foreground" style={{ textAlignVertical: "center" }}>
-              {item().label}
-            </Text>
-            <Text adjustsFontSizeToFit class="flex-1 text-center text-[27px] font-semibold text-primary" style={{ textAlignVertical: "center", fontVariant: ["tabular-nums"] }}>
-              {item().value}
-            </Text>
-          </View>
-        )}
-      </Each>
-    </View>
-  );
-}
-
-function Controls(props: { items: Control[]; tools: boolean; home: boolean; split: boolean }) {
+function Controls(props: { items: Control[]; tools: boolean; split: boolean }) {
   return (
     <View
       class="absolute flex-row justify-center"
       style={{
         left: props.tools && props.split ? 298 : 42,
         right: props.tools && props.split ? 32 : 42,
-        top: props.tools ? (props.home ? 244 : 20) : (props.home ? 327 : 361),
-        height: props.home ? (props.tools ? 62 : 72) : 51,
-        gap: props.tools ? (props.home ? 14 : 10) : 16,
+        top: props.tools ? 20 : 361,
+        height: 51,
+        gap: props.tools ? 10 : 16,
       }}
     >
       <Each of={props.items} key={(control) => control.action}>
@@ -83,7 +55,6 @@ function Controls(props: { items: Control[]; tools: boolean; home: boolean; spli
           <Button
             label={control().label}
             variant={props.tools ? "tool" : index() === 0 ? "primary" : "secondary"}
-            maxWidth={props.home ? 350 : 228}
             onPress={() => host.post("press", control().action)}
           />
         )}
@@ -93,18 +64,16 @@ function Controls(props: { items: Control[]; tools: boolean; home: boolean; spli
 }
 
 function PanelView(props: { panel: Panel }) {
-  const home = () => props.panel.menu !== null;
   const split = () => props.panel.motion !== null;
   const tools = () => props.panel.tools.length > 0;
   const hint = () => !tools() && !props.panel.buttons.length && props.panel.input_hint;
   const footer = () => props.panel.buttons.length > 0 || !!hint();
-  const expanded = () => home() || split() || tools();
+  const expanded = () => split() || tools();
   const opacity = () => props.panel.placement.opacity_percent / 100;
   const contrast = () => opacity() < 1 ? "rounded-[10px] bg-scrim" : "";
 
   function promptBox() {
-    if (home()) return { left: 42, right: 42, top: 15, height: 92 };
-    if (split() || tools()) {
+    if (expanded()) {
       const top = tools() ? 87 : 34;
       const end = !tools() ? 326 : footer() ? 343 : 406;
       return { left: split() ? 298 : 42, right: split() ? 32 : 42, top, height: end - top };
@@ -141,23 +110,20 @@ function PanelView(props: { panel: Panel }) {
           </Text>
         </View>
       </View>
-      <If when={props.panel.menu}>
-        {(menu) => <Metrics items={menu().metrics} />}
-      </If>
       <View
         desktop={{ windowDrag: true }}
         class="absolute right-[160px]"
         style={{
           left: split() ? 298 : 160,
-          top: home() ? 15 : expanded() ? 87 : 180,
-          height: home() ? 102 : expanded() ? 168 : 140,
+          top: expanded() ? 87 : 180,
+          height: expanded() ? 168 : 140,
         }}
       />
       <If when={tools()}>
-        <Controls items={props.panel.tools} tools={true} home={home()} split={split()} />
+        <Controls items={props.panel.tools} tools={true} split={split()} />
       </If>
       <If when={props.panel.buttons.length > 0}>
-        <Controls items={props.panel.buttons} tools={false} home={home()} split={false} />
+        <Controls items={props.panel.buttons} tools={false} split={false} />
       </If>
       <If when={hint()}>
         <Text

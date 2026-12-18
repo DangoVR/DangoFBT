@@ -1,4 +1,8 @@
-use super::{ClientEvent, Panel, Update, app::App};
+#[cfg_attr(windows, path = "windows.rs")]
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
+mod window;
+
+use super::{Action, Click, Panel, Update, app::App};
 
 use std::io::{self, Read, Write};
 #[cfg(windows)]
@@ -12,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use dangofbt_host::steamvr_status::steamvr_process_pid;
 use dangofbt_host::{EngineHandle, LogLevel, RunningServer};
-use dangofbt_overlay::{EXPIRES, HEARTBEAT};
+use dangofbt_overlay::{ClientEvent, EXPIRES, HEARTBEAT};
 #[cfg(windows)]
 use windows::Win32::{
     Foundation::HANDLE,
@@ -129,6 +133,8 @@ fn supervise(
         for next in updates.try_iter() {
             if next.dashboard != preferences.dashboard {
                 child = None;
+                last = None;
+                message = Message::default();
                 retry_at = Instant::now();
             }
             app.set_features(next.dashboard, next.guide);
@@ -140,6 +146,7 @@ fn supervise(
             child = None;
             session = None;
             last = None;
+            message = Message::default();
             if !stop.load(Ordering::Acquire) {
                 thread::park();
             }
@@ -160,6 +167,8 @@ fn supervise(
             if current != session {
                 app.disconnect();
                 child = None;
+                last = None;
+                message = Message::default();
                 session = current;
                 retry_at = now;
             }
@@ -175,61 +184,47 @@ fn supervise(
                 child = Some(OverlayProcess::spawn(command)?);
                 refresh_at = now;
                 send_at = now;
-                message.update = None;
             }
             let process = child.as_mut().expect("connected overlay");
             if now >= send_at + (EXPIRES - HEARTBEAT) {
                 return Err(io::ErrorKind::TimedOut.into());
             }
-            let status = engine.calibration_status();
-            let fresh = engine.latest_pose_age().is_some_and(|age| age < EXPIRES);
-            process.receive(|event| {
-                match event {
-                    ClientEvent::System(event) => {
-                        if fresh || event != dangofbt_overlay::SystemEvent::DashboardClosed {
-                            app.system(engine, event, now);
-                        } else {
-                            app.disconnect();
-                        }
-                    }
-                    ClientEvent::Click(click) => {
-                        if changed
-                            || !message
-                                .update
-                                .as_ref()
-                                .is_some_and(|u| app.accepts(u, click))
-                        {
-                            return;
-                        }
-                        if let Some(previous) = &last {
-                            app.advance(engine, previous, Some(click), now);
-                        }
-                    }
+            process.receive(|click| {
+                if !changed
+                    && let Some(previous) = &last
+                    && message
+                        .update
+                        .as_ref()
+                        .is_some_and(|u| app.accepts(u, click))
+                {
+                    app.advance(engine, previous, Some(click), now);
+                    changed = true;
                 }
-                changed = true;
             })?;
             if !changed && app.due(now) {
-                if !fresh || !process.partial.is_empty() || stop.load(Ordering::Acquire) {
+                if !process.partial.is_empty()
+                    || stop.load(Ordering::Acquire)
+                    || engine.latest_pose_age().is_none_or(|age| age >= EXPIRES)
+                {
                     app.disconnect();
                 } else {
-                    app.advance(engine, &status, None, now);
+                    app.advance(engine, &engine.calibration_status(), None, now);
                 }
                 changed = true;
             }
-            if changed || now >= refresh_at || last.as_ref() != Some(&status) {
-                let status = if changed {
-                    engine.calibration_status()
-                } else {
-                    status
-                };
-                let (attempt, panel) = app.panel(engine, &status, &preferences.locale, now);
+            if let Some((attempt, panel)) = app.refresh(
+                engine,
+                &preferences.locale,
+                now,
+                &mut last,
+                changed || now >= refresh_at,
+            ) {
                 if !preferences.dashboard && app.standby() {
                     return Ok(());
                 }
                 if message.set(attempt, panel) {
                     send_at = now;
                 }
-                last = Some(status);
                 refresh_at = now
                     + if app.standby() {
                         PROCESS_CHECK
@@ -251,18 +246,18 @@ fn supervise(
             );
             app.disconnect();
             child = None;
+            last = None;
+            message = Message::default();
             retry_at = now + RETRY_DELAY;
             continue;
         }
         if !preferences.dashboard && app.standby() {
             continue;
         }
-        let poll = if app.standby() {
-            Duration::from_millis(100)
-        } else {
-            CLICK_POLL
-        };
-        let wake = send_at.min(probe_at).min(now + poll);
+        let mut wake = send_at.min(probe_at).min(refresh_at);
+        if !app.standby() {
+            wake = wake.min(now + CLICK_POLL);
+        }
         if !stop.load(Ordering::Acquire) {
             thread::park_timeout(wake.saturating_duration_since(Instant::now()));
         }
@@ -302,6 +297,7 @@ impl Message {
 struct OverlayProcess {
     child: Child,
     partial: Vec<u8>,
+    window: Option<window::WindowRestore>,
 }
 
 impl OverlayProcess {
@@ -314,6 +310,7 @@ impl OverlayProcess {
                 .stdout(Stdio::piped())
                 .spawn()?,
             partial: Vec::new(),
+            window: None,
         };
         let stdin = process.child.stdin.as_ref().expect("piped stdin");
         #[cfg(target_os = "linux")]
@@ -340,8 +337,9 @@ impl OverlayProcess {
         Ok(process)
     }
 
-    fn receive(&mut self, mut dispatch: impl FnMut(ClientEvent)) -> io::Result<()> {
+    fn receive(&mut self, mut dispatch: impl FnMut(Click)) -> io::Result<()> {
         let stdout = self.child.stdout.as_mut().expect("piped stdout");
+        let mut dashboard_open = self.window.is_some();
         let mut input = [0; 512];
         loop {
             let len = input.len();
@@ -373,8 +371,12 @@ impl OverlayProcess {
             };
             for &byte in &input[..read] {
                 if byte == b'\n' {
-                    if let Ok(event) = serde_json::from_slice(&self.partial) {
-                        dispatch(event);
+                    match serde_json::from_slice::<ClientEvent<Action>>(&self.partial) {
+                        Ok(ClientEvent::Click(click)) => dispatch(click),
+                        Ok(ClientEvent::Dashboard {
+                            dashboard_open: open,
+                        }) => dashboard_open = open,
+                        Err(_) => {}
                     }
                     self.partial.clear();
                 } else if self.partial.len() < input.len() {
@@ -386,6 +388,10 @@ impl OverlayProcess {
         }
         if let Some(status) = self.child.try_wait()? {
             return Err(io::Error::other(format!("exited with {status}")));
+        }
+        // Coalesce rapid switches and keep the original state across capture retries.
+        if dashboard_open != self.window.is_some() {
+            self.window = dashboard_open.then(window::WindowRestore::open);
         }
         Ok(())
     }
@@ -423,7 +429,6 @@ impl Drop for OverlayProcess {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::overlay::{Action, Click};
     use dangofbt_overlay::Prompt;
 
     #[test]
@@ -552,7 +557,7 @@ mod tests {
         loop {
             let mut event = None;
             child.receive(|e| event = Some(e)).unwrap();
-            if let Some(ClientEvent::Click(click)) = event {
+            if let Some(click) = event {
                 assert_eq!(
                     click,
                     Click {

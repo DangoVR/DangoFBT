@@ -83,6 +83,13 @@ impl Uploader {
         }
     }
 
+    pub(super) fn in_use(&self, submitted: [Option<&ID3D11Texture2D>; 2]) -> bool {
+        self.frames
+            .iter()
+            .flatten()
+            .any(|frame| submitted.contains(&Some(frame)))
+    }
+
     /// # Safety
     /// `rgba` must contain one complete, tightly packed frame at the configured size.
     pub(super) unsafe fn upload(
@@ -183,6 +190,12 @@ mod tests {
                 previous = pixels;
             }
             assert_eq!(readback(&uploader, &tab), original);
+            assert!(uploader.in_use([None, Some(&tab)]));
+            assert!(uploader.in_use([panel.as_ref(), None]));
+            let device = (uploader.device.clone(), uploader.context.clone());
+            let mut other = Uploader::new(device, [3, 2]);
+            let mirror = other.upload(&pixels, [None, None]).unwrap();
+            assert!(!uploader.in_use([None, Some(&mirror)]));
         }
     }
 }

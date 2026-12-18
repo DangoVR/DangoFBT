@@ -1,7 +1,6 @@
 mod actions;
 mod app;
 mod display;
-mod menu;
 mod notifications;
 #[cfg(any(windows, target_os = "linux"))]
 mod supervisor;
@@ -33,36 +32,9 @@ pub(crate) type Button = dangofbt_overlay::Button<Action>;
 pub(crate) type Panel = dangofbt_overlay::Panel<Action>;
 type Click = dangofbt_overlay::Click<Action>;
 type Update = dangofbt_overlay::Update<Action>;
-type ClientEvent = dangofbt_overlay::ClientEvent<Action>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Action {
-    Home,
-    Devices,
-    Assign,
-    SelectBone,
-    SelectBone2,
-    SelectBone3,
-    Unassign,
-    Confirm,
-    Profiles,
-    SelectProfile,
-    Calibrate,
-    Modes,
-    ModeGuided,
-    ModeQuick,
-    ModeClassic,
-    Results,
-    Resets,
-    YawReset,
-    ToggleTracking,
-    Guided,
-    Height,
-    AutoBone,
-    Glove,
-    GloveOpen,
-    GloveFist,
-    Start,
     Pause,
     Resume,
     RetrySave,

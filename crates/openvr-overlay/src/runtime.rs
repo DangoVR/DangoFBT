@@ -89,8 +89,7 @@ struct OverlayTable {
     create_dashboard:
         unsafe extern "system" fn(*const c_char, *const c_char, *mut u64, *mut u64) -> i32,
     dashboard_visible: unsafe extern "system" fn() -> bool,
-    active_dashboard: unsafe extern "system" fn(u64) -> bool,
-    _before_primary: [Slot; 3],
+    _before_primary: [Slot; 4],
     primary_device: unsafe extern "system" fn() -> u32,
 }
 
@@ -132,7 +131,6 @@ const _: () = {
     assert!(offset_of!(OverlayTable, set_from_file) == 63 * size_of::<Slot>());
     assert!(offset_of!(OverlayTable, create_dashboard) == 67 * size_of::<Slot>());
     assert!(offset_of!(OverlayTable, dashboard_visible) == 68 * size_of::<Slot>());
-    assert!(offset_of!(OverlayTable, active_dashboard) == 69 * size_of::<Slot>());
 };
 
 #[cfg(windows)]
@@ -178,6 +176,12 @@ fn check(operation: &str, error: i32) -> Result<(), String> {
         Err(format!(
             "OpenVR {operation} failed (EVROverlayError {error})"
         ))
+    }
+}
+
+fn clear_submission<T>(submitted: &mut Option<T>, clear: impl FnOnce() -> i32) {
+    if submitted.is_some() && clear() == 0 {
+        *submitted = None;
     }
 }
 
@@ -362,11 +366,11 @@ impl Overlay {
         unsafe { ((*self.api).dashboard_visible)() }
     }
 
-    /// Whether this is the selected tab. A selected tab can be hidden with the dashboard.
-    pub fn dashboard_active(&self) -> bool {
-        self.dashboard.as_ref().is_some_and(|dashboard| {
-            // SAFETY: The session owns the main dashboard handle.
-            unsafe { ((*self.api).active_dashboard)(dashboard.main) }
+    /// Float in World can keep the main overlay visible after the dashboard closes.
+    pub fn dashboard_overlay_visible(&self) -> bool {
+        self.dashboard.as_ref().is_some_and(|tab| {
+            // SAFETY: The session owns the table and the main dashboard handle.
+            unsafe { ((*self.api).visible)(tab.main) }
         })
     }
 
@@ -510,29 +514,51 @@ impl Overlay {
         Ok(())
     }
 
-    /// Clear submitted images without unregistering the tab or losing its world anchor.
-    pub fn hide(&mut self) {
-        self.anchor.cancel_drag();
-        // SAFETY: The session owns both handles. Retain each texture until OpenVR releases it.
-        unsafe {
-            let api = &*self.api;
-            if self.shown && (api.hide)(self.handle) == 0 {
-                self.shown = false;
-            }
-            let clear = |handle, submitted: &mut Option<Submitted>| {
-                if submitted.is_some() && (api.clear_texture)(handle) == 0 {
-                    *submitted = None;
+    /// Hide the panel without moving its anchor or clearing the dashboard image.
+    pub fn hide_panel(&mut self) {
+        if self.shown || self.submitted.is_some() {
+            self.anchor.cancel_drag();
+            // SAFETY: The session owns the panel handle and table.
+            unsafe {
+                let api = &*self.api;
+                if self.shown && (api.hide)(self.handle) == 0 {
+                    self.shown = false;
                 }
-            };
-            clear(self.handle, &mut self.submitted);
-            if let Some(tab) = &mut self.dashboard {
-                clear(tab.main, &mut tab.submitted);
+                clear_submission(&mut self.submitted, || (api.clear_texture)(self.handle));
             }
         }
         #[cfg(windows)]
-        {
-            self.uploader = None;
+        self.release_idle_uploader();
+    }
+
+    /// SteamVR owns the tab's visibility. Release only its main image.
+    pub fn clear_dashboard(&mut self) {
+        if let Some(tab) = &mut self.dashboard {
+            // SAFETY: The session owns the main dashboard handle and table.
+            clear_submission(&mut tab.submitted, || unsafe {
+                ((*self.api).clear_texture)(tab.main)
+            });
         }
+        #[cfg(windows)]
+        self.release_idle_uploader();
+    }
+
+    #[cfg(windows)]
+    fn release_idle_uploader(&mut self) {
+        if let Some(uploader) = &self.uploader {
+            let tab = self
+                .dashboard
+                .as_ref()
+                .and_then(|tab| tab.submitted.as_ref());
+            if !uploader.in_use([self.submitted.as_ref(), tab]) {
+                self.uploader = None;
+            }
+        }
+    }
+
+    pub fn hide(&mut self) {
+        self.hide_panel();
+        self.clear_dashboard();
     }
 
     pub fn quit_requested(&self) -> bool {
@@ -562,5 +588,22 @@ impl Drop for Overlay {
             }
             (api.destroy)(self.handle);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::rc::Rc;
+
+    #[test]
+    fn failed_clear_retains_the_texture_only_until_the_next_success() {
+        let mut submitted = Some(Rc::new(()));
+        let texture = Rc::downgrade(submitted.as_ref().unwrap());
+        clear_submission(&mut submitted, || 1);
+        assert!(texture.upgrade().is_some());
+        clear_submission(&mut submitted, || 0);
+        assert!(texture.upgrade().is_none());
+        clear_submission(&mut submitted, || panic!("texture already cleared"));
     }
 }
