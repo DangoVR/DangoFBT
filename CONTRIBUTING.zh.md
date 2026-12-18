@@ -56,15 +56,14 @@ DangoFBT 需要在桌面端和 Android 上与 VR 运行时、游戏和推流软�
 
 ## 本地开发与测试
 
-请先按[从源码构建](README.zh.md#从源码构建)安装前置依赖（Git、Python 3、C/C++ 工具链、遵循 [rust-toolchain.toml](rust-toolchain.toml) 的 rustup 以及固定版本的 NSH v0.10.0 CLI）。
+请先按[从源码构建](README.zh.md#从源码构建)安装前置依赖（Git、Python 3、C/C++ 工具链、遵循 [rust-toolchain.toml](rust-toolchain.toml) 的 rustup 以及固定版本的 NSH v0.10.1 CLI）。
 
 ### 首次环境准备
 
-启用仓库内置 Git hooks（校验 Conventional Commits 标题，并在提交前对暂存文件运行 `rustfmt` 与 `clippy`），并在首次运行 `nsh` 前准备响应式补丁：
+启用仓库内置 Git hooks（校验 Conventional Commits 标题，并在提交前对暂存文件运行 `rustfmt` 与 `clippy`）：
 
 ```sh
 git config core.hooksPath .githooks
-python3 scripts/prepare-nsh-reactivity.py
 ```
 
 本地快速迭代时若需临时跳过 clippy 钩子，可设置 `DANGOFBT_HOOK_SKIP_CLIPPY=1`。

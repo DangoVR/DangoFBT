@@ -616,7 +616,7 @@ test("scaledTypeTokens and applyDangoFbtTheme round scaled font tokens and apply
   applyDangoFbtTheme("dango-dark", { uiScalePercent: 125 });
   expect(token("type-sm")).toBe(18);
   expect(token("type-base")).toBe(20);
-  expect(token("font-sans")).toBe("Noto Sans SC UI");
+  expect(token("font-sans")).toBe(DANGOFBT_FONTS.poppins);
   expect(DANGOFBT_FONTS.poppins).toContain("Noto Sans CJK SC");
   expect(DANGOFBT_FONTS.poppins).toContain("Noto Sans SC UI");
   expect(DANGOFBT_FONTS.poppins).toContain("Segoe UI");
@@ -624,11 +624,11 @@ test("scaledTypeTokens and applyDangoFbtTheme round scaled font tokens and apply
   expect(defaultTheme.cssVars.theme["font-mono"]).toBe("monospace");
   expect(WINDOWS_MONO_STACK).toContain("Cascadia Mono");
   expect(WINDOWS_MONO_STACK).toContain("Consolas");
-  const mono = platform.os === "windows" ? "Cascadia Mono" : "monospace";
+  const mono = platform.os === "windows" ? WINDOWS_MONO_STACK : "monospace";
   expect(token("font-mono")).toBe(mono);
 
   applyDangoFbtTheme("dango-dark", { font: "Lexend" });
-  expect(token("font-sans")).toBe("Lexend");
+  expect(token("font-sans")).toBe(DANGOFBT_FONTS.Lexend);
   expect(token("font-mono")).toBe(mono);
   expect(DANGOFBT_FONTS.Lexend).toContain("Lexend");
   expect(DANGOFBT_FONTS.Lexend).toContain("Noto Sans CJK SC");

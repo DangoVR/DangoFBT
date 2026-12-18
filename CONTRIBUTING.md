@@ -56,15 +56,14 @@ Check [AGENTS.md](AGENTS.md) for the full list. The highest-priority guardrails 
 
 ## Local Development and Testing
 
-Install the prerequisites listed in [Build from source](README.md#build-from-source) (Git, Python 3, C/C++ toolchain, rustup with [rust-toolchain.toml](rust-toolchain.toml), and the pinned NSH v0.10.0 CLI).
+Install the prerequisites listed in [Build from source](README.md#build-from-source) (Git, Python 3, C/C++ toolchain, rustup with [rust-toolchain.toml](rust-toolchain.toml), and the pinned NSH v0.10.1 CLI).
 
 ### One-time setup
 
-Enable the repository Git hooks (Conventional Commit subject validation and staged `rustfmt` / `clippy` checks) and prepare the NSH reactivity patch before your first `nsh` run:
+Enable the repository Git hooks (Conventional Commit subject validation and staged `rustfmt` / `clippy` checks):
 
 ```sh
 git config core.hooksPath .githooks
-python3 scripts/prepare-nsh-reactivity.py
 ```
 
 If you need to skip the clippy hook temporarily during local iteration, set `DANGOFBT_HOOK_SKIP_CLIPPY=1`.

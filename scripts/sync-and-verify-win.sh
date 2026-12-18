@@ -107,8 +107,7 @@ run_ps() {
   " < /dev/null
 }
 
-python3 "$repo_root/scripts/prepare-nsh-reactivity.py"
-rsync -a "$repo_root/target/nsh-reactivity" "$repo_root/target/nsh-reactivity.toml" "$win_mirror/target/"
+rm -rf "$win_mirror/target/nsh-reactivity" "$win_mirror/target/nsh-reactivity.toml"
 
 step "Windows cargo clippy & test (sequential, isolated %TEMP%)"
 run_ps 600 "

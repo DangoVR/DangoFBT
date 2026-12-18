@@ -32,10 +32,6 @@ case "$rustc_path" in
 esac
 step "toolchain: $(rustc --version)"
 
-if [ "$run_nsh" = 1 ]; then
-  python3 scripts/prepare-nsh-reactivity.py
-fi
-
 step "cargo check --workspace --all-targets"
 cargo check --workspace --all-targets
 

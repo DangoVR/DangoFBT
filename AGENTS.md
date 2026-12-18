@@ -6,7 +6,7 @@ If `AGENTS.local.md` exists at the repository root, read it before starting work
 
 Follow [Build from source](README.md#build-from-source) for prerequisites and packaging, and run commands from the repository root. Use the README's NSH CLI version so the generated runner and native extension share one `nsh-core` runtime.
 
-For the tracking server alone, start with `cargo test -p dangofbt-host`. For the app, run `python3 scripts/prepare-nsh-reactivity.py` before the first `nsh run .` or `nsh test .` in a new checkout.
+For the tracking server alone, start with `cargo test -p dangofbt-host`. For the app, run `nsh run .` or `scripts/verify.sh --nsh` from the repository root.
 
 ## Documentation map
 

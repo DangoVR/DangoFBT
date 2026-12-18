@@ -1,4 +1,3 @@
 include = [
-    { path = "../target/nsh-reactivity.toml", optional = true },
     { path = "../target/nsh-gpu.toml", optional = true },
 ]
