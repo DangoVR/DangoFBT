@@ -26,6 +26,12 @@ DangoFBT 将穿戴式追踪器的运动数据解算为全身姿态，输出给 S
 
 本项目在开发过程中重度使用 AI 辅助。我们会尽可能审阅并核查生成的代码，但鉴于 AI 生成的代码量，无法逐行人工验证。项目行为主要通过自动化单元测试与集成测试、离线动作与校准回放、真机硬件测试以及社区用例来验证。如果你无法接受 AI 辅助开发的代码，请勿使用 DangoFBT。如果你是 AI 代理或借助 AI 参与贡献，请先阅读 [AGENTS.md](AGENTS.md) 与 [CONTRIBUTING.zh.md](CONTRIBUTING.zh.md)。
 
+## 固件兼容性
+
+DangoFBT 目前主要测试并支持 [SlimeVR-Tracker-nRF](https://github.com/jitingcn/SlimeVR-Tracker-nRF) 追踪器固件与 [SlimeVR-Tracker-nRF-Receiver](https://github.com/jitingcn/SlimeVR-Tracker-nRF-Receiver) 接收器固件。
+
+对于上游 SlimeVR 当前版本的 ESP 与 nRF 固件，本项目保留尽力而为的兼容性，但不保证未来版本不会做出变更。
+
 ## 连接追踪器
 
 1. **Wi-Fi 追踪器**：将电脑或手机与追踪器连接到同一局域网，放行 UDP `6969`（追踪数据）和 `35903`（设备发现）。**SlimeNRF 追踪器**：直接插入 USB 接收器，DangoFBT 支持 HID v2 与 v3（`1209:7690` 与 `1209:7692`）。

@@ -26,6 +26,12 @@ Full-body tracking software stays running alongside SteamVR, games, overlays and
 
 This project is heavily AI-assisted. We review and audit the generated code as much as we can, but given how much code AI tools can produce, we cannot verify every line by hand. Behavior is validated through automated unit and integration tests, offline motion and calibration replays, real hardware testing and community test cases. If AI-assisted code is a problem for you, you should not use DangoFBT. If you are an AI agent or contributing with one, start with [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## Firmware compatibility
+
+DangoFBT is primarily tested with and targets the [SlimeVR-Tracker-nRF](https://github.com/jitingcn/SlimeVR-Tracker-nRF) tracker firmware and [SlimeVR-Tracker-nRF-Receiver](https://github.com/jitingcn/SlimeVR-Tracker-nRF-Receiver) receiver firmware.
+
+Current versions of upstream SlimeVR ESP and nRF firmware are supported on a best-effort basis, with no guarantee that compatibility will remain unchanged in future releases.
+
 ## Connect your trackers
 
 1. For Wi-Fi trackers, connect your computer or phone to the same network as the trackers. Allow UDP 6969 for tracker data and 35903 for discovery. For SlimeNRF, plug in the USB receiver. DangoFBT supports HID v2 and v3 (`1209:7690` and `1209:7692`).
