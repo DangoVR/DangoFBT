@@ -55,7 +55,7 @@ import { applyDangoFbtTheme } from "./src/themes/presets";
 import { activeSansStyle } from "./src/ui/styles";
 import { Badge, Button, Card, CardDescription, CardHeader, CardTitle, Icon } from "./src/ui";
 import { dispatchGamepadAction, isGamepadAction } from "./src/lib/gamepadNav";
-import { MOUNTING_COUNTDOWN_MS } from "./src/lib/resetCountdown";
+import { FULL_COUNTDOWN_MS, MOUNTING_COUNTDOWN_MS, YAW_COUNTDOWN_MS } from "./src/lib/resetCountdown";
 import {
   checkAndroidNotificationPermission,
   formatAndroidTrackingNotification,
@@ -566,14 +566,11 @@ export function App(props: AppProps) {
     });
   }
 
-  const resetDelaysMs = () => {
-    const vals = settings?.values?.();
-    return {
-      full: (vals?.fullResetDelaySeconds ?? 3) * 1000,
-      yaw: (vals?.yawResetDelaySeconds ?? 0) * 1000,
-      mounting: MOUNTING_COUNTDOWN_MS,
-    };
-  };
+  const resetDelaysMs = () => ({
+    full: FULL_COUNTDOWN_MS,
+    yaw: YAW_COUNTDOWN_MS,
+    mounting: MOUNTING_COUNTDOWN_MS,
+  });
 
   const desktopStore: EngineStore = {
     ...store,

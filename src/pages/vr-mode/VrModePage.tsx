@@ -1,7 +1,7 @@
 import { computed, Scroll, signal, Text, View, type JSX } from "nsh";
 import { GloveCalibration, ResetActionBar, type ResetActionId, type ResetCountdown } from "../../components";
 import { hasMountingGroup } from "../../lib/trackerDisplay";
-import { createResetCountdown, formatResetError, MOUNTING_COUNTDOWN_MS, type ResetCountdownAudio, type ResetDelaysMs } from "../../lib/resetCountdown";
+import { createResetCountdown, formatResetError, FULL_COUNTDOWN_MS, MOUNTING_COUNTDOWN_MS, YAW_COUNTDOWN_MS, type ResetCountdownAudio, type ResetDelaysMs } from "../../lib/resetCountdown";
 import type { AppRouter, EngineStore, ResetKind } from "../../store";
 import { Badge, Button, Dialog, Input } from "../../ui";
 
@@ -107,8 +107,8 @@ export function VrModePage(props: VrModePageProps) {
   function delayMsFor(reset: ResetKind): number {
     const overrides = props.resetDelaysMs?.();
     switch (reset.kind) {
-      case "Full": return overrides ? Math.max(0, overrides.full ?? 3_000) : 0;
-      case "Yaw": return Math.max(0, overrides?.yaw ?? 0);
+      case "Full": return overrides ? Math.max(0, overrides.full ?? FULL_COUNTDOWN_MS) : 0;
+      case "Yaw": return overrides ? Math.max(0, overrides.yaw ?? YAW_COUNTDOWN_MS) : 0;
       case "MountingPose": return Math.max(0, overrides?.mounting ?? MOUNTING_COUNTDOWN_MS);
       default: return 0;
     }

@@ -52,6 +52,10 @@ const SOUND_CUES = {
   fullClick2: { notesHz: [659.25], durationSec: 0.21, noteOffsetSec: 0, timbre: "pulse", targetPeak: 0.81 },
   fullClick3: { notesHz: [783.99], durationSec: 0.21, noteOffsetSec: 0, timbre: "pulse", targetPeak: 0.81 },
   fullEnd: { notesHz: [523.25, 659.25, 783.99, 1046.5], durationSec: 0.52, noteOffsetSec: 0.055, timbre: "bell", targetPeak: 0.85 },
+  yawInit: { notesHz: [493.88, 659.25], durationSec: 0.27, noteOffsetSec: 0.06, timbre: "chime", targetPeak: 0.82 },
+  yawClick1: { notesHz: [659.25], durationSec: 0.21, noteOffsetSec: 0, timbre: "pulse", targetPeak: 0.81 },
+  yawClick2: { notesHz: [783.99], durationSec: 0.21, noteOffsetSec: 0, timbre: "pulse", targetPeak: 0.81 },
+  yawClick3: { notesHz: [987.77], durationSec: 0.21, noteOffsetSec: 0, timbre: "pulse", targetPeak: 0.81 },
   yawEnd: { notesHz: [659.25, 987.77], durationSec: 0.31, noteOffsetSec: 0.06, timbre: "chime", targetPeak: 0.82 },
   mountInit: { notesHz: [440.0, 587.33], durationSec: 0.33, noteOffsetSec: 0.075, timbre: "marimba", targetPeak: 0.83 },
   mountClick1: { notesHz: [659.25], durationSec: 0.21, noteOffsetSec: 0, timbre: "pulse", targetPeak: 0.81 },
@@ -68,7 +72,21 @@ export type SoundCueKey = keyof typeof SOUND_CUES;
 export const SOUND_CUE_KEYS = Object.keys(SOUND_CUES) as readonly SoundCueKey[];
 
 const FULL_TICKS: readonly SoundCueKey[] = ["fullClick1", "fullClick2", "fullClick3"];
+const YAW_TICKS: readonly SoundCueKey[] = ["yawClick1", "yawClick2", "yawClick3"];
 const MOUNT_TICKS: readonly SoundCueKey[] = ["mountClick1", "mountClick2", "mountClick3"];
+
+interface ResetCueSequence {
+  readonly init: SoundCueKey;
+  readonly ticks: readonly SoundCueKey[];
+  readonly end: SoundCueKey;
+  readonly layerCustomChime: boolean;
+}
+
+const RESET_CUES: Record<ResetSoundType, ResetCueSequence> = {
+  full: { init: "fullInit", ticks: FULL_TICKS, end: "fullEnd", layerCustomChime: true },
+  yaw: { init: "yawInit", ticks: YAW_TICKS, end: "yawEnd", layerCustomChime: false },
+  mounting: { init: "mountInit", ticks: MOUNT_TICKS, end: "mountEnd", layerCustomChime: true },
+};
 
 const synthesizedCueCache = new Map<SoundCueKey, Uint8Array>();
 let warmupSilenceWavCache: Uint8Array | null = null;
@@ -286,6 +304,9 @@ function slotForCue(key: SoundCueKey): CustomSoundSlot | null {
     case "fullClick1":
     case "fullClick2":
     case "fullClick3":
+    case "yawClick1":
+    case "yawClick2":
+    case "yawClick3":
     case "mountClick1":
     case "mountClick2":
     case "mountClick3":
@@ -297,6 +318,7 @@ function slotForCue(key: SoundCueKey): CustomSoundSlot | null {
     case "chime":
       return "chime";
     case "fullInit":
+    case "yawInit":
     case "mountInit":
       return null;
   }
@@ -551,40 +573,26 @@ export function createAudioController(settings: AudioFeedbackSettings): DangoFbt
   return {
     preload,
     playResetInit(kind) {
-      if (kind === "full") {
-        playCue("fullInit");
-        if (!disposed && settings.enabled() && perceptualVolume(settings.volumePercent()) > 0) {
-          for (const tick of FULL_TICKS) preloadCue(tick);
-          preloadCue("fullEnd");
-          preloadCustomSlotIfConfigured("chime");
-        }
-      } else if (kind === "mounting") {
-        playCue("mountInit");
-        if (!disposed && settings.enabled() && perceptualVolume(settings.volumePercent()) > 0) {
-          for (const tick of MOUNT_TICKS) preloadCue(tick);
-          preloadCue("mountEnd");
-          preloadCustomSlotIfConfigured("chime");
-        }
+      const seq = RESET_CUES[kind];
+      playCue(seq.init);
+      if (!disposed && settings.enabled() && perceptualVolume(settings.volumePercent()) > 0) {
+        for (const tick of seq.ticks) preloadCue(tick);
+        preloadCue(seq.end);
+        if (seq.layerCustomChime) preloadCustomSlotIfConfigured("chime");
       }
     },
     playResetTick(kind, second) {
-      const ticks = kind === "full" ? FULL_TICKS : kind === "mounting" ? MOUNT_TICKS : null;
-      if (!ticks || second < 1) return;
+      if (second < 1) return;
+      const ticks = RESET_CUES[kind].ticks;
       const cycle = ticks.length * 2 - 2;
       const pos = (second - 1) % cycle;
       const index = pos < ticks.length ? pos : cycle - pos;
       playCue(ticks[index]!);
     },
     playResetEnd(kind) {
-      if (kind === "full") {
-        playCue("fullEnd");
-        playCustomSlotIfConfigured("chime");
-      } else if (kind === "yaw") {
-        playCue("yawEnd");
-      } else {
-        playCue("mountEnd");
-        playCustomSlotIfConfigured("chime");
-      }
+      const seq = RESET_CUES[kind];
+      playCue(seq.end);
+      if (seq.layerCustomChime) playCustomSlotIfConfigured("chime");
     },
     playStepFailure() {
       playSource("step-failed", () => synthesizeXylophoneWav([440, 330, 220], 0.45));

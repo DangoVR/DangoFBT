@@ -4,6 +4,7 @@ import trayIcon from "../../assets/icon.png";
 import type { EngineStore, ResetKind } from "../store";
 import type { Shortcut } from "../pages/settings";
 import { AlertDialog } from "../ui";
+import { MIN_COUNTDOWN_TICK_TO_END_MS } from "../lib/resetCountdown";
 import { resetSoundTypeOf, type DangoFbtAudioController } from "./audio";
 
 /** Converts SlimeVR keybind token strings (`["CTRL","ALT","SHIFT","Y"]`) into NSH's format (`"ctrl+alt+shift+y"`). */
@@ -184,7 +185,7 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
     if (delayMs > 0) {
       if (soundType) {
         audio.playResetInit(soundType);
-        for (let sec = 1; sec * 1000 < delayMs; sec++) {
+        for (let sec = 1; delayMs - sec * 1000 >= MIN_COUNTDOWN_TICK_TO_END_MS; sec++) {
           schedule(() => audio.playResetTick(soundType, sec), sec * 1000);
         }
       }

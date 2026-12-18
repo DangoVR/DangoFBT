@@ -19,8 +19,12 @@ export interface ResetCountdownAudio {
 
 export type ResetDelaysMs = Partial<Record<"full" | "yaw" | "mounting", number>>;
 
-// The tracker tap/button delay belongs to the device action, not the on-screen pose timer.
+// Tracker tap/button delays belong to device actions, not on-screen reset timers.
+export const FULL_COUNTDOWN_MS = 3_000;
+export const YAW_COUNTDOWN_MS = 2_000;
 export const MOUNTING_COUNTDOWN_MS = 3_000;
+export const MIN_COUNTDOWN_TICK_TO_END_MS = 500;
+const TIMER_EPSILON_MS = 1e-6;
 
 export interface ActiveCountdown<K extends string> {
   readonly kind: K;
@@ -35,13 +39,27 @@ export interface ActiveCountdown<K extends string> {
 export function createResetCountdown<K extends string>(available?: (kind: K) => boolean) {
   const counting = signal<ActiveCountdown<K> | null>(null);
   let timer: number | undefined;
+  let audioTimer: number | undefined;
+  let runId = 0;
   let disposed = false;
 
+  function clearTimers() {
+    runId += 1;
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+    if (audioTimer !== undefined) {
+      clearTimeout(audioTimer);
+      audioTimer = undefined;
+    }
+  }
+
   function cancel() {
-    if (timer === undefined) return;
-    clearTimeout(timer);
-    timer = undefined;
-    counting.set(null);
+    clearTimers();
+    if (untracked(counting) !== null) {
+      counting.set(null);
+    }
   }
 
   if (available) {
@@ -53,7 +71,7 @@ export function createResetCountdown<K extends string>(available?: (kind: K) => 
 
   cleanup(() => {
     disposed = true;
-    clearTimeout(timer);
+    clearTimers();
   });
 
   function start(
@@ -72,23 +90,40 @@ export function createResetCountdown<K extends string>(available?: (kind: K) => 
       onComplete();
       return true;
     }
-    const totalSeconds = Math.ceil(durationMs / 1000);
-    const deadline = performance.now() + durationMs;
-    if (options?.soundType) options.audio?.playResetInit(options.soundType);
+    const startTime = performance.now();
+    const deadline = startTime + durationMs;
+    const run = ++runId;
+    if (options?.audio && options?.soundType) {
+      const audio = options.audio;
+      const soundType = options.soundType;
+      audio.playResetInit(soundType);
+      const scheduleAudioTick = (sec: number) => {
+        if (durationMs - sec * 1000 < MIN_COUNTDOWN_TICK_TO_END_MS) {
+          audioTimer = undefined;
+          return;
+        }
+        const delay = Math.max(1, Math.ceil(startTime + sec * 1000 - performance.now() - TIMER_EPSILON_MS));
+        audioTimer = setTimeout(() => {
+          audioTimer = undefined;
+          if (disposed || run !== runId || deadline - performance.now() <= TIMER_EPSILON_MS) return;
+          audio.playResetTick(soundType, sec);
+          if (disposed || run !== runId) return;
+          scheduleAudioTick(sec + 1);
+        }, delay);
+      };
+      scheduleAudioTick(1);
+    }
     function tick() {
-      if (disposed) return;
+      if (disposed || run !== runId) return;
       const remaining = deadline - performance.now();
-      if (remaining <= 0) {
+      if (remaining <= TIMER_EPSILON_MS) {
         cancel();
         onComplete();
         return;
       }
-      const secondsLeft = Math.ceil(remaining / 1000);
-      timer = setTimeout(tick, remaining - (secondsLeft - 1) * 1000);
+      const secondsLeft = Math.ceil((remaining - TIMER_EPSILON_MS) / 1000);
+      timer = setTimeout(tick, Math.max(1, Math.ceil(remaining - (secondsLeft - 1) * 1000 - TIMER_EPSILON_MS)));
       if (counting()?.secondsLeft === secondsLeft) return;
-      if (secondsLeft < totalSeconds && options?.soundType) {
-        options.audio?.playResetTick(options.soundType, totalSeconds - secondsLeft);
-      }
       counting.set({ kind, secondsLeft, durationMs });
     }
     tick();

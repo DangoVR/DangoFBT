@@ -156,22 +156,23 @@ test("built-in cues synthesize 48 kHz anti-clipped PCM WAVs with balanced audibl
     expect(synthesizeSoundCue(key)).toBe(wav);
   }
 
-  const fullEnd = byKey.get("fullEnd")!;
-  const fullInit = byKey.get("fullInit")!;
-  const tickKeys: readonly SoundCueKey[] = [
-    "fullClick1",
-    "fullClick2",
-    "fullClick3",
-    "mountClick1",
-    "mountClick2",
-    "mountClick3",
+  const tickGroups: readonly {
+    ticks: readonly SoundCueKey[];
+    init: ReturnType<typeof measureWavMetrics>;
+    end: ReturnType<typeof measureWavMetrics>;
+  }[] = [
+    { ticks: ["fullClick1", "fullClick2", "fullClick3"], init: byKey.get("fullInit")!, end: byKey.get("fullEnd")! },
+    { ticks: ["yawClick1", "yawClick2", "yawClick3"], init: byKey.get("yawInit")!, end: byKey.get("yawEnd")! },
+    { ticks: ["mountClick1", "mountClick2", "mountClick3"], init: byKey.get("mountInit")!, end: byKey.get("mountEnd")! },
   ];
-  for (const tickKey of tickKeys) {
-    const tick = byKey.get(tickKey)!;
-    expect(tick.audibleSustainMs).toBeGreaterThanOrEqual(120);
-    expect(tick.energyRatioAfter50ms).toBeGreaterThan(0.25);
-    expect(Math.abs(tick.activeRmsDb - fullEnd.activeRmsDb)).toBeLessThan(6);
-    expect(Math.abs(tick.activeRmsDb - fullInit.activeRmsDb)).toBeLessThan(6);
+  for (const group of tickGroups) {
+    for (const tickKey of group.ticks) {
+      const tick = byKey.get(tickKey)!;
+      expect(tick.audibleSustainMs).toBeGreaterThanOrEqual(120);
+      expect(tick.energyRatioAfter50ms).toBeGreaterThan(0.25);
+      expect(Math.abs(tick.activeRmsDb - group.end.activeRmsDb)).toBeLessThan(6);
+      expect(Math.abs(tick.activeRmsDb - group.init.activeRmsDb)).toBeLessThan(6);
+    }
   }
 });
 
@@ -345,6 +346,73 @@ test("playResetInit preloads countdown ticks and end cue in background when prel
     synthesizeSoundCue("fullClick1"),
     synthesizeSoundCue("fullClick2"),
     synthesizeSoundCue("fullEnd"),
+  ]);
+
+  controller.dispose();
+});
+
+test("playResetInit and playResetTick emit yaw cues, preload ticks and end cue, and honor custom countdown override", async () => {
+  const customCountdownWav = synthesizeXylophoneWav([523.25], 0.14);
+  let customCountdownBytes: Uint8Array | null = null;
+  let loadCount = 0;
+  const readCounts = new Map<CustomSoundSlot, number>();
+  const playedSources: (string | Uint8Array)[] = [];
+
+  const controller = createAudioController({
+    enabled: () => true,
+    volumePercent: () => 60,
+    readCustomSound: async (slot) => {
+      readCounts.set(slot, (readCounts.get(slot) ?? 0) + 1);
+      return slot === "countdown" ? customCountdownBytes : null;
+    },
+    soundApi: {
+      available: async () => true,
+      load: async (source) => {
+        loadCount += 1;
+        return {
+          play: () => {
+            playedSources.push(source);
+          },
+          dispose: () => {},
+        };
+      },
+    },
+  });
+
+  controller.playResetInit("yaw");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(playedSources).toEqual([synthesizeSoundCue("yawInit")]);
+  expect(readCounts.get("countdown")).toBe(1);
+
+  const loadsAfterInit = loadCount;
+  controller.playResetTick("yaw", 1);
+  controller.playResetTick("yaw", 2);
+  controller.playResetTick("yaw", 3);
+  controller.playResetEnd("yaw");
+  expect(loadCount).toBe(loadsAfterInit);
+  expect(playedSources).toEqual([
+    synthesizeSoundCue("yawInit"),
+    synthesizeSoundCue("yawClick1"),
+    synthesizeSoundCue("yawClick2"),
+    synthesizeSoundCue("yawClick3"),
+    synthesizeSoundCue("yawEnd"),
+  ]);
+  expect(new Set(playedSources.slice(1, 4)).size).toBe(3);
+
+  // Configuring a custom countdown override replaces yaw ticks while preserving yawInit and yawEnd.
+  customCountdownBytes = customCountdownWav;
+  controller.invalidateSlot("countdown");
+  playedSources.length = 0;
+  controller.playResetInit("yaw");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  controller.playResetTick("yaw", 1);
+  controller.playResetTick("yaw", 2);
+  controller.playResetEnd("yaw");
+  expect(playedSources).toEqual([
+    synthesizeSoundCue("yawInit"),
+    customCountdownWav,
+    customCountdownWav,
+    synthesizeSoundCue("yawEnd"),
   ]);
 
   controller.dispose();
