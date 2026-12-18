@@ -193,7 +193,8 @@ export function Viewport3D(props: ViewportProps) {
       onWheel={(event) => camera.wheel(event.delta.y, event.deltaMode === "lines")}
       onPinch={(event) => camera.pinch(event.delta)}
     >
-      <GpuViewport class="absolute inset-0 pointer-events-none" config={config()} onAvailability={availability} />
+      {/* NSH needs the clip on the native view itself to bound each frame's damage. */}
+      <GpuViewport class="absolute inset-0 overflow-hidden pointer-events-none" config={config()} onAvailability={availability} />
       <If when={backend() === "projected-fallback"}>
         <View class="absolute inset-0 pointer-events-none" testID={props.testID && `${props.testID}-software`}>
           <SoftwareViewport config={config()} />
