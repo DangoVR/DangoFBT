@@ -447,7 +447,10 @@ export function App(props: AppProps) {
         clearVmcAvatar: (epoch) => nativeHandle.session.clearVmcAvatar(epoch),
         setCustomSound: (slot, fileName, bytes) => nativeHandle.session.setCustomSound(slot, fileName, bytes),
         clearCustomSound: (slot) => nativeHandle.session.clearCustomSound(slot),
-        onCustomSoundChanged: (slot) => audioRef?.invalidateSlot(slot),
+        onCustomSoundChanged: (slot) => {
+          audioRef?.invalidateSlot(slot);
+          if (!props.audio) audioRef?.preload();
+        },
         pickDirectory: capabilities.desktopFileDialogs
           ? (title) => nativeHandle.session.pickDirectory(title)
           : undefined,
@@ -554,6 +557,14 @@ export function App(props: AppProps) {
       : undefined,
   });
   audioRef = audio;
+  if (ownedAudio) {
+    const resetSoundsEnabled = computed(() => settings?.values?.()?.resetSounds === true);
+    effect(() => {
+      if (resetSoundsEnabled()) {
+        untracked(() => audio.preload());
+      }
+    });
+  }
 
   const resetDelaysMs = () => {
     const vals = settings?.values?.();
