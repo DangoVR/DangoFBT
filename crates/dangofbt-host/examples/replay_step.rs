@@ -1,4 +1,16 @@
-//! Run with `cargo run -p dangofbt-host --example replay_step -- <step-*.tsv>`.
+//! Replay captured `step-*.tsv` mounting calibration logs offline.
+//!
+//! Modes:
+//! - Single run: `cargo run -p dangofbt-host --example replay_step -- <recording.tsv>`
+//! - Guided per-window diagnosis:
+//!   `cargo run -p dangofbt-host --example replay_step -- --guided-windows <recording.tsv>`
+//! - Batch comparison across Classic, Quick, and Guided:
+//!   `cargo run -p dangofbt-host --example replay_step -- --batch runs.tsv --threshold-deg 15 [--head-offset-ms -30] [--accel-scale 0.7]`
+//!
+//! Batch manifests are tab-separated with header `recording\tfit\tbone\tcorrection_deg`.
+//! Paths are relative to the manifest, `fit` groups recordings from one strap placement,
+//! and `correction_deg` is the signed turn from that run's starting alignment to an
+//! independent reference (leave empty while keeping the trailing tab for unlabelled runs).
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Write};
@@ -482,11 +494,23 @@ fn rejected_head_stream_replays_from_the_host_file() {
     );
 }
 
+const USAGE: &str = "\
+usage:
+  replay_step <recording.tsv>
+  replay_step --guided-windows <recording.tsv>
+  replay_step --batch <runs.tsv> --threshold-deg <deg> [--head-offset-ms <ms>] [--accel-scale <factor>]
+
+batch manifest (TSV, paths relative to manifest):
+  recording\\tfit\\tbone\\tcorrection_deg
+  Leave correction_deg empty (keep the trailing tab) for unlabelled runs.";
+
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
-    let path = args
-        .next()
-        .ok_or("usage: replay_step [--guided-windows] <recording.tsv>")?;
+    let path = args.next().ok_or(USAGE)?;
+    if path == "-h" || path == "--help" {
+        writeln!(io::stdout().lock(), "{USAGE}")?;
+        return Ok(());
+    }
     if path == "--guided-windows" {
         let usage = "usage: replay_step --guided-windows <recording.tsv>";
         let file = args.next().ok_or(usage)?;
