@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 
 use openvr_overlay::{Overlay, Ray};
+#[cfg(any(target_os = "linux", test))]
 use tiny_skia::{BlendMode, FilterQuality, Pixmap, PixmapPaint, PixmapRef, Transform};
 
 use crate::steamvr::{HEIGHT, WIDTH};
@@ -14,11 +15,17 @@ mod windows;
 #[cfg(windows)]
 use windows::Window;
 
+#[cfg(target_os = "linux")]
 const INTERVAL: Duration = Duration::from_micros(33_333);
+#[cfg(windows)]
+const INTERVAL: Duration = Duration::from_micros(16_667);
 
 struct Frame<'a> {
     pub size: [u32; 2],
+    #[cfg(target_os = "linux")]
     pub rgba: &'a [u8],
+    #[cfg(windows)]
+    pub texture: &'a ::windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -48,6 +55,7 @@ impl Fit {
         ((0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y)).then_some([x, y])
     }
 
+    #[cfg(any(target_os = "linux", test))]
     fn draw(self, target: &mut Pixmap, rgba: &[u8]) -> Result<(), String> {
         let [w, h] = self.size;
         let source = PixmapRef::from_bytes(rgba, w, h).ok_or("invalid desktop frame")?;
@@ -96,29 +104,50 @@ impl Pointer {
     }
 }
 
+pub(super) struct Desktop {
+    pid: u32,
+    #[cfg(windows)]
+    _apartment: windows::Apartment,
+}
+
 pub(super) struct Mirror {
     window: Window,
     pointer: Pointer,
+    #[cfg(target_os = "linux")]
     canvas: Pixmap,
     fit: Option<Fit>,
     next: Instant,
     first_deadline: Instant,
 }
 
-impl Mirror {
-    pub(super) fn open(pid: u32) -> Result<Self, String> {
-        let window = Window::open(pid)?;
-        let now = Instant::now();
+impl Desktop {
+    pub(super) fn new(pid: u32) -> Result<Self, String> {
         Ok(Self {
+            pid,
+            #[cfg(windows)]
+            _apartment: windows::Apartment::enter().map_err(|e| e.to_string())?,
+        })
+    }
+
+    pub(super) fn open(&self, _overlay: &Overlay) -> Result<Mirror, String> {
+        #[cfg(windows)]
+        let window = Window::open(self.pid, _overlay.adapter_index()?)?;
+        #[cfg(target_os = "linux")]
+        let window = Window::open(self.pid)?;
+        let now = Instant::now();
+        Ok(Mirror {
             window,
             pointer: Pointer::default(),
+            #[cfg(target_os = "linux")]
             canvas: Pixmap::new(WIDTH, HEIGHT).ok_or("invalid dashboard size")?,
             fit: None,
             next: now,
             first_deadline: now + Duration::from_secs(1),
         })
     }
+}
 
+impl Mirror {
     pub(super) fn showing(&self) -> bool {
         self.fit.is_some()
     }
@@ -135,13 +164,22 @@ impl Mirror {
             if let Some(frame) = self.window.frame()? {
                 let fit = Fit::new(frame.size);
                 let resized = self.fit != Some(fit);
-                if resized && self.fit.is_some() {
-                    self.canvas.data_mut().fill(0);
+                #[cfg(target_os = "linux")]
+                {
+                    if resized && self.fit.is_some() {
+                        self.canvas.data_mut().fill(0);
+                    }
+                    fit.draw(&mut self.canvas, frame.rgba)?;
                 }
-                fit.draw(&mut self.canvas, frame.rgba)?;
                 if !overlay.dashboard_visible() || !overlay.dashboard_active() {
                     return Ok(now);
                 }
+                #[cfg(windows)]
+                {
+                    overlay.submit(frame.texture.clone(), true)?;
+                    self.window.submitted();
+                }
+                #[cfg(target_os = "linux")]
                 overlay.submit_rgba(self.canvas.data_mut(), true)?;
                 if resized {
                     self.cancel()?;

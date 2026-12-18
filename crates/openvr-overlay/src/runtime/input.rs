@@ -285,6 +285,44 @@ mod tests {
     ];
 
     #[test]
+    fn losing_the_click_binding_during_a_press_requires_a_new_press() {
+        let mut pointer = crate::Pointer::default();
+        let panel = Geometry {
+            width: 1.0,
+            height: 0.5,
+            y: 0.0,
+            z: -1.0,
+        };
+        let pose = panel.pose(&HEAD);
+        let mut sample = |active, down| {
+            let aim = PoseAction {
+                active: true,
+                pose: TrackedPose {
+                    valid: true,
+                    connected: true,
+                    transform: HEAD,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let click = Digital {
+                active,
+                down,
+                ..Default::default()
+            };
+            let ray = Hand::from_actions(aim, click).map(|hand| hand.ray(&pose, panel));
+            pointer.sample([None, ray], [400, 200], |_| Some((0, "start")))
+        };
+        assert_eq!(sample(true, false).0.hand, Some(1));
+        assert!(sample(true, true).0.pressed);
+        assert_eq!(sample(false, false), (crate::Cursor::default(), None));
+        assert!(!sample(true, true).0.pressed);
+        assert_eq!(sample(true, false).1, None);
+        assert!(sample(true, true).0.pressed);
+        assert_eq!(sample(true, false).1, Some(0));
+    }
+
+    #[test]
     fn a_miss_preserves_pressed_state_but_input_loss_never_reports_release() {
         let sample = |valid, active| {
             let mut aim = PoseAction {

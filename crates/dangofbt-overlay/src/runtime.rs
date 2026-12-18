@@ -9,7 +9,7 @@ use std::time::Duration;
 use std::time::Instant;
 
 #[cfg(any(windows, target_os = "linux"))]
-use crate::{Click, Prompt, Update, desktop::Mirror, feed, panel, steamvr};
+use crate::{Click, Prompt, Update, desktop::Desktop, feed, panel, steamvr};
 use crate::{Motion, Panel, Surface, SystemEvent};
 
 fn playback(motion: Option<Motion>, elapsed: Duration, animate: bool) -> Option<f32> {
@@ -116,7 +116,12 @@ fn present(
     let mut unavailable = update.panel.surface != Surface::Dashboard && !overlay.has_input();
     let mut started = Instant::now();
     let mut last_input = started;
-    let mut mirror: Option<Mirror> = None;
+    let desktop = desktop_pid.and_then(|pid| {
+        Desktop::new(pid)
+            .inspect_err(|error| eprintln!("Dashboard capture: {error}"))
+            .ok()
+    });
+    let mut mirror = None;
     let mut retry_at = started;
     let timeout = if update.panel.controls().next().is_none() {
         10
@@ -233,12 +238,12 @@ fn present(
             std::thread::park_timeout(Duration::from_millis(80));
             continue;
         }
-        if let Some(pid) = desktop_pid
+        if let Some(desktop) = &desktop
             && tab_open
             && in_tab
         {
             if mirror.is_none() && now >= retry_at && !mouse.is_some_and(|ray| ray.down) {
-                match Mirror::open(pid) {
+                match desktop.open(&overlay) {
                     Ok(session) => mirror = Some(session),
                     Err(_) => retry_at = now + Duration::from_secs(1),
                 }

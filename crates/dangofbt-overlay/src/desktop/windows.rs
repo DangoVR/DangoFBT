@@ -9,13 +9,14 @@ use windows::Graphics::Capture::{
 use windows::Graphics::DirectX::{Direct3D11::IDirect3DDevice, DirectXPixelFormat};
 use windows::Graphics::SizeInt32;
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dwm::{
     DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
 };
-use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
-use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGISurface};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::System::Threading::*;
@@ -31,7 +32,7 @@ use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Error, Interface, PWSTR, Result as WinResult, factory, w};
 
-use super::Frame;
+use super::{Fit, Frame, HEIGHT, WIDTH};
 
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
 
@@ -165,11 +166,26 @@ impl Target {
     }
 }
 
-struct Apartment;
+// windows-rs caches WGC factories across tab switches. The last RoUninitialize
+// can unload GraphicsCapture.dll while those factory pointers are still cached.
+pub(super) struct Apartment(std::marker::PhantomData<*const ()>);
+
+impl Apartment {
+    pub(super) fn enter() -> WinResult<Self> {
+        // SAFETY: Match the calling thread's apartment and balance one successful init.
+        unsafe {
+            match RoInitialize(RO_INIT_MULTITHREADED) {
+                Err(e) if e.code() == RPC_E_CHANGED_MODE => RoInitialize(RO_INIT_SINGLETHREADED)?,
+                other => other?,
+            }
+        }
+        Ok(Self(std::marker::PhantomData))
+    }
+}
 
 impl Drop for Apartment {
     fn drop(&mut self) {
-        // SAFETY: Window is thread-bound by its HWND and releases WinRT objects first.
+        // SAFETY: This guard cannot move to another thread and outlives all captures.
         unsafe { RoUninitialize() };
     }
 }
@@ -198,7 +214,7 @@ impl Drop for PhysicalPixels {
 struct Client {
     offset: [i32; 2],
     size: [u32; 2],
-    region: D3D11_BOX,
+    region: D2D_RECT_F,
 }
 
 impl Client {
@@ -236,13 +252,11 @@ impl Client {
         Ok(Self {
             offset: [left - x, top - y],
             size: [(right - left) as u32, (bottom - top) as u32],
-            region: D3D11_BOX {
-                left: left as u32,
-                top: top as u32,
-                right: right as u32,
-                bottom: bottom as u32,
-                front: 0,
-                back: 1,
+            region: D2D_RECT_F {
+                left: left as f32,
+                top: top as f32,
+                right: right as f32,
+                bottom: bottom as f32,
             },
         })
     }
@@ -256,6 +270,43 @@ impl Client {
     }
 }
 
+struct Output {
+    bitmap: ID2D1Bitmap1,
+    texture: ID3D11Texture2D,
+}
+
+fn bitmap_properties(
+    options: D2D1_BITMAP_OPTIONS,
+    alpha: D2D1_ALPHA_MODE,
+) -> D2D1_BITMAP_PROPERTIES1 {
+    D2D1_BITMAP_PROPERTIES1 {
+        pixelFormat: D2D1_PIXEL_FORMAT {
+            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            alphaMode: alpha,
+        },
+        dpiX: 96.0,
+        dpiY: 96.0,
+        bitmapOptions: options,
+        ..Default::default()
+    }
+}
+
+impl Output {
+    fn new(dc: &ID2D1DeviceContext) -> WinResult<Self> {
+        let props = bitmap_properties(D2D1_BITMAP_OPTIONS_TARGET, D2D1_ALPHA_MODE_PREMULTIPLIED);
+        let size = D2D_SIZE_U {
+            width: WIDTH,
+            height: HEIGHT,
+        };
+        // SAFETY: The DXGI-backed target exposes its own D3D11 texture for OpenVR.
+        unsafe {
+            let bitmap = dc.CreateBitmap(size, None, 0, &props)?;
+            let texture = bitmap.GetSurface()?.cast()?;
+            Ok(Self { bitmap, texture })
+        }
+    }
+}
+
 pub(super) struct Window {
     target: Target,
     session: GraphicsCaptureSession,
@@ -264,34 +315,24 @@ pub(super) struct Window {
     item: GraphicsCaptureItem,
     closed: Arc<AtomicBool>,
     token: i64,
-    device: ID3D11Device,
     context: ID3D11DeviceContext,
     capture_device: IDirect3DDevice,
-    staging: Option<ID3D11Texture2D>,
+    dc: ID2D1DeviceContext,
+    outputs: [Output; 2],
     client: Option<Client>,
-    rgba: Vec<u8>,
     down: bool,
     hovering: bool,
-    _apartment: Apartment,
 }
 
 impl Window {
-    pub(super) fn open(pid: u32) -> Result<Self, String> {
+    pub(super) fn open(pid: u32, adapter: u32) -> Result<Self, String> {
         Target::parent(pid)
-            .and_then(Self::start)
+            .and_then(|target| Self::start(target, adapter))
             .map_err(|e| e.to_string())
     }
 
-    fn start(target: Target) -> WinResult<Self> {
+    fn start(target: Target, adapter: u32) -> WinResult<Self> {
         target.visible()?;
-        // SAFETY: Match an existing STA if present; one successful init owns one uninit.
-        unsafe {
-            match RoInitialize(RO_INIT_MULTITHREADED) {
-                Err(e) if e.code() == RPC_E_CHANGED_MODE => RoInitialize(RO_INIT_SINGLETHREADED)?,
-                other => other?,
-            }
-        }
-        let apartment = Apartment;
         if !GraphicsCaptureSession::IsSupported()? {
             return Err(Error::new(
                 E_NOTIMPL,
@@ -299,27 +340,17 @@ impl Window {
             ));
         }
         let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
-        let mut device = None;
-        let mut context = None;
-        // SAFETY: The item is bound to the validated HWND. Device outputs are owned COM references.
-        let item: GraphicsCaptureItem = unsafe {
-            D3D11CreateDevice(
-                None,
-                D3D_DRIVER_TYPE_HARDWARE,
-                Default::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                None,
-                D3D11_SDK_VERSION,
-                Some(&mut device),
-                None,
-                Some(&mut context),
-            )?;
-            interop.CreateForWindow(target.hwnd)?
-        };
+        // SAFETY: The item is bound to the validated HWND.
+        let item: GraphicsCaptureItem = unsafe { interop.CreateForWindow(target.hwnd)? };
         target.visible()?;
-        let device = device.ok_or(E_POINTER)?;
-        let context = context.ok_or(E_POINTER)?;
+        let (device, context) = openvr_overlay::create_d3d11_device(adapter)
+            .map_err(|error| Error::new(E_FAIL, error))?;
         let dxgi: IDXGIDevice = device.cast()?;
+        // SAFETY: Capture and composition share the BGRA device on SteamVR's adapter.
+        let dc = unsafe {
+            D2D1CreateDevice(&dxgi, None)?.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?
+        };
+        let outputs = [Output::new(&dc)?, Output::new(&dc)?];
         // SAFETY: The DXGI interface belongs to the live BGRA-capable capture device.
         let capture_device: IDirect3DDevice =
             unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi)? }.cast()?;
@@ -342,15 +373,13 @@ impl Window {
             item,
             closed,
             token,
-            device,
             context,
             capture_device,
-            staging: None,
+            dc,
+            outputs,
             client: None,
-            rgba: Vec::new(),
             down: false,
             hovering: false,
-            _apartment: apartment,
         };
         window.session.StartCapture()?;
         Ok(window)
@@ -365,6 +394,11 @@ impl Window {
 
     pub(super) fn frame(&mut self) -> Result<Option<Frame<'_>>, String> {
         self.read_frame().map_err(|e| e.to_string())
+    }
+
+    pub(super) fn submitted(&mut self) {
+        // Never draw over the last texture accepted by SteamVR.
+        self.outputs.swap(0, 1);
     }
 
     fn read_frame(&mut self) -> WinResult<Option<Frame<'_>>> {
@@ -385,70 +419,44 @@ impl Window {
             return Ok(None);
         }
         let client = Client::measure(self.target.hwnd, size)?;
-        let [width, height] = client.size;
-        if self.client.as_ref().map(|c| c.size) != Some(client.size) {
-            let desc = D3D11_TEXTURE2D_DESC {
-                Width: width,
-                Height: height,
-                MipLevels: 1,
-                ArraySize: 1,
-                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                SampleDesc: DXGI_SAMPLE_DESC {
-                    Count: 1,
-                    Quality: 0,
-                },
-                Usage: D3D11_USAGE_STAGING,
-                CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
-                ..Default::default()
-            };
-            let mut texture = None;
-            // SAFETY: This readback texture is sized to exactly the clipped capture region.
-            unsafe {
-                self.device
-                    .CreateTexture2D(&desc, None, Some(&mut texture))?
-            };
-            self.staging = texture;
-            self.rgba.resize(width as usize * height as usize * 4, 0);
-        }
-        let staging = self.staging.as_ref().ok_or(E_POINTER)?;
+        let fit = Fit::new(client.size);
+        let dest = D2D_RECT_F {
+            left: fit.x,
+            top: fit.y,
+            right: WIDTH as f32 - fit.x,
+            bottom: HEIGHT as f32 - fit.y,
+        };
         let surface: IDirect3DDxgiInterfaceAccess = frame.Surface()?.cast()?;
-        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-        // SAFETY: Both textures are BGRA on the same device. Each row reads only its
-        // active pixels within RowPitch, while the staging texture remains mapped.
+        let props = bitmap_properties(D2D1_BITMAP_OPTIONS_NONE, D2D1_ALPHA_MODE_IGNORE);
+        let output = &self.outputs[0];
+        let dc = &self.dc;
+        // SAFETY: The input belongs to the live capture frame. Both bitmaps use the
+        // same device, and the draw ends before the frame goes back to the pool.
         unsafe {
-            let source: ID3D11Texture2D = surface.GetInterface()?;
-            self.context.CopySubresourceRegion(
-                staging,
-                0,
-                0,
-                0,
-                0,
-                &source,
-                0,
+            let source: IDXGISurface = surface.GetInterface()?;
+            let image = dc.CreateBitmapFromDxgiSurface(&source, Some(&props))?;
+            dc.SetTarget(&output.bitmap);
+            dc.BeginDraw();
+            dc.Clear(None);
+            dc.DrawBitmap(
+                &image,
+                Some(&dest),
+                1.0,
+                D2D1_INTERPOLATION_MODE_LINEAR,
                 Some(&client.region),
+                None,
             );
-            self.context
-                .Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
-            for (y, row) in self.rgba.chunks_exact_mut(width as usize * 4).enumerate() {
-                let ptr = mapped.pData.cast::<u8>().add(y * mapped.RowPitch as usize);
-                let pixels = std::slice::from_raw_parts(ptr, row.len());
-                for (bgra, rgba) in pixels
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .zip(row.as_chunks_mut::<4>().0)
-                {
-                    *rgba = [bgra[2], bgra[1], bgra[0], 255];
-                }
-            }
-            self.context.Unmap(staging, 0);
+            let result = dc.EndDraw(None, None);
+            dc.SetTarget(None::<&ID2D1Image>);
+            result?;
+            self.context.Flush();
         }
         drop(surface);
         frame.Close()?;
         self.client = Some(client);
         Ok(Some(Frame {
-            size: [width, height],
-            rgba: &self.rgba,
+            size: fit.size,
+            texture: &output.texture,
         }))
     }
 
@@ -539,23 +547,86 @@ mod tests {
             .unwrap()
             .parse()
             .unwrap();
-        let target = Target::find(pid).unwrap();
-        let path = String::from_utf16(&image(target.process.0).unwrap()).unwrap();
-        assert!(path.to_ascii_lowercase().ends_with("\\dangofbt.exe"));
-        let mut window = Window::start(target).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < deadline {
-            if let Some(frame) = window.frame().unwrap() {
-                let [width, height] = frame.size;
-                assert_eq!(frame.rgba.len(), width as usize * height as usize * 4);
-                let pixels = frame.rgba.as_chunks::<4>().0;
-                assert!(pixels.iter().all(|p| p[3] == 255));
-                if pixels.iter().any(|p| p[0].abs_diff(p[2]) > 24) {
-                    return;
+        let _desktop = super::super::Desktop::new(pid).unwrap();
+        for pass in 1..=3 {
+            let target = Target::find(pid).unwrap();
+            let path = String::from_utf16(&image(target.process.0).unwrap()).unwrap();
+            assert!(path.to_ascii_lowercase().ends_with("\\dangofbt.exe"));
+            let mut window = Window::start(target, 0).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut frames = 0;
+            let mut submitted = None;
+            while Instant::now() < deadline {
+                let start = Instant::now();
+                if let Some(frame) = window.frame().unwrap() {
+                    let elapsed = start.elapsed();
+                    let fit = Fit::new(frame.size);
+                    assert_ne!(submitted.as_ref(), Some(frame.texture));
+                    submitted = Some(frame.texture.clone());
+                    let pixels = readback(&window);
+                    window.submitted();
+                    let center = pixels.pixel(WIDTH / 2, HEIGHT / 2).unwrap();
+                    assert_eq!(center.alpha(), 255);
+                    if fit.x > 1.0 || fit.y > 1.0 {
+                        assert_eq!(pixels.pixel(0, 0).unwrap().alpha(), 0);
+                    }
+                    if pixels
+                        .pixels()
+                        .iter()
+                        .any(|p| p.red().abs_diff(p.blue()) > 24)
+                    {
+                        eprintln!(
+                            "Capture {pass} {:?}, acquire + draw + flush: {elapsed:?}",
+                            fit.size
+                        );
+                        frames += 1;
+                        if frames == 2 {
+                            if let Some(dir) = std::env::var_os("DANGOFBT_MOUNT_PREVIEW_DIR") {
+                                pixels
+                                    .save_png(
+                                        std::path::PathBuf::from(dir)
+                                            .join(format!("dashboard-{pass}.png")),
+                                    )
+                                    .unwrap();
+                            }
+                            break;
+                        }
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(16));
+            }
+            assert_eq!(frames, 2, "no desktop frames on capture {pass}");
+        }
+    }
+
+    fn readback(window: &Window) -> tiny_skia::Pixmap {
+        let mut pixels = tiny_skia::Pixmap::new(WIDTH, HEIGHT).unwrap();
+        let props = bitmap_properties(
+            D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+            D2D1_ALPHA_MODE_PREMULTIPLIED,
+        );
+        // SAFETY: The copy matches the output format. Read only mapped rows before Unmap.
+        unsafe {
+            let output = &window.outputs[0].bitmap;
+            let bitmap = window
+                .dc
+                .CreateBitmap(output.GetPixelSize(), None, 0, &props)
+                .unwrap();
+            bitmap.CopyFromBitmap(None, output, None).unwrap();
+            let map = bitmap.Map(D2D1_MAP_OPTIONS_READ).unwrap();
+            for (y, row) in pixels
+                .data_mut()
+                .chunks_exact_mut(WIDTH as usize * 4)
+                .enumerate()
+            {
+                let src = map.bits.add(y * map.pitch as usize);
+                row.copy_from_slice(std::slice::from_raw_parts(src, row.len()));
+                for pixel in row.as_chunks_mut::<4>().0 {
+                    pixel.swap(0, 2);
                 }
             }
-            std::thread::sleep(Duration::from_millis(16));
+            bitmap.Unmap().unwrap();
         }
-        panic!("No colored client content received from DangoFBT");
+        pixels
     }
 }

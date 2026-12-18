@@ -89,6 +89,22 @@ enum SteamSession {
     Driver,
 }
 
+fn overlay_command(exe: &Path, dashboard: bool) -> Command {
+    let mut command = Command::new(exe);
+    command.arg(super::PROCESS_ARG);
+    if dashboard {
+        command
+            .args(["--dashboard", "--desktop-pid"])
+            .arg(std::process::id().to_string());
+    }
+    // The shared executable otherwise inherits the shortcut provider's bindings at VR_Init.
+    // Keep the dashboard key free until AddApplicationManifest and IdentifyApplication.
+    command
+        .env_remove("SteamAppId")
+        .env("STEAMVR_APPKEY", "dev.dangovr.dangofbt.guided");
+    command
+}
+
 fn supervise(
     engine: &EngineHandle,
     exe: &Path,
@@ -155,14 +171,7 @@ fn supervise(
         }
         let result = (|| -> io::Result<()> {
             if child.is_none() {
-                let mut command = Command::new(exe);
-                command.arg(super::PROCESS_ARG);
-                if preferences.dashboard {
-                    command
-                        .args(["--dashboard", "--desktop-pid"])
-                        .arg(std::process::id().to_string());
-                }
-                command.env_remove("STEAMVR_APPKEY");
+                let command = overlay_command(exe, preferences.dashboard);
                 child = Some(OverlayProcess::spawn(command)?);
                 refresh_at = now;
                 send_at = now;
@@ -416,6 +425,28 @@ mod tests {
     use super::*;
     use crate::overlay::{Action, Click};
     use dangofbt_overlay::Prompt;
+
+    #[test]
+    fn guide_and_dashboard_start_with_an_isolated_steamvr_identity() {
+        use std::ffi::OsStr;
+
+        let exe = std::env::current_exe().unwrap();
+        let pid = std::process::id().to_string();
+        for dashboard in [false, true] {
+            let command = overlay_command(&exe, dashboard);
+            let args = ["--overlay", "--dashboard", "--desktop-pid", &pid];
+            let expected = if dashboard { &args[..] } else { &args[..1] };
+            assert!(command.get_args().eq(expected.iter().map(OsStr::new)));
+            assert!(command.get_envs().any(|(key, value)| {
+                key == "STEAMVR_APPKEY" && value == Some(OsStr::new("dev.dangovr.dangofbt.guided"))
+            }));
+            assert!(
+                command
+                    .get_envs()
+                    .any(|(key, value)| key == "SteamAppId" && value.is_none())
+            );
+        }
+    }
 
     #[test]
     fn stalled_reader_cannot_block_overlay_shutdown() {
