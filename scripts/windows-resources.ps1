@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)][string]$Icon,
     [Parameter(Mandatory)][string]$AppDir,
-    [Parameter(Mandatory)][string]$ResourceFile
+    [Parameter(Mandatory)][string]$ResourceFile,
+    [string]$CompanyName = 'DangoVR'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -73,12 +74,13 @@ if ($app.version -notmatch '^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Z
 }
 $numericVersion = "$($Matches[1]),$($Matches[2]),$($Matches[3])"
 $coreVersion = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
+$buildNumber = if ($null -ne $app.build) { [int]$app.build } else { 0 }
 $script = @"
 LANGUAGE 0, 0
 1 ICON "icon.ico"
 1 24 "DangoFBT.manifest"
 1 VERSIONINFO
- FILEVERSION $numericVersion,$($app.build)
+ FILEVERSION $numericVersion,$buildNumber
  PRODUCTVERSION $numericVersion,0
  FILEFLAGSMASK 0x3f
  FILEOS 0x40004
@@ -88,8 +90,9 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
+            VALUE "CompanyName", "$CompanyName"
             VALUE "FileDescription", "$($app.name)"
-            VALUE "FileVersion", "$coreVersion.$($app.build)"
+            VALUE "FileVersion", "$coreVersion.$buildNumber"
             VALUE "InternalName", "$($app.name)"
             VALUE "OriginalFilename", "$($app.name).exe"
             VALUE "ProductName", "$($app.name)"

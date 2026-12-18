@@ -53,6 +53,19 @@ $appName = $manifest.name
 if ([string]::IsNullOrWhiteSpace($appName)) {
     throw "Missing 'name' in nsh.json"
 }
+if ($manifest.version -notmatch '^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$') {
+    throw "Invalid semver version in nsh.json: '$($manifest.version)'"
+}
+$buildNumber = if ($null -ne $manifest.build) { [int]$manifest.build } else { 0 }
+$fileVersion = "$($Matches[1]).$($Matches[2]).$($Matches[3]).$buildNumber"
+$appPublisher = "DangoVR"
+$brandRs = Join-Path $PWD "crates\dangofbt-host\src\brand.rs"
+if (Test-Path -LiteralPath $brandRs -PathType Leaf) {
+    $brandText = Get-Content -LiteralPath $brandRs -Raw
+    if ($brandText -match 'pub const ORG_NAME:\s*&str\s*=\s*"([^"]+)"') {
+        $appPublisher = $Matches[1]
+    }
+}
 $appDir = Join-Path $OutDir $appName
 $nativeManifest = "ext\dangofbt-native\Cargo.toml"
 $native = (& $CargoExe metadata --manifest-path $nativeManifest --format-version 1 --no-deps) | ConvertFrom-Json
@@ -82,7 +95,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 # Keep the executable small: on a fresh install Windows can fault in its first 16 MiB.
 $res = Join-Path $PWD 'target\DangoFBT.res'
 New-Item -ItemType Directory -Path $bundleDir -Force | Out-Null
-& "$PSScriptRoot\windows-resources.ps1" -Icon $manifest.icon -AppDir $appDir -ResourceFile $res
+& "$PSScriptRoot\windows-resources.ps1" -Icon $manifest.icon -AppDir $appDir -ResourceFile $res -CompanyName $appPublisher
 $exe = Join-Path $PWD "target\$appName.exe"
 & rustc.exe --edition 2024 -C opt-level=s -C strip=symbols -C "link-arg=$res" packaging\windows\main.rs -o $exe
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -372,6 +385,8 @@ $issContent = [IO.File]::ReadAllText((Join-Path $repoRoot 'packaging\windows\ins
 $issContent = $issContent.Replace('@AppId@', $manifest.id)
 $issContent = $issContent.Replace('@AppName@', $appName)
 $issContent = $issContent.Replace('@Version@', $manifest.version)
+$issContent = $issContent.Replace('@FileVersion@', $fileVersion)
+$issContent = $issContent.Replace('@Publisher@', $appPublisher)
 $issContent = $issContent.Replace('@DriverBuild@', $driverBuild)
 $issContent = $issContent.Replace('@DriverId@', $bundledDriverId)
 $issContent = $issContent.Replace('@Languages@', ($langLines -join "`r`n"))
