@@ -35,6 +35,9 @@ rustix = { version = "1", features = ["net", "process"] }
 [target.'cfg(any(target_os = "linux", windows))'.dependencies]
 dangofbt-bindings-provider.workspace = true
 
+[target.'cfg(target_vendor = "apple")'.build-dependencies]
+cc = "1.12"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.52", optional = true, features = [
     "Win32_Devices_DeviceAndDriverInstallation",

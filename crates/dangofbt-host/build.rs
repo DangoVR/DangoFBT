@@ -25,6 +25,17 @@ fn extract_json_string_field(json: &str, key: &str) -> Option<String> {
 }
 
 fn main() {
+    #[cfg(target_vendor = "apple")]
+    if matches!(
+        env::var("CARGO_CFG_TARGET_OS").as_deref(),
+        Ok("ios" | "macos")
+    ) {
+        // macOS runs the DNS-SD integration test against the same system API.
+        let source = "src/oscquery_http/bonjour.c";
+        println!("cargo:rerun-if-changed={source}");
+        cc::Build::new().file(source).compile("dango_bonjour");
+    }
+
     let manifest_dir = env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
     let nsh_path = Path::new(&manifest_dir).join("../../nsh.json");
     println!("cargo:rerun-if-changed=../../nsh.json");
