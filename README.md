@@ -13,6 +13,7 @@ DangoFBT rewrites the tracking server and interface as a single native Rust appl
 - **Single native app:** Server and UI run in one process — no bundled JVM or browser engine, plus an optional headless `dangofbt-server` binary.
 - **500 Hz tracking, minimal background load:** Minimizing the window shuts down 3D preview rendering while keeping full-speed tracking for SteamVR, VRChat OSC and VMC.
 - **Drop-in ecosystem support:** Works with SlimeVR trackers and protocols, imports v21/v22 SlimeVR configs, and adds Guided and Quick Step mounting, local AutoBone, in-headset SteamVR calibration and offline motion recordings.
+- **Faster turnaround from idea to release:** Bug reports and practical ideas ship quickly, and DangoFBT already fixes and completes multiple open upstream issues (see [differences from SlimeVR](docs/UPSTREAM_DIFFERENCES.md)).
 
 ### Windows memory and resource comparison
 

@@ -13,6 +13,7 @@ DangoFBT 使用 Rust 与 [Native Shell](https://github.com/longbridge/nsh) 将�
 - **单进程原生运行**：服务端与界面合一，不依赖 Java 虚拟机或浏览器内核；也提供无界面的 `dangofbt-server`。
 - **500 Hz 追踪，后台接近零开销**：最小化窗口后自动停止 3D 预览渲染，同时继续为 SteamVR、VRChat OSC 和 VMC 满速输出姿态。
 - **开箱兼容并补强体验**：兼容 SlimeVR 追踪器与协议，支持导入 v21/v22 配置，并内置引导式/快速跨步校准、本地 AutoBone、SteamVR 头显内引导及离线动作录制回放。
+- **问题与想法落地更快**：从反馈问题、提出想法到实际交付的节奏更快，并已修复、处理和完善了上游多个未解决的问题，详见[与 SlimeVR 的差异](docs/UPSTREAM_DIFFERENCES.md)。
 
 ### Windows 内存与资源占用对比
 
