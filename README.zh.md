@@ -25,7 +25,7 @@ DangoFBT 使用 Rust 与 [Native Shell](https://github.com/longbridge/nsh) 将�
 | **最小化（持续追踪）** | **15.7 MiB** 内存 · 0.14% CPU · 19.6 MiB 显存 | 492.1 MiB 内存 · 0.94% CPU · 59.5 MiB 显存 |
 | **最小化（关闭 3D 预览）** | **14.4 MiB** 内存 · 0.19% CPU · 11.1 MiB 显存 | 479.7 MiB 内存 · 0.48% CPU · 60.4 MiB 显存 |
 
-在 10 个追踪器 100 Hz 持续运动测试中，DangoFBT 前台内存为 **58.5 MiB**（对比 **583.5 MiB**），最小化后为 **19.6 MiB**（对比 **498.8 MiB**）。前台开启 3D 预览时 GPU 与显存占用高于 SlimeVR Server，最小化后即降至 0% GPU 与 19.6 MiB 显存。
+在另一组 10 个追踪器 100 Hz 持续运动的前台实测中（禁用 HID；[详情](docs/WINDOWS_PERFORMANCE.md#foreground-rendering-with-ten-simulated-trackers)），DangoFBT 开启 3D 预览时占用 **51.0 MiB** 内存、**1.12%** CPU、**1.40%** GPU 与 **45.9 MiB** 显存（关闭预览时为 **46.7 MiB** 内存、**1.05%** CPU、**0.80%** GPU 与 **37.3 MiB** 显存）。
 
 ## AI 声明
 

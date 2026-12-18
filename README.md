@@ -25,7 +25,7 @@ Measured on Windows 11 with **9 physical SlimeNRF trackers online** (DangoFBT vs
 | **Minimized (tracking active)** | **15.7 MiB** RAM · 0.14% CPU · 19.6 MiB VRAM | 492.1 MiB RAM · 0.94% CPU · 59.5 MiB VRAM |
 | **Minimized (3D preview off)** | **14.4 MiB** RAM · 0.19% CPU · 11.1 MiB VRAM | 479.7 MiB RAM · 0.48% CPU · 60.4 MiB VRAM |
 
-Under continuous 100 Hz motion (10 simulated trackers), foreground memory is **58.5 MiB vs. 583.5 MiB** and minimized memory is **19.6 MiB vs. 498.8 MiB**. Keeping the 3D preview open in the foreground uses more GPU and VRAM than SlimeVR Server, dropping to 0% GPU and 19.6 MiB VRAM once minimized.
+In a separate foreground test under continuous 100 Hz motion (10 simulated trackers, HID disabled; [details](docs/WINDOWS_PERFORMANCE.md#foreground-rendering-with-ten-simulated-trackers)), DangoFBT uses **51.0 MiB** RAM, **1.12%** CPU, **1.40%** GPU and **45.9 MiB** VRAM with the 3D preview on (**46.7 MiB** RAM, **1.05%** CPU, **0.80%** GPU and **37.3 MiB** VRAM with the preview off).
 
 ## AI Disclaimer
 
