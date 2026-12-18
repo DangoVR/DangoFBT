@@ -88,6 +88,31 @@ test("desktop Sidebar auto-collapses checklist to show 3D view when no checklist
   expect(app.shows("id:mock-3d-view")).toBe(true);
 });
 
+test("desktop Sidebar does not mount 3D preview before initial host checklist probe completes", async () => {
+  const app = await open("../../test/fixtures/sidebarAutoCollapse.tsx", {
+    width: 1280,
+    height: 800,
+    platform: "linux",
+    host: { params: { startChecking: true } },
+  });
+  await app.waitFor("id:checklist-sidebar");
+  expect(app.shows("id:sidebar-skeleton-panel")).toBe(false);
+  expect(app.shows("id:mock-3d-view")).toBe(false);
+  expect(app.shows("text:skeleton-mounts=0")).toBe(true);
+
+  // Host probe finishes with STEAMVR_DISCONNECTED -> checklist renders without ever mounting 3D preview.
+  await app.host.send("checklistUpdate", { bits: 1 << 12, checking: false });
+  await app.waitFor(`id:checklist-sidebar-ignore-${CHECKLIST_STEPS.STEAMVR_DISCONNECTED}`);
+  expect(app.shows("id:sidebar-skeleton-panel")).toBe(false);
+  expect(app.shows("text:skeleton-mounts=0")).toBe(true);
+
+  // Once all checklist steps clear, 3D preview mounts cleanly once.
+  await app.host.send("checklistUpdate", { bits: 0, checking: false });
+  await app.waitFor("id:sidebar-skeleton-panel");
+  expect(app.shows("id:mock-3d-view")).toBe(true);
+  await app.waitFor("text:skeleton-mounts=1");
+});
+
 test("scaled and manual body proportions viewports unmount on background and rebind Reset Camera on restore", async () => {
   const app = await open("../../test/fixtures/configuredApp.tsx", { width: 1280, height: 800 });
   await app.waitFor("id:nav-/onboarding/body-proportions/scaled");

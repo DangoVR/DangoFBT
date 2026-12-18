@@ -308,6 +308,7 @@ pub struct OverviewSnapshot {
     pub trackers: Box<[TrackerSummary]>,
     pub dongles: Box<[DongleSummary]>,
     pub checklist_bits: u32,
+    pub checklist_checking: bool,
     pub last_reset: Option<ResetFeedbackEvent>,
 }
 

@@ -667,6 +667,8 @@ struct WireOverview<'delta, 'snapshot> {
     dongles: Option<WireDongles<'snapshot>>,
     checklist_bits: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    checklist_checking: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     last_reset: Option<WireResetFeedback>,
 }
 
@@ -687,6 +689,7 @@ pub(super) fn overview_json(delta: &OverviewDelta<'_>) -> JsonValue {
         removed_trackers: &delta.removed_trackers,
         dongles: delta.dongles.map(WireDongles),
         checklist_bits: delta.checklist_bits,
+        checklist_checking: delta.checklist_checking,
         last_reset: delta.last_reset.map(WireResetFeedback::from),
     })
     .expect("the overview wire format contains only JSON values")

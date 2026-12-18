@@ -1,5 +1,5 @@
 import { DangoFbtEngineSession } from "dangofbt-native";
-import { computed, host, mount, View } from "nsh";
+import { computed, host, mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { ChecklistSidebarWidget, createChecklistCollapseState, readChecklist } from "../../pages/checklist";
 import { MainLayout } from "../../pages/shell";
@@ -9,6 +9,8 @@ import { createEngineStore, createRouter, type OverviewDelta, type RouteId, type
 let deliverOverview: ((delta: OverviewDelta) => void) | null = null;
 let revision = 1;
 
+const startChecking = host.params.startChecking === true;
+
 const bridge: DangoFbtNativeBridge = {
   onOverview(listener) {
     deliverOverview = listener;
@@ -16,6 +18,7 @@ const bridge: DangoFbtNativeBridge = {
       initial: true,
       revisions: { accepted: revision, applied: revision, durable: revision },
       checklistBits: 0,
+      checklistChecking: startChecking,
       updatedTrackers: [],
       removedTrackers: [],
     });
@@ -43,12 +46,27 @@ function SidebarAutoCollapseFixture() {
   const report = computed(() => readChecklist({ store, router }));
   const checklistCollapse = createChecklistCollapseState(() => report().completion);
 
+  let skeletonMountCount = 0;
+  const skeletonMounts = signal(0);
+
   host.on<number>("checklistBits", (bits) => {
     revision += 1;
     deliverOverview?.({
       initial: false,
       revisions: { accepted: revision, applied: revision, durable: revision },
       checklistBits: bits,
+      updatedTrackers: [],
+      removedTrackers: [],
+    });
+  });
+
+  host.on<{ bits: number; checking: boolean }>("checklistUpdate", ({ bits, checking }) => {
+    revision += 1;
+    deliverOverview?.({
+      initial: false,
+      revisions: { accepted: revision, applied: revision, durable: revision },
+      checklistBits: bits,
+      checklistChecking: checking,
       updatedTrackers: [],
       removedTrackers: [],
     });
@@ -63,7 +81,12 @@ function SidebarAutoCollapseFixture() {
       store={store}
       router={router}
       motion={motion}
-      skeletonSlot={() => <View testID="mock-3d-view" class="flex-1" />}
+      skeletonSlot={() => {
+        skeletonMountCount += 1;
+        const count = skeletonMountCount;
+        queueMicrotask(() => skeletonMounts.set(count));
+        return <View testID="mock-3d-view" class="flex-1" />;
+      }}
       checklistCollapsed={checklistCollapse.collapsed}
       onChecklistCollapsedChange={checklistCollapse.setCollapsed}
       checklistSlot={({ collapsed, onCollapsedChange }) => (
@@ -75,7 +98,14 @@ function SidebarAutoCollapseFixture() {
         />
       )}
     >
-      <If when={router.route() === "/recordings"} else={<View testID="fixture-content" class="flex-1" />}>
+      <If
+        when={router.route() === "/recordings"}
+        else={(
+          <View testID="fixture-content" class="flex-1">
+            <Text testID="mock-3d-mounts">{`skeleton-mounts=${skeletonMounts()}`}</Text>
+          </View>
+        )}
+      >
         <RecordingsPage session={motion} router={router} openDirectory={(path) => DangoFbtEngineSession.openRecordingDirectory(path)} />
       </If>
     </MainLayout>

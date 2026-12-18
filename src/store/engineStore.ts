@@ -22,6 +22,7 @@ export interface EngineStore {
   activeUserProfile: () => string | null;
   profileEpoch: () => ProfileEpoch | null;
   checklistBits: () => number;
+  checklistChecking?: () => boolean;
   acceptedRevision: () => Revision | null;
   appliedRevision: () => Revision | null;
   durableRevision: () => Revision | null;
@@ -77,6 +78,7 @@ export function createEngineStore(bridge: DangoFbtNativeBridge): EngineStore {
   const activeUserProfile = signal<string | null>(null);
   const profileEpoch = signal<ProfileEpoch | null>(null);
   const checklistBits = signal(0);
+  const checklistChecking = signal(false);
   const acceptedRevision = signal<Revision | null>(null);
   const appliedRevision = signal<Revision | null>(null);
   const durableRevision = signal<Revision | null>(null);
@@ -127,6 +129,7 @@ export function createEngineStore(bridge: DangoFbtNativeBridge): EngineStore {
       if (delta.initial || delta.activeUserProfile != null) activeUserProfile.set(delta.activeUserProfile ?? null);
       if (delta.initial || delta.profileEpoch != null) profileEpoch.set(delta.profileEpoch ?? null);
       if (delta.initial || delta.checklistBits != null) checklistBits.set(delta.checklistBits ?? 0);
+      if (delta.initial || delta.checklistChecking != null) checklistChecking.set(delta.checklistChecking === true);
       if (delta.initial || delta.trackingPaused != null) trackingPaused.set(delta.trackingPaused ?? false);
       if (delta.initial || delta.continuousCalibrationBypassed != null) {
         continuousCalibrationBypassed.set(delta.continuousCalibrationBypassed ?? false);
@@ -172,6 +175,7 @@ export function createEngineStore(bridge: DangoFbtNativeBridge): EngineStore {
     activeUserProfile: () => activeUserProfile(),
     profileEpoch: () => profileEpoch(),
     checklistBits: () => checklistBits(),
+    checklistChecking: () => checklistChecking(),
     acceptedRevision: () => acceptedRevision(),
     appliedRevision: () => appliedRevision(),
     durableRevision: () => durableRevision(),

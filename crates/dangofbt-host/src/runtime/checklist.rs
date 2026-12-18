@@ -81,35 +81,6 @@ pub(super) fn run_host_checklist_observer(engine: &EngineHandle, control: &Contr
             steamvr_queried_this_session = true;
         }
 
-        #[cfg(any(target_os = "linux", windows))]
-        {
-            if engine
-                .inner
-                .bindings_provider_clear_override
-                .swap(false, Ordering::AcqRel)
-            {
-                bindings_supervisor.clear_manual_override();
-            }
-            let pending_cmd = engine
-                .inner
-                .bindings_provider_cmd
-                .lock()
-                .ok()
-                .and_then(|mut slot| slot.take())
-                .filter(|pending| !pending.expired());
-            let command = pending_cmd.as_ref().map(|pending| pending.command);
-            if command == Some(crate::bindings_provider::BindingsProviderCommand::Disable) {
-                engine
-                    .inner
-                    .bindings_provider_auto_start
-                    .store(false, Ordering::Release);
-            }
-            bindings_supervisor.reconcile(engine, driver_enabled, steamvr_pid, command);
-            if let Some((_, tx)) = pending_cmd.and_then(|pending| pending.reply) {
-                let _ = tx.try_send(());
-            }
-        }
-
         let public_networks = crate::network_profile::query_public_networks();
         let vrchat_settings_valid = engine
             .vrc_warnings()
@@ -138,6 +109,35 @@ pub(super) fn run_host_checklist_observer(engine: &EngineHandle, control: &Contr
                 .is_err()
             {
                 break;
+            }
+        }
+
+        #[cfg(any(target_os = "linux", windows))]
+        {
+            if engine
+                .inner
+                .bindings_provider_clear_override
+                .swap(false, Ordering::AcqRel)
+            {
+                bindings_supervisor.clear_manual_override();
+            }
+            let pending_cmd = engine
+                .inner
+                .bindings_provider_cmd
+                .lock()
+                .ok()
+                .and_then(|mut slot| slot.take())
+                .filter(|pending| !pending.expired());
+            let command = pending_cmd.as_ref().map(|pending| pending.command);
+            if command == Some(crate::bindings_provider::BindingsProviderCommand::Disable) {
+                engine
+                    .inner
+                    .bindings_provider_auto_start
+                    .store(false, Ordering::Release);
+            }
+            bindings_supervisor.reconcile(engine, driver_enabled, steamvr_pid, command);
+            if let Some((_, tx)) = pending_cmd.and_then(|pending| pending.reply) {
+                let _ = tx.try_send(());
             }
         }
 

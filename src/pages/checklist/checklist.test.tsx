@@ -176,3 +176,52 @@ test("checklist collapse controller auto-collapses when complete and preserves m
   expect(ctrl.collapsed()).toBe(true);
   expect(autoChanges).toEqual([true, false]);
 });
+
+test("readChecklist stays in checking while host checklist probe is pending even after acceptedRevision arrives", () => {
+  const { store, pushOverview } = createTestStore();
+  const router = createRouter("/");
+  const autoChanges: boolean[] = [];
+  const ctrl = createChecklistCollapseState(
+    () => readChecklist({ store, router }).completion,
+    (next) => autoChanges.push(next),
+  );
+
+  // Initial engine snapshot arrives before host checklist observer completes: bits=0, checking=true.
+  pushOverview({
+    initial: true,
+    revisions: { accepted: 0, applied: 0, durable: 0 },
+    checklistBits: 0,
+    checklistChecking: true,
+    updatedTrackers: [],
+    removedTrackers: [],
+  });
+  expect(readChecklist({ store, router }).checking).toBe(true);
+  expect(readChecklist({ store, router }).completion).toBe("checking");
+  expect(ctrl.collapsed()).toBe(false);
+
+  // Host probe resolves with STEAMVR_DISCONNECTED -> goes straight to incomplete without ever collapsing.
+  pushOverview({
+    initial: false,
+    checklistBits: 1 << 12,
+    checklistChecking: false,
+    updatedTrackers: [],
+    removedTrackers: [],
+  });
+  expect(readChecklist({ store, router }).checking).toBe(false);
+  expect(readChecklist({ store, router }).completion).toBe("incomplete");
+  expect(ctrl.collapsed()).toBe(false);
+  expect(autoChanges).toEqual([]);
+
+  // Clearing all steps afterward collapses once.
+  pushOverview({
+    initial: false,
+    checklistBits: 0,
+    updatedTrackers: [],
+    removedTrackers: [],
+  });
+  expect(readChecklist({ store, router }).completion).toBe("complete");
+  expect(ctrl.collapsed()).toBe(true);
+  expect(autoChanges).toEqual([true]);
+
+  store.dispose();
+});

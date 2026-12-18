@@ -9,10 +9,11 @@ use std::sync::mpsc::{Receiver, Sender, SyncSender};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use dangofbt_domain::{
-    ActiveStatus, CommandError, JobId, MonoTime, PoseFrame, ProfileEpoch, SkeletonProportions,
-    TrackerCalibrationEvent, TrackerCalibrationKind, TrackerCalibrationOutcome, TrackerEventSource,
-    TrackerFirmwareEvent, TrackerFirmwareEventKind, TrackerIdentity, TrackerKey, TrackerPowerPhase,
-    TrackerRestDetail, TrackerRestState, TrackerStatus,
+    ActiveStatus, CommandError, JobId, MonoTime, PoseFrame, ProfileEpoch, Revision,
+    SkeletonProportions, TrackerCalibrationEvent, TrackerCalibrationKind,
+    TrackerCalibrationOutcome, TrackerEventSource, TrackerFirmwareEvent, TrackerFirmwareEventKind,
+    TrackerIdentity, TrackerKey, TrackerPowerPhase, TrackerRestDetail, TrackerRestState,
+    TrackerStatus,
 };
 use dangofbt_engine::{
     AsyncOutcome, EngineEffect, EngineSink, OverviewCadence, PosePool, SealedAdvance,
@@ -919,13 +920,20 @@ pub(super) fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostRe
     let mut overview_due = MonoTime::ZERO;
     let mut radio_due = MonoTime::ZERO;
     let mut radio_states: BTreeMap<TrackerKey, RadioPushState> = BTreeMap::new();
-    let mut overview_revision = core.overview_revision();
+    let mut last_core_revision = core.overview_revision();
+    let mut published_revision = last_core_revision;
     let mut last_urgent_revision = core.urgent_overview_revision();
     let mut last_cal_rev = core.calibration_status_revision();
     let mut last_health_rev = core.connection_health_revision();
     let mut last_handoff_rev = core.session_handoff_revision();
     let mut last_keep_output = core.keep_output_on_exit_enabled();
-    let (mut prev_trackers, mut last_reset_seq, mut last_settings_profile, mut last_user_profile) = {
+    let (
+        mut prev_trackers,
+        mut last_reset_seq,
+        mut last_settings_profile,
+        mut last_user_profile,
+        mut host_checklist_pending,
+    ) = {
         let initial = inner.overview.lock().expect("overview lock poisoned");
         let trackers = initial
             .1
@@ -938,6 +946,7 @@ pub(super) fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostRe
             initial.1.last_reset.map(|r| r.seq),
             initial.1.active_settings_profile.clone(),
             initial.1.active_user_profile.clone(),
+            initial.1.checklist_checking,
         )
     };
     loop {
@@ -952,6 +961,16 @@ pub(super) fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostRe
             },
             &mut sink,
         );
+        let checklist_initialized = host_checklist_pending
+            && events.iter().any(|ev| {
+                matches!(
+                    ev.input,
+                    WorldInput::AsyncCompleted(AsyncOutcome::HostChecklistUpdated(_))
+                )
+            });
+        if checklist_initialized {
+            host_checklist_pending = false;
+        }
         sink.capture.append(horizon, &mut events, stop_capture);
         while let Some(recording) = core.take_step_recording() {
             if !sink.saves.as_ref().is_some_and(|saves| {
@@ -1000,8 +1019,8 @@ pub(super) fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostRe
                 .lock()
                 .expect("profile catalog lock poisoned") = core.profile_catalog();
         }
-        let revision = core.overview_revision();
-        if revision != overview_revision {
+        let core_revision = core.overview_revision();
+        if core_revision != last_core_revision || checklist_initialized {
             let interval = if control.is_fast_overview() {
                 OverviewCadence::Fast.interval()
             } else {
@@ -1009,8 +1028,13 @@ pub(super) fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostRe
             };
             // Project immediately on commands, saves, checklist updates, and roster/status
             // transitions, while coalescing high-rate sensor telemetry to the active cadence.
-            if horizon >= overview_due || stopping || urgent != last_urgent_revision {
-                let (snapshot, checklist) = core.project_overview_and_checklist();
+            if horizon >= overview_due
+                || stopping
+                || urgent != last_urgent_revision
+                || checklist_initialized
+            {
+                let (mut snapshot, checklist) = core.project_overview_and_checklist();
+                snapshot.checklist_checking = host_checklist_pending;
                 log_overview_lifecycle(
                     &inner.logs,
                     &mut prev_trackers,
@@ -1023,10 +1047,11 @@ pub(super) fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostRe
                     // The full roster includes offline and non-radio trackers, even when radio snapshots don't.
                     inner.retain_tracker_telemetry(|key| prev_trackers.contains_key(&key));
                 }
+                published_revision = Revision(published_revision.0.saturating_add(1));
                 *inner.overview.lock().expect("overview lock poisoned") =
-                    (revision, Arc::new(snapshot));
+                    (published_revision, Arc::new(snapshot));
                 *inner.checklist.lock().expect("checklist lock poisoned") = checklist;
-                overview_revision = revision;
+                last_core_revision = core_revision;
                 last_urgent_revision = urgent;
                 overview_due = MonoTime::from_elapsed(horizon.as_duration() + interval);
             } else {

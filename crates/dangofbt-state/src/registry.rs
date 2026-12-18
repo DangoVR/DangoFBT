@@ -993,6 +993,7 @@ impl OverviewBuilder<'_> {
             trackers: trackers.iter().cloned().collect(),
             dongles: dongles.iter().cloned().collect(),
             checklist_bits: self.checklist_bits,
+            checklist_checking: false,
             last_reset: self.last_reset,
         }
     }

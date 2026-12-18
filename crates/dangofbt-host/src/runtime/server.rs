@@ -380,7 +380,11 @@ impl RunningServer {
             }
         }
 
-        let (overview, initial_checklist) = core.project_overview_and_checklist();
+        let run_host_checklist = options.enable_desktop_ipc
+            && std::env::var_os("DANGOFBT_DISABLE_HOST_CHECKLIST").is_none()
+            && std::env::var_os("SLIMEVR_DISABLE_HOST_CHECKLIST").is_none();
+        let (mut overview, initial_checklist) = core.project_overview_and_checklist();
+        overview.checklist_checking = run_host_checklist;
         let profile_catalog = core.profile_catalog();
         log_startup_banner(&logs, &options.config_dir, &snapshot, &endpoints);
 
@@ -456,7 +460,6 @@ impl RunningServer {
             server.workers.push(worker);
         }
         server.spawn_workers(
-            &options,
             snapshot,
             store,
             core,
@@ -466,6 +469,7 @@ impl RunningServer {
             endpoints.solarxr_ws_compat,
             endpoints.ipc,
             enable_hid,
+            run_host_checklist,
         )?;
         Ok(server)
     }
@@ -476,7 +480,6 @@ impl RunningServer {
     )]
     fn spawn_workers(
         &mut self,
-        options: &HostOptions,
         snapshot: PersistentSnapshot,
         store: ConfigStore,
         core: TrackingCore,
@@ -486,6 +489,7 @@ impl RunningServer {
         solarxr_ws_compat: Option<TcpListener>,
         ipc: Option<bridges::DesktopIpc>,
         enable_hid: bool,
+        run_host_checklist: bool,
     ) -> HostResult<()> {
         let control = Arc::clone(&self.handle.inner.control);
         let logs = Arc::clone(&self.handle.inner.logs);
@@ -519,7 +523,12 @@ impl RunningServer {
         };
         self.spawn_core_workers(store, jobs, core, solver, recorder)?;
         self.spawn_transport_workers(udp, forgotten_devices, ipc, solarxr_ws, solarxr_ws_compat)?;
-        self.spawn_supervisor_and_observers(options, snapshot, bridge_changes, enable_hid)?;
+        self.spawn_supervisor_and_observers(
+            snapshot,
+            bridge_changes,
+            enable_hid,
+            run_host_checklist,
+        )?;
         Ok(())
     }
 
@@ -595,10 +604,10 @@ impl RunningServer {
 
     fn spawn_supervisor_and_observers(
         &mut self,
-        options: &HostOptions,
         snapshot: PersistentSnapshot,
         bridge_changes: Receiver<()>,
         enable_hid: bool,
+        run_host_checklist: bool,
     ) -> HostResult<()> {
         let mut supervisor = BridgeSupervisor {
             engine: self.handle(),
@@ -623,10 +632,7 @@ impl RunningServer {
         }
         #[cfg(not(feature = "hid"))]
         let _ = enable_hid;
-        if options.enable_desktop_ipc
-            && std::env::var_os("DANGOFBT_DISABLE_HOST_CHECKLIST").is_none()
-            && std::env::var_os("SLIMEVR_DISABLE_HOST_CHECKLIST").is_none()
-        {
+        if run_host_checklist {
             let engine = self.handle();
             let control = Arc::clone(&self.handle.inner.control);
             self.spawn("dangofbt-env", move || {

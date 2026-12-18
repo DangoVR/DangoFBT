@@ -61,6 +61,73 @@ mod checklist_observer_tests {
     }
 
     #[test]
+    fn host_checklist_observer_tracks_initial_checking_transition() {
+        let disabled_dir = unique_dir("dangofbt-checklist-no-observer");
+        let disabled_server = RunningServer::start(HostOptions {
+            config_dir: disabled_dir.clone(),
+            udp_tracker_port: 0,
+            solarxr_ws_port: None,
+            solarxr_ws_compat_port: None,
+            enable_desktop_ipc: false,
+            enable_hid: false,
+            auto_allow_unknown_udp: false,
+            enable_oscquery: false,
+            bindings_provider_auto_start: false,
+            bind_loopback_only: true,
+        })
+        .expect("start server without host checklist observer");
+        assert!(
+            !disabled_server
+                .handle()
+                .latest_overview()
+                .checklist_checking
+        );
+        disabled_server
+            .shutdown()
+            .expect("shutdown disabled server");
+        let _ = std::fs::remove_dir_all(disabled_dir);
+
+        if std::env::var_os("DANGOFBT_DISABLE_HOST_CHECKLIST").is_some()
+            || std::env::var_os("SLIMEVR_DISABLE_HOST_CHECKLIST").is_some()
+        {
+            return;
+        }
+        let live_dir = unique_dir("dangofbt-checklist-observer-ready");
+        let live_server = RunningServer::start(HostOptions {
+            config_dir: live_dir.clone(),
+            udp_tracker_port: 0,
+            solarxr_ws_port: None,
+            solarxr_ws_compat_port: None,
+            enable_desktop_ipc: true,
+            enable_hid: false,
+            auto_allow_unknown_udp: false,
+            enable_oscquery: false,
+            bindings_provider_auto_start: false,
+            bind_loopback_only: true,
+        })
+        .expect("start server with host checklist observer");
+        let engine = live_server.handle();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while engine.latest_overview().checklist_checking {
+            assert!(
+                Instant::now() < deadline,
+                "initial host checklist probe did not clear checklist_checking"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        if cfg!(any(target_os = "linux", windows)) {
+            assert_ne!(
+                engine.latest_overview().checklist_bits
+                    & dangofbt_engine::CHECKLIST_STEAMVR_DISCONNECTED_BIT,
+                0,
+                "desktop host probe should populate STEAMVR_DISCONNECTED before clearing checking"
+            );
+        }
+        live_server.shutdown().expect("shutdown live server");
+        let _ = std::fs::remove_dir_all(live_dir);
+    }
+
+    #[test]
     fn checklist_observer_wait_ignores_high_rate_solver_batches_and_wakes_on_stop() {
         let dir = unique_dir("dangofbt-env-wait");
         let server = RunningServer::start(HostOptions {

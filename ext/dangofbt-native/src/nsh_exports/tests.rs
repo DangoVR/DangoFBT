@@ -227,6 +227,7 @@ fn overview_json_round_trip() {
         }],
         dongles: Some(&dongles),
         checklist_bits: Some(32),
+        checklist_checking: None,
         last_reset: Some(ResetFeedbackEvent {
             seq: 4,
             kind: ResetFeedbackKind::Yaw,

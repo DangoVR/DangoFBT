@@ -824,6 +824,7 @@ export function App(props: AppProps) {
   const checklistDetails = computed<ChecklistDetails | null>(() => {
     if (!nativeHandle) return null;
     store.checklistBits();
+    store.checklistChecking?.();
     store.acceptedRevision();
     store.trackerKeys();
     const raw = nativeHandle.session.getChecklistDetails();

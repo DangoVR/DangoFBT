@@ -213,6 +213,7 @@ mod tests {
             trackers: Box::new([tracker]),
             dongles: Box::default(),
             checklist_bits: 0,
+            checklist_checking: false,
             last_reset: None,
         }
     }

@@ -222,6 +222,7 @@ export interface OverviewDelta {
   readonly removedTrackers: readonly TrackerKey[];
   readonly dongles?: readonly DongleSummary[] | null;
   readonly checklistBits?: number | null;
+  readonly checklistChecking?: boolean | null;
   readonly trackingPaused?: boolean | null;
   readonly continuousCalibrationBypassed?: boolean | null;
   readonly lastReset?: ResetFeedbackEvent | null;

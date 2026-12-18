@@ -62,6 +62,7 @@ pub struct OverviewDelta {
     pub dongles_upserted: Vec<DongleSummary>,
     pub dongles_removed: Vec<DongleId>,
     pub checklist_bits: Option<u32>,
+    pub checklist_checking: Option<bool>,
 }
 
 impl OverviewDelta {
@@ -72,6 +73,7 @@ impl OverviewDelta {
             && self.dongles_upserted.is_empty()
             && self.dongles_removed.is_empty()
             && self.checklist_bits.is_none()
+            && self.checklist_checking.is_none()
     }
 }
 
@@ -85,6 +87,7 @@ pub struct OverviewCoalescer {
     trackers: BTreeMap<TrackerKey, (Revision, Revision)>,
     dongles: BTreeMap<DongleId, (DongleSummary, Revision)>,
     checklist_bits: Option<u32>,
+    checklist_checking: Option<bool>,
 }
 
 impl OverviewCoalescer {
@@ -130,6 +133,10 @@ impl OverviewCoalescer {
         if self.checklist_bits != Some(snapshot.checklist_bits) {
             self.checklist_bits = Some(snapshot.checklist_bits);
             delta.checklist_bits = self.checklist_bits;
+        }
+        if self.checklist_checking != Some(snapshot.checklist_checking) {
+            self.checklist_checking = Some(snapshot.checklist_checking);
+            delta.checklist_checking = self.checklist_checking;
         }
 
         for row in snapshot.trackers {
@@ -196,6 +203,7 @@ mod tests {
             trackers: Box::new([]),
             dongles: Box::new([]),
             checklist_bits: bits,
+            checklist_checking: false,
             last_reset: None,
         }
     }

@@ -265,7 +265,10 @@ function resolveStepWithDetails(
 export function readChecklist(props: ChecklistProps) {
   const details = props.details?.() ?? null;
   const bits = props.store.checklistBits();
-  const checking = bits === 0 && props.store.acceptedRevision() === null;
+  const checking = bits === 0 && (
+    props.store.acceptedRevision() === null
+    || props.store.checklistChecking?.() === true
+  );
   const session = sessionMuteBits().get(props.store) ?? 0;
   const persistent = props.persistentMutedSteps?.();
   const active: ChecklistStepView[] = [];
