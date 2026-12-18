@@ -21,7 +21,7 @@ DangoFBT 欢迎 AI 辅助开发。与禁止使用 LLM 或编辑器自动补全�
 - **已经自行审阅并完成测试。** 运行所有受影响层级的检查（单元测试与集成测试、架构边界与翻译检查、无头 NSH 测试；若涉及硬件、驱动或界面交互，需进行真机或 VR 环境验证）。涉及界面与 3D 视口改动时，鼓励在 PR 描述中附带截图或短视频。
 - **改动聚焦于单一任务。** 为解决根因所需的重构（如迁移调用方、删除废弃内部路径，同时保持对外与协议兼容）属于合理范围；请避免无关清理、大面积重排格式，也不要用无意义的重试、吞掉错误或防御性脚手架掩盖问题本身。
 
-同样欢迎由 AI 辅助完成的缺陷排查与 Issue 报告。提交 Issue 时请提供可核查的依据：受影响的版本或 commit、排查到的具体文件路径或符号、复现步骤，以及在合适的情况下附上最小复现用例、日志或裁剪后的录制文件（`.dangofbt_rec` 或 `step-*.tsv`；分享前请留意[录制隐私说明](README.md#motion-recordings)）。在可行时，直接提交带测试的修复 PR 或失败的回归测试往往比长篇讨论更高效。
+同样欢迎由 AI 辅助完成的缺陷排查与 Issue 报告。提交 Issue 时请提供可核查的依据：受影响的版本或 commit、排查到的具体文件路径或符号、复现步骤，以及在合适的情况下附上最小复现用例、日志或裁剪后的录制文件（`.dangofbt_rec` 或 `step-*.tsv`；分享前请留意[录制隐私说明](README.zh.md#动作录制与回放)）。在可行时，直接提交带测试的修复 PR 或失败的回归测试往往比长篇讨论更高效。
 
 建议在提交 Issue、Pull Request 和提交信息中通过 `Assisted-by` 或 `Co-authored-by` 披露 AI 辅助信息（参考格式：`Assisted-by: [Agent Name]:[Model Version] [Tool1] [Tool2]`），但不做强制要求。
 
@@ -56,7 +56,7 @@ DangoFBT 需要在桌面端和 Android 上与 VR 运行时、游戏和推流软�
 
 ## 本地开发与测试
 
-请先按 [Build from source](README.md#build-from-source) 安装前置依赖（Git、Python 3、C/C++ 工具链、遵循 [rust-toolchain.toml](rust-toolchain.toml) 的 rustup 以及固定版本的 NSH v0.10.0 CLI）。
+请先按[从源码构建](README.zh.md#从源码构建)安装前置依赖（Git、Python 3、C/C++ 工具链、遵循 [rust-toolchain.toml](rust-toolchain.toml) 的 rustup 以及固定版本的 NSH v0.10.0 CLI）。
 
 ### 首次环境准备
 

@@ -1,14 +1,30 @@
 # DangoFBT
 
+English | [简体中文](README.zh.md)
+
 DangoFBT turns motion from wearable trackers into a full-body pose for SteamVR, VRChat and motion capture. It runs on Windows, Linux, macOS and Android. The tracking server and interface run in one process. You can also run the server without a display.
 
 [DangoVR](https://dangovr.dev) develops DangoFBT in Rust and [Native Shell](https://github.com/longbridge/nsh). It works with SlimeVR protocols, trackers and configuration files.
 
+## Why DangoFBT
+
+Full-body tracking software stays running alongside SteamVR, games, overlays and streaming tools, where extra runtimes and background UI work compete directly for RAM, VRAM and CPU headroom. DangoFBT addresses this by rewriting the tracking stack and interface as one native application while keeping compatibility with SlimeVR trackers, protocols and configs:
+
+- **No extra runtimes (Rust + NSH):** The tracking engine, device I/O, localization and 3D renderer compile to native Rust, paired with [Native Shell](https://github.com/longbridge/nsh) native platform views (Win32/Direct2D on Windows, GTK 4 on Linux, AppKit on macOS and native Android views) inside a single process. There is no Java/JVM runtime, no Electron/Chromium browser process tree and no WebView-based UI layer — avoiding JVM GC overhead, multi-process duplication and internal WebSocket/FlatBuffers hops between UI and server. If you do not need a GUI at all, `dangofbt-server` runs standalone without NSH, QuickJS or `wgpu`.
+- **Lower memory, VRAM and CPU footprint:** The 500 Hz 61-bone solver runs zero-allocation passes into a preallocated three-slot Rust `PosePool` that the native 3D viewport reads directly; bone poses and 250 Hz raw IMU streams never cross QuickJS. On Windows desktop, 3D previews draw onto the window's existing D3D11 device instead of creating a second GPU context, the paired `DangoFBT.exe` + `dangofbt_native.dll` layout keeps unused code demand-paged, the desktop app and SteamVR overlay share one Noto Sans SC UI font file, and the 30 embedded Fluent locales decompress and parse lazily on first use.
+- **Foreground vs. background resource behavior:** VR users typically keep tracking software minimized to the system tray during play. DangoFBT scales down UI and GPU work automatically when hidden or idle while keeping tracking at full rate:
+
+| State | Tracking solver | 3D preview & GPU | UI & telemetry | Optional features |
+| --- | --- | --- | --- | --- |
+| **Foreground (active tracking)** | 500 Hz zero-allocation 61-bone solver + 50 Hz continuous calibration | Demand-driven redraws (up to 40 Hz pose staging); Windows reuses the window's D3D11 device | Subscriber-relative overview deltas (10 Hz default) and native-decimated IMU charts | Active VR outputs (SteamVR, OSC, VMC); SteamVR overlay runs on demand |
+| **Hidden / minimized to tray (active tracking)** | Full 500 Hz tracking continues for SteamVR, OSC, VMC and SolarXR | 3D previews unmount and release preview render state; no background viewport ticks | Overview bridge checks drop to 1 Hz; inactive log views suspend polling and release JS log mirrors | Only enabled outputs stay active; hiding the SteamVR panel releases its render resources |
+| **Idle (no active bone inputs)** | Solver drops from 500 Hz to 10 Hz (`100 ms` grid) | Paused/idle views stop sampling; Windows SteamVR `GpuView` retires idle GPU devices after 30 s | Unchanged snapshots emit no delta to TSX | Disabled features (such as Discord RPC and BVH recording) hold zero threads, pipes or frame buffers |
+
+- **Ecosystem compatibility with practical tracking upgrades:** Works with existing SlimeVR Wi-Fi and SlimeNRF HID (`v2`/`v3`) trackers, imports SlimeVR v21 (`vrconfig.yml`) and v22 (`global.json`) profiles read-only, exposes both DangoFBT and SlimeVR-compatible IPC/WebSocket endpoints, and adds Guided and Quick Step mounting, anatomical joint constraints, analytical two-bone limb IK, local AutoBone, in-headset SteamVR dashboard/guidance, Start/Close with SteamVR lifecycle options and offline `.dangofbt_rec` recording and replay.
+
 ## AI Disclaimer
 
 This project is heavily AI-assisted. We review and audit the generated code as much as we can, but given how much code AI tools can produce, we cannot verify every line by hand. Behavior is validated through automated unit and integration tests, offline motion and calibration replays, real hardware testing and community test cases. If AI-assisted code is a problem for you, you should not use DangoFBT. If you are an AI agent or contributing with one, start with [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
-
-本项目在开发过程中重度使用 AI 辅助。我们会尽可能审阅并核查生成的代码，但鉴于 AI 生成的代码量，无法逐行人工验证。项目行为主要通过自动化单元测试与集成测试、离线动作与校准回放、真机硬件测试以及社区用例来验证。如果你无法接受 AI 辅助开发的代码，请勿使用 DangoFBT。如果你是 AI 代理或借助 AI 参与贡献，请先阅读 [AGENTS.md](AGENTS.md) 与 [CONTRIBUTING.zh.md](CONTRIBUTING.zh.md)。
 
 ## Connect your trackers
 
