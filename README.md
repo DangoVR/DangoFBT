@@ -8,7 +8,7 @@ DangoFBT turns motion from wearable trackers into a full-body pose for SteamVR, 
 
 This project is heavily AI-assisted. We review and audit the generated code as much as we can, but given how much code AI tools can produce, we cannot verify every line by hand. Behavior is validated through automated unit and integration tests, offline motion and calibration replays, real hardware testing and community test cases. If AI-assisted code is a problem for you, you should not use DangoFBT. If you are an AI agent or contributing with one, start with [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
-本项目在开发过程中重度使用 AI 辅助。我们会尽可能审阅并核查生成的代码，但鉴于 AI 生成的代码量，无法逐行人工验证。项目行为主要通过自动化单元测试与集成测试、离线动作与校准回放、真机硬件测试以及社区用例来验证。如果你无法接受 AI 辅助开发的代码，请勿使用 DangoFBT。如果你是 AI 代理或借助 AI 参与贡献，请先阅读 [AGENTS.md](AGENTS.md) 与 [CONTRIBUTING.md](CONTRIBUTING.md)。
+本项目在开发过程中重度使用 AI 辅助。我们会尽可能审阅并核查生成的代码，但鉴于 AI 生成的代码量，无法逐行人工验证。项目行为主要通过自动化单元测试与集成测试、离线动作与校准回放、真机硬件测试以及社区用例来验证。如果你无法接受 AI 辅助开发的代码，请勿使用 DangoFBT。如果你是 AI 代理或借助 AI 参与贡献，请先阅读 [AGENTS.md](AGENTS.md) 与 [CONTRIBUTING.zh.md](CONTRIBUTING.zh.md)。
 
 ## Connect your trackers
 
@@ -87,7 +87,7 @@ For USB HID and serial devices, add `--features hid,serial` before `--bin`. Pass
 
 ## Developer references
 
-- [Contributing guide](CONTRIBUTING.md): AI-assisted contributions, performance and resource guidelines, local testing commands and pull request expectations.
+- [Contributing guide](CONTRIBUTING.md) ([简体中文](CONTRIBUTING.zh.md)): AI-assisted contributions, performance and resource guidelines, local testing commands and pull request expectations.
 - [Code of conduct](CODE_OF_CONDUCT.md): community standards for issues, pull requests and reviews.
 - [Changelog](CHANGELOG.md) ([简体中文](CHANGELOG.zh.md)): release history and calendar versioning rules.
 - [Feature index](docs/COMPLETED_FEATURES.md): what each subsystem supports, platform limits and where to find the implementation.

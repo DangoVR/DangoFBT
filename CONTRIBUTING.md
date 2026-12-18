@@ -1,5 +1,7 @@
 # Contributing to DangoFBT
 
+English | [简体中文](CONTRIBUTING.zh.md)
+
 Contributions are welcome — bug fixes, performance work, hardware and protocol improvements, translations, documentation, and issue reports.
 
 Please submit **one pull request that does one thing**. Focused changes are easier to review, verify, and merge.
