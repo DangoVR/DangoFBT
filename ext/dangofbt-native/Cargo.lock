@@ -616,21 +616,21 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-bindings-provider"
-version = "0.1.0"
+version = "26.12.0-beta.1"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "dangofbt-domain"
-version = "0.1.0"
+version = "26.12.0-beta.1"
 dependencies = [
  "bincode",
 ]
 
 [[package]]
 name = "dangofbt-engine"
-version = "0.1.0"
+version = "26.12.0-beta.1"
 dependencies = [
  "bincode",
  "dangofbt-domain",
@@ -640,7 +640,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-host"
-version = "0.1.0"
+version = "26.12.0-beta.1"
 dependencies = [
  "bincode",
  "dangofbt-bindings-provider",
@@ -659,7 +659,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-native"
-version = "0.1.0"
+version = "26.12.0-beta.1"
 dependencies = [
  "dangofbt-domain",
  "dangofbt-host",
@@ -690,7 +690,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-overlay"
-version = "0.1.0"
+version = "26.12.0-beta.1"
 dependencies = [
  "dangofbt-viewport",
  "image-webp",
@@ -708,14 +708,14 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-protocol"
-version = "0.1.0"
+version = "26.12.0-beta.1"
 dependencies = [
  "dangofbt-domain",
 ]
 
 [[package]]
 name = "dangofbt-solver"
-version = "0.1.0"
+version = "26.12.0-beta.1"
 dependencies = [
  "bincode",
  "dangofbt-domain",
@@ -723,7 +723,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-state"
-version = "0.1.0"
+version = "26.12.0-beta.1"
 dependencies = [
  "bincode",
  "dangofbt-domain",
@@ -731,7 +731,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-viewport"
-version = "0.1.0"
+version = "26.12.0-beta.1"
 dependencies = [
  "dangofbt-domain",
  "gltf",
@@ -2659,7 +2659,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "openvr-overlay"
-version = "0.1.0"
+version = "26.12.0-beta.1"
 dependencies = [
  "libloading",
  "windows",

@@ -68,14 +68,18 @@ try {
 } finally { $source.Dispose() }
 
 $app = Get-Content -LiteralPath 'nsh.json' -Raw | ConvertFrom-Json
-$version = $app.version.Replace('.', ',')
+if ($app.version -notmatch '^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$') {
+    throw "Invalid semver version in nsh.json: '$($app.version)'"
+}
+$numericVersion = "$($Matches[1]),$($Matches[2]),$($Matches[3])"
+$coreVersion = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
 $script = @"
 LANGUAGE 0, 0
 1 ICON "icon.ico"
 1 24 "DangoFBT.manifest"
 1 VERSIONINFO
- FILEVERSION $version,$($app.build)
- PRODUCTVERSION $version,0
+ FILEVERSION $numericVersion,$($app.build)
+ PRODUCTVERSION $numericVersion,0
  FILEFLAGSMASK 0x3f
  FILEOS 0x40004
  FILETYPE 1
@@ -85,7 +89,7 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "FileDescription", "$($app.name)"
-            VALUE "FileVersion", "$($app.version).$($app.build)"
+            VALUE "FileVersion", "$coreVersion.$($app.build)"
             VALUE "InternalName", "$($app.name)"
             VALUE "OriginalFilename", "$($app.name).exe"
             VALUE "ProductName", "$($app.name)"
