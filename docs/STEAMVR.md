@@ -132,7 +132,11 @@ You can use finger sensors while holding a compatible controller, use a glove on
 
 **With a controller**, DangoFBT combines the measured rotations with the controller's [31-bone skeleton](https://github.com/ValveSoftware/openvr/wiki/Hand-Skeleton). Missing joints use controller data first. If a measured segment would have to bend or twist beyond its joint limit, the driver adjusts the unmeasured joints leading to it on that finger. The controller keeps its position, wrist pose, buttons, sticks, vibration and tracking level. Pausing, removing the route or losing the last finger sensor releases the skeleton back to the controller.
 
-Mixed tracking requires a Windows or Linux x64 controller driver that registers a hand skeleton through OpenVR `IVRDriverInput_003` or `_004` after the DangoFBT driver loads. If `vrserver.txt` reports **No left controller skeleton registered** or **No right controller skeleton registered**, try starting SteamVR with the controller off, then turn it on. A controller without a compatible skeleton keeps its original input.
+Mixed tracking requires a Windows or Linux x64 controller driver that registers a hand skeleton through OpenVR `IVRDriverInput_003` or `_004`. Assign a finger sensor and route that hand to SteamVR. When a controller connects on the same side, DangoFBT remembers the pairing for the next SteamVR startup, even if the glove is still off. Ordinary body tracking, controllers alone and standalone gloves do not start the skeleton hook.
+
+If the controller registered its skeleton before DangoFBT could see it, the desktop app tells you which controller to turn off and back on. If the message stays, start SteamVR with that controller off, then turn it on. A controller without a compatible skeleton keeps its original input.
+
+Removing the last finger assignment on a side or turning off that hand's SteamVR output restores native input and clears the pairing. Briefly disconnecting the glove or controller keeps the pairing. Controller tracking fallback uses a separate pose hook.
 
 **Without a controller**, DangoFBT supplies a virtual hand. One or two IMUs per finger give **Partial** tracking. **Full** requires live rotations from the wrist IMU and all 15 finger segments on that hand. A stale or missing segment drops the hand to Partial. If all finger data stops, the virtual skeleton disconnects.
 

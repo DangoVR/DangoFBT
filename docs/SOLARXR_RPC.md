@@ -87,6 +87,13 @@ A shared `DriverRegistry` spans all `AF_UNIX` and WebSocket driver sessions in a
 
 Desktop peers negotiate `DRIVER_EXT_POSE_TIME_V2` (`1 << 5`) to send `retrieved_at_ns` and `reference_generation` as a pair of aligned `u64` fields in slots 6 and 7. A partial pair is invalid. Without negotiation or when both fields are absent, the host uses receive time. Bit 1 is retired because the v1 timestamp occupied slot 5.
 
+### Controller finger tracking (Desktop IPC)
+
+`DRIVER_EXT_SKELETAL_HANDS_V1` (`1 << 4`) enables `SkeletalHands` (`243`), which reports live hand coverage. Peers that also negotiate `DRIVER_EXT_NATIVE_HANDS_V1` (`1 << 6`) exchange two additional messages. Each carries a single `u8` mask in slot 0: bit 0 for left, bit 1 for right.
+
+- `NativeHandConfig` (`244`, server → driver) reports hands with assigned finger sensors and SteamVR output. The server sends the initial configuration and changes, including zero to withdraw both hands. Live samples are not required.
+- `NativeHandStatus` (`245`, driver → server) reports changes in which of those hands have a connected controller but no registered skeleton. Zero clears the reconnect notice.
+
 ### Negotiated `EXT_FALLBACK_V1` Extension (Desktop IPC)
 
 Over desktop `AF_UNIX` (`DangoFBTRpc` / `SlimeVRRpc`), the bundled `dangofbt` OpenVR driver and `dangofbt-host` negotiate `EXT_FALLBACK_V1` (`DANGOFBT_EXTENSION_NAMESPACE = 0x4447_4642` / `"DGFB"`, `flag = 1 << 0`) via trailing slots on `HandshakeRequest` (`2`) and `HandshakeResponse` (`3`). The handshake also accepts the legacy `SLIMEVR_RUST_EXTENSION_NAMESPACE` (`0x534C_5253` / `"SLRS"`) for shared capabilities:
