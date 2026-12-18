@@ -487,6 +487,7 @@ fn serializes_tracker_statuses_and_initial_ui_state() {
             "bvhRecording": false,
             "steamvrRunning": false,
             "steamvrExitSeq": 0,
+            "nativeHandMissing": 0,
             "stepAttemptId": 0,
             "linuxUdevRulesMissing": state.linux_udev_rules_missing,
             "themeId": "dango-dark",

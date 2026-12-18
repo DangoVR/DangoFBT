@@ -2,6 +2,26 @@ import { expect, open, test } from "nsh/test";
 
 const fixture = "../../test/fixtures/sidebarAutoCollapse.tsx";
 
+test("finger setup shows one controller warning across navigation and clears on reconnect", async () => {
+  const app = await open(fixture, {
+    width: 1100, height: 760, platform: "windows", host: { params: { locale: "en" } },
+  });
+  await app.waitFor("id:nav-/settings");
+  const banner = "id:steamvr-fingers-reconnect";
+  expect(app.shows(banner)).toBe(false);
+  await app.host.send("nativeHandMissing", 1);
+  await app.waitFor("text:To enable finger tracking, turn the left controller off and back on.");
+  await app.press("id:nav-/settings");
+  await app.waitUntil(() => !app.shows("id:sidebar"));
+  expect(app.shows(banner)).toBe(true);
+  await app.host.send("nativeHandMissing", 3);
+  await app.waitFor("text:To enable finger tracking, turn both controllers off and back on.");
+  await app.host.send("nativeHandMissing", 2);
+  await app.waitFor("text:To enable finger tracking, turn the right controller off and back on.");
+  await app.host.send("nativeHandMissing", 0);
+  await app.waitUntil(() => !app.shows(banner));
+});
+
 test("the recordings rail link replaces the current page and keeps navigation available", async () => {
   const app = await open(fixture, { width: 1280, height: 800, platform: "linux", host: {} });
   await app.waitFor("id:sidebar-bvh");

@@ -56,7 +56,7 @@ pub(super) struct EngineShared {
     pub(super) control: Arc<Control>,
     pub(super) logs: Arc<ServerLogBuffer>,
     pub(super) pose: PoseReader,
-    pub(super) overview: Mutex<(Revision, Arc<OverviewSnapshot>)>,
+    pub(super) overview: Mutex<(Revision, Arc<OverviewSnapshot>, Revision)>,
     pub(super) checklist: Mutex<ChecklistSnapshot>,
     pub(super) calibration_status: Mutex<CalibrationStatusSnapshot>,
     pub(super) calibration_observer: OnceLock<std::thread::Thread>,
@@ -83,6 +83,7 @@ pub(super) struct EngineShared {
     pub(super) autobone_tx: Mutex<Option<Sender<AutoBoneWorkerMsg>>>,
     pub(super) autobone_active: Mutex<Option<(JobId, Arc<AtomicBool>)>>,
     pub(super) driver_fallback_status: Mutex<super::types::DriverFallbackStatusSnapshot>,
+    pub(super) native_hand_missing: Mutex<BTreeMap<u64, u8>>,
 }
 
 #[derive(Debug, Clone)]

@@ -8,7 +8,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use dangofbt_domain::{BONE_COUNT, Bone};
-use dangofbt_protocol::solarxr::DecodedDriverMessage;
+use dangofbt_protocol::solarxr::{self, DecodedDriverMessage, DriverIncoming, DriverRequest};
 
 use crate::capture::ObservationRecorder;
 use crate::chaperone::{default_chaperone_path_from, default_openvrpaths_path, search_universes};
@@ -135,12 +135,12 @@ impl SharedState {
         hook: FallbackHookSync,
         submissions: &mut [ControllerPoseSubmission],
     ) {
-        let updates = {
+        let (updates, configured, previous) = {
             let Ok(mut core) = self.core.lock() else {
                 return;
             };
             let fallback = core.fallback().is_fallback_enabled();
-            std::array::from_fn::<_, 2, _>(|side| {
+            let updates = std::array::from_fn::<_, 2, _>(|side| {
                 let hand = &mut core.hands[side];
                 let update = hand.take_update(controllers[side], fallback, now);
                 // A full-chain override can keep a sleeping controller connected.
@@ -155,8 +155,27 @@ impl SharedState {
                     sub.pose.pose_is_valid = false;
                 }
                 update
-            })
+            });
+            let configured = core.native_hand_config;
+            if configured == Some(0) {
+                core.native_hand_config = None;
+            }
+            (updates, configured, core.native_hand_missing)
         };
+        if let Some(sides) = configured {
+            let missing = self.host.sync_native_hands(sides, controllers);
+            if previous.is_some_and(|mask| mask != missing)
+                && let Ok(mut core) = self.core.lock()
+                && core.native_hand_missing == previous
+            {
+                core.native_hand_missing = Some(missing);
+                drop(core);
+                self.enqueue_outbound(solarxr::encode_driver_requests(&[DriverIncoming {
+                    tx_id: None,
+                    message: DriverRequest::NativeHandStatus { missing },
+                }]));
+            }
+        }
         // Retire the old device before publishing its replacement in either direction.
         for sub in submissions.iter().filter(|s| !s.pose.device_is_connected) {
             self.host
@@ -336,7 +355,7 @@ impl DriverRuntime {
             Vec::new()
         };
 
-        let (handshake_bundle, wants_candidates, hands_pending, fast_idle) = {
+        let (handshake_bundle, wants_candidates, hands_pending, scan_hands, fast_idle) = {
             let Ok(mut core) = self.shared.core.lock() else {
                 return;
             };
@@ -349,15 +368,18 @@ impl DriverRuntime {
             let adds =
                 (!wants_cand && drained_native.is_empty() && core.fallback().has_idle_fast_path())
                     .then(|| (core.pending_models.take(), core.take_pending_adds()));
+            let scan_hands = core.native_hand_config.is_some_and(|sides| sides != 0)
+                || core.hands.iter().any(|hand| hand.needs_frame());
             (
                 handshake,
                 wants_cand,
-                core.hands.iter().any(|hand| hand.needs_frame()),
+                scan_hands || core.native_hand_config == Some(0),
+                scan_hands,
                 adds,
             )
         };
 
-        let candidates = if wants_candidates || hands_pending {
+        let candidates = if wants_candidates || scan_hands {
             self.shared.host.get_controller_candidates()
         } else {
             Vec::new()

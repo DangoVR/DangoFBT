@@ -32,7 +32,7 @@ pub struct OverviewSubscription {
 impl OverviewSubscription {
     /// Reads changes since the last delivery, if any are due now.
     pub fn poll(&mut self) -> Option<OverviewDelta> {
-        let (revision, snapshot) = self.engine.overview_revision_and_snapshot();
+        let (revision, snapshot) = self.engine.overview_with_revision();
         self.coalescer
             .poll(self.engine.inner.control.now(), revision, || {
                 (*snapshot).clone()

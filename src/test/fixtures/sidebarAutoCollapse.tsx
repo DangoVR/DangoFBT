@@ -1,8 +1,9 @@
-import { DangoFbtEngineSession } from "dangofbt-native";
+import { DangoFbtEngineSession, NativeI18n } from "dangofbt-native";
 import { computed, host, mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { ChecklistSidebarWidget, createChecklistCollapseState, readChecklist } from "../../pages/checklist";
 import { MainLayout } from "../../pages/shell";
+import { applyDangoFbtTheme } from "../../themes/presets";
 import { createMotionSession, RecordingsPage } from "../../pages/shell/MotionSession";
 import { createEngineStore, createRouter, type OverviewDelta, type RouteId, type DangoFbtNativeBridge } from "../../store";
 
@@ -10,6 +11,7 @@ let deliverOverview: ((delta: OverviewDelta) => void) | null = null;
 let revision = 1;
 
 const startChecking = host.params.startChecking === true;
+const themeId = host.params.theme === "hanami" ? "hanami" : "dango-dark";
 
 const bridge: DangoFbtNativeBridge = {
   onOverview(listener) {
@@ -25,17 +27,23 @@ const bridge: DangoFbtNativeBridge = {
     return () => { deliverOverview = null; };
   },
   onUiState(listener) {
-    listener({ bvhRecording: false, themeId: "dango-dark", locale: "en", fastMode: false });
+    const locale = typeof host.params.locale === "string" ? host.params.locale : "en";
+    const update = (nativeHandMissing: number) => {
+      listener({ bvhRecording: false, themeId, locale, fastMode: false, nativeHandMissing });
+    };
+    update(0);
+    host.on<number>("nativeHandMissing", update);
     return () => {};
   },
   async dispatchCommand() {
     return { kind: "Applied", acceptedRev: ++revision };
   },
-  format: (_locale, key) => key,
+  format: (locale, key, args) => host.params.locale ? NativeI18n.format(locale, key, args) : key,
   formatRich: (_locale, key) => [{ kind: "Text", text: key }],
 };
 
 function SidebarAutoCollapseFixture() {
+  applyDangoFbtTheme(themeId);
   const store = createEngineStore(bridge);
   const router = createRouter("/", 1280);
   const motion = createMotionSession(

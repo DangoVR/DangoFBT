@@ -193,6 +193,7 @@ pub(crate) struct UiState {
     pub(super) bvh_error: Option<String>,
     pub(super) steamvr_running: bool,
     pub(super) steamvr_exit_seq: u64,
+    pub(super) native_hand_missing: u8,
     pub(super) step_attempt_id: u64,
     pub(super) linux_udev_rules_missing: bool,
     pub(super) theme_id: String,
@@ -255,6 +256,7 @@ impl UiState {
             bvh_error: None,
             steamvr_running: false,
             steamvr_exit_seq: 0,
+            native_hand_missing: 0,
             step_attempt_id: 0,
             linux_udev_rules_missing: linux_udev_rules_missing(),
             theme_id: preferences["themeId"]
@@ -442,9 +444,12 @@ impl OverviewListeners {
                 self.last_steamvr_running || self.ui.borrow().bvh_recording,
             );
             let attempt = engine.step_attempt_id();
-            if self.ui.borrow().step_attempt_id != attempt {
-                self.ui.borrow_mut().step_attempt_id = attempt;
-                broadcast_ui_state(&self.ui.borrow(), &self.ui_listeners);
+            let missing = engine.native_hand_missing();
+            let mut ui = self.ui.borrow_mut();
+            if ui.step_attempt_id != attempt || ui.native_hand_missing != missing {
+                ui.step_attempt_id = attempt;
+                ui.native_hand_missing = missing;
+                broadcast_ui_state(&ui, &self.ui_listeners);
             }
         }
         let delivered = if immediate {

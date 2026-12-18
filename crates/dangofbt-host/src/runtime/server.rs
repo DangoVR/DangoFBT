@@ -407,7 +407,11 @@ impl RunningServer {
                 control: Arc::clone(&control),
                 logs: Arc::clone(&logs),
                 pose: pose.reader(),
-                overview: Mutex::new((core.overview_revision(), Arc::new(overview))),
+                overview: Mutex::new((
+                    core.overview_revision(),
+                    Arc::new(overview),
+                    core.urgent_overview_revision(),
+                )),
                 checklist: Mutex::new(initial_checklist),
                 calibration_status: Mutex::new(calibration_status),
                 calibration_observer: Default::default(),
@@ -440,6 +444,7 @@ impl RunningServer {
                 driver_fallback_status: Mutex::new(
                     super::types::DriverFallbackStatusSnapshot::default(),
                 ),
+                native_hand_missing: Mutex::default(),
             }),
         };
 

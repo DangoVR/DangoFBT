@@ -6,9 +6,13 @@ use dangofbt_protocol::solarxr::{
     self, BoneMask, DriverExtensions, DriverMessage, DriverOutgoing, HandshakeStatus, RoutingOutput,
 };
 
+type HandConfig = (u8, [Option<u32>; 2]);
+
 #[derive(Default)]
 struct Host {
     controllers: Mutex<Vec<ControllerCandidate>>,
+    hand_config: Mutex<Option<HandConfig>>,
+    missing: Mutex<u8>,
     hands: Mutex<[Option<HandFrame>; 2]>,
     wrists: Mutex<Vec<Bone>>,
     submissions: Mutex<Vec<(u32, bool, bool)>>,
@@ -27,6 +31,10 @@ impl DriverHost for Host {
             assert!(bones[10].position[..3].iter().any(|x| *x != 0.0));
         }
         self.hands.lock().unwrap()[side] = frame.copied();
+    }
+    fn sync_native_hands(&self, configured: u8, controllers: [Option<u32>; 2]) -> u8 {
+        *self.hand_config.lock().unwrap() = Some((configured, controllers));
+        *self.missing.lock().unwrap() & configured
     }
     fn sync_fallback_hook(&self, sync: FallbackHookSync) -> solarxr::FallbackHookStatus {
         if sync.arm_hook {
@@ -159,6 +167,90 @@ fn start(extensions: DriverExtensions) -> (DriverRuntime, Arc<Host>) {
         },
     );
     (runtime, host)
+}
+
+#[test]
+fn native_hand_registration_precedes_measurements_and_reports_only_changes() {
+    let (runtime, host) = start(DriverExtensions::dangofbt(
+        solarxr::DRIVER_EXT_SKELETAL_HANDS_V1 | solarxr::DRIVER_EXT_NATIVE_HANDS_V1,
+    ));
+    host.controllers.lock().unwrap().push(ControllerCandidate {
+        side: 1,
+        device_index: 4,
+        serial: "right".into(),
+        connected: true,
+    });
+    let notices = || {
+        let mut queue = runtime.shared.outbound_queue.lock().unwrap();
+        let mut notices = Vec::new();
+        for bytes in queue.drain(..) {
+            for request in solarxr::decode_requests(&bytes).unwrap().driver {
+                if let DriverRequest::NativeHandStatus { missing } = request.message {
+                    notices.push(missing);
+                }
+            }
+        }
+        notices
+    };
+
+    runtime.run_frame(true);
+    assert_eq!(*host.hand_config.lock().unwrap(), None);
+    send(&runtime, DriverMessage::NativeHandConfig { sides: 2 });
+    *host.missing.lock().unwrap() = 2;
+    runtime.run_frame(true);
+    runtime.run_frame(true);
+    assert_eq!(
+        *host.hand_config.lock().unwrap(),
+        Some((2, [None, Some(4)]))
+    );
+    assert!(host.hands.lock().unwrap().iter().all(Option::is_none));
+    assert_eq!(notices(), [2]);
+    *host.missing.lock().unwrap() = 0;
+    send(
+        &runtime,
+        DriverMessage::SkeletalHands {
+            sides: 0,
+            coverage: [0; 2],
+        },
+    );
+    runtime.run_frame(true);
+    assert_eq!(notices(), [0]);
+    assert_eq!(
+        *host.hand_config.lock().unwrap(),
+        Some((2, [None, Some(4)]))
+    );
+
+    send(
+        &runtime,
+        DriverMessage::HandshakeResponse {
+            status: HandshakeStatus::RejectedDisabled,
+            extensions: DriverExtensions::NONE,
+        },
+    );
+    runtime.shared.core.lock().unwrap().on_disconnected();
+    runtime.run_frame(true);
+    assert_eq!(host.hand_config.lock().unwrap().take().unwrap().0, 0);
+    runtime.run_frame(true);
+    assert_eq!(*host.hand_config.lock().unwrap(), None);
+}
+
+#[test]
+fn unnegotiated_native_config_cannot_arm_a_hook() {
+    let (runtime, host) = start(DriverExtensions::dangofbt(
+        solarxr::DRIVER_EXT_SKELETAL_HANDS_V1,
+    ));
+    send(&runtime, DriverMessage::NativeHandConfig { sides: 3 });
+    runtime.run_frame(true);
+    assert_eq!(*host.hand_config.lock().unwrap(), None);
+    send(
+        &runtime,
+        DriverMessage::SkeletalHands {
+            sides: 3,
+            coverage: [0x8000, 0x0010],
+        },
+    );
+    runtime.run_frame(true);
+    assert_eq!(*host.hand_config.lock().unwrap(), Some((2, [None; 2])));
 }
 
 #[test]

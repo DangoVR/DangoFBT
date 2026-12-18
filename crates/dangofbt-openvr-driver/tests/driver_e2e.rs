@@ -26,6 +26,7 @@ struct MockState {
     poses: HashMap<Bone, DriverPose>,
     pose_update_counts: HashMap<Bone, usize>,
     hands: [Option<HandFrame>; 2],
+    missing_skeletons: u8,
     controllers: Vec<ControllerCandidate>,
     batteries: HashMap<Bone, (f32, bool)>,
     models: TrackerModels,
@@ -80,6 +81,12 @@ impl DriverHost for MockOpenVrHost {
 
     fn update_skeletal_hand(&self, side: usize, frame: Option<&HandFrame>) {
         self.state.lock().unwrap().hands[side] = frame.copied();
+    }
+
+    fn sync_native_hands(&self, configured: u8, controllers: [Option<u32>; 2]) -> u8 {
+        let connected =
+            u8::from(controllers[0].is_some()) | (u8::from(controllers[1].is_some()) << 1);
+        self.state.lock().unwrap().missing_skeletons & configured & connected
     }
 
     fn get_controller_candidates(&self) -> Vec<ControllerCandidate> {
@@ -607,6 +614,7 @@ fn skeletal_hand_follows_a_single_finger_through_ipc_until_disconnect() {
     let initial = left().unwrap();
     assert_eq!(initial.coverage, 1 << 3);
     assert_eq!(initial.controller_index, None);
+    host.state.lock().unwrap().missing_skeletons = 1;
     host.state
         .lock()
         .unwrap()
@@ -630,6 +638,16 @@ fn skeletal_hand_follows_a_single_finger_through_ipc_until_disconnect() {
         })),
         "index motion did not reach SteamVR"
     );
+    assert!(wait_until(timeout, || {
+        runtime.run_frame(true);
+        handle.native_hand_missing() == 1
+    }));
+    host.state.lock().unwrap().missing_skeletons = 0;
+    assert!(wait_until(timeout, || {
+        runtime.run_frame(true);
+        handle.native_hand_missing() == 0
+    }));
+    rotate(0.9);
     host.state.lock().unwrap().controllers.clear();
     assert!(wait_until(timeout, || left()
         .is_some_and(|frame| frame.controller_index.is_none())));
@@ -642,6 +660,30 @@ fn skeletal_hand_follows_a_single_finger_through_ipc_until_disconnect() {
         wait_until(timeout, || left().is_none()),
         "stale hand after disconnect"
     );
+    {
+        let mut state = host.state.lock().unwrap();
+        state.missing_skeletons = 1;
+        state.controllers.push(ControllerCandidate {
+            side: 0,
+            device_index: 5,
+            serial: "left-after-glove-disconnect".into(),
+            connected: true,
+        });
+    }
+    assert!(wait_until(timeout, || left().is_none()
+        && handle.native_hand_missing() == 1));
+    handle
+        .submit_command(Command::SetBoneRouting {
+            bones: Box::new([Bone::LeftHand]),
+            output: dangofbt_domain::RoutingOutput::Driver,
+            enabled: false,
+            epoch,
+        })
+        .unwrap()
+        .wait_blocking()
+        .unwrap();
+    assert!(wait_until(timeout, || left().is_none()
+        && handle.native_hand_missing() == 0));
     runtime.cleanup();
     server.shutdown().unwrap();
     let _ = std::fs::remove_dir_all(dir);

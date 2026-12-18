@@ -137,6 +137,30 @@ impl EngineHandle {
         self.inner.control.epoch_os_ns.saturating_add(offset_ns)
     }
 
+    /// Controller skeletons needing reconnection: bit 0 is left, bit 1 is right.
+    #[must_use]
+    pub fn native_hand_missing(&self) -> u8 {
+        self.inner
+            .native_hand_missing
+            .lock()
+            .expect("native hand status lock poisoned")
+            .values()
+            .fold(0, |mask, &missing| mask | missing)
+    }
+
+    pub(crate) fn update_native_hand_missing(&self, peer_id: u64, missing: u8) {
+        let mut peers = self
+            .inner
+            .native_hand_missing
+            .lock()
+            .expect("native hand status lock poisoned");
+        if missing == 0 {
+            peers.remove(&peer_id);
+        } else {
+            peers.insert(peer_id, missing);
+        }
+    }
+
     /// Returns the latest low-frequency controller tracking fallback runtime status snapshot.
     #[must_use]
     pub fn driver_fallback_status(&self) -> super::types::DriverFallbackStatusSnapshot {
@@ -549,10 +573,10 @@ impl EngineHandle {
         self.inner.control.persisted_gen.load(Ordering::Acquire)
     }
 
-    /// Returns the current overview projection revision alongside its immutable snapshot.
-    pub(crate) fn overview_revision_and_snapshot(&self) -> (Revision, Arc<OverviewSnapshot>) {
+    /// The last revision excludes telemetry-only updates, even in fast overview mode.
+    pub(crate) fn driver_overview(&self) -> (Revision, Arc<OverviewSnapshot>, Revision) {
         let guard = self.inner.overview.lock().expect("overview lock poisoned");
-        (guard.0, Arc::clone(&guard.1))
+        (guard.0, Arc::clone(&guard.1), guard.2)
     }
 
     /// Returns SteamVR input health independently of the tracker's `driverBindings` handshake.

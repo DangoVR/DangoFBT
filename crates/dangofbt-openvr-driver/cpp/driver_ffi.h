@@ -126,6 +126,8 @@ typedef struct CHostCallbacks {
         void* ctx,
         void (*cb)(void* user_data, const CControllerCandidate* candidates, uint32_t count),
         void* user_data);
+    uint8_t (*sync_native_hands)(
+        void* ctx, uint8_t configured, uint32_t left_index, uint32_t right_index);
 } CHostCallbacks;
 
 DangoFbtDriverRuntime* dangofbt_driver_init(const CHostCallbacks* callbacks);

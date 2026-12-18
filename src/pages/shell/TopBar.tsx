@@ -225,6 +225,14 @@ export function TopBar(props: TopBarProps) {
   const needsCaptionButtons = () => isAvailable && surface !== null && titleBarInsets().left === 0 && titleBarInsets().right === 0;
   const maximized = () => surface?.state()?.mode === "maximized";
   const savingLocale = signal(false);
+  const reconnectNotice = computed(() => {
+    switch (props.store.nativeHandMissing?.()) {
+      case 1: return props.store.t("steamvr-fingers-reconnect-left");
+      case 2: return props.store.t("steamvr-fingers-reconnect-right");
+      case 3: return props.store.t("steamvr-fingers-reconnect-both");
+      default: return "";
+    }
+  });
   const showSaveError = () => AlertDialog.show({
     title: props.store.t("onboarding-save_error"),
     actions: [{ id: "continue", label: props.store.t("onboarding-setup_warning-cancel"), role: "cancel" }],
@@ -365,6 +373,12 @@ export function TopBar(props: TopBarProps) {
           </If>
         </View>
       </View>
+      <If when={reconnectNotice() !== ""}>
+        <View testID="steamvr-fingers-reconnect" class="flex-row items-center gap-2 border-t border-warning/40 bg-warning/10 px-3 py-2">
+          <Icon name="alert-triangle" size={16} tone="warning" />
+          <Text class="min-w-0 flex-1 text-(length:--type-sm) text-warning-text">{reconnectNotice()}</Text>
+        </View>
+      </If>
       {props.updateBanner}
     </View>
   );

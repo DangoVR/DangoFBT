@@ -253,6 +253,8 @@ pub struct CHostCallbacks {
         ),
         user_data: *mut c_void,
     ),
+    pub sync_native_hands:
+        extern "C" fn(ctx: *mut c_void, configured: u8, left_index: u32, right_index: u32) -> u8,
 }
 
 struct FfiHost {
@@ -429,6 +431,11 @@ impl DriverHost for FfiHost {
         (self.cb.submit_controller_pose)(self.cb.ctx, device_index, &c_pose);
     }
 
+    fn sync_native_hands(&self, configured: u8, controllers: [Option<u32>; 2]) -> u8 {
+        let [left, right] = controllers.map(|index| index.unwrap_or(u32::MAX));
+        (self.cb.sync_native_hands)(self.cb.ctx, configured, left, right)
+    }
+
     fn sync_fallback_hook(&self, sync: FallbackHookSync) -> FallbackHookStatus {
         let left = sync.managed_indices[0].map_or(-1i32, |v| v as i32);
         let right = sync.managed_indices[1].map_or(-1i32, |v| v as i32);
@@ -581,7 +588,7 @@ pub unsafe extern "C" fn dangofbt_driver_hook_native_pose(
     let rx_ns = os_monotonic_ns();
     // SAFETY: Caller guarantees `pose` is valid and non-null.
     let raw = unsafe { *pose };
-    // SAFETY: Caller guarantees `runtime` is live (guarded by C++ inflight counter).
+    // SAFETY: The pose hook borrows the runtime under the mailbox lifetime lock.
     unsafe { &*runtime }.push_native_controller_pose_tagged(
         device_index,
         raw.into(),
@@ -631,6 +638,8 @@ unsafe extern "C" {
     fn adapter_test_hand_ranges(bones: *const crate::BoneTransform) -> c_int;
     #[cfg(test)]
     fn adapter_test_mixed_hands() -> c_int;
+    #[cfg(all(test, target_arch = "x86_64"))]
+    fn adapter_test_native_hook_lifecycle() -> c_int;
     #[cfg(test)]
     fn adapter_test_render_model(part: u8, wifi: u64, hid: u64) -> *const c_char;
 }
@@ -673,6 +682,13 @@ mod tests {
     fn mixed_hands_restore_the_controllers_own_skeleton() {
         // SAFETY: The test uses an isolated input device and has no external pointers.
         assert_eq!(unsafe { super::adapter_test_mixed_hands() }, 1);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn native_hooks_follow_confirmed_hands_and_restore_owned_slots() {
+        // SAFETY: The probe uses local callback tables and no live SteamVR interfaces.
+        assert_eq!(unsafe { super::adapter_test_native_hook_lifecycle() }, 0);
     }
 
     #[test]

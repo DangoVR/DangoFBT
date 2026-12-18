@@ -704,8 +704,11 @@ pub const DRIVER_EXT_FALLBACK_SHORT_OCCLUSION: u32 = 1 << 3;
 pub const DRIVER_EXT_SKELETAL_HANDS_V1: u32 = 1 << 4;
 /// Same-host retrieval timestamps and reference generations in slots 6 and 7.
 pub const DRIVER_EXT_POSE_TIME_V2: u32 = 1 << 5;
+pub const DRIVER_EXT_NATIVE_HANDS_V1: u32 = 1 << 6;
 const DRIVER_MSG_TRACKER_MODELS: u8 = 242;
 const DRIVER_MSG_SKELETAL_HANDS: u8 = 243;
+const DRIVER_MSG_NATIVE_HAND_CONFIG: u8 = 244;
+const DRIVER_MSG_NATIVE_HAND_STATUS: u8 = 245;
 
 /// Complete assignment snapshot keyed by SolarXR body-part ID. Unset bits use the generic model.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -802,6 +805,11 @@ impl DriverExtensions {
     #[must_use]
     pub const fn has_skeletal_hands_v1(self) -> bool {
         Self::is_known_namespace(self.namespace) && (self.flags & DRIVER_EXT_SKELETAL_HANDS_V1) != 0
+    }
+
+    #[must_use]
+    pub const fn has_native_hands_v1(self) -> bool {
+        self.has_skeletal_hands_v1() && (self.flags & DRIVER_EXT_NATIVE_HANDS_V1) != 0
     }
 }
 
@@ -1116,6 +1124,10 @@ pub enum DriverRequest<'a> {
         linear_acceleration: Option<[f32; 3]>,
         sample: Option<DriverPoseMeta>,
     },
+    /// Connected controllers without a registered skeleton (bit 0 left, bit 1 right).
+    NativeHandStatus {
+        missing: u8,
+    },
     FallbackStatusUpdate(FallbackStatusUpdateData<'a>),
 }
 
@@ -1159,6 +1171,10 @@ pub enum DriverMessage<'a> {
     SkeletalHands {
         sides: u8,
         coverage: [u16; 2],
+    },
+    /// Routed finger assignments, independent of live measurements (bit 0 left, bit 1 right).
+    NativeHandConfig {
+        sides: u8,
     },
     FallbackEligibilityUpdate(FallbackEligibilityUpdateData),
 }
@@ -1217,6 +1233,10 @@ pub enum DecodedDriverMessage {
     SkeletalHands {
         sides: u8,
         coverage: [u16; 2],
+    },
+    /// Routed finger assignments, independent of live measurements (bit 0 left, bit 1 right).
+    NativeHandConfig {
+        sides: u8,
     },
     FallbackEligibilityUpdate(FallbackEligibilityUpdateData),
 }
@@ -1521,6 +1541,9 @@ pub fn decode_requests(payload: &[u8]) -> Result<Requests<'_>, DecodeError> {
                     (None, None) => None,
                     _ => return Err(INVALID),
                 },
+            },
+            DRIVER_MSG_NATIVE_HAND_STATUS => DriverRequest::NativeHandStatus {
+                missing: table.u8(0)? & 3,
             },
             DRIVER_MSG_FALLBACK_STATUS_UPDATE => {
                 fn decode_hand<'a>(t: Table<'a>) -> Result<HandRuntimeStatus<'a>, DecodeError> {
@@ -2334,6 +2357,9 @@ fn encode_driver_headers(b: &mut FbBuilder, messages: &[DriverOutgoing<'_>]) -> 
                     DRIVER_MSG_SKELETAL_HANDS,
                     b.table([Byte(sides), Short(coverage[0]), Short(coverage[1])]),
                 ),
+                DriverMessage::NativeHandConfig { sides } => {
+                    (DRIVER_MSG_NATIVE_HAND_CONFIG, b.table([Byte(sides)]))
+                }
                 DriverMessage::FallbackEligibilityUpdate(data) => {
                     let encode_hand = |b: &mut FbBuilder, hand: HandFallbackEligibility| {
                         let (has_ticket, full_gen, opened, expires) =
@@ -2852,6 +2878,9 @@ pub fn encode_driver_requests(messages: &[DriverIncoming<'_>]) -> Vec<u8> {
                         sample.map_or(Absent, |s| Quad(s.reference_generation)),
                     ]),
                 ),
+                DriverRequest::NativeHandStatus { missing } => {
+                    (DRIVER_MSG_NATIVE_HAND_STATUS, b.table([Byte(missing)]))
+                }
                 DriverRequest::FallbackStatusUpdate(data) => {
                     let encode_hand = |b: &mut FbBuilder, hand: HandRuntimeStatus<'_>| {
                         let hw = hand
@@ -3047,6 +3076,9 @@ pub fn decode_driver_messages(payload: &[u8]) -> Result<Vec<DecodedDriverOutgoin
                     table.u16(1)?.unwrap_or_default(),
                     table.u16(2)?.unwrap_or_default(),
                 ],
+            },
+            DRIVER_MSG_NATIVE_HAND_CONFIG => DecodedDriverMessage::NativeHandConfig {
+                sides: table.u8(0)? & 3,
             },
             DRIVER_MSG_FALLBACK_ELIGIBILITY_UPDATE => {
                 let decode_hand = |t: Table<'_>| -> Result<HandFallbackEligibility, DecodeError> {
@@ -5017,7 +5049,8 @@ mod tests {
             | DRIVER_EXT_FALLBACK_SHORT_OCCLUSION
             | DRIVER_EXT_POSE_TIME_V2
             | DRIVER_EXT_TRACKER_MODELS_V1
-            | DRIVER_EXT_SKELETAL_HANDS_V1;
+            | DRIVER_EXT_SKELETAL_HANDS_V1
+            | DRIVER_EXT_NATIVE_HANDS_V1;
         let dgfb = DriverExtensions::dangofbt(all_flags);
         let slrs_subset =
             DriverExtensions::slimevr_rust(DRIVER_EXT_FALLBACK_V1 | DRIVER_EXT_POSE_TIME_V2);
@@ -5029,6 +5062,8 @@ mod tests {
         assert!(dgfb.has_pose_time_v2());
         assert!(dgfb.has_tracker_models_v1());
         assert!(dgfb.has_skeletal_hands_v1());
+        assert!(dgfb.has_native_hands_v1());
+        assert!(!DriverExtensions::dangofbt(DRIVER_EXT_NATIVE_HANDS_V1).has_native_hands_v1());
         assert!(slrs_subset.has_fallback_v1());
         assert!(slrs_subset.has_pose_time_v2());
         assert!(!slrs_subset.has_tracker_models_v1());
@@ -5040,6 +5075,7 @@ mod tests {
         assert!(host_to_legacy.has_pose_time_v2());
         assert!(!host_to_legacy.has_tracker_models_v1());
         assert!(!host_to_legacy.has_skeletal_hands_v1());
+        assert!(!host_to_legacy.has_native_hands_v1());
 
         // Legacy host (SLRS) negotiating with new driver (DGFB) replies with peer's DGFB namespace.
         let legacy_to_new = slrs_subset.negotiate(dgfb);

@@ -136,6 +136,10 @@ pub trait DriverHost: Send + Sync {
     fn update_virtual_pose(&self, bone: Bone, pose: &DriverPose);
     /// `None` restores the native skeleton or disconnects the standalone hand.
     fn update_skeletal_hand(&self, side: usize, frame: Option<&HandFrame>);
+    /// Returns the sides whose selected controller still needs to register a skeleton.
+    fn sync_native_hands(&self, _configured: u8, _controllers: [Option<u32>; 2]) -> u8 {
+        0
+    }
     fn update_virtual_battery(&self, bone: Bone, battery_pct: f32, charging: bool);
     fn update_tracker_models(&self, models: solarxr::TrackerModels);
     fn get_raw_poses(&self, out: &mut Vec<FeederPoseSample>) -> Option<u64>;
@@ -326,6 +330,10 @@ pub struct DriverCore {
     models_negotiated: bool,
     skeletal_negotiated: bool,
     skeletal_sides: u8,
+    // No config yet: keep the startup registration until the host sends its first snapshot.
+    pub(crate) native_hand_config: Option<u8>,
+    // Only negotiated peers receive registration feedback.
+    pub(crate) native_hand_missing: Option<u8>,
     pub(crate) hands: [HandOutput; 2],
     pub(crate) pending_models: Option<solarxr::TrackerModels>,
     fallback: FallbackEngine,
@@ -359,6 +367,8 @@ impl DriverCore {
             models_negotiated: false,
             skeletal_negotiated: false,
             skeletal_sides: 0,
+            native_hand_config: None,
+            native_hand_missing: None,
             hands: Default::default(),
             pending_models: None,
             fallback: FallbackEngine::new(),
@@ -771,6 +781,7 @@ impl DriverCore {
                     self.pending_models = Some(solarxr::TrackerModels::default());
                     if status == HandshakeStatus::Accepted {
                         self.handshake_accepted = true;
+                        self.native_hand_missing = extensions.has_native_hands_v1().then_some(0);
                         self.pose_time_negotiated = extensions.has_pose_time_v2();
                         self.fallback.set_negotiated(extensions.has_fallback_v1());
                         self.fallback.set_short_occlusion_negotiated(
@@ -780,6 +791,9 @@ impl DriverCore {
                             .outbound_bundles
                             .push(solarxr::encode_bone_routing_request(None));
                     } else {
+                        if status == HandshakeStatus::RejectedDisabled {
+                            self.native_hand_config = Some(0);
+                        }
                         self.handshake_accepted = false;
                         self.pose_time_negotiated = false;
                         self.fallback.set_negotiated(false);
@@ -796,9 +810,20 @@ impl DriverCore {
                         }
                     }
                 }
+                DecodedDriverMessage::NativeHandConfig { sides } => {
+                    if self.native_hand_missing.is_some() {
+                        self.native_hand_config = Some(sides);
+                    }
+                }
                 DecodedDriverMessage::SkeletalHands { sides, coverage } => {
                     if self.skeletal_negotiated {
                         self.skeletal_sides = sides & 3;
+                        if self.native_hand_missing.is_none() {
+                            // Older hosts only announce fingers when a sensor is live.
+                            let measured = u8::from(coverage[0] & 0x7fff != 0)
+                                | (u8::from(coverage[1] & 0x7fff != 0) << 1);
+                            self.native_hand_config = Some(sides & measured);
+                        }
                         for (hand, measured) in self.hands.iter_mut().zip(coverage) {
                             hand.set_coverage(measured);
                         }
@@ -1340,6 +1365,9 @@ impl DriverCore {
     fn reset_skeletal_hands(&mut self, negotiated: bool) {
         self.skeletal_negotiated = negotiated;
         self.skeletal_sides = 0;
+        // A disable may arrive just before IPC closes, between two RunFrame calls.
+        self.native_hand_config = self.native_hand_config.filter(|&sides| sides == 0);
+        self.native_hand_missing = None;
         for hand in &mut self.hands {
             hand.set_coverage(0);
             hand.withdraw();
@@ -1417,7 +1445,8 @@ fn build_handshake_request() -> Vec<u8> {
                     | solarxr::DRIVER_EXT_FALLBACK_SHORT_OCCLUSION
                     | DRIVER_EXT_POSE_TIME_V2
                     | solarxr::DRIVER_EXT_TRACKER_MODELS_V1
-                    | solarxr::DRIVER_EXT_SKELETAL_HANDS_V1,
+                    | solarxr::DRIVER_EXT_SKELETAL_HANDS_V1
+                    | solarxr::DRIVER_EXT_NATIVE_HANDS_V1,
             ),
         },
     }])

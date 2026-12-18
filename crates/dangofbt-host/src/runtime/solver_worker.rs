@@ -1049,7 +1049,7 @@ pub(super) fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostRe
                 }
                 published_revision = Revision(published_revision.0.saturating_add(1));
                 *inner.overview.lock().expect("overview lock poisoned") =
-                    (published_revision, Arc::new(snapshot));
+                    (published_revision, Arc::new(snapshot), urgent);
                 *inner.checklist.lock().expect("checklist lock poisoned") = checklist;
                 last_core_revision = core_revision;
                 last_urgent_revision = urgent;

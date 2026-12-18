@@ -755,7 +755,7 @@ pub(crate) struct DriverPeer {
     driver_name: Option<String>,
     bone_mask: Option<BoneMask>,
     session: Option<SessionId>,
-    announced_available: bool,
+    announced_enabled: Option<bool>,
     last_pose_seq: u64,
     next_tracker_id: u16,
     trackers: HashMap<u16, DriverTrackerState>,
@@ -763,6 +763,9 @@ pub(crate) struct DriverPeer {
     last_bone_battery: HashMap<Bone, (u8, bool)>,
     last_models: solarxr::TrackerModels,
     skeletal_hands: Option<[u16; 2]>,
+    native_hand_key: Option<(u64, dangofbt_domain::Revision, u64, bool)>,
+    native_hand_sides: u8,
+    native_hand_missing: u8,
     last_battery_overview_rev: Option<dangofbt_domain::Revision>,
     last_routing: Option<OwnedBoneRouting>,
     last_routing_key: Option<(u64, dangofbt_domain::Revision, u64, bool)>,
@@ -798,7 +801,7 @@ impl DriverPeer {
             driver_name: None,
             bone_mask: None,
             session: None,
-            announced_available: false,
+            announced_enabled: None,
             last_pose_seq: 0,
             next_tracker_id: 1,
             trackers: HashMap::new(),
@@ -806,6 +809,9 @@ impl DriverPeer {
             last_bone_battery: HashMap::new(),
             last_models: solarxr::TrackerModels::default(),
             skeletal_hands: None,
+            native_hand_key: None,
+            native_hand_sides: 0,
+            native_hand_missing: 0,
             last_battery_overview_rev: None,
             last_routing: None,
             last_routing_key: None,
@@ -834,33 +840,32 @@ impl DriverPeer {
 
     /// Emits `HandshakeAvailable` on startup/re-enable or `RejectedDisabled` when disabled.
     pub(crate) fn sync_enabled(&mut self, enabled: bool) -> Vec<u8> {
-        if enabled {
-            if !self.announced_available && self.driver_name.is_none() {
-                self.announced_available = true;
-                return solarxr::encode_driver_messages(&[DriverOutgoing {
-                    reply_to: None,
-                    message: DriverMessage::HandshakeAvailable,
-                }]);
-            }
+        if self.announced_enabled.replace(enabled) == Some(enabled) {
             return Vec::new();
         }
-        self.announced_available = false;
-        self.last_routing = None;
-        self.last_routing_key = None;
-        self.last_driver_settings = None;
-        self.negotiated_extensions = DriverExtensions::NONE;
-        self.last_fallback_eligibility = None;
-        if self.driver_name.is_some() {
+        let message = if enabled {
+            if self.driver_name.is_some() {
+                return Vec::new();
+            }
+            DriverMessage::HandshakeAvailable
+        } else {
+            // A desktop driver may have armed a saved pairing before connecting to this host.
+            if self.driver_name.is_none() && !self.allow_extensions {
+                return Vec::new();
+            }
+            self.last_routing = None;
+            self.last_routing_key = None;
+            self.last_driver_settings = None;
             self.close_session();
-            return solarxr::encode_driver_messages(&[DriverOutgoing {
-                reply_to: None,
-                message: DriverMessage::HandshakeResponse {
-                    status: HandshakeStatus::RejectedDisabled,
-                    extensions: DriverExtensions::NONE,
-                },
-            }]);
-        }
-        Vec::new()
+            DriverMessage::HandshakeResponse {
+                status: HandshakeStatus::RejectedDisabled,
+                extensions: DriverExtensions::NONE,
+            }
+        };
+        solarxr::encode_driver_messages(&[DriverOutgoing {
+            reply_to: None,
+            message,
+        }])
     }
 
     /// Processes incoming `MessageBundle.driver_msgs` and returns any replies to frame.
@@ -912,6 +917,7 @@ impl DriverPeer {
                         self.session.or_else(|| self.ingress.open_session().ok())
                     {
                         self.session = Some(session);
+                        self.announced_enabled = Some(true);
                         self.driver_name = Some(name.to_owned());
                         self.registry.register_driver(self.peer_id, name.to_owned());
                         self.bone_mask = bone_mask;
@@ -921,7 +927,8 @@ impl DriverPeer {
                                     | solarxr::DRIVER_EXT_FALLBACK_SHORT_OCCLUSION
                                     | DRIVER_EXT_POSE_TIME_V2
                                     | solarxr::DRIVER_EXT_TRACKER_MODELS_V1
-                                    | solarxr::DRIVER_EXT_SKELETAL_HANDS_V1,
+                                    | solarxr::DRIVER_EXT_SKELETAL_HANDS_V1
+                                    | solarxr::DRIVER_EXT_NATIVE_HANDS_V1,
                             )
                             .negotiate(extensions);
                         }
@@ -930,6 +937,7 @@ impl DriverPeer {
                         self.last_bone_battery.clear();
                         self.last_models = solarxr::TrackerModels::default();
                         self.skeletal_hands = None;
+                        self.reset_native_hands();
                         self.last_battery_overview_rev = None;
                         self.last_routing = None;
                         self.last_routing_key = None;
@@ -1221,6 +1229,11 @@ impl DriverPeer {
                         },
                     );
                 }
+                DriverRequest::NativeHandStatus { missing } => {
+                    if self.negotiated_extensions.has_native_hands_v1() {
+                        self.set_native_hand_missing(missing);
+                    }
+                }
                 DriverRequest::FallbackStatusUpdate(status) => {
                     if self.driver_name.is_none() || !self.negotiated_extensions.has_fallback_v1() {
                         continue;
@@ -1244,6 +1257,22 @@ impl DriverPeer {
             }
         }
         solarxr::encode_driver_messages(&replies)
+    }
+
+    fn set_native_hand_missing(&mut self, missing: u8) {
+        let missing = missing & self.native_hand_sides;
+        if self.native_hand_missing != missing {
+            self.native_hand_missing = missing;
+            if let Some(engine) = &self.engine_cleanup {
+                engine.update_native_hand_missing(self.peer_id, missing);
+            }
+        }
+    }
+
+    fn reset_native_hands(&mut self) {
+        self.native_hand_key = None;
+        self.native_hand_sides = 0;
+        self.set_native_hand_missing(0);
     }
 
     fn publish_fallback_status(&self, engine: &EngineHandle) {
@@ -1480,37 +1509,56 @@ impl DriverPeer {
         if self.engine_cleanup.is_none() {
             self.engine_cleanup = Some(engine.clone());
         }
+        let generation = engine.persisted_generation();
         let settings = engine.persistent_snapshot();
         let enabled = settings.settings().driver_enabled();
         let state_frame = self.sync_enabled(enabled);
         if !state_frame.is_empty() {
             return state_frame;
         }
-        let Some(raw_mask) = self
-            .bone_mask
-            .filter(|_| enabled && self.driver_name.is_some())
-        else {
+        let native_hands = self.negotiated_extensions.has_native_hands_v1();
+        if self.driver_name.is_none() || (self.bone_mask.is_none() && !native_hands) {
             return Vec::new();
-        };
+        }
         let tracker_output = settings.settings().driver_tracker_output();
-        let (overview_rev, overview) = engine.overview_revision_and_snapshot();
-        let routing_key = (
-            engine.persisted_generation(),
-            overview_rev,
-            engine.calibration_status().routing_bones,
-            settings.settings().vrchat_osc_enabled() && engine.vrchat_osc_output().is_some(),
-        );
-        let routing_changed = if self.last_routing_key != Some(routing_key) {
-            self.last_routing_key = Some(routing_key);
+        let (overview_rev, overview, urgent) = engine.driver_overview();
+        let tracked = engine.calibration_status().routing_bones;
+        let vrc_active =
+            settings.settings().vrchat_osc_enabled() && engine.vrchat_osc_output().is_some();
+        let routing_key = (generation, overview_rev, tracked, vrc_active);
+        let native_key = (generation, urgent, tracked, vrc_active);
+        let check_routing = self.bone_mask.is_some() && self.last_routing_key != Some(routing_key);
+        let check_native = native_hands && self.native_hand_key != Some(native_key);
+        let mut routing_changed = false;
+        let mut native_update = None;
+        if check_routing || check_native {
             let routing = OwnedBoneRouting::capture(engine, true);
-            if self.last_routing.as_ref() != Some(&routing) {
-                self.last_routing = Some(routing);
-                true
-            } else {
-                false
+            routing_changed = check_routing && self.last_routing.as_ref() != Some(&routing);
+            if check_native || (native_hands && routing_changed) {
+                let sides = configured_native_hands(
+                    settings.devices(),
+                    &overview.trackers,
+                    &routing.route_masks,
+                );
+                if self.native_hand_key.is_none() || self.native_hand_sides != sides {
+                    self.native_hand_sides = sides;
+                    self.set_native_hand_missing(self.native_hand_missing);
+                    native_update = Some(DriverOutgoing {
+                        reply_to: None,
+                        message: DriverMessage::NativeHandConfig { sides },
+                    });
+                }
+                self.native_hand_key = Some(native_key);
             }
-        } else {
-            false
+            if check_routing {
+                self.last_routing_key = Some(routing_key);
+                if routing_changed {
+                    self.last_routing = Some(routing);
+                }
+            }
+        }
+        let Some(raw_mask) = self.bone_mask else {
+            return solarxr::encode_driver_messages(native_update.as_slice());
         };
         let ext_fallback = self.negotiated_extensions.has_fallback_v1();
         let wire_driver_settings = capture_driver_settings(engine, ext_fallback);
@@ -1622,10 +1670,15 @@ impl DriverPeer {
             }
             let send_skeleton = tracker_output || wire_driver_settings.controller_tracking_fallback;
             let mut outgoing = if send_skeleton {
-                Vec::with_capacity(2 + battery_updates.len() + usize::from(hands_update.is_some()))
+                Vec::with_capacity(
+                    2 + battery_updates.len()
+                        + usize::from(native_update.is_some())
+                        + usize::from(hands_update.is_some()),
+                )
             } else {
                 Vec::new()
             };
+            outgoing.extend(native_update);
             outgoing.extend(hands_update);
             if let Some(models) = models {
                 outgoing.push(DriverOutgoing {
@@ -1659,17 +1712,16 @@ impl DriverPeer {
                 Vec::new()
             };
         }
-        if !rpc_msgs.is_empty() || hands_update.is_some() {
-            return solarxr::encode_driver_bundle(
-                WireVersion::Rewrite,
-                &rpc_msgs,
-                hands_update.as_slice(),
-            );
-        }
-        Vec::new()
+        let updates: &[DriverOutgoing<'_>] = match (native_update, hands_update) {
+            (Some(config), Some(hands)) => &[config, hands],
+            (Some(update), None) | (None, Some(update)) => &[update],
+            (None, None) => &[],
+        };
+        solarxr::encode_driver_bundle(WireVersion::Rewrite, &rpc_msgs, updates)
     }
 
     fn close_session(&mut self) {
+        self.reset_native_hands();
         self.driver_name = None;
         self.bone_mask = None;
         self.registry.release_peer(self.peer_id);
@@ -1841,6 +1893,44 @@ const DRIVER_BATTERY_CHAINS: &[(Bone, &[Bone])] = &[
     (Bone::LeftHand, &[Bone::LeftHand, Bone::LeftLowerArm]),
     (Bone::RightHand, &[Bone::RightHand, Bone::RightLowerArm]),
 ];
+
+fn configured_native_hands(
+    devices: &dangofbt_state::DevicesConfig,
+    trackers: &[dangofbt_state::TrackerSummary],
+    routes: &[u8; BONE_COUNT],
+) -> u8 {
+    use dangofbt_domain::BoneRegion;
+    use dangofbt_state::HandSlotClass;
+
+    let routed = u8::from(routes[Bone::LeftHand.index()] & ROUTE_DRIVER != 0)
+        | (u8::from(routes[Bone::RightHand.index()] & ROUTE_DRIVER != 0) << 1);
+    if routed == 0 {
+        return 0;
+    }
+    let saved = devices.trackers.iter().filter_map(|(id, config)| {
+        if id.starts_with("hid:") || id.starts_with("udp:") {
+            config.body_part
+        } else {
+            None
+        }
+    });
+    let session = trackers
+        .iter()
+        .filter(|row| HandSlotClass::for_identity(&row.identity) == HandSlotClass::Physical)
+        .filter_map(|row| row.assigned_bone);
+    let mut sides = 0;
+    for bone in saved.chain(session) {
+        sides |= match bone.region() {
+            BoneRegion::LeftHand if bone != Bone::LeftHand => 1,
+            BoneRegion::RightHand if bone != Bone::RightHand => 2,
+            _ => continue,
+        };
+        if sides & routed == routed {
+            break;
+        }
+    }
+    sides & routed
+}
 
 fn routed_hand_coverage(
     measured: Option<[u16; 2]>,
@@ -3197,6 +3287,197 @@ mod tests {
         assert_eq!(right, [0, 0x0010]);
         routes[Bone::LeftHand.index()] = ROUTE_DRIVER;
         assert_eq!(routed_hand_coverage(None, right, &routes, true), right);
+    }
+
+    #[test]
+    fn native_hands_use_saved_physical_fingers_without_live_trackers() {
+        let mut devices = dangofbt_state::DevicesConfig::default();
+        let mut routes = [0; BONE_COUNT];
+        routes[Bone::LeftHand.index()] = ROUTE_DRIVER;
+        routes[Bone::RightHand.index()] = ROUTE_DRIVER;
+        let assign = |devices: &mut dangofbt_state::DevicesConfig, id: &str, bone| {
+            devices.set_assignment(&id.parse().unwrap(), Some(bone));
+        };
+        assign(&mut devices, "driver:controller", Bone::LeftThumbDistal);
+        assign(&mut devices, "hid:001122334455", Bone::RightHand);
+        assert_eq!(configured_native_hands(&devices, &[], &routes), 0);
+        assign(&mut devices, "udp:glove:1", Bone::RightLittleDistal);
+        assert_eq!(configured_native_hands(&devices, &[], &routes), 2);
+        assign(&mut devices, "hid:001122334455", Bone::LeftThumbMetacarpal);
+        assert_eq!(configured_native_hands(&devices, &[], &routes), 3);
+        routes[Bone::RightHand.index()] = ROUTE_VMC;
+        assert_eq!(configured_native_hands(&devices, &[], &routes), 1);
+    }
+
+    #[test]
+    fn native_hands_follow_session_assignments_routes_and_negotiated_peer_lifetime() {
+        use dangofbt_domain::{EphemeralOrigin, TransportOrigin};
+
+        let (dir, server) = routing_server();
+        let engine = server.handle();
+        let epoch = engine.overview_snapshot().profile_epoch;
+        let apply = |command| engine.submit(command).unwrap().wait_blocking().unwrap();
+        let route = |bone, enabled| {
+            apply(Command::SetBoneRouting {
+                bones: Box::new([bone]),
+                output: StateRoutingOutput::Driver,
+                enabled,
+                epoch,
+            });
+        };
+        let set = |key: &str, enabled: bool| {
+            apply(Command::SetEngineSetting {
+                key: key.into(),
+                json: enabled.to_string().into(),
+            });
+        };
+        let registry = Arc::new(DriverRegistry::new());
+        let connect = |name, flags| {
+            let mut peer = DriverPeer::with_registry_and_extensions(
+                server.mint_ingress(TransportOrigin::Driver),
+                Arc::clone(&registry),
+                true,
+            );
+            let request = handshake(name, DriverExtensions::dangofbt(flags));
+            peer.handle_incoming(&request, &engine, |_| false);
+            peer
+        };
+        let poll = |peer: &mut DriverPeer| {
+            let bytes = peer.poll_outgoing(&engine);
+            if bytes.is_empty() {
+                return None;
+            }
+            solarxr::decode_driver_messages(&bytes)
+                .unwrap()
+                .into_iter()
+                .find_map(|m| match m.message {
+                    solarxr::DecodedDriverMessage::NativeHandConfig { sides } => Some(sides),
+                    _ => None,
+                })
+        };
+        let report = |peer: &mut DriverPeer, missing| {
+            let payload = solarxr::encode_driver_requests(&[DriverIncoming {
+                tx_id: None,
+                message: DriverRequest::NativeHandStatus { missing },
+            }]);
+            peer.handle_incoming(&payload, &engine, |_| false);
+        };
+        let flags = solarxr::DRIVER_EXT_SKELETAL_HANDS_V1 | solarxr::DRIVER_EXT_NATIVE_HANDS_V1;
+        apply(Command::CreateProfile {
+            user: false,
+            name: "no-hands".into(),
+        });
+        route(Bone::RightHand, true);
+        let mut peer = connect("SteamVR", flags);
+        peer.bone_mask = None;
+        assert_eq!(poll(&mut peer), Some(0));
+        peer.bone_mask = Some(BoneMask::all());
+        let initial = peer.poll_outgoing(&engine);
+        assert!(
+            !solarxr::decode_bone_routing_responses(&initial)
+                .unwrap()
+                .is_empty()
+        );
+        let hid = server.mint_ingress(TransportOrigin::HidV3);
+        let session = hid.open_session().unwrap();
+        for i in 1..=2 {
+            hid.push_lifecycle(IngressEvent::TrackerRegistered {
+                channel: LiveChannel {
+                    session,
+                    channel: ChannelIndex(i),
+                },
+                identity: TrackerIdentity::Ephemeral {
+                    origin: EphemeralOrigin::SessionOnlyHardware,
+                    name: format!("sensor-{i}").into(),
+                },
+                meta: TrackerHardwareMeta::default(),
+            })
+            .unwrap();
+        }
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let rows = loop {
+            let overview = engine.overview_snapshot();
+            if overview.trackers.len() == 2 {
+                break overview;
+            }
+            assert!(Instant::now() < deadline, "expected session trackers");
+            std::thread::sleep(Duration::from_millis(2));
+        };
+        let assign = |index: usize, bone| {
+            apply(Command::AssignTracker {
+                tracker: rows.trackers[index].key,
+                epoch,
+                bone,
+            });
+        };
+        assign(0, Some(Bone::LeftThumbDistal));
+        assert_eq!(poll(&mut peer), None);
+        route(Bone::LeftHand, true);
+        assert_eq!(poll(&mut peer), Some(1));
+        assign(1, Some(Bone::RightIndexIntermediate));
+        assert_eq!(poll(&mut peer), Some(3));
+        let mut legacy = connect("legacy", solarxr::DRIVER_EXT_SKELETAL_HANDS_V1);
+        assert_eq!(poll(&mut legacy), None);
+        report(&mut legacy, 3);
+        assert_eq!(engine.native_hand_missing(), 0);
+        report(&mut peer, 1);
+        let mut second = connect("second", flags);
+        assert_eq!(poll(&mut second), Some(3));
+        report(&mut second, 2);
+        assert_eq!(engine.native_hand_missing(), 3);
+        drop(second);
+        assert_eq!(engine.native_hand_missing(), 1);
+        apply(Command::SetPauseTracking(true));
+        assert_eq!(poll(&mut peer), None);
+        assert_eq!(engine.native_hand_missing(), 1);
+        report(&mut peer, 3);
+        route(Bone::LeftHand, false);
+        assert_eq!(poll(&mut peer), Some(2));
+        assert_eq!(engine.native_hand_missing(), 2);
+        set("driverTrackerOutput", false);
+        assert_eq!(poll(&mut peer), Some(0));
+        report(&mut peer, 3);
+        assert_eq!(engine.native_hand_missing(), 0);
+        set("driverTrackerOutput", true);
+        assert_eq!(poll(&mut peer), Some(2));
+        assign(1, None);
+        assert_eq!(poll(&mut peer), Some(0));
+        route(Bone::LeftHand, true);
+        assert_eq!(poll(&mut peer), Some(1));
+        report(&mut peer, 1);
+        apply(Command::SwitchSettingsProfile("no-hands".into()));
+        assert_eq!(poll(&mut peer), Some(0));
+        assert_eq!(engine.native_hand_missing(), 0);
+        apply(Command::SwitchSettingsProfile("default".into()));
+        assert_eq!(poll(&mut peer), Some(1));
+        report(&mut peer, 1);
+        set("driverEnabled", false);
+        assert_eq!(poll(&mut peer), None);
+        assert_eq!(peer.driver_name(), None);
+        assert_eq!(engine.native_hand_missing(), 0);
+        let mut cold = DriverPeer::with_registry_and_extensions(
+            server.mint_ingress(TransportOrigin::Driver),
+            Arc::clone(&registry),
+            true,
+        );
+        assert!(matches!(
+            solarxr::decode_driver_messages(&cold.poll_outgoing(&engine)).unwrap()[0].message,
+            solarxr::DecodedDriverMessage::HandshakeResponse {
+                status: HandshakeStatus::RejectedDisabled,
+                ..
+            }
+        ));
+        assert!(cold.poll_outgoing(&engine).is_empty());
+        set("driverEnabled", true);
+        assert!(matches!(
+            solarxr::decode_driver_messages(&cold.poll_outgoing(&engine)).unwrap()[0].message,
+            solarxr::DecodedDriverMessage::HandshakeAvailable
+        ));
+        drop(cold);
+        drop(legacy);
+        drop(peer);
+        server.shutdown().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
