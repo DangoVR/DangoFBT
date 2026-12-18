@@ -1,0 +1,46 @@
+# Changelog
+
+English | [简体中文](CHANGELOG.zh.md)
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Calendar Versioning](https://calver.org/#scheme)
+with [SemVer](https://semver.org/) prerelease suffixes:
+
+- Stable releases are `YY.MM.BUILD`: `YY` is the last two digits of the UTC year, `MM` is the
+  unpadded UTC month (`1`–`12`) in which the release is published, and `BUILD` counts the stable
+  releases of that month, starting at `0` (for example, `26.12.0`, `26.12.1`, `27.1.0`).
+- Pre-releases are `YY.MM.BUILD-beta.N`: the core is the version the pre-release would carry if
+  promoted to stable at that moment. `N` counts pre-releases since the last stable release; it
+  carries across month boundaries and resets only when a stable release ships.
+- Pre-release numbering never predicts the version of the eventual stable release, and versions are
+  assigned when a build is published, never before.
+
+## [Unreleased]
+
+### Added
+
+- Single-process Rust and Native Shell (NSH) full-body tracking application for Windows, Linux
+  (archive and Flatpak), macOS, and Android, alongside the standalone headless `dangofbt-server`
+- Wi-Fi tracker support over UDP (`6969` data, `35903` discovery), ESP Wi-Fi provisioning
+  (`SET BWIFI`), and over-the-air `.bin` firmware updates (`8266`)
+- SlimeNRF USB HID receiver and direct tracker support (`v2` and `v3`), including USB OTG on Android
+- Built-in UTF-8 / ANSI USB serial console for ESP and nRF devices, with Win32 DTR/RTS preservation
+  on non-ESP ports
+- 500 Hz 61-bone skeleton solver with analytical two-bone limb IK, anatomical and classic joint
+  constraints, skating correction, floor clipping, headset-free motion capture, and 50 Hz
+  continuous calibration
+- Step mounting (**Guided**, **Quick Step**, and **Classic**), pose mounting, height measurement,
+  local **AutoBone** body-proportion fitting, manual proportion editing, and finger/toe calibration
+- Bundled SteamVR `dangofbt` OpenVR tracker driver, controller shortcuts, Start/Close with SteamVR
+  lifecycle options, and Windows/Linux SteamVR dashboard and in-headset calibration overlay
+- VRChat OSC (`9000`/`9001`) with OSCQuery/mDNS discovery and avatar info, VMC (`39539`/`39540`)
+  with a multi-VRM avatar library, SolarXR WebSocket (`:21115` with `:21110` compatibility), and
+  local IPC (`DangoFBTRpc` with `SlimeVRRpc` compatibility)
+- Demand-driven 3D skeleton, IMU, and calibration guide viewports with bounded software fallback
+- Motion recordings (`.dangofbt_rec`) with offline replay, timeline markers, and clip export, plus
+  BVH animation export
+- Read-only configuration import from SlimeVR v21 (`vrconfig.yml`) and v22 (`global.json`),
+  multi-profile management, and 30 interface languages with bundled Noto Sans SC UI font and RTL
+  layout support
