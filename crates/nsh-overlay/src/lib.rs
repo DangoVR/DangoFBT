@@ -1,5 +1,53 @@
-//! Windowless NSH roots. Drive [`Surface::render`] from the thread that created
-//! the surface, on input, at its next deadline, and when that thread is unparked.
+//! Windowless NSH roots for SteamVR overlays and custom offscreen presenters.
+//!
+//! Drive [`Surface::render`] (or `Surface::present` with `openvr::Overlay`) from the
+//! thread that created the surface: on input, at [`Surface::deadline`], and when that
+//! thread is unparked.
+//!
+//! # Running the standalone timer example
+//!
+//! From `crates/nsh-overlay` with the workspace NSH CLI on `PATH`:
+//!
+//! ```sh
+//! nsh build examples/timer --out target/timer
+//! cargo run --example panel -- target/timer/bundle.js --preview target/timer/dark.png
+//! cargo run --example panel -- target/timer/bundle.js --light target/timer/light.png
+//! ```
+//!
+//! Place `openvr_api.dll` or `libopenvr_api.so` beside the `panel` example binary and pass
+//! `--show` while SteamVR is running to test floating controller interaction.
+//!
+//! # Integrating into another host
+//!
+//! Depend on `nsh-overlay` by path alongside `openvr-overlay`, and use the [`engine`] and
+//! [`openvr`] re-exports so dependency versions match:
+//!
+//! - [`Surface::new`] accepts an [`engine::EngineConfig`] and physical pixel dimensions
+//!   (registering `nsh_base::registry()` automatically when `ui_sets` is empty).
+//! - Set `EngineConfig.environment.locale` before creating the surface; CJK default sans
+//!   families follow the locale, and changing languages recreates the surface.
+//! - Use [`Surface::set_image_loader`] for bundled images and [`Surface::register_font`]
+//!   (or [`Surface::with_font_files`]) for packaged typefaces.
+//! - For SteamVR, call `Overlay::poll_input` and `Surface::present` (`false` for floating,
+//!   `true` for a dashboard tab) on the creating thread, or `Surface::submit_if` to reject
+//!   stale host revisions after rendering. For non-OpenVR presenters, feed normalized rays
+//!   to [`Surface::point`] and read premultiplied RGBA8 frames from [`Surface::render`].
+//!   Map keyboard navigation to [`Surface::focus_next`] and [`Surface::activate`].
+//! - While hidden, call `Overlay::hide` and [`Surface::suspend`] to drop textures, the RGBA
+//!   canvas, and the GPU worker while retaining mounted JS state.
+//! - [`Surface::snapshot`] blocks until visible GPU views produce a readback frame.
+//!   Scroll views, text inputs, web views, canvas, and shader layers are not supported.
+//!
+//! # Platform GPU paths & tests
+//!
+//! - **Windows:** A single rectangular `GpuView` shares its DX12 texture with Direct2D on
+//!   SteamVR's D3D11 device (falling back to RGBA readback when sharing is unsupported or
+//!   multiple/clipped GPU views are active). Verify with
+//!   `cargo test --lib shared_frames -- --ignored`.
+//! - **Linux:** Changed GPU frames read back into cached UI layers and upload premultiplied
+//!   RGBA via `SetOverlayRaw`.
+//! - **Integration tests (from `crates/nsh-overlay`):** `cargo test --test timer -- --ignored`
+//!   and `cargo test --test gpu -- --ignored`.
 
 mod composite;
 mod input;

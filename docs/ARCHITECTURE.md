@@ -22,7 +22,7 @@ DangoFBT/
 ├── theme.json                     # Default DangoFBT dark/light shadcn cssVars tokens (`dango-dark` / `hanami`)
 ├── App.tsx / App.test.tsx         # NSH TSX root entry & headless integration test
 ├── src/                           # NSH TSX presentation layer (NO domain math, NO wire protocols)
-│   ├── ui/                        # Styled wrappers around `nsh/base` + 4 DangoFBT palettes + SVG icons
+│   ├── ui/                        # Styled wrappers around `nsh/base` + 10 DangoFBT palettes + SVG icons
 │   ├── store/                     # `signal()` mirrors over `dangofbt-native` + Fluent rich-text helper
 │   └── pages/                     # Disjoint page slices: home, onboarding, calibration, tracker, settings, checklist
 ├── ext/

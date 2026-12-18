@@ -4,7 +4,7 @@ If `AGENTS.local.md` exists at the repository root, read it before starting work
 
 ## Getting started
 
-Follow [Build from source](README.md#build-from-source) for prerequisites and platform-specific packaging. Run commands from the repository root. Rustup selects the toolchain in [rust-toolchain.toml](rust-toolchain.toml). Use the NSH CLI version specified in the README so the generated runner and native extension share the same runtime.
+Follow [Build from source](README.md#build-from-source) for prerequisites and packaging, and run commands from the repository root. Use the README's NSH CLI version so the generated runner and native extension share one `nsh-core` runtime.
 
 For the tracking server alone, start with `cargo test -p dangofbt-host`. For the app, run `python3 scripts/prepare-nsh-reactivity.py` before the first `nsh run .` or `nsh test .` in a new checkout.
 
@@ -35,9 +35,7 @@ For the tracking server alone, start with `cargo test -p dangofbt-host`. For the
 
 ## Verification and contribution
 
-- Run the tests for the affected crate or screen. `cargo test --workspace` excludes `ext/dangofbt-native` and `crates/nsh-overlay`. For a native bridge change, also run `cargo test --manifest-path ext/dangofbt-native/Cargo.toml` and `nsh check .`.
-- On Linux and macOS, `scripts/verify.sh` runs Rust checks, Clippy, tests, boundary checks and translation checks. Add `--nsh` for the interface and isolated NSH tests, `--package` to build a release, or `--fmt` to check formatting.
-- For GPU changes, run `cargo test -p dangofbt-viewport --features gpu`. If your default Vulkan driver cannot run the tests, point `VK_ICD_FILENAMES` at an installed software Vulkan driver manifest.
-- For Windows builds from WSL, set `DANGOFBT_WIN_MIRROR` to a dedicated Windows build directory in WSL path syntax. Run `scripts/sync-and-verify-win.sh` with `--sync-only` for documentation or `--clear-ffi` after changing native exports. Run one build at a time per mirror. If the app locks the output, close it before rebuilding.
-- Enable repository hooks with `git config core.hooksPath .githooks`. To format a single Rust file without touching its child modules, set `f` to the file path and run `rustfmt --config-path rustfmt.toml --emit stdout < "$f" > "$f.tmp" && mv "$f.tmp" "$f"`.
-- Document intentional differences from SlimeVR in [Upstream differences](docs/UPSTREAM_DIFFERENCES.md). Keep documentation organized by topic. Use Conventional Commits and separate documentation-only changes from code changes.
+- Run the tests for affected crates or screens; for native bridge changes also run `cargo test --manifest-path ext/dangofbt-native/Cargo.toml` and `nsh check .`, and for GPU changes run `cargo test -p dangofbt-viewport --features gpu` (set `VK_ICD_FILENAMES` to a software Vulkan ICD if the default driver crashes).
+- Use `scripts/verify.sh` on Linux/macOS and `scripts/sync-and-verify-win.sh` with `DANGOFBT_WIN_MIRROR` from WSL (see `--help` for flags). Run one Windows build at a time per mirror and close `DangoFBT.exe` if it locks the output.
+- Enable hooks with `git config core.hooksPath .githooks` (enforces staged `rustfmt`, Clippy, and Conventional Commits).
+- Document intentional differences from SlimeVR in [Upstream differences](docs/UPSTREAM_DIFFERENCES.md), and separate documentation-only commits from code commits.
