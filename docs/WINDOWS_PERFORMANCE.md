@@ -2,7 +2,7 @@
 
 On 2026-12-18, with nine physical trackers online and the 3D preview visible, DangoFBT used **51.5 MiB** of private resident memory and SlimeVR Server used **569.1 MiB**. After minimizing the windows, the figures were **15.7 MiB** and **492.1 MiB**. Both applications continued receiving tracker data.
 
-With ten simulated trackers moving at 100 Hz, DangoFBT used less CPU but more GPU time and dedicated video memory with the preview visible. Turning off the preview reduced DangoFBT’s 3D engine utilization from 2.31% to 0.71%. The rest of the desktop window still used 96.1 MiB of dedicated video memory.
+The comparison below uses DangoFBT `acbfea4`. With ten simulated trackers moving at 100 Hz, this build used less CPU but more GPU time and dedicated video memory than SlimeVR with the preview visible. A [separate test of the optimized Windows build](#foreground-rendering-with-ten-simulated-trackers) shows foreground usage with the preview on and off.
 
 ## Results
 
@@ -52,3 +52,14 @@ The simulated trackers drove the upper chest, hips, thighs and lower legs at 100
 - **Counters:** Memory and VRAM are medians. The private working set excludes shared pages and differs from private committed memory. CPU is the time-weighted share of all 32 logical processors. GPU 3D is the time-weighted utilization of the busiest physical 3D engine after summing the application’s processes per engine. VRAM excludes shared GPU memory.
 
 Each condition was sampled once. These short runs measure desktop use, not startup peaks or long-session memory growth. The number of assigned trackers and the input transport differ across workloads, so the tables do not establish a per-tracker cost. UDP simulation does not exercise the USB or radio path.
+
+## Foreground rendering with ten simulated trackers
+
+DangoFBT `f449c8d` ran with ten moving UDP trackers at 100 Hz each. HID was disabled, so this test differs from the comparison above with one physical tracker online.
+
+| 3D preview | Private working set | CPU | GPU 3D | Dedicated VRAM |
+|---|---:|---:|---:|---:|
+| On | 51.0 MiB | 1.12% | 1.40% | 45.9 MiB |
+| Off | 46.7 MiB | 1.05% | 0.80% | 37.3 MiB |
+
+Each row combines two 15-second runs after warm-up on the same PC with the same 1440 × 900 tracker table. SolarXR confirmed motion and 100 TPS on all ten trackers during the minimization check.
