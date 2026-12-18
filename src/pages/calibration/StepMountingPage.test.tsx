@@ -294,6 +294,10 @@ test("Step modal fits eight trackers during countdown, motion and verification o
   const step = { algorithm: "Enhanced", status: "NeedMoreMovement", attemptId: 1, motion: "Bend", bones: parts.map((bone) => ({ bone, issue: "Weak" })) };
   await app.host.send("state", { ...step, prepareSeconds: 2 });
   await app.waitFor("id:step-body-RightFoot");
+  const expectedOrder = ["UpperChest", "Hip", "LeftUpperLeg", "RightUpperLeg", "LeftLowerLeg", "RightLowerLeg", "LeftFoot", "RightFoot"];
+  for (let i = 1; i < expectedOrder.length; i++) {
+    expect(app.layout(`id:step-body-${expectedOrder[i - 1]}`)!.y).toBeLessThan(app.layout(`id:step-body-${expectedOrder[i]}`)!.y);
+  }
   const width = app.layout("id:step-mounting-scroll")!.width;
   function expectProgressFits() {
     const body = app.layout("id:step-mounting-scroll")!;

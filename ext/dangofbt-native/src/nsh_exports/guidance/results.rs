@@ -6,6 +6,7 @@ use dangofbt_solver::{
     ResetLifecycle, StepIssue, StepMountingAlgorithm, StepMountingStatus as Stage,
 };
 
+use super::super::formatters::BONE_DISPLAY_ORDER;
 use super::{I18N_STORE, Number, button, is_applied, text};
 
 pub(super) fn can_retry(status: &CalibrationStatusSnapshot) -> bool {
@@ -63,7 +64,7 @@ pub(super) fn summary(status: &CalibrationStatusSnapshot, locale: &str) -> Promp
     let mut total = 0;
     let mut applied = 0;
     let mut unchanged = String::new();
-    for bone in Bone::ALL {
+    for bone in BONE_DISPLAY_ORDER {
         let Some(issue) = status.step_progress.bones[bone.index()] else {
             continue;
         };
@@ -152,7 +153,7 @@ pub(super) fn details(status: &CalibrationStatusSnapshot, locale: &str, page: u8
         return None;
     }
     let progress = &status.step_progress;
-    let parts = Bone::ALL.iter().copied().filter_map(|bone| {
+    let parts = BONE_DISPLAY_ORDER.iter().copied().filter_map(|bone| {
         let issue = progress.bones[bone.index()]?;
         let swap = status.step_swap.filter(|_| progress.reversed[bone.index()]);
         Some((bone, issue, swap))

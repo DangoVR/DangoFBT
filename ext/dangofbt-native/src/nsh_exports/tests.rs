@@ -53,8 +53,13 @@ fn step_mounting_wire_preserves_pending_and_applied_body_parts() {
     assert_eq!(preparing["retry"], 1);
     assert_eq!(preparing["prepareSeconds"], 2);
     progress.prepare_seconds = 0;
+    progress.bones[Bone::UpperChest.index()] = Some(StepIssue::Applied);
+    progress.bones[Bone::Hip.index()] = Some(StepIssue::Applied);
     progress.bones[Bone::LeftUpperLeg.index()] = Some(StepIssue::Applied);
+    progress.bones[Bone::LeftLowerLeg.index()] = Some(StepIssue::Applied);
+    progress.bones[Bone::LeftFoot.index()] = Some(StepIssue::Applied);
     progress.bones[Bone::RightUpperLeg.index()] = Some(StepIssue::Weak);
+    progress.bones[Bone::RightLowerLeg.index()] = Some(StepIssue::Applied);
     progress.bones[Bone::RightFoot.index()] = Some(StepIssue::AppliedEstimate);
     let mut angles = [None; dangofbt_domain::BONE_COUNT];
     angles[Bone::LeftUpperLeg.index()] = Some(-71.25);
@@ -74,8 +79,13 @@ fn step_mounting_wire_preserves_pending_and_applied_body_parts() {
     assert_eq!(
         value["bones"],
         json!([
+            {"bone": "UpperChest", "issue": "Applied", "mountingYawDeg": null},
+            {"bone": "Hip", "issue": "Applied", "mountingYawDeg": null},
             {"bone": "LeftUpperLeg", "issue": "Applied", "mountingYawDeg": -71.25},
             {"bone": "RightUpperLeg", "issue": "Weak", "mountingYawDeg": null},
+            {"bone": "LeftLowerLeg", "issue": "Applied", "mountingYawDeg": null},
+            {"bone": "RightLowerLeg", "issue": "Applied", "mountingYawDeg": null},
+            {"bone": "LeftFoot", "issue": "Applied", "mountingYawDeg": null},
             {"bone": "RightFoot", "issue": "AppliedEstimate", "mountingYawDeg": 175.0},
         ])
     );

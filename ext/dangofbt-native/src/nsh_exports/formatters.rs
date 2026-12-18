@@ -343,6 +343,82 @@ pub(super) fn step_mounting_status_str(
     }
 }
 
+pub(super) const BONE_DISPLAY_ORDER: [Bone; dangofbt_domain::BONE_COUNT] = [
+    Bone::Head,
+    Bone::Neck,
+    Bone::UpperChest,
+    Bone::LowerChest,
+    Bone::UpperWaist,
+    Bone::LowerWaist,
+    Bone::Hip,
+    Bone::LeftUpperLeg,
+    Bone::RightUpperLeg,
+    Bone::LeftLowerLeg,
+    Bone::RightLowerLeg,
+    Bone::LeftFoot,
+    Bone::RightFoot,
+    Bone::LeftBigToe,
+    Bone::LeftIndexToe,
+    Bone::LeftMiddleToe,
+    Bone::LeftRingToe,
+    Bone::LeftLittleToe,
+    Bone::RightBigToe,
+    Bone::RightIndexToe,
+    Bone::RightMiddleToe,
+    Bone::RightRingToe,
+    Bone::RightLittleToe,
+    Bone::LeftShoulder,
+    Bone::RightShoulder,
+    Bone::LeftUpperArm,
+    Bone::RightUpperArm,
+    Bone::LeftLowerArm,
+    Bone::RightLowerArm,
+    Bone::LeftHand,
+    Bone::RightHand,
+    Bone::LeftThumbMetacarpal,
+    Bone::LeftThumbProximal,
+    Bone::LeftThumbDistal,
+    Bone::LeftIndexProximal,
+    Bone::LeftIndexIntermediate,
+    Bone::LeftIndexDistal,
+    Bone::LeftMiddleProximal,
+    Bone::LeftMiddleIntermediate,
+    Bone::LeftMiddleDistal,
+    Bone::LeftRingProximal,
+    Bone::LeftRingIntermediate,
+    Bone::LeftRingDistal,
+    Bone::LeftLittleProximal,
+    Bone::LeftLittleIntermediate,
+    Bone::LeftLittleDistal,
+    Bone::RightThumbMetacarpal,
+    Bone::RightThumbProximal,
+    Bone::RightThumbDistal,
+    Bone::RightIndexProximal,
+    Bone::RightIndexIntermediate,
+    Bone::RightIndexDistal,
+    Bone::RightMiddleProximal,
+    Bone::RightMiddleIntermediate,
+    Bone::RightMiddleDistal,
+    Bone::RightRingProximal,
+    Bone::RightRingIntermediate,
+    Bone::RightRingDistal,
+    Bone::RightLittleProximal,
+    Bone::RightLittleIntermediate,
+    Bone::RightLittleDistal,
+];
+
+const _: () = {
+    let mut seen = 0u64;
+    let mut i = 0;
+    while i < BONE_DISPLAY_ORDER.len() {
+        let bit = 1u64 << BONE_DISPLAY_ORDER[i].index();
+        assert!(seen & bit == 0);
+        seen |= bit;
+        i += 1;
+    }
+    assert!(seen == (1u64 << dangofbt_domain::BONE_COUNT) - 1);
+};
+
 pub(super) fn step_mounting_json(
     lifecycle: ResetLifecycle,
     status: StepMountingStatus,
@@ -351,7 +427,7 @@ pub(super) fn step_mounting_json(
     applied_yaw_deg: &[Option<f32>; dangofbt_domain::BONE_COUNT],
     needs_full_reset: bool,
 ) -> JsonValue {
-    let bones = Bone::ALL
+    let bones = BONE_DISPLAY_ORDER
         .into_iter()
         .filter_map(|bone| {
             progress.bones[bone.index()].map(|issue| {

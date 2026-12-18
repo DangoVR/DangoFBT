@@ -1,6 +1,6 @@
 import { computed, linkedSignal, Scroll, signal, Text, View, type JSX } from "nsh";
 import { createResetCountdown, type ResetCountdownAudio } from "../../lib/resetCountdown";
-import { formatHeadingDegrees, hasMountingArm, isArm } from "../../lib/trackerDisplay";
+import { boneSortRank, formatHeadingDegrees, hasMountingArm, isArm } from "../../lib/trackerDisplay";
 import type { Bone, EngineCommand, Translate } from "../../store";
 import { Button, Card, Dialog } from "../../ui";
 import { CalibrationError, CalibrationLayout, createCalibrationAction, goBack, goNext, MountingPreparation, type CalibrationPageProps, type MountingAvailability } from "./CalibrationLayout";
@@ -93,8 +93,10 @@ function StepMountingProgress(props: { state: StepMountingState | (() => StepMou
   const quick = () => current().algorithm === "Quick";
   const bones = computed(() => {
     const rows = current().bones ?? [];
-    return swapped() ? rows.filter(({ bone }) => !current().reversed?.includes(bone)) : rows;
+    const filtered = swapped() ? rows.filter(({ bone }) => !current().reversed?.includes(bone)) : rows;
+    return [...filtered].sort((a, b) => boneSortRank(a.bone) - boneSortRank(b.bone));
   });
+  const reversed = computed(() => [...(current().reversed ?? [])].sort((a, b) => boneSortRank(a) - boneSortRank(b)));
   const arms = () => bones().some(({ bone }) => isArm(bone));
   const legs = () => bones().some(({ bone }) => isShin(bone) || bone.endsWith("UpperLeg") || bone.endsWith("Foot"));
   const terminal = () => isTerminal(current().status);
@@ -174,7 +176,7 @@ function StepMountingProgress(props: { state: StepMountingState | (() => StepMou
           <If when={!swapped()}>
             <Text accessibilityLiveRegion="polite" class="text-warning-text">{props.t("step_mounting-side-warning")}</Text>
           </If>
-          <Text class="text-foreground">{current().reversed?.map(boneLabel).join(" · ")}</Text>
+          <Text class="text-foreground">{reversed().map(boneLabel).join(" · ")}</Text>
           <If when={props.onStepSwap}>
             <Button class="min-h-11 max-w-full self-start" variant="secondary" testID="step-side-action"
               label={props.t(swapped() ? "step_mounting-side-undo" : current().swap === "Armed" ? "step_mounting-side-disarm" : "step_mounting-side-arm")}

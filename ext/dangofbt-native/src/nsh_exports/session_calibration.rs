@@ -12,8 +12,8 @@ use serde_json::json;
 
 use super::DangoFbtEngineSession;
 use super::formatters::{
-    EYE_HEIGHT_RATIO, autobone_status_json, height_status_str, proportion_entries,
-    step_mounting_json,
+    BONE_DISPLAY_ORDER, EYE_HEIGHT_RATIO, autobone_status_json, height_status_str,
+    proportion_entries, step_mounting_json,
 };
 use super::wire::wire_object;
 
@@ -218,7 +218,7 @@ impl DangoFbtEngineSession {
             if let Some(status) = c.step_swap {
                 step["swap"] = format!("{status:?}").into();
                 step["reversed"] = JsonValue::Array(
-                    dangofbt_domain::Bone::ALL
+                    BONE_DISPLAY_ORDER
                         .into_iter()
                         .filter(|bone| c.step_progress.reversed[bone.index()])
                         .map(|bone| format!("{bone:?}").into())
