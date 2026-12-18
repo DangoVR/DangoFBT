@@ -19,34 +19,27 @@ param(
 $ErrorActionPreference = "Stop"
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot ".."))
 
-if ([string]::IsNullOrWhiteSpace($env:DANGOFBT_BUILD_TIME_UTC)) {
-    if (-not [string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_TIME_UTC)) {
-        $env:DANGOFBT_BUILD_TIME_UTC = $env:SLIMEVR_BUILD_TIME_UTC
-    } else {
-        $env:DANGOFBT_BUILD_TIME_UTC = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
-    }
+$buildTimeUtc = if (-not [string]::IsNullOrWhiteSpace($env:DANGOFBT_BUILD_TIME_UTC)) {
+    $env:DANGOFBT_BUILD_TIME_UTC.Trim()
+} elseif (-not [string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_TIME_UTC)) {
+    $env:SLIMEVR_BUILD_TIME_UTC.Trim()
+} else {
+    [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
 }
-if ([string]::IsNullOrWhiteSpace($env:DANGOFBT_BUILD_GIT_SHA)) {
-    $resolvedSha = $null
-    if (-not [string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_GIT_SHA)) {
-        $resolvedSha = $env:SLIMEVR_BUILD_GIT_SHA.Trim()
-    } elseif ((Test-Path -LiteralPath ".git") -and (Get-Command git -ErrorAction SilentlyContinue)) {
-        $gitOut = (& git rev-parse --short HEAD 2>$null)
-        if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($gitOut)) {
-            $resolvedSha = $gitOut.Trim()
-        }
-    } elseif (Test-Path -LiteralPath ".dangofbt-git-sha" -PathType Leaf) {
-        $fileSha = Get-Content -LiteralPath ".dangofbt-git-sha" -Raw
-        if (-not [string]::IsNullOrWhiteSpace($fileSha)) {
-            $resolvedSha = $fileSha.Trim()
-        }
-    }
-    if (-not [string]::IsNullOrWhiteSpace($resolvedSha)) {
-        $env:DANGOFBT_BUILD_GIT_SHA = $resolvedSha
-    }
+$displaySha = if (-not [string]::IsNullOrWhiteSpace($env:DANGOFBT_BUILD_GIT_SHA)) {
+    $env:DANGOFBT_BUILD_GIT_SHA.Trim()
+} elseif (-not [string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_GIT_SHA)) {
+    $env:SLIMEVR_BUILD_GIT_SHA.Trim()
+} elseif ((Test-Path -LiteralPath ".git") -and (Get-Command git -ErrorAction SilentlyContinue)) {
+    $gitOut = (& git rev-parse --short HEAD 2>$null)
+    if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($gitOut)) { $gitOut.Trim() } else { "unknown" }
+} elseif (Test-Path -LiteralPath ".dangofbt-git-sha" -PathType Leaf) {
+    $fileSha = Get-Content -LiteralPath ".dangofbt-git-sha" -Raw
+    if (-not [string]::IsNullOrWhiteSpace($fileSha)) { $fileSha.Trim() } else { "unknown" }
+} else {
+    "unknown"
 }
-$displaySha = if ([string]::IsNullOrWhiteSpace($env:DANGOFBT_BUILD_GIT_SHA)) { "unknown" } else { $env:DANGOFBT_BUILD_GIT_SHA }
-Write-Host "build metadata: gitSha=$displaySha buildTime=$($env:DANGOFBT_BUILD_TIME_UTC)" -ForegroundColor DarkGray
+Write-Host "build metadata: gitSha=$displaySha buildTime=$buildTimeUtc" -ForegroundColor DarkGray
 
 $manifest = Get-Content -LiteralPath "nsh.json" -Raw | ConvertFrom-Json
 $appName = $manifest.name
@@ -216,7 +209,13 @@ Write-Host "`n== rebuild $zipPath with SteamVR overlay and driver" -ForegroundCo
 if (Test-Path -LiteralPath $zipPath) {
     Remove-Item -LiteralPath $zipPath -Force
 }
-Compress-Archive -Path $appDir -DestinationPath $zipPath -Force
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[System.IO.Compression.ZipFile]::CreateFromDirectory(
+    (Resolve-Path -LiteralPath $appDir).Path,
+    (Join-Path (Resolve-Path -LiteralPath $OutDir).Path "$appName.zip"),
+    [System.IO.Compression.CompressionLevel]::Optimal,
+    $true
+)
 
 function Read-InstallerFtlMessages {
     param(
@@ -376,7 +375,7 @@ foreach ($entry in $installerLanguages) {
 }
 
 # A running vrserver can keep the previous DLL mapped until the session ends.
-$driverBuild = 'build-' + ($env:DANGOFBT_BUILD_TIME_UTC -replace '[^0-9]', '') + '-' + ($displaySha -replace '[^a-zA-Z0-9]', '')
+$driverBuild = 'build-' + ($buildTimeUtc -replace '[^0-9]', '') + '-' + ($displaySha -replace '[^a-zA-Z0-9]', '')
 $resolvedOut = (Resolve-Path -LiteralPath $OutDir).Path
 [IO.File]::WriteAllText((Join-Path $resolvedOut 'current.txt'), $driverBuild, [Text.Encoding]::ASCII)
 
