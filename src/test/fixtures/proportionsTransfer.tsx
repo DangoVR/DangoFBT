@@ -16,6 +16,7 @@ const initialMeasurements = Object.entries(initialLengths).map(([bone, metres]) 
 }));
 const measurements = signal<readonly ProportionMeasurement[]>(initialMeasurements);
 const eyeHeight = signal(1.6);
+let skeletonStandingHeightMetres = 1.635;
 const writes = signal<readonly { path: string; format: ProportionsFormat }[]>([]);
 const pickerOpen = signal(false);
 let epoch = 3;
@@ -46,6 +47,7 @@ publishEpoch();
 
 const snapshot = () => ({
   eyeHeightMetres: eyeHeight(), standingHeightMetres: eyeHeight() / 0.936,
+  skeletonStandingHeightMetres,
   customProportions: true, measurements: measurements(),
 });
 async function pick(hold: boolean, value: string | null) {
@@ -88,6 +90,7 @@ host.on<string | null>("pickerResult", (value) => {
 host.on<boolean>("writeFailure", (value) => { writeFailure = value; });
 host.on<number>("epoch", (value) => { epoch = value; publishEpoch(); });
 host.on<number>("eyeHeight", (value) => { eyeHeight.set(value); live.refresh(); });
+host.on<number>("skeletonHeight", (value) => { skeletonStandingHeightMetres = value; live.refresh(); });
 host.on<string>("locale", (locale) => {
   uiState = { ...uiState, locale };
   uiStateListener?.(uiState);
@@ -100,7 +103,8 @@ mount(() => (
         store={store}
         router={createRouter("/onboarding/body-proportions/manual", 1280)}
         proportions={live.measurements()}
-        heightMetres={live.standingHeightMetres()}
+        heightMetres={live.skeletonStandingHeightMetres()}
+        skeletonSlot={() => <View />}
         onChangeProportions={live.onChangeProportions}
         onResetDefaults={live.onResetDefaults}
         onImport={live.onImport}

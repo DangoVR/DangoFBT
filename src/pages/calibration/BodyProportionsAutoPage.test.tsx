@@ -85,7 +85,8 @@ test("createLiveProportionsAdapter parses autobone snapshots, preserves referenc
   const buildPayload = () => ({
     eyeHeightMetres: 1.59,
     standingHeightMetres: 1.70,
-    customProportions: false,
+    skeletonStandingHeightMetres: 1.73,
+    customProportions: true,
     measurements: [{ bone: "NECK", metres: 0.10, minMetres: 0.02, maxMetres: 0.30 }],
     heightCalibration: { status: "None" },
     stepMounting: { status: "None" },
@@ -93,6 +94,8 @@ test("createLiveProportionsAdapter parses autobone snapshots, preserves referenc
   });
 
   const parsed = parseUserProportionsSnapshot(buildPayload());
+  expect(parsed?.skeletonStandingHeightMetres).toBe(1.73);
+  expect(parsed?.standingHeightMetres).toBe(1.70);
   expect(parsed?.autobone?.phase).toBe("idle");
   expect(parsed?.autobone?.readiness.isReady).toBe(true);
 

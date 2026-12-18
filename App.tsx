@@ -1108,7 +1108,7 @@ export function App(props: AppProps) {
           <BodyProportionsAutoPage
             store={store}
             router={router}
-            heightMetres={proportions?.standingHeightMetres() ?? null}
+            heightMetres={proportions?.skeletonStandingHeightMetres() ?? null}
             autobone={proportions?.autobone() ?? null}
             onStartAutoBone={proportions?.onStartAutoBone}
             onFinishAutoBone={proportions?.onFinishAutoBone}
@@ -1127,7 +1127,7 @@ export function App(props: AppProps) {
             store={store}
             router={router}
             proportions={proportions?.measurements() ?? null}
-            heightMetres={proportions?.standingHeightMetres() ?? null}
+            heightMetres={proportions?.skeletonStandingHeightMetres() ?? null}
             armFromControllersAvailable={proportions?.armFromControllersAvailable() ?? false}
             skeletonSlot={() => renderSkeleton("manual", manualCameraReset)}
             skeletonMesh={settings?.values?.()?.skeletonMesh !== false}

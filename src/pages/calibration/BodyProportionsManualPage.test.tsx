@@ -43,6 +43,15 @@ test("live export requires a save picker instead of writing to a default locatio
   live.dispose();
 });
 
+test("manual height follows skeleton updates without a change in saved height", async () => {
+  const app = await open(fixture, editorOptions);
+  await app.waitFor("text:163.5 cm");
+  await app.host.send("skeletonHeight", 1.652);
+  await app.waitFor("text:165.2 cm");
+  await app.host.send("skeletonHeight", 1.627);
+  await app.waitFor("text:162.7 cm");
+});
+
 test("manual toolbar defaults to current export and reports the selected saved path", async () => {
   const app = await open(fixture, editorOptions);
   const path = "D:\\Profiles\\Body proportions\\body-proportions.json";
