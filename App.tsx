@@ -1662,7 +1662,11 @@ export function App(props: AppProps) {
         }}
       />
       <If when={nativeHandle !== null && supportsSteamVrOutputs(capabilities) && !startupError()}>
-        <DriverUpdateDialog t={store.t} check={() => nativeHandle!.session.steamvrDriverAction("startup")} />
+        <DriverUpdateDialog
+          t={store.t}
+          check={() => nativeHandle!.session.steamvrDriverAction("startup")}
+          ignore={() => nativeHandle!.session.steamvrDriverAction("ignore")}
+        />
       </If>
       <If when={desktop !== null}>
         <CloseConfirmDialog

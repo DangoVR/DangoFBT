@@ -590,8 +590,8 @@ impl DangoFbtEngineSession {
         this: Instance<Self>,
         action: String,
     ) -> Result<String, String> {
-        let _ = &this;
-        blocking(move || run_steamvr_driver_action(&action))
+        let dir = this.with(|session| session.config.directory().to_path_buf());
+        blocking(move || run_steamvr_driver_action(&dir, &action))
             .await
             .map_err(|err| err.to_string())?
     }
