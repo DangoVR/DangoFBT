@@ -23,7 +23,7 @@ pub(crate) fn mounted(panel: &Panel) -> PanelView {
         );
         std::fs::read_to_string(dir.join("bundle.js")).unwrap()
     });
-    let mut view = PanelView::new(SOURCE.clone(), &panel.locale).unwrap();
+    let mut view = PanelView::new(SOURCE.clone(), &panel.locale, None).unwrap();
     view.update(panel).unwrap();
     view.guide.set(panel.motion, 0.0).unwrap();
     view.surface.render().unwrap().unwrap();

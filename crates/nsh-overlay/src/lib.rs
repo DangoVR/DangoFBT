@@ -112,7 +112,16 @@ impl Surface {
     /// `config.environment.pixel_ratio` converts layout points to physical pixels.
     /// A JS bundle mounts a plain root, not a desktop `Window`. With no custom
     /// registries this supplies `nsh/base` automatically.
-    pub fn new(mut config: EngineConfig, pixels: [u32; 2]) -> Result<Self, String> {
+    pub fn new(config: EngineConfig, pixels: [u32; 2]) -> Result<Self, String> {
+        Self::with_font_files(config, pixels, &[])
+    }
+
+    /// Load local TrueType or OpenType files before the root's first text measurement.
+    pub fn with_font_files(
+        mut config: EngineConfig,
+        pixels: [u32; 2],
+        files: &[&std::path::Path],
+    ) -> Result<Self, String> {
         let scale = config.environment.pixel_ratio;
         let size = logical(pixels, scale)?;
         config.viewport = size;
@@ -136,7 +145,7 @@ impl Surface {
         let (tx, updates) = mpsc::channel();
         let clock = config.clock.clone();
         let start = clock.now();
-        let fonts = Fonts::new(scale, config.environment.locale);
+        let fonts = Fonts::new(scale, config.environment.locale, files)?;
         let mut engine = LocalEngine::start(config, fonts, Sink(tx)).ok_or_else(|| {
             updates
                 .try_iter()

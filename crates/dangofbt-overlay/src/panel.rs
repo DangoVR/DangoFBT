@@ -23,14 +23,22 @@ impl PanelView {
         let path = dir.join("overlay.js");
         let source =
             std::fs::read_to_string(&path).map_err(|err| format!("{}: {err}", path.display()))?;
-        let view = Self::new(source, locale)?;
-        #[cfg(windows)]
-        if locale == "zh-Hans" {
-            let font = dir.join("nsh/assets/assets/fonts/NotoSansSC-UI[wght].woff2");
+        let (ttf, woff2) = if cfg!(windows) && locale == "zh-Hans" {
+            let font = dir.join("nsh/assets/assets/fonts/NotoSansSC-UI[wght].ttf");
             if font.try_exists().map_err(|e| e.to_string())? {
-                view.surface
-                    .register_font(std::fs::read(font).map_err(|e| e.to_string())?);
+                (Some(font), None)
+            } else {
+                (None, Some(font.with_extension("woff2")))
             }
+        } else {
+            (None, None)
+        };
+        let view = Self::new(source, locale, ttf.as_deref())?;
+        if let Some(font) = woff2
+            && font.try_exists().map_err(|e| e.to_string())?
+        {
+            view.surface
+                .register_font(std::fs::read(font).map_err(|e| e.to_string())?);
         }
         #[cfg(target_os = "linux")]
         {
@@ -49,7 +57,7 @@ impl PanelView {
         Ok(view)
     }
 
-    fn new(source: String, locale: &str) -> Result<Self, String> {
+    fn new(source: String, locale: &str, font: Option<&Path>) -> Result<Self, String> {
         let bundle =
             Bundle::source(source).with_capabilities_json(Some(r#"{"host":["press"]}"#))?;
         let mut config = EngineConfig::new(bundle);
@@ -66,7 +74,7 @@ impl PanelView {
         let mut registry = nsh_base::registry();
         let guide = Guide::install(&mut registry);
         config.ui_sets.push(registry);
-        let mut surface = Surface::new(config, [WIDTH, HEIGHT])?;
+        let mut surface = Surface::with_font_files(config, [WIDTH, HEIGHT], font.as_slice())?;
         surface.set_image_loader(demonstration::image);
         Ok(Self {
             surface,

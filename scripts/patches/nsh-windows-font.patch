@@ -25,32 +25,33 @@
                  .late_fonts
 --- a/nsh-platform-windows/src/image.rs
 +++ b/nsh-platform-windows/src/image.rs
-@@ -124,6 +124,27 @@
+@@ -124,6 +124,28 @@
  pub(crate) struct AssetReader(pub(crate) Option<AssetBase>);
  
++impl AssetReader {
++    fn noto_ui_ttf(&self, uri: &str) -> Option<std::path::PathBuf> {
++        let path = uri.strip_prefix("asset:/")?.trim_start_matches('/');
++        if !std::path::Path::new(path).ends_with("NotoSansSC-UI[wght].woff2") {
++            return None;
++        }
++        let ttf = self.0.as_ref()?.file(path)?.with_extension("ttf");
++        ttf.is_file().then_some(ttf)
++    }
++}
++
  impl nsh_engine::Assets for AssetReader {
 +    fn register_font_file(&self, uri: &str) -> bool {
-+        if !uri.starts_with("asset:/") {
-+            return false;
-+        }
-+        let context = Context {
-+            asset_base: self.0.clone(),
-+            ..Context::default()
-+        };
-+        let Some(nsh_core::image::loader::Location::File(path)) = context.resolve(uri) else {
-+            return false;
-+        };
-+        if path.file_name().and_then(|s| s.to_str()) != Some("NotoSansSC-UI[wght].woff2") {
-+            return false;
-+        }
-+        let ttf = path.with_extension("ttf");
-+        ttf.is_file()
-+            && crate::text::add_noto_ui(&ttf)
-+                .inspect_err(|e| log::debug!("using {uri} instead of its TTF companion: {e}"))
++        self.noto_ui_ttf(uri).is_some_and(|ttf| {
++            crate::text::add_noto_ui(&ttf)
++                .inspect_err(|e| log::debug!("loading {uri} into memory: {e}"))
 +                .is_ok()
++        })
 +    }
 +
      fn read(&self, uri: &str) -> Result<Vec<u8>, String> {
++        if let Some(ttf) = self.noto_ui_ttf(uri) {
++            return std::fs::read(ttf).map_err(|e| e.to_string());
++        }
          if !uri.starts_with("asset:/") {
              return Err(format!("not an asset URI: {uri}"));
 --- a/nsh-platform-windows/src/text.rs

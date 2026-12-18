@@ -156,9 +156,21 @@ impl RegionalSans {
 }
 
 impl Fonts {
-    pub(crate) fn new(scale: f32, locale: Locale) -> Self {
+    pub(crate) fn new(
+        scale: f32,
+        locale: Locale,
+        files: &[&std::path::Path],
+    ) -> Result<Self, String> {
         let mut db = fontdb::Database::new();
         db.load_system_fonts();
+        for file in files {
+            let before = db.len();
+            db.load_font_file(file)
+                .map_err(|e| format!("{}: {e}", file.display()))?;
+            if db.len() == before {
+                return Err(format!("{}: no font faces found", file.display()));
+            }
+        }
         db.set_monospace_family("Noto Sans Mono");
         db.set_sans_serif_family("Open Sans");
         db.set_serif_family("DejaVu Serif");
@@ -202,7 +214,7 @@ impl Fonts {
         }
         let sans_families = sans_families(locale);
         let regional_sans = RegionalSans::resolve(&db, sans_families);
-        Self {
+        Ok(Self {
             scale,
             sans_families,
             regional_sans: RefCell::new(regional_sans),
@@ -211,7 +223,7 @@ impl Fonts {
                 db,
             )),
             cache: RefCell::new(SwashCache::new()),
-        }
+        })
     }
 
     fn flow<'a>(&self, prepared: &'a Prepared, width: Option<Points>) -> RefMut<'a, Buffer> {
@@ -606,7 +618,7 @@ mod tests {
             ("ja-JP", "JP"),
             ("ko-KR", "KR"),
         ] {
-            let fonts = Fonts::new(1.0, Locale::parse(tag).unwrap());
+            let fonts = Fonts::new(1.0, Locale::parse(tag).unwrap(), &[]).unwrap();
             let family = format!("Noto Sans CJK {region}");
             let standalone = format!("Noto Sans {region}");
             let matches_region = |face: &fontdb::FaceInfo| {
@@ -645,7 +657,7 @@ mod tests {
 
     #[test]
     fn scaled_right_aligned_text_respects_clip_and_alpha() {
-        let fonts = Fonts::new(2.0, Locale::EN_US);
+        let fonts = Fonts::new(2.0, Locale::EN_US, &[]).unwrap();
         let mut text = AttributedText {
             align: TextAlign::Right,
             ..Default::default()

@@ -93,7 +93,9 @@ $info = $manifest | Select-Object name, id, version, appearance, window, singleI
 $assets = Join-Path $bundleDir 'assets'
 if (Test-Path -LiteralPath $assets) { Remove-Item -LiteralPath $assets -Recurse -Force }
 Copy-Item -LiteralPath (Join-Path $bundleOut 'assets') -Destination $assets -Recurse
-Copy-Item -LiteralPath $stagedFont -Destination (Join-Path $assets 'assets\fonts') -Force
+$fonts = Join-Path $assets 'assets\fonts'
+Copy-Item -LiteralPath $stagedFont -Destination $fonts -Force
+Remove-Item -LiteralPath (Join-Path $fonts 'NotoSansSC-UI[wght].woff2') -Force
 
 Write-Host "`n== build SteamVR driver" -ForegroundColor Cyan
 & $CargoExe build --release -p dangofbt-openvr-driver
