@@ -85,12 +85,15 @@ test("a changing guide cue keeps four tools clear of the demonstration and the f
     buttons: [{ action: "Cancel", label: "Abbrechen" }],
     placement: { opacity_percent: 40 },
   };
+  await app.host.send("panel", { ...cue, motion: "Stand", prompt: { title: "Stillstehen", detail: "" } });
+  expect(app.shows("Stillstehen")).toBe(true);
   await app.host.send("panel", cue);
   expect(app.layout("label:Fehlende Körperteile erneut vermessen")).toMatchObject({ x: 298, y: 20, width: 110, height: 51 });
   expect(app.layout("label:Zurück")).toMatchObject({ x: 658, y: 20, width: 110, height: 51 });
-  await app.host.send("panel", { ...cue, prompt: { title: "Noch 2 Sekunden", detail: "" } });
+  await app.host.send("panel", { ...cue, motion: "Bend", prompt: { title: "Noch 2 Sekunden", detail: "" } });
   expect(app.shows("Noch 2 Sekunden")).toBe(true);
   expect(app.shows("准备校准")).toBe(false);
+  expect(app.shows("Stillstehen")).toBe(false);
   await app.press("label:Abbrechen", { position: { x: 114, y: 6.5 } });
   expect(app.host.posts()).toEqual([{ name: "press", data: "Cancel" }]);
 });

@@ -144,8 +144,9 @@ fn present(
         if let Some(event) = dashboard_event(tab_open, open, visible) {
             tab_open = open;
             retry_at = now;
-            if mirror.take().is_some() {
+            if mirror.is_some() {
                 overlay.hide();
+                mirror = None;
             }
             displayed = None;
             if let Some(view) = &mut view {
@@ -167,8 +168,9 @@ fn present(
             if let Some(next) = next {
                 if next.panel.locale != update.panel.locale {
                     // NSH's text engine and controller capture belong to the old locale.
-                    if view.take().is_some() {
+                    if view.is_some() {
                         overlay.hide();
+                        view = None;
                     }
                     displayed = None;
                 } else if controls_changed(&update, &next) {
@@ -182,8 +184,8 @@ fn present(
                     animate = autoplay;
                 }
                 if next.panel.surface != update.panel.surface {
-                    mirror = None;
                     overlay.hide();
+                    mirror = None;
                     if let Some(view) = &mut view {
                         view.surface.suspend();
                     }
@@ -211,9 +213,10 @@ fn present(
         let panel = &update.panel;
         let in_tab = dashboard && panel.surface == Surface::Dashboard;
         if live.is_some() && !panel_visible(panel, tab_open, visible) {
-            let had_mirror = mirror.take().is_some();
-            if view.take().is_some() || had_mirror {
+            if view.is_some() || mirror.is_some() {
                 overlay.hide();
+                view = None;
+                mirror = None;
                 displayed = None;
             }
             if !in_tab

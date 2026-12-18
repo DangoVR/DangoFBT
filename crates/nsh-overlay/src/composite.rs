@@ -8,6 +8,9 @@ use crate::{Surface, scene::Layers};
 mod tests;
 
 #[cfg(any(windows, target_os = "linux"))]
+const FIRST_GPU_FRAME_WAIT: std::time::Duration = std::time::Duration::from_millis(120);
+
+#[cfg(any(windows, target_os = "linux"))]
 enum Frame<'a> {
     Rgba(&'a mut [u8]),
     #[cfg(windows)]
@@ -15,7 +18,7 @@ enum Frame<'a> {
 }
 
 impl Layers {
-    fn compose(&self, canvas: &mut Pixmap, frame: &nsh_engine::shader::Frame, full: bool) {
+    fn compose(&self, canvas: &mut Pixmap, frame: Option<&nsh_engine::shader::Frame>, full: bool) {
         let area = if full {
             tiny_skia::Rect::from_xywh(0.0, 0.0, canvas.width() as f32, canvas.height() as f32)
                 .unwrap()
@@ -36,7 +39,9 @@ impl Layers {
         };
         canvas.fill_rect(area, &paint, Transform::identity(), None);
         paint.blend_mode = BlendMode::SourceOver;
-        if let Some(image) = PixmapRef::from_bytes(&frame.pixels, frame.stride / 4, frame.height) {
+        if let Some(image) = frame
+            .and_then(|frame| PixmapRef::from_bytes(&frame.pixels, frame.stride / 4, frame.height))
+        {
             let [x, y] = self.origin;
             paint.shader = Pattern::new(
                 image,
@@ -87,8 +92,13 @@ impl Surface {
         if let Some((id, layers)) = &self.layers {
             let full =
                 self.dirty || self.cursor_dirty || self.input.tips.iter().any(Option::is_some);
-            self.gpu
-                .with_frame(*id, |frame| layers.compose(canvas, frame, full));
+            let drawn = self
+                .gpu
+                .with_frame(*id, |frame| layers.compose(canvas, Some(frame), full))
+                .is_some();
+            if !drawn {
+                layers.compose(canvas, None, true);
+            }
         } else {
             canvas.fill(tiny_skia::Color::TRANSPARENT);
             self.scene.draw(canvas, self.scale, &self.gpu);
@@ -115,7 +125,38 @@ impl Surface {
             return Ok(false);
         }
         #[cfg(windows)]
-        let frame = match self.texture(dashboard) {
+        let shared = self.texture(dashboard);
+        let pending_gpu = {
+            #[cfg(windows)]
+            let ready = shared.is_some();
+            #[cfg(not(windows))]
+            let ready = false;
+            !ready
+                && self.layers.as_ref().is_some_and(|(id, _)| {
+                    self.scene.visible(*id)
+                        && self.gpu.wants_frame()
+                        && self.gpu.with_frame(*id, |f| !f.pixels.is_empty()) != Some(true)
+                })
+        };
+        if pending_gpu {
+            let id = self.layers.as_ref().unwrap().0;
+            let now = self.clock.now();
+            let since = match self.awaiting_gpu {
+                Some((prev, since)) if prev == id => since,
+                _ => {
+                    self.awaiting_gpu = Some((id, now));
+                    now
+                }
+            };
+            if now.saturating_duration_since(since) < FIRST_GPU_FRAME_WAIT {
+                // Keep `dirty` set so the new prompt and first GPU frame submit together.
+                return Ok(false);
+            }
+        } else {
+            self.awaiting_gpu = None;
+        }
+        #[cfg(windows)]
+        let frame = match shared {
             Some(texture) => Frame::Shared(texture),
             None => Frame::Rgba(self.rgba()?),
         };
@@ -163,8 +204,15 @@ impl Surface {
             return;
         }
         let id = *id;
-        if self.shared.as_ref().is_none_or(|(old, _)| *old != id) {
-            self.stop_sharing();
+        if let Some((old, compositor)) = &mut self.shared {
+            if *old != id {
+                self.gpu.show_on_surfaces(*old, false);
+                compositor.reset_imported();
+                *old = id;
+                self.gpu.show_on_surfaces(id, true);
+                self.dirty = true;
+            }
+        } else {
             match adapter().and_then(|a| crate::windows::Compositor::new(a, self.pixels)) {
                 Ok(compositor) => {
                     self.gpu.show_on_surfaces(id, true);
@@ -208,6 +256,37 @@ impl Surface {
                 self.fallback(error);
                 None
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod compose_tests {
+    use tiny_skia::{Color, IntRect, Pixmap};
+
+    use crate::scene::Layers;
+
+    #[test]
+    fn compose_without_gpu_frame_overwrites_previous_canvas_pixels() {
+        let mut back = Pixmap::new(4, 4).unwrap();
+        back.fill(Color::from_rgba8(10, 20, 30, 255));
+        let mut front = Pixmap::new(4, 4).unwrap();
+        front.fill(Color::TRANSPARENT);
+        front.data_mut()[..4].copy_from_slice(&[200, 100, 50, 255]);
+        let layers = Layers {
+            back,
+            front,
+            origin: [0, 0],
+            clip: IntRect::from_xywh(0, 0, 2, 2).unwrap(),
+        };
+        let mut canvas = Pixmap::new(4, 4).unwrap();
+        canvas.fill(Color::from_rgba8(255, 0, 255, 255));
+
+        layers.compose(&mut canvas, None, true);
+
+        assert_eq!(&canvas.data()[..4], &[200, 100, 50, 255]);
+        for pixel in canvas.data()[4..].as_chunks::<4>().0 {
+            assert_eq!(*pixel, [10, 20, 30, 255]);
         }
     }
 }

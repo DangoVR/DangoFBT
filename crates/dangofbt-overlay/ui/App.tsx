@@ -31,9 +31,11 @@ function Demonstration(props: { motion: NonNullable<Panel["motion"]> }) {
 
   return (
     <View class="absolute left-[6px] top-0 w-[266px] h-[360px] overflow-hidden">
-      <If when={typeof props.motion === "string"}>
-        <Guide style={{ position: "absolute", left: -47, top: 18, width: 360, height: 360 }} />
-      </If>
+      <Each of={typeof props.motion === "string" ? [props.motion] : []} key={(value) => value}>
+        {() => (
+          <Guide style={{ position: "absolute", left: -47, top: 18, width: 360, height: 360 }} />
+        )}
+      </Each>
       <If when={image()}>
         {(uri) => <Image src={uri()} class="absolute left-[18px] top-[20px] w-[230px] h-[320px] object-contain" />}
       </If>

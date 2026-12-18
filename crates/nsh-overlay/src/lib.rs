@@ -151,6 +151,8 @@ pub struct Surface {
     shared: Option<(NodeId, windows::Compositor)>,
     #[cfg(windows)]
     sharing_failed: bool,
+    #[cfg(any(windows, target_os = "linux"))]
+    awaiting_gpu: Option<(NodeId, Instant)>,
     cursor_dirty: bool,
     submitted_dashboard: Option<bool>,
     dirty: bool,
@@ -231,6 +233,8 @@ impl Surface {
             shared: None,
             #[cfg(windows)]
             sharing_failed: false,
+            #[cfg(any(windows, target_os = "linux"))]
+            awaiting_gpu: None,
             cursor_dirty: false,
             submitted_dashboard: None,
             dirty: true,
@@ -240,6 +244,7 @@ impl Surface {
     }
 
     fn mount(&mut self) -> Result<(), String> {
+        let mut removed_gpu = false;
         for update in self.updates.try_iter() {
             let batch = match update {
                 Update::Frame => {
@@ -263,11 +268,13 @@ impl Surface {
                         if matches!(item, MountItem::Delete { .. }) {
                             self.input.deleted(*id);
                         }
+                        #[cfg(any(windows, target_os = "linux"))]
+                        if self.awaiting_gpu.is_some_and(|(waiting, _)| waiting == *id) {
+                            self.awaiting_gpu = None;
+                        }
                         if self.sources.remove(id).is_some() {
                             self.gpu.remove(*id);
-                            if self.sources.is_empty() {
-                                self.gpu = gpu_views();
-                            }
+                            removed_gpu = true;
                         }
                     }
                     MountItem::ComponentProps { id, props } => self.gpu.set_props(*id, props),
@@ -275,6 +282,9 @@ impl Surface {
                 }
                 self.dirty |= self.scene.apply(item)?;
             }
+        }
+        if removed_gpu && self.sources.is_empty() {
+            self.gpu = gpu_views();
         }
         Ok(())
     }
@@ -321,6 +331,10 @@ impl Surface {
             self.control.resize(size);
             #[cfg(windows)]
             self.stop_sharing();
+            #[cfg(any(windows, target_os = "linux"))]
+            {
+                self.awaiting_gpu = None;
+            }
             self.pixels = pixels;
             self.dirty = true;
         }
@@ -337,6 +351,10 @@ impl Surface {
         {
             self.shared = None;
             self.sharing_failed = false;
+        }
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            self.awaiting_gpu = None;
         }
         self.submitted_dashboard = None;
         self.deadline = None;

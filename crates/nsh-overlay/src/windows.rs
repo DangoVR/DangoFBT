@@ -168,6 +168,10 @@ impl Compositor {
         init().map_err(|e| format!("create Direct2D overlay compositor: {e}"))
     }
 
+    pub(super) fn reset_imported(&mut self) {
+        self.imported = None;
+    }
+
     pub(super) fn upload(&mut self, back: &Pixmap, front: &Pixmap) -> Result<(), String> {
         for (layer, pixels) in [(&self.back, back), (&self.front, front)] {
             if pixels.width() != self.size.width || pixels.height() != self.size.height {
@@ -242,8 +246,9 @@ impl Compositor {
                     dc.FillEllipse(&circle, brush);
                 }
             }
-            dc.EndDraw(None, None)
-                .map_err(|e| format!("draw OpenVR overlay: {e}"))?;
+            let draw = dc.EndDraw(None, None);
+            dc.SetTarget(None::<&ID2D1Image>);
+            draw.map_err(|e| format!("draw OpenVR overlay: {e}"))?;
             // NSH can recycle the input only after the GPU finishes reading it.
             self.context
                 .Signal(&imported.fence, shared.value)

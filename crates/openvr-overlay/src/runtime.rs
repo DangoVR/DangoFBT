@@ -154,7 +154,6 @@ impl Drop for Session {
 }
 
 pub struct Overlay {
-    _session: Session,
     system: *const SystemTable,
     api: *const OverlayTable,
     input: Option<Input>,
@@ -168,6 +167,8 @@ pub struct Overlay {
     #[cfg(windows)]
     uploader: Option<d3d11::Uploader>,
     dashboard: Option<Dashboard>,
+    // Last field so all overlay handles and D3D11 textures drop before VR_ShutdownInternal.
+    _session: Session,
 }
 
 fn check(operation: &str, error: i32) -> Result<(), String> {
