@@ -9,6 +9,7 @@ Created specifically for **DangoFBT** by **DangoVR** and dual-licensed under `MI
 - **Brand Logo, Tracker Mark & Multi-Platform App Icons**:
   - `assets/logo.svg`, `assets/icons/icon.svg` — Cocoa-plum full-bleed Hanami Dango squircle brand mark
   - `assets/icons/tracker-mark.svg` — Minimalist Hanami Dango directional tracker schematic mark
+  - `assets/icons/ipados.png` (1024×1024) — Opaque render of `assets/icons/icon.svg` without the squircle clip so iPadOS applies its own mask
   - `assets/icon.png` (512×512), `assets/icons/128x128.png`, `assets/icons/32x32.png`, `assets/icon.ico` (16–256px multi-size), `assets/icons/icon.icns` (macOS `icp4`–`ic09`)
 - **Illustrations & Onboarding Artwork**:
   - `assets/images/dango-mascot-hero.webp`, `assets/images/dango-family.webp`
