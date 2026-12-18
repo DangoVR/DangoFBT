@@ -20,7 +20,7 @@ For the tracking server alone, start with `cargo test -p dangofbt-host`. For the
 
 ## Scope and references
 
-- Use [SlimeVR Server](https://github.com/SlimeVR/SlimeVR-Server/tree/476d8158) and [SlimeVR OpenVR Driver](https://github.com/SlimeVR/SlimeVR-OpenVR-Driver/tree/e189960bd7fe48474c5f5b331b93511f682421d3) as read-only references. Keep changes in this repository.
+- Use [SlimeVR Server](https://github.com/SlimeVR/SlimeVR-Server/tree/10c9c5fb) and [SlimeVR OpenVR Driver](https://github.com/SlimeVR/SlimeVR-OpenVR-Driver/tree/7e6a3a4b3264f2b7dba01bde289c2aa23a370ad6) as read-only references. Keep changes in this repository.
 - Preserve [LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE) and the upstream notices. Update [asset credits](assets/CREDITS.md) when adding or replacing bundled assets.
 - When working in parallel, agree on one owner for the root `Cargo.toml`, `Cargo.lock`, `nsh.json`, `ext/dangofbt-native/src/lib.rs` and top-level `App.tsx` routes.
 

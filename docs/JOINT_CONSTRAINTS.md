@@ -1,6 +1,6 @@
 # Joint Constraints Audit & Biomechanical Design
 
-DangoFBT offers two joint constraint modes: `Anatomical` (default) and `Classic`. The table compares the limits in [SlimeVR’s `bodypart-constraints.kt`](https://github.com/SlimeVR/SlimeVR-Server/blob/476d8158/server/core/src/main/java/dev/slimevr/skeleton/bodypart-constraints.kt) with clinical range-of-motion references and explains where the modes differ.
+DangoFBT offers two joint constraint modes: `Anatomical` (default) and `Classic`. The table compares the limits in [SlimeVR’s `bodypart-constraints.kt`](https://github.com/SlimeVR/SlimeVR-Server/blob/10c9c5fb/server/core/src/main/java/dev/slimevr/skeleton/bodypart-constraints.kt) with clinical range-of-motion references and explains where the modes differ.
 
 ## 1. Clinical Literature References
 

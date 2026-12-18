@@ -190,8 +190,8 @@ Choose **Unregister** before uninstalling or to stop automatic registration for 
 
 ## Reference implementations
 
-- **Bindings provider:** [`SlimeVR-Server` at `476d8158`](https://github.com/SlimeVR/SlimeVR-Server/tree/476d8158/bindings-provider). `src/main.cpp` defines the five actions and their press-edge behavior; `src/resources/` defines the SteamVR action manifest and controller profiles.
-- **Tracker driver:** [SlimeVR-OpenVR-Driver at `e189960`](https://github.com/SlimeVR/SlimeVR-OpenVR-Driver/tree/e189960bd7fe48474c5f5b331b93511f682421d3) uses SolarXR FlatBuffers over `AF_UNIX`, as does DangoFBT. See `BridgeClient.cpp`, `VRDriver.cpp` and `TrackerDevice.cpp`. That revision uses SolarXR `64f3850`; compare individual messages with the [DangoFBT wire contract](SOLARXR_RPC.md). The [v6.0.0 driver](https://github.com/SlimeVR/SlimeVR-OpenVR-Driver/blob/v6.0.0/src/bridge/BridgeClient.cpp) sends Protobuf instead.
+- **Bindings provider:** [`SlimeVR-Server` at `10c9c5fb`](https://github.com/SlimeVR/SlimeVR-Server/tree/10c9c5fb/bindings-provider). `src/main.cpp` defines the five actions and their press-edge behavior; `src/resources/` defines the SteamVR action manifest and controller profiles.
+- **Tracker driver:** [SlimeVR-OpenVR-Driver at `7e6a3a4b`](https://github.com/SlimeVR/SlimeVR-OpenVR-Driver/tree/7e6a3a4b3264f2b7dba01bde289c2aa23a370ad6) uses SolarXR FlatBuffers over `AF_UNIX`, as does DangoFBT. See `BridgeClient.cpp`, `VRDriver.cpp` and `TrackerDevice.cpp`. That revision uses SolarXR `64f3850`; compare individual messages with the [DangoFBT wire contract](SOLARXR_RPC.md). The [v6.0.0 driver](https://github.com/SlimeVR/SlimeVR-OpenVR-Driver/blob/v6.0.0/src/bridge/BridgeClient.cpp) sends Protobuf instead.
 
 ## Controller shortcut lifecycle
 
