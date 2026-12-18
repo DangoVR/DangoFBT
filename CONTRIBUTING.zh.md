@@ -23,6 +23,8 @@ DangoFBT 欢迎 AI 辅助开发。与禁止使用 LLM 或编辑器自动补全�
 
 同样欢迎由 AI 辅助完成的缺陷排查与 Issue 报告。提交 Issue 时请提供可核查的依据：受影响的版本或 commit、排查到的具体文件路径或符号、复现步骤，以及在合适的情况下附上最小复现用例、日志或裁剪后的录制文件（`.dangofbt_rec` 或 `step-*.tsv`；分享前请留意[录制隐私说明](README.md#motion-recordings)）。在可行时，直接提交带测试的修复 PR 或失败的回归测试往往比长篇讨论更高效。
 
+建议在提交 Issue、Pull Request 和提交信息中通过 `Assisted-by` 或 `Co-authored-by` 披露 AI 辅助信息（参考格式：`Assisted-by: [Agent Name]:[Model Version] [Tool1] [Tool2]`），但不做强制要求。
+
 ## 性能与资源占用
 
 DangoFBT 需要在桌面端和 Android 上与 VR 运行时、游戏和推流软件并行运行。低 CPU 唤醒频率、有界的内存与显存占用、快速启动以及紧凑的二进制体积是核心设计要求，而非事后锦上添花。
@@ -151,7 +153,7 @@ DANGOFBT_WIN_MIRROR=/mnt/d/path-to-win-mirror scripts/sync-and-verify-win.sh
 
 - 允许的类型：`feat`、`fix`、`docs`、`style`、`refactor`、`perf`、`test`、`build`、`ci`、`chore`、`revert`。
 - 纯文档改动与代码改动分开提交。
-- 提交信息只描述改动本身，不要附带 AI 署名尾部标记（如 `Co-authored-by`）。
+- 建议在提交信息尾部通过 `Assisted-by` 或 `Co-authored-by` 披露 AI 辅助信息（参考格式：`Assisted-by: [Agent Name]:[Model Version] [Tool1] [Tool2]`），但不做强制要求。
 
 示例：
 

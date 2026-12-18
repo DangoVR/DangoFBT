@@ -23,6 +23,8 @@ Before opening a pull request, make sure that:
 
 AI-assisted bug reports and investigations are equally welcome. When opening an issue, include concrete evidence: the affected version or commit, exact file paths or symbols if investigated, reproduction steps, and where helpful a minimal test case, log, or clipped recording (`.dangofbt_rec` or `step-*.tsv`; check [recording privacy](README.md#motion-recordings) before sharing). If practical, opening a pull request with a tested fix or failing regression test is often the fastest way to discuss a bug.
 
+Disclosing AI assistance in issues, pull requests, and commit messages with `Assisted-by` or `Co-authored-by` is encouraged, though not required (for example, `Assisted-by: [Agent Name]:[Model Version] [Tool1] [Tool2]`).
+
 ## Performance and Resource Usage
 
 DangoFBT runs alongside VR runtimes, games, and streaming software on desktop and Android. Low CPU wakeups, bounded memory and VRAM, fast startup, and small binaries are design requirements, not optional polish.
@@ -151,7 +153,7 @@ Use [Conventional Commits](https://www.conventionalcommits.org/) (`<type>[(<scop
 
 - Allowed types: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`.
 - Separate documentation-only commits from code commits.
-- Keep commit messages focused on the change itself; omit AI attribution trailers.
+- When AI tools assisted with the change, disclosing them via an `Assisted-by` or `Co-authored-by` trailer is encouraged, though optional (for example, `Assisted-by: [Agent Name]:[Model Version] [Tool1] [Tool2]`).
 
 Examples:
 
