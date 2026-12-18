@@ -3,7 +3,7 @@ use dangofbt_domain::{
     SkeletonProportions, Vector, WorldSpace,
 };
 
-use super::colliders::BoneCollider;
+use super::colliders::{BoneCollider, knee_radius};
 use super::input::InputSample;
 use super::{
     Displacement, JointConstraintMode, LocalRotation, Orientation, Position, Targets,
@@ -183,6 +183,7 @@ fn limb_pole_index(upper: Bone) -> Option<usize> {
     }
 }
 
+const KNEE_FLEXION_DEG: f32 = 165.0;
 const ANATOMICAL_KNEE_EXTENSION_DEG: f32 = 10.0;
 const CLASSIC_KNEE_EXTENSION_DEG: f32 = 6.0;
 
@@ -200,7 +201,65 @@ pub(super) fn heel_lift_weight(upper: &BoneState, lower: &BoneState) -> f32 {
     weight * weight * (3.0 - 2.0 * weight)
 }
 
-fn lift_to_height(span: Displacement, y: f32) -> Option<Rotation<WorldSpace, WorldSpace>> {
+pub(super) fn folded_leg_weight(upper: &BoneState, lower: &BoneState) -> f32 {
+    let shin = lower.tail - lower.head;
+    if shin.0[1].abs() >= 0.65 * lower.length.0 || upper.length.0 <= 0.0 {
+        return 0.0;
+    }
+    let alignment = (upper.tail - upper.head).dot(shin) / (upper.length.0 * lower.length.0);
+    let weight = super::remap(-alignment, 0.15, 0.55, 0.0, 1.0)
+        * super::remap(shin.0[1].abs() / lower.length.0, 0.3, 0.65, 1.0, 0.0);
+    weight * weight * (3.0 - 2.0 * weight)
+}
+
+pub(super) fn support_folded_knees(
+    bones: &mut [BoneState; BONE_COUNT],
+    geometry: &[Geometry; BONE_COUNT],
+    inputs: &mut [InputSample; BONE_COUNT],
+    root: Position,
+    floor: f32,
+    mode: JointConstraintMode,
+    targets: &Targets,
+) {
+    for [thigh, shin, _] in super::LEGS {
+        let (i, j) = (thigh.index(), shin.index());
+        if !inputs[i].rotation_active
+            || !inputs[j].rotation_active
+            || targets[i].is_some()
+            || targets[j].is_some()
+        {
+            continue;
+        }
+        let (upper, lower) = (&bones[i], &bones[j]);
+        let weight = folded_leg_weight(upper, lower);
+        if weight == 0.0 {
+            continue;
+        }
+        let BoneCollider::Capsule { radius } = geometry[i].collider else {
+            unreachable!()
+        };
+        let depth = floor + knee_radius(radius, upper, lower) - upper.tail.0[1];
+        if depth <= 0.0 {
+            continue;
+        }
+        // Keep the measured azimuth and limit how far a low head can fold the thigh.
+        let span = upper.tail - upper.head;
+        let y = span.0[1] + weight * depth.min(0.35 * upper.length.0);
+        let Some(lift) = lift_to_height(span, y) else {
+            continue;
+        };
+        let hip = inputs[Bone::Hip.index()].rotation;
+        let raised = constrain(thigh, hip, lift * upper.rotation, mode);
+        inputs[i].rotation = raised;
+        inputs[j].rotation = constrain(shin, raised, lower.rotation, mode);
+        build_subtree(bones, geometry, inputs, root, thigh);
+    }
+}
+
+pub(super) fn lift_to_height(
+    span: Displacement,
+    y: f32,
+) -> Option<Rotation<WorldSpace, WorldSpace>> {
     let radius_sq = span.length_sq() - y * y;
     if radius_sq < 0.0 {
         return None;
@@ -378,7 +437,12 @@ impl Ccd<'_> {
         {
             return false;
         }
-        let weight = heel_lift_weight(upper, lower);
+        let folded = if self.inputs[shin.index()].rotation_active {
+            folded_leg_weight(upper, lower)
+        } else {
+            0.0
+        };
+        let weight = heel_lift_weight(upper, lower).max(folded);
         if weight == 0.0
             && ((upper.tail - upper.head).0[1].abs() > 0.5 * upper.length.0
                 || (lower.tail - lower.head).0[1].abs() > 0.5 * lower.length.0
@@ -392,7 +456,7 @@ impl Ccd<'_> {
             return false;
         }
 
-        // Release horizontal reach gradually as a seated shin swings forward.
+        // Blend out the fixed ankle XZ goal as the shin approaches horizontal.
         if weight > 0.0 && weight < 1.0 {
             let partial = lower.tail + delta.scale(1.0 - weight);
             if !self.solve_two_bone_analytical(thigh, shin, partial, None) {
@@ -423,7 +487,7 @@ impl Ccd<'_> {
             return false;
         };
         let mut proposed = swing * lower.rotation;
-        if weight > 0.0 && self.constrained {
+        if weight > 0.0 && folded == 0.0 && self.constrained {
             // Stop on the vertical lift arc. Clamping flexion alone on a turned-out
             // knee would send the remaining swing sideways. At the limit, x/w = tan(limit/2).
             let limit = match self.constraint_mode {
@@ -441,9 +505,29 @@ impl Ccd<'_> {
                 proposed = lower.rotation.nlerp(proposed, room / (room + over));
             }
         }
-        let rotation = self.constrained_rotation(shin, proposed);
+        let mut rotation = self.constrained_rotation(shin, proposed);
+        if folded > 0.0 && self.constrained && rotation.rotate_vector(lever).0[1] < y - 1e-5 {
+            // A resting knee can compress a little farther when the heel meets the thigh.
+            let BoneCollider::Capsule { radius } = self.geometry[thigh.index()].collider else {
+                unreachable!()
+            };
+            let radius = knee_radius(radius, upper, lower);
+            let geo = &self.geometry[foot];
+            let contact = geo.collider.lowest_contact(&self.bones[foot], geo.tail);
+            let floor = target.0[1] + (contact.min_y - lower.tail.0[1]).min(0.0);
+            let clearance = upper.tail.0[1] - floor - radius;
+            let support = super::remap(clearance, 0.0, 0.25 * radius, 1.0, 0.0);
+            if support > 0.0 {
+                rotation = upper.rotation
+                    * constrain_knee(
+                        upper.rotation.inverse() * proposed,
+                        self.constraint_mode,
+                        KNEE_FLEXION_DEG + 7.0 * folded * support,
+                    );
+            }
+        }
         let lifted = rotation.rotate_vector(lever);
-        let pivot = if lifted.0[1] < y - 1e-5 {
+        let pivot = if folded == 0.0 && lifted.0[1] < y - 1e-5 {
             if weight == 0.0 {
                 return false;
             }
@@ -941,16 +1025,29 @@ fn constrain_ankle_anatomical(parent: Orientation, child: Orientation, side: f32
     parent * q_quat
 }
 
-fn constrain_knee_anatomical(local: LocalRotation) -> LocalRotation {
+fn constrain_knee(
+    local: LocalRotation,
+    mode: JointConstraintMode,
+    max_flexion_deg: f32,
+) -> LocalRotation {
     let rad = f32::to_radians;
-    // Extract primary sagittal flexion (`Vector::X`, `-165°..+10°`) FIRST so deep knee flexion
+    if mode == JointConstraintMode::Classic {
+        return hinge(
+            local,
+            Vector::X,
+            -max_flexion_deg,
+            CLASSIC_KNEE_EXTENSION_DEG,
+            rad(65.0),
+        );
+    }
+    // Extract primary sagittal flexion (`Vector::X`) FIRST so deep knee flexion
     // (`-135°..-165°` when kneeling or folding legs) never hits `swing_twist_y()`'s 180° pole
     // or magnifies small varus offsets by `1 / cos(flex / 2)`.
     let flex = twist_about(local, Vector::X);
     let [x, y, z, w] = flex.xyzw();
     let angle =
         Angle::from_radians(2.0 * Vector::<BoneSpace>::new(x, y, z).dot(Vector::X).atan2(w));
-    let min = Angle::from_degrees(-165.0);
+    let min = Angle::from_degrees(-max_flexion_deg);
     let max = Angle::from_degrees(ANATOMICAL_KNEE_EXTENSION_DEG);
     let clamped_angle = if (min.radians()..=max.radians()).contains(&angle.radians()) {
         angle
@@ -1184,19 +1281,7 @@ fn constrain(
             }
         }
         LeftUpperLeg | RightUpperLeg => hinge(local, Vector::X, -50.0, 165.0, rad(90.0)),
-        LeftLowerLeg | RightLowerLeg => {
-            if anatomical {
-                constrain_knee_anatomical(local)
-            } else {
-                hinge(
-                    local,
-                    Vector::X,
-                    -165.0,
-                    CLASSIC_KNEE_EXTENSION_DEG,
-                    rad(65.0),
-                )
-            }
-        }
+        LeftLowerLeg | RightLowerLeg => constrain_knee(local, mode, KNEE_FLEXION_DEG),
         LeftFoot | RightFoot => {
             if anatomical {
                 return constrain_ankle_anatomical(parent, child, side);
@@ -1358,8 +1443,17 @@ pub(super) fn upper_legs_twist(
     }
     for [thigh, shin, _] in super::LEGS {
         let upper = thigh.index();
+        let lower = shin.index();
+        let ratio = if inputs[upper].rotation_active && inputs[lower].rotation_active {
+            ratio * (1.0 - folded_leg_weight(&bones[upper], &bones[lower]))
+        } else {
+            ratio
+        };
+        if ratio == 0.0 {
+            continue;
+        }
         let from = inputs[upper].rotation;
-        let to = inputs[shin.index()].rotation;
+        let to = inputs[lower].rotation;
         let local_heading = (from.inverse() * to).euler_heading();
         let twisted = from * scale_rotation(local_heading, ratio);
         bones[upper].rotation = twisted;
@@ -1924,6 +2018,53 @@ mod tests {
             .angle_between(Orientation::IDENTITY)
             .to_degrees();
         assert!((clamped_deg - 60.0).abs() < 0.5, "clamped={clamped_deg}");
+    }
+
+    #[test]
+    fn extra_knee_flexion_requires_floor_support_in_both_modes() {
+        let geometry = Bone::ALL.map(|b| Geometry::new(SkeletonProportions::DEFAULT, b));
+        let [thigh, shin, foot] = super::super::LEGS[0].map(Bone::index);
+        for mode in [
+            JointConstraintMode::Classic,
+            JointConstraintMode::Anatomical,
+        ] {
+            for (pitch, supported) in [(83.0_f32, true), (94.0, false)] {
+                let mut bones = [BoneState::DEFAULT; BONE_COUNT];
+                let mut inputs = [InputSample::default(); BONE_COUNT];
+                for (i, angle) in [(thigh, pitch), (shin, pitch - 165.0), (foot, pitch - 210.0)] {
+                    inputs[i].rotation =
+                        Orientation::from_axis_angle(Vector::X, angle.to_radians());
+                    inputs[i].rotation_active = true;
+                }
+                build_all(&mut bones, &geometry, &inputs, Position::ORIGIN);
+                let knee = bones[thigh].tail;
+                let target = bones[shin].tail + Vector::Y.scale(0.05);
+                let mut targets = [None; BONE_COUNT];
+                targets[shin] = Some(target);
+                super::solve_targets(
+                    &mut bones,
+                    &geometry,
+                    &mut inputs,
+                    &targets,
+                    Position::ORIGIN,
+                    IkState {
+                        floor_only: [true, false],
+                        constrained: true,
+                        constraint_mode: mode,
+                        last_poles: &mut [None; 4],
+                        raw_hand_rotations: [None; 2],
+                    },
+                );
+                assert_eq!(bones[thigh].tail, knee);
+                let flexion = bones[thigh].rotation.angle_between(bones[shin].rotation);
+                if supported {
+                    assert!((bones[shin].tail.0[1] - target.0[1]).abs() < 1e-4);
+                    assert!((165.0..=172.0).contains(&flexion.to_degrees()));
+                } else {
+                    assert!((flexion.to_degrees() - 165.0).abs() < 0.01);
+                }
+            }
+        }
     }
 
     #[test]

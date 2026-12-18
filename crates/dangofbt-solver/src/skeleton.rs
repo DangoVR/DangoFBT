@@ -4,6 +4,9 @@ mod glove;
 mod input;
 mod kinematics;
 mod leg_tweaks;
+mod support;
+#[cfg(test)]
+mod support_tests;
 
 use std::time::Duration;
 
@@ -483,14 +486,15 @@ impl SkeletonSolver {
         }
     }
 
-    /// Updates floor height from the headset only when the user appears upright and standing.
-    /// Returns `false` (preserving the prior floor) when no head position is present, the head is
-    /// tilted sharply (lying down), or the implied floor drops by more than 25 cm below a prior
-    /// calibrated floor (seated/kneeling).
+    /// Infers the floor from a standing headset without replacing an independent measurement.
+    /// Rejects missing positions, steep head tilts and drops over 25 cm below an inferred floor.
     pub fn reset_floor_level_if_standing(
         &mut self,
         pre_reset_head_rotation: Option<Orientation>,
     ) -> bool {
+        if self.floor_source == FloorSource::Absolute {
+            return false;
+        }
         let head_input = &self.inputs[Bone::Head.index()];
         let Some(head) = head_input.position() else {
             return false;
@@ -673,10 +677,35 @@ impl SkeletonSolver {
             }
             let mut targets =
                 kinematics::positional_targets(&samples, self.options.use_tracker_positions);
-            let positional_legs = [
-                targets[Bone::LeftLowerLeg.index()].is_some(),
-                targets[Bone::RightLowerLeg.index()].is_some(),
-            ];
+            let positional_legs = LEGS.map(|[_, shin, _]| targets[shin.index()].is_some());
+            let clip_floor = !self.leg_tweaks_suppressed && self.options.floor_clip;
+            let constraint_mode = if self.options.enforce_constraints {
+                self.options.constraint_mode
+            } else {
+                JointConstraintMode::Classic
+            };
+            if clip_floor && explicit_head.is_some() {
+                if LEGS.iter().all(|[thigh, shin, _]| {
+                    targets[thigh.index()].is_none() && targets[shin.index()].is_none()
+                }) {
+                    support::fit_spine(
+                        &mut self.published,
+                        &self.geometry,
+                        &mut samples,
+                        root,
+                        self.floor,
+                    );
+                }
+                kinematics::support_folded_knees(
+                    &mut self.published,
+                    &self.geometry,
+                    &mut samples,
+                    root,
+                    self.floor,
+                    constraint_mode,
+                    &targets,
+                );
+            }
             if !self.leg_tweaks_suppressed && self.options.skating_correction {
                 let frame = SkatingFrame {
                     at,
@@ -692,7 +721,6 @@ impl SkeletonSolver {
                     frame,
                 );
             }
-            let clip_floor = !self.leg_tweaks_suppressed && self.options.floor_clip;
             let floor_only = LEGS.map(|[_, shin, _]| clip_floor && targets[shin.index()].is_none());
             if clip_floor {
                 leg_tweaks::floor_clip(
@@ -721,11 +749,7 @@ impl SkeletonSolver {
                 kinematics::IkState {
                     floor_only,
                     constrained: true,
-                    constraint_mode: if self.options.enforce_constraints {
-                        self.options.constraint_mode
-                    } else {
-                        JointConstraintMode::Classic
-                    },
+                    constraint_mode,
                     last_poles: &mut self.last_poles,
                     raw_hand_rotations,
                 },
@@ -808,11 +832,7 @@ impl SkeletonSolver {
                         kinematics::IkState {
                             floor_only: positional_legs.map(|fixed| !fixed),
                             constrained: true,
-                            constraint_mode: if self.options.enforce_constraints {
-                                self.options.constraint_mode
-                            } else {
-                                JointConstraintMode::Classic
-                            },
+                            constraint_mode,
                             last_poles: &mut self.last_poles,
                             raw_hand_rotations,
                         },
@@ -1919,10 +1939,22 @@ mod tests {
     }
 
     #[test]
+    fn standing_reset_keeps_measured_floor_until_explicitly_replaced() {
+        let mut solver = solver();
+        solver.set_floor_level(Metres(0.02));
+        solver.set_position(Bone::Head, Point::new(0.0, 1.68, 0.0));
+        assert!(!solver.reset_floor_level_if_standing(None));
+        assert_eq!(solver.floor_level(), Metres(0.02));
+
+        solver.reset_floor_level();
+        assert!((solver.floor_level().0 - (1.68 - solver.eye_height)).abs() < 1e-6);
+    }
+
+    #[test]
     fn standing_floor_guard_preserves_floor_when_seated_or_lying() {
         let mut solver = solver();
-        solver.set_floor_level(Metres(0.0));
         let eye_height = solver.eye_height;
+        solver.set_inferred_floor_level(Metres(0.0), Metres(eye_height));
 
         // Seated (45 cm below standing eye height): floor stays 0.0.
         solver.set_position(Bone::Head, Point::new(0.0, eye_height - 0.45, 0.0));
