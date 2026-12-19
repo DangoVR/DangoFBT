@@ -74,7 +74,9 @@ If some parts did not calibrate, open **Details** for the reason and a movement 
 
 **Pause measurement** leaves tracking on. Resume with the same equipment. Guided repeats the current movement and keeps completed fits. Height needs a fresh steady pose. AutoBone excludes the pause from its recording.
 
-Partial results and warnings stay open for 20 seconds after your last selection. If a mounting save takes longer than three seconds, the controls return. If writing fails, correct the storage problem and select **Retry save**. If the prompt disappears while measuring, stop moving and check the desktop. Losing the overlay does not itself cancel the measurement.
+Partial results and warnings stay open for 20 seconds after your last selection. If a mounting save takes longer than three seconds, the controls return. If writing fails, correct the storage problem and select **Retry save**.
+
+If the overlay stops responding, DangoFBT restarts it. The measurement continues, but any reset countdown is canceled. Stop moving until the cue returns or check the desktop for the current step.
 
 Choose **Display** to adjust distance, vertical offset, size or background opacity. **Previous** and **Next** switch settings. Use **−** and **+** to adjust the current value, or **Restore defaults** to reset all four. Changes apply immediately and carry over to the next session. **Back** returns to the previous page. Opening the controls does not pause the measurement.
 
