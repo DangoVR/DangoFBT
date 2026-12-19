@@ -38,6 +38,31 @@ fn descriptor_requires_the_version_and_supported_usb_ids() {
 }
 
 #[test]
+fn first_eligible_service_depends_on_direct_tracker_setting() {
+    let clients = || {
+        [
+            Ok(Stub(b"\x01\x09\x12\x92\x76DIRECT")),
+            Ok(Stub(b"\x01\x09\x12\x90\x76RECEIVER")),
+        ]
+    };
+    let selected = HidHandle::select(clients(), || false).unwrap().unwrap();
+    assert_eq!(selected.serial_number(), Some("RECEIVER"));
+    let selected = HidHandle::select(clients(), || true).unwrap().unwrap();
+    assert_eq!(selected.serial_number(), Some("DIRECT"));
+}
+
+#[test]
+fn unavailable_services_do_not_hide_a_live_receiver() {
+    let clients = [
+        Err(io::ErrorKind::NotConnected.into()),
+        Ok(Stub(b"")),
+        Ok(Stub(b"\x01\x09\x12\x90\x76LIVE")),
+    ];
+    let selected = HidHandle::select(clients, || false).unwrap().unwrap();
+    assert_eq!(selected.serial_number(), Some("LIVE"));
+}
+
+#[test]
 fn invalid_framing_and_transport_errors_never_look_like_success() {
     let mut device = HidHandle::attach(Stub(b"\x01\x09\x12\x90\x76")).unwrap();
     assert!(!device.direct);
@@ -103,7 +128,7 @@ fn simulator_negotiates_v3_and_closes_the_tracker_session_on_stop() {
             thread::sleep(Duration::from_millis(10));
         }
     };
-    let worker = Worker::spawn(&server, || Ok(Some(simulator::Receiver::default()))).unwrap();
+    let worker = Worker::spawn(&server, || Ok([Ok(simulator::Receiver::default())])).unwrap();
     wait_for(true);
     assert!(engine.overview_snapshot().dongles.iter().any(|row| {
         row.hardware.model.as_deref() == Some("SIM-HID") && row.hardware.protocol_version == Some(3)

@@ -14,7 +14,8 @@ const UNSUPPORTED: i32 = 0xe000_02c7_u32.cast_signed();
 unsafe extern "C" {
     static mach_task_self_: u32;
     fn IOServiceNameMatching(name: *const c_char) -> *mut c_void;
-    fn IOServiceGetMatchingService(port: u32, matching: *mut c_void) -> u32;
+    fn IOServiceGetMatchingServices(port: u32, matching: *mut c_void, iterator: *mut u32) -> i32;
+    fn IOIteratorNext(iterator: u32) -> u32;
     fn IOServiceOpen(service: u32, task: u32, kind: u32, connection: *mut u32) -> i32;
     fn IOObjectRelease(object: u32) -> i32;
     fn IOServiceClose(connection: u32) -> i32;
@@ -30,17 +31,38 @@ unsafe extern "C" {
 
 pub(super) struct Connection(u32);
 
-impl Connection {
-    pub(super) fn open() -> io::Result<Option<Self>> {
+pub(super) struct Services(u32);
+
+impl Services {
+    pub(super) fn matching() -> io::Result<Self> {
         // SAFETY: the matching service name is a static NUL-terminated C string.
         let matching = unsafe { IOServiceNameMatching(c"dev.dangovr.dangofbt.SlimeNRF".as_ptr()) };
         if matching.is_null() {
             return Err(io::Error::other("cannot create SlimeNRF service match"));
         }
-        // SAFETY: IOKit consumes the retained matching dictionary even on failure.
-        let service = unsafe { IOServiceGetMatchingService(0, matching) };
+        let mut iterator = 0;
+        // SAFETY: IOKit consumes the dictionary and writes an owned iterator on success.
+        let status = unsafe { IOServiceGetMatchingServices(0, matching, &mut iterator) };
+        check(status, "IOServiceGetMatchingServices")?;
+        Ok(Self(iterator))
+    }
+}
+
+impl Drop for Services {
+    fn drop(&mut self) {
+        // SAFETY: this is the sole owner of the matching iterator.
+        unsafe { IOObjectRelease(self.0) };
+    }
+}
+
+impl Iterator for Services {
+    type Item = io::Result<Connection>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        // SAFETY: the iterator remains live and each nonzero service is retained.
+        let service = unsafe { IOIteratorNext(self.0) };
         if service == 0 {
-            return Ok(None);
+            return None;
         }
         let mut handle = 0;
         // SAFETY: the service is retained through open, then released exactly once.
@@ -50,8 +72,7 @@ impl Connection {
             IOObjectRelease(service);
             result
         };
-        check(status, "IOServiceOpen")?;
-        Ok(Some(Self(handle)))
+        Some(check(status, "IOServiceOpen").map(|()| Connection(handle)))
     }
 }
 

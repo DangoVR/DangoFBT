@@ -35,6 +35,24 @@ struct HidHandle<C> {
 }
 
 impl<C: UserClient> HidHandle<C> {
+    fn select(
+        clients: impl IntoIterator<Item = io::Result<C>>,
+        direct_enabled: impl Fn() -> bool,
+    ) -> io::Result<Option<Self>> {
+        let mut last_error = None;
+        for client in clients {
+            match client.and_then(Self::attach) {
+                Ok(device) if !device.direct || direct_enabled() => return Ok(Some(device)),
+                Ok(_) => {}
+                Err(error) => last_error = Some(error),
+            }
+        }
+        match last_error {
+            Some(error) => Err(error),
+            None => Ok(None),
+        }
+    }
+
     fn attach(mut client: C) -> io::Result<Self> {
         // Version 1: little-endian VID/PID followed by the UTF-8 serial, without a NUL.
         let mut info = [0; 64];
@@ -105,16 +123,16 @@ pub(crate) struct Worker {
 #[cfg(target_os = "ios")]
 pub(crate) fn start(server: &RunningServer) -> Option<Worker> {
     #[cfg(target_abi = "sim")]
-    let open = {
+    let enumerate = {
         if !fixture_enabled() {
             return None;
         }
-        || Ok(Some(simulator::Receiver::default()))
+        || Ok([Ok(simulator::Receiver::default())])
     };
     #[cfg(not(target_abi = "sim"))]
-    let open = driverkit::Connection::open;
+    let enumerate = driverkit::Services::matching;
 
-    Worker::spawn(server, open)
+    Worker::spawn(server, enumerate)
         .map_err(|err| {
             server
                 .handle()
@@ -124,9 +142,9 @@ pub(crate) fn start(server: &RunningServer) -> Option<Worker> {
 }
 
 impl Worker {
-    fn spawn<C: UserClient>(
+    fn spawn<C: UserClient, I: IntoIterator<Item = io::Result<C>>>(
         server: &RunningServer,
-        open: impl Fn() -> io::Result<Option<C>> + Send + 'static,
+        enumerate: impl Fn() -> io::Result<I> + Send + 'static,
     ) -> io::Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = Arc::clone(&stop);
@@ -142,11 +160,8 @@ impl Worker {
             .spawn(move || {
                 let mut last_error = None;
                 while !reader.stopped() {
-                    let error = open()
-                        .and_then(|client| match client {
-                            Some(client) => reader.run(client),
-                            None => Ok(()),
-                        })
+                    let error = enumerate()
+                        .and_then(|clients| reader.run(clients))
                         .err()
                         .map(|e| e.to_string());
                     if error != last_error {
@@ -191,18 +206,23 @@ impl Reader {
         self.stop.load(Ordering::Relaxed)
     }
 
-    fn run(&self, client: impl UserClient) -> io::Result<()> {
-        let device = HidHandle::attach(client)?;
-        let direct = device.direct;
+    fn run<C: UserClient>(
+        &self,
+        clients: impl IntoIterator<Item = io::Result<C>>,
+    ) -> io::Result<()> {
         let enabled = || {
             self.engine
                 .persistent_snapshot()
                 .settings()
                 .trackers_over_hid()
         };
-        if direct && !enabled() {
+        let Some(device) = HidHandle::select(clients, enabled)? else {
+            return Ok(());
+        };
+        if self.stopped() {
             return Ok(());
         }
+        let direct = device.direct;
         let reader = if direct { &self.direct } else { &self.receiver };
         let mut checked = Instant::now();
         reader

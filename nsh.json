@@ -1,8 +1,8 @@
 {
   "name": "DangoFBT",
   "id": "dev.dangovr.dangofbt",
-  "version": "26.12.0-beta.1",
-  "build": 1,
+  "version": "26.12.0-beta.2",
+  "build": 2,
   "icon": {
     "ios": "assets/icons/ipados.png",
     "android": "assets/icon.png",
@@ -40,7 +40,7 @@
     ]
   },
   "dependencies": {
-    "dangofbt-native": { "path": "ext/dangofbt-native", "version": "=26.12.0-beta.1" }
+    "dangofbt-native": { "path": "ext/dangofbt-native", "version": "=26.12.0-beta.2" }
   },
   "ios": {
     "entitlements": {

@@ -117,15 +117,19 @@ struct SlimeNRFDriver_IVars {
         return status == kIOReturnSuccess ? out.prepare(usb, output) : status;
     }
 
+    kern_return_t cancelRead() {
+        OSAction *action = readAction;
+        if (!action) return kIOReturnSuccess;
+        const auto status = action->Cancel(^{ action->release(); });
+        if (status == kIOReturnSuccess) readAction = nullptr;
+        return status;
+    }
+
     void disconnect(IOService *driver) {
         if (!usb) return;
         usb->Close(driver, 0);
         usb = nullptr;
-        if (readAction) {
-            OSAction *action = readAction;
-            action->Cancel(^{ action->release(); });
-            readAction = nullptr;
-        }
+        cancelRead();
         in.close();
         out.close();
     }
@@ -268,7 +272,16 @@ kern_return_t SlimeNRFDriver::Handle(uint64_t selector, IOUserClientMethodArgume
         ~Unlock() { IOLockUnlock(lock); }
     } unlock{ivars->lock};
     if (!ivars->usb || ivars->writeAbortFailed) return kIOReturnNoDevice;
-    if (selector == Describe) return respond(args, ivars->description, ivars->descriptionSize);
+    if (selector == Describe) {
+        // Attach precedes hello. Drain DMA and retire even a completed read from the last session.
+        if (ivars->readAction) {
+            auto status = ivars->in.pipe->Abort(kIOUSBAbortSynchronous, kIOReturnAborted, nullptr);
+            if (status != kIOReturnSuccess) return status;
+            status = ivars->cancelRead();
+            if (status != kIOReturnSuccess) return status;
+        }
+        return respond(args, ivars->description, ivars->descriptionSize);
+    }
     const auto *input = static_cast<const uint8_t *>(args->structureInput->getBytesNoCopy());
     if (selector == Read) return ivars->readReport(this, readTimeoutMs(input), args);
 

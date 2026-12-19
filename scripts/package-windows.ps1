@@ -88,7 +88,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 # Keep the executable small: on a fresh install Windows can fault in its first 16 MiB.
 $res = Join-Path $PWD 'target\DangoFBT.res'
 New-Item -ItemType Directory -Path $bundleDir -Force | Out-Null
-& "$PSScriptRoot\windows-resources.ps1" -Icon $manifest.icon -AppDir $appDir -ResourceFile $res -CompanyName $appPublisher
+& "$PSScriptRoot\windows-resources.ps1" -Icon $manifest.icon.windows -AppDir $appDir -ResourceFile $res -CompanyName $appPublisher
 $exe = Join-Path $PWD "target\$appName.exe"
 & rustc.exe --edition 2024 -C opt-level=s -C strip=symbols -C "link-arg=$res" packaging\windows\main.rs -o $exe
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
