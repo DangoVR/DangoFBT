@@ -170,3 +170,82 @@ fn bone_state_output_orientation_does_not_move_endpoints() {
     assert_eq!(changed.tail, state.tail);
     assert_eq!(changed.length, Metres(0.4));
 }
+
+#[test]
+fn binding_follows_a_seated_thigh_and_side_lying_torso() {
+    use std::f32::consts::FRAC_PI_2;
+
+    let offset = BindingOffset {
+        up: Metres(0.04),
+        forward: Metres(0.02),
+    };
+    let thigh = BoneState::new(
+        Point::new(0.1, 0.5, 0.0),
+        Point::new(0.1, 0.5, -0.4),
+        Rotation::from_axis_angle(Vector::X, FRAC_PI_2),
+    );
+    let torso = BoneState::new(
+        Point::new(0.0, 0.2, 0.0),
+        Point::new(0.2, 0.2, 0.0),
+        Rotation::from_axis_angle(Vector::Z, FRAC_PI_2),
+    );
+    near(
+        offset
+            .position(&thigh)
+            .distance(Point::new(0.1, 0.52, -0.36)),
+        0.0,
+    );
+    near(
+        offset
+            .position(&torso)
+            .distance(Point::new(0.16, 0.2, -0.02)),
+        0.0,
+    );
+}
+
+#[test]
+fn binding_follows_upper_arm_twist_without_moving_the_elbow() {
+    let arm = BoneState::new(
+        Point::new(0.2, 1.3, 0.0),
+        Point::new(0.5, 1.3, 0.0),
+        Rotation::from_axis_angle(Vector::Z, std::f32::consts::FRAC_PI_2),
+    );
+    let twist = Rotation::from_axis_angle(Vector::Y, std::f32::consts::PI);
+    let twisted = arm.with_rotation(arm.rotation * twist);
+    let offset = BindingOffset {
+        up: Metres(0.05),
+        forward: Metres(0.03),
+    };
+    near(
+        offset.position(&arm).distance(Point::new(0.45, 1.3, -0.03)),
+        0.0,
+    );
+    near(
+        offset
+            .position(&twisted)
+            .distance(Point::new(0.45, 1.3, 0.03)),
+        0.0,
+    );
+}
+
+#[test]
+fn foot_binding_starts_at_the_tail_and_ignores_mesh_alignment() {
+    let foot = BoneState::new(
+        Point::new(-0.0, 0.07, 0.0),
+        Point::new(-0.0, 0.0, -0.115),
+        Rotation::from_axis_angle(Vector::X, 0.115_f32.atan2(0.07)),
+    )
+    .with_rotation(Rotation::IDENTITY);
+    let zero = BindingOffset::default().position(&foot);
+    assert_eq!(zero.0.map(f32::to_bits), foot.tail.0.map(f32::to_bits));
+    let offset = BindingOffset {
+        up: Metres(-0.03),
+        forward: Metres(-0.05),
+    };
+    near(
+        offset
+            .position(&foot)
+            .distance(Point::new(0.0, -0.03, -0.065)),
+        0.0,
+    );
+}

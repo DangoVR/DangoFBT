@@ -1073,6 +1073,250 @@ fn desktop_ipc_dispatches_solarxr_and_closes_oversized_streams() {
 }
 
 #[test]
+fn vrchat_binding_trial_moves_only_routed_osc_points_for_the_initial_wearer() {
+    use dangofbt_domain::{BindingOffset, Metres};
+    use dangofbt_host::vrchat_trial::{HeadPosition, Sample, Trial};
+    use dangofbt_state::SettingsProfile;
+
+    let dir = TempDir::new();
+    let socket = || UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let (vrc, vmc) = (socket(), socket());
+    vrc.set_read_timeout(Some(TIMEOUT)).unwrap();
+    vmc.set_read_timeout(Some(TIMEOUT)).unwrap();
+    let target = vrc.local_addr().unwrap();
+    let inputs = [socket(), socket()];
+    let settings = SettingsProfile::from_json(&format!(
+        r#"{{
+            "boneRoutingConfig":{{"automatic":false,"manualRoutes":{{
+                "LEFT_UPPER_LEG":["VRC_OSC"],"LEFT_FOOT":["VRC_OSC"]
+            }}}},
+            "vrcOscConfig":{{"enabled":true,"useManualNetwork":true,"portIn":{},"portOut":{}}},
+            "vmcConfig":{{"enabled":true,"portIn":{},"portOut":{}}}
+        }}"#,
+        inputs[0].local_addr().unwrap().port(),
+        target.port(),
+        inputs[1].local_addr().unwrap().port(),
+        vmc.local_addr().unwrap().port(),
+    ))
+    .unwrap();
+    let snapshot = PersistentSnapshot::from_profiles(
+        Revision(0),
+        Default::default(),
+        settings,
+        Default::default(),
+        Default::default(),
+    );
+    ConfigStore::new(dir.path()).save(&snapshot).unwrap();
+    let mut offsets = [BindingOffset::default(); vrchat::TRACKER_COUNT];
+    offsets[1].forward = Metres(0.025);
+    offsets[3].up = Metres(0.04);
+    offsets[4].up = Metres(-0.03);
+    let (trial, sent) = Trial::new(offsets, HeadPosition::Pulse);
+    drop(inputs);
+    let mut options = dir.options();
+    options.solarxr_ws_port = Some(0);
+    let server = RunningServer::start_with_binding_trial(options, Some(trial.clone())).unwrap();
+    let engine = server.handle();
+    let mut ws = solarxr_client::connect_ws(server.solarxr_ws_addr().unwrap());
+
+    let receive = |socket: &UdpSocket| {
+        let mut buf = [0; 8192];
+        let n = socket.recv(&mut buf).unwrap();
+        osc::decode(&buf[..n]).unwrap()
+    };
+    let vmc_legs = |since: PoseTime| {
+        eventually("VMC leg transforms for this phase", || {
+            let packet = receive(&vmc);
+            let OscPacket::Bundle(bundle) = &packet else {
+                return None;
+            };
+            let fresh = bundle.contents.iter().any(|p| matches!(p,
+                OscPacket::Message(m) if m.address == "/VMC/Ext/T"
+                    && matches!(m.args.as_slice(), [OscArg::Float(t)] if *t >= since.0.as_duration().as_secs_f32())
+            ));
+            if !fresh {
+                return None;
+            }
+            let mut frame = VmcFrame::new();
+            frame.ingest(&packet);
+            Some(
+                [
+                    UnityBone::LeftLowerLeg,
+                    UnityBone::RightLowerLeg,
+                    UnityBone::LeftFoot,
+                    UnityBone::LeftToes,
+                ]
+                .map(|bone| frame.bone(bone).unwrap()),
+            )
+        })
+    };
+    let next_bundle = || {
+        let OscPacket::Bundle(bundle) = receive(&vrc) else {
+            panic!("expected VRChat tracking bundle")
+        };
+        bundle
+    };
+    let (pose, fallback) = eventually("still physical pose", || {
+        engine.with_latest_pose_and_fallback(|pair| pair.map(|(pose, meta)| (*pose, *meta)))
+    });
+    let check_bundle = |bundle: &osc::OscBundle, sample: Option<&Sample>| {
+        let head = sample.is_none_or(|s| s.head_position);
+        let trackers = bundle.contents.iter().filter(|p| {
+            matches!(p,
+                OscPacket::Message(m) if m.address.starts_with("/tracking/trackers/")
+            )
+        });
+        assert_eq!(trackers.count(), 4 + usize::from(head));
+        let args = |path: &str| {
+            bundle
+                .contents
+                .iter()
+                .find_map(|packet| match packet {
+                    OscPacket::Message(m) if m.address == path => Some(m.args.as_slice()),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing {path}"))
+        };
+        for (slot, bone, position, rotation) in [
+            (
+                1,
+                Bone::LeftFoot,
+                "/tracking/trackers/2/position",
+                "/tracking/trackers/2/rotation",
+            ),
+            (
+                3,
+                Bone::LeftUpperLeg,
+                "/tracking/trackers/4/position",
+                "/tracking/trackers/4/rotation",
+            ),
+        ] {
+            let state = &pose.bones[bone.index()];
+            let point = if let Some(sample) = sample {
+                let point = sample.points[slot].unwrap();
+                assert_eq!(point.original, state.tail);
+                if sample.candidate {
+                    assert_ne!(point.output, point.original);
+                    assert_eq!(point.output, offsets[slot].position(state));
+                } else {
+                    assert_eq!(point.output, point.original);
+                }
+                point.output
+            } else {
+                state.tail
+            };
+            assert_eq!(args(position), point.to_unity().0.map(OscArg::Float));
+            assert_eq!(args(rotation).len(), 3);
+        }
+        if head {
+            let neck = pose.bones[Bone::Neck.index()].tail;
+            assert_eq!(
+                args(vrchat::HEAD_POSITION_PATH),
+                neck.to_unity().0.map(OscArg::Float)
+            );
+        }
+    };
+    let phase = |candidate: bool, head: bool| {
+        eventually("matching OSC transmission", || {
+            let tx = sent.recv_timeout(TIMEOUT).unwrap();
+            assert_eq!(tx.target, target);
+            let sample = tx.sample;
+            assert_eq!(sample.points.iter().flatten().count(), 2);
+            check_bundle(&next_bundle(), Some(&sample));
+            if !head {
+                assert!(!sample.head_position, "unexpected head position pulse");
+            }
+            (sample.candidate == candidate && sample.head_position == head)
+                .then_some(sample.solved_at)
+        })
+    };
+
+    let poll = wire_fixture(POLL_FEED);
+    let mut capture = |candidate: bool, name: &str| {
+        let legs = vmc_legs(phase(candidate, false));
+        engine
+            .submit(Command::StartBvhRecording {
+                path: dir.path().join(name),
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+        let start = engine.with_latest_pose(|p| p.unwrap().sequence);
+        eventually("recorded physical frame", || {
+            engine.with_latest_pose_and_fallback(|pair| {
+                let (current, meta) = pair?;
+                if current.sequence <= start {
+                    return None;
+                }
+                assert_eq!(current.bones, pose.bones);
+                assert_eq!(current.head_position, pose.head_position);
+                assert_eq!(meta, &fallback);
+                Some(())
+            })
+        });
+        solarxr_client::send_ws_binary(&mut ws, &poll);
+        let reply = solarxr_client::read_ws_binary(&mut ws);
+        let response = solarxr::decode_responses(&reply, WireVersion::Rewrite).unwrap();
+        let bones = response.feeds.into_iter().next().unwrap().bones;
+        for bone in [Bone::LeftUpperLeg, Bone::LeftFoot] {
+            let observed = bones.iter().find(|b| b.bone == bone).unwrap();
+            assert_eq!(observed.tail, Some(pose.bones[bone.index()].tail.0));
+        }
+        engine
+            .submit(Command::StopBvhRecording)
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+        (legs, bones)
+    };
+    let physical = capture(false, "physical.bvh");
+    trial.use_candidate(true);
+    assert_eq!(capture(true, "candidate.bvh"), physical);
+    trial.pulse_head_position();
+    phase(true, true);
+    phase(true, false);
+    trial.use_candidate(false);
+    phase(false, false);
+    assert_eq!(engine.persistent_snapshot().user(), snapshot.user());
+    assert_eq!(trial.dropped_samples(), 0);
+
+    trial.use_candidate(true);
+    phase(true, false);
+    for command in [
+        Command::CreateProfile {
+            user: true,
+            name: "alternate".into(),
+        },
+        Command::SwitchUserProfile("alternate".into()),
+    ] {
+        engine.submit(command).unwrap().wait_blocking().unwrap();
+    }
+    eventually("physical OSC output after wearer switch", || {
+        let bundle = next_bundle();
+        let head = bundle.contents.iter().any(|p| {
+            matches!(p,
+                OscPacket::Message(m) if m.address == vrchat::HEAD_POSITION_PATH
+            )
+        });
+        head.then(|| check_bundle(&bundle, None))
+    });
+    server.shutdown().unwrap();
+
+    let physical = fs::read_to_string(dir.path().join("physical.bvh")).unwrap();
+    let candidate = fs::read_to_string(dir.path().join("candidate.bvh")).unwrap();
+    let (hierarchy, motion) = physical.split_once("MOTION\n").unwrap();
+    let (active_hierarchy, active_motion) = candidate.split_once("MOTION\n").unwrap();
+    assert_eq!(active_hierarchy, hierarchy);
+    let mut baseline = motion.lines().skip(2);
+    let expected = baseline.next().unwrap();
+    let mut active = active_motion.lines().skip(2);
+    assert_eq!(active.next(), Some(expected));
+    for frame in baseline.chain(active) {
+        assert_eq!(frame, expected);
+    }
+}
+
+#[test]
 fn vrchat_and_vmc_ingress_produce_udp_pose_output() {
     let dir = TempDir::new();
     let mut server = RunningServer::start(dir.options()).unwrap();
@@ -2746,16 +2990,15 @@ fn desktop_ipc_dual_listener_serves_primary_and_compat_and_handles_occupied_or_d
     }
 }
 
-#[test]
-fn solarxr_ws_dual_port_serves_both_shares_driver_registry_and_ignores_compat_addr_in_use() {
-    use std::net::TcpListener;
+mod solarxr_client {
+    use super::*;
 
     const UPGRADE: &[u8] = b"GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n\
         Connection: keep-alive, Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
         Sec-WebSocket-Version: 13\r\n\r\n";
     const MASK: [u8; 4] = [0x37, 0xfa, 0x21, 0x3d];
 
-    fn send_ws_binary(stream: &mut BufReader<TcpStream>, payload: &[u8]) {
+    pub(super) fn send_ws_binary(stream: &mut BufReader<TcpStream>, payload: &[u8]) {
         let mut out = Vec::with_capacity(payload.len() + 14);
         out.push(0x82);
         let len = payload.len();
@@ -2780,7 +3023,7 @@ fn solarxr_ws_dual_port_serves_both_shares_driver_registry_and_ignores_compat_ad
         stream.get_mut().write_all(&out).unwrap();
     }
 
-    fn connect_ws(addr: SocketAddr) -> BufReader<TcpStream> {
+    pub(super) fn connect_ws(addr: SocketAddr) -> BufReader<TcpStream> {
         let mut stream = connect_tcp(addr);
         stream.write_all(UPGRADE).unwrap();
         let mut reader = BufReader::new(stream);
@@ -2796,7 +3039,7 @@ fn solarxr_ws_dual_port_serves_both_shares_driver_registry_and_ignores_compat_ad
         reader
     }
 
-    fn read_ws_binary(stream: &mut BufReader<TcpStream>) -> Vec<u8> {
+    pub(super) fn read_ws_binary(stream: &mut BufReader<TcpStream>) -> Vec<u8> {
         let mut header = [0; 2];
         stream.read_exact(&mut header).unwrap();
         assert_eq!(header[0], 0x82);
@@ -2818,6 +3061,12 @@ fn solarxr_ws_dual_port_serves_both_shares_driver_registry_and_ignores_compat_ad
         stream.read_exact(&mut data).unwrap();
         data
     }
+}
+
+#[test]
+fn solarxr_ws_dual_port_serves_both_shares_driver_registry_and_ignores_compat_addr_in_use() {
+    use solarxr_client::{connect_ws, read_ws_binary, send_ws_binary};
+    use std::net::TcpListener;
 
     // 1. Both primary and compat WS ports bind, serve requests, and share DriverRegistry.
     let dir = TempDir::new();

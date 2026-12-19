@@ -6,6 +6,7 @@ mod recording;
 #[cfg(test)]
 mod tests;
 mod vmc;
+pub mod vrchat_trial;
 
 pub use ipc::{desktop_ipc_compat_socket_path, desktop_ipc_socket_path};
 pub use recording::BvhRecordingStatus;

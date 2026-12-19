@@ -11,7 +11,9 @@ mod identity;
 mod math;
 mod recording;
 
-pub use bone::{BONE_COUNT, Bone, BoneRegion, BoneSide, BoneState, SkeletonProportions};
+pub use bone::{
+    BONE_COUNT, BindingOffset, Bone, BoneRegion, BoneSide, BoneState, SkeletonProportions,
+};
 pub use clock::{CaptureTime, JobId, MonoTime, PoseTime, ProfileEpoch, Revision, Stamp};
 pub use event::{
     ActiveStatus, AutoBoneCommand, CalibrationTarget, Command, CommandError, CommandReceipt,

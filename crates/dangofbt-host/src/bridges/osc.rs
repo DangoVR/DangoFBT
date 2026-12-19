@@ -1,8 +1,8 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
-use dangofbt_domain::{Bone, CaptureTime, Point, Rotation, Vector, WorldSpace};
+use dangofbt_domain::{Bone, CaptureTime, Point, ProfileEpoch, Rotation, Vector, WorldSpace};
 use dangofbt_protocol::osc::{OscArg, OscMessage, OscPacket, vrchat};
 
 use crate::IngressError;
@@ -118,6 +118,7 @@ impl DiscoveredTargetsState {
 
 #[derive(Debug)]
 pub(crate) struct VrchatOscSharedState {
+    pub(crate) binding_trial: Option<(ProfileEpoch, Arc<super::vrchat_trial::Trial>)>,
     pub(crate) listening_port: AtomicU16,
     pub(crate) input_error: Mutex<Option<Box<str>>>,
     discovered: Mutex<DiscoveredTargetsState>,
@@ -130,6 +131,7 @@ pub(crate) struct VrchatOscSharedState {
 impl Default for VrchatOscSharedState {
     fn default() -> Self {
         Self {
+            binding_trial: None,
             listening_port: AtomicU16::new(0),
             input_error: Mutex::new(None),
             discovered: Mutex::new(DiscoveredTargetsState::default()),

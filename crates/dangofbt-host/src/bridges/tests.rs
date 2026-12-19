@@ -124,6 +124,61 @@ fn vmc_and_vrchat_respect_independent_routing_bits_and_vrm_offsets() {
 }
 
 #[test]
+fn vrchat_binding_trial_preserves_physical_and_neutral_packets_for_each_tracker_set() {
+    use super::pose::encode_vrchat;
+    use super::vrchat_trial::{Offsets, encode_sample};
+    use dangofbt_domain::{BindingOffset, Metres};
+
+    let frame = PoseFrame {
+        sequence: 29,
+        profile_epoch: ProfileEpoch(3),
+        topology_revision: Revision(8),
+        solved_at: PoseTime(MonoTime::from_elapsed(Duration::from_millis(64))),
+        bones: [BoneState::new(
+            Point::ORIGIN,
+            Point::new(0.2, 0.4, -0.1),
+            Rotation::IDENTITY,
+        ); BONE_COUNT],
+        head_position: None,
+    };
+    let offsets = [BindingOffset {
+        up: Metres(0.04),
+        forward: Metres(-0.01),
+    }; vrchat::TRACKER_COUNT];
+    for count in [0, 3, 5, 6, 8] {
+        let mut routes = [ROUTE_VMC; BONE_COUNT];
+        for bone in vrchat::tracker_bones().take(count) {
+            routes[bone.index()] |= ROUTE_VRCHAT;
+        }
+        let mut original = Vec::new();
+        encode_vrchat(&frame, &routes, true, |_, bone| bone.tail, &mut original).unwrap();
+        for candidate in [None, Some(&Offsets::default())] {
+            let mut bytes = Vec::new();
+            let sample = encode_sample(&frame, &routes, candidate, true, &mut bytes).unwrap();
+            assert_eq!(bytes, original);
+            assert_eq!(sample.points.iter().flatten().count(), count);
+        }
+        let mut bytes = Vec::new();
+        let sample = encode_sample(&frame, &routes, Some(&offsets), false, &mut bytes).unwrap();
+        if count == 0 {
+            assert!(bytes.is_empty());
+            continue;
+        }
+        let OscPacket::Bundle(bundle) = osc::decode(&bytes).unwrap() else {
+            panic!()
+        };
+        assert_eq!(bundle.contents.len(), count * 2);
+        for (index, point) in sample.points.iter().enumerate() {
+            assert_eq!(point.is_some(), index < count);
+            if let Some(point) = point {
+                assert_eq!(point.original, Point::new(0.2, 0.4, -0.1));
+                assert!(point.output.distance(Point::new(0.2, 0.44, -0.09)) < 1e-6);
+            }
+        }
+    }
+}
+
+#[test]
 fn bvh_recording_with_directory_path_creates_timestamped_file() {
     let dir = std::env::temp_dir().join(format!(
         "dangofbt-bvh-dir-test-{}-{}",

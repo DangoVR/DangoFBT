@@ -336,6 +336,14 @@ pub struct RunningServer {
 impl RunningServer {
     /// Loads configuration, binds enabled transports, and starts tracking.
     pub fn start(options: HostOptions) -> HostResult<Self> {
+        Self::start_with_binding_trial(options, None)
+    }
+
+    /// Runs a session-only OSC trial for the initial wearer, without changing any routes.
+    pub fn start_with_binding_trial(
+        options: HostOptions,
+        trial: Option<Arc<bridges::vrchat_trial::Trial>>,
+    ) -> HostResult<Self> {
         let (store, snapshot, mut core) = load_tracking_core(&options.config_dir)?;
         let endpoints = bind_network_endpoints(&options, &snapshot)?;
 
@@ -386,6 +394,10 @@ impl RunningServer {
         let (mut overview, initial_checklist) = core.project_overview_and_checklist();
         overview.checklist_checking = run_host_checklist;
         let profile_catalog = core.profile_catalog();
+        let mut vrc_osc = bridges::VrchatOscSharedState::default();
+        if let Some(trial) = trial {
+            vrc_osc.binding_trial = Some((overview.profile_epoch, trial));
+        }
         log_startup_banner(&logs, &options.config_dir, &snapshot, &endpoints);
 
         let pose = PosePool::new(PoseFrame {
@@ -425,7 +437,7 @@ impl RunningServer {
                 tickets: Mutex::new(BTreeMap::new()),
                 force_oscquery: options.enable_oscquery,
                 oscquery_addr: Mutex::new(None),
-                vrc_osc: bridges::VrchatOscSharedState::default(),
+                vrc_osc,
                 vmc: bridges::VmcSharedState::default(),
                 firmware: FirmwareManager::default(),
                 hid_firmware: Default::default(),

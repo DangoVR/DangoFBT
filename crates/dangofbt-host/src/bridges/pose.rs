@@ -6,9 +6,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use dangofbt_domain::{
-    BONE_COUNT, Bone, BoneRegion, CaptureTime, ChannelIndex, EphemeralOrigin, IngressEvent,
-    LiveChannel, Point, PoseFrame, PoseTime, ROUTE_VRCHAT, RawRotation, RawSample, Rotation,
-    SessionId, TrackerHardwareMeta, TrackerIdentity, TransportOrigin, WorldSpace,
+    BONE_COUNT, Bone, BoneRegion, BoneState, CaptureTime, ChannelIndex, EphemeralOrigin,
+    IngressEvent, LiveChannel, Point, PoseFrame, PoseTime, ROUTE_VRCHAT, RawRotation, RawSample,
+    Rotation, SessionId, TrackerHardwareMeta, TrackerIdentity, TransportOrigin, WorldSpace,
 };
 use dangofbt_protocol::osc::{self, OscPacket, vrchat};
 use dangofbt_protocol::vmc::{VmcDeviceKind, VmcFrame, VmcMessage, VmcTransform, VrmOffsets};
@@ -260,17 +260,52 @@ impl PoseBridge {
             return Ok(());
         };
         *last_sequence = frame.sequence;
-        let user_height = match self.protocol {
-            OscBridgeMode::Vmc { .. } => engine.persistent_snapshot().user().user_height,
-            OscBridgeMode::VrChat { .. } => 0.0,
-        };
         tx.clear();
-        self.encode(&frame, topology, user_height, tx)
-            .map_err(io::Error::other)?;
+        let trial_sample = match self.protocol {
+            OscBridgeMode::VrChat { .. } => {
+                if let Some((epoch, trial)) = &engine.vrc_osc().binding_trial
+                    && *epoch == frame.profile_epoch
+                {
+                    let sample = trial.encode(&frame, &topology.active_routes, tx)?;
+                    Some((trial, sample))
+                } else {
+                    encode_vrchat(
+                        &frame,
+                        &topology.active_routes,
+                        true,
+                        |_, bone| bone.tail,
+                        tx,
+                    )?;
+                    None
+                }
+            }
+            OscBridgeMode::Vmc {
+                mirror_tracking,
+                fixed_hip_height,
+            } => {
+                encode_vmc(
+                    &frame,
+                    topology,
+                    mirror_tracking,
+                    fixed_hip_height,
+                    self.vrm.as_deref(),
+                    engine.persistent_snapshot().user().user_height,
+                    0.0,
+                    tx,
+                )
+                .map_err(io::Error::other)?;
+                None
+            }
+        };
         if !tx.is_empty() {
             match self.socket.send_to(tx, target) {
                 Ok(_) => match self.protocol {
-                    OscBridgeMode::VrChat { .. } => engine.record_vrc_osc_frame_sent(now),
+                    OscBridgeMode::VrChat { .. } => {
+                        if let Some((trial, sample)) = trial_sample {
+                            trial.sent(sample, engine.now_ms(), target);
+                        }
+                        engine.record_vrc_osc_frame_sent(now);
+                    }
                     OscBridgeMode::Vmc { .. } => {
                         engine.record_vmc_frame_sent(now);
                         engine.clear_vmc_output_error();
@@ -292,47 +327,31 @@ impl PoseBridge {
         }
         Ok(())
     }
+}
 
-    fn encode(
-        &self,
-        frame: &PoseFrame,
-        topology: &BridgeTopology,
-        skeleton_height: f32,
-        out: &mut Vec<u8>,
-    ) -> Result<(), dangofbt_protocol::DecodeError> {
-        match self.protocol {
-            OscBridgeMode::VrChat { .. } => {
-                if let Some(bundle) = vrchat::tracking_bundle(
-                    |bone| {
-                        let available = match bone.region() {
-                            BoneRegion::Toes => {
-                                topology.active_routes[bone.index()] & ROUTE_VRCHAT != 0
-                            }
-                            _ => true,
-                        };
-                        available.then_some(&frame.bones[bone.index()])
-                    },
-                    |bone| topology.active_routes[bone.index()] & ROUTE_VRCHAT != 0,
-                ) {
-                    osc::encode(&OscPacket::Bundle(bundle), out)?;
-                }
-                Ok(())
-            }
-            OscBridgeMode::Vmc {
-                mirror_tracking,
-                fixed_hip_height,
-            } => encode_vmc(
-                frame,
-                topology,
-                mirror_tracking,
-                fixed_hip_height,
-                self.vrm.as_deref(),
-                skeleton_height,
-                0.0,
-                out,
-            ),
-        }
+pub(super) fn encode_vrchat(
+    frame: &PoseFrame,
+    routes: &[u8; BONE_COUNT],
+    send_head_position: bool,
+    position_for: impl FnMut(usize, &BoneState) -> Point<WorldSpace>,
+    out: &mut Vec<u8>,
+) -> io::Result<()> {
+    let routed = |bone: Bone| routes[bone.index()] & ROUTE_VRCHAT != 0;
+    if let Some(bundle) = vrchat::tracking_bundle(
+        |bone| {
+            let available = match bone {
+                Bone::Neck => send_head_position,
+                _ if bone.region() == BoneRegion::Toes => routed(bone),
+                _ => true,
+            };
+            available.then_some(&frame.bones[bone.index()])
+        },
+        routed,
+        position_for,
+    ) {
+        osc::encode(&OscPacket::Bundle(bundle), out).map_err(io::Error::other)?;
     }
+    Ok(())
 }
 
 fn prune_stale_peers(

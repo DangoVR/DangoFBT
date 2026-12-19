@@ -37,7 +37,9 @@ mod windows_serial;
 pub use bindings_provider::{
     BindingsProviderCommand, BindingsProviderHealth, BindingsProviderState,
 };
-pub use bridges::{BvhRecordingStatus, desktop_ipc_compat_socket_path, desktop_ipc_socket_path};
+pub use bridges::{
+    BvhRecordingStatus, desktop_ipc_compat_socket_path, desktop_ipc_socket_path, vrchat_trial,
+};
 pub use config_import::{
     DiscoveredOfficialConfig, OfficialImportMode, OfficialImportResult,
     apply_official_config_bundle, discover_official_configs, discover_official_configs_in_dirs,

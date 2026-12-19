@@ -608,3 +608,30 @@ impl Default for BoneState {
         Self::DEFAULT
     }
 }
+
+/// Displacement from the solved tail along the segment's local +Y and -Z axes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BindingOffset {
+    pub up: Metres,
+    pub forward: Metres,
+}
+
+impl Default for BindingOffset {
+    fn default() -> Self {
+        Self {
+            up: Metres(0.0),
+            forward: Metres(0.0),
+        }
+    }
+}
+
+impl BindingOffset {
+    /// Uses the post-twist segment rotation, without the mesh alignment.
+    pub fn position(self, state: &BoneState) -> Point<WorldSpace> {
+        if self == Self::default() {
+            return state.tail;
+        }
+        let local = Vector::new(0.0, self.up.0, -self.forward.0);
+        state.tail + state.rotation.rotate_vector(local)
+    }
+}

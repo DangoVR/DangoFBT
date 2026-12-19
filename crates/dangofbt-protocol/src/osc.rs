@@ -397,24 +397,35 @@ pub mod vrchat {
         ),
     ];
 
+    /// Number of VRChat tracker slots, excluding head and toes.
+    pub const TRACKER_COUNT: usize = TRACKERS.len();
+
+    /// Bones in OSC tracker number order, starting at tracker 1.
+    pub fn tracker_bones() -> impl Iterator<Item = Bone> {
+        TRACKERS.iter().map(|&(id, ..)| id)
+    }
+
     /// Reports whether a bone can be routed to VRChat's tracker or toe output.
     pub fn supports_bone(bone: Bone) -> bool {
-        bone.region() == BoneRegion::Toes || TRACKERS.iter().any(|&(id, ..)| id == bone)
+        bone.region() == BoneRegion::Toes || tracker_bones().any(|id| id == bone)
     }
 
     /// Builds an immediate bundle from a solved pose and the active numbered tracker routes.
+    /// `position_for` receives the zero-based slot once per routed, present tracker.
     /// Head position comes from the neck's tail. The head and toe plugin are independent of the
     /// numbered routes; no bundle is emitted when there are no messages.
     pub fn tracking_bundle<'a>(
         mut bone: impl FnMut(Bone) -> Option<&'a BoneState>,
         mut routed: impl FnMut(Bone) -> bool,
+        mut position_for: impl FnMut(usize, &BoneState) -> Point<WorldSpace>,
     ) -> Option<OscBundle> {
         let mut contents = Vec::new();
-        for (id, position, rotation) in TRACKERS {
+        for (slot, &(id, position, rotation)) in TRACKERS.iter().enumerate() {
             if routed(id)
                 && let Some(state) = bone(id)
             {
-                contents.push(OscPacket::Message(position_message(position, state.tail)));
+                let point = position_for(slot, state);
+                contents.push(OscPacket::Message(position_message(position, point)));
                 let degrees = state
                     .rotation
                     .into_space::<WorldSpace, WorldSpace>()
@@ -1048,7 +1059,9 @@ pub mod mdns {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dangofbt_domain::{Bone, BoneSpace, BoneState, Point, Rotation, WorldSpace};
+    use dangofbt_domain::{
+        BindingOffset, Bone, BoneSpace, BoneState, Metres, Point, Rotation, Vector, WorldSpace,
+    };
     use std::net::Ipv4Addr;
 
     #[test]
@@ -1214,8 +1227,10 @@ mod tests {
                 }
             },
             |bone| bone != Bone::Neck,
+            |_, state| BindingOffset::default().position(state),
         )
         .unwrap();
+        let bundle = decoded_tracking(bundle);
         assert_eq!(bundle.timetag, 1);
         assert_eq!(bundle.contents.len(), 17);
         for (index, pair) in bundle.contents[..16].as_chunks::<2>().0.iter().enumerate() {
@@ -1231,9 +1246,12 @@ mod tests {
             );
             assert_float_args(position, &[1.0, 2.0, -3.0]);
             assert_float_args(rotation, &[-30.0, -40.0, -20.0]);
-            let only =
-                vrchat::tracking_bundle(|_| Some(&pose), |bone| bone == numbered_bones[index])
-                    .unwrap();
+            let only = vrchat::tracking_bundle(
+                |_| Some(&pose),
+                |bone| bone == numbered_bones[index],
+                |_, state| state.tail,
+            )
+            .unwrap();
             assert_eq!(message(&only.contents[0]).address, position.address);
         }
         let head = message(&bundle.contents[16]);
@@ -1246,7 +1264,93 @@ mod tests {
             (vrchat::DEFAULT_INPUT_PORT, vrchat::DEFAULT_OUTPUT_PORT),
             (9001, 9000)
         );
-        assert!(vrchat::tracking_bundle(|_| None, |_| true).is_none());
+        assert!(vrchat::tracking_bundle(|_| None, |_| true, |_, _| unreachable!()).is_none());
+    }
+
+    fn decoded_tracking(bundle: OscBundle) -> OscBundle {
+        let mut bytes = Vec::new();
+        encode(&OscPacket::Bundle(bundle), &mut bytes).unwrap();
+        let OscPacket::Bundle(decoded) = decode(&bytes).unwrap() else {
+            panic!("expected tracker bundle")
+        };
+        decoded
+    }
+
+    #[test]
+    fn vrchat_offsets_turn_with_all_numbered_trackers_before_unity_conversion() {
+        let turned = BoneState::new(
+            Point::ORIGIN,
+            Point::new(1.0, 2.0, 3.0),
+            Rotation::from_axis_angle(Vector::Y, std::f32::consts::FRAC_PI_2),
+        );
+        let bone = |id| vrchat::tracker_bones().any(|b| b == id).then_some(&turned);
+        let original =
+            decoded_tracking(vrchat::tracking_bundle(bone, |_| true, |_, s| s.tail).unwrap());
+        let shifted = vrchat::tracking_bundle(
+            bone,
+            |_| true,
+            |slot, state| {
+                let cm = (slot + 1) as f32 * 0.01;
+                BindingOffset {
+                    up: Metres(cm),
+                    forward: Metres(-cm),
+                }
+                .position(state)
+            },
+        )
+        .unwrap();
+        let shifted = decoded_tracking(shifted);
+        assert_eq!(shifted.contents.len(), 2 * vrchat::TRACKER_COUNT);
+        for slot in 0..vrchat::TRACKER_COUNT {
+            let index = 2 * slot;
+            let cm = (slot + 1) as f32 * 0.01;
+            let position = message(&shifted.contents[index]);
+            assert_eq!(position.address, message(&original.contents[index]).address);
+            assert_float_args(position, &[1.0 + cm, 2.0 + cm, -3.0]);
+            assert_eq!(shifted.contents[index + 1], original.contents[index + 1]);
+        }
+    }
+
+    #[test]
+    fn vrchat_knee_binding_leaves_foot_head_toes_and_rotations_unchanged() {
+        let seated = BoneState::new(
+            Point::new(0.0, 0.5, 0.0),
+            Point::new(0.0, 0.5, -0.4),
+            Rotation::from_axis_angle(Vector::X, std::f32::consts::FRAC_PI_2),
+        );
+        let foot = BoneState::new(
+            Point::ORIGIN,
+            Point::new(0.0, 0.0, -0.5),
+            Rotation::IDENTITY,
+        );
+        let bone = |id| match id {
+            Bone::LeftUpperLeg | Bone::RightUpperLeg | Bone::Neck | Bone::LeftBigToe => {
+                Some(&seated)
+            }
+            Bone::LeftFoot => Some(&foot),
+            _ => None,
+        };
+        let routed = |id| matches!(id, Bone::LeftFoot | Bone::RightFoot | Bone::LeftUpperLeg);
+        let original = vrchat::tracking_bundle(bone, routed, |_, s| s.tail).unwrap();
+        let expected = decoded_tracking(original);
+        let mut slots = Vec::new();
+        let shifted = vrchat::tracking_bundle(bone, routed, |slot, state| {
+            slots.push(slot);
+            let mut offset = BindingOffset::default();
+            if slot == 3 {
+                offset.up = Metres(0.04);
+            }
+            offset.position(state)
+        })
+        .unwrap();
+        assert_eq!(slots, [1, 3]);
+        let shifted = decoded_tracking(shifted);
+        let knee = message(&shifted.contents[2]);
+        assert_eq!(knee.address, "/tracking/trackers/4/position");
+        assert_float_args(knee, &[0.0, 0.5, 0.36]);
+        assert_eq!(shifted.timetag, expected.timetag);
+        assert_eq!(shifted.contents[..2], expected.contents[..2]);
+        assert_eq!(shifted.contents[3..], expected.contents[3..]);
     }
 
     #[test]
@@ -1272,6 +1376,7 @@ mod tests {
                 _ => None,
             },
             |_| false,
+            |_, _| unreachable!(),
         )
         .unwrap();
         let expected = [
