@@ -1,6 +1,6 @@
 use dangofbt_domain::{
     BONE_COUNT, Bone, CalibrationTarget, CommandError, MonoTime, ResetKind, Rotation,
-    TrackerIdentity,
+    TrackerIdentity, TrackerKey,
 };
 use dangofbt_solver::{
     AutoBoneFailure, HeightCalibrationStatus, ResetAvailability, ResetLifecycle, ResetTracker,
@@ -406,9 +406,7 @@ impl World {
                 input.yaw_smoothing = None;
             }
             self.invalidate_continuous_calibration_mounting(key, true);
-            if let Some(input) = self.inputs.get_mut(&key) {
-                input.position = input.effective_position(bone);
-            }
+            self.publish_reset_pose(key, bone);
             self.trackers
                 .clear_mounting_reset(key)
                 .expect("clear mounting target remained registered");
@@ -599,10 +597,7 @@ impl World {
             } else if let Some(input) = self.inputs.get_mut(&key) {
                 input.recalibrate(applying);
             }
-            let assigned = self.trackers.get(key).and_then(|row| row.assigned_bone);
-            if let Some(input) = self.inputs.get_mut(&key) {
-                input.position = input.effective_position(assigned);
-            }
+            self.publish_reset_pose(key, reset.bone);
             if matches!(kind, Some(ResetKind::Full)) {
                 let adopted_pending = self.inputs.get_mut(&key).and_then(|input| {
                     input.shutdown_announced = false;
@@ -857,45 +852,52 @@ impl World {
                 completed_any = true;
             }
             input.recalibrate(applying);
-            input.position = input.effective_position(assigned);
-            let display_orientation = if assigned.is_some() {
-                input.calibrated
-            } else {
-                input.raw.map(|(_, raw)| raw.attitude().into_space())
-            };
-            let rotation_xyzw = display_orientation
-                .map(Rotation::xyzw)
-                .filter(|q| q.iter().all(|v| v.is_finite()));
-            let rotation_deg = display_orientation.and_then(orientation_to_deg);
-            let position_m = input
-                .position
-                .map(|(_, point)| point.0)
-                .filter(|axes| axes.iter().all(|axis| axis.is_finite()));
-            let changed = self.trackers.get(key).is_some_and(|row| {
-                (rotation_deg.is_some() && row.rotation_deg != rotation_deg)
-                    || (rotation_xyzw.is_some() && row.rotation_xyzw != rotation_xyzw)
-                    || (position_m.is_some() && row.position_m != position_m)
-            });
-            if changed {
-                let revision = self.telemetry_changed();
-                if let Some(telemetry) = self.trackers.telemetry_mut(key) {
-                    if rotation_deg.is_some() {
-                        *telemetry.rotation_deg = rotation_deg;
-                    }
-                    if rotation_xyzw.is_some() {
-                        *telemetry.rotation_xyzw = rotation_xyzw;
-                    }
-                    if position_m.is_some() {
-                        *telemetry.position_m = position_m;
-                    }
-                    *telemetry.row_revision = revision;
-                }
-            }
+            self.publish_reset_pose(key, assigned);
             self.sync_bone(assigned, solver);
         }
         if completed_any {
             solver.reset_filters();
             self.changed();
+        }
+    }
+
+    fn publish_reset_pose(&mut self, key: TrackerKey, assigned: Option<Bone>) {
+        let Some(input) = self.inputs.get_mut(&key) else {
+            return;
+        };
+        input.position = input.effective_position(assigned);
+        let display_orientation = if assigned.is_some() {
+            input.calibrated
+        } else {
+            input.raw.map(|(_, raw)| raw.attitude().into_space())
+        };
+        let rotation_xyzw = display_orientation
+            .map(Rotation::xyzw)
+            .filter(|q| q.iter().all(|v| v.is_finite()));
+        let rotation_deg = display_orientation.and_then(orientation_to_deg);
+        let position_m = input
+            .position
+            .map(|(_, point)| point.0)
+            .filter(|axes| axes.iter().all(|axis| axis.is_finite()));
+        let changed = self.trackers.get(key).is_some_and(|row| {
+            (rotation_deg.is_some() && row.rotation_deg != rotation_deg)
+                || (rotation_xyzw.is_some() && row.rotation_xyzw != rotation_xyzw)
+                || (position_m.is_some() && row.position_m != position_m)
+        });
+        if changed {
+            let revision = self.telemetry_changed();
+            if let Some(telemetry) = self.trackers.telemetry_mut(key) {
+                if rotation_deg.is_some() {
+                    *telemetry.rotation_deg = rotation_deg;
+                }
+                if rotation_xyzw.is_some() {
+                    *telemetry.rotation_xyzw = rotation_xyzw;
+                }
+                if position_m.is_some() {
+                    *telemetry.position_m = position_m;
+                }
+                *telemetry.row_revision = revision;
+            }
         }
     }
 }

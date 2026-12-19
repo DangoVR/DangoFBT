@@ -224,21 +224,23 @@ impl RestDetector {
             || (lying_leg
                 && (firmware_resting || matches!(bone, Bone::LeftUpperLeg | Bone::RightUpperLeg)));
 
-        let head_turn = if lying_rest {
-            self.head_turn(at, base_world, reliable_head)
+        let possible_head_turn = if lying_rest {
+            // A fresh HMD sample can be newer than a held leg observation.
+            self.head_turn(step_at, base_world, reliable_head)
         } else {
             self.head_motion_anchor = None;
             self.head_motion = false;
             false
         };
-        let matching_common = common_mode_yaw_rate_rad_s.filter(|&rate| {
-            prev_base.is_some_and(|prev| {
+        let matching_common = common_mode_yaw_rate_rad_s
+            .zip(prev_base)
+            .map(|(rate, prev)| {
                 let self_rate = world_yaw_delta(prev, base_world) / obs_dt_s;
-                (self_rate - rate).abs() <= common_rate_tolerance(rate, lying_rest)
+                (rate, (self_rate - rate).abs())
             })
-        });
+            .filter(|&(rate, error)| error <= common_rate_tolerance(rate, lying_rest));
         let common_turn = if lying_rest {
-            if let Some(rate) = matching_common
+            if let Some((rate, _)) = matching_common
                 && rate.abs() >= COMMON_MODE_SLOW_RATE_RAD_S
             {
                 // A 0.25 Hz breath reverses within two seconds, including at 1 Hz reporting.
@@ -260,9 +262,9 @@ impl RestDetector {
             }
         } else {
             self.common_motion = None;
-            matching_common.is_some_and(|rate| rate.abs() >= COMMON_MODE_MIN_RATE_RAD_S)
+            matching_common.is_some_and(|(rate, _)| rate.abs() >= COMMON_MODE_MIN_RATE_RAD_S)
         };
-        if firmware_moving || head_turn || common_turn {
+        if firmware_moving || self.head_motion || common_turn {
             self.exit_resting(at, raw, false);
             return 0.0;
         }
@@ -381,6 +383,14 @@ impl RestDetector {
             self.exit_resting(at, raw, false);
             return 0.0;
         }
+        // Hold coherent leg yaw in the residual until the motion window resolves. A turn
+        // discards it on exit; a reversal leaves the net drift available for absorption.
+        if lying_leg
+            && (possible_head_turn
+                || matching_common.is_some_and(|(_, error)| error <= prior_rate_rad_s))
+        {
+            return 0.0;
+        }
         let requested = if smooth {
             self.pending_absorb_rad * dt_s / (LYING_SMOOTH_S + dt_s)
         } else {
@@ -408,14 +418,16 @@ impl RestDetector {
         self.anchor = Some((at, raw));
     }
 
+    // Report a possible turn immediately, but only latch head_motion after a full window.
     fn head_turn(
         &mut self,
-        at: MonoTime,
+        step_at: MonoTime,
         base: Orientation,
         head: Option<(MonoTime, Orientation)>,
     ) -> bool {
         let Some((head_at, head)) = head.filter(|(head_at, _)| {
-            at.checked_since(*head_at)
+            step_at
+                .checked_since(*head_at)
                 .is_some_and(|age| age <= MAX_ABSORB_DT)
         }) else {
             self.head_motion_anchor = None;
@@ -431,15 +443,22 @@ impl RestDetector {
             self.head_motion = false;
             return false;
         };
+        if elapsed < HEAD_MOTION_WINDOW && self.head_motion {
+            return true;
+        }
+        let head_yaw = world_yaw_delta(prev_head, head);
+        if elapsed < HEAD_MOTION_WINDOW && head_yaw == 0.0 {
+            return false;
+        }
+        let self_yaw = world_yaw_delta(prev_base, base);
+        let error = (self_yaw - head_yaw).abs();
+        let tolerance = head_yaw.abs() * COMMON_MODE_REL_RATE_TOL;
         if elapsed < HEAD_MOTION_WINDOW {
-            return self.head_motion;
+            return error <= tolerance;
         }
         self.head_motion_anchor = Some((head_at, head, base));
-        let head_yaw = world_yaw_delta(prev_head, head);
-        let self_yaw = world_yaw_delta(prev_base, base);
-        self.head_motion = head_yaw.abs() >= HEAD_MOTION_MIN_RAD
-            && (self_yaw - head_yaw).abs()
-                <= (head_yaw.abs() * COMMON_MODE_REL_RATE_TOL).max(HEAD_MOTION_MIN_RAD);
+        self.head_motion =
+            head_yaw.abs() >= HEAD_MOTION_MIN_RAD && error <= tolerance.max(HEAD_MOTION_MIN_RAD);
         self.head_motion
     }
 
@@ -632,7 +651,7 @@ mod tests {
                 self.lying,
                 0.12_f32.to_radians(),
                 common_rate_deg_s.map(f32::to_radians),
-                head_yaw_deg.map(|yaw| (observed_at, pose_head(yaw))),
+                head_yaw_deg.map(|yaw| (at, pose_head(yaw))),
                 0.02,
                 self.delta,
             );
@@ -785,6 +804,41 @@ mod tests {
                     rig.firmware_moving = phase == 21;
                     rig.observe(2000 + second * 1000, yaw, 0.0, None, Some(yaw));
                     assert!(rig.delta.to_degrees().abs() < 0.1, "{bone:?} at {second}s");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn short_coherent_turns_do_not_leave_a_leg_bias_after_not_rest_returns() {
+        for period in [20_u64, 1000] {
+            for (leg_lag_ms, common, head_present) in [
+                (0, false, true),
+                (5, false, true),
+                (0, true, true),
+                (0, true, false),
+            ] {
+                let mut rig = Rig::new(Bone::LeftUpperLeg, true);
+                rig.warm(period, head_present);
+                for tick in 1..=24 * 6000 / period {
+                    let t = tick * period;
+                    let phase = t % 6000;
+                    let turning = (1..=3000).contains(&phase);
+                    let yaw = if turning { 0.0005 * phase as f32 } else { 0.0 };
+                    rig.firmware_moving = phase == 3000 + period;
+                    rig.observed_ms = Some(2000 + t - leg_lag_ms);
+                    rig.observe(
+                        2000 + t,
+                        yaw,
+                        0.0,
+                        (common && turning).then_some(0.5),
+                        head_present.then_some(if common { 0.0 } else { yaw }),
+                    );
+                    assert!(
+                        rig.delta.to_degrees().abs() < 0.1,
+                        "period={period} lag={leg_lag_ms} common={common} head={head_present} t={t}: {}°",
+                        rig.delta.to_degrees()
+                    );
                 }
             }
         }

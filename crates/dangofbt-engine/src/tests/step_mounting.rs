@@ -1554,6 +1554,129 @@ fn stale_quaternion_cannot_be_reused_by_acceleration_only_packets() {
 }
 
 #[test]
+fn full_reset_centers_quiet_feet_between_hid_reports() {
+    let mut rig = Rig::new(0.4, 0.0, 0.2);
+    let left = channel(2, 0);
+    let right = channel(3, 0);
+    let id = HardwareTrackerId::HidRadioV3 {
+        hardware_id: [83; 8],
+    };
+    rig.advance(
+        3,
+        [
+            command(40, Command::CancelStepMounting),
+            open(right, TransportOrigin::HidV3),
+            registered(right, id.clone(), None),
+        ],
+    );
+    let right_key = rig
+        .core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|row| row.identity == TrackerIdentity::Persistent(id.clone()))
+        .unwrap()
+        .key;
+    let assign = |ticket, tracker, bone| {
+        command(
+            ticket,
+            Command::AssignTracker {
+                tracker,
+                bone: Some(bone),
+                epoch: ProfileEpoch(0),
+            },
+        )
+    };
+    rig.advance(
+        4,
+        [
+            assign(41, rig.chest, Bone::LeftFoot),
+            assign(42, right_key, Bone::RightFoot),
+        ],
+    );
+    let feet = |t| {
+        [
+            sample(left, t, 45.0_f32.to_radians()),
+            sample(right, t, -8.0_f32.to_radians()),
+        ]
+    };
+    for t in [400, 480, 560] {
+        rig.advance(t, feet(t));
+    }
+    rig.advance(600, [rest(600, TrackerRestState::Rest)]);
+    let foot_state = |rig: &Rig, centered: bool| {
+        let overview = rig.core.project_overview();
+        [(Bone::LeftFoot, 45.0_f32), (Bone::RightFoot, -8.0)].map(|(bone, raw)| {
+            let row = overview
+                .trackers
+                .iter()
+                .find(|row| row.assigned_bone == Some(bone))
+                .unwrap();
+            let yaw = if centered { 0.0 } else { raw };
+            assert_eq!(row.raw_rotation_deg.unwrap()[1], raw, "{bone:?}");
+            assert_eq!(row.rotation_deg.unwrap()[1], yaw, "{bone:?}");
+            let q = Basis::try_from_xyzw(row.rotation_xyzw.unwrap()).unwrap();
+            let expected = Basis::from_euler_yxz(0.0, yaw.to_radians(), 0.0);
+            assert!(q.angle_between(expected) < 0.01, "{bone:?}: {q:?}");
+            row.mounting_orientation
+        })
+    };
+    let mounting = foot_state(&rig, false);
+    for (ticket, t) in [(43, 840), (44, 920)] {
+        let out = rig.advance(
+            t,
+            [
+                rig.head(t, 0.0),
+                command(ticket, Command::Reset(ResetKind::Full)),
+            ],
+        );
+        for bone in [Bone::LeftFoot, Bone::RightFoot] {
+            let q = out.poses.last().unwrap().bones[bone.index()].rotation;
+            assert!(
+                q.project_yaw().angle_between(Rotation::IDENTITY) < 0.01,
+                "{bone:?}: {q:?}"
+            );
+        }
+        assert_eq!(foot_state(&rig, true), mounting);
+    }
+    rig.advance(1000, feet(1000));
+    assert_eq!(foot_state(&rig, true), mounting);
+
+    rig.advance(1300, [rest(1300, TrackerRestState::NotRest)]);
+    for t in [1400, 1480, 1560] {
+        rig.advance(
+            t,
+            [
+                sample(left, t, 0.0),
+                sample(right, t, (t - 1400) as f32 * 0.005),
+            ],
+        );
+    }
+    rig.advance(
+        1840,
+        [
+            rig.head(1840, 0.0),
+            command(45, Command::Reset(ResetKind::Full)),
+        ],
+    );
+    rig.advance(1900, feet(1900));
+    assert_eq!(foot_state(&rig, true), mounting);
+
+    for t in [2300, 2380, 2460] {
+        rig.advance(t, [sample(right, t, 0.3)]);
+    }
+    rig.advance(
+        4000,
+        [
+            rig.head(4000, 0.0),
+            command(46, Command::Reset(ResetKind::Full)),
+        ],
+    );
+    rig.advance(4100, feet(4100));
+    assert_eq!(foot_state(&rig, true), mounting);
+}
+
+#[test]
 fn full_neutral_reference_averages_recent_raw_rotations() {
     let mut rig = Rig::new(0.0, 0.0, 0.2);
     rig.advance(3, [command(90, Command::CancelStepMounting)]);
