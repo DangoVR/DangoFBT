@@ -2741,15 +2741,11 @@ settings-interface-behavior-steamvr_calibration_guide-description = Show calibra
 
 ## Windows installer
 installer-group-steamvr = SteamVR Integration:
-installer-group-system = System Integration (Optional - requests Administrator only if selected):
+installer-group-system = System options (firewall and ESP require administrator rights):
 installer-task-steamvr_keep = Keep existing SteamVR driver unchanged (safe while VR is running)
-installer-task-steamvr_install = Install / update & enable { -bundled-driver-name } driver (disables SlimeVR driver if present)
-installer-task-steamvr_remove = Unregister / remove { -bundled-driver-name } driver from SteamVR
-installer-task-steamvr_official = Enable the SlimeVR driver and disable { -bundled-driver-name }
-installer-task-firewall = Add / update Windows Firewall exceptions (UDP 6969/35903/8266, TCP 21115/21110, app)
-installer-task-esp_ch340 = Install ESP USB driver: CH340 / CH341 (NodeMCU v3 / Wemos / SlimeVR)
-installer-task-esp_cp210x = Install ESP USB driver: CP210x (NodeMCU v2 / Silicon Labs UART)
-installer-task-esp_ch343 = Install ESP USB driver: CH343 / CH9102x (ESP32-C3/S3 / newer boards)
+installer-task-steamvr_install = Install / update and enable { -bundled-driver-name } driver (disables SlimeVR driver if present)
+installer-task-firewall = Add / update Windows Firewall exceptions
+installer-task-esp = Install ESP USB drivers (Wi-Fi trackers only, not needed with a receiver)
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = Clear Pairing

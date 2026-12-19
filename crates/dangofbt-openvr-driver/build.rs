@@ -16,6 +16,9 @@ fn main() {
         .include("cpp");
 
     if target_env == "msvc" {
+        if std::env::var("PROFILE").as_deref() == Ok("release") {
+            println!("cargo:rustc-link-arg-cdylib=/Brepro");
+        }
         build
             .include("../../third_party/openvr/headers")
             .flag("/std:c++17")

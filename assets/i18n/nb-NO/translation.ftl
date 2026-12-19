@@ -2672,15 +2672,11 @@ settings-interface-behavior-steamvr_calibration_guide-description = Vis kalibrer
 
 ## Windows installer
 installer-group-steamvr = SteamVR-integrasjon:
-installer-group-system = Systemintegrasjon (valgfritt – ber kun om administratorrettigheter hvis valgt):
+installer-group-system = Systemvalg (brannmur og ESP krever administratorrettigheter):
 installer-task-steamvr_keep = Behold eksisterende SteamVR-driver uendret (trygt mens VR kjører)
 installer-task-steamvr_install = Installer / oppdater og aktiver { -bundled-driver-name }-driver (deaktiverer SlimeVR-driveren hvis den finnes)
-installer-task-steamvr_remove = Avregistrer / fjern { -bundled-driver-name }-driver fra SteamVR
-installer-task-steamvr_official = Aktiver SlimeVR-driveren og deaktiver { -bundled-driver-name }
-installer-task-firewall = Legg til / oppdater unntak i Windows-brannmuren (UDP 6969/35903/8266, TCP 21115/21110, app)
-installer-task-esp_ch340 = Installer ESP USB-driver: CH340 / CH341 (NodeMCU v3 / Wemos / SlimeVR)
-installer-task-esp_cp210x = Installer ESP USB-driver: CP210x (NodeMCU v2 / Silicon Labs UART)
-installer-task-esp_ch343 = Installer ESP USB-driver: CH343 / CH9102x (ESP32-C3/S3 / nyere kort)
+installer-task-firewall = Legg til / oppdater unntak i Windows-brannmuren
+installer-task-esp = Installer USB-drivere for ESP (kun for Wi-Fi-trackere, trengs ikke med mottaker)
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = Tøm paring

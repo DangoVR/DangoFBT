@@ -103,8 +103,8 @@ $fonts = Join-Path $assets 'assets\fonts'
 Copy-Item -LiteralPath $stagedFont -Destination $fonts -Force
 Remove-Item -LiteralPath (Join-Path $fonts 'NotoSansSC-UI[wght].woff2') -Force
 
-Write-Host "`n== build SteamVR driver" -ForegroundColor Cyan
-& $CargoExe build --release -p dangofbt-openvr-driver
+Write-Host "`n== prepare SteamVR driver" -ForegroundColor Cyan
+& $CargoExe build --locked --release -p dangofbt-openvr-driver
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $metadata = (& $CargoExe metadata --format-version 1 --no-deps) | ConvertFrom-Json
@@ -328,12 +328,8 @@ $taskMessageMap = @(
     @{ Cm = "TaskGroupSystem";       Ftl = "installer-group-system" },
     @{ Cm = "TaskSteamVrKeep";       Ftl = "installer-task-steamvr_keep" },
     @{ Cm = "TaskSteamVrInstall";    Ftl = "installer-task-steamvr_install" },
-    @{ Cm = "TaskSteamVrRemove";     Ftl = "installer-task-steamvr_remove" },
-    @{ Cm = "TaskSteamVrOfficial";   Ftl = "installer-task-steamvr_official" },
     @{ Cm = "TaskFirewall";          Ftl = "installer-task-firewall" },
-    @{ Cm = "TaskEspCh340";          Ftl = "installer-task-esp_ch340" },
-    @{ Cm = "TaskEspCp210x";         Ftl = "installer-task-esp_cp210x" },
-    @{ Cm = "TaskEspCh343";          Ftl = "installer-task-esp_ch343" }
+    @{ Cm = "TaskEsp";               Ftl = "installer-task-esp" }
 )
 
 $enMessages = Read-InstallerFtlMessages -Locale "en" -RepoRoot $repoRoot -AppName $appName -BundledDriverId $bundledDriverId
@@ -374,8 +370,8 @@ foreach ($entry in $installerLanguages) {
     }
 }
 
-# A running vrserver can keep the previous DLL mapped until the session ends.
-$driverBuild = 'build-' + ($buildTimeUtc -replace '[^0-9]', '') + '-' + ($displaySha -replace '[^a-zA-Z0-9]', '')
+$driverBuild = & "$PSScriptRoot\windows-driver-build.ps1" -DriverDir $driverStage
+Write-Host "SteamVR driver: $driverBuild"
 $resolvedOut = (Resolve-Path -LiteralPath $OutDir).Path
 [IO.File]::WriteAllText((Join-Path $resolvedOut 'current.txt'), $driverBuild, [Text.Encoding]::ASCII)
 
