@@ -162,6 +162,17 @@ Use VRChat in SteamVR mode. The bundled hand profile binds the raw pose and `Ske
 
 VRChat uses the `WithoutController` skeleton to animate the avatar. With **Full** tracking, [VRChat detects pinches](https://creators.vrchat.com/platforms/pc/steamvr-drivers/) from the fingertip positions. In **Settings → Controls → Accurate**, check that your thumb and index finger meet when you pinch. Face your left palm toward your head and pinch your left thumb and index finger to open the menu. Avoid binding an extra click to that gesture.
 
+## Adjust virtual tracker positions
+
+If a game binds a tracker to the wrong spot, open **Settings → Bone Routing → Edit game offsets**. Start with zero offsets. Check the route for the selected point. The same adjustment follows that point to SteamVR or VRChat OSC, including when you switch outputs. SteamVR exposes the adjusted tracker to any game that uses it.
+
+1. Select the hip, chest, a knee, a foot or an elbow. Turn off **Link both sides** to adjust one side.
+2. Move the solid preview dot relative to the hollow original point. Both axes turn with the segment. For example, positive **Up / down** at the knee moves the point toward the hip, even when you raise your thigh. On a foot, the starting point is the end of the foot segment, not the ankle.
+3. Select **Apply offsets** to save all edits for this user profile. Turn on **Use saved offsets** to send them. Switch it off to compare with the original positions without losing your settings.
+4. Recalibrate full-body tracking in the game after changing the output positions. Keep the same settings while playing.
+
+The adjustments leave your body measurements, physical skeleton, VMC output and motion recordings at their original positions.
+
 ## Using VRChat OSC with SteamVR
 
 Leave **Receive avatar information** on and **OSC trackers** off in **Settings → VRChat OSC** to use SteamVR trackers and see VRChat's avatar ID and eye height. Enable OSC in VRChat's Action Menu. If the avatar was already loaded, its ID may not appear until VRChat sends another change event.
