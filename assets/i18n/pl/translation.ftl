@@ -2701,15 +2701,11 @@ settings-interface-behavior-steamvr_calibration_guide-description = Wyświetlaj 
 
 ## Windows installer
 installer-group-steamvr = Integracja ze SteamVR:
-installer-group-system = Integracja z systemem (opcjonalnie — żąda uprawnień administratora tylko po zaznaczeniu):
+installer-group-system = Opcje systemowe (zapora i ESP wymagają uprawnień administratora):
 installer-task-steamvr_keep = Zachowaj istniejący sterownik SteamVR bez zmian (bezpieczne podczas działania VR)
 installer-task-steamvr_install = Zainstaluj / zaktualizuj i włącz sterownik { -bundled-driver-name } (wyłącza sterownik SlimeVR, jeśli jest obecny)
-installer-task-steamvr_remove = Wyrejestruj / usuń sterownik { -bundled-driver-name } ze SteamVR
-installer-task-steamvr_official = Przełącz z powrotem na sterownik SlimeVR (włącz SlimeVR, wyłącz { -bundled-driver-name })
-installer-task-firewall = Dodaj / zaktualizuj wyjątki Zapory systemu Windows (UDP 6969/35903/8266, TCP 21115/21110, aplikacja)
-installer-task-esp_ch340 = Zainstaluj sterownik USB ESP: CH340 / CH341 (NodeMCU v3 / Wemos / SlimeVR)
-installer-task-esp_cp210x = Zainstaluj sterownik USB ESP: CP210x (NodeMCU v2 / Silicon Labs UART)
-installer-task-esp_ch343 = Zainstaluj sterownik USB ESP: CH343 / CH9102x (ESP32-C3/S3 / nowsze płytki)
+installer-task-firewall = Dodaj / zaktualizuj wyjątki Zapory systemu Windows
+installer-task-esp = Zainstaluj sterowniki USB dla ESP (tylko do trackerów Wi-Fi, zbędne przy korzystaniu z odbiornika)
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = Wyczyść parowanie

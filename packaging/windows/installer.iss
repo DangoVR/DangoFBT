@@ -21,8 +21,9 @@ SolidCompression=yes
 WizardStyle=modern
 ShowLanguageDialog=yes
 LanguageDetectionMethod=uilanguage
-CloseApplications=force
+CloseApplications=yes
 CloseApplicationsFilter=@AppName@.exe,dangofbt-overlay.exe
+RestartApplications=no
 UninstallDisplayIcon={app}\@AppName@.exe
 UninstallDisplayName=@AppName@
 SetupIconFile=@AppName@\nsh\icon.ico
@@ -34,19 +35,17 @@ SetupIconFile=@AppName@\nsh\icon.ico
 @CustomMessages@
 
 [Tasks]
-Name: "steamvr_install"; Description: "{cm:TaskSteamVrInstall}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Flags: exclusive
-Name: "steamvr_keep"; Description: "{cm:TaskSteamVrKeep}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Flags: exclusive unchecked
-Name: "steamvr_remove"; Description: "{cm:TaskSteamVrRemove}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Flags: exclusive unchecked
-Name: "steamvr_official"; Description: "{cm:TaskSteamVrOfficial}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Flags: exclusive unchecked
+Name: "steamvr_install"; Description: "{cm:TaskSteamVrInstall}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Check: not IsUpgrade; Flags: exclusive
+Name: "steamvr_keep"; Description: "{cm:TaskSteamVrKeep}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Check: not IsUpgrade; Flags: exclusive unchecked
+Name: "steamvr_keep"; Description: "{cm:TaskSteamVrKeep}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Check: IsUpgrade; Flags: exclusive
+Name: "steamvr_install"; Description: "{cm:TaskSteamVrInstall}"; GroupDescription: "{cm:TaskGroupSteamVr}"; Check: IsUpgrade; Flags: exclusive unchecked
 Name: "firewall"; Description: "{cm:TaskFirewall}"; GroupDescription: "{cm:TaskGroupSystem}"; Flags: unchecked
-Name: "esp_ch340"; Description: "{cm:TaskEspCh340}"; GroupDescription: "{cm:TaskGroupSystem}"; Flags: unchecked
-Name: "esp_cp210x"; Description: "{cm:TaskEspCp210x}"; GroupDescription: "{cm:TaskGroupSystem}"; Flags: unchecked
-Name: "esp_ch343"; Description: "{cm:TaskEspCh343}"; GroupDescription: "{cm:TaskGroupSystem}"; Flags: unchecked
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "esp"; Description: "{cm:TaskEsp}"; GroupDescription: "{cm:TaskGroupSystem}"; Flags: unchecked
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:TaskGroupSystem}"; Flags: unchecked
 
 [InstallDelete]
-Type: files; Name: "{app}\drivers\install.pending"
-Type: files; Name: "{app}\drivers\keep"
+Type: files; Name: "{app}\drivers\install.pending"; Tasks: steamvr_keep; Check: WriteKeepMarker
+Type: files; Name: "{app}\drivers\keep"; Tasks: steamvr_install; Check: not IsAppUpdate
 Type: files; Name: "{app}\SlimeVR-Rust-Tools.cmd"
 Type: files; Name: "{app}\dxcompiler.dll"
 Type: files; Name: "{app}\dxcompiler.LICENSE-LLVM.txt"
@@ -55,67 +54,102 @@ Type: files; Name: "{app}\dxcompiler.LICENSE-MS.txt"
 Type: files; Name: "{app}\dangofbt-overlay.exe"
 Type: files; Name: "{app}\dangofbt-bindings-provider.exe"
 Type: files; Name: "{app}\slimevr-bindings-provider.exe"
-Type: filesandordirs; Name: "{app}\nsh"
+Type: files; Name: "{app}\nsh\assets\assets\fonts\NotoSansSC-UI[wght].woff2"
 
 [Files]
 Source: "@AppName@\*"; Excludes: "drivers\@DriverId@\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "@AppName@\drivers\@DriverId@\*"; DestDir: "{app}\drivers\@DriverBuild@\@DriverId@"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "@AppName@\drivers\@DriverId@\*"; DestDir: "{app}\drivers\@DriverBuild@\@DriverId@"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs
 Source: "current.txt"; DestDir: "{app}\drivers"; Flags: ignoreversion
-Source: "current.txt"; DestDir: "{app}\drivers"; DestName: "install.pending"; Tasks: steamvr_install; Flags: ignoreversion
-Source: "current.txt"; DestDir: "{app}\drivers"; DestName: "keep"; Tasks: steamvr_keep; Flags: ignoreversion
+Source: "current.txt"; DestDir: "{app}\drivers"; DestName: "install.pending"; Tasks: steamvr_install; Check: not IsAppUpdate; Flags: ignoreversion
+Source: "current.txt"; DestDir: "{app}\drivers"; DestName: "keep"; Tasks: steamvr_keep; Check: WriteKeepMarker; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\@AppName@"; Filename: "{app}\@AppName@.exe"; AppUserModelID: "@AppId@"
-Name: "{autodesktop}\@AppName@"; Filename: "{app}\@AppName@.exe"; AppUserModelID: "@AppId@"; Tasks: desktopicon
+Name: "{autodesktop}\@AppName@"; Filename: "{app}\@AppName@.exe"; AppUserModelID: "@AppId@"; Tasks: desktopicon; Check: not IsAppUpdate
 
 [Run]
-Filename: "powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\steamvr-driver.ps1"" -Action register -DriverDir ""{app}\drivers\@DriverBuild@\@DriverId@"""; Tasks: steamvr_install; Flags: runhidden waituntilterminated
-Filename: "powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\steamvr-driver.ps1"" -Action unregister"; Tasks: steamvr_remove; Flags: runhidden waituntilterminated
-Filename: "powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\steamvr-driver.ps1"" -Action switch-official"; Tasks: steamvr_official; Flags: runhidden waituntilterminated
-Filename: "powershell.exe"; Parameters: "{code:GetAdminSetupParams}"; Verb: "runas"; Check: NeedsAdminSetup; Flags: shellexec waituntilterminated
-Filename: "{app}\@AppName@.exe"; Description: "{cm:LaunchProgram,@AppName@}"; Flags: nowait postinstall skipifsilent
+Filename: "powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\steamvr-driver.ps1"" -Action register -DriverDir ""{app}\drivers\@DriverBuild@\@DriverId@"""; Tasks: steamvr_install; Check: not IsAppUpdate; Flags: runhidden waituntilterminated
+Filename: "powershell.exe"; Parameters: "{code:GetAdminSetupParams}"; Verb: "runas"; Tasks: firewall or esp; Check: not IsAppUpdate; Flags: shellexec waituntilterminated
+Filename: "{app}\@AppName@.exe"; Check: RestartApp; Flags: nowait runasoriginaluser
+Filename: "{app}\@AppName@.exe"; Description: "{cm:LaunchProgram,@AppName@}"; Check: not RestartApp; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
-Filename: "powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\steamvr-driver.ps1"" -Action unregister -RestoreOfficial"; RunOnceId: "UnregisterDangoFbtDriver"; Check: ShouldUnregisterDriver; Flags: runhidden waituntilterminated
+Filename: "powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\steamvr-driver.ps1"" -Action uninstall"; RunOnceId: "UnregisterDangoFbtDriver"; Flags: runhidden waituntilterminated
 
 [Code]
-function ShouldUnregisterDriver: Boolean;
+var
+  AppWasRunning, SaveKeep: Boolean;
+
+function IsUpgrade: Boolean;
 begin
-  Result := not FileExists(ExpandConstant('{app}\drivers\keep'));
+  Result := FileExists(ExpandConstant('{app}\@AppName@.exe'));
 end;
 
-function NeedsAdminSetup: Boolean;
+function RestartApp: Boolean;
 begin
-  Result := WizardIsTaskSelected('firewall')
-    or WizardIsTaskSelected('esp_ch340')
-    or WizardIsTaskSelected('esp_cp210x')
-    or WizardIsTaskSelected('esp_ch343');
+  Result := AppWasRunning;
+end;
+
+function WriteKeepMarker: Boolean;
+begin
+  Result := SaveKeep;
+end;
+
+function InstalledAppRunning: Boolean;
+var
+  Locator, Services, Processes: Variant;
+  Exe: String;
+begin
+  Result := False;
+  if not IsUpgrade then
+    Exit;
+  Exe := ExpandConstant('{app}\@AppName@.exe');
+  StringChangeEx(Exe, '\', '\\', True);
+  try
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Services := Locator.ConnectServer('', 'root\CIMV2');
+    Processes := Services.ExecQuery('SELECT ProcessId FROM Win32_Process WHERE Name="@AppName@.exe" AND ExecutablePath="' + Exe + '"');
+    Result := Processes.Count > 0;
+  except
+    Log('Cannot determine whether @AppName@ is running: ' + GetExceptionMessage);
+  end;
+end;
+
+function IsAppUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:APPUPDATE|0}') = '1';
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  PreviousDir: String;
+begin
+  Result := '';
+  if IsAppUpdate and (not WizardSilent or
+    not RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\@AppId@_is1',
+      'Inno Setup: App Path', PreviousDir) or
+    (CompareText(RemoveBackslashUnlessRoot(PreviousDir), WizardDirValue) <> 0) or
+    not FileExists(ExpandConstant('{app}\@AppName@.exe')) or
+    not FileExists(ExpandConstant('{app}\drivers\current.txt'))) then
+  begin
+    Result := '/APPUPDATE=1 requires a silent update of an existing @AppName@ installation.';
+    Exit;
+  end;
+
+  AppWasRunning := InstalledAppRunning;
+  SaveKeep := not IsAppUpdate and (not IsUpgrade or
+    (Pos('steamvr_keep', Lowercase(ExpandConstant('{param:TASKS|},{param:MERGETASKS|}'))) > 0));
 end;
 
 function GetAdminSetupParams(Param: String): String;
-var
-  EspList: String;
 begin
   Result := '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\tools\windows-elevated-setup.ps1') + '"';
   Result := Result + ' -AppDir "' + ExpandConstant('{app}') + '"';
   Result := Result + ' -AppExe "' + ExpandConstant('{app}\@AppName@.exe') + '"';
   if WizardIsTaskSelected('firewall') then
     Result := Result + ' -Firewall';
-  EspList := '';
-  if WizardIsTaskSelected('esp_ch340') then
-    EspList := 'CH340';
-  if WizardIsTaskSelected('esp_cp210x') then
-  begin
-    if EspList <> '' then EspList := EspList + ',';
-    EspList := EspList + 'CP210x';
-  end;
-  if WizardIsTaskSelected('esp_ch343') then
-  begin
-    if EspList <> '' then EspList := EspList + ',';
-    EspList := EspList + 'CH343';
-  end;
-  if EspList <> '' then
-    Result := Result + ' -EspDrivers "' + EspList + '"';
+  if WizardIsTaskSelected('esp') then
+    Result := Result + ' -EspDrivers all';
 end;
 
 function NshExpandEnvironmentStrings(Source: String; Target: String; Size: DWORD): DWORD;

@@ -2732,15 +2732,11 @@ settings-interface-behavior-steamvr_calibration_guide-description = Zobrazí pok
 
 ## Windows installer
 installer-group-steamvr = Integrace SteamVR:
-installer-group-system = Systémová integrace (volitelné – vyžádá oprávnění správce pouze při výběru):
+installer-group-system = Možnosti systému (firewall a ESP vyžadují práva správce):
 installer-task-steamvr_keep = Ponechat stávající ovladač SteamVR beze změny (bezpečné při spuštěném VR)
 installer-task-steamvr_install = Nainstalovat / aktualizovat a povolit ovladač { -bundled-driver-name } (zakáže ovladač SlimeVR, pokud je přítomen)
-installer-task-steamvr_remove = Zrušit registraci / odebrat ovladač { -bundled-driver-name } ze SteamVR
-installer-task-steamvr_official = Přepnout zpět na ovladač SlimeVR (povolit SlimeVR, zakázat { -bundled-driver-name })
-installer-task-firewall = Přidat / aktualizovat výjimky brány Windows Firewall (UDP 6969/35903/8266, TCP 21115/21110, aplikace)
-installer-task-esp_ch340 = Nainstalovat ESP USB ovladač: CH340 / CH341 (NodeMCU v3 / Wemos / SlimeVR)
-installer-task-esp_cp210x = Nainstalovat ESP USB ovladač: CP210x (NodeMCU v2 / Silicon Labs UART)
-installer-task-esp_ch343 = Nainstalovat ESP USB ovladač: CH343 / CH9102x (ESP32-C3/S3 / novější desky)
+installer-task-firewall = Přidat / aktualizovat výjimky brány Windows Firewall
+installer-task-esp = Nainstalovat USB ovladače ESP (jen pro Wi-Fi trackery, s přijímačem nejsou potřeba)
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = Vymazat párování

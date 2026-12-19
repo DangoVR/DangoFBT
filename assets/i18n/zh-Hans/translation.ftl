@@ -2603,15 +2603,11 @@ settings-interface-behavior-steamvr_calibration_guide-description = 在头显中
 
 ## Windows installer
 installer-group-steamvr = SteamVR 集成：
-installer-group-system = 系统集成（可选，仅在勾选时请求管理员权限）：
+installer-group-system = 系统选项（仅防火墙和 ESP 需要管理员权限）：
 installer-task-steamvr_keep = 保持现有 SteamVR 驱动不变（VR 运行期间安全）
 installer-task-steamvr_install = 安装 / 更新并启用 { -bundled-driver-name } 驱动（如已启用 SlimeVR 驱动则自动禁用）
-installer-task-steamvr_remove = 从 SteamVR 注销 / 移除 { -bundled-driver-name } 驱动
-installer-task-steamvr_official = 切换回 SlimeVR 驱动（启用 SlimeVR，禁用 { -bundled-driver-name }）
-installer-task-firewall = 添加 / 更新 Windows 防火墙例外（UDP 6969/35903/8266、TCP 21115/21110、应用程序）
-installer-task-esp_ch340 = 安装 ESP USB 驱动：CH340 / CH341（NodeMCU v3 / Wemos / SlimeVR）
-installer-task-esp_cp210x = 安装 ESP USB 驱动：CP210x（NodeMCU v2 / Silicon Labs 串口）
-installer-task-esp_ch343 = 安装 ESP USB 驱动：CH343 / CH9102x（ESP32-C3/S3 等新款开发板）
+installer-task-firewall = 添加 / 更新 Windows 防火墙例外
+installer-task-esp = 安装 ESP USB 驱动（仅 Wi-Fi 版追踪器需要，接收器版无需安装）
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = 清除配对

@@ -2679,15 +2679,11 @@ settings-interface-behavior-steamvr_calibration_guide-description = Affiche les 
 
 ## Windows installer
 installer-group-steamvr = Intégration SteamVR :
-installer-group-system = Intégration système (optionnel - demande les droits d'administrateur uniquement si sélectionné) :
+installer-group-system = Options système (droits administrateur requis pour le pare-feu et l’ESP) :
 installer-task-steamvr_keep = Conserver le pilote SteamVR existant inchangé (sans risque pendant l'exécution de la VR)
 installer-task-steamvr_install = Installer / mettre à jour et activer le pilote { -bundled-driver-name } (désactive le pilote SlimeVR s'il est présent)
-installer-task-steamvr_remove = Désinscrire / supprimer le pilote { -bundled-driver-name } de SteamVR
-installer-task-steamvr_official = Activer le pilote SlimeVR et désactiver { -bundled-driver-name }
-installer-task-firewall = Ajouter / mettre à jour les exceptions du Pare-feu Windows (UDP 6969/35903/8266, TCP 21115/21110, application)
-installer-task-esp_ch340 = Installer le pilote USB ESP : CH340 / CH341 (NodeMCU v3 / Wemos / SlimeVR)
-installer-task-esp_cp210x = Installer le pilote USB ESP : CP210x (NodeMCU v2 / UART Silicon Labs)
-installer-task-esp_ch343 = Installer le pilote USB ESP : CH343 / CH9102x (ESP32-C3/S3 / cartes plus récentes)
+installer-task-firewall = Ajouter / mettre à jour les exceptions du Pare-feu Windows
+installer-task-esp = Installer les pilotes USB pour ESP (capteurs Wi-Fi uniquement, inutiles avec un récepteur)
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = Effacer l'appairage

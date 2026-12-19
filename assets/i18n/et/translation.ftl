@@ -2689,15 +2689,11 @@ settings-interface-behavior-steamvr_calibration_guide-description = Näita kalib
 
 ## Windows installer
 installer-group-steamvr = SteamVR-i integratsioon:
-installer-group-system = Süsteemi integratsioon (valikuline – küsib administraatori õigusi ainult valimisel):
+installer-group-system = Süsteemivalikud (tulemüür ja ESP vajavad administraatori õigusi):
 installer-task-steamvr_keep = Jäta olemasolev SteamVR-i draiver muutmata (ohutu VR-i töötamise ajal)
 installer-task-steamvr_install = Paigalda / uuenda ja luba draiver { -bundled-driver-name } (keelab SlimeVR-i draiveri, kui see on olemas)
-installer-task-steamvr_remove = Tühista registreerimine / eemalda draiver { -bundled-driver-name } SteamVR-ist
-installer-task-steamvr_official = Luba SlimeVR-i draiver ja keela { -bundled-driver-name }
-installer-task-firewall = Lisa / uuenda Windowsi tulemüüri erandid (UDP 6969/35903/8266, TCP 21115/21110, rakendus)
-installer-task-esp_ch340 = Paigalda ESP USB-draiver: CH340 / CH341 (NodeMCU v3 / Wemos / SlimeVR)
-installer-task-esp_cp210x = Paigalda ESP USB-draiver: CP210x (NodeMCU v2 / Silicon Labs UART)
-installer-task-esp_ch343 = Paigalda ESP USB-draiver: CH343 / CH9102x (ESP32-C3/S3 / uuemad plaadid)
+installer-task-firewall = Lisa / uuenda Windowsi tulemüüri erandid
+installer-task-esp = Paigalda ESP USB-draiverid (ainult Wi-Fi jälgijatele, vastuvõtjaga pole vaja)
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = Tühjenda sidumine

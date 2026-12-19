@@ -2736,15 +2736,11 @@ settings-interface-behavior-steamvr_calibration_guide-description = Показы
 
 ## Windows installer
 installer-group-steamvr = Интеграция со SteamVR:
-installer-group-system = Интеграция с системой (необязательно — запрашивает права администратора только при выборе):
+installer-group-system = Системные параметры (для брандмауэра и ESP нужны права администратора):
 installer-task-steamvr_keep = Оставить текущий драйвер SteamVR без изменений (безопасно при запущенном VR)
 installer-task-steamvr_install = Установить / обновить и включить драйвер { -bundled-driver-name } (отключает драйвер SlimeVR при наличии)
-installer-task-steamvr_remove = Отменить регистрацию / удалить драйвер { -bundled-driver-name } из SteamVR
-installer-task-steamvr_official = Переключиться обратно на драйвер SlimeVR (включить SlimeVR, отключить { -bundled-driver-name })
-installer-task-firewall = Добавить / обновить исключения брандмауэра Windows (UDP 6969/35903/8266, TCP 21115/21110, приложение)
-installer-task-esp_ch340 = Установить USB-драйвер ESP: CH340 / CH341 (NodeMCU v3 / Wemos / SlimeVR)
-installer-task-esp_cp210x = Установить USB-драйвер ESP: CP210x (NodeMCU v2 / Silicon Labs UART)
-installer-task-esp_ch343 = Установить USB-драйвер ESP: CH343 / CH9102x (ESP32-C3/S3 / более новые платы)
+installer-task-firewall = Добавить / обновить исключения брандмауэра Windows
+installer-task-esp = Установить USB-драйверы ESP (только для Wi-Fi-трекеров, с приёмником не нужны)
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = Сбросить сопряжение

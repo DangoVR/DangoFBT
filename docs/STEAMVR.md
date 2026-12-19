@@ -35,13 +35,20 @@ When no calibration is in progress, a tracker disconnect or recovery lasting two
 
 ## Switching tracker drivers
 
-The Windows installer selects **Install / update & enable** by default, including on upgrades. The SlimeVR driver is optional. SteamVR can be in any Steam library. Run SteamVR once to create its OpenVR configuration. If it is still running when an update is needed, close SteamVR and select **Retry** in DangoFBT. You can dismiss the warning and restart DangoFBT later. Start SteamVR again after the update.
+Run SteamVR once to create its OpenVR configuration. SteamVR can be in any Steam library. The SlimeVR driver is optional.
 
-DangoFBT checks the registered path against the bundled driver on startup. Windows installs each build in its own directory so an upgrade can leave the loaded DLL alone. **Keep existing SteamVR driver unchanged** leaves the current registration alone until you explicitly register the new driver. For the portable Windows or native Linux package, select **Settings → Maintenance → Register** after the first extraction. If an old driver still appears, use **Register** with SteamVR closed, then check **SteamVR Settings → Startup / Shutdown → Manage Add-ons** for `dangofbt`.
+Windows Setup offers two choices:
+
+- **Install / update and enable** registers the bundled driver and disables the SlimeVR driver. This is the default on first install. If registration needs to change while SteamVR is running, close SteamVR and select **Retry** in DangoFBT, or restart DangoFBT later.
+- **Keep existing SteamVR driver unchanged** is the default on upgrades. Setup keeps your current registration, including changes you made in **Settings → Maintenance**. If you choose this on first install, use **Register** in Maintenance when you want to enable the driver.
+
+If DangoFBT is running, Setup closes it for the upgrade and restarts it afterwards. This briefly interrupts tracking. Setup reuses the driver directory when the DLL, manifest and resources are unchanged. A changed driver goes in a separate directory so SteamVR can keep using the loaded DLL. DangoFBT checks the registered path on startup.
+
+For the portable Windows or native Linux package, select **Settings → Maintenance → Register** after the first extraction. If an old driver still appears, use **Register** with SteamVR closed, then check **SteamVR Settings → Startup / Shutdown → Manage Add-ons** for `dangofbt`.
 
 On Windows and native Linux, registering `dangofbt` removes old `slimevr_rust` registrations and disables both `slimevr_rust` and the `slimevr` driver. SteamVR keeps the SlimeVR driver files and registration. Use **Settings → Maintenance** to switch back, or run `steamvr-driver.ps1 -Action switch-official` on Windows or `steamvr-driver.sh switch-official` on Linux. Restart SteamVR after switching.
 
-The Windows uninstaller restores the SlimeVR driver. For manual removal, use `unregister` with `-RestoreOfficial` or `--restore-official`. If you manage the SlimeVR driver's enabled state separately, pass `-KeepOfficialEnabled` or `--keep-official-enabled` when registering. Enabling both drivers can produce duplicate trackers.
+To unregister the driver without uninstalling DangoFBT, use **Settings → Maintenance → Unregister**. The Windows uninstaller restores the SlimeVR driver unless you kept the existing registration. For manual removal, use `unregister` with `-RestoreOfficial` or `--restore-official`. If you manage the SlimeVR driver's enabled state separately, pass `-KeepOfficialEnabled` or `--keep-official-enabled` when registering. Enabling both drivers can produce duplicate trackers.
 
 ## Measure height and fine-tune proportions in SteamVR
 

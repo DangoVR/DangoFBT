@@ -2609,15 +2609,11 @@ settings-interface-behavior-steamvr_calibration_guide-description = 헤드셋에
 
 ## Windows installer
 installer-group-steamvr = SteamVR 통합:
-installer-group-system = 시스템 통합 (선택 사항 - 선택한 경우에만 관리자 권한 요청):
+installer-group-system = 시스템 옵션 (방화벽과 ESP에만 관리자 권한 필요):
 installer-task-steamvr_keep = 기존 SteamVR 드라이버 유지 (VR 실행 중에도 안전)
 installer-task-steamvr_install = { -bundled-driver-name } 드라이버 설치 / 업데이트 및 활성화 (SlimeVR 드라이버가 있는 경우 비활성화)
-installer-task-steamvr_remove = SteamVR에서 { -bundled-driver-name } 드라이버 등록 해제 / 제거
-installer-task-steamvr_official = SlimeVR 드라이버로 다시 전환 (SlimeVR 드라이버 활성화, { -bundled-driver-name } 비활성화)
-installer-task-firewall = Windows 방화벽 예외 추가 / 업데이트 (UDP 6969/35903/8266, TCP 21115/21110, 앱)
-installer-task-esp_ch340 = ESP USB 드라이버 설치: CH340 / CH341 (NodeMCU v3 / Wemos / SlimeVR)
-installer-task-esp_cp210x = ESP USB 드라이버 설치: CP210x (NodeMCU v2 / Silicon Labs UART)
-installer-task-esp_ch343 = ESP USB 드라이버 설치: CH343 / CH9102x (ESP32-C3/S3 / 최신 보드)
+installer-task-firewall = Windows 방화벽 예외 추가 / 업데이트
+installer-task-esp = ESP USB 드라이버 설치 (Wi-Fi 트래커에만 필요, 수신기 사용 시 불필요)
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = 페어링 초기화

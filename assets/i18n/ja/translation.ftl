@@ -2594,15 +2594,11 @@ settings-interface-behavior-steamvr_calibration_guide-description = ヘッドセ
 
 ## Windows installer
 installer-group-steamvr = SteamVR 連携：
-installer-group-system = システム統合（オプション - 選択時のみ管理者権限を要求）：
+installer-group-system = システム設定（ファイアウォールと ESP のみ管理者権限が必要）：
 installer-task-steamvr_keep = 既存の SteamVR ドライバーを変更しない（VR 実行中でも安全）
 installer-task-steamvr_install = { -bundled-driver-name } ドライバーをインストール / 更新して有効化（SlimeVR ドライバーがある場合は無効化）
-installer-task-steamvr_remove = SteamVR から { -bundled-driver-name } ドライバーを登録解除 / 削除
-installer-task-steamvr_official = SlimeVR ドライバーに戻す（SlimeVR を有効化、{ -bundled-driver-name } を無効化）
-installer-task-firewall = Windows ファイアウォールの例外を追加 / 更新（UDP 6969/35903/8266、TCP 21115/21110、アプリ）
-installer-task-esp_ch340 = ESP USB ドライバーをインストール：CH340 / CH341（NodeMCU v3 / Wemos / SlimeVR）
-installer-task-esp_cp210x = ESP USB ドライバーをインストール：CP210x（NodeMCU v2 / Silicon Labs UART）
-installer-task-esp_ch343 = ESP USB ドライバーをインストール：CH343 / CH9102x（ESP32-C3/S3 / 新しいボード）
+installer-task-firewall = Windows ファイアウォールの例外を追加 / 更新
+installer-task-esp = ESP 用 USB ドライバーをインストール（Wi-Fi トラッカー専用、受信機を使う場合は不要）
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = ペアリングを解除
