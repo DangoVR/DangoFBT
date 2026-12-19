@@ -7,7 +7,7 @@ and `slimevr` in SteamVR settings without changing the SlimeVR installation.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("register", "unregister", "switch-dango", "switch-rust", "switch-official", "status")]
+    [ValidateSet("register", "unregister", "uninstall", "switch-dango", "switch-rust", "switch-official", "status")]
     [string]$Action,
     [string]$DriverDir = "",
     [switch]$KeepOfficialEnabled,
@@ -29,6 +29,12 @@ $LegacyDriverId = "slimevr_rust"
 
 $driversRoot = Join-Path $PSScriptRoot "drivers"
 $pending = Join-Path $driversRoot "install.pending"
+$keep = Join-Path $driversRoot "keep"
+if ($Action -eq "uninstall") {
+    if ([IO.File]::Exists($keep)) { exit 0 }
+    $Action = "unregister"
+    $RestoreOfficial = $true
+}
 if ([string]::IsNullOrWhiteSpace($DriverDir)) {
     $current = Join-Path $driversRoot "current.txt"
     $bundleRoot = $driversRoot
@@ -420,7 +426,6 @@ if ($Action -eq "unregister") {
 }
 if (-not $alreadyRegistered) { Set-SteamVrDrivers $changes }
 if ([IO.File]::Exists($pending)) { [IO.File]::Delete($pending) }
-$keep = Join-Path $driversRoot "keep"
 if ([IO.File]::Exists($keep)) { [IO.File]::Delete($keep) }
 if ($alreadyRegistered) {
     Write-Host "SteamVR driver already registered: $resolved"
