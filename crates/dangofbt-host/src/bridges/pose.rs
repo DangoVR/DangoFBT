@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use dangofbt_domain::{
     BONE_COUNT, Bone, BoneRegion, BoneState, CaptureTime, ChannelIndex, EphemeralOrigin,
     IngressEvent, LiveChannel, Point, PoseFrame, PoseTime, ROUTE_VRCHAT, RawRotation, RawSample,
-    Rotation, SessionId, TrackerHardwareMeta, TrackerIdentity, TransportOrigin, WorldSpace,
+    Rotation, RoutingOutput, SessionId, TrackerHardwareMeta, TrackerIdentity, TransportOrigin,
+    WorldSpace,
 };
 use dangofbt_protocol::osc::{self, OscPacket, vrchat};
 use dangofbt_protocol::vmc::{VmcDeviceKind, VmcFrame, VmcMessage, VmcTransform, VrmOffsets};
@@ -87,7 +88,7 @@ impl PoseBridge {
             return Ok(());
         }
         let (mut topology, mut updates) = engine.subscribe_topology();
-        let mut last_sequence = 0;
+        let mut last_pose = (0, None);
         let mut last_reset_seq = engine
             .overview_snapshot()
             .last_reset
@@ -128,7 +129,7 @@ impl PoseBridge {
                 &topology,
                 active_target,
                 now,
-                &mut last_sequence,
+                &mut last_pose,
                 &mut tx,
             ) {
                 break Err(error);
@@ -242,24 +243,26 @@ impl PoseBridge {
         topology: &BridgeTopology,
         active_target: Option<SocketAddr>,
         now: CaptureTime,
-        last_sequence: &mut u64,
+        last_pose: &mut (u64, Option<super::GameRouting>),
         tx: &mut Vec<u8>,
     ) -> io::Result<()> {
         let Some(target) = active_target else {
             return Ok(());
         };
+        let game =
+            matches!(self.protocol, OscBridgeMode::VrChat { .. }).then(|| engine.game_routing());
         // Stage quickly, then encode and send with no pin held by the adapter.
-        let Some(frame) = engine.with_latest_pose(|frame| {
+        let Some(mut frame) = engine.with_latest_pose(|frame| {
             frame
                 .filter(|frame| {
-                    frame.sequence != *last_sequence
+                    (frame.sequence, game) != *last_pose
                         && frame.topology_revision == topology.topology_revision
                 })
                 .copied()
         }) else {
             return Ok(());
         };
-        *last_sequence = frame.sequence;
+        *last_pose = (frame.sequence, game);
         tx.clear();
         let trial_sample = match self.protocol {
             OscBridgeMode::VrChat { .. } => {
@@ -269,6 +272,9 @@ impl PoseBridge {
                     let sample = trial.encode(&frame, &topology.active_routes, tx)?;
                     Some((trial, sample))
                 } else {
+                    if let Some(game) = game {
+                        game.apply(&mut frame, &topology.active_routes, RoutingOutput::VrChat);
+                    }
                     encode_vrchat(
                         &frame,
                         &topology.active_routes,

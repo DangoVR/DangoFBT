@@ -831,22 +831,37 @@ fn assert_reset_and_feed(
 }
 
 #[cfg(any(unix, windows))]
+fn connect_ipc(path: &Path) -> impl Read + Write {
+    #[cfg(unix)]
+    {
+        let client = std::os::unix::net::UnixStream::connect(path).unwrap();
+        client.set_read_timeout(Some(TIMEOUT)).unwrap();
+        client.set_write_timeout(Some(TIMEOUT)).unwrap();
+        client
+    }
+    #[cfg(windows)]
+    {
+        let client = dangofbt_host::connect_desktop_ipc(path).unwrap();
+        client.set_timeout(TIMEOUT).unwrap();
+        client
+    }
+}
+
+#[cfg(any(unix, windows))]
+fn read_bundle(client: &mut impl Read) -> Vec<u8> {
+    let mut len = [0; 4];
+    client.read_exact(&mut len).unwrap();
+    let len = u32::from_le_bytes(len) as usize;
+    assert!((4..=DESKTOP_IPC_MAX_FRAME_BYTES).contains(&len));
+    let mut payload = vec![0; len - 4];
+    client.read_exact(&mut payload).unwrap();
+    payload
+}
+
+#[cfg(any(unix, windows))]
 #[test]
 fn desktop_ipc_dispatches_solarxr_and_closes_oversized_streams() {
-    #[cfg(unix)]
-    use std::os::unix::net::UnixStream;
-
     use dangofbt_protocol::ipc;
-
-    fn read_bundle(client: &mut impl Read) -> Vec<u8> {
-        let mut len = [0; 4];
-        client.read_exact(&mut len).unwrap();
-        let len = u32::from_le_bytes(len) as usize;
-        assert!((4..=DESKTOP_IPC_MAX_FRAME_BYTES).contains(&len));
-        let mut payload = vec![0; len - 4];
-        client.read_exact(&mut payload).unwrap();
-        payload
-    }
 
     fn assert_closed(client: &mut impl Read, reason: &str) {
         match client.read(&mut [0]) {
@@ -869,19 +884,7 @@ fn desktop_ipc_dispatches_solarxr_and_closes_oversized_streams() {
     .unwrap();
     let path = server.ipc_path().unwrap().to_owned();
     assert_eq!(path, dangofbt_host::desktop_ipc_socket_path(dir.path()));
-    #[cfg(unix)]
-    let connect = || {
-        let client = UnixStream::connect(&path).unwrap();
-        client.set_read_timeout(Some(TIMEOUT)).unwrap();
-        client.set_write_timeout(Some(TIMEOUT)).unwrap();
-        client
-    };
-    #[cfg(windows)]
-    let connect = || {
-        let client = dangofbt_host::connect_desktop_ipc(&path).unwrap();
-        client.set_timeout(TIMEOUT).unwrap();
-        client
-    };
+    let connect = || connect_ipc(&path);
 
     // 1. Legacy SolarXR RPC + DataFeed + oversized frame protection.
     seed_solarxr_tracker(&server);
@@ -932,19 +935,7 @@ fn desktop_ipc_dispatches_solarxr_and_closes_oversized_streams() {
     .unwrap();
     let path2 = server2.ipc_path().unwrap().to_owned();
     assert!(!server2.handle().calibration_status().driver_connected);
-    #[cfg(unix)]
-    let mut driver = {
-        let client = UnixStream::connect(&path2).unwrap();
-        client.set_read_timeout(Some(TIMEOUT)).unwrap();
-        client.set_write_timeout(Some(TIMEOUT)).unwrap();
-        client
-    };
-    #[cfg(windows)]
-    let mut driver = {
-        let client = dangofbt_host::connect_desktop_ipc(&path2).unwrap();
-        client.set_timeout(TIMEOUT).unwrap();
-        client
-    };
+    let mut driver = connect_ipc(&path2);
     let driver_announce = solarxr::decode_driver_messages(&read_bundle(&mut driver)).unwrap();
     assert_eq!(
         driver_announce,
@@ -1070,6 +1061,160 @@ fn desktop_ipc_dispatches_solarxr_and_closes_oversized_streams() {
         (!server2.handle().calibration_status().driver_connected).then_some(())
     });
     server2.shutdown().unwrap();
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn game_offsets_follow_driver_and_vrchat_routes() {
+    use dangofbt_domain::{BindingOffset, GameOffsets, Metres, RoutingOutput};
+    use dangofbt_protocol::ipc;
+    use dangofbt_state::SettingsProfile;
+
+    if run_in_isolated_ipc_dir("game_offsets_follow_driver_and_vrchat_routes") {
+        return;
+    }
+
+    let dir = TempDir::new();
+    let socket = || UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let (input, osc) = (socket(), socket());
+    osc.set_nonblocking(true).unwrap();
+    let settings = SettingsProfile::from_json(&format!(
+        r#"{{
+            "boneRoutingConfig":{{"automatic":false,"manualRoutes":{{
+                "LEFT_UPPER_LEG":["DRIVER"],"LEFT_FOOT":["DRIVER","VRC_OSC"]
+            }}}},
+            "vrcOscConfig":{{"enabled":true,"useManualNetwork":true,"portIn":{},"portOut":{}}}
+        }}"#,
+        input.local_addr().unwrap().port(),
+        osc.local_addr().unwrap().port(),
+    ))
+    .unwrap();
+    ConfigStore::new(dir.path())
+        .save(&PersistentSnapshot::from_profiles(
+            Revision(0),
+            Default::default(),
+            settings,
+            Default::default(),
+            Default::default(),
+        ))
+        .unwrap();
+    drop(input);
+    let server = RunningServer::start(HostOptions {
+        enable_desktop_ipc: true,
+        ..dir.options()
+    })
+    .unwrap();
+    let engine = server.handle();
+    let mut driver = connect_ipc(server.ipc_path().unwrap());
+    let handshake = solarxr::encode_driver_requests(&[solarxr::DriverIncoming {
+        tx_id: Some(1),
+        message: solarxr::DriverRequest::HandshakeRequest {
+            driver_name: "SteamVR",
+            bone_mask: Some(solarxr::BoneMask::all()),
+            extensions: solarxr::DriverExtensions::dangofbt(solarxr::DRIVER_EXT_FALLBACK_V1),
+        },
+    }]);
+    driver
+        .write_all(&ipc::frame_prefix(handshake.len()).unwrap())
+        .unwrap();
+    driver.write_all(&handshake).unwrap();
+
+    let pose = eventually("physical pose", || engine.with_latest_pose(|p| p.copied()));
+    let epoch = pose.profile_epoch;
+    let knee = pose.bones[Bone::LeftUpperLeg.index()].tail.0;
+    let foot = pose.bones[Bone::LeftFoot.index()].tail.0;
+    let [x, y, z] = knee;
+    let moved = [x, y + 0.04, z - 0.025];
+    let unity = |[x, y, z]: [f32; 3]| [x, y, -z].map(OscArg::Float);
+    let mut buf = [0; 8192];
+    let mut check = |driver_knee, osc_knee: Option<[f32; 3]>| {
+        let since = engine.with_latest_pose(|p| p.unwrap().sequence);
+        let bones = eventually("fresh driver skeleton", || {
+            solarxr::decode_driver_messages(&read_bundle(&mut driver))
+                .unwrap()
+                .into_iter()
+                .find_map(|m| match m.message {
+                    solarxr::DecodedDriverMessage::SkeletonUpdate {
+                        bones,
+                        sync: Some(sync),
+                        ..
+                    } if sync.pose_sequence > since => Some(bones),
+                    _ => None,
+                })
+        });
+        let tail = |bone| bones.iter().find(|b| b.bone == bone).unwrap().tail.unwrap();
+        assert_eq!(tail(Bone::LeftUpperLeg), driver_knee);
+        assert_eq!(tail(Bone::LeftFoot), foot);
+
+        let deadline = Instant::now() + TIMEOUT;
+        while osc.recv(&mut buf).is_ok() {
+            assert!(Instant::now() < deadline, "OSC backlog did not drain");
+        }
+        let bundle = eventually("fresh VRChat tracking bundle", || {
+            let n = match osc.recv(&mut buf) {
+                Ok(n) => n,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return None,
+                Err(e) => panic!("OSC receive failed: {e}"),
+            };
+            match osc::decode(&buf[..n]).unwrap() {
+                OscPacket::Bundle(bundle) => Some(bundle),
+                OscPacket::Message(_) => None,
+            }
+        });
+        let position = |path: &str| {
+            bundle.contents.iter().find_map(|p| match p {
+                OscPacket::Message(m) if m.address == path => Some(m.args.as_slice()),
+                _ => None,
+            })
+        };
+        assert_eq!(
+            position("/tracking/trackers/4/position"),
+            osc_knee.map(unity).as_ref().map(|v| v.as_slice())
+        );
+        assert_eq!(
+            position("/tracking/trackers/2/position").unwrap(),
+            unity(foot)
+        );
+        engine.with_latest_pose(|p| assert_eq!(p.unwrap().bones, pose.bones));
+    };
+
+    let apply = |command| engine.submit(command).unwrap().wait_blocking().unwrap();
+    let route = |output, enabled| {
+        apply(Command::SetBoneRouting {
+            bones: Box::new([Bone::LeftUpperLeg]),
+            output,
+            enabled,
+            epoch,
+        });
+    };
+    let mut offsets = GameOffsets {
+        enabled: true,
+        ..Default::default()
+    };
+    offsets.points[3] = BindingOffset {
+        up: Metres(0.04),
+        forward: Metres(0.025),
+    };
+    apply(Command::SetGameOffsets { offsets, epoch });
+    check(moved, None);
+    route(RoutingOutput::VrChat, true);
+    check(moved, Some(moved));
+    for enabled in [false, true] {
+        let mut saved = engine.persistent_snapshot().user().game_offsets;
+        assert_eq!(saved.points, offsets.points);
+        saved.enabled = enabled;
+        apply(Command::SetGameOffsets {
+            offsets: saved,
+            epoch,
+        });
+        let expected = if enabled { moved } else { knee };
+        check(expected, Some(expected));
+    }
+    route(RoutingOutput::Driver, false);
+    check(knee, Some(moved));
+    assert_eq!(engine.persistent_snapshot().user().game_offsets, offsets);
+    drop(driver);
+    server.shutdown().unwrap();
 }
 
 #[test]

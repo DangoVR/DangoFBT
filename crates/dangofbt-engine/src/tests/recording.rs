@@ -3,6 +3,58 @@ use crate::{AsyncOutcome, HostChecklistFacts, ReplayBatch};
 use dangofbt_domain::RecordingAliases;
 
 #[test]
+fn game_offset_edits_after_checkpoint_replay_the_same_saves_and_receipts() {
+    use super::profile_controls::{reply, saved};
+
+    std::thread::Builder::new()
+        .stack_size(32 * 1024 * 1024)
+        .spawn(|| {
+            let mut core = engine();
+            let mut ring = AdmissionRing::new(16, 4);
+            let (epoch, mut offsets) = core.game_offsets();
+            offsets.enabled = true;
+            offsets.points[0].up.0 = 0.04;
+            let edit = Command::SetGameOffsets { offsets, epoch };
+            admit(&mut ring, 0, command(1, edit.clone()));
+            core.advance(ring.seal(ms(0)), &mut Collect::default());
+
+            let config = bincode::config::standard();
+            let mut aliases = RecordingAliases::default();
+            let mut checkpoint = core.recording_checkpoint();
+            checkpoint.redact_recording(&mut aliases);
+            let bytes = bincode::encode_to_vec(checkpoint, config).unwrap();
+            let (mut restored, _) =
+                bincode::decode_from_slice::<TrackingCore, _>(&bytes, config).unwrap();
+
+            admit(&mut ring, 1, command(2, edit));
+            let reset = Command::SetGameOffsets {
+                offsets: Default::default(),
+                epoch,
+            };
+            admit(&mut ring, 1, command(3, reset));
+            let sealed = ring.seal(ms(1));
+            let mut batch = ReplayBatch {
+                horizon: sealed.horizon,
+                events: sealed.events.to_vec(),
+            };
+            let mut live = Collect::default();
+            core.advance(sealed, &mut live);
+            batch.redact_recording(&mut aliases);
+            let bytes = bincode::encode_to_vec(batch, config).unwrap();
+            let (batch, _) = bincode::decode_from_slice::<ReplayBatch, _>(&bytes, config).unwrap();
+            let mut replay = Collect::default();
+            restored.advance(batch.as_advance(), &mut replay);
+            assert_eq!(reply(&live, 2), reply(&replay, 2));
+            assert_eq!(reply(&live, 3), reply(&replay, 3));
+            assert_eq!(saved(&live).revision(), saved(&replay).revision());
+            assert_eq!(restored.game_offsets().1, Default::default());
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
 fn checkpoint_keeps_pending_profile_and_live_channels_without_private_names() {
     std::thread::Builder::new().stack_size(32 * 1024 * 1024).spawn(|| {
         let mut core = engine();

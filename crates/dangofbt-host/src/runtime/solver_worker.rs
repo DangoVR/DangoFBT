@@ -926,6 +926,7 @@ pub(super) fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostRe
     let mut last_cal_rev = core.calibration_status_revision();
     let mut last_health_rev = core.connection_health_revision();
     let mut last_handoff_rev = core.session_handoff_revision();
+    let mut last_profile_generation = control.persisted_gen();
     let mut last_keep_output = core.keep_output_on_exit_enabled();
     let (
         mut prev_trackers,
@@ -961,6 +962,20 @@ pub(super) fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostRe
             },
             &mut sink,
         );
+        let generation = control.persisted_gen();
+        if generation != last_profile_generation {
+            last_profile_generation = generation;
+            let next = bridges::GameRouting::capture(&core);
+            let mut game = inner
+                .game_routing
+                .lock()
+                .expect("game routing lock poisoned");
+            if *game != next {
+                *game = next;
+                drop(game);
+                control.wake_desktop_ipc_for_pose();
+            }
+        }
         let checklist_initialized = host_checklist_pending
             && events.iter().any(|ev| {
                 matches!(

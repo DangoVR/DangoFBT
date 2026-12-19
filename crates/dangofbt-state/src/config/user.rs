@@ -1,24 +1,31 @@
 use std::collections::BTreeMap;
 
 use super::glove::{self, GloveConfig};
-use dangofbt_domain::{Bone, Metres, SkeletonProportions};
+use dangofbt_domain::{
+    BindingOffset, Bone, GAME_OFFSET_BONES, GameOffsets, Metres, SkeletonProportions,
+};
 
 use super::error::ConfigError;
 use super::json::{
-    encode_object, float, get_float, object, parse_object, read_version, take_object,
+    bone_name, coordinates, encode_object, float, get_float, object, parse_object, read_version,
+    take_object, vector,
 };
+use crate::codec::{Object, Value};
+
+const OFFSET_AXES: [&str; 2] = ["up", "forward"];
 
 const DEFAULT_USER_HEIGHT: f32 = 1.65 * SkeletonProportions::EYE_HEIGHT_TO_HEIGHT_RATIO;
 pub(crate) const LEGACY_USER_HEIGHT: f32 = 1.6;
 pub(crate) const MIN_USER_HEIGHT: f32 = 0.9;
 
 /// Height and measurements (`user/<name>.json`).
-#[derive(Debug, Clone, PartialEq, bincode::Encode, bincode::Decode)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct UserProfile {
     pub(super) version: i32,
     pub user_height: f32,
     pub proportions: BTreeMap<String, f32>,
     pub glove: BTreeMap<Bone, GloveConfig>,
+    pub game_offsets: GameOffsets,
 }
 
 impl Default for UserProfile {
@@ -36,6 +43,7 @@ impl UserProfile {
             user_height,
             proportions: proportions_at(user_height),
             glove: BTreeMap::new(),
+            game_offsets: GameOffsets::default(),
         }
     }
 
@@ -66,7 +74,7 @@ impl UserProfile {
 
     pub fn from_json(raw: &str) -> Result<Self, ConfigError> {
         let mut fields = parse_object(raw)?;
-        let raw_version = fields.get("version").and_then(crate::codec::Value::as_i32);
+        let raw_version = fields.get("version").and_then(Value::as_i32);
         let version = read_version(&mut fields, Self::VERSION)?;
         let user_height = get_float(&fields, "userHeight", LEGACY_USER_HEIGHT)?;
         let mut proportions = proportions_at(user_height);
@@ -88,6 +96,7 @@ impl UserProfile {
             user_height,
             proportions,
             glove: glove::parse(take_object(&mut fields, "glove")?)?,
+            game_offsets: parse_game_offsets(take_object(&mut fields, "gameOffsets")?)?,
         })
     }
 
@@ -96,14 +105,35 @@ impl UserProfile {
             .proportions
             .iter()
             .map(|(name, &value)| Ok((name.clone(), float(value)?)))
-            .collect::<Result<crate::codec::Object, ConfigError>>()?;
+            .collect::<Result<Object, ConfigError>>()?;
         let mut fields = object([
             ("version", self.version.into()),
             ("userHeight", float(self.user_height)?),
-            ("proportions", crate::codec::Value::Object(proportions)),
+            ("proportions", Value::Object(proportions)),
         ]);
         if !self.glove.is_empty() {
             fields.insert("glove".to_owned(), glove::encode(&self.glove)?);
+        }
+        if self.game_offsets != GameOffsets::default() {
+            if !self.game_offsets.is_valid() {
+                return Err(ConfigError::schema("invalid game offsets"));
+            }
+            let mut points = Object::new();
+            for (bone, point) in GAME_OFFSET_BONES.into_iter().zip(self.game_offsets.points) {
+                if point != BindingOffset::default() {
+                    points.insert(
+                        bone_name(bone).to_owned(),
+                        vector(OFFSET_AXES, [point.up.0, point.forward.0])?,
+                    );
+                }
+            }
+            fields.insert(
+                "gameOffsets".to_owned(),
+                Value::Object(object([
+                    ("enabled", self.game_offsets.enabled.into()),
+                    ("points", Value::Object(points)),
+                ])),
+            );
         }
         Ok(encode_object(fields))
     }
@@ -113,6 +143,9 @@ impl UserProfile {
     pub fn merge_from(&mut self, imported: &UserProfile) {
         if imported.user_height.is_finite() && imported.user_height >= MIN_USER_HEIGHT {
             self.user_height = imported.user_height;
+        }
+        if imported.game_offsets != GameOffsets::default() && imported.game_offsets.is_valid() {
+            self.game_offsets = imported.game_offsets;
         }
         self.glove.extend(
             imported
@@ -126,6 +159,29 @@ impl UserProfile {
             }
         }
     }
+}
+
+fn parse_game_offsets(mut fields: Object) -> Result<GameOffsets, ConfigError> {
+    let mut offsets = GameOffsets::default();
+    if let Some(enabled) = fields.remove("enabled") {
+        offsets.enabled = enabled
+            .as_bool()
+            .ok_or_else(|| ConfigError::schema("invalid game offsets switch"))?;
+    }
+    let mut points = take_object(&mut fields, "points")?;
+    for (bone, point) in GAME_OFFSET_BONES.into_iter().zip(&mut offsets.points) {
+        if let Some(value) = points.remove(bone_name(bone)) {
+            let [up, forward] = coordinates(&value, OFFSET_AXES)?;
+            *point = BindingOffset {
+                up: Metres(up),
+                forward: Metres(forward),
+            };
+        }
+    }
+    if !points.is_empty() || !offsets.is_valid() {
+        return Err(ConfigError::schema("invalid game offsets"));
+    }
+    Ok(offsets)
 }
 
 pub(crate) fn proportion_fields(p: &mut SkeletonProportions) -> [(&'static str, &mut f32); 17] {

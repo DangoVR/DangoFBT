@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -50,6 +51,64 @@ impl Drop for TestDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+#[test]
+fn game_offsets_round_trip_disabled_and_reject_invalid_points() {
+    let mut user = UserProfile::from_json(
+        r#"{"version":2,"gameOffsets":{"enabled":false,"points":{
+            "RIGHT_UPPER_ARM":{"up":-0.1,"forward":0.1}
+        }}}"#,
+    )
+    .unwrap();
+    assert!(!user.game_offsets.enabled);
+    let point = user.game_offsets.points[7];
+    assert_eq!((point.up.0, point.forward.0), (-0.1, 0.1));
+    assert_eq!(
+        UserProfile::from_json(&user.to_json().unwrap()).unwrap(),
+        user
+    );
+    user.game_offsets.points[7].forward.0 = 0.101;
+    assert!(user.to_json().is_err());
+    for invalid in [
+        r#"{"enabled":1}"#,
+        r#"{"points":{"HIP":{"up":0.101,"forward":0}}}"#,
+        r#"{"points":{"HIP":{"up":0,"forward":-0.11}}}"#,
+        r#"{"points":{"HIP":{"up":0}}}"#,
+        r#"{"points":{"HEAD":{"up":0,"forward":0}}}"#,
+    ] {
+        assert!(UserProfile::from_json(&format!(r#"{{"gameOffsets":{invalid}}}"#)).is_err());
+    }
+}
+
+#[test]
+fn game_offsets_keep_the_v2_recording_profile_layout() {
+    let mut user = UserProfile::default();
+    let config = bincode::config::standard();
+    let legacy = (
+        user.version(),
+        user.user_height,
+        &user.proportions,
+        &user.glove,
+    );
+    let bytes = bincode::encode_to_vec(legacy, config).unwrap();
+    assert_eq!(bincode::encode_to_vec(&user, config).unwrap(), bytes);
+    let (restored, used) = bincode::decode_from_slice::<UserProfile, _>(&bytes, config).unwrap();
+    assert_eq!(used, bytes.len());
+    assert_eq!(restored, user);
+
+    user.game_offsets.enabled = true;
+    user.game_offsets.points[0].up.0 = 0.05;
+    let bytes = bincode::encode_to_vec(&user, config).unwrap();
+    type Legacy = (i32, f32, BTreeMap<String, f32>, BTreeMap<Bone, GloveConfig>);
+    let ((_, _, measurements, _), used) =
+        bincode::decode_from_slice::<Legacy, _>(&bytes, config).unwrap();
+    assert_eq!(used, bytes.len());
+    for (name, value) in &user.proportions {
+        assert_eq!(measurements.get(name), Some(value));
+    }
+    let (restored, _) = bincode::decode_from_slice::<UserProfile, _>(&bytes, config).unwrap();
+    assert_eq!(restored, user);
 }
 
 #[test]

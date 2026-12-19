@@ -609,8 +609,38 @@ impl Default for BoneState {
     }
 }
 
+/// Adjustable virtual tracker points, in the order used by the editor.
+pub const GAME_OFFSET_BONES: [Bone; 8] = [
+    Bone::Hip,
+    Bone::LeftFoot,
+    Bone::RightFoot,
+    Bone::LeftUpperLeg,
+    Bone::RightUpperLeg,
+    Bone::UpperChest,
+    Bone::LeftUpperArm,
+    Bone::RightUpperArm,
+];
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, bincode::Encode, bincode::Decode)]
+pub struct GameOffsets {
+    pub enabled: bool,
+    pub points: [BindingOffset; GAME_OFFSET_BONES.len()],
+}
+
+impl GameOffsets {
+    pub const LIMIT_CM: f32 = 10.0;
+
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        let limit = Self::LIMIT_CM / 100.0;
+        self.points
+            .iter()
+            .all(|p| p.up.0.abs() <= limit && p.forward.0.abs() <= limit)
+    }
+}
+
 /// Displacement from the solved tail along the segment's local +Y and -Z axes.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct BindingOffset {
     pub up: Metres,
     pub forward: Metres,
@@ -631,7 +661,12 @@ impl BindingOffset {
         if self == Self::default() {
             return state.tail;
         }
-        let local = Vector::new(0.0, self.up.0, -self.forward.0);
-        state.tail + state.rotation.rotate_vector(local)
+        state.tail + self.displacement(state)
+    }
+
+    pub fn displacement(self, state: &BoneState) -> Vector<WorldSpace> {
+        state
+            .rotation
+            .rotate_vector(Vector::new(0.0, self.up.0, -self.forward.0))
     }
 }

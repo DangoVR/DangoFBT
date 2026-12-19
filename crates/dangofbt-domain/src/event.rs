@@ -555,6 +555,10 @@ pub enum Command {
     },
     StopBvhRecording,
     AutoBone(AutoBoneCommand),
+    SetGameOffsets {
+        offsets: crate::GameOffsets,
+        epoch: ProfileEpoch,
+    },
 }
 
 #[derive(Debug, Clone, bincode::Encode, bincode::Decode)]

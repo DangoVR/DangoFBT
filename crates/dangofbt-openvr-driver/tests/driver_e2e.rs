@@ -5,8 +5,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use dangofbt_domain::{
-    Bone, ChannelIndex, Command, HardwareTrackerId, IngressEvent, LiveChannel, PoseTime,
-    RawRotation, RawSample, TrackerHardwareMeta, TrackerIdentity, TransportOrigin,
+    Bone, ChannelIndex, Command, GameOffsets, HardwareTrackerId, IngressEvent, LiveChannel, Metres,
+    PoseTime, RawRotation, RawSample, TrackerHardwareMeta, TrackerIdentity, TransportOrigin,
+    Vector,
 };
 use dangofbt_host::{HostOptions, RunningServer};
 use dangofbt_openvr_driver::core::{
@@ -24,6 +25,7 @@ use dangofbt_protocol::solarxr::TrackerModels;
 struct MockState {
     added: HashMap<Bone, (String, String)>,
     poses: HashMap<Bone, DriverPose>,
+    moving_hip: Option<DriverPose>,
     pose_update_counts: HashMap<Bone, usize>,
     hands: [Option<HandFrame>; 2],
     missing_skeletons: u8,
@@ -76,6 +78,9 @@ impl DriverHost for MockOpenVrHost {
     fn update_virtual_pose(&self, bone: Bone, pose: &DriverPose) {
         let mut state = self.state.lock().unwrap();
         state.poses.insert(bone, *pose);
+        if bone == Bone::Hip && pose.pose_is_valid && !pose.vel.iter().all(|v| v.abs() < 1e-3) {
+            state.moving_hip = Some(*pose);
+        }
         *state.pose_update_counts.entry(bone).or_default() += 1;
     }
 
@@ -432,21 +437,46 @@ fn virtual_trackers_feeder_blacklist_and_reconnect_work_end_to_end() {
         temp_c: None,
         rssi_dbm: None,
     });
-    let _ = ingress.try_push_sample(
-        hip_chan,
-        RawSample {
-            captured_at: now,
-            pose_time: PoseTime(now.0),
-            rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0])),
-            position: None,
-            accel_mps2: None,
-            mag_ut: None,
-        },
-    );
+    let feed_hip = || {
+        let now = ingress.now();
+        ingress
+            .try_push_sample(
+                hip_chan,
+                RawSample {
+                    captured_at: now,
+                    pose_time: PoseTime(now.0),
+                    rotation: Some(RawRotation::from_wire_xyzw([0.0, 0.0, 0.0, 1.0])),
+                    position: None,
+                    accel_mps2: None,
+                    mag_ut: None,
+                },
+            )
+            .unwrap();
+    };
+
+    let handle = server.handle();
+    handle
+        .submit_command(Command::SetEngineSetting {
+            key: "driverSendVelocity".into(),
+            json: "true".into(),
+        })
+        .unwrap()
+        .wait_blocking()
+        .unwrap();
+    let hip_at = |pose: &DriverPose, expected: [f32; 3]| {
+        pose.device_is_connected
+            && pose.pose_is_valid
+            && pose
+                .pos
+                .iter()
+                .zip(expected)
+                .all(|(a, b)| (a - f64::from(b)).abs() < 1e-4)
+    };
 
     // Verify virtual Hip tracker is added, receives pose + universe transform + battery,
     // and physical HMD/controller are fed into the server while blacklisted tracker is ignored.
     let received = wait_until(Duration::from_secs(4), || {
+        feed_hip();
         runtime.run_frame(true);
         host.drain_newly_added(&runtime);
         let st = host.state.lock().unwrap();
@@ -455,9 +485,11 @@ fn virtual_trackers_feeder_blacklist_and_reconnect_work_end_to_end() {
             .get(&Bone::Hip)
             .is_some_and(|(s, r)| s == "human://WAIST" && r == "TrackerRole_Waist");
         let has_pose = st.poses.get(&Bone::Hip).is_some_and(|p| {
-            p.device_is_connected
-                && p.pose_is_valid
-                && (p.world_from_driver_pos[0] - (-0.2)).abs() < 1e-4
+            (p.world_from_driver_pos[0] - (-0.2)).abs() < 1e-4
+                && p.vel.iter().all(|v| v.abs() < 1e-3)
+                && handle.with_latest_pose(|frame| {
+                    frame.is_some_and(|f| hip_at(p, f.bones[Bone::Hip.index()].tail.0))
+                })
         });
         let has_battery = st
             .batteries
@@ -489,6 +521,37 @@ fn virtual_trackers_feeder_blacklist_and_reconnect_work_end_to_end() {
             .any(|t| format!("{:?}", t.identity).contains("human://WAIST")),
         "blacklisted virtual tracker must never be fed back as physical input"
     );
+
+    let hip = handle.with_latest_pose(|frame| frame.unwrap().bones[Bone::Hip.index()]);
+    let raised = hip.tail + hip.rotation.rotate_vector(Vector::new(0.0, 0.06, 0.0));
+    let mut offsets = GameOffsets::default();
+    offsets.points[0].up = Metres(0.06);
+    for (enabled, expected) in [(true, raised), (false, hip.tail)] {
+        offsets.enabled = enabled;
+        host.state.lock().unwrap().moving_hip = None;
+        handle
+            .submit_command(Command::SetGameOffsets {
+                offsets,
+                epoch: handle.overview_snapshot().profile_epoch,
+            })
+            .unwrap()
+            .wait_blocking()
+            .unwrap();
+        let reached = wait_until(Duration::from_secs(4), || {
+            feed_hip();
+            runtime.run_frame(true);
+            hip_at(&host.state.lock().unwrap().poses[&Bone::Hip], expected.0)
+        });
+        assert!(
+            reached,
+            "expected Hip at {expected:?} with offsets enabled={enabled}"
+        );
+        let motion = host.state.lock().unwrap().moving_hip;
+        assert!(
+            motion.is_none(),
+            "offset edit caused Hip motion: {motion:?}"
+        );
+    }
 
     // Shut down server -> virtual trackers must mark DISCONNECTED.
     server.shutdown().unwrap();

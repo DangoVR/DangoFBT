@@ -5,7 +5,9 @@ mod recording;
 
 use std::time::Duration;
 
-use dangofbt_domain::{Bone, MonoTime, PoseFrame, PoseTime, Revision, Stamp};
+use dangofbt_domain::{
+    Bone, GameOffsets, MonoTime, PoseFrame, PoseTime, ProfileEpoch, Revision, Stamp,
+};
 use dangofbt_solver::SkeletonSolver;
 use dangofbt_state::{OverviewSnapshot, PersistentSnapshot, SettingsProfile, UserProfile};
 
@@ -328,6 +330,11 @@ impl TrackingCore {
     #[must_use]
     pub const fn topology_log(&self) -> &BridgeTopologyLog {
         self.world.topology()
+    }
+
+    #[must_use]
+    pub const fn game_offsets(&self) -> (ProfileEpoch, GameOffsets) {
+        (self.world.profile_epoch(), self.world.game_offsets())
     }
 
     /// Active skeleton proportions derived from the current user profile.

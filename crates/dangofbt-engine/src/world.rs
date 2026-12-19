@@ -306,6 +306,10 @@ impl World {
             .snapshot(&self.trackers, &self.profiles.devices)
     }
 
+    pub(crate) const fn game_offsets(&self) -> dangofbt_domain::GameOffsets {
+        self.profiles.user.game_offsets
+    }
+
     pub(crate) fn skeleton_proportions(&self) -> dangofbt_domain::SkeletonProportions {
         self.profiles.user.skeleton_proportions()
     }

@@ -12,7 +12,8 @@ mod math;
 mod recording;
 
 pub use bone::{
-    BONE_COUNT, BindingOffset, Bone, BoneRegion, BoneSide, BoneState, SkeletonProportions,
+    BONE_COUNT, BindingOffset, Bone, BoneRegion, BoneSide, BoneState, GAME_OFFSET_BONES,
+    GameOffsets, SkeletonProportions,
 };
 pub use clock::{CaptureTime, JobId, MonoTime, PoseTime, ProfileEpoch, Revision, Stamp};
 pub use event::{

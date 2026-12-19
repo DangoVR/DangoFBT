@@ -62,7 +62,7 @@ impl Rig {
     }
 }
 
-fn saved(out: &Collect) -> &PersistentSnapshot {
+pub(super) fn saved(out: &Collect) -> &PersistentSnapshot {
     let mut saves = out.effects.iter().filter_map(|effect| match effect {
         EngineEffect::ScheduleSave { revision, snapshot } => {
             assert_eq!(*revision, snapshot.revision());
@@ -75,7 +75,7 @@ fn saved(out: &Collect) -> &PersistentSnapshot {
     snapshot
 }
 
-fn reply(out: &Collect, ticket: u64) -> Result<CommandReceipt, CommandError> {
+pub(super) fn reply(out: &Collect, ticket: u64) -> Result<CommandReceipt, CommandError> {
     out.effects
         .iter()
         .find_map(|effect| match effect {
@@ -551,6 +551,43 @@ fn keybind_warning_and_avatar_commands_save_the_selected_settings() {
     assert_eq!((yaw.binding.as_str(), yaw.delay_secs), ("CTRL+F8", 0.75));
     assert!(settings.vrc_warning_muted("shoulderTrackingOk"));
     assert_eq!(settings.vmc_vrm_json(), Some(vrm));
+}
+
+#[test]
+fn game_offsets_follow_the_wearer_and_reject_stale_or_invalid_edits() {
+    let mut rig = Rig::new();
+    let (epoch, mut offsets) = rig.core.game_offsets();
+    let physical = rig.core.skeleton_proportions();
+    offsets.enabled = true;
+    offsets.points[3].up = Metres(0.1);
+    offsets.points[4].forward = Metres(-0.1);
+    let out = rig.edit(0, Command::SetGameOffsets { offsets, epoch });
+    assert_eq!(saved(&out).user().game_offsets, offsets);
+    assert_eq!(rig.core.skeleton_proportions(), physical);
+    assert_eq!(Rig::restart(&out).core.game_offsets(), (epoch, offsets));
+
+    for (at, value) in [(1, f32::NAN), (2, f32::INFINITY), (3, -0.101)] {
+        let mut invalid = offsets;
+        invalid.enabled = false;
+        invalid.points[7].forward = Metres(value);
+        let edit = Command::SetGameOffsets {
+            offsets: invalid,
+            epoch,
+        };
+        let out = rig.advance(at, [command(1, edit)]);
+        assert!(matches!(reply(&out, 1), Err(CommandError::Precondition(_))));
+        assert_eq!(rig.core.game_offsets(), (epoch, offsets));
+    }
+
+    rig.core
+        .register_user_profile("other".into(), Default::default());
+    rig.edit(4, Command::SwitchUserProfile("other".into()));
+    let stale = Command::SetGameOffsets { offsets, epoch };
+    let out = rig.advance(5, [command(1, stale)]);
+    assert_eq!(reply(&out, 1), Err(CommandError::StaleEpoch));
+    assert_eq!(rig.core.game_offsets().1, Default::default());
+    rig.edit(6, Command::SwitchUserProfile("default".into()));
+    assert_eq!(rig.core.game_offsets().1, offsets);
 }
 
 #[test]

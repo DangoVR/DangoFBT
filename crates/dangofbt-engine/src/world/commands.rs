@@ -217,6 +217,17 @@ impl World {
                 enabled,
                 epoch,
             } => self.cmd_set_bone_routing(bones, *output, *enabled, *epoch),
+            Command::SetGameOffsets { offsets, epoch } => {
+                self.check_epoch(*epoch)?;
+                if !offsets.is_valid() {
+                    return Err(CommandError::Precondition("invalid game offsets"));
+                }
+                if self.profiles.user.game_offsets == *offsets {
+                    return Ok(Change::None);
+                }
+                self.profiles.user.game_offsets = *offsets;
+                Ok(Change::Persistent)
+            }
             Command::UpdateDriverSettings { epoch, patch } => {
                 self.cmd_update_driver_settings(*epoch, *patch)
             }

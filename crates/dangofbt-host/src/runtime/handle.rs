@@ -113,6 +113,14 @@ impl EngineHandle {
         f(pose.as_deref().filter(|frame| frame.sequence != 0))
     }
 
+    pub(crate) fn game_routing(&self) -> bridges::GameRouting {
+        *self
+            .inner
+            .game_routing
+            .lock()
+            .expect("game routing lock poisoned")
+    }
+
     /// Borrows the latest solved pose and its atomic fallback metadata from the same pool slot.
     pub fn with_latest_pose_and_fallback<R>(
         &self,

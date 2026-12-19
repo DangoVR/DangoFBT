@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::mem;
 
 use bincode::{
@@ -6,11 +7,12 @@ use bincode::{
     enc::Encoder,
     error::{DecodeError, EncodeError},
 };
-use dangofbt_domain::RecordingAliases;
+use dangofbt_domain::{GAME_OFFSET_BONES, GameOffsets, RecordingAliases};
 
 use super::ui_fields::{UI_FIELDS, UiField, find_ui_field, parse_ui_value, ui_slot_mut};
 use super::{
-    DevicesConfig, GlobalConfig, SettingsProfile, UserProfile, parse_bone, proportion_fields,
+    DevicesConfig, GlobalConfig, SettingsProfile, UserProfile, bone_name, parse_bone,
+    proportion_fields,
 };
 use crate::ChecklistStep;
 use crate::codec::{self, Value};
@@ -29,6 +31,75 @@ impl<Context> Decode<Context> for SettingsProfile {
 }
 
 bincode::impl_borrow_decode!(SettingsProfile);
+
+// The v2 profile has four fields. Keep offset metadata in the wire map only: replay
+// needs it to distinguish an unchanged edit from one that schedules a save.
+const GAME_ENABLED: &str = "gameOffsets.enabled";
+
+impl Encode for UserProfile {
+    fn encode<E: Encoder>(&self, encoder: &mut E) -> Result<(), EncodeError> {
+        self.version.encode(encoder)?;
+        self.user_height.encode(encoder)?;
+        if self.game_offsets == GameOffsets::default() {
+            self.proportions.encode(encoder)?;
+        } else {
+            (self.proportions.len() + 1 + 2 * GAME_OFFSET_BONES.len()).encode(encoder)?;
+            for entry in &self.proportions {
+                entry.encode(encoder)?;
+            }
+            let enabled = if self.game_offsets.enabled {
+                1.0_f32
+            } else {
+                0.0
+            };
+            (GAME_ENABLED, enabled).encode(encoder)?;
+            for (bone, offset) in GAME_OFFSET_BONES.into_iter().zip(self.game_offsets.points) {
+                let name = bone_name(bone);
+                (format!("gameOffsets.{name}.up"), offset.up.0).encode(encoder)?;
+                (format!("gameOffsets.{name}.forward"), offset.forward.0).encode(encoder)?;
+            }
+        }
+        self.glove.encode(encoder)
+    }
+}
+
+impl<Context> Decode<Context> for UserProfile {
+    fn decode<D: Decoder<Context = Context>>(decoder: &mut D) -> Result<Self, DecodeError> {
+        let version = i32::decode(decoder)?;
+        let user_height = f32::decode(decoder)?;
+        let mut proportions = BTreeMap::<String, f32>::decode(decoder)?;
+        let mut game_offsets = GameOffsets::default();
+        if let Some(enabled) = proportions.remove(GAME_ENABLED) {
+            let invalid = || DecodeError::Other("invalid recorded game offsets");
+            game_offsets.enabled = match enabled {
+                0.0 => false,
+                1.0 => true,
+                _ => return Err(invalid()),
+            };
+            for (bone, offset) in GAME_OFFSET_BONES.into_iter().zip(&mut game_offsets.points) {
+                let name = bone_name(bone);
+                offset.up.0 = proportions
+                    .remove(&format!("gameOffsets.{name}.up"))
+                    .ok_or_else(invalid)?;
+                offset.forward.0 = proportions
+                    .remove(&format!("gameOffsets.{name}.forward"))
+                    .ok_or_else(invalid)?;
+            }
+            if !game_offsets.is_valid() {
+                return Err(invalid());
+            }
+        }
+        Ok(Self {
+            version,
+            user_height,
+            proportions,
+            glove: BTreeMap::decode(decoder)?,
+            game_offsets,
+        })
+    }
+}
+
+bincode::impl_borrow_decode!(UserProfile);
 
 impl GlobalConfig {
     pub fn redact_recording(&mut self, aliases: &mut RecordingAliases) {

@@ -419,6 +419,7 @@ impl RunningServer {
                 control: Arc::clone(&control),
                 logs: Arc::clone(&logs),
                 pose: pose.reader(),
+                game_routing: Mutex::new(bridges::GameRouting::capture(&core)),
                 overview: Mutex::new((
                     core.overview_revision(),
                     Arc::new(overview),

@@ -74,6 +74,9 @@ fn duplicate_and_rename_preserve_contents_and_clean_up_old_files() {
     // Rename active user profile and verify global.json updates.
     let mut active_user = initial.user().clone();
     active_user.user_height = 1.77;
+    active_user.game_offsets.enabled = true;
+    active_user.game_offsets.points[1].forward.0 = -0.025;
+    store.duplicate_user_profile("copy", &active_user).unwrap();
     store
         .rename_user_profile(
             "default",
@@ -86,6 +89,11 @@ fn duplicate_and_rename_preserve_contents_and_clean_up_old_files() {
     let reloaded = store.load().unwrap();
     assert_eq!(reloaded.global().selected_user_profile, "main-user");
     assert!((reloaded.user().user_height - 1.77).abs() < 1e-6);
+    assert_eq!(reloaded.user().game_offsets, active_user.game_offsets);
+    assert_eq!(
+        store.load_user_profiles().unwrap()["copy"].game_offsets,
+        active_user.game_offsets
+    );
 
     // Switching to renamed inactive settings profile loads the preserved fields.
     let mut current = reloaded;
