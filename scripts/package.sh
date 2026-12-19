@@ -125,7 +125,7 @@ mkdir -p "$app_dir/input"
 install -m 644 "$work/overlay-ui/bundle.js" "$app_dir/overlay.js"
 install -m 644 "$resources/dashboard.vrmanifest" "$app_dir/"
 install -m 644 "$resources"/input/*.json "$app_dir/input/"
-install -m 644 assets/icon.png "$app_dir/dango-dashboard.png"
+install -m 644 assets/icons/icon-rounded.png "$app_dir/dango-dashboard.png"
 install -m 755 "scripts/steamvr-driver.sh" "$app_dir/steamvr-driver.sh"
 
 # The windowless text engine registers TTF faces directly.

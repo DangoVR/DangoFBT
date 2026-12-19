@@ -138,7 +138,7 @@ try {
 
 Write-Host "`n== stage SteamVR resources, tools, and $bundledDriverId OpenVR driver into $appDir" -ForegroundColor Cyan
 Copy-Item -LiteralPath "crates\dangofbt-overlay\resources\dashboard.vrmanifest" -Destination $appDir -Force
-Copy-Item -LiteralPath "assets\icon.png" -Destination (Join-Path $appDir "dango-dashboard.png") -Force
+Copy-Item -LiteralPath $manifest.icon.windows -Destination (Join-Path $appDir "dango-dashboard.png") -Force
 $inputDir = Join-Path $appDir "input"
 New-Item -ItemType Directory -Path $inputDir -Force | Out-Null
 Copy-Item -Path "crates\dangofbt-overlay\resources\input\*.json" -Destination $inputDir -Force

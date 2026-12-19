@@ -4,12 +4,12 @@
   "version": "26.12.0-beta.2",
   "build": 2,
   "icon": {
-    "ios": "assets/icons/ipados.png",
-    "android": "assets/icon.png",
-    "macos": "assets/icon.png",
-    "windows": "assets/icon.png",
-    "linux": "assets/icon.png",
-    "web": "assets/icon.png"
+    "ios": "assets/icons/icon-square.png",
+    "android": "assets/icons/icon-rounded.png",
+    "macos": "assets/icons/icon-rounded.png",
+    "windows": "assets/icons/icon-rounded.png",
+    "linux": "assets/icons/icon-rounded.png",
+    "web": "assets/icons/icon-rounded.png"
   },
   "singleInstance": true,
   "appearance": "dark",
