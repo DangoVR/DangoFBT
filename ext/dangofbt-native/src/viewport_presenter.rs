@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use dangofbt_domain::{BONE_COUNT, PoseFrame};
+use dangofbt_domain::{BONE_COUNT, Bone, Point, PoseFrame, WorldSpace};
 use dangofbt_host::EngineHandle;
 use dangofbt_state::TrackerSummary;
 use dangofbt_viewport::camera::{GuideView, OrbitCamera};
@@ -404,6 +404,27 @@ impl ViewportPresenter {
         self.refresh(generation, now, |staged| stage_live_pose(staged, engine))
     }
 
+    pub(crate) fn refresh_game_from_engine(
+        &mut self,
+        generation: Generation,
+        now: Instant,
+        engine: &EngineHandle,
+        wrists: &mut GameWrists,
+    ) -> bool {
+        self.refresh(generation, now, |staged| {
+            let mounts = tracker_mounts(&engine.overview_snapshot().trackers);
+            engine.with_latest_pose_and_fallback(|pin| {
+                let frame = pin.map(|(pose, meta)| {
+                    (
+                        pose,
+                        meta.game_wrists.map(|wrist| wrist.map(|w| w.position)),
+                    )
+                });
+                stage_game_pose(staged, wrists, frame, mounts)
+            })
+        })
+    }
+
     /// Stages a frame from a caller-owned source using the same 40 Hz surface clock.
     pub fn refresh_pose(
         &mut self,
@@ -441,6 +462,48 @@ fn stage_pose(staged: &mut Option<StagedSkeletonPose>, pose: Option<&PoseFrame>)
 }
 
 type Mounts = [Option<TrackerMount>; BONE_COUNT];
+type GameWrists = [Option<Point<WorldSpace>>; 2];
+
+fn stage_game_pose(
+    staged: &mut Option<StagedSkeletonPose>,
+    wrists: &mut GameWrists,
+    frame: Option<(&PoseFrame, GameWrists)>,
+    mounts: Mounts,
+) -> bool {
+    let Some((pose, next)) = frame else {
+        return stage_pose_if_visually_changed(staged, None, mounts);
+    };
+    // A subpixel change near full extension can cross the reach limit.
+    let arm_changed = staged.as_ref().is_some_and(|prev| {
+        prev.sequence != pose.sequence
+            && [
+                (Bone::LeftUpperArm, Bone::LeftLowerArm),
+                (Bone::RightUpperArm, Bone::RightLowerArm),
+            ]
+            .into_iter()
+            .zip(next)
+            .any(|((upper, lower), wrist)| {
+                let a = &prev.bones[upper.index()];
+                let b = &pose.bones[upper.index()];
+                wrist.is_some()
+                    && (a.head != b.head
+                        || a.tail != b.tail
+                        || a.rotation != b.rotation
+                        || a.length != b.length
+                        || prev.bones[lower.index()].length != pose.bones[lower.index()].length)
+            })
+    });
+    if *wrists != next || arm_changed {
+        *wrists = next;
+        *staged = Some(StagedSkeletonPose {
+            sequence: pose.sequence,
+            bones: pose.bones,
+            mounts,
+        });
+        return true;
+    }
+    stage_pose_if_visually_changed(staged, Some(pose), mounts)
+}
 
 fn tracker_mounts(trackers: &[TrackerSummary]) -> Mounts {
     let mut mounts = [None; BONE_COUNT];
@@ -632,6 +695,26 @@ mod tests {
                 angular_velocity: Vector([0.0; 3], PhantomData),
             }; BONE_COUNT],
             head_position: None,
+        }
+    }
+
+    #[test]
+    fn game_wrist_motion_and_loss_redraw_a_stationary_skeleton() {
+        let mut staged = None;
+        let mut wrists = [None; 2];
+        let mounts = [None; BONE_COUNT];
+        let first = [Some(Point::ORIGIN), None];
+        let moved = [Some(Point::new(0.05, 0.0, 0.0)), None];
+        for (sequence, next) in [(1, first), (2, moved), (3, [None; 2])] {
+            assert!(stage_game_pose(
+                &mut staged,
+                &mut wrists,
+                Some((&pose(sequence), next)),
+                mounts,
+            ));
+            assert!(!stage_game_pose(&mut staged, &mut wrists, None, mounts));
+            assert_eq!(wrists, next);
+            assert_eq!(staged.as_ref().unwrap().sequence, sequence);
         }
     }
 

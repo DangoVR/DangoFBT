@@ -12,6 +12,7 @@ import {
   type DriverFallbackPatch,
   type DriverFallbackStatus,
   type GameOffsets,
+  type GameOffsetLimits,
   type LogEntry,
   type LogFileItem,
   type LogLevel,
@@ -188,7 +189,7 @@ interface EngineSettingsSnapshot {
   shortcuts?: readonly RawShortcut[];
   routing?: RoutingMatrix | null;
   gameOffsets?: GameOffsets;
-  gameOffsetLimitCm?: number;
+  gameOffsetLimits?: GameOffsetLimits;
   manualTrackerOverlap?: boolean;
   driverBindings?: "connected" | "waiting" | "disabled" | "unavailable";
   driverFallbackStatus?: DriverFallbackStatus | null;
@@ -793,7 +794,7 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     setShortcutRecording: adapter.onShortcutRecordingChange,
     routing: () => engine().routing ?? null,
     gameOffsets: () => engine().gameOffsets ?? null,
-    gameOffsetLimitCm: () => engine().gameOffsetLimitCm ?? 0,
+    gameOffsetLimits: () => engine().gameOffsetLimits,
     setGameOffsets: adapter.setGameOffsets && (async (offsets, epoch) => {
       if (epoch === null || epoch !== adapter.store.profileEpoch()) {
         throw new Error("The active profile changed.");

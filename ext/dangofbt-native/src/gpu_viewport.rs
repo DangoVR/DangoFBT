@@ -89,7 +89,13 @@ impl GpuRenderer for Viewport {
         let result = encode(&mut self.renderer, &mut state.scene, target, frame);
         let available = result.is_ok();
         state.target = available.then_some(target);
+        let interaction = state
+            .target
+            .and_then(|target| state.scene.interaction_event(target));
         drop(state);
+        if let Some(event) = interaction {
+            frame.emit("interaction", event);
+        }
         if let Some(clock) = &self.clock {
             let _ = clock.try_send(());
         }
@@ -151,9 +157,18 @@ pub(crate) struct SoftwareViewportProps {
     pub(crate) config: Prop<SharedString>,
 }
 
+#[derive(Debug, Clone, PartialEq, Event)]
+pub(crate) enum SoftwareViewportEvent {
+    /// A selected tracker point or a change in elbow reach for either arm.
+    Interaction(nsh_core::JsonValue),
+}
+
 /// Projects a scene into an RGBA image when the host cannot present a GPU frame.
 #[component]
-pub(crate) fn SoftwareViewport(props: SoftwareViewportProps) -> impl IntoElement {
+pub(crate) fn SoftwareViewport(
+    props: SoftwareViewportProps,
+    cx: Scope<SoftwareViewportEvent>,
+) -> impl IntoElement {
     let scene = Arc::new(Mutex::new(Scene::default()));
     let source = signal(ImageSrc::rgba(1, 1, [0; 4]));
     effect(move || {
@@ -174,14 +189,19 @@ pub(crate) fn SoftwareViewport(props: SoftwareViewportProps) -> impl IntoElement
                     let changed = scene.refresh(Instant::now(), target);
                     let frame =
                         (changed || settings.is_some()).then(|| scene.draw_software(target));
-                    Some((frame, scene.cadence()))
+                    Some((frame, target, scene.cadence()))
                 })
                 .await;
-                let Ok(Some((frame, interval))) = next else {
+                let Ok(Some((frame, target, interval))) = next else {
                     break;
                 };
                 if let Some(frame) = frame {
+                    // A cancelled raster must not consume the next frame's pick or status.
+                    let event = scene.lock().unwrap().interaction_event(target);
                     source.set(ImageSrc::rgba(frame.width, frame.height, frame.pixels));
+                    if let Some(event) = event {
+                        cx.emit(SoftwareViewportEvent::Interaction(event));
+                    }
                 }
                 let Some(period) = interval else { break };
                 timer(period).await;

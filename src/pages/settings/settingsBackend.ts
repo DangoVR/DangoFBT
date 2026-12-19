@@ -136,7 +136,13 @@ export type ProfileKind = "settings" | "user";
 export type RoutingOutput = "driver" | "vrchat" | "vmc";
 export interface GameOffsets {
   enabled: boolean;
+  armPercent: number;
   points: readonly { up: number; forward: number }[];
+}
+export interface GameOffsetLimits {
+  cm: number;
+  armMin: number;
+  armMax: number;
 }
 export type RoutingCell = "unsupported" | "off" | "on" | "required";
 export type RoutingMatrix = Readonly<Partial<Record<Bone, Readonly<Partial<Record<RoutingOutput, RoutingCell>>>>>>;
@@ -366,7 +372,7 @@ export interface SettingsBackend {
   setShortcutRecording?: (recording: boolean) => void;
   routing?: () => RoutingMatrix | null;
   gameOffsets?: () => GameOffsets | null;
-  gameOffsetLimitCm?: () => number;
+  gameOffsetLimits?: () => GameOffsetLimits | undefined;
   setGameOffsets?: (offsets: GameOffsets, epoch: ProfileEpoch | null) => Promise<void>;
   manualTrackerOverlap?: () => boolean;
   selectTrackerOutput?: (output: "driver" | "vrchat", epoch: ProfileEpoch | null) => Promise<void>;

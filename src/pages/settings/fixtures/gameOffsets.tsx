@@ -17,14 +17,14 @@ mount(() => {
   const initial = Array.from({ length: 8 }, () => ({ up: 0, forward: 0 }));
   initial[3] = { up: 1, forward: 3 };
   initial[4] = { up: 2, forward: -3 };
-  const saved = signal<GameOffsets>({ enabled: false, points: initial });
+  const saved = signal<GameOffsets>({ enabled: false, armPercent: 100, points: initial });
   const writes = signal<string[]>([]);
   store.applyDelta({ initial: true, profileEpoch: 7, updatedTrackers: [], removedTrackers: [] });
   let reject = false;
   host.on<boolean>("reject", (value) => { reject = value; });
   host.on("profile", () => batch(() => {
     store.applyDelta({ initial: true, profileEpoch: 8, updatedTrackers: [], removedTrackers: [] });
-    saved.set({ enabled: false, points: initial.map(() => ({ up: 4, forward: 0 })) });
+    saved.set({ enabled: false, armPercent: 97, points: initial.map(() => ({ up: 4, forward: 0 })) });
   }));
   host.on("tracker", () => store.applyDelta({
     initial: false, removedTrackers: [], updatedTrackers: [{
@@ -35,7 +35,7 @@ mount(() => {
   }));
   const settings: SettingsBackend = {
     gameOffsets: saved,
-    gameOffsetLimitCm: () => 10,
+    gameOffsetLimits: () => ({ cm: 10, armMin: 80, armMax: 120 }),
     async setGameOffsets(offsets, epoch) {
       if (reject) throw new Error("internal error");
       writes.set([...writes(), JSON.stringify({ epoch, ...offsets })]);

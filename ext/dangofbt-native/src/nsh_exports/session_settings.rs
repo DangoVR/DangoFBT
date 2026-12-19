@@ -679,6 +679,7 @@ impl DangoFbtEngineSession {
         let offsets = snapshot.user().game_offsets;
         let game_offsets = json!({
             "enabled": offsets.enabled,
+            "armPercent": offsets.arm_percent,
             "points": offsets.points.map(|point| json!({
                 "up": point.up.0 * 100.0,
                 "forward": point.forward.0 * 100.0,
@@ -686,7 +687,14 @@ impl DangoFbtEngineSession {
         });
         wire_object([
             ("gameOffsets", game_offsets),
-            ("gameOffsetLimitCm", GameOffsets::LIMIT_CM.into()),
+            (
+                "gameOffsetLimits",
+                json!({
+                    "cm": GameOffsets::LIMIT_CM,
+                    "armMin": GameOffsets::MIN_ARM_PERCENT,
+                    "armMax": GameOffsets::MAX_ARM_PERCENT,
+                }),
+            ),
             ("values", JsonValue::Object(values)),
             (
                 "profiles",
@@ -761,8 +769,10 @@ impl DangoFbtEngineSession {
         epoch: u64,
     ) -> Result<JsonValue, String> {
         #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
         struct Edit {
             enabled: bool,
+            arm_percent: u8,
             #[serde(deserialize_with = "super::wire::game_points_cm")]
             points: [BindingOffset; GAME_OFFSET_BONES.len()],
         }
@@ -771,6 +781,7 @@ impl DangoFbtEngineSession {
             epoch: ProfileEpoch(epoch),
             offsets: GameOffsets {
                 enabled: edit.enabled,
+                arm_percent: edit.arm_percent,
                 points: edit.points,
             },
         })?;

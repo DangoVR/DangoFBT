@@ -181,6 +181,7 @@ const messages = {
       "game-offsets-knee",
       "game-offsets-foot",
       "game-offsets-elbow",
+      "game-offsets-arm",
     ],
   ],
   "/settings/driver": [

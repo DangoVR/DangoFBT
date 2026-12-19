@@ -8,6 +8,8 @@ export type GuideMotion =
   | "PoseFeet" | `Pose${"Down" | "Back" | "Forward" | "Side"}${"" | "Tiptoe"}`;
 
 type Availability = { backend: "gpu" | "projected-fallback" };
+export type ArmStatus = "neutral" | "adjusted" | "missing" | "ambiguous" | { gapCm: number };
+type Interaction = { pick: number | null; status: readonly ArmStatus[] | null };
 
 interface ViewportProps extends Pick<ViewProps, "class" | "testID" | "style"> {
   t: Translate;
@@ -16,9 +18,12 @@ interface ViewportProps extends Pick<ViewProps, "class" | "testID" | "style"> {
   gamePoint?: {
     bone: Bone;
     points: readonly { up: number; forward: number }[];
-    view: "live" | "front" | "side" | "lift";
+    view: "live" | "front" | "side" | "lift" | "bend" | "reach";
     detail: boolean;
+    armPercent: number;
   };
+  onGamePick?: (index: number) => void;
+  onArmStatus?: (status: readonly ArmStatus[]) => void;
   guideMotion?: GuideMotion;
   guideView?: "front" | "side" | "feet";
   guideRun?: number;
@@ -35,9 +40,9 @@ interface ViewportProps extends Pick<ViewProps, "class" | "testID" | "style"> {
 }
 
 const viewport = platform.os === "windows" ? nativeComponent : gpuView;
-const GpuViewport = viewport<{ config: string }, { availability: Availability }>("dangofbt.viewport3d", {
+const GpuViewport = viewport<{ config: string }, { availability: Availability; interaction: Interaction }>("dangofbt.viewport3d", {
   props: ["config"],
-  events: ["availability"],
+  events: ["availability", "interaction"],
 });
 
 const wheelStep = Math.log(0.95);
@@ -54,17 +59,23 @@ export function createViewportCamera(request: number | (() => number) = 0) {
   });
   const state = linkedSignal(() => ({ resetCamera: generation(), camera: home() }));
   let x = 0, y = 0, span = 0;
-  let dragging = false, pinching = false, multiple = false;
+  let dragging = false, pinching = false, multiple = false, tapping = false;
   let lastTap: { x: number; y: number; time: number; generation: number } | undefined;
   let mouse: MouseEvent["pagePosition"] | undefined;
 
-  function reset() {
+  function cancel() {
+    tapping = false;
     lastTap = undefined;
+  }
+
+  function reset() {
+    cancel();
     localResets.update((count) => count + 1);
   }
 
   function change(dx: number, dy: number, pan: boolean, zoom = 0) {
     if (!dx && !dy && !zoom) return;
+    cancel();
     const { resetCamera, camera: current } = state();
     const camera = { ...current };
     if (pan) {
@@ -78,13 +89,14 @@ export function createViewportCamera(request: number | (() => number) = 0) {
     state.set({ resetCamera, camera });
   }
 
-  function start([a, b]: Finger[]) {
+  function start([a, b]: Finger[], shift = false) {
     multiple = !!b;
+    tapping = !multiple && !shift;
     dragging = pinching = false;
     x = b ? (a.pageX + b.pageX) / 2 : a.pageX;
     y = b ? (a.pageY + b.pageY) / 2 : a.pageY;
     span = b ? Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY) : 0;
-    if (multiple) lastTap = undefined;
+    if (!tapping) lastTap = undefined;
   }
 
   function move([a, b]: Finger[], shift: boolean, touch: boolean) {
@@ -104,21 +116,29 @@ export function createViewportCamera(request: number | (() => number) = 0) {
         span = distance;
       }
     }
-    if (!dragging && (!touch || Math.hypot(dx, dy) >= (b ? 8 : 3))) dragging = true;
+    if (!dragging && (touch ? Math.hypot(dx, dy) >= (b ? 8 : 3) : dx || dy)) dragging = true;
     if (dragging) {
       x = nextX;
       y = nextY;
-      lastTap = undefined;
     }
     change(dragging ? dx : 0, dragging ? dy : 0, multiple || shift, zoom);
   }
 
-  function end(remaining: Finger[], time: number) {
+  function end(remaining: Finger[], time: number, release?: Finger) {
     if (remaining.length >= 2) start(remaining);
-    if (remaining.length || multiple || dragging) return;
+    if (remaining.length || !tapping) return false;
+    tapping = false;
+    if (release && Math.hypot(release.pageX - x, release.pageY - y) >= 3) {
+      lastTap = undefined;
+      return false;
+    }
     const epoch = generation();
-    if (lastTap?.generation === epoch && time - lastTap.time <= 300 && Math.hypot(x - lastTap.x, y - lastTap.y) <= 16) reset();
-    else lastTap = { x, y, time, generation: epoch };
+    if (lastTap?.generation === epoch && time - lastTap.time <= 300 && Math.hypot(x - lastTap.x, y - lastTap.y) <= 16) {
+      reset();
+      return false;
+    }
+    lastTap = { x, y, time, generation: epoch };
+    return true;
   }
 
   function mouseMove(event: Pick<MouseEvent, "pressedButton" | "pagePosition">) {
@@ -144,7 +164,7 @@ export function createViewportCamera(request: number | (() => number) = 0) {
 
   return {
     state, reset, start, move, end, mouseMove, keyDown,
-    cancel: () => { lastTap = undefined; },
+    cancel,
     mouseLeave: () => { mouse = undefined; },
     wheel: (dy: number, lines: boolean) => change(0, 0, false, dy * wheelStep * (lines ? 1 : 0.01)),
     pinch: (delta: number) => { if (delta > -1) change(0, 0, false, Math.log1p(delta)); },
@@ -154,15 +174,24 @@ export function createViewportCamera(request: number | (() => number) = 0) {
 export function Viewport3D(props: ViewportProps) {
   const size = signal({ width: 0, height: 0 });
   const camera = createViewportCamera(() => props.resetCamera ?? 0);
+  const backend = signal<Availability["backend"] | undefined>(undefined);
+  let pickId = 0;
+  const pick = linkedSignal<{ id: number; x: number; y: number } | undefined>(() => {
+    backend();
+    return undefined;
+  });
+  function interaction({ pick, status }: Interaction) {
+    if (status) props.onArmStatus?.(status);
+    if (pick !== null) props.onGamePick?.(pick);
+  }
   const config = computed(() => JSON.stringify({
     scene: props.scene, guideMotion: props.guideMotion, guideView: props.guideView,
-    replay: props.replay, gamePoint: props.gamePoint,
+    replay: props.replay, gamePoint: props.gamePoint, pick: pick(),
     guideRun: props.guideRun, guidePlaying: props.guidePlaying, guideLoop: props.guideLoop, styleMode: props.styleMode,
     cameraPreset: props.cameraPreset, trackerKey: props.trackerKey, imuModel: props.imuModel,
     paused: props.paused, throttled: props.throttled, ...size(), ...camera.state(),
   }));
 
-  const backend = signal<Availability["backend"] | undefined>(undefined);
   const drawable = computed(() => size().width > 0 && size().height > 0);
   effect(() => {
     if (!drawable() || backend()) return;
@@ -189,9 +218,13 @@ export function Viewport3D(props: ViewportProps) {
       onStartShouldSetResponder={() => true}
       onResponderGrant={() => true}
       onResponderTerminationRequest={() => false}
-      onResponderStart={(event) => camera.start(event.touches)}
+      onResponderStart={(event) => camera.start(event.touches, event.modifiers.shift)}
       onResponderMove={(event) => camera.move(event.touches, event.modifiers.shift, event.pointerType === "touch")}
-      onResponderEnd={(event) => camera.end(event.touches, event.timestamp)}
+      onResponderEnd={(event) => {
+        if (!camera.end(event.touches, event.timestamp, event) || !props.onGamePick || !drawable()) return;
+        const { width, height } = size();
+        pick.set({ id: ++pickId, x: event.locationX / width, y: event.locationY / height });
+      }}
       onResponderTerminate={camera.cancel}
       onMouseEnter={camera.mouseMove}
       onMouseMove={camera.mouseMove}
@@ -200,10 +233,11 @@ export function Viewport3D(props: ViewportProps) {
       onPinch={(event) => camera.pinch(event.delta)}
     >
       {/* NSH needs the clip on the native view itself to bound each frame's damage. */}
-      <GpuViewport class="absolute inset-0 overflow-hidden pointer-events-none" config={config()} onAvailability={availability} />
+      <GpuViewport class="absolute inset-0 overflow-hidden pointer-events-none" config={config()}
+        onAvailability={availability} onInteraction={interaction} />
       <If when={backend() === "projected-fallback"}>
         <View class="absolute inset-0 pointer-events-none" testID={props.testID && `${props.testID}-software`}>
-          <SoftwareViewport config={config()} />
+          <SoftwareViewport config={config()} onInteraction={({ value }) => interaction(value as Interaction)} />
         </View>
       </If>
     </View>

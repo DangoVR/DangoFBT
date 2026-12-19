@@ -96,14 +96,19 @@ impl Viewport {
         }
         let view = gpu.as_mut().unwrap();
         let mut state = self.preview.lock().unwrap();
+        let mut interaction = None;
         if state.target != Some(target) || view.bitmap.is_none() {
             state.scene.prepare_draw(Instant::now(), target);
             view.update(dc, &state.scene, target)
                 .map_err(|e| e.to_string())?;
             state.target = Some(target);
+            interaction = state.scene.interaction_event(target);
             let _ = self.clock.try_send(());
         }
         drop(state);
+        if let Some(event) = interaction {
+            self.cx.emit("interaction", event);
+        }
         let dest = D2D_RECT_F {
             left: 0.0,
             top: 0.0,

@@ -27,14 +27,14 @@ test("relinking asymmetric knees copies only the next edited axis and bypass use
   const original = Array.from({ length: 8 }, () => ({ up: 0, forward: 0 }));
   original[3] = { up: 1, forward: 3 };
   original[4] = { up: 2, forward: -3 };
-  expect(writes(app.texts())).toEqual([{ epoch: 7, enabled: true, points: original }]);
+  expect(writes(app.texts())).toEqual([{ epoch: 7, enabled: true, armPercent: 100, points: original }]);
   expect(app.value(up)).toBe("-1.25");
   await app.press(apply);
   const edited = original.slice();
   edited[3] = { up: -1.25, forward: 3 };
   edited[4] = { up: -1.25, forward: -3 };
   expect(writes(app.texts())).toEqual([
-    { epoch: 7, enabled: true, points: original }, { epoch: 7, enabled: true, points: edited },
+    { epoch: 7, enabled: true, armPercent: 100, points: original }, { epoch: 7, enabled: true, armPercent: 100, points: edited },
   ]);
   expect(app.shows(message("recalibrate"))).toBe(true);
   await app.press(reset);
@@ -85,6 +85,33 @@ test("invalid input and rejection preserve edits but switching profiles discards
   await app.press(apply);
   expect(app.shows(message("saved"))).toBe(true);
   expect(writes(app.texts())[0]).toMatchObject({ epoch: 8, enabled: false });
+});
+
+test("arm reach and elbow offsets share one draft without changing the active output on edit", async () => {
+  const app = await open(fixture, options);
+  await app.press("id:game-offsets-elbow");
+  await app.clear(up);
+  await app.type(up, "2");
+  await app.press("id:game-offsets-arm");
+  expect(app.accessibility("id:game-offsets-view-bend")!.selected).toBe(true);
+  await app.press("id:game-arm-more");
+  expect(app.texts()).toContain("101%");
+  expect(writes(app.texts())).toEqual([]);
+  await app.press("id:game-offsets-enabled");
+  expect(writes(app.texts())[0].armPercent).toBe(100);
+  await app.press(apply);
+  const saved = writes(app.texts())[1];
+  expect(saved.armPercent).toBe(101);
+  expect(saved.points.slice(6)).toEqual([{ up: 2, forward: 0 }, { up: 2, forward: 0 }]);
+  await app.press("id:game-arm-reset");
+  expect(app.texts()).toContain("100%");
+  await app.press("id:game-offsets-cancel");
+  expect(app.texts()).toContain("101%");
+  await app.press("id:game-arm-less");
+  await app.host.send("profile");
+  await app.press("id:game-offsets-arm");
+  expect(app.texts()).toContain("97%");
+  expect(app.enabled(apply)).toBe(false);
 });
 
 test("preview distinguishes examples from live tracking and only names the selected game routes", async () => {
