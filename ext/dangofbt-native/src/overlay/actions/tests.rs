@@ -363,6 +363,13 @@ fn guided_result_retries_a_failed_save_without_new_samples() {
             .offers(Action::RetrySave)
     );
 
+    app.helper_lost();
+    assert!(
+        app.panel(&engine, &status, "en", now + Duration::from_millis(100))
+            .1
+            .offers(Action::RetrySave)
+    );
+
     let mut stale = Session::new(&engine, status.step_attempt_id);
     assert_eq!(stale.view(&engine, &status, now), Some(Screen::SaveFailed));
     let retry = Click {
@@ -629,6 +636,9 @@ fn guided_controls_stop_measurement_and_require_a_fresh_uncanceled_countdown() {
             .unwrap()
             .prompt
     );
+    app.helper_lost();
+    let (_, restored) = app.panel(&engine, &finished, "en", start + CONFIRMATION / 2);
+    assert_eq!(restored.prompt, result.prompt);
     let (_, idle) = app.panel(&engine, &finished, "en", start + RESULT_DWELL);
     assert_eq!(idle.surface, Surface::Idle);
     assert!(idle.controls().next().is_none());
@@ -740,6 +750,11 @@ fn guided_controls_stop_measurement_and_require_a_fresh_uncanceled_countdown() {
     assert_eq!(retried.step_attempt_id, attempt + 1);
     assert!(guidance::active(&retried));
     assert!(session.current(&engine, &retried).is_none());
+    let (_, running) = app.panel(&engine, &retried, "en", after(15));
+    app.helper_lost();
+    let (_, restored) = app.panel(&engine, &retried, "en", after(16));
+    assert_eq!(restored.prompt, running.prompt);
+    assert!(restored.offers(Action::Retry));
     let mut next = Session::new(&engine, retried.step_attempt_id);
     let exit = Click {
         attempt: retried.step_attempt_id,
@@ -756,6 +771,19 @@ fn guided_controls_stop_measurement_and_require_a_fresh_uncanceled_countdown() {
             .screen(&engine.calibration_status(), save, after(17))
             .is_none()
     );
+    feed();
+    assert!(apply(&engine, Command::Reset(ResetKind::MountingStep)));
+    select(&mut app, Action::Retry);
+    let canceled = engine.calibration_status();
+    let (_, pending) = app.panel(&engine, &canceled, "en", now);
+    assert!(pending.offers(Action::Cancel));
+    assert!(app.due(after(4)));
+    app.helper_lost();
+    assert!(!app.due(after(4)));
+    let (_, recovered) = app.panel(&engine, &canceled, "en", after(4));
+    assert!(!recovered.offers(Action::Cancel));
+    assert!(recovered.offers(Action::Retry));
+    assert_eq!(engine.step_attempt_id(), canceled.step_attempt_id);
     server.shutdown().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }

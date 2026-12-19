@@ -89,7 +89,8 @@ struct OverlayTable {
     create_dashboard:
         unsafe extern "system" fn(*const c_char, *const c_char, *mut u64, *mut u64) -> i32,
     dashboard_visible: unsafe extern "system" fn() -> bool,
-    _before_primary: [Slot; 4],
+    active_dashboard_overlay: unsafe extern "system" fn(u64) -> bool,
+    _before_primary: [Slot; 3],
     primary_device: unsafe extern "system" fn() -> u32,
 }
 
@@ -131,6 +132,7 @@ const _: () = {
     assert!(offset_of!(OverlayTable, set_from_file) == 63 * size_of::<Slot>());
     assert!(offset_of!(OverlayTable, create_dashboard) == 67 * size_of::<Slot>());
     assert!(offset_of!(OverlayTable, dashboard_visible) == 68 * size_of::<Slot>());
+    assert!(offset_of!(OverlayTable, active_dashboard_overlay) == 69 * size_of::<Slot>());
 };
 
 #[cfg(windows)]
@@ -366,11 +368,15 @@ impl Overlay {
         unsafe { ((*self.api).dashboard_visible)() }
     }
 
-    /// Float in World can keep the main overlay visible after the dashboard closes.
+    /// Selection starts capture before the first texture is visible. A floating tab
+    /// can stay visible after the dashboard closes.
     pub fn dashboard_overlay_visible(&self) -> bool {
         self.dashboard.as_ref().is_some_and(|tab| {
             // SAFETY: The session owns the table and the main dashboard handle.
-            unsafe { ((*self.api).visible)(tab.main) }
+            unsafe {
+                let api = &*self.api;
+                (api.visible)(tab.main) || (api.active_dashboard_overlay)(tab.main)
+            }
         })
     }
 

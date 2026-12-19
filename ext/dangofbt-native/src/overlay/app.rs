@@ -65,15 +65,18 @@ impl App {
         self.was_running = false;
     }
 
-    pub(super) fn disconnect(&mut self) {
+    pub(super) fn helper_lost(&mut self) {
         self.notifications = Notifications::default();
-        if self.was_running
-            && let Some(session) = &mut self.session
-        {
+        self.display.close();
+        if let Some(session) = &mut self.session {
             session.cancel_countdown();
-            self.display.close();
-        } else {
-            self.dismiss();
+        }
+    }
+
+    pub(super) fn disconnect(&mut self) {
+        self.helper_lost();
+        if !self.was_running {
+            self.session = None;
         }
     }
 

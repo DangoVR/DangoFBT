@@ -109,6 +109,14 @@ fn overlay_command(exe: &Path, dashboard: bool) -> Command {
     command
 }
 
+fn retry_deadline(previous: Option<Instant>, now: Instant, had_child: bool) -> Instant {
+    if had_child && previous.is_none_or(|retry| now >= retry + RETRY_DELAY) {
+        now
+    } else {
+        now + RETRY_DELAY
+    }
+}
+
 fn supervise(
     engine: &EngineHandle,
     exe: &Path,
@@ -124,7 +132,7 @@ fn supervise(
     let sandboxed = cfg!(target_os = "linux") && std::env::var_os("FLATPAK_ID").is_some();
     let mut session = None;
     let mut probe_at = Instant::now();
-    let mut retry_at = probe_at;
+    let mut retry_at = None;
     let mut send_at = probe_at;
     let mut refresh_at = probe_at;
     let mut last = None;
@@ -135,7 +143,7 @@ fn supervise(
                 child = None;
                 last = None;
                 message = Message::default();
-                retry_at = Instant::now();
+                retry_at = None;
             }
             app.set_features(next.dashboard, next.guide);
             preferences = next;
@@ -170,12 +178,22 @@ fn supervise(
                 last = None;
                 message = Message::default();
                 session = current;
-                retry_at = now;
+                retry_at = None;
             }
             probe_at = now + PROCESS_CHECK;
         }
-        if session.is_none() || now < retry_at {
-            thread::park_timeout(probe_at.saturating_duration_since(now));
+        if session.is_none() {
+            thread::park_timeout(probe_at.saturating_duration_since(Instant::now()));
+            continue;
+        }
+        if let Some(retry) = retry_at
+            && now < retry
+        {
+            thread::park_timeout(
+                probe_at
+                    .min(retry)
+                    .saturating_duration_since(Instant::now()),
+            );
             continue;
         }
         let result = (|| -> io::Result<()> {
@@ -244,20 +262,19 @@ fn supervise(
                 "overlay",
                 format!("SteamVR overlay disconnected: {err}"),
             );
-            app.disconnect();
+            app.helper_lost();
+            let failed_at = Instant::now();
+            retry_at = Some(retry_deadline(retry_at, failed_at, child.is_some()));
+            probe_at = failed_at;
             child = None;
             last = None;
             message = Message::default();
-            retry_at = now + RETRY_DELAY;
             continue;
         }
         if !preferences.dashboard && app.standby() {
             continue;
         }
-        let mut wake = send_at.min(probe_at).min(refresh_at);
-        if !app.standby() {
-            wake = wake.min(now + CLICK_POLL);
-        }
+        let wake = send_at.min(probe_at).min(refresh_at).min(now + CLICK_POLL);
         if !stop.load(Ordering::Acquire) {
             thread::park_timeout(wake.saturating_duration_since(Instant::now()));
         }
@@ -298,6 +315,7 @@ struct OverlayProcess {
     child: Child,
     partial: Vec<u8>,
     window: Option<window::WindowRestore>,
+    render_deadline: Instant,
 }
 
 impl OverlayProcess {
@@ -311,6 +329,8 @@ impl OverlayProcess {
                 .spawn()?,
             partial: Vec::new(),
             window: None,
+            // Allow a cold OpenVR connection before expecting regular render-loop reports.
+            render_deadline: Instant::now() + Duration::from_secs(10),
         };
         let stdin = process.child.stdin.as_ref().expect("piped stdin");
         #[cfg(target_os = "linux")]
@@ -338,6 +358,9 @@ impl OverlayProcess {
     }
 
     fn receive(&mut self, mut dispatch: impl FnMut(Click)) -> io::Result<()> {
+        if let Some(status) = self.child.try_wait()? {
+            return Err(io::Error::other(format!("exited with {status}")));
+        }
         let stdout = self.child.stdout.as_mut().expect("piped stdout");
         let mut dashboard_open = self.window.is_some();
         let mut input = [0; 512];
@@ -375,7 +398,10 @@ impl OverlayProcess {
                         Ok(ClientEvent::Click(click)) => dispatch(click),
                         Ok(ClientEvent::Dashboard {
                             dashboard_open: open,
-                        }) => dashboard_open = open,
+                        }) => {
+                            self.render_deadline = Instant::now() + Duration::from_secs(4);
+                            dashboard_open = open;
+                        }
                         Err(_) => {}
                     }
                     self.partial.clear();
@@ -386,8 +412,11 @@ impl OverlayProcess {
                 }
             }
         }
-        if let Some(status) = self.child.try_wait()? {
-            return Err(io::Error::other(format!("exited with {status}")));
+        if Instant::now() >= self.render_deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "SteamVR overlay render loop stopped responding",
+            ));
         }
         // Coalesce rapid switches and keep the original state across capture retries.
         if dashboard_open != self.window.is_some() {
@@ -430,6 +459,25 @@ impl Drop for OverlayProcess {
 mod tests {
     use super::*;
     use dangofbt_overlay::Prompt;
+
+    #[test]
+    fn isolated_exit_restarts_immediately_but_crash_loops_and_spawn_errors_wait() {
+        let now = Instant::now();
+        let first = retry_deadline(None, now, true);
+        assert_eq!(first, now);
+        let crash = first + HEARTBEAT;
+        let retry = retry_deadline(Some(first), crash, true);
+        assert_eq!(retry, crash + Duration::from_secs(3));
+        let next = retry + HEARTBEAT;
+        let later = retry_deadline(Some(retry), next, true);
+        assert_eq!(later, next + Duration::from_secs(3));
+        let stable = later + Duration::from_secs(10);
+        assert_eq!(retry_deadline(Some(later), stable, true), stable);
+        assert_eq!(
+            retry_deadline(None, now, false),
+            now + Duration::from_secs(3)
+        );
+    }
 
     #[test]
     fn guide_and_dashboard_start_with_an_isolated_steamvr_identity() {
@@ -512,6 +560,7 @@ mod tests {
                     };
                     let mut output = io::stdout().lock();
                     writeln!(output).unwrap();
+                    writeln!(output, "{{\"dashboard_open\":false}}").unwrap();
                     let line = serde_json::to_vec(&event).unwrap();
                     output.write_all(&line[..4]).unwrap();
                     output.flush().unwrap();
@@ -547,12 +596,14 @@ mod tests {
             );
             child.send(&message.line).expect("send prompt");
         }
+        let initial_deadline = child.render_deadline;
         let deadline = Instant::now() + Duration::from_secs(5);
         while !child.partial.starts_with(b"{") {
             child.receive(|_| panic!("premature event")).unwrap();
             assert!(Instant::now() < deadline, "missing first half of click");
             thread::sleep(Duration::from_millis(10));
         }
+        assert!(child.render_deadline < initial_deadline);
         child.send(b"continue\n").unwrap();
         loop {
             let mut event = None;
@@ -571,12 +622,16 @@ mod tests {
             assert!(Instant::now() < deadline, "missing click");
             thread::sleep(Duration::from_millis(10));
         }
+        child.render_deadline = Instant::now();
+        let err = child.receive(|_| panic!("duplicate action")).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
         drop(child.child.stdin.take());
         let status = child
             .wait_for_exit(Duration::from_secs(5))
             .expect("check reader")
             .expect("reader did not receive EOF");
         assert_eq!(status.code(), Some(42));
-        assert!(child.receive(|_| {}).is_err());
+        let err = child.receive(|_| {}).unwrap_err();
+        assert!(err.to_string().contains(&status.to_string()));
     }
 }

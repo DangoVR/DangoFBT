@@ -32,6 +32,7 @@ enum MirrorState {
 struct Presentation {
     mirror: MirrorState,
     guide: bool,
+    last_report: Option<Instant>,
 }
 
 impl Presentation {
@@ -55,7 +56,13 @@ impl Presentation {
             _ => MirrorState::Closed,
         };
         let dashboard_open = self.mirror != MirrorState::Closed;
-        (was_open != dashboard_open).then_some(ClientEvent::Dashboard { dashboard_open })
+        // The input thread can keep reading heartbeats while the renderer is blocked.
+        let last = self.last_report.get_or_insert(now);
+        if was_open == dashboard_open && now.duration_since(*last) < Duration::from_secs(1) {
+            return None;
+        }
+        *last = now;
+        Some(ClientEvent::Dashboard { dashboard_open })
     }
 }
 
@@ -181,6 +188,11 @@ fn present(
         let dashboard_visible = overlay.dashboard_visible();
         let window_visible = desktop.is_some() && overlay.dashboard_overlay_visible();
         let event = presentation.update(now, panel.surface, dashboard_visible, window_visible);
+        if live.is_some()
+            && let Some(report) = &event
+        {
+            send(report)?;
+        }
         let mut wake = now + Duration::from_millis(80);
         if let Some(desktop) = &mut desktop {
             if presentation.mirror == MirrorState::Closed {
@@ -189,9 +201,6 @@ fn present(
                 if event.is_some() {
                     desktop.stop();
                 }
-            }
-            if let Some(event) = event {
-                send(&event)?;
             }
             if dashboard_visible || presentation.mirror != MirrorState::Closed {
                 let (mouse, scroll) = overlay.dashboard_input(window_visible);
@@ -464,6 +473,30 @@ mod tests {
             [(10, true), (800, false), (1000, true), (1400, false)]
                 .map(|(ms, dashboard_open)| (ms, ClientEvent::Dashboard { dashboard_open }))
         );
+    }
+
+    #[test]
+    fn idle_guides_and_floating_windows_report_progress_without_switching_tabs() {
+        let start = Instant::now();
+        for (surface, open) in [
+            (Surface::Idle, false),
+            (Surface::Centered, false),
+            (Surface::Floating, true),
+        ] {
+            let mut display = Presentation::default();
+            display.update(start, surface, false, open);
+            assert_eq!(
+                display.update(start + Duration::from_millis(80), surface, false, open),
+                None
+            );
+            assert_eq!(
+                display.update(start + Duration::from_secs(1), surface, false, open),
+                Some(ClientEvent::Dashboard {
+                    dashboard_open: open
+                })
+            );
+            assert_eq!(display.guide, surface != Surface::Idle);
+        }
     }
 
     #[test]
