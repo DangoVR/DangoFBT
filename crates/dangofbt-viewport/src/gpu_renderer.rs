@@ -1735,6 +1735,7 @@ mod tests {
             pose.mounts[bone.index()] = Some(crate::TrackerMount {
                 yaw_deg: yaw,
                 sensor_to_bone: None,
+                position: None,
                 model,
             });
         }
@@ -1838,6 +1839,7 @@ mod tests {
         pose.mounts.fill(Some(crate::TrackerMount {
             yaw_deg: 45.0,
             sensor_to_bone: None,
+            position: None,
             model: ImuModelKind::Generic,
         }));
         let capacity = renderer.scene.line_bytes.capacity();

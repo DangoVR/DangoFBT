@@ -94,6 +94,24 @@ pub(crate) fn update_overlay_preferences(
     }
 }
 
+pub(crate) fn body_check(action: &str, options: serde_json::Value) -> serde_json::Value {
+    #[cfg(any(windows, target_os = "linux"))]
+    if let Some(ServerState::Running {
+        server,
+        overlay: Some(overlay),
+        ..
+    }) = SERVER
+        .lock()
+        .expect("runtime server lock poisoned")
+        .as_ref()
+    {
+        return overlay.body_check(&server.handle(), action, options);
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let _ = (action, options);
+    serde_json::json!({"state": "unavailable"})
+}
+
 fn start_state() -> ServerState {
     match start() {
         Ok(server) => {

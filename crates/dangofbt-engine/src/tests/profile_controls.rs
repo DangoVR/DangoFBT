@@ -217,6 +217,112 @@ fn udp_position_shares_a_controller_wrist_but_never_displaces_another_glove() {
 }
 
 #[test]
+fn room_observations_use_the_driver_device_axes_and_expire_together() {
+    let mut rig = Rig::new();
+    let head = channel(1, 0);
+    let hand = channel(1, 1);
+    let point = Point::new(-0.4, 1.2, 0.3);
+    let wire = [0.0, 0.0, 0.0, 1.0];
+    let grip = Rotation::from_two_vectors(Vector::X, Vector::Z);
+    let mut controller = driver_tracker(hand, "left-controller", Bone::LeftHand);
+    if let WorldInput::Ingress(IngressEvent::TrackerRegistered { meta, .. }) = &mut controller {
+        meta.reliable_reference = true;
+        meta.intended_bone_offset = Some([0.1, 0.0, 0.0]);
+    }
+    let device = |at, q| {
+        WorldInput::Ingress(IngressEvent::Sample {
+            channel: hand,
+            sample: RawSample {
+                captured_at: CaptureTime(ms(at)),
+                pose_time: PoseTime(ms(at)),
+                position: Some(point),
+                rotation: Some(RawRotation::from_driver_xyzw(q, grip).unwrap()),
+                accel_mps2: None,
+                mag_ut: None,
+            },
+        })
+    };
+    let last = |out: Collect| *out.fallback_metas.last().unwrap();
+    let live = last(rig.advance(
+        0,
+        [
+            open(head, TransportOrigin::Driver),
+            driver_tracker(head, "headset", Bone::Head),
+            controller,
+            positioned(head, 0, 1.7, Rotation::IDENTITY),
+            device(0, wire),
+        ],
+    ));
+    assert!(live.room_head);
+    let probe = live.room_controllers[0].unwrap();
+    assert_eq!(probe.position, point);
+    assert_eq!(probe.rotation.xyzw(), wire);
+    assert!(live.room_controllers[1].is_none());
+    let wrist = live.game_wrists[0].unwrap();
+    assert!(wrist.position.distance(Point::new(-0.4, 1.2, 0.4)) < 1e-5);
+
+    let expired = last(rig.advance(202, []));
+    assert!(!expired.room_head);
+    assert_eq!(expired.room_controllers, [None; 2]);
+    let invalid = last(rig.advance(204, [device(204, [0.0; 4])]));
+    assert_eq!(invalid.room_controllers, [None; 2]);
+    let occluded = last(rig.advance(
+        206,
+        [
+            device(206, wire),
+            WorldInput::Ingress(IngressEvent::TrackerStatusUpdated {
+                channel: hand,
+                status: TrackerStatus::Occluded,
+                completed_rest_calibration: None,
+            }),
+        ],
+    ));
+    assert_eq!(occluded.room_controllers, [None; 2]);
+    let paused = last(rig.advance(
+        208,
+        [
+            positioned(head, 208, 1.7, Rotation::IDENTITY),
+            command(1, Command::SetPauseTracking(true)),
+        ],
+    ));
+    assert!(!paused.room_head);
+}
+
+#[test]
+fn vmc_targets_are_not_room_observations() {
+    let mut rig = Rig::new();
+    let head = channel(1, 0);
+    let hand = channel(1, 1);
+    let external = |channel, bone| {
+        WorldInput::Ingress(IngressEvent::TrackerRegistered {
+            channel,
+            identity: TrackerIdentity::Ephemeral {
+                origin: EphemeralOrigin::Vmc,
+                name: format!("{bone:?}").into(),
+            },
+            meta: TrackerHardwareMeta {
+                intended_role: Some(bone),
+                ..Default::default()
+            },
+        })
+    };
+    let out = rig.advance(
+        0,
+        [
+            open(head, TransportOrigin::Vmc),
+            external(head, Bone::Head),
+            external(hand, Bone::LeftHand),
+            positioned(head, 0, 1.7, Rotation::IDENTITY),
+            positioned(hand, 0, 1.2, Rotation::IDENTITY),
+        ],
+    );
+    let meta = out.fallback_metas.last().unwrap();
+    assert!(meta.game_wrists[0].is_some());
+    assert!(!meta.room_head);
+    assert_eq!(meta.room_controllers, [None; 2]);
+}
+
+#[test]
 fn game_wrist_uses_one_local_offset_and_expires_despite_rotation_updates() {
     let mut rig = Rig::new();
     let hand = channel(1, 0);
@@ -629,6 +735,92 @@ fn keybind_warning_and_avatar_commands_save_the_selected_settings() {
     assert_eq!((yaw.binding.as_str(), yaw.delay_secs), ("CTRL+F8", 0.75));
     assert!(settings.vrc_warning_muted("shoulderTrackingOk"));
     assert_eq!(settings.vmc_vrm_json(), Some(vrm));
+}
+
+#[test]
+fn mount_positions_follow_the_wearer_and_site_not_the_device_or_game_wrist() {
+    let mut rig = Rig::new();
+    let imu = channel(1, 0);
+    let controller = channel(2, 0);
+    let bone = Bone::LeftHand;
+    rig.advance(
+        0,
+        [
+            open(imu, TransportOrigin::Udp),
+            registered(imu, udp_sensor(0), Some(bone)),
+            sample(imu, 0, 0.0),
+            open(controller, TransportOrigin::Driver),
+            driver_tracker(controller, "left-controller", bone),
+        ],
+    );
+    let overview = rig.core.project_overview();
+    let tracker = overview.trackers[0].key;
+    let driver = overview.trackers[1].key;
+    let epoch = overview.profile_epoch;
+    let edit = |tracker, epoch, position| Command::SetMountPosition {
+        tracker,
+        epoch,
+        bone,
+        position,
+    };
+    let measured = Some([0.05, -0.09, 0.03]);
+    let game = rig.core.game_offsets();
+    let proportions = rig.core.skeleton_proportions();
+    let out = rig.edit(2, edit(tracker, epoch, measured));
+    assert_eq!(
+        saved(&out).user().mount_positions.get(&bone).copied(),
+        measured
+    );
+    assert_eq!(rig.core.game_offsets(), game);
+    assert_eq!(rig.core.skeleton_proportions(), proportions);
+    let projected = |rig: &Rig| {
+        rig.core.project_overview().trackers[0]
+            .mounting
+            .unwrap()
+            .position
+    };
+    assert_eq!(projected(&rig), measured);
+    assert!(rig.core.project_overview().trackers[1].mounting.is_none());
+    let rejected = rig.advance(
+        4,
+        [
+            command(1, edit(driver, epoch, None)),
+            command(2, edit(tracker, epoch, Some([f32::NAN, 0.0, 0.0]))),
+            command(3, edit(tracker, epoch, Some([0.8, 0.8, 0.0]))),
+        ],
+    );
+    for ticket in 1..=3 {
+        assert!(matches!(
+            reply(&rejected, ticket),
+            Err(CommandError::Precondition(_))
+        ));
+    }
+    rig.core
+        .register_user_profile("other".into(), Default::default());
+    rig.edit(6, Command::SwitchUserProfile("other".into()));
+    assert_eq!(projected(&rig), None);
+    let stale = rig.advance(8, [command(1, edit(tracker, epoch, None))]);
+    assert_eq!(reply(&stale, 1), Err(CommandError::StaleEpoch));
+    rig.edit(10, Command::SwitchUserProfile("default".into()));
+    assert_eq!(projected(&rig), measured);
+    let epoch = rig.core.project_overview().profile_epoch;
+    let assign = |bone| Command::AssignTracker {
+        tracker,
+        epoch,
+        bone: Some(bone),
+    };
+    rig.edit(12, assign(Bone::LeftLowerArm));
+    assert_eq!(projected(&rig), None);
+    let moved = rig.advance(14, [command(1, edit(tracker, epoch, None))]);
+    assert!(matches!(
+        reply(&moved, 1),
+        Err(CommandError::Precondition(_))
+    ));
+    rig.edit(16, assign(bone));
+    assert_eq!(projected(&rig), measured);
+    let out = rig.edit(18, edit(tracker, epoch, None));
+    assert!(saved(&out).user().mount_positions.is_empty());
+    assert_eq!(projected(&rig), None);
 }
 
 #[test]

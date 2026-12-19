@@ -1,0 +1,190 @@
+use std::ffi::{CString, c_char, c_void};
+use std::mem::{offset_of, size_of};
+
+use openvr_overlay::{Overlay, TRACKING_UNIVERSE_STANDING};
+
+use super::{GetInterface, Transform, interface};
+
+const INPUT_NONE: i32 = 0;
+
+// OpenVR v2.12.14, openvr_capi.h: VR_IVROverlay_FnTable (028).
+type Slot = *const c_void;
+
+#[repr(C)]
+struct OverlayTable {
+    _find: Slot,
+    create: unsafe extern "system" fn(*const c_char, *const c_char, *mut u64) -> i32,
+    _create_subview: Slot,
+    destroy: unsafe extern "system" fn(u64) -> i32,
+    _before_width: [Slot; 18],
+    set_width: unsafe extern "system" fn(u64, f32) -> i32,
+    _before_absolute: [Slot; 10],
+    set_absolute: unsafe extern "system" fn(u64, i32, *const Transform) -> i32,
+    _before_show: [Slot; 9],
+    show: unsafe extern "system" fn(u64) -> i32,
+    hide: unsafe extern "system" fn(u64) -> i32,
+    _before_input: [Slot; 5],
+    set_input: unsafe extern "system" fn(u64, i32) -> i32,
+    _before_clear: [Slot; 10],
+    clear_texture: unsafe extern "system" fn(u64) -> i32,
+    set_raw: unsafe extern "system" fn(u64, *mut c_void, u32, u32, u32) -> i32,
+}
+
+const _: () = {
+    assert!(offset_of!(OverlayTable, create) == size_of::<Slot>());
+    assert!(offset_of!(OverlayTable, destroy) == 3 * size_of::<Slot>());
+    assert!(offset_of!(OverlayTable, set_width) == 22 * size_of::<Slot>());
+    assert!(offset_of!(OverlayTable, set_absolute) == 33 * size_of::<Slot>());
+    assert!(offset_of!(OverlayTable, show) == 43 * size_of::<Slot>());
+    assert!(offset_of!(OverlayTable, hide) == 44 * size_of::<Slot>());
+    assert!(offset_of!(OverlayTable, set_input) == 50 * size_of::<Slot>());
+    assert!(offset_of!(OverlayTable, clear_texture) == 61 * size_of::<Slot>());
+    assert!(offset_of!(OverlayTable, set_raw) == 62 * size_of::<Slot>());
+};
+
+fn check(operation: &str, error: i32) -> Result<(), String> {
+    if error == 0 {
+        Ok(())
+    } else {
+        Err(format!(
+            "OpenVR {operation} failed (EVROverlayError {error})"
+        ))
+    }
+}
+
+/// Static straight-alpha RGBA8 image, shared by quads with the same artwork.
+pub(super) struct WorldTexture {
+    pub(super) width: u32,
+    pub(super) height: u32,
+    pub(super) rgba: Vec<u8>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct WorldQuad {
+    pub(super) transform: Transform,
+    pub(super) width_m: f32,
+    pub(super) image: &'static WorldTexture,
+}
+
+struct Layer {
+    api: *const OverlayTable,
+    handle: u64,
+    current: Option<WorldQuad>,
+}
+
+impl Drop for Layer {
+    fn drop(&mut self) {
+        // SAFETY: The presentation loop drops World before the session and OpenVR library.
+        unsafe {
+            let api = &*self.api;
+            (api.hide)(self.handle);
+            (api.clear_texture)(self.handle);
+            (api.destroy)(self.handle);
+        }
+    }
+}
+
+impl Layer {
+    fn present(&mut self, quad: WorldQuad) -> Result<(), String> {
+        let handle = self.handle;
+        if !(quad.width_m > 0.0 && quad.width_m.is_finite())
+            || !quad.transform.iter().flatten().all(|v| v.is_finite())
+        {
+            return Err("invalid standing overlay geometry".into());
+        }
+        // SAFETY: This layer owns its handle. The transform matches HmdMatrix34_t and
+        // the image byte count is checked before passing its pixels to the runtime.
+        unsafe {
+            let api = &*self.api;
+            if self.current.is_none() {
+                check("SetOverlayInputMethod", (api.set_input)(handle, INPUT_NONE))?;
+            }
+            if self
+                .current
+                .is_none_or(|q| !std::ptr::eq(q.image, quad.image))
+            {
+                let WorldTexture {
+                    width,
+                    height,
+                    rgba,
+                } = quad.image;
+                let bytes = width.checked_mul(*height).and_then(|n| n.checked_mul(4));
+                if rgba.is_empty() || bytes.map(|n| n as usize) != Some(rgba.len()) {
+                    return Err("invalid standing overlay texture".into());
+                }
+                // SetOverlayRaw copies the byte stream; its C signature lacks const.
+                check(
+                    "SetOverlayRaw",
+                    (api.set_raw)(handle, rgba.as_ptr().cast_mut().cast(), *width, *height, 4),
+                )?;
+            }
+            if self.current.is_none_or(|q| q.width_m != quad.width_m) {
+                check(
+                    "SetOverlayWidthInMeters",
+                    (api.set_width)(handle, quad.width_m),
+                )?;
+            }
+            if self.current.is_none_or(|q| q.transform != quad.transform) {
+                check(
+                    "SetOverlayTransformAbsolute",
+                    (api.set_absolute)(handle, TRACKING_UNIVERSE_STANDING, &quad.transform),
+                )?;
+            }
+            if self.current.is_none() {
+                check("ShowOverlay", (api.show)(handle))?;
+            }
+        }
+        self.current = Some(quad);
+        Ok(())
+    }
+}
+
+pub(super) struct World {
+    api: *const OverlayTable,
+    layers: Vec<Layer>,
+}
+
+impl World {
+    pub(super) fn new(get: GetInterface) -> Result<Self, String> {
+        Ok(Self {
+            api: interface(get, c"FnTable:IVROverlay_028")?.cast(),
+            layers: Vec::new(),
+        })
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.layers.clear();
+    }
+
+    /// Replace all standing-space quads. A failed submission leaves no partial scene.
+    pub(super) fn submit(
+        &mut self,
+        _overlay: &Overlay,
+        quads: impl IntoIterator<Item = WorldQuad>,
+    ) -> Result<(), String> {
+        let mut used = 0;
+        let result = quads.into_iter().try_for_each(|quad| {
+            if used == 48 {
+                return Err("too many standing overlays".into());
+            }
+            if used == self.layers.len() {
+                let key = CString::new(format!("world.{}.{}", std::process::id(), used)).unwrap();
+                let mut handle = 0;
+                // SAFETY: CreateOverlay borrows both strings and writes one handle on success.
+                check("CreateOverlay", unsafe {
+                    ((*self.api).create)(key.as_ptr(), c"Standing overlay".as_ptr(), &mut handle)
+                })?;
+                self.layers.push(Layer {
+                    api: self.api,
+                    handle,
+                    current: None,
+                });
+            }
+            self.layers[used].present(quad)?;
+            used += 1;
+            Ok(())
+        });
+        self.layers.truncate(if result.is_ok() { used } else { 0 });
+        result
+    }
+}

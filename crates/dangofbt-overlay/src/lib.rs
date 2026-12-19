@@ -101,6 +101,19 @@ pub struct Button<A = String> {
     pub label: String,
 }
 
+/// Standing-space positions in millimeters. Hand 0 is left, 1 is right.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BodyFrame {
+    pub sample: u64,
+    pub hand: usize,
+    pub segments: Vec<[[i32; 3]; 2]>,
+    pub estimated: Vec<[i32; 3]>,
+    pub measured: Vec<[i32; 3]>,
+    pub target: Option<[i32; 3]>,
+    pub probe: Option<[i32; 3]>,
+    pub mark: Option<[i32; 3]>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(bound(deserialize = "A: Deserialize<'de>"))]
 pub struct Panel<A = String> {
@@ -117,6 +130,8 @@ pub struct Panel<A = String> {
     pub locale: String,
     #[serde(default)]
     pub surface: Surface,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<BodyFrame>,
     pub replay: Option<A>,
     pub cancel_on_blur: Option<A>,
 }
@@ -132,6 +147,7 @@ impl<A> Default for Panel<A> {
             input_hint: String::new(),
             locale: String::new(),
             surface: Surface::default(),
+            body: None,
             replay: None,
             cancel_on_blur: None,
         }
@@ -164,6 +180,7 @@ pub struct Click<A = String> {
 pub enum ClientEvent<A = String> {
     Click(Click<A>),
     Dashboard { dashboard_open: bool },
+    BodyMark { body_mark: u64 },
 }
 
 /// A heartbeat repeats the current revision without requesting a redraw.

@@ -1131,6 +1131,9 @@ export function App(props: AppProps) {
             proportions={proportions?.measurements() ?? null}
             heightMetres={proportions?.skeletonStandingHeightMetres() ?? null}
             armFromControllersAvailable={proportions?.armFromControllersAvailable() ?? false}
+            bodyCheck={nativeHandle && supportsSteamVrOutputs(capabilities)
+              ? (action, options) => nativeHandle.session.bodyCheck(action, options)
+              : undefined}
             skeletonSlot={() => renderSkeleton("manual", manualCameraReset)}
             skeletonMesh={settings?.values?.()?.skeletonMesh !== false}
             onResetCamera={() => manualCameraReset.set(manualCameraReset() + 1)}

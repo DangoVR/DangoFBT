@@ -5,7 +5,7 @@ use dangofbt_domain::{
     FALLBACK_OBS_TORSO, FALLBACK_OBS_UPPER_ARM, FallbackArmAnchor, FallbackCalibrationWindow,
     FallbackChainTier, FallbackFrameMeta, FallbackHandAvailability, FallbackHandMeta,
     FallbackReducedHandMeta, GameWrist, LiveChannel, MAX_FALLBACK_DEP_CHANNELS, MonoTime,
-    ProfileEpoch, TrackerKey, TrackerStatus, TransportOrigin,
+    ProfileEpoch, RoomController, Rotation, TrackerKey, TrackerStatus, TransportOrigin,
 };
 use dangofbt_solver::{ResetLifecycle, SkeletonSolver};
 use dangofbt_state::hand_side_for_bone;
@@ -157,14 +157,33 @@ impl World {
         let right_reduced =
             self.evaluate_reduced_meta(at, 1, &right, solver, &mut fallback_arms[1]);
 
+        let observing = !self.paused && !reset_running;
         FallbackFrameMeta {
             full_reset_generation: self.fallback.full_reset_generation,
+            room_head: observing
+                && head_ok
+                && self
+                    .trackers
+                    .assigned_to(Bone::Head)
+                    .and_then(|key| self.room_pose(at, key, Bone::Head))
+                    .is_some(),
+            room_controllers: if observing {
+                std::array::from_fn(|side| {
+                    self.room_pose(
+                        at,
+                        self.trackers.hand_controller(side)?,
+                        SIDE_CHAINS[side][2],
+                    )
+                })
+            } else {
+                [None; 2]
+            },
             tracking_paused: self.paused,
             hand_coverage,
-            game_wrists: if self.paused || reset_running {
-                [None; 2]
-            } else {
+            game_wrists: if observing {
                 std::array::from_fn(|side| self.game_wrist(at, side))
+            } else {
+                [None; 2]
             },
             left,
             right,
@@ -173,6 +192,38 @@ impl World {
             right_reduced,
             fallback_arms,
         }
+    }
+
+    fn room_pose(&self, at: MonoTime, key: TrackerKey, role: Bone) -> Option<RoomController> {
+        let row = self.trackers.get(key)?;
+        let input = self.inputs.get(&key)?;
+        if row.status != super::OK
+            || row.fallback_active
+            || input.origin != TransportOrigin::Driver
+            || input.intended_role != Some(role)
+            || input.heading_gap_pending
+            || !super::step_mounting::fresh_position(input, at)
+            || !super::step_mounting::fresh_rotation(input, at)
+        {
+            return None;
+        }
+        let (stamp, position) = input.raw_position?;
+        let (rotation_stamp, raw) = input.raw?;
+        let wire = raw.observed_xyzw();
+        if rotation_stamp != stamp
+            || input.last_rotation_at != input.last_raw_position_at
+            || self
+                .calibration
+                .last_full_reset
+                .is_some_and(|reset| stamp.0 < reset)
+            || wire.iter().map(|v| v * v).sum::<f32>() <= f32::EPSILON
+        {
+            return None;
+        }
+        Some(RoomController {
+            position,
+            rotation: Rotation::try_from_xyzw(wire).ok()?,
+        })
     }
 
     fn game_wrist(&self, at: MonoTime, side: usize) -> Option<GameWrist> {

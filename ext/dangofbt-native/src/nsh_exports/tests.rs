@@ -199,6 +199,7 @@ fn overview_json_round_trip() {
         continuous_calibration_yaw_deg: Some(6.25),
         continuous_calibration_sigma_deg: Some(1.75),
         mounting: Some(dangofbt_state::MountingProjection {
+            position: None,
             yaw_deg: Some(-73.5),
             yaw_offset_deg: 176.5,
             sensor_to_bone: None,

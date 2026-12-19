@@ -323,6 +323,32 @@ impl World {
         Ok(Change::Persistent)
     }
 
+    pub(super) fn cmd_set_mount_position(
+        &mut self,
+        tracker: TrackerKey,
+        epoch: ProfileEpoch,
+        bone: Bone,
+        position: Option<[f32; 3]>,
+    ) -> Result<Change, CommandError> {
+        self.check_epoch(epoch)?;
+        let row = self.trackers.get(tracker).ok_or(CommandError::NotFound)?;
+        let input = self.inputs.get(&tracker).ok_or(CommandError::NotFound)?;
+        if row.assigned_bone != Some(bone) || !input.is_mountable_imu() {
+            return Err(CommandError::Precondition("expected an assigned IMU"));
+        }
+        let positions = &mut self.profiles.user.mount_positions;
+        let previous = match position {
+            Some(point) => {
+                if !dangofbt_state::UserProfile::valid_mount_position(point) {
+                    return Err(CommandError::Precondition("invalid mount position"));
+                }
+                positions.insert(bone, point)
+            }
+            None => positions.remove(&bone),
+        };
+        Ok(Change::persistent(previous != position))
+    }
+
     pub(super) fn cmd_set_tracker_bone_offset(
         &mut self,
         tracker: TrackerKey,

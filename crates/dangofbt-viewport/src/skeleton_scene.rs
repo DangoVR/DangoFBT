@@ -1,6 +1,6 @@
 //! Painted rigid mesh placement and colored bone segments for all 61 anatomical bones.
 
-use dangofbt_domain::{BONE_COUNT, Bone};
+use dangofbt_domain::{BONE_COUNT, Bone, Vector};
 
 use crate::camera::{REFERENCE_HEIGHT_M, stature_from_bones};
 use crate::math::{self, Vec3};
@@ -348,11 +348,21 @@ fn place_mount(
     use math::{add, dot, scale, sub};
 
     let state = &pose.bones[bone.index()];
-    let [right, up, back] = math::rotation_columns(state.output_orientation.xyzw());
-    let span = sub(state.tail.0, state.head.0);
     let axes = mount
         .sensor_to_bone
         .map(|basis| math::rotation_columns((state.rotation * basis).xyzw()));
+    let measured = mount
+        .position
+        .map(|[x, y, z]| (state.head + state.rotation.rotate_vector(Vector::new(x, y, z))).0);
+    if let (Some(center), Some([_, up, outward])) = (measured, axes) {
+        return MountPlacement {
+            center,
+            outward,
+            up,
+        };
+    }
+    let [right, up, back] = math::rotation_columns(state.output_orientation.xyzw());
+    let span = sub(state.tail.0, state.head.0);
     let [width, height, depth] = case_size_m(mount.model);
     let at_surface = |contact, normal, fallback_up| {
         // The innermost corner of a tilted case, not its back face center, touches the strap.
@@ -367,7 +377,7 @@ fn place_mount(
             None => (fallback_up, normal, depth),
         };
         MountPlacement {
-            center: add(contact, scale(normal, 0.5 * extent)),
+            center: measured.unwrap_or_else(|| add(contact, scale(normal, 0.5 * extent))),
             outward,
             up,
         }
@@ -430,6 +440,32 @@ fn place_mount(
     at_surface(add(anchor, scale(normal, radius)), normal, up)
 }
 
+fn mount_placements(
+    pose: &StagedSkeletonPose,
+    height: f32,
+) -> impl Iterator<Item = (Bone, ImuModelKind, MountPlacement)> {
+    let mut proportions = None;
+    Bone::ALL
+        .into_iter()
+        .zip(&pose.mounts)
+        .filter_map(move |(bone, mount)| {
+            let mount = (*mount)?;
+            let p = proportions.get_or_insert_with(|| Proportions::new(pose, height));
+            Some((bone, mount.model, place_mount(pose, bone, mount, p)))
+        })
+}
+
+/// Visits the same world-space case centers used in the desktop preview, in metres.
+pub fn mount_centers(
+    pose: &StagedSkeletonPose,
+    height: f32,
+    mut visit: impl FnMut(Bone, [f32; 3]),
+) {
+    for (bone, _, placement) in mount_placements(pose, height) {
+        visit(bone, placement.center);
+    }
+}
+
 pub(crate) fn draw_mounts(
     pose: &StagedSkeletonPose,
     height: f32,
@@ -439,21 +475,18 @@ pub(crate) fn draw_mounts(
     use MountPrimitive::{Case, Stroke};
     use math::{add, scale, sub};
 
-    let mut proportions = None;
-    for (bone, mount) in Bone::ALL.into_iter().zip(&pose.mounts) {
-        let Some(mount) = *mount else { continue };
-        let p = proportions.get_or_insert_with(|| Proportions::new(pose, height));
+    for (_, model, placement) in mount_placements(pose, height) {
         let MountPlacement {
             center,
             outward,
             up,
-        } = place_mount(pose, bone, mount, p);
+        } = placement;
         let view = sub(eye, center);
-        let [_, h, d] = case_size_m(mount.model);
+        let [_, h, d] = case_size_m(model);
         let height = scale(up, h * 0.5);
         let depth = scale(outward, d * 0.5);
         let matrix = math::affine([math::cross(up, outward), up, outward], center);
-        draw(Case(mount.model, matrix));
+        draw(Case(model, matrix));
 
         // Only the chevron width faces the viewer. Both vectors start on the case.
         let view = scale(view, math::length(view).max(0.001).recip());
@@ -772,8 +805,76 @@ mod tests {
         TrackerMount {
             yaw_deg,
             sensor_to_bone: None,
+            position: None,
             model: ImuModelKind::Hid,
         }
+    }
+
+    #[test]
+    fn room_and_desktop_use_the_rotated_measurement_instead_of_the_strap_fraction() {
+        use dangofbt_domain::Rotation;
+        use std::f32::consts::FRAC_PI_2;
+
+        let mut pose = t_pose();
+        let bone = Bone::LeftLowerLeg;
+        let i = bone.index();
+        let head = pose.bones[i].head.0;
+        let mut mount = hid(0.0);
+        mount.sensor_to_bone = Some(Rotation::from_axis_angle(Vector::Z, FRAC_PI_2));
+        pose.mounts[i] = Some(mount);
+        let center = |pose: &StagedSkeletonPose| {
+            let mut centers = Vec::new();
+            mount_centers(pose, REFERENCE_HEIGHT_M, |bone, point| {
+                centers.push((bone, point));
+            });
+            assert_eq!(centers.len(), 1);
+            assert_eq!(centers[0].0, bone);
+            centers[0].1
+        };
+        let relative = |pose: &StagedSkeletonPose| math::sub(center(pose), head);
+        let estimate = relative(&pose);
+        assert_near(estimate[1], -0.30);
+        assert_near(estimate[2], 0.046);
+
+        mount.position = Some([0.02, -0.17, 0.06]);
+        pose.mounts[i] = Some(mount);
+        pose.bones[i].length.0 = 0.52;
+        pose.bones[i].tail.0[1] = head[1] - 0.52;
+        pose.bones[i].rotation = Rotation::from_axis_angle(Vector::Y, FRAC_PI_2);
+        let expected = [0.06, -0.17, -0.02];
+        assert_near(math::length(math::sub(relative(&pose), expected)), 0.0);
+
+        let mut desktop = None;
+        draw_mounts(&pose, REFERENCE_HEIGHT_M, [0.0; 3], |primitive| {
+            if let MountPrimitive::Case(_, matrix) = primitive {
+                desktop = Some(matrix);
+            }
+        });
+        let matrix = desktop.unwrap();
+        let [x, y, z, _] = matrix[3];
+        assert_eq!([x, y, z], center(&pose));
+        assert_near(matrix[1][2], 1.0);
+        assert_near(matrix[2][0], 1.0);
+    }
+
+    #[test]
+    fn measured_foot_uses_bone_axes_even_before_case_orientation_is_available() {
+        use dangofbt_domain::Rotation;
+        use std::f32::consts::FRAC_PI_2;
+
+        let mut pose = t_pose();
+        let i = Bone::LeftFoot.index();
+        pose.mounts[i] = Some(TrackerMount {
+            position: Some([0.01, 0.04, -0.08]),
+            ..hid(180.0)
+        });
+        let before = pose;
+        pose.bones[i].rotation = Rotation::from_axis_angle(Vector::Y, FRAC_PI_2);
+        assert!(!before.visually_matches_bones(&pose.bones));
+        let mut center = None;
+        mount_centers(&pose, 0.0, |_, point| center = Some(point));
+        let offset = math::sub(center.unwrap(), pose.bones[i].head.0);
+        assert_near(math::length(math::sub(offset, [-0.08, 0.04, -0.01])), 0.0);
     }
 
     #[test]
@@ -784,9 +885,8 @@ mod tests {
         let p = Proportions::new(&pose, REFERENCE_HEIGHT_M);
         for model in [ImuModelKind::Wifi, ImuModelKind::Generic, ImuModelKind::Hid] {
             let mount = TrackerMount {
-                yaw_deg: 135.0,
-                sensor_to_bone: None,
                 model,
+                ..hid(135.0)
             };
             pose.mounts[bone.index()] = Some(mount);
             let case = place_mount(&pose, bone, mount, &p);

@@ -478,6 +478,7 @@ mod tests {
         pose.mounts[hip] = Some(crate::TrackerMount {
             yaw_deg: -90.0,
             sensor_to_bone: None,
+            position: None,
             model: crate::ImuModelKind::Hid,
         });
         let mut wire = render_skeleton_preview_rgba(&pose, &camera, target);

@@ -1213,11 +1213,8 @@ impl DriverPeer {
                         .filter(|axes| axes.iter().all(|v| v.is_finite()))
                         .map(|[x, y, z]| Vector::new(x, y, z))
                         .or(estimated);
-                    let rot = rotation.and_then(|q| {
-                        let base = Rotation::<WorldSpace, WorldSpace>::try_from_xyzw(q).ok()?;
-                        let adjusted = base * state.rotation_offset;
-                        Some(RawRotation::from_wire_xyzw(adjusted.xyzw()))
-                    });
+                    let rot = rotation
+                        .and_then(|q| RawRotation::from_driver_xyzw(q, state.rotation_offset).ok());
                     let pos = position.map(|p| Point::new(p[0], p[1], p[2]));
                     let _ = self.ingress.try_push_sample(
                         state.channel,

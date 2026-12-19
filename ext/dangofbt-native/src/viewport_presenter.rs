@@ -505,7 +505,7 @@ fn stage_game_pose(
     stage_pose_if_visually_changed(staged, Some(pose), mounts)
 }
 
-fn tracker_mounts(trackers: &[TrackerSummary]) -> Mounts {
+pub(crate) fn tracker_mounts(trackers: &[TrackerSummary]) -> Mounts {
     let mut mounts = [None; BONE_COUNT];
     for row in trackers {
         if let (Some(bone), Some(mount)) = (row.assigned_bone, row.mounting)
@@ -516,6 +516,7 @@ fn tracker_mounts(trackers: &[TrackerSummary]) -> Mounts {
             mounts[bone.index()] = Some(TrackerMount {
                 yaw_deg,
                 sensor_to_bone: mount.sensor_to_bone,
+                position: mount.position,
                 model: row.model_kind(),
             });
         }
@@ -741,6 +742,7 @@ mod tests {
             yaw_deg: Some(90.0),
             yaw_offset_deg: 0.0,
             sensor_to_bone: None,
+            position: None,
         });
         let mounts = |row: &TrackerSummary| tracker_mounts(std::slice::from_ref(row));
         let mut staged = None;
@@ -749,6 +751,10 @@ mod tests {
             stage_pose_if_visually_changed(&mut staged, frame, mounts(row))
         };
         assert!(!update(None, &row));
+        assert!(update(Some(&frame), &row));
+        assert!(!update(Some(&frame), &row));
+        let position = Some([0.04, -0.19, 0.01]);
+        row.mounting.as_mut().unwrap().position = position;
         assert!(update(Some(&frame), &row));
         assert!(!update(Some(&frame), &row));
         row.mounting.as_mut().unwrap().yaw_deg = Some(0.0);
@@ -785,6 +791,7 @@ mod tests {
         expected[Bone::RightLowerLeg.index()] = Some(TrackerMount {
             yaw_deg: 0.0,
             sensor_to_bone: Some(inverted),
+            position,
             model: ImuModelKind::Hid,
         });
         assert_eq!(staged.as_ref().unwrap().mounts, expected);

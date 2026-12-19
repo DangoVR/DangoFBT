@@ -203,6 +203,11 @@ impl DangoFbtEngineSession {
         );
     }
 
+    /// Controls a SteamVR skeleton check and reads the current height comparison.
+    pub fn body_check(&self, action: String, options: JsonValue) -> JsonValue {
+        crate::runtime_singleton::body_check(&action, options)
+    }
+
     /// Returns the saved UI preferences with launch and display defaults applied.
     pub fn get_preferences(&self) -> JsonValue {
         self.get_preferences_impl()

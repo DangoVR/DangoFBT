@@ -36,23 +36,33 @@ bincode::impl_borrow_decode!(SettingsProfile);
 // needs it to distinguish an unchanged edit from one that schedules a save.
 const GAME_ENABLED: &str = "gameOffsets.enabled";
 const GAME_ARM_PERCENT: &str = "gameOffsets.armPercent";
+const MOUNT_PREFIX: &str = "mountPositions.";
 
 impl Encode for UserProfile {
     fn encode<E: Encoder>(&self, encoder: &mut E) -> Result<(), EncodeError> {
         self.version.encode(encoder)?;
         self.user_height.encode(encoder)?;
-        if self.game_offsets == GameOffsets::default() {
-            self.proportions.encode(encoder)?;
-        } else {
+        let write_game = self.game_offsets != GameOffsets::default();
+        let arm_percent = self.game_offsets.arm_percent;
+        let write_arm = arm_percent != GameOffsets::default().arm_percent;
+        let metadata = usize::from(write_game) * (1 + 2 * GAME_OFFSET_BONES.len())
+            + usize::from(write_arm)
+            + 3 * self.mount_positions.len();
+        (self.proportions.len() + metadata).encode(encoder)?;
+        for entry in &self.proportions {
+            entry.encode(encoder)?;
+        }
+        for (&bone, &point) in &self.mount_positions {
+            if !Self::valid_mount_position(point) {
+                return Err(EncodeError::Other("invalid mount position"));
+            }
+            for (axis, value) in ["x", "y", "z"].into_iter().zip(point) {
+                (format!("{MOUNT_PREFIX}{}.{axis}", bone_name(bone)), value).encode(encoder)?;
+            }
+        }
+        if write_game {
             if !self.game_offsets.is_valid() {
                 return Err(EncodeError::Other("invalid game offsets"));
-            }
-            let arm_percent = self.game_offsets.arm_percent;
-            let write_arm = arm_percent != GameOffsets::default().arm_percent;
-            let metadata = 1 + 2 * GAME_OFFSET_BONES.len() + usize::from(write_arm);
-            (self.proportions.len() + metadata).encode(encoder)?;
-            for entry in &self.proportions {
-                entry.encode(encoder)?;
             }
             let enabled = if self.game_offsets.enabled {
                 1.0_f32
@@ -78,6 +88,25 @@ impl<Context> Decode<Context> for UserProfile {
         let version = i32::decode(decoder)?;
         let user_height = f32::decode(decoder)?;
         let mut proportions = BTreeMap::<String, f32>::decode(decoder)?;
+        let mut mount_positions = BTreeMap::new();
+        let invalid_mount = || DecodeError::Other("invalid recorded mount position");
+        while let Some(suffix) = proportions
+            .keys()
+            .find_map(|key| key.strip_prefix(MOUNT_PREFIX))
+        {
+            let (name, _) = suffix.split_once('.').ok_or_else(invalid_mount)?;
+            let bone = parse_bone(name).ok_or_else(invalid_mount)?;
+            let mut point = [0.0; 3];
+            for (axis, value) in ["x", "y", "z"].into_iter().zip(&mut point) {
+                *value = proportions
+                    .remove(&format!("{MOUNT_PREFIX}{}.{axis}", bone_name(bone)))
+                    .ok_or_else(invalid_mount)?;
+            }
+            if !Self::valid_mount_position(point) {
+                return Err(invalid_mount());
+            }
+            mount_positions.insert(bone, point);
+        }
         let mut game_offsets = GameOffsets::default();
         let invalid = || DecodeError::Other("invalid recorded game offsets");
         if let Some(percent) = proportions.remove(GAME_ARM_PERCENT) {
@@ -111,6 +140,7 @@ impl<Context> Decode<Context> for UserProfile {
             proportions,
             glove: BTreeMap::decode(decoder)?,
             game_offsets,
+            mount_positions,
         })
     }
 }

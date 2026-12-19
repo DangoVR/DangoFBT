@@ -3,6 +3,7 @@ import { createResetCountdown, type ResetCountdownAudio } from "../../lib/resetC
 import type { ProfileEpoch, Translate } from "../../store";
 import { AlertDialog, Button, Collapsible, IconButton, Select, Tooltip } from "../../ui";
 import { CalibrationError, createCalibrationAction, goBack, goNext, type CalibrationPageProps } from "./CalibrationLayout";
+import { BodyCheck } from "./BodyCheck";
 
 /** SolarXR proportion names, rather than the left/right bones resolved by the solver. */
 export type ProportionBone = "NECK" | "UPPER_CHEST" | "LOWER_CHEST" | "UPPER_WAIST" | "LOWER_WAIST" | "HIP"
@@ -38,6 +39,7 @@ export interface ProportionsFileOptions {
 }
 
 export interface BodyProportionsManualPageProps extends CalibrationPageProps {
+  bodyCheck?: (action: string, options: unknown) => unknown;
   proportions?: readonly ProportionMeasurement[] | null;
   heightMetres?: number | null;
   armFromControllersAvailable?: boolean;
@@ -360,11 +362,20 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
     <View testID="body-proportions-manual" class="min-h-0 flex-1 flex-col lg:flex-row">
       <View class="min-h-0 min-w-0 flex-1 flex-col">
         <View class="shrink-0 gap-2 border-b border-border px-4 py-3">
-          <Button
-            size="sm" variant="ghost" icon="arrow-left" class="self-start px-1"
-            label={t("onboarding-manual_proportions-back-scaled")}
-            onPress={() => goBack(props, "/onboarding/body-proportions/scaled")}
-          />
+          <View class="flex-row flex-wrap items-center justify-between gap-2">
+            <Button
+              size="sm" variant="ghost" icon="arrow-left" class="px-1"
+              label={t("onboarding-manual_proportions-back-scaled")}
+              onPress={() => goBack(props, "/onboarding/body-proportions/scaled")}
+            />
+            <If when={props.bodyCheck}>
+              {(request) => (
+                <Each of={[epoch()]} key={(profile) => String(profile)}>
+                  {() => <BodyCheck request={request()} t={t} />}
+                </Each>
+              )}
+            </If>
+          </View>
           <View class="flex-row flex-wrap items-center justify-between gap-2">
             <View class="flex-row flex-wrap items-center gap-1.5">
               <Button

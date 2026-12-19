@@ -95,12 +95,15 @@ impl World {
                 self.glove = Default::default();
                 self.sync_glove(solver);
                 for &key in self.inputs.keys() {
-                    if self.trackers.has_active_mounting(key)
-                        && let Some(row) = self.trackers.telemetry_mut(key)
-                    {
+                    if let Some(row) = self.trackers.telemetry_mut(key) {
                         *row.row_revision = self.revisions.accepted_revision;
                     }
                 }
+            }
+            if let Command::SetMountPosition { tracker, .. } = command
+                && let Some(row) = self.trackers.telemetry_mut(*tracker)
+            {
+                *row.row_revision = self.revisions.accepted_revision;
             }
             if change == Change::Persistent {
                 self.schedule_save(self.revisions.accepted_revision, sink);
@@ -217,6 +220,12 @@ impl World {
                 enabled,
                 epoch,
             } => self.cmd_set_bone_routing(bones, *output, *enabled, *epoch),
+            Command::SetMountPosition {
+                tracker,
+                epoch,
+                bone,
+                position,
+            } => self.cmd_set_mount_position(*tracker, *epoch, *bone, *position),
             Command::SetGameOffsets { offsets, epoch } => {
                 self.check_epoch(*epoch)?;
                 if !offsets.is_valid() {

@@ -754,6 +754,17 @@ impl RawRotation {
         }
     }
 
+    /// The solver consumes the grip orientation, but a physical probe uses the device axes.
+    pub fn from_driver_xyzw(
+        observed_xyzw: [f32; 4],
+        grip: Rotation<WorldSpace, WorldSpace>,
+    ) -> Result<Self, ValidationError> {
+        let device = Rotation::<WorldSpace, WorldSpace>::try_from_xyzw(observed_xyzw)?;
+        let mut raw = Self::from_wire_xyzw((device * grip).xyzw());
+        raw.observed_xyzw = observed_xyzw;
+        Ok(raw)
+    }
+
     #[inline]
     #[must_use]
     pub const fn attitude(self) -> Rotation<SensorSpace, TrackingSpace> {

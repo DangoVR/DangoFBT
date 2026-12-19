@@ -695,8 +695,10 @@ dependencies = [
 name = "dangofbt-overlay"
 version = "26.12.0-beta.2"
 dependencies = [
+ "dangofbt-domain",
  "dangofbt-viewport",
  "image-webp",
+ "libloading",
  "nsh-base",
  "nsh-core",
  "nsh-gpu",

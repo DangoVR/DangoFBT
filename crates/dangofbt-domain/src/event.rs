@@ -559,6 +559,12 @@ pub enum Command {
         offsets: crate::GameOffsets,
         epoch: ProfileEpoch,
     },
+    SetMountPosition {
+        tracker: TrackerKey,
+        epoch: ProfileEpoch,
+        bone: Bone,
+        position: Option<[f32; 3]>,
+    },
 }
 
 #[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
@@ -689,6 +695,13 @@ pub struct GameWrist {
     pub at: PoseTime,
 }
 
+/// Standing-space device pose before grip, mounting or bone offsets.
+#[derive(Debug, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
+pub struct RoomController {
+    pub position: Point<WorldSpace>,
+    pub rotation: Rotation<SensorSpace, WorldSpace>,
+}
+
 /// Engine-side observations and fallback state captured atomically alongside `PoseFrame`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct FallbackFrameMeta {
@@ -707,6 +720,8 @@ pub struct FallbackFrameMeta {
     pub fallback_arms: [Option<FallbackArmAnchor>; 2],
     /// Tracked wrists `[Left, Right]`, never inferred from the fallback arms.
     pub game_wrists: [Option<GameWrist>; 2],
+    pub room_head: bool,
+    pub room_controllers: [Option<RoomController>; 2],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, bincode::Encode, bincode::Decode)]

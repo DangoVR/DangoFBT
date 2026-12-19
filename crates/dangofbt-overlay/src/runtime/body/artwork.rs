@@ -1,0 +1,77 @@
+use std::sync::LazyLock;
+
+use super::WorldTexture;
+
+const INK: [u8; 3] = [8, 23, 42];
+const CYAN: [u8; 3] = [110, 238, 255];
+
+fn image(width: u32, height: u32, pixel: impl Fn(f32, f32) -> [u8; 4]) -> WorldTexture {
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            rgba.extend(pixel(
+                x as f32 + 0.5 - width as f32 * 0.5,
+                y as f32 + 0.5 - height as f32 * 0.5,
+            ));
+        }
+    }
+    WorldTexture {
+        width,
+        height,
+        rgba,
+    }
+}
+
+// Signed distance in texels, with a dark rim for bright scenes.
+fn outlined(distance: f32, rim: f32, color: [u8; 3]) -> [u8; 4] {
+    let [r, g, b] = if distance < 0.0 { color } else { INK };
+    let alpha = (rim + 0.5 - distance).clamp(0.0, 1.0);
+    [r, g, b, (alpha * 255.0) as u8]
+}
+
+pub(super) static ESTIMATED: LazyLock<WorldTexture> = LazyLock::new(|| {
+    image(48, 48, |x, y| {
+        outlined(x.hypot(y) - 18.0, 4.0, [255, 179, 40])
+    })
+});
+pub(super) static MEASURED: LazyLock<WorldTexture> = LazyLock::new(|| {
+    image(48, 48, |x, y| {
+        outlined(x.hypot(y) - 18.0, 4.0, [49, 240, 130])
+    })
+});
+pub(super) static PROBE: LazyLock<WorldTexture> =
+    LazyLock::new(|| image(48, 48, |x, y| outlined(x.hypot(y) - 17.0, 5.0, [255; 3])));
+pub(super) static TARGET: LazyLock<WorldTexture> = LazyLock::new(|| {
+    image(64, 64, |x, y| {
+        outlined((x.hypot(y) - 26.0).abs() - 2.5, 2.0, CYAN)
+    })
+});
+pub(super) static MARK: LazyLock<WorldTexture> = LazyLock::new(|| {
+    image(64, 64, |x, y| {
+        let diamond = (x.abs() + y.abs() - 24.0).abs() * std::f32::consts::FRAC_1_SQRT_2;
+        outlined(diamond - 2.5, 2.0, [255, 94, 177])
+    })
+});
+
+pub(super) fn bone(length: f32) -> &'static WorldTexture {
+    const SPANS: [u32; 10] = [1, 2, 3, 4, 6, 8, 12, 16, 24, 36];
+    static BONES: LazyLock<[WorldTexture; SPANS.len()]> = LazyLock::new(|| {
+        SPANS.map(|span| {
+            let half = (span * 8) as f32;
+            image((span + 1) * 16, 16, |x, y| {
+                let joint = (x.abs() - half).hypot(y) - 5.7;
+                let shaft = y.abs().max(x.abs() - half) - 2.6;
+                if joint <= shaft {
+                    outlined(joint, 1.5, CYAN)
+                } else {
+                    outlined(shaft, 1.5, [48, 170, 255])
+                }
+            })
+        })
+    });
+    let spans = length / 0.018;
+    let index = SPANS
+        .windows(2)
+        .position(|pair| spans < (pair[0] + pair[1]) as f32 * 0.5);
+    &BONES[index.unwrap_or(SPANS.len() - 1)]
+}

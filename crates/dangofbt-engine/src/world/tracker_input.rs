@@ -144,6 +144,12 @@ impl TrackerInput {
         }
     }
 
+    pub(super) fn is_mountable_imu(&self) -> bool {
+        !super::is_output_transport(self.origin)
+            && !self.is_reliable_reference
+            && self.raw_position.is_none()
+    }
+
     pub(super) fn sync_reliable_reference(&mut self, assigned_bone: Option<Bone>) {
         self.calibration.reliable_reference = self.is_reliable_reference
             && assigned_bone.is_some()

@@ -2323,6 +2323,17 @@ fn driver_ipc_filters_inactive_phantom_handl_suppresses_burst_accel_spikes_and_o
     driver.write_all(&wire_stream).unwrap();
 
     let engine = server.handle();
+    let probe = eventually(
+        "tracked controller before the Quest grip correction",
+        || {
+            engine.with_latest_pose_and_fallback(|pair| {
+                let (_, meta) = pair?;
+                meta.room_head.then_some(meta.room_controllers[0])?
+            })
+        },
+    );
+    assert_eq!(probe.position.0, [-0.25, 1.1, -0.3]);
+    assert_eq!(probe.rotation.xyzw(), [0.0, 0.0, 0.0, 1.0]);
     let snap = eventually(
         "active HMD and LeftHand overview without phantom HANDL",
         || {

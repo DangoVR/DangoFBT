@@ -54,6 +54,32 @@ impl Drop for TestDir {
 }
 
 #[test]
+fn mount_positions_round_trip_by_bone_and_reject_incomplete_or_distant_points() {
+    let mut user = UserProfile::from_json(
+        r#"{"version":2,"mountPositions":{"LEFT_LOWER_LEG":{"x":0.04,"y":-0.3,"z":0.02}}}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        user.mount_positions[&Bone::LeftLowerLeg],
+        [0.04, -0.3, 0.02]
+    );
+    user.mount_positions.insert(Bone::Hip, [0.0, 1.0, 0.0]);
+    assert_eq!(
+        UserProfile::from_json(&user.to_json().unwrap()).unwrap(),
+        user
+    );
+    for invalid in [
+        r#"{"LEFT_LOWER_LEG":{"x":0,"y":0}}"#,
+        r#"{"NONE":{"x":0,"y":0,"z":0}}"#,
+        r#"{"HIP":{"x":0.8,"y":0.8,"z":0}}"#,
+    ] {
+        assert!(UserProfile::from_json(&format!(r#"{{"mountPositions":{invalid}}}"#)).is_err());
+    }
+    user.mount_positions.insert(Bone::Hip, [f32::NAN, 0.0, 0.0]);
+    assert!(user.to_json().is_err());
+}
+
+#[test]
 fn game_offsets_round_trip_disabled_and_reject_invalid_values() {
     let mut user = UserProfile::from_json(
         r#"{"version":2,"gameOffsets":{"enabled":false,"points":{
@@ -121,6 +147,9 @@ fn game_offsets_keep_the_v2_recording_profile_layout() {
     assert_eq!(restored.game_offsets.arm_percent, 100);
 
     user.game_offsets.arm_percent = 115;
+    user.mount_positions.insert(Bone::Hip, [0.02, -0.08, 0.11]);
+    user.mount_positions
+        .insert(Bone::RightFoot, [0.0, -0.12, 0.04]);
     let bytes = bincode::encode_to_vec(&user, config).unwrap();
     let (restored, used) = bincode::decode_from_slice::<UserProfile, _>(&bytes, config).unwrap();
     assert_eq!(used, bytes.len());
@@ -129,6 +158,11 @@ fn game_offsets_keep_the_v2_recording_profile_layout() {
     let (mut legacy, used) = bincode::decode_from_slice::<Legacy, _>(&bytes, config).unwrap();
     assert_eq!(used, bytes.len());
     assert_eq!(legacy.2["gameOffsets.armPercent"], 115.0);
+    assert_eq!(legacy.2["mountPositions.RIGHT_FOOT.y"], -0.12);
+    let missing = legacy.2.remove("mountPositions.HIP.x").unwrap();
+    let incomplete = bincode::encode_to_vec(&legacy, config).unwrap();
+    assert!(bincode::decode_from_slice::<UserProfile, _>(&incomplete, config).is_err());
+    legacy.2.insert("mountPositions.HIP.x".into(), missing);
     for invalid in [79.0, 121.0, 99.5, f32::NAN] {
         *legacy.2.get_mut("gameOffsets.armPercent").unwrap() = invalid;
         let bytes = bincode::encode_to_vec(&legacy, config).unwrap();

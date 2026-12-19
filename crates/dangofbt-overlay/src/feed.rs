@@ -7,8 +7,9 @@ use crate::{EXPIRES, Update};
 
 /// The renderer may still be opening the device when a retry or cancellation arrives.
 pub(super) struct Feed {
-    current: Update,
+    current: Arc<Update>,
     received: Instant,
+    pub(super) changed: Instant,
 }
 
 impl Feed {
@@ -22,12 +23,13 @@ impl Feed {
             }
             return false;
         }
-        self.current = next;
+        self.current = Arc::new(next);
+        self.changed = now;
         self.received = now;
         true
     }
 
-    pub(super) fn latest(&self, now: Instant) -> Option<&Update> {
+    pub(super) fn latest(&self, now: Instant) -> Option<&Arc<Update>> {
         (now.duration_since(self.received) < EXPIRES).then_some(&self.current)
     }
 }
@@ -42,9 +44,11 @@ pub(super) type Subscription = Arc<Mutex<Option<Feed>>>;
 pub(super) fn subscribe(input: impl BufRead + Send + 'static) -> io::Result<Subscription> {
     let mut lines = input.lines().map(decode);
     let current = lines.next().ok_or(io::ErrorKind::UnexpectedEof)??;
+    let now = Instant::now();
     let feed = Arc::new(Mutex::new(Some(Feed {
-        current,
-        received: Instant::now(),
+        current: Arc::new(current),
+        received: now,
+        changed: now,
     })));
     let writer = Arc::clone(&feed);
     let renderer = thread::current();
@@ -76,7 +80,7 @@ mod tests {
 
     fn start(now: Instant) -> Feed {
         Feed {
-            current: Update {
+            current: Arc::new(Update {
                 attempt: 4,
                 revision: 1,
                 panel: Panel {
@@ -86,8 +90,9 @@ mod tests {
                     },
                     ..Panel::default()
                 },
-            },
+            }),
             received: now,
+            changed: now,
         }
     }
 
@@ -95,7 +100,7 @@ mod tests {
     fn revisions_order_measurement_changes_across_attempts() {
         let now = Instant::now();
         let mut feed = start(now);
-        let first = feed.current.clone();
+        let first = (*feed.current).clone();
         let mut next = first.clone();
         next.revision = 3;
         next.panel.prompt.title = "抬起脚跟".into();
@@ -125,7 +130,7 @@ mod tests {
         use std::io::Cursor;
         use std::time::Duration;
 
-        let mut line = serde_json::to_vec(&start(Instant::now()).current).unwrap();
+        let mut line = serde_json::to_vec(start(Instant::now()).current.as_ref()).unwrap();
         line.push(b'\n');
         for tail in [b"".as_slice(), b"{invalid}\n"] {
             let feed = subscribe(Cursor::new([&line[..], tail].concat())).unwrap();
@@ -144,7 +149,8 @@ mod tests {
     fn heartbeat_extends_visibility_without_redrawing() {
         let now = Instant::now();
         let mut feed = start(now);
-        assert!(!feed.accept(feed.current.clone(), now + HEARTBEAT));
+        assert!(!feed.accept((*feed.current).clone(), now + HEARTBEAT));
+        assert_eq!(feed.changed, now);
         assert!(feed.latest(now + EXPIRES).is_some());
         assert!(feed.latest(now + HEARTBEAT + EXPIRES).is_none());
     }

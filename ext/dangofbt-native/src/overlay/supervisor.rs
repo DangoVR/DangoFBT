@@ -2,7 +2,7 @@
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 mod window;
 
-use super::{Action, Click, Panel, Update, app::App};
+use super::{Action, Click, Panel, Update, app::App, body::BodyCheck};
 
 use std::io::{self, Read, Write};
 #[cfg(windows)]
@@ -10,7 +10,7 @@ use std::os::windows::{io::AsRawHandle, process::CommandExt};
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -18,7 +18,7 @@ use dangofbt_host::steamvr_status::steamvr_process_pid;
 #[cfg(windows)]
 use dangofbt_host::steamvr_status::{OpenVrStartup, try_openvr_start};
 use dangofbt_host::{EngineHandle, LogLevel, RunningServer};
-use dangofbt_overlay::{ClientEvent, EXPIRES, HEARTBEAT, STEAMVR_QUIT_EXIT_CODE};
+use dangofbt_overlay::{ClientEvent, EXPIRES, HEARTBEAT, STEAMVR_QUIT_EXIT_CODE, Surface};
 #[cfg(windows)]
 use windows::Win32::{
     Foundation::HANDLE,
@@ -30,11 +30,13 @@ use crate::nsh_exports::guidance::OverlayPreferences;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const CLICK_POLL: Duration = Duration::from_millis(40);
+const BODY_INTERVAL: Duration = Duration::from_millis(33);
 const PROCESS_CHECK: Duration = Duration::from_secs(1);
 const RETRY_DELAY: Duration = Duration::from_secs(3);
 
 #[derive(Debug)]
 pub(crate) struct Supervisor {
+    body: Arc<Mutex<BodyCheck>>,
     preferences: mpsc::Sender<OverlayPreferences>,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
@@ -51,6 +53,8 @@ impl Supervisor {
             return None;
         }
         let (preferences, updates) = mpsc::channel();
+        let body = Arc::new(Mutex::new(BodyCheck::default()));
+        let check = Arc::clone(&body);
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = Arc::clone(&stop);
         let engine = server.handle();
@@ -60,14 +64,34 @@ impl Supervisor {
                 if !engine.wake_on_calibration_change(thread::current()) {
                     return;
                 }
-                supervise(&engine, &exe, &stopping, &updates);
+                supervise(&engine, &exe, &stopping, &updates, &check);
             })
             .ok()?;
         Some(Self {
+            body,
             preferences,
             stop,
             worker: Some(worker),
         })
+    }
+
+    pub(crate) fn body_check(
+        &self,
+        engine: &EngineHandle,
+        action: &str,
+        options: serde_json::Value,
+    ) -> serde_json::Value {
+        let result = self
+            .body
+            .lock()
+            .expect("body check lock")
+            .request(engine, action, options);
+        if action != "read"
+            && let Some(worker) = &self.worker
+        {
+            worker.thread().unpark();
+        }
+        result
     }
 
     pub(crate) fn update(&self, preferences: OverlayPreferences) {
@@ -250,6 +274,7 @@ fn supervise(
     exe: &Path,
     stop: &AtomicBool,
     updates: &mpsc::Receiver<OverlayPreferences>,
+    body: &Mutex<BodyCheck>,
 ) {
     let config = dangofbt_state::ConfigStore::new(engine.config_dir());
     let mut preferences = OverlayPreferences::load(&config);
@@ -266,6 +291,8 @@ fn supervise(
     let mut startup = Startup::default();
     let mut send_at = probe_at;
     let mut refresh_at = probe_at;
+    let mut body_at = probe_at;
+    let mut checking = false;
     let mut last = None;
     while !stop.load(Ordering::Acquire) {
         let mut changed = false;
@@ -278,8 +305,14 @@ fn supervise(
             preferences = next;
             changed = true;
         }
+        let active = body.lock().expect("body check lock").active();
+        if checking != active {
+            checking = active;
+            changed = true;
+            body_at = Instant::now();
+        }
         let guide_closed = !restart && !preferences.dashboard && child.is_some() && app.standby();
-        let needed = !guide_closed && app.needs_helper(engine);
+        let needed = checking || !guide_closed && app.needs_helper(engine);
         if restart || !needed && child.is_some() {
             runtime.stop_helper(&mut child);
             last = None;
@@ -321,6 +354,9 @@ fn supervise(
             probe_at = now + PROCESS_CHECK;
         }
         if !runtime.can_launch(needed) {
+            if checking {
+                body.lock().expect("body check lock").waiting();
+            }
             thread::park_timeout(probe_at.saturating_duration_since(Instant::now()));
             continue;
         }
@@ -376,6 +412,9 @@ fn supervise(
             if let Some(first) = process.first_report {
                 startup.rendered(first, process.render_deadline - REPORT_TIMEOUT);
             }
+            if let Some(id) = process.body_mark.take() {
+                body.lock().expect("body check lock").capture(id, now);
+            }
             if !changed && app.due(now) {
                 if !process.partial.is_empty()
                     || stop.load(Ordering::Acquire)
@@ -394,10 +433,16 @@ fn supervise(
                 &mut last,
                 changed || now >= refresh_at,
             ) {
-                if !preferences.dashboard && app.standby() {
+                if !checking && !preferences.dashboard && app.standby() {
                     return Ok(());
                 }
-                if message.set(attempt, panel) {
+                let keep_body = checking
+                    && panel.surface == Surface::Idle
+                    && message
+                        .update
+                        .as_ref()
+                        .is_some_and(|u| u.panel.body.is_some());
+                if !keep_body && message.set(attempt, panel) {
                     send_at = now;
                 }
                 refresh_at = now
@@ -407,6 +452,12 @@ fn supervise(
                         Duration::from_millis(200)
                     };
             }
+            if checking && now >= body_at {
+                body_at = now + BODY_INTERVAL;
+                if process.first_report.is_some() && message.sample_body(engine, body, now) {
+                    send_at = now;
+                }
+            }
             if now >= send_at {
                 process.send(&message.line)?;
                 send_at = now + HEARTBEAT;
@@ -414,6 +465,9 @@ fn supervise(
             Ok(())
         })();
         if let Err(err) = result {
+            if checking {
+                body.lock().expect("body check lock").waiting();
+            }
             #[cfg(not(windows))]
             let had_child = child.is_some();
             #[cfg(windows)]
@@ -447,10 +501,11 @@ fn supervise(
             message = Message::default();
             continue;
         }
-        if child.is_none() || !preferences.dashboard && app.standby() {
+        if child.is_none() || !checking && !preferences.dashboard && app.standby() {
             continue;
         }
-        let wake = send_at.min(probe_at).min(refresh_at).min(now + CLICK_POLL);
+        let poll = if checking { body_at } else { now + CLICK_POLL };
+        let wake = send_at.min(probe_at).min(refresh_at).min(poll);
         if !stop.load(Ordering::Acquire) {
             thread::park_timeout(wake.saturating_duration_since(Instant::now()));
         }
@@ -478,12 +533,46 @@ impl Message {
             revision,
             panel,
         };
-        self.line.clear();
-        serde_json::to_writer(&mut self.line, &update)
-            .expect("prompt contains only strings and integers");
-        self.line.push(b'\n');
         self.update = Some(update);
+        self.encode();
         true
+    }
+
+    fn sample_body(
+        &mut self,
+        engine: &EngineHandle,
+        body: &Mutex<BodyCheck>,
+        now: Instant,
+    ) -> bool {
+        let Some(update) = &mut self.update else {
+            return false;
+        };
+        let busy = update.panel.surface != Surface::Idle;
+        let had_body = update.panel.body.is_some();
+        let frame = update.panel.body.get_or_insert_default();
+        if !body
+            .lock()
+            .expect("body check lock")
+            .fill(engine, busy, now, frame)
+        {
+            update.panel.body = None;
+            if !had_body {
+                return false;
+            }
+        }
+        update.revision += 1;
+        self.encode();
+        true
+    }
+
+    fn encode(&mut self) {
+        self.line.clear();
+        serde_json::to_writer(
+            &mut self.line,
+            self.update.as_ref().expect("current update"),
+        )
+        .expect("prompt contains only strings and integers");
+        self.line.push(b'\n');
     }
 }
 
@@ -491,12 +580,12 @@ const REPORT_TIMEOUT: Duration = Duration::from_secs(4);
 
 struct OverlayProcess {
     child: Child,
+    body_mark: Option<u64>,
     partial: Vec<u8>,
     window: Option<window::WindowRestore>,
     render_deadline: Instant,
     #[cfg(windows)]
     permit: Option<OpenVrStartup>,
-    #[cfg(any(windows, test))]
     first_report: Option<Instant>,
 }
 
@@ -510,12 +599,12 @@ impl OverlayProcess {
                 .stdout(Stdio::piped())
                 .spawn()?,
             partial: Vec::new(),
+            body_mark: None,
             window: None,
             // Allow a cold OpenVR connection before expecting regular render-loop reports.
             render_deadline: Instant::now() + Duration::from_secs(10),
             #[cfg(windows)]
             permit: None,
-            #[cfg(any(windows, test))]
             first_report: None,
         };
         let stdin = process.child.stdin.as_ref().expect("piped stdin");
@@ -588,12 +677,12 @@ impl OverlayProcess {
                 if byte == b'\n' {
                     match serde_json::from_slice::<ClientEvent<Action>>(&self.partial) {
                         Ok(ClientEvent::Click(click)) => dispatch(click),
+                        Ok(ClientEvent::BodyMark { body_mark }) => self.body_mark = Some(body_mark),
                         Ok(ClientEvent::Dashboard {
                             dashboard_open: open,
                         }) => {
                             let now = Instant::now();
                             self.render_deadline = now + REPORT_TIMEOUT;
-                            #[cfg(any(windows, test))]
                             self.first_report.get_or_insert(now);
                             #[cfg(windows)]
                             drop(self.permit.take());

@@ -6,11 +6,16 @@ use std::ffi::OsString;
 use std::io::{self, BufReader, IsTerminal, Write};
 #[cfg(any(windows, target_os = "linux"))]
 use std::ops::ControlFlow;
+#[cfg(any(windows, target_os = "linux"))]
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 #[cfg(any(windows, target_os = "linux"))]
 use crate::{Click, Prompt, Update, desktop::Desktop, feed, panel, steamvr};
 use crate::{ClientEvent, Motion, Panel, Surface};
+
+#[cfg(any(windows, target_os = "linux"))]
+mod body;
 
 fn playback(motion: Option<Motion>, elapsed: Duration, animate: bool) -> Option<f32> {
     if !animate
@@ -130,7 +135,10 @@ pub enum Exit {
 }
 
 #[cfg(any(windows, target_os = "linux"))]
-fn live_update(quit_requested: bool, latest: Option<&Update>) -> ControlFlow<Exit, &Update> {
+fn live_update(
+    quit_requested: bool,
+    latest: Option<&Arc<Update>>,
+) -> ControlFlow<Exit, &Arc<Update>> {
     match (quit_requested, latest) {
         (true, _) => ControlFlow::Break(Exit::SteamVrQuit),
         (false, None) => ControlFlow::Break(Exit::Finished),
@@ -140,7 +148,7 @@ fn live_update(quit_requested: bool, latest: Option<&Update>) -> ControlFlow<Exi
 
 #[cfg(any(windows, target_os = "linux"))]
 fn present(
-    mut update: Update,
+    mut update: Arc<Update>,
     live: Option<feed::Subscription>,
     centered: bool,
     desktop_pid: Option<u32>,
@@ -162,6 +170,7 @@ fn present(
     };
     let mut view: Option<panel::PanelView> = None;
     let mut presentation = Presentation::default();
+    let mut body = body::Body::default();
     let mut unavailable = !overlay.has_input();
     let mut started = Instant::now();
     let mut last_input = started;
@@ -180,10 +189,14 @@ fn present(
     loop {
         let quit_requested = overlay.quit_requested();
         let now = Instant::now();
+        let mut changed = started;
         if let Some(feed) = &live {
             let next = {
                 let slot = feed.lock().expect("overlay input lock");
-                let latest = slot.as_ref().and_then(|f| f.latest(now));
+                let latest = slot.as_ref().and_then(|f| {
+                    changed = f.changed;
+                    f.latest(now)
+                });
                 let value = match live_update(quit_requested, latest) {
                     ControlFlow::Break(exit) => return Ok(exit),
                     ControlFlow::Continue(value) => value,
@@ -224,6 +237,9 @@ fn present(
             send(report)?;
         }
         let mut wake = now + Duration::from_millis(80);
+        if let Some(deadline) = body.present(&mut overlay, panel, dashboard_visible, changed)? {
+            wake = wake.min(deadline);
+        }
         if let Some(desktop) = &mut desktop {
             if presentation.mirror == MirrorState::Closed {
                 // Retry a failed ClearOverlayTexture without touching the guide.
@@ -235,7 +251,7 @@ fn present(
             if dashboard_visible || presentation.mirror != MirrorState::Closed {
                 let (mouse, scroll) = overlay.dashboard_input(window_visible);
                 if window_visible {
-                    wake = desktop.present(&mut overlay, mouse, scroll, now);
+                    wake = wake.min(desktop.present(&mut overlay, mouse, scroll, now));
                 } else if let MirrorState::HoldingUntil(until) = presentation.mirror {
                     desktop.cancel_input();
                     wake = wake.min(until);
@@ -420,7 +436,7 @@ pub fn run(args: &[OsString]) -> Result<Exit, String> {
                 revision: 1,
                 panel: example(rest)?,
             };
-            present(update, None, centered, None)
+            present(Arc::new(update), None, centered, None)
         }
         [] if !io::stdin().is_terminal() => {
             let feed = feed::subscribe(BufReader::new(io::stdin()))
@@ -450,11 +466,11 @@ mod tests {
     #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn only_steamvr_quit_stops_reconnection_even_if_the_feed_also_ended() {
-        let update = Update {
+        let update = Arc::new(Update {
             attempt: 1,
             revision: 1,
             panel: Panel::default(),
-        };
+        });
         assert_eq!(live_update(false, None), ControlFlow::Break(Exit::Finished));
         assert_eq!(
             live_update(false, Some(&update)),

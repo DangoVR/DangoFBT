@@ -1,0 +1,235 @@
+use std::ffi::{CStr, c_char, c_void};
+use std::time::{Duration, Instant};
+
+use dangofbt_domain::{Point, Vector, WorldSpace};
+use libloading::Library;
+use openvr_overlay::Overlay;
+use tracking::Tracking;
+use world::{World, WorldQuad, WorldTexture};
+
+use crate::{BodyFrame, ClientEvent, Panel, Surface};
+
+mod artwork;
+#[cfg(test)]
+mod tests;
+mod tracking;
+mod world;
+
+type GetInterface = unsafe extern "C" fn(*const c_char, *mut i32) -> *const c_void;
+
+fn openvr() -> Result<(Library, GetInterface), String> {
+    let name = if cfg!(windows) {
+        "openvr_api.dll"
+    } else {
+        "libopenvr_api.so"
+    };
+    let path = std::env::current_exe()
+        .map_err(|e| e.to_string())?
+        .with_file_name(name);
+    // SAFETY: Reuse the packaged library already initialized by Overlay::connect_as.
+    let library = unsafe { Library::new(path) }.map_err(|e| e.to_string())?;
+    // SAFETY: This is OpenVR's C entry point. The returned library outlives the tables.
+    let get = unsafe { library.get::<GetInterface>(c"VR_GetGenericInterface".to_bytes_with_nul()) }
+        .map_err(|e| e.to_string())?;
+    let get = *get;
+    Ok((library, get))
+}
+
+fn interface(get: GetInterface, version: &CStr) -> Result<*const c_void, String> {
+    let mut error = 0;
+    // SAFETY: The presentation loop owns the live session and passes a terminated table name.
+    let table = unsafe { get(version.as_ptr(), &mut error) };
+    if error != 0 || table.is_null() {
+        return Err(format!("OpenVR {version:?} unavailable ({error})"));
+    }
+    Ok(table)
+}
+
+struct Standing {
+    world: World,
+    tracking: Tracking,
+    _library: Library,
+}
+
+impl Standing {
+    fn new() -> Result<Self, String> {
+        let (library, get) = openvr()?;
+        Ok(Self {
+            world: World::new(get)?,
+            tracking: Tracking::new(get)?,
+            _library: library,
+        })
+    }
+}
+
+const MAX_AGE: Duration = Duration::from_millis(250);
+
+#[derive(Default)]
+pub(super) struct Body {
+    standing: Option<Standing>,
+    marker: Marker,
+    retry: Option<Instant>,
+    displayed: Option<Instant>,
+}
+
+fn active(panel: &Panel, dashboard: bool, age: Duration) -> Option<&BodyFrame> {
+    panel
+        .body
+        .as_ref()
+        .filter(|_| panel.surface == Surface::Idle && !dashboard && age < MAX_AGE)
+}
+
+impl Body {
+    pub(super) fn present(
+        &mut self,
+        overlay: &mut Overlay,
+        panel: &Panel,
+        dashboard: bool,
+        changed: Instant,
+    ) -> Result<Option<Instant>, String> {
+        let now = Instant::now();
+        let Some(frame) = active(panel, dashboard, now.saturating_duration_since(changed)) else {
+            self.hide();
+            return Ok(None);
+        };
+        if self.retry.is_some_and(|at| now < at) {
+            return Ok(None);
+        }
+        let standing = match &mut self.standing {
+            Some(standing) => standing,
+            None => self.standing.insert(Standing::new()?),
+        };
+        let Some(head) = standing.tracking.standing_head() else {
+            self.hide();
+            return Ok(None);
+        };
+        let deadline = changed + MAX_AGE;
+        if self.displayed != Some(changed) {
+            if let Err(error) = standing.world.submit(overlay, quads(frame, head)) {
+                eprintln!("OpenVR body overlay unavailable: {error}");
+                self.hide();
+                self.retry = Some(now + Duration::from_secs(1));
+                return Ok(None);
+            }
+            self.displayed = Some(changed);
+        }
+        if Instant::now() >= deadline {
+            self.hide();
+            return Ok(None);
+        }
+        if let Some(event) = self
+            .marker
+            .mark(frame, |hand| standing.tracking.trigger(hand))
+        {
+            super::send(&event)?;
+            overlay.pulse(frame.hand, true);
+        }
+        Ok(Some(deadline.min(now + Duration::from_millis(16))))
+    }
+
+    fn hide(&mut self) {
+        if self.displayed.take().is_some()
+            && let Some(standing) = &mut self.standing
+        {
+            standing.world.clear();
+        }
+        self.marker.released = None;
+    }
+}
+
+#[derive(Default)]
+struct Marker {
+    released: Option<usize>,
+}
+
+impl Marker {
+    fn mark(
+        &mut self,
+        frame: &BodyFrame,
+        trigger: impl FnOnce(usize) -> Option<bool>,
+    ) -> Option<ClientEvent> {
+        let armed = self.released.take() == Some(frame.hand);
+        frame.probe?;
+        frame.target?;
+        match trigger(frame.hand) {
+            Some(false) => self.released = Some(frame.hand),
+            Some(true) if armed => {
+                return Some(ClientEvent::BodyMark {
+                    body_mark: frame.sample,
+                });
+            }
+            _ => {}
+        }
+        None
+    }
+}
+
+type Position = Point<WorldSpace>;
+type Direction = Vector<WorldSpace>;
+type Transform = [[f32; 4]; 3];
+
+fn meters([x, y, z]: [i32; 3]) -> Position {
+    Position::new(x as f32 * 0.001, y as f32 * 0.001, z as f32 * 0.001)
+}
+
+fn segment([a, b]: [[i32; 3]; 2], eye: Position) -> Option<WorldQuad> {
+    let (a, b) = (meters(a), meters(b));
+    let length = a.distance(b);
+    if length < 0.001 {
+        return None;
+    }
+    let center = a.lerp(b, 0.5);
+    let x = (b - a).scale(length.recip());
+    // Rotate only about the bone axis. Both joint centers stay fixed in standing space.
+    let mut y = (eye - center).cross(x);
+    if y.length_sq() < 1e-10 {
+        let up = if x.0[1].abs() < 0.9 {
+            Direction::Y
+        } else {
+            Direction::X
+        };
+        y = up.cross(x);
+    }
+    let y = y.normalize_or_zero();
+    let z = x.cross(y);
+    let image = artwork::bone(length);
+    Some(WorldQuad {
+        transform: std::array::from_fn(|i| [x.0[i], y.0[i], z.0[i], center.0[i]]),
+        // The end dots are inset half a texture height from either edge.
+        width_m: length * image.width as f32 / (image.width - image.height) as f32,
+        image,
+    })
+}
+
+fn quads(frame: &BodyFrame, head: Transform) -> impl Iterator<Item = WorldQuad> + '_ {
+    let eye = Position::new(head[0][3], head[1][3], head[2][3]);
+    let marker = move |p, width_m, image: &'static WorldTexture| {
+        let center = meters(p);
+        let mut transform = head;
+        for (row, value) in transform.iter_mut().zip(center.0) {
+            row[3] = value;
+        }
+        WorldQuad {
+            transform,
+            width_m,
+            image,
+        }
+    };
+    let estimated = frame
+        .estimated
+        .iter()
+        .map(move |&p| marker(p, 0.027, &artwork::ESTIMATED));
+    let measured = frame
+        .measured
+        .iter()
+        .map(move |&p| marker(p, 0.027, &artwork::MEASURED));
+    frame
+        .segments
+        .iter()
+        .filter_map(move |&s| segment(s, eye))
+        .chain(estimated)
+        .chain(measured)
+        .chain(frame.target.map(|p| marker(p, 0.060, &artwork::TARGET)))
+        .chain(frame.probe.map(|p| marker(p, 0.015, &artwork::PROBE)))
+        .chain(frame.mark.map(|p| marker(p, 0.042, &artwork::MARK)))
+}

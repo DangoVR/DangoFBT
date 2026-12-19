@@ -148,6 +148,7 @@ pub enum TrackerWarmupState {
 /// Computed only in the overview. The registry in a recording checkpoint holds `None`.
 #[derive(Debug, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct MountingProjection {
+    pub position: Option<[f32; 3]>,
     /// Physical bearing of an active mount, or `None` until mounting is set.
     pub yaw_deg: Option<f32>,
     /// Bearing of a zero-yaw manual preset after the full reset.

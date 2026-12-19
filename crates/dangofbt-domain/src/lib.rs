@@ -23,10 +23,10 @@ pub use event::{
     FallbackCalibrationWindow, FallbackChainTier, FallbackFrameMeta, FallbackHandAvailability,
     FallbackHandMeta, FallbackReducedHandMeta, FusionBackend, FusionRestState, GameWrist,
     GlovePhase, IngressEvent, MAX_FALLBACK_DEP_CHANNELS, PoseFrame, ROUTE_DRIVER, ROUTE_VMC,
-    ROUTE_VRCHAT, RawSample, ResetKind, RoutingOutput, StepMotion, TrackerCalibrationEvent,
-    TrackerCalibrationKind, TrackerCalibrationOutcome, TrackerEventSource, TrackerFirmwareEvent,
-    TrackerFirmwareEventKind, TrackerHardwareMeta, TrackerPowerPhase, TrackerRestDetail,
-    TrackerRestState, TrackerStatus, TrackerUpdate, TransportOrigin,
+    ROUTE_VRCHAT, RawSample, ResetKind, RoomController, RoutingOutput, StepMotion,
+    TrackerCalibrationEvent, TrackerCalibrationKind, TrackerCalibrationOutcome, TrackerEventSource,
+    TrackerFirmwareEvent, TrackerFirmwareEventKind, TrackerHardwareMeta, TrackerPowerPhase,
+    TrackerRestDetail, TrackerRestState, TrackerStatus, TrackerUpdate, TransportOrigin,
 };
 pub use identity::{
     ChannelIndex, DongleId, EphemeralOrigin, HardwareTrackerId, ImuModelKind, LiveChannel,

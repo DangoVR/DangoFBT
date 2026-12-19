@@ -57,6 +57,66 @@ fn game_offset_edits_after_checkpoint_replay_the_same_saves_and_receipts() {
 }
 
 #[test]
+fn mount_position_checkpoint_replays_an_unchanged_measurement_without_moving_the_pose() {
+    use super::profile_controls::reply;
+
+    std::thread::Builder::new()
+        .stack_size(32 * 1024 * 1024)
+        .spawn(|| {
+            let mut core = engine();
+            let mut ring = AdmissionRing::new(16, 4);
+            let ch = channel(1, 0);
+            let bone = Bone::Hip;
+            let id = HardwareTrackerId::Udp {
+                device_mac_or_host: "private-sensor".into(),
+                sensor_index: 0,
+            };
+            admit(&mut ring, 0, open(ch, TransportOrigin::Udp));
+            admit(&mut ring, 0, registered(ch, id, Some(bone)));
+            admit(&mut ring, 0, sample(ch, 0, 0.25));
+            core.advance(ring.seal(ms(0)), &mut Collect::default());
+            let overview = core.project_overview();
+            let edit = Command::SetMountPosition {
+                tracker: overview.trackers[0].key,
+                epoch: overview.profile_epoch,
+                bone,
+                position: Some([0.01, -0.04, 0.14]),
+            };
+            let mut unmeasured = core.recording_checkpoint();
+            admit(&mut ring, 2, command(1, edit.clone()));
+            let mut live = Collect::default();
+            core.advance(ring.seal(ms(2)), &mut live);
+            let mut baseline = Collect::default();
+            unmeasured.advance(
+                SealedAdvance {
+                    horizon: ms(2),
+                    events: &[],
+                },
+                &mut baseline,
+            );
+            assert_frame_bits(live.poses.last().unwrap(), baseline.poses.last().unwrap());
+
+            let mut checkpoint = core.recording_checkpoint();
+            checkpoint.redact_recording(&mut RecordingAliases::default());
+            let config = bincode::config::standard();
+            let bytes = bincode::encode_to_vec(checkpoint, config).unwrap();
+            assert!(!bytes.windows(14).any(|window| window == b"private-sensor"));
+            let (mut restored, _) =
+                bincode::decode_from_slice::<TrackingCore, _>(&bytes, config).unwrap();
+            admit(&mut ring, 4, command(2, edit));
+            let mut replay = Collect::default();
+            restored.advance(ring.seal(ms(4)), &mut replay);
+            assert!(matches!(
+                reply(&replay, 2),
+                Ok(CommandReceipt::Unchanged { .. })
+            ));
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
 fn checkpoint_keeps_pending_profile_and_live_channels_without_private_names() {
     std::thread::Builder::new().stack_size(32 * 1024 * 1024).spawn(|| {
         let mut core = engine();

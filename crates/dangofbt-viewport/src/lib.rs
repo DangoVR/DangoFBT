@@ -42,6 +42,8 @@ pub struct TrackerMount {
     pub yaw_deg: f32,
     /// Calibrated case axes in the segment's rest frame, before mesh alignment.
     pub sensor_to_bone: Option<Rotation<SensorSpace, BoneSpace>>,
+    /// Measured case center in metres from the bone head, in bone-local axes.
+    pub position: Option<[f32; 3]>,
     pub model: ImuModelKind,
 }
 
@@ -117,7 +119,7 @@ impl StagedSkeletonPose {
                 return false;
             }
             if differs(a.output_orientation.xyzw(), b.output_orientation.xyzw())
-                || (mount.is_some_and(|m| m.sensor_to_bone.is_some())
+                || (mount.is_some_and(|m| m.sensor_to_bone.is_some() || m.position.is_some())
                     && differs(a.rotation.xyzw(), b.rotation.xyzw()))
             {
                 return false;

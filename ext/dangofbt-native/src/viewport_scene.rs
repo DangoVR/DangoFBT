@@ -1557,6 +1557,7 @@ pub(crate) mod tests {
                 yaw_deg: None,
                 yaw_offset_deg: 0.,
                 sensor_to_bone: None,
+                position: None,
             });
             assert_case_axes(overview_imu(&row).unwrap(), top, face);
             let mut tracker = ResetTracker {

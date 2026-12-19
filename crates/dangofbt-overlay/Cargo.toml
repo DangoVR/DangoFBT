@@ -8,7 +8,7 @@ license.workspace = true
 [features]
 default = ["panel"]
 panel = [
-    "dep:openvr-overlay", "dep:serde_json", "dep:dangofbt-viewport",
+    "dep:openvr-overlay", "dep:serde_json", "dep:dangofbt-viewport", "dep:dangofbt-domain", "dep:libloading",
     "dep:nsh-overlay", "dep:nsh-base", "dep:nsh-core", "dep:nsh-gpu",
     "dep:tiny-skia", "dep:image-webp", "dep:windows", "dep:openvr-desktop-mirror",
 ]
@@ -23,6 +23,8 @@ serde_json = { version = "1", optional = true }
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 openvr-overlay = { git = "https://github.com/DangoVR/vr-overlay-rs.git", tag = "v0.1.0", optional = true }
 openvr-desktop-mirror = { git = "https://github.com/DangoVR/vr-overlay-rs.git", tag = "v0.1.0", optional = true }
+dangofbt-domain = { workspace = true, optional = true }
+libloading = { version = "0.8", optional = true }
 dangofbt-viewport = { path = "../dangofbt-viewport", features = ["gpu"], optional = true }
 nsh-overlay = { git = "https://github.com/DangoVR/vr-overlay-rs.git", tag = "v0.1.0", default-features = false, optional = true }
 nsh-base = { version = "=0.10.1", default-features = false, optional = true }

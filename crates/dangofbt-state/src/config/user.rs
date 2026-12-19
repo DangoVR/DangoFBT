@@ -7,8 +7,8 @@ use dangofbt_domain::{
 
 use super::error::ConfigError;
 use super::json::{
-    bone_name, coordinates, encode_object, float, get_float, object, parse_object, read_version,
-    take_object, vector,
+    bone_name, coordinates, encode_object, float, get_float, object, parse_bone, parse_object,
+    read_version, take_object, vector,
 };
 use crate::codec::{Object, Value};
 
@@ -26,6 +26,8 @@ pub struct UserProfile {
     pub proportions: BTreeMap<String, f32>,
     pub glove: BTreeMap<Bone, GloveConfig>,
     pub game_offsets: GameOffsets,
+    /// Measured case centers in metres from each bone's head, in its local axes.
+    pub mount_positions: BTreeMap<Bone, [f32; 3]>,
 }
 
 impl Default for UserProfile {
@@ -44,6 +46,7 @@ impl UserProfile {
             proportions: proportions_at(user_height),
             glove: BTreeMap::new(),
             game_offsets: GameOffsets::default(),
+            mount_positions: BTreeMap::new(),
         }
     }
 
@@ -72,6 +75,10 @@ impl UserProfile {
         Ok(())
     }
 
+    pub fn valid_mount_position([x, y, z]: [f32; 3]) -> bool {
+        x * x + y * y + z * z <= 1.0
+    }
+
     pub fn from_json(raw: &str) -> Result<Self, ConfigError> {
         let mut fields = parse_object(raw)?;
         let raw_version = fields.get("version").and_then(Value::as_i32);
@@ -91,12 +98,23 @@ impl UserProfile {
             migrate_legacy_foot_distance(&mut explicit, user_height);
         }
         proportions.extend(explicit);
+        let mut mount_positions = BTreeMap::new();
+        for (name, value) in take_object(&mut fields, "mountPositions")? {
+            let bone =
+                parse_bone(&name).ok_or_else(|| ConfigError::schema("invalid mount bone"))?;
+            let point = coordinates(&value, ["x", "y", "z"])?;
+            if !Self::valid_mount_position(point) {
+                return Err(ConfigError::schema("invalid mount position"));
+            }
+            mount_positions.insert(bone, point);
+        }
         Ok(Self {
             version,
             user_height,
             proportions,
             glove: glove::parse(take_object(&mut fields, "glove")?)?,
             game_offsets: parse_game_offsets(take_object(&mut fields, "gameOffsets")?)?,
+            mount_positions,
         })
     }
 
@@ -113,6 +131,16 @@ impl UserProfile {
         ]);
         if !self.glove.is_empty() {
             fields.insert("glove".to_owned(), glove::encode(&self.glove)?);
+        }
+        if !self.mount_positions.is_empty() {
+            let mut points = Object::new();
+            for (&bone, &point) in &self.mount_positions {
+                if !Self::valid_mount_position(point) {
+                    return Err(ConfigError::schema("invalid mount position"));
+                }
+                points.insert(bone_name(bone).to_owned(), vector(["x", "y", "z"], point)?);
+            }
+            fields.insert("mountPositions".to_owned(), Value::Object(points));
         }
         if self.game_offsets != GameOffsets::default() {
             if !self.game_offsets.is_valid() {
@@ -151,6 +179,7 @@ impl UserProfile {
         if imported.game_offsets != GameOffsets::default() && imported.game_offsets.is_valid() {
             self.game_offsets = imported.game_offsets;
         }
+        self.mount_positions.extend(&imported.mount_positions);
         self.glove.extend(
             imported
                 .glove

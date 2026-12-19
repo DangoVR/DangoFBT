@@ -1,5 +1,7 @@
 mod actions;
 mod app;
+#[cfg(any(windows, target_os = "linux"))]
+mod body;
 mod display;
 mod notifications;
 #[cfg(any(windows, target_os = "linux"))]

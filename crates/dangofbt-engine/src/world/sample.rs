@@ -1555,13 +1555,14 @@ impl World {
                     .assigned_bone
                     .and_then(|b| input.bone_offsets.get(&b).copied());
                 if let Some(bone) = row.assigned_bone
-                    && input.position.is_none()
-                    && !is_output_transport(input.origin)
+                    && input.is_mountable_imu()
                 {
+                    let position = self.profiles.user.mount_positions.get(&bone).copied();
                     let active = self.trackers.has_active_mounting(row.key);
                     let cal = input.calibration;
                     row.mounting = Some(if state.needs_full_reset {
                         MountingProjection {
+                            position,
                             yaw_deg: active.then(|| cal.mounting_yaw_deg()).flatten(),
                             yaw_offset_deg: 0.0,
                             sensor_to_bone: None,
@@ -1572,6 +1573,7 @@ impl World {
                             ..cal
                         };
                         MountingProjection {
+                            position,
                             yaw_deg: active.then(|| cal.mounting_bearing_deg(bone)).flatten(),
                             yaw_offset_deg: manual_zero.mounting_bearing_deg(bone).unwrap_or(0.0),
                             sensor_to_bone: Some(cal.bone_to_sensor_basis().inverse().into_space()),
