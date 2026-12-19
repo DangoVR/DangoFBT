@@ -2,7 +2,7 @@ use super::*;
 use crate::{StepEvent, StepGap};
 use dangofbt_domain::{
     FusionBackend, FusionRestState, Point, TrackerEventSource, TrackerFirmwareEvent,
-    TrackerFirmwareEventKind, TrackerKey, TrackerRestDetail, TrackerRestState,
+    TrackerFirmwareEventKind, TrackerKey, TrackerPowerPhase, TrackerRestDetail, TrackerRestState,
 };
 use dangofbt_solver::{ResetLifecycle, StepIssue, StepMotion, StepMountingStatus};
 use dangofbt_state::{DevicesConfig, GlobalConfig, PersistentSnapshot, UserProfile};
@@ -1617,6 +1617,60 @@ fn stale_quaternion_cannot_be_reused_by_acceleration_only_packets() {
 }
 
 #[test]
+fn full_reset_centers_a_quiet_hid_chest_after_a_delayed_wake() {
+    let mut rig = Rig::new(0.4, 0.0, 0.2);
+    let wake = |t| firmware(t, TrackerFirmwareEventKind::Power(TrackerPowerPhase::Wake));
+    let tilted = Basis::from_euler_yxz(1.1, -0.7, 1.4);
+    let chest = |t, q| input(channel(2, 0), t, t, Some(q), None, None);
+    rig.advance(3, [command(40, Command::CancelStepMounting)]);
+    rig.advance(100, [rest(100, TrackerRestState::Rest)]);
+    rig.advance(1100, [wake(1100)]);
+    for t in [1200, 2200, 3200] {
+        rig.advance(t, [chest(t, tilted)]);
+    }
+
+    let attitude = |rig: &Rig| {
+        let overview = rig.core.project_overview();
+        let row = overview
+            .trackers
+            .iter()
+            .find(|r| r.key == rig.chest)
+            .unwrap();
+        let q = Basis::try_from_xyzw(row.rotation_xyzw.unwrap()).unwrap();
+        (
+            q,
+            row.raw_rotation_deg.unwrap(),
+            row.firmware_state.tracker_rest,
+        )
+    };
+    let (before, raw, rest_state) = attitude(&rig);
+    assert_eq!(rest_state.unwrap().0, TrackerRestState::Rest);
+    assert!(before.angle_between(Basis::IDENTITY) > 0.5);
+    for (t, event) in [
+        (4000, command(41, Command::Reset(ResetKind::Full))),
+        (4200, chest(4200, tilted)),
+    ] {
+        rig.advance(t, [event]);
+        let (q, observed, _) = attitude(&rig);
+        assert!(q.angle_between(Basis::IDENTITY) < 0.01, "{t}: {q:?}");
+        assert_eq!(observed, raw);
+    }
+    assert!(!rig.core.calibration_status().step_mounting_needs_full);
+
+    rig.advance(6500, []);
+    let moved = Basis::from_euler_yxz(-0.8, 0.3, -0.5);
+    rig.advance(6600, [chest(6600, moved)]);
+    rig.advance(6700, [wake(6700)]);
+    let (recovered, moved_raw, rest_state) = attitude(&rig);
+    assert!(rest_state.is_none());
+    assert!(recovered.angle_between(Basis::IDENTITY) > 0.5);
+    rig.advance(7300, [command(42, Command::Reset(ResetKind::Full))]);
+    let (centered, observed, _) = attitude(&rig);
+    assert!(centered.angle_between(Basis::IDENTITY) < 0.01);
+    assert_eq!(observed, moved_raw);
+}
+
+#[test]
 fn full_reset_centers_quiet_feet_between_hid_reports() {
     let mut rig = Rig::new(0.4, 0.0, 0.2);
     let left = channel(2, 0);
@@ -1657,19 +1711,20 @@ fn full_reset_centers_quiet_feet_between_hid_reports() {
             assign(42, right_key, Bone::RightFoot),
         ],
     );
-    let feet = |t| {
+    let initial = [45.0, -8.0];
+    let feet = |t, [l, r]: [f32; 2]| {
         [
-            sample(left, t, 45.0_f32.to_radians()),
-            sample(right, t, -8.0_f32.to_radians()),
+            sample(left, t, l.to_radians()),
+            sample(right, t, r.to_radians()),
         ]
     };
     for t in [400, 480, 560] {
-        rig.advance(t, feet(t));
+        rig.advance(t, feet(t, initial));
     }
     rig.advance(600, [rest(600, TrackerRestState::Rest)]);
-    let foot_state = |rig: &Rig, centered: bool| {
+    let foot_state = |rig: &Rig, [l, r]: [f32; 2], centered: bool| {
         let overview = rig.core.project_overview();
-        [(Bone::LeftFoot, 45.0_f32), (Bone::RightFoot, -8.0)].map(|(bone, raw)| {
+        [(Bone::LeftFoot, l), (Bone::RightFoot, r)].map(|(bone, raw)| {
             let row = overview
                 .trackers
                 .iter()
@@ -1684,7 +1739,7 @@ fn full_reset_centers_quiet_feet_between_hid_reports() {
             row.mounting_orientation
         })
     };
-    let mounting = foot_state(&rig, false);
+    let mounting = foot_state(&rig, initial, false);
     for (ticket, t) in [(43, 840), (44, 920)] {
         let out = rig.advance(
             t,
@@ -1700,21 +1755,16 @@ fn full_reset_centers_quiet_feet_between_hid_reports() {
                 "{bone:?}: {q:?}"
             );
         }
-        assert_eq!(foot_state(&rig, true), mounting);
+        assert_eq!(foot_state(&rig, initial, true), mounting);
     }
-    rig.advance(1000, feet(1000));
-    assert_eq!(foot_state(&rig, true), mounting);
+    rig.advance(1000, feet(1000, initial));
+    assert_eq!(foot_state(&rig, initial, true), mounting);
 
     rig.advance(1300, [rest(1300, TrackerRestState::NotRest)]);
-    for t in [1400, 1480, 1560] {
-        rig.advance(
-            t,
-            [
-                sample(left, t, 0.0),
-                sample(right, t, (t - 1400) as f32 * 0.005),
-            ],
-        );
-    }
+    let moved = [0.0, 46.0];
+    rig.advance(1400, feet(1400, [0.0, 0.0]));
+    rig.advance(1480, feet(1480, [0.0, 23.0]));
+    rig.advance(1560, feet(1560, moved));
     rig.advance(
         1840,
         [
@@ -1722,21 +1772,51 @@ fn full_reset_centers_quiet_feet_between_hid_reports() {
             command(45, Command::Reset(ResetKind::Full)),
         ],
     );
-    rig.advance(1900, feet(1900));
-    assert_eq!(foot_state(&rig, true), mounting);
+    assert_eq!(foot_state(&rig, moved, true), mounting);
+    rig.advance(1900, feet(1900, moved));
+    assert_eq!(foot_state(&rig, moved, true), mounting);
 
-    for t in [2300, 2380, 2460] {
-        rig.advance(t, [sample(right, t, 0.3)]);
-    }
+    rig.advance(2300, feet(2300, initial));
     rig.advance(
-        4000,
+        3700,
         [
-            rig.head(4000, 0.0),
+            rest(3700, TrackerRestState::Rest),
+            firmware(
+                3700,
+                TrackerFirmwareEventKind::FusionRest {
+                    state: FusionRestState::NotRestDetected,
+                    backend: FusionBackend::Vqf,
+                },
+            ),
+            input(
+                left,
+                3700,
+                3700,
+                None,
+                Some(Vector::new(4.0, 9.81, 0.0)),
+                None,
+            ),
+        ],
+    );
+    rig.advance(
+        3800,
+        [
+            rig.head(3800, 0.0),
             command(46, Command::Reset(ResetKind::Full)),
         ],
     );
-    rig.advance(4100, feet(4100));
-    assert_eq!(foot_state(&rig, true), mounting);
+    assert_eq!(foot_state(&rig, initial, true), mounting);
+
+    rig.advance(4100, feet(4100, moved));
+    rig.advance(
+        5601,
+        [
+            rig.head(5601, 0.0),
+            command(47, Command::Reset(ResetKind::Full)),
+        ],
+    );
+    rig.advance(5700, feet(5700, initial));
+    assert_eq!(foot_state(&rig, initial, true), mounting);
 }
 
 #[test]

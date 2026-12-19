@@ -452,17 +452,20 @@ impl World {
             let Some(input) = self.inputs.get(&row.key) else {
                 continue;
             };
-            let Some((_, mut raw)) = input.raw else {
+            let Some((stamp, mut raw)) = input.raw else {
                 continue;
             };
-            if row.assigned_bone.is_none() || row.status.active().is_none() || row.fallback_active {
+            let Some(bone) = row.assigned_bone else {
+                continue;
+            };
+            if row.status.active().is_none() || row.fallback_active {
                 continue;
             }
-            let is_hmd = row.assigned_bone == Some(Bone::Head) && input.position.is_some();
+            let is_hmd = bone == Bone::Head && input.position.is_some();
+            let mut step_id = Some(tracker_key_id(row.key));
             if let Some(targets) = targets
                 && !is_hmd
-                && row.assigned_bone.and_then(|bone| targets[bone.index()])
-                    != Some(tracker_key_id(row.key))
+                && targets[bone.index()] != step_id
             {
                 continue;
             }
@@ -476,29 +479,28 @@ impl World {
                 continue;
             }
             if matches!(kind, ResetKind::Full | ResetKind::MountingStep) {
-                let eligible = self.reset_rotation_available(row, input, at, request)
-                    || (request.is_none()
-                        && input.position.is_none()
-                        && row.assigned_bone.is_some_and(|bone| {
-                            self.calibration
-                                .resets
-                                .step_mounting
-                                .accepts_held_pose(bone, at)
-                        }));
+                use super::super::step_mounting;
                 if row.status != super::super::OK
-                    || !eligible
-                    || (input.position.is_some()
-                        && !super::super::step_mounting::fresh_position(input, at))
+                    || (input.position.is_some() && !step_mounting::fresh_position(input, at))
                 {
                     continue;
                 }
                 if matches!(kind, ResetKind::Full) {
-                    raw = super::super::step_mounting::neutral_raw(input, at).unwrap_or(raw);
+                    if step_mounting::fresh_rotation(input, at) {
+                        raw = step_mounting::neutral_raw(input, at).unwrap_or(raw);
+                    } else if !step_mounting::held_hid_rotation(input, bone, at) {
+                        continue;
+                    } else if !step_mounting::held_step_baseline(row, input, stamp) {
+                        // A moving tracker can recenter without seeding Step Mounting.
+                        step_id = None;
+                    }
+                } else if !self.step_rotation_available(row, input, at, request) {
+                    continue;
                 }
             }
             self.calibration.reset_keys.push(row.key);
             self.calibration.reset_scratch.push(ResetTracker {
-                tracker_id: Some(tracker_key_id(row.key)),
+                tracker_id: step_id,
                 bone: row.assigned_bone,
                 raw,
                 position: input.position.map(|(_, position)| position),

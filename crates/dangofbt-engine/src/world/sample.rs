@@ -241,6 +241,15 @@ impl World {
                 .telemetry_mut(key)
                 .expect("status-updated tracker");
             input.clear_firmware_notices(telemetry.firmware_state);
+            // Power(Wake) can arrive after the first rest report of the new session.
+            if matches!(
+                status,
+                TrackerStatus::Active(ActiveStatus::Sleeping | ActiveStatus::TimedOut)
+            ) {
+                input.firmware_rest = None;
+                telemetry.firmware_state.tracker_rest = None;
+                telemetry.firmware_state.fusion_rest = None;
+            }
             if !now_present {
                 input.last_firmware_calibration = None;
                 input.clear_last_sent();

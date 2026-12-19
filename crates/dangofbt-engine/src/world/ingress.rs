@@ -638,7 +638,6 @@ impl World {
                         if let Some(input) = self.inputs.get_mut(&key) {
                             input.wom_deadline = None;
                             input.heading_gap_pending = true;
-                            input.firmware_rest = None;
                         }
                         if let Some(bone) = assigned_bone {
                             self.heading.on_continuity_gap(bone);
