@@ -1819,7 +1819,7 @@ fn check_short_stride_revision(quick: bool) {
             .iter()
             .find(|row| row.key == chest_key)
             .unwrap();
-        let sensor_yaw = row.mounting_yaw_deg.unwrap();
+        let sensor_yaw = row.mounting_yaw_deg().unwrap();
         assert!(
             (sensor_yaw + 0.6_f32.to_degrees()).abs() < 1.0,
             "{sensor_yaw}"

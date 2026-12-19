@@ -479,7 +479,11 @@ fn enhanced_step_applies_correct_direction_with_noise_split_events_and_body_leng
             recording.algorithm,
             dangofbt_solver::StepMountingAlgorithm::Enhanced
         );
-        assert_eq!(recording.applied_yaw_deg, status.step_applied_yaw_deg);
+        let alignment = recording.applied_yaw_deg[Bone::UpperChest.index()].unwrap();
+        assert!(
+            alignment.abs() < 2.0,
+            "unexpected saved twist: {alignment}°"
+        );
         assert_eq!(recording.progress, status.step_progress);
         let mut previous = None;
         for event in &recording.events {
@@ -518,6 +522,65 @@ fn enhanced_step_applies_correct_direction_with_noise_split_events_and_body_leng
 }
 
 #[test]
+fn inverted_chest_shows_front_while_step_recording_keeps_the_applied_twist() {
+    let mut rig = Rig::new(0.0, 0.0, 0.2);
+    let sensor = Basis::from_axis_angle(Vector::X, std::f32::consts::PI);
+    let chest = |t, acceleration: f32| {
+        input(
+            channel(2, 0),
+            t,
+            t,
+            Some(sensor),
+            Some(
+                sensor
+                    .inverse()
+                    .rotate_vector(Vector::new(0.0, 9.81, -acceleration)),
+            ),
+            None,
+        )
+    };
+    rig.advance(
+        3,
+        [
+            command(5, Command::CancelStepMounting),
+            rig.head(3, 0.0),
+            chest(3, 0.0),
+            command(6, Command::Reset(ResetKind::Full)),
+        ],
+    );
+    let canceled = rig.core.take_step_recording().unwrap();
+    assert_eq!(canceled.status, StepMountingStatus::None);
+    rig.advance(4, [command(7, Command::Reset(ResetKind::MountingStep))]);
+    for t in (20..=10_000).step_by(20) {
+        let (s, a) = smooth_step((t as f32 - 1500.0) / 1000.0);
+        rig.advance(t, [rig.head(t, s), chest(t, a)]);
+        if rig.core.calibration_status().step_mounting_lifecycle != ResetLifecycle::Running {
+            break;
+        }
+    }
+    let status = rig.core.calibration_status();
+    let i = Bone::UpperChest.index();
+    assert_eq!(status.step_progress.bones[i], Some(StepIssue::Applied));
+    let overview = rig.core.project_overview();
+    let row = overview
+        .trackers
+        .iter()
+        .find(|r| r.key == rig.chest)
+        .unwrap();
+    let mount = row.mounting.unwrap();
+    assert!(mount.yaw_deg.unwrap().abs() > 178.0);
+    assert_eq!(status.step_applied_yaw_deg[i], mount.yaw_deg);
+    assert!(mount.yaw_offset_deg.abs() > 179.99);
+    let case = mount.sensor_to_bone.unwrap();
+    assert!(case.rotate_vector(Vector::Y).0[1] < -0.999);
+    assert!(case.rotate_vector(Vector::Z).0[2] < -0.999);
+    let saved = Basis::try_from_xyzw(rig.mounting().unwrap()).unwrap();
+    assert!(saved.angle_between(Basis::IDENTITY).to_degrees() < 2.0);
+    let log = rig.core.take_step_recording().unwrap();
+    assert!(log.applied_yaw_deg[i].unwrap().abs() < 2.0);
+}
+
+#[test]
 fn step_mounting_angle_uses_final_alignment_without_saving() {
     let mut rig = Rig::new(0.65, 0.8, 0.2);
     let initial = rig.core.project_overview();
@@ -526,13 +589,13 @@ fn step_mounting_angle_uses_final_alignment_without_saving() {
         .iter()
         .find(|row| row.key == rig.chest)
         .unwrap();
-    assert!((chest.mounting_yaw_deg.unwrap() - 0.65_f32.to_degrees()).abs() < 0.001);
+    assert!((chest.mounting_yaw_deg().unwrap() - 0.65_f32.to_degrees()).abs() < 0.001);
     assert!(
         initial
             .trackers
             .iter()
             .filter(|row| row.key != rig.chest)
-            .all(|row| row.mounting_yaw_deg.is_none())
+            .all(|row| row.mounting_yaw_deg().is_none())
     );
     rig.core.register_settings_profile(
         "no-save".into(),
@@ -569,7 +632,7 @@ fn step_mounting_angle_uses_final_alignment_without_saving() {
         .find(|row| row.key == rig.chest)
         .unwrap();
     assert!(applied.row_revision > before);
-    assert!(applied.mounting_yaw_deg.unwrap().abs() < 2.0);
+    assert!(applied.mounting_yaw_deg().unwrap().abs() < 2.0);
 }
 
 #[test]

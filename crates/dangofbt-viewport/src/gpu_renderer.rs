@@ -1730,6 +1730,7 @@ mod tests {
             };
             pose.mounts[bone.index()] = Some(crate::TrackerMount {
                 yaw_deg: yaw,
+                sensor_to_bone: None,
                 model,
             });
         }
@@ -1741,9 +1742,25 @@ mod tests {
         let mut camera = OrbitCamera::default();
         let mut frame = RgbaFrame::default();
         camera.on_pinch(0.9);
-        for view in ["home", "reverse", "instep", "lying"] {
+        for view in ["home", "reverse", "calibrated", "instep", "lying"] {
             if export.is_none() && matches!(view, "reverse" | "lying") {
                 continue;
+            }
+            if view == "calibrated" {
+                use std::f32::consts::{FRAC_PI_2, PI};
+
+                for (bone, roll) in [(UpperChest, PI), (LeftUpperLeg, FRAC_PI_2)] {
+                    let mount = pose.mounts[bone.index()].as_mut().unwrap();
+                    mount.sensor_to_bone = Some(dangofbt_domain::Rotation::from_euler_yxz(
+                        0.0,
+                        -mount.yaw_deg.to_radians(),
+                        roll,
+                    ));
+                }
+                camera = OrbitCamera::new_guide(crate::camera::GuideView::Front);
+                camera.on_pan(0.0, 0.08, 1.0);
+                camera.on_orbit(-0.045, -0.015, 1.0);
+                camera.on_pinch(1.5);
             }
             if view == "instep" {
                 pose.mounts[RightFoot.index()].as_mut().unwrap().yaw_deg = 0.0;
@@ -1764,6 +1781,7 @@ mod tests {
                         let [x, y, z] = point.0;
                         point.0 = [x, 0.8 - z, y - 0.8];
                     }
+                    state.rotation = turn * state.rotation;
                     state.output_orientation = turn * state.output_orientation;
                 }
                 camera = OrbitCamera::default();
@@ -1815,6 +1833,7 @@ mod tests {
 
         pose.mounts.fill(Some(crate::TrackerMount {
             yaw_deg: 45.0,
+            sensor_to_bone: None,
             model: ImuModelKind::Generic,
         }));
         let capacity = renderer.scene.line_bytes.capacity();

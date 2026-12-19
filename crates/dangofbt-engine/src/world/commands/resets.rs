@@ -579,16 +579,19 @@ impl World {
             {
                 modified_mounting_bones |= 1u64 << bone.index();
             }
-            if matches!(kind, Some(ResetKind::Full)) && is_physical_imu {
+            let full_imu = matches!(kind, Some(ResetKind::Full)) && is_physical_imu;
+            if full_imu {
                 full_reset_physical_keys.push(key);
             }
-            if let Some((rate, stability)) = drift_update
+            // A full reset changes the case axes even if the solved pose stays at rest.
+            if (drift_update.is_some() || full_imu)
                 && let Some(telemetry) = self.trackers.telemetry_mut(key)
             {
-                let rev = self.revisions.advance_telemetry();
-                *telemetry.drift_rate_deg_per_min = rate;
-                *telemetry.drift_stability_deg_per_min = stability;
-                *telemetry.row_revision = rev;
+                if let Some((rate, stability)) = drift_update {
+                    *telemetry.drift_rate_deg_per_min = rate;
+                    *telemetry.drift_stability_deg_per_min = stability;
+                }
+                *telemetry.row_revision = self.revisions.advance_telemetry();
             }
             if mounting_invalidated {
                 self.invalidate_continuous_calibration_mounting(key, !reset.mounting_applied);

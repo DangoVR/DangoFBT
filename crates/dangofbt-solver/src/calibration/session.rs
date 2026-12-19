@@ -8,6 +8,7 @@ const ACTIONS: [StepMotion; 4] = [
 ];
 const HEAD_FRESH: Duration = Duration::from_millis(200);
 const STAND_TIME: Duration = Duration::from_millis(260);
+const MAX_BEND_RISE_METRES: f32 = 0.06;
 const PREPARE_SECONDS: u8 = 2;
 
 impl StepMounting {
@@ -254,6 +255,12 @@ impl StepMounting {
                 });
             }
         }
+        if self.progress.motion == StepMotion::Bend
+            && let [_, peak] = self.head_samples.as_mut_slice()
+            && position.0[1] > peak.position.0[1]
+        {
+            *peak = sample;
+        }
         if self.supplementing() || self.progress.prepare_seconds > 0 || at < self.phase_started {
             return;
         }
@@ -371,6 +378,11 @@ impl StepMounting {
                 self.phase_started = at;
                 if !self.supplementing() {
                     self.recording_started = Some(at);
+                } else if self.progress.motion == StepMotion::Bend
+                    && let Some(start) = self.last_head
+                {
+                    // Only the cue height and highest point are needed to detect a reversed squat.
+                    self.head_samples.extend([start, start]);
                 }
                 for m in &mut self.movement {
                     m.begin_action(at);
@@ -578,6 +590,7 @@ impl StepMounting {
         self.progress.retry = retry;
         self.progress.prepare_seconds = PREPARE_SECONDS;
         self.phase_started = at;
+        self.head_samples.clear();
         for m in &mut self.movement {
             m.clear_segment();
         }
@@ -689,6 +702,10 @@ impl StepMounting {
             }
         }
 
+        // A rise and return to a crouch passes IMU closure with both leg axes reversed.
+        let invalid_bend = motion == StepMotion::Bend
+            && !matches!(self.head_samples.as_slice(), [start, peak]
+                if peak.position.0[1] - start.position.0[1] <= MAX_BEND_RISE_METRES);
         let mut repeat = false;
         let mut accepted_motion = false;
         for bone in Bone::ALL {
@@ -699,6 +716,9 @@ impl StepMounting {
             let m = &self.movement[i];
             let estimate = if m.gap || !m.pose_available(at) {
                 Err(StepIssue::Gap)
+            } else if invalid_bend {
+                self.estimates[i] = StepEstimate::Empty;
+                Err(StepIssue::Inconsistent)
             } else {
                 let fit = functional::fit_axis(
                     &m.poses,
@@ -916,7 +936,7 @@ impl StepMounting {
         }
     }
 
-    /// The total alignment at write time, not the incremental fit or a later manual edit.
+    /// The physical bearing at write time, not the incremental fit or a later manual edit.
     #[must_use]
     pub const fn applied_yaw_deg(&self) -> &[Option<f32>; BONE_COUNT] {
         &self.applied_yaw_deg

@@ -2532,6 +2532,67 @@ mod tests {
     }
 
     #[test]
+    fn guided_bend_retry_requires_an_upright_start() {
+        use Bone::{LeftLowerLeg, RightUpperLeg};
+        for upright_retry in [false, true] {
+            let mut step = StepMounting::default();
+            step.start_with_trackers(
+                at(0),
+                StepMountingAlgorithm::Enhanced,
+                [(LeftLowerLeg, 1), (RightUpperLeg, 2)],
+            );
+            let mut starts = [None; 2];
+            for ms in (0..=24_000).step_by(20) {
+                let (z, _) = smooth_step_kinematics(ms as f32 * 0.001 - 0.7, 1.0, -0.6);
+                let p = step.progress();
+                let mut squat = 0.0;
+                if p.motion == StepMotion::Bend {
+                    let elapsed = ms - *starts[usize::from(p.retry)].get_or_insert(ms);
+                    let t = elapsed as f32 * 0.001;
+                    let pulse = (std::f32::consts::PI * ((t - 2.4) / 1.6).clamp(0.0, 1.0)).sin();
+                    squat = if p.retry == 0 {
+                        // Stay down through timeout, then stand either before or after the retry cue.
+                        ((t - 2.4) / 0.8).clamp(0.0, 1.0)
+                    } else if upright_retry {
+                        (1.0 - t).max(0.0) + pulse
+                    } else {
+                        1.0 - pulse
+                    };
+                }
+                step.observe_head_pose(
+                    at(ms),
+                    Point::new(0.0, 1.637 - 0.17 * squat, z),
+                    Rotation::IDENTITY,
+                );
+                step.observe_tracker_pose(1, at(ms), flexion(0.3, -0.32 * squat));
+                step.observe_tracker_pose(2, at(ms), flexion(-0.7, 0.45 * squat));
+                step.advance(at(ms));
+                if !step.measuring() {
+                    break;
+                }
+            }
+            assert!(starts[1].is_some());
+            for (bone, yaw) in [(LeftLowerLeg, 0.3), (RightUpperLeg, -0.7)] {
+                if upright_retry {
+                    assert!(
+                        step.result(bone)
+                            .unwrap()
+                            .heading_alignment
+                            .angle_between(crate::yaw_rotation(yaw))
+                            < 0.01
+                    );
+                } else {
+                    assert_eq!(
+                        step.progress().bones[bone.index()],
+                        Some(StepIssue::Inconsistent)
+                    );
+                    assert!(step.result(bone).is_none());
+                }
+            }
+        }
+    }
+
+    #[test]
     fn bend_retries_the_weak_side_once_without_accepting_transition_motion() {
         use Bone::{LeftLowerLeg, RightLowerLeg};
         for recover in [false, true] {

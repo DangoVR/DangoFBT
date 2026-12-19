@@ -445,12 +445,14 @@ type Mounts = [Option<TrackerMount>; BONE_COUNT];
 fn tracker_mounts(trackers: &[TrackerSummary]) -> Mounts {
     let mut mounts = [None; BONE_COUNT];
     for row in trackers {
-        if let (Some(bone), Some(yaw_deg)) = (row.assigned_bone, row.mounting_yaw_deg)
+        if let (Some(bone), Some(mount)) = (row.assigned_bone, row.mounting)
+            && let Some(yaw_deg) = mount.yaw_deg
             && row.status.active() == Some(dangofbt_domain::ActiveStatus::Ok)
             && !row.fallback_active
         {
             mounts[bone.index()] = Some(TrackerMount {
                 yaw_deg,
+                sensor_to_bone: mount.sensor_to_bone,
                 model: row.model_kind(),
             });
         }
@@ -652,7 +654,11 @@ mod tests {
         let mut row = registry.remove(key).unwrap();
         row.assigned_bone = Some(Bone::LeftLowerLeg);
         row.status = TrackerStatus::Active(ActiveStatus::Ok);
-        row.mounting_yaw_deg = Some(90.0);
+        row.mounting = Some(dangofbt_state::MountingProjection {
+            yaw_deg: Some(90.0),
+            yaw_offset_deg: 0.0,
+            sensor_to_bone: None,
+        });
         let mounts = |row: &TrackerSummary| tracker_mounts(std::slice::from_ref(row));
         let mut staged = None;
         let frame = pose(1);
@@ -662,7 +668,10 @@ mod tests {
         assert!(!update(None, &row));
         assert!(update(Some(&frame), &row));
         assert!(!update(Some(&frame), &row));
-        row.mounting_yaw_deg = Some(0.0);
+        row.mounting.as_mut().unwrap().yaw_deg = Some(0.0);
+        assert!(update(Some(&frame), &row));
+        let inverted = dangofbt_domain::Rotation::try_from_xyzw([0.0, 0.0, 1.0, 0.0]).unwrap();
+        row.mounting.as_mut().unwrap().sensor_to_bone = Some(inverted);
         assert!(update(Some(&frame), &row));
         let hardware = |board_type, mcu_type| {
             Some(Arc::new(TrackerHardwareMeta {
@@ -692,6 +701,7 @@ mod tests {
         let mut expected = [None; BONE_COUNT];
         expected[Bone::RightLowerLeg.index()] = Some(TrackerMount {
             yaw_deg: 0.0,
+            sensor_to_bone: Some(inverted),
             model: ImuModelKind::Hid,
         });
         assert_eq!(staged.as_ref().unwrap().mounts, expected);
@@ -709,7 +719,7 @@ mod tests {
         ));
         assert_eq!(staged.unwrap().mounts, [None; BONE_COUNT]);
         row.status = TrackerStatus::Active(ActiveStatus::Ok);
-        row.mounting_yaw_deg = None;
+        row.mounting.as_mut().unwrap().yaw_deg = None;
         assert_eq!(mounts(&row), [None; BONE_COUNT]);
     }
 

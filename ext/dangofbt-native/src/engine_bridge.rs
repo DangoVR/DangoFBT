@@ -203,7 +203,7 @@ fn has_background_change(snapshot: &OverviewSnapshot, previous: &OverviewSnapsho
                     || a.status != b.status
                     || a.identity != b.identity
                     || a.assigned_bone != b.assigned_bone
-                    || a.mounting_yaw_deg != b.mounting_yaw_deg
+                    || a.mounting != b.mounting
                     || a.mounting_fixed != b.mounting_fixed
             })
 }
@@ -668,7 +668,7 @@ mod tests {
             total_packets_lost: None,
             continuous_calibration_yaw_deg: None,
             continuous_calibration_sigma_deg: None,
-            mounting_yaw_deg: None,
+            mounting: None,
             mounting_orientation: None,
             mounting_reset_orientation: None,
             last_mounting_method: Default::default(),

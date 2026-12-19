@@ -451,6 +451,7 @@ mod tests {
         let hip = dangofbt_domain::Bone::Hip.index();
         pose.mounts[hip] = Some(crate::TrackerMount {
             yaw_deg: -90.0,
+            sensor_to_bone: None,
             model: crate::ImuModelKind::Hid,
         });
         let mut wire = render_skeleton_preview_rgba(&pose, &camera, target);

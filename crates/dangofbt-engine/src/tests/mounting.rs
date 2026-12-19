@@ -101,7 +101,7 @@ fn assignment_and_mounting_persist_without_accepting_stale_profile_epoch() {
     restored.advance(ring.seal(ms(2)), &mut out);
     let row = &restored.project_overview().trackers[0];
     assert!(row.mounting_fixed);
-    assert!((row.mounting_yaw_deg.unwrap() - 0.8_f32.to_degrees()).abs() < 0.001);
+    assert!((row.mounting_yaw_deg().unwrap() - 0.8_f32.to_degrees()).abs() < 0.001);
     admit(
         &mut ring,
         3,
@@ -245,7 +245,7 @@ fn mounting_angle_updates_without_samples_and_expires_on_clear_or_reassignment()
     admit(&mut ring, 0, registered(ch, id, None));
     core.advance(ring.seal(ms(0)), &mut out);
     let initial = &core.project_overview().trackers[0];
-    assert_eq!(initial.mounting_yaw_deg, None);
+    assert_eq!(initial.mounting_yaw_deg(), None);
     let tracker = initial.key;
     let mut revision = initial.row_revision;
     let mut apply = |at, cmd, expected: Option<f32>| {
@@ -255,8 +255,8 @@ fn mounting_angle_updates_without_samples_and_expires_on_clear_or_reassignment()
         assert!(row.row_revision > revision);
         revision = row.row_revision;
         match expected {
-            Some(deg) => assert!((row.mounting_yaw_deg.unwrap() - deg).abs() < 0.001),
-            None => assert_eq!(row.mounting_yaw_deg, None),
+            Some(deg) => assert!((row.mounting_yaw_deg().unwrap() - deg).abs() < 0.001),
+            None => assert_eq!(row.mounting_yaw_deg(), None),
         }
     };
     let manual = |deg: f32| Command::ManualMounting {
@@ -302,7 +302,7 @@ fn mounting_angle_updates_without_samples_and_expires_on_clear_or_reassignment()
     );
     core.advance(ring.seal(ms(8)), &mut out);
     let positional = &core.project_overview().trackers[0];
-    assert_eq!(positional.mounting_yaw_deg, None);
+    assert_eq!(positional.mounting_yaw_deg(), None);
     assert!(positional.row_revision > revision);
 }
 
@@ -781,7 +781,7 @@ fn fixed_foot_keeps_manual_mounting_across_mixed_resets() {
         .find(|row| row.key == foot_key)
         .unwrap();
     assert!(foot.mounting_fixed);
-    assert!((foot.mounting_yaw_deg.unwrap() - 37.0).abs() < 0.001);
+    assert!((foot.mounting_yaw_deg().unwrap() - 37.0).abs() < 0.001);
 }
 
 #[test]
@@ -1381,8 +1381,8 @@ fn save_mounting_reset_persists_per_tracker_id_across_restart() {
         .iter()
         .find(|row| row.key == hip_key)
         .unwrap();
-    assert!((same_row.mounting_yaw_deg.unwrap() - hip.mounting_yaw_deg.unwrap()).abs() < 0.001);
-    assert_eq!(other_row.mounting_yaw_deg, None);
+    assert!((same_row.mounting_yaw_deg().unwrap() - hip.mounting_yaw_deg().unwrap()).abs() < 0.001);
+    assert_eq!(other_row.mounting_yaw_deg(), None);
     assert_ne!(saved_rot, [0.0, 0.0, 0.0, 1.0]);
     assert_ne!(
         same_row.rotation_deg, other_row.rotation_deg,

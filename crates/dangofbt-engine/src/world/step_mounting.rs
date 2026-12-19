@@ -392,7 +392,17 @@ impl World {
         if self.calibration.resets.lifecycle() != ResetLifecycle::Running
             && let Some(mut recording) = recorder.current.take()
         {
-            recording.applied_yaw_deg = *step.applied_yaw_deg();
+            // step-v1 records the applied alignment, not the case bearing shown in the UI.
+            if self.calibration.resets.lifecycle() == ResetLifecycle::Done {
+                for reset in &self.calibration.reset_scratch {
+                    if reset.mounting_applied
+                        && let Some(bone) = reset.bone
+                    {
+                        recording.applied_yaw_deg[bone.index()] =
+                            reset.calibration.mounting_yaw_deg();
+                    }
+                }
+            }
             recorder.finished.push_back(recording);
         }
     }
