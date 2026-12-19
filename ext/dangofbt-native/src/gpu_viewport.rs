@@ -136,6 +136,7 @@ fn encode(
             scene.pose(),
             scene.height(),
             scene.style(),
+            scene.game_marker(),
             scene.camera(),
             target,
             &output,

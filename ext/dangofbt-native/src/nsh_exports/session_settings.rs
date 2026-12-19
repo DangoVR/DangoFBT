@@ -5,8 +5,8 @@ use std::rc::Rc;
 use std::sync::Mutex;
 
 use dangofbt_domain::{
-    Bone, Command, CommandReceipt, DriverSettingsPatch, FallbackChainTier,
-    FallbackHandAvailability, ProfileEpoch, Revision,
+    BindingOffset, Bone, Command, CommandReceipt, DriverSettingsPatch, FallbackChainTier,
+    FallbackHandAvailability, GAME_OFFSET_BONES, GameOffsets, Metres, ProfileEpoch, Revision,
 };
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use dangofbt_host::serial_console::SerialConsoleManager;
@@ -676,7 +676,17 @@ impl DangoFbtEngineSession {
         let (vmc_avatar, vmc_avatars) = self.engine_vmc_avatars_summary(&snapshot);
         let (vrc_osc_status, vmc_status) = self.engine_osc_live_status();
         let driver_fallback_status = self.engine_driver_fallback_status();
+        let offsets = snapshot.user().game_offsets;
+        let game_offsets = json!({
+            "enabled": offsets.enabled,
+            "points": offsets.points.map(|point| json!({
+                "up": point.up.0 * 100.0,
+                "forward": point.forward.0 * 100.0,
+            })),
+        });
         wire_object([
+            ("gameOffsets", game_offsets),
+            ("gameOffsetLimitCm", GameOffsets::LIMIT_CM.into()),
             ("values", JsonValue::Object(values)),
             (
                 "profiles",
@@ -741,6 +751,35 @@ impl DangoFbtEngineSession {
             output,
             enabled,
             epoch: ProfileEpoch(epoch),
+        })?;
+        Ok(self.get_engine_settings_impl())
+    }
+
+    pub(super) fn set_game_offsets_impl(
+        &mut self,
+        value: JsonValue,
+        epoch: u64,
+    ) -> Result<JsonValue, String> {
+        #[derive(serde::Deserialize)]
+        struct OffsetCm {
+            up: f32,
+            forward: f32,
+        }
+        #[derive(serde::Deserialize)]
+        struct Edit {
+            enabled: bool,
+            points: [OffsetCm; GAME_OFFSET_BONES.len()],
+        }
+        let edit: Edit = serde_json::from_value(value).map_err(|error| error.to_string())?;
+        self.run_command(Command::SetGameOffsets {
+            epoch: ProfileEpoch(epoch),
+            offsets: GameOffsets {
+                enabled: edit.enabled,
+                points: edit.points.map(|point| BindingOffset {
+                    up: Metres(point.up / 100.0),
+                    forward: Metres(point.forward / 100.0),
+                }),
+            },
         })?;
         Ok(self.get_engine_settings_impl())
     }

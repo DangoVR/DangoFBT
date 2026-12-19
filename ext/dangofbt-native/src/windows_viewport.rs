@@ -173,6 +173,9 @@ impl Presenter {
                 scene.style(),
                 camera.position(),
             );
+            if let Some(marker) = scene.game_marker() {
+                self.buffers.game_marker(marker, camera, target);
+            }
             let [x, _, z] = camera.follow_center();
             (
                 camera.view_projection_matrix(target.width as f32 / target.height as f32),

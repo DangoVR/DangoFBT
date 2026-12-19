@@ -80,6 +80,18 @@ impl OrbitCamera {
         camera
     }
 
+    #[must_use]
+    pub fn focused(center: Vec3, direction: Vec3, vertical_span: f32) -> Self {
+        let distance = vertical_span * 0.5 / (FOV_Y_DEGREES.to_radians() * 0.5).tan();
+        let mut camera = Self::default();
+        camera.follow_center = [center[0], 0.0, center[2]];
+        camera.target = [0.0, center[1], 0.0];
+        camera.eye = math::add(camera.target, math::scale(math::unit(direction), distance));
+        camera.lens_zoom = 1.0;
+        camera.follow_locked = false;
+        camera
+    }
+
     /// Starts at `[0, 0, 7]` facing the origin with the IMU visualizer's 60-degree vertical FOV.
     #[must_use]
     pub fn new_imu() -> Self {

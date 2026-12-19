@@ -3,8 +3,8 @@ use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use dangofbt_domain::{
-    BONE_COUNT, Bone, BoneRegion, BoneState, Point, Rotation, SensorSpace, SkeletonProportions,
-    TrackerKey, Vector, WorldSpace,
+    BONE_COUNT, BindingOffset, Bone, BoneRegion, BoneSide, BoneState, Metres, Point, Rotation,
+    SensorSpace, SkeletonProportions, TrackerKey, Vector, WorldSpace,
 };
 use dangofbt_host::{EngineHandle, TelemetrySample, TelemetryTopic};
 use dangofbt_state::TrackerSummary;
@@ -14,7 +14,8 @@ use dangofbt_viewport::imu_scene::{
     ImuTelemetryView, build_imu_grid_into, build_imu_lines_into, imu_view_projection_matrix,
 };
 use dangofbt_viewport::skeleton_scene::{
-    LineSegmentVertex, RigidPartInstance, build_skeleton_instances_into, draw_tracker_case,
+    GameMarker, LineSegmentVertex, RigidPartInstance, build_skeleton_instances_into,
+    draw_tracker_case,
 };
 use dangofbt_viewport::{CameraPreset, ImuModelKind, SkeletonStyle, StagedSkeletonPose};
 use serde::Deserialize;
@@ -32,6 +33,7 @@ type Matrix = [[f32; 4]; 4];
 #[serde(default, rename_all = "camelCase", bound(deserialize = "'de: 'a"))]
 struct Config<'a> {
     scene: Option<&'a str>,
+    game_point: Option<GamePoint>,
     replay: bool,
     guide_motion: Option<&'a str>,
     guide_view: Option<&'a str>,
@@ -48,6 +50,55 @@ struct Config<'a> {
     height: f32,
     reset_camera: u64,
     camera: CameraInput,
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum GameView {
+    Live,
+    Front,
+    Side,
+    Lift,
+}
+
+#[derive(Deserialize)]
+struct GamePoint {
+    bone: crate::nsh_exports::wire::WireBone,
+    up: f32,
+    forward: f32,
+    view: GameView,
+    detail: bool,
+}
+
+impl GamePoint {
+    fn camera(&self, pose: &StagedSkeletonPose, height: f32, aspect: f32) -> OrbitCamera {
+        let bone = self.bone.0;
+        let side = if bone.side() == BoneSide::Left {
+            -1.0
+        } else {
+            1.0
+        };
+        let direction = match self.view {
+            GameView::Live => [side, 0.35, -1.0],
+            GameView::Front => [0.0, 0.0, -1.0],
+            GameView::Side | GameView::Lift => [side, 0.0, 0.0],
+        };
+        let (center, span) = if self.detail {
+            (pose.bones[bone.index()].tail.0, 0.42 / aspect.min(1.0))
+        } else {
+            let mut center = pose.bones[Bone::Hip.index()].tail.0;
+            if self.view == GameView::Lift {
+                center[2] -= 0.2;
+            }
+            let width = if self.view == GameView::Live {
+                height * 1.3
+            } else {
+                1.1
+            };
+            (center, (height * 1.3).max(width / aspect))
+        };
+        OrbitCamera::focused(center, direction, span)
+    }
 }
 
 #[derive(Clone, Copy, Default, Deserialize, PartialEq)]
@@ -90,6 +141,7 @@ pub(crate) struct Scene {
     paused: bool,
     throttled: bool,
     is_imu: bool,
+    game_point: Option<GamePoint>,
     replay: bool,
     tracker: Option<TrackerKey>,
     imu_model_override: Option<ImuModelKind>,
@@ -116,6 +168,7 @@ impl Default for Scene {
             paused: false,
             throttled: false,
             is_imu: false,
+            game_point: None,
             replay: false,
             tracker: None,
             imu_model_override: None,
@@ -135,7 +188,11 @@ impl Scene {
         };
         let is_imu = next.scene == Some("imu");
         let replay = next.replay && !is_imu;
-        let source_changed = replay != self.replay;
+        let game_point = next.game_point.filter(|_| !is_imu && !replay);
+        let source_changed = replay != self.replay
+            || self.game_point.as_ref().map(|p| p.view) != game_point.as_ref().map(|p| p.view);
+        self.dirty |= game_point.is_some();
+        self.game_point = game_point;
         if source_changed {
             self.presenter = ViewportPresenter::default();
             self.generation = None;
@@ -173,7 +230,7 @@ impl Scene {
         let mut reset = source_changed
             || self.reset_camera != next.reset_camera
             || prefs.camera_preset != self.presenter.preferences().camera_preset;
-        let motion = if is_imu || replay {
+        let motion = if is_imu || replay || self.game_point.is_some() {
             None
         } else {
             next.guide_motion
@@ -217,8 +274,14 @@ impl Scene {
         }
     }
 
+    fn example(&self) -> bool {
+        self.game_point
+            .as_ref()
+            .is_some_and(|p| p.view != GameView::Live)
+    }
+
     pub(crate) fn cadence(&self) -> Option<Duration> {
-        if self.paused || self.presenter.guide_playing() == Some(false) {
+        if self.paused || self.example() || self.presenter.guide_playing() == Some(false) {
             None
         } else if self.throttled {
             Some(THROTTLED_INTERVAL)
@@ -251,7 +314,7 @@ impl Scene {
             }
         };
         let mut changed = std::mem::take(&mut self.dirty);
-        if !self.paused || self.last_tick.is_none() {
+        if !self.example() && (!self.paused || self.last_tick.is_none()) {
             let last = self.last_tick.replace(now);
             if self.presenter.guide_playing().is_some() {
                 changed |= self.presenter.refresh_guide(now);
@@ -270,7 +333,7 @@ impl Scene {
                         changed |= self.presenter.refresh_from_engine(id, now, &engine);
                     }
                 }
-                if !self.is_imu {
+                if !self.is_imu && self.game_point.is_none() {
                     let before = self.camera.clone();
                     if let Some(pose) = self.presenter.latest_staged_pose() {
                         let elapsed =
@@ -282,6 +345,11 @@ impl Scene {
                     changed |= self.camera != before;
                 }
             }
+        }
+        if changed && let Some(point) = &self.game_point {
+            let aspect = target.width as f32 / target.height as f32;
+            self.camera = point.camera(self.pose(), self.height(), aspect);
+            self.applied = CameraInput::default();
         }
         if self.input != self.applied && self.size[1] > 0.0 {
             self.input
@@ -298,10 +366,36 @@ impl Scene {
 
     pub(crate) fn pose(&self) -> &StagedSkeletonPose {
         static REST: LazyLock<StagedSkeletonPose> = LazyLock::new(t_pose);
+        if let Some(point) = &self.game_point {
+            static STAND: LazyLock<StagedSkeletonPose> = LazyLock::new(|| example_pose(None));
+            static LEFT: LazyLock<StagedSkeletonPose> =
+                LazyLock::new(|| example_pose(Some(Bone::LeftUpperLeg)));
+            static RIGHT: LazyLock<StagedSkeletonPose> =
+                LazyLock::new(|| example_pose(Some(Bone::RightUpperLeg)));
+            match point.view {
+                GameView::Live => {}
+                GameView::Front | GameView::Side => return &STAND,
+                GameView::Lift if point.bone.0.side() == BoneSide::Right => return &RIGHT,
+                GameView::Lift => return &LEFT,
+            }
+        }
         match self.presenter.latest_staged_pose() {
             Some(pose) => pose,
             None => &REST,
         }
+    }
+
+    pub(crate) fn game_marker(&self) -> Option<GameMarker> {
+        let point = self.game_point.as_ref()?;
+        let state = &self.pose().bones[point.bone.0.index()];
+        let offset = BindingOffset {
+            up: Metres(point.up * 0.01),
+            forward: Metres(point.forward * 0.01),
+        };
+        Some(GameMarker {
+            original: state.tail.0,
+            draft: offset.position(state).0,
+        })
     }
 
     pub(crate) fn camera(&self) -> &OrbitCamera {
@@ -351,6 +445,9 @@ impl Scene {
                 target,
                 &mut frame,
             );
+        }
+        if let Some(marker) = self.game_marker() {
+            dangofbt_viewport::frame::overlay_game_marker(marker, &self.camera, target, &mut frame);
         }
         frame
     }
@@ -436,6 +533,34 @@ fn parse_tracker_key(value: &str) -> Option<TrackerKey> {
     })
 }
 
+fn example_pose(raised: Option<Bone>) -> StagedSkeletonPose {
+    let mut pose = dangofbt_viewport::guide::GuideMotion::Stand.sample(0.0);
+    if let Some(thigh) = raised {
+        let state = &mut pose.bones[thigh.index()];
+        let turn = Rotation::from_axis_angle(Vector::X, std::f32::consts::FRAC_PI_2);
+        let tail = state.head + turn.rotate_vector(SkeletonProportions::DEFAULT.tail_offset(thigh));
+        let shift = tail - state.tail;
+        *state = BoneState::new(state.head, tail, turn);
+        for bone in Bone::ALL {
+            if bone != thigh
+                && bone.side() == thigh.side()
+                && matches!(
+                    bone.region(),
+                    BoneRegion::LeftLeg
+                        | BoneRegion::RightLeg
+                        | BoneRegion::Feet
+                        | BoneRegion::Toes
+                )
+            {
+                let state = &mut pose.bones[bone.index()];
+                state.head = state.head + shift;
+                state.tail = state.tail + shift;
+            }
+        }
+    }
+    pose
+}
+
 fn t_pose() -> StagedSkeletonPose {
     let proportions = SkeletonProportions::DEFAULT;
     let mut bones = [BoneState::DEFAULT; BONE_COUNT];
@@ -458,7 +583,8 @@ fn t_pose() -> StagedSkeletonPose {
                 });
         let direction = arm_turn(bone).rotate_vector(proportions.tail_offset(bone).into_space());
         let orientation = Rotation::from_two_vectors(Vector::new(0.0, -1.0, 0.0), direction);
-        let mut state = BoneState::new(head, head + direction, orientation);
+        let mut state = BoneState::new(head, head + direction, orientation)
+            .with_rotation(arm_turn(bone).into_space());
         if matches!(bone, Bone::LeftFoot | Bone::RightFoot) {
             state.output_orientation = Rotation::from_two_vectors(
                 Vector::new(0.0, -1.0, 0.0),
@@ -814,6 +940,85 @@ mod tests {
                 .abs()
                 < 1e-5
         );
+    }
+
+    #[test]
+    fn game_preview_follows_the_raised_thigh_without_moving_the_pose_or_camera() {
+        let mut scene = Scene::default();
+        let now = Instant::now();
+        let set = |scene: &mut Scene, up: i32, forward: i32| {
+            scene.configure(&format!(
+                r#"{{"width":320,"height":240,"gamePoint":{{"bone":"RightUpperLeg","view":"lift","detail":true,"up":{up},"forward":{forward}}}}}"#
+            ));
+            assert!(scene.refresh(now, scene.software_target().unwrap()));
+        };
+        set(&mut scene, 0, 0);
+        assert_eq!(scene.cadence(), None);
+        let pose = *scene.pose();
+        let camera = scene.camera().clone();
+        let knee = pose.bones[Bone::RightUpperLeg.index()].tail;
+        assert_eq!(camera.target(), knee.0);
+        assert_eq!(scene.game_marker().unwrap().draft, knee.0);
+        assert!(knee.0[1] > pose.bones[Bone::LeftUpperLeg.index()].tail.0[1] + 0.25);
+        assert!(knee.distance(pose.bones[Bone::RightLowerLeg.index()].head) < 1e-5);
+
+        set(&mut scene, 8, 3);
+        let marker = scene.game_marker().unwrap();
+        assert_eq!(scene.pose().bones, pose.bones);
+        assert_eq!(scene.camera(), &camera);
+        assert_eq!(marker.original, knee.0);
+        assert!((marker.draft[1] - knee.0[1] - 0.03).abs() < 1e-5);
+        assert!((marker.draft[2] - knee.0[2] - 0.08).abs() < 1e-5);
+    }
+
+    #[test]
+    fn game_live_closeup_tracks_the_staged_elbow_after_a_view_change() {
+        let mut scene = Scene::default();
+        let now = Instant::now();
+        scene.configure(
+            r#"{"width":320,"height":240,"gamePoint":{"bone":"LeftUpperArm","view":"front","detail":false,"up":6,"forward":0}}"#,
+        );
+        let target = scene.software_target().unwrap();
+        scene.refresh(now, target);
+        let overview = scene.camera().position();
+        let center = scene.camera().target();
+        assert!(overview[2] < center[2] && overview[0] == center[0]);
+
+        let live = r#"{"width":320,"height":240,"paused":true,"gamePoint":{"bone":"LeftUpperArm","view":"live","detail":true,"up":6,"forward":0}}"#;
+        scene.configure(live);
+        scene.refresh(now, target);
+        let mut pose = t_pose();
+        for state in &mut pose.bones {
+            state.head.0[0] -= 0.2;
+            state.tail.0[0] -= 0.2;
+        }
+        let point = pose.bones[Bone::LeftUpperArm.index()].tail.0;
+        scene.presenter.stage_replay(Some(&pose));
+        scene.configure(live);
+        scene.refresh(now, target);
+        assert_eq!(scene.camera().target(), point);
+        let marker = scene.game_marker().unwrap();
+        assert_eq!(marker.original, point);
+        assert!((marker.draft[0] - point[0] - 0.06).abs() < 1e-5);
+        assert!((marker.draft[1] - point[1]).abs() < 1e-5);
+    }
+
+    #[test]
+    fn game_foot_preview_uses_the_physical_axes_and_overlays_both_styles() {
+        for style in ["mesh", "lines"] {
+            let mut scene = Scene::default();
+            scene.configure(&format!(
+                r#"{{"width":252,"height":252,"styleMode":"{style}","gamePoint":{{"bone":"LeftFoot","view":"side","detail":true,"up":8,"forward":0}}}}"#
+            ));
+            let target = scene.software_target().unwrap();
+            scene.refresh(Instant::now(), target);
+            let frame = scene.draw_software(target);
+            let pixel = |x: usize, y: usize| &frame.pixels[(y * 252 + x) * 4..][..3];
+            assert_eq!(pixel(133, 126), [74, 231, 255], "original ring");
+            assert_eq!(pixel(126, 102), [255, 209, 71], "connector");
+            assert_eq!(pixel(126, 78), [255, 209, 71], "draft above toe");
+            assert_ne!(pixel(126, 126), [255, 209, 71], "open center");
+        }
     }
 
     #[test]

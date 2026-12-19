@@ -970,6 +970,26 @@ fn exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
     assert_eq!(driver_only["values"]["vrcAvatarInfo"], true);
     assert_eq!(driver_only["routing"], both["routing"]);
 
+    let mut edit = driver_only["gameOffsets"].clone();
+    edit["enabled"] = json!(true);
+    edit["points"][3] = json!({"up": 4.0, "forward": -2.5});
+    let applied = session.set_game_offsets(edit.clone(), 0).unwrap();
+    assert_eq!(applied["gameOffsets"], edit);
+    assert_eq!(applied["routing"], both["routing"]);
+    let saved = server.handle().persistent_snapshot();
+    assert_eq!(saved.user().game_offsets.points[3].up.0, 0.04);
+    assert_eq!(saved.user().game_offsets.points[3].forward.0, -0.025);
+    edit["enabled"] = json!(false);
+    assert!(session.set_game_offsets(edit.clone(), 1).is_err());
+    edit["points"][3]["forward"] = json!(10.1);
+    assert!(session.set_game_offsets(edit.clone(), 0).is_err());
+    edit["points"] = json!([]);
+    assert!(session.set_game_offsets(edit, 0).is_err());
+    assert_eq!(
+        session.get_engine_settings()["gameOffsets"],
+        applied["gameOffsets"]
+    );
+
     // Invalid non-VRM GLB must fail and append a warning entry under the `vmc` log source.
     assert!(
         session

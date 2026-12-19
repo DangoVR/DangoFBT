@@ -45,6 +45,7 @@ const SIDEBAR_GROUPS: readonly SettingsNavGroup[] = [
     labelKey: "settings-sidebar-outputs",
     items: [
       { route: "/settings/routing", titleKey: "settings-routing", icon: "router" },
+      { route: "/settings/game-offsets", titleKey: "game-offsets-title", icon: "bone" },
       { route: "/settings/driver", titleKey: "settings-sidebar-driver", icon: "headset" },
       { route: "/settings/osc/vrchat", titleKey: "settings-sidebar-vrchat_osc", icon: "wifi" },
       { route: "/settings/osc/vmc", titleKey: "settings-sidebar-osc_vmc", icon: "activity" },

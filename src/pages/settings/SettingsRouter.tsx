@@ -6,6 +6,7 @@ import { SETTINGS_SECTIONS, type AppRouter, type EngineStore, type SettingsRoute
 import { Icon } from "../../ui";
 import { AppearanceSettings, BehaviorSettings, ChecklistSettings, HomeSettings, KeybindSettings, ProfilesSettings } from "./AppAndProfilesSettings";
 import { AboutSettings, AdvancedSettings, ConnectionDiagnosticsSettings, LogsSettings, type AppBuildInfo } from "./DiagnosticsSettings";
+import { GameOffsetsSettings } from "./GameOffsetsSettings";
 import { MaintenanceSettings } from "./MaintenanceSettings";
 import { DriverSettings, RoutingSettings, VmcSettings, VrchatOscSettings, VrcWarningsSettings } from "./IntegrationsSettings";
 import { getOrderedSettingsSections, SettingsLayout } from "./SettingsLayout";
@@ -66,7 +67,8 @@ function page(section: Section, props: SettingsRouterProps, onScrollEdge?: (edge
     case "home": return <HomeSettings store={props.store} settings={props.settings} />;
     case "checklist": return <ChecklistSettings store={props.store} settings={props.settings} />;
     case "keybinds": return <KeybindSettings store={props.store} settings={props.settings} />;
-    case "routing": return <RoutingSettings store={props.store} settings={props.settings} />;
+    case "routing": return <RoutingSettings store={props.store} settings={props.settings} router={props.router} />;
+    case "game-offsets": return <GameOffsetsSettings store={props.store} settings={props.settings} />;
     case "driver": return <DriverSettings store={props.store} settings={props.settings} router={props.router} />;
     case "osc/vrchat": return <VrchatOscSettings store={props.store} settings={props.settings} router={props.router} />;
     case "osc/vmc": return <VmcSettings store={props.store} settings={props.settings} router={props.router} />;
@@ -329,8 +331,8 @@ function SettingsContent(
     <View
       testID="settings-overscroll-container"
       class="relative min-h-0 flex-1 overflow-hidden"
-      {...(!platform.desktop ? panResponder.panHandlers : {})}
-      onWheel={platform.desktop ? handleWheel : undefined}
+      {...(!platform.desktop && props.section !== "game-offsets" ? panResponder.panHandlers : {})}
+      onWheel={platform.desktop && props.section !== "game-offsets" ? handleWheel : undefined}
     >
       <View
         class={`min-h-0 flex-1 ${pullOffset() === 0 ? "transition duration-150 ease-out motion-reduce:transition-none" : ""}`}

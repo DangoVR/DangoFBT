@@ -1,6 +1,6 @@
 import { computed, effect, gpuView, linkedSignal, nativeComponent, platform, signal, View, type KeyEvent, type MouseEvent, type TouchPoint, type ViewProps } from "nsh";
 import { SoftwareViewport } from "dangofbt-native";
-import type { Translate } from "../store/types";
+import type { Bone, Translate } from "../store/types";
 
 export type GuideMotion =
   | "Stand" | "Step" | "Bend" | "Heels" | "Arms" | "Lean" | "HingeShift"
@@ -13,6 +13,13 @@ interface ViewportProps extends Pick<ViewProps, "class" | "testID" | "style"> {
   t: Translate;
   scene: "skeleton" | "imu";
   replay?: boolean;
+  gamePoint?: {
+    bone: Bone;
+    up: number;
+    forward: number;
+    view: "live" | "front" | "side" | "lift";
+    detail: boolean;
+  };
   guideMotion?: GuideMotion;
   guideView?: "front" | "side" | "feet";
   guideRun?: number;
@@ -150,7 +157,7 @@ export function Viewport3D(props: ViewportProps) {
   const camera = createViewportCamera(() => props.resetCamera ?? 0);
   const config = computed(() => JSON.stringify({
     scene: props.scene, guideMotion: props.guideMotion, guideView: props.guideView,
-    replay: props.replay,
+    replay: props.replay, gamePoint: props.gamePoint,
     guideRun: props.guideRun, guidePlaying: props.guidePlaying, guideLoop: props.guideLoop, styleMode: props.styleMode,
     cameraPreset: props.cameraPreset, trackerKey: props.trackerKey, imuModel: props.imuModel,
     paused: props.paused, throttled: props.throttled, ...size(), ...camera.state(),

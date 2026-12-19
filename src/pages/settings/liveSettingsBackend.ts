@@ -11,6 +11,7 @@ import {
   type ConnectionHealthSnapshot,
   type DriverFallbackPatch,
   type DriverFallbackStatus,
+  type GameOffsets,
   type LogEntry,
   type LogFileItem,
   type LogLevel,
@@ -77,6 +78,7 @@ export interface NativeSettingsAdapter {
   setKeybind?(id: string, keys: readonly string[], delayMs: number): unknown;
   onShortcutRecordingChange?(recording: boolean): void;
   setBoneRouting?(bones: readonly Bone[], output: RoutingOutput, enabled: boolean, epoch: number): unknown;
+  setGameOffsets?(offsets: GameOffsets, epoch: number): unknown;
   setDriverFallbackSettings?(patch: DriverFallbackPatch, epoch: number): unknown;
   setVmcAvatarGlb?(name: string, bytes: Uint8Array, epoch: number): unknown;
   addVmcAvatarGlb?(name: string, bytes: Uint8Array, epoch: number): unknown;
@@ -185,6 +187,8 @@ interface EngineSettingsSnapshot {
   mutedChecklist: readonly ChecklistStepId[];
   shortcuts?: readonly RawShortcut[];
   routing?: RoutingMatrix | null;
+  gameOffsets?: GameOffsets;
+  gameOffsetLimitCm?: number;
   manualTrackerOverlap?: boolean;
   driverBindings?: "connected" | "waiting" | "disabled" | "unavailable";
   driverFallbackStatus?: DriverFallbackStatus | null;
@@ -788,6 +792,14 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     }),
     setShortcutRecording: adapter.onShortcutRecordingChange,
     routing: () => engine().routing ?? null,
+    gameOffsets: () => engine().gameOffsets ?? null,
+    gameOffsetLimitCm: () => engine().gameOffsetLimitCm ?? 0,
+    setGameOffsets: adapter.setGameOffsets && (async (offsets, epoch) => {
+      if (epoch === null || epoch !== adapter.store.profileEpoch()) {
+        throw new Error("The active profile changed.");
+      }
+      applySnapshot(await adapter.setGameOffsets!(offsets, epoch), epoch);
+    }),
     manualTrackerOverlap: () => engine().manualTrackerOverlap === true,
     async selectTrackerOutput(output, epoch) {
       if (epoch !== adapter.store.profileEpoch()) throw new Error("The active profile changed.");

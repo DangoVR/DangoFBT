@@ -59,6 +59,9 @@ fn warp_draws_mesh_grid_lines_and_tracker_when_reusing_a_view() -> Result<()> {
             height: 320,
             scale_factor: 1.0,
         };
+        if scene.game_marker().is_some() {
+            scene.prepare_draw(std::time::Instant::now(), target);
+        }
         let camera = scene.camera();
         let (projection, floor) = if let Some(imu) = scene.imu() {
             (
@@ -73,6 +76,9 @@ fn warp_draws_mesh_grid_lines_and_tracker_when_reusing_a_view() -> Result<()> {
                 scene.style(),
                 camera.position(),
             );
+            if let Some(marker) = scene.game_marker() {
+                buffers.game_marker(marker, camera, target);
+            }
             (
                 camera.view_projection_matrix(width as f32 / 320.0),
                 Floor::Radial([0.0, 0.0]),
@@ -99,6 +105,16 @@ fn warp_draws_mesh_grid_lines_and_tracker_when_reusing_a_view() -> Result<()> {
             .iter()
             .any(|p| p[3] == 255 && p[0].abs_diff(p[2]) > 20)
     );
+    let game = draw(
+        r#"{"gamePoint":{"bone":"Hip","view":"front","detail":true,"up":6,"forward":-8}}"#,
+        320,
+    )?;
+    let [b, g, r, _] = game[160 * 320 + 167];
+    assert!(r < 110 && g > 190 && b > 220, "missing original ring");
+    for y in [138, 117] {
+        let [b, g, r, _] = game[y * 320 + 160];
+        assert!(r > 220 && g > 175 && b < 110, "missing connector or dot");
+    }
     let imu = draw(r#"{"scene":"imu","imuModel":"Hid"}"#, 320)?;
     assert!(imu.iter().filter(|p| p[3] == 255).count() > 100);
     assert_eq!(draw(r#"{"scene":"skeleton"}"#, 240)?, body);

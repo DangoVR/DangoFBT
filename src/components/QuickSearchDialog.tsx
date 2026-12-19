@@ -171,6 +171,18 @@ const messages = {
       "settings-routing-bones",
     ],
   ],
+  "/settings/game-offsets": [
+    "game-offsets-title",
+    "game-offsets-description",
+    [
+      "game-offsets-enabled",
+      "game-offsets-hip",
+      "game-offsets-chest",
+      "game-offsets-knee",
+      "game-offsets-foot",
+      "game-offsets-elbow",
+    ],
+  ],
   "/settings/driver": [
     "settings-sidebar-driver",
     "settings-driver-enable-description",

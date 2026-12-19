@@ -13,15 +13,16 @@ use crate::imu_scene::{
 };
 use crate::math::{self, Mat4, Vec3};
 use crate::skeleton_scene::{
-    LineSegmentVertex, MAX_MOUNT_PRIMITIVES, MountPrimitive, RigidPartInstance,
-    build_skeleton_instances_into, build_skeleton_lines_into, draw_mounts,
+    GAME_STROKES, GameMarker, LineColor, LineSegmentVertex, MAX_MOUNT_PRIMITIVES, MountPrimitive,
+    RigidPartInstance, build_skeleton_instances_into, build_skeleton_lines_into, draw_mounts,
 };
 use crate::{ImuModelKind, SkeletonStyle, StagedSkeletonPose};
 
 pub const MESH_VERTEX_BYTES: usize = 32;
 pub const MESH_INSTANCE_BYTES: usize = 132;
 pub const LINE_INSTANCE_BYTES: usize = 60;
-pub const LINE_BUFFER_BYTES: usize = LINE_INSTANCE_BYTES * BONE_COUNT * (1 + MAX_MOUNT_PRIMITIVES);
+pub const LINE_BUFFER_BYTES: usize =
+    LINE_INSTANCE_BYTES * (BONE_COUNT * (1 + MAX_MOUNT_PRIMITIVES) + GAME_STROKES);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Winding {
@@ -221,14 +222,27 @@ impl SceneBuffers {
         self.first_mount = Some(self.draws.len());
         draw_mounts(pose, user_height_m, eye, |primitive| match primitive {
             MountPrimitive::Case(kind, matrix) => self.append_tracker(geometry, kind, &matrix),
-            MountPrimitive::Stroke([start, end], radius, color) => {
-                append_floats(&mut self.line_bytes, start);
-                append_floats(&mut self.line_bytes, end);
-                append_floats(&mut self.line_bytes, color.linear);
-                append_floats(&mut self.line_bytes, color.linear);
-                append_floats(&mut self.line_bytes, [radius]);
-            }
+            MountPrimitive::Stroke(points, radius, color) => self.stroke(points, radius, color),
         });
+    }
+
+    pub fn game_marker(
+        &mut self,
+        marker: GameMarker,
+        camera: &OrbitCamera,
+        target: ViewportTargetSpec,
+    ) {
+        marker.strokes(camera, target, |points, radius, color| {
+            self.stroke(points, radius, color);
+        });
+    }
+
+    fn stroke(&mut self, [start, end]: [Vec3; 2], radius: f32, color: LineColor) {
+        append_floats(&mut self.line_bytes, start);
+        append_floats(&mut self.line_bytes, end);
+        append_floats(&mut self.line_bytes, color.linear);
+        append_floats(&mut self.line_bytes, color.linear);
+        append_floats(&mut self.line_bytes, [radius]);
     }
 
     fn append_tracker(&mut self, geometry: &Geometry, model: ImuModelKind, matrix: &Mat4) {

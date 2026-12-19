@@ -83,7 +83,7 @@ enum BoneDef {
 
 #[derive(Serialize, Deserialize)]
 #[serde(transparent)]
-pub(super) struct WireBone(#[serde(with = "BoneDef")] pub(super) Bone);
+pub(crate) struct WireBone(#[serde(with = "BoneDef")] pub(crate) Bone);
 
 #[derive(Serialize, Deserialize)]
 #[serde(remote = "TrackerKey")]

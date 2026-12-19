@@ -148,6 +148,59 @@ pub(crate) enum MountPrimitive {
 }
 
 pub(crate) const MOUNT_OUTLINE_RADIUS: f32 = 2.15;
+const INK: LineColor = color([12, 24, 40], [0.003_677, 0.009_134, 0.021_219]);
+const CYAN: LineColor = color([74, 231, 255], [0.068_478, 0.799_103, 1.0]);
+const YELLOW: LineColor = color([255, 209, 71], [1.0, 0.637_597, 0.063_01]);
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GameMarker {
+    pub original: Vec3,
+    pub draft: Vec3,
+}
+
+#[cfg(feature = "gpu")]
+pub(crate) const GAME_STROKES: usize = 2 * (RIM_EDGES + 2);
+
+impl GameMarker {
+    pub(crate) fn strokes(
+        self,
+        camera: &crate::camera::OrbitCamera,
+        target: crate::frame::ViewportTargetSpec,
+        mut draw: impl FnMut([Vec3; 2], f32, LineColor),
+    ) {
+        let view = camera.view_matrix();
+        let [x, y, z] = self.original;
+        let [ox, oy, oz, _] = math::mul_vec4(&view, [x, y, z, 1.0]);
+        let depth = -oz;
+        if depth <= 0.0 {
+            return;
+        }
+        let focal = camera.projection_matrix(1.0)[1][1];
+        let radius = 8.0 * target.scale_factor * 2.0 * depth / (target.height as f32 * focal);
+        let right = [view[0][0], view[1][0], view[2][0]];
+        let up = [view[0][1], view[1][1], view[2][1]];
+        let rim = case_rim(right, up, radius, radius, radius).map(|p| math::add(self.original, p));
+        // Start at the rim so the physical joint stays visible inside the ring.
+        let [x, y, z] = self.draft;
+        let [dx, dy, dz, _] = math::mul_vec4(&view, [x, y, z, 1.0]);
+        let (u, v) = (dx * depth + ox * dz, dy * depth + oy * dz);
+        let length = u.hypot(v);
+        if length > radius * dz.abs() {
+            let direction = math::add(math::scale(right, u), math::scale(up, v));
+            let start = math::add(self.original, math::scale(direction, radius / length));
+            draw([start, self.draft], 2.25, INK);
+            draw([start, self.draft], 1.0, YELLOW);
+        }
+        for (paint, width) in [(INK, 2.5), (CYAN, 1.25)] {
+            for i in 0..RIM_EDGES {
+                draw([rim[i], rim[(i + 1) % RIM_EDGES]], width, paint);
+            }
+        }
+        draw([self.draft; 2], 5.5, INK);
+        draw([self.draft; 2], 4.25, YELLOW);
+    }
+}
+
 const QUARTER_ARC: [[f32; 2]; 4] = [
     [1.0, 0.0],
     [0.866_025_4, 0.5],
@@ -379,9 +432,6 @@ pub(crate) fn draw_mounts(
     use MountPrimitive::{Case, Stroke};
     use math::{add, scale, sub};
 
-    const INK: LineColor = color([12, 24, 40], [0.003_677, 0.009_134, 0.021_219]);
-    const UP: LineColor = color([74, 231, 255], [0.068_478, 0.799_103, 1.0]);
-    const POINTER: LineColor = color([255, 209, 71], [1.0, 0.637_597, 0.063_01]);
     let mut proportions = None;
     for (bone, mount) in Bone::ALL.into_iter().zip(&pose.mounts) {
         let Some(mount) = *mount else { continue };
@@ -401,7 +451,7 @@ pub(crate) fn draw_mounts(
         // Only the chevron width faces the viewer. Both vectors start on the case.
         let view = scale(view, math::length(view).max(0.001).recip());
         for (offset, direction, length, paint) in
-            [(height, up, 0.045, UP), (depth, outward, 0.065, POINTER)]
+            [(height, up, 0.045, CYAN), (depth, outward, 0.065, YELLOW)]
         {
             let start = add(center, offset);
             let tip = add(start, scale(direction, length));

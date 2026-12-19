@@ -355,7 +355,7 @@ export interface DangoFbtNativeBridge {
 
 export const SETTINGS_SECTIONS = [
   "tracking", "trackers", "resets", "continuous-calibration", "profiles", "appearance", "behavior", "home",
-  "checklist", "keybinds", "routing", "driver", "osc/vrchat", "osc/vmc", "serial", "logs", "diagnostics", "firmware-tool",
+  "checklist", "keybinds", "routing", "game-offsets", "driver", "osc/vrchat", "osc/vmc", "serial", "logs", "diagnostics", "firmware-tool",
   "vrc-warnings", "maintenance", "advanced", "about",
 ] as const;
 export type SettingsRoute = `/settings/${typeof SETTINGS_SECTIONS[number]}`;

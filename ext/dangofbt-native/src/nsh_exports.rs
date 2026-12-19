@@ -16,7 +16,7 @@ mod steamvr;
 #[cfg(test)]
 mod tests;
 mod ui_state;
-mod wire;
+pub(crate) mod wire;
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -240,6 +240,15 @@ impl DangoFbtEngineSession {
         epoch: u64,
     ) -> Result<JsonValue, String> {
         self.set_bone_routing_impl(bones, output, enabled, epoch)
+    }
+
+    /// Replaces the active wearer's game offsets in centimetres.
+    pub fn set_game_offsets(
+        &mut self,
+        offsets: JsonValue,
+        epoch: u64,
+    ) -> Result<JsonValue, String> {
+        self.set_game_offsets_impl(offsets, epoch)
     }
 
     /// Atomically updates coupled controller tracking fallback settings at the caller's profile epoch.

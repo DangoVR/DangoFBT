@@ -741,6 +741,7 @@ impl GpuViewportRenderer {
         pose: &StagedSkeletonPose,
         user_height_m: f32,
         style: SkeletonStyle,
+        marker: Option<crate::skeleton_scene::GameMarker>,
         camera: &OrbitCamera,
         target: ViewportTargetSpec,
         output: &wgpu::TextureView,
@@ -756,6 +757,9 @@ impl GpuViewportRenderer {
             style,
             camera.position(),
         );
+        if let Some(marker) = marker {
+            self.scene.game_marker(marker, camera, target);
+        }
         let projection = camera.view_projection_matrix(target.width as f32 / target.height as f32);
         let [x, _, z] = camera.follow_center();
         self.encode_view(projection, target, Floor::Radial([x, z]), output, encoder);
@@ -2141,6 +2145,55 @@ mod tests {
     }
 
     #[test]
+    fn game_marker_is_visible_through_the_torso() {
+        let host = headless();
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let mut renderer =
+            GpuViewportRenderer::from_host(host.device(), host.queue(), format).unwrap();
+        let target = ViewportTargetSpec {
+            width: 168,
+            height: 168,
+            scale_factor: 1.0,
+        };
+        let output = texture(
+            host.device(),
+            "game marker",
+            extent(target.width, target.height),
+            1,
+            format,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        );
+        let pose = t_pose();
+        let [x, y, z] = pose.bones[dangofbt_domain::Bone::UpperChest.index()].tail.0;
+        let marker = crate::skeleton_scene::GameMarker {
+            original: [x, y, z + 0.1],
+            draft: [x, y + 0.08, z + 0.1],
+        };
+        let camera = OrbitCamera::focused(marker.original, [0.0, 0.0, -1.0], 0.42);
+        let mut encoder = host.device().create_command_encoder(&Default::default());
+        renderer
+            .encode_skeleton_to_view(
+                &pose,
+                1.7,
+                SkeletonStyle::RigidMesh,
+                Some(marker),
+                &camera,
+                target,
+                &output.create_view(&Default::default()),
+                &mut encoder,
+            )
+            .unwrap();
+        let pixels = read_host_pixels(&host, encoder, &output);
+        let pixel = |x: usize, y: usize| pixels.as_chunks::<4>().0[y * 168 + x];
+        let [r, g, b, _] = pixel(91, 84);
+        assert!(r < 110 && g > 190 && b > 220, "missing ring");
+        for y in [68, 52] {
+            let [r, g, b, _] = pixel(84, y);
+            assert!(r > 220 && g > 175 && b < 110, "missing connector or dot");
+        }
+    }
+
+    #[test]
     fn host_formats_preserve_premultiplied_srgb_without_readback_targets() {
         use wgpu::TextureFormat::*;
         let host = headless();
@@ -2170,6 +2223,7 @@ mod tests {
                             &pose,
                             1.7,
                             SkeletonStyle::RigidMesh,
+                            None,
                             &OrbitCamera::default(),
                             target,
                             &output.create_view(&Default::default()),
@@ -2516,6 +2570,7 @@ mod tests {
                     &pose,
                     1.7,
                     SkeletonStyle::RigidMesh,
+                    None,
                     &camera,
                     mismatched,
                     &shared_view,
@@ -2529,6 +2584,7 @@ mod tests {
                 &pose,
                 1.7,
                 SkeletonStyle::RigidMesh,
+                None,
                 &camera,
                 large,
                 &shared_view,

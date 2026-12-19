@@ -438,6 +438,7 @@ export function App(props: AppProps) {
         onShortcutRecordingChange: (recording) => shortcutRecording.set(recording),
         setBoneRouting: (bones, output, enabled, epoch) =>
           nativeHandle.session.setBoneRouting([...bones], output, enabled, epoch),
+        setGameOffsets: (offsets, epoch) => nativeHandle.session.setGameOffsets(offsets, epoch),
         setDriverFallbackSettings: (patch, epoch) =>
           nativeHandle.session.setDriverFallbackSettings(patch, epoch),
         setVmcAvatarGlb: (name, bytes, epoch) => nativeHandle.session.setVmcAvatarGlb(name, bytes, epoch),
@@ -478,6 +479,7 @@ export function App(props: AppProps) {
           windowVisible()
           && (currentRoute() === "/settings/driver"
             || currentRoute() === "/settings/routing"
+            || currentRoute() === "/settings/game-offsets"
             || currentRoute() === "/settings/osc/vrchat"
             || currentRoute() === "/settings/osc/vmc"),
         syncStartOnBoot: capabilities.desktopLifecycle ? syncStartOnBoot : undefined,

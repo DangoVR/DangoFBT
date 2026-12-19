@@ -317,7 +317,7 @@ function MatrixCell(props: {
   );
 }
 
-export function RoutingSettings(props: SettingsFormProps) {
+export function RoutingSettings(props: IntegrationProps) {
   const form = createSettingsForm(props);
   const outputs = createOutputGuard(props, form);
   const t = props.store.t;
@@ -388,7 +388,15 @@ export function RoutingSettings(props: SettingsFormProps) {
 
   return (
     <View class="gap-5 pb-6">
-      <Text class="max-w-3xl text-(length:--type-sm) leading-relaxed text-muted-foreground">{t("settings-routing-description")}</Text>
+      <View class="flex-row flex-wrap items-center gap-3">
+        <Text class="min-w-44 max-w-3xl flex-1 text-(length:--type-sm) leading-relaxed text-muted-foreground">{t("settings-routing-description")}</Text>
+        <Button
+          testID="routing-game-offsets"
+          icon="bone"
+          label={t("game-offsets-edit")}
+          onPress={() => props.router.navigate("/settings/game-offsets")}
+        />
+      </View>
 
       <SettingsGroup title={t("settings-routing-mode")}>
         <SettingSwitch
