@@ -166,12 +166,20 @@ VRChat uses the `WithoutController` skeleton to animate the avatar. With **Full*
 
 If a game binds a tracker to the wrong spot, open **Settings → Bone Routing → Edit game offsets**. Start with zero offsets. Check the route for the selected point. The same adjustment follows that point to SteamVR or VRChat OSC, including when you switch outputs. SteamVR exposes the adjusted tracker to any game that uses it.
 
-1. The preview shows all eight points, including those without a route. Select the hip, chest, a knee, a foot or an elbow. The larger ring marks your selection. Turn on **Close-up** to isolate it.
+1. Click a ring or solid dot to select the body part and side. The larger ring marks your selection. The preview includes all eight points, even those without a route. If two points overlap, drag to rotate the skeleton or use the buttons above it. Turn on **Close-up** to isolate one point.
 2. Move the solid preview dot relative to the hollow original point. Turn off **Link both sides** to adjust one side. Both axes turn with the segment. For example, positive **Up / down** at the knee moves the point toward the hip, even when you raise your thigh. On a foot, the starting point is the end of the foot segment, not the ankle.
 3. Select **Apply offsets** to save all edits for this user profile. Turn on **Use saved offsets** to send them. Switch it off to compare with the original positions without losing your settings.
 4. Recalibrate full-body tracking in the game after changing the output positions. Keep the same settings while playing.
 
 The adjustments leave your body measurements, physical skeleton, VMC output and motion recordings at their original positions.
+
+### Try a different arm length in Height mode
+
+If an avatar's reach differs from yours, select **Height** in VRChat. In DangoFBT, route the upper arms to the game and open **Avatar arm length**. Start at **100%** to keep just the elbow offsets. Try a few percentage points above or below 100%. The setting applies to both arms and stays with your user profile when you change avatars.
+
+Compare **Bent arms** and **Reach**, then switch to **Live**. DangoFBT moves each elbow while keeping the shoulder and tracked wrist fixed. It applies the elbow offset afterward. If the wrist is missing, the bend direction is unclear, or the arm cannot reach, that side uses only the elbow offset. Check the status for each side.
+
+Select **Apply offsets** and turn on **Use saved offsets**. Recalibrate in VRChat before you compare hand contact and elbow positions. **Reset to 100%** keeps all eight point offsets.
 
 ## Using VRChat OSC with SteamVR
 
