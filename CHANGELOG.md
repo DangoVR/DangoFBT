@@ -47,6 +47,6 @@ with [SemVer](https://semver.org/) prerelease suffixes:
 
 ### Fixed
 
-- Tracker Details and the skeleton preview now show the same physical tracker orientation after
-  calibration, whether the USB port points up or down.
+- A full reset no longer turns the model in Tracker Details. The skeleton preview still follows
+  the reset.
 - Guided step calibration no longer accepts straightening up as the start of a knee bend.

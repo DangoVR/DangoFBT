@@ -58,6 +58,8 @@ Tighten the straps, clear enough room for a step and do a full reset facing forw
 
 The yellow arrow points out of the tracker face. The cyan arrow points toward its top edge (the USB port on Chrysalis). You can wear a Chrysalis with the port up or down. If you turn a tracker over, repeat the full reset and mounting calibration.
 
+Tracker Details shows the raw sensor orientation, so a full reset won’t turn the model. Use the skeleton preview to check how the tracker sits on your body. This view follows the reset.
+
 **Quick Step** estimates every direction from one stride, even when the estimate is uncertain. **Classic** uses the upstream SlimeVR displacement algorithm. For troubleshooting, the latest eight step logs are retained as `step-*.tsv`. Replay a log with `cargo run -p dangofbt-host --example replay_step -- step-recording.tsv`.
 
 For automatic body proportions, start **AutoBone** after checking your height and mounting. Keep both feet flat through the 40-second recording. Stand tall, squat gently, reach toward each knee in turn, squat again and return to your starting stance. Review the measurements before applying them.
