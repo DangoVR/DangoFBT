@@ -20,6 +20,8 @@ Choose **Float in World** on the DangoFBT tab to keep the window in view when yo
 
 If DangoFBT is minimized or hidden in the system tray, opening the tab temporarily restores it. When the mirror is no longer visible in SteamVR, capture stops and the desktop window returns to the taskbar or tray. A window that was already open stays open.
 
+When you quit SteamVR, the dashboard tab and calibration guide close. They wait for you to start SteamVR again before reconnecting.
+
 Native Wayland sessions do not support this window capture. The [Flatpak](#flatpak-on-linux) waits for a tracker driver connection before registering the tab.
 
 **Settings → Behavior → Desktop** has two independent switches. Both are on by default and take effect without restarting SteamVR.
