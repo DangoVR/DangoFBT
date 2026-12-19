@@ -307,6 +307,105 @@ fn recording_replays_mid_motion_controls_gaps_and_excerpts() {
 }
 
 #[test]
+fn visit_poses_preserves_solve_order_and_excerpt_boundaries() {
+    with_take(|path, expected| {
+        let mut solves = Vec::new();
+        TakePlayer::visit_poses(path, |frame| {
+            solves.push((frame.sequence, frame.solved_at.0));
+            if frame.solved_at == expected.solved_at {
+                same_pose(frame, &expected);
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            solves,
+            [
+                (3, ms(4)),
+                (4, ms(6)),
+                (5, ms(16)),
+                (6, ms(20)),
+                (7, ms(22)),
+                (8, ms(24)),
+            ]
+        );
+
+        let player = TakePlayer::open(path).unwrap();
+        let clip = path.with_extension("clip.dangofbt_rec");
+        player.excerpt(&clip, 4, 18).unwrap();
+        solves.clear();
+        TakePlayer::visit_poses(&clip, |frame| {
+            solves.push((frame.sequence, frame.solved_at.0));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(solves, [(5, ms(16)), (6, ms(20))]);
+
+        let gap = path.with_extension("gap.dangofbt_rec");
+        player.excerpt(&gap, 5, 8).unwrap();
+        TakePlayer::visit_poses(&gap, |_| panic!("checkpoint pose in an empty clip")).unwrap();
+    });
+}
+
+#[test]
+fn visit_poses_stops_at_the_first_visitor_error() {
+    with_take(|path, _| {
+        let mut visited = Vec::new();
+        let err = TakePlayer::visit_poses(path, |frame| {
+            visited.push(frame.sequence);
+            if frame.solved_at == PoseTime(ms(6)) {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
+        assert_eq!(visited, [3, 4]);
+    });
+}
+
+fn rewrite_first_batch(path: &Path, output: &Path, edit: impl FnOnce(&mut Header, &mut Record)) {
+    let mut source = File::open(path).unwrap();
+    source.seek(SeekFrom::Start(MAGIC.len() as u64)).unwrap();
+    let mut header = read(&mut source, HEADER).unwrap();
+    let core = read(&mut source, CHECKPOINT).unwrap();
+    let (_, bytes) = read_block(&mut source).unwrap();
+    let (mut record, _): (Record, _) = bincode::decode_from_slice(&bytes, CODEC).unwrap();
+    edit(&mut header, &mut record);
+    let mut writer = TakeWriter::begin(File::create_new(output).unwrap(), core, header).unwrap();
+    writer.write(&mut record).unwrap();
+    writer.finish().unwrap();
+}
+
+#[test]
+fn visit_poses_filters_by_solve_time_not_sealed_horizon() {
+    with_take(|path, _| {
+        let clip = path.with_extension("warmup.dangofbt_rec");
+        rewrite_first_batch(path, &clip, |header, record| {
+            header.origin = MonoTime::from_elapsed(Duration::from_micros(4_100));
+            header.clip_end = Some(ms(5));
+            record.batch.horizon = MonoTime::from_elapsed(Duration::from_micros(4_250));
+        });
+        let mut player = TakePlayer::open(&clip).unwrap();
+        player.seek(1).unwrap();
+        assert_eq!(player.pose().unwrap().solved_at, PoseTime(ms(4)));
+        assert!(!player.diagnostics().contains("outcomes differ"));
+        TakePlayer::visit_poses(&clip, |_| panic!("pre-clip solve")).unwrap();
+    });
+}
+
+#[test]
+fn visit_poses_rejects_mismatched_outcomes_before_delivery() {
+    with_take(|path, _| {
+        let broken = path.with_extension("mismatch.dangofbt_rec");
+        rewrite_first_batch(path, &broken, |_, record| record.observed.clear());
+
+        let err = TakePlayer::visit_poses(&broken, |_| panic!("unverified pose")).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    });
+}
+
+#[test]
 fn recording_rejects_an_excerpt_ending_beyond_the_calendar_range() {
     with_take(|path, _| {
         let mut source = File::open(path).unwrap();
@@ -330,18 +429,10 @@ fn recording_rejects_an_excerpt_ending_beyond_the_calendar_range() {
 #[test]
 fn recording_rejects_events_older_than_their_checkpoint() {
     with_take(|path, _| {
-        let mut source = File::open(path).unwrap();
-        source.seek(SeekFrom::Start(MAGIC.len() as u64)).unwrap();
-        let header = read(&mut source, HEADER).unwrap();
-        let core = read(&mut source, CHECKPOINT).unwrap();
-        let (_, bytes) = read_block(&mut source).unwrap();
-        let (mut record, _): (Record, _) = bincode::decode_from_slice(&bytes, CODEC).unwrap();
-        record.batch.events[0].stamp.at = ms(1);
         let broken = path.with_extension("invalid.dangofbt_rec");
-        let mut writer =
-            TakeWriter::begin(File::create_new(&broken).unwrap(), core, header).unwrap();
-        writer.write(&mut record).unwrap();
-        writer.finish().unwrap();
+        rewrite_first_batch(path, &broken, |_, record| {
+            record.batch.events[0].stamp.at = ms(1);
+        });
         let mut player = TakePlayer::open(&broken).unwrap();
         assert_eq!(
             player.seek(2).unwrap_err().kind(),

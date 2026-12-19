@@ -11,6 +11,7 @@ use super::*;
 #[derive(Debug, Default)]
 struct Offline {
     pose: Option<PoseFrame>,
+    batch_poses: Option<Vec<PoseFrame>>,
     imu: BTreeMap<TrackerKey, TrackerImuSample>,
     observations: Vec<Observation>,
     bvh: Vec<bool>,
@@ -19,7 +20,11 @@ struct Offline {
 
 impl EngineSink for Offline {
     fn on_pose_solved(&mut self, frame: &PoseFrame) {
-        self.pose = Some(*frame);
+        if let Some(poses) = &mut self.batch_poses {
+            poses.push(*frame);
+        } else {
+            self.pose = Some(*frame);
+        }
         self.observations
             .push(Observation::Solved(frame.solved_at.0));
     }
@@ -78,6 +83,38 @@ pub struct TakePlayer {
 
 impl TakePlayer {
     pub fn open(path: &Path) -> io::Result<Self> {
+        let mut player = Self::load(path)?;
+        player.advance_to(player.header.origin, |_, _| Ok(()))?;
+        Ok(player)
+    }
+
+    /// Visits new solves in recording order, with their original timestamps.
+    /// A batch whose outcomes differ from the recording fails before delivery.
+    pub fn visit_poses(
+        path: &Path,
+        mut visit: impl FnMut(&PoseFrame) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let mut player = Self::load(path)?;
+        player.sink.batch_poses = Some(Vec::new());
+        player.advance_to(player.index.end, |player, _| {
+            if let Some(at) = player.sink.mismatch {
+                return Err(invalid(format_args!(
+                    "Recorded outcomes differ at {} ms",
+                    elapsed_ms(at, player.header.origin)
+                )));
+            }
+            let poses = player.sink.batch_poses.as_mut().unwrap();
+            for frame in poses.iter() {
+                if frame.solved_at.0 >= player.header.origin {
+                    visit(frame)?;
+                }
+            }
+            poses.clear();
+            Ok(())
+        })
+    }
+
+    fn load(path: &Path) -> io::Result<Self> {
         let mut file = File::open(path)?;
         let mut magic = [0; 8];
         file.read_exact(&mut magic)?;
@@ -107,7 +144,7 @@ impl TakePlayer {
             pose: core.recording_pose(),
             ..Default::default()
         };
-        let mut player = Self {
+        Ok(Self {
             path: path.to_owned(),
             file,
             header,
@@ -120,9 +157,7 @@ impl TakePlayer {
             cursor: 0,
             pending: None,
             eof: false,
-        };
-        player.advance_to(player.header.origin, None)?;
-        Ok(player)
+        })
     }
 
     pub fn duration_ms(&self) -> u64 {
@@ -209,7 +244,7 @@ impl TakePlayer {
             self.pending = None;
             self.eof = false;
         }
-        self.advance_to(target, None)?;
+        self.advance_to(target, |_, _| Ok(()))?;
         self.position = ms;
         Ok(())
     }
@@ -264,7 +299,7 @@ impl TakePlayer {
     fn advance_to(
         &mut self,
         target: MonoTime,
-        mut clip: Option<&mut TakeWriter>,
+        mut after_batch: impl FnMut(&mut Self, &mut Record) -> io::Result<()>,
     ) -> io::Result<()> {
         while let Some(mut record) = self.next()? {
             let batch = &record.batch;
@@ -301,15 +336,7 @@ impl TakePlayer {
             if self.sink.observations != record.observed {
                 self.sink.mismatch.get_or_insert(at);
             }
-            if let Some(writer) = clip.as_deref_mut() {
-                writer.write(&mut record)?;
-                if at
-                    .checked_since(writer.index.checkpoints.last().unwrap().at)
-                    .is_some_and(|dt| dt >= Duration::from_secs(15))
-                {
-                    writer.checkpoint(self.core.recording_checkpoint())?;
-                }
-            }
+            after_batch(self, &mut record)?;
         }
         if self.core.recording_origin().max(self.header.origin) < self.index.end {
             return Err(invalid("Recording ended before its last sealed batch"));
@@ -340,7 +367,18 @@ impl TakePlayer {
             source.core.recording_checkpoint(),
             header,
         )?;
-        source.advance_to(end, Some(&mut writer))?;
+        source.advance_to(end, |source, record| {
+            writer.write(record)?;
+            if record
+                .batch
+                .horizon
+                .checked_since(writer.index.checkpoints.last().unwrap().at)
+                .is_some_and(|dt| dt >= Duration::from_secs(15))
+            {
+                writer.checkpoint(source.core.recording_checkpoint())?;
+            }
+            Ok(())
+        })?;
         writer.finish()
     }
 }
