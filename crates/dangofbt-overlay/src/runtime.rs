@@ -4,13 +4,13 @@
 use std::ffi::OsString;
 #[cfg(any(windows, target_os = "linux"))]
 use std::io::{self, BufReader, IsTerminal, Write};
-use std::time::Duration;
 #[cfg(any(windows, target_os = "linux"))]
-use std::time::Instant;
+use std::ops::ControlFlow;
+use std::time::{Duration, Instant};
 
 #[cfg(any(windows, target_os = "linux"))]
 use crate::{Click, Prompt, Update, desktop::Desktop, feed, panel, steamvr};
-use crate::{Motion, Panel, Surface, SystemEvent};
+use crate::{ClientEvent, Motion, Panel, Surface};
 
 fn playback(motion: Option<Motion>, elapsed: Duration, animate: bool) -> Option<f32> {
     if !animate
@@ -22,15 +22,49 @@ fn playback(motion: Option<Motion>, elapsed: Duration, animate: bool) -> Option<
     Some((elapsed.as_secs_f32() * 30.0).floor() / 144.0)
 }
 
-fn panel_visible(panel: &Panel, tab_open: bool, dashboard_visible: bool) -> bool {
-    if panel.surface == Surface::Dashboard {
-        // The host publishes an empty dashboard panel between sessions.
-        tab_open
-            && (!panel.prompt.title.is_empty()
-                || panel.controls().next().is_some()
-                || panel.motion.is_some())
-    } else {
-        !dashboard_visible
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum MirrorState {
+    #[default]
+    Closed,
+    Visible,
+    HoldingUntil(Instant),
+}
+
+#[derive(Default)]
+struct Presentation {
+    mirror: MirrorState,
+    guide: bool,
+    last_report: Option<Instant>,
+}
+
+impl Presentation {
+    fn update(
+        &mut self,
+        now: Instant,
+        surface: Surface,
+        dashboard_visible: bool,
+        window_visible: bool,
+    ) -> Option<ClientEvent> {
+        // A world-docked window and a calibration guide can both be visible.
+        self.guide = !dashboard_visible && surface != Surface::Idle;
+        let was_open = self.mirror != MirrorState::Closed;
+        self.mirror = match (window_visible, self.mirror) {
+            (true, _) => MirrorState::Visible,
+            // SteamVR can briefly hide the main handle while moving it between docks.
+            (false, MirrorState::Visible) => {
+                MirrorState::HoldingUntil(now + Duration::from_millis(250))
+            }
+            (false, MirrorState::HoldingUntil(until)) if now < until => self.mirror,
+            _ => MirrorState::Closed,
+        };
+        let dashboard_open = self.mirror != MirrorState::Closed;
+        // The input thread can keep reading heartbeats while the renderer is blocked.
+        let last = self.last_report.get_or_insert(now);
+        if was_open == dashboard_open && now.duration_since(*last) < Duration::from_secs(1) {
+            return None;
+        }
+        *last = now;
+        Some(ClientEvent::Dashboard { dashboard_open })
     }
 }
 
@@ -68,15 +102,6 @@ pub(super) fn visible_panel(panel: &Panel, unavailable: bool) -> std::borrow::Co
     }
 }
 
-fn dashboard_event(was_open: bool, open: bool, visible: bool) -> Option<SystemEvent> {
-    match (was_open, open) {
-        (false, true) => Some(SystemEvent::DashboardOpened),
-        (true, false) if visible => Some(SystemEvent::DashboardTabLeft),
-        (true, false) => Some(SystemEvent::DashboardClosed),
-        _ => None,
-    }
-}
-
 #[cfg(any(windows, target_os = "linux"))]
 fn send(event: &impl serde::Serialize) -> Result<(), String> {
     let mut out = io::stdout().lock();
@@ -95,7 +120,22 @@ pub(super) fn controls_changed(old: &Update, new: &Update) -> bool {
         || a.motion != b.motion
         || a.placement != b.placement
         || a.surface != b.surface
-        || a.menu.is_some() != b.menu.is_some()
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Exit {
+    Finished,
+    SteamVrQuit,
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn live_update(quit_requested: bool, latest: Option<&Update>) -> ControlFlow<Exit, &Update> {
+    match (quit_requested, latest) {
+        (true, _) => ControlFlow::Break(Exit::SteamVrQuit),
+        (false, None) => ControlFlow::Break(Exit::Finished),
+        (false, Some(update)) => ControlFlow::Continue(update),
+    }
 }
 
 #[cfg(any(windows, target_os = "linux"))]
@@ -104,25 +144,27 @@ fn present(
     live: Option<feed::Subscription>,
     centered: bool,
     desktop_pid: Option<u32>,
-) -> Result<(), String> {
-    let dashboard = desktop_pid.is_some();
-    let mut overlay = steamvr::connect(
+) -> Result<Exit, String> {
+    let mut desktop = desktop_pid.map(Desktop::new).transpose()?;
+    let application = if live.is_some() {
+        openvr_overlay::Application::Background
+    } else {
+        openvr_overlay::Application::Overlay
+    };
+    let Some(mut overlay) = steamvr::connect(
+        application,
         centered || update.panel.surface == Surface::Centered,
         update.panel.placement,
-        dashboard,
-    )?;
+        desktop.is_some(),
+    )?
+    else {
+        return Ok(Exit::SteamVrQuit);
+    };
     let mut view: Option<panel::PanelView> = None;
-    let mut tab_open = false;
-    let mut unavailable = update.panel.surface != Surface::Dashboard && !overlay.has_input();
+    let mut presentation = Presentation::default();
+    let mut unavailable = !overlay.has_input();
     let mut started = Instant::now();
     let mut last_input = started;
-    let desktop = desktop_pid.and_then(|pid| {
-        Desktop::new(pid)
-            .inspect_err(|error| eprintln!("Dashboard capture: {error}"))
-            .ok()
-    });
-    let mut mirror = None;
-    let mut retry_at = started;
     let timeout = if update.panel.controls().next().is_none() {
         10
     } else {
@@ -135,38 +177,16 @@ fn present(
     let mut animate = autoplay;
     let mut displayed = None;
     let mut focus_cancel_sent = false;
-    while !overlay.quit_requested() {
+    loop {
+        let quit_requested = overlay.quit_requested();
         let now = Instant::now();
-        let toggle =
-            (dashboard || update.panel.controls().next().is_some()) && overlay.poll_input();
-        let visible = overlay.dashboard_visible();
-        let open = dashboard && visible && overlay.dashboard_active();
-        let (mouse, scroll) = if visible || tab_open {
-            overlay.dashboard_input(open)
-        } else {
-            (None, 0.0)
-        };
-        if let Some(event) = dashboard_event(tab_open, open, visible) {
-            tab_open = open;
-            retry_at = now;
-            if mirror.is_some() {
-                overlay.hide();
-                mirror = None;
-            }
-            displayed = None;
-            if let Some(view) = &mut view {
-                view.surface.cancel_input();
-            }
-            send(&event)?;
-        }
-        if dashboard && toggle && !visible {
-            send(&SystemEvent::ToggleMenu)?;
-        }
         if let Some(feed) = &live {
             let next = {
                 let slot = feed.lock().expect("overlay input lock");
-                let Some(value) = slot.as_ref().and_then(|f| f.latest(now)) else {
-                    break;
+                let latest = slot.as_ref().and_then(|f| f.latest(now));
+                let value = match live_update(quit_requested, latest) {
+                    ControlFlow::Break(exit) => return Ok(exit),
+                    ControlFlow::Continue(value) => value,
                 };
                 (value.revision != update.revision).then(|| value.clone())
             };
@@ -174,7 +194,7 @@ fn present(
                 if next.panel.locale != update.panel.locale {
                     // NSH's text engine and controller capture belong to the old locale.
                     if view.is_some() {
-                        overlay.hide();
+                        overlay.hide_panel();
                         view = None;
                     }
                     displayed = None;
@@ -188,46 +208,45 @@ fn present(
                     started = now;
                     animate = autoplay;
                 }
-                if next.panel.surface != update.panel.surface {
-                    overlay.hide();
-                    mirror = None;
-                    if let Some(view) = &mut view {
-                        view.surface.suspend();
-                    }
-                    last_input = now;
-                    unavailable = next.panel.surface != Surface::Dashboard && !overlay.has_input();
-                }
-                if next.panel.surface != Surface::Dashboard
-                    && (next.panel.placement != update.panel.placement
-                        || next.panel.surface != update.panel.surface)
-                {
-                    overlay.place(
-                        steamvr::geometry(
-                            centered || next.panel.surface == Surface::Centered,
-                            next.panel.placement,
-                        ),
-                        next.panel.placement.pinned,
-                    )?;
-                }
                 update = next;
                 focus_cancel_sent = false;
             }
-        } else if now.duration_since(started) >= Duration::from_secs(timeout) {
+        } else if quit_requested || now.duration_since(started) >= Duration::from_secs(timeout) {
             break;
         }
         let panel = &update.panel;
-        let in_tab = dashboard && panel.surface == Surface::Dashboard;
-        if live.is_some() && !panel_visible(panel, tab_open, visible) {
-            if view.is_some() || mirror.is_some() {
-                overlay.hide();
-                view = None;
-                mirror = None;
-                displayed = None;
+        let dashboard_visible = overlay.dashboard_visible();
+        let window_visible = desktop.is_some() && overlay.dashboard_overlay_visible();
+        let event = presentation.update(now, panel.surface, dashboard_visible, window_visible);
+        if live.is_some()
+            && let Some(report) = &event
+        {
+            send(report)?;
+        }
+        let mut wake = now + Duration::from_millis(80);
+        if let Some(desktop) = &mut desktop {
+            if presentation.mirror == MirrorState::Closed {
+                // Retry a failed ClearOverlayTexture without touching the guide.
+                overlay.clear_dashboard();
+                if event.is_some() {
+                    desktop.stop();
+                }
             }
-            if !in_tab
-                && !focus_cancel_sent
-                && let Some(action) = panel.cancel_on_blur.as_ref()
-            {
+            if dashboard_visible || presentation.mirror != MirrorState::Closed {
+                let (mouse, scroll) = overlay.dashboard_input(window_visible);
+                if window_visible {
+                    wake = desktop.present(&mut overlay, mouse, scroll, now);
+                } else if let MirrorState::HoldingUntil(until) = presentation.mirror {
+                    desktop.cancel_input();
+                    wake = wake.min(until);
+                }
+            }
+        }
+        if !presentation.guide {
+            overlay.hide_panel();
+            view = None;
+            displayed = None;
+            if !focus_cancel_sent && let Some(action) = panel.cancel_on_blur.as_ref() {
                 send(&Click {
                     attempt: update.attempt,
                     revision: update.revision,
@@ -235,57 +254,38 @@ fn present(
                 })?;
                 focus_cancel_sent = true;
             }
-            std::thread::park_timeout(Duration::from_millis(80));
+            std::thread::park_timeout(wake.saturating_duration_since(Instant::now()));
             continue;
         }
-        if let Some(desktop) = &desktop
-            && tab_open
-            && in_tab
-        {
-            if mirror.is_none() && now >= retry_at && !mouse.is_some_and(|ray| ray.down) {
-                match desktop.open(&overlay) {
-                    Ok(session) => mirror = Some(session),
-                    Err(_) => retry_at = now + Duration::from_secs(1),
-                }
-            }
-            if let Some(session) = &mut mirror {
-                match session.present(&mut overlay, mouse, scroll) {
-                    Ok(next) if session.showing() || view.is_none() => {
-                        view = None;
-                        displayed = None;
-                        std::thread::park_timeout(next.saturating_duration_since(Instant::now()));
-                        continue;
-                    }
-                    Ok(_) => {}
-                    Err(error) => {
-                        eprintln!("Dashboard capture: {error}");
-                        if session.showing() {
-                            overlay.hide();
-                        }
-                        mirror = None;
-                        retry_at = Instant::now() + Duration::from_secs(2);
-                    }
-                }
-            }
-        }
         let interactive = panel.controls().next().is_some();
+        if interactive {
+            overlay.poll_input();
+        }
+        if displayed.is_none() {
+            overlay.place(
+                steamvr::geometry(
+                    centered || panel.surface == Surface::Centered,
+                    panel.placement,
+                ),
+                panel.placement.pinned,
+            )?;
+        }
         let view = match &mut view {
             Some(view) => view,
-            None => view.insert(panel::PanelView::open(&panel.locale)?),
+            None => {
+                last_input = now;
+                unavailable = !overlay.has_input();
+                view.insert(panel::PanelView::open(&panel.locale)?)
+            }
         };
         if displayed.is_some() && interactive {
-            let rays = if in_tab {
-                Some([mouse, None])
-            } else {
-                overlay.pointers(|uv| view.surface.hit(uv))
-            };
+            let rays = overlay.pointers(|uv| view.surface.hit(uv));
             let mut hands = rays.unwrap_or_default();
             if hands.iter().any(Option::is_some) {
                 last_input = now;
             }
-            let missing = !in_tab
-                && (!overlay.has_input()
-                    || now.duration_since(last_input) >= Duration::from_millis(500));
+            let missing = !overlay.has_input()
+                || now.duration_since(last_input) >= Duration::from_millis(500);
             if missing != unavailable {
                 unavailable = missing;
                 view.surface.cancel_input();
@@ -302,24 +302,14 @@ fn present(
                 })?;
             }
             if !unavailable {
-                if !in_tab
-                    && panel.motion.is_none()
-                    && panel.tools.is_empty()
-                    && panel.menu.is_none()
-                {
+                if panel.motion.is_none() && panel.tools.is_empty() {
                     for ray in hands.iter_mut().flatten() {
                         ray.point = ray.point.filter(|[_, v]| {
                             *v * steamvr::HEIGHT as f32 >= steamvr::HEADROOM as f32
                         });
                     }
                 }
-                if let Some((hand, clicked)) = view.surface.point(hands, !in_tab)
-                    && let Some(hand) = if in_tab {
-                        overlay.dashboard_hand()
-                    } else {
-                        Some(hand)
-                    }
-                {
+                if let Some((hand, clicked)) = view.surface.point(hands, true) {
                     overlay.pulse(hand, clicked);
                 }
             }
@@ -337,7 +327,7 @@ fn present(
         view.guide.set(panel.motion, playing.unwrap_or(0.5))?;
         // A cold device, font or model load can outlast the prompt.
         let mut stale = false;
-        view.surface.submit_if(&mut overlay, in_tab, || {
+        view.surface.submit_if(&mut overlay, false, || {
             stale = live.as_ref().is_some_and(|feed| {
                 feed.lock()
                     .expect("overlay input lock")
@@ -377,19 +367,19 @@ fn present(
         } else {
             100
         };
-        let until = now + Duration::from_millis(poll);
+        let until = (now + Duration::from_millis(poll)).min(wake);
         let wake = view
             .surface
             .deadline()
             .map_or(until, |next| next.min(until));
         std::thread::park_timeout(wake.saturating_duration_since(Instant::now()));
     }
-    Ok(())
+    Ok(Exit::Finished)
 }
 
 /// Runs the overlay child with the arguments following `--overlay`.
 #[cfg(any(windows, target_os = "linux"))]
-pub fn run(args: &[OsString]) -> Result<(), String> {
+pub fn run(args: &[OsString]) -> Result<Exit, String> {
     let centered = args.first().is_some_and(|arg| arg == "--centered");
     let desktop_pid = match args {
         [mode, flag, pid] if mode == "--dashboard" && flag == "--desktop-pid" => Some(
@@ -421,7 +411,8 @@ pub fn run(args: &[OsString]) -> Result<(), String> {
     match args {
         [mode, path, rest @ ..] if mode == "--preview" => {
             let panel = example(rest)?;
-            panel::PanelView::open(&panel.locale)?.preview(&panel, path.as_ref())
+            panel::PanelView::open(&panel.locale)?.preview(&panel, path.as_ref())?;
+            Ok(Exit::Finished)
         }
         [mode, rest @ ..] if mode == "--show" => {
             let update = Update {
@@ -441,9 +432,9 @@ pub fn run(args: &[OsString]) -> Result<(), String> {
                 .and_then(|f| f.latest(Instant::now()))
                 .cloned();
             if let Some(update) = first {
-                present(update, Some(feed), centered, desktop_pid)?;
+                return present(update, Some(feed), centered, desktop_pid);
             }
-            Ok(())
+            Ok(Exit::Finished)
         }
         _ => Err(
             "usage: DangoFBT --overlay --dashboard --desktop-pid PID | DangoFBT --overlay [--centered] [--preview FILE.png | --show] [TITLE DETAIL]"
@@ -456,21 +447,108 @@ pub fn run(args: &[OsString]) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
-    fn only_dismissing_the_dashboard_can_start_a_pending_measurement() {
+    fn only_steamvr_quit_stops_reconnection_even_if_the_feed_also_ended() {
+        let update = Update {
+            attempt: 1,
+            revision: 1,
+            panel: Panel::default(),
+        };
+        assert_eq!(live_update(false, None), ControlFlow::Break(Exit::Finished));
         assert_eq!(
-            dashboard_event(false, true, true),
-            Some(SystemEvent::DashboardOpened)
+            live_update(false, Some(&update)),
+            ControlFlow::Continue(&update)
         );
+        for latest in [None, Some(&update)] {
+            assert_eq!(
+                live_update(true, latest),
+                ControlFlow::Break(Exit::SteamVrQuit)
+            );
+        }
+    }
+
+    #[test]
+    fn floating_window_survives_dashboard_close_and_runs_alongside_the_guide() {
+        let now = Instant::now();
+        let mut display = Presentation::default();
         assert_eq!(
-            dashboard_event(true, false, true),
-            Some(SystemEvent::DashboardTabLeft)
+            display.update(now, Surface::Centered, true, true),
+            Some(ClientEvent::Dashboard {
+                dashboard_open: true
+            })
         );
+        assert!(!display.guide);
+        for (dashboard, surface, guide) in [
+            (false, Surface::Idle, false),
+            (false, Surface::Centered, true),
+            (false, Surface::Floating, true),
+            (true, Surface::Floating, false),
+            (false, Surface::Idle, false),
+        ] {
+            assert_eq!(display.update(now, surface, dashboard, true), None);
+            assert_eq!(display.mirror, MirrorState::Visible);
+            assert_eq!(display.guide, guide);
+        }
+    }
+
+    #[test]
+    fn brief_visibility_losses_keep_the_same_desktop_until_the_window_really_closes() {
+        let start = Instant::now();
+        let mut display = Presentation::default();
+        let mut events = Vec::new();
+        for (ms, dashboard, visible) in [
+            (0, true, false),
+            (10, true, true),
+            (40, true, false),
+            (60, true, true),
+            (90, false, false),
+            (180, false, true),
+            (500, false, false),
+            (730, false, false),
+            (800, false, false),
+            (900, true, false),
+            (1000, true, true),
+            (1100, true, false),
+            (1400, true, false),
+        ] {
+            let now = start + Duration::from_millis(ms);
+            if let Some(event) = display.update(now, Surface::Idle, dashboard, visible) {
+                events.push((ms, event));
+            }
+            if !visible {
+                assert_ne!(display.mirror, MirrorState::Visible);
+            }
+        }
         assert_eq!(
-            dashboard_event(true, false, false),
-            Some(SystemEvent::DashboardClosed)
+            events,
+            [(10, true), (800, false), (1000, true), (1400, false)]
+                .map(|(ms, dashboard_open)| (ms, ClientEvent::Dashboard { dashboard_open }))
         );
-        assert_eq!(dashboard_event(false, false, false), None);
+    }
+
+    #[test]
+    fn idle_guides_and_floating_windows_report_progress_without_switching_tabs() {
+        let start = Instant::now();
+        for (surface, open) in [
+            (Surface::Idle, false),
+            (Surface::Centered, false),
+            (Surface::Floating, true),
+        ] {
+            let mut display = Presentation::default();
+            display.update(start, surface, false, open);
+            assert_eq!(
+                display.update(start + Duration::from_millis(80), surface, false, open),
+                None
+            );
+            assert_eq!(
+                display.update(start + Duration::from_secs(1), surface, false, open),
+                Some(ClientEvent::Dashboard {
+                    dashboard_open: open
+                })
+            );
+            assert_eq!(display.guide, surface != Surface::Idle);
+        }
     }
 
     #[test]
@@ -496,18 +574,15 @@ mod tests {
     }
 
     #[test]
-    fn standby_and_other_tabs_never_present_the_previous_panel() {
-        let mut panel = Panel {
-            surface: Surface::Dashboard,
-            ..Panel::default()
-        };
-        assert!(!panel_visible(&panel, true, true));
-        panel.prompt.title = "Reset".into();
-        assert!(panel_visible(&panel, true, true));
-        assert!(!panel_visible(&panel, false, true));
-        assert!(!panel_visible(&panel, false, false));
-        panel.surface = Surface::Centered;
-        assert!(!panel_visible(&panel, false, true));
-        assert!(panel_visible(&panel, false, false));
+    fn guide_and_other_dashboard_tabs_never_restore_the_desktop() {
+        let mut display = Presentation::default();
+        for dashboard in [true, false] {
+            assert_eq!(
+                display.update(Instant::now(), Surface::Floating, dashboard, false),
+                None
+            );
+            assert_eq!(display.guide, !dashboard);
+            assert_eq!(display.mirror, MirrorState::Closed);
+        }
     }
 }

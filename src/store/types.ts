@@ -171,6 +171,7 @@ export interface TrackerSummary {
   readonly continuousCalibrationYawDeg?: number | null;
   readonly continuousCalibrationSigmaDeg?: number | null;
   readonly mountingYawDeg?: number | null;
+  readonly mountingYawOffsetDeg?: number;
   readonly mountingFixed?: boolean;
   readonly mountingMismatchDeg?: number | null;
   readonly dongleId?: string | null;

@@ -6,7 +6,7 @@ use openvr_overlay::{Hit, Ray};
 
 use super::*;
 use crate::runtime::{controls_changed, visible_panel};
-use crate::{Button, HeightPose, Menu, Metric, Motion, Prompt, Update};
+use crate::{Button, HeightPose, Motion, Prompt, Update};
 
 const TIMEOUT: Duration = Duration::from_secs(12);
 
@@ -59,47 +59,34 @@ pub(crate) fn click(view: &mut PanelView, panel: &Panel, point: [f32; 2]) -> Opt
 
 #[test]
 #[ignore = "requires the NSH CLI to build the panel"]
-fn dashboard_rows_and_drag_area_follow_the_rendered_controls() {
+fn calibration_results_release_held_controls_before_the_reset_countdown() {
     let mut panel = Panel {
         prompt: Prompt {
-            title: "DangoFBT".into(),
-            detail: "Tracking paused".into(),
+            title: "Calibration results".into(),
+            detail: "Some trackers need another measurement".into(),
         },
-        menu: Some(Menu {
-            metrics: vec![
-                Metric {
-                    label: "Niedrigster Akkuladestand".into(),
-                    value: "Derzeit nicht verfügbar".into()
-                };
-                3
-            ],
-        }),
-        buttons: controls(["Calibrate", "Resets", "Exit"]),
-        tools: controls(["Devices", "Results", "Settings", "ToggleTracking"]),
+        buttons: controls(["Retry", "FullReset", "Exit"]),
+        tools: controls(["Details", "RetryUnapplied"]),
         ..Default::default()
     };
     let mut view = mounted(&panel);
     assert!(view.surface.render().unwrap().is_none());
-    assert_eq!(view.surface.hit(uv(800, 112)), Hit::Drag);
-    for point in [uv(260, 340), uv(800, 550), uv(800, 632)] {
+    assert_eq!(view.surface.hit(uv(800, 340)), Hit::Drag);
+    for point in [uv(260, 340), uv(800, 90), uv(800, 632)] {
         assert_ne!(view.surface.hit(point), Hit::Control);
     }
-    for (button, (x, y)) in panel.controls().zip([
-        (310, 720),
-        (800, 720),
-        (1290, 720),
-        (250, 550),
-        (620, 550),
-        (980, 550),
-        (1350, 550),
-    ]) {
+    for (button, (x, y)) in
+        panel
+            .controls()
+            .zip([(310, 770), (800, 770), (1290, 770), (560, 90), (1040, 90)])
+    {
         assert_eq!(
             click(&mut view, &panel, uv(x, y)).as_ref(),
             Some(&button.action)
         );
         assert!(view.selection(&panel).is_none());
     }
-    let mid = uv(800, 720);
+    let mid = uv(800, 770);
     view.surface.point([aim(mid, false), None], false);
     view.surface.point([aim(mid, true), None], false);
     let old = Update {
@@ -107,8 +94,11 @@ fn dashboard_rows_and_drag_area_follow_the_rendered_controls() {
         revision: 1,
         panel: panel.clone(),
     };
-    panel.menu = None;
-    panel.buttons = controls(["Confirm"]);
+    panel.prompt = Prompt {
+        title: "3".into(),
+        detail: "Full reset".into(),
+    };
+    panel.buttons = controls(["Cancel"]);
     panel.tools.clear();
     let next = Update {
         attempt: 1,
@@ -122,10 +112,8 @@ fn dashboard_rows_and_drag_area_follow_the_rendered_controls() {
     view.surface.point([aim(uv(800, 770), false), None], false);
     view.surface.render().unwrap();
     assert!(view.selection(&panel).is_none());
-    assert_eq!(
-        click(&mut view, &panel, uv(800, 770)).as_deref(),
-        Some("Confirm")
-    );
+    assert_eq!(view.surface.hit(uv(800, 450)), Hit::Drag);
+    assert_eq!(click(&mut view, &panel, mid).as_deref(), Some("Cancel"));
 }
 
 #[test]
@@ -164,7 +152,7 @@ fn height_cue_and_input_hint_replace_each_other_without_hidden_actions() {
             detail: "Look forward".into(),
         },
         buttons: controls(["Retry", "Reset", "Exit"]),
-        tools: controls(["Details", "Back", "Replay", "Settings"]),
+        tools: controls(["Details", "Back", "Replay", "Pause"]),
         motion: Some(Motion::Height(HeightPose::LookForward)),
         input_hint: "Use the desktop".into(),
         ..Default::default()

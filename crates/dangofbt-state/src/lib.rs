@@ -46,10 +46,11 @@ pub use routing::{
 use std::sync::Arc;
 
 use dangofbt_domain::{
-    BONE_COUNT, Bone, DongleHardwareMeta, DongleId, FusionBackend, FusionRestState,
-    HardwareTrackerId, ImuModelKind, ProfileEpoch, Revision, TrackerCalibrationEvent,
-    TrackerCalibrationKind, TrackerCalibrationOutcome, TrackerHardwareMeta, TrackerIdentity,
-    TrackerKey, TrackerPowerPhase, TrackerRestDetail, TrackerRestState, TrackerStatus,
+    BONE_COUNT, Bone, BoneSpace, DongleHardwareMeta, DongleId, FusionBackend, FusionRestState,
+    HardwareTrackerId, ImuModelKind, ProfileEpoch, Revision, Rotation, SensorSpace,
+    TrackerCalibrationEvent, TrackerCalibrationKind, TrackerCalibrationOutcome,
+    TrackerHardwareMeta, TrackerIdentity, TrackerKey, TrackerPowerPhase, TrackerRestDetail,
+    TrackerRestState, TrackerStatus,
 };
 
 /// Opaque persistence bundle owned exclusively by `dangofbt-state` so on-disk document
@@ -144,6 +145,16 @@ pub enum TrackerWarmupState {
     Stable,
 }
 
+/// Computed only in the overview. The registry in a recording checkpoint holds `None`.
+#[derive(Debug, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
+pub struct MountingProjection {
+    /// Physical bearing of an active mount, or `None` until mounting is set.
+    pub yaw_deg: Option<f32>,
+    /// Bearing of a zero-yaw manual preset after the full reset.
+    pub yaw_offset_deg: f32,
+    pub sensor_to_bone: Option<Rotation<SensorSpace, BoneSpace>>,
+}
+
 #[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
 pub struct TrackerSummary {
     pub key: TrackerKey,
@@ -186,7 +197,7 @@ pub struct TrackerSummary {
     pub continuous_calibration_yaw_deg: Option<f32>,
     /// Posterior heading uncertainty (1-sigma, degrees) from the 6-axis heading estimator.
     pub continuous_calibration_sigma_deg: Option<f32>,
-    pub mounting_yaw_deg: Option<f32>,
+    pub mounting: Option<MountingProjection>,
     pub mounting_orientation: Option<[f32; 4]>,
     pub mounting_reset_orientation: Option<[f32; 4]>,
     pub last_mounting_method: MountingMethod,
@@ -209,6 +220,11 @@ pub struct TrackerSummary {
 }
 
 impl TrackerSummary {
+    #[must_use]
+    pub fn mounting_yaw_deg(&self) -> Option<f32> {
+        self.mounting?.yaw_deg
+    }
+
     #[must_use]
     pub fn model_kind(&self) -> ImuModelKind {
         match &self.identity {

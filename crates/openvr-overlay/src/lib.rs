@@ -123,7 +123,7 @@ fn project(pose: &Matrix, tip: &Matrix, panel: Geometry) -> Option<[f32; 2]> {
 }
 
 #[cfg(any(windows, target_os = "linux"))]
-pub use runtime::Overlay;
+pub use runtime::{Application, Overlay};
 
 #[cfg(windows)]
 pub use runtime::create_d3d11_device;

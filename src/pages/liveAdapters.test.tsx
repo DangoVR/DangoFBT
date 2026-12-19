@@ -41,6 +41,26 @@ test("mounting uses the selected persistent ID, captured epoch and signed Y-axis
   expect(commands).toHaveLength(5);
 });
 
+test("mounting shows case bearings but stores sensor alignment for an inverted tracker", async () => {
+  const sensor = udpRow(6, "sensor", { kind: "Active", status: "Ok" });
+  let row: TrackerSummary = { ...sensor, mountingYawDeg: 173.375, mountingYawOffsetDeg: -179 };
+  const commands: Extract<EngineCommand, { kind: "SetManualMounting" }>[] = [];
+  const adapter = createLiveMountingAdapter({
+    store: { tracker: () => row },
+    getDeviceMetadata: () => ({ trackers: { "udp:sensor:0": { mountingOrientation: commands[0]?.rotationXyzw } } }),
+    dispatchCommand: async (command) => { commands.push(command); },
+  });
+  expect(adapter.mountingYawDeg(row.key)).toBe(173.375);
+  await adapter.onSetMountingYaw({ tracker: row.key, epoch: 7, fixed: true, yawDeg: 173.375 });
+  const alignment = -7.625 * Math.PI / 360;
+  expect(commands[0]?.rotationXyzw).toEqual([0, Math.sin(alignment), 0, Math.cos(alignment)]);
+  row = { ...row, mountingYawDeg: null };
+  expect(adapter.mountingYawDeg(row.key)).toBe(173.375);
+  await adapter.onSetMountingYaw({ tracker: row.key, epoch: 7, fixed: true, yawDeg: -90 });
+  const right = 89 * Math.PI / 360;
+  expect(commands[1]?.rotationXyzw).toEqual([0, Math.sin(right), 0, Math.cos(right)]);
+});
+
 const nrf = { id: "nrf", commands: ["get-info", "reboot"] };
 const esp = { id: "esp", commands: ["get-info", "wifi-scan"] };
 const credentials = { ssid: "tracker-test", password: "" };

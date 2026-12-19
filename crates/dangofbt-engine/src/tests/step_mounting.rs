@@ -479,7 +479,11 @@ fn enhanced_step_applies_correct_direction_with_noise_split_events_and_body_leng
             recording.algorithm,
             dangofbt_solver::StepMountingAlgorithm::Enhanced
         );
-        assert_eq!(recording.applied_yaw_deg, status.step_applied_yaw_deg);
+        let alignment = recording.applied_yaw_deg[Bone::UpperChest.index()].unwrap();
+        assert!(
+            alignment.abs() < 2.0,
+            "unexpected saved twist: {alignment}°"
+        );
         assert_eq!(recording.progress, status.step_progress);
         let mut previous = None;
         for event in &recording.events {
@@ -518,6 +522,65 @@ fn enhanced_step_applies_correct_direction_with_noise_split_events_and_body_leng
 }
 
 #[test]
+fn inverted_chest_shows_front_while_step_recording_keeps_the_applied_twist() {
+    let mut rig = Rig::new(0.0, 0.0, 0.2);
+    let sensor = Basis::from_axis_angle(Vector::X, std::f32::consts::PI);
+    let chest = |t, acceleration: f32| {
+        input(
+            channel(2, 0),
+            t,
+            t,
+            Some(sensor),
+            Some(
+                sensor
+                    .inverse()
+                    .rotate_vector(Vector::new(0.0, 9.81, -acceleration)),
+            ),
+            None,
+        )
+    };
+    rig.advance(
+        3,
+        [
+            command(5, Command::CancelStepMounting),
+            rig.head(3, 0.0),
+            chest(3, 0.0),
+            command(6, Command::Reset(ResetKind::Full)),
+        ],
+    );
+    let canceled = rig.core.take_step_recording().unwrap();
+    assert_eq!(canceled.status, StepMountingStatus::None);
+    rig.advance(4, [command(7, Command::Reset(ResetKind::MountingStep))]);
+    for t in (20..=10_000).step_by(20) {
+        let (s, a) = smooth_step((t as f32 - 1500.0) / 1000.0);
+        rig.advance(t, [rig.head(t, s), chest(t, a)]);
+        if rig.core.calibration_status().step_mounting_lifecycle != ResetLifecycle::Running {
+            break;
+        }
+    }
+    let status = rig.core.calibration_status();
+    let i = Bone::UpperChest.index();
+    assert_eq!(status.step_progress.bones[i], Some(StepIssue::Applied));
+    let overview = rig.core.project_overview();
+    let row = overview
+        .trackers
+        .iter()
+        .find(|r| r.key == rig.chest)
+        .unwrap();
+    let mount = row.mounting.unwrap();
+    assert!(mount.yaw_deg.unwrap().abs() > 178.0);
+    assert_eq!(status.step_applied_yaw_deg[i], mount.yaw_deg);
+    assert!(mount.yaw_offset_deg.abs() > 179.99);
+    let case = mount.sensor_to_bone.unwrap();
+    assert!(case.rotate_vector(Vector::Y).0[1] < -0.999);
+    assert!(case.rotate_vector(Vector::Z).0[2] < -0.999);
+    let saved = Basis::try_from_xyzw(rig.mounting().unwrap()).unwrap();
+    assert!(saved.angle_between(Basis::IDENTITY).to_degrees() < 2.0);
+    let log = rig.core.take_step_recording().unwrap();
+    assert!(log.applied_yaw_deg[i].unwrap().abs() < 2.0);
+}
+
+#[test]
 fn step_mounting_angle_uses_final_alignment_without_saving() {
     let mut rig = Rig::new(0.65, 0.8, 0.2);
     let initial = rig.core.project_overview();
@@ -526,13 +589,13 @@ fn step_mounting_angle_uses_final_alignment_without_saving() {
         .iter()
         .find(|row| row.key == rig.chest)
         .unwrap();
-    assert!((chest.mounting_yaw_deg.unwrap() - 0.65_f32.to_degrees()).abs() < 0.001);
+    assert!((chest.mounting_yaw_deg().unwrap() - 0.65_f32.to_degrees()).abs() < 0.001);
     assert!(
         initial
             .trackers
             .iter()
             .filter(|row| row.key != rig.chest)
-            .all(|row| row.mounting_yaw_deg.is_none())
+            .all(|row| row.mounting_yaw_deg().is_none())
     );
     rig.core.register_settings_profile(
         "no-save".into(),
@@ -569,7 +632,7 @@ fn step_mounting_angle_uses_final_alignment_without_saving() {
         .find(|row| row.key == rig.chest)
         .unwrap();
     assert!(applied.row_revision > before);
-    assert!(applied.mounting_yaw_deg.unwrap().abs() < 2.0);
+    assert!(applied.mounting_yaw_deg().unwrap().abs() < 2.0);
 }
 
 #[test]
@@ -1551,6 +1614,129 @@ fn stale_quaternion_cannot_be_reused_by_acceleration_only_packets() {
         ResetLifecycle::Failed
     );
     assert!(rig.mounting().is_none());
+}
+
+#[test]
+fn full_reset_centers_quiet_feet_between_hid_reports() {
+    let mut rig = Rig::new(0.4, 0.0, 0.2);
+    let left = channel(2, 0);
+    let right = channel(3, 0);
+    let id = HardwareTrackerId::HidRadioV3 {
+        hardware_id: [83; 8],
+    };
+    rig.advance(
+        3,
+        [
+            command(40, Command::CancelStepMounting),
+            open(right, TransportOrigin::HidV3),
+            registered(right, id.clone(), None),
+        ],
+    );
+    let right_key = rig
+        .core
+        .project_overview()
+        .trackers
+        .iter()
+        .find(|row| row.identity == TrackerIdentity::Persistent(id.clone()))
+        .unwrap()
+        .key;
+    let assign = |ticket, tracker, bone| {
+        command(
+            ticket,
+            Command::AssignTracker {
+                tracker,
+                bone: Some(bone),
+                epoch: ProfileEpoch(0),
+            },
+        )
+    };
+    rig.advance(
+        4,
+        [
+            assign(41, rig.chest, Bone::LeftFoot),
+            assign(42, right_key, Bone::RightFoot),
+        ],
+    );
+    let feet = |t| {
+        [
+            sample(left, t, 45.0_f32.to_radians()),
+            sample(right, t, -8.0_f32.to_radians()),
+        ]
+    };
+    for t in [400, 480, 560] {
+        rig.advance(t, feet(t));
+    }
+    rig.advance(600, [rest(600, TrackerRestState::Rest)]);
+    let foot_state = |rig: &Rig, centered: bool| {
+        let overview = rig.core.project_overview();
+        [(Bone::LeftFoot, 45.0_f32), (Bone::RightFoot, -8.0)].map(|(bone, raw)| {
+            let row = overview
+                .trackers
+                .iter()
+                .find(|row| row.assigned_bone == Some(bone))
+                .unwrap();
+            let yaw = if centered { 0.0 } else { raw };
+            assert_eq!(row.raw_rotation_deg.unwrap()[1], raw, "{bone:?}");
+            assert_eq!(row.rotation_deg.unwrap()[1], yaw, "{bone:?}");
+            let q = Basis::try_from_xyzw(row.rotation_xyzw.unwrap()).unwrap();
+            let expected = Basis::from_euler_yxz(0.0, yaw.to_radians(), 0.0);
+            assert!(q.angle_between(expected) < 0.01, "{bone:?}: {q:?}");
+            row.mounting_orientation
+        })
+    };
+    let mounting = foot_state(&rig, false);
+    for (ticket, t) in [(43, 840), (44, 920)] {
+        let out = rig.advance(
+            t,
+            [
+                rig.head(t, 0.0),
+                command(ticket, Command::Reset(ResetKind::Full)),
+            ],
+        );
+        for bone in [Bone::LeftFoot, Bone::RightFoot] {
+            let q = out.poses.last().unwrap().bones[bone.index()].rotation;
+            assert!(
+                q.project_yaw().angle_between(Rotation::IDENTITY) < 0.01,
+                "{bone:?}: {q:?}"
+            );
+        }
+        assert_eq!(foot_state(&rig, true), mounting);
+    }
+    rig.advance(1000, feet(1000));
+    assert_eq!(foot_state(&rig, true), mounting);
+
+    rig.advance(1300, [rest(1300, TrackerRestState::NotRest)]);
+    for t in [1400, 1480, 1560] {
+        rig.advance(
+            t,
+            [
+                sample(left, t, 0.0),
+                sample(right, t, (t - 1400) as f32 * 0.005),
+            ],
+        );
+    }
+    rig.advance(
+        1840,
+        [
+            rig.head(1840, 0.0),
+            command(45, Command::Reset(ResetKind::Full)),
+        ],
+    );
+    rig.advance(1900, feet(1900));
+    assert_eq!(foot_state(&rig, true), mounting);
+
+    for t in [2300, 2380, 2460] {
+        rig.advance(t, [sample(right, t, 0.3)]);
+    }
+    rig.advance(
+        4000,
+        [
+            rig.head(4000, 0.0),
+            command(46, Command::Reset(ResetKind::Full)),
+        ],
+    );
+    rig.advance(4100, feet(4100));
+    assert_eq!(foot_state(&rig, true), mounting);
 }
 
 #[test]

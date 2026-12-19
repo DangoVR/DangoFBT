@@ -1005,7 +1005,7 @@ mod tests {
             total_packets_lost: None,
             continuous_calibration_yaw_deg: None,
             continuous_calibration_sigma_deg: None,
-            mounting_yaw_deg: None,
+            mounting: None,
             mounting_orientation: None,
             mounting_reset_orientation: None,
             last_mounting_method: Default::default(),

@@ -1730,6 +1730,7 @@ mod tests {
             };
             pose.mounts[bone.index()] = Some(crate::TrackerMount {
                 yaw_deg: yaw,
+                sensor_to_bone: None,
                 model,
             });
         }
@@ -1741,9 +1742,25 @@ mod tests {
         let mut camera = OrbitCamera::default();
         let mut frame = RgbaFrame::default();
         camera.on_pinch(0.9);
-        for view in ["home", "reverse", "instep", "lying"] {
+        for view in ["home", "reverse", "calibrated", "instep", "lying"] {
             if export.is_none() && matches!(view, "reverse" | "lying") {
                 continue;
+            }
+            if view == "calibrated" {
+                use std::f32::consts::{FRAC_PI_2, PI};
+
+                for (bone, roll) in [(UpperChest, PI), (LeftUpperLeg, FRAC_PI_2)] {
+                    let mount = pose.mounts[bone.index()].as_mut().unwrap();
+                    mount.sensor_to_bone = Some(dangofbt_domain::Rotation::from_euler_yxz(
+                        0.0,
+                        -mount.yaw_deg.to_radians(),
+                        roll,
+                    ));
+                }
+                camera = OrbitCamera::new_guide(crate::camera::GuideView::Front);
+                camera.on_pan(0.0, 0.08, 1.0);
+                camera.on_orbit(-0.045, -0.015, 1.0);
+                camera.on_pinch(1.5);
             }
             if view == "instep" {
                 pose.mounts[RightFoot.index()].as_mut().unwrap().yaw_deg = 0.0;
@@ -1764,6 +1781,7 @@ mod tests {
                         let [x, y, z] = point.0;
                         point.0 = [x, 0.8 - z, y - 0.8];
                     }
+                    state.rotation = turn * state.rotation;
                     state.output_orientation = turn * state.output_orientation;
                 }
                 camera = OrbitCamera::default();
@@ -1815,6 +1833,7 @@ mod tests {
 
         pose.mounts.fill(Some(crate::TrackerMount {
             yaw_deg: 45.0,
+            sensor_to_bone: None,
             model: ImuModelKind::Generic,
         }));
         let capacity = renderer.scene.line_bytes.capacity();
@@ -1872,7 +1891,9 @@ mod tests {
 
     #[test]
     fn pipelines_draw_both_scenes_to_unaligned_targets() {
+        let export = std::env::var_os("DANGOFBT_MOUNT_PREVIEW_DIR");
         let Ok(adapter) = request_adapter() else {
+            assert!(export.is_none(), "preview export requires a GPU adapter");
             return;
         };
         let assets = ViewportAssets::load_bundled().expect("decode viewport assets");
@@ -1994,14 +2015,43 @@ mod tests {
                 bottom.iter().any(led) && !top.iter().any(led),
                 "{model:?} LED"
             );
-            if let Some(dir) = std::env::var_os("DANGOFBT_MOUNT_PREVIEW_DIR") {
-                export_preview(&dir, &format!("imu-{model:?}"), &frame);
+            if let Some(dir) = &export {
+                export_preview(dir, &format!("imu-{model:?}"), &frame);
                 let mut tilted = camera.clone();
                 tilted.on_orbit(-0.055, 0.068, 1.0);
                 renderer
                     .render_imu_rgba_into(&detail, model, &tilted, target, &mut frame)
                     .unwrap();
-                export_preview(&dir, &format!("tilted-{model:?}"), &frame);
+                export_preview(dir, &format!("tilted-{model:?}"), &frame);
+            }
+            if model == ImuModelKind::Hid {
+                let mut oblique = camera.clone();
+                oblique.on_orbit(-0.065, 0.11, 1.0);
+                // Keep USB (+Y) toward the camera (+Z) and roll around it.
+                for (name, rotation_xyzw, face_up) in [
+                    ("imu-Hid-face-up", [0.0, 1.0, 1.0, 0.0], true),
+                    ("imu-Hid-face-down", [1.0, 0.0, 0.0, 1.0], false),
+                ] {
+                    let case = ImuTelemetryView {
+                        rotation_xyzw,
+                        model_kind: model,
+                        ..detail
+                    };
+                    renderer
+                        .render_imu_rgba_into(&case, model, &oblique, target, &mut frame)
+                        .unwrap();
+                    if let Some(dir) = &export {
+                        export_preview(dir, name, &frame);
+                    }
+                    // The LED is opposite USB. Exclude the vertical blue Z axis.
+                    let upper = &frame.pixels.as_chunks::<4>().0[..320 * 160];
+                    let visible = upper
+                        .as_chunks::<320>()
+                        .0
+                        .iter()
+                        .any(|row| row[..156].iter().chain(&row[164..]).any(led));
+                    assert_eq!(visible, face_up, "{name} LED");
+                }
             }
         }
     }

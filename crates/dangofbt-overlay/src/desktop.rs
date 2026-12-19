@@ -19,6 +19,8 @@ use windows::Window;
 const INTERVAL: Duration = Duration::from_micros(33_333);
 #[cfg(windows)]
 const INTERVAL: Duration = Duration::from_micros(16_667);
+const RETRY_INTERVAL: Duration = Duration::from_millis(80);
+const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(1);
 
 struct Frame<'a> {
     pub size: [u32; 2],
@@ -106,11 +108,19 @@ impl Pointer {
 
 pub(super) struct Desktop {
     pid: u32,
+    retry: Option<Retry>,
+    // Drop all capture objects before leaving the WinRT apartment.
+    mirror: Option<Mirror>,
     #[cfg(windows)]
     _apartment: windows::Apartment,
 }
 
-pub(super) struct Mirror {
+struct Retry {
+    at: Instant,
+    delay: Duration,
+}
+
+struct Mirror {
     window: Window,
     pointer: Pointer,
     #[cfg(target_os = "linux")]
@@ -124,32 +134,11 @@ impl Desktop {
     pub(super) fn new(pid: u32) -> Result<Self, String> {
         Ok(Self {
             pid,
+            retry: None,
+            mirror: None,
             #[cfg(windows)]
             _apartment: windows::Apartment::enter().map_err(|e| e.to_string())?,
         })
-    }
-
-    pub(super) fn open(&self, _overlay: &Overlay) -> Result<Mirror, String> {
-        #[cfg(windows)]
-        let window = Window::open(self.pid, _overlay.adapter_index()?)?;
-        #[cfg(target_os = "linux")]
-        let window = Window::open(self.pid)?;
-        let now = Instant::now();
-        Ok(Mirror {
-            window,
-            pointer: Pointer::default(),
-            #[cfg(target_os = "linux")]
-            canvas: Pixmap::new(WIDTH, HEIGHT).ok_or("invalid dashboard size")?,
-            fit: None,
-            next: now,
-            first_deadline: now + Duration::from_secs(1),
-        })
-    }
-}
-
-impl Mirror {
-    pub(super) fn showing(&self) -> bool {
-        self.fit.is_some()
     }
 
     pub(super) fn present(
@@ -157,8 +146,87 @@ impl Mirror {
         overlay: &mut Overlay,
         ray: Option<Ray>,
         scroll: f32,
+        now: Instant,
+    ) -> Instant {
+        let mirror = match &mut self.mirror {
+            Some(mirror) => mirror,
+            None => {
+                if let Some(retry) = &self.retry
+                    && now < retry.at
+                {
+                    return retry.at.min(now + RETRY_INTERVAL);
+                }
+                // The desktop restores its window on the next pipe read.
+                let Ok(mirror) = self.open(overlay, now) else {
+                    return self.retry_later(now);
+                };
+                self.mirror.insert(mirror)
+            }
+        };
+        match mirror.present(overlay, ray, scroll, now) {
+            Ok(next) => {
+                if mirror.fit.is_some() {
+                    self.retry = None;
+                }
+                next
+            }
+            Err(error) => {
+                eprintln!("Dashboard capture: {error}");
+                self.mirror = None;
+                self.retry_later(now)
+            }
+        }
+    }
+
+    fn retry_later(&mut self, now: Instant) -> Instant {
+        let delay = self.retry.as_ref().map_or(RETRY_INTERVAL, |retry| {
+            (retry.delay * 2).min(Duration::from_secs(1))
+        });
+        self.retry = Some(Retry {
+            at: now + delay,
+            delay,
+        });
+        now + RETRY_INTERVAL
+    }
+
+    pub(super) fn cancel_input(&mut self) {
+        if let Some(mirror) = &mut self.mirror
+            && let Err(error) = mirror.cancel()
+        {
+            eprintln!("Dashboard pointer: {error}");
+        }
+    }
+
+    pub(super) fn stop(&mut self) {
+        self.mirror = None;
+        self.retry = None;
+    }
+
+    fn open(&self, _overlay: &Overlay, now: Instant) -> Result<Mirror, String> {
+        #[cfg(windows)]
+        let window = Window::open(self.pid, _overlay.adapter_index()?)?;
+        #[cfg(target_os = "linux")]
+        let window = Window::open(self.pid)?;
+        Ok(Mirror {
+            window,
+            pointer: Pointer::default(),
+            #[cfg(target_os = "linux")]
+            canvas: Pixmap::new(WIDTH, HEIGHT).ok_or("invalid dashboard size")?,
+            fit: None,
+            next: now,
+            first_deadline: Instant::now() + FIRST_FRAME_TIMEOUT,
+        })
+    }
+}
+
+impl Mirror {
+    fn present(
+        &mut self,
+        overlay: &mut Overlay,
+        ray: Option<Ray>,
+        scroll: f32,
+        now: Instant,
     ) -> Result<Instant, String> {
-        let now = Instant::now();
         if now >= self.next {
             self.next = now + INTERVAL;
             if let Some(frame) = self.window.frame()? {
@@ -170,9 +238,6 @@ impl Mirror {
                         self.canvas.data_mut().fill(0);
                     }
                     fit.draw(&mut self.canvas, frame.rgba)?;
-                }
-                if !overlay.dashboard_visible() || !overlay.dashboard_active() {
-                    return Ok(now);
                 }
                 #[cfg(windows)]
                 {
@@ -186,8 +251,17 @@ impl Mirror {
                     self.fit = Some(fit);
                     return Ok(self.next);
                 }
-            } else if self.fit.is_none() && now >= self.first_deadline {
-                return Err("no desktop frame received".into());
+            } else {
+                #[cfg(windows)]
+                if self.fit.is_some() && self.window.awaiting_frame() {
+                    // A resized pool needs a new frame even if the window stops repainting.
+                    self.fit = None;
+                    self.pointer = Pointer::default();
+                    self.first_deadline = now + FIRST_FRAME_TIMEOUT;
+                }
+                if self.fit.is_none() && now >= self.first_deadline {
+                    return Err("no desktop frame received".into());
+                }
             }
         }
         if let Some(fit) = self.fit

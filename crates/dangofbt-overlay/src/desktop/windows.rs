@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows::Foundation::TypedEventHandler;
 use windows::Graphics::Capture::{
-    Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
+    Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
 };
 use windows::Graphics::DirectX::{Direct3D11::IDirect3DDevice, DirectXPixelFormat};
 use windows::Graphics::SizeInt32;
@@ -107,7 +107,11 @@ impl Target {
                 let hwnd = FindWindowExW(None, after, w!("NshWindow"), w!("DangoFBT"))?;
                 let mut owner = 0;
                 GetWindowThreadProcessId(hwnd, Some(&mut owner));
-                if owner == pid && GetWindow(hwnd, GW_OWNER).is_err() {
+                // NSH also owns a hidden top-level window with the same class and title.
+                if owner == pid
+                    && IsWindowVisible(hwnd).as_bool()
+                    && GetWindow(hwnd, GW_OWNER).is_err()
+                {
                     return Ok(Self { process, pid, hwnd });
                 }
                 after = Some(hwnd);
@@ -307,6 +311,23 @@ impl Output {
     }
 }
 
+struct CaptureContext {
+    device: IDirect3DDevice,
+    immediate: ID3D11DeviceContext,
+}
+
+impl Drop for CaptureContext {
+    fn drop(&mut self) {
+        let _ = self.device.Close();
+        // SAFETY: Only this capture uses the immediate context. Flush deferred
+        // destruction after the frame pool, D2D context and outputs have dropped.
+        unsafe {
+            self.immediate.ClearState();
+            self.immediate.Flush();
+        }
+    }
+}
+
 pub(super) struct Window {
     target: Target,
     session: GraphicsCaptureSession,
@@ -315,10 +336,9 @@ pub(super) struct Window {
     item: GraphicsCaptureItem,
     closed: Arc<AtomicBool>,
     token: i64,
-    context: ID3D11DeviceContext,
-    capture_device: IDirect3DDevice,
     dc: ID2D1DeviceContext,
     outputs: [Output; 2],
+    context: CaptureContext,
     client: Option<Client>,
     down: bool,
     hovering: bool,
@@ -346,25 +366,34 @@ impl Window {
         let (device, context) = openvr_overlay::create_d3d11_device(adapter)
             .map_err(|error| Error::new(E_FAIL, error))?;
         let dxgi: IDXGIDevice = device.cast()?;
+        let context = CaptureContext {
+            // SAFETY: The DXGI interface belongs to the live BGRA-capable capture device.
+            device: unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi)? }.cast()?,
+            immediate: context,
+        };
         // SAFETY: Capture and composition share the BGRA device on SteamVR's adapter.
         let dc = unsafe {
             D2D1CreateDevice(&dxgi, None)?.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?
         };
         let outputs = [Output::new(&dc)?, Output::new(&dc)?];
-        // SAFETY: The DXGI interface belongs to the live BGRA-capable capture device.
-        let capture_device: IDirect3DDevice =
-            unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi)? }.cast()?;
         let pool_size = item.Size()?;
         let pool =
-            Direct3D11CaptureFramePool::CreateFreeThreaded(&capture_device, FORMAT, 2, pool_size)?;
-        let session = pool.CreateCaptureSession(&item)?;
+            Direct3D11CaptureFramePool::CreateFreeThreaded(&context.device, FORMAT, 2, pool_size)?;
+        let session = pool.CreateCaptureSession(&item).inspect_err(|_| {
+            let _ = pool.Close();
+        })?;
         let _ = session.SetIsCursorCaptureEnabled(false);
         let closed = Arc::new(AtomicBool::new(false));
         let notify = Arc::clone(&closed);
-        let token = item.Closed(&TypedEventHandler::new(move |_, _| {
-            notify.store(true, Ordering::Relaxed);
-            Ok(())
-        }))?;
+        let token = item
+            .Closed(&TypedEventHandler::new(move |_, _| {
+                notify.store(true, Ordering::Relaxed);
+                Ok(())
+            }))
+            .inspect_err(|_| {
+                let _ = session.Close();
+                let _ = pool.Close();
+            })?;
         let window = Self {
             target,
             session,
@@ -373,10 +402,9 @@ impl Window {
             item,
             closed,
             token,
-            context,
-            capture_device,
             dc,
             outputs,
+            context,
             client: None,
             down: false,
             hovering: false,
@@ -396,6 +424,10 @@ impl Window {
         self.read_frame().map_err(|e| e.to_string())
     }
 
+    pub(super) fn awaiting_frame(&self) -> bool {
+        self.client.is_none()
+    }
+
     pub(super) fn submitted(&mut self) {
         // Never draw over the last texture accepted by SteamVR.
         self.outputs.swap(0, 1);
@@ -409,15 +441,33 @@ impl Window {
             Err(e) if e.code() == S_OK => return Ok(None),
             Err(e) => return Err(e),
         };
-        let size = frame.ContentSize()?;
-        if size != self.pool_size {
+        let size = frame.ContentSize();
+        if let Ok(size) = size
+            && size != self.pool_size
+        {
             frame.Close()?;
-            self.pool.Recreate(&self.capture_device, FORMAT, 2, size)?;
+            self.pool.Recreate(&self.context.device, FORMAT, 2, size)?;
             self.pool_size = size;
             self.send_pointer(None, false, 0.0)?;
             self.client = None;
             return Ok(None);
         }
+        let drawn = size.and_then(|size| self.draw_frame(&frame, size));
+        let closed = frame.Close();
+        let (client, fit) = drawn?;
+        closed?;
+        self.client = Some(client);
+        Ok(Some(Frame {
+            size: fit.size,
+            texture: &self.outputs[0].texture,
+        }))
+    }
+
+    fn draw_frame(
+        &self,
+        frame: &Direct3D11CaptureFrame,
+        size: SizeInt32,
+    ) -> WinResult<(Client, Fit)> {
         let client = Client::measure(self.target.hwnd, size)?;
         let fit = Fit::new(client.size);
         let dest = D2D_RECT_F {
@@ -449,15 +499,9 @@ impl Window {
             let result = dc.EndDraw(None, None);
             dc.SetTarget(None::<&ID2D1Image>);
             result?;
-            self.context.Flush();
+            self.context.immediate.Flush();
         }
-        drop(surface);
-        frame.Close()?;
-        self.client = Some(client);
-        Ok(Some(Frame {
-            size: fit.size,
-            texture: &output.texture,
-        }))
+        Ok((client, fit))
     }
 
     pub(super) fn pointer(
@@ -596,7 +640,50 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(16));
             }
             assert_eq!(frames, 2, "no desktop frames on capture {pass}");
+            drop(submitted);
+            let callback = Arc::downgrade(&window.closed);
+            let released = watch_d3d_release(&window);
+            assert_eq!(
+                released.try_recv(),
+                Err(std::sync::mpsc::TryRecvError::Empty)
+            );
+            drop(window);
+            assert_eq!(
+                released.recv_timeout(Duration::from_secs(2)),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected),
+                "capture {pass} retained its D3D11 device or output textures"
+            );
+            assert!(
+                callback.upgrade().is_none(),
+                "capture {pass} retained Closed"
+            );
         }
+    }
+
+    fn watch_d3d_release(window: &Window) -> std::sync::mpsc::Receiver<()> {
+        use windows::Foundation::DeferralCompletedHandler;
+
+        // D3D retains this COM object as private data until the last owner dies.
+        // Its captured sender disconnects the receiver without a polling loop.
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let marker = DeferralCompletedHandler::new(move || {
+            let _ = &sender;
+            Ok(())
+        });
+        let key = DeferralCompletedHandler::IID;
+        let marker = marker.cast::<windows::core::IUnknown>().unwrap();
+        // SAFETY: The device and textures are live and retain their own COM references.
+        unsafe {
+            let device = window.context.immediate.GetDevice().unwrap();
+            device.SetPrivateDataInterface(&key, &marker).unwrap();
+            for output in &window.outputs {
+                output
+                    .texture
+                    .SetPrivateDataInterface(&key, &marker)
+                    .unwrap();
+            }
+        }
+        receiver
     }
 
     fn readback(window: &Window) -> tiny_skia::Pixmap {
@@ -614,13 +701,11 @@ mod tests {
                 .unwrap();
             bitmap.CopyFromBitmap(None, output, None).unwrap();
             let map = bitmap.Map(D2D1_MAP_OPTIONS_READ).unwrap();
-            for (y, row) in pixels
-                .data_mut()
-                .chunks_exact_mut(WIDTH as usize * 4)
-                .enumerate()
-            {
+            const ROW_BYTES: usize = WIDTH as usize * 4;
+            let (rows, _) = pixels.data_mut().as_chunks_mut::<ROW_BYTES>();
+            for (y, row) in rows.iter_mut().enumerate() {
                 let src = map.bits.add(y * map.pitch as usize);
-                row.copy_from_slice(std::slice::from_raw_parts(src, row.len()));
+                row.copy_from_slice(std::slice::from_raw_parts(src, ROW_BYTES));
                 for pixel in row.as_chunks_mut::<4>().0 {
                     pixel.swap(0, 2);
                 }

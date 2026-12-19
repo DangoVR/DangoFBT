@@ -155,6 +155,12 @@ const ARMS: [[Bone; 3]; 2] = [
 const LIMB_START: usize = MIDLINE.len() + 2 * 3;
 pub(super) const SUPPORT_COUNT: usize = LIMB_START + (LEGS.len() + ARMS.len()) * 4 + ARMS.len();
 
+pub(super) fn knee_radius(radius: f32, upper: &BoneState, lower: &BoneState) -> f32 {
+    let thigh = upper.rotation.rotate_vector(Vector::Y);
+    let shin = lower.rotation.rotate_vector(Vector::Y);
+    radius * (1.0 + 0.14 * (1.0 - thigh.dot(shin)))
+}
+
 pub(super) fn visit_supports(
     geometry: &[Geometry; BONE_COUNT],
     inputs: &[InputSample; BONE_COUNT],
@@ -236,9 +242,7 @@ pub(super) fn visit_supports(
                 visit(id, upper, lowest(upper));
             }
             let joint_radius = if leg {
-                let thigh = proximal.rotation.rotate_vector(Vector::Y);
-                let shin = distal.rotation.rotate_vector(Vector::Y);
-                radius * (1.0 + 0.14 * (1.0 - thigh.dot(shin)))
+                knee_radius(radius, proximal, distal)
             } else {
                 1.1 * radius
             };

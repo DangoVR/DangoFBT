@@ -92,7 +92,7 @@ mod tests {
     }
 
     #[test]
-    fn revisions_order_menu_and_measurement_changes_across_attempts() {
+    fn revisions_order_measurement_changes_across_attempts() {
         let now = Instant::now();
         let mut feed = start(now);
         let first = feed.current.clone();

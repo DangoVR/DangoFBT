@@ -240,27 +240,36 @@ impl Surface {
         dashboard: bool,
     ) -> Result<bool, String> {
         self.resize(overlay.pixels())?;
-        if self.submitted_dashboard.is_some_and(|old| old != dashboard) {
-            overlay.hide();
-            self.input.clear(&self.control);
-            self.submitted_dashboard = None;
+        let open = if dashboard {
+            overlay.dashboard_overlay_visible()
+        } else {
+            !overlay.dashboard_visible()
+        };
+        if let Some(old) = self.submitted_dashboard
+            && (!open || old != dashboard)
+        {
+            if old {
+                overlay.clear_dashboard();
+            } else {
+                overlay.hide_panel();
+            }
+            if open {
+                self.input.clear(&self.control);
+                self.submitted_dashboard = None;
+            } else {
+                self.suspend();
+            }
         }
-        let visible = overlay.dashboard_visible();
-        let open = dashboard && visible && overlay.dashboard_active();
         let rays = if dashboard {
             [overlay.dashboard_ray(open), None]
-        } else if !visible {
+        } else if open {
             overlay
                 .pointers(|point| self.hit(point))
                 .unwrap_or_default()
         } else {
             [None; 2]
         };
-        if (dashboard && !open) || (!dashboard && visible) {
-            if self.submitted_dashboard.is_some() {
-                overlay.hide();
-                self.suspend();
-            }
+        if !open {
             return Ok(false);
         }
         if let Some((hand, click)) = self.point(rays, !dashboard)

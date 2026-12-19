@@ -226,6 +226,17 @@ impl World {
         };
         let resets = &self.calibration.resets;
         match request {
+            Some(ResetKind::Full) if fw.tracker_rest.is_none() && fw.fusion_rest.is_none() => {
+                let Some((stamp, _)) = input.raw else {
+                    return false;
+                };
+                if let Some((t, accel)) = input.accel_history.latest()
+                    && (t > stamp || (fresh(stamp.0, t.0) && accel.length() > 0.35))
+                {
+                    return false;
+                }
+                neutral_raw(input, stamp.0).is_some()
+            }
             Some(ResetKind::Full) => resting,
             Some(ResetKind::MountingStep) => {
                 // Guided selects identities here. Only later packets enter the fit.
@@ -381,7 +392,17 @@ impl World {
         if self.calibration.resets.lifecycle() != ResetLifecycle::Running
             && let Some(mut recording) = recorder.current.take()
         {
-            recording.applied_yaw_deg = *step.applied_yaw_deg();
+            // step-v1 records the applied alignment, not the case bearing shown in the UI.
+            if self.calibration.resets.lifecycle() == ResetLifecycle::Done {
+                for reset in &self.calibration.reset_scratch {
+                    if reset.mounting_applied
+                        && let Some(bone) = reset.bone
+                    {
+                        recording.applied_yaw_deg[bone.index()] =
+                            reset.calibration.mounting_yaw_deg();
+                    }
+                }
+            }
             recorder.finished.push_back(recording);
         }
     }

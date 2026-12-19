@@ -296,6 +296,23 @@ fn occluded_hand_controller_clears_solver_position_target_until_active_again() {
         "expected active recovery at new point B to reach target_b on first frame without dragging from point A, got dist={}",
         restored_wrist.distance(target_b)
     );
+
+    for (at, occluded) in [(3260, true), (3280, false)] {
+        admit(
+            &mut ring,
+            at,
+            WorldInput::Ingress(IngressEvent::OcclusionChanged {
+                channel: hand,
+                occluded,
+            }),
+        );
+        core.advance(ring.seal(ms(at)), &mut out);
+    }
+    let wrist = out.poses.last().unwrap().bones[Bone::LeftLowerArm.index()].tail;
+    assert!(
+        wrist.distance(target_b) > 0.15,
+        "clearing occlusion without a fresh pose must not restore the stale IK target"
+    );
 }
 
 #[test]

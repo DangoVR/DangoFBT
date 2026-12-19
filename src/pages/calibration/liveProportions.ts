@@ -109,6 +109,7 @@ export interface AutoBoneState {
 export interface UserProportionsSnapshot {
   readonly eyeHeightMetres: number | null;
   readonly standingHeightMetres: number | null;
+  readonly skeletonStandingHeightMetres: number | null;
   readonly customProportions: boolean;
   readonly armFromControllersAvailable?: boolean;
   readonly measurements: readonly ProportionMeasurement[];
@@ -139,6 +140,7 @@ export interface NativeProportionsAdapter {
 
 export interface LiveProportionsHandle {
   standingHeightMetres: () => number | null;
+  skeletonStandingHeightMetres: () => number | null;
   customProportions: () => boolean;
   armFromControllersAvailable: () => boolean;
   measurements: () => readonly ProportionMeasurement[] | null;
@@ -347,12 +349,6 @@ function isStepRunning(state: StepMountingState | null): boolean {
 export function parseUserProportionsSnapshot(raw: unknown): UserProportionsSnapshot | null {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
-  const eyeHeightMetres = typeof obj.eyeHeightMetres === "number" && Number.isFinite(obj.eyeHeightMetres)
-    ? obj.eyeHeightMetres
-    : null;
-  const standingHeightMetres = typeof obj.standingHeightMetres === "number" && Number.isFinite(obj.standingHeightMetres)
-    ? obj.standingHeightMetres
-    : null;
   const customProportions = obj.customProportions === true;
 
   const measurements: ProportionMeasurement[] = [];
@@ -424,8 +420,9 @@ export function parseUserProportionsSnapshot(raw: unknown): UserProportionsSnaps
   const armFromControllersAvailable = obj.armFromControllersAvailable === true;
 
   return {
-    eyeHeightMetres,
-    standingHeightMetres,
+    eyeHeightMetres: asFiniteNumber(obj.eyeHeightMetres),
+    standingHeightMetres: asFiniteNumber(obj.standingHeightMetres),
+    skeletonStandingHeightMetres: asFiniteNumber(obj.skeletonStandingHeightMetres),
     customProportions,
     armFromControllersAvailable,
     measurements,
@@ -655,6 +652,7 @@ function sameSnapshot(a: UserProportionsSnapshot | null, b: UserProportionsSnaps
   if (!a || !b) return false;
   return a.eyeHeightMetres === b.eyeHeightMetres
     && a.standingHeightMetres === b.standingHeightMetres
+    && a.skeletonStandingHeightMetres === b.skeletonStandingHeightMetres
     && a.customProportions === b.customProportions
     && Boolean(a.armFromControllersAvailable) === Boolean(b.armFromControllersAvailable)
     && sameHeightCalibration(a.heightCalibration, b.heightCalibration)
@@ -737,6 +735,7 @@ export function createLiveProportionsAdapter(adapter: NativeProportionsAdapter):
 
   return {
     standingHeightMetres: () => snapshot()?.standingHeightMetres ?? null,
+    skeletonStandingHeightMetres: () => snapshot()?.skeletonStandingHeightMetres ?? null,
     customProportions: () => snapshot()?.customProportions ?? false,
     armFromControllersAvailable: () => snapshot()?.armFromControllersAvailable === true,
     measurements: () => snapshot()?.measurements ?? null,

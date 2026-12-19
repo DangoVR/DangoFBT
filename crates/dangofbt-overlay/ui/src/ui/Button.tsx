@@ -4,7 +4,6 @@ import { Button as BaseButton } from "nsh/base";
 interface ButtonProps {
   label: string;
   variant: "primary" | "secondary" | "tool";
-  maxWidth: number;
   onPress: () => void;
 }
 
@@ -16,7 +15,7 @@ export function Button(props: ButtonProps) {
       class={`group flex-1 min-w-0 rounded-[11px] border-[3px] border-transparent hover:border-foreground focus-visible:border-foreground active:bg-foreground ${
         props.variant === "primary" ? "bg-primary" : "bg-secondary"
       }`}
-      style={{ maxWidth: props.maxWidth, paddingHorizontal: props.variant === "tool" ? 2 : 5 }}
+      style={{ maxWidth: 228, paddingHorizontal: props.variant === "tool" ? 2 : 5 }}
     >
       <Text
         adjustsFontSizeToFit

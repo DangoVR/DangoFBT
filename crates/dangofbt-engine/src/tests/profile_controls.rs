@@ -217,6 +217,35 @@ fn udp_position_shares_a_controller_wrist_but_never_displaces_another_glove() {
 }
 
 #[test]
+fn controller_ik_follows_arm_assignment_with_the_same_devices_connected() {
+    let mut rig = Rig::new();
+    let imu = channel(1, 0);
+    let hand = channel(2, 0);
+    let target = Point::new(-0.20, 1.35, -0.45);
+    rig.advance(
+        0,
+        [
+            open(imu, TransportOrigin::Udp),
+            registered(imu, udp_sensor(0), None),
+            sample(imu, 0, 0.0),
+            open(hand, TransportOrigin::Driver),
+            driver_tracker(hand, "left-controller", Bone::LeftHand),
+            sample_pose(hand, 0, None, Some(target)),
+        ],
+    );
+    let overview = rig.core.project_overview();
+    let assign = |bone| Command::AssignTracker {
+        tracker: overview.trackers[0].key,
+        epoch: overview.profile_epoch,
+        bone,
+    };
+    let wrist = |out: Collect| out.poses.last().unwrap().bones[Bone::LeftLowerArm.index()].tail;
+    assert!(wrist(rig.edit(10, assign(Some(Bone::RightUpperArm)))).distance(target) < 0.02);
+    assert!(wrist(rig.edit(20, assign(Some(Bone::LeftUpperArm)))).distance(target) > 0.25);
+    assert!(wrist(rig.edit(30, assign(None))).distance(target) < 0.02);
+}
+
+#[test]
 fn physical_shin_routes_a_foot_to_the_highest_priority_connected_output() {
     let mut rig = Rig::new();
     let hid = channel(1, 0);
@@ -703,7 +732,7 @@ fn positioned(
 }
 
 #[test]
-fn inferred_floor_follows_edits_and_profile_switches_across_restart() {
+fn only_inferred_floor_follows_edits_profile_switches_and_full_resets_across_restart() {
     let hip = channel(2, 0);
     let head = channel(1, 0);
     let id = HardwareTrackerId::HidRadio {
@@ -755,14 +784,39 @@ fn inferred_floor_follows_edits_and_profile_switches_across_restart() {
     let eye = saved(&out).user().skeleton_proportions().eye_height().0;
     assert!((rig.core.floor_level().0 + eye - 1.72).abs() < 1e-5);
     assert!(rig.core.session_handoff_revision() > revision);
-    let mut handoff = rig.core.export_session_handoff(100).unwrap();
-    assert_eq!(handoff.floor_eye_height_m, Some(eye));
-    assert_eq!(handoff.floor_level_m, Some(rig.core.floor_level().0));
+    let inferred_floor = rig.core.export_session_handoff(100).unwrap();
+    assert_eq!(inferred_floor.floor_eye_height_m, Some(eye));
+    assert_eq!(inferred_floor.floor_level_m, Some(rig.core.floor_level().0));
 
-    for inferred in [true, false] {
-        if !inferred {
-            handoff.floor_eye_height_m = None;
-        }
+    let hand = channel(1, 1);
+    rig.advance(
+        32,
+        [
+            driver_tracker(hand, "controller-left", Bone::LeftHand),
+            command(43, Command::StartHeightCalibration),
+        ],
+    );
+    let down = Rotation::from_two_vectors(Vector::Z.scale(-1.0), Vector::Y.scale(-1.0));
+    for at in (48..=352).step_by(16) {
+        rig.advance(
+            at,
+            [positioned(hand, at, -0.02, down), sample(hip, at, 0.0)],
+        );
+    }
+    for at in (3360..=4368).step_by(16) {
+        rig.advance(
+            at,
+            [
+                positioned(head, at, 1.68, Rotation::IDENTITY),
+                sample(hip, at, 0.0),
+            ],
+        );
+    }
+    let measured_floor = rig.core.export_session_handoff(4400).unwrap();
+    assert_eq!(measured_floor.floor_level_m, Some(-0.02));
+    assert_eq!(measured_floor.floor_eye_height_m, None);
+
+    for (inferred, handoff) in [(true, inferred_floor), (false, measured_floor)] {
         let decoded = crate::SessionHandoff::from_json(&handoff.to_json()).unwrap();
         let mut restarted = start();
         restarted.core.install_pending_handoff(decoded, ms(0));
@@ -775,13 +829,7 @@ fn inferred_floor_follows_edits_and_profile_switches_across_restart() {
         );
         assert_eq!(restarted.core.floor_level(), Metres(0.0));
         restarted.advance(10, connect());
-        let expected = |height: f32| {
-            if inferred {
-                1.72 - height
-            } else {
-                rig.core.floor_level().0
-            }
-        };
+        let expected = |height: f32| if inferred { 1.72 - height } else { -0.02 };
         assert!((restarted.core.floor_level().0 - expected(1.63)).abs() < 1e-5);
         let mut other = dangofbt_state::UserProfile::default();
         other.set_user_height(1.80).unwrap();
@@ -791,6 +839,18 @@ fn inferred_floor_follows_edits_and_profile_switches_across_restart() {
             [command(10, Command::SwitchUserProfile("other".into()))],
         );
         assert!((restarted.core.floor_level().0 - expected(1.80)).abs() < 1e-5);
+        restarted.advance(
+            30,
+            [
+                open(head, TransportOrigin::Driver),
+                driver_tracker(head, "HMD", Bone::Head),
+                positioned(head, 30, 1.84, Rotation::IDENTITY),
+                sample(hip, 30, 0.0),
+                command(11, Command::Reset(ResetKind::Full)),
+            ],
+        );
+        let after_reset = if inferred { 0.04 } else { -0.02 };
+        assert!((restarted.core.floor_level().0 - after_reset).abs() < 1e-5);
         let exported = restarted.core.export_session_handoff(200).unwrap();
         assert_eq!(exported.floor_level_m, Some(restarted.core.floor_level().0));
         assert_eq!(exported.floor_eye_height_m.is_some(), inferred);
@@ -1759,7 +1819,7 @@ fn check_short_stride_revision(quick: bool) {
             .iter()
             .find(|row| row.key == chest_key)
             .unwrap();
-        let sensor_yaw = row.mounting_yaw_deg.unwrap();
+        let sensor_yaw = row.mounting_yaw_deg().unwrap();
         assert!(
             (sensor_yaw + 0.6_f32.to_degrees()).abs() < 1.0,
             "{sensor_yaw}"

@@ -1,4 +1,4 @@
-use openvr_overlay::{Config, DashboardConfig, Geometry, InputConfig, Overlay};
+use openvr_overlay::{Application, Config, DashboardConfig, Geometry, InputConfig, Overlay};
 
 use crate::Placement;
 
@@ -34,10 +34,11 @@ pub(super) fn resources() -> Result<std::path::PathBuf, String> {
 }
 
 pub(super) fn connect(
+    application: Application,
     centered: bool,
     placement: Placement,
     dashboard: bool,
-) -> Result<Overlay, String> {
+) -> Result<Option<Overlay>, String> {
     let resources = resources()?;
     let manifest = resources.join("dashboard.vrmanifest");
     let icon = resources.join("dango-dashboard.png");
@@ -61,11 +62,17 @@ pub(super) fn connect(
             set: c"/actions/guided",
             aim: c"/actions/guided/in/aim",
             click: c"/actions/guided/in/click",
-            menu: dashboard.then_some(c"/actions/guided/in/menu"),
+            menu: None,
             haptic: Some(c"/actions/guided/out/haptic"),
         }),
     };
-    Overlay::connect(config, geometry(centered, placement), placement.pinned)
+    let geometry = geometry(centered, placement);
+    match application {
+        Application::Background => {
+            Overlay::connect_as(application, config, geometry, placement.pinned)
+        }
+        Application::Overlay => Overlay::connect(config, geometry, placement.pinned).map(Some),
+    }
 }
 
 #[cfg(test)]
@@ -127,15 +134,15 @@ mod tests {
     }
 
     #[test]
-    fn pinned_menu_and_guidance_share_the_same_ray_target() {
+    fn pinning_keeps_the_same_ray_target_when_centering_changes() {
         let placement = Placement {
             pinned: true,
             height_cm: -10,
             ..Placement::default()
         };
-        let menu = geometry(true, placement);
+        let centered = geometry(true, placement);
         let cue = geometry(false, placement);
-        assert_eq!(menu.project(&HEAD, &HEAD), cue.project(&HEAD, &HEAD));
+        assert_eq!(centered.project(&HEAD, &HEAD), cue.project(&HEAD, &HEAD));
     }
 
     #[test]

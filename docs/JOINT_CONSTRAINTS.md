@@ -46,7 +46,7 @@ In `dangofbt-domain`, bone-local frames are right-handed (`+X` right, `+Y` up, `
 | **Fingers (Intermediate / Distal)** | `hinge(±Z, -5°..+110°, 3.0)` **(Bug: 3.0 rad = 171.9°)** | PIP/DIP Flexion `90°–110°`, Extension `0°–5°`, Sideways `~0°–3°` | **Confirmed upstream bug** (`bodypart-constraints.kt:30` omitted `* FastMath.DEG_TO_RAD`). | Fixed to `3.0°` (`rad(3.0)`) in **both** `Anatomical` and `Classic` modes. |
 | **Toes** (`Foot → Toes`) | `hinge(-X, -70°..+90°, dev=30°)` | Extension `70°–90°`, Flexion `30°–45°` | Slightly loose, minimal practical impact. | Retained. |
 
-## 4. Tracked feet after leg IK
+## 4. Knee and foot contact
 
 With joint limits enabled, both modes constrain the measured foot rotation relative to the shin before leg IK. Skating correction or floor contact can then change the shin angle.
 
@@ -54,6 +54,10 @@ With joint limits enabled, both modes constrain the measured foot rotation relat
 - **Anatomical** checks the original measurement against the updated shin after leg IK and again if floor clipping requires a second solve. This limits ankle twist when sitting cross-legged.
 
 With joint limits disabled, neither mode clamps the measured foot rotation. The leg IK solver still uses its Classic limits. Foot planting and toe snapping apply only to feet without active rotation tracking.
+
+When you sit on your heels or cross your legs, the floor constrains the height of a tracked knee and foot. Without a position target, the ankle can move horizontally as the shin pivots around the knee. The solver also reduces how much shin twist it applies to the thigh.
+
+Both modes normally limit knee flexion to 165°. If the knee rests on the floor and the foot would still penetrate it, the floor correction can add up to 7° of flexion. This requires rotation tracking on both the thigh and shin. The allowance fades as the knee leaves the floor.
 
 ## 5. Gimbal-Lock-Free Decompositions
 

@@ -39,6 +39,25 @@ impl TrackerCalibration {
         (y * y + w * w > f32::EPSILON).then(|| wrap_signed_pi(2.0 * y.atan2(w)).to_degrees())
     }
 
+    /// Bearing in the wearer's rest frame: back 0°, left +90°, front ±180°.
+    /// On the instep the case faces up, so use its top edge (heelward ±180°).
+    #[must_use]
+    pub fn mounting_bearing_deg(self, bone: Bone) -> Option<f32> {
+        let sensor = self.bone_to_sensor_basis().inverse();
+        let (sin, cos) = if matches!(bone, Bone::LeftFoot | Bone::RightFoot) {
+            let [x, _, z] = sensor.rotate_vector(Vector::Y).0;
+            (x, -z)
+        } else {
+            let [x, _, z] = sensor.rotate_vector(Vector::Z).0;
+            (-x, z)
+        };
+        if sin * sin + cos * cos > f32::EPSILON {
+            Some(sin.atan2(cos).to_degrees())
+        } else {
+            self.mounting_yaw_deg()
+        }
+    }
+
     /// Applies session calibration and an optional world-space `+Y` heading correction `yaw_rad`.
     pub fn calibrated(self, raw: RawRotation, yaw_rad: f32) -> Orientation {
         let raw = raw.attitude().into_space();
@@ -411,7 +430,7 @@ impl ResetsManager {
                             self.step_mounting.record_applied(
                                 id,
                                 bone,
-                                tracker.calibration.mounting_yaw_deg(),
+                                tracker.calibration.mounting_bearing_deg(bone),
                             );
                         }
                     }
@@ -1385,13 +1404,15 @@ mod tests {
     fn pose_and_step_mounting_preserve_seated_leg_direction_after_full_reset() {
         let facing = yaw(0.73);
         let pitch = |angle| Basis::from_axis_angle(Vector::X, angle);
-        for (bone, drift, mount, bend, twist) in [
-            (Bone::LeftUpperLeg, 0.4, 1.3, 0.60, 0.14),
-            (Bone::RightUpperLeg, -1.2, -1.1, 0.58, -0.13),
-            (Bone::LeftLowerLeg, -0.7, 2.1, -0.51, 0.12),
-            (Bone::RightLowerLeg, 1.6, -2.3, -0.55, -0.11),
+        for (bone, drift, mount, bend, twist, roll) in [
+            (Bone::LeftUpperLeg, 0.4, 1.3, 0.60, 0.14, 0.0),
+            (Bone::RightUpperLeg, -1.2, -1.1, 0.58, -0.13, 0.0),
+            (Bone::LeftLowerLeg, -0.7, 2.1, -0.51, 0.12, 0.0),
+            (Bone::RightLowerLeg, 1.6, -2.3, -0.55, -0.11, 0.0),
+            (Bone::LeftUpperLeg, 0.4, 1.3, 0.60, 0.14, PI),
+            (Bone::LeftLowerLeg, -0.7, 2.1, -0.51, 0.12, PI),
         ] {
-            let sensor = Basis::from_euler_yxz(0.12, mount, -0.09);
+            let sensor = Basis::from_euler_yxz(0.12, mount, roll - 0.09);
             let raw = |pose| yaw(drift) * facing * pose * sensor;
             let mut head = tracker(Bone::Head, facing);
             head.position = Some(Point::new(0.0, 1.65, 0.0));
@@ -1463,6 +1484,62 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn mounting_bearing_follows_the_case_instead_of_the_alignment_twist() {
+        use Bone::*;
+        // Rest attitudes reconstructed from paired IMU and pose samples, with USB facing down.
+        for (bone, rest, heading, expected) in [
+            (
+                UpperChest,
+                [-0.94552, 0.01062, -0.00366, 0.32537],
+                -7.63_f32,
+                173.38,
+            ),
+            (Hip, [-0.98615, 0.03935, -0.00642, 0.16098], 169.97, -8.50),
+            (
+                LeftUpperArm,
+                [0.99017, -0.00838, 0.00118, -0.13964],
+                -91.94,
+                88.34,
+            ),
+            (
+                RightUpperArm,
+                [-0.99424, -0.05934, 0.00532, 0.08910],
+                85.87,
+                -95.36,
+            ),
+            (
+                LeftLowerLeg,
+                [-0.99550, 0.01826, -0.00171, 0.09295],
+                85.53,
+                -94.07,
+            ),
+            (
+                RightLowerLeg,
+                [-0.99775, -0.00114, 0.00008, 0.06706],
+                -95.71,
+                84.27,
+            ),
+            (
+                LeftFoot,
+                [-0.86186, -0.18119, 0.09745, 0.46355],
+                -5.38,
+                9.52,
+            ),
+        ] {
+            let mut cal = TrackerCalibration {
+                attitude_alignment: Basis::try_from_xyzw(rest).unwrap().inverse(),
+                heading_alignment: yaw(heading.to_radians()),
+                ..TrackerCalibration::default()
+            };
+            let bearing = cal.mounting_bearing_deg(bone).unwrap();
+            assert!((bearing - expected).abs() < 0.02, "{bone:?}: {bearing}");
+            cal.heading_alignment = Basis::IDENTITY;
+            let offset = cal.mounting_bearing_deg(bone).unwrap();
+            assert!(wrap_signed_pi((bearing - offset - heading).to_radians()).abs() < 1e-5);
         }
     }
 

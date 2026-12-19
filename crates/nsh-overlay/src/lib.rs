@@ -33,8 +33,9 @@
 //!   stale host revisions after rendering. For non-OpenVR presenters, feed normalized rays
 //!   to [`Surface::point`] and read premultiplied RGBA8 frames from [`Surface::render`].
 //!   Map keyboard navigation to [`Surface::focus_next`] and [`Surface::activate`].
-//! - While hidden, call `Overlay::hide` and [`Surface::suspend`] to drop textures, the RGBA
-//!   canvas, and the GPU worker while retaining mounted JS state.
+//! - While hidden, call `Overlay::hide_panel` or `Overlay::clear_dashboard` for the target
+//!   and [`Surface::suspend`] to release rendering resources while retaining mounted JS state.
+//!   `Overlay::hide` clears both targets.
 //! - [`Surface::snapshot`] blocks until visible GPU views produce a readback frame.
 //!   Scroll views, text inputs, web views, canvas, and shader layers are not supported.
 //!

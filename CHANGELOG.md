@@ -44,3 +44,9 @@ with [SemVer](https://semver.org/) prerelease suffixes:
 - Read-only configuration import from SlimeVR v21 (`vrconfig.yml`) and v22 (`global.json`),
   multi-profile management, and 30 interface languages with bundled Noto Sans SC UI font and RTL
   layout support
+
+### Fixed
+
+- A full reset no longer turns the model in Tracker Details. The skeleton preview still follows
+  the reset.
+- Guided step calibration no longer accepts straightening up as the start of a knee bend.

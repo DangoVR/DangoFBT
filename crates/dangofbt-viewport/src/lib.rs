@@ -25,7 +25,7 @@ mod math;
 #[cfg(test)]
 mod test_pose;
 
-use dangofbt_domain::{BONE_COUNT, BoneState, PoseFrame};
+use dangofbt_domain::{BONE_COUNT, BoneSpace, BoneState, PoseFrame, Rotation, SensorSpace};
 
 /// Selects the skeleton's painted rigid parts or its colored bone segments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +40,8 @@ pub use dangofbt_domain::ImuModelKind;
 pub struct TrackerMount {
     /// Wearable yaw at rest: back 0°, wearer's left +90°, front ±180°.
     pub yaw_deg: f32,
+    /// Calibrated case axes in the segment's rest frame, before mesh alignment.
+    pub sensor_to_bone: Option<Rotation<SensorSpace, BoneSpace>>,
     pub model: ImuModelKind,
 }
 
@@ -98,7 +100,11 @@ impl StagedSkeletonPose {
         const LEN_EPS: f32 = 1e-4;
         const QUAT_DOT_MIN: f32 = 0.999_999_8;
 
-        for (a, b) in self.bones.iter().zip(bones.iter()) {
+        let differs = |a: [f32; 4], b: [f32; 4]| {
+            let dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+            dot.abs() < QUAT_DOT_MIN
+        };
+        for ((a, b), mount) in self.bones.iter().zip(bones).zip(&self.mounts) {
             if (a.length.0 - b.length.0).abs() > LEN_EPS {
                 return false;
             }
@@ -110,10 +116,10 @@ impl StagedSkeletonPose {
             if math::dot(dt, dt) > POS_EPS_SQ {
                 return false;
             }
-            let qa = a.output_orientation.xyzw();
-            let qb = b.output_orientation.xyzw();
-            let qdot = qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3];
-            if qdot.abs() < QUAT_DOT_MIN {
+            if differs(a.output_orientation.xyzw(), b.output_orientation.xyzw())
+                || (mount.is_some_and(|m| m.sensor_to_bone.is_some())
+                    && differs(a.rotation.xyzw(), b.rotation.xyzw()))
+            {
                 return false;
             }
         }

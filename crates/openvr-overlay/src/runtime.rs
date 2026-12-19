@@ -19,7 +19,15 @@ pub use d3d11::create_d3d11_device;
 use dashboard::Dashboard;
 use input::{Input, TrackedPose};
 
-const VR_APPLICATION_OVERLAY: i32 = 2;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub enum Application {
+    Overlay = 2,
+    /// Attach without starting SteamVR or keeping it running.
+    Background = 3,
+}
+
+const VR_INIT_SHUTTING_DOWN: i32 = 119;
 const VR_EVENT_QUIT: u32 = 700;
 const HMD: u32 = 0;
 const STANDING: i32 = 1;
@@ -89,7 +97,7 @@ struct OverlayTable {
     create_dashboard:
         unsafe extern "system" fn(*const c_char, *const c_char, *mut u64, *mut u64) -> i32,
     dashboard_visible: unsafe extern "system" fn() -> bool,
-    active_dashboard: unsafe extern "system" fn(u64) -> bool,
+    active_dashboard_overlay: unsafe extern "system" fn(u64) -> bool,
     _before_primary: [Slot; 3],
     primary_device: unsafe extern "system" fn() -> u32,
 }
@@ -132,7 +140,7 @@ const _: () = {
     assert!(offset_of!(OverlayTable, set_from_file) == 63 * size_of::<Slot>());
     assert!(offset_of!(OverlayTable, create_dashboard) == 67 * size_of::<Slot>());
     assert!(offset_of!(OverlayTable, dashboard_visible) == 68 * size_of::<Slot>());
-    assert!(offset_of!(OverlayTable, active_dashboard) == 69 * size_of::<Slot>());
+    assert!(offset_of!(OverlayTable, active_dashboard_overlay) == 69 * size_of::<Slot>());
 };
 
 #[cfg(windows)]
@@ -181,9 +189,41 @@ fn check(operation: &str, error: i32) -> Result<(), String> {
     }
 }
 
+fn clear_submission<T>(submitted: &mut Option<T>, clear: impl FnOnce() -> i32) {
+    if submitted.is_some() && clear() == 0 {
+        *submitted = None;
+    }
+}
+
+fn init_error(error: i32) -> String {
+    format!("OpenVR VR_InitInternal failed (EVRInitError {error})")
+}
+
+fn initialize(application: Application, init: Init) -> Result<bool, String> {
+    let mut error = 0;
+    // SAFETY: The caller owns the OpenVR client and supplies writable error storage.
+    unsafe { init(&mut error, application as i32) };
+    match error {
+        0 => Ok(true),
+        VR_INIT_SHUTTING_DOWN => Ok(false),
+        _ => Err(init_error(error)),
+    }
+}
+
 impl Overlay {
     /// Owns the process-wide OpenVR client until drop.
     pub fn connect(config: Config<'_>, geometry: Geometry, pinned: bool) -> Result<Self, String> {
+        Self::connect_as(Application::Overlay, config, geometry, pinned)?
+            .ok_or_else(|| init_error(VR_INIT_SHUTTING_DOWN))
+    }
+
+    /// Returns `None` only when SteamVR reports that it is shutting down.
+    pub fn connect_as(
+        application: Application,
+        config: Config<'_>,
+        geometry: Geometry,
+        pinned: bool,
+    ) -> Result<Option<Self>, String> {
         let [width, height] = config.pixels;
         let bytes = width
             .checked_mul(height)
@@ -224,13 +264,8 @@ impl Overlay {
                     .map_err(|e| e.to_string())?,
             )
         };
-        let mut error = 0;
-        // SAFETY: This process owns the OpenVR client and supplies writable error storage.
-        unsafe { init(&mut error, VR_APPLICATION_OVERLAY) };
-        if error != 0 {
-            return Err(format!(
-                "OpenVR VR_InitInternal failed (EVRInitError {error})"
-            ));
+        if !initialize(application, init)? {
+            return Ok(None);
         }
         let session = Session {
             _library: library,
@@ -302,7 +337,7 @@ impl Overlay {
                 .inspect_err(|error| eprintln!("OpenVR dashboard unavailable: {error}"))
                 .ok();
         }
-        Ok(overlay)
+        Ok(Some(overlay))
     }
 
     pub fn place(&mut self, geometry: Geometry, pinned: bool) -> Result<(), String> {
@@ -362,11 +397,15 @@ impl Overlay {
         unsafe { ((*self.api).dashboard_visible)() }
     }
 
-    /// Whether this is the selected tab. A selected tab can be hidden with the dashboard.
-    pub fn dashboard_active(&self) -> bool {
-        self.dashboard.as_ref().is_some_and(|dashboard| {
-            // SAFETY: The session owns the main dashboard handle.
-            unsafe { ((*self.api).active_dashboard)(dashboard.main) }
+    /// Selection starts capture before the first texture is visible. A floating tab
+    /// can stay visible after the dashboard closes.
+    pub fn dashboard_overlay_visible(&self) -> bool {
+        self.dashboard.as_ref().is_some_and(|tab| {
+            // SAFETY: The session owns the table and the main dashboard handle.
+            unsafe {
+                let api = &*self.api;
+                (api.visible)(tab.main) || (api.active_dashboard_overlay)(tab.main)
+            }
         })
     }
 
@@ -510,29 +549,51 @@ impl Overlay {
         Ok(())
     }
 
-    /// Clear submitted images without unregistering the tab or losing its world anchor.
-    pub fn hide(&mut self) {
-        self.anchor.cancel_drag();
-        // SAFETY: The session owns both handles. Retain each texture until OpenVR releases it.
-        unsafe {
-            let api = &*self.api;
-            if self.shown && (api.hide)(self.handle) == 0 {
-                self.shown = false;
-            }
-            let clear = |handle, submitted: &mut Option<Submitted>| {
-                if submitted.is_some() && (api.clear_texture)(handle) == 0 {
-                    *submitted = None;
+    /// Hide the panel without moving its anchor or clearing the dashboard image.
+    pub fn hide_panel(&mut self) {
+        if self.shown || self.submitted.is_some() {
+            self.anchor.cancel_drag();
+            // SAFETY: The session owns the panel handle and table.
+            unsafe {
+                let api = &*self.api;
+                if self.shown && (api.hide)(self.handle) == 0 {
+                    self.shown = false;
                 }
-            };
-            clear(self.handle, &mut self.submitted);
-            if let Some(tab) = &mut self.dashboard {
-                clear(tab.main, &mut tab.submitted);
+                clear_submission(&mut self.submitted, || (api.clear_texture)(self.handle));
             }
         }
         #[cfg(windows)]
-        {
-            self.uploader = None;
+        self.release_idle_uploader();
+    }
+
+    /// SteamVR owns the tab's visibility. Release only its main image.
+    pub fn clear_dashboard(&mut self) {
+        if let Some(tab) = &mut self.dashboard {
+            // SAFETY: The session owns the main dashboard handle and table.
+            clear_submission(&mut tab.submitted, || unsafe {
+                ((*self.api).clear_texture)(tab.main)
+            });
         }
+        #[cfg(windows)]
+        self.release_idle_uploader();
+    }
+
+    #[cfg(windows)]
+    fn release_idle_uploader(&mut self) {
+        if let Some(uploader) = &self.uploader {
+            let tab = self
+                .dashboard
+                .as_ref()
+                .and_then(|tab| tab.submitted.as_ref());
+            if !uploader.in_use([self.submitted.as_ref(), tab]) {
+                self.uploader = None;
+            }
+        }
+    }
+
+    pub fn hide(&mut self) {
+        self.hide_panel();
+        self.clear_dashboard();
     }
 
     pub fn quit_requested(&self) -> bool {
@@ -562,5 +623,43 @@ impl Drop for Overlay {
             }
             (api.destroy)(self.handle);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::rc::Rc;
+
+    #[test]
+    fn background_init_distinguishes_shutdown_from_an_absent_server() {
+        unsafe extern "C" fn shutting_down(error: *mut i32, application: i32) -> u32 {
+            // SAFETY: initialize supplies a writable error slot.
+            unsafe { *error = if application == 3 { 119 } else { 0 } };
+            0
+        }
+        unsafe extern "C" fn no_server(error: *mut i32, _: i32) -> u32 {
+            // SAFETY: initialize supplies a writable error slot.
+            unsafe { *error = 121 };
+            0
+        }
+
+        assert_eq!(
+            initialize(Application::Background, shutting_down),
+            Ok(false)
+        );
+        assert_eq!(initialize(Application::Overlay, shutting_down), Ok(true));
+        assert!(initialize(Application::Background, no_server).is_err());
+    }
+
+    #[test]
+    fn failed_clear_retains_the_texture_only_until_the_next_success() {
+        let mut submitted = Some(Rc::new(()));
+        let texture = Rc::downgrade(submitted.as_ref().unwrap());
+        clear_submission(&mut submitted, || 1);
+        assert!(texture.upgrade().is_some());
+        clear_submission(&mut submitted, || 0);
+        assert!(texture.upgrade().is_none());
+        clear_submission(&mut submitted, || panic!("texture already cleared"));
     }
 }

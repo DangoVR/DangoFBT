@@ -39,7 +39,7 @@ fn completed() -> (Session, CalibrationStatusSnapshot) {
         profile: ProfileEpoch(1),
         last_reset: None,
         expected_feedback: None,
-        menu: Screen::Guidance,
+        screen: Screen::Guidance,
         countdown: None,
         finish: None,
     };
@@ -194,7 +194,7 @@ fn failed_resume_keeps_the_error_and_paused_controls_visible() {
     status.step_mounting_lifecycle = ResetLifecycle::Running;
     status.step_mounting_status = StepMountingStatus::Recording;
     status.measurement_paused = true;
-    session.menu = Screen::ActionError;
+    session.screen = Screen::ActionError;
     let screen = session.screen(&status, PENDING, Instant::now()).unwrap();
     let panel = guidance::panel(&status, "en", screen).unwrap();
     assert_eq!(
@@ -311,9 +311,8 @@ fn start_server(name: &str) -> (RunningServer, std::path::PathBuf) {
 }
 
 #[test]
-fn last_results_retries_a_failed_guided_save_after_exit_without_new_samples() {
+fn guided_result_retries_a_failed_save_without_new_samples() {
     use crate::overlay::app::App;
-    use dangofbt_overlay::SystemEvent;
 
     let (server, dir) = start_server("save");
     let engine = server.handle();
@@ -358,12 +357,15 @@ fn last_results_retries_a_failed_guided_save_after_exit_without_new_samples() {
         assert!(app.accepts(&update, click));
         app.advance(&engine, &status, Some(click), now);
     };
-    select(&mut app, Action::Exit, 1);
-    assert!(app.standby());
-    app.system(&engine, SystemEvent::ToggleMenu, now);
-    select(&mut app, Action::Results, 2);
     assert!(
         app.panel(&engine, &status, "en", now)
+            .1
+            .offers(Action::RetrySave)
+    );
+
+    app.helper_lost();
+    assert!(
+        app.panel(&engine, &status, "en", now + Duration::from_millis(100))
             .1
             .offers(Action::RetrySave)
     );
@@ -377,10 +379,10 @@ fn last_results_retries_a_failed_guided_save_after_exit_without_new_samples() {
     };
     let mut next = status.clone();
     next.step_attempt_id += 1;
-    assert!(!stale.can_reopen(&engine, &next));
+    assert!(!stale.can_retry_save(&engine, &next));
     stale.advance(&engine, &next, Some(retry), now);
     stale.profile.0 += 1;
-    assert!(!stale.can_reopen(&engine, &status));
+    assert!(!stale.can_retry_save(&engine, &status));
     stale.advance(&engine, &status, Some(retry), now);
     assert_eq!(engine.persistent_snapshot().revision(), revision);
 
@@ -404,7 +406,7 @@ fn last_results_retries_a_failed_guided_save_after_exit_without_new_samples() {
 #[test]
 fn dashboard_and_guide_can_run_independently() {
     use crate::overlay::app::App;
-    use dangofbt_overlay::{Surface, SystemEvent};
+    use dangofbt_overlay::Surface;
 
     let (server, dir) = start_server("overlay-features");
     let engine = server.handle();
@@ -416,15 +418,15 @@ fn dashboard_and_guide_can_run_independently() {
     running.step_mounting_status = StepMountingStatus::Recording;
 
     app.set_features(false, false);
-    app.system(&engine, SystemEvent::ToggleMenu, now);
-    app.panel(&engine, &running, "en", now);
+    assert_eq!(
+        app.panel(&engine, &running, "en", now).1.surface,
+        Surface::Idle
+    );
     assert!(app.standby());
     assert!(!app.needs_helper(&engine));
 
     app.set_features(false, true);
     assert!(!app.needs_helper(&engine));
-    app.system(&engine, SystemEvent::DashboardOpened, now);
-    app.system(&engine, SystemEvent::ToggleMenu, now);
     assert!(app.standby());
     let (attempt, panel) = app.panel(&engine, &running, "en", now);
     assert!(app.needs_helper(&engine));
@@ -444,32 +446,21 @@ fn dashboard_and_guide_can_run_independently() {
 
     app.set_features(true, false);
     assert!(!app.accepts(&update, retry));
-    app.panel(&engine, &running, "en", now);
+    let mut previous = Some(running.clone());
+    let (idle_attempt, idle) = app
+        .refresh(&engine, "en", now, &mut previous, true)
+        .unwrap();
+    assert!(previous.is_none());
+    assert!(
+        app.refresh(&engine, "en", now, &mut previous, false)
+            .is_none()
+    );
     assert!(app.standby());
     assert!(app.needs_helper(&engine));
-    app.system(&engine, SystemEvent::DashboardOpened, now);
-    let home = app
-        .panel(&engine, &engine.calibration_status(), "en", now)
-        .1;
-    assert_eq!(home.surface, Surface::Dashboard);
-    for action in [Action::Calibrate, Action::Results] {
-        assert!(!home.offers(action));
-    }
-    for action in [
-        Action::Devices,
-        Action::Settings,
-        Action::ToggleTracking,
-        Action::Resets,
-        Action::Profiles,
-        Action::Modes,
-    ] {
-        assert!(home.offers(action), "missing {action:?}");
-    }
+    assert_eq!(idle_attempt, 0);
+    assert_eq!(idle.surface, Surface::Idle);
+    assert!(idle.controls().next().is_none());
     app.set_features(true, true);
-    let home = app
-        .panel(&engine, &engine.calibration_status(), "en", now)
-        .1;
-    assert!(home.offers(Action::Calibrate) && home.offers(Action::Results));
     assert!(
         app.panel(&engine, &running, "en", now)
             .1
@@ -574,8 +565,8 @@ fn guided_controls_stop_measurement_and_require_a_fresh_uncanceled_countdown() {
         feed();
         std::thread::sleep(Duration::from_millis(5));
     };
-    use crate::overlay::{ClientEvent, app::App};
-    use dangofbt_overlay::{Surface, SystemEvent};
+    use crate::overlay::app::App;
+    use dangofbt_overlay::Surface;
     let mut app = App::new(dangofbt_state::ConfigStore::new(&dir));
     let now = Instant::now();
     let select = |app: &mut App, action| {
@@ -597,9 +588,7 @@ fn guided_controls_stop_measurement_and_require_a_fresh_uncanceled_countdown() {
             action: serde_json::to_value(action).unwrap(),
         })
         .unwrap();
-        let ClientEvent::Click(click) = serde_json::from_slice(&bytes).unwrap() else {
-            panic!("not a click")
-        };
+        let click: Click = serde_json::from_slice(&bytes).unwrap();
         assert!(app.accepts(&msg, click));
         assert!(!app.accepts(
             &msg,
@@ -611,48 +600,8 @@ fn guided_controls_stop_measurement_and_require_a_fresh_uncanceled_countdown() {
         app.advance(&engine, &status, Some(click), now);
     };
     assert!(app.standby());
-    app.system(&engine, SystemEvent::ToggleMenu, now);
-    let home = app
-        .panel(&engine, &engine.calibration_status(), "zh-Hans", now)
-        .1;
-    assert_eq!(home.surface, Surface::Centered);
-    assert_eq!(home.menu.as_ref().unwrap().metrics[0].value, "2");
-    select(&mut app, Action::Settings);
-    select(&mut app, Action::Back);
-    select(&mut app, Action::Results);
-    select(&mut app, Action::Back);
-    select(&mut app, Action::Resets);
-    select(&mut app, Action::FullReset);
-    app.disconnect();
-    assert!(!app.due(now + Duration::from_secs(100)));
-    app.system(&engine, SystemEvent::DashboardOpened, now);
-    select(&mut app, Action::Calibrate);
-    select(&mut app, Action::Guided);
-    select(&mut app, Action::Start);
-    app.set_features(true, false);
-    app.system(&engine, SystemEvent::DashboardClosed, now);
-    assert!(!guidance::active(&engine.calibration_status()));
-    app.set_features(true, true);
-    for event in [SystemEvent::DashboardTabLeft, SystemEvent::DashboardClosed] {
-        feed();
-        app.system(&engine, SystemEvent::DashboardOpened, now);
-        let tab = app
-            .panel(&engine, &engine.calibration_status(), "en", now)
-            .1;
-        assert_eq!(tab.surface, Surface::Dashboard);
-        assert!(!tab.offers(Action::Exit));
-        select(&mut app, Action::Calibrate);
-        select(&mut app, Action::Guided);
-        select(&mut app, Action::Start);
-        assert!(!guidance::active(&engine.calibration_status()));
-        select(&mut app, Action::Cancel);
-        select(&mut app, Action::Start);
-        app.system(&engine, event, now);
-        assert_eq!(
-            guidance::active(&engine.calibration_status()),
-            event == SystemEvent::DashboardClosed
-        );
-    }
+    feed();
+    assert!(apply(&engine, Command::Reset(ResetKind::MountingStep)));
     let deadline = Instant::now() + Duration::from_secs(1);
     while engine.latest_pose_age().is_none_or(|age| age >= EXPIRES) {
         assert!(Instant::now() < deadline, "missing fresh pose before pause");
@@ -664,6 +613,8 @@ fn guided_controls_stop_measurement_and_require_a_fresh_uncanceled_countdown() {
     assert!(!app.needs_helper(&engine));
     app.set_features(false, true);
     assert!(app.needs_helper(&engine));
+    select(&mut app, Action::Settings);
+    select(&mut app, Action::Back);
     select(&mut app, Action::Pause);
     app.set_features(true, true);
     assert!(engine.calibration_status().measurement_paused);
@@ -677,31 +628,21 @@ fn guided_controls_stop_measurement_and_require_a_fresh_uncanceled_countdown() {
     assert!(guidance::active(&live));
     let mut finished = completed().1;
     finished.step_attempt_id = live.step_attempt_id;
-    app.panel(&engine, &finished, "en", start);
-    app.panel(&engine, &finished, "en", start + RESULT_DWELL);
-    assert!(app.standby());
-    app.system(&engine, SystemEvent::ToggleMenu, start + RESULT_DWELL);
-    let (attempt, home) = app.panel(&engine, &finished, "en", start + RESULT_DWELL);
-    assert!(home.offers(Action::Results));
-    app.advance(
-        &engine,
-        &finished,
-        Some(Click {
-            attempt,
-            revision: 4,
-            action: Action::Results,
-        }),
-        start + RESULT_DWELL,
-    );
-    let (_, result) = app.panel(&engine, &finished, "en", start + RESULT_DWELL);
+    let (_, result) = app.panel(&engine, &finished, "en", start);
+    assert_eq!(result.surface, Surface::Floating);
     assert_eq!(
         result.prompt,
-        guidance::panel(&finished, "en", Screen::Guidance)
+        guidance::panel(&finished, "en", Screen::Complete)
             .unwrap()
             .prompt
     );
-    assert!(result.offers(Action::Back));
-    assert!(!result.offers(Action::Retry));
+    app.helper_lost();
+    let (_, restored) = app.panel(&engine, &finished, "en", start + CONFIRMATION / 2);
+    assert_eq!(restored.prompt, result.prompt);
+    let (_, idle) = app.panel(&engine, &finished, "en", start + RESULT_DWELL);
+    assert_eq!(idle.surface, Surface::Idle);
+    assert!(idle.controls().next().is_none());
+    assert!(app.standby());
     let attempt = live.step_attempt_id;
     let mut session = Session::new(&engine, attempt);
     assert_eq!(session.view(&engine, &live, start), Some(Screen::Guidance));
@@ -742,6 +683,7 @@ fn guided_controls_stop_measurement_and_require_a_fresh_uncanceled_countdown() {
         5,
         session.screen(&stopped, save, after(2)).unwrap(),
     );
+    assert_eq!(pending.panel.cancel_on_blur, Some(Action::Cancel));
     let cancel = click(3, Action::Cancel);
     assert!(session.accepts(&pending, cancel));
     assert!(!session.accepts(&pending, click(2, Action::Cancel)));
@@ -808,6 +750,11 @@ fn guided_controls_stop_measurement_and_require_a_fresh_uncanceled_countdown() {
     assert_eq!(retried.step_attempt_id, attempt + 1);
     assert!(guidance::active(&retried));
     assert!(session.current(&engine, &retried).is_none());
+    let (_, running) = app.panel(&engine, &retried, "en", after(15));
+    app.helper_lost();
+    let (_, restored) = app.panel(&engine, &retried, "en", after(16));
+    assert_eq!(restored.prompt, running.prompt);
+    assert!(restored.offers(Action::Retry));
     let mut next = Session::new(&engine, retried.step_attempt_id);
     let exit = Click {
         attempt: retried.step_attempt_id,
@@ -824,6 +771,19 @@ fn guided_controls_stop_measurement_and_require_a_fresh_uncanceled_countdown() {
             .screen(&engine.calibration_status(), save, after(17))
             .is_none()
     );
+    feed();
+    assert!(apply(&engine, Command::Reset(ResetKind::MountingStep)));
+    select(&mut app, Action::Retry);
+    let canceled = engine.calibration_status();
+    let (_, pending) = app.panel(&engine, &canceled, "en", now);
+    assert!(pending.offers(Action::Cancel));
+    assert!(app.due(after(4)));
+    app.helper_lost();
+    assert!(!app.due(after(4)));
+    let (_, recovered) = app.panel(&engine, &canceled, "en", after(4));
+    assert!(!recovered.offers(Action::Cancel));
+    assert!(recovered.offers(Action::Retry));
+    assert_eq!(engine.step_attempt_id(), canceled.step_attempt_id);
     server.shutdown().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }

@@ -3,7 +3,6 @@
   "actions": [
     { "name": "/actions/guided/in/aim", "type": "pose" },
     { "name": "/actions/guided/in/click", "type": "boolean" },
-    { "name": "/actions/guided/in/menu", "type": "boolean", "requirement": "optional" },
     { "name": "/actions/guided/out/haptic", "type": "vibration", "requirement": "optional" }
   ],
   "default_bindings": [
@@ -18,224 +17,196 @@
       "/actions/guided": "DangoFBT Guided",
       "/actions/guided/in/aim": "Point at the panel",
       "/actions/guided/in/click": "Select",
-      "/actions/guided/in/menu": "Show or hide the DangoFBT menu",
-      "/actions/guided/out/haptic": "Menu vibration"
+      "/actions/guided/out/haptic": "Controller vibration"
     },
     {
       "language_tag": "bg_BG",
       "/actions/guided": "Калибриране с насоки в DangoFBT",
       "/actions/guided/in/aim": "Насочване към панела",
       "/actions/guided/in/click": "Избор",
-      "/actions/guided/in/menu": "Показване или скриване на менюто на DangoFBT",
-      "/actions/guided/out/haptic": "Вибрация в менюто"
+      "/actions/guided/out/haptic": "Вибрация на контролера"
     },
     {
       "language_tag": "cs_CZ",
       "/actions/guided": "Kalibrace s průvodcem v DangoFBT",
       "/actions/guided/in/aim": "Ukázat na panel",
       "/actions/guided/in/click": "Vybrat",
-      "/actions/guided/in/menu": "Zobrazit nebo skrýt nabídku DangoFBT",
-      "/actions/guided/out/haptic": "Vibrace v nabídce"
+      "/actions/guided/out/haptic": "Vibrace ovladače"
     },
     {
       "language_tag": "da_DK",
       "/actions/guided": "Guidet kalibrering i DangoFBT",
       "/actions/guided/in/aim": "Peg på panelet",
       "/actions/guided/in/click": "Vælg",
-      "/actions/guided/in/menu": "Vis eller skjul DangoFBT-menuen",
-      "/actions/guided/out/haptic": "Vibration i menuen"
+      "/actions/guided/out/haptic": "Controllervibration"
     },
     {
       "language_tag": "de_DE",
       "/actions/guided": "Geführte Kalibrierung in DangoFBT",
       "/actions/guided/in/aim": "Auf das Bedienfeld zeigen",
       "/actions/guided/in/click": "Auswählen",
-      "/actions/guided/in/menu": "DangoFBT-Menü ein- oder ausblenden",
-      "/actions/guided/out/haptic": "Vibration im Menü"
+      "/actions/guided/out/haptic": "Controller-Vibration"
     },
     {
       "language_tag": "el_GR",
       "/actions/guided": "Καθοδηγούμενη βαθμονόμηση DangoFBT",
       "/actions/guided/in/aim": "Στόχευση στον πίνακα",
       "/actions/guided/in/click": "Επιλογή",
-      "/actions/guided/in/menu": "Εμφάνιση ή απόκρυψη του μενού DangoFBT",
-      "/actions/guided/out/haptic": "Δόνηση στο μενού"
+      "/actions/guided/out/haptic": "Δόνηση χειριστηρίου"
     },
     {
       "language_tag": "es_ES",
       "/actions/guided": "Calibración guiada de DangoFBT",
       "/actions/guided/in/aim": "Apuntar al panel",
       "/actions/guided/in/click": "Seleccionar",
-      "/actions/guided/in/menu": "Mostrar u ocultar el menú de DangoFBT",
-      "/actions/guided/out/haptic": "Vibración en el menú"
+      "/actions/guided/out/haptic": "Vibración del mando"
     },
     {
       "language_tag": "es_MX",
       "/actions/guided": "Calibración guiada de DangoFBT",
       "/actions/guided/in/aim": "Apuntar al panel",
       "/actions/guided/in/click": "Seleccionar",
-      "/actions/guided/in/menu": "Mostrar u ocultar el menú de DangoFBT",
-      "/actions/guided/out/haptic": "Vibración en el menú"
+      "/actions/guided/out/haptic": "Vibración del control"
     },
     {
       "language_tag": "fi_FI",
       "/actions/guided": "DangoFBT:n ohjattu kalibrointi",
       "/actions/guided/in/aim": "Osoita paneelia",
       "/actions/guided/in/click": "Valitse",
-      "/actions/guided/in/menu": "Näytä tai piilota DangoFBT-valikko",
-      "/actions/guided/out/haptic": "Värinä valikossa"
+      "/actions/guided/out/haptic": "Ohjaimen värinä"
     },
     {
       "language_tag": "fr_FR",
       "/actions/guided": "Étalonnage guidé de DangoFBT",
       "/actions/guided/in/aim": "Pointer vers le panneau",
       "/actions/guided/in/click": "Sélectionner",
-      "/actions/guided/in/menu": "Afficher ou masquer le menu DangoFBT",
-      "/actions/guided/out/haptic": "Vibration dans le menu"
+      "/actions/guided/out/haptic": "Vibration de la manette"
     },
     {
       "language_tag": "hu_HU",
       "/actions/guided": "DangoFBT irányított kalibrálás",
       "/actions/guided/in/aim": "Rámutatás a panelre",
       "/actions/guided/in/click": "Kiválasztás",
-      "/actions/guided/in/menu": "A DangoFBT menü megjelenítése vagy elrejtése",
-      "/actions/guided/out/haptic": "Rezgés a menüben"
+      "/actions/guided/out/haptic": "Kontroller rezgése"
     },
     {
       "language_tag": "it_IT",
       "/actions/guided": "Calibrazione guidata di DangoFBT",
       "/actions/guided/in/aim": "Punta al pannello",
       "/actions/guided/in/click": "Seleziona",
-      "/actions/guided/in/menu": "Mostra o nascondi il menu di DangoFBT",
-      "/actions/guided/out/haptic": "Vibrazione nel menu"
+      "/actions/guided/out/haptic": "Vibrazione del controller"
     },
     {
       "language_tag": "ja_JP",
       "/actions/guided": "DangoFBT ガイド付きキャリブレーション",
       "/actions/guided/in/aim": "パネルを指す",
       "/actions/guided/in/click": "選択",
-      "/actions/guided/in/menu": "DangoFBT メニューの表示切り替え",
-      "/actions/guided/out/haptic": "メニュー操作時の振動"
+      "/actions/guided/out/haptic": "コントローラーの振動"
     },
     {
       "language_tag": "ko_KR",
       "/actions/guided": "DangoFBT 안내에 따른 보정",
       "/actions/guided/in/aim": "패널 가리키기",
       "/actions/guided/in/click": "선택",
-      "/actions/guided/in/menu": "DangoFBT 메뉴 열기/닫기",
-      "/actions/guided/out/haptic": "메뉴 조작 시 진동"
+      "/actions/guided/out/haptic": "컨트롤러 진동"
     },
     {
       "language_tag": "nb_NO",
       "/actions/guided": "Veiledet kalibrering i DangoFBT",
       "/actions/guided/in/aim": "Pek på panelet",
       "/actions/guided/in/click": "Velg",
-      "/actions/guided/in/menu": "Vis eller skjul DangoFBT-menyen",
-      "/actions/guided/out/haptic": "Vibrasjon i menyen"
+      "/actions/guided/out/haptic": "Kontrollervibrasjon"
     },
     {
       "language_tag": "nl_NL",
       "/actions/guided": "Begeleide kalibratie in DangoFBT",
       "/actions/guided/in/aim": "Naar het paneel wijzen",
       "/actions/guided/in/click": "Selecteren",
-      "/actions/guided/in/menu": "DangoFBT-menu tonen of verbergen",
-      "/actions/guided/out/haptic": "Trilling in het menu"
+      "/actions/guided/out/haptic": "Controllertrilling"
     },
     {
       "language_tag": "pl_PL",
       "/actions/guided": "Kalibracja z przewodnikiem w DangoFBT",
       "/actions/guided/in/aim": "Wskaż panel",
       "/actions/guided/in/click": "Wybierz",
-      "/actions/guided/in/menu": "Pokaż lub ukryj menu DangoFBT",
-      "/actions/guided/out/haptic": "Wibracje w menu"
+      "/actions/guided/out/haptic": "Wibracje kontrolera"
     },
     {
       "language_tag": "pt_BR",
       "/actions/guided": "Calibração guiada do DangoFBT",
       "/actions/guided/in/aim": "Apontar para o painel",
       "/actions/guided/in/click": "Selecionar",
-      "/actions/guided/in/menu": "Mostrar ou ocultar o menu do DangoFBT",
-      "/actions/guided/out/haptic": "Vibração no menu"
+      "/actions/guided/out/haptic": "Vibração do controle"
     },
     {
       "language_tag": "pt_PT",
       "/actions/guided": "Calibração guiada do DangoFBT",
       "/actions/guided/in/aim": "Apontar para o painel",
       "/actions/guided/in/click": "Selecionar",
-      "/actions/guided/in/menu": "Mostrar ou ocultar o menu do DangoFBT",
-      "/actions/guided/out/haptic": "Vibração no menu"
+      "/actions/guided/out/haptic": "Vibração do comando"
     },
     {
       "language_tag": "ro_RO",
       "/actions/guided": "Calibrare ghidată în DangoFBT",
       "/actions/guided/in/aim": "Indică panoul",
       "/actions/guided/in/click": "Selectează",
-      "/actions/guided/in/menu": "Afișează sau ascunde meniul DangoFBT",
-      "/actions/guided/out/haptic": "Vibrații în meniu"
+      "/actions/guided/out/haptic": "Vibrația controlerului"
     },
     {
       "language_tag": "ru_RU",
       "/actions/guided": "Калибровка с подсказками в DangoFBT",
       "/actions/guided/in/aim": "Навести на панель",
       "/actions/guided/in/click": "Выбрать",
-      "/actions/guided/in/menu": "Показать или скрыть меню DangoFBT",
-      "/actions/guided/out/haptic": "Вибрация в меню"
+      "/actions/guided/out/haptic": "Вибрация контроллера"
     },
     {
       "language_tag": "sv_SE",
       "/actions/guided": "Guidad kalibrering i DangoFBT",
       "/actions/guided/in/aim": "Peka på panelen",
       "/actions/guided/in/click": "Välj",
-      "/actions/guided/in/menu": "Visa eller dölj DangoFBT-menyn",
-      "/actions/guided/out/haptic": "Vibration i menyn"
+      "/actions/guided/out/haptic": "Handkontrollens vibration"
     },
     {
       "language_tag": "th_TH",
       "/actions/guided": "การปรับเทียบแบบมีคำแนะนำของ DangoFBT",
       "/actions/guided/in/aim": "ชี้ไปที่แผง",
       "/actions/guided/in/click": "เลือก",
-      "/actions/guided/in/menu": "แสดงหรือซ่อนเมนู DangoFBT",
-      "/actions/guided/out/haptic": "การสั่นในเมนู"
+      "/actions/guided/out/haptic": "การสั่นของคอนโทรลเลอร์"
     },
     {
       "language_tag": "tr_TR",
       "/actions/guided": "DangoFBT yönlendirmeli kalibrasyon",
       "/actions/guided/in/aim": "Paneli işaret et",
       "/actions/guided/in/click": "Seç",
-      "/actions/guided/in/menu": "DangoFBT menüsünü göster veya gizle",
-      "/actions/guided/out/haptic": "Menüde titreşim"
+      "/actions/guided/out/haptic": "Kontrolcü titreşimi"
     },
     {
       "language_tag": "uk_UA",
       "/actions/guided": "Калібрування з підказками в DangoFBT",
       "/actions/guided/in/aim": "Навести на панель",
       "/actions/guided/in/click": "Вибрати",
-      "/actions/guided/in/menu": "Показати або приховати меню DangoFBT",
-      "/actions/guided/out/haptic": "Вібрація в меню"
+      "/actions/guided/out/haptic": "Вібрація контролера"
     },
     {
       "language_tag": "vi_VN",
       "/actions/guided": "Hiệu chỉnh có hướng dẫn trong DangoFBT",
       "/actions/guided/in/aim": "Trỏ vào bảng điều khiển",
       "/actions/guided/in/click": "Chọn",
-      "/actions/guided/in/menu": "Hiện hoặc ẩn menu DangoFBT",
-      "/actions/guided/out/haptic": "Rung khi thao tác trong menu"
+      "/actions/guided/out/haptic": "Rung tay cầm"
     },
     {
       "language_tag": "zh_CN",
       "/actions/guided": "DangoFBT 动作引导",
       "/actions/guided/in/aim": "指向面板",
       "/actions/guided/in/click": "选择",
-      "/actions/guided/in/menu": "显示或隐藏 DangoFBT 菜单",
-      "/actions/guided/out/haptic": "菜单操作振动"
+      "/actions/guided/out/haptic": "手柄振动"
     },
     {
       "language_tag": "zh_TW",
       "/actions/guided": "DangoFBT 動作引導",
       "/actions/guided/in/aim": "指向面板",
       "/actions/guided/in/click": "選取",
-      "/actions/guided/in/menu": "顯示或隱藏 DangoFBT 選單",
-      "/actions/guided/out/haptic": "選單操作震動"
+      "/actions/guided/out/haptic": "控制器震動"
     }
   ]
 }

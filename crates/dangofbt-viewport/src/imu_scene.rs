@@ -14,7 +14,7 @@ const GRID_HALF_WIDTH: f32 = 25.0;
 const GRID_SPACING: f32 = 5.0;
 const GRID_Y: f32 = -3.0;
 
-/// Identity-adjusted tracker orientation and the vectors shown by the IMU preview.
+/// Sensor-to-world case orientation and sensor-space acceleration and magnetic field.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ImuTelemetryView {
     pub rotation_xyzw: [f32; 4],
@@ -145,7 +145,7 @@ impl ImuTelemetryView {
         if !self.show_accel {
             return None;
         }
-        let (direction, magnitude) = direction_magnitude(self.accel_mps2)?;
+        let (direction, magnitude) = self.world_direction_magnitude(self.accel_mps2)?;
         Some(ImuArrow {
             origin: [0.0; 3],
             tip: math::scale(direction, 2.0 * magnitude.sqrt()),
@@ -153,13 +153,13 @@ impl ImuTelemetryView {
         })
     }
 
-    /// Magnetometer arrow is centered on the tracker, pointing along the raw field vector.
+    /// Magnetometer arrow is centered on the tracker, pointing along the world-space field.
     #[must_use]
     pub fn magnetometer_arrow(&self) -> Option<ImuArrow> {
         if !self.show_mag {
             return None;
         }
-        let (direction, magnitude) = direction_magnitude(self.mag_ut)?;
+        let (direction, magnitude) = self.world_direction_magnitude(self.mag_ut)?;
         let tip = math::scale(direction, (magnitude / 100.0).sqrt());
         Some(ImuArrow {
             origin: math::scale(tip, -1.0),
@@ -173,12 +173,15 @@ impl ImuTelemetryView {
             .unwrap_or(Rotation::IDENTITY);
         math::rotation_columns(rotation.xyzw())
     }
-}
 
-fn direction_magnitude(v: Vec3) -> Option<(Vec3, f32)> {
-    let magnitude = math::length(v);
-    (magnitude.is_finite() && magnitude > 0.0)
-        .then(|| (math::scale(v, magnitude.recip()), magnitude))
+    fn world_direction_magnitude(&self, sample: Vec3) -> Option<(Vec3, f32)> {
+        let magnitude = math::length(sample);
+        (magnitude.is_finite() && magnitude > 0.0).then(|| {
+            let direction = math::scale(sample, magnitude.recip());
+            let world = math::transform_direction(self.orientation(), direction);
+            (world, magnitude)
+        })
+    }
 }
 
 /// Builds the tracker-local XYZ axes and visible world-space arrow wireframes.
@@ -321,6 +324,29 @@ mod tests {
         assert_eq!(math::add(mag.origin, mag.tip), [0.0; 3]);
         assert_near(accel.tip[0] / accel.tip[1], 0.75);
         assert_near(mag.tip[0] / mag.tip[2], -0.75);
+    }
+
+    #[test]
+    fn tilted_and_inverted_cases_keep_gravity_and_field_in_world_space() {
+        for (rotation_xyzw, up, north) in [
+            ([-1.0, 0.0, 0.0, 2.0], [0.0, 0.6, 0.8], [0.0, -0.8, 0.6]),
+            ([0.0, 1.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),
+            ([1.0, 0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]),
+        ] {
+            let telemetry = ImuTelemetryView {
+                rotation_xyzw,
+                accel_mps2: math::scale(up, 9.81),
+                mag_ut: math::scale(north, 100.0),
+                ..sample()
+            };
+            let accel = telemetry.acceleration_arrow().unwrap();
+            let mag = telemetry.magnetometer_arrow().unwrap();
+            assert_eq!(accel.origin, [0.0; 3]);
+            let expected = [0.0, 2.0 * 9.81_f32.sqrt(), 0.0];
+            assert_near(math::length(math::sub(accel.tip, expected)), 0.0);
+            assert_near(math::length(math::sub(mag.tip, [0.0, 0.0, 1.0])), 0.0);
+            assert_eq!(math::add(mag.origin, mag.tip), [0.0; 3]);
+        }
     }
 
     #[test]

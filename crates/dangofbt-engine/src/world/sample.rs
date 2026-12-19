@@ -8,8 +8,8 @@ use dangofbt_solver::{HeightObservation, SkeletonSolver};
 #[cfg(test)]
 use dangofbt_state::TrackerFacts;
 use dangofbt_state::{
-    BridgeTopology, ChecklistContext, OverviewBuilder, OverviewSnapshot, RestorePlacementOutcome,
-    TrackerWarmupState, hand_side_for_bone,
+    BridgeTopology, ChecklistContext, MountingProjection, OverviewBuilder, OverviewSnapshot,
+    RestorePlacementOutcome, TrackerWarmupState, hand_side_for_bone,
 };
 
 use super::telemetry::{FALLBACK_GROUPS, WARMUP_EVAL_INTERVAL, fallback_group_index};
@@ -1535,17 +1535,39 @@ impl World {
         }
         .build(&self.trackers, &self.dongles);
         for row in &mut overview.trackers {
-            if let Some(calibration) = self.trackers.calibration(row.key) {
-                row.last_mounting_method = calibration.last_mounting_method;
-            }
+            let Some(state) = self.trackers.calibration(row.key) else {
+                continue;
+            };
+            row.last_mounting_method = state.last_mounting_method;
             if let Some(input) = self.inputs.get(&row.key) {
                 row.mounting_orientation = Some(input.manual_mounting.xyzw());
                 row.mounting_reset_orientation = Some(input.calibration.heading_alignment.xyzw());
                 row.bone_offset = row
                     .assigned_bone
                     .and_then(|b| input.bone_offsets.get(&b).copied());
-                if self.trackers.has_active_mounting(row.key) {
-                    row.mounting_yaw_deg = input.calibration.mounting_yaw_deg();
+                if let Some(bone) = row.assigned_bone
+                    && input.position.is_none()
+                    && !is_output_transport(input.origin)
+                {
+                    let active = self.trackers.has_active_mounting(row.key);
+                    let cal = input.calibration;
+                    row.mounting = Some(if state.needs_full_reset {
+                        MountingProjection {
+                            yaw_deg: active.then(|| cal.mounting_yaw_deg()).flatten(),
+                            yaw_offset_deg: 0.0,
+                            sensor_to_bone: None,
+                        }
+                    } else {
+                        let manual_zero = dangofbt_solver::TrackerCalibration {
+                            heading_alignment: Rotation::IDENTITY,
+                            ..cal
+                        };
+                        MountingProjection {
+                            yaw_deg: active.then(|| cal.mounting_bearing_deg(bone)).flatten(),
+                            yaw_offset_deg: manual_zero.mounting_bearing_deg(bone).unwrap_or(0.0),
+                            sensor_to_bone: Some(cal.bone_to_sensor_basis().inverse().into_space()),
+                        }
+                    });
                 }
             }
         }

@@ -165,6 +165,7 @@ impl DangoFbtEngineSession {
         let eye_height = f64::from(user.user_height);
         let standing_height = eye_height / EYE_HEIGHT_RATIO;
         let resolved = user.skeleton_proportions();
+        let skeleton_standing_height = f64::from(resolved.eye_height().0) / EYE_HEIGHT_RATIO;
         let defaults = SkeletonProportions::for_eye_height(Metres(user.user_height));
         let custom_proportions = proportion_entries(&resolved)
             .iter()
@@ -231,6 +232,10 @@ impl DangoFbtEngineSession {
         wire_object([
             ("eyeHeightMetres", json!(eye_height)),
             ("standingHeightMetres", json!(standing_height)),
+            (
+                "skeletonStandingHeightMetres",
+                json!(skeleton_standing_height),
+            ),
             ("customProportions", custom_proportions.into()),
             ("measurements", JsonValue::Array(measurements)),
             ("heightCalibration", height_cal.into()),

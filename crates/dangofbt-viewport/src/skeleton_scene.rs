@@ -290,8 +290,29 @@ fn place_mount(
     let state = &pose.bones[bone.index()];
     let [right, up, back] = math::rotation_columns(state.output_orientation.xyzw());
     let span = sub(state.tail.0, state.head.0);
-    let half_depth = case_size_m(mount.model)[2] * 0.5;
-    let (sin, cos) = mount.yaw_deg.to_radians().sin_cos();
+    let axes = mount
+        .sensor_to_bone
+        .map(|basis| math::rotation_columns((state.rotation * basis).xyzw()));
+    let [width, height, depth] = case_size_m(mount.model);
+    let at_surface = |contact, normal, fallback_up| {
+        // The innermost corner of a tilted case, not its back face center, touches the strap.
+        let (up, outward, extent) = match axes {
+            Some([x, y, z]) => (
+                y,
+                z,
+                width * dot(x, normal).abs()
+                    + height * dot(y, normal).abs()
+                    + depth * dot(z, normal).abs(),
+            ),
+            None => (fallback_up, normal, depth),
+        };
+        MountPlacement {
+            center: add(contact, scale(normal, 0.5 * extent)),
+            outward,
+            up,
+        }
+    };
+    let yaw = || mount.yaw_deg.to_radians().sin_cos();
     if matches!(bone, LeftFoot | RightFoot) {
         // Output +Y points heelward, +Z down. The toe endpoint includes ankle
         // drop; the fitted foot's instep is 49 mm above it at 62% of the span.
@@ -302,16 +323,27 @@ fn place_mount(
         );
         // Yaw spins the case in the instep plane. At ±180° its top edge faces the heel.
         let (slope, rise) = 35.0_f32.to_radians().sin_cos();
-        let heelward = sub(scale(up, rise), scale(back, slope));
-        let outward = sub(scale(up, -slope), scale(back, rise));
-        return MountPlacement {
-            center: add(contact, scale(outward, half_depth)),
-            outward,
-            up: sub(scale(right, sin), scale(heelward, cos)),
-        };
+        let normal = sub(scale(up, -slope), scale(back, rise));
+        let top = axes.map_or_else(
+            || {
+                let (sin, cos) = yaw();
+                let heelward = sub(scale(up, rise), scale(back, slope));
+                sub(scale(right, sin), scale(heelward, cos))
+            },
+            |[_, y, _]| y,
+        );
+        return at_surface(contact, normal, top);
     }
 
-    let outward = add(scale(right, -sin), scale(back, cos));
+    // Project the case normal onto the strap plane. An axial normal has no heading.
+    let (sin, cos) = axes
+        .and_then(|[_, _, z]| {
+            let (s, c) = (-dot(z, right), dot(z, back));
+            let length = (s * s + c * c).sqrt();
+            (length > 1e-5).then(|| (s / length, c / length))
+        })
+        .unwrap_or_else(yaw);
+    let normal = add(scale(right, -sin), scale(back, cos));
     // Cross sections of body.glb at the strap, in the fitted mesh's girth units.
     // The spine lies nearer the back than the sternum or the front of the belt.
     let torso = |side: f32, rear: f32, front: f32| {
@@ -335,11 +367,7 @@ fn place_mount(
         _ => (0.5, 0.051 * p.stature),
     };
     let anchor = add(state.head.0, scale(span, fraction));
-    MountPlacement {
-        center: add(anchor, scale(outward, radius + half_depth)),
-        outward,
-        up,
-    }
+    at_surface(add(anchor, scale(normal, radius)), normal, up)
 }
 
 pub(crate) fn draw_mounts(
@@ -686,6 +714,7 @@ mod tests {
     fn hid(yaw_deg: f32) -> TrackerMount {
         TrackerMount {
             yaw_deg,
+            sensor_to_bone: None,
             model: ImuModelKind::Hid,
         }
     }
@@ -699,6 +728,7 @@ mod tests {
         for model in [ImuModelKind::Wifi, ImuModelKind::Generic, ImuModelKind::Hid] {
             let mount = TrackerMount {
                 yaw_deg: 135.0,
+                sensor_to_bone: None,
                 model,
             };
             pose.mounts[bone.index()] = Some(mount);
@@ -768,6 +798,89 @@ mod tests {
         assert_near(lowered.outward[0], -1.0);
         let contact = lowered.center[0] + 0.005;
         assert_near(contact, pose.bones[arm].head.0[0] - 0.044);
+    }
+
+    #[test]
+    fn inverting_a_calibrated_case_flips_its_top_without_moving_the_strap() {
+        use dangofbt_domain::Rotation;
+        use std::f32::consts::PI;
+
+        let mut pose = t_pose();
+        let p = Proportions::new(&pose, REFERENCE_HEIGHT_M);
+        let bone = Bone::UpperChest;
+        let mut mount = hid(180.0);
+        mount.sensor_to_bone = Some(Rotation::from_euler_yxz(0.0, PI, 0.0));
+        pose.mounts[bone.index()] = Some(mount);
+        let before = pose;
+        let upright = place_mount(&pose, bone, mount, &p);
+        mount.sensor_to_bone = Some(Rotation::from_euler_yxz(0.0, PI, PI));
+        pose.mounts[bone.index()] = Some(mount);
+        assert!(!before.visually_matches(&pose));
+        let inverted = place_mount(&pose, bone, mount, &p);
+        assert_near(upright.up[1], 1.0);
+        assert_near(inverted.up[1], -1.0);
+        assert_near(inverted.outward[2], -1.0);
+        assert_near(
+            math::length(math::sub(inverted.center, upright.center)),
+            0.0,
+        );
+    }
+
+    #[test]
+    fn tilted_sideways_case_clears_the_sternum_at_its_inner_edge() {
+        use dangofbt_domain::Rotation;
+        use std::f32::consts::{FRAC_PI_2, FRAC_PI_6, PI};
+
+        let pose = t_pose();
+        let p = Proportions::new(&pose, REFERENCE_HEIGHT_M);
+        let bone = Bone::UpperChest;
+        let mut mount = hid(0.0);
+        mount.sensor_to_bone = Some(Rotation::from_euler_yxz(FRAC_PI_6, PI, FRAC_PI_2));
+        let case = place_mount(&pose, bone, mount, &p);
+        assert_near(case.up[0], 1.0);
+        assert_near(case.outward[1], -0.5);
+        assert_near(case.outward[2], -FRAC_PI_6.cos());
+        let state = pose.bones[bone.index()];
+        let mid = math::scale(math::add(state.head.0, state.tail.0), 0.5);
+        let offset = math::sub(case.center, mid);
+        assert_near(offset[0], 0.0);
+        assert_near(offset[1], 0.0);
+        let clearance = 0.014 * 0.5 + 0.005 * FRAC_PI_6.cos();
+        assert_near(-offset[2] - clearance, 0.116 * p.shoulders);
+    }
+
+    #[test]
+    fn calibrated_foot_follows_segment_rotation_without_the_mesh_quarter_turn() {
+        use dangofbt_domain::{Rotation, Vector, WorldSpace};
+        use std::f32::consts::FRAC_PI_2;
+
+        let mut pose = t_pose();
+        let p = Proportions::new(&pose, REFERENCE_HEIGHT_M);
+        let bone = Bone::LeftFoot;
+        let mut mount = hid(180.0);
+        let instep = place_mount(&pose, bone, mount, &p);
+        mount.sensor_to_bone = Some(Rotation::from_axis_angle(Vector::X, -FRAC_PI_2));
+        pose.mounts[bone.index()] = Some(mount);
+        let standing = place_mount(&pose, bone, mount, &p);
+        assert_near(standing.up[2], -1.0);
+        assert_near(standing.outward[1], 1.0);
+        let shift = math::sub(standing.center, instep.center);
+        assert_near(math::dot(math::unit(shift), instep.outward), 1.0);
+
+        let before = pose;
+        let turn = Rotation::<WorldSpace, WorldSpace>::from_axis_angle(Vector::Y, FRAC_PI_2);
+        let state = &mut pose.bones[bone.index()];
+        state.rotation = turn * state.rotation;
+        assert!(!before.visually_matches_bones(&pose.bones));
+        let state = &mut pose.bones[bone.index()];
+        state.output_orientation = turn * state.output_orientation;
+        state.head = turn.rotate_point(state.head);
+        state.tail = turn.rotate_point(state.tail);
+        let turned = place_mount(&pose, bone, mount, &p);
+        assert_near(turned.up[0], -1.0);
+        assert_near(turned.outward[1], 1.0);
+        let [x, y, z] = standing.center;
+        assert_near(math::length(math::sub(turned.center, [z, y, -x])), 0.0);
     }
 
     #[test]

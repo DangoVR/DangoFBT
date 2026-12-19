@@ -364,7 +364,7 @@ impl HeadingEstimator {
         let reliable_head = head_snap
             .zip(base_rots[head])
             .map(|(s, q)| (s.observed_at.unwrap_or(at), q));
-        let lying = closed_chain::is_torso_lying(&base_rots, &obs_fresh);
+        let lying = closed_chain::is_torso_lying(&base_rots, &obs_fresh, &snap_by_bone);
         let hold_legs = lying || self.leg_settle_s > 0.0;
         let mut resting_bones = [false; BONE_COUNT];
 
@@ -516,6 +516,7 @@ impl HeadingEstimator {
             &bone_slots,
             &obs_fresh,
             &resting_bones,
+            lying,
             &self.filter,
         );
 
@@ -1616,6 +1617,67 @@ mod tests {
                 out[Bone::LeftUpperLeg.index()].yaw_rad.to_degrees()
             );
         }
+    }
+
+    #[test]
+    fn sleeping_torso_suppresses_foot_diagnostics_until_upright_wake() {
+        let mut est = HeadingEstimator::new();
+        let props = SkeletonProportions::DEFAULT;
+        let mut tick = 0;
+        let mut reports = |hip, chest| {
+            let mut emitted = false;
+            for frame in 0..=140 {
+                let pitch = (40 - (frame - 100_i32).abs()).max(0) as f32 * 0.016;
+                let thigh = Orientation::from_euler_yxz(pitch, 0.0, 0.0);
+                let leg = thigh.rotate_vector(props.tail_offset(Bone::LeftUpperLeg));
+                let mut head = snap(Bone::Head, Orientation::IDENTITY, 0.0, true);
+                head.position = Some(Point::new(0.0, 1.5, -leg.0[2]));
+                let snaps = [
+                    head,
+                    hip,
+                    chest,
+                    snap(Bone::LeftUpperLeg, thigh, 0.2, false),
+                    snap(Bone::LeftLowerLeg, Orientation::IDENTITY, 0.2, false),
+                    snap(Bone::LeftFoot, Orientation::IDENTITY, 0.0, false),
+                ];
+                let out = est.step(ms(tick * 20), &snaps, props, true);
+                tick += 1;
+                emitted |= out[Bone::LeftFoot.index()].closed_chain_error_m.is_some();
+            }
+            emitted
+        };
+
+        let horizontal = Orientation::from_euler_yxz(90.0_f32.to_radians(), 0.0, 0.0);
+        let mut hip = snap(Bone::Hip, horizontal, 0.2, false);
+        let mut chest = snap(Bone::UpperChest, horizontal, 0.2, false);
+        for tracker in [&mut hip, &mut chest] {
+            tracker.status = ActiveStatus::Sleeping;
+            tracker.rotation_fresh = false;
+            tracker.kinematics_fresh = false;
+        }
+        assert!(!reports(hip, chest));
+
+        chest = snap(Bone::UpperChest, Orientation::IDENTITY, 0.2, false);
+        assert!(reports(hip, chest));
+        chest.status = ActiveStatus::Sleeping;
+        chest.rotation_fresh = false;
+        chest.kinematics_fresh = false;
+        assert!(reports(hip, chest));
+
+        hip = snap(Bone::Hip, horizontal, 0.2, false);
+        assert!(!reports(hip, chest));
+        chest = snap(Bone::UpperChest, Orientation::IDENTITY, 0.2, false);
+        assert!(reports(hip, chest));
+
+        chest = snap(Bone::UpperChest, horizontal, 0.2, false);
+        chest.status = ActiveStatus::TimedOut;
+        chest.rotation_fresh = false;
+        chest.kinematics_fresh = false;
+        hip.rotation_fresh = false;
+        hip.kinematics_fresh = false;
+        assert!(reports(hip, chest));
+        hip.status = ActiveStatus::TimedOut;
+        assert!(reports(hip, chest));
     }
 
     #[test]

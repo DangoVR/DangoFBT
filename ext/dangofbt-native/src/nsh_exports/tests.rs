@@ -198,7 +198,11 @@ fn overview_json_round_trip() {
         total_packets_lost: Some(4),
         continuous_calibration_yaw_deg: Some(6.25),
         continuous_calibration_sigma_deg: Some(1.75),
-        mounting_yaw_deg: Some(-73.5),
+        mounting: Some(dangofbt_state::MountingProjection {
+            yaw_deg: Some(-73.5),
+            yaw_offset_deg: 176.5,
+            sensor_to_bone: None,
+        }),
         mounting_orientation: None,
         mounting_reset_orientation: None,
         last_mounting_method: Default::default(),
@@ -257,6 +261,7 @@ fn overview_json_round_trip() {
         "tps": 61, "batteryPct": 0.75, "batteryVolts": 3.75, "batteryRuntimeUs": 91_560_000_000_i64, "tempC": null,
         "rssiDbm": -44, "pingMs": 8, "continuousCalibrationYawDeg": 6.25, "continuousCalibrationSigmaDeg": 1.75, "mountingMismatchDeg": 11.5,
         "mountingYawDeg": -73.5,
+        "mountingYawOffsetDeg": 176.5,
         "mountingFixed": true,
         "rotationDeg": [1.0, -2.5, 3.25], "rawRotationDeg": [1.5, -2.0, 3.0],
         "rotationXyzw": [0.0, 0.0, 0.0, 1.0],
@@ -1132,15 +1137,38 @@ fn exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
     // User height & bone proportions
     let props = session.set_user_height(1.80, cur_epoch).unwrap();
     assert!((props["standingHeightMetres"].as_f64().unwrap() - 1.80).abs() < 1e-3);
+    assert!((props["skeletonStandingHeightMetres"].as_f64().unwrap() - 1.80).abs() < 1e-5);
     assert_eq!(props["armFromControllersAvailable"], json!(false));
     let from_ctrl_err = session
         .set_bone_proportions(json!({ "__FROM_CONTROLLERS__": 1 }), false, cur_epoch)
         .unwrap_err();
     assert!(from_ctrl_err.contains("headset"), "{from_ctrl_err}");
     let edited = session
-        .set_bone_proportions(json!({ "NECK": 0.12 }), false, cur_epoch)
+        .set_bone_proportions(
+            json!({ "NECK": 0.12, "FOOT_DISTANCE": 0.06 }),
+            false,
+            cur_epoch,
+        )
         .unwrap();
     assert_eq!(edited["customProportions"], json!(true));
+    let baseline = edited["skeletonStandingHeightMetres"].as_f64().unwrap();
+    for (updates, eye_delta) in [
+        (json!({ "NECK": 0.14 }), 0.02),
+        (json!({ "NECK": 0.11 }), -0.01),
+        (json!({ "FOOT_DISTANCE": 0.08 }), 0.01),
+        (
+            json!({ "HIPS_WIDTH": 0.31, "FOOT_SHIFT": -0.04, "UPPER_ARM": 0.32 }),
+            0.01,
+        ),
+    ] {
+        let next = session
+            .set_bone_proportions(updates, false, cur_epoch)
+            .unwrap();
+        let height = next["skeletonStandingHeightMetres"].as_f64().unwrap();
+        assert!((height - baseline - eye_delta / 0.936).abs() < 1e-5);
+        assert_eq!(next["standingHeightMetres"], props["standingHeightMetres"]);
+        assert_eq!(next["eyeHeightMetres"], props["eyeHeightMetres"]);
+    }
     let selected_export = directory.0.join("exported-proportions.json");
     let export_path = session
         .export_proportions(

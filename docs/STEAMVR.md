@@ -12,38 +12,26 @@ If DangoFBT is missing, open **Settings → Maintenance → SteamVR controller s
 
 After three consecutive failures, automatic retries stop. Check **Advanced diagnostics** for the error, then select **Restart** or restart SteamVR. If OpenVR stops responding, DangoFBT keeps tracking but waits for the old session to finish before allowing another connection. If it stays blocked, restart DangoFBT. See **Settings → Logs** for the error history.
 
-## Open the VR menu
+## Open DangoFBT in the SteamVR dashboard
 
-**Settings → Behavior → Desktop** has two independent switches. Both are on by default. Changes take effect without restarting SteamVR.
+Select **DangoFBT** in the SteamVR dashboard. On Windows and Linux X11, the tab mirrors the desktop window, including its current page, language and 3D view. Use the trigger to click or drag and the SteamVR scroll control to move through lists. Use the PC for typing and for separate windows such as file pickers.
 
-- **SteamVR overlay app** adds the dashboard tab, floating menu and tracker alerts. Turn it off and leave **In-VR calibration guide** on to get instructions only during a calibration you start on the desktop. The helper exits when you finish or dismiss the guide.
-- **In-VR calibration guide** shows movement cues and measurement controls in the headset. Turn it off to keep the menu, tracker controls and resets without calibration prompts. A measurement already in progress continues on the desktop.
+Choose **Float in World** on the DangoFBT tab to keep the window in view when you switch tabs or close the dashboard. Calibration instructions can appear alongside the floating window.
 
-With both off, DangoFBT runs no overlay helper. Tracker output and desktop shortcuts are independent of these switches.
+If DangoFBT is minimized or hidden in the system tray, opening the tab temporarily restores it. When the mirror is no longer visible in SteamVR, capture stops and the desktop window returns to the taskbar or tray. A window that was already open stays open.
 
-On Windows or Linux, start DangoFBT and select the **DangoFBT** tab on the SteamVR dashboard. The [Flatpak](#flatpak-on-linux) waits for a tracker driver connection before it opens the tab.
+When you quit SteamVR, the dashboard tab and calibration guide close. They wait for you to start SteamVR again before reconnecting.
 
-Keep the DangoFBT desktop window open and unminimized. On Windows and Linux X11, the tab shows that window, including its current page, language and 3D view. Use the trigger to click or drag, and the SteamVR scroll control to move through lists. You are operating the desktop app itself. Use the PC for typing and separate system windows such as file pickers.
+Native Wayland sessions do not support this window capture. The [Flatpak](#flatpak-on-linux) waits for a tracker driver connection before registering the tab.
 
-The tab switches to the quick menu if the window is hidden, minimized or unavailable for capture, including native Wayland sessions. Restore the desktop window to return to the full interface.
+**Settings → Behavior → Desktop** has two independent switches. Both are on by default and take effect without restarting SteamVR.
 
-To open the floating quick menu in a game, select **DangoFBT VR** in **Manage Controller Bindings** and bind **Show or hide the DangoFBT menu**. Choose a free button. The menu has no default shortcut.
+- **SteamVR overlay app** adds the dashboard tab and tracker alerts. Turn it off to use only the calibration guide. The helper then exits when you finish or dismiss the guide.
+- **In-VR calibration guide** shows movement cues and measurement controls in the headset when the dashboard is closed. Turning it off leaves the measurement running on the desktop.
 
-Point either controller at a button and release the trigger over it. Moving off the button cancels the selection. Controllers with a haptic binding give a light pulse on entry and a stronger pulse on selection.
+With both off, DangoFBT runs no overlay helper. Tracker output and controller shortcuts work independently.
 
-- **Trackers** shows each device’s assignment, status, battery and signal when available. Select **Edit assignment**, choose a body part and confirm. If another tracker occupies the slot, check its number before replacing it. **Unassign tracker** clears that assignment.
-- **Resets** starts a cancellable full or yaw reset. **Pause tracking** stops tracking, not just a measurement.
-- **Calibrate** checks the equipment for Guided mounting, height, AutoBone or [glove calibration](#hand-and-finger-tracking). For the first three, select **Start** and close the dashboard when prompted. Switching tabs cancels the pending start. The floating menu can start a measurement directly.
-- **Pause measurement** leaves tracking on. Resume with the same equipment. Guided repeats the current movement and keeps completed fits. Height needs a fresh steady pose. AutoBone excludes the pause from its recording.
-- **Last results** reopens the most recent Guided, height or AutoBone result in this session and profile. **Retry save** writes the current profile again without repeating the measurement. **Display** adjusts the floating panel, not the SteamVR dashboard.
-
-### Manage tracking without leaving VR
-
-- **Calibrate → Step mounting algorithm** changes the desktop setting to Guided, Quick Step or Classic. Selecting a mode does not start a measurement. Only Guided shows the movement cues.
-- **Calibrate → User profiles** lists existing wearer profiles. Select a name, check the current and destination names, then confirm the switch. Finish or cancel a measurement before switching users or editing assignments.
-- **Display → Pin in room** keeps the floating panel in place when you turn your head. Hold the trigger over the title, move the controller and release. Choose **Follow head** to bring the panel back. The setting persists, but a new SteamVR session places the panel in front of you again. The dashboard tab stays in SteamVR.
-
-When the panel is idle, a tracker disconnect or recovery lasting two seconds shows a brief alert. A tracker that drops to 20% battery triggers an alert once and must reach 25% before the next one. Alerts expire after five seconds, do not take input and never cover a calibration or the menu.
+When no calibration is in progress, a tracker disconnect or recovery lasting two seconds triggers a brief alert. A tracker that drops to 20% battery triggers one alert and must reach 25% before the next one. Alerts expire after five seconds and do not take input.
 
 ## Switching tracker drivers
 
@@ -57,7 +45,7 @@ The Windows uninstaller restores the SlimeVR driver. For manual removal, use `un
 
 ## Measure height and fine-tune proportions in SteamVR
 
-Choose **Calibrate** in the [VR menu](#open-the-vr-menu) or open **VR Mode** on the desktop. Choose height or AutoBone and start the measurement. The instructions follow the center of your view, even with the dashboard closed. AutoBone started from the headset keeps your standing height.
+Open **VR Mode** on the desktop or in the [SteamVR dashboard](#open-dangofbt-in-the-steamvr-dashboard). Choose height or AutoBone, start the measurement and close the dashboard to see the instructions in the center of your view.
 
 - **Height:** Rest either controller on the floor for half a second, flat or tip down. Keep it in view of the headset cameras if they track your controllers. When the picture changes, stand up slowly, look straight ahead and hold still for a second. If the picture never changes, check the floor level in SteamVR and make sure the controller stays tracked near the floor. Scaling to a new height replaces custom lengths.
 - **AutoBone:** Keep both heels down. Follow the 40-second countdown. Stand still for 4 seconds, then take 8 seconds for two gentle squats. Reach toward each knee in turn, standing back up between sides (6 seconds per side). Squat again for 8 seconds, return to your starting stance over 4 seconds and hold still for the last 4 seconds. Use **Next** and **Previous** to compare foot slide and review the nine estimated lengths. Each length shows its previous value, proposed value and how strongly the recording supports it.
@@ -68,7 +56,7 @@ Aim either controller at **Cancel** and release the trigger to stop. If the meas
 
 ## Guided calibration in a headset
 
-Start SteamVR and open DangoFBT. In the [VR menu](#open-the-vr-menu), choose **Calibrate → Step mounting algorithm → Guided**. Clear space for a step, do a full reset and start mounting calibration. Keep facing forward. By default the text follows the headset, so you can close the dashboard and minimize DangoFBT. Wait for the movement cue before moving. See [Step mounting](../README.md#step-mounting) for the movement sequence.
+Start SteamVR and open DangoFBT. Under **Settings → Resets**, choose **Guided** for **Step mounting algorithm**. Clear space for a step, do a full reset and start mounting calibration. Close the dashboard and keep facing forward. The guide follows the headset even if you minimize DangoFBT. Wait for the cue before moving. See [Step mounting](../README.md#step-mounting) for the movement sequence.
 
 For step mounting, only Guided opens the panel. The left third shows the 3D example and the right side shows instructions in the current DangoFBT language. The example plays once and holds a key pose. With Windows animations off, it shows that pose immediately. If the controllers are unavailable, the panel keeps showing the instructions and you can use the desktop controls.
 
@@ -86,9 +74,15 @@ When calibration succeeds for every part and there is no left/right warning, the
 
 If some parts did not calibrate, open **Details** for the reason and a movement to try. **Remeasure missing parts** starts a countdown and measures only those parts. Keep the same trackers and assignments. If the panel flags left and right, check which foot you moved first. You can authorize a swap on the next step. DangoFBT swaps only if the same pairs still appear reversed. You can cancel the authorization or undo a swap. After exchanging roles, do a full reset and start a new calibration.
 
-Partial results and warnings stay open for 20 seconds after your last selection. If a mounting save takes longer than three seconds, the controls return. If writing fails, correct the storage problem and select **Retry save**. After leaving the panel, reopen **Last results** to retry in the same profile before starting a new measurement. For a glove save, reopen **Calibrate**. If the prompt disappears while measuring, stop moving and check the desktop. Losing the overlay does not itself cancel the measurement.
+**Pause measurement** leaves tracking on. Resume with the same equipment. Guided repeats the current movement and keeps completed fits. Height needs a fresh steady pose. AutoBone excludes the pause from its recording.
+
+Partial results and warnings stay open for 20 seconds after your last selection. If a mounting save takes longer than three seconds, the controls return. If writing fails, correct the storage problem and select **Retry save**.
+
+If the overlay stops responding, DangoFBT restarts it. The measurement continues, but any reset countdown is canceled. Stop moving until the cue returns or check the desktop for the current step.
 
 Choose **Display** to adjust distance, vertical offset, size or background opacity. **Previous** and **Next** switch settings. Use **−** and **+** to adjust the current value, or **Restore defaults** to reset all four. Changes apply immediately and carry over to the next session. **Back** returns to the previous page. Opening the controls does not pause the measurement.
+
+**Display → Pin in room** keeps the guide in place when you turn your head. Hold the trigger over the title, move the controller and release. Choose **Follow head** to bring the guide back. The setting persists, but each new SteamVR session places the guide in front of you again.
 
 The desktop and the VR panel share one executable. `--overlay` starts a separate process without opening another desktop window. You can preview a cue while DangoFBT is running.
 
