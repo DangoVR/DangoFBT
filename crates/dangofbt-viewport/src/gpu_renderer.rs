@@ -1891,7 +1891,9 @@ mod tests {
 
     #[test]
     fn pipelines_draw_both_scenes_to_unaligned_targets() {
+        let export = std::env::var_os("DANGOFBT_MOUNT_PREVIEW_DIR");
         let Ok(adapter) = request_adapter() else {
+            assert!(export.is_none(), "preview export requires a GPU adapter");
             return;
         };
         let assets = ViewportAssets::load_bundled().expect("decode viewport assets");
@@ -2013,14 +2015,43 @@ mod tests {
                 bottom.iter().any(led) && !top.iter().any(led),
                 "{model:?} LED"
             );
-            if let Some(dir) = std::env::var_os("DANGOFBT_MOUNT_PREVIEW_DIR") {
-                export_preview(&dir, &format!("imu-{model:?}"), &frame);
+            if let Some(dir) = &export {
+                export_preview(dir, &format!("imu-{model:?}"), &frame);
                 let mut tilted = camera.clone();
                 tilted.on_orbit(-0.055, 0.068, 1.0);
                 renderer
                     .render_imu_rgba_into(&detail, model, &tilted, target, &mut frame)
                     .unwrap();
-                export_preview(&dir, &format!("tilted-{model:?}"), &frame);
+                export_preview(dir, &format!("tilted-{model:?}"), &frame);
+            }
+            if model == ImuModelKind::Hid {
+                let mut oblique = camera.clone();
+                oblique.on_orbit(-0.065, 0.11, 1.0);
+                // Keep USB (+Y) toward the camera (+Z) and roll around it.
+                for (name, rotation_xyzw, face_up) in [
+                    ("imu-Hid-face-up", [0.0, 1.0, 1.0, 0.0], true),
+                    ("imu-Hid-face-down", [1.0, 0.0, 0.0, 1.0], false),
+                ] {
+                    let case = ImuTelemetryView {
+                        rotation_xyzw,
+                        model_kind: model,
+                        ..detail
+                    };
+                    renderer
+                        .render_imu_rgba_into(&case, model, &oblique, target, &mut frame)
+                        .unwrap();
+                    if let Some(dir) = &export {
+                        export_preview(dir, name, &frame);
+                    }
+                    // The LED is opposite USB. Exclude the vertical blue Z axis.
+                    let upper = &frame.pixels.as_chunks::<4>().0[..320 * 160];
+                    let visible = upper
+                        .as_chunks::<320>()
+                        .0
+                        .iter()
+                        .any(|row| row[..156].iter().chain(&row[164..]).any(led));
+                    assert_eq!(visible, face_up, "{name} LED");
+                }
             }
         }
     }
