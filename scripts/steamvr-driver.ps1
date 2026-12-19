@@ -7,7 +7,7 @@ and `slimevr` in SteamVR settings without changing the SlimeVR installation.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("register", "unregister", "switch-dango", "switch-rust", "switch-official", "status")]
+    [ValidateSet("register", "unregister", "uninstall", "switch-dango", "switch-rust", "switch-official", "status")]
     [string]$Action,
     [string]$DriverDir = "",
     [switch]$KeepOfficialEnabled,
@@ -29,6 +29,12 @@ $LegacyDriverId = "slimevr_rust"
 
 $driversRoot = Join-Path $PSScriptRoot "drivers"
 $pending = Join-Path $driversRoot "install.pending"
+$keep = Join-Path $driversRoot "keep"
+if ($Action -eq "uninstall") {
+    if ([IO.File]::Exists($keep)) { exit 0 }
+    $Action = "unregister"
+    $RestoreOfficial = $true
+}
 if ([string]::IsNullOrWhiteSpace($DriverDir)) {
     $current = Join-Path $driversRoot "current.txt"
     $bundleRoot = $driversRoot
@@ -230,6 +236,39 @@ function Test-SteamVrReply {
         $Reply.success -ne $false -and $Reply.ok -ne $false))
 }
 
+function Get-SteamVrSettings {
+    if (Test-Path -LiteralPath $settingsPath -PathType Leaf) {
+        $raw = Get-Content -LiteralPath $settingsPath -Raw -Encoding UTF8
+        if (-not [string]::IsNullOrWhiteSpace($raw)) {
+            if ($raw -notmatch '^\s*\{') { throw "Expected a JSON object in $settingsPath" }
+            return ($raw | ConvertFrom-Json)
+        }
+    }
+    return [PSCustomObject]@{}
+}
+
+function Test-RegistrationCurrent {
+    param([string]$Target, $Changes)
+    if ($drivers.DangoPaths.Count -ne 1 -or $drivers.LegacyRustPaths.Count -ne 0 -or
+        $drivers.DangoPaths[0].TrimEnd('\', '/').Replace('/', '\') -ne $Target) {
+        return $false
+    }
+
+    $settings = Get-SteamVrSettings
+    foreach ($id in $Changes.Keys) {
+        $key = "driver_$id"
+        $section = $settings.$key
+        if ($settings.PSObject.Properties[$key] -and $section -isnot [PSCustomObject]) { return $false }
+        if ($Changes[$id]) {
+            if ($section.enable -eq $false -or $section.blocked_by_safe_mode) { return $false }
+        } elseif ($section.enable -or ($id -eq "slimevr" -and $drivers.OfficialPaths.Count -gt 0 -and
+            $null -eq $section.enable)) {
+            return $false
+        }
+    }
+    return $true
+}
+
 function Set-SteamVrDrivers {
     param($Changes)
     $list = Invoke-SteamVrHttp -Method "GET" -Path "/drivers/list.json"
@@ -253,14 +292,7 @@ function Set-SteamVrDrivers {
     if (-not $writeSettings) { return }
     if (-not $settingsPath) { throw "Cannot locate steamvr.vrsettings" }
 
-    $obj = [PSCustomObject]@{}
-    if (Test-Path -LiteralPath $settingsPath -PathType Leaf) {
-        $raw = Get-Content -LiteralPath $settingsPath -Raw -Encoding UTF8
-        if (-not [string]::IsNullOrWhiteSpace($raw)) {
-            if ($raw -notmatch '^\s*\{') { throw "Expected a JSON object in $settingsPath" }
-            $obj = $raw | ConvertFrom-Json
-        }
-    }
+    $obj = Get-SteamVrSettings
     foreach ($id in $Changes.Keys) {
         $key = "driver_$id"
         if (-not $obj.PSObject.Properties[$key]) {
@@ -330,9 +362,6 @@ if ($Action -eq "status") {
     exit 0
 }
 
-if ($Action -eq "register" -and (Test-SteamVrRunning)) {
-    throw "Close SteamVR before registering the DangoFBT driver."
-}
 if (-not $settingsPath) { throw "Cannot locate SteamVR config in $OpenVrPathsFile" }
 
 if ($Action -eq "switch-official") {
@@ -375,6 +404,7 @@ function Set-ExternalDrivers {
     }
 }
 
+$alreadyRegistered = $false
 $changes = [ordered]@{ $BundledDriverId = ($Action -ne "unregister"); $LegacyDriverId = $false }
 if ($Action -eq "unregister") {
     Assert-ManagedDriverDir -Dir $DriverDir -RequireManifest $false -AllowLegacy $true
@@ -385,13 +415,22 @@ if ($Action -eq "unregister") {
     $binary = Join-Path $DriverDir "bin\win64\driver_$BundledDriverId.dll"
     if (-not [IO.File]::Exists($binary)) { throw "Missing SteamVR driver: $binary" }
     $resolved = (Resolve-Path -LiteralPath $DriverDir).ProviderPath.TrimEnd('\', '/')
-    Set-ExternalDrivers $resolved
     if ($Action -ne "register" -or -not $KeepOfficialEnabled) { $changes.slimevr = $false }
+    if ($Action -eq "register") {
+        $alreadyRegistered = Test-RegistrationCurrent $resolved $changes
+        if (-not $alreadyRegistered -and (Test-SteamVrRunning)) {
+            throw "Close SteamVR before registering the DangoFBT driver."
+        }
+    }
+    if (-not $alreadyRegistered) { Set-ExternalDrivers $resolved }
 }
-Set-SteamVrDrivers $changes
+if (-not $alreadyRegistered) { Set-SteamVrDrivers $changes }
 if ([IO.File]::Exists($pending)) { [IO.File]::Delete($pending) }
-$keep = Join-Path $driversRoot "keep"
 if ([IO.File]::Exists($keep)) { [IO.File]::Delete($keep) }
+if ($alreadyRegistered) {
+    Write-Host "SteamVR driver already registered: $resolved"
+    exit 0
+}
 if ($Action -ne "unregister") { Write-Host "Registered SteamVR driver: $resolved" }
 foreach ($id in $changes.Keys) {
     Write-Host "SteamVR driver '$id': $(if ($changes[$id]) { 'enabled' } else { 'disabled' })"

@@ -45,6 +45,13 @@ with [SemVer](https://semver.org/) prerelease suffixes:
   multi-profile management, and 30 interface languages with bundled Noto Sans SC UI font and RTL
   layout support
 
+### Changed
+
+- Windows Setup now offers two SteamVR choices and three optional tasks: firewall exceptions,
+  ESP USB drivers for Wi-Fi trackers, and a desktop shortcut. Receiver users can skip the ESP drivers.
+- Windows Setup closes and restarts DangoFBT if it is running during an upgrade. It reuses
+  the SteamVR driver if its files are unchanged.
+
 ### Fixed
 
 - A full reset no longer turns the model in Tracker Details. The skeleton preview still follows

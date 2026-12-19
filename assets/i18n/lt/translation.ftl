@@ -2722,15 +2722,11 @@ settings-interface-behavior-steamvr_calibration_guide-description = Rodyti kalib
 
 ## Windows installer
 installer-group-steamvr = SteamVR integracija:
-installer-group-system = Sistemos integracija (pasirinktinai – administratoriaus teisių prašoma tik pažymėjus):
+installer-group-system = Sistemos parinktys (užkardai ir ESP reikia administratoriaus teisių):
 installer-task-steamvr_keep = Palikti esamą SteamVR tvarkyklę nepakeistą (saugu, kai veikia VR)
 installer-task-steamvr_install = Įdiegti / atnaujinti ir įjungti { -bundled-driver-name } tvarkyklę (išjungia SlimeVR tvarkyklę, jei ji yra)
-installer-task-steamvr_remove = Išregistruoti / pašalinti { -bundled-driver-name } tvarkyklę iš SteamVR
-installer-task-steamvr_official = Įjungti SlimeVR tvarkyklę ir išjungti { -bundled-driver-name }
-installer-task-firewall = Pridėti / atnaujinti Windows užkardos išimtis (UDP 6969/35903/8266, TCP 21115/21110, programa)
-installer-task-esp_ch340 = Įdiegti ESP USB tvarkyklę: CH340 / CH341 (NodeMCU v3 / Wemos / SlimeVR)
-installer-task-esp_cp210x = Įdiegti ESP USB tvarkyklę: CP210x (NodeMCU v2 / Silicon Labs UART)
-installer-task-esp_ch343 = Įdiegti ESP USB tvarkyklę: CH343 / CH9102x (ESP32-C3/S3 / naujesnės plokštės)
+installer-task-firewall = Pridėti / atnaujinti Windows užkardos išimtis
+installer-task-esp = Įdiegti ESP USB tvarkykles (tik „Wi-Fi“ sekikliams, naudojant imtuvą nereikia)
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = Išvalyti susiejimą

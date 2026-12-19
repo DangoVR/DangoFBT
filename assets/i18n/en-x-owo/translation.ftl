@@ -2674,15 +2674,11 @@ settings-interface-behavior-steamvr_calibration_guide-description = Show cawibwa
 
 ## Windows installer
 installer-group-steamvr = SteamVR Integwation OwO:
-installer-group-system = System Integwation (Optionaw - wequests Administwatow onwy if sewected UwU):
+installer-group-system = System options (fiwewaww and ESP wequiwe admin wights):
 installer-task-steamvr_keep = Keep existing SteamVR dwivew unchanged (safe whiwe VR is wunning~)
-installer-task-steamvr_install = Instaww / update & enabwe { -bundled-driver-name } dwivew (disabwes SlimeVR dwivew if pwesent!)
-installer-task-steamvr_remove = Unwegistew / wemove { -bundled-driver-name } dwivew fwom SteamVR
-installer-task-steamvr_official = Enabwe the SlimeVR dwivew and disabwe { -bundled-driver-name }
-installer-task-firewall = Add / update Windows Fiwewaww exceptions (UDP 6969/35903/8266, TCP 21115/21110, app)
-installer-task-esp_ch340 = Instaww ESP USB dwivew: CH340 / CH341 (NodeMCU v3 / Wemos / SlimeVR)
-installer-task-esp_cp210x = Instaww ESP USB dwivew: CP210x (NodeMCU v2 / Silicon Labs UART)
-installer-task-esp_ch343 = Instaww ESP USB dwivew: CH343 / CH9102x (ESP32-C3/S3 / newew boawds~)
+installer-task-steamvr_install = Instaww / update and enabwe { -bundled-driver-name } dwivew (disabwes SlimeVR dwivew if pwesent!)
+installer-task-firewall = Add / update Windows Fiwewaww exceptions
+installer-task-esp = Instaww ESP USB dwivews (Wi-Fi twackews onwy, not needed with a weceivew~)
 
 ## Upstream parity & quality additions
 settings-serial-clear_pairing = Cweaw Paiwing
