@@ -82,13 +82,14 @@ try {
 Write-Host "`n== build desktop bundle and executable" -ForegroundColor Cyan
 $bundleDir = Join-Path $appDir 'nsh'
 $bundleOut = Join-Path $PWD 'target\windows-bundle'
+if (Test-Path -LiteralPath $bundleOut) { Remove-Item -LiteralPath $bundleOut -Recurse -Force }
 & $NshExe build . --release --out $bundleOut
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 # Keep the executable small: on a fresh install Windows can fault in its first 16 MiB.
 $res = Join-Path $PWD 'target\DangoFBT.res'
 New-Item -ItemType Directory -Path $bundleDir -Force | Out-Null
-& "$PSScriptRoot\windows-resources.ps1" -Icon $manifest.icon -AppDir $appDir -ResourceFile $res -CompanyName $appPublisher
+& "$PSScriptRoot\windows-resources.ps1" -Icon $manifest.icon.windows -AppDir $appDir -ResourceFile $res -CompanyName $appPublisher
 $exe = Join-Path $PWD "target\$appName.exe"
 & rustc.exe --edition 2024 -C opt-level=s -C strip=symbols -C "link-arg=$res" packaging\windows\main.rs -o $exe
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -138,7 +139,7 @@ try {
 
 Write-Host "`n== stage SteamVR resources, tools, and $bundledDriverId OpenVR driver into $appDir" -ForegroundColor Cyan
 Copy-Item -LiteralPath "crates\dangofbt-overlay\resources\dashboard.vrmanifest" -Destination $appDir -Force
-Copy-Item -LiteralPath "assets\icon.png" -Destination (Join-Path $appDir "dango-dashboard.png") -Force
+Copy-Item -LiteralPath $manifest.icon.windows -Destination (Join-Path $appDir "dango-dashboard.png") -Force
 $inputDir = Join-Path $appDir "input"
 New-Item -ItemType Directory -Path $inputDir -Force | Out-Null
 Copy-Item -Path "crates\dangofbt-overlay\resources\input\*.json" -Destination $inputDir -Force

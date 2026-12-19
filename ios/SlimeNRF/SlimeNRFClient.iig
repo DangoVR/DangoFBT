@@ -1,0 +1,14 @@
+#ifndef SLIMENRF_CLIENT_IIG
+#define SLIMENRF_CLIENT_IIG
+
+#include <Availability.h>
+#include <DriverKit/IOUserClient.iig>
+
+class SlimeNRFClient : public IOUserClient {
+public:
+    virtual kern_return_t ExternalMethod(uint64_t selector, IOUserClientMethodArguments *arguments,
+                                         const IOUserClientMethodDispatch *dispatch,
+                                         OSObject *target, void *reference) override LOCALONLY;
+};
+
+#endif

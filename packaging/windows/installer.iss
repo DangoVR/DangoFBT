@@ -54,6 +54,7 @@ Type: files; Name: "{app}\dxcompiler.LICENSE-MS.txt"
 Type: files; Name: "{app}\dangofbt-overlay.exe"
 Type: files; Name: "{app}\dangofbt-bindings-provider.exe"
 Type: files; Name: "{app}\slimevr-bindings-provider.exe"
+Type: files; Name: "{app}\nsh\assets\assets\icon.png"
 Type: files; Name: "{app}\nsh\assets\assets\fonts\NotoSansSC-UI[wght].woff2"
 
 [Files]

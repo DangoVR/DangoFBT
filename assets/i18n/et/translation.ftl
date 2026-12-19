@@ -696,6 +696,8 @@ settings-general-tracker_mechanics-save_mounting_reset-description = Salvestab j
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Automaatne lamades pööramise lähtestamine
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Joondab horisontaalse lengerduse automaatselt pea ja luude pikitelgede abil, kui lamate selili või külili.
     Külili lähtestamisel hoidke jalad sirged ja lõug neutraalses asendis.
+settings-ipad-hid-title = SlimeNRF USB HID
+settings-ipad-hid-description = M-seeria kiibiga iPadis lülita SlimeNRF sisse jaotises Seaded → Üldine → Draiverid.
 settings-general-tracker_mechanics-magnetometer_group = Magnetomeeter · Wi-Fi-jälgijad
 settings-general-tracker_mechanics-connection_group = Ühendus
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Kasuta magnetomeetrit kõigil IMU-jälgijatel, mis seda toetavad

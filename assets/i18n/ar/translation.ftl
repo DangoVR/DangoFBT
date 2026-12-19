@@ -699,6 +699,8 @@ settings-general-tracker_mechanics-save_mounting_reset-description = يحفظ م
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = إعادة تعيين الانعراج التلقائية أثناء الاستلقاء
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = محاذاة الانعراج الأفقي تلقائيًا باستخدام المحاور الطولية للرأس والعظام عند الاستلقاء على الظهر أو الجنب.
     أبقِ ساقيك مستقيمتين وذقنك محايدًا عند إعادة التعيين على الجنب.
+settings-ipad-hid-title = SlimeNRF USB HID
+settings-ipad-hid-description = على iPad بشريحة من سلسلة M، فعّل SlimeNRF في الإعدادات ← عام ← برامج التشغيل.
 settings-general-tracker_mechanics-magnetometer_group = مقياس المغناطيسية · أجهزة تتبع Wi-Fi
 settings-general-tracker_mechanics-connection_group = الاتصال
 settings-general-tracker_mechanics-use_mag_on_all_trackers = استخدم المقياس المغناطيسي على جميع أجهزة تتبع IMU التي تدعمه

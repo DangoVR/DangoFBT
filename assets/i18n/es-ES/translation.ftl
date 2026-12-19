@@ -697,6 +697,8 @@ settings-general-tracker_mechanics-save_mounting_reset-description = Guarda las 
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Restablecimiento horizontal automático tumbado
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Alinea automáticamente la guiñada horizontal usando los ejes longitudinales de la cabeza y los huesos al estar boca arriba o de lado.
     Mantén las piernas rectas y la barbilla neutra al restablecer de lado.
+settings-ipad-hid-title = SlimeNRF USB HID
+settings-ipad-hid-description = En un iPad con chip de la serie M, activa SlimeNRF en Ajustes → General → Controladores.
 settings-general-tracker_mechanics-magnetometer_group = Magnetómetro · Rastreadores Wi-Fi
 settings-general-tracker_mechanics-connection_group = Conexión
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Usar el magnetómetro en todos los trackers IMU que lo soporten

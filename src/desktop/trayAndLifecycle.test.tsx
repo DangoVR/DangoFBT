@@ -6,26 +6,33 @@ import { formatLocalLogTimestamp } from "../pages/settings/DiagnosticsSettings";
 import { NativeI18n } from "dangofbt-native";
 import { APP_NAME, APP_VERSION } from "../brand";
 import manifest from "../../nsh.json";
-import appIcon from "../../assets/icon.png";
+import roundedIcon from "../../assets/icons/icon-rounded.png";
+import squareIcon from "../../assets/icons/icon-square.png";
 import iconIcoUrl from "../../assets/icon.ico?url";
 import iconIcnsUrl from "../../assets/icons/icon.icns?url";
 import iconSvg from "../../assets/icons/icon.svg";
 import icon32 from "../../assets/icons/32x32.png";
 import icon128 from "../../assets/icons/128x128.png";
 
-test("nsh.json declares a 512x512 PNG app icon and bundled desktop icon assets resolve", () => {
+test("nsh.json selects the square icon for iPad and the rounded icon elsewhere", () => {
   expect(manifest.name).toBe(APP_NAME);
   expect(manifest.version).toBe(APP_VERSION);
-  expect(manifest.icon).toBe("assets/icon.png");
-  expect(appIcon.url).toMatch(/\.png$/);
-  expect(appIcon.size).toEqual({ width: 512, height: 512 });
+  for (const os of ["windows", "macos", "linux", "android", "web"] as const) {
+    expect(manifest.icon[os]).toBe("assets/icons/icon-rounded.png");
+  }
+  expect(manifest.icon.ios).toBe("assets/icons/icon-square.png");
+  expect(squareIcon.size).toEqual({ width: 1024, height: 1024 });
+  expect(manifest.ios.infoPlist.UIDeviceFamily).toEqual([2]);
+  expect(roundedIcon.url).toMatch(/\.png$/);
+  expect(roundedIcon.size).toEqual({ width: 512, height: 512 });
   expect(icon32.size).toEqual({ width: 32, height: 32 });
   expect(icon128.size).toEqual({ width: 128, height: 128 });
   expect(iconSvg.url).toMatch(/\.svg$/);
   expect(iconIcoUrl).toMatch(/\.ico$/);
   expect(iconIcnsUrl).toMatch(/\.icns$/);
+});
 
-  // Verify upstream tray menu translation keys resolve across locales.
+test("tray actions have English and Simplified Chinese labels", () => {
   expect(NativeI18n.format("en", "tray_menu-show")).toBe("Show");
   expect(NativeI18n.format("en", "tray_menu-hide")).toBe("Hide");
   expect(NativeI18n.format("en", "tray_menu-quit")).toBe("Quit");
@@ -41,7 +48,7 @@ test("desktop shortcut formatter and connected tracker counter", () => {
   expect(countConnectedTrackers(mockStore())).toBe(1);
 });
 
-test("desktop startup always registers PNG tray icon with localized menu actions even when minimizeToTray is false", async () => {
+test("desktop startup registers the rounded tray icon and localized actions even when minimizeToTray is false", async () => {
   const trayCalls: (TrayOptions | null)[] = [];
   const quitModes: string[] = [];
 
@@ -71,7 +78,7 @@ test("desktop startup always registers PNG tray icon with localized menu actions
   // Verify the tray icon is the 512x512 PNG raster asset rather than an opaque SVG (which NSH tints monochrome).
   const iconAsset = latest?.icon;
   const iconUrl = typeof iconAsset === "string" ? iconAsset : iconAsset?.url ?? "";
-  expect(iconUrl).toMatch(/\.png$/);
+  expect(iconUrl).toBe(roundedIcon.url);
   if (typeof iconAsset === "object" && iconAsset !== null) {
     expect(iconAsset.size).toEqual({ width: 512, height: 512 });
   }

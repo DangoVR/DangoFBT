@@ -1,4 +1,4 @@
-use std::{env, path::Path, time::Duration};
+use std::{env, path::Path};
 
 use nsh_overlay::{
     Surface,
@@ -63,7 +63,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             overlay.poll_input();
             surface.present(&mut overlay, false)?;
             let poll = if overlay.dashboard_visible() { 100 } else { 16 };
-            std::thread::park_timeout(Duration::from_millis(poll));
+            std::thread::park_timeout(std::time::Duration::from_millis(poll));
         }
         Ok(())
     }

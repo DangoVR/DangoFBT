@@ -8,7 +8,7 @@ use dangofbt_domain::{
     Bone, Command, CommandReceipt, DriverSettingsPatch, FallbackChainTier,
     FallbackHandAvailability, ProfileEpoch, Revision,
 };
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use dangofbt_host::serial_console::SerialConsoleManager;
 use dangofbt_host::{
     DiscordPresenceClient, GamepadPoller, LogLevel, discover_official_configs,
@@ -73,7 +73,7 @@ impl DangoFbtEngineSession {
             overview,
             ui,
             config,
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             serial: SerialConsoleManager::default(),
             discord,
             gamepad: Mutex::new(GamepadPoller::new()),

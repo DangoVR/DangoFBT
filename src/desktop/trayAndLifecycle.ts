@@ -1,6 +1,6 @@
 import { batch, cleanup, computed, effect, Notifications, signal, untracked } from "nsh";
 import { Application, GlobalShortcut, isAvailable as isDesktopAvailable, Tray, type MenuItem, type WindowRef } from "nsh/desktop";
-import trayIcon from "../../assets/icon.png";
+import roundedIcon from "../../assets/icons/icon-rounded.png";
 import type { EngineStore, ResetKind } from "../store";
 import type { Shortcut } from "../pages/settings";
 import { AlertDialog } from "../ui";
@@ -409,7 +409,7 @@ export function setupDesktopIntegrations(options: DesktopIntegrationOptions): De
         { label: store.t("tray_menu-quit"), destructive: true, onSelect: () => { void confirmQuit(false); } },
       ];
       Tray.set({
-        icon: trayIcon,
+        icon: roundedIcon,
         tooltip: store.t("tray-tooltip"),
         menu,
         onClick: showMainWindow,

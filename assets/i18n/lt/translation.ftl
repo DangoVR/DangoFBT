@@ -699,6 +699,8 @@ settings-general-tracker_mechanics-save_mounting_reset-description = Išsaugo se
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Automatinis horizontalus atstatymas gulint
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Automatiškai sulygiuoja horizontalų posūkį pagal galvos ir kaulų išilgines ašis gulint ant nugaros arba ant šono.
     Atstatydami ant šono laikykite kojas tiesias, o smakrą neutralioje padėtyje.
+settings-ipad-hid-title = SlimeNRF USB HID
+settings-ipad-hid-description = „iPad“ su M serijos lustu įjunkite „SlimeNRF“ skiltyje „Nuostatos“ → „Bendrieji“ → „Tvarkyklės“.
 settings-general-tracker_mechanics-magnetometer_group = Magnetometras · „Wi-Fi“ sekikliai
 settings-general-tracker_mechanics-connection_group = Ryšys
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Naudoti magnetometrą visuose IMU jutikliuose, kurie jį turi

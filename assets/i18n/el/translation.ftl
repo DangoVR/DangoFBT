@@ -696,6 +696,8 @@ settings-general-tracker_mechanics-save_mounting_reset-description = Αποθη�
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset = Αυτόματη επαναφορά εκτροπής σε κατάκλιση
 settings-general-fk_settings-reset_settings-auto_lying_yaw_reset-description = Ευθυγραμμίζει αυτόματα την οριζόντια εκτροπή χρησιμοποιώντας τους διαμήκεις άξονες του κεφαλιού και των οστών όταν είστε ξαπλωμένοι ανάσκελα ή στο πλάι.
     Κρατήστε τα πόδια ίσια και το πηγούνι ουδέτερο κατά την επαναφορά στο πλάι.
+settings-ipad-hid-title = SlimeNRF USB HID
+settings-ipad-hid-description = Σε iPad με chip σειράς M, ενεργοποιήστε το SlimeNRF στις Ρυθμίσεις → Γενικά → Προγράμματα οδήγησης.
 settings-general-tracker_mechanics-magnetometer_group = Μαγνητόμετρο · Ανιχνευτές Wi-Fi
 settings-general-tracker_mechanics-connection_group = Σύνδεση
 settings-general-tracker_mechanics-use_mag_on_all_trackers = Χρήση μαγνητομέτρου σε όλους τους ανιχνευτές IMU που το υποστηρίζουν

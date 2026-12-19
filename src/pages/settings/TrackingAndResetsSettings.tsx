@@ -1,4 +1,6 @@
 import { computed, Text, View } from "nsh";
+import { AppSettings } from "nsh/mobile";
+import { getPlatformCapabilities } from "../../lib/platformCapabilities";
 import { Button, Card, Icon, IconButton, RichLocalizedText, Select, Switch, Tooltip, type IconName } from "../../ui";
 import {
   createSettingsForm,
@@ -8,6 +10,7 @@ import {
   SettingSwitch,
   SettingsAdvancedBox,
   SettingsError,
+  SettingsField,
   SettingsGroup,
   SettingsSectionDivider,
   type SettingsForm,
@@ -185,8 +188,28 @@ export function TrackingSettings(props: SettingsFormProps) {
 export function TrackersSettings(props: SettingsFormProps) {
   const form = createSettingsForm(props);
   const t = props.store.t;
+  const capabilities = getPlatformCapabilities();
+  const openDriverSettings = () => {
+    void form.run(async () => {
+      if (!(await AppSettings.open()).opened) throw new Error(form.unavailableLabel());
+    });
+  };
   return (
     <View class="gap-5 pb-6">
+      <If when={capabilities.os === "ios" && capabilities.isMobile}>
+        <SettingsGroup>
+          <SettingsField label={t("settings-ipad-hid-title")} description={t("settings-ipad-hid-description")}>
+            <Button
+              testID="ipad-hid-open-settings"
+              size="sm"
+              variant="secondary"
+              label={t("settings-keybinds-open-system-settings-button")}
+              disabled={form.pending()}
+              onPress={openDriverSettings}
+            />
+          </SettingsField>
+        </SettingsGroup>
+      </If>
       <SettingsGroup title={t("settings-general-tracker_mechanics-magnetometer_group")}>
         <SettingSwitch
           form={form}

@@ -10,6 +10,8 @@ pub mod engine_bridge;
 mod flatpak_driver;
 mod gpu_viewport;
 pub mod i18n;
+#[cfg(any(target_os = "ios", test))]
+mod ios_hid;
 #[cfg(target_os = "linux")]
 mod linux_pointer;
 pub mod nsh_exports;

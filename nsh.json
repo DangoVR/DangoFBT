@@ -3,7 +3,14 @@
   "id": "dev.dangovr.dangofbt",
   "version": "26.12.0-beta.2",
   "build": 2,
-  "icon": "assets/icon.png",
+  "icon": {
+    "ios": "assets/icons/icon-square.png",
+    "android": "assets/icons/icon-rounded.png",
+    "macos": "assets/icons/icon-rounded.png",
+    "windows": "assets/icons/icon-rounded.png",
+    "linux": "assets/icons/icon-rounded.png",
+    "web": "assets/icons/icon-rounded.png"
+  },
   "singleInstance": true,
   "appearance": "dark",
   "statusBar": {
@@ -34,6 +41,17 @@
   },
   "dependencies": {
     "dangofbt-native": { "path": "ext/dangofbt-native", "version": "=26.12.0-beta.2" }
+  },
+  "ios": {
+    "entitlements": {
+      "com.apple.developer.driverkit.communicates-with-drivers": true
+    },
+    "infoPlist": {
+      "UIDeviceFamily": [2],
+      "MinimumOSVersion": "16.0",
+      "NSLocalNetworkUsageDescription": "DangoFBT uses your local network to receive tracker data and to send poses to VRChat, VMC and other apps on this network.",
+      "NSBonjourServices": ["_oscjson._tcp", "_osc._udp"]
+    }
   },
   "macos": {
     "infoPlist": {

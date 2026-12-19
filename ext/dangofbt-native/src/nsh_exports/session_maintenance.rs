@@ -572,6 +572,8 @@ impl DangoFbtEngineSession {
                 "macos"
             } else if cfg!(target_os = "android") {
                 "android"
+            } else if cfg!(target_os = "ios") {
+                "ios"
             } else {
                 "linux"
             };

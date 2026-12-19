@@ -1,18 +1,25 @@
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream, UdpSocket};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+#[cfg(any(not(target_os = "ios"), test))]
+use std::net::{SocketAddrV4, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use dangofbt_protocol::osc::{mdns, oscquery, vrchat};
+#[cfg(any(not(target_os = "ios"), test))]
 use socket2::{Domain, Socket, Type};
 
 use crate::bridges::{HttpConnection, MAX_HTTP_REQUEST, VrchatOscSharedState, bind_tcp, serve_tcp};
 use crate::runtime::{Control, EngineHandle};
 use crate::server_logs::ServerLogBuffer;
 
+#[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
+mod bonjour;
+
 const NAME: &str = crate::brand::APP_NAME;
 const VRCHAT_CLIENT_PREFIX: &str = "VRChat-Client";
+#[cfg(any(not(target_os = "ios"), test))]
 const MULTICAST: SocketAddrV4 = SocketAddrV4::new(mdns::MULTICAST_ADDRESS, mdns::PORT);
 const MDNS_QUERY_INTERVAL: Duration = Duration::from_secs(5);
 const MDNS_TARGET_TTL_MS: u64 = 30_000;
@@ -48,7 +55,10 @@ pub(super) struct OscQuery {
     discover: bool,
     nodes: AddressSpace,
     mdns_available: bool,
+    #[cfg(not(target_os = "ios"))]
     mdns: Option<MdnsResponder>,
+    #[cfg(target_os = "ios")]
+    advertise: bool,
 }
 
 impl OscQuery {
@@ -61,6 +71,9 @@ impl OscQuery {
         tracking: bool,
     ) -> io::Result<Self> {
         let listener = bind_tcp(0, loopback_only)?;
+        #[cfg(target_os = "ios")]
+        let _ = logs;
+        #[cfg(not(target_os = "ios"))]
         let (mdns, mdns_available) = if loopback_only {
             (None, true)
         } else {
@@ -76,9 +89,15 @@ impl OscQuery {
             listener,
             osc_port,
             discover,
+            #[cfg(not(target_os = "ios"))]
             mdns_available,
+            #[cfg(target_os = "ios")]
+            mdns_available: true,
             nodes: AddressSpace::new(avatar_info, tracking),
+            #[cfg(not(target_os = "ios"))]
             mdns,
+            #[cfg(target_os = "ios")]
+            advertise: !loopback_only,
         })
     }
 
@@ -102,9 +121,13 @@ impl OscQuery {
             discover,
             mdns_available: _,
             nodes,
+            #[cfg(not(target_os = "ios"))]
             mut mdns,
+            #[cfg(target_os = "ios")]
+            advertise,
         } = self;
         let vrc_osc = engine.vrc_osc();
+        #[cfg(not(target_os = "ios"))]
         if let Some(mdns) = &mdns {
             vrc_osc.set_local_ip(mdns.services[0].service.address);
             mdns.publish(|service| &service.announcement);
@@ -112,16 +135,34 @@ impl OscQuery {
                 mdns.send_osc_query();
             }
         }
-        let mut next_query = Instant::now() + MDNS_QUERY_INTERVAL;
+        #[cfg(not(target_os = "ios"))]
         let mut packet = [0; 9000];
+        #[cfg(target_os = "ios")]
+        let mut mdns = if advertise {
+            if let Some(std::net::IpAddr::V4(ip)) = engine.local_ip() {
+                vrc_osc.set_local_ip(ip);
+            }
+            Some(bonjour::Bonjour::new(
+                listener.local_addr()?.port(),
+                osc_port,
+                discover,
+            ))
+        } else {
+            None
+        };
+        let mut next_query = Instant::now() + MDNS_QUERY_INTERVAL;
         let result = serve_tcp(
             listener,
             control,
             || {
                 if let Some(mdns) = &mut mdns {
                     let now_ms = (control.now().as_duration().as_millis() as u64).max(1);
+                    #[cfg(target_os = "ios")]
+                    mdns.poll(vrc_osc, now_ms, control.logs());
+                    #[cfg(not(target_os = "ios"))]
                     mdns.poll(&mut packet, discover, vrc_osc, now_ms, Some(control.logs()));
                     if discover && Instant::now() >= next_query {
+                        #[cfg(not(target_os = "ios"))]
                         mdns.send_osc_query();
                         vrc_osc.prune_discovered_targets(now_ms, MDNS_TARGET_TTL_MS);
                         next_query = Instant::now() + MDNS_QUERY_INTERVAL;
@@ -133,6 +174,7 @@ impl OscQuery {
                 let _ = serve(&mut connection, osc_port, &nodes);
             },
         );
+        #[cfg(not(target_os = "ios"))]
         if let Some(mdns) = &mdns {
             mdns.publish(|service| &service.goodbye);
         }
@@ -269,12 +311,14 @@ fn serve(
     connection.write_all(body.as_bytes())
 }
 
+#[cfg(any(not(target_os = "ios"), test))]
 struct Advertisement {
     service: mdns::Service,
     announcement: Vec<u8>,
     goodbye: Vec<u8>,
 }
 
+#[cfg(any(not(target_os = "ios"), test))]
 impl Advertisement {
     fn new(service: mdns::Service) -> io::Result<Self> {
         Ok(Self {
@@ -374,6 +418,7 @@ pub(super) fn fetch_host_info_osc_port(addr: SocketAddr) -> io::Result<u16> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "HOST_INFO missing OSC_PORT"))
 }
 
+#[cfg(any(not(target_os = "ios"), test))]
 pub(super) struct MdnsDiscoveryCache {
     self_instance_lower: String,
     oscjson_instances: HashMap<String, String>,
@@ -383,6 +428,7 @@ pub(super) struct MdnsDiscoveryCache {
     resolved_osc_ports: HashMap<String, (SocketAddr, u16)>,
 }
 
+#[cfg(any(not(target_os = "ios"), test))]
 impl MdnsDiscoveryCache {
     pub(super) fn new(self_instance: &str) -> Self {
         Self {
@@ -533,10 +579,39 @@ impl MdnsDiscoveryCache {
         let Some(&ip) = self.a_records.get(host) else {
             return;
         };
+        DiscoveredService {
+            id,
+            ip,
+            port: *srv_port,
+            http: is_oscjson,
+        }
+        .upsert(&mut self.resolved_osc_ports, vrc_osc, now_ms, logs);
+    }
+}
+
+// Both the packet-based responder and Apple Bonjour resolve an instance to
+// an endpoint. Only _oscjson._tcp needs an HTTP query to learn its OSC port.
+struct DiscoveredService {
+    id: String,
+    ip: Ipv4Addr,
+    port: u16,
+    http: bool,
+}
+
+impl DiscoveredService {
+    fn upsert(
+        self,
+        ports: &mut HashMap<String, (SocketAddr, u16)>,
+        vrc_osc: &VrchatOscSharedState,
+        now_ms: u64,
+        logs: Option<&ServerLogBuffer>,
+    ) {
+        let Self { id, ip, port, http } = self;
+        let key = normalize_dns_name(&id);
         let name = instance_display_name(&id);
-        let osc_port = if is_oscjson {
-            let http_addr = SocketAddr::from((ip, *srv_port));
-            if let Some(&(cached_http, cached_port)) = self.resolved_osc_ports.get(key)
+        let osc_port = if http {
+            let http_addr = SocketAddr::from((ip, port));
+            if let Some(&(cached_http, cached_port)) = ports.get(&key)
                 && cached_http == http_addr
             {
                 cached_port
@@ -564,12 +639,11 @@ impl MdnsDiscoveryCache {
                         vrchat::DEFAULT_OUTPUT_PORT
                     }
                 };
-                self.resolved_osc_ports
-                    .insert(key.to_owned(), (http_addr, port));
+                ports.insert(key, (http_addr, port));
                 port
             }
         } else {
-            *srv_port
+            port
         };
         let addr = SocketAddr::from((ip, osc_port));
         let is_new = vrc_osc.upsert_discovered_target(id, name.clone(), addr, now_ms);
@@ -582,6 +656,7 @@ impl MdnsDiscoveryCache {
     }
 }
 
+#[cfg(any(not(target_os = "ios"), test))]
 struct MdnsResponder {
     socket: UdpSocket,
     direct_replies: Option<UdpSocket>,
@@ -590,12 +665,13 @@ struct MdnsResponder {
     cache: MdnsDiscoveryCache,
 }
 
+#[cfg(any(not(target_os = "ios"), test))]
 impl MdnsResponder {
     fn bind_shared(addr: SocketAddrV4) -> io::Result<UdpSocket> {
         let socket = Socket::new(Domain::IPV4, Type::DGRAM, None)?;
         // VRChat, the system responder and other OSC apps share multicast port 5353.
         socket.set_reuse_address(true)?;
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         socket.set_reuse_port(true)?;
         socket.bind(&addr.into())?;
         Ok(socket.into())

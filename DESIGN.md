@@ -28,6 +28,7 @@ DangoFBT ships 10 original palettes (5 dark + 5 light) inspired by Hanami Dango,
 |---|---|---|
 | **Desktop (Windows, Linux, macOS)** | Win32/Direct2D, GTK 4, AppKit | Custom hidden titlebar (`42px`, `windowDrag`, native window control insets, profile quick-switch), persistent left `Navbar`, right `Sidebar` (`Checklist` ↔ `3D Skeleton` toggle + reset/BVH/pause bar). Breakpoints: **`800px`** (desktop vs compact shell), **`900px`** (settings two-column vs stacked), **`1100px`** (body-part drag/drop vs tap-sheet assignment). |
 | **Mobile (Android)** | Android Views (`API 26+`, `targetSdk 37`) | Safe-area insets (top/bottom/landscape, wizard footer, bottom sheets and select menus), `48dp` minimum touch targets, bottom navigation, system `BackHandler`, sheets instead of hover popovers, platform capability gating (`src/lib/platformCapabilities.ts`) hiding desktop-only SteamVR/serial/tray/shortcuts/file-dialog controls, standalone OSC onboarding, and narrow-viewport adaptations across Home, Proportions, and About/Licenses. |
+| **iPadOS (bring-up)** | NSH UIKit, iPad idiom | Use the measured window width for the existing compact and wide layouts. Keep mobile feature gates and card defaults at both widths. Android notification and back handling remain Android-only. |
 
 ## 3. Typography, Iconography & Audio Rules
 

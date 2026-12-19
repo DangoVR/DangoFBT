@@ -278,7 +278,7 @@ export function App(props: AppProps) {
   const setupWizardHandled = () =>
     (nativeHandle?.session.getPreferences() as { setupWizardHandled?: boolean } | undefined)?.setupWizardHandled === true;
   const resolvedInitialWidth = props.initialWidth
-    ?? (capabilities.isMobile ? Math.min(windowSize().width || 390, 799) : undefined);
+    ?? (capabilities.isAndroid ? Math.min(windowSize().width || 390, 799) : undefined);
   const router = createRouter(
     props.initialRoute
       ?? (startupError()

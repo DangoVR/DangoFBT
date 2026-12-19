@@ -1,0 +1,107 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		100000000000000000000001 = {
+			isa = PBXProject;
+			buildConfigurationList = 100000000000000000000002;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			knownRegions = (en, Base);
+			mainGroup = 100000000000000000000003;
+			productRefGroup = 100000000000000000000004;
+			projectDirPath = "";
+			targets = (200000000000000000000001 /* SlimeNRF */);
+		};
+		100000000000000000000002 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (100000000000000000000005 /* Release */);
+			defaultConfigurationName = Release;
+		};
+		100000000000000000000003 = {
+			isa = PBXGroup;
+			children = (
+				300000000000000000000007 /* SlimeNRFClient.iig */,
+				300000000000000000000001 /* SlimeNRFDriver.iig */,
+				300000000000000000000002 /* SlimeNRF.cpp */,
+				300000000000000000000003 /* Protocol.h */,
+				300000000000000000000004 /* Info.plist */,
+				300000000000000000000005 /* SlimeNRF.entitlements */,
+				300000000000000000000008 /* SlimeNRF-Development.entitlements */,
+				100000000000000000000004 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		100000000000000000000004 = {
+			isa = PBXGroup;
+			children = (300000000000000000000006);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		100000000000000000000005 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				SDKROOT = driverkit;
+				SUPPORTED_PLATFORMS = driverkit;
+				DRIVERKIT_DEPLOYMENT_TARGET = 22.0;
+			};
+			name = Release;
+		};
+		200000000000000000000001 /* SlimeNRF */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 200000000000000000000002;
+			buildPhases = (200000000000000000000003 /* Sources */);
+			buildRules = ();
+			dependencies = ();
+			name = SlimeNRF;
+			productName = SlimeNRF;
+			productReference = 300000000000000000000006;
+			productType = "com.apple.product-type.driver-extension";
+		};
+		200000000000000000000002 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (200000000000000000000004 /* Release */);
+			defaultConfigurationName = Release;
+		};
+		200000000000000000000003 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				400000000000000000000007 /* SlimeNRFClient.iig in Sources */,
+				400000000000000000000001 /* SlimeNRFDriver.iig in Sources */,
+				400000000000000000000002 /* SlimeNRF.cpp in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		200000000000000000000004 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = SlimeNRF.entitlements;
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_FILE = Info.plist;
+				MARKETING_VERSION = 0.1.0;
+				OTHER_LDFLAGS = ("-framework", DriverKit, "-framework", USBDriverKit);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.dangovr.dangofbt.SlimeNRF;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+		300000000000000000000007 = {isa = PBXFileReference; lastKnownFileType = sourcecode.iig; path = SlimeNRFClient.iig; sourceTree = "<group>"; };
+		300000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.iig; path = SlimeNRFDriver.iig; sourceTree = "<group>"; };
+		300000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = SlimeNRF.cpp; sourceTree = "<group>"; };
+		300000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = Protocol.h; sourceTree = "<group>"; };
+		300000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		300000000000000000000005 = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SlimeNRF.entitlements; sourceTree = "<group>"; };
+		300000000000000000000008 = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "SlimeNRF-Development.entitlements"; sourceTree = "<group>"; };
+		300000000000000000000006 = {isa = PBXFileReference; explicitFileType = "wrapper.driver-extension"; path = dev.dangovr.dangofbt.SlimeNRF.dext; sourceTree = BUILT_PRODUCTS_DIR; };
+		400000000000000000000007 = {isa = PBXBuildFile; fileRef = 300000000000000000000007; };
+		400000000000000000000001 = {isa = PBXBuildFile; fileRef = 300000000000000000000001; };
+		400000000000000000000002 = {isa = PBXBuildFile; fileRef = 300000000000000000000002; };
+	};
+	rootObject = 100000000000000000000001;
+}

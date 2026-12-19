@@ -18,18 +18,15 @@ export interface PlatformCapabilities {
 }
 
 /**
- * Resolves platform feature availability for desktop vs Android targets.
- *
- * Note: NSH's headless test runner reports `platform.os === "ios"` when no OS
- * host is mounted, so desktop-only gating keys off `os === "android"` rather
- * than treating headless `ios` as a mobile device.
+ * The Apple mobile bundle targets iPad only. Check UIKit's idiom independently
+ * of window width. NSH also reports iOS with the phone idiom in headless tests.
  */
 export function getPlatformCapabilities(
   os: OS = platform.os,
-  _desktop: boolean = platform.desktop,
+  idiom: typeof platform.idiom = platform.idiom,
 ): PlatformCapabilities {
   const isAndroid = os === "android";
-  const isMobile = isAndroid;
+  const isMobile = isAndroid || (os === "ios" && idiom === "pad");
   const isDesktopOs = !isMobile;
   return {
     os,
