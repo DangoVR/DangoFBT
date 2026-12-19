@@ -50,10 +50,6 @@ To verify discovery from a Mac on the same LAN, run `dns-sd -Z _oscjson._tcp loc
 
 On an M2 iPad Pro 12.9-inch (6th generation) with iPadOS 27.0.1, the development build matched the dock's `1209:7690` receiver, delivered 64-byte v2 reports and displayed six wireless trackers with battery and signal readings. Relaunching just the app also detected all six. The same iPad published both Bonjour services over Wi-Fi, discovered a Mac test client and sent OSC bundles to the port from its HTTP response without a multicast entitlement.
 
-The [Home screenshot](images/ipados-receiver.png) shows all six trackers before assignment, with the receiver serial covered. The eight-second recording below shows one of those trackers at rest. Signal strength, packet counts and rotation come from the physical receiver.
-
-![Live signal, packets and rotation in Tracker 1 on the iPad](images/ipados-tracker.gif)
-
 In a separate test, assigning one tracker to the left thigh in a temporary profile enabled the active solver. The Mac test client received 1,158 valid OSC bundles in 20 seconds. With no assigned inputs the [engine](../crates/dangofbt-engine/src/core.rs) uses its 10 Hz idle tick. The client withdrew and advertised a new port under the same name. Traffic switched to the new port and stopped after withdrawal. A 3.5-second developer suspension triggered tracker timeouts. Streaming recovered after resume with 569 valid bundles in the following 10 seconds.
 
 Direct USB trackers, physical v3 receivers, background operation and screen lock still need hardware testing. The simulator covers v3 framing. Distribution signing requires separate provisioning.
