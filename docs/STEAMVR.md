@@ -166,8 +166,8 @@ VRChat uses the `WithoutController` skeleton to animate the avatar. With **Full*
 
 If a game binds a tracker to the wrong spot, open **Settings → Bone Routing → Edit game offsets**. Start with zero offsets. Check the route for the selected point. The same adjustment follows that point to SteamVR or VRChat OSC, including when you switch outputs. SteamVR exposes the adjusted tracker to any game that uses it.
 
-1. Select the hip, chest, a knee, a foot or an elbow. Turn off **Link both sides** to adjust one side.
-2. Move the solid preview dot relative to the hollow original point. Both axes turn with the segment. For example, positive **Up / down** at the knee moves the point toward the hip, even when you raise your thigh. On a foot, the starting point is the end of the foot segment, not the ankle.
+1. The preview shows all eight points, including those without a route. Select the hip, chest, a knee, a foot or an elbow. The larger ring marks your selection. Turn on **Close-up** to isolate it.
+2. Move the solid preview dot relative to the hollow original point. Turn off **Link both sides** to adjust one side. Both axes turn with the segment. For example, positive **Up / down** at the knee moves the point toward the hip, even when you raise your thigh. On a foot, the starting point is the end of the foot segment, not the ankle.
 3. Select **Apply offsets** to save all edits for this user profile. Turn on **Use saved offsets** to send them. Switch it off to compare with the original positions without losing your settings.
 4. Recalibrate full-body tracking in the game after changing the output positions. Keep the same settings while playing.
 
