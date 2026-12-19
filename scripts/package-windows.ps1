@@ -82,6 +82,7 @@ try {
 Write-Host "`n== build desktop bundle and executable" -ForegroundColor Cyan
 $bundleDir = Join-Path $appDir 'nsh'
 $bundleOut = Join-Path $PWD 'target\windows-bundle'
+if (Test-Path -LiteralPath $bundleOut) { Remove-Item -LiteralPath $bundleOut -Recurse -Force }
 & $NshExe build . --release --out $bundleOut
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
