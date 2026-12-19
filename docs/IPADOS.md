@@ -26,7 +26,7 @@ For faster local packaging, set `CARGO_PROFILE_RUNNER_LTO=off`, `CARGO_PROFILE_R
 
 ## DriverKit user client
 
-The [USBDriverKit extension](../ios/SlimeNRF/SlimeNRF.cpp) matches HID protocol 0 on configuration 1 for `1209:7690` receivers and `1209:7692` direct trackers. The [matching dictionaries](../ios/SlimeNRF/Info.plist) cover HID first (interface 0) and HID after the two CDC interfaces (interface 2). The driver validates the descriptor and opens the HID interface only. It requires interrupt IN and uses either interrupt OUT or a class SET_REPORT request. The [Rust adapter](../ext/dangofbt-native/src/ios_hid.rs) opens the first service named `dev.dangovr.dangofbt.SlimeNRF` with user-client type 0. One worker owns the connection.
+The [USBDriverKit extension](../ios/SlimeNRF/SlimeNRF.cpp) matches HID protocol 0 on configuration 1 for `1209:7690` receivers and `1209:7692` direct trackers. The [matching dictionaries](../ios/SlimeNRF/Info.plist) cover HID first (interface 0) and HID after the two CDC interfaces (interface 2). The driver validates the descriptor and opens the HID interface only. It requires interrupt IN and uses either interrupt OUT or a class SET_REPORT request. The [Rust adapter](../ext/dangofbt-native/src/ios_hid.rs) connects to the first eligible `dev.dangovr.dangofbt.SlimeNRF` service with user-client type 0. It skips direct trackers when **Trackers over USB** is off. One worker owns the connection.
 
 | Selector | Request | Successful response |
 |---|---|---|
@@ -34,7 +34,7 @@ The [USBDriverKit extension](../ios/SlimeNRF/SlimeNRF.cpp) matches HID protocol 
 | 1, read | Little-endian u32 timeout in milliseconds, capped at 100 | One 1–64 byte input report, or zero bytes on timeout. Preserve a leading zero in v3 payloads. |
 | 2, write | Exactly 64 bytes, including leading report ID 0 | Empty. The driver drops the synthetic ID, pads the USB payload to 64 bytes and rejects short writes. The write deadline is 250 ms. |
 
-The driver uses CPU-writable DMA buffers and a reentrant completion queue so an interrupt can wake a sleeping client. One interrupt IN stays pending across idle polls. A read deadline returns an explicit zero-length buffer. Otherwise the caller can see its original 64-byte capacity and mistake it for a report. After copying a report the driver immediately submits the next read. A timed-out interrupt OUT is aborted before the buffer can be reused.
+The driver uses CPU-writable DMA buffers and a reentrant completion queue so an interrupt can wake a sleeping client. One interrupt IN stays pending across idle polls within a session. On reconnect, the driver discards the previous session's read before the new handshake. A read deadline returns an explicit zero-length buffer. Otherwise the caller can see its original 64-byte capacity and mistake it for a report. After copying a report the driver immediately submits the next read. A timed-out interrupt OUT is aborted before the buffer can be reused.
 
 A stalled control SET_REPORT during the initial hello permits passive v2 reads from input-only firmware. The host skips the v2 event probe and disables firmware queries in that case. V3 still requires a tracker list request. Other I/O failures close ingress and the worker retries after one second. Shutdown joins the worker before shutting down the engine. High-rate packets stay in native code.
 
