@@ -49,7 +49,8 @@ with [SemVer](https://semver.org/) prerelease suffixes:
 
 - Windows Setup now offers two SteamVR choices and three optional tasks: firewall exceptions,
   ESP USB drivers for Wi-Fi trackers, and a desktop shortcut. Receiver users can skip the ESP drivers.
-- App upgrades reuse unchanged SteamVR drivers. Exit DangoFBT before upgrading.
+- Windows Setup closes and restarts DangoFBT if it is running during an upgrade. It reuses
+  the SteamVR driver if its files are unchanged.
 
 ### Fixed
 

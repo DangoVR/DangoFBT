@@ -40,9 +40,9 @@ Run SteamVR once to create its OpenVR configuration. SteamVR can be in any Steam
 Windows Setup offers two choices:
 
 - **Install / update and enable** registers the bundled driver and disables the SlimeVR driver. This is the default on first install. If registration needs to change while SteamVR is running, close SteamVR and select **Retry** in DangoFBT, or restart DangoFBT later.
-- **Keep existing SteamVR driver unchanged** leaves registration alone until you select **Settings → Maintenance → Register**. Setup remembers this choice on upgrades.
+- **Keep existing SteamVR driver unchanged** is the default on upgrades. Setup keeps your current registration, including changes you made in **Settings → Maintenance**. If you choose this on first install, use **Register** in Maintenance when you want to enable the driver.
 
-Exit DangoFBT before upgrading. Setup reuses the driver directory when the DLL, manifest and resources are unchanged. A changed driver goes in a separate directory so SteamVR can keep using the loaded DLL. DangoFBT checks the registered path on startup.
+If DangoFBT is running, Setup closes it for the upgrade and restarts it afterwards. This briefly interrupts tracking. Setup reuses the driver directory when the DLL, manifest and resources are unchanged. A changed driver goes in a separate directory so SteamVR can keep using the loaded DLL. DangoFBT checks the registered path on startup.
 
 For the portable Windows or native Linux package, select **Settings → Maintenance → Register** after the first extraction. If an old driver still appears, use **Register** with SteamVR closed, then check **SteamVR Settings → Startup / Shutdown → Manage Add-ons** for `dangofbt`.
 
