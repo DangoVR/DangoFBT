@@ -1,8 +1,8 @@
 {
   "name": "DangoFBT",
   "id": "dev.dangovr.dangofbt",
-  "version": "26.12.0-beta.1",
-  "build": 1,
+  "version": "26.12.0-beta.2",
+  "build": 2,
   "icon": "assets/icon.png",
   "singleInstance": true,
   "appearance": "dark",
@@ -33,7 +33,7 @@
     ]
   },
   "dependencies": {
-    "dangofbt-native": { "path": "ext/dangofbt-native", "version": "=26.12.0-beta.1" }
+    "dangofbt-native": { "path": "ext/dangofbt-native", "version": "=26.12.0-beta.2" }
   },
   "macos": {
     "infoPlist": {
