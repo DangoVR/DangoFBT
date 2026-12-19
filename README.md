@@ -53,8 +53,10 @@ Tighten the straps, clear enough room for a step and do a full reset facing forw
 
 - Stand still with your feet parallel under your hips and your arms at your sides. Look straight ahead.
 - When prompted, step forward with your **left** foot, bring your right foot alongside it and stop. If you led with your right foot, repeat the step before changing any assignments.
-- Follow any prompts for additional movements. For a knee bend, keep both heels down and move your knees forward over your toes.
+- Follow the prompts for additional movements. Start each knee bend upright, including retries. Keep both heels down, move your knees forward over your toes, then stand up again.
 - Lift each knee in turn, then raise your toes one foot at a time. If the other leg moves in the preview, check the assignments. You can repeat a measurement for just the affected trackers.
+
+The yellow arrow points out of the tracker face. The cyan arrow points toward its top edge (the USB port on Chrysalis). You can wear a Chrysalis with the port up or down. If you turn a tracker over, repeat the full reset and mounting calibration.
 
 **Quick Step** estimates every direction from one stride, even when the estimate is uncertain. **Classic** uses the upstream SlimeVR displacement algorithm. For troubleshooting, the latest eight step logs are retained as `step-*.tsv`. Replay a log with `cargo run -p dangofbt-host --example replay_step -- step-recording.tsv`.
 
