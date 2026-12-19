@@ -35,7 +35,7 @@ Native Wayland sessions do not support this window capture. The [Flatpak](#flatp
 
 On Windows, access denied or three consecutive failures pause the overlay. After correcting the problem, turn the affected switch off and back on or restart SteamVR.
 
-With both off, DangoFBT runs no overlay helper. Tracker output and controller shortcuts work independently.
+With both off, DangoFBT runs the helper only when you explicitly [check your skeleton in VR](#check-your-skeleton-in-vr). Tracker output and controller shortcuts work independently.
 
 When no calibration is in progress, a tracker disconnect or recovery lasting two seconds triggers a brief alert. A tracker that drops to 20% battery triggers one alert and must reach 25% before the next one. Alerts expire after five seconds and do not take input.
 
@@ -66,6 +66,19 @@ Open **VR Mode** on the desktop or in the [SteamVR dashboard](#open-dangofbt-in-
 Select **Apply Proportions** to update your profile. **Record Again** replaces the estimate with a new recording. **Discard** clears the estimate without changing your profile. **Close** leaves it available on the desktop.
 
 Aim either controller at **Cancel** and release the trigger to stop. If the measurement fails, the panel shows the reason. Once the devices are ready, choose **Start over** to measure height again or **Record Again** to repeat the whole AutoBone routine.
+
+## Check your skeleton in VR
+
+Open **Manual Proportions → Check skeleton in VR** in the Windows or Linux package. Use the DangoFBT driver with SteamVR room setup complete. Check the floor level, put on your trackers and complete a full reset and mounting calibration.
+
+1. Choose **Joint height**, a joint and the controller in your free hand. Close the dashboard and look down. The cyan skeleton follows DangoFBT’s physical pose, before game offsets. Amber dots show estimated tracker positions.
+2. The white dot starts at the controller’s tracking origin. Adjust **Contact point** until it sits where the controller touches your body. The axes turn with the controller. Check the point against a known surface before measuring.
+3. Hold the dot against the joint and squeeze that controller’s trigger. Reopen the dashboard and read **Last measurement**. A positive difference means the contact point was higher than the joint. The game can also receive the trigger.
+4. Repeat at another joint. For example, compare your ankle and knee in the same stance before changing your lower leg length. Measurements leave your proportions unchanged.
+
+To record a strap location, choose **Tracker position** and the segment the tracker is assigned to. Place the dot at the center of the case, squeeze the trigger, then choose **Save tracker position**. The green dot and the desktop preview follow that point as the segment turns. The position belongs to the segment in your user profile. Measure again after moving the strap, or choose **Use estimated position**. This changes the preview, not mounting rotation, joint locations or game output.
+
+**Stop VR check** closes the overlay. Changing the target clears the last reading. Switching profiles or leaving the manual page ends the check.
 
 ## Guided calibration in a headset
 
