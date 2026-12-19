@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use dangofbt_domain::{
     BindingOffset, Bone, Command, CommandReceipt, DriverSettingsPatch, FallbackChainTier,
-    FallbackHandAvailability, GAME_OFFSET_BONES, GameOffsets, Metres, ProfileEpoch, Revision,
+    FallbackHandAvailability, GAME_OFFSET_BONES, GameOffsets, ProfileEpoch, Revision,
 };
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use dangofbt_host::serial_console::SerialConsoleManager;
@@ -761,24 +761,17 @@ impl DangoFbtEngineSession {
         epoch: u64,
     ) -> Result<JsonValue, String> {
         #[derive(serde::Deserialize)]
-        struct OffsetCm {
-            up: f32,
-            forward: f32,
-        }
-        #[derive(serde::Deserialize)]
         struct Edit {
             enabled: bool,
-            points: [OffsetCm; GAME_OFFSET_BONES.len()],
+            #[serde(deserialize_with = "super::wire::game_points_cm")]
+            points: [BindingOffset; GAME_OFFSET_BONES.len()],
         }
         let edit: Edit = serde_json::from_value(value).map_err(|error| error.to_string())?;
         self.run_command(Command::SetGameOffsets {
             epoch: ProfileEpoch(epoch),
             offsets: GameOffsets {
                 enabled: edit.enabled,
-                points: edit.points.map(|point| BindingOffset {
-                    up: Metres(point.up / 100.0),
-                    forward: Metres(point.forward / 100.0),
-                }),
+                points: edit.points,
             },
         })?;
         Ok(self.get_engine_settings_impl())

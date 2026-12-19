@@ -1,5 +1,6 @@
 use super::*;
 use crate::viewport_scene::Scene;
+use crate::viewport_scene::tests::{assert_front_overview, game_config, knee_edits};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP;
 
 fn pixels(renderer: &Renderer, texture: &ID3D11Texture2D) -> Result<Vec<[u8; 4]>> {
@@ -59,7 +60,7 @@ fn warp_draws_mesh_grid_lines_and_tracker_when_reusing_a_view() -> Result<()> {
             height: 320,
             scale_factor: 1.0,
         };
-        if scene.game_marker().is_some() {
+        if scene.game_markers().next().is_some() {
             scene.prepare_draw(std::time::Instant::now(), target);
         }
         let camera = scene.camera();
@@ -76,7 +77,7 @@ fn warp_draws_mesh_grid_lines_and_tracker_when_reusing_a_view() -> Result<()> {
                 scene.style(),
                 camera.position(),
             );
-            if let Some(marker) = scene.game_marker() {
+            for marker in scene.game_markers() {
                 buffers.game_marker(marker, camera, target);
             }
             (
@@ -105,10 +106,9 @@ fn warp_draws_mesh_grid_lines_and_tracker_when_reusing_a_view() -> Result<()> {
             .iter()
             .any(|p| p[3] == 255 && p[0].abs_diff(p[2]) > 20)
     );
-    let game = draw(
-        r#"{"gamePoint":{"bone":"Hip","view":"front","detail":true,"up":6,"forward":-8}}"#,
-        320,
-    )?;
+    let mut config = game_config("Hip", "front", true);
+    config["gamePoint"]["points"][0] = serde_json::json!({"up": 6, "forward": -8});
+    let game = draw(&config.to_string(), 320)?;
     let [b, g, r, _] = game[160 * 320 + 167];
     assert!(r < 110 && g > 190 && b > 220, "missing original ring");
     for y in [138, 117] {
@@ -118,5 +118,12 @@ fn warp_draws_mesh_grid_lines_and_tracker_when_reusing_a_view() -> Result<()> {
     let imu = draw(r#"{"scene":"imu","imuModel":"Hid"}"#, 320)?;
     assert!(imu.iter().filter(|p| p[3] == 255).count() > 100);
     assert_eq!(draw(r#"{"scene":"skeleton"}"#, 240)?, body);
+    let mut config = knee_edits();
+    config["gamePoint"]["bone"] = "Hip".into();
+    let overview = draw(&config.to_string(), 320)?;
+    assert_front_overview(&scene, |i| {
+        let [b, g, r, _] = overview[i];
+        [r, g, b]
+    });
     Ok(())
 }

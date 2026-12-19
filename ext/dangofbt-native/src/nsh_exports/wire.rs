@@ -2,8 +2,9 @@ use std::num::NonZeroU64;
 use std::path::PathBuf;
 
 use dangofbt_domain::{
-    ActiveStatus, Bone, Command, CommandReceipt, EphemeralOrigin, GlovePhase, HardwareTrackerId,
-    ProfileEpoch, ResetKind, TrackerIdentity, TrackerKey, TrackerStatus,
+    ActiveStatus, BindingOffset, Bone, Command, CommandReceipt, EphemeralOrigin, GAME_OFFSET_BONES,
+    GlovePhase, HardwareTrackerId, Metres, ProfileEpoch, ResetKind, TrackerIdentity, TrackerKey,
+    TrackerStatus,
 };
 use dangofbt_state::{
     DongleSummary, ResetFeedbackEvent, ResetFeedbackKind, TrackerSummary, TrackerWarmupState,
@@ -84,6 +85,21 @@ enum BoneDef {
 #[derive(Serialize, Deserialize)]
 #[serde(transparent)]
 pub(crate) struct WireBone(#[serde(with = "BoneDef")] pub(crate) Bone);
+
+pub(crate) fn game_points_cm<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<[BindingOffset; GAME_OFFSET_BONES.len()], D::Error> {
+    #[derive(Deserialize)]
+    struct OffsetCm {
+        up: f32,
+        forward: f32,
+    }
+    let points = <[OffsetCm; GAME_OFFSET_BONES.len()]>::deserialize(deserializer)?;
+    Ok(points.map(|point| BindingOffset {
+        up: Metres(point.up / 100.0),
+        forward: Metres(point.forward / 100.0),
+    }))
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(remote = "TrackerKey")]

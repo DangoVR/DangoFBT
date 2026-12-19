@@ -741,7 +741,7 @@ impl GpuViewportRenderer {
         pose: &StagedSkeletonPose,
         user_height_m: f32,
         style: SkeletonStyle,
-        marker: Option<crate::skeleton_scene::GameMarker>,
+        markers: impl IntoIterator<Item = crate::skeleton_scene::GameMarker>,
         camera: &OrbitCamera,
         target: ViewportTargetSpec,
         output: &wgpu::TextureView,
@@ -757,7 +757,7 @@ impl GpuViewportRenderer {
             style,
             camera.position(),
         );
-        if let Some(marker) = marker {
+        for marker in markers {
             self.scene.game_marker(marker, camera, target);
         }
         let projection = camera.view_projection_matrix(target.width as f32 / target.height as f32);
@@ -2145,7 +2145,8 @@ mod tests {
     }
 
     #[test]
-    fn game_marker_is_visible_through_the_torso() {
+    fn game_markers_show_zero_offsets_and_selection_through_the_torso() {
+        use crate::skeleton_scene::GameMarker;
         let host = headless();
         let format = wgpu::TextureFormat::Rgba8Unorm;
         let mut renderer =
@@ -2165,18 +2166,27 @@ mod tests {
         );
         let pose = t_pose();
         let [x, y, z] = pose.bones[dangofbt_domain::Bone::UpperChest.index()].tail.0;
-        let marker = crate::skeleton_scene::GameMarker {
+        let selected = GameMarker {
             original: [x, y, z + 0.1],
             draft: [x, y + 0.08, z + 0.1],
+            selected: true,
         };
-        let camera = OrbitCamera::focused(marker.original, [0.0, 0.0, -1.0], 0.42);
+        let others = (-3..=3).map(|i| {
+            let point = [x + i as f32 * 0.05, y - 0.12, z + 0.1];
+            GameMarker {
+                original: point,
+                draft: point,
+                selected: false,
+            }
+        });
+        let camera = OrbitCamera::focused(selected.original, [0.0, 0.0, -1.0], 0.42);
         let mut encoder = host.device().create_command_encoder(&Default::default());
         renderer
             .encode_skeleton_to_view(
                 &pose,
                 1.7,
                 SkeletonStyle::RigidMesh,
-                Some(marker),
+                others.chain([selected]),
                 &camera,
                 target,
                 &output.create_view(&Default::default()),
@@ -2190,6 +2200,12 @@ mod tests {
         for y in [68, 52] {
             let [r, g, b, _] = pixel(84, y);
             assert!(r > 220 && g > 175 && b < 110, "missing connector or dot");
+        }
+        for x in (24..=144).step_by(20) {
+            let [r, g, b, _] = pixel(x, 132);
+            assert!(r > 220 && g > 175 && b < 110, "missing dot at {x}");
+            let [r, g, b, _] = pixel(x + 5, 132);
+            assert!(r < 110 && g > 190 && b > 220, "missing small ring at {x}");
         }
     }
 

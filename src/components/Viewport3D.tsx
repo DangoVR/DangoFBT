@@ -15,8 +15,7 @@ interface ViewportProps extends Pick<ViewProps, "class" | "testID" | "style"> {
   replay?: boolean;
   gamePoint?: {
     bone: Bone;
-    up: number;
-    forward: number;
+    points: readonly { up: number; forward: number }[];
     view: "live" | "front" | "side" | "lift";
     detail: boolean;
   };

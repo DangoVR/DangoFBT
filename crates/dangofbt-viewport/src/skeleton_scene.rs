@@ -156,10 +156,12 @@ const YELLOW: LineColor = color([255, 209, 71], [1.0, 0.637_597, 0.063_01]);
 pub struct GameMarker {
     pub original: Vec3,
     pub draft: Vec3,
+    pub selected: bool,
 }
 
 #[cfg(feature = "gpu")]
-pub(crate) const GAME_STROKES: usize = 2 * (RIM_EDGES + 2);
+pub(crate) const GAME_STROKES: usize =
+    dangofbt_domain::GAME_OFFSET_BONES.len() * 2 * (RIM_EDGES + 2);
 
 impl GameMarker {
     pub(crate) fn strokes(
@@ -176,7 +178,12 @@ impl GameMarker {
             return;
         }
         let focal = camera.projection_matrix(1.0)[1][1];
-        let radius = 8.0 * target.scale_factor * 2.0 * depth / (target.height as f32 * focal);
+        let (ring, dot) = if self.selected {
+            (8.0, 4.25)
+        } else {
+            (5.5, 2.5)
+        };
+        let radius = ring * target.scale_factor * 2.0 * depth / (target.height as f32 * focal);
         let right = [view[0][0], view[1][0], view[2][0]];
         let up = [view[0][1], view[1][1], view[2][1]];
         let rim = case_rim(right, up, radius, radius, radius).map(|p| math::add(self.original, p));
@@ -196,8 +203,8 @@ impl GameMarker {
                 draw([rim[i], rim[(i + 1) % RIM_EDGES]], width, paint);
             }
         }
-        draw([self.draft; 2], 5.5, INK);
-        draw([self.draft; 2], 4.25, YELLOW);
+        draw([self.draft; 2], dot + 1.25, INK);
+        draw([self.draft; 2], dot, YELLOW);
     }
 }
 

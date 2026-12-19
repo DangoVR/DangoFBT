@@ -3,8 +3,8 @@ use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use dangofbt_domain::{
-    BONE_COUNT, BindingOffset, Bone, BoneRegion, BoneSide, BoneState, Metres, Point, Rotation,
-    SensorSpace, SkeletonProportions, TrackerKey, Vector, WorldSpace,
+    BONE_COUNT, BindingOffset, Bone, BoneRegion, BoneSide, BoneState, GAME_OFFSET_BONES, Point,
+    Rotation, SensorSpace, SkeletonProportions, TrackerKey, Vector, WorldSpace,
 };
 use dangofbt_host::{EngineHandle, TelemetrySample, TelemetryTopic};
 use dangofbt_state::TrackerSummary;
@@ -64,8 +64,8 @@ enum GameView {
 #[derive(Deserialize)]
 struct GamePoint {
     bone: crate::nsh_exports::wire::WireBone,
-    up: f32,
-    forward: f32,
+    #[serde(deserialize_with = "crate::nsh_exports::wire::game_points_cm")]
+    points: [BindingOffset; GAME_OFFSET_BONES.len()],
     view: GameView,
     detail: bool,
 }
@@ -73,7 +73,7 @@ struct GamePoint {
 impl GamePoint {
     fn camera(&self, pose: &StagedSkeletonPose, height: f32, aspect: f32) -> OrbitCamera {
         let bone = self.bone.0;
-        let side = if bone.side() == BoneSide::Left {
+        let side = if self.detail && bone.side() == BoneSide::Left {
             -1.0
         } else {
             1.0
@@ -385,16 +385,23 @@ impl Scene {
         }
     }
 
-    pub(crate) fn game_marker(&self) -> Option<GameMarker> {
-        let point = self.game_point.as_ref()?;
-        let state = &self.pose().bones[point.bone.0.index()];
-        let offset = BindingOffset {
-            up: Metres(point.up * 0.01),
-            forward: Metres(point.forward * 0.01),
-        };
-        Some(GameMarker {
-            original: state.tail.0,
-            draft: offset.position(state).0,
+    pub(crate) fn game_markers(&self) -> impl Iterator<Item = GameMarker> + '_ {
+        self.game_point.iter().flat_map(move |point| {
+            let pose = self.pose();
+            let selected = GAME_OFFSET_BONES
+                .iter()
+                .position(|&bone| bone == point.bone.0);
+            (0..GAME_OFFSET_BONES.len())
+                .filter(move |&i| !point.detail && Some(i) != selected)
+                .chain(selected)
+                .map(move |i| {
+                    let state = &pose.bones[GAME_OFFSET_BONES[i].index()];
+                    GameMarker {
+                        original: state.tail.0,
+                        draft: point.points[i].position(state).0,
+                        selected: Some(i) == selected,
+                    }
+                })
         })
     }
 
@@ -446,7 +453,7 @@ impl Scene {
                 &mut frame,
             );
         }
-        if let Some(marker) = self.game_marker() {
+        for marker in self.game_markers() {
             dangofbt_viewport::frame::overlay_game_marker(marker, &self.camera, target, &mut frame);
         }
         frame
@@ -923,8 +930,91 @@ fn shade(color: [u8; 3], light: f32) -> [u8; 3] {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use serde_json::json;
+
+    pub(crate) fn game_config(bone: &str, view: &str, detail: bool) -> serde_json::Value {
+        let points = GAME_OFFSET_BONES.map(|_| json!({"up": 0, "forward": 0}));
+        json!({
+            "width": 320, "height": 320, "paused": view == "live",
+            "gamePoint": {"bone": bone, "view": view, "detail": detail, "points": points}
+        })
+    }
+
+    pub(crate) fn assert_front_overview(scene: &Scene, pixel: impl Fn(usize) -> [u8; 3]) {
+        let matrix = scene.camera().view_projection_matrix(1.0);
+        let project = |[x, y, z]: [f32; 3]| {
+            let [x, y, _, w] = transform(&matrix, [x, y, z, 1.0]);
+            let col = ((1.0 + x / w) * 160.0) as usize;
+            let row = ((1.0 - y / w) * 160.0) as usize;
+            assert!(col < 310 && row < 320);
+            row * 320 + col
+        };
+        for bone in GAME_OFFSET_BONES {
+            let state = &scene.pose().bones[bone.index()];
+            let up = match bone {
+                Bone::LeftUpperLeg => 0.09,
+                Bone::RightUpperLeg => -0.08,
+                _ => 0.0,
+            };
+            let draft = state.tail + state.rotation.rotate_vector(Vector::Y.scale(up));
+            let center = project(state.tail.0);
+            let radius = if bone == Bone::Hip { 8 } else { 5 };
+            assert!(
+                (radius..=radius + 1).any(|dx| {
+                    let [r, g, b] = pixel(center + dx);
+                    r < 110 && g > 190 && b > 220
+                }),
+                "{bone:?} missing original ring"
+            );
+            let [r, g, b] = pixel(project(draft.0));
+            assert!(r > 220 && g > 175 && b < 110, "{bone:?} missing draft");
+        }
+    }
+
+    pub(crate) fn knee_edits() -> serde_json::Value {
+        let mut config = game_config("LeftUpperLeg", "front", false);
+        config["gamePoint"]["points"][3]["up"] = json!(9);
+        config["gamePoint"]["points"][4]["up"] = json!(-8);
+        config
+    }
+
+    #[test]
+    fn game_front_overview_keeps_both_knee_edits_when_selecting_hip() {
+        let mut scene = Scene::default();
+        let mut config = knee_edits();
+        scene.configure(&config.to_string());
+        let target = scene.software_target().unwrap();
+        scene.refresh(Instant::now(), target);
+        let camera = scene.camera().clone();
+        config["gamePoint"]["bone"] = json!("Hip");
+        scene.configure(&config.to_string());
+        scene.refresh(Instant::now(), target);
+        assert_eq!(scene.camera(), &camera);
+        let frame = scene.draw_software(target);
+        assert_front_overview(&scene, |i| frame.pixels[i * 4..][..3].try_into().unwrap());
+        scene.configure("{}");
+        assert!(scene.game_markers().next().is_none());
+    }
+
+    #[test]
+    fn game_overview_keeps_the_orbit_across_selection_changes() {
+        for view in ["live", "side", "lift"] {
+            let mut scene = Scene::default();
+            let mut config = game_config("LeftUpperLeg", view, false);
+            config["camera"] = json!({"orbitX": 32, "orbitY": 15});
+            scene.configure(&config.to_string());
+            let target = scene.software_target().unwrap();
+            scene.refresh(Instant::now(), target);
+            let camera = scene.camera().clone();
+            config["gamePoint"]["bone"] = json!("RightUpperLeg");
+            scene.configure(&config.to_string());
+            scene.refresh(Instant::now(), target);
+            assert_eq!(scene.camera(), &camera, "{view}");
+            assert_eq!(scene.game_markers().count(), 8);
+        }
+    }
 
     #[test]
     fn t_pose_has_both_arms_extended_and_feet_on_the_floor() {
@@ -947,9 +1037,9 @@ mod tests {
         let mut scene = Scene::default();
         let now = Instant::now();
         let set = |scene: &mut Scene, up: i32, forward: i32| {
-            scene.configure(&format!(
-                r#"{{"width":320,"height":240,"gamePoint":{{"bone":"RightUpperLeg","view":"lift","detail":true,"up":{up},"forward":{forward}}}}}"#
-            ));
+            let mut config = game_config("RightUpperLeg", "lift", true);
+            config["gamePoint"]["points"][4] = json!({"up": up, "forward": forward});
+            scene.configure(&config.to_string());
             assert!(scene.refresh(now, scene.software_target().unwrap()));
         };
         set(&mut scene, 0, 0);
@@ -958,12 +1048,13 @@ mod tests {
         let camera = scene.camera().clone();
         let knee = pose.bones[Bone::RightUpperLeg.index()].tail;
         assert_eq!(camera.target(), knee.0);
-        assert_eq!(scene.game_marker().unwrap().draft, knee.0);
+        assert_eq!(scene.game_markers().count(), 1);
+        assert_eq!(scene.game_markers().next().unwrap().draft, knee.0);
         assert!(knee.0[1] > pose.bones[Bone::LeftUpperLeg.index()].tail.0[1] + 0.25);
         assert!(knee.distance(pose.bones[Bone::RightLowerLeg.index()].head) < 1e-5);
 
         set(&mut scene, 8, 3);
-        let marker = scene.game_marker().unwrap();
+        let marker = scene.game_markers().next().unwrap();
         assert_eq!(scene.pose().bones, pose.bones);
         assert_eq!(scene.camera(), &camera);
         assert_eq!(marker.original, knee.0);
@@ -975,17 +1066,19 @@ mod tests {
     fn game_live_closeup_tracks_the_staged_elbow_after_a_view_change() {
         let mut scene = Scene::default();
         let now = Instant::now();
-        scene.configure(
-            r#"{"width":320,"height":240,"gamePoint":{"bone":"LeftUpperArm","view":"front","detail":false,"up":6,"forward":0}}"#,
-        );
+        let mut config = game_config("LeftUpperArm", "front", false);
+        config["gamePoint"]["points"][6]["up"] = json!(6);
+        scene.configure(&config.to_string());
         let target = scene.software_target().unwrap();
         scene.refresh(now, target);
         let overview = scene.camera().position();
         let center = scene.camera().target();
         assert!(overview[2] < center[2] && overview[0] == center[0]);
 
-        let live = r#"{"width":320,"height":240,"paused":true,"gamePoint":{"bone":"LeftUpperArm","view":"live","detail":true,"up":6,"forward":0}}"#;
-        scene.configure(live);
+        config["gamePoint"]["view"] = json!("live");
+        config["paused"] = json!(true);
+        config["gamePoint"]["points"][7]["up"] = json!(6);
+        scene.configure(&config.to_string());
         scene.refresh(now, target);
         let mut pose = t_pose();
         for state in &mut pose.bones {
@@ -994,10 +1087,22 @@ mod tests {
         }
         let point = pose.bones[Bone::LeftUpperArm.index()].tail.0;
         scene.presenter.stage_replay(Some(&pose));
-        scene.configure(live);
+        config["gamePoint"]["bone"] = json!("Hip");
+        scene.configure(&config.to_string());
+        scene.refresh(now, target);
+        for (bone, shift) in [(Bone::LeftUpperArm, 0.06), (Bone::RightUpperArm, -0.06)] {
+            let elbow = pose.bones[bone.index()].tail.0;
+            let marker = scene.game_markers().find(|m| m.original == elbow).unwrap();
+            assert!(!marker.selected);
+            assert!((marker.draft[0] - elbow[0] - shift).abs() < 1e-5);
+        }
+
+        config["gamePoint"]["bone"] = json!("LeftUpperArm");
+        config["gamePoint"]["detail"] = json!(true);
+        scene.configure(&config.to_string());
         scene.refresh(now, target);
         assert_eq!(scene.camera().target(), point);
-        let marker = scene.game_marker().unwrap();
+        let marker = scene.game_markers().next().unwrap();
         assert_eq!(marker.original, point);
         assert!((marker.draft[0] - point[0] - 0.06).abs() < 1e-5);
         assert!((marker.draft[1] - point[1]).abs() < 1e-5);
@@ -1007,9 +1112,12 @@ mod tests {
     fn game_foot_preview_uses_the_physical_axes_and_overlays_both_styles() {
         for style in ["mesh", "lines"] {
             let mut scene = Scene::default();
-            scene.configure(&format!(
-                r#"{{"width":252,"height":252,"styleMode":"{style}","gamePoint":{{"bone":"LeftFoot","view":"side","detail":true,"up":8,"forward":0}}}}"#
-            ));
+            let mut config = game_config("LeftFoot", "side", true);
+            config["width"] = json!(252);
+            config["height"] = json!(252);
+            config["styleMode"] = json!(style);
+            config["gamePoint"]["points"][1]["up"] = json!(8);
+            scene.configure(&config.to_string());
             let target = scene.software_target().unwrap();
             scene.refresh(Instant::now(), target);
             let frame = scene.draw_software(target);

@@ -82,8 +82,8 @@ function Editor(props: SettingsFormProps & { saved: GameOffsets }) {
     return tracker?.assignedBone && tracker.status.kind === "Active" && tracker.status.status === "Ok";
   }));
   const pose = signal<typeof views[number]>("live");
-  const view = () => pose() === "live" && !live() ? "side" : pose();
-  const detail = signal(true);
+  const view = () => pose() === "live" && !live() ? "front" : pose();
+  const detail = signal(false);
   const wide = signal(false);
   const route = computed(() => destination(props, bone()));
 
@@ -163,9 +163,9 @@ function Editor(props: SettingsFormProps & { saved: GameOffsets }) {
       <View class={wide() ? "min-w-0 flex-row items-start gap-4" : "min-w-0 gap-3"}>
         <View class={wide() ? "min-w-0 flex-1 gap-2" : "min-w-0 gap-2"}>
           <Viewport3D testID="game-offsets-preview" scene="skeleton" t={t}
-            class={wide() ? "h-72 rounded-xl" : "h-48 rounded-xl"}
-            resetCamera={index() * 10 + views.indexOf(view()) * 2 + Number(detail())}
-            gamePoint={{ bone: bone(), ...selected(), view: view(), detail: detail() }} />
+            class={wide() ? "h-72 rounded-xl" : "h-56 rounded-xl"}
+            resetCamera={(detail() ? index() + 1 : 0) * views.length + views.indexOf(view())}
+            gamePoint={{ bone: bone(), points: points(), view: view(), detail: detail() }} />
           <View class="flex-row flex-wrap items-center gap-x-3 gap-y-1">
             <Text class="text-(length:--type-sm) font-semibold text-foreground">{t(view() === "live" ? "game-offsets-live" : "game-offsets-example")}</Text>
             <View class="flex-row items-center gap-1.5">

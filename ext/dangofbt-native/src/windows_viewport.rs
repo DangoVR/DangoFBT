@@ -173,7 +173,7 @@ impl Presenter {
                 scene.style(),
                 camera.position(),
             );
-            if let Some(marker) = scene.game_marker() {
+            for marker in scene.game_markers() {
                 self.buffers.game_marker(marker, camera, target);
             }
             let [x, _, z] = camera.follow_center();
