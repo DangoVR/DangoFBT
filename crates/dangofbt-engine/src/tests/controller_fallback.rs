@@ -694,6 +694,7 @@ fn wrist_coexistence_keeps_arm_fk_controller_rotation_and_independent_imu_fallba
     core.advance(ring.seal(ms(20)), &mut out);
 
     let meta_a = *out.fallback_metas.last().unwrap();
+    assert!(meta_a.game_wrists[0].is_none());
     assert_eq!(meta_a.left.availability, FallbackHandAvailability::Ready);
     assert!(
         meta_a.left.calibration_window.is_some(),
@@ -737,6 +738,9 @@ fn wrist_coexistence_keeps_arm_fk_controller_rotation_and_independent_imu_fallba
     core.advance(ring.seal(ms(80)), &mut out);
 
     let meta_b = *out.fallback_metas.last().unwrap();
+    let wrist = meta_b.game_wrists[0].unwrap();
+    assert_eq!(wrist.position, ctrl_pos_b);
+    assert_eq!(wrist.at, PoseTime(ms(30)));
     let fk_b = meta_b.fallback_hands[0].expect("pure-IMU FK left hand");
     assert_eq!(meta_b.left.source_epoch, meta_a.left.source_epoch);
     assert!(
@@ -758,6 +762,7 @@ fn wrist_coexistence_keeps_arm_fk_controller_rotation_and_independent_imu_fallba
     );
     core.advance(ring.seal(ms(100)), &mut out);
     let meta_occ = *out.fallback_metas.last().unwrap();
+    assert!(meta_occ.game_wrists[0].is_none());
     assert_eq!(meta_occ.left.availability, FallbackHandAvailability::Ready);
     assert_eq!(meta_occ.left.source_epoch, meta_a.left.source_epoch);
     let occluded = tracked_hand(&out);
@@ -773,6 +778,7 @@ fn wrist_coexistence_keeps_arm_fk_controller_rotation_and_independent_imu_fallba
         }),
     );
     core.advance(ring.seal(ms(125)), &mut out);
+    assert!(out.fallback_metas.last().unwrap().game_wrists[0].is_none());
     assert!(
         tracked_hand(&out).rotation.angle_between(fk_a.rotation) < 1e-3,
         "clearing occlusion must not restore the stale controller rotation"
@@ -787,6 +793,10 @@ fn wrist_coexistence_keeps_arm_fk_controller_rotation_and_independent_imu_fallba
     admit(&mut ring, 150, sample(l_hand_imu, 150, 0.85));
     core.advance(ring.seal(ms(160)), &mut out);
     assert!(tracked_hand(&out).rotation.angle_between(hand_a.rotation) < 1e-3);
+    let recovered = out.fallback_metas.last().unwrap().game_wrists[0].unwrap();
+    assert_eq!(recovered.position, ctrl_pos_a);
+    assert_eq!(recovered.source, wrist.source);
+    assert_eq!(recovered.at, PoseTime(ms(130)));
     let rotated = out.fallback_metas.last().unwrap().fallback_hands[0].unwrap();
     assert!((rotated.rotation.angle_between(fk_a.rotation) - 0.6).abs() < 1e-3);
 

@@ -131,6 +131,10 @@ impl UserProfile {
                 "gameOffsets".to_owned(),
                 Value::Object(object([
                     ("enabled", self.game_offsets.enabled.into()),
+                    (
+                        "armPercent",
+                        i32::from(self.game_offsets.arm_percent).into(),
+                    ),
                     ("points", Value::Object(points)),
                 ])),
             );
@@ -167,6 +171,12 @@ fn parse_game_offsets(mut fields: Object) -> Result<GameOffsets, ConfigError> {
         offsets.enabled = enabled
             .as_bool()
             .ok_or_else(|| ConfigError::schema("invalid game offsets switch"))?;
+    }
+    if let Some(percent) = fields.remove("armPercent") {
+        offsets.arm_percent = percent
+            .as_i32()
+            .and_then(|value| u8::try_from(value).ok())
+            .ok_or_else(|| ConfigError::schema("invalid arm percentage"))?;
     }
     let mut points = take_object(&mut fields, "points")?;
     for (bone, point) in GAME_OFFSET_BONES.into_iter().zip(&mut offsets.points) {

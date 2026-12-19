@@ -4,8 +4,8 @@ use dangofbt_domain::{
     ActiveStatus, Bone, CommandError, DriverSettingsPatch, FALLBACK_OBS_LOWER_ARM,
     FALLBACK_OBS_TORSO, FALLBACK_OBS_UPPER_ARM, FallbackArmAnchor, FallbackCalibrationWindow,
     FallbackChainTier, FallbackFrameMeta, FallbackHandAvailability, FallbackHandMeta,
-    FallbackReducedHandMeta, LiveChannel, MAX_FALLBACK_DEP_CHANNELS, MonoTime, ProfileEpoch,
-    TrackerKey, TrackerStatus, TransportOrigin,
+    FallbackReducedHandMeta, GameWrist, LiveChannel, MAX_FALLBACK_DEP_CHANNELS, MonoTime,
+    ProfileEpoch, TrackerKey, TrackerStatus, TransportOrigin,
 };
 use dangofbt_solver::{ResetLifecycle, SkeletonSolver};
 use dangofbt_state::hand_side_for_bone;
@@ -161,6 +161,11 @@ impl World {
             full_reset_generation: self.fallback.full_reset_generation,
             tracking_paused: self.paused,
             hand_coverage,
+            game_wrists: if self.paused || reset_running {
+                [None; 2]
+            } else {
+                std::array::from_fn(|side| self.game_wrist(at, side))
+            },
             left,
             right,
             fallback_hands: solver.last_fallback_hands(),
@@ -168,6 +173,37 @@ impl World {
             right_reduced,
             fallback_arms,
         }
+    }
+
+    fn game_wrist(&self, at: MonoTime, side: usize) -> Option<GameWrist> {
+        let source = self.trackers.hand_controller(side)?;
+        if !self.is_wrist_controller_usable(source) {
+            return None;
+        }
+        let input = self.inputs.get(&source)?;
+        let (pose_time, position) = input.position?;
+        if !super::step_mounting::fresh_position(input, at)
+            || !position.0.iter().all(|v| v.is_finite())
+            || self
+                .calibration
+                .last_full_reset
+                .is_some_and(|reset| pose_time.0 < reset)
+        {
+            return None;
+        }
+        if input
+            .bone_offsets
+            .get(&SIDE_CHAINS[side][2])
+            .is_some_and(|offset| *offset != [0.0; 3])
+            && !super::step_mounting::fresh_rotation(input, at)
+        {
+            return None;
+        }
+        Some(GameWrist {
+            position,
+            source,
+            at: pose_time,
+        })
     }
 
     fn classify_arm_slot(

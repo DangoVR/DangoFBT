@@ -13,6 +13,7 @@ fn game_offset_edits_after_checkpoint_replay_the_same_saves_and_receipts() {
             let mut ring = AdmissionRing::new(16, 4);
             let (epoch, mut offsets) = core.game_offsets();
             offsets.enabled = true;
+            offsets.arm_percent = 92;
             offsets.points[0].up.0 = 0.04;
             let edit = Command::SetGameOffsets { offsets, epoch };
             admit(&mut ring, 0, command(1, edit.clone()));
@@ -26,6 +27,7 @@ fn game_offset_edits_after_checkpoint_replay_the_same_saves_and_receipts() {
             let (mut restored, _) =
                 bincode::decode_from_slice::<TrackingCore, _>(&bytes, config).unwrap();
 
+            assert_eq!(restored.game_offsets().1, offsets);
             admit(&mut ring, 1, command(2, edit));
             let reset = Command::SetGameOffsets {
                 offsets: Default::default(),

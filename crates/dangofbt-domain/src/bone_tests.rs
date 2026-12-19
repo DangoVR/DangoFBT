@@ -228,6 +228,126 @@ fn binding_follows_upper_arm_twist_without_moving_the_elbow() {
     );
 }
 
+fn bent_arm(a: f32, b: f32) -> (BoneState, BoneState) {
+    let shoulder = Point::new(0.1, 1.3, -0.2);
+    let elbow = shoulder + Vector::new(0.0, -a, 0.0);
+    (
+        BoneState::new(shoulder, elbow, Rotation::IDENTITY),
+        BoneState::new(elbow, elbow + Vector::new(0.0, -b, 0.0), Rotation::IDENTITY),
+    )
+}
+
+#[test]
+fn game_arm_uses_physical_split_and_preserves_bend_side() {
+    for (a, b) in [(0.30, 0.26), (0.26, 0.30)] {
+        let (upper, lower) = bent_arm(a, b);
+        for (percent, distance) in [(80, 0.40), (120, 0.40), (95, 0.53199)] {
+            let wrist = upper.head + Vector::new(distance, 0.0, 0.0);
+            let arm = game_arm(&upper, &lower, Some(wrist), percent).unwrap();
+            let scale = f32::from(percent) / 100.0;
+            assert_eq!(arm.head, upper.head);
+            assert!(arm.tail.0[1] < arm.head.0[1]);
+            near(arm.length.0, a * scale);
+            near(arm.head.distance(arm.tail), a * scale);
+            near(arm.tail.distance(wrist), b * scale);
+        }
+    }
+}
+
+#[test]
+fn game_arm_swings_twisted_frames_before_the_unscaled_binding() {
+    let (mut upper, lower) = bent_arm(0.3, 0.26);
+    let twist = Rotation::from_axis_angle(Vector::Y, std::f32::consts::FRAC_PI_2);
+    upper.rotation = upper.geometric_orientation * twist;
+    upper.output_orientation = upper.rotation * Rotation::from_axis_angle(Vector::X, 0.4);
+    let binding = BindingOffset {
+        up: Metres(0.04),
+        forward: Metres(0.03),
+    };
+    let neutral = game_arm(&upper, &lower, None, 100).unwrap();
+    assert_eq!(neutral, upper);
+    assert_eq!(binding.position(&neutral), binding.position(&upper));
+
+    let wrist = upper.head + Vector::new(0.4, 0.0, 0.0);
+    let arm = game_arm(&upper, &lower, Some(wrist), 110).unwrap();
+    let [x, y, _] = (arm.tail - arm.head).0;
+    let swing = Rotation::from_axis_angle(Vector::Z, x.atan2(-y));
+    near(arm.rotation.angle_between(swing * upper.rotation), 0.0);
+    near(
+        arm.output_orientation
+            .angle_between(swing * upper.output_orientation),
+        0.0,
+    );
+    near(
+        arm.geometric_orientation
+            .rotate_vector(Vector::new(0.0, -0.33, 0.0))
+            .distance(arm.tail - arm.head),
+        0.0,
+    );
+    let expected = arm.tail + swing.rotate_vector(Vector::new(-0.03, 0.04, 0.0));
+    near(binding.position(&arm).distance(expected), 0.0);
+}
+
+#[test]
+fn game_arm_distinguishes_missing_ambiguous_and_out_of_reach() {
+    let (upper, lower) = bent_arm(0.30, 0.26);
+    let solve = |wrist| game_arm(&upper, &lower, wrist, 95);
+    assert_eq!(solve(None), Err(ArmReachError::MissingWrist));
+    for wrist in [
+        upper.head,
+        upper.tail,
+        upper.tail + Vector::new(0.00001, 0.0, 0.0),
+        Point::new(f32::NAN, 0.0, 0.0),
+    ] {
+        assert_eq!(solve(Some(wrist)), Err(ArmReachError::Ambiguous));
+    }
+    for (distance, expected) in [(0.55, 0.018), (0.01, 0.028)] {
+        let wrist = upper.head + Vector::new(distance, 0.0, 0.0);
+        let Err(ArmReachError::Unreachable { gap }) = solve(Some(wrist)) else {
+            panic!("expected an unreachable wrist at {distance} m");
+        };
+        near(gap.0, expected);
+    }
+}
+
+#[test]
+fn game_offsets_recorded_command_keeps_v2_layout_at_neutral() {
+    let config = bincode::config::standard();
+    let epoch = ProfileEpoch(1234);
+    for enabled in [false, true] {
+        let mut offsets = GameOffsets {
+            enabled,
+            ..GameOffsets::default()
+        };
+        offsets.points[7].up = Metres(-0.03);
+        let v2 = bincode::encode_to_vec((50_u32, enabled, offsets.points, epoch), config).unwrap();
+        for percent in [100, 80, 120] {
+            offsets.arm_percent = percent;
+            assert!(offsets.is_valid());
+            let command = Command::SetGameOffsets { offsets, epoch };
+            let bytes = bincode::encode_to_vec(command, config).unwrap();
+            if percent == 100 {
+                assert_eq!(bytes, v2);
+            }
+            let (decoded, used) = bincode::decode_from_slice(&bytes, config).unwrap();
+            let Command::SetGameOffsets {
+                offsets: actual,
+                epoch: actual_epoch,
+            } = decoded
+            else {
+                panic!("recording lost the game offsets command");
+            };
+            assert_eq!(actual, offsets);
+            assert_eq!(actual_epoch, epoch);
+            assert_eq!(used, bytes.len());
+        }
+        for percent in [79, 121] {
+            offsets.arm_percent = percent;
+            assert!(!offsets.is_valid());
+        }
+    }
+}
+
 #[test]
 fn foot_binding_starts_at_the_tail_and_ignores_mesh_alignment() {
     let foot = BoneState::new(

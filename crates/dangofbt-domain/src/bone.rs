@@ -621,22 +621,138 @@ pub const GAME_OFFSET_BONES: [Bone; 8] = [
     Bone::RightUpperArm,
 ];
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, bincode::Encode, bincode::Decode)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GameOffsets {
     pub enabled: bool,
+    pub arm_percent: u8,
     pub points: [BindingOffset; GAME_OFFSET_BONES.len()],
+}
+
+impl Default for GameOffsets {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            arm_percent: 100,
+            points: [BindingOffset::default(); GAME_OFFSET_BONES.len()],
+        }
+    }
 }
 
 impl GameOffsets {
     pub const LIMIT_CM: f32 = 10.0;
+    pub const MIN_ARM_PERCENT: u8 = 80;
+    pub const MAX_ARM_PERCENT: u8 = 120;
 
     #[must_use]
     pub fn is_valid(&self) -> bool {
         let limit = Self::LIMIT_CM / 100.0;
-        self.points
-            .iter()
-            .all(|p| p.up.0.abs() <= limit && p.forward.0.abs() <= limit)
+        (Self::MIN_ARM_PERCENT..=Self::MAX_ARM_PERCENT).contains(&self.arm_percent)
+            && self
+                .points
+                .iter()
+                .all(|p| p.up.0.abs() <= limit && p.forward.0.abs() <= limit)
     }
+}
+
+// V2 SetGameOffsets starts with a bool. Reserve tag 2 for a non-neutral scale
+// so old recordings still read the epoch immediately after the offsets.
+impl bincode::Encode for GameOffsets {
+    fn encode<E: bincode::enc::Encoder>(
+        &self,
+        encoder: &mut E,
+    ) -> Result<(), bincode::error::EncodeError> {
+        if self.arm_percent == 100 {
+            self.enabled.encode(encoder)?;
+        } else {
+            (2_u8, self.enabled, self.arm_percent).encode(encoder)?;
+        }
+        self.points.encode(encoder)
+    }
+}
+
+impl<C> bincode::Decode<C> for GameOffsets {
+    fn decode<D: bincode::de::Decoder<Context = C>>(
+        decoder: &mut D,
+    ) -> Result<Self, bincode::error::DecodeError> {
+        let (enabled, arm_percent) = match u8::decode(decoder)? {
+            0 => (false, 100),
+            1 => (true, 100),
+            2 => bincode::Decode::decode(decoder)?,
+            tag => return Err(bincode::error::DecodeError::InvalidBooleanValue(tag)),
+        };
+        Ok(Self {
+            enabled,
+            arm_percent,
+            points: bincode::Decode::decode(decoder)?,
+        })
+    }
+}
+
+bincode::impl_borrow_decode!(GameOffsets);
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ArmReachError {
+    MissingWrist,
+    Ambiguous,
+    Unreachable { gap: Metres },
+}
+
+/// Places the game elbow before binding offsets, keeping the shoulder and tracked wrist fixed.
+pub fn game_arm(
+    upper: &BoneState,
+    lower: &BoneState,
+    wrist: Option<Point<WorldSpace>>,
+    percent: u8,
+) -> Result<BoneState, ArmReachError> {
+    if percent == 100 {
+        return Ok(*upper);
+    }
+    let reach = wrist.ok_or(ArmReachError::MissingWrist)? - upper.head;
+    let distance = reach.length();
+    let scale = f32::from(percent) / 100.0;
+    let a = upper.length.0 * scale;
+    let b = lower.length.0 * scale;
+    if !distance.is_finite()
+        || distance <= 1e-6
+        || !a.is_finite()
+        || !b.is_finite()
+        || a <= 0.0
+        || b <= 0.0
+    {
+        return Err(ArmReachError::Ambiguous);
+    }
+
+    let outer = a + b;
+    let inner = (a - b).abs();
+    let gap = (distance - outer).max(inner - distance);
+    if gap > 0.0 {
+        return Err(ArmReachError::Unreachable { gap: Metres(gap) });
+    }
+
+    let axis = reach.scale(distance.recip());
+    let physical = upper.tail - upper.head;
+    let bend = axis.cross(physical).cross(axis);
+    // Sub-millimetre deviations on a straight arm cannot establish the bend side.
+    let radius = bend.length();
+    if !radius.is_finite() || radius < 0.001 {
+        return Err(ArmReachError::Ambiguous);
+    }
+
+    let along = ((a - b) * outer + distance * distance) / (2.0 * distance);
+    // Factored triangle altitude avoids cancellation near full extension.
+    let height =
+        ((outer - distance) * (outer + distance) * (distance - inner) * (distance + inner)).sqrt()
+            / (2.0 * distance);
+    let corrected = axis.scale(along) + bend.scale(height / radius);
+    let swing = Rotation::from_two_vectors(physical, corrected);
+    Ok(BoneState {
+        tail: upper.head + corrected,
+        length: Metres(a),
+        rotation: swing * upper.rotation,
+        geometric_orientation: swing * upper.geometric_orientation,
+        output_orientation: swing * upper.output_orientation,
+        ..*upper
+    })
 }
 
 /// Displacement from the solved tail along the segment's local +Y and -Z axes.

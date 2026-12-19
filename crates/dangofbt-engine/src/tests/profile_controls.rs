@@ -217,6 +217,84 @@ fn udp_position_shares_a_controller_wrist_but_never_displaces_another_glove() {
 }
 
 #[test]
+fn game_wrist_uses_one_local_offset_and_expires_despite_rotation_updates() {
+    let mut rig = Rig::new();
+    let hand = channel(1, 0);
+    rig.advance(
+        0,
+        [
+            open(hand, TransportOrigin::Driver),
+            driver_tracker(hand, "right-controller", Bone::RightHand),
+        ],
+    );
+    let overview = rig.core.project_overview();
+    let tracker = overview.trackers[0].key;
+    rig.edit(
+        2,
+        Command::SetTrackerBoneOffset {
+            tracker,
+            epoch: overview.profile_epoch,
+            bone: Bone::RightHand,
+            offset: [0.1, 0.0, 0.0],
+        },
+    );
+    let wrists = |out: Collect| out.fallback_metas.last().unwrap().game_wrists;
+    let point = Point::new(0.35, 1.25, -0.3);
+    let pose = |at| sample_pose(hand, at, None, Some(point));
+    assert!(wrists(rig.advance(4, [pose(4)]))[1].is_none());
+    let rotation = Rotation::from_two_vectors(Vector::X, Vector::Z);
+    let turn = |at| sample_pose(hand, at, Some(rotation), None);
+    let [left, right] = wrists(rig.advance(10, [turn(10)]));
+    assert!(left.is_none());
+    let wrist = right.unwrap();
+    assert_eq!(wrist.source, tracker);
+    assert_eq!(wrist.at, PoseTime(ms(4)));
+    assert!(wrist.position.distance(Point::new(0.35, 1.25, -0.2)) < 1e-5);
+
+    assert!(wrists(rig.advance(204, [turn(204)]))[1].is_some());
+    assert!(wrists(rig.advance(206, [turn(206)]))[1].is_none());
+    let recovered = wrists(rig.advance(210, [pose(210)]))[1].unwrap();
+    assert_eq!(recovered.at, PoseTime(ms(210)));
+    assert_eq!(recovered.position, wrist.position);
+    assert!(wrists(rig.advance(410, [pose(410)]))[1].is_none());
+    assert!(wrists(rig.advance(412, [turn(412)]))[1].is_some());
+    let pause = command(12, Command::SetPauseTracking(true));
+    assert!(wrists(rig.advance(420, [pause]))[1].is_none());
+}
+
+#[test]
+fn game_wrist_keeps_a_fresh_world_target_across_yaw_and_mounting() {
+    let mut rig = Rig::new();
+    let head = channel(1, 0);
+    let hand = channel(1, 1);
+    rig.advance(
+        0,
+        [
+            open(head, TransportOrigin::Driver),
+            driver_tracker(head, "HMD", Bone::Head),
+            driver_tracker(hand, "left-controller", Bone::LeftHand),
+            positioned(head, 0, 1.7, Rotation::IDENTITY),
+        ],
+    );
+    rig.advance(2, [command(1, Command::Reset(ResetKind::Full))]);
+    let point = Point::new(-0.35, 1.25, -0.3);
+    rig.advance(
+        4,
+        [sample_pose(hand, 4, Some(Rotation::IDENTITY), Some(point))],
+    );
+    for (at, kind) in [
+        (6, ResetKind::Yaw),
+        (8, ResetKind::MountingPose { parts: None }),
+    ] {
+        let out = rig.advance(at, [command(at, Command::Reset(kind))]);
+        assert!(reply(&out, at).is_ok());
+        let wrist = out.fallback_metas.last().unwrap().game_wrists[0].unwrap();
+        assert_eq!(wrist.position, point);
+        assert_eq!(wrist.at, PoseTime(ms(4)));
+    }
+}
+
+#[test]
 fn controller_ik_follows_arm_assignment_with_the_same_devices_connected() {
     let mut rig = Rig::new();
     let imu = channel(1, 0);
@@ -559,6 +637,7 @@ fn game_offsets_follow_the_wearer_and_reject_stale_or_invalid_edits() {
     let (epoch, mut offsets) = rig.core.game_offsets();
     let physical = rig.core.skeleton_proportions();
     offsets.enabled = true;
+    offsets.arm_percent = 112;
     offsets.points[3].up = Metres(0.1);
     offsets.points[4].forward = Metres(-0.1);
     let out = rig.edit(0, Command::SetGameOffsets { offsets, epoch });
@@ -566,9 +645,16 @@ fn game_offsets_follow_the_wearer_and_reject_stale_or_invalid_edits() {
     assert_eq!(rig.core.skeleton_proportions(), physical);
     assert_eq!(Rig::restart(&out).core.game_offsets(), (epoch, offsets));
 
-    for (at, value) in [(1, f32::NAN), (2, f32::INFINITY), (3, -0.101)] {
+    for (at, value, percent) in [
+        (1, f32::NAN, 112),
+        (2, f32::INFINITY, 112),
+        (3, -0.101, 112),
+        (4, 0.0, 79),
+        (5, 0.0, 121),
+    ] {
         let mut invalid = offsets;
         invalid.enabled = false;
+        invalid.arm_percent = percent;
         invalid.points[7].forward = Metres(value);
         let edit = Command::SetGameOffsets {
             offsets: invalid,
@@ -581,12 +667,12 @@ fn game_offsets_follow_the_wearer_and_reject_stale_or_invalid_edits() {
 
     rig.core
         .register_user_profile("other".into(), Default::default());
-    rig.edit(4, Command::SwitchUserProfile("other".into()));
+    rig.edit(6, Command::SwitchUserProfile("other".into()));
     let stale = Command::SetGameOffsets { offsets, epoch };
-    let out = rig.advance(5, [command(1, stale)]);
+    let out = rig.advance(7, [command(1, stale)]);
     assert_eq!(reply(&out, 1), Err(CommandError::StaleEpoch));
     assert_eq!(rig.core.game_offsets().1, Default::default());
-    rig.edit(6, Command::SwitchUserProfile("default".into()));
+    rig.edit(8, Command::SwitchUserProfile("default".into()));
     assert_eq!(rig.core.game_offsets().1, offsets);
 }
 

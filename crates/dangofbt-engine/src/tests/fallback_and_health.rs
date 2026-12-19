@@ -238,6 +238,9 @@ fn occluded_hand_controller_clears_solver_position_target_until_active_again() {
         }),
     );
     core.advance(ring.seal(ms(10)), &mut out);
+    let target = out.fallback_metas.last().unwrap().game_wrists[0].unwrap();
+    assert_eq!(target.position, forward_target);
+    assert_eq!(target.at, PoseTime(ms(0)));
     let reached_wrist = out.poses.last().unwrap().bones[Bone::LeftLowerArm.index()].tail;
     assert!(
         reached_wrist.distance(forward_target) < 0.02,

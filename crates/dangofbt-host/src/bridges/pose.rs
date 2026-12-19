@@ -252,13 +252,13 @@ impl PoseBridge {
         let game =
             matches!(self.protocol, OscBridgeMode::VrChat { .. }).then(|| engine.game_routing());
         // Stage quickly, then encode and send with no pin held by the adapter.
-        let Some(mut frame) = engine.with_latest_pose(|frame| {
-            frame
-                .filter(|frame| {
+        let Some((mut frame, wrists)) = engine.with_latest_pose_and_fallback(|entry| {
+            entry
+                .filter(|(frame, _)| {
                     (frame.sequence, game) != *last_pose
                         && frame.topology_revision == topology.topology_revision
                 })
-                .copied()
+                .map(|(frame, meta)| (*frame, meta.game_wrists))
         }) else {
             return Ok(());
         };
@@ -273,7 +273,12 @@ impl PoseBridge {
                     Some((trial, sample))
                 } else {
                     if let Some(game) = game {
-                        game.apply(&mut frame, &topology.active_routes, RoutingOutput::VrChat);
+                        game.apply(
+                            &mut frame,
+                            &topology.active_routes,
+                            RoutingOutput::VrChat,
+                            &wrists,
+                        );
                     }
                     encode_vrchat(
                         &frame,

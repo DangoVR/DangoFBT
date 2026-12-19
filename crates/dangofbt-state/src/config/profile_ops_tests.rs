@@ -75,6 +75,7 @@ fn duplicate_and_rename_preserve_contents_and_clean_up_old_files() {
     let mut active_user = initial.user().clone();
     active_user.user_height = 1.77;
     active_user.game_offsets.enabled = true;
+    active_user.game_offsets.arm_percent = 93;
     active_user.game_offsets.points[1].forward.0 = -0.025;
     store.duplicate_user_profile("copy", &active_user).unwrap();
     store

@@ -757,6 +757,7 @@ pub(crate) struct DriverPeer {
     session: Option<SessionId>,
     announced_enabled: Option<bool>,
     last_pose: (u64, crate::bridges::GameRouting),
+    arm_history: crate::bridges::ArmHistory,
     next_tracker_id: u16,
     trackers: HashMap<u16, DriverTrackerState>,
     tracker_by_hw: HashMap<Box<str>, u16>,
@@ -803,6 +804,7 @@ impl DriverPeer {
             session: None,
             announced_enabled: None,
             last_pose: Default::default(),
+            arm_history: Default::default(),
             next_tracker_id: 1,
             trackers: HashMap::new(),
             tracker_by_hw: HashMap::new(),
@@ -1614,12 +1616,18 @@ impl DriverPeer {
         }
 
         let game = engine.game_routing();
+        if routing_changed {
+            self.arm_history = Default::default();
+        }
         // Keep the pose pin short: copy out pose + fallback metadata atomically from the same slot.
         let latest = if tracker_output || ext_fallback {
             engine.with_latest_pose_and_fallback(|entry| {
                 let (pose, fallback) = entry?;
                 if (pose.sequence, game) == self.last_pose && !routing_changed {
                     return None;
+                }
+                if self.last_pose.1 != game {
+                    self.arm_history = Default::default();
                 }
                 self.last_pose = (pose.sequence, game);
                 let skeleton = if tracker_output { Some(*pose) } else { None };
@@ -1655,7 +1663,12 @@ impl DriverPeer {
 
         if let Some((pose_sequence, solved_at, mut pose, fallback)) = latest {
             if let (Some(frame), Some(routing)) = (&mut pose, &self.last_routing) {
-                game.apply(frame, &routing.route_masks, StateRoutingOutput::Driver);
+                game.apply_driver(
+                    frame,
+                    &routing.route_masks,
+                    &fallback,
+                    &mut self.arm_history,
+                );
             }
             let mut battery_updates = Vec::new();
             let mut models = None;

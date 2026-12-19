@@ -12,8 +12,8 @@ mod math;
 mod recording;
 
 pub use bone::{
-    BONE_COUNT, BindingOffset, Bone, BoneRegion, BoneSide, BoneState, GAME_OFFSET_BONES,
-    GameOffsets, SkeletonProportions,
+    ArmReachError, BONE_COUNT, BindingOffset, Bone, BoneRegion, BoneSide, BoneState,
+    GAME_OFFSET_BONES, GameOffsets, SkeletonProportions, game_arm,
 };
 pub use clock::{CaptureTime, JobId, MonoTime, PoseTime, ProfileEpoch, Revision, Stamp};
 pub use event::{
@@ -21,9 +21,9 @@ pub use event::{
     DongleHardwareMeta, DriverSettingsPatch, FALLBACK_OBS_HAND, FALLBACK_OBS_LOWER_ARM,
     FALLBACK_OBS_SHOULDER, FALLBACK_OBS_TORSO, FALLBACK_OBS_UPPER_ARM, FallbackArmAnchor,
     FallbackCalibrationWindow, FallbackChainTier, FallbackFrameMeta, FallbackHandAvailability,
-    FallbackHandMeta, FallbackReducedHandMeta, FusionBackend, FusionRestState, GlovePhase,
-    IngressEvent, MAX_FALLBACK_DEP_CHANNELS, PoseFrame, ROUTE_DRIVER, ROUTE_VMC, ROUTE_VRCHAT,
-    RawSample, ResetKind, RoutingOutput, StepMotion, TrackerCalibrationEvent,
+    FallbackHandMeta, FallbackReducedHandMeta, FusionBackend, FusionRestState, GameWrist,
+    GlovePhase, IngressEvent, MAX_FALLBACK_DEP_CHANNELS, PoseFrame, ROUTE_DRIVER, ROUTE_VMC,
+    ROUTE_VRCHAT, RawSample, ResetKind, RoutingOutput, StepMotion, TrackerCalibrationEvent,
     TrackerCalibrationKind, TrackerCalibrationOutcome, TrackerEventSource, TrackerFirmwareEvent,
     TrackerFirmwareEventKind, TrackerHardwareMeta, TrackerPowerPhase, TrackerRestDetail,
     TrackerRestState, TrackerStatus, TrackerUpdate, TransportOrigin,

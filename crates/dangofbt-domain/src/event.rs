@@ -681,7 +681,15 @@ pub struct FallbackReducedHandMeta {
     pub dependency_driver_overflow: bool,
 }
 
-/// Engine-side fallback state captured atomically alongside `PoseFrame`.
+/// Independent wrist observation in the same solve as the physical arm.
+#[derive(Debug, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
+pub struct GameWrist {
+    pub position: Point<WorldSpace>,
+    pub source: TrackerKey,
+    pub at: PoseTime,
+}
+
+/// Engine-side observations and fallback state captured atomically alongside `PoseFrame`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct FallbackFrameMeta {
     pub full_reset_generation: u64,
@@ -697,6 +705,8 @@ pub struct FallbackFrameMeta {
     pub right_reduced: FallbackReducedHandMeta,
     /// Independent un-leaded pure-IMU physical arm anchors `[Left, Right]` (zero main-IK velocities).
     pub fallback_arms: [Option<FallbackArmAnchor>; 2],
+    /// Tracked wrists `[Left, Right]`, never inferred from the fallback arms.
+    pub game_wrists: [Option<GameWrist>; 2],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, bincode::Encode, bincode::Decode)]

@@ -35,6 +35,7 @@ bincode::impl_borrow_decode!(SettingsProfile);
 // The v2 profile has four fields. Keep offset metadata in the wire map only: replay
 // needs it to distinguish an unchanged edit from one that schedules a save.
 const GAME_ENABLED: &str = "gameOffsets.enabled";
+const GAME_ARM_PERCENT: &str = "gameOffsets.armPercent";
 
 impl Encode for UserProfile {
     fn encode<E: Encoder>(&self, encoder: &mut E) -> Result<(), EncodeError> {
@@ -43,7 +44,13 @@ impl Encode for UserProfile {
         if self.game_offsets == GameOffsets::default() {
             self.proportions.encode(encoder)?;
         } else {
-            (self.proportions.len() + 1 + 2 * GAME_OFFSET_BONES.len()).encode(encoder)?;
+            if !self.game_offsets.is_valid() {
+                return Err(EncodeError::Other("invalid game offsets"));
+            }
+            let arm_percent = self.game_offsets.arm_percent;
+            let write_arm = arm_percent != GameOffsets::default().arm_percent;
+            let metadata = 1 + 2 * GAME_OFFSET_BONES.len() + usize::from(write_arm);
+            (self.proportions.len() + metadata).encode(encoder)?;
             for entry in &self.proportions {
                 entry.encode(encoder)?;
             }
@@ -53,6 +60,9 @@ impl Encode for UserProfile {
                 0.0
             };
             (GAME_ENABLED, enabled).encode(encoder)?;
+            if write_arm {
+                (GAME_ARM_PERCENT, f32::from(arm_percent)).encode(encoder)?;
+            }
             for (bone, offset) in GAME_OFFSET_BONES.into_iter().zip(self.game_offsets.points) {
                 let name = bone_name(bone);
                 (format!("gameOffsets.{name}.up"), offset.up.0).encode(encoder)?;
@@ -69,8 +79,14 @@ impl<Context> Decode<Context> for UserProfile {
         let user_height = f32::decode(decoder)?;
         let mut proportions = BTreeMap::<String, f32>::decode(decoder)?;
         let mut game_offsets = GameOffsets::default();
+        let invalid = || DecodeError::Other("invalid recorded game offsets");
+        if let Some(percent) = proportions.remove(GAME_ARM_PERCENT) {
+            if percent.fract() != 0.0 {
+                return Err(invalid());
+            }
+            game_offsets.arm_percent = percent as u8;
+        }
         if let Some(enabled) = proportions.remove(GAME_ENABLED) {
-            let invalid = || DecodeError::Other("invalid recorded game offsets");
             game_offsets.enabled = match enabled {
                 0.0 => false,
                 1.0 => true,
@@ -85,9 +101,9 @@ impl<Context> Decode<Context> for UserProfile {
                     .remove(&format!("gameOffsets.{name}.forward"))
                     .ok_or_else(invalid)?;
             }
-            if !game_offsets.is_valid() {
-                return Err(invalid());
-            }
+        }
+        if !game_offsets.is_valid() {
+            return Err(invalid());
         }
         Ok(Self {
             version,

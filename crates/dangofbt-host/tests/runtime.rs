@@ -1081,7 +1081,8 @@ fn game_offsets_follow_driver_and_vrchat_routes() {
     let settings = SettingsProfile::from_json(&format!(
         r#"{{
             "boneRoutingConfig":{{"automatic":false,"manualRoutes":{{
-                "LEFT_UPPER_LEG":["DRIVER"],"LEFT_FOOT":["DRIVER","VRC_OSC"]
+                "LEFT_UPPER_LEG":["DRIVER"],"LEFT_FOOT":["DRIVER","VRC_OSC"],
+                "LEFT_UPPER_ARM":["DRIVER","VRC_OSC"]
             }}}},
             "vrcOscConfig":{{"enabled":true,"useManualNetwork":true,"portIn":{},"portOut":{}}}
         }}"#,
@@ -1098,6 +1099,7 @@ fn game_offsets_follow_driver_and_vrchat_routes() {
             Default::default(),
         ))
         .unwrap();
+    let wrist_input = input.local_addr().unwrap();
     drop(input);
     let server = RunningServer::start(HostOptions {
         enable_desktop_ipc: true,
@@ -1213,6 +1215,58 @@ fn game_offsets_follow_driver_and_vrchat_routes() {
     route(RoutingOutput::Driver, false);
     check(knee, Some(moved));
     assert_eq!(engine.persistent_snapshot().user().game_offsets, offsets);
+
+    let arm = pose.bones[Bone::LeftUpperArm.index()];
+    let forearm = pose.bones[Bone::LeftLowerArm.index()];
+    let wrist = arm.head + Vector::new(-0.16, -0.2, -0.27);
+    let [x, y, z] = wrist.0;
+    let mut packet = Vec::new();
+    osc::encode(
+        &OscPacket::Message(OscMessage {
+            address: "/tracking/vrsystem/leftwrist/pose".into(),
+            args: [x, y, -z, 0.0, 0.0, 0.0].map(OscArg::Float).into(),
+        }),
+        &mut packet,
+    )
+    .unwrap();
+    offsets.arm_percent = 110;
+    apply(Command::SetGameOffsets { offsets, epoch });
+    let elbow = eventually("scaled elbow in the driver skeleton", || {
+        osc.send_to(&packet, wrist_input).unwrap();
+        solarxr::decode_driver_messages(&read_bundle(&mut driver))
+            .unwrap()
+            .into_iter()
+            .find_map(|m| {
+                let solarxr::DecodedDriverMessage::SkeletonUpdate { bones, .. } = m.message else {
+                    return None;
+                };
+                let upper = bones.iter().find(|b| b.bone == Bone::LeftUpperArm)?;
+                let [x, y, z] = upper.tail?;
+                let elbow = Point::new(x, y, z);
+                let [x, y, z] = upper.head?;
+                let shoulder = Point::new(x, y, z);
+                ((elbow.distance(shoulder) - 1.1 * arm.length.0).abs() < 1e-5).then_some(elbow)
+            })
+    });
+    assert!((elbow.distance(wrist) - 1.1 * forearm.length.0).abs() < 1e-5);
+    let [x, y, z] = elbow.0;
+    eventually("same elbow in VRChat slot 7", || {
+        osc.send_to(&packet, wrist_input).unwrap();
+        let n = osc.recv(&mut buf).ok()?;
+        let OscPacket::Bundle(bundle) = osc::decode(&buf[..n]).unwrap() else {
+            return None;
+        };
+        bundle.contents.iter().any(|p| matches!(p, OscPacket::Message(m)
+            if m.address == "/tracking/trackers/7/position" &&
+                matches!(m.args.as_slice(), [OscArg::Float(a), OscArg::Float(b), OscArg::Float(c)]
+                    if (a - x).abs() < 1e-5 && (b - y).abs() < 1e-5 && (c + z).abs() < 1e-5)
+        )).then_some(())
+    });
+    engine.with_latest_pose(|p| {
+        let physical = &p.unwrap().bones[Bone::LeftUpperArm.index()];
+        assert_eq!(physical.length, arm.length);
+        assert!(physical.tail.distance(elbow) > 0.01);
+    });
     drop(driver);
     server.shutdown().unwrap();
 }
