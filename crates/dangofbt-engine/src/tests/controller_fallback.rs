@@ -594,7 +594,7 @@ fn controller_glove_uses_wrist_then_forearm_and_withdraws_only_unanchored_segmen
 }
 
 #[test]
-fn wrist_coexistence_keeps_controller_ik_and_independent_imu_fallback() {
+fn wrist_coexistence_keeps_arm_fk_controller_rotation_and_independent_imu_fallback() {
     let mut core = engine();
     let mut out = Collect::default();
     let mut ring = AdmissionRing::new(64, 16);
@@ -694,7 +694,6 @@ fn wrist_coexistence_keeps_controller_ik_and_independent_imu_fallback() {
     core.advance(ring.seal(ms(20)), &mut out);
 
     let meta_a = *out.fallback_metas.last().unwrap();
-    let pose_a = *out.poses.last().unwrap();
     assert_eq!(meta_a.left.availability, FallbackHandAvailability::Ready);
     assert!(
         meta_a.left.calibration_window.is_some(),
@@ -708,15 +707,17 @@ fn wrist_coexistence_keeps_controller_ik_and_independent_imu_fallback() {
         "fallback dependencies must never include coexisting wrist controller"
     );
     let fk_a = meta_a.fallback_hands[0].expect("pure-IMU FK left hand");
-    let main_wrist_a = pose_a.bones[Bone::LeftLowerArm.index()].tail;
-    assert!(
-        main_wrist_a.distance(ctrl_pos_a) < 0.05,
-        "healthy controller must drive main wrist IK (dist={})",
-        main_wrist_a.distance(ctrl_pos_a)
-    );
+    let [x, y, z] = meta_a.fallback_arms[0].unwrap().elbow_pos;
+    let elbow = Point::new(x, y, z);
+    let tracked_hand = |out: &Collect| {
+        let bones = &out.poses.last().unwrap().bones;
+        assert!(bones[Bone::LeftUpperArm.index()].tail.distance(elbow) < 1e-4);
+        assert!(bones[Bone::LeftLowerArm.index()].tail.distance(fk_a.head) < 1e-4);
+        bones[Bone::LeftHand.index()]
+    };
+    let hand_a = tracked_hand(&out);
 
-    // Move controller far away while HMD and IMUs stay fixed:
-    // main wrist follows controller, while FK fallback hand & source_epoch stay invariant!
+    let ctrl_rot_b = Rotation::from_euler_yxz(0.0, 0.3, 0.0);
     let ctrl_pos_b = Point::new(-0.40, 1.52, -0.28);
     admit(
         &mut ring,
@@ -729,14 +730,13 @@ fn wrist_coexistence_keeps_controller_ik_and_independent_imu_fallback() {
     admit(
         &mut ring,
         30,
-        sample_pose(l_ctrl, 30, Some(Rotation::IDENTITY), Some(ctrl_pos_b)),
+        sample_pose(l_ctrl, 30, Some(ctrl_rot_b), Some(ctrl_pos_b)),
     );
     core.advance(ring.seal(ms(30)), &mut out);
     core.advance(ring.seal(ms(55)), &mut out);
     core.advance(ring.seal(ms(80)), &mut out);
 
     let meta_b = *out.fallback_metas.last().unwrap();
-    let pose_b = *out.poses.last().unwrap();
     let fk_b = meta_b.fallback_hands[0].expect("pure-IMU FK left hand");
     assert_eq!(meta_b.left.source_epoch, meta_a.left.source_epoch);
     assert!(
@@ -744,15 +744,10 @@ fn wrist_coexistence_keeps_controller_ik_and_independent_imu_fallback() {
         "fallback FK hand must stay invariant when controller moves (delta={})",
         fk_b.tail.distance(fk_a.tail)
     );
-    let main_wrist_b = pose_b.bones[Bone::LeftLowerArm.index()].tail;
-    assert!(
-        main_wrist_b.distance(ctrl_pos_b) < 0.05,
-        "main wrist must follow moved controller (wrist={main_wrist_b:?}, target={ctrl_pos_b:?}, dist={})",
-        main_wrist_b.distance(ctrl_pos_b)
-    );
+    assert!(fk_b.rotation.angle_between(fk_a.rotation) < 1e-3);
+    let hand_b = tracked_hand(&out);
+    assert!(hand_b.rotation.angle_between(ctrl_rot_b.into_space()) < 1e-3);
 
-    // Occlude controller: main wrist falls back to IMU FK without stale IK target;
-    // source_epoch and FK hand remain unchanged.
     admit(
         &mut ring,
         90,
@@ -763,18 +758,12 @@ fn wrist_coexistence_keeps_controller_ik_and_independent_imu_fallback() {
     );
     core.advance(ring.seal(ms(100)), &mut out);
     let meta_occ = *out.fallback_metas.last().unwrap();
-    let pose_occ = *out.poses.last().unwrap();
     assert_eq!(meta_occ.left.availability, FallbackHandAvailability::Ready);
     assert_eq!(meta_occ.left.source_epoch, meta_a.left.source_epoch);
-    assert!(
-        pose_occ.bones[Bone::LeftHand.index()]
-            .tail
-            .distance(fk_a.tail)
-            < 1e-2,
-        "occluded controller must switch main hand cleanly to IMU FK"
-    );
+    let occluded = tracked_hand(&out);
+    assert!(occluded.tail.distance(fk_a.tail) < 1e-2);
+    assert!(occluded.rotation.angle_between(fk_a.rotation) < 1e-3);
 
-    // Clearing occlusion BEFORE a fresh pose arrives must NOT reuse pre-occlusion ctrl_pos_b!
     admit(
         &mut ring,
         110,
@@ -784,13 +773,9 @@ fn wrist_coexistence_keeps_controller_ik_and_independent_imu_fallback() {
         }),
     );
     core.advance(ring.seal(ms(125)), &mut out);
-    let pose_unocc_no_sample = *out.poses.last().unwrap();
     assert!(
-        pose_unocc_no_sample.bones[Bone::LeftLowerArm.index()]
-            .tail
-            .distance(ctrl_pos_b)
-            > 0.15,
-        "un-occluding without a fresh pose must not reuse pre-occlusion controller target"
+        tracked_hand(&out).rotation.angle_between(fk_a.rotation) < 1e-3,
+        "clearing occlusion must not restore the stale controller rotation"
     );
 
     admit(
@@ -801,8 +786,7 @@ fn wrist_coexistence_keeps_controller_ik_and_independent_imu_fallback() {
     core.advance(ring.seal(ms(140)), &mut out);
     admit(&mut ring, 150, sample(l_hand_imu, 150, 0.85));
     core.advance(ring.seal(ms(160)), &mut out);
-    let wrist = out.poses.last().unwrap().bones[Bone::LeftLowerArm.index()].tail;
-    assert!(wrist.distance(ctrl_pos_a) < 0.05);
+    assert!(tracked_hand(&out).rotation.angle_between(hand_a.rotation) < 1e-3);
     let rotated = out.fallback_metas.last().unwrap().fallback_hands[0].unwrap();
     assert!((rotated.rotation.angle_between(fk_a.rotation) - 0.6).abs() < 1e-3);
 
@@ -820,6 +804,9 @@ fn wrist_coexistence_keeps_controller_ik_and_independent_imu_fallback() {
     assert_eq!(lost.left.source_epoch, meta_a.left.source_epoch);
     let fallback = lost.fallback_hands[0].unwrap();
     assert!(fallback.rotation.angle_between(rotated.rotation) < 1e-3);
+
+    core.advance(ring.seal(ms(350)), &mut out);
+    assert!(tracked_hand(&out).rotation.angle_between(rotated.rotation) < 1e-3);
 }
 
 fn sample_head(ring: &mut AdmissionRing, at: u64) {

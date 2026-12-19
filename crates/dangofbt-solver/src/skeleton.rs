@@ -1994,15 +1994,56 @@ mod tests {
     }
 
     #[test]
-    fn forearm_only_imu_pronation_does_not_rotate_ik_elbow_in_step() {
+    fn upper_arm_tracker_overrides_only_its_own_controller_position_until_removed() {
+        let mut s = solver();
+        let dt = Duration::from_millis(10);
+        s.set_position(Bone::Head, Point::new(0.0, 1.65, 0.0));
+        s.set_rotation(Bone::LeftUpperArm, pose_time(0), Orientation::IDENTITY);
+        let grip = Orientation::from_axis_angle(Vector::X, 0.65);
+        for (side, hand, x) in [(0, Bone::LeftHand, -0.32), (1, Bone::RightHand, 0.32)] {
+            s.set_hand_controller_active(side, true);
+            s.set_rotation(hand, pose_time(0), grip);
+            s.set_position(hand, Point::new(x, 1.22, -0.25));
+        }
+        let pose = s.step(pose_time(0), dt);
+        let elbow = pose[Bone::LeftUpperArm.index()].tail;
+        let right_wrist = pose[Bone::RightLowerArm.index()].tail;
+
+        let left = Point::new(-0.18, 1.36, -0.42);
+        let right = Point::new(0.18, 1.36, -0.42);
+        s.set_position_at(Bone::LeftHand, pose_time(10), left);
+        s.set_position_at(Bone::RightHand, pose_time(10), right);
+        let pose = s.step(pose_time(10), dt);
+        assert!(pose[Bone::LeftUpperArm.index()].tail.distance(elbow) < 1e-5);
+        let forearm = pose[Bone::LeftLowerArm.index()];
+        assert!(forearm.rotation.angle_between(grip) < 1e-4);
+        assert!(forearm.tail.distance(left) > 0.1);
+        assert!(right_wrist.distance(pose[Bone::RightLowerArm.index()].tail) > 0.1);
+        assert!(pose[Bone::RightLowerArm.index()].tail.distance(right) < 0.05);
+
+        s.set_rotation(Bone::LeftUpperArm, pose_time(20), grip);
+        let pose = s.step(pose_time(20), dt);
+        assert!(pose[Bone::LeftUpperArm.index()].tail.distance(elbow) > 0.05);
+        assert!(pose[Bone::LeftLowerArm.index()].tail.distance(left) > 0.1);
+
+        s.clear_input(Bone::LeftUpperArm);
+        let pose = s.step(pose_time(30), dt);
+        assert!(pose[Bone::LeftLowerArm.index()].tail.distance(left) < 0.05);
+    }
+
+    #[test]
+    fn forearm_only_imu_pronation_preserves_fk_elbow_despite_controller_position() {
         let solve_with_roll = |roll_deg: f32| {
             let mut solver = solver();
             solver.set_position(Bone::Head, Point::new(0.0, 1.6, 0.0));
             let base = Orientation::from_axis_angle(Vector::X, 45.0_f32.to_radians());
             let roll = LocalRotation::from_axis_angle(Vector::Y, roll_deg.to_radians());
             solver.set_rotation(Bone::LeftLowerArm, pose_time(0), base * roll);
+            let dt = Duration::from_millis(2);
+            let wrist = solver.step(pose_time(0), dt)[Bone::LeftLowerArm.index()].tail;
             solver.set_position(Bone::LeftHand, Point::new(-0.18, 1.15, -0.25));
-            let pose = solver.step(pose_time(0), Duration::from_millis(2));
+            let pose = solver.step(pose_time(2), dt);
+            assert!(pose[Bone::LeftLowerArm.index()].tail.distance(wrist) < 1e-5);
             (
                 pose[Bone::LeftUpperArm.index()].tail,
                 pose[Bone::LeftLowerArm.index()].rotation,
@@ -2607,7 +2648,7 @@ mod tests {
     }
 
     #[test]
-    fn dual_lane_wrist_keeps_fallback_fk_invariant_to_controller_ik() {
+    fn dual_lane_wrist_keeps_tracked_arm_fk_and_isolates_controller_rotation() {
         for prediction_strength in [0.0_f32, 0.25_f32] {
             let mut s = solver();
             s.options.prediction_strength = prediction_strength;
@@ -2630,37 +2671,32 @@ mod tests {
             let baseline_fb = s.last_fallback_hands()[0].expect("fallback left hand");
             assert!(baseline_main.tail.distance(baseline_fb.tail) < 1e-4);
 
-            // Activate 6DoF controller far away: main wrist follows controller IK,
-            // while fallback FK wrist remains completely unchanged.
             s.set_hand_controller_active(0, true);
             let ctrl_pos = Point::new(-0.35, 1.35, -0.42);
-            let ctrl_rot = Orientation::from_axis_angle(Vector::Y, 1.1);
+            let ctrl_rot = Orientation::from_axis_angle(Vector::X, 0.75);
             s.set_position_at(Bone::LeftHand, t1, ctrl_pos);
             s.set_rotation(Bone::LeftHand, t1, ctrl_rot);
             let with_ctrl_main = s.step(t1, Duration::from_millis(10))[Bone::LeftHand.index()];
             let with_ctrl_fb = s.last_fallback_hands()[0].expect("fallback left hand");
             assert!(
-                with_ctrl_main.tail.distance(baseline_fb.tail) > 0.10,
-                "main wrist should move toward controller IK target (pred={prediction_strength})"
+                with_ctrl_main.head.distance(baseline_main.head) < 1e-5,
+                "controller position moved the tracked wrist (pred={prediction_strength})"
             );
+            assert!(with_ctrl_main.rotation.angle_between(ctrl_rot) < 1e-4);
             assert!(
                 with_ctrl_fb.tail.distance(baseline_fb.tail) < 1e-5,
-                "fallback FK wrist must be invariant to controller IK (pred={prediction_strength})"
+                "controller changed fallback FK (pred={prediction_strength})"
             );
             assert!(
                 with_ctrl_fb.rotation.angle_between(baseline_fb.rotation) < 1e-5,
                 "fallback FK rotation must be invariant to controller rotation"
             );
 
-            // Deactivate controller (occluded/lost): main wrist snaps cleanly back to IMU FK
-            // with zero lingering controller IK target.
             s.set_hand_controller_active(0, false);
             s.set_hand_imu_rotation(0, t2, imu_rot);
             let after_loss_main = s.step(t2, Duration::from_millis(10))[Bone::LeftHand.index()];
-            assert!(
-                after_loss_main.tail.distance(baseline_fb.tail) < 1e-4,
-                "after controller loss, main wrist must return to IMU FK without stale IK target"
-            );
+            assert!(after_loss_main.rotation.angle_between(imu_rot) < 1e-4);
+            assert!(after_loss_main.tail.distance(baseline_fb.tail) < 1e-4);
         }
     }
 
