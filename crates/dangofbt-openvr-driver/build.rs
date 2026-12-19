@@ -18,6 +18,8 @@ fn main() {
     if target_env == "msvc" {
         if std::env::var("PROFILE").as_deref() == Ok("release") {
             println!("cargo:rustc-link-arg-cdylib=/Brepro");
+            // MSVC embeds a checkout-dependent suffix in anonymous-namespace RTTI.
+            build.flag("/GR-");
         }
         build
             .include("../../third_party/openvr/headers")
