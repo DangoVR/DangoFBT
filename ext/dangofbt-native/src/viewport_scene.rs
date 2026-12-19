@@ -3,8 +3,8 @@ use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use dangofbt_domain::{
-    BONE_COUNT, Bone, BoneRegion, BoneSpace, BoneState, Point, Rotation, SensorSpace,
-    SkeletonProportions, TrackerKey, Vector, WorldSpace,
+    BONE_COUNT, Bone, BoneRegion, BoneState, Point, Rotation, SensorSpace, SkeletonProportions,
+    TrackerKey, Vector, WorldSpace,
 };
 use dangofbt_host::{EngineHandle, TelemetrySample, TelemetryTopic};
 use dangofbt_state::TrackerSummary;
@@ -374,7 +374,7 @@ impl Scene {
             &mut self.imu_cursor,
             &mut self.imu_batch,
         );
-        if let Some(sample) = self.imu_batch.iter().rev().find_map(|s| ring_imu(row, s)) {
+        if let Some(sample) = self.imu_batch.iter().rev().find_map(ring_imu) {
             changed |= self.stage_imu(sample);
         }
         changed
@@ -392,46 +392,32 @@ impl Scene {
     }
 }
 
-fn case_rotation(
-    row: Option<&TrackerSummary>,
-    adjusted: Option<[f32; 4]>,
-    raw_deg: Option<[f32; 3]>,
-) -> Option<[f32; 4]> {
-    let mounting = row.and_then(|r| r.mounting);
-    if let (Some(basis), Some(q)) = (mounting.and_then(|m| m.sensor_to_bone), adjusted) {
-        let bone = Rotation::<BoneSpace, WorldSpace>::try_from_xyzw(q).ok()?;
-        return Some((bone * basis).xyzw());
-    }
-    // Unassigned trackers already publish the sensor quaternion. Before full reset a
-    // manual mounting can affect the bone even though its complete basis is unknown.
-    if row.is_some() && mounting.is_none() {
-        adjusted.or_else(|| raw_deg.map(xyzw))
-    } else {
-        raw_deg.map(xyzw).or(adjusted)
-    }
-}
-
 fn overview_imu(row: &TrackerSummary) -> Option<ImuSample> {
-    let adjusted = row.rotation_xyzw.or_else(|| row.rotation_deg.map(xyzw));
+    // A full reset can turn body heading by 180° without moving the sensor.
+    let rotation_xyzw = if row.mounting.is_some() {
+        xyzw(row.raw_rotation_deg?)
+    } else {
+        row.rotation_xyzw
+            .or_else(|| row.rotation_deg.or(row.raw_rotation_deg).map(xyzw))?
+    };
     Some(ImuSample {
-        rotation_xyzw: case_rotation(Some(row), adjusted, row.raw_rotation_deg)?,
+        rotation_xyzw,
         accel_mps2: row.accel_mps2.unwrap_or([0.0; 3]),
         mag_ut: row.mag_ut,
     })
 }
 
-fn ring_imu(row: Option<&TrackerSummary>, sample: &TelemetrySample) -> Option<ImuSample> {
+fn ring_imu(sample: &TelemetrySample) -> Option<ImuSample> {
     let TelemetrySample::Imu {
         accel,
-        raw_rotation_deg,
-        adjusted_rotation_deg,
+        raw_rotation_deg: Some(raw),
         ..
     } = sample
     else {
         return None;
     };
     Some(ImuSample {
-        rotation_xyzw: case_rotation(row, adjusted_rotation_deg.map(xyzw), *raw_rotation_deg)?,
+        rotation_xyzw: xyzw(*raw),
         accel_mps2: *accel,
         mag_ut: None,
     })
@@ -1012,77 +998,82 @@ mod tests {
     }
 
     #[test]
-    fn detail_case_follows_the_sensor_through_assignment_and_full_reset() {
-        use dangofbt_domain::{HardwareTrackerId, Revision, TrackerIdentity};
+    fn full_reset_does_not_turn_a_stationary_case_in_tracker_details() {
+        use dangofbt_domain::{
+            ActiveStatus, HardwareTrackerId, MonoTime, RawRotation, ResetKind, Revision,
+            TrackerIdentity, TrackerStatus,
+        };
+        use dangofbt_solver::{ResetTracker, ResetsManager, TrackerCalibration};
         use dangofbt_state::{MountingProjection, TrackerRegistry};
 
         let mut registry = TrackerRegistry::default();
         let key = registry.register(
-            TrackerIdentity::Persistent(HardwareTrackerId::Udp {
-                device_mac_or_host: "imu".into(),
-                sensor_index: 0,
+            TrackerIdentity::Persistent(HardwareTrackerId::HidRadioV3 {
+                hardware_id: [1; 8],
             }),
             Revision(1),
         );
         let mut row = registry.remove(key).unwrap();
-        let raw = [0.0, 0.0, 90.0];
-        row.raw_rotation_deg = Some(raw);
-        let quaternion = xyzw(raw).map(|v| -v);
-        row.rotation_xyzw = Some(quaternion);
-        let unassigned = overview_imu(&row).unwrap();
-        assert_eq!(unassigned.rotation_xyzw, quaternion);
-        assert_case_axes(unassigned, [-1., 0., 0.], [0., 0., 1.]);
+        for (angles, top, face) in [
+            ([0., 0., 180.], [0., -1., 0.], [0., 0., 1.]),
+            ([0., 180., 0.], [0., 1., 0.], [0., 0., -1.]),
+            ([-90., 0., 0.], [0., 0., -1.], [0., 1., 0.]),
+            ([90., 0., 0.], [0., 0., 1.], [0., -1., 0.]),
+        ] {
+            row.assigned_bone = None;
+            row.mounting = None;
+            row.raw_rotation_deg = Some(angles);
+            row.rotation_xyzw = Some(xyzw(angles));
+            assert_case_axes(overview_imu(&row).unwrap(), top, face);
 
-        row.assigned_bone = Some(Bone::LeftLowerLeg);
-        row.mounting = Some(MountingProjection {
-            yaw_deg: None,
-            yaw_offset_deg: 0.0,
-            sensor_to_bone: None,
-        });
-        row.rotation_xyzw = Some(xyzw([90., 0., 0.]));
-        assert_case_axes(overview_imu(&row).unwrap(), [-1., 0., 0.], [0., 0., 1.]);
+            row.assigned_bone = Some(Bone::Hip);
+            row.mounting = Some(MountingProjection {
+                yaw_deg: None,
+                yaw_offset_deg: 0.,
+                sensor_to_bone: None,
+            });
+            assert_case_axes(overview_imu(&row).unwrap(), top, face);
+            let mut tracker = ResetTracker {
+                tracker_id: Some(1),
+                bone: row.assigned_bone,
+                raw: RawRotation::from_wire_xyzw(xyzw(angles)),
+                position: None,
+                status: TrackerStatus::Active(ActiveStatus::Ok),
+                calibration: TrackerCalibration::default(),
+                manual_mounting: Rotation::IDENTITY,
+                is_hmd: false,
+                yaw_smoothing: None,
+                mounting_applied: false,
+            };
+            ResetsManager::default().apply(
+                MonoTime::from_elapsed(Duration::ZERO),
+                &ResetKind::Full,
+                std::slice::from_mut(&mut tracker),
+            );
+            let cal = tracker.calibration;
+            let body = cal.calibrated(tracker.raw, 0.);
+            assert!(body.angle_between(Rotation::IDENTITY) < 1e-5);
+            row.rotation_xyzw = Some(body.xyzw());
+            row.mounting.as_mut().unwrap().sensor_to_bone =
+                Some(cal.bone_to_sensor_basis().inverse().into_space());
+            assert_case_axes(overview_imu(&row).unwrap(), top, face);
+        }
+    }
 
-        row.mounting.as_mut().unwrap().sensor_to_bone =
-            Some(Rotation::try_from_xyzw([0., 0., 1., 0.]).unwrap());
-        row.accel_mps2 = Some([1., 2., 3.]);
-        row.mag_ut = Some([4., 5., 6.]);
-        let mounted = overview_imu(&row).unwrap();
-        assert_eq!(Some(mounted.accel_mps2), row.accel_mps2);
-        assert_eq!(mounted.mag_ut, row.mag_ut);
-        assert_case_axes(mounted, [0., 0., -1.], [0., -1., 0.]);
-        row.rotation_xyzw = None;
-        row.rotation_deg = Some([0., 90., 0.]);
-        assert_case_axes(overview_imu(&row).unwrap(), [0., -1., 0.], [1., 0., 0.]);
-
-        row.rotation_deg = None;
-        row.raw_rotation_deg = None;
-        assert!(overview_imu(&row).is_none());
+    #[test]
+    fn detail_telemetry_uses_raw_attitude_and_skips_acceleration_only_packets() {
         let ring = |raw_rotation_deg| TelemetrySample::Imu {
             t_ms: 0.0,
             accel: [0.; 3],
-            euler_deg: [0., 90., 0.],
+            euler_deg: [0.; 3],
             raw_accel: None,
             linear_accel: None,
             raw_rotation_deg,
-            adjusted_rotation_deg: Some([0., 90., 0.]),
+            adjusted_rotation_deg: raw_rotation_deg.map(|_| [0.; 3]),
         };
-        let sample = |raw| ring_imu(Some(&row), &ring(raw)).unwrap();
-        assert_case_axes(sample(Some(raw)), [0., -1., 0.], [1., 0., 0.]);
-        assert_case_axes(sample(None), [0., -1., 0.], [1., 0., 0.]);
-        assert_case_axes(
-            ring_imu(None, &ring(Some(raw))).unwrap(),
-            [-1., 0., 0.],
-            [0., 0., 1.],
-        );
-        let mut accel_only = ring(None);
-        if let TelemetrySample::Imu {
-            adjusted_rotation_deg,
-            ..
-        } = &mut accel_only
-        {
-            *adjusted_rotation_deg = None;
-        }
-        assert!(ring_imu(Some(&row), &accel_only).is_none());
+        let sample = ring_imu(&ring(Some([0., 0., 180.]))).unwrap();
+        assert_case_axes(sample, [0., -1., 0.], [0., 0., 1.]);
+        assert!(ring_imu(&ring(None)).is_none());
     }
 
     #[test]
