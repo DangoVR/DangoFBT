@@ -217,6 +217,35 @@ fn udp_position_shares_a_controller_wrist_but_never_displaces_another_glove() {
 }
 
 #[test]
+fn controller_ik_follows_arm_assignment_with_the_same_devices_connected() {
+    let mut rig = Rig::new();
+    let imu = channel(1, 0);
+    let hand = channel(2, 0);
+    let target = Point::new(-0.20, 1.35, -0.45);
+    rig.advance(
+        0,
+        [
+            open(imu, TransportOrigin::Udp),
+            registered(imu, udp_sensor(0), None),
+            sample(imu, 0, 0.0),
+            open(hand, TransportOrigin::Driver),
+            driver_tracker(hand, "left-controller", Bone::LeftHand),
+            sample_pose(hand, 0, None, Some(target)),
+        ],
+    );
+    let overview = rig.core.project_overview();
+    let assign = |bone| Command::AssignTracker {
+        tracker: overview.trackers[0].key,
+        epoch: overview.profile_epoch,
+        bone,
+    };
+    let wrist = |out: Collect| out.poses.last().unwrap().bones[Bone::LeftLowerArm.index()].tail;
+    assert!(wrist(rig.edit(10, assign(Some(Bone::RightUpperArm)))).distance(target) < 0.02);
+    assert!(wrist(rig.edit(20, assign(Some(Bone::LeftUpperArm)))).distance(target) > 0.25);
+    assert!(wrist(rig.edit(30, assign(None))).distance(target) < 0.02);
+}
+
+#[test]
 fn physical_shin_routes_a_foot_to_the_highest_priority_connected_output() {
     let mut rig = Rig::new();
     let hid = channel(1, 0);
