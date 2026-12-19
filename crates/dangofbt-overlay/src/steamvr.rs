@@ -1,4 +1,4 @@
-use openvr_overlay::{Config, DashboardConfig, Geometry, InputConfig, Overlay};
+use openvr_overlay::{Application, Config, DashboardConfig, Geometry, InputConfig, Overlay};
 
 use crate::Placement;
 
@@ -34,10 +34,11 @@ pub(super) fn resources() -> Result<std::path::PathBuf, String> {
 }
 
 pub(super) fn connect(
+    application: Application,
     centered: bool,
     placement: Placement,
     dashboard: bool,
-) -> Result<Overlay, String> {
+) -> Result<Option<Overlay>, String> {
     let resources = resources()?;
     let manifest = resources.join("dashboard.vrmanifest");
     let icon = resources.join("dango-dashboard.png");
@@ -65,7 +66,13 @@ pub(super) fn connect(
             haptic: Some(c"/actions/guided/out/haptic"),
         }),
     };
-    Overlay::connect(config, geometry(centered, placement), placement.pinned)
+    let geometry = geometry(centered, placement);
+    match application {
+        Application::Background => {
+            Overlay::connect_as(application, config, geometry, placement.pinned)
+        }
+        Application::Overlay => Overlay::connect(config, geometry, placement.pinned).map(Some),
+    }
 }
 
 #[cfg(test)]

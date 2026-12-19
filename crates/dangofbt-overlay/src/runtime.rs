@@ -4,6 +4,8 @@
 use std::ffi::OsString;
 #[cfg(any(windows, target_os = "linux"))]
 use std::io::{self, BufReader, IsTerminal, Write};
+#[cfg(any(windows, target_os = "linux"))]
+use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
 #[cfg(any(windows, target_os = "linux"))]
@@ -121,18 +123,43 @@ pub(super) fn controls_changed(old: &Update, new: &Update) -> bool {
 }
 
 #[cfg(any(windows, target_os = "linux"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Exit {
+    Finished,
+    SteamVrQuit,
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn live_update(quit_requested: bool, latest: Option<&Update>) -> ControlFlow<Exit, &Update> {
+    match (quit_requested, latest) {
+        (true, _) => ControlFlow::Break(Exit::SteamVrQuit),
+        (false, None) => ControlFlow::Break(Exit::Finished),
+        (false, Some(update)) => ControlFlow::Continue(update),
+    }
+}
+
+#[cfg(any(windows, target_os = "linux"))]
 fn present(
     mut update: Update,
     live: Option<feed::Subscription>,
     centered: bool,
     desktop_pid: Option<u32>,
-) -> Result<(), String> {
+) -> Result<Exit, String> {
     let mut desktop = desktop_pid.map(Desktop::new).transpose()?;
-    let mut overlay = steamvr::connect(
+    let application = if live.is_some() {
+        openvr_overlay::Application::Background
+    } else {
+        openvr_overlay::Application::Overlay
+    };
+    let Some(mut overlay) = steamvr::connect(
+        application,
         centered || update.panel.surface == Surface::Centered,
         update.panel.placement,
         desktop.is_some(),
-    )?;
+    )?
+    else {
+        return Ok(Exit::SteamVrQuit);
+    };
     let mut view: Option<panel::PanelView> = None;
     let mut presentation = Presentation::default();
     let mut unavailable = !overlay.has_input();
@@ -150,13 +177,16 @@ fn present(
     let mut animate = autoplay;
     let mut displayed = None;
     let mut focus_cancel_sent = false;
-    while !overlay.quit_requested() {
+    loop {
+        let quit_requested = overlay.quit_requested();
         let now = Instant::now();
         if let Some(feed) = &live {
             let next = {
                 let slot = feed.lock().expect("overlay input lock");
-                let Some(value) = slot.as_ref().and_then(|f| f.latest(now)) else {
-                    break;
+                let latest = slot.as_ref().and_then(|f| f.latest(now));
+                let value = match live_update(quit_requested, latest) {
+                    ControlFlow::Break(exit) => return Ok(exit),
+                    ControlFlow::Continue(value) => value,
                 };
                 (value.revision != update.revision).then(|| value.clone())
             };
@@ -181,7 +211,7 @@ fn present(
                 update = next;
                 focus_cancel_sent = false;
             }
-        } else if now.duration_since(started) >= Duration::from_secs(timeout) {
+        } else if quit_requested || now.duration_since(started) >= Duration::from_secs(timeout) {
             break;
         }
         let panel = &update.panel;
@@ -344,12 +374,12 @@ fn present(
             .map_or(until, |next| next.min(until));
         std::thread::park_timeout(wake.saturating_duration_since(Instant::now()));
     }
-    Ok(())
+    Ok(Exit::Finished)
 }
 
 /// Runs the overlay child with the arguments following `--overlay`.
 #[cfg(any(windows, target_os = "linux"))]
-pub fn run(args: &[OsString]) -> Result<(), String> {
+pub fn run(args: &[OsString]) -> Result<Exit, String> {
     let centered = args.first().is_some_and(|arg| arg == "--centered");
     let desktop_pid = match args {
         [mode, flag, pid] if mode == "--dashboard" && flag == "--desktop-pid" => Some(
@@ -381,7 +411,8 @@ pub fn run(args: &[OsString]) -> Result<(), String> {
     match args {
         [mode, path, rest @ ..] if mode == "--preview" => {
             let panel = example(rest)?;
-            panel::PanelView::open(&panel.locale)?.preview(&panel, path.as_ref())
+            panel::PanelView::open(&panel.locale)?.preview(&panel, path.as_ref())?;
+            Ok(Exit::Finished)
         }
         [mode, rest @ ..] if mode == "--show" => {
             let update = Update {
@@ -401,9 +432,9 @@ pub fn run(args: &[OsString]) -> Result<(), String> {
                 .and_then(|f| f.latest(Instant::now()))
                 .cloned();
             if let Some(update) = first {
-                present(update, Some(feed), centered, desktop_pid)?;
+                return present(update, Some(feed), centered, desktop_pid);
             }
-            Ok(())
+            Ok(Exit::Finished)
         }
         _ => Err(
             "usage: DangoFBT --overlay --dashboard --desktop-pid PID | DangoFBT --overlay [--centered] [--preview FILE.png | --show] [TITLE DETAIL]"
@@ -415,6 +446,27 @@ pub fn run(args: &[OsString]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn only_steamvr_quit_stops_reconnection_even_if_the_feed_also_ended() {
+        let update = Update {
+            attempt: 1,
+            revision: 1,
+            panel: Panel::default(),
+        };
+        assert_eq!(live_update(false, None), ControlFlow::Break(Exit::Finished));
+        assert_eq!(
+            live_update(false, Some(&update)),
+            ControlFlow::Continue(&update)
+        );
+        for latest in [None, Some(&update)] {
+            assert_eq!(
+                live_update(true, latest),
+                ControlFlow::Break(Exit::SteamVrQuit)
+            );
+        }
+    }
 
     #[test]
     fn floating_window_survives_dashboard_close_and_runs_alongside_the_guide() {

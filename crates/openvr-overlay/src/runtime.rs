@@ -19,7 +19,15 @@ pub use d3d11::create_d3d11_device;
 use dashboard::Dashboard;
 use input::{Input, TrackedPose};
 
-const VR_APPLICATION_OVERLAY: i32 = 2;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub enum Application {
+    Overlay = 2,
+    /// Attach without starting SteamVR or keeping it running.
+    Background = 3,
+}
+
+const VR_INIT_SHUTTING_DOWN: i32 = 119;
 const VR_EVENT_QUIT: u32 = 700;
 const HMD: u32 = 0;
 const STANDING: i32 = 1;
@@ -187,9 +195,35 @@ fn clear_submission<T>(submitted: &mut Option<T>, clear: impl FnOnce() -> i32) {
     }
 }
 
+fn init_error(error: i32) -> String {
+    format!("OpenVR VR_InitInternal failed (EVRInitError {error})")
+}
+
+fn initialize(application: Application, init: Init) -> Result<bool, String> {
+    let mut error = 0;
+    // SAFETY: The caller owns the OpenVR client and supplies writable error storage.
+    unsafe { init(&mut error, application as i32) };
+    match error {
+        0 => Ok(true),
+        VR_INIT_SHUTTING_DOWN => Ok(false),
+        _ => Err(init_error(error)),
+    }
+}
+
 impl Overlay {
     /// Owns the process-wide OpenVR client until drop.
     pub fn connect(config: Config<'_>, geometry: Geometry, pinned: bool) -> Result<Self, String> {
+        Self::connect_as(Application::Overlay, config, geometry, pinned)?
+            .ok_or_else(|| init_error(VR_INIT_SHUTTING_DOWN))
+    }
+
+    /// Returns `None` only when SteamVR reports that it is shutting down.
+    pub fn connect_as(
+        application: Application,
+        config: Config<'_>,
+        geometry: Geometry,
+        pinned: bool,
+    ) -> Result<Option<Self>, String> {
         let [width, height] = config.pixels;
         let bytes = width
             .checked_mul(height)
@@ -230,13 +264,8 @@ impl Overlay {
                     .map_err(|e| e.to_string())?,
             )
         };
-        let mut error = 0;
-        // SAFETY: This process owns the OpenVR client and supplies writable error storage.
-        unsafe { init(&mut error, VR_APPLICATION_OVERLAY) };
-        if error != 0 {
-            return Err(format!(
-                "OpenVR VR_InitInternal failed (EVRInitError {error})"
-            ));
+        if !initialize(application, init)? {
+            return Ok(None);
         }
         let session = Session {
             _library: library,
@@ -308,7 +337,7 @@ impl Overlay {
                 .inspect_err(|error| eprintln!("OpenVR dashboard unavailable: {error}"))
                 .ok();
         }
-        Ok(overlay)
+        Ok(Some(overlay))
     }
 
     pub fn place(&mut self, geometry: Geometry, pinned: bool) -> Result<(), String> {
@@ -601,6 +630,27 @@ impl Drop for Overlay {
 mod tests {
     use super::*;
     use std::rc::Rc;
+
+    #[test]
+    fn background_init_distinguishes_shutdown_from_an_absent_server() {
+        unsafe extern "C" fn shutting_down(error: *mut i32, application: i32) -> u32 {
+            // SAFETY: initialize supplies a writable error slot.
+            unsafe { *error = if application == 3 { 119 } else { 0 } };
+            0
+        }
+        unsafe extern "C" fn no_server(error: *mut i32, _: i32) -> u32 {
+            // SAFETY: initialize supplies a writable error slot.
+            unsafe { *error = 121 };
+            0
+        }
+
+        assert_eq!(
+            initialize(Application::Background, shutting_down),
+            Ok(false)
+        );
+        assert_eq!(initialize(Application::Overlay, shutting_down), Ok(true));
+        assert!(initialize(Application::Background, no_server).is_err());
+    }
 
     #[test]
     fn failed_clear_retains_the_texture_only_until_the_next_success() {

@@ -17,11 +17,15 @@ pub(super) fn run_if_requested() {
     if args.next().as_deref() != Some(std::ffi::OsStr::new(PROCESS_ARG)) {
         return;
     }
-    if let Err(err) = dangofbt_overlay::run(&args.collect::<Vec<_>>()) {
-        eprintln!("SteamVR guidance: {err}");
-        std::process::exit(1);
-    }
-    std::process::exit(0);
+    let code = match dangofbt_overlay::run(&args.collect::<Vec<_>>()) {
+        Ok(dangofbt_overlay::Exit::Finished) => 0,
+        Ok(dangofbt_overlay::Exit::SteamVrQuit) => dangofbt_overlay::STEAMVR_QUIT_EXIT_CODE,
+        Err(err) => {
+            eprintln!("SteamVR guidance: {err}");
+            1
+        }
+    };
+    std::process::exit(code);
 }
 
 const RESULT_DWELL: std::time::Duration = std::time::Duration::from_secs(20);

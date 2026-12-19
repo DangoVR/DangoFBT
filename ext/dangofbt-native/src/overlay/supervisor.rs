@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use dangofbt_host::steamvr_status::steamvr_process_pid;
 use dangofbt_host::{EngineHandle, LogLevel, RunningServer};
-use dangofbt_overlay::{ClientEvent, EXPIRES, HEARTBEAT};
+use dangofbt_overlay::{ClientEvent, EXPIRES, HEARTBEAT, STEAMVR_QUIT_EXIT_CODE};
 #[cfg(windows)]
 use windows::Win32::{
     Foundation::HANDLE,
@@ -87,10 +87,52 @@ impl Drop for Supervisor {
     }
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum SteamSession {
     Process(u32),
     Driver,
+}
+
+enum Runtime {
+    Offline,
+    Active(SteamSession),
+    Quitting(SteamSession),
+}
+
+impl Runtime {
+    fn observe(&mut self, current: Option<SteamSession>) -> bool {
+        let previous = match *self {
+            Self::Offline => None,
+            Self::Active(session) | Self::Quitting(session) => Some(session),
+        };
+        if current == previous {
+            return false;
+        }
+        *self = current.map_or(Self::Offline, Self::Active);
+        true
+    }
+
+    fn can_launch(&self, needed: bool) -> bool {
+        needed && matches!(self, Self::Active(_))
+    }
+
+    fn park_until_needed(&mut self) -> bool {
+        if matches!(self, Self::Quitting(_)) {
+            // Flatpak must observe the driver disconnect even while the guide is idle.
+            return false;
+        }
+        *self = Self::Offline;
+        true
+    }
+
+    fn stop_helper(&mut self, child: &mut Option<OverlayProcess>) {
+        if let Some(mut process) = child.take()
+            && process.shutdown().and_then(|status| status.code()) == Some(STEAMVR_QUIT_EXIT_CODE)
+            && let Self::Active(session) = *self
+        {
+            *self = Self::Quitting(session);
+        }
+    }
 }
 
 fn overlay_command(exe: &Path, dashboard: bool) -> Command {
@@ -130,7 +172,7 @@ fn supervise(
     let mut child: Option<OverlayProcess> = None;
     let mut message = Message::default();
     let sandboxed = cfg!(target_os = "linux") && std::env::var_os("FLATPAK_ID").is_some();
-    let mut session = None;
+    let mut runtime = Runtime::Offline;
     let mut probe_at = Instant::now();
     let mut retry_at = None;
     let mut send_at = probe_at;
@@ -138,23 +180,26 @@ fn supervise(
     let mut last = None;
     while !stop.load(Ordering::Acquire) {
         let mut changed = false;
+        let mut restart = false;
         for next in updates.try_iter() {
-            if next.dashboard != preferences.dashboard {
-                child = None;
-                last = None;
-                message = Message::default();
-                retry_at = None;
-            }
+            restart |= next.dashboard != preferences.dashboard;
             app.set_features(next.dashboard, next.guide);
             preferences = next;
             changed = true;
         }
-        let guide_closed = !preferences.dashboard && child.is_some() && app.standby();
-        if guide_closed || !app.needs_helper(engine) {
-            child = None;
-            session = None;
+        let guide_closed = !restart && !preferences.dashboard && child.is_some() && app.standby();
+        let needed = !guide_closed && app.needs_helper(engine);
+        if restart || !needed && child.is_some() {
+            runtime.stop_helper(&mut child);
             last = None;
             message = Message::default();
+            retry_at = None;
+            if matches!(runtime, Runtime::Quitting(_)) {
+                app.disconnect();
+            }
+        }
+        if !needed && runtime.park_until_needed() {
+            retry_at = None;
             if !stop.load(Ordering::Acquire) {
                 thread::park();
             }
@@ -172,17 +217,16 @@ fn supervise(
             } else {
                 steamvr_process_pid().map(SteamSession::Process)
             };
-            if current != session {
+            if runtime.observe(current) {
                 app.disconnect();
                 child = None;
                 last = None;
                 message = Message::default();
-                session = current;
                 retry_at = None;
             }
             probe_at = now + PROCESS_CHECK;
         }
-        if session.is_none() {
+        if !runtime.can_launch(needed) {
             thread::park_timeout(probe_at.saturating_duration_since(Instant::now()));
             continue;
         }
@@ -257,16 +301,21 @@ fn supervise(
             Ok(())
         })();
         if let Err(err) = result {
-            engine.push_log(
-                LogLevel::Warn,
-                "overlay",
-                format!("SteamVR overlay disconnected: {err}"),
-            );
-            app.helper_lost();
-            let failed_at = Instant::now();
-            retry_at = Some(retry_deadline(retry_at, failed_at, child.is_some()));
-            probe_at = failed_at;
-            child = None;
+            let had_child = child.is_some();
+            runtime.stop_helper(&mut child);
+            probe_at = Instant::now();
+            if matches!(runtime, Runtime::Quitting(_)) {
+                app.disconnect();
+                retry_at = None;
+            } else {
+                engine.push_log(
+                    LogLevel::Warn,
+                    "overlay",
+                    format!("SteamVR overlay disconnected: {err}"),
+                );
+                app.helper_lost();
+                retry_at = Some(retry_deadline(retry_at, probe_at, had_child));
+            }
             last = None;
             message = Message::default();
             continue;
@@ -443,15 +492,21 @@ impl OverlayProcess {
             thread::sleep(Duration::from_millis(10));
         }
     }
+
+    fn shutdown(&mut self) -> Option<ExitStatus> {
+        drop(self.child.stdin.take()?);
+        let grace = Duration::from_millis(200);
+        if let Ok(Some(status)) = self.wait_for_exit(grace) {
+            return Some(status);
+        }
+        self.child.kill().ok()?;
+        self.wait_for_exit(grace).ok().flatten()
+    }
 }
 
 impl Drop for OverlayProcess {
     fn drop(&mut self) {
-        drop(self.child.stdin.take());
-        let grace = Duration::from_millis(200);
-        if !matches!(self.wait_for_exit(grace), Ok(Some(_))) && self.child.kill().is_ok() {
-            let _ = self.wait_for_exit(grace);
-        }
+        let _ = self.shutdown();
     }
 }
 
@@ -459,6 +514,61 @@ impl Drop for OverlayProcess {
 mod tests {
     use super::*;
     use dangofbt_overlay::Prompt;
+
+    #[test]
+    fn steamvr_quit_blocks_relaunch_until_a_new_session() {
+        const EXIT: &str = "DANGOFBT_TEST_OVERLAY_EXIT";
+        if let Ok(code) = std::env::var(EXIT) {
+            std::process::exit(code.parse().unwrap());
+        }
+        let exit = |runtime: &mut Runtime, code: i32| {
+            let mut command = Command::new(std::env::current_exe().unwrap());
+            command
+                .args([
+                    "--exact",
+                    "overlay::supervisor::tests::steamvr_quit_blocks_relaunch_until_a_new_session",
+                ])
+                .env(EXIT, code.to_string());
+            let mut process = OverlayProcess::spawn(command).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while process.receive(|_| {}).is_ok() {
+                assert!(Instant::now() < deadline, "helper did not exit");
+                thread::sleep(Duration::from_millis(10));
+            }
+            runtime.stop_helper(&mut Some(process));
+        };
+
+        let mut runtime = Runtime::Offline;
+        for session in [SteamSession::Process(10), SteamSession::Driver] {
+            runtime.observe(Some(session));
+            assert!(runtime.can_launch(true));
+            for code in [0, 42] {
+                exit(&mut runtime, code);
+                assert!(runtime.can_launch(true));
+            }
+            exit(&mut runtime, STEAMVR_QUIT_EXIT_CODE);
+            for needed in [true, true, false, true] {
+                runtime.stop_helper(&mut None);
+                if !needed {
+                    assert!(!runtime.park_until_needed());
+                }
+                runtime.observe(Some(session));
+                assert!(!runtime.can_launch(needed));
+            }
+            match session {
+                SteamSession::Process(_) => {
+                    runtime.observe(Some(SteamSession::Process(11)));
+                }
+                SteamSession::Driver => {
+                    runtime.observe(None);
+                    assert!(!runtime.can_launch(true));
+                    runtime.observe(Some(SteamSession::Driver));
+                }
+            }
+            assert!(!runtime.can_launch(false));
+            assert!(runtime.can_launch(true));
+        }
+    }
 
     #[test]
     fn isolated_exit_restarts_immediately_but_crash_loops_and_spawn_errors_wait() {

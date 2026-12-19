@@ -18,7 +18,9 @@ mod runtime;
 mod steamvr;
 
 #[cfg(all(feature = "panel", any(windows, target_os = "linux")))]
-pub use runtime::run;
+pub use runtime::{Exit, run};
+
+pub const STEAMVR_QUIT_EXIT_CODE: i32 = 119;
 
 pub const HEARTBEAT: Duration = Duration::from_millis(300);
 pub const EXPIRES: Duration = Duration::from_millis(1500);
