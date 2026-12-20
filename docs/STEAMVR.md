@@ -188,14 +188,21 @@ If a game binds a tracker to the wrong spot, open **Settings → Bone Routing �
 
 The adjustments leave your body measurements, physical skeleton, VMC output and motion recordings at their original positions.
 
-### Adjust arm and leg proportions
+### Adjust game proportions
 
-Turn on **Game proportions** and turn off **Binding point offsets** to compare the pink game skeleton with your physical pose. The switches keep your values. With both on, DangoFBT places the elbow or knee first, then moves the tracker along the adjusted segment’s local axes.
+In VRChat’s **Height** mode, turn on **Game proportions** and turn off **Binding point offsets**. Compare the pink game skeleton with your physical pose. Start with small changes and check **Live** before you save.
 
-- **Leg proportions**: Try **Knee raised**. Set **Knee height** to +3 cm to shorten the thigh by 3 cm and lengthen the shin by 3 cm. The hip and ankle stay fixed. This differs from moving just the knee tracker.
-- **Arm proportions**: In VRChat’s **Height** mode, adjust **Total arm length** if the avatar's reach differs from yours. At 100% the total length matches yours. Increase **Elbow position** to transfer length from the upper arm to the forearm after scaling. Compare **Bent arms**, **Reach** and **Live**. The shoulder and tracked wrist stay fixed.
+- **Leg proportions**. Adjust **Total leg length** (90–110%). Longer legs shorten the torso by the same amount when standing. Try **Knee raised**. Setting **Knee height** to +3 cm then moves 3 cm from the thigh to the shin without changing the total.
+- **Torso proportions**. Increase **Chest length** to move length from the waist to the chest. **Hip width** changes the spacing between the tops of the legs. **Shoulder width** moves the starting points of the arms.
+- **Arm proportions**. Adjust **Total arm length** if the avatar’s reach differs from yours. Increase **Elbow position** to move length from the upper arm to the forearm. Compare **Bent arms** and **Reach**. If the tracked wrist is missing, out of reach or the bend direction is unclear, that elbow stays at its physical position.
 
-Check the status for each side. If the wrist is missing, the bend direction is unclear or the target is out of reach, that joint keeps its physical pose. Any enabled binding offset still applies. Resetting arm or leg proportions leaves your eight binding offsets intact. The settings apply to both sides and stay with your user profile when you change avatars.
+Try a squat, a step and a kneeling pose. A raised leg follows the new proportions. DangoFBT prioritizes a planted foot or a supporting knee and reduces the adjustment if the contacts conflict. Turn **Binding point offsets** back on to move each tracker relative to its adjusted segment. Resetting proportions leaves those offsets intact.
+
+### Save proportions for a VRChat avatar
+
+Enable **Receive avatar information** under **Settings → VRChat OSC**. When DangoFBT recognizes the avatar, choose **Save for this avatar** to keep a separate set of proportions. This works even if you send trackers through SteamVR. The switches and all eight binding offsets remain shared across avatars in your user profile.
+
+Save before switching avatars. Switching discards the live draft and loads the new avatar’s proportions, or your general proportions if there is no match. **Use general proportions** removes the current avatar’s saved set. Recalibrate in VRChat after changing the output.
 
 ## Using VRChat OSC with SteamVR
 
