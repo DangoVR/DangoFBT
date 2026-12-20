@@ -81,6 +81,33 @@ fn game_support_fades_for_a_lift_and_for_a_slide_but_not_a_pivot() {
 }
 
 #[test]
+fn game_support_keeps_planted_feet_through_head_bob_and_sway_until_a_slide() {
+    let height = SkeletonProportions::DEFAULT.eye_height().0;
+    let mut solver = tracked_pose(height, 0.0, 0.0, [0.0; 3]);
+    solve(&mut solver);
+    let standing = height - sole(&solver, Bone::LeftFoot);
+    let dt = Duration::from_millis(10);
+    for tick in 1..=200 {
+        let wave = (tick as f32 * 0.52).sin();
+        let (x, y) = match tick {
+            1..=30 => (0.0, 0.0),
+            31..=90 => (0.0, 0.005 + 0.003 * wave),
+            91..=150 => (0.008 * wave, 0.0),
+            _ => (0.002 * (tick - 150) as f32, 0.0),
+        };
+        solver.set_position(Bone::Head, Point::new(x, standing + y, 0.0));
+        solver.step(PoseTime(MonoTime::from_elapsed(dt * tick)), dt);
+        for support in solver.game_support() {
+            if (31..=150).contains(&tick) {
+                assert!(support.foot > 0.95, "tick {tick}: {support:?}");
+            } else if tick >= 180 {
+                assert!(support.foot < 0.05, "tick {tick}: {support:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn game_support_counts_a_tracked_toe_beyond_the_sole() {
     let mut solver = tracked_pose(
         SkeletonProportions::DEFAULT_HEIGHT.0 + 0.03,
