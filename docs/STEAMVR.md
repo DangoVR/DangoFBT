@@ -181,7 +181,7 @@ If a game binds a tracker to the wrong spot, open **Settings → Bone Routing �
 
 1. Click a ring or solid dot to select the body part and side. The larger ring marks your selection. The preview includes all eight points, even those without a route. If two points overlap, drag to rotate the skeleton or use the buttons above it. Turn on **Close-up** to isolate one point.
 2. Move the solid preview dot relative to the hollow original point. Turn off **Link both sides** to adjust one side. Both axes turn with the segment. For example, positive **Up / down** at the knee moves the point toward the hip, even when you raise your thigh. On a foot, the starting point is the end of the foot segment, not the ankle.
-3. Select **Apply offsets** to save all edits for this user profile. Turn on **Use saved offsets** to send them. Switch it off to compare with the original positions without losing your settings.
+3. Turn on **Use game offsets** to try changes in the game as you drag. Switch it off to compare with the original positions. **Save offsets** keeps the values for this user profile. **Cancel** or leaving the editor discards unsaved changes. You can switch back to the game or close the SteamVR dashboard without leaving the editor.
 4. Recalibrate full-body tracking in the game after changing the output positions. Keep the same settings while playing.
 
 The adjustments leave your body measurements, physical skeleton, VMC output and motion recordings at their original positions.
@@ -192,13 +192,13 @@ If an avatar's reach differs from yours, select **Height** in VRChat. In DangoFB
 
 Compare **Bent arms** and **Reach**, then switch to **Live**. DangoFBT moves each elbow while keeping the shoulder and tracked wrist fixed. It applies the elbow offset afterward. If the wrist is missing, the bend direction is unclear, or the arm cannot reach, that side uses only the elbow offset. Check the status for each side.
 
-Select **Apply offsets** and turn on **Use saved offsets**. Recalibrate in VRChat before you compare hand contact and elbow positions. **Reset to 100%** keeps all eight point offsets.
+With **Use game offsets** on, both elbows update as you adjust the percentage. Select **Save offsets** and recalibrate in VRChat before you compare hand contact and elbow positions. **Reset to 100%** keeps all eight point offsets.
 
 ## Using VRChat OSC with SteamVR
 
-Leave **Receive avatar information** on and **OSC trackers** off in **Settings → VRChat OSC** to use SteamVR trackers and see VRChat's avatar ID and eye height. Enable OSC in VRChat's Action Menu. If the avatar was already loaded, its ID may not appear until VRChat sends another change event.
+Leave **Receive avatar information** on and **OSC trackers** off in **Settings → VRChat OSC** to use SteamVR trackers and see VRChat's avatar ID and eye height. Enable OSC in VRChat's Action Menu. In Automatic mode, DangoFBT also asks the selected VRChat client for the current avatar ID if it missed the change event. If the client doesn't provide it, switch avatars to send a new event.
 
-Leave **Network mode** on **Automatic** to share VRChat with other OSC apps. DangoFBT asks the OS for a free UDP input port and advertises it through [OSCQuery](https://docs.vrchat.com/docs/oscquery). The status panel shows the current port. VRChat usually listens on `9000`. DangoFBT sends to the port VRChat advertises.
+Leave **Network mode** on **Automatic** to share VRChat with other OSC apps. DangoFBT asks the OS for a free UDP input port and advertises it through [OSCQuery](https://docs.vrchat.com/docs/oscquery). Check the input port in the status panel. The number in the `DangoFBT-…` service name is the HTTP discovery port, not the UDP input port. VRChat usually listens on `9000`. DangoFBT sends to the port VRChat advertises.
 
 If you configured VRChat or a router to send to a fixed port, choose **Manual** under **Advanced**. Set **Port In** to the destination of those messages and **Port Out** to VRChat's listening port. The manual defaults are `9001` and `9000` respectively. Switching to Automatic keeps these values for the next time you choose Manual.
 
