@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use dangofbt_domain::{
     ActiveStatus, Bone, BoneSpace, CaptureTime, ChannelIndex, DongleId, FusionBackend, LiveChannel,
-    MonoTime, Point, PoseTime, RawRotation, SensorSpace, TrackerHardwareMeta, TrackerKey,
-    TrackerStatus, TransportOrigin, Vector, WorldSpace,
+    MonoTime, Point, PoseTime, RawRotation, RawSample, SensorSpace, TrackerHardwareMeta,
+    TrackerKey, TrackerStatus, TransportOrigin, Vector, WorldSpace,
 };
 use dangofbt_solver::{JointSensorAxes, TrackerCalibration};
 use dangofbt_state::{TrackerCalibrationSummary, TrackerFirmwareState};
@@ -186,22 +186,67 @@ impl TrackerInput {
         bone: Option<Bone>,
     ) -> Option<(PoseTime, Point<WorldSpace>)> {
         let (pose_time, raw_pos) = self.raw_position?;
-        let Some(offset) = bone.and_then(|bone| self.bone_offsets.get(&bone).copied()) else {
-            return Some((pose_time, raw_pos));
-        };
-        let Some(rotation) = self.calibrated else {
-            return Some((pose_time, raw_pos));
-        };
-        let local = Vector::<BoneSpace>::new(offset[0], offset[1], offset[2]);
-        let world_offset = rotation.rotate_vector(local);
         Some((
             pose_time,
-            Point::new(
-                raw_pos.0[0] + world_offset.0[0],
-                raw_pos.0[1] + world_offset.0[1],
-                raw_pos.0[2] + world_offset.0[2],
-            ),
+            self.offset_position(bone, raw_pos, self.calibrated),
         ))
+    }
+
+    pub(super) fn offset_position(
+        &self,
+        bone: Option<Bone>,
+        raw_pos: Point<WorldSpace>,
+        rotation: Option<Orientation>,
+    ) -> Point<WorldSpace> {
+        let Some(rotation) = rotation else {
+            return raw_pos;
+        };
+        let Some(offset) = bone.and_then(|bone| self.bone_offsets.get(&bone)) else {
+            return raw_pos;
+        };
+        let local = Vector::<BoneSpace>::new(offset[0], offset[1], offset[2]);
+        raw_pos + rotation.rotate_vector(local)
+    }
+
+    // OpenVR can return an older pose with a fresh retrieval timestamp.
+    pub(super) fn is_head_rewind(&self, sample: &RawSample, applying: bool) -> bool {
+        let (Some((last, previous)), Some(position), Some(raw)) =
+            (self.raw_position, sample.position, sample.rotation)
+        else {
+            return false;
+        };
+        let Some(dt) = sample.pose_time.0.checked_since(last.0) else {
+            return false;
+        };
+        let limit = 0.010_f32.max(3.0 * dt.as_secs_f32());
+        if dt.is_zero()
+            || dt > Duration::from_millis(6)
+            || (position - previous).length_sq() <= limit * limit
+        {
+            return false;
+        }
+
+        let rotation = self
+            .calibration
+            .calibrated(raw, self.yaw_correction(applying));
+        let candidate = self.offset_position(Some(Bone::Head), position, Some(rotation));
+        let rotations = &self.raw_rot_history.samples;
+        for &(time, past) in self.pos_history.samples.iter().rev() {
+            let Some(age) = sample.pose_time.0.checked_since(time.0) else {
+                continue;
+            };
+            if age > Duration::from_millis(150) {
+                break;
+            }
+            if age >= Duration::from_millis(40)
+                && (candidate - past).length_sq() <= 0.0015 * 0.0015
+                && let Ok(i) = rotations.binary_search_by_key(&time, |&(t, _)| t)
+                && raw.attitude().angle_between(rotations[i].1.attitude()) <= 0.5_f32.to_radians()
+            {
+                return true;
+            }
+        }
+        false
     }
 
     pub(super) fn status(&self) -> TrackerStatus {

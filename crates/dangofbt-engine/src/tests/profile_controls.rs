@@ -1108,6 +1108,62 @@ fn positioned(
 }
 
 #[test]
+fn driver_head_rewind_holds_the_body_until_the_next_fresh_pose() {
+    let mut rig = Rig::new();
+    let head = channel(1, 0);
+    let mut headset = driver_tracker(head, "HMD", Bone::Head);
+    if let WorldInput::Ingress(IngressEvent::TrackerRegistered { meta, .. }) = &mut headset {
+        meta.reliable_reference = true;
+        meta.intended_bone_offset = Some([0.0, 0.0, 0.1]);
+    }
+    let old = Rotation::from_euler_yxz(0.0, 0.07, 0.0);
+    rig.advance(
+        0,
+        [
+            open(head, TransportOrigin::Driver),
+            headset,
+            positioned(head, 0, 1.70, old),
+        ],
+    );
+    for at in (2..=98).step_by(2) {
+        rig.advance(at, [positioned(head, at, 1.714, Rotation::IDENTITY)]);
+    }
+    let current = rig.advance(100, [positioned(head, 100, 1.714, Rotation::IDENTITY)]);
+    for at in [102, 104] {
+        let held = rig.advance(at, [positioned(head, at, 1.7005, old)]);
+        for bone in [Bone::Head, Bone::Hip, Bone::LeftFoot] {
+            let before = current.poses.last().unwrap().bones[bone.index()];
+            let after = held.poses.last().unwrap().bones[bone.index()];
+            assert!(
+                before.head.distance(after.head) < 0.0001,
+                "{bone:?} at {at}"
+            );
+            assert!(
+                before.tail.distance(after.tail) < 0.0001,
+                "{bone:?} at {at}"
+            );
+        }
+    }
+
+    let measured = rig.core.project_overview().trackers[0].position_m.unwrap()[1];
+    assert!((measured - 1.7005).abs() < 0.0001);
+
+    let mut observe = |at, height, rotation| {
+        let out = rig.advance(at, [positioned(head, at, height, rotation)]);
+        out.poses.last().unwrap().head_position.unwrap().0[1]
+    };
+    let fresh = observe(106, 1.74, old);
+    assert!(fresh > 1.714);
+    let turned = Rotation::from_euler_yxz(0.0, 0.081, 0.0);
+    assert!(observe(108, 1.70, turned) < fresh);
+    for at in (110..=250).step_by(2) {
+        observe(at, 1.714, Rotation::IDENTITY);
+    }
+    assert!((observe(252, 1.74, old) - 1.714).abs() < 0.0001);
+    assert!(observe(258, 1.74, old) > 1.714);
+}
+
+#[test]
 fn only_inferred_floor_follows_edits_profile_switches_and_full_resets_across_restart() {
     let hip = channel(2, 0);
     let head = channel(1, 0);

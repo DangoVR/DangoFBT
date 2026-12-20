@@ -792,9 +792,14 @@ impl World {
         let assigned_bone = row.assigned_bone;
         let old_status = row.status;
         let was_active = old_status.active().is_some();
-        let waking =
-            self.inputs[&key].transport_status == TrackerStatus::Active(ActiveStatus::Sleeping);
-        let gap_pending = waking || self.inputs[&key].heading_gap_pending;
+        let input = &self.inputs[&key];
+        let waking = input.transport_status == TrackerStatus::Active(ActiveStatus::Sleeping);
+        let gap_pending = waking || input.heading_gap_pending;
+        let rewind = assigned_bone == Some(Bone::Head)
+            && input.origin == TransportOrigin::Driver
+            && old_status == super::OK
+            && !gap_pending
+            && input.is_head_rewind(sample, self.continuous_calibration_applying());
         self.touch_with_recovery(key, sample.captured_at, sample.rotation.is_some());
         if sample.rotation.is_some() {
             self.telemetry.connection_health.note_rotation(at, key);
@@ -817,9 +822,14 @@ impl World {
                 .expect("registered sample tracker")
                 .heading_gap_pending = true;
         }
-        let obs = self.observe_sample_input(key, assigned_bone, waking, sample);
+        let obs = self.observe_sample_input(key, assigned_bone, waking, rewind, sample);
         let active_bone = assigned_bone.filter(|_| obs.status.active().is_some());
         let display = self.emit_sample_diagnostics_and_tap(key, active_bone, sample, &obs, sink);
+        // Raw diagnostics and recorded revisions include every received pose.
+        if rewind {
+            self.update_sample_telemetry(key, sample, &obs, &display);
+            return;
+        }
         if obs.status != old_status {
             self.sync_status(key, solver);
         }
@@ -838,6 +848,7 @@ impl World {
         key: TrackerKey,
         assigned_bone: Option<Bone>,
         waking: bool,
+        rewind: bool,
         sample: &RawSample,
     ) -> ObservedSample {
         let continuous_calibration_enabled = self.profiles.continuous_calibration_enabled;
@@ -895,32 +906,49 @@ impl World {
                 })
             });
         let tps = tracker.tps.sample(sample.captured_at.0, count_for_tps);
-        if let Some(position) = sample.position {
-            tracker.raw_position = Some((sample.pose_time, position));
-            tracker.last_raw_position_at = Some(sample.captured_at);
-        }
-        if let Some(accel) = sample.accel_mps2 {
-            tracker.last_accel_at = Some(sample.captured_at);
-            tracker
-                .accel_history
-                .push(sample.pose_time, accel, prune_cutoff);
-        }
-        if let Some(raw) = sample.rotation {
-            tracker
-                .raw_rot_history
-                .push(sample.pose_time, raw, prune_cutoff);
-            tracker.raw = Some((sample.pose_time, raw));
-            tracker.last_rotation_at = Some(sample.captured_at);
-            let yaw = tracker.yaw_correction(applying);
-            tracker.calibrated = Some(tracker.calibration.calibrated(raw, yaw));
-        }
+        let calibrated = sample.rotation.map_or(tracker.calibrated, |raw| {
+            Some(
+                tracker
+                    .calibration
+                    .calibrated(raw, tracker.yaw_correction(applying)),
+            )
+        });
         let had_position = tracker.position.is_some();
         let position_updated = sample.position.is_some()
             || (sample.rotation.is_some() && tracker.raw_position.is_some());
-        if position_updated {
-            tracker.position = tracker.effective_position(assigned_bone);
-            if let Some((pos_at, pos)) = tracker.position {
-                tracker.pos_history.push(pos_at, pos, prune_cutoff);
+        let resolved_position = if position_updated {
+            sample
+                .position
+                .map(|pos| (sample.pose_time, pos))
+                .or(tracker.raw_position)
+                .map(|(at, pos)| (at, tracker.offset_position(assigned_bone, pos, calibrated)))
+        } else {
+            tracker.position
+        };
+        if !rewind {
+            if let Some(position) = sample.position {
+                tracker.raw_position = Some((sample.pose_time, position));
+                tracker.last_raw_position_at = Some(sample.captured_at);
+            }
+            if let Some(accel) = sample.accel_mps2 {
+                tracker.last_accel_at = Some(sample.captured_at);
+                tracker
+                    .accel_history
+                    .push(sample.pose_time, accel, prune_cutoff);
+            }
+            if let Some(raw) = sample.rotation {
+                tracker
+                    .raw_rot_history
+                    .push(sample.pose_time, raw, prune_cutoff);
+                tracker.raw = Some((sample.pose_time, raw));
+                tracker.last_rotation_at = Some(sample.captured_at);
+                tracker.calibrated = calibrated;
+            }
+            if position_updated {
+                tracker.position = resolved_position;
+                if let Some((pos_at, pos)) = resolved_position {
+                    tracker.pos_history.push(pos_at, pos, prune_cutoff);
+                }
             }
         }
         let position_presence_changed = had_position != tracker.position.is_some();
@@ -939,8 +967,8 @@ impl World {
             position_updated,
             tps,
             status,
-            calibrated: tracker.calibrated,
-            resolved_position: tracker.position,
+            calibrated,
+            resolved_position,
             prev_raw_xyzw: tracker.last_raw_rotation_xyzw,
             latest_raw_attitude: tracker.raw.map(|(_, raw)| raw.attitude()),
             continuous_calibration_locked,
