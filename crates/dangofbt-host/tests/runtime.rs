@@ -1066,7 +1066,7 @@ fn desktop_ipc_dispatches_solarxr_and_closes_oversized_streams() {
 #[cfg(any(unix, windows))]
 #[test]
 fn game_offsets_follow_driver_and_vrchat_routes() {
-    use dangofbt_domain::{BindingOffset, GameOffsets, Metres, RoutingOutput};
+    use dangofbt_domain::{BindingOffset, GameOffsets, Metres, ProfileEpoch, RoutingOutput};
     use dangofbt_protocol::ipc;
     use dangofbt_state::SettingsProfile;
 
@@ -1197,10 +1197,27 @@ fn game_offsets_follow_driver_and_vrchat_routes() {
         up: Metres(0.04),
         forward: Metres(0.025),
     };
+    let mut draft = offsets;
+    draft.points[3].up = Metres(-0.02);
+    let previewed = [x, y - 0.02, z - 0.025];
+    engine.preview_game_offsets(epoch, Some(draft)).unwrap();
+    check(knee, None);
     apply(Command::SetGameOffsets { offsets, epoch });
     check(moved, None);
+    engine.preview_game_offsets(epoch, Some(draft)).unwrap();
     route(RoutingOutput::VrChat, true);
+    check(previewed, Some(previewed));
+    let stale = ProfileEpoch(epoch.0 + 1);
+    assert!(engine.preview_game_offsets(stale, None).is_err());
+    assert!(engine.preview_game_offsets(stale, Some(offsets)).is_err());
+    let mut invalid = draft;
+    invalid.points[3].up = Metres(f32::NAN);
+    assert!(engine.preview_game_offsets(epoch, Some(invalid)).is_err());
+    check(previewed, Some(previewed));
+    assert_eq!(engine.persistent_snapshot().user().game_offsets, offsets);
+    engine.preview_game_offsets(epoch, None).unwrap();
     check(moved, Some(moved));
+    engine.preview_game_offsets(epoch, Some(draft)).unwrap();
     for enabled in [false, true] {
         let mut saved = engine.persistent_snapshot().user().game_offsets;
         assert_eq!(saved.points, offsets.points);
@@ -1229,8 +1246,9 @@ fn game_offsets_follow_driver_and_vrchat_routes() {
         &mut packet,
     )
     .unwrap();
-    offsets.arm_percent = 110;
-    apply(Command::SetGameOffsets { offsets, epoch });
+    draft = offsets;
+    draft.arm_percent = 110;
+    engine.preview_game_offsets(epoch, Some(draft)).unwrap();
     let elbow = eventually("scaled elbow in the driver skeleton", || {
         osc.send_to(&packet, wrist_input).unwrap();
         solarxr::decode_driver_messages(&read_bundle(&mut driver))
@@ -1267,6 +1285,8 @@ fn game_offsets_follow_driver_and_vrchat_routes() {
         assert_eq!(physical.length, arm.length);
         assert!(physical.tail.distance(elbow) > 0.01);
     });
+    assert_eq!(engine.persistent_snapshot().user().game_offsets, offsets);
+    engine.preview_game_offsets(epoch, None).unwrap();
     drop(driver);
     server.shutdown().unwrap();
 }

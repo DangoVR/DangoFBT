@@ -41,6 +41,7 @@ test("liveSettingsBackend wires keybinds, routing, VMC avatar, VRC warnings, log
       engineState = { ...engineState, shortcuts: [{ id, keys: [...keys], delayMs }] };
       return engineState;
     },
+    previewGameOffsets: (offsets, epoch) => { calls.push(`preview:${epoch}:${offsets?.armPercent ?? "clear"}`); },
     setBoneRouting: (bones, output, enabled, epoch) => {
       calls.push(`route:${bones.join(",")}:${output}:${enabled}:${epoch}`);
       engineState = { ...engineState, routing: { Hip: { driver: "on", vrchat: enabled ? "on" : "off", vmc: "required" } } };
@@ -71,6 +72,12 @@ test("liveSettingsBackend wires keybinds, routing, VMC avatar, VRC warnings, log
   expect(backend.shortcuts?.()[0]?.label).toBe("settings-keybinds_yaw-reset");
   await backend.setShortcut!({ id: "YAW_RESET", label: "Yaw", keys: ["CTRL", "SHIFT", "R"], delayMs: 500 });
   expect(backend.shortcuts?.()[0]?.keys).toEqual(["CTRL", "SHIFT", "R"]);
+
+  const draft = { enabled: true, armPercent: 95, points: Array.from({ length: 8 }, () => ({ up: 0, forward: 0 })) };
+  backend.previewGameOffsets!(draft, 3);
+  expect(() => backend.previewGameOffsets!(null, 999)).toThrow("The active profile changed.");
+  backend.previewGameOffsets!(null, 3);
+  expect(calls.filter((call) => call.startsWith("preview:"))).toEqual(["preview:3:95", "preview:3:clear"]);
 
   await backend.setRouting!(["Hip"], "vrchat", true, 3);
   expect(backend.routing?.()?.Hip?.vrchat).toBe("on");

@@ -1,4 +1,4 @@
-import { batch, computed, effect, signal, Text, untracked, View } from "nsh";
+import { batch, cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
 import { Viewport3D, type ArmStatus } from "../../components/Viewport3D";
 import { supportsSteamVrOutputs } from "../../lib/platformCapabilities";
 import type { Bone } from "../../store";
@@ -78,7 +78,9 @@ function Editor(props: SettingsFormProps & { saved: GameOffsets }) {
   const text = { up: signal<string | null>(null), forward: signal<string | null>(null) };
   const error = { up: signal(false), forward: signal(false) };
   const blocked = () => error.up() || error.forward();
-  const dirty = () => blocked() || armPercent() !== props.saved.armPercent || points().some((p, i) => !equal(p, props.saved.points[i]!));
+  const changed = () => armPercent() !== props.saved.armPercent || points().some((p, i) => !equal(p, props.saved.points[i]!));
+  const dirty = () => blocked() || changed();
+  const offsets = (): GameOffsets => ({ enabled: props.saved.enabled, armPercent: armPercent(), points: points() });
   const scope = (i: number) => i === index() || (linked() && (i === group().first || i === group().first + 1));
   const canReset = () => blocked() || points().some((p, i) => scope(i) && displaced(p));
   const live = computed(() => !props.store.trackingPaused() && props.store.trackerKeys().some((key) => {
@@ -90,6 +92,39 @@ function Editor(props: SettingsFormProps & { saved: GameOffsets }) {
   const detail = signal(false);
   const wide = signal(false);
   const route = computed(() => destination(props, bone()));
+
+  const previewFailed = signal(false);
+  const previewMode = computed(() => props.settings?.gameOffsetsActive?.() === false
+    ? "away" : props.saved.enabled ? "live" : "disabled");
+  let previewing = false;
+
+  function updatePreview(active = previewMode() === "live") {
+    const send = props.settings?.previewGameOffsets;
+    if (!send || epoch === null || epoch !== props.store.profileEpoch()) return;
+    previewFailed.set(false);
+    if (active && !blocked() && changed()) {
+      try {
+        send(offsets(), epoch);
+        previewing = true;
+        return;
+      } catch {
+        previewFailed.set(true);
+      }
+    }
+    if (!previewing) return;
+    try {
+      send(null, epoch);
+      previewing = false;
+    } catch {
+      previewFailed.set(true);
+    }
+  }
+
+  effect(() => {
+    const mode = previewMode();
+    untracked(() => mode === "away" ? discard() : updatePreview(mode === "live"));
+  });
+  cleanup(() => updatePreview(false));
 
   function clearText() {
     for (const axis of axes) {
@@ -125,6 +160,7 @@ function Editor(props: SettingsFormProps & { saved: GameOffsets }) {
     action.clearError();
     notice.set(null);
     armDraft.set(value);
+    updatePreview();
   }
 
   effect(() => {
@@ -143,10 +179,24 @@ function Editor(props: SettingsFormProps & { saved: GameOffsets }) {
     text[axis].set(typeof raw === "string" ? raw : null);
     error[axis].set(!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(input) || Math.abs(value) > limits.cm);
     if (error[axis]()) return;
-    draft.set(points().map((p, i) => scope(i) ? { ...p, [axis]: value } : p));
+    editPoints({ [axis]: value });
+  }
+
+  function editPoints(values: Partial<Points[number]>) {
+    draft.set(points().map((p, i) => scope(i) ? { ...p, ...values } : p));
+    updatePreview();
+  }
+
+  function resetPoints() {
+    clearText();
+    action.clearError();
+    notice.set(null);
+    editPoints({ up: 0, forward: 0 });
   }
 
   function discard() {
+    updatePreview(false);
+    if (previewing) return;
     clearText();
     draft.set(null);
     armDraft.set(null);
@@ -155,18 +205,21 @@ function Editor(props: SettingsFormProps & { saved: GameOffsets }) {
   }
 
   function applyDraft() {
-    if (dirty() && !blocked()) void save({ enabled: props.saved.enabled, armPercent: armPercent(), points: points() }, true);
+    if (dirty() && !blocked()) void save(offsets(), true);
   }
 
   async function save(next: GameOffsets, apply: boolean) {
     if (action.pending() || epoch !== props.store.profileEpoch()) return;
-    const changed = next.enabled === props.saved.enabled ? next.enabled && dirty() : next.armPercent !== 100 || next.points.some(displaced);
+    const recalibrate = next.enabled === props.saved.enabled ? next.enabled && dirty() : next.armPercent !== 100 || next.points.some(displaced);
     notice.set(null);
     const ok = await action.run(() => props.settings!.setGameOffsets!(next, epoch));
     if (!ok || epoch !== props.store.profileEpoch()) return;
     batch(() => {
-      if (apply) discard();
-      notice.set(changed ? "recalibrate" : apply && !next.enabled ? "saved" : null);
+      if (apply) {
+        previewing = false;
+        discard();
+      }
+      notice.set(recalibrate ? "recalibrate" : apply && !next.enabled ? "saved" : null);
     });
   }
 
@@ -268,7 +321,7 @@ function Editor(props: SettingsFormProps & { saved: GameOffsets }) {
           <Text class="text-(length:--type-sm) leading-relaxed text-muted-foreground">{t(`game-offsets-${group().hint}-hint`)}</Text>
           <Button class="self-start" testID="game-offsets-reset" icon="rotate-ccw" variant="ghost"
             label={t(linked() ? "game-offsets-reset-pair" : "game-offsets-reset")}
-            disabled={!canReset() || action.pending()} onPress={() => { edit("up", 0); edit("forward", 0); }} />
+            disabled={!canReset() || action.pending()} onPress={resetPoints} />
           </>}>
             <View class="gap-2">
               <View class="flex-row flex-wrap items-center justify-between gap-2">
@@ -326,7 +379,7 @@ function Editor(props: SettingsFormProps & { saved: GameOffsets }) {
           disabled={!dirty() || blocked() || action.pending()}
           onPress={applyDraft} />
       </View>
-      <SettingsError message={action.error() !== null ? t("game-offsets-failed") : null} />
+      <SettingsError message={previewFailed() || action.error() !== null ? t("game-offsets-failed") : null} />
       <If when={notice()}>
         {(id) => <Text accessibilityLiveRegion="polite" class="text-(length:--type-sm) text-foreground">{t(`game-offsets-${id()}`)}</Text>}
       </If>

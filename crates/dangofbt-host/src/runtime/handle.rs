@@ -8,7 +8,9 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use dangofbt_domain::{CaptureTime, Command, CommandError, MonoTime, Revision};
+use dangofbt_domain::{
+    CaptureTime, Command, CommandError, GameOffsets, MonoTime, ProfileEpoch, Revision,
+};
 use dangofbt_engine::{
     Admission, CalibrationStatusSnapshot, ChecklistSnapshot, ConnectionHealthSnapshot,
     ImportedConfigPayload, OverviewCadence, OverviewCoalescer, ProfileCatalog, WorldInput,
@@ -114,11 +116,30 @@ impl EngineHandle {
     }
 
     pub(crate) fn game_routing(&self) -> bridges::GameRouting {
-        *self
+        self.inner
+            .game_routing
+            .lock()
+            .expect("game routing lock poisoned")
+            .effective()
+    }
+
+    /// `None`, a game settings change, or a profile switch restores the saved offsets.
+    pub fn preview_game_offsets(
+        &self,
+        epoch: ProfileEpoch,
+        offsets: Option<GameOffsets>,
+    ) -> Result<(), String> {
+        let changed = self
             .inner
             .game_routing
             .lock()
             .expect("game routing lock poisoned")
+            .preview(epoch, offsets)
+            .map_err(|error| error.to_string())?;
+        if changed {
+            self.inner.control.wake_desktop_ipc_for_pose();
+        }
+        Ok(())
     }
 
     /// Borrows the latest solved pose and its atomic fallback metadata from the same pool slot.

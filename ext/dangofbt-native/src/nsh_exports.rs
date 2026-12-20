@@ -247,6 +247,11 @@ impl DangoFbtEngineSession {
         self.set_bone_routing_impl(bones, output, enabled, epoch)
     }
 
+    /// Temporarily routes game points with the editor's values. Null restores the profile.
+    pub fn preview_game_offsets(&self, offsets: JsonValue, epoch: u64) -> Result<(), String> {
+        self.preview_game_offsets_impl(offsets, epoch)
+    }
+
     /// Replaces the active wearer's game offsets in centimetres.
     pub fn set_game_offsets(
         &mut self,

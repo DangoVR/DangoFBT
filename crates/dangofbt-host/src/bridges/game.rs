@@ -1,9 +1,9 @@
 use std::time::Duration;
 
 use dangofbt_domain::{
-    BONE_COUNT, BindingOffset, Bone, BoneSpace, BoneState, FallbackFrameMeta, GAME_OFFSET_BONES,
-    GameOffsets, GameWrist, Point, PoseFrame, PoseTime, ProfileEpoch, Revision, Rotation,
-    RoutingOutput, TrackerKey, Vector, WorldSpace, game_arm,
+    BONE_COUNT, BindingOffset, Bone, BoneSpace, BoneState, CommandError, FallbackFrameMeta,
+    GAME_OFFSET_BONES, GameOffsets, GameWrist, Point, PoseFrame, PoseTime, ProfileEpoch, Revision,
+    Rotation, RoutingOutput, TrackerKey, Vector, WorldSpace, game_arm,
 };
 
 #[derive(Default)]
@@ -70,16 +70,58 @@ pub(crate) struct GameRouting {
     offsets: GameOffsets,
 }
 
-impl GameRouting {
-    pub(crate) fn capture(core: &dangofbt_engine::TrackingCore) -> Self {
-        let (epoch, offsets) = core.game_offsets();
-        if offsets.enabled {
-            Self { epoch, offsets }
-        } else {
-            Self::default()
+#[derive(Debug)]
+pub(crate) struct GameRoutingState {
+    saved: GameRouting,
+    draft: Option<GameOffsets>,
+}
+
+impl GameRoutingState {
+    pub(crate) fn new((epoch, offsets): (ProfileEpoch, GameOffsets)) -> Self {
+        Self {
+            saved: GameRouting { epoch, offsets },
+            draft: None,
         }
     }
 
+    pub(crate) fn effective(&self) -> GameRouting {
+        if !self.saved.offsets.enabled {
+            return GameRouting::default();
+        }
+        GameRouting {
+            epoch: self.saved.epoch,
+            offsets: self.draft.unwrap_or(self.saved.offsets),
+        }
+    }
+
+    pub(crate) fn sync(&mut self, saved: (ProfileEpoch, GameOffsets)) -> bool {
+        let next = Self::new(saved);
+        if self.saved == next.saved {
+            return false;
+        }
+        let changed = self.effective() != next.effective();
+        *self = next;
+        changed
+    }
+
+    pub(crate) fn preview(
+        &mut self,
+        epoch: ProfileEpoch,
+        offsets: Option<GameOffsets>,
+    ) -> Result<bool, CommandError> {
+        if epoch != self.saved.epoch {
+            return Err(CommandError::StaleEpoch);
+        }
+        if offsets.is_some_and(|value| !value.is_valid()) {
+            return Err(CommandError::Precondition("invalid game offsets"));
+        }
+        let previous = self.effective();
+        self.draft = offsets.filter(|value| value.enabled && self.saved.offsets.enabled);
+        Ok(previous != self.effective())
+    }
+}
+
+impl GameRouting {
     pub(crate) fn apply_driver(
         &self,
         frame: &mut PoseFrame,
@@ -339,6 +381,50 @@ mod tests {
             let (recovered, recovered_meta) = bent_arm(3, 0.2);
             check(recovered, &recovered_meta, history);
         }
+    }
+
+    #[test]
+    fn paused_preview_repositions_the_same_pose_without_motion() {
+        let (saved, routes) = arm_routing();
+        let mut state = GameRoutingState::new((saved.epoch, saved.offsets));
+        let (mut physical, mut meta) = bent_arm(1, 0.0);
+        physical.bones[ARM].linear_velocity = Vector::ZERO;
+        physical.bones[ARM].angular_velocity = Vector::ZERO;
+        meta.tracking_paused = true;
+        meta.game_wrists = [None; 2];
+        let mut draft = saved.offsets;
+        draft.points[6].forward = Metres(-0.02);
+        let mut history = ArmHistory::default();
+        for (preview, z) in [(Some(draft), 0.02), (None, -0.04)] {
+            state.preview(saved.epoch, preview).unwrap();
+            let mut frame = physical;
+            state
+                .effective()
+                .apply_driver(&mut frame, &routes, &meta, &mut history);
+            let arm = frame.bones[ARM];
+            assert_eq!(arm.tail, Point::new(0.0, -0.3, z));
+            assert_eq!(arm.linear_velocity, Vector::ZERO);
+        }
+    }
+
+    #[test]
+    fn preview_changes_only_effective_output_and_expires_on_profile_switch() {
+        let (saved, _) = arm_routing();
+        let mut state = GameRoutingState::new((saved.epoch, saved.offsets));
+        let mut draft = saved.offsets;
+        draft.arm_percent = 115;
+        assert!(state.preview(saved.epoch, Some(draft)).unwrap());
+        assert!(!state.preview(saved.epoch, Some(draft)).unwrap());
+        assert!(!state.sync((saved.epoch, draft)));
+        assert!(!state.preview(saved.epoch, None).unwrap());
+        assert_eq!(state.effective().offsets, draft);
+
+        assert!(state.preview(saved.epoch, Some(saved.offsets)).unwrap());
+        let next = ProfileEpoch(saved.epoch.0 + 1);
+        assert!(state.sync((next, draft)));
+        assert_eq!(state.effective().offsets, draft);
+        assert_eq!(state.effective().epoch, next);
+        assert!(state.preview(saved.epoch, None).is_err());
     }
 
     #[test]

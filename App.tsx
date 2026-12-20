@@ -438,6 +438,8 @@ export function App(props: AppProps) {
         onShortcutRecordingChange: (recording) => shortcutRecording.set(recording),
         setBoneRouting: (bones, output, enabled, epoch) =>
           nativeHandle.session.setBoneRouting([...bones], output, enabled, epoch),
+        gameOffsetsActive: () => currentRoute() === "/settings/game-offsets",
+        previewGameOffsets: (offsets, epoch) => nativeHandle.session.previewGameOffsets(offsets, epoch),
         setGameOffsets: (offsets, epoch) => nativeHandle.session.setGameOffsets(offsets, epoch),
         setDriverFallbackSettings: (patch, epoch) =>
           nativeHandle.session.setDriverFallbackSettings(patch, epoch),

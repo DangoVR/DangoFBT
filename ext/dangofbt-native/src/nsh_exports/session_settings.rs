@@ -763,11 +763,7 @@ impl DangoFbtEngineSession {
         Ok(self.get_engine_settings_impl())
     }
 
-    pub(super) fn set_game_offsets_impl(
-        &mut self,
-        value: JsonValue,
-        epoch: u64,
-    ) -> Result<JsonValue, String> {
+    fn parse_game_offsets(value: JsonValue) -> Result<GameOffsets, String> {
         #[derive(serde::Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Edit {
@@ -777,13 +773,39 @@ impl DangoFbtEngineSession {
             points: [BindingOffset; GAME_OFFSET_BONES.len()],
         }
         let edit: Edit = serde_json::from_value(value).map_err(|error| error.to_string())?;
+        Ok(GameOffsets {
+            enabled: edit.enabled,
+            arm_percent: edit.arm_percent,
+            points: edit.points,
+        })
+    }
+
+    pub(super) fn preview_game_offsets_impl(
+        &self,
+        value: JsonValue,
+        epoch: u64,
+    ) -> Result<(), String> {
+        let offsets = if value.is_null() {
+            None
+        } else {
+            Some(Self::parse_game_offsets(value)?)
+        };
+        self.overview
+            .borrow()
+            .bridge
+            .engine()
+            .ok_or("tracking server unavailable")?
+            .preview_game_offsets(ProfileEpoch(epoch), offsets)
+    }
+
+    pub(super) fn set_game_offsets_impl(
+        &mut self,
+        value: JsonValue,
+        epoch: u64,
+    ) -> Result<JsonValue, String> {
         self.run_command(Command::SetGameOffsets {
             epoch: ProfileEpoch(epoch),
-            offsets: GameOffsets {
-                enabled: edit.enabled,
-                arm_percent: edit.arm_percent,
-                points: edit.points,
-            },
+            offsets: Self::parse_game_offsets(value)?,
         })?;
         Ok(self.get_engine_settings_impl())
     }

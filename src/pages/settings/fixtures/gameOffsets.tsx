@@ -19,11 +19,17 @@ mount(() => {
   initial[4] = { up: 2, forward: -3 };
   const saved = signal<GameOffsets>({ enabled: false, armPercent: 100, points: initial });
   const writes = signal<string[]>([]);
+  const preview = signal<GameOffsets | null>(null);
+  const active = signal(true);
+  const mounted = signal(true);
+  host.on<boolean>("active", active.set);
+  host.on<boolean>("mounted", mounted.set);
   store.applyDelta({ initial: true, profileEpoch: 7, updatedTrackers: [], removedTrackers: [] });
   let reject = false;
   host.on<boolean>("reject", (value) => { reject = value; });
   host.on("profile", () => batch(() => {
     store.applyDelta({ initial: true, profileEpoch: 8, updatedTrackers: [], removedTrackers: [] });
+    preview.set(null);
     saved.set({ enabled: false, armPercent: 97, points: initial.map(() => ({ up: 4, forward: 0 })) });
   }));
   host.on("tracker", () => store.applyDelta({
@@ -36,9 +42,15 @@ mount(() => {
   const settings: SettingsBackend = {
     gameOffsets: saved,
     gameOffsetLimits: () => ({ cm: 10, armMin: 80, armMax: 120 }),
+    gameOffsetsActive: active,
+    previewGameOffsets(offsets, epoch) {
+      if (epoch !== store.profileEpoch() || (reject && offsets)) throw new Error("preview rejected");
+      preview.set(offsets);
+    },
     async setGameOffsets(offsets, epoch) {
       if (reject) throw new Error("internal error");
       writes.set([...writes(), JSON.stringify({ epoch, ...offsets })]);
+      preview.set(null);
       saved.set(offsets);
     },
     routing: () => ({ Hip: { driver: "on", vrchat: "off" }, LeftUpperLeg: { vrchat: "on" }, RightUpperLeg: { vmc: "required" } }),
@@ -47,7 +59,10 @@ mount(() => {
   return (
     <Window id="main" title="Game offsets">
       <Scroll class="flex-1">
-        <GameOffsetsSettings store={store} settings={settings} />
+        <If when={mounted()}>
+          <GameOffsetsSettings store={store} settings={settings} />
+        </If>
+        <Text>{`preview:${JSON.stringify(preview())}`}</Text>
         <Each of={writes()}>{(write) => <Text>{write()}</Text>}</Each>
       </Scroll>
     </Window>

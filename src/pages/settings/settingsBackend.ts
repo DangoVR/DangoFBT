@@ -373,6 +373,8 @@ export interface SettingsBackend {
   routing?: () => RoutingMatrix | null;
   gameOffsets?: () => GameOffsets | null;
   gameOffsetLimits?: () => GameOffsetLimits | undefined;
+  gameOffsetsActive?: () => boolean;
+  previewGameOffsets?: (offsets: GameOffsets | null, epoch: ProfileEpoch) => void;
   setGameOffsets?: (offsets: GameOffsets, epoch: ProfileEpoch | null) => Promise<void>;
   manualTrackerOverlap?: () => boolean;
   selectTrackerOutput?: (output: "driver" | "vrchat", epoch: ProfileEpoch | null) => Promise<void>;

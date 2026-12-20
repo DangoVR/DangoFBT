@@ -965,14 +965,12 @@ pub(super) fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostRe
         let generation = control.persisted_gen();
         if generation != last_profile_generation {
             last_profile_generation = generation;
-            let next = bridges::GameRouting::capture(&core);
-            let mut game = inner
+            let changed = inner
                 .game_routing
                 .lock()
-                .expect("game routing lock poisoned");
-            if *game != next {
-                *game = next;
-                drop(game);
+                .expect("game routing lock poisoned")
+                .sync(core.game_offsets());
+            if changed {
                 control.wake_desktop_ipc_for_pose();
             }
         }

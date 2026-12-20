@@ -79,6 +79,8 @@ export interface NativeSettingsAdapter {
   setKeybind?(id: string, keys: readonly string[], delayMs: number): unknown;
   onShortcutRecordingChange?(recording: boolean): void;
   setBoneRouting?(bones: readonly Bone[], output: RoutingOutput, enabled: boolean, epoch: number): unknown;
+  gameOffsetsActive?: () => boolean;
+  previewGameOffsets?(offsets: GameOffsets | null, epoch: number): void;
   setGameOffsets?(offsets: GameOffsets, epoch: number): unknown;
   setDriverFallbackSettings?(patch: DriverFallbackPatch, epoch: number): unknown;
   setVmcAvatarGlb?(name: string, bytes: Uint8Array, epoch: number): unknown;
@@ -795,6 +797,11 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     routing: () => engine().routing ?? null,
     gameOffsets: () => engine().gameOffsets ?? null,
     gameOffsetLimits: () => engine().gameOffsetLimits,
+    gameOffsetsActive: adapter.gameOffsetsActive,
+    previewGameOffsets: adapter.previewGameOffsets && ((offsets, epoch) => {
+      if (epoch !== adapter.store.profileEpoch()) throw new Error("The active profile changed.");
+      adapter.previewGameOffsets!(offsets, epoch);
+    }),
     setGameOffsets: adapter.setGameOffsets && (async (offsets, epoch) => {
       if (epoch === null || epoch !== adapter.store.profileEpoch()) {
         throw new Error("The active profile changed.");

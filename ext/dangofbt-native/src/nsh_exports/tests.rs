@@ -983,16 +983,25 @@ fn exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
     assert_eq!(saved.user().game_offsets.points[3].up.0, 0.04);
     assert_eq!(saved.user().game_offsets.points[3].forward.0, -0.025);
     assert_eq!(saved.user().game_offsets.arm_percent, 105);
+    let mut preview = edit.clone();
+    preview["armPercent"] = json!(96);
+    session.preview_game_offsets(preview.clone(), 0).unwrap();
+    assert_eq!(session.get_engine_settings()["gameOffsets"], edit);
+    assert!(session.preview_game_offsets(preview, 1).is_err());
+    session.preview_game_offsets(JsonValue::Null, 0).unwrap();
     for invalid in [json!(79), json!(121), json!(102.5)] {
         let mut bad = edit.clone();
         bad["armPercent"] = invalid;
+        assert!(session.preview_game_offsets(bad.clone(), 0).is_err());
         assert!(session.set_game_offsets(bad, 0).is_err());
     }
     edit["enabled"] = json!(false);
     assert!(session.set_game_offsets(edit.clone(), 1).is_err());
     edit["points"][3]["forward"] = json!(10.1);
+    assert!(session.preview_game_offsets(edit.clone(), 0).is_err());
     assert!(session.set_game_offsets(edit.clone(), 0).is_err());
     edit["points"] = json!([]);
+    assert!(session.preview_game_offsets(edit.clone(), 0).is_err());
     assert!(session.set_game_offsets(edit, 0).is_err());
     assert_eq!(
         session.get_engine_settings()["gameOffsets"],
