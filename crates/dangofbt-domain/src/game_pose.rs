@@ -24,6 +24,7 @@ pub struct GamePose {
 }
 
 const LEGS: [[crate::Bone; 2]; 2] = [[LeftUpperLeg, LeftLowerLeg], [RightUpperLeg, RightLowerLeg]];
+const CONTACT_TOLERANCE: f32 = 0.0005;
 
 pub fn game_pose(
     bones: &[BoneState; BONE_COUNT],
@@ -172,6 +173,13 @@ impl GamePose {
             let factor = if i < 2 { chest_ratio } else { waist_ratio };
             (torso[i].tail - torso[i].head).scale(factor)
         });
+        // Dividing by projected length amplifies corrections nearly parallel to the spine.
+        let torso_length = (chest + waist - gain).max(0.01);
+        let contacts = support
+            .iter()
+            .map(|s| s.knee + (1.0 - s.knee) * s.foot)
+            .sum::<f32>()
+            .max(1.0);
         let mut spine = [torso[0].head; 6];
         let mut pass = 0;
         let placements = loop {
@@ -190,20 +198,7 @@ impl GamePose {
                 let direction = span.normalize_or_zero();
                 axis - direction.scale(axis.dot(direction))
             });
-            let leverage: f32 = tangents
-                .iter()
-                .zip(&spans)
-                .map(|(v, s)| v.length_sq() * s.length())
-                .sum();
-            if leverage < 1e-8 {
-                break placed;
-            }
-            let contacts = support
-                .iter()
-                .map(|s| s.foot + s.knee)
-                .sum::<f32>()
-                .max(1.0);
-            let step = (change.length() / (contacts * leverage.max(0.01))).min(0.02);
+            let step = (change.length() / (contacts * torso_length)).min(0.02);
             for (span, tangent) in spans.iter_mut().zip(tangents) {
                 let length = span.length();
                 *span = (span.normalize_or_zero() + tangent.scale(step))
@@ -245,34 +240,38 @@ impl Leg {
         let mut thigh = self.thigh;
         let mut shin = self.shin;
         let target = self.reach.lerp(self.ankle - root, foot);
-        if (target - thigh - shin).length_sq() > 1e-12 {
+        if knee < 1.0 && (target - thigh - shin).length_sq() > 1e-12 {
             [thigh, shin] = self.bend(target);
         }
         let knee_target = thigh.lerp(self.knee - root, knee);
         let mut shin_target = target - thigh;
         if knee > 0.0 {
             let anchored = knee_target.normalize_or_zero().scale(thigh.length());
-            // A free ankle follows the knee. A loaded one resists that displacement.
-            let adjustment = (thigh - anchored).scale(foot);
-            shin_target = shin_target + adjustment;
+            // A planted knee makes the shin pivot locally. With both ends loaded,
+            // the measured shin length takes precedence over the game length.
+            let pinned = self.shin.lerp(self.ankle - self.knee, foot);
+            let adjustment = (knee_target - anchored).scale(foot);
+            shin_target = shin_target.lerp(pinned, knee) + adjustment;
             thigh = anchored;
-            if foot > 0.0 {
-                shin = (shin + adjustment)
-                    .normalize_or_zero()
-                    .scale(self.shin.length());
-            }
+            let length = shin.length();
+            shin = (shin.lerp(pinned, knee) + adjustment)
+                .normalize_or_zero()
+                .scale(length + knee * (pinned.length() - length));
         }
         let knee_error = knee_target - thigh;
         let foot_error = shin_target - shin;
-        // A fully loaded contact may miss by at most half a millimetre. Fade the
-        // constraint during transfer rather than switching sides at a threshold.
+        // Blend the gain, not the tolerance: a small load change affects the whole spine.
         let fraction = |error: Span, weight: f32| {
-            let allowance = 0.0005 + (1.0 - weight) * 0.04;
-            allowance / error.length().max(allowance)
+            if weight == 0.0 {
+                return 1.0;
+            }
+            let loaded = CONTACT_TOLERANCE
+                / (error.length_sq() + CONTACT_TOLERANCE * CONTACT_TOLERANCE).sqrt();
+            1.0 - weight + weight * loaded
         };
         Placement {
             joints: [root, root + thigh, root + thigh + shin],
-            correction: knee_error + foot_error,
+            correction: knee_error + foot_error.scale(1.0 - knee),
             fraction: fraction(knee_error, knee).min(fraction(foot_error, foot)),
         }
     }
@@ -299,7 +298,15 @@ impl Leg {
             return [rotated, swing.rotate_vector(self.shin)];
         }
         let along = ((a - b) * outer + d * d) / (2.0 * d);
-        let height = ((outer - d) * (outer + d) * (d - inner) * (d + inner)).sqrt() / (2.0 * d);
+        // Round the square-root cusp without moving the ankle. At full reach the
+        // added slack is width / 4; never round past the measured bend.
+        let width = (outer - chord).min(4.0 * CONTACT_TOLERANCE);
+        let slack = if width > 0.0 && outer - distance < width {
+            (outer - distance + width).max(0.0).powi(2) / (4.0 * width)
+        } else {
+            outer - d
+        };
+        let height = (slack * (outer + d) * (d - inner) * (d + inner)).sqrt() / (2.0 * d);
         let thigh = axis.scale(along) + bend.normalize_or_zero().scale(height);
         [thigh, axis.scale(d) - thigh]
     }

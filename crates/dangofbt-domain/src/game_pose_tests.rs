@@ -282,6 +282,34 @@ fn kneeling_holds_the_loaded_knee_while_the_free_shin_follows() {
 }
 
 #[test]
+fn unloading_the_foot_in_a_deep_kneel_only_releases_the_shin() {
+    let bones = rig([0.0; 4], [[1.1, -1.68]; 2], -0.043);
+    let p = GameProportions {
+        hip_percent: 91,
+        chest_shift: Metres(0.06),
+        knee_shift: Metres(-0.005),
+        ..length(102)
+    };
+    let pose_at = |foot| game_pose(&bones, [None; 2], [GameSupport { knee: 1.0, foot }; 2], p);
+    let planted = pose_at(1.0);
+    let physical = bones[LeftLowerLeg.index()];
+    for percent in (0..=100).rev() {
+        let foot = percent as f32 / 100.0;
+        let pose = pose_at(foot);
+        let [hip, knee, ankle] = pose.limbs[2].unwrap().unwrap();
+        assert!(knee.distance(physical.head) < 0.00051);
+        assert!((hip.distance(knee) - 0.413).abs() < 0.00051);
+        // Scaling adds 8 mm and the knee shift takes 5 mm back out of the shin.
+        let released = 0.003 * (1.0 - foot);
+        let expected = physical.tail + physical.rotation.rotate_vector(Vector::Y).scale(-released);
+        assert!(ankle.distance(expected) < 0.00051, "foot {foot}");
+        for i in [0, 5] {
+            assert!(pose.points[i].tail.distance(planted.points[i].tail) < 0.00051);
+        }
+    }
+}
+
+#[test]
 fn transferring_weight_interpolates_the_supported_ankle_not_the_foot_tip() {
     let bones = rig([0.4; 4], [[1.1, -0.6], [0.5, -0.4]], -0.04);
     let free = game_pose(&bones, [None; 2], [FREE; 2], length(105));
@@ -293,6 +321,79 @@ fn transferring_weight_interpolates_the_supported_ankle_not_the_foot_tip() {
         let expected = free.points[1].head.lerp(ankle, foot);
         near(pose.points[1].head.distance(expected), 0.0);
         near(pose.points[2].head.distance(free.points[2].head), 0.0);
+    }
+}
+
+#[test]
+fn loading_one_foot_keeps_the_torso_and_opposite_leg_continuous() {
+    let p = GameProportions {
+        hip_percent: 91,
+        chest_shift: Metres(0.06),
+        knee_shift: Metres(-0.005),
+        ..length(102)
+    };
+    for (lean, leg, knee, other) in [
+        (0.6, [0.0, -0.05], 0.0, PLANTED),
+        (0.0, [0.9, -1.48], 1.0, FREE),
+    ] {
+        let bones = rig([lean, lean, 0.0, 0.0], [leg; 2], -0.043);
+        let mut previous = None::<GamePose>;
+        for frame in 0..=100 {
+            let load = GameSupport {
+                foot: frame as f32 / 100.0,
+                knee,
+            };
+            let pose = game_pose(&bones, [None; 2], [load, other], p);
+            if let Some(last) = previous {
+                for i in [0, 2, 4, 5] {
+                    let motion = pose.points[i].tail.distance(last.points[i].tail);
+                    assert!(motion < 0.001, "frame {frame}, point {i}: {motion}");
+                }
+            }
+            if other == PLANTED {
+                assert!(pose.points[2].head.distance(bones[RightFoot.index()].head) < 0.00051);
+            } else {
+                assert!(
+                    pose.points[3]
+                        .tail
+                        .distance(bones[LeftUpperLeg.index()].tail)
+                        < 0.00051
+                );
+            }
+            previous = Some(pose);
+        }
+    }
+}
+
+#[test]
+fn extending_into_contact_keeps_the_knee_continuous_and_the_ankle_on_target() {
+    let bones = rig([1.0, 1.0, 0.0, 0.0], [[0.0, -0.05]; 2], -0.043);
+    let p = GameProportions {
+        hip_percent: 91,
+        chest_shift: Metres(0.06),
+        knee_shift: Metres(-0.005),
+        ..length(102)
+    };
+    let free = game_pose(&bones, [None; 2], [FREE; 2], p).points[1].head;
+    let target = bones[LeftFoot.index()].head;
+    let mut previous = None::<Position>;
+    for frame in 0..=100 {
+        let foot = frame as f32 / 100.0;
+        let load = GameSupport { foot, knee: 0.0 };
+        let pose = game_pose(&bones, [None; 2], [load, FREE], p);
+        let [hip, knee, ankle] = pose.limbs[2].unwrap().unwrap();
+        if let Some(last) = previous {
+            assert!(knee.distance(last) < 0.003, "frame {frame}");
+        }
+        if frame <= 9 {
+            near(ankle.distance(free.lerp(target, foot)), 0.0);
+            assert!((hip.distance(knee) - 0.413).abs() < 0.0003);
+            assert!((knee.distance(ankle) - 0.403_f32.hypot(0.043)).abs() < 0.0003);
+        }
+        if frame == 100 {
+            assert!(ankle.distance(target) < 0.00051);
+        }
+        previous = Some(knee);
     }
 }
 
