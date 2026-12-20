@@ -12,6 +12,8 @@ import {
   type DriverFallbackPatch,
   type DriverFallbackStatus,
   type GameOffsets,
+  type GameOffsetEdit,
+  type GameProportions,
   type GameOffsetLimits,
   type LogEntry,
   type LogFileItem,
@@ -80,8 +82,8 @@ export interface NativeSettingsAdapter {
   onShortcutRecordingChange?(recording: boolean): void;
   setBoneRouting?(bones: readonly Bone[], output: RoutingOutput, enabled: boolean, epoch: number): unknown;
   gameOffsetsActive?: () => boolean;
-  previewGameOffsets?(offsets: GameOffsets | null, epoch: number): void;
-  setGameOffsets?(offsets: GameOffsets, epoch: number): unknown;
+  previewGameOffsets?(offsets: GameOffsetEdit | null, epoch: number): void;
+  setGameOffsets?(offsets: GameOffsetEdit, epoch: number): unknown;
   setDriverFallbackSettings?(patch: DriverFallbackPatch, epoch: number): unknown;
   setVmcAvatarGlb?(name: string, bytes: Uint8Array, epoch: number): unknown;
   addVmcAvatarGlb?(name: string, bytes: Uint8Array, epoch: number): unknown;
@@ -191,6 +193,7 @@ interface EngineSettingsSnapshot {
   shortcuts?: readonly RawShortcut[];
   routing?: RoutingMatrix | null;
   gameOffsets?: GameOffsets;
+  gameAvatars?: Record<string, GameProportions>;
   gameOffsetLimits?: GameOffsetLimits;
   manualTrackerOverlap?: boolean;
   driverBindings?: "connected" | "waiting" | "disabled" | "unavailable";
@@ -796,6 +799,7 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     setShortcutRecording: adapter.onShortcutRecordingChange,
     routing: () => engine().routing ?? null,
     gameOffsets: () => engine().gameOffsets ?? null,
+    gameAvatars: () => engine().gameAvatars,
     gameOffsetLimits: () => engine().gameOffsetLimits,
     gameOffsetsActive: adapter.gameOffsetsActive,
     previewGameOffsets: adapter.previewGameOffsets && ((offsets, epoch) => {
@@ -806,7 +810,11 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
       if (epoch === null || epoch !== adapter.store.profileEpoch()) {
         throw new Error("The active profile changed.");
       }
-      applySnapshot(await adapter.setGameOffsets!(offsets, epoch), epoch);
+      const avatarId = engine().vrcOscStatus?.avatarId;
+      const result = await adapter.setGameOffsets!(offsets, epoch);
+      if (epoch !== adapter.store.profileEpoch()) return;
+      if (engine().vrcOscStatus?.avatarId !== avatarId) refreshEngine(epoch);
+      else applySnapshot(result, epoch);
     }),
     manualTrackerOverlap: () => engine().manualTrackerOverlap === true,
     async selectTrackerOutput(output, epoch) {

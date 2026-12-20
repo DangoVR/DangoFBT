@@ -56,7 +56,6 @@ pub(super) struct EngineShared {
     pub(super) control: Arc<Control>,
     pub(super) logs: Arc<ServerLogBuffer>,
     pub(super) pose: PoseReader,
-    pub(super) game_routing: Mutex<bridges::GameRoutingState>,
     pub(super) overview: Mutex<(Revision, Arc<OverviewSnapshot>, Revision)>,
     pub(super) checklist: Mutex<ChecklistSnapshot>,
     pub(super) calibration_status: Mutex<CalibrationStatusSnapshot>,

@@ -23,6 +23,10 @@ interface ViewportProps extends Pick<ViewProps, "class" | "testID" | "style"> {
     armPercent: number;
     elbowShiftCm: number;
     kneeShiftCm: number;
+    legPercent: number;
+    chestShiftCm: number;
+    shoulderPercent: number;
+    hipPercent: number;
     proportionsEnabled: boolean;
     pointsEnabled: boolean;
   };

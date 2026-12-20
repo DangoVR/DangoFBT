@@ -6,6 +6,7 @@ test("liveSettingsBackend wires keybinds, routing, VMC avatar, VRC warnings, log
   const store = mockStore();
   let engineState = {
     values: { automaticRouting: false, vmcEnabled: true },
+    vrcOscStatus: { avatarId: "avtr_a" },
     profiles: { settings: ["default"], user: ["default"] },
     mutedChecklist: [] as number[],
     shortcuts: [{ id: "YAW_RESET", keys: ["CTRL", "ALT", "Y"], delayMs: 0 }],
@@ -42,6 +43,11 @@ test("liveSettingsBackend wires keybinds, routing, VMC avatar, VRC warnings, log
       return engineState;
     },
     previewGameOffsets: (offsets, epoch) => { calls.push(`preview:${epoch}:${offsets?.armPercent ?? "clear"}`); },
+    async setGameOffsets() {
+      const receipt = engineState;
+      await Promise.resolve();
+      return receipt;
+    },
     setBoneRouting: (bones, output, enabled, epoch) => {
       calls.push(`route:${bones.join(",")}:${output}:${enabled}:${epoch}`);
       engineState = { ...engineState, routing: { Hip: { driver: "on", vrchat: enabled ? "on" : "off", vmc: "required" } } };
@@ -75,6 +81,7 @@ test("liveSettingsBackend wires keybinds, routing, VMC avatar, VRC warnings, log
 
   const draft = {
     enabled: true, armPercent: 95, elbowShiftCm: 1.5, kneeShiftCm: -2,
+    currentAvatarId: "avtr_a", legPercent: 102, chestShiftCm: 1, shoulderPercent: 98, hipPercent: 103,
     proportionsEnabled: true, pointsEnabled: false, points: Array.from({ length: 8 }, () => ({ up: 0, forward: 0 })),
   };
   backend.previewGameOffsets!(draft, 3);
@@ -82,7 +89,11 @@ test("liveSettingsBackend wires keybinds, routing, VMC avatar, VRC warnings, log
   backend.previewGameOffsets!(null, 3);
   expect(calls.filter((call) => call.startsWith("preview:"))).toEqual(["preview:3:95", "preview:3:clear"]);
 
+  const saving = backend.setGameOffsets!({ ...draft, avatarId: "avtr_a" }, 3);
+  engineState = { ...engineState, vrcOscStatus: { avatarId: "avtr_b" } };
   await backend.setRouting!(["Hip"], "vrchat", true, 3);
+  await saving;
+  expect(backend.vrcOscStatus?.()?.avatarId).toBe("avtr_b");
   expect(backend.routing?.()?.Hip?.vrchat).toBe("on");
   await expect(backend.setRouting!(["Hip"], "vrchat", false, 999)).rejects.toThrow("The active profile changed.");
 

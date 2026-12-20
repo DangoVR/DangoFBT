@@ -2,9 +2,12 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use dangofbt_domain::{Bone, CaptureTime, Point, ProfileEpoch, Rotation, Vector, WorldSpace};
+use dangofbt_domain::{
+    Bone, CaptureTime, Point, ProfileEpoch, Rotation, Vector, WorldSpace, valid_game_avatar_id,
+};
 use dangofbt_protocol::osc::{OscArg, OscMessage, OscPacket, vrchat};
 
+use super::game::GameRoutingState;
 use crate::IngressError;
 use crate::runtime::DiscoveredOscQueryTarget;
 
@@ -29,6 +32,7 @@ struct DiscoveredTargetsState {
     targets: Vec<DiscoveredTarget>,
     selected_target_id: Option<Box<str>>,
     avatar: AvatarInfo,
+    game: GameRoutingState,
 }
 
 #[derive(Debug, Default)]
@@ -85,6 +89,18 @@ impl PoseSample {
 }
 
 impl DiscoveredTargetsState {
+    fn clear_avatar(&mut self) {
+        if self.avatar.id.is_some() {
+            self.game.avatar_changed(None);
+        }
+        self.avatar = AvatarInfo::default();
+    }
+
+    fn set_avatar_id(&mut self, id: String) {
+        self.game.avatar_changed(Some(&id));
+        self.avatar.id = Some(id);
+    }
+
     fn selected(&self) -> Option<&DiscoveredTarget> {
         let selected = self.selected_target_id.as_deref()?;
         self.targets
@@ -151,6 +167,18 @@ impl Default for VrchatOscSharedState {
 }
 
 impl VrchatOscSharedState {
+    pub(crate) fn with_game<R>(
+        &self,
+        f: impl FnOnce(&mut GameRoutingState, Option<&str>) -> R,
+    ) -> R {
+        let mut state = self
+            .discovered
+            .lock()
+            .expect("vrc osc discovered lock poisoned");
+        let DiscoveredTargetsState { game, avatar, .. } = &mut *state;
+        f(game, avatar.id.as_deref())
+    }
+
     pub(crate) fn reset(&self, keep_targets: bool, keep_avatar: bool) {
         self.listening_port.store(0, Ordering::Relaxed);
         *self
@@ -161,10 +189,14 @@ impl VrchatOscSharedState {
             .discovered
             .lock()
             .expect("vrc osc discovered lock poisoned");
+        if !keep_targets || !keep_avatar {
+            discovered.clear_avatar();
+        }
         if !keep_targets {
-            *discovered = DiscoveredTargetsState::default();
-        } else if !keep_avatar {
-            discovered.avatar = AvatarInfo::default();
+            *discovered = DiscoveredTargetsState {
+                game: std::mem::take(&mut discovered.game),
+                ..Default::default()
+            };
         }
         self.mdns_available.store(true, Ordering::Relaxed);
         self.last_input_ms.store(0, Ordering::Relaxed);
@@ -198,7 +230,7 @@ impl VrchatOscSharedState {
             .lock()
             .expect("vrc osc discovered lock poisoned");
         if discovered.configured != Some(output) || discovered.auto_mode != auto_source {
-            discovered.avatar = AvatarInfo::default();
+            discovered.clear_avatar();
         }
         discovered.configured = Some(output);
         discovered.auto_mode = auto_source;
@@ -271,9 +303,9 @@ impl VrchatOscSharedState {
         // UDP or a new selection may have arrived while HTTP was in flight.
         if !self.avatar_query_pending.load(Ordering::Relaxed)
             && discovered.avatar.id.is_none()
-            && valid_avatar_id(&id)
+            && valid_game_avatar_id(&id)
         {
-            discovered.avatar.id = Some(id);
+            discovered.set_avatar_id(id);
         }
     }
 
@@ -285,7 +317,7 @@ impl VrchatOscSharedState {
         let mut poses = [None; 3];
         let _ = walk_messages(packet, &mut |message| {
             match (message.address.as_str(), message.args.as_slice()) {
-                ("/avatar/change", [OscArg::String(id)]) if valid_avatar_id(id) => {
+                ("/avatar/change", [OscArg::String(id)]) if valid_game_avatar_id(id) => {
                     if change.replace(id).is_some_and(|previous| previous != id) {
                         switched_in_bundle = true;
                         height = None;
@@ -319,18 +351,18 @@ impl VrchatOscSharedState {
         if !discovered.accepts_avatar(source) {
             return;
         }
-        let avatar = &mut discovered.avatar;
-        if avatar.source.is_some_and(|previous| previous != source) {
-            *avatar = AvatarInfo::default();
+        if discovered.avatar.source.is_some_and(|old| old != source) {
+            discovered.clear_avatar();
         }
-        avatar.source = Some(source);
         if let Some(id) = change
-            && (switched_in_bundle || avatar.id.as_ref() != Some(id))
+            && (switched_in_bundle || discovered.avatar.id.as_ref() != Some(id))
         {
-            avatar.id = Some(id.clone());
-            avatar.eye_height_m = None;
-            avatar.poses = [None; 3];
+            discovered.set_avatar_id(id.clone());
+            discovered.avatar.eye_height_m = None;
+            discovered.avatar.poses = [None; 3];
         }
+        let avatar = &mut discovered.avatar;
+        avatar.source = Some(source);
         if height.is_some() {
             avatar.eye_height_m = height;
         }
@@ -407,7 +439,7 @@ impl VrchatOscSharedState {
                 .source
                 .is_some_and(|source| !discovered.accepts_avatar(source))
         {
-            discovered.avatar = AvatarInfo::default();
+            discovered.clear_avatar();
         }
         is_new
     }
@@ -455,7 +487,7 @@ impl VrchatOscSharedState {
         let addr = target.addr;
         if discovered.selected_target_id.as_deref() != Some(target.id.as_str()) {
             discovered.selected_target_id = Some(target.id.as_str().into());
-            discovered.avatar = AvatarInfo::default();
+            discovered.clear_avatar();
             self.avatar_query_pending.store(true, Ordering::Relaxed);
         }
         Ok(addr)
@@ -484,7 +516,7 @@ impl VrchatOscSharedState {
         if discovered.selected().is_none() {
             self.avatar_query_pending.store(true, Ordering::Relaxed);
             if discovered.selected_target_id.is_some() {
-                discovered.avatar = AvatarInfo::default();
+                discovered.clear_avatar();
             }
             discovered.selected_target_id = discovered
                 .targets
@@ -515,13 +547,6 @@ impl VrchatOscSharedState {
         self.last_frame_sent_ms
             .store(Self::stamp_ms(at), Ordering::Relaxed);
     }
-}
-
-fn valid_avatar_id(id: &str) -> bool {
-    !id.is_empty()
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
 pub(super) fn walk_messages<'a>(

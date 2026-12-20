@@ -6,7 +6,8 @@ use std::sync::Mutex;
 
 use dangofbt_domain::{
     BindingOffset, Bone, Command, CommandReceipt, DriverSettingsPatch, FallbackChainTier,
-    FallbackHandAvailability, GAME_OFFSET_BONES, GameOffsets, Metres, ProfileEpoch, Revision,
+    FallbackHandAvailability, GAME_OFFSET_BONES, GameOffsets, GameProportions, Metres,
+    ProfileEpoch, Revision,
 };
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use dangofbt_host::serial_console::SerialConsoleManager;
@@ -45,6 +46,18 @@ use super::ui_state::{
     notify_active_overview, overview_rate,
 };
 use super::wire::{WireBone, wire_object};
+
+fn game_proportions_json(p: GameProportions) -> JsonValue {
+    json!({
+        "armPercent": p.arm_percent,
+        "legPercent": p.leg_percent,
+        "shoulderPercent": p.shoulder_percent,
+        "hipPercent": p.hip_percent,
+        "elbowShiftCm": p.elbow_shift.0 * 100.0,
+        "kneeShiftCm": p.knee_shift.0 * 100.0,
+        "chestShiftCm": p.chest_shift.0 * 100.0,
+    })
+}
 
 impl DangoFbtEngineSession {
     pub(super) fn with_bridge(
@@ -677,20 +690,28 @@ impl DangoFbtEngineSession {
         let (vrc_osc_status, vmc_status) = self.engine_osc_live_status();
         let driver_fallback_status = self.engine_driver_fallback_status();
         let offsets = snapshot.user().game_offsets;
-        let game_offsets = json!({
-            "enabled": offsets.enabled,
-            "armPercent": offsets.arm_percent,
-            "elbowShiftCm": offsets.elbow_shift.0 * 100.0,
-            "kneeShiftCm": offsets.knee_shift.0 * 100.0,
-            "proportionsEnabled": offsets.proportions_enabled,
-            "pointsEnabled": offsets.points_enabled,
-            "points": offsets.points.map(|point| json!({
-                "up": point.up.0 * 100.0,
-                "forward": point.forward.0 * 100.0,
-            })),
-        });
+        let mut game_offsets = game_proportions_json(offsets.proportions());
+        game_offsets["enabled"] = offsets.enabled.into();
+        game_offsets["proportionsEnabled"] = offsets.proportions_enabled.into();
+        game_offsets["pointsEnabled"] = offsets.points_enabled.into();
+        game_offsets["points"] = offsets
+            .points
+            .map(|point| {
+                json!({
+                    "up": point.up.0 * 100.0,
+                    "forward": point.forward.0 * 100.0,
+                })
+            })
+            .into();
+        let mut avatars = Map::new();
+        if let Some(id) = vrc_osc_status["avatarId"].as_str()
+            && let Some(p) = snapshot.user().game_avatars.get(id)
+        {
+            avatars.insert(id.to_owned(), game_proportions_json(*p));
+        }
         wire_object([
             ("gameOffsets", game_offsets),
+            ("gameAvatars", JsonValue::Object(avatars)),
             (
                 "gameOffsetLimits",
                 json!({
@@ -698,6 +719,8 @@ impl DangoFbtEngineSession {
                     "shiftCm": GameOffsets::SHIFT_LIMIT_CM,
                     "armMin": GameOffsets::MIN_ARM_PERCENT,
                     "armMax": GameOffsets::MAX_ARM_PERCENT,
+                    "legMin": GameOffsets::MIN_LEG_PERCENT,
+                    "legMax": GameOffsets::MAX_LEG_PERCENT,
                 }),
             ),
             ("values", JsonValue::Object(values)),
@@ -768,29 +791,59 @@ impl DangoFbtEngineSession {
         Ok(self.get_engine_settings_impl())
     }
 
-    fn parse_game_offsets(value: JsonValue) -> Result<GameOffsets, String> {
+    fn parse_game_offsets(
+        &self,
+        value: JsonValue,
+    ) -> Result<(GameOffsets, Option<String>, bool), String> {
         #[derive(serde::Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Edit {
             enabled: bool,
             arm_percent: u8,
+            leg_percent: u8,
+            shoulder_percent: u8,
+            hip_percent: u8,
+            chest_shift_cm: f32,
             elbow_shift_cm: f32,
             knee_shift_cm: f32,
+            current_avatar_id: Option<String>,
+            avatar_id: Option<String>,
+            #[serde(default)]
+            remove_avatar: bool,
             proportions_enabled: bool,
             points_enabled: bool,
             #[serde(deserialize_with = "super::wire::game_points_cm")]
             points: [BindingOffset; GAME_OFFSET_BONES.len()],
         }
         let edit: Edit = serde_json::from_value(value).map_err(|error| error.to_string())?;
-        Ok(GameOffsets {
+        if edit.remove_avatar && edit.avatar_id.is_none() {
+            return Err("missing avatar ID".into());
+        }
+        if edit.avatar_id.is_some() && edit.avatar_id != edit.current_avatar_id
+            || !self
+                .overview
+                .borrow()
+                .bridge
+                .engine()
+                .ok_or("tracking server unavailable")?
+                .is_game_avatar(edit.current_avatar_id.as_deref())
+        {
+            return Err("The active avatar changed.".into());
+        }
+        let offsets = GameOffsets {
             enabled: edit.enabled,
             arm_percent: edit.arm_percent,
+            leg_percent: edit.leg_percent,
+            shoulder_percent: edit.shoulder_percent,
+            hip_percent: edit.hip_percent,
+            chest_shift: Metres(edit.chest_shift_cm / 100.0),
             elbow_shift: Metres(edit.elbow_shift_cm / 100.0),
             knee_shift: Metres(edit.knee_shift_cm / 100.0),
             proportions_enabled: edit.proportions_enabled,
             points_enabled: edit.points_enabled,
             points: edit.points,
-        })
+        };
+        Ok((offsets, edit.avatar_id, edit.remove_avatar))
     }
 
     pub(super) fn preview_game_offsets_impl(
@@ -801,7 +854,7 @@ impl DangoFbtEngineSession {
         let offsets = if value.is_null() {
             None
         } else {
-            Some(Self::parse_game_offsets(value)?)
+            Some(self.parse_game_offsets(value)?.0)
         };
         self.overview
             .borrow()
@@ -816,9 +869,16 @@ impl DangoFbtEngineSession {
         value: JsonValue,
         epoch: u64,
     ) -> Result<JsonValue, String> {
-        self.run_command(Command::SetGameOffsets {
-            epoch: ProfileEpoch(epoch),
-            offsets: Self::parse_game_offsets(value)?,
+        let epoch = ProfileEpoch(epoch);
+        let (offsets, avatar_id, remove) = self.parse_game_offsets(value)?;
+        self.run_command(match avatar_id {
+            Some(avatar_id) => Command::SetAvatarGameOffsets {
+                avatar_id,
+                offsets,
+                remove,
+                epoch,
+            },
+            None => Command::SetGameOffsets { offsets, epoch },
         })?;
         Ok(self.get_engine_settings_impl())
     }

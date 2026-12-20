@@ -966,10 +966,8 @@ pub(super) fn run_solver(mut core: TrackingCore, mut sink: SolverSink) -> HostRe
         if generation != last_profile_generation {
             last_profile_generation = generation;
             let changed = inner
-                .game_routing
-                .lock()
-                .expect("game routing lock poisoned")
-                .sync(core.game_offsets());
+                .vrc_osc
+                .with_game(|game, id| game.sync(core.game_offsets(), core.game_avatars(), id));
             if changed {
                 control.wake_desktop_ipc_for_pose();
             }

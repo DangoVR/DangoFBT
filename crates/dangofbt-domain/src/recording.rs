@@ -10,6 +10,7 @@ use crate::{
 #[derive(Default)]
 pub struct RecordingAliases {
     profiles: Names,
+    avatars: Names,
     labels: Names,
     dongles: Names,
     hosts: Names,
@@ -61,6 +62,10 @@ impl RecordingAliases {
             return name.to_owned();
         }
         self.profiles.alias("profile", name)
+    }
+
+    pub fn avatar(&mut self, id: &str) -> String {
+        self.avatars.alias("avtr_private", id)
     }
 
     pub fn label(&mut self, name: &str) -> String {
@@ -230,6 +235,7 @@ impl RecordingAliases {
                     *step = self.label(step).into();
                 }
             }
+            Command::SetAvatarGameOffsets { avatar_id, .. } => *avatar_id = self.avatar(avatar_id),
             Command::SetVmcVrmJson { vrm_json, .. } => *vrm_json = None,
             Command::SetVrcWarningMuted { id, .. } => *id = self.label(id).into(),
             Command::CreateProfile { name, .. }

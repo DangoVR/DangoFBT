@@ -3,7 +3,7 @@ import { Window } from "nsh/desktop";
 import { NativeI18n } from "dangofbt-native";
 import { createEngineStore } from "../../../store";
 import { GameOffsetsSettings } from "../GameOffsetsSettings";
-import type { GameOffsets, SettingsBackend } from "../settingsBackend";
+import type { GameOffsetEdit, GameOffsets, GameProportions, SettingsBackend } from "../settingsBackend";
 
 mount(() => {
   const store = createEngineStore({
@@ -17,12 +17,16 @@ mount(() => {
   const initial = Array.from({ length: 8 }, () => ({ up: 0, forward: 0 }));
   initial[3] = { up: 1, forward: 3 };
   initial[4] = { up: 2, forward: -3 };
+  const neutral = { legPercent: 100, chestShiftCm: 0, shoulderPercent: 100, hipPercent: 100 };
+  const avatar = signal<string | null>(null);
+  const avatars = signal<Record<string, GameProportions>>({});
+  host.on<string | null>("avatar", avatar.set);
   const saved = signal<GameOffsets>({
-    enabled: false, armPercent: 100, elbowShiftCm: 0, kneeShiftCm: 0,
+    ...neutral, enabled: false, armPercent: 100, elbowShiftCm: 0, kneeShiftCm: 0,
     proportionsEnabled: true, pointsEnabled: true, points: initial,
   });
   const writes = signal<string[]>([]);
-  const preview = signal<GameOffsets | null>(null);
+  const preview = signal<GameOffsetEdit | null>(null);
   const active = signal(true);
   const mounted = signal(true);
   host.on<boolean>("active", active.set);
@@ -33,8 +37,9 @@ mount(() => {
   host.on("profile", () => batch(() => {
     store.applyDelta({ initial: true, profileEpoch: 8, updatedTrackers: [], removedTrackers: [] });
     preview.set(null);
+    avatars.set({});
     saved.set({
-      enabled: false, armPercent: 97, elbowShiftCm: -1.2, kneeShiftCm: 2.4,
+      ...neutral, enabled: false, armPercent: 97, elbowShiftCm: -1.2, kneeShiftCm: 2.4,
       proportionsEnabled: false, pointsEnabled: true, points: initial.map(() => ({ up: 4, forward: 0 })),
     });
   }));
@@ -47,17 +52,42 @@ mount(() => {
   }));
   const settings: SettingsBackend = {
     gameOffsets: saved,
-    gameOffsetLimits: () => ({ cm: 10, shiftCm: 5, armMin: 80, armMax: 120 }),
+    gameAvatars: () => {
+      const id = avatar();
+      const body = id && avatars()[id];
+      return id && body ? { [id]: body } : {};
+    },
+    vrcOscStatus: () => ({
+      enabled: true, avatarId: avatar(), avatarEyeHeightM: null, headsetHeightM: null, wristDistanceM: null,
+      inputState: "listening", inputPort: 9001, inputError: null, lastInputElapsedMs: 0,
+      trackingDataState: "received", lastTrackingElapsedMs: 0, outputState: "ready", outputAddress: "127.0.0.1",
+      outputPort: 9000, targetSource: "manual", lastFrameSentElapsedMs: 0, oscqueryState: "disabled", oscqueryPort: null,
+    }),
+    gameOffsetLimits: () => ({ cm: 10, shiftCm: 5, armMin: 80, armMax: 120, legMin: 90, legMax: 110 }),
     gameOffsetsActive: active,
     previewGameOffsets(offsets, epoch) {
-      if (epoch !== store.profileEpoch() || (reject && offsets)) throw new Error("preview rejected");
+      if (epoch !== store.profileEpoch() || (offsets && (reject || offsets.currentAvatarId !== avatar()))) {
+        throw new Error("preview rejected");
+      }
       preview.set(offsets);
     },
     async setGameOffsets(offsets, epoch) {
       if (reject) throw new Error("internal error");
+      const { avatarId, removeAvatar, currentAvatarId, enabled, proportionsEnabled, pointsEnabled, points, ...body } = offsets;
+      if (currentAvatarId !== avatar()) throw new Error("Avatar changed");
       writes.set([...writes(), JSON.stringify({ epoch, ...offsets })]);
       preview.set(null);
-      saved.set(offsets);
+      if (!avatarId) {
+        saved.set({ ...body, enabled, proportionsEnabled, pointsEnabled, points });
+        return;
+      }
+      const map = { ...avatars() };
+      if (removeAvatar) delete map[avatarId];
+      else map[avatarId] = body;
+      batch(() => {
+        avatars.set(map);
+        saved.set({ ...saved(), enabled, proportionsEnabled, pointsEnabled, points });
+      });
     },
     routing: () => ({ Hip: { driver: "on", vrchat: "off" }, LeftUpperLeg: { vrchat: "on" }, RightUpperLeg: { vmc: "required" } }),
     driverBindings: () => "connected",

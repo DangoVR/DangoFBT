@@ -40,6 +40,83 @@ fn sole(solver: &SkeletonSolver, foot: Bone) -> f32 {
 }
 
 #[test]
+fn game_support_keeps_idle_and_paused_feet_planted_on_the_measured_floor() {
+    let mut solver = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+    solver.set_floor_level(Metres(-0.35));
+    for paused in [false, true, true] {
+        solver.set_paused(paused);
+        solve(&mut solver);
+        for support in solver.game_support() {
+            assert!(support.foot > 0.99 && support.knee < 0.01);
+        }
+    }
+}
+
+#[test]
+fn game_support_fades_for_a_lift_and_for_a_slide_but_not_a_pivot() {
+    let mut solver = SkeletonSolver::new([BoneState::DEFAULT; BONE_COUNT]);
+    solve(&mut solver);
+    let standing = *solver.latest();
+    let left = Bone::LeftFoot.index();
+    let support = |height, speed, yaw| {
+        let mut pose = standing;
+        let foot = &mut pose[left];
+        let lift = Vector::Y.scale(height);
+        foot.head = foot.head + lift;
+        foot.tail = foot.tail + lift;
+        foot.angular_velocity = Vector::Y.scale(yaw);
+        foot.linear_velocity =
+            Vector::X.scale(speed) + foot.angular_velocity.cross(foot.tail - foot.head);
+        let [left, right] = SkeletonSolver::new(pose).game_support();
+        assert!(right.foot > 0.99);
+        left.foot
+    };
+    assert!(support(0.0, 0.0, 4.0) > 0.99);
+    let partial_lift = support(0.025, 0.0, 0.0);
+    assert!((0.1..0.9).contains(&partial_lift));
+    assert!(support(0.08, 0.0, 0.0) < 0.01);
+    let partial_slide = support(0.0, 0.09, 0.0);
+    assert!((0.1..0.9).contains(&partial_slide));
+    assert!(support(0.0, 0.3, 0.0) < 0.01);
+}
+
+#[test]
+fn game_support_counts_a_tracked_toe_beyond_the_sole() {
+    let mut solver = tracked_pose(
+        SkeletonProportions::DEFAULT_HEIGHT.0 + 0.03,
+        0.0,
+        0.0,
+        [0.0; 3],
+    );
+    solver.set_rotation(
+        Bone::LeftBigToe,
+        now(),
+        Rotation::from_axis_angle(Vector::X, -std::f32::consts::FRAC_PI_2),
+    );
+    solve(&mut solver);
+    let [left, right] = solver.game_support();
+    assert!(left.foot > 0.99 && right.foot < 0.5, "{left:?} {right:?}");
+}
+
+#[test]
+fn game_support_distinguishes_kneeling_from_extended_heels_and_lying() {
+    let mut kneeling = tracked_pose(0.82, 0.0, 0.0, [71.0, -88.0, -140.0]);
+    solve(&mut kneeling);
+    for support in kneeling.game_support() {
+        assert!(support.knee > 0.9, "{support:?}");
+    }
+    for mut solver in [
+        tracked_pose(1.09, 0.0, 0.0, [66.0; 3]),
+        tracked_pose(0.12, 90.0, 90.0, [135.0, 45.0, 0.0]),
+    ] {
+        solve(&mut solver);
+        for support in solver.game_support() {
+            assert!(support.foot < 0.01 && support.knee < 0.01, "{support:?}");
+        }
+    }
+}
+
+#[test]
 fn bowing_absorbs_common_floor_error_without_inventing_knee_flexion() {
     let bow = || tracked_pose(1.36, -50.0, -25.0, [0.0; 3]);
     let mut free = bow();

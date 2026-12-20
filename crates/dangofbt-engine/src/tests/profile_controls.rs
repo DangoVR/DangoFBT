@@ -880,6 +880,55 @@ fn game_offsets_follow_the_wearer_and_reject_stale_or_invalid_edits() {
 }
 
 #[test]
+fn game_avatar_proportions_keep_shared_points_and_general_lengths() {
+    let mut rig = Rig::new();
+    let (epoch, mut offsets) = rig.core.game_offsets();
+    let physical = rig.core.skeleton_proportions();
+    offsets.enabled = true;
+    offsets.leg_percent = 107;
+    offsets.chest_shift = Metres(-0.02);
+    rig.edit(0, Command::SetGameOffsets { offsets, epoch });
+    let general = offsets.proportions();
+    offsets.leg_percent = 100;
+    offsets.chest_shift = Metres(0.0);
+    offsets.points[1].forward = Metres(0.03);
+    offsets.points_enabled = false;
+    let avatar = |remove| Command::SetAvatarGameOffsets {
+        epoch,
+        avatar_id: "avtr_a".into(),
+        offsets,
+        remove,
+    };
+    let out = rig.edit(1, avatar(false));
+    let user = saved(&out).user();
+    assert_eq!(user.game_offsets.proportions(), general);
+    assert_eq!(user.game_offsets.points, offsets.points);
+    assert!(!user.game_offsets.points_enabled);
+    assert_eq!(user.game_avatars["avtr_a"], offsets.proportions());
+    let mut rig = Rig::restart(&out);
+    rig.core
+        .register_user_profile("other".into(), Default::default());
+    rig.edit(2, Command::SwitchUserProfile("other".into()));
+    assert!(rig.core.game_avatars().0.is_empty());
+    let stale = rig.advance(3, [command(1, avatar(true))]);
+    assert_eq!(reply(&stale, 1), Err(CommandError::StaleEpoch));
+    rig.edit(4, Command::SwitchUserProfile("default".into()));
+    assert_eq!(rig.core.game_avatars().0["avtr_a"], offsets.proportions());
+    let out = rig.edit(
+        5,
+        Command::SetAvatarGameOffsets {
+            epoch: rig.core.game_offsets().0,
+            avatar_id: "avtr_a".into(),
+            offsets,
+            remove: true,
+        },
+    );
+    assert!(saved(&out).user().game_avatars.is_empty());
+    assert_eq!(rig.core.game_offsets().1, offsets.with_proportions(general));
+    assert_eq!(rig.core.skeleton_proportions(), physical);
+}
+
+#[test]
 fn retry_save_reschedules_the_latest_profile_only_while_undurable() {
     let mut rig = Rig::new();
     let epoch = ProfileEpoch(0);

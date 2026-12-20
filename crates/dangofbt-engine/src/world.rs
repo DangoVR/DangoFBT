@@ -310,6 +310,15 @@ impl World {
         self.profiles.user.game_offsets
     }
 
+    pub(crate) fn game_avatars(
+        &self,
+    ) -> (&BTreeMap<String, dangofbt_domain::GameProportions>, bool) {
+        (
+            &self.profiles.user.game_avatars,
+            self.profiles.settings.vrchat_avatar_info(),
+        )
+    }
+
     pub(crate) fn skeleton_proportions(&self) -> dangofbt_domain::SkeletonProportions {
         self.profiles.user.skeleton_proportions()
     }

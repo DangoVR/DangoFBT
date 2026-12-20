@@ -180,6 +180,7 @@ impl World {
             },
             tracking_paused: self.paused,
             hand_coverage,
+            game_support: solver.game_support(),
             game_wrists: if observing {
                 std::array::from_fn(|side| self.game_wrist(at, side))
             } else {

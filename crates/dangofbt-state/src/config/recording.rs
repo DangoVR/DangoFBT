@@ -7,9 +7,12 @@ use bincode::{
     enc::Encoder,
     error::{DecodeError, EncodeError},
 };
-use dangofbt_domain::{GAME_OFFSET_BONES, GameOffsets, RecordingAliases};
+use dangofbt_domain::{
+    GAME_OFFSET_BONES, GameOffsets, GameProportions, RecordingAliases, valid_game_avatar_id,
+};
 
 use super::ui_fields::{UI_FIELDS, UiField, find_ui_field, parse_ui_value, ui_slot_mut};
+use super::user::{game_scales, game_shifts};
 use super::{
     DevicesConfig, GlobalConfig, SettingsProfile, UserProfile, bone_name, parse_bone,
     proportion_fields,
@@ -36,6 +39,11 @@ bincode::impl_borrow_decode!(SettingsProfile);
 // needs it to distinguish an unchanged edit from one that schedules a save.
 const GAME_ENABLED: &str = "gameOffsets.enabled";
 const GAME_ARM_PERCENT: &str = "gameOffsets.armPercent";
+const GAME_LEG_PERCENT: &str = "gameOffsets.legPercent";
+const GAME_SHOULDER_PERCENT: &str = "gameOffsets.shoulderPercent";
+const GAME_HIP_PERCENT: &str = "gameOffsets.hipPercent";
+const GAME_CHEST_SHIFT: &str = "gameOffsets.chestShift";
+const AVATAR_PREFIX: &str = "gameAvatars.";
 const GAME_ELBOW_SHIFT: &str = "gameOffsets.elbowShift";
 const GAME_KNEE_SHIFT: &str = "gameOffsets.kneeShift";
 const GAME_PROPORTIONS_ENABLED: &str = "gameOffsets.proportionsEnabled";
@@ -52,6 +60,13 @@ impl Encode for UserProfile {
         let optional = [
             (game.arm_percent != defaults.arm_percent)
                 .then_some((GAME_ARM_PERCENT, f32::from(game.arm_percent))),
+            (game.leg_percent != defaults.leg_percent)
+                .then_some((GAME_LEG_PERCENT, f32::from(game.leg_percent))),
+            (game.shoulder_percent != defaults.shoulder_percent)
+                .then_some((GAME_SHOULDER_PERCENT, f32::from(game.shoulder_percent))),
+            (game.hip_percent != defaults.hip_percent)
+                .then_some((GAME_HIP_PERCENT, f32::from(game.hip_percent))),
+            (game.chest_shift.0 != 0.0).then_some((GAME_CHEST_SHIFT, game.chest_shift.0)),
             (game.elbow_shift.0 != 0.0).then_some((GAME_ELBOW_SHIFT, game.elbow_shift.0)),
             (game.knee_shift.0 != 0.0).then_some((GAME_KNEE_SHIFT, game.knee_shift.0)),
             (!game.proportions_enabled).then_some((GAME_PROPORTIONS_ENABLED, 0.0)),
@@ -59,7 +74,8 @@ impl Encode for UserProfile {
         ];
         let metadata = usize::from(write_game) * (1 + 2 * GAME_OFFSET_BONES.len())
             + optional.iter().flatten().count()
-            + 3 * self.mount_positions.len();
+            + 3 * self.mount_positions.len()
+            + 7 * self.game_avatars.len();
         (self.proportions.len() + metadata).encode(encoder)?;
         for entry in &self.proportions {
             entry.encode(encoder)?;
@@ -85,6 +101,18 @@ impl Encode for UserProfile {
                 let name = bone_name(bone);
                 (format!("gameOffsets.{name}.up"), offset.up.0).encode(encoder)?;
                 (format!("gameOffsets.{name}.forward"), offset.forward.0).encode(encoder)?;
+            }
+        }
+        for (id, value) in &self.game_avatars {
+            let mut p = *value;
+            if !valid_game_avatar_id(id) || !p.is_valid() {
+                return Err(EncodeError::Other("invalid game avatar"));
+            }
+            for (key, scale) in game_scales(&mut p) {
+                (format!("{AVATAR_PREFIX}{id}.{key}"), f32::from(*scale)).encode(encoder)?;
+            }
+            for (key, shift) in game_shifts(&mut p) {
+                (format!("{AVATAR_PREFIX}{id}.{key}"), *shift).encode(encoder)?;
             }
         }
         self.glove.encode(encoder)
@@ -117,11 +145,14 @@ impl<Context> Decode<Context> for UserProfile {
         }
         let mut game_offsets = GameOffsets::default();
         let invalid = || DecodeError::Other("invalid recorded game offsets");
-        if let Some(percent) = proportions.remove(GAME_ARM_PERCENT) {
-            if percent.fract() != 0.0 {
+        let percent = |value: f32| {
+            if value.fract() != 0.0 {
                 return Err(invalid());
             }
-            game_offsets.arm_percent = percent as u8;
+            Ok(value as u8)
+        };
+        if let Some(value) = proportions.remove(GAME_ARM_PERCENT) {
+            game_offsets.arm_percent = percent(value)?;
         }
         if let Some(enabled) = proportions.remove(GAME_ENABLED) {
             let switch = |value| match value {
@@ -134,6 +165,16 @@ impl<Context> Decode<Context> for UserProfile {
                 switch(proportions.remove(GAME_PROPORTIONS_ENABLED).unwrap_or(1.0))?;
             game_offsets.points_enabled =
                 switch(proportions.remove(GAME_POINTS_ENABLED).unwrap_or(1.0))?;
+            for (key, target) in [
+                (GAME_LEG_PERCENT, &mut game_offsets.leg_percent),
+                (GAME_SHOULDER_PERCENT, &mut game_offsets.shoulder_percent),
+                (GAME_HIP_PERCENT, &mut game_offsets.hip_percent),
+            ] {
+                if let Some(value) = proportions.remove(key) {
+                    *target = percent(value)?;
+                }
+            }
+            game_offsets.chest_shift.0 = proportions.remove(GAME_CHEST_SHIFT).unwrap_or_default();
             game_offsets.elbow_shift.0 = proportions.remove(GAME_ELBOW_SHIFT).unwrap_or_default();
             game_offsets.knee_shift.0 = proportions.remove(GAME_KNEE_SHIFT).unwrap_or_default();
             for (bone, offset) in GAME_OFFSET_BONES.into_iter().zip(&mut game_offsets.points) {
@@ -153,12 +194,40 @@ impl<Context> Decode<Context> for UserProfile {
         {
             return Err(invalid());
         }
+        let mut game_avatars = BTreeMap::new();
+        while let Some(suffix) = proportions
+            .keys()
+            .find_map(|key| key.strip_prefix(AVATAR_PREFIX))
+        {
+            let (id, _) = suffix.split_once('.').ok_or_else(invalid)?;
+            if !valid_game_avatar_id(id) {
+                return Err(invalid());
+            }
+            let id = id.to_owned();
+            let mut take = |key: &str| {
+                proportions
+                    .remove(&format!("{AVATAR_PREFIX}{id}.{key}"))
+                    .ok_or_else(invalid)
+            };
+            let mut p = GameProportions::default();
+            for (key, scale) in game_scales(&mut p) {
+                *scale = percent(take(key)?)?;
+            }
+            for (key, shift) in game_shifts(&mut p) {
+                *shift = take(key)?;
+            }
+            if !p.is_valid() {
+                return Err(invalid());
+            }
+            game_avatars.insert(id, p);
+        }
         Ok(Self {
             version,
             user_height,
             proportions,
             glove: BTreeMap::decode(decoder)?,
             game_offsets,
+            game_avatars,
             mount_positions,
         })
     }
@@ -176,6 +245,10 @@ impl GlobalConfig {
 
 impl UserProfile {
     pub fn redact_recording(&mut self, aliases: &mut RecordingAliases) {
+        self.game_avatars = mem::take(&mut self.game_avatars)
+            .into_iter()
+            .map(|(id, value)| (aliases.avatar(&id), value))
+            .collect();
         let mut proportions = self.skeleton_proportions();
         let fields = proportion_fields(&mut proportions);
         self.proportions

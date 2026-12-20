@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 
 use dangofbt_domain::{
     ArmReachError, BONE_COUNT, BindingOffset, Bone, BoneRegion, BoneSide, BoneSpace, BoneState,
-    GAME_OFFSET_BONES, Metres, Point, Rotation, SensorSpace, SkeletonProportions, TrackerKey,
-    Vector, WorldSpace, game_arm, game_leg,
+    GAME_OFFSET_BONES, GamePose, GameProportions, GameSupport, Metres, Point, Rotation,
+    SensorSpace, SkeletonProportions, TrackerKey, Vector, WorldSpace, game_pose,
 };
 use dangofbt_host::{EngineHandle, TelemetrySample, TelemetryTopic};
 use dangofbt_state::TrackerSummary;
@@ -22,7 +22,9 @@ use dangofbt_viewport::{CameraPreset, ImuModelKind, SkeletonStyle, StagedSkeleto
 use serde::Deserialize;
 
 use crate::runtime_singleton::try_shared_engine_handle;
-use crate::viewport_presenter::{Generation, ImuSample, ViewportPresenter, preview_target_spec};
+use crate::viewport_presenter::{
+    GameInputs, Generation, ImuSample, ViewportPresenter, preview_target_spec,
+};
 
 mod picking;
 
@@ -81,14 +83,6 @@ enum ArmStatus {
     },
 }
 
-#[derive(Clone, Copy)]
-struct LimbDraft {
-    bone: Bone,
-    position: [f32; 3],
-    chain: Option<[[f32; 3]; 3]>,
-    status: ArmStatus,
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GamePoint {
@@ -100,6 +94,10 @@ struct GamePoint {
     arm_percent: u8,
     elbow_shift_cm: f32,
     knee_shift_cm: f32,
+    leg_percent: u8,
+    chest_shift_cm: f32,
+    shoulder_percent: u8,
+    hip_percent: u8,
     proportions_enabled: bool,
     points_enabled: bool,
 }
@@ -113,55 +111,33 @@ impl GamePoint {
         }
     }
 
-    fn limb_drafts(
-        &self,
-        pose: &StagedSkeletonPose,
-        wrists: [Option<Point<WorldSpace>>; 2],
-    ) -> [LimbDraft; 4] {
-        let elbow = Metres(self.elbow_shift_cm / 100.0);
-        let knee = Metres(self.knee_shift_cm / 100.0);
-        [
-            (Bone::LeftUpperArm, Bone::LeftLowerArm, wrists[0]),
-            (Bone::RightUpperArm, Bone::RightLowerArm, wrists[1]),
-            (Bone::LeftUpperLeg, Bone::LeftLowerLeg, None),
-            (Bone::RightUpperLeg, Bone::RightLowerLeg, None),
-        ]
-        .map(|(bone, distal, live_wrist)| {
-            let upper = &pose.bones[bone.index()];
-            let lower = &pose.bones[distal.index()];
-            let arm = matches!(bone, Bone::LeftUpperArm | Bone::RightUpperArm);
-            let end = if arm && self.view == GameView::Live {
-                live_wrist
-            } else {
-                Some(lower.tail)
-            };
-            let result = if !self.proportions_enabled {
-                Ok(*upper)
-            } else if arm {
-                game_arm(upper, lower, end, self.arm_percent, elbow)
-            } else {
-                game_leg(upper, lower, knee)
-            };
-            let status = match &result {
-                Ok(state) if state.tail == upper.tail => ArmStatus::Neutral,
-                Ok(_) => ArmStatus::Adjusted,
-                Err(ArmReachError::MissingWrist) => ArmStatus::Missing,
-                Err(ArmReachError::Ambiguous) => ArmStatus::Ambiguous,
-                Err(ArmReachError::Unreachable { gap }) => ArmStatus::Unreachable {
-                    gap_cm: (gap.0 * 100.0).round().max(1.0) as u32,
-                },
-            };
-            let index = GAME_OFFSET_BONES.iter().position(|&b| b == bone).unwrap();
-            let state = result.as_ref().unwrap_or(upper);
-            LimbDraft {
-                bone,
-                position: self.position(index, state),
-                chain: end
-                    .filter(|_| status == ArmStatus::Adjusted)
-                    .map(|end| [upper.head.0, state.tail.0, end.0]),
-                status,
+    fn draft(&self, pose: &StagedSkeletonPose, mut inputs: GameInputs) -> GamePose {
+        if self.view != GameView::Live {
+            inputs.wrists = [Bone::LeftLowerArm, Bone::RightLowerArm]
+                .map(|bone| Some(pose.bones[bone.index()].tail));
+            inputs.support = [GameSupport {
+                foot: 1.0,
+                knee: 0.0,
+            }; 2];
+            if self.view == GameView::Lift {
+                let raised = usize::from(self.bone.0.side() == BoneSide::Right);
+                inputs.support[raised].foot = 0.0;
             }
-        })
+        }
+        let proportions = if self.proportions_enabled {
+            GameProportions {
+                arm_percent: self.arm_percent,
+                elbow_shift: Metres(self.elbow_shift_cm / 100.0),
+                knee_shift: Metres(self.knee_shift_cm / 100.0),
+                leg_percent: self.leg_percent,
+                chest_shift: Metres(self.chest_shift_cm / 100.0),
+                shoulder_percent: self.shoulder_percent,
+                hip_percent: self.hip_percent,
+            }
+        } else {
+            GameProportions::default()
+        };
+        game_pose(&pose.bones, inputs.wrists, inputs.support, proportions)
     }
 
     fn camera(&self, pose: &StagedSkeletonPose, height: f32, aspect: f32) -> OrbitCamera {
@@ -237,8 +213,8 @@ pub(crate) struct Scene {
     is_imu: bool,
     game_point: Option<GamePoint>,
     interaction: picking::Interaction,
-    wrists: [Option<Point<WorldSpace>>; 2],
-    limbs: Option<[LimbDraft; 4]>,
+    game_inputs: GameInputs,
+    draft: Option<GamePose>,
     replay: bool,
     tracker: Option<TrackerKey>,
     imu_model_override: Option<ImuModelKind>,
@@ -267,8 +243,8 @@ impl Default for Scene {
             is_imu: false,
             game_point: None,
             interaction: Default::default(),
-            wrists: [None; 2],
-            limbs: None,
+            game_inputs: GameInputs::default(),
+            draft: None,
             replay: false,
             tracker: None,
             imu_model_override: None,
@@ -295,8 +271,8 @@ impl Scene {
         self.dirty |= game_point.is_some();
         self.game_point = game_point;
         if source_changed {
-            self.wrists = [None; 2];
-            self.limbs = None;
+            self.game_inputs = GameInputs::default();
+            self.draft = None;
             self.presenter = ViewportPresenter::default();
             self.generation = None;
             self.last_tick = None;
@@ -438,8 +414,12 @@ impl Scene {
                                 id,
                                 now,
                                 &engine,
-                                &mut self.wrists,
-                                point.proportions_enabled && point.knee_shift_cm != 0.0,
+                                &mut self.game_inputs,
+                                point.proportions_enabled
+                                    && (point.knee_shift_cm != 0.0
+                                        || point.leg_percent != 100
+                                        || point.hip_percent != 100
+                                        || point.chest_shift_cm != 0.0),
                             )
                         } else {
                             self.presenter.refresh_from_engine(id, now, &engine)
@@ -460,7 +440,7 @@ impl Scene {
             }
         }
         if changed && let Some(point) = &self.game_point {
-            self.limbs = Some(point.limb_drafts(self.pose(), self.wrists));
+            self.draft = Some(point.draft(self.pose(), self.game_inputs));
             let aspect = target.width as f32 / target.height as f32;
             self.camera = point.camera(self.pose(), self.height(), aspect);
             self.applied = CameraInput::default();
@@ -504,13 +484,57 @@ impl Scene {
     }
 
     pub(crate) fn game_overlay(&self) -> impl Iterator<Item = GameOverlay> + '_ {
-        let detail = self.game_point.as_ref().filter(|p| p.detail);
-        self.limbs
-            .iter()
+        let detail = self
+            .game_point
+            .as_ref()
+            .filter(|p| p.detail)
+            .map(|p| p.bone.0);
+        let skeleton = self.draft.iter().flat_map(move |draft| {
+            let bones = &self.pose().bones;
+            let spine = draft
+                .spine
+                .iter()
+                .filter(move |_| matches!(detail, None | Some(Bone::Hip | Bone::UpperChest)))
+                .flat_map(|points| points.windows(2))
+                .map(|pair| GameOverlay::Segment([pair[0].0, pair[1].0]));
+            let limbs = [
+                (Bone::LeftUpperArm, None),
+                (Bone::RightUpperArm, None),
+                (Bone::LeftUpperLeg, Some(1_usize)),
+                (Bone::RightUpperLeg, Some(2)),
+            ]
+            .into_iter()
+            .zip(&draft.limbs)
+            .filter_map(move |((bone, foot), result)| {
+                let Ok(Some([root, joint, end])) = result else {
+                    return None;
+                };
+                let (anchor, center) = if foot.is_some() {
+                    (Bone::Hip, draft.points[0].tail)
+                } else {
+                    (Bone::UpperChest, bones[Bone::UpperChest.index()].head)
+                };
+                if detail.is_some_and(|selected| {
+                    selected != bone
+                        && selected != anchor
+                        && foot.map(|i| GAME_OFFSET_BONES[i]) != Some(selected)
+                }) {
+                    return None;
+                }
+                let link = (draft.spine.is_some() || *root != bones[bone.index()].head)
+                    .then_some(GameOverlay::Segment([center.0, root.0]));
+                let sole = foot.map(|i| GameOverlay::Segment([end.0, draft.points[i].tail.0]));
+                Some([
+                    Some(GameOverlay::Limb([root.0, joint.0, end.0])),
+                    link,
+                    sole,
+                ])
+            })
             .flatten()
-            .filter(move |limb| detail.is_none_or(|p| p.bone.0 == limb.bone))
-            .filter_map(|limb| limb.chain.map(GameOverlay::Limb))
-            .chain(self.game_markers().map(GameOverlay::Marker))
+            .flatten();
+            spine.chain(limbs)
+        });
+        skeleton.chain(self.game_markers().map(GameOverlay::Marker))
     }
 
     fn game_markers(&self) -> impl Iterator<Item = GameMarker> + '_ {
@@ -518,10 +542,17 @@ impl Scene {
     }
 
     fn arm_status(&self) -> [ArmStatus; 4] {
-        std::array::from_fn(|i| {
-            self.limbs
-                .as_ref()
-                .map_or(ArmStatus::Neutral, |limbs| limbs[i].status)
+        let Some(draft) = &self.draft else {
+            return [ArmStatus::Neutral; 4];
+        };
+        draft.limbs.each_ref().map(|result| match result {
+            Ok(None) => ArmStatus::Neutral,
+            Ok(Some(_)) => ArmStatus::Adjusted,
+            Err(ArmReachError::MissingWrist) => ArmStatus::Missing,
+            Err(ArmReachError::Ambiguous) => ArmStatus::Ambiguous,
+            Err(ArmReachError::Unreachable { gap }) => ArmStatus::Unreachable {
+                gap_cm: (gap.0 * 100.0).round().max(1.0) as u32,
+            },
         })
     }
 
@@ -537,15 +568,10 @@ impl Scene {
                 .map(move |i| {
                     let bone = GAME_OFFSET_BONES[i];
                     let state = &pose.bones[bone.index()];
-                    let draft = self
-                        .limbs
-                        .iter()
-                        .flatten()
-                        .find(|limb| limb.bone == bone)
-                        .map_or_else(|| point.position(i, state), |limb| limb.position);
+                    let game_state = self.draft.as_ref().map_or(state, |draft| &draft.points[i]);
                     let marker = GameMarker {
                         original: state.tail.0,
-                        draft,
+                        draft: point.position(i, game_state),
                         selected: Some(i) == selected,
                     };
                     (i, marker)
@@ -1116,6 +1142,7 @@ pub(crate) mod tests {
             "width": 320, "height": 320, "paused": view == "live",
             "gamePoint": {
                 "bone": bone, "view": view, "detail": detail, "points": points, "armPercent": 100,
+                "legPercent": 100, "chestShiftCm": 0, "shoulderPercent": 100, "hipPercent": 100,
                 "elbowShiftCm": 0, "kneeShiftCm": 0, "proportionsEnabled": true, "pointsEnabled": true
             }
         })
@@ -1299,6 +1326,136 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn game_torso_connects_the_adjusted_chest_hip_and_shoulders() {
+        let mut scene = Scene::default();
+        let mut config = game_config("UpperChest", "bend", false);
+        scene.configure(&config.to_string());
+        let target = scene.software_target().unwrap();
+        scene.refresh(Instant::now(), target);
+        let bones = scene.pose().bones;
+        let camera = scene.camera().clone();
+        config["gamePoint"]["chestShiftCm"] = json!(4);
+        config["gamePoint"]["shoulderPercent"] = json!(110);
+        scene.configure(&config.to_string());
+        scene.refresh(Instant::now(), target);
+
+        let chest = scene.game_markers().find(|m| m.selected).unwrap();
+        assert_ne!(chest.draft, chest.original);
+        let neck = bones[Bone::UpperChest.index()].head.0;
+        let connected = |a, b| {
+            scene
+                .game_overlay()
+                .any(|o| o == GameOverlay::Segment([a, b]))
+        };
+        assert!(connected(neck, chest.draft));
+        let hip = scene
+            .indexed_game_markers()
+            .find(|(i, _)| *i == 0)
+            .unwrap()
+            .1;
+        assert!(
+            scene
+                .game_overlay()
+                .any(|o| matches!(o, GameOverlay::Segment([_, end]) if end == hip.draft))
+        );
+        for arm in [Bone::LeftUpperArm, Bone::RightUpperArm] {
+            let shoulder = bones[arm.index()].head.0;
+            assert!(scene.game_overlay().any(|o| {
+                matches!(o, GameOverlay::Limb([root, _, _])
+                    if root[0] * shoulder[0] > 0.0
+                        && root[0].abs() > shoulder[0].abs()
+                        && connected(neck, root))
+            }));
+        }
+        assert_eq!(scene.pose().bones, bones);
+        assert_eq!(scene.camera(), &camera);
+        config["gamePoint"]["proportionsEnabled"] = json!(false);
+        scene.configure(&config.to_string());
+        scene.refresh(Instant::now(), target);
+        assert!(
+            scene
+                .game_overlay()
+                .all(|o| matches!(o, GameOverlay::Marker(m) if m.original == m.draft))
+        );
+    }
+
+    #[test]
+    fn game_live_free_legs_follow_hip_width_without_moving_the_mesh() {
+        let mut scene = Scene::default();
+        let mut config = game_config("Hip", "live", false);
+        config["gamePoint"]["hipPercent"] = json!(110);
+        scene.configure(&config.to_string());
+        let now = Instant::now();
+        scene.last_tick = Some(now);
+        let pose = example_pose(None);
+        scene.presenter.stage_replay(Some(&pose));
+        scene.refresh(now, scene.software_target().unwrap());
+        let hip = scene.game_markers().find(|m| m.selected).unwrap();
+        for (i, thigh) in [(1_usize, Bone::LeftUpperLeg), (2, Bone::RightUpperLeg)] {
+            let original = pose.bones[thigh.index()].head;
+            let shift = (original.0[0] - hip.original[0]) * 0.1;
+            let (_, foot) = scene.indexed_game_markers().find(|(j, _)| *j == i).unwrap();
+            assert!((foot.draft[0] - foot.original[0] - shift).abs() < 1e-5);
+            assert!(scene.game_overlay().any(|o| {
+                matches!(o, GameOverlay::Segment([start, root])
+                    if start == hip.draft && (root[0] - original.0[0] - shift).abs() < 1e-5)
+            }));
+        }
+        assert_eq!(scene.pose().bones, pose.bones);
+    }
+
+    #[test]
+    fn game_leg_scale_moves_only_the_raised_foot_and_joins_both_legs_to_the_hip() {
+        for (selected, raised, planted) in [("LeftFoot", 1, 2), ("RightFoot", 2, 1)] {
+            let mut scene = Scene::default();
+            let mut config = game_config(selected, "lift", false);
+            config["gamePoint"]["legPercent"] = json!(95);
+            scene.configure(&config.to_string());
+            let target = scene.software_target().unwrap();
+            scene.refresh(Instant::now(), target);
+            let marker = |index: usize| {
+                scene
+                    .indexed_game_markers()
+                    .find(|(i, _)| *i == index)
+                    .unwrap()
+                    .1
+            };
+            let hip = marker(0);
+            let foot = marker(raised);
+            assert_ne!(hip.draft, hip.original);
+            assert_ne!(foot.draft, foot.original);
+            let fixed = marker(planted);
+            for (a, b) in fixed.draft.into_iter().zip(fixed.original) {
+                assert!((a - b).abs() < 1e-5);
+            }
+            for index in [raised, planted] {
+                let knee = marker(index + 2).draft;
+                let sole = marker(index).draft;
+                let segment = |a, b| {
+                    scene
+                        .game_overlay()
+                        .any(|o| o == GameOverlay::Segment([a, b]))
+                };
+                assert!(scene.game_overlay().any(|o| {
+                    matches!(o, GameOverlay::Limb([root, joint, end])
+                        if joint == knee && segment(hip.draft, root) && segment(end, sole))
+                }));
+            }
+            config["gamePoint"]["points"][raised]["up"] = json!(3);
+            scene.configure(&config.to_string());
+            scene.refresh(Instant::now(), target);
+            let offset = scene.game_markers().find(|m| m.selected).unwrap();
+            let [x, y, z] = offset.draft;
+            let [u, v, w] = foot.draft;
+            assert!(((x - u).hypot(y - v).hypot(z - w) - 0.03).abs() < 1e-5);
+            config["gamePoint"]["pointsEnabled"] = json!(false);
+            scene.configure(&config.to_string());
+            scene.refresh(Instant::now(), target);
+            assert_eq!(scene.game_markers().find(|m| m.selected), Some(foot));
+        }
+    }
+
+    #[test]
     fn game_bend_scales_both_elbows_before_offsets_without_moving_the_example() {
         let mut scene = Scene::default();
         let mut config = game_config("LeftUpperArm", "bend", false);
@@ -1374,7 +1531,7 @@ pub(crate) mod tests {
         scene.presenter.stage_replay(Some(&pose));
         let arm = pose.bones[Bone::LeftUpperArm.index()];
         let wrist = pose.bones[Bone::LeftLowerArm.index()].tail + Vector::Y.scale(0.02);
-        scene.wrists[0] = Some(wrist);
+        scene.game_inputs.wrists[0] = Some(wrist);
         scene.refresh(now, target);
         let Some(GameOverlay::Limb([root, joint, end])) = scene.game_overlay().next() else {
             panic!("missing live arm");
@@ -1385,7 +1542,7 @@ pub(crate) mod tests {
         let [x, y, z] = joint;
         assert!((arm.head.distance(Point::new(x, y, z)) - arm.length.0 + 0.03).abs() < 1e-5);
 
-        scene.wrists[0] = None;
+        scene.game_inputs.wrists[0] = None;
         scene.configure(&config.to_string());
         scene.refresh(now, target);
         assert_eq!(scene.arm_status()[0], ArmStatus::Missing);
@@ -1405,7 +1562,7 @@ pub(crate) mod tests {
         scene.last_tick = Some(now);
         let pose = arm_example(0.15, 1.72);
         scene.presenter.stage_replay(Some(&pose));
-        scene.wrists = [None, Some(pose.bones[Bone::RightUpperArm.index()].head)];
+        scene.game_inputs.wrists = [None, Some(pose.bones[Bone::RightUpperArm.index()].head)];
         scene.refresh(now, scene.software_target().unwrap());
         assert_eq!(
             json!(scene.arm_status()),

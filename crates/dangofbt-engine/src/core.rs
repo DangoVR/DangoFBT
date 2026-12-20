@@ -337,6 +337,17 @@ impl TrackingCore {
         (self.world.profile_epoch(), self.world.game_offsets())
     }
 
+    /// Saved overrides for the current wearer and permission to select one by avatar ID.
+    #[must_use]
+    pub fn game_avatars(
+        &self,
+    ) -> (
+        &std::collections::BTreeMap<String, dangofbt_domain::GameProportions>,
+        bool,
+    ) {
+        self.world.game_avatars()
+    }
+
     /// Active skeleton proportions derived from the current user profile.
     #[must_use]
     pub fn skeleton_proportions(&self) -> dangofbt_domain::SkeletonProportions {

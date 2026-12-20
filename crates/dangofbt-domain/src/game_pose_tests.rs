@@ -1,0 +1,358 @@
+use super::*;
+use crate::{Bone, BoneSpace, game_arm};
+use std::f32::consts::FRAC_PI_2;
+
+const PLANTED: GameSupport = GameSupport {
+    foot: 1.0,
+    knee: 0.0,
+};
+const FREE: GameSupport = GameSupport {
+    foot: 0.0,
+    knee: 0.0,
+};
+
+fn near(a: f32, b: f32) {
+    assert!((a - b).abs() < 1e-5, "{a} != {b}");
+}
+
+fn segment(head: Position, down: f32, shift: f32, pitch: f32) -> BoneState {
+    let rotation = Rotation::<BoneSpace, WorldSpace>::from_axis_angle(Vector::X, pitch);
+    let span = rotation.rotate_vector(Vector::new(0.0, -down, -shift));
+    let aligned = Rotation::from_two_vectors(Vector::new(0.0, -1.0, 0.0), span);
+    BoneState::new(head, head + span, aligned).with_rotation(rotation)
+}
+
+fn rig(torso: [f32; 4], legs: [[f32; 2]; 2], shift: f32) -> [BoneState; BONE_COUNT] {
+    let mut bones = [BoneState::DEFAULT; BONE_COUNT];
+    let neck = Position::new(0.0, 1.42, 0.0);
+    let mut root = neck;
+    for ((bone, length), pitch) in [UpperChest, LowerChest, UpperWaist, LowerWaist]
+        .into_iter()
+        .zip([0.18, 0.12, 0.14, 0.06])
+        .zip(torso)
+    {
+        let part = segment(root, length, 0.0, pitch);
+        bones[bone.index()] = part;
+        root = part.tail;
+    }
+    let hip = segment(root, 0.05, 0.0, 0.0);
+    bones[Hip.index()] = hip;
+    for (side, [upper, lower, foot]) in [
+        [LeftUpperLeg, LeftLowerLeg, LeftFoot],
+        [RightUpperLeg, RightLowerLeg, RightFoot],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let socket = hip.tail + Vector::X.scale(if side == 0 { -0.10 } else { 0.10 });
+        let thigh = segment(socket, 0.4, 0.0, legs[side][0]);
+        let shin = segment(thigh.tail, 0.4, shift, legs[side][1]);
+        bones[upper.index()] = thigh;
+        bones[lower.index()] = shin;
+        bones[foot.index()] = segment(shin.tail, 0.07, 0.12, 0.0);
+    }
+    let shoulder = neck + Vector::new(-0.2, -0.05, 0.0);
+    bones[LeftShoulder.index()] = BoneState::new(neck, shoulder, Rotation::IDENTITY);
+    let arm = segment(shoulder, 0.3, 0.0, 0.0);
+    bones[LeftUpperArm.index()] = arm;
+    bones[LeftLowerArm.index()] = segment(arm.tail, 0.25, 0.0, FRAC_PI_2);
+    bones
+}
+
+fn length(leg_percent: u8) -> GameProportions {
+    GameProportions {
+        leg_percent,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn neutral_and_isolated_adjustments_keep_existing_outputs() {
+    let bones = rig([0.0; 4], [[0.8, -0.7]; 2], -0.02);
+    let wrist = Some(bones[LeftLowerArm.index()].tail);
+    let mut p = GameProportions::default();
+    let neutral = game_pose(&bones, [None; 2], [PLANTED; 2], p);
+    assert_eq!(neutral.points, GAME_OFFSET_BONES.map(|b| bones[b.index()]));
+    assert_eq!(neutral.limbs, [Ok(None); 4]);
+    assert_eq!(neutral.spine, None);
+    p.knee_shift = Metres(0.04);
+    let knee = game_pose(&bones, [None; 2], [FREE; 2], p);
+    let physical = |b: Bone| &bones[b.index()];
+    assert_eq!(
+        knee.points[3],
+        game_leg(physical(LeftUpperLeg), physical(LeftLowerLeg), p.knee_shift).unwrap()
+    );
+    assert_eq!(knee.points[1], *physical(LeftFoot));
+    p = GameProportions {
+        arm_percent: 110,
+        ..Default::default()
+    };
+    let elbow = game_pose(&bones, [wrist, None], [FREE; 2], p);
+    assert_eq!(
+        elbow.points[6],
+        game_arm(
+            physical(LeftUpperArm),
+            physical(LeftLowerArm),
+            wrist,
+            110,
+            Metres(0.0)
+        )
+        .unwrap()
+    );
+    assert_eq!(elbow.limbs[1], Err(ArmReachError::MissingWrist));
+    assert_eq!(elbow.points[3], *physical(LeftUpperLeg));
+}
+
+#[test]
+fn standing_preserves_height_signed_shin_shift_and_foot_output() {
+    for shift in [-0.06, 0.0, 0.05] {
+        let bones = rig([0.0; 4], [[0.0; 2]; 2], shift);
+        for percent in [90, 110] {
+            let p = GameProportions {
+                knee_shift: Metres(0.03),
+                ..length(percent)
+            };
+            let pose = game_pose(&bones, [None; 2], [PLANTED; 2], p);
+            let half = f32::from(percent) * 0.004;
+            near(pose.points[0].tail.0[1], 0.07 + half * 2.0);
+            near(pose.points[0].head.distance(pose.points[0].tail), 0.05);
+            for (i, foot) in [LeftFoot, RightFoot].into_iter().enumerate() {
+                let [root, knee, ankle] = pose.limbs[i + 2].unwrap().unwrap();
+                near(root.distance(knee), half - 0.03);
+                near(knee.0[2], 0.0);
+                near(knee.0[1] - ankle.0[1], half + 0.03);
+                near(ankle.0[2], -shift);
+                near(ankle.distance(pose.points[1 + i].head), 0.0);
+                near(
+                    pose.points[1 + i].tail.distance(bones[foot.index()].tail),
+                    0.0,
+                );
+                assert_eq!(
+                    pose.points[1 + i].output_orientation,
+                    bones[foot.index()].output_orientation
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn torso_edits_keep_the_raised_ankle_target_when_knee_height_is_set() {
+    let bones = rig([0.0; 4], [[FRAC_PI_2, 0.0], [0.0; 2]], -0.02);
+    let mut p = GameProportions {
+        knee_shift: Metres(0.04),
+        ..Default::default()
+    };
+    let original = game_pose(&bones, [None; 2], [FREE, PLANTED], p);
+    p.chest_shift = Metres(0.001);
+    let adjusted = game_pose(&bones, [None; 2], [FREE, PLANTED], p);
+    near(
+        adjusted.points[1].tail.distance(original.points[1].tail),
+        0.0,
+    );
+    assert!(adjusted.points[3].tail.distance(original.points[3].tail) < 0.001);
+    p.leg_percent = 105;
+    let scaled = game_pose(&bones, [None; 2], [FREE, PLANTED], p);
+    let [root, knee, ankle] = scaled.limbs[2].unwrap().unwrap();
+    near(root.distance(knee), 0.38);
+    near((ankle - root).distance(Vector::new(0.0, -0.42, -0.40)), 0.0);
+}
+
+#[test]
+fn a_knee_shift_cannot_invert_a_short_segment() {
+    let mut bones = rig([0.0; 4], [[0.0; 2]; 2], 0.0);
+    let thigh = &mut bones[LeftUpperLeg.index()];
+    *thigh = segment(thigh.head, 0.04, 0.0, 0.0);
+    let p = GameProportions {
+        knee_shift: Metres(0.05),
+        ..length(90)
+    };
+    let pose = game_pose(&bones, [None; 2], [FREE; 2], p);
+    assert_eq!(pose.points, GAME_OFFSET_BONES.map(|b| bones[b.index()]));
+    assert_eq!(pose.limbs[2], Err(ArmReachError::Ambiguous));
+}
+
+#[test]
+fn leaning_rebuilds_each_torso_span_and_transfers_chest_length_after_scaling() {
+    let bones = rig([0.9, 0.6, 0.25, -0.1], [[0.0; 2]; 2], 0.0);
+    let p = GameProportions {
+        chest_shift: Metres(0.04),
+        ..length(110)
+    };
+    let pose = game_pose(&bones, [None; 2], [FREE; 2], p);
+    let spine = pose.spine.unwrap();
+    assert_eq!(spine[0], bones[UpperChest.index()].head);
+    for (i, (bone, expected)) in [UpperChest, LowerChest, UpperWaist, LowerWaist]
+        .into_iter()
+        .zip([0.292 * 0.6, 0.292 * 0.4, 0.128 * 0.7, 0.128 * 0.3])
+        .enumerate()
+    {
+        let actual = spine[i + 1] - spine[i];
+        near(actual.length(), expected);
+        near(
+            actual
+                .normalize_or_zero()
+                .dot(bones[bone.index()].rotation.rotate_vector(Vector::Y)),
+            -1.0,
+        );
+    }
+    assert_eq!(pose.points[5].tail, spine[1]);
+    assert_eq!(pose.points[0].tail, spine[5]);
+}
+
+#[test]
+fn deep_squat_keeps_both_supports_and_transports_twist_with_the_knee() {
+    let mut bones = rig([0.0; 4], [[1.45, -1.05]; 2], 0.0);
+    let upper = &mut bones[LeftUpperLeg.index()];
+    let twist = Rotation::from_axis_angle(Vector::Y, 0.45);
+    upper.rotation = upper.rotation * twist;
+    upper.output_orientation = upper.output_orientation * twist;
+    let pose = game_pose(&bones, [None; 2], [PLANTED; 2], length(110));
+    for (i, foot) in [LeftFoot, RightFoot].into_iter().enumerate() {
+        let [hip, knee, ankle] = pose.limbs[2 + i].unwrap().unwrap();
+        near(ankle.distance(bones[foot.index()].head), 0.0);
+        near(hip.distance(knee), 0.44);
+        near(knee.distance(ankle), 0.44);
+        assert!(knee.0[2] < hip.0[2] - 0.3);
+    }
+    let thigh = pose.points[3];
+    near(
+        (thigh.geometric_orientation * twist).angle_between(thigh.output_orientation),
+        0.0,
+    );
+    near(thigh.rotation.angle_between(thigh.output_orientation), 0.0);
+}
+
+#[test]
+fn raised_leg_and_lying_follow_their_own_rotations_without_ground_pinning() {
+    for (angle, load) in [(0.0, PLANTED), (FRAC_PI_2, FREE)] {
+        let bones = rig([angle; 4], [[FRAC_PI_2, 0.0], [angle; 2]], -0.03);
+        let pose = game_pose(&bones, [None; 2], [FREE, load], length(110));
+        let [hip, knee, ankle] = pose.limbs[2].unwrap().unwrap();
+        near((knee - hip).distance(Vector::new(0.0, 0.0, -0.44)), 0.0);
+        near((ankle - knee).distance(Vector::new(0.0, -0.44, 0.03)), 0.0);
+        near(
+            (pose.points[0].tail - bones[Hip.index()].tail).0[2],
+            0.08 * angle.sin(),
+        );
+        near(
+            (pose.points[1].tail - ankle).distance(Vector::new(0.0, -0.07, -0.12)),
+            0.0,
+        );
+    }
+}
+
+#[test]
+fn seated_extension_uses_torso_travel_without_inventing_a_bend() {
+    for noise in [-0.0001, 0.0, 0.0001] {
+        let bones = rig([0.0; 4], [[FRAC_PI_2 + noise, FRAC_PI_2 - noise]; 2], 0.0);
+        let pose = game_pose(&bones, [None; 2], [PLANTED; 2], length(98));
+        let [hip, knee, ankle] = pose.limbs[2].unwrap().unwrap();
+        assert!(pose.points[0].tail.0[2] < -0.012);
+        assert!(ankle.distance(bones[LeftFoot.index()].head) < 0.00051);
+        assert!(knee.distance(hip.lerp(ankle, 0.5)) < 0.0002);
+        near(hip.distance(knee), 0.392);
+    }
+}
+
+#[test]
+fn kneeling_holds_the_loaded_knee_while_the_free_shin_follows() {
+    let bones = rig([0.0; 4], [[0.0, -FRAC_PI_2]; 2], 0.0);
+    let kneel = GameSupport {
+        knee: 1.0,
+        foot: 0.0,
+    };
+    let split = GameProportions {
+        knee_shift: Metres(0.03),
+        ..Default::default()
+    };
+    let shifted = game_pose(&bones, [None; 2], [kneel; 2], split);
+    assert!(
+        shifted.points[3]
+            .tail
+            .distance(bones[LeftUpperLeg.index()].tail)
+            < 0.00051
+    );
+    let pose = game_pose(&bones, [None; 2], [kneel; 2], length(110));
+    let [hip, knee, ankle] = pose.limbs[2].unwrap().unwrap();
+    assert!(knee.distance(bones[LeftUpperLeg.index()].tail) < 0.00051);
+    near(hip.distance(knee), knee.distance(ankle));
+    near((ankle - knee).normalize_or_zero().dot(Vector::Z), 1.0);
+    near(ankle.distance(pose.points[1].head), 0.0);
+}
+
+#[test]
+fn transferring_weight_interpolates_the_supported_ankle_not_the_foot_tip() {
+    let bones = rig([0.4; 4], [[1.1, -0.6], [0.5, -0.4]], -0.04);
+    let free = game_pose(&bones, [None; 2], [FREE; 2], length(105));
+    let ankle = bones[LeftLowerLeg.index()].tail;
+    assert!(free.points[1].head.distance(ankle) > 0.01);
+    for foot in [0.25, 0.5, 0.75, 1.0] {
+        let load = GameSupport { foot, knee: 0.0 };
+        let pose = game_pose(&bones, [None; 2], [load, FREE], length(105));
+        let expected = free.points[1].head.lerp(ankle, foot);
+        near(pose.points[1].head.distance(expected), 0.0);
+        near(pose.points[2].head.distance(free.points[2].head), 0.0);
+    }
+}
+
+#[test]
+fn opposing_extended_legs_reduce_together_as_contact_builds() {
+    let bones = rig([0.0; 4], [[FRAC_PI_2; 2], [-FRAC_PI_2; 2]], 0.0);
+    let mut previous = None::<Position>;
+    for frame in 0..=100 {
+        let load = GameSupport {
+            foot: frame as f32 / 100.0,
+            knee: 0.0,
+        };
+        let pose = game_pose(&bones, [None; 2], [load; 2], length(90));
+        let pelvis = pose.points[0].tail;
+        if let Some(last) = previous {
+            assert!(pelvis.distance(last) < 0.005);
+        } else {
+            near(pelvis.0[1], 0.79);
+        }
+        previous = Some(pelvis);
+        for (i, foot) in [LeftFoot, RightFoot].into_iter().enumerate() {
+            let [hip, knee, ankle] = pose.limbs[2 + i].unwrap().unwrap();
+            near(hip.distance(pelvis), 0.1);
+            near(hip.distance(knee), knee.distance(ankle));
+            near(ankle.distance(pose.points[1 + i].head), 0.0);
+            if frame == 100 {
+                assert!(ankle.distance(bones[foot.index()].head) < 0.00051);
+                assert!(pelvis.distance(bones[Hip.index()].tail) < 0.001);
+            }
+        }
+    }
+}
+
+#[test]
+fn widths_follow_local_lateral_axes_and_leave_the_tracked_wrist_fixed() {
+    let mut bones = rig([0.0; 4], [[0.0; 2]; 2], 0.0);
+    let yaw = Rotation::<WorldSpace, WorldSpace>::from_axis_angle(Vector::Y, FRAC_PI_2);
+    for bone in &mut bones {
+        bone.head = yaw.rotate_point(bone.head);
+        bone.tail = yaw.rotate_point(bone.tail);
+        bone.rotation = yaw * bone.rotation;
+        bone.geometric_orientation = yaw * bone.geometric_orientation;
+        bone.output_orientation = yaw * bone.output_orientation;
+    }
+    let wrist = bones[LeftLowerArm.index()].tail + Vector::Y.scale(0.03);
+    let p = GameProportions {
+        hip_percent: 80,
+        shoulder_percent: 120,
+        arm_percent: 110,
+        elbow_shift: Metres(0.02),
+        ..Default::default()
+    };
+    let pose = game_pose(&bones, [Some(wrist), None], [FREE; 2], p);
+    let [shoulder, elbow, target] = pose.limbs[0].unwrap().unwrap();
+    assert_eq!(target, wrist);
+    near(shoulder.0[2], 0.24);
+    near(shoulder.0[1], 1.37);
+    near(shoulder.distance(elbow), 0.31);
+    near(elbow.distance(target), 0.295);
+    near(pose.points[3].head.0[2], 0.08);
+    near(pose.points[4].head.0[2], -0.08);
+    assert_eq!(pose.points[7], bones[RightUpperArm.index()]);
+}

@@ -14,12 +14,26 @@ fn game_offset_edits_after_checkpoint_replay_the_same_saves_and_receipts() {
             let (epoch, mut offsets) = core.game_offsets();
             offsets.enabled = true;
             offsets.arm_percent = 92;
+            offsets.leg_percent = 94;
+            offsets.shoulder_percent = 108;
+            offsets.hip_percent = 96;
+            offsets.chest_shift.0 = 0.03;
             offsets.elbow_shift.0 = -0.02;
             offsets.knee_shift.0 = 0.05;
             offsets.points_enabled = false;
             offsets.points[0].up.0 = 0.04;
             let edit = Command::SetGameOffsets { offsets, epoch };
             admit(&mut ring, 0, command(1, edit.clone()));
+            let avatar = Command::SetAvatarGameOffsets {
+                epoch,
+                avatar_id: "avtr_sensitive".into(),
+                offsets: dangofbt_domain::GameOffsets {
+                    leg_percent: 106,
+                    ..offsets
+                },
+                remove: false,
+            };
+            admit(&mut ring, 0, command(4, avatar.clone()));
             core.advance(ring.seal(ms(0)), &mut Collect::default());
 
             let config = bincode::config::standard();
@@ -30,8 +44,20 @@ fn game_offset_edits_after_checkpoint_replay_the_same_saves_and_receipts() {
             let (mut restored, _) =
                 bincode::decode_from_slice::<TrackingCore, _>(&bytes, config).unwrap();
 
+            assert!(!bytes.windows(14).any(|s| s == b"avtr_sensitive"));
             assert_eq!(restored.game_offsets().1, offsets);
+            assert_eq!(
+                restored
+                    .game_avatars()
+                    .0
+                    .values()
+                    .next()
+                    .unwrap()
+                    .leg_percent,
+                106
+            );
             admit(&mut ring, 1, command(2, edit));
+            admit(&mut ring, 1, command(5, avatar));
             let reset = Command::SetGameOffsets {
                 offsets: Default::default(),
                 epoch,
@@ -46,9 +72,15 @@ fn game_offset_edits_after_checkpoint_replay_the_same_saves_and_receipts() {
             core.advance(sealed, &mut live);
             batch.redact_recording(&mut aliases);
             let bytes = bincode::encode_to_vec(batch, config).unwrap();
+            assert!(!bytes.windows(14).any(|s| s == b"avtr_sensitive"));
             let (batch, _) = bincode::decode_from_slice::<ReplayBatch, _>(&bytes, config).unwrap();
             let mut replay = Collect::default();
             restored.advance(batch.as_advance(), &mut replay);
+            assert!(matches!(
+                reply(&live, 5),
+                Ok(CommandReceipt::Unchanged { .. })
+            ));
+            assert_eq!(reply(&live, 5), reply(&replay, 5));
             assert_eq!(reply(&live, 2), reply(&replay, 2));
             assert_eq!(reply(&live, 3), reply(&replay, 3));
             assert_eq!(saved(&live).revision(), saved(&replay).revision());

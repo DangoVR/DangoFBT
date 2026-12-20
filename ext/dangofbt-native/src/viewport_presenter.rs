@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use dangofbt_domain::{BONE_COUNT, Bone, Point, PoseFrame, WorldSpace};
+use dangofbt_domain::{BONE_COUNT, Bone, GameSupport, Point, PoseFrame, WorldSpace};
 use dangofbt_host::EngineHandle;
 use dangofbt_state::TrackerSummary;
 use dangofbt_viewport::camera::{GuideView, OrbitCamera};
@@ -409,8 +409,8 @@ impl ViewportPresenter {
         generation: Generation,
         now: Instant,
         engine: &EngineHandle,
-        wrists: &mut GameWrists,
-        adjust_knees: bool,
+        inputs: &mut GameInputs,
+        adjust_legs: bool,
     ) -> bool {
         self.refresh(generation, now, |staged| {
             let mounts = tracker_mounts(&engine.overview_snapshot().trackers);
@@ -418,10 +418,13 @@ impl ViewportPresenter {
                 let frame = pin.map(|(pose, meta)| {
                     (
                         pose,
-                        meta.game_wrists.map(|wrist| wrist.map(|w| w.position)),
+                        GameInputs {
+                            wrists: meta.game_wrists.map(|wrist| wrist.map(|w| w.position)),
+                            support: meta.game_support,
+                        },
                     )
                 });
-                stage_game_pose(staged, wrists, frame, mounts, adjust_knees)
+                stage_game_pose(staged, inputs, frame, mounts, adjust_legs)
             })
         })
     }
@@ -463,45 +466,67 @@ fn stage_pose(staged: &mut Option<StagedSkeletonPose>, pose: Option<&PoseFrame>)
 }
 
 type Mounts = [Option<TrackerMount>; BONE_COUNT];
-type GameWrists = [Option<Point<WorldSpace>>; 2];
+
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) struct GameInputs {
+    pub wrists: [Option<Point<WorldSpace>>; 2],
+    pub support: [GameSupport; 2],
+}
 
 fn stage_game_pose(
     staged: &mut Option<StagedSkeletonPose>,
-    wrists: &mut GameWrists,
-    frame: Option<(&PoseFrame, GameWrists)>,
+    inputs: &mut GameInputs,
+    frame: Option<(&PoseFrame, GameInputs)>,
     mounts: Mounts,
-    adjust_knees: bool,
+    adjust_legs: bool,
 ) -> bool {
     let Some((pose, next)) = frame else {
         return stage_pose_if_visually_changed(staged, None, mounts);
     };
     // A subpixel change near full extension can cross the reach limit.
     let limb_changed = staged.as_ref().is_some_and(|prev| {
-        prev.sequence != pose.sequence
+        if prev.sequence == pose.sequence {
+            return false;
+        }
+        let changed = |bone: Bone| {
+            let a = &prev.bones[bone.index()];
+            let b = &pose.bones[bone.index()];
+            a.head != b.head || a.tail != b.tail || a.rotation != b.rotation || a.length != b.length
+        };
+        (adjust_legs
             && [
-                (Bone::LeftUpperArm, Bone::LeftLowerArm, next[0].is_some()),
-                (Bone::RightUpperArm, Bone::RightLowerArm, next[1].is_some()),
-                (Bone::LeftUpperLeg, Bone::LeftLowerLeg, adjust_knees),
-                (Bone::RightUpperLeg, Bone::RightLowerLeg, adjust_knees),
+                Bone::UpperChest,
+                Bone::LowerChest,
+                Bone::UpperWaist,
+                Bone::LowerWaist,
+                Bone::Hip,
+                Bone::LeftUpperLeg,
+                Bone::LeftLowerLeg,
+                Bone::LeftFoot,
+                Bone::RightUpperLeg,
+                Bone::RightLowerLeg,
+                Bone::RightFoot,
             ]
             .into_iter()
-            .any(|(upper, lower, active)| {
-                let a = &prev.bones[upper.index()];
-                let b = &pose.bones[upper.index()];
-                let prev_lower = &prev.bones[lower.index()];
-                let next_lower = &pose.bones[lower.index()];
-                active
-                    && (a.head != b.head
-                        || a.tail != b.tail
-                        || a.rotation != b.rotation
-                        || a.length != b.length
-                        || prev_lower.length != next_lower.length
-                        || (matches!(lower, Bone::LeftLowerLeg | Bone::RightLowerLeg)
-                            && prev_lower.tail != next_lower.tail))
-            })
+            .any(changed))
+            || (next.wrists[0].is_some()
+                && [Bone::LeftShoulder, Bone::LeftUpperArm, Bone::LeftLowerArm]
+                    .into_iter()
+                    .any(changed))
+            || (next.wrists[1].is_some()
+                && [
+                    Bone::RightShoulder,
+                    Bone::RightUpperArm,
+                    Bone::RightLowerArm,
+                ]
+                .into_iter()
+                .any(changed))
     });
-    if *wrists != next || limb_changed {
-        *wrists = next;
+    if inputs.wrists != next.wrists
+        || (adjust_legs && inputs.support != next.support)
+        || limb_changed
+    {
+        *inputs = next;
         *staged = Some(StagedSkeletonPose {
             sequence: pose.sequence,
             bones: pose.bones,
@@ -509,6 +534,7 @@ fn stage_game_pose(
         });
         return true;
     }
+    inputs.support = next.support;
     stage_pose_if_visually_changed(staged, Some(pose), mounts)
 }
 
@@ -709,34 +735,67 @@ mod tests {
     #[test]
     fn game_wrist_motion_and_loss_redraw_a_stationary_skeleton() {
         let mut staged = None;
-        let mut wrists = [None; 2];
+        let mut inputs = GameInputs::default();
         let mounts = [None; BONE_COUNT];
         let first = [Some(Point::ORIGIN), None];
         let moved = [Some(Point::new(0.05, 0.0, 0.0)), None];
         for (sequence, next) in [(1, first), (2, moved), (3, [None; 2])] {
             assert!(stage_game_pose(
                 &mut staged,
-                &mut wrists,
-                Some((&pose(sequence), next)),
+                &mut inputs,
+                Some((
+                    &pose(sequence),
+                    GameInputs {
+                        wrists: next,
+                        ..Default::default()
+                    },
+                )),
                 mounts,
                 false,
             ));
             assert!(!stage_game_pose(
                 &mut staged,
-                &mut wrists,
+                &mut inputs,
                 None,
                 mounts,
                 false
             ));
-            assert_eq!(wrists, next);
+            assert_eq!(inputs.wrists, next);
             assert_eq!(staged.as_ref().unwrap().sequence, sequence);
+        }
+    }
+
+    #[test]
+    fn game_contact_changes_redraw_a_stationary_retargeted_pose() {
+        let mut staged = None;
+        let mut inputs = GameInputs::default();
+        let mut next = GameInputs::default();
+        for (sequence, foot, knee, redraw) in [
+            (1, 0.0, 0.0, true),
+            (2, 0.5, 0.0, true),
+            (3, 0.5, 0.0, false),
+            (4, 0.5, 1.0, true),
+            (5, 0.0, 0.0, true),
+        ] {
+            next.support[1] = GameSupport { foot, knee };
+            assert_eq!(
+                stage_game_pose(
+                    &mut staged,
+                    &mut inputs,
+                    Some((&pose(sequence), next)),
+                    [None; BONE_COUNT],
+                    true,
+                ),
+                redraw
+            );
+            assert_eq!(inputs.support, next.support);
         }
     }
 
     #[test]
     fn game_knee_redraws_when_a_subpixel_ankle_change_crosses_the_reach_limit() {
         let mut staged = None;
-        let mut wrists = [None; 2];
+        let mut inputs = GameInputs::default();
         let mut frame = pose(1);
         let thigh = Bone::RightUpperLeg.index();
         let shin = Bone::RightLowerLeg.index();
@@ -748,8 +807,8 @@ mod tests {
         let mut draw = |frame: &PoseFrame, active| {
             stage_game_pose(
                 &mut staged,
-                &mut wrists,
-                Some((frame, [None; 2])),
+                &mut inputs,
+                Some((frame, GameInputs::default())),
                 [None; BONE_COUNT],
                 active,
             )

@@ -226,16 +226,34 @@ impl World {
                 bone,
                 position,
             } => self.cmd_set_mount_position(*tracker, *epoch, *bone, *position),
-            Command::SetGameOffsets { offsets, epoch } => {
+            Command::SetGameOffsets { offsets, epoch }
+            | Command::SetAvatarGameOffsets { offsets, epoch, .. } => {
                 self.check_epoch(*epoch)?;
                 if !offsets.is_valid() {
                     return Err(CommandError::Precondition("invalid game offsets"));
                 }
-                if self.profiles.user.game_offsets == *offsets {
-                    return Ok(Change::None);
+                let user = &mut self.profiles.user;
+                let mut shared = *offsets;
+                let mut changed = false;
+                if let Command::SetAvatarGameOffsets {
+                    avatar_id, remove, ..
+                } = command
+                {
+                    if !dangofbt_domain::valid_game_avatar_id(avatar_id) {
+                        return Err(CommandError::Precondition("invalid avatar ID"));
+                    }
+                    shared = offsets.with_proportions(user.game_offsets.proportions());
+                    if *remove {
+                        changed = user.game_avatars.remove(avatar_id).is_some();
+                    } else if user.game_avatars.get(avatar_id) != Some(&offsets.proportions()) {
+                        user.game_avatars
+                            .insert(avatar_id.clone(), offsets.proportions());
+                        changed = true;
+                    }
                 }
-                self.profiles.user.game_offsets = *offsets;
-                Ok(Change::Persistent)
+                changed |= user.game_offsets != shared;
+                user.game_offsets = shared;
+                Ok(Change::persistent(changed))
             }
             Command::UpdateDriverSettings { epoch, patch } => {
                 self.cmd_update_driver_settings(*epoch, *patch)

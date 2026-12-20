@@ -1,8 +1,10 @@
 use std::time::Duration;
 
-use dangofbt_domain::{BONE_COUNT, Bone, BoneSpace, BoneState, MonoTime, Point, PoseTime, Vector};
+use dangofbt_domain::{
+    BONE_COUNT, Bone, BoneSpace, BoneState, GameSupport, MonoTime, Point, PoseTime, Vector,
+};
 
-use super::colliders::{BoneCollider, FloorContact, SUPPORT_COUNT, visit_supports};
+use super::colliders::{BoneCollider, FloorContact, SUPPORT_COUNT, knee_radius, visit_supports};
 use super::input::InputSample;
 use super::kinematics::Geometry;
 use super::{
@@ -206,7 +208,103 @@ impl Default for Localizer {
     }
 }
 
+fn fade(value: f32, full: f32, released: f32) -> f32 {
+    let t = remap(value, full, released, 1.0, 0.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn contact_weight(height: f32, velocity: Displacement) -> f32 {
+    fade(height, 0.010, SUPPORT_EXIT_M) * fade(velocity.length(), 0.5 * SLIDE_SPEED, 0.15)
+}
+
 impl super::SkeletonSolver {
+    /// Left and right load-bearing contacts in the published pose, including inferred limbs.
+    #[must_use]
+    pub fn game_support(&self) -> [GameSupport; 2] {
+        let bones = &self.published;
+        let chest_height = bones[Bone::UpperChest.index()].head.0[1] - self.floor;
+        let upright = fade(chest_height / self.eye_height, 0.25, 0.13);
+        std::array::from_fn(|side| {
+            let [thigh, shin, foot] = LEGS[side];
+            let upper = &bones[thigh.index()];
+            let lower = &bones[shin.index()];
+            let thigh_dir = (upper.tail - upper.head).normalize_or_zero();
+            let shin_dir = (lower.tail - lower.head).normalize_or_zero();
+            let BoneCollider::Capsule { radius } = self.geometry[thigh.index()].collider else {
+                unreachable!()
+            };
+            let knee_height = upper.tail.0[1] - self.floor - knee_radius(radius, upper, lower);
+            let knee = upright
+                * fade(thigh_dir.dot(shin_dir), 0.4, 0.9)
+                * contact_weight(knee_height, upper.linear_velocity);
+
+            let geo = &self.geometry[foot.index()];
+            let state = &bones[foot.index()];
+            let sole = geo.collider.lowest_contact(state, geo.tail);
+            // Published velocities are at bone tails. A pivot can move the ankle
+            // and toes in opposite directions while the sole stays planted.
+            let at_point = |point: Position| {
+                let velocity =
+                    state.linear_velocity + state.angular_velocity.cross(point - state.tail);
+                contact_weight(point.0[1] - self.floor, velocity)
+            };
+            let mut plant = at_point(sole.world_contact);
+            if plant < 1.0 && state.angular_velocity.length_sq() > 0.0 {
+                let heel =
+                    state.head + state.rotation.rotate_vector(Vector::Y.scale(geo.tail.0[1]));
+                plant = plant.max(at_point(heel)).max(at_point(state.tail));
+            }
+            for &toe in foot.children() {
+                if plant >= 1.0 {
+                    break;
+                }
+                let active = self.frozen_body.as_ref().map_or_else(
+                    || self.inputs[toe.index()].is_active().0,
+                    |body| body[toe.index() - super::PAUSED_BODY_START].rotation_active,
+                );
+                if active {
+                    let tip = &bones[toe.index()];
+                    plant = plant.max(contact_weight(
+                        tip.tail.0[1] - self.floor,
+                        tip.linear_velocity,
+                    ));
+                }
+            }
+            let skate = &self.skating.0[side];
+            if self.options.skating_correction
+                && !self.leg_tweaks_suppressed
+                && !self.paused
+                && skate.sliding
+                && skate.locked.is_some_and(|lock| !lock.supporting)
+            {
+                // A correction can temporarily hide a slide in the published velocity.
+                let speed =
+                    skate.velocity.length() - state.angular_velocity.length() * state.length.0;
+                plant *= fade(speed, SLIDE_SPEED, 0.12);
+            }
+            if plant > 0.0
+                && self.localizer.root.is_some()
+                && let Some(contact) = self
+                    .localizer
+                    .supports
+                    .iter()
+                    .flatten()
+                    .find(|s| s.part == foot)
+            {
+                plant *= fade(contact.slip.length(), SLIP_HALF_WEIGHT_M, SLIP_RELEASE_M)
+                    * fade(contact.rearm_in_s, 0.0, SLIP_SETTLE_S);
+            }
+            let descent = -thigh_dir.0[1].min(shin_dir.0[1]);
+            GameSupport {
+                foot: upright
+                    * fade(descent, 0.55, 0.2)
+                    * (1.0 - super::kinematics::heel_lift_weight(upper, lower))
+                    * plant,
+                knee,
+            }
+        })
+    }
+
     pub fn recording_diagnostics(&self) -> String {
         use std::fmt::Write;
 

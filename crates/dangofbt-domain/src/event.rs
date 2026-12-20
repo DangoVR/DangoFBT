@@ -565,6 +565,12 @@ pub enum Command {
         bone: Bone,
         position: Option<[f32; 3]>,
     },
+    SetAvatarGameOffsets {
+        avatar_id: String,
+        offsets: crate::GameOffsets,
+        remove: bool,
+        epoch: ProfileEpoch,
+    },
 }
 
 #[derive(Debug, Clone, bincode::Encode, bincode::Decode)]
@@ -702,6 +708,13 @@ pub struct RoomController {
     pub rotation: Rotation<SensorSpace, WorldSpace>,
 }
 
+/// Physical support weights, from free motion (0) to planted (1).
+#[derive(Debug, Clone, Copy, Default, PartialEq, bincode::Encode, bincode::Decode)]
+pub struct GameSupport {
+    pub foot: f32,
+    pub knee: f32,
+}
+
 /// Engine-side observations and fallback state captured atomically alongside `PoseFrame`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct FallbackFrameMeta {
@@ -720,6 +733,7 @@ pub struct FallbackFrameMeta {
     pub fallback_arms: [Option<FallbackArmAnchor>; 2],
     /// Tracked wrists `[Left, Right]`, never inferred from the fallback arms.
     pub game_wrists: [Option<GameWrist>; 2],
+    pub game_support: [GameSupport; 2],
     pub room_head: bool,
     pub room_controllers: [Option<RoomController>; 2],
 }

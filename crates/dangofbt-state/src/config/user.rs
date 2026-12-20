@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 
 use super::glove::{self, GloveConfig};
 use dangofbt_domain::{
-    BindingOffset, Bone, GAME_OFFSET_BONES, GameOffsets, Metres, SkeletonProportions,
+    BindingOffset, Bone, GAME_OFFSET_BONES, GameOffsets, GameProportions, Metres,
+    SkeletonProportions, valid_game_avatar_id,
 };
 
 use super::error::ConfigError;
@@ -26,6 +27,7 @@ pub struct UserProfile {
     pub proportions: BTreeMap<String, f32>,
     pub glove: BTreeMap<Bone, GloveConfig>,
     pub game_offsets: GameOffsets,
+    pub game_avatars: BTreeMap<String, GameProportions>,
     /// Measured case centers in metres from each bone's head, in its local axes.
     pub mount_positions: BTreeMap<Bone, [f32; 3]>,
 }
@@ -46,6 +48,7 @@ impl UserProfile {
             proportions: proportions_at(user_height),
             glove: BTreeMap::new(),
             game_offsets: GameOffsets::default(),
+            game_avatars: BTreeMap::new(),
             mount_positions: BTreeMap::new(),
         }
     }
@@ -108,12 +111,23 @@ impl UserProfile {
             }
             mount_positions.insert(bone, point);
         }
+        let mut game_avatars = BTreeMap::new();
+        for (id, value) in take_object(&mut fields, "gameAvatars")? {
+            let Value::Object(avatar) = value else {
+                return Err(ConfigError::schema("invalid game avatar"));
+            };
+            if !valid_game_avatar_id(&id) {
+                return Err(ConfigError::schema("invalid game avatar id"));
+            }
+            game_avatars.insert(id, parse_game_proportions(avatar, true)?);
+        }
         Ok(Self {
             version,
             user_height,
             proportions,
             glove: glove::parse(take_object(&mut fields, "glove")?)?,
             game_offsets: parse_game_offsets(take_object(&mut fields, "gameOffsets")?)?,
+            game_avatars,
             mount_positions,
         })
     }
@@ -156,19 +170,9 @@ impl UserProfile {
                 }
             }
             let offsets = &self.game_offsets;
-            let mut game = object([
-                ("enabled", offsets.enabled.into()),
-                ("armPercent", i32::from(offsets.arm_percent).into()),
-                ("points", Value::Object(points)),
-            ]);
-            for (key, shift) in [
-                ("elbowShift", offsets.elbow_shift),
-                ("kneeShift", offsets.knee_shift),
-            ] {
-                if shift.0 != 0.0 {
-                    game.insert(key.to_owned(), float(shift.0)?);
-                }
-            }
+            let mut game = encode_game_proportions(offsets.proportions(), false)?;
+            game.insert("enabled".to_owned(), offsets.enabled.into());
+            game.insert("points".to_owned(), Value::Object(points));
             if !offsets.proportions_enabled {
                 game.insert("proportionsEnabled".to_owned(), false.into());
             }
@@ -176,6 +180,17 @@ impl UserProfile {
                 game.insert("pointsEnabled".to_owned(), false.into());
             }
             fields.insert("gameOffsets".to_owned(), Value::Object(game));
+        }
+        if !self.game_avatars.is_empty() {
+            let mut avatars = Object::new();
+            for (id, &value) in &self.game_avatars {
+                if !valid_game_avatar_id(id) || !value.is_valid() {
+                    return Err(ConfigError::schema("invalid game avatar"));
+                }
+                let avatar = encode_game_proportions(value, true)?;
+                avatars.insert(id.clone(), Value::Object(avatar));
+            }
+            fields.insert("gameAvatars".to_owned(), Value::Object(avatars));
         }
         Ok(encode_object(fields))
     }
@@ -188,6 +203,11 @@ impl UserProfile {
         }
         if imported.game_offsets != GameOffsets::default() && imported.game_offsets.is_valid() {
             self.game_offsets = imported.game_offsets;
+        }
+        for (id, &value) in &imported.game_avatars {
+            if valid_game_avatar_id(id) && value.is_valid() {
+                self.game_avatars.insert(id.clone(), value);
+            }
         }
         self.mount_positions.extend(&imported.mount_positions);
         self.glove.extend(
@@ -204,6 +224,66 @@ impl UserProfile {
     }
 }
 
+pub(super) fn game_scales(p: &mut GameProportions) -> [(&'static str, &mut u8); 4] {
+    [
+        ("armPercent", &mut p.arm_percent),
+        ("legPercent", &mut p.leg_percent),
+        ("shoulderPercent", &mut p.shoulder_percent),
+        ("hipPercent", &mut p.hip_percent),
+    ]
+}
+
+pub(super) fn game_shifts(p: &mut GameProportions) -> [(&'static str, &mut f32); 3] {
+    [
+        ("elbowShift", &mut p.elbow_shift.0),
+        ("kneeShift", &mut p.knee_shift.0),
+        ("chestShift", &mut p.chest_shift.0),
+    ]
+}
+
+fn parse_game_proportions(
+    mut fields: Object,
+    complete: bool,
+) -> Result<GameProportions, ConfigError> {
+    let mut p = GameProportions::default();
+    for (key, target) in game_scales(&mut p) {
+        if let Some(value) = fields.remove(key) {
+            *target = value
+                .as_i32()
+                .and_then(|n| u8::try_from(n).ok())
+                .ok_or_else(|| ConfigError::schema(key))?;
+        } else if complete {
+            return Err(ConfigError::schema(key));
+        }
+    }
+    for (key, target) in game_shifts(&mut p) {
+        if let Some(value) = fields.remove(key) {
+            *target = value.as_f32().ok_or_else(|| ConfigError::schema(key))?;
+        } else if complete {
+            return Err(ConfigError::schema(key));
+        }
+    }
+    if !fields.is_empty() || !p.is_valid() {
+        return Err(ConfigError::schema("invalid game proportions"));
+    }
+    Ok(p)
+}
+
+fn encode_game_proportions(mut p: GameProportions, complete: bool) -> Result<Object, ConfigError> {
+    let mut fields = Object::new();
+    for (key, scale) in game_scales(&mut p) {
+        if complete || key == "armPercent" || *scale != 100 {
+            fields.insert(key.to_owned(), i32::from(*scale).into());
+        }
+    }
+    for (key, shift) in game_shifts(&mut p) {
+        if complete || *shift != 0.0 {
+            fields.insert(key.to_owned(), float(*shift)?);
+        }
+    }
+    Ok(fields)
+}
+
 fn parse_game_offsets(mut fields: Object) -> Result<GameOffsets, ConfigError> {
     let mut offsets = GameOffsets::default();
     for (key, target) in [
@@ -215,15 +295,8 @@ fn parse_game_offsets(mut fields: Object) -> Result<GameOffsets, ConfigError> {
             *target = value.as_bool().ok_or_else(|| ConfigError::schema(key))?;
         }
     }
-    offsets.elbow_shift = Metres(get_float(&fields, "elbowShift", 0.0)?);
-    offsets.knee_shift = Metres(get_float(&fields, "kneeShift", 0.0)?);
-    if let Some(percent) = fields.remove("armPercent") {
-        offsets.arm_percent = percent
-            .as_i32()
-            .and_then(|value| u8::try_from(value).ok())
-            .ok_or_else(|| ConfigError::schema("invalid arm percentage"))?;
-    }
     let mut points = take_object(&mut fields, "points")?;
+    offsets = offsets.with_proportions(parse_game_proportions(fields, false)?);
     for (bone, point) in GAME_OFFSET_BONES.into_iter().zip(&mut offsets.points) {
         if let Some(value) = points.remove(bone_name(bone)) {
             let [up, forward] = coordinates(&value, OFFSET_AXES)?;

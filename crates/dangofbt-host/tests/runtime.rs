@@ -1084,7 +1084,8 @@ fn game_offsets_follow_driver_and_vrchat_routes() {
                 "LEFT_UPPER_LEG":["DRIVER"],"LEFT_FOOT":["DRIVER","VRC_OSC"],
                 "LEFT_UPPER_ARM":["DRIVER","VRC_OSC"]
             }}}},
-            "vrcOscConfig":{{"enabled":true,"useManualNetwork":true,"portIn":{},"portOut":{}}}
+            "driverConfig":{{"sendVelocity":true}},
+            "vrcOscConfig":{{"enabled":true,"avatarInfo":true,"useManualNetwork":true,"portIn":{},"portOut":{}}}
         }}"#,
         input.local_addr().unwrap().port(),
         osc.local_addr().unwrap().port(),
@@ -1140,13 +1141,23 @@ fn game_offsets_follow_driver_and_vrchat_routes() {
                         bones,
                         sync: Some(sync),
                         ..
-                    } if sync.pose_sequence > since => Some(bones),
+                    } => {
+                        let knee = bones.iter().find(|b| b.bone == Bone::LeftUpperLeg)?;
+                        for v in [knee.linear_velocity, knee.angular_velocity] {
+                            assert!(v.unwrap().into_iter().all(|x| x.abs() < 1e-4));
+                        }
+                        (sync.pose_sequence > since).then_some(bones)
+                    }
                     _ => None,
                 })
         });
         let tail = |bone| bones.iter().find(|b| b.bone == bone).unwrap().tail.unwrap();
         assert_eq!(tail(Bone::LeftUpperLeg), driver_knee);
         assert_eq!(tail(Bone::LeftFoot), foot);
+        engine.with_latest_pose(|p| assert_eq!(p.unwrap().bones, pose.bones));
+        if !engine.persistent_snapshot().settings().vrchat_osc_enabled() {
+            return;
+        }
 
         let deadline = Instant::now() + TIMEOUT;
         while osc.recv(&mut buf).is_ok() {
@@ -1177,7 +1188,6 @@ fn game_offsets_follow_driver_and_vrchat_routes() {
             position("/tracking/trackers/2/position").unwrap(),
             unity(foot)
         );
-        engine.with_latest_pose(|p| assert_eq!(p.unwrap().bones, pose.bones));
     };
 
     let apply = |command| engine.submit(command).unwrap().wait_blocking().unwrap();
@@ -1237,6 +1247,90 @@ fn game_offsets_follow_driver_and_vrchat_routes() {
         let expected = if enabled { moved } else { knee };
         check(expected, Some(expected));
     }
+    let switch = |id: &str| {
+        let mut bytes = Vec::new();
+        osc::encode(
+            &OscPacket::Message(OscMessage {
+                address: "/avatar/change".into(),
+                args: vec![OscArg::String(id.into())],
+            }),
+            &mut bytes,
+        )
+        .unwrap();
+        eventually("active avatar", || {
+            osc.send_to(&bytes, wrist_input).unwrap();
+            engine.is_game_avatar(Some(id)).then_some(())
+        });
+    };
+    let set = |key: &str, value: bool| {
+        apply(Command::SetEngineSetting {
+            key: key.into(),
+            json: value.to_string().into(),
+        });
+    };
+    let save = |shift, remove| {
+        apply(Command::SetAvatarGameOffsets {
+            avatar_id: "avtr_A".into(),
+            offsets: GameOffsets {
+                knee_shift: Metres(shift),
+                ..offsets
+            },
+            remove,
+            epoch,
+        });
+    };
+    let bound_knee = |shift| {
+        let thigh = dangofbt_domain::game_leg(
+            &pose.bones[Bone::LeftUpperLeg.index()],
+            &pose.bones[Bone::LeftLowerLeg.index()],
+            Metres(shift),
+        )
+        .unwrap();
+        offsets.points[3].position(&thigh).0
+    };
+    let adjusted = bound_knee(0.02);
+    assert_ne!(adjusted, moved);
+    assert!(engine.is_game_avatar(None));
+    save(0.02, false);
+    check(moved, Some(moved));
+    switch("avtr_A");
+    check(adjusted, Some(adjusted));
+    engine.preview_game_offsets(epoch, Some(draft)).unwrap();
+    check(previewed, Some(previewed));
+    save(-0.02, false);
+    let updated = bound_knee(-0.02);
+    check(updated, Some(updated));
+    engine.preview_game_offsets(epoch, Some(draft)).unwrap();
+    switch("avtr_B");
+    check(moved, Some(moved));
+    set("vrcEnabled", false);
+    eventually("receive-only avatar listener", || {
+        let status = engine.vrchat_osc_status();
+        (status.input_port.is_some() && status.output_port.is_none()).then_some(())
+    });
+    switch("avtr_A");
+    check(updated, None);
+    set("vrcAvatarInfo", false);
+    eventually("stopped avatar listener", || {
+        engine
+            .vrchat_osc_status()
+            .input_port
+            .is_none()
+            .then_some(())
+    });
+    assert!(engine.is_game_avatar(None));
+    assert!(!engine.is_game_avatar(Some("avtr_A")));
+    check(moved, None);
+    set("vrcAvatarInfo", true);
+    set("vrcEnabled", true);
+    eventually("tracking restarted", || {
+        engine.vrchat_osc_status().output_port
+    });
+    check(moved, Some(moved));
+    switch("avtr_A");
+    check(updated, Some(updated));
+    save(0.0, true);
+    check(moved, Some(moved));
     route(RoutingOutput::Driver, false);
     check(knee, Some(moved));
     assert_eq!(engine.persistent_snapshot().user().game_offsets, offsets);

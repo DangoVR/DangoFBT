@@ -395,6 +395,7 @@ impl RunningServer {
         overview.checklist_checking = run_host_checklist;
         let profile_catalog = core.profile_catalog();
         let mut vrc_osc = bridges::VrchatOscSharedState::default();
+        vrc_osc.with_game(|game, id| game.sync(core.game_offsets(), core.game_avatars(), id));
         if let Some(trial) = trial {
             vrc_osc.binding_trial = Some((overview.profile_epoch, trial));
         }
@@ -419,7 +420,6 @@ impl RunningServer {
                 control: Arc::clone(&control),
                 logs: Arc::clone(&logs),
                 pose: pose.reader(),
-                game_routing: Mutex::new(bridges::GameRoutingState::new(core.game_offsets())),
                 overview: Mutex::new((
                     core.overview_revision(),
                     Arc::new(overview),

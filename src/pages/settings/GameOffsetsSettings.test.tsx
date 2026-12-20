@@ -8,13 +8,17 @@ const writes = (texts: readonly string[]) =>
 const preview = (texts: readonly string[]) =>
   JSON.parse(texts.find((line) => line.startsWith("preview:"))!.slice("preview:".length));
 const message = (id: string) => `text:${NativeI18n.format("en", `game-offsets-${id}`)}`;
+const messageLabel = (id: string) => `label:${NativeI18n.format("en", `game-offsets-${id}`)}`;
 const up = "id:game-offsets-up";
 const forward = "id:game-offsets-forward";
 const apply = "id:game-offsets-apply";
 const reset = "id:game-offsets-reset";
 const proportions = "id:game-offsets-proportions-enabled";
 const points = "id:game-offsets-points-enabled";
-const initial = { enabled: true, armPercent: 100, elbowShiftCm: 0, kneeShiftCm: 0, proportionsEnabled: true, pointsEnabled: true };
+const initial = {
+  currentAvatarId: null, enabled: true, armPercent: 100, elbowShiftCm: 0, kneeShiftCm: 0, legPercent: 100,
+  chestShiftCm: 0, shoulderPercent: 100, hipPercent: 100, proportionsEnabled: true, pointsEnabled: true,
+};
 
 test("relinking asymmetric knees copies only the next edited axis and bypass uses saved points", async () => {
   const app = await open(fixture, options);
@@ -60,8 +64,7 @@ test("dragging a linked foot slider previews both feet without changing the save
   const app = await open(fixture, { ...options, width: 410, height: 1120 });
   await app.press("id:game-offsets-enabled");
   await app.press("id:game-offsets-foot");
-  const thumb = `label:${NativeI18n.format("en", "game-offsets-up")}`;
-  await app.drag(thumb, { x: app.layout("id:game-offsets-up-slider")!.width, y: 0 });
+  await app.drag(messageLabel("up"), { x: app.layout("id:game-offsets-up-slider")!.width, y: 0 });
   expect(preview(app.texts()).points.slice(1, 3)).toEqual([{ up: 10, forward: 0 }, { up: 10, forward: 0 }]);
   expect(app.value(up)).toBe("10");
   await app.press("id:game-offsets-side-1");
@@ -242,17 +245,85 @@ test("joint sliders stop at the shift limits in a narrow editor", async () => {
   const app = await open(fixture, { ...options, width: 360, height: 1400 });
   await app.press("id:game-offsets-enabled");
   await app.press("id:game-offsets-arm");
-  const elbow = `label:${NativeI18n.format("en", "game-offsets-elbow-shift")}`;
-  await app.drag(elbow, { x: app.layout("id:game-elbow-shift-slider")!.width, y: 0 });
+  await app.drag(messageLabel("elbow-shift"), { x: app.layout("id:game-elbow-shift-slider")!.width, y: 0 });
   expect(preview(app.texts()).elbowShiftCm).toBe(5);
   expect(app.enabled("id:game-elbow-shift-more")).toBe(false);
   await app.press("id:game-offsets-leg");
-  const knee = `label:${NativeI18n.format("en", "game-offsets-knee-shift")}`;
-  await app.drag(knee, { x: -app.layout("id:game-knee-shift-slider")!.width, y: 0 });
+  await app.drag(messageLabel("knee-shift"), { x: -app.layout("id:game-knee-shift-slider")!.width, y: 0 });
   expect(preview(app.texts())).toMatchObject({ elbowShiftCm: 5, kneeShiftCm: -5 });
   expect(app.enabled("id:game-knee-shift-less")).toBe(false);
   await app.press("id:game-knee-shift-more");
   expect(preview(app.texts()).kneeShiftCm).toBe(-4.9);
+});
+
+test("leg length and torso widths preview together and reset by group", async () => {
+  const app = await open(fixture, options);
+  await app.press("id:game-offsets-enabled");
+  await app.press("id:game-offsets-leg");
+  await app.drag(messageLabel("leg-length"), { x: app.layout("id:game-leg-slider")!.width, y: 0 });
+  expect(app.enabled("id:game-leg-more")).toBe(false);
+  await app.press("id:game-offsets-torso");
+  await app.press("id:game-chest-shift-more");
+  await app.drag(messageLabel("shoulder-width"), { x: -app.layout("id:game-shoulder-width-slider")!.width, y: 0 });
+  await app.press("id:game-hip-width-more");
+  expect(preview(app.texts())).toMatchObject({ legPercent: 110, chestShiftCm: 0.1, shoulderPercent: 80, hipPercent: 101 });
+  await app.press("id:game-torso-reset");
+  expect(preview(app.texts())).toMatchObject({ ...initial, legPercent: 110 });
+  await app.press("id:game-offsets-leg");
+  await app.press("id:game-leg-reset");
+  expect(preview(app.texts())).toBeNull();
+  expect(app.enabled(apply)).toBe(false);
+});
+
+test("avatar proportions survive switching while points and switches stay shared", async () => {
+  const app = await open(fixture, { ...options, height: 1120 });
+  await app.host.send("avatar", "avtr_a");
+  await app.press("id:game-offsets-enabled");
+  await app.press("id:game-offsets-leg");
+  await app.press("id:game-leg-less");
+  await app.press(apply);
+  expect(writes(app.texts())[1].currentAvatarId).toBe("avtr_a");
+  expect(writes(app.texts())[1].avatarId).toBe(undefined);
+  await app.press("id:game-leg-less");
+  await app.press("id:game-offsets-avatar-save");
+  expect(writes(app.texts())[2]).toMatchObject({ avatarId: "avtr_a", legPercent: 98 });
+  expect(app.shows(message("avatar"))).toBe(true);
+  await app.press("id:game-offsets-hip");
+  await app.clear(up);
+  await app.type(up, "2");
+  await app.press(points);
+  await app.press("id:game-offsets-torso");
+  await app.press("id:game-hip-width-more");
+  expect(preview(app.texts())).toMatchObject({
+    currentAvatarId: "avtr_a", avatarId: "avtr_a", hipPercent: 101, legPercent: 98, pointsEnabled: false,
+  });
+  await app.press(apply);
+  expect(writes(app.texts())[3]).toMatchObject({ avatarId: "avtr_a", hipPercent: 101, pointsEnabled: false });
+  await app.press("id:game-hip-width-more");
+  await app.press("id:game-offsets-enabled");
+  expect(writes(app.texts())[4]).toMatchObject({ avatarId: "avtr_a", hipPercent: 101, enabled: false });
+  expect(preview(app.texts())).toBeNull();
+  await app.press("id:game-offsets-enabled");
+  expect(preview(app.texts())).toMatchObject({ avatarId: "avtr_a", hipPercent: 102 });
+  await app.host.send("avatar", "avtr_b");
+  expect(preview(app.texts())).toBeNull();
+  expect(app.enabled(apply)).toBe(false);
+  expect(app.value(up)).toBe("2");
+  await app.press(points);
+  expect(preview(app.texts())).toMatchObject({ currentAvatarId: "avtr_b", legPercent: 99, hipPercent: 100, pointsEnabled: true });
+  expect(preview(app.texts()).avatarId).toBe(undefined);
+  await app.host.send("avatar", "avtr_a");
+  await app.press("id:game-offsets-leg");
+  expect(app.texts()).toContain("98%");
+  await app.press("id:game-leg-reset");
+  expect(app.enabled("id:game-offsets-avatar-remove")).toBe(false);
+  await app.press("id:game-offsets-cancel");
+  await app.press("id:game-offsets-avatar-remove");
+  expect(writes(app.texts())[6]).toMatchObject({
+    currentAvatarId: "avtr_a", avatarId: "avtr_a", removeAvatar: true, legPercent: 99, hipPercent: 100, pointsEnabled: false,
+  });
+  expect(app.texts()).toContain("99%");
+  expect(app.shows(message("general"))).toBe(true);
 });
 
 test("preview distinguishes examples from live tracking and only names the selected game routes", async () => {

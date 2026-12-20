@@ -116,14 +116,18 @@ impl EngineHandle {
     }
 
     pub(crate) fn game_routing(&self) -> bridges::GameRouting {
-        self.inner
-            .game_routing
-            .lock()
-            .expect("game routing lock poisoned")
-            .effective()
+        self.inner.vrc_osc.with_game(|game, _| game.effective())
     }
 
-    /// `None`, a game settings change, or a profile switch restores the saved offsets.
+    /// Checks the editor's avatar against the one currently driving game outputs.
+    #[must_use]
+    pub fn is_game_avatar(&self, id: Option<&str>) -> bool {
+        self.inner
+            .vrc_osc
+            .with_game(|game, active| active.filter(|_| game.avatar_info) == id)
+    }
+
+    /// `None`, a game settings change, or switching avatar or profile restores saved offsets.
     pub fn preview_game_offsets(
         &self,
         epoch: ProfileEpoch,
@@ -131,10 +135,8 @@ impl EngineHandle {
     ) -> Result<(), String> {
         let changed = self
             .inner
-            .game_routing
-            .lock()
-            .expect("game routing lock poisoned")
-            .preview(epoch, offsets)
+            .vrc_osc
+            .with_game(|game, _| game.preview(epoch, offsets))
             .map_err(|error| error.to_string())?;
         if changed {
             self.inner.control.wake_desktop_ipc_for_pose();

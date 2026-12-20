@@ -134,20 +134,33 @@ export interface SettingValues {
 export type SettingKey<T> = { [K in keyof SettingValues]: SettingValues[K] extends T ? K : never }[keyof SettingValues];
 export type ProfileKind = "settings" | "user";
 export type RoutingOutput = "driver" | "vrchat" | "vmc";
-export interface GameOffsets {
-  enabled: boolean;
+export interface GameProportions {
   armPercent: number;
   elbowShiftCm: number;
+  legPercent: number;
   kneeShiftCm: number;
+  chestShiftCm: number;
+  shoulderPercent: number;
+  hipPercent: number;
+}
+export interface GameOffsets extends GameProportions {
+  enabled: boolean;
   proportionsEnabled: boolean;
   pointsEnabled: boolean;
   points: readonly { up: number; forward: number }[];
+}
+export interface GameOffsetEdit extends GameOffsets {
+  currentAvatarId?: string | null;
+  avatarId?: string;
+  removeAvatar?: boolean;
 }
 export interface GameOffsetLimits {
   cm: number;
   shiftCm: number;
   armMin: number;
   armMax: number;
+  legMin: number;
+  legMax: number;
 }
 export type RoutingCell = "unsupported" | "off" | "on" | "required";
 export type RoutingMatrix = Readonly<Partial<Record<Bone, Readonly<Partial<Record<RoutingOutput, RoutingCell>>>>>>;
@@ -377,10 +390,11 @@ export interface SettingsBackend {
   setShortcutRecording?: (recording: boolean) => void;
   routing?: () => RoutingMatrix | null;
   gameOffsets?: () => GameOffsets | null;
+  gameAvatars?: () => Record<string, GameProportions> | undefined;
   gameOffsetLimits?: () => GameOffsetLimits | undefined;
   gameOffsetsActive?: () => boolean;
-  previewGameOffsets?: (offsets: GameOffsets | null, epoch: ProfileEpoch) => void;
-  setGameOffsets?: (offsets: GameOffsets, epoch: ProfileEpoch | null) => Promise<void>;
+  previewGameOffsets?: (offsets: GameOffsetEdit | null, epoch: ProfileEpoch) => void;
+  setGameOffsets?: (offsets: GameOffsetEdit, epoch: ProfileEpoch | null) => Promise<void>;
   manualTrackerOverlap?: () => boolean;
   selectTrackerOutput?: (output: "driver" | "vrchat", epoch: ProfileEpoch | null) => Promise<void>;
   setRouting?: (bones: readonly Bone[], output: RoutingOutput, enabled: boolean, epoch: ProfileEpoch | null) => Promise<void>;

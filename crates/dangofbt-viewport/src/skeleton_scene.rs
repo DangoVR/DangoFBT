@@ -155,6 +155,7 @@ const GAME_LIMB: LineColor = color([255, 112, 188], [1.0, 0.162_029, 0.502_886])
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GameOverlay {
+    Segment([Vec3; 2]),
     Limb([Vec3; 3]),
     Marker(GameMarker),
 }
@@ -168,7 +169,7 @@ pub struct GameMarker {
 
 #[cfg(feature = "gpu")]
 pub(crate) const GAME_STROKES: usize =
-    dangofbt_domain::GAME_OFFSET_BONES.len() * 2 * (RIM_EDGES + 2) + 4 * 2 * 3;
+    dangofbt_domain::GAME_OFFSET_BONES.len() * 2 * (RIM_EDGES + 2) + 2 * (4 * 3 + 5 + 4 + 2);
 
 impl GameOverlay {
     pub(crate) fn strokes(
@@ -178,6 +179,10 @@ impl GameOverlay {
         mut draw: impl FnMut([Vec3; 2], f32, LineColor),
     ) {
         match self {
+            Self::Segment(points) => {
+                draw(points, 2.75, INK);
+                draw(points, 1.5, GAME_LIMB);
+            }
             Self::Limb([root, joint, end]) => {
                 for (paint, radius) in [(INK, 2.75), (GAME_LIMB, 1.5)] {
                     draw([root, joint], radius, paint);

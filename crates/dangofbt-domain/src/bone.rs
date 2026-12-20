@@ -621,13 +621,59 @@ pub const GAME_OFFSET_BONES: [Bone; 8] = [
     Bone::RightUpperArm,
 ];
 
+/// Only body proportions vary by avatar. Switches and binding points belong to the wearer.
+#[derive(Debug, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
+pub struct GameProportions {
+    pub arm_percent: u8,
+    pub elbow_shift: Metres,
+    pub leg_percent: u8,
+    pub knee_shift: Metres,
+    pub chest_shift: Metres,
+    pub shoulder_percent: u8,
+    pub hip_percent: u8,
+}
+
+impl Default for GameProportions {
+    fn default() -> Self {
+        GameOffsets::default().proportions()
+    }
+}
+
+impl GameProportions {
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        let scale = GameOffsets::MIN_ARM_PERCENT..=GameOffsets::MAX_ARM_PERCENT;
+        let shift = GameOffsets::SHIFT_LIMIT_CM / 100.0;
+        scale.contains(&self.arm_percent)
+            && scale.contains(&self.shoulder_percent)
+            && scale.contains(&self.hip_percent)
+            && (GameOffsets::MIN_LEG_PERCENT..=GameOffsets::MAX_LEG_PERCENT)
+                .contains(&self.leg_percent)
+            && self.elbow_shift.0.abs() <= shift
+            && self.knee_shift.0.abs() <= shift
+            && self.chest_shift.0.abs() <= shift
+    }
+}
+
+pub fn valid_game_avatar_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GameOffsets {
     pub enabled: bool,
     pub arm_percent: u8,
+    pub leg_percent: u8,
+    pub shoulder_percent: u8,
+    pub hip_percent: u8,
     /// Positive shifts transfer length from the upper to the lower segment after scaling.
     pub elbow_shift: Metres,
     pub knee_shift: Metres,
+    /// Positive shifts transfer length from waist to chest.
+    pub chest_shift: Metres,
     pub proportions_enabled: bool,
     pub points_enabled: bool,
     pub points: [BindingOffset; GAME_OFFSET_BONES.len()],
@@ -638,8 +684,12 @@ impl Default for GameOffsets {
         Self {
             enabled: false,
             arm_percent: 100,
+            leg_percent: 100,
+            shoulder_percent: 100,
+            hip_percent: 100,
             elbow_shift: Metres(0.0),
             knee_shift: Metres(0.0),
+            chest_shift: Metres(0.0),
             proportions_enabled: true,
             points_enabled: true,
             points: [BindingOffset::default(); GAME_OFFSET_BONES.len()],
@@ -652,13 +702,40 @@ impl GameOffsets {
     pub const SHIFT_LIMIT_CM: f32 = 5.0;
     pub const MIN_ARM_PERCENT: u8 = 80;
     pub const MAX_ARM_PERCENT: u8 = 120;
+    pub const MIN_LEG_PERCENT: u8 = 90;
+    pub const MAX_LEG_PERCENT: u8 = 110;
+
+    #[must_use]
+    pub fn proportions(self) -> GameProportions {
+        GameProportions {
+            arm_percent: self.arm_percent,
+            elbow_shift: self.elbow_shift,
+            leg_percent: self.leg_percent,
+            knee_shift: self.knee_shift,
+            chest_shift: self.chest_shift,
+            shoulder_percent: self.shoulder_percent,
+            hip_percent: self.hip_percent,
+        }
+    }
+
+    #[must_use]
+    pub fn with_proportions(self, p: GameProportions) -> Self {
+        Self {
+            arm_percent: p.arm_percent,
+            elbow_shift: p.elbow_shift,
+            leg_percent: p.leg_percent,
+            knee_shift: p.knee_shift,
+            chest_shift: p.chest_shift,
+            shoulder_percent: p.shoulder_percent,
+            hip_percent: p.hip_percent,
+            ..self
+        }
+    }
 
     #[must_use]
     pub fn is_valid(&self) -> bool {
         let limit = Self::LIMIT_CM / 100.0;
-        (Self::MIN_ARM_PERCENT..=Self::MAX_ARM_PERCENT).contains(&self.arm_percent)
-            && self.elbow_shift.0.abs() <= Self::SHIFT_LIMIT_CM / 100.0
-            && self.knee_shift.0.abs() <= Self::SHIFT_LIMIT_CM / 100.0
+        self.proportions().is_valid()
             && self
                 .points
                 .iter()
@@ -672,7 +749,20 @@ impl bincode::Encode for GameOffsets {
         &self,
         encoder: &mut E,
     ) -> Result<(), bincode::error::EncodeError> {
-        if self.elbow_shift.0 != 0.0
+        if self.leg_percent != 100
+            || self.shoulder_percent != 100
+            || self.hip_percent != 100
+            || self.chest_shift.0 != 0.0
+        {
+            (
+                4_u8,
+                self.enabled,
+                self.proportions(),
+                self.proportions_enabled,
+                self.points_enabled,
+            )
+                .encode(encoder)?;
+        } else if self.elbow_shift.0 != 0.0
             || self.knee_shift.0 != 0.0
             || !self.proportions_enabled
             || !self.points_enabled
@@ -713,6 +803,16 @@ impl<C> bincode::Decode<C> for GameOffsets {
                     offsets.proportions_enabled,
                     offsets.points_enabled,
                 ) = bincode::Decode::decode(decoder)?;
+            }
+            4 => {
+                let proportions;
+                (
+                    offsets.enabled,
+                    proportions,
+                    offsets.proportions_enabled,
+                    offsets.points_enabled,
+                ) = bincode::Decode::decode(decoder)?;
+                offsets = offsets.with_proportions(proportions);
             }
             tag => return Err(bincode::error::DecodeError::InvalidBooleanValue(tag)),
         }
@@ -762,7 +862,7 @@ pub fn game_leg(
     game_joint(upper, lower, lower.tail, 1.0, shift)
 }
 
-fn game_joint(
+pub(crate) fn game_joint(
     upper: &BoneState,
     lower: &BoneState,
     target: Point<WorldSpace>,
