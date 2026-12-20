@@ -7,6 +7,7 @@ members = [
     "crates/dangofbt-engine",
     "crates/dangofbt-protocol",
     "crates/dangofbt-bindings-provider",
+    "crates/openvr-chaperone",
     "crates/dangofbt-overlay",
     "crates/dangofbt-openvr-driver",
     "crates/dangofbt-host",

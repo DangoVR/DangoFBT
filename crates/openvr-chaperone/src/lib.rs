@@ -3,7 +3,21 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::math::UniverseTranslation;
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct StandingOrigin {
+    pub translation: [f32; 3],
+    pub yaw: f32,
+}
+
+impl StandingOrigin {
+    /// Maps standing coordinates into raw tracking space: `Ry(yaw) * p - translation`.
+    #[must_use]
+    pub fn to_raw(self) -> [[f32; 4]; 3] {
+        let [x, y, z] = self.translation;
+        let (s, c) = self.yaw.sin_cos();
+        [[c, 0.0, s, -x], [0.0, 1.0, 0.0, -y], [-s, 0.0, c, -z]]
+    }
+}
 
 /// Resolves the platform default path to `openvrpaths.vrpath`.
 #[must_use]
@@ -49,7 +63,7 @@ pub fn search_universes(
     driver_json: Option<&str>,
     driver_path: Option<&Path>,
     default_chap_path: Option<&Path>,
-) -> Option<UniverseTranslation> {
+) -> Option<StandingOrigin> {
     if let Some(json) = driver_json.filter(|s| !s.trim().is_empty())
         && let Some(found) = parse_universe_from_json(json, target)
     {
@@ -72,7 +86,7 @@ pub fn search_universes(
 
 /// Parses `universes[]` from a chaperone JSON document for `target` universe ID.
 #[must_use]
-pub fn parse_universe_from_json(text: &str, target: u64) -> Option<UniverseTranslation> {
+pub fn parse_universe_from_json(text: &str, target: u64) -> Option<StandingOrigin> {
     let root = JsonParser::new(text).parse_value(0)?;
     let universes = root.get("universes")?.as_array()?;
     for entry in universes {
@@ -92,7 +106,7 @@ pub fn parse_universe_from_json(text: &str, target: u64) -> Option<UniverseTrans
             *dst = item.as_f64()? as f32;
         }
         let yaw = standing.get("yaw")?.as_f64()? as f32;
-        return Some(UniverseTranslation { translation, yaw });
+        return Some(StandingOrigin { translation, yaw });
     }
     None
 }
@@ -307,14 +321,14 @@ mod tests {
         }"#;
         assert_eq!(
             parse_universe_from_json(json, 12345),
-            Some(UniverseTranslation {
+            Some(StandingOrigin {
                 translation: [1.5, 0.25, -0.5],
                 yaw: 0.75,
             })
         );
         assert_eq!(
             parse_universe_from_json(json, 9_876_543_210),
-            Some(UniverseTranslation {
+            Some(StandingOrigin {
                 translation: [-2.0, 0.0, 3.0],
                 yaw: -1.2,
             })

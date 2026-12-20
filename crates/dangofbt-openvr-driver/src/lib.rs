@@ -7,7 +7,6 @@
 //! `#[repr(C)]` data across the ABI boundary.
 
 pub mod capture;
-pub mod chaperone;
 pub mod core;
 pub mod fallback;
 pub mod ffi;

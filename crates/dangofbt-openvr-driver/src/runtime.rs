@@ -9,9 +9,11 @@ use std::time::{Duration, Instant};
 
 use dangofbt_domain::{BONE_COUNT, Bone};
 use dangofbt_protocol::solarxr::{self, DecodedDriverMessage, DriverIncoming, DriverRequest};
+use openvr_chaperone::{
+    StandingOrigin, default_chaperone_path_from, default_openvrpaths_path, search_universes,
+};
 
 use crate::capture::ObservationRecorder;
-use crate::chaperone::{default_chaperone_path_from, default_openvrpaths_path, search_universes};
 use crate::core::{
     CoreActions, DriverCore, DriverHost, DriverPose, FallbackHookSync, FeederPoseSample,
 };
@@ -23,6 +25,15 @@ use crate::math::{FullDriverPose, UniverseTranslation};
 const RECONNECT_BACKOFF: Duration = Duration::from_millis(100);
 const FEED_INTERVAL: Duration = Duration::from_millis(2);
 const MAX_MAILBOX_SAMPLES: usize = 64;
+
+impl From<StandingOrigin> for UniverseTranslation {
+    fn from(origin: StandingOrigin) -> Self {
+        Self {
+            translation: origin.translation,
+            yaw: origin.yaw,
+        }
+    }
+}
 
 struct PendingVirtualBatteries {
     batteries: [Option<(f32, bool)>; BONE_COUNT],
@@ -781,7 +792,7 @@ fn feed_poses(shared: &SharedState, writer: &IpcWriter, poses: &mut Vec<FeederPo
             return;
         }
         match universe {
-            Some((uid, Some(translation))) => core.set_current_universe(uid, translation),
+            Some((uid, Some(origin))) => core.set_current_universe(uid, origin.into()),
             Some((0, None)) => core.set_current_universe(0, UniverseTranslation::default()),
             Some((uid, None)) => core.record_unresolved_universe(uid, now),
             None => {}
@@ -809,6 +820,25 @@ mod tests {
     use super::*;
     use crate::{ControllerCandidate, FeederDeviceMeta};
     use dangofbt_protocol::solarxr::{FallbackHookStatus, TrackerModels};
+
+    #[test]
+    fn standing_to_raw_matrix_matches_driver_pose() {
+        let origin = StandingOrigin {
+            translation: [0.45, -0.12, 1.3],
+            yaw: 0.87,
+        };
+        let matrix = origin.to_raw();
+        let (offset, rotation) = UniverseTranslation::from(origin).world_from_driver();
+        for axis in 0..3 {
+            let mut basis = [0.0; 3];
+            basis[axis] = 1.0;
+            let rotated = crate::math::quat_rotate(rotation, basis);
+            for (row, expected) in matrix.iter().zip(rotated) {
+                assert!((f64::from(row[axis]) - expected).abs() < 1e-6);
+            }
+            assert_eq!(f64::from(matrix[axis][3]), offset[axis]);
+        }
+    }
 
     struct CaptureHost;
 

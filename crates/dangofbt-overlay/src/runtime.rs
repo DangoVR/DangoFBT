@@ -187,7 +187,7 @@ fn present(
     let mut displayed = None;
     let mut focus_cancel_sent = false;
     loop {
-        let quit_requested = overlay.quit_requested();
+        let quit_requested = body.quit_requested(&overlay);
         let now = Instant::now();
         let mut changed = started;
         if let Some(feed) = &live {

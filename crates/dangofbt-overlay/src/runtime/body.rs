@@ -69,7 +69,7 @@ pub(super) struct Body {
     standing: Option<Standing>,
     marker: Marker,
     retry: Option<Instant>,
-    displayed: Option<Instant>,
+    displayed: Option<(Instant, Transform)>,
 }
 
 fn active(panel: &Panel, dashboard: bool, age: Duration) -> Option<&BodyFrame> {
@@ -80,6 +80,13 @@ fn active(panel: &Panel, dashboard: bool, age: Duration) -> Option<&BodyFrame> {
 }
 
 impl Body {
+    pub(super) fn quit_requested(&mut self, overlay: &Overlay) -> bool {
+        match &mut self.standing {
+            Some(standing) => standing.tracking.quit_requested(),
+            None => overlay.quit_requested(),
+        }
+    }
+
     pub(super) fn present(
         &mut self,
         overlay: &mut Overlay,
@@ -99,19 +106,21 @@ impl Body {
             Some(standing) => standing,
             None => self.standing.insert(Standing::new()?),
         };
-        let Some(head) = standing.tracking.standing_head() else {
+        let Some(view) = standing.tracking.room_view() else {
             self.hide();
             return Ok(None);
         };
         let deadline = changed + MAX_AGE;
-        if self.displayed != Some(changed) {
-            if let Err(error) = standing.world.submit(overlay, quads(frame, head)) {
+        let scene = (changed, view.room_to_standing);
+        if self.displayed != Some(scene) {
+            let layers = quads(frame, view.head).map(|quad| view.in_standing(quad));
+            if let Err(error) = standing.world.submit(overlay, layers) {
                 eprintln!("OpenVR body overlay unavailable: {error}");
                 self.hide();
                 self.retry = Some(now + Duration::from_secs(1));
                 return Ok(None);
             }
-            self.displayed = Some(changed);
+            self.displayed = Some(scene);
         }
         if Instant::now() >= deadline {
             self.hide();
@@ -180,7 +189,7 @@ fn segment([a, b]: [[i32; 3]; 2], eye: Position) -> Option<WorldQuad> {
     }
     let center = a.lerp(b, 0.5);
     let x = (b - a).scale(length.recip());
-    // Rotate only about the bone axis. Both joint centers stay fixed in standing space.
+    // Rotate only about the bone axis. Both joint centers stay fixed in room space.
     let mut y = (eye - center).cross(x);
     if y.length_sq() < 1e-10 {
         let up = if x.0[1].abs() < 0.9 {

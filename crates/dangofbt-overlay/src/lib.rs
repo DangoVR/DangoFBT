@@ -101,7 +101,7 @@ pub struct Button<A = String> {
     pub label: String,
 }
 
-/// Standing-space positions in millimeters. Hand 0 is left, 1 is right.
+/// Physical room positions in millimeters. Hand 0 is left, 1 is right.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BodyFrame {
     pub sample: u64,

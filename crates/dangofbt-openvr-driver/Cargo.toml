@@ -15,6 +15,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 dangofbt-domain = { workspace = true }
 dangofbt-protocol = { workspace = true }
+openvr-chaperone = { path = "../openvr-chaperone" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["net", "process"] }
