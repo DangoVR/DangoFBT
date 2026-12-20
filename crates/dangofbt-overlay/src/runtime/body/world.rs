@@ -2,8 +2,26 @@ use std::ffi::{CString, c_char, c_void};
 use std::mem::{offset_of, size_of};
 
 use openvr_overlay::{Overlay, TRACKING_UNIVERSE_STANDING};
+#[cfg(windows)]
+use windows::core::Interface;
 
 use super::{GetInterface, Transform, interface};
+
+#[cfg(windows)]
+mod images;
+
+#[cfg(windows)]
+const TEXTURE_DIRECTX: i32 = 0;
+#[cfg(windows)]
+const COLOR_SPACE_GAMMA: i32 = 1;
+
+#[cfg(windows)]
+#[repr(C)]
+struct Texture {
+    handle: *mut c_void,
+    kind: i32,
+    color_space: i32,
+}
 
 const INPUT_NONE: i32 = 0;
 
@@ -25,8 +43,14 @@ struct OverlayTable {
     hide: unsafe extern "system" fn(u64) -> i32,
     _before_input: [Slot; 5],
     set_input: unsafe extern "system" fn(u64, i32) -> i32,
+    #[cfg(windows)]
+    _before_texture: [Slot; 9],
+    #[cfg(windows)]
+    set_texture: unsafe extern "system" fn(u64, *const Texture) -> i32,
+    #[cfg(target_os = "linux")]
     _before_clear: [Slot; 10],
     clear_texture: unsafe extern "system" fn(u64) -> i32,
+    #[cfg(target_os = "linux")]
     set_raw: unsafe extern "system" fn(u64, *mut c_void, u32, u32, u32) -> i32,
 }
 
@@ -38,7 +62,10 @@ const _: () = {
     assert!(offset_of!(OverlayTable, show) == 43 * size_of::<Slot>());
     assert!(offset_of!(OverlayTable, hide) == 44 * size_of::<Slot>());
     assert!(offset_of!(OverlayTable, set_input) == 50 * size_of::<Slot>());
+    #[cfg(windows)]
+    assert!(offset_of!(OverlayTable, set_texture) == 60 * size_of::<Slot>());
     assert!(offset_of!(OverlayTable, clear_texture) == 61 * size_of::<Slot>());
+    #[cfg(target_os = "linux")]
     assert!(offset_of!(OverlayTable, set_raw) == 62 * size_of::<Slot>());
 };
 
@@ -85,7 +112,11 @@ impl Drop for Layer {
 }
 
 impl Layer {
-    fn present(&mut self, quad: WorldQuad) -> Result<(), String> {
+    fn present(
+        &mut self,
+        quad: WorldQuad,
+        #[cfg(windows)] images: &mut images::WorldImages,
+    ) -> Result<(), String> {
         let handle = self.handle;
         if !(quad.width_m > 0.0 && quad.width_m.is_finite())
             || !quad.transform.iter().flatten().all(|v| v.is_finite())
@@ -112,7 +143,17 @@ impl Layer {
                 if rgba.is_empty() || bytes.map(|n| n as usize) != Some(rgba.len()) {
                     return Err("invalid standing overlay texture".into());
                 }
-                // SetOverlayRaw copies the byte stream; its C signature lacks const.
+                // SteamVR can exhaust its SetOverlayRaw shared blocks across repeated shows.
+                #[cfg(windows)]
+                {
+                    let texture = Texture {
+                        handle: images.get(quad.image)?.as_raw(),
+                        kind: TEXTURE_DIRECTX,
+                        color_space: COLOR_SPACE_GAMMA,
+                    };
+                    check("SetOverlayTexture", (api.set_texture)(handle, &texture))?;
+                }
+                #[cfg(target_os = "linux")]
                 check(
                     "SetOverlayRaw",
                     (api.set_raw)(handle, rgba.as_ptr().cast_mut().cast(), *width, *height, 4),
@@ -142,6 +183,9 @@ impl Layer {
 pub(super) struct World {
     api: *const OverlayTable,
     layers: Vec<Layer>,
+    // Handles must release their textures before the cache drops.
+    #[cfg(windows)]
+    images: Option<images::WorldImages>,
 }
 
 impl World {
@@ -149,11 +193,17 @@ impl World {
         Ok(Self {
             api: interface(get, c"FnTable:IVROverlay_028")?.cast(),
             layers: Vec::new(),
+            #[cfg(windows)]
+            images: None,
         })
     }
 
     pub(super) fn clear(&mut self) {
         self.layers.clear();
+        #[cfg(windows)]
+        {
+            self.images = None;
+        }
     }
 
     /// Replace all standing-space quads. A failed submission leaves no partial scene.
@@ -180,11 +230,28 @@ impl World {
                     current: None,
                 });
             }
-            self.layers[used].present(quad)?;
+            #[cfg(windows)]
+            let images = match self.images.as_mut() {
+                Some(images) => images,
+                None => {
+                    let (device, _) =
+                        openvr_overlay::create_d3d11_device(_overlay.adapter_index()?)?;
+                    self.images.insert(images::WorldImages::new(device))
+                }
+            };
+            self.layers[used].present(
+                quad,
+                #[cfg(windows)]
+                images,
+            )?;
             used += 1;
             Ok(())
         });
-        self.layers.truncate(if result.is_ok() { used } else { 0 });
+        if result.is_err() || used == 0 {
+            self.clear();
+        } else {
+            self.layers.truncate(used);
+        }
         result
     }
 }
