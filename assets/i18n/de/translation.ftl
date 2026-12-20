@@ -2887,7 +2887,7 @@ game-offsets-bend = Angewinkelte Arme
 game-offsets-reach = Gestreckte Arme
 game-offsets-arm-missing = { $side }: Handgelenk wird nicht erfasst. Die ursprüngliche Ellbogenposition bleibt erhalten.
 game-offsets-arm-ambiguous = { $side }: Richtung des Ellbogens unklar. Die ursprüngliche Ellbogenposition bleibt erhalten.
-game-offsets-arm-gap = { $side }: Handgelenk liegt { $cm } cm außerhalb der Armreichweite. Die ursprüngliche Ellbogenposition bleibt erhalten.
+game-offsets-arm-gap = { $side }: Das Handgelenk liegt { $cm } cm außerhalb der Reichweite des Arms im Spiel. Der Ellbogen wurde bis zur Bewegungsgrenze verschoben.
 game-offsets-arm-adjusted = { $side }: Ellbogen angepasst
 
 body-check-title = Skelett in VR prüfen

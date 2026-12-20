@@ -241,7 +241,7 @@ fn bent_arm(a: f32, b: f32) -> (BoneState, BoneState) {
 fn game_arm_uses_physical_split_and_preserves_bend_side() {
     for (a, b) in [(0.30, 0.26), (0.26, 0.30)] {
         let (upper, lower) = bent_arm(a, b);
-        for (percent, distance) in [(80, 0.40), (120, 0.40), (95, 0.53199)] {
+        for (percent, distance) in [(80, 0.40), (120, 0.40), (95, 0.50)] {
             let wrist = upper.head + Vector::new(distance, 0.0, 0.0);
             let arm = game_arm(&upper, &lower, Some(wrist), percent, Metres(0.0)).unwrap();
             let scale = f32::from(percent) / 100.0;
@@ -289,25 +289,26 @@ fn game_arm_swings_twisted_frames_before_the_unscaled_binding() {
 }
 
 #[test]
-fn game_arm_distinguishes_missing_ambiguous_and_out_of_reach() {
+fn game_arm_limits_reach_without_losing_a_tracked_wrist() {
     let (upper, lower) = bent_arm(0.30, 0.26);
     let solve = |wrist| game_arm(&upper, &lower, wrist, 95, Metres(0.0));
     assert_eq!(solve(None), Err(ArmReachError::MissingWrist));
-    for wrist in [
-        upper.head,
-        upper.tail,
-        upper.tail + Vector::new(0.00001, 0.0, 0.0),
-        Point::new(f32::NAN, 0.0, 0.0),
-    ] {
+    for wrist in [upper.head, Point::new(f32::NAN, 0.0, 0.0)] {
         assert_eq!(solve(Some(wrist)), Err(ArmReachError::Ambiguous));
     }
-    for (distance, expected) in [(0.55, 0.018), (0.01, 0.028)] {
-        let wrist = upper.head + Vector::new(distance, 0.0, 0.0);
-        let Err(ArmReachError::Unreachable { gap }) = solve(Some(wrist)) else {
-            panic!("expected an unreachable wrist at {distance} m");
-        };
-        near(gap.0, expected);
+    for distance in [0.55, 0.01] {
+        let wrist = upper.head + Vector::X.scale(distance);
+        let arm = solve(Some(wrist)).unwrap();
+        near(arm.tail.distance(upper.head + Vector::X.scale(0.285)), 0.0);
     }
+    for x in [-0.00001, 0.0, 0.00001] {
+        let arm = solve(Some(upper.tail + Vector::X.scale(x))).unwrap();
+        assert!(arm.tail.distance(upper.head + Vector::Y.scale(-0.285)) < 0.00002);
+    }
+    let wrist = upper.head + Vector::X.scale(0.53199);
+    let arm = solve(Some(wrist)).unwrap();
+    near(arm.head.distance(arm.tail), 0.285);
+    assert!(arm.tail.distance(upper.head + Vector::X.scale(0.285)) < 0.00005);
 }
 
 #[test]

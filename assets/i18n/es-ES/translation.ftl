@@ -2909,7 +2909,7 @@ game-offsets-bend = Brazos flexionados
 game-offsets-reach = Brazos extendidos
 game-offsets-arm-missing = { $side }: No se detecta la muñeca. Se usa la posición original del codo.
 game-offsets-arm-ambiguous = { $side }: La dirección del codo no está clara. Se usa la posición original del codo.
-game-offsets-arm-gap = { $side }: La muñeca está { $cm } cm fuera del alcance del brazo. Se usa la posición original del codo.
+game-offsets-arm-gap = { $side }: La muñeca está { $cm } cm fuera del alcance del brazo en el juego. Se ha ajustado el codo hasta el límite.
 game-offsets-arm-adjusted = { $side }: Codo ajustado
 
 body-check-title = Comprobar el esqueleto en RV

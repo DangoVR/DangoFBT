@@ -2831,7 +2831,7 @@ game-offsets-bend = 屈臂
 game-offsets-reach = 伸手
 game-offsets-arm-missing = { $side }手腕无定位，沿用原肘部位置。
 game-offsets-arm-ambiguous = 无法确定{ $side }肘弯曲方向，沿用原肘部位置。
-game-offsets-arm-gap = { $side }手腕超出可达范围 { $cm } 厘米，沿用原肘部位置。
+game-offsets-arm-gap = { $side }手腕超出游戏手臂可达范围 { $cm } 厘米，肘部已调至极限位置。
 game-offsets-arm-adjusted = 已调整{ $side }肘位置
 
 body-check-title = 在 VR 中比对骨架

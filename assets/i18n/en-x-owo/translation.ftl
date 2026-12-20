@@ -2908,7 +2908,7 @@ game-offsets-bend = Bent awms
 game-offsets-reach = Weach
 game-offsets-arm-missing = { $side } wwist not twacked. Using the owiginaw ewbow.
 game-offsets-arm-ambiguous = { $side } ewbow diwection uncweaw. Using the owiginaw ewbow.
-game-offsets-arm-gap = { $side } wwist is { $cm } cm outside the weach wange. Using the owiginaw ewbow.
+game-offsets-arm-gap = { $side } wwist is { $cm } cm outside the game awm’s weach. Ewbow adjusted to the wimit.
 game-offsets-arm-adjusted = { $side } ewbow adjusted
 
 body-check-title = Check skeweton in VR

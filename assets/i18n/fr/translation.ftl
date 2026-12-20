@@ -2907,7 +2907,7 @@ game-offsets-bend = Bras pliés
 game-offsets-reach = Bras tendus
 game-offsets-arm-missing = { $side } : Le poignet n’est pas suivi. Le coude garde sa position d’origine.
 game-offsets-arm-ambiguous = { $side } : La direction du coude est incertaine. Le coude garde sa position d’origine.
-game-offsets-arm-gap = { $side } : Le poignet est à { $cm } cm hors de portée du bras. Le coude garde sa position d’origine.
+game-offsets-arm-gap = { $side } : Le poignet est à { $cm } cm hors de portée du bras dans le jeu. Le coude a été ajusté jusqu’à sa limite.
 game-offsets-arm-adjusted = { $side } : Coude ajusté
 
 body-check-title = Vérifier le squelette en VR

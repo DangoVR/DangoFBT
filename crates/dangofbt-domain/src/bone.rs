@@ -830,7 +830,12 @@ pub enum ArmReachError {
     Unreachable { gap: Metres },
 }
 
-/// Places the game elbow before binding offsets, keeping the shoulder and tracked wrist fixed.
+pub(crate) enum JointTarget {
+    Wrist(Point<WorldSpace>),
+    Ankle,
+}
+
+/// Places the elbow toward the tracked wrist without moving the controller.
 pub fn game_arm(
     upper: &BoneState,
     lower: &BoneState,
@@ -844,10 +849,11 @@ pub fn game_arm(
     game_joint(
         upper,
         lower,
-        wrist.ok_or(ArmReachError::MissingWrist)?,
+        JointTarget::Wrist(wrist.ok_or(ArmReachError::MissingWrist)?),
         f32::from(percent) / 100.0,
         shift,
     )
+    .map(|(arm, _)| arm)
 }
 
 /// Places the game knee before binding offsets, keeping the physical hip and ankle fixed.
@@ -859,17 +865,20 @@ pub fn game_leg(
     if shift.0 == 0.0 {
         return Ok(*upper);
     }
-    game_joint(upper, lower, lower.tail, 1.0, shift)
+    game_joint(upper, lower, JointTarget::Ankle, 1.0, shift).map(|(leg, _)| leg)
 }
 
 pub(crate) fn game_joint(
     upper: &BoneState,
     lower: &BoneState,
-    target: Point<WorldSpace>,
+    target: JointTarget,
     scale: f32,
     shift: Metres,
-) -> Result<BoneState, ArmReachError> {
-    let reach = target - upper.head;
+) -> Result<(BoneState, Metres), ArmReachError> {
+    let reach = match target {
+        JointTarget::Wrist(wrist) => wrist,
+        JointTarget::Ankle => lower.tail,
+    } - upper.head;
     let distance = reach.length();
     let a = upper.length.0 * scale - shift.0;
     let b = lower.length.0 * scale + shift.0;
@@ -887,9 +896,11 @@ pub(crate) fn game_joint(
 
     let outer = a + b;
     let inner = (a - b).abs();
-    let gap = (distance - outer).max(inner - distance);
-    if gap > 0.0005 {
-        return Err(ArmReachError::Unreachable { gap: Metres(gap) });
+    let d = distance.clamp(inner, outer);
+    let gap = Metres((distance - d).abs());
+    let arm = matches!(target, JointTarget::Wrist(_));
+    if !arm && gap.0 > 0.0005 {
+        return Err(ArmReachError::Unreachable { gap });
     }
 
     let axis = reach.scale(distance.recip());
@@ -900,31 +911,43 @@ pub(crate) fn game_joint(
         return Err(ArmReachError::Ambiguous);
     }
 
-    // At full extension the joint is unique. Don't amplify a noisy bend into a pole.
-    let corrected = if distance >= outer || (radius < 0.001 && outer - distance <= 1e-5) {
-        if radius < 0.001 && physical.dot(axis) < 0.0 {
-            return Err(ArmReachError::Ambiguous);
-        }
+    let axial = physical.dot(axis);
+    if (!arm && radius < 0.001 && (outer - d > 1e-5 || axial < 0.0))
+        || (radius == 0.0 && axial < 0.0)
+    {
+        return Err(ArmReachError::Ambiguous);
+    }
+    let corrected = if d >= outer || radius == 0.0 || (!arm && radius < 0.001) {
         axis.scale(a)
     } else {
-        if radius < 0.001 {
-            return Err(ArmReachError::Ambiguous);
-        }
-        let d = distance.max(inner);
         let along = ((a - b) * outer + d * d) / (2.0 * d);
         // Factored triangle altitude avoids cancellation near full extension.
         let height = ((outer - d) * (outer + d) * (d - inner) * (d + inner)).sqrt() / (2.0 * d);
+        // Limit the elbow arc to twice the observed bend and 4 mm per mm of spare reach.
+        // Near extension, normalizing a tiny bend otherwise turns wrist noise into a flip.
+        let (along, height) = if arm {
+            let limit = (2.0 * radius.atan2(axial)).min(4.0 * (outer - d) / a);
+            if height.atan2(along) > limit {
+                let (sin, cos) = limit.sin_cos();
+                (a * cos, a * sin)
+            } else {
+                (along, height)
+            }
+        } else {
+            (along, height)
+        };
         axis.scale(along) + bend.scale(height / radius)
     };
     let swing = Rotation::from_two_vectors(physical, corrected);
-    Ok(BoneState {
+    let joint = BoneState {
         tail: upper.head + corrected,
         length: Metres(a),
         rotation: swing * upper.rotation,
         geometric_orientation: swing * upper.geometric_orientation,
         output_orientation: swing * upper.output_orientation,
         ..*upper
-    })
+    };
+    Ok((joint, gap))
 }
 
 /// Displacement from the solved tail along the segment's local +Y and -Z axes.

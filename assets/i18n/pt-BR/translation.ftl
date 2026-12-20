@@ -2891,7 +2891,7 @@ game-offsets-bend = Braços dobrados
 game-offsets-reach = Braços estendidos
 game-offsets-arm-missing = { $side }: pulso sem rastreamento. O cotovelo mantém a posição original.
 game-offsets-arm-ambiguous = { $side }: direção do cotovelo indefinida. O cotovelo mantém a posição original.
-game-offsets-arm-gap = { $side }: o pulso está { $cm } cm fora do alcance do braço. O cotovelo mantém a posição original.
+game-offsets-arm-gap = { $side }: o pulso está { $cm } cm fora do alcance do braço no jogo. O cotovelo foi ajustado até o limite.
 game-offsets-arm-adjusted = { $side }: cotovelo ajustado
 
 body-check-title = Verificar esqueleto em VR

@@ -2901,7 +2901,7 @@ game-offsets-bend = Braccia piegate
 game-offsets-reach = Braccia tese
 game-offsets-arm-missing = { $side }: Polso non tracciato. Si usa la posizione originale del gomito.
 game-offsets-arm-ambiguous = { $side }: Direzione del gomito incerta. Si usa la posizione originale del gomito.
-game-offsets-arm-gap = { $side }: Il polso è fuori dalla portata del braccio di { $cm } cm. Si usa la posizione originale del gomito.
+game-offsets-arm-gap = { $side }: Il polso è fuori dalla portata del braccio nel gioco di { $cm } cm. Il gomito è stato regolato fino al limite.
 game-offsets-arm-adjusted = { $side }: Gomito regolato
 
 body-check-title = Verifica lo scheletro in VR

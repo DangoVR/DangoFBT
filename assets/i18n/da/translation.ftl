@@ -2902,7 +2902,7 @@ game-offsets-bend = Bøjede arme
 game-offsets-reach = Strakte arme
 game-offsets-arm-missing = { $side }: Håndleddet spores ikke. Albuens oprindelige placering bruges.
 game-offsets-arm-ambiguous = { $side }: Albuens retning er uklar. Albuens oprindelige placering bruges.
-game-offsets-arm-gap = { $side }: Håndleddet er { $cm } cm uden for armens rækkevidde. Albuens oprindelige placering bruges.
+game-offsets-arm-gap = { $side }: Håndleddet er { $cm } cm uden for armens rækkevidde i spillet. Albuen er justeret til yderstillingen.
 game-offsets-arm-adjusted = { $side }: Albuen er justeret
 
 body-check-title = Kontrollér skelet i VR

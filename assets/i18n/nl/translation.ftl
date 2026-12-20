@@ -2896,7 +2896,7 @@ game-offsets-bend = Gebogen armen
 game-offsets-reach = Gestrekte armen
 game-offsets-arm-missing = { $side }: De pols wordt niet gevolgd. De elleboog blijft op de oorspronkelijke positie.
 game-offsets-arm-ambiguous = { $side }: De richting van de elleboog is onduidelijk. De elleboog blijft op de oorspronkelijke positie.
-game-offsets-arm-gap = { $side }: De pols ligt { $cm } cm buiten het bereik van de arm. De elleboog blijft op de oorspronkelijke positie.
+game-offsets-arm-gap = { $side }: De pols ligt { $cm } cm buiten het bereik van de arm in het spel. De elleboog is naar de uiterste stand verplaatst.
 game-offsets-arm-adjusted = { $side }: Elleboog aangepast
 
 body-check-title = Skelet controleren in VR

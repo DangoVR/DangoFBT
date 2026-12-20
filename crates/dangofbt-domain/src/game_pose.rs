@@ -1,8 +1,12 @@
 //! Game-space joint positions before tracker binding offsets.
 
 use crate::{
-    ArmReachError, BONE_COUNT, Bone::*, BoneState, GAME_OFFSET_BONES, GameProportions, GameSupport,
-    Metres, Point, Rotation, Vector, WorldSpace, bone::game_joint, game_leg,
+    ArmReachError, BONE_COUNT,
+    Bone::*,
+    BoneState, GAME_OFFSET_BONES, GameProportions, GameSupport, Metres, Point, Rotation, Vector,
+    WorldSpace,
+    bone::{JointTarget, game_joint},
+    game_leg,
 };
 
 type Position = Point<WorldSpace>;
@@ -14,6 +18,8 @@ pub struct GamePose {
     pub points: [BoneState; 8],
     /// Left arm, right arm, left leg, right leg. Each chain ends at the wrist or ankle.
     pub limbs: [Result<Option<[Position; 3]>, ArmReachError>; 4],
+    /// Distance outside the game arm's reach, independent of elbow stabilization.
+    pub wrist_gaps: [Metres; 2],
     pub spine: Option<[Position; 6]>,
 }
 
@@ -28,6 +34,7 @@ pub fn game_pose(
     let mut pose = GamePose {
         points: GAME_OFFSET_BONES.map(|bone| bones[bone.index()]),
         limbs: [Ok(None); 4],
+        wrist_gaps: [Metres(0.0); 2],
         spine: None,
     };
     let p = proportions;
@@ -64,10 +71,10 @@ pub fn game_pose(
             pose.limbs[side] = wrists[side]
                 .ok_or(ArmReachError::MissingWrist)
                 .and_then(|wrist| {
-                    *upper = game_joint(
+                    (*upper, pose.wrist_gaps[side]) = game_joint(
                         &moved,
                         &bones[forearm.index()],
-                        wrist,
+                        JointTarget::Wrist(wrist),
                         f32::from(p.arm_percent) / 100.0,
                         p.elbow_shift,
                     )?;

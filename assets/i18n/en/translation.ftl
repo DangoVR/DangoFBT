@@ -2977,7 +2977,7 @@ game-offsets-bend = Bent arms
 game-offsets-reach = Reach
 game-offsets-arm-missing = { $side } wrist not tracked. Using the original elbow.
 game-offsets-arm-ambiguous = { $side } elbow direction unclear. Using the original elbow.
-game-offsets-arm-gap = { $side } wrist is { $cm } cm outside the reach range. Using the original elbow.
+game-offsets-arm-gap = { $side } wrist is { $cm } cm outside the game arm’s reach. Elbow adjusted to the limit.
 game-offsets-arm-adjusted = { $side } elbow adjusted
 
 body-check-title = Check skeleton in VR

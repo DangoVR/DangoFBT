@@ -349,17 +349,7 @@ mod tests {
         let mut expected = physical;
         expected.bones[ARM].tail = Point::new(0.0, -0.3, -0.04);
         expected.bones[ARM].linear_velocity = Vector::new(0.0, 1.04, 0.0);
-        for (percent, target) in [
-            (100, meta.game_wrists[0]),
-            (110, None),
-            (
-                110,
-                Some(GameWrist {
-                    position: Point::new(1.0, 0.0, 0.0),
-                    ..meta.game_wrists[0].unwrap()
-                }),
-            ),
-        ] {
+        for (percent, target) in [(100, meta.game_wrists[0]), (110, None)] {
             game.offsets.arm_percent = percent;
             let mut staged = physical;
             game.apply(
@@ -436,7 +426,11 @@ mod tests {
         else {
             panic!("expected skeleton");
         };
-        let [x, y, z] = bones.iter().find(|b| b.bone == bone).unwrap().tail.unwrap();
+        let wire = bones.iter().find(|b| b.bone == bone).unwrap();
+        let state = &driver.bones[bone.index()];
+        assert_eq!(wire.linear_velocity, Some(state.linear_velocity.0));
+        assert_eq!(wire.angular_velocity, Some(state.angular_velocity.0));
+        let [x, y, z] = wire.tail.unwrap();
         let mut bytes = Vec::new();
         encode_vrchat(osc, routes, true, |_, b| b.tail, &mut bytes).unwrap();
         let OscPacket::Bundle(bundle) = osc::decode(&bytes).unwrap() else {
@@ -451,6 +445,92 @@ mod tests {
                 ))
         );
         Point::new(x, y, z)
+    }
+
+    #[test]
+    fn driver_and_osc_keep_the_elbow_stable_across_reach_and_pole_crossings() {
+        let (mut game, routes) = arm_routing();
+        game.offsets.arm_percent = 105;
+        game.offsets.elbow_shift = Metres(0.031);
+        game.offsets.points[6] = BindingOffset::default();
+        let elbow = Point::new(0.0, -0.235, 0.0);
+        let wrist = Point::new(0.0, -0.469, 0.0);
+        let max_reach = Point::new(0.0, -0.49245, 0.0);
+        for (center, step) in [
+            (max_reach, Vector::Y.scale(0.0002)),
+            (max_reach + Vector::X.scale(0.01), Vector::Y.scale(0.0002)),
+            (wrist, Vector::X.scale(0.0006)),
+        ] {
+            let mut history = LimbHistory::default();
+            let mut previous = None;
+            for sequence in 1..=9 {
+                let (mut driver, mut meta) = bent_arm(sequence, 0.0);
+                driver.bones[ARM] = BoneState::new(Point::ORIGIN, elbow, Rotation::IDENTITY);
+                driver.bones[Bone::LeftLowerArm.index()] =
+                    BoneState::new(elbow, wrist, Rotation::IDENTITY);
+                let target = center + step.scale(sequence as f32 - 5.0);
+                meta.game_wrists[0].as_mut().unwrap().position = target;
+                let mut osc = driver;
+                game.apply_driver(&mut driver, &routes, &meta, &mut history);
+                game.apply(
+                    &mut osc,
+                    &routes,
+                    RoutingOutput::VrChat,
+                    &meta.game_wrists,
+                    meta.game_support,
+                );
+                let tracker = shared_tracker_position(
+                    &driver,
+                    &osc,
+                    &routes,
+                    Bone::LeftUpperArm,
+                    "/tracking/trackers/7/position",
+                );
+                assert!((tracker.distance(Point::ORIGIN) - 0.21575).abs() < 1e-5);
+                if let Some(last) = previous {
+                    assert!(tracker.distance(last) < 0.005, "{last:?} -> {tracker:?}");
+                }
+                let arm = driver.bones[ARM];
+                assert!(arm.linear_velocity.length() < 0.5, "{target:?}: {arm:?}");
+                assert!(arm.angular_velocity.length() < 3.0, "{target:?}: {arm:?}");
+                previous = Some(tracker);
+            }
+        }
+    }
+
+    #[test]
+    fn driver_and_osc_keep_both_elbows_extended_past_reach() {
+        let (physical, mut meta) = bent_arm(1, 0.0);
+        let (mut game, mut routes) = arm_routing();
+        game.offsets.elbow_shift = Metres(0.031);
+        game.offsets.points_enabled = false;
+        let right = Bone::RightUpperArm.index();
+        routes[right] = routes[ARM];
+        meta.game_wrists[0].as_mut().unwrap().position = Point::new(-0.70, 0.0, 0.0);
+        meta.game_wrists[1].as_mut().unwrap().position = Point::new(0.71, 0.0, 0.0);
+        let mut driver = physical;
+        game.apply_driver(&mut driver, &routes, &meta, &mut LimbHistory::default());
+        let mut osc = physical;
+        game.apply(
+            &mut osc,
+            &routes,
+            RoutingOutput::VrChat,
+            &meta.game_wrists,
+            meta.game_support,
+        );
+        for (bone, path, x) in [
+            (Bone::LeftUpperArm, "/tracking/trackers/7/position", -0.299),
+            (Bone::RightUpperArm, "/tracking/trackers/8/position", 0.299),
+        ] {
+            let tracker = shared_tracker_position(&driver, &osc, &routes, bone, path);
+            assert!(tracker.distance(Point::new(x, 0.0, 0.0)) < 1e-5);
+        }
+        for pose in [driver, osc] {
+            assert_eq!(
+                pose.bones[Bone::LeftHand.index()],
+                physical.bones[Bone::LeftHand.index()]
+            );
+        }
     }
 
     #[test]

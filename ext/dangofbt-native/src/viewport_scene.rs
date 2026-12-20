@@ -545,14 +545,18 @@ impl Scene {
         let Some(draft) = &self.draft else {
             return [ArmStatus::Neutral; 4];
         };
-        draft.limbs.each_ref().map(|result| match result {
+        std::array::from_fn(|i| match draft.limbs[i] {
             Ok(None) => ArmStatus::Neutral,
-            Ok(Some(_)) => ArmStatus::Adjusted,
-            Err(ArmReachError::MissingWrist) => ArmStatus::Missing,
-            Err(ArmReachError::Ambiguous) => ArmStatus::Ambiguous,
-            Err(ArmReachError::Unreachable { gap }) => ArmStatus::Unreachable {
-                gap_cm: (gap.0 * 100.0).round().max(1.0) as u32,
+            Ok(Some(_)) => match draft.wrist_gaps.get(i) {
+                Some(gap) if gap.0 >= 0.005 => ArmStatus::Unreachable {
+                    gap_cm: (gap.0 * 100.0).round() as u32,
+                },
+                _ => ArmStatus::Adjusted,
             },
+            Err(ArmReachError::MissingWrist) => ArmStatus::Missing,
+            Err(ArmReachError::Ambiguous | ArmReachError::Unreachable { .. }) => {
+                ArmStatus::Ambiguous
+            }
         })
     }
 
@@ -1490,7 +1494,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn game_reach_reports_the_shortfall_and_keeps_the_physical_offset() {
+    fn game_reach_reports_the_shortfall_and_binds_to_the_extended_arm() {
         let mut scene = Scene::default();
         let mut config = game_config("RightUpperArm", "reach", true);
         config["gamePoint"]["points"][7]["forward"] = json!(5);
@@ -1515,7 +1519,57 @@ pub(crate) mod tests {
         );
         let marker = scene.game_markers().next().unwrap();
         assert_eq!(marker.original, physical.original);
-        assert_eq!(marker.draft, physical.draft);
+        let Some(GameOverlay::Limb([root, joint, end])) = scene.game_overlay().next() else {
+            panic!("missing extended arm");
+        };
+        assert_eq!(root, upper.head.0);
+        assert_eq!(end, lower.tail.0);
+        let direction = (lower.tail - upper.head).normalize_or_zero();
+        let elbow = upper.head + direction.scale(upper.length.0 * 0.9);
+        let point = |[x, y, z]: [f32; 3]| Point::new(x, y, z);
+        assert!(elbow.distance(point(joint)) < 1e-5);
+        assert!((elbow.distance(point(marker.draft)) - 0.05).abs() < 1e-5);
+    }
+
+    #[test]
+    fn game_live_reports_each_wrist_gap_without_reverting_the_elbows() {
+        let mut scene = Scene::default();
+        let mut config = game_config("LeftUpperArm", "live", false);
+        config["gamePoint"]["armPercent"] = json!(105);
+        config["gamePoint"]["elbowShiftCm"] = json!(3.1);
+        scene.configure(&config.to_string());
+        let now = Instant::now();
+        scene.last_tick = Some(now);
+        let pose = arm_example(0.15, 1.72);
+        scene.presenter.stage_replay(Some(&pose));
+        let arms = [Bone::LeftUpperArm, Bone::RightUpperArm];
+        for (i, lower) in [Bone::LeftLowerArm, Bone::RightLowerArm]
+            .into_iter()
+            .enumerate()
+        {
+            let upper = pose.bones[arms[i].index()];
+            let reach = (upper.length.0 + pose.bones[lower.index()].length.0) * 1.05;
+            scene.game_inputs.wrists[i] = Some(
+                upper.head + Vector::X.scale(if i == 0 { -reach - 0.04 } else { reach + 0.05 }),
+            );
+        }
+        scene.refresh(now, scene.software_target().unwrap());
+        assert_eq!(
+            json!(scene.arm_status()),
+            json!([{"gapCm": 4}, {"gapCm": 5}, "neutral", "neutral"])
+        );
+        for (i, bone) in arms.into_iter().enumerate() {
+            let arm = pose.bones[bone.index()];
+            let marker = scene
+                .indexed_game_markers()
+                .find(|(slot, _)| *slot == 6 + i)
+                .unwrap()
+                .1;
+            let [x, y, z] = marker.draft;
+            let length = arm.length.0 * 1.05 - 0.031;
+            let expected = arm.head + Vector::X.scale(if i == 0 { -length } else { length });
+            assert!(expected.distance(Point::new(x, y, z)) < 1e-5);
+        }
     }
 
     #[test]
