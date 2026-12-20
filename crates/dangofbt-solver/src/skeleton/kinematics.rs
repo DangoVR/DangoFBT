@@ -218,6 +218,14 @@ pub(super) fn folded_leg_weight(upper: &BoneState, lower: &BoneState) -> f32 {
     weight * weight * (3.0 - 2.0 * weight)
 }
 
+fn deep_fold_weight(upper: &BoneState, lower: &BoneState, folded: f32) -> f32 {
+    let thigh = upper.tail - upper.head;
+    let shin = lower.tail - lower.head;
+    let bend = -thigh.dot(shin) / (upper.length.0 * lower.length.0);
+    let deep = super::remap(bend, 0.55, std::f32::consts::FRAC_1_SQRT_2, 0.0, 1.0);
+    deep * (2.0 * folded).min(1.0)
+}
+
 pub(super) fn support_folded_knees(
     bones: &mut [BoneState; BONE_COUNT],
     geometry: &[Geometry; BONE_COUNT],
@@ -227,30 +235,42 @@ pub(super) fn support_folded_knees(
     mode: JointConstraintMode,
     targets: &Targets,
 ) {
-    for [thigh, shin, _] in super::LEGS {
+    let mut bilateral = 1.0_f32;
+    let lifts = super::LEGS.map(|[thigh, shin, _]| {
         let (i, j) = (thigh.index(), shin.index());
         if !inputs[i].rotation_active
             || !inputs[j].rotation_active
             || targets[i].is_some()
             || targets[j].is_some()
         {
-            continue;
+            bilateral = 0.0;
+            return (0.0, 0.0);
         }
         let (upper, lower) = (&bones[i], &bones[j]);
         let weight = folded_leg_weight(upper, lower);
         if weight == 0.0 {
-            continue;
+            bilateral = 0.0;
+            return (0.0, 0.0);
         }
         let BoneCollider::Capsule { radius } = geometry[i].collider else {
             unreachable!()
         };
-        let depth = floor + knee_radius(radius, upper, lower) - upper.tail.0[1];
-        if depth <= 0.0 {
+        let radius = knee_radius(radius, upper, lower);
+        let depth = (floor + radius - upper.tail.0[1]).max(0.0);
+        // Both folded knee centres below the floor justify lifting past the single-leg cap.
+        bilateral = bilateral
+            .min(depth / radius)
+            .min(deep_fold_weight(upper, lower, weight));
+        (weight * depth.min(0.35 * upper.length.0), depth)
+    });
+    for ([thigh, shin, _], (limited, depth)) in super::LEGS.into_iter().zip(lifts) {
+        if depth == 0.0 {
             continue;
         }
-        // Keep the measured azimuth and limit how far a low head can fold the thigh.
+        let (i, j) = (thigh.index(), shin.index());
+        let (upper, lower) = (&bones[i], &bones[j]);
         let span = upper.tail - upper.head;
-        let y = span.0[1] + weight * depth.min(0.35 * upper.length.0);
+        let y = span.0[1] + limited + bilateral * (depth - limited);
         let Some(lift) = lift_to_height(span, y) else {
             continue;
         };
@@ -266,7 +286,8 @@ pub(super) fn lift_to_height(
     span: Displacement,
     y: f32,
 ) -> Option<Rotation<WorldSpace, WorldSpace>> {
-    let radius_sq = span.length_sq() - y * y;
+    let length = span.length();
+    let radius_sq = (length - y) * (length + y);
     if radius_sq < 0.0 {
         return None;
     }
@@ -437,17 +458,34 @@ impl Ccd<'_> {
         let upper = &self.bones[thigh.index()];
         let lower = &self.bones[shin.index()];
         let delta = target - lower.tail;
-        if !self.inputs[thigh.index()].rotation_active
-            || delta.0[1] <= 0.0
-            || delta.project_xz() != Vector::ZERO
-        {
+        if !self.inputs[thigh.index()].rotation_active || delta.0[1] <= 0.0 {
             return false;
         }
-        let folded = if self.inputs[shin.index()].rotation_active {
+        let mut folded = if self.inputs[shin.index()].rotation_active {
             folded_leg_weight(upper, lower)
         } else {
             0.0
         };
+        let foot = shin.children()[0].index();
+        let mut support = 0.0;
+        if folded > 0.0 && self.constrained {
+            let BoneCollider::Capsule { radius } = self.geometry[thigh.index()].collider else {
+                unreachable!()
+            };
+            let radius = knee_radius(radius, upper, lower);
+            let geo = &self.geometry[foot];
+            let contact = geo.collider.lowest_contact(&self.bones[foot], geo.tail);
+            let floor = target.0[1] + (contact.min_y - lower.tail.0[1]).min(0.0);
+            let clearance = upper.tail.0[1] - floor - radius;
+            support = super::remap(clearance, 0.0, 0.25 * radius, 1.0, 0.0);
+            // A rising heel shortens the hip-ankle axis. Keep the grounded knee as the pivot.
+            if lower.tail.0[1] > lower.head.0[1] {
+                folded = folded.max(support * deep_fold_weight(upper, lower, folded));
+            }
+        }
+        if folded == 0.0 && delta.project_xz() != Vector::ZERO {
+            return false;
+        }
         let weight = heel_lift_weight(upper, lower).max(folded);
         if weight == 0.0
             && ((upper.tail - upper.head).0[1].abs() > 0.5 * upper.length.0
@@ -464,7 +502,9 @@ impl Ccd<'_> {
 
         // Blend out the fixed ankle XZ goal as the shin approaches horizontal.
         if weight > 0.0 && weight < 1.0 {
-            let partial = lower.tail + delta.scale(1.0 - weight);
+            // Skating has already faded its horizontal correction by the same weight.
+            let mut partial = target;
+            partial.0[1] = lower.tail.0[1] + delta.0[1] * (1.0 - weight);
             if !self.solve_two_bone_analytical(thigh, shin, partial, None) {
                 return false;
             }
@@ -477,7 +517,6 @@ impl Ccd<'_> {
         }
         // An inherited foot pivots with the shin, so lift the heel rather than the ankle.
         let mut lever = self.geometry[shin.index()].tail;
-        let foot = shin.children()[0].index();
         if !self.inputs[foot].rotation_active
             && self.bones[foot].rotation.angle_between(lower.rotation) < 1e-4
         {
@@ -512,25 +551,14 @@ impl Ccd<'_> {
             }
         }
         let mut rotation = self.constrained_rotation(shin, proposed);
-        if folded > 0.0 && self.constrained && rotation.rotate_vector(lever).0[1] < y - 1e-5 {
+        if support > 0.0 && rotation.rotate_vector(lever).0[1] < y - 1e-5 {
             // A resting knee can compress a little farther when the heel meets the thigh.
-            let BoneCollider::Capsule { radius } = self.geometry[thigh.index()].collider else {
-                unreachable!()
-            };
-            let radius = knee_radius(radius, upper, lower);
-            let geo = &self.geometry[foot];
-            let contact = geo.collider.lowest_contact(&self.bones[foot], geo.tail);
-            let floor = target.0[1] + (contact.min_y - lower.tail.0[1]).min(0.0);
-            let clearance = upper.tail.0[1] - floor - radius;
-            let support = super::remap(clearance, 0.0, 0.25 * radius, 1.0, 0.0);
-            if support > 0.0 {
-                rotation = upper.rotation
-                    * constrain_knee(
-                        upper.rotation.inverse() * proposed,
-                        self.constraint_mode,
-                        KNEE_FLEXION_DEG + 7.0 * folded * support,
-                    );
-            }
+            rotation = upper.rotation
+                * constrain_knee(
+                    upper.rotation.inverse() * proposed,
+                    self.constraint_mode,
+                    KNEE_FLEXION_DEG + 7.0 * folded * support,
+                );
         }
         let lifted = rotation.rotate_vector(lever);
         let pivot = if folded == 0.0 && lifted.0[1] < y - 1e-5 {

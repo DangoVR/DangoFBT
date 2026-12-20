@@ -132,6 +132,20 @@ fn game_support_distinguishes_kneeling_from_extended_heels_and_lying() {
     for support in kneeling.game_support() {
         assert!(support.knee > 0.9, "{support:?}");
     }
+    let dt = Duration::from_millis(10);
+    for tick in 1..=20 {
+        kneeling.set_position(Bone::Head, Point::new(0.003 * tick as f32, 0.82, 0.0));
+        kneeling.step(PoseTime(MonoTime::from_elapsed(dt * tick)), dt);
+        for support in kneeling.game_support() {
+            assert!(support.knee > 0.9, "sliding knee at {tick}: {support:?}");
+        }
+    }
+    assert!(
+        kneeling.latest()[Bone::LeftUpperLeg.index()]
+            .linear_velocity
+            .0[0]
+            > 0.15
+    );
     for mut solver in [
         tracked_pose(1.09, 0.0, 0.0, [66.0; 3]),
         tracked_pose(0.12, 90.0, 90.0, [135.0, 45.0, 0.0]),
@@ -231,6 +245,126 @@ fn sitting_on_heels_keeps_knees_above_ground_and_feet_under_hips() {
                 sole(&solver, foot)
             );
         }
+    }
+}
+
+fn kneeling_pose(height: f32, leg: [f32; 3]) -> SkeletonSolver {
+    let mut solver = tracked_pose(height, 0.0, 0.0, leg);
+    solver.set_proportions(SkeletonProportions {
+        neck: 0.089711644,
+        upper_chest: 0.135302,
+        lower_chest: 0.135302,
+        upper_waist: 0.085,
+        lower_waist: 0.085,
+        hip: 0.04,
+        hips_width: 0.216,
+        upper_leg: 0.393,
+        lower_leg: 0.404,
+        foot_distance: 0.068,
+        foot_length: 0.185,
+        foot_shift: -0.043,
+        ..SkeletonProportions::DEFAULT
+    });
+    solver.options.knee_separation_deg = 2.0;
+    solver
+}
+
+#[test]
+fn resting_on_the_knees_does_not_snap_to_a_fixed_ankle_after_skate_warmup() {
+    let dt = Duration::from_millis(10);
+    for (height, pitch) in [(1.019, 20.0), (0.816, 50.0), (0.816, 65.0)] {
+        let mut solver = kneeling_pose(height, [pitch, -88.0, -90.0]);
+        let first = solver.step(now(), dt);
+        let knees = LEGS.map(|[thigh, _, _]| first[thigh.index()].tail);
+        for tick in 1..=25 {
+            solver.step(PoseTime(MonoTime::from_elapsed(dt * tick)), dt);
+            for ([thigh, _, foot], rest) in LEGS.into_iter().zip(knees) {
+                let knee = solver.latest()[thigh.index()].tail;
+                assert!(
+                    knee.distance(rest) < 0.001,
+                    "{pitch}° tick {tick}: {knee:?}"
+                );
+                assert!(knee.0[1] > 0.06);
+                assert!(sole(&solver, foot) >= -0.001);
+            }
+        }
+    }
+}
+
+#[test]
+fn raising_the_heels_keeps_both_supported_knees_above_the_floor() {
+    let dt = Duration::from_millis(10);
+    for height in [0.72, 0.76, 0.816] {
+        for foot_pitch in [-95.0, -140.0, -155.0] {
+            let mut solver = kneeling_pose(height, [46.0, -94.0, foot_pitch]);
+            solver.options.adaptive_smoothing = false;
+            solver.options.prediction_strength = 0.0;
+            solve(&mut solver);
+            let mut knees = LEGS.map(|[thigh, _, _]| solver.latest()[thigh.index()].tail);
+            for tick in 1..=32 {
+                let at = PoseTime(MonoTime::from_elapsed(dt * tick));
+                let pitch = -110.0 + (tick as f32 - 16.0).abs();
+                for [_, shin, _] in LEGS {
+                    solver.set_rotation(
+                        shin,
+                        at,
+                        Rotation::from_axis_angle(Vector::X, pitch.to_radians()),
+                    );
+                }
+                solver.step(at, dt);
+                for ([thigh, shin, foot], prev) in LEGS.into_iter().zip(&mut knees) {
+                    let upper = &solver.latest()[thigh.index()];
+                    let lower = &solver.latest()[shin.index()];
+                    let knee = upper.tail;
+                    assert!(
+                        knee.0[1] > 0.07,
+                        "{height} m {pitch}° {foot_pitch}°: {knee:?}"
+                    );
+                    assert!(knee.distance(*prev) < 0.005, "{prev:?} to {knee:?}");
+                    let drop = upper.head.0[1] - knee.0[1];
+                    assert!(
+                        drop < (knee - upper.head).project_xz().length(),
+                        "{upper:?}"
+                    );
+                    let flexion = upper.rotation.angle_between(lower.rotation).to_degrees();
+                    assert!(flexion <= 172.01, "{flexion}°");
+                    if foot_pitch <= -140.0 {
+                        assert!(sole(&solver, foot) >= -0.001);
+                    }
+                    *prev = knee;
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn settling_onto_the_heels_keeps_the_pelvis_and_knee_support_steady() {
+    let dt = Duration::from_millis(10);
+    let mut solver = kneeling_pose(0.785, [69.0, -94.0, -155.0]);
+    let mut previous = None::<Position>;
+    for tick in 0..=80 {
+        let at = PoseTime(MonoTime::from_elapsed(dt * tick));
+        let pitch = 69.0 - 0.01 * (tick as f32 * 0.3).sin();
+        for [thigh, _, _] in LEGS {
+            solver.set_rotation(
+                thigh,
+                at,
+                Rotation::from_axis_angle(Vector::X, pitch.to_radians()),
+            );
+        }
+        solver.step(at, dt);
+        let pelvis = solver.latest()[Bone::Hip.index()].tail;
+        if let Some(last) = previous {
+            assert!(
+                pelvis.distance(last) < 0.0005,
+                "tick {tick}: {last:?} to {pelvis:?}"
+            );
+        }
+        for support in solver.game_support() {
+            assert!(support.knee > 0.95, "tick {tick}: {support:?}");
+        }
+        previous = Some(pelvis);
     }
 }
 

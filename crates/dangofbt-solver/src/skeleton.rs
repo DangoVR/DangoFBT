@@ -721,7 +721,8 @@ impl SkeletonSolver {
                     frame,
                 );
             }
-            let floor_only = LEGS.map(|[_, shin, _]| clip_floor && targets[shin.index()].is_none());
+            // A skate anchor can yield to knee support; a measured ankle cannot.
+            let floor_only = positional_legs.map(|fixed| clip_floor && !fixed);
             if clip_floor {
                 leg_tweaks::floor_clip(
                     &mut targets,

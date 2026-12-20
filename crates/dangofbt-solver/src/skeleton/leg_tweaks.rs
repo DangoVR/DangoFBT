@@ -235,9 +235,10 @@ impl super::SkeletonSolver {
                 unreachable!()
             };
             let knee_height = upper.tail.0[1] - self.floor - knee_radius(radius, upper, lower);
+            // The game knee follows the physical knee even as it slides along the floor.
             let knee = upright
                 * fade(thigh_dir.dot(shin_dir), 0.4, 0.9)
-                * contact_weight(knee_height, upper.linear_velocity);
+                * fade(knee_height, 0.010, SUPPORT_EXIT_M);
 
             let geo = &self.geometry[foot.index()];
             let state = &bones[foot.index()];
@@ -891,12 +892,20 @@ impl SkatingCorrection {
         for (side, [thigh, shin, foot]) in LEGS.into_iter().enumerate() {
             let contact = &mut self.0[side];
             let position = positions[side];
+            let tracked =
+                inputs[thigh.index()].rotation_active && inputs[shin.index()].rotation_active;
             let thigh = &bones[thigh.index()];
             let shin_bone = &bones[shin.index()];
+            let folded = if tracked {
+                super::kinematics::folded_leg_weight(thigh, shin_bone)
+            } else {
+                0.0
+            };
             let thigh_y = (thigh.tail - thigh.head).normalize_or_zero().0[1];
             let shin_y = (shin_bone.tail - shin_bone.head).normalize_or_zero().0[1];
             if targets[shin.index()].is_some()
                 || (thigh_y > -0.4 && (shin_y > -0.4 || torso_horizontal))
+                || folded >= 1.0
                 || super::kinematics::heel_lift_weight(thigh, shin_bone) > 0.0
             {
                 *contact = SkateContact::default();
@@ -1018,7 +1027,7 @@ impl SkatingCorrection {
             }
 
             if contact.locked.is_some() || contact.offset != Vector::ZERO {
-                targets[shin.index()] = Some(position + contact.offset);
+                targets[shin.index()] = Some(position + contact.offset.scale(1.0 - folded));
             }
         }
     }

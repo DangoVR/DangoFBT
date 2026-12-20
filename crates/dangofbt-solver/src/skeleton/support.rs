@@ -87,11 +87,12 @@ pub(super) fn fit_spine(
         }
         let span = bones[i].tail - bones[i].head;
         let reach = span.project_xz().length();
+        // Near vertical, a tiny height correction can swing the pelvis by centimetres.
+        let tilt = remap(reach, 0.1 * length, 0.4 * length, 0.0, 1.0);
         if change > 0.0 {
-            let tilt = remap(reach, 0.1 * length, 0.4 * length, 0.0, 1.0);
             (0.14 * reach * tilt).min(-span.0[1]).max(0.0)
         } else {
-            (0.10 * reach).min(length + span.0[1]).max(0.0)
+            (0.10 * reach * tilt).min(length + span.0[1]).max(0.0)
         }
     });
     let available = travel.iter().sum::<f32>();
