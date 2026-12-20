@@ -1994,6 +1994,65 @@ mod tests {
     }
 
     #[test]
+    fn sideways_elbows_limit_tracked_and_controller_inferred_forearms_in_upper_arm_space() {
+        let rad = f32::to_radians;
+        for (side, [_, upper, lower, hand]) in FALLBACK_ARMS.into_iter().enumerate() {
+            let sign = if side == 0 { 1.0 } else { -1.0 };
+            let arm = Orientation::from_axis_angle(Vector::Z, rad(-90.0 * sign))
+                * LocalRotation::from_axis_angle(Vector::Y, rad(35.0 * sign));
+            let roll = LocalRotation::from_axis_angle(Vector::Y, rad(60.0 * sign));
+            let bend = LocalRotation::from_axis_angle(Vector::Z, rad(80.0 * sign))
+                * LocalRotation::from_axis_angle(Vector::X, rad(-15.0));
+            let reverse = LocalRotation::from_axis_angle(Vector::X, rad(-18.0));
+            for tracked in [false, true] {
+                for (raw, expected) in [(reverse, LocalRotation::IDENTITY), (bend, bend)] {
+                    let mut s = solver();
+                    s.set_rotation(upper, pose_time(0), arm);
+                    s.set_hand_controller_active(side, true);
+                    s.set_position(hand, Point::new(0.0, 1.2, -0.3));
+                    let forearm = arm * raw * roll;
+                    if tracked {
+                        s.set_rotation(lower, pose_time(0), forearm);
+                        s.set_rotation(hand, pose_time(0), arm);
+                    } else {
+                        s.set_rotation(hand, pose_time(0), forearm);
+                    }
+                    let pose = s.step(pose_time(0), Duration::from_millis(10));
+                    assert!(pose[upper.index()].rotation.angle_between(arm) < 1e-3);
+                    let solved = pose[lower.index()].rotation;
+                    assert!(
+                        solved.angle_between(arm * expected * roll) < 1e-3,
+                        "{lower:?} tracked={tracked} raw={raw:?} solved={solved:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn classic_and_disabled_limits_leave_controller_inferred_forearms_unchanged() {
+        for (enabled, mode) in [
+            (true, JointConstraintMode::Classic),
+            (false, JointConstraintMode::Anatomical),
+        ] {
+            let mut s = solver();
+            s.options.enforce_constraints = enabled;
+            s.options.constraint_mode = mode;
+            s.set_rotation(Bone::LeftUpperArm, pose_time(0), Orientation::IDENTITY);
+            s.set_hand_controller_active(0, true);
+            let grip = Orientation::from_axis_angle(Vector::X, -0.4);
+            s.set_rotation(Bone::LeftHand, pose_time(0), grip);
+            let pose = s.step(pose_time(0), Duration::from_millis(10));
+            assert!(
+                pose[Bone::LeftLowerArm.index()]
+                    .rotation
+                    .angle_between(grip)
+                    < 1e-4
+            );
+        }
+    }
+
+    #[test]
     fn upper_arm_tracker_overrides_only_its_own_controller_position_until_removed() {
         let mut s = solver();
         let dt = Duration::from_millis(10);

@@ -1041,10 +1041,10 @@ fn project_elbow_for_axis(
     true_pronation: LocalRotation,
     axis: Vector<BoneSpace>,
     swing_angle_along_axis: f32,
+    max_carry: f32,
 ) -> LocalRotation {
     let rad = f32::to_radians;
     let max_flex = rad(165.0);
-    let max_carry = rad(22.0);
     // Extract positive flexion `[0°, 165°]` from the pronation-invariant forearm bone direction
     // (`local * -Y`). Within the physiological carrying cone (`carry <= 35°`), `rem.swing_twist_y()`
     // recovers exact intrinsic forearm pronation; when out-of-plane `carry` approaches `180°`
@@ -1091,6 +1091,10 @@ fn constrain_elbow_anatomical(local: LocalRotation, side: f32) -> LocalRotation 
     let scale = if horiz > 1e-6 { theta / horiz } else { 1.0 };
     let vx = -dz * scale;
     let vz = side * dx * scale;
+    // Near extension, reverse swing can masquerade as carry. Leave deep hinge selection intact.
+    let extension_carry = vx.max(vz).clamp(0.0, rad(22.0));
+    let t = ((theta - rad(45.0)) / rad(45.0)).clamp(0.0, 1.0);
+    let max_carry = extension_carry + (rad(22.0) - extension_carry) * t * t * (3.0 - 2.0 * t);
     let carry_hi = rad(25.0).sin();
     let carry_lo = rad(46.0).sin();
 
@@ -1136,7 +1140,7 @@ fn constrain_elbow_anatomical(local: LocalRotation, side: f32) -> LocalRotation 
             };
             taper * base_along
         };
-        let out = project_elbow_for_axis(local, true_pronation, axis, swing_along);
+        let out = project_elbow_for_axis(local, true_pronation, axis, swing_along, max_carry);
         let rot_err = local.angle_between(out);
         let out_dir = out.rotate_vector(neg_y);
         let dir_err = target_dir.dot(out_dir).clamp(-1.0, 1.0).acos();
@@ -1298,7 +1302,17 @@ pub(super) fn constrain_observations(
     for bone in Bone::ALL {
         let index = bone.index();
         if !inputs[index].rotation_active {
-            continue;
+            let [_, upper, _, hand] = match bone {
+                Bone::LeftLowerArm => super::FALLBACK_ARMS[0],
+                Bone::RightLowerArm => super::FALLBACK_ARMS[1],
+                _ => continue,
+            };
+            if mode != JointConstraintMode::Anatomical
+                || !inputs[upper.index()].rotation_active
+                || !inputs[hand.index()].rotation_active
+            {
+                continue;
+            }
         }
         if bone == Bone::UpperChest && !inputs[Bone::Neck.index()].rotation_active {
             if inputs[Bone::Head.index()].rotation_active {
@@ -1899,47 +1913,16 @@ mod tests {
                 }
             }
 
-            // Outward lateral valgus break (`-side * Z` `+40°`, swinging forearm outward away from torso)
-            // and backward hyperextension (`-X` `-40°`, swinging forearm behind back) are clamped to 22°.
-            let lateral_break = Orientation::from_axis_angle(Vector::Z.scale(-side), rad(40.0));
-            let out_lateral = constrain(
-                bone,
-                Orientation::IDENTITY,
-                lateral_break,
-                JointConstraintMode::Anatomical,
-            );
-            assert!(
-                (out_lateral
-                    .angle_between(Orientation::IDENTITY)
-                    .to_degrees()
-                    - 22.0)
-                    .abs()
-                    < 0.2,
-                "{bone:?} lateral break clamped to {:.2} deg instead of 22 deg",
-                out_lateral
-                    .angle_between(Orientation::IDENTITY)
-                    .to_degrees()
-            );
-
-            let backward_hyperext = Orientation::from_axis_angle(Vector::X, rad(-40.0));
-            let out_hyperext = constrain(
-                bone,
-                Orientation::IDENTITY,
-                backward_hyperext,
-                JointConstraintMode::Anatomical,
-            );
-            assert!(
-                (out_hyperext
-                    .angle_between(Orientation::IDENTITY)
-                    .to_degrees()
-                    - 22.0)
-                    .abs()
-                    < 0.2,
-                "{bone:?} backward hyperextension clamped to {:.2} deg instead of 22 deg",
-                out_hyperext
-                    .angle_between(Orientation::IDENTITY)
-                    .to_degrees()
-            );
+            for axis in [Vector::X.scale(-1.0), Vector::Z.scale(-side)] {
+                let reverse = Orientation::from_axis_angle(axis, rad(40.0));
+                let solved = constrain(
+                    bone,
+                    Orientation::IDENTITY,
+                    reverse,
+                    JointConstraintMode::Anatomical,
+                );
+                assert!(solved.angle_between(Orientation::IDENTITY) < 1e-4);
+            }
         }
     }
 
@@ -2549,7 +2532,8 @@ mod tests {
             (Bone::RightLowerArm, -1.0_f32),
         ] {
             for (swing_deg, step_deg, max_step) in [
-                (55.0_f32, 0.5_f32, 2.5_f32),
+                (15.0_f32, 0.5_f32, 1.0_f32),
+                (55.0, 0.5, 2.5),
                 (125.0, 0.5, 2.5),
                 (155.0, 0.1, 1.0),
             ] {
