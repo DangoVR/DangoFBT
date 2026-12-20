@@ -196,7 +196,7 @@ In VRChat’s **Height** mode, turn on **Game proportions** and turn off **Bindi
 
 - **Leg proportions**. Adjust **Total leg length** (90–110%). Longer legs shorten the torso by the same amount when standing. Try **Knee raised**. Setting **Knee height** to +3 cm then moves 3 cm from the thigh to the shin without changing the total.
 - **Torso proportions**. Increase **Chest length** to move length from the waist to the chest. **Hip width** changes the spacing between the tops of the legs. **Shoulder width** moves the starting points of the arms.
-- **Arm proportions**. Adjust **Total arm length** if the avatar’s reach differs from yours. Increase **Elbow position** to move length from the upper arm to the forearm. Compare **Bent arms** and **Reach**. If the tracked wrist is missing, out of reach or the bend direction is unclear, that elbow stays at its physical position.
+- **Arm proportions**. Adjust **Total arm length** if the avatar’s reach differs from yours. Increase **Elbow position** to move length from the upper arm to the forearm. Compare **Bent arms** and **Reach**. When the wrist is beyond reach, the game arm extends toward it and the editor shows the gap. The controller stays in place. Near full extension, the elbow follows small wrist movements without switching back to the physical elbow. If wrist tracking is lost, the physical elbow takes over.
 
 Try a squat, a step and a kneeling pose. A raised leg follows the new proportions. DangoFBT prioritizes a planted foot or a supporting knee and reduces the adjustment if the contacts conflict. Turn **Binding point offsets** back on to move each tracker relative to its adjusted segment. Resetting proportions leaves those offsets intact.
 
