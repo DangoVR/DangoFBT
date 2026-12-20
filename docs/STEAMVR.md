@@ -182,15 +182,17 @@ VRChat uses the `WithoutController` skeleton to animate the avatar. With **Full*
 If a game binds a tracker to the wrong spot, open **Settings → Bone Routing → Edit game offsets**. Start with zero offsets. Check the route for the selected point. The same adjustment follows that point to SteamVR or VRChat OSC, including when you switch outputs. SteamVR exposes the adjusted tracker to any game that uses it.
 
 1. Click a ring or solid dot to select the body part and side. The larger ring marks your selection. The preview includes all eight points, even those without a route. If two points overlap, drag to rotate the skeleton or use the buttons above it. Turn on **Close-up** to isolate one point.
-2. Move the solid preview dot relative to the hollow original point. Turn off **Link both sides** to adjust one side. Both axes turn with the segment. For example, positive **Up / down** at the knee moves the point toward the hip, even when you raise your thigh. On a foot, the starting point is the end of the foot segment, not the ankle.
+2. Move the solid preview dot up to 15 cm in either direction on each axis. Turn off **Link both sides** to adjust one side. Both axes turn with the segment. For example, positive **Up / down** at the knee moves the point toward the hip, even when you raise your thigh.
 3. Turn on **Use game offsets** to try changes in the game as you drag. Switch it off to compare with the original positions. **Save offsets** keeps the values for this user profile. **Cancel** or leaving the editor discards unsaved changes. You can switch back to the game or close the SteamVR dashboard without leaving the editor.
 4. Recalibrate full-body tracking in the game after changing the output positions. Keep the same settings while playing.
 
-The adjustments leave your body measurements, physical skeleton, VMC output and motion recordings at their original positions.
+**Foot Shift** in **Body proportions** sets the ankle’s position relative to the knee. It turns with the shin. A game binding offset starts at the end of the foot segment and turns with the foot. If your ankle is in the right place but the game binds the tracker too far forward, adjust **Forward / back** on the foot. Leave **Foot Shift** alone.
+
+Game offsets leave your physical skeleton, VMC output and motion recordings unchanged.
 
 ### Adjust game proportions
 
-In VRChat’s **Height** mode, turn on **Game proportions** and turn off **Binding point offsets**. Compare the pink game skeleton with your physical pose. Start with small changes and check **Live** before you save.
+In VRChat’s **Height** mode, turn on **Game proportions** and turn off **Binding point offsets**. Compare the pink game skeleton with your physical pose. **Knee height**, **Chest length** and **Elbow position** each allow adjustments from −10 to +10 cm. Start with small changes and check **Live** before you save.
 
 - **Leg proportions**. Adjust **Total leg length** (90–110%). Longer legs shorten the torso by the same amount when standing. Try **Knee raised**. Setting **Knee height** to +3 cm then moves 3 cm from the thigh to the shin without changing the total.
 - **Torso proportions**. Increase **Chest length** to move length from the waist to the chest. **Hip width** changes the spacing between the tops of the legs. **Shoulder width** moves the starting points of the arms.
