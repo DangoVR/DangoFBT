@@ -214,7 +214,8 @@ fn fade(value: f32, full: f32, released: f32) -> f32 {
 }
 
 fn contact_weight(height: f32, velocity: Displacement) -> f32 {
-    fade(height, 0.010, SUPPORT_EXIT_M) * fade(velocity.length(), 0.5 * SLIDE_SPEED, 0.15)
+    fade(height, 0.010, SUPPORT_EXIT_M)
+        * fade(velocity.project_xz().length(), 0.5 * SLIDE_SPEED, 0.15)
 }
 
 impl super::SkeletonSolver {
@@ -277,10 +278,11 @@ impl super::SkeletonSolver {
                 && skate.sliding
                 && skate.locked.is_some_and(|lock| !lock.supporting)
             {
-                // A correction can temporarily hide a slide in the published velocity.
+                // Head sway can exceed slide speed without leaving the lock's hold radius.
                 let speed =
                     skate.velocity.length() - state.angular_velocity.length() * state.length.0;
-                plant *= fade(speed, SLIDE_SPEED, 0.12);
+                let held = fade(skate.offset.length(), HOLD_RADIUS, 2.0 * HOLD_RADIUS);
+                plant *= held.max(fade(speed, SLIDE_SPEED, 0.12));
             }
             if plant > 0.0
                 && self.localizer.root.is_some()

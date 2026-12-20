@@ -410,12 +410,51 @@ mod tests {
         frame
     }
 
-    #[test]
-    fn driver_and_osc_bind_once_along_the_adjusted_thigh() {
+    fn shared_tracker_position(
+        driver: &PoseFrame,
+        osc: &PoseFrame,
+        routes: &[u8; BONE_COUNT],
+        bone: Bone,
+        address: &str,
+    ) -> Point<WorldSpace> {
         use crate::bridges::pose::encode_vrchat;
         use dangofbt_protocol::osc::{self, OscArg, OscPacket};
         use dangofbt_protocol::solarxr::{self, BoneMask, DriverMessage, DriverOutgoing};
 
+        let packet = solarxr::encode_driver_messages(&[DriverOutgoing {
+            reply_to: None,
+            message: DriverMessage::SkeletonUpdate {
+                pose: Some(driver),
+                mask: BoneMask::all(),
+                sync: None,
+                fallback_hands: [None; 2],
+                fallback_arms: [None; 2],
+            },
+        }]);
+        let messages = solarxr::decode_driver_messages(&packet).unwrap();
+        let solarxr::DecodedDriverMessage::SkeletonUpdate { bones, .. } = &messages[0].message
+        else {
+            panic!("expected skeleton");
+        };
+        let [x, y, z] = bones.iter().find(|b| b.bone == bone).unwrap().tail.unwrap();
+        let mut bytes = Vec::new();
+        encode_vrchat(osc, routes, true, |_, b| b.tail, &mut bytes).unwrap();
+        let OscPacket::Bundle(bundle) = osc::decode(&bytes).unwrap() else {
+            panic!("expected tracking bundle");
+        };
+        assert!(
+            bundle
+                .contents
+                .iter()
+                .any(|p| matches!(p, OscPacket::Message(m)
+                    if m.address == address && m.args == [x, y, -z].map(OscArg::Float)
+                ))
+        );
+        Point::new(x, y, z)
+    }
+
+    #[test]
+    fn driver_and_osc_bind_once_along_the_adjusted_thigh() {
         let physical = bent_leg(1, 0.0);
         let knee = Bone::LeftUpperLeg;
         let mut routes = [0; BONE_COUNT];
@@ -439,31 +478,6 @@ mod tests {
                 &FallbackFrameMeta::default(),
                 &mut LimbHistory::default(),
             );
-            let packet = solarxr::encode_driver_messages(&[DriverOutgoing {
-                reply_to: None,
-                message: DriverMessage::SkeletonUpdate {
-                    pose: Some(&driver),
-                    mask: BoneMask::all(),
-                    sync: None,
-                    fallback_hands: [None; 2],
-                    fallback_arms: [None; 2],
-                },
-            }]);
-            let messages = solarxr::decode_driver_messages(&packet).unwrap();
-            let solarxr::DecodedDriverMessage::SkeletonUpdate { bones, .. } = &messages[0].message
-            else {
-                panic!("expected skeleton");
-            };
-            let [x, y, z] = bones.iter().find(|b| b.bone == knee).unwrap().tail.unwrap();
-            let tracker = Point::new(x, y, z);
-            let thigh = if proportions { 0.27 } else { 0.3 };
-            let shin = if proportions { 0.33 } else { 0.3 };
-            let radius = if points { thigh - 0.04 } else { thigh };
-            assert!((tracker.distance(Point::ORIGIN) - radius).abs() < 1e-6);
-            let joint = Point::ORIGIN + (tracker - Point::ORIGIN).scale(thigh / radius);
-            let ankle = physical.bones[Bone::LeftLowerLeg.index()].tail;
-            assert!((joint.distance(ankle) - shin).abs() < 1e-6);
-
             let mut osc = physical;
             game.apply(
                 &mut osc,
@@ -472,20 +486,20 @@ mod tests {
                 &[None; 2],
                 Default::default(),
             );
-            let mut bytes = Vec::new();
-            encode_vrchat(&osc, &routes, true, |_, b| b.tail, &mut bytes).unwrap();
-            let OscPacket::Bundle(bundle) = osc::decode(&bytes).unwrap() else {
-                panic!("expected tracking bundle");
-            };
-            assert!(
-                bundle
-                    .contents
-                    .iter()
-                    .any(|p| matches!(p, OscPacket::Message(m)
-                        if m.address == "/tracking/trackers/4/position"
-                            && m.args == [x, y, -z].map(OscArg::Float)
-                    ))
+            let tracker = shared_tracker_position(
+                &driver,
+                &osc,
+                &routes,
+                knee,
+                "/tracking/trackers/4/position",
             );
+            let thigh = if proportions { 0.27 } else { 0.3 };
+            let shin = if proportions { 0.33 } else { 0.3 };
+            let radius = if points { thigh - 0.04 } else { thigh };
+            assert!((tracker.distance(Point::ORIGIN) - radius).abs() < 1e-6);
+            let joint = Point::ORIGIN + (tracker - Point::ORIGIN).scale(thigh / radius);
+            let ankle = physical.bones[Bone::LeftLowerLeg.index()].tail;
+            assert!((joint.distance(ankle) - shin).abs() < 1e-6);
             assert_eq!(
                 osc.bones[knee.index()].rotation,
                 driver.bones[knee.index()].rotation
@@ -518,6 +532,77 @@ mod tests {
         segment(Bone::RightLowerLeg, 0.1, 0.6, 0.2);
         segment(Bone::RightFoot, 0.1, 0.2, 0.1);
         frame
+    }
+
+    #[test]
+    fn driver_and_osc_keep_shin_shift_and_bind_once_in_foot_space() {
+        use dangofbt_domain::SkeletonProportions;
+
+        let mut physical = standing(1, 0.0);
+        let body = SkeletonProportions {
+            lower_leg: 0.4,
+            foot_shift: -0.048,
+            foot_distance: 0.07,
+            foot_length: 0.115,
+            ..SkeletonProportions::DEFAULT
+        };
+        let shin = Rotation::<BoneSpace, WorldSpace>::from_axis_angle(Vector::X, -0.35);
+        let foot = Rotation::<BoneSpace, WorldSpace>::from_axis_angle(Vector::Y, 0.5);
+        let knee = physical.bones[Bone::LeftUpperLeg.index()].tail;
+        let ankle = knee + shin.rotate_vector(body.tail_offset(Bone::LeftLowerLeg));
+        let tip = ankle + foot.rotate_vector(body.tail_offset(Bone::LeftFoot));
+        physical.bones[Bone::LeftLowerLeg.index()] = BoneState::new(knee, ankle, shin);
+        physical.bones[Bone::LeftFoot.index()] = BoneState::new(ankle, tip, foot);
+
+        let mut routes = [0; BONE_COUNT];
+        routes[Bone::LeftFoot.index()] = RoutingOutput::Driver.bit() | RoutingOutput::VrChat.bit();
+        let mut game = GameRouting {
+            epoch: physical.profile_epoch,
+            offsets: GameOffsets {
+                enabled: true,
+                hip_percent: 80,
+                chest_shift: Metres(0.05),
+                ..Default::default()
+            },
+        };
+        game.offsets.points[1] = BindingOffset {
+            up: Metres(0.038),
+            forward: Metres(-0.03),
+        };
+        let mut meta = FallbackFrameMeta::default();
+        for (support, x) in [(0.0, -0.08), (1.0, -0.1)] {
+            meta.game_support[0].foot = support;
+            for points in [false, true] {
+                game.offsets.points_enabled = points;
+                let mut driver = physical;
+                game.apply_driver(&mut driver, &routes, &meta, &mut LimbHistory::default());
+                let mut osc = physical;
+                game.apply(
+                    &mut osc,
+                    &routes,
+                    RoutingOutput::VrChat,
+                    &meta.game_wrists,
+                    meta.game_support,
+                );
+                let tracker = shared_tracker_position(
+                    &driver,
+                    &osc,
+                    &routes,
+                    Bone::LeftFoot,
+                    "/tracking/trackers/2/position",
+                );
+                let mut expected = Point::new(x, 0.6, 0.0)
+                    + shin.rotate_vector(Vector::new(0.0, -0.4, 0.048))
+                    + foot.rotate_vector(Vector::new(0.0, -0.07, -0.115));
+                if points {
+                    expected = expected + foot.rotate_vector(Vector::new(0.0, 0.038, 0.03));
+                }
+                assert!(
+                    tracker.distance(expected) < 1e-5,
+                    "support={support} points={points} {tracker:?} != {expected:?}"
+                );
+            }
+        }
     }
 
     #[test]
