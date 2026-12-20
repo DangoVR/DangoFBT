@@ -57,7 +57,9 @@ With joint limits enabled, both modes constrain the measured foot rotation relat
 
 With joint limits disabled, neither mode clamps the measured foot rotation. The leg IK solver still uses its Classic limits. Foot planting and toe snapping apply only to feet without active rotation tracking.
 
-When you sit on your heels or cross your legs, the floor constrains the height of a tracked knee and foot. Without a position target, the ankle can move horizontally as the shin pivots around the knee. The solver also reduces how much shin twist it applies to the thigh.
+When you sit on your heels or cross your legs, the floor constrains the height of a tracked knee and foot. As the leg folds, the foot lock releases so the shin can pivot around the knee. A measured ankle position still takes priority. The solver also reduces how much shin twist it applies to the thigh.
+
+When both knees would sink below the floor in a deep kneel, the solver lifts them together. It keeps the pelvis at the height set by the headset and torso. If the foot cannot clear the floor within the knee limit, the knee stays supported even if part of the foot dips below the floor.
 
 Both modes normally limit knee flexion to 165°. If the knee rests on the floor and the foot would still penetrate it, the floor correction can add up to 7° of flexion. This requires rotation tracking on both the thigh and shin. The allowance fades as the knee leaves the floor.
 
