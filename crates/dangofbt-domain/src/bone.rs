@@ -698,8 +698,8 @@ impl Default for GameOffsets {
 }
 
 impl GameOffsets {
-    pub const LIMIT_CM: f32 = 10.0;
-    pub const SHIFT_LIMIT_CM: f32 = 5.0;
+    pub const LIMIT_CM: f32 = 15.0;
+    pub const SHIFT_LIMIT_CM: f32 = 10.0;
     pub const MIN_ARM_PERCENT: u8 = 80;
     pub const MAX_ARM_PERCENT: u8 = 120;
     pub const MIN_LEG_PERCENT: u8 = 90;

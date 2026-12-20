@@ -452,8 +452,8 @@ fn game_offsets_recorded_command_preserves_shifts_and_independent_layer_switches
     let config = bincode::config::standard();
     let epoch = ProfileEpoch(4567);
     for (elbow, knee, proportions_enabled, points_enabled) in [
-        (0.05, 0.0, true, true),
-        (0.0, -0.05, true, true),
+        (0.1, -0.1, true, true),
+        (-0.1, 0.1, true, true),
         (0.0, 0.0, false, true),
         (0.0, 0.0, true, false),
         (-0.02, 0.04, false, false),
@@ -483,7 +483,7 @@ fn game_offsets_recorded_command_preserves_shifts_and_independent_layer_switches
         assert_eq!(actual_epoch, epoch);
         assert_eq!(used, bytes.len());
     }
-    for invalid in [0.051, -0.051, f32::NAN, f32::INFINITY] {
+    for invalid in [0.101, -0.101, f32::NAN, f32::INFINITY] {
         let mut offsets = GameOffsets {
             elbow_shift: Metres(invalid),
             ..GameOffsets::default()
@@ -491,6 +491,9 @@ fn game_offsets_recorded_command_preserves_shifts_and_independent_layer_switches
         assert!(!offsets.is_valid());
         offsets.elbow_shift = Metres(0.0);
         offsets.knee_shift = Metres(invalid);
+        assert!(!offsets.is_valid());
+        offsets.knee_shift = Metres(0.0);
+        offsets.chest_shift = Metres(invalid);
         assert!(!offsets.is_valid());
     }
 }

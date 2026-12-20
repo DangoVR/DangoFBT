@@ -3,8 +3,8 @@ use std::path::PathBuf;
 
 use dangofbt_domain::{
     ActiveStatus, BindingOffset, Bone, Command, CommandReceipt, EphemeralOrigin, GAME_OFFSET_BONES,
-    GlovePhase, HardwareTrackerId, Metres, ProfileEpoch, ResetKind, TrackerIdentity, TrackerKey,
-    TrackerStatus,
+    GameOffsets, GlovePhase, HardwareTrackerId, Metres, ProfileEpoch, ResetKind, TrackerIdentity,
+    TrackerKey, TrackerStatus,
 };
 use dangofbt_state::{
     DongleSummary, ResetFeedbackEvent, ResetFeedbackKind, TrackerSummary, TrackerWarmupState,
@@ -95,6 +95,13 @@ pub(crate) fn game_points_cm<'de, D: serde::Deserializer<'de>>(
         forward: f32,
     }
     let points = <[OffsetCm; GAME_OFFSET_BONES.len()]>::deserialize(deserializer)?;
+    let limit = GameOffsets::LIMIT_CM;
+    if points
+        .iter()
+        .any(|p| p.up.abs() > limit || p.forward.abs() > limit)
+    {
+        return Err(serde::de::Error::custom("invalid game point offset"));
+    }
     Ok(points.map(|point| BindingOffset {
         up: Metres(point.up / 100.0),
         forward: Metres(point.forward / 100.0),

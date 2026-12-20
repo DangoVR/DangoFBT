@@ -5,7 +5,9 @@ use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
-use dangofbt_domain::{BONE_COUNT, BindingOffset, Command, Metres, ROUTE_VRCHAT, ResetKind};
+use dangofbt_domain::{
+    BONE_COUNT, BindingOffset, Command, GameOffsets, Metres, ROUTE_VRCHAT, ResetKind,
+};
 use dangofbt_host::recording::TakePlayer;
 use dangofbt_host::vrchat_trial::{HeadPosition, Offsets, Sample, Trial, encode_sample};
 use dangofbt_host::{HostOptions, RunningServer};
@@ -20,7 +22,7 @@ vrchat_bindings live CONFIG_DIR OUT.tsv off|pulse|continuous [SLOT:UP_CM:FORWARD
 
 Slots: 1 hip, 2/3 feet, 4/5 knees, 6 chest, 7/8 elbows (left before right).
 Example: replay walk.dangofbt_rec walk.tsv 1,2,3,4,5 4:4:0
-Each axis accepts -10 to +10 cm. Up and forward turn with the segment.
+Each axis accepts -15 to +15 cm. Up and forward turn with the segment.
 Positive up moves a knee point toward the hip or an elbow point toward the
 shoulder. Omitted offsets are zero.
 Replay simulates the listed slots with candidate offsets and head position
@@ -55,8 +57,9 @@ fn slot(text: &str) -> Result<usize> {
 
 fn centimetres(text: &str) -> Result<Metres> {
     let cm = text.parse::<f32>()?;
-    if !(-10.0..=10.0).contains(&cm) {
-        return Err(format!("offset {text} outside -10..=10 cm").into());
+    let limit = GameOffsets::LIMIT_CM;
+    if !(-limit..=limit).contains(&cm) {
+        return Err(format!("offset {text} outside -{limit}..={limit} cm").into());
     }
     Ok(Metres(cm / 100.0))
 }
@@ -351,18 +354,19 @@ mod tests {
 
     #[test]
     fn signed_centimetres_select_only_the_requested_slots() {
-        let values = offsets(&["4:4:-1.5".into(), "8:-10:10".into()]).unwrap();
+        let values = offsets(&["4:4:-1.5".into(), "8:-15:15".into()]).unwrap();
         assert_eq!(values[3].up, Metres(0.04));
         assert_eq!(values[3].forward, Metres(-0.015));
         assert_eq!(values[4], BindingOffset::default());
-        assert_eq!(values[7].up, Metres(-0.1));
-        assert_eq!(values[7].forward, Metres(0.1));
+        assert_eq!(values[7].up, Metres(-0.15));
+        assert_eq!(values[7].forward, Metres(0.15));
         for bad in [
             "0:1:0",
             "9:0:0",
             "1:NaN:0",
             "4:0:inf",
-            "4:-10.1:0",
+            "4:-15.1:0",
+            "4:0:15.1",
             "3:2",
             "3:2:0:1",
         ] {

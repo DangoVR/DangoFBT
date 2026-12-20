@@ -83,7 +83,7 @@ fn mount_positions_round_trip_by_bone_and_reject_incomplete_or_distant_points() 
 fn game_offsets_round_trip_disabled_and_reject_invalid_values() {
     let mut user = UserProfile::from_json(
         r#"{"version":2,"gameOffsets":{"enabled":false,"points":{
-            "RIGHT_UPPER_ARM":{"up":-0.1,"forward":0.1}
+            "RIGHT_UPPER_ARM":{"up":-0.15,"forward":0.15}
         }}}"#,
     )
     .unwrap();
@@ -104,9 +104,9 @@ fn game_offsets_round_trip_disabled_and_reject_invalid_values() {
         assert!(!json.contains(key));
     }
     let point = user.game_offsets.points[7];
-    assert_eq!((point.up.0, point.forward.0), (-0.1, 0.1));
-    user.game_offsets.elbow_shift.0 = 0.05;
-    user.game_offsets.knee_shift.0 = -0.05;
+    assert_eq!((point.up.0, point.forward.0), (-0.15, 0.15));
+    user.game_offsets.elbow_shift.0 = 0.1;
+    user.game_offsets.knee_shift.0 = -0.1;
     user.game_offsets.proportions_enabled = false;
     user.game_offsets.points_enabled = false;
     for percent in [80, 100, 120] {
@@ -116,7 +116,7 @@ fn game_offsets_round_trip_disabled_and_reject_invalid_values() {
             user
         );
     }
-    user.game_offsets.points[7].forward.0 = 0.101;
+    user.game_offsets.points[7].forward.0 = 0.151;
     assert!(user.to_json().is_err());
     for invalid in [
         r#"{"enabled":1}"#,
@@ -131,16 +131,16 @@ fn game_offsets_round_trip_disabled_and_reject_invalid_values() {
         r#"{"shoulderPercent":121}"#,
         r#"{"hipPercent":79}"#,
         r#"{"hipPercent":121}"#,
-        r#"{"chestShift":0.051}"#,
-        r#"{"chestShift":-0.051}"#,
-        r#"{"elbowShift":0.051}"#,
-        r#"{"kneeShift":-0.051}"#,
+        r#"{"chestShift":0.101}"#,
+        r#"{"chestShift":-0.101}"#,
+        r#"{"elbowShift":0.101}"#,
+        r#"{"kneeShift":-0.101}"#,
         r#"{"elbowShift":"0.01"}"#,
         r#"{"kneeShift":null}"#,
         r#"{"proportionsEnabled":1}"#,
         r#"{"pointsEnabled":null}"#,
-        r#"{"points":{"HIP":{"up":0.101,"forward":0}}}"#,
-        r#"{"points":{"HIP":{"up":0,"forward":-0.11}}}"#,
+        r#"{"points":{"HIP":{"up":0.151,"forward":0}}}"#,
+        r#"{"points":{"HIP":{"up":0,"forward":-0.151}}}"#,
         r#"{"points":{"HIP":{"up":0}}}"#,
         r#"{"points":{"HEAD":{"up":0,"forward":0}}}"#,
     ] {
@@ -152,16 +152,16 @@ fn game_offsets_round_trip_disabled_and_reject_invalid_values() {
 fn game_avatars_keep_explicit_neutral_overrides_and_merge_by_id() {
     let raw = r#"{
         "version":2,
-        "gameOffsets":{"legPercent":90,"chestShift":-0.05,"shoulderPercent":120,"hipPercent":80},
+        "gameOffsets":{"legPercent":90,"chestShift":-0.1,"shoulderPercent":120,"hipPercent":80},
         "gameAvatars":{"avtr_A":{
             "armPercent":80,"legPercent":110,"shoulderPercent":80,"hipPercent":120,
-            "elbowShift":0.05,"kneeShift":-0.05,"chestShift":0.05
+            "elbowShift":-0.1,"kneeShift":0.1,"chestShift":0.1
         }}
     }"#;
     let mut user = UserProfile::from_json(raw).unwrap();
     let general = user.game_offsets.proportions();
     assert_eq!(general.leg_percent, 90);
-    assert_eq!(general.chest_shift.0, -0.05);
+    assert_eq!(general.chest_shift.0, -0.1);
     assert_eq!(general.shoulder_percent, 120);
     assert_eq!(general.hip_percent, 80);
     let avatar = user.game_avatars["avtr_A"];
@@ -169,9 +169,9 @@ fn game_avatars_keep_explicit_neutral_overrides_and_merge_by_id() {
     assert_eq!(avatar.leg_percent, 110);
     assert_eq!(avatar.shoulder_percent, 80);
     assert_eq!(avatar.hip_percent, 120);
-    assert_eq!(avatar.elbow_shift.0, 0.05);
-    assert_eq!(avatar.knee_shift.0, -0.05);
-    assert_eq!(avatar.chest_shift.0, 0.05);
+    assert_eq!(avatar.elbow_shift.0, -0.1);
+    assert_eq!(avatar.knee_shift.0, 0.1);
+    assert_eq!(avatar.chest_shift.0, 0.1);
     user.game_avatars.insert("avtr_B".into(), avatar);
     let mut imported = UserProfile::default();
     imported
@@ -188,9 +188,9 @@ fn game_avatars_keep_explicit_neutral_overrides_and_merge_by_id() {
         raw.replace("110", "111"),
         raw.replace("110", "99.5"),
         raw.replace("\"hipPercent\":120", "\"hipPercent\":121"),
-        raw.replace("\"chestShift\":0.05", "\"chestShift\":-0.051"),
-        raw.replace("\"elbowShift\":0.05,", ""),
-        raw.replace("\"elbowShift\":0.05", "\"points\":{}"),
+        raw.replace("\"chestShift\":0.1", "\"chestShift\":-0.101"),
+        raw.replace("\"elbowShift\":-0.1,", ""),
+        raw.replace("\"elbowShift\":-0.1", "\"points\":{}"),
         raw.replace("\"armPercent\":80", "\"armPercent\":80,\"enabled\":true"),
     ] {
         assert!(UserProfile::from_json(&invalid).is_err(), "{invalid}");
@@ -266,7 +266,8 @@ fn game_offsets_keep_the_v2_recording_profile_layout() {
     assert_eq!(restored, user);
 
     user.game_offsets.enabled = true;
-    user.game_offsets.points[0].up.0 = 0.05;
+    user.game_offsets.points[0].up.0 = 0.15;
+    user.game_offsets.points[0].forward.0 = -0.15;
     let bytes = bincode::encode_to_vec(&user, config).unwrap();
     type Legacy = (i32, f32, BTreeMap<String, f32>, BTreeMap<Bone, GloveConfig>);
     let ((_, _, measurements, _), used) =
@@ -286,7 +287,7 @@ fn game_offsets_keep_the_v2_recording_profile_layout() {
 
     user.game_offsets.arm_percent = 115;
     user.game_offsets.leg_percent = 110;
-    user.game_offsets.chest_shift.0 = -0.05;
+    user.game_offsets.chest_shift.0 = -0.1;
     user.game_offsets.shoulder_percent = 80;
     user.game_offsets.hip_percent = 120;
     user.game_offsets.elbow_shift.0 = -0.03;
@@ -323,10 +324,12 @@ fn game_offsets_keep_the_v2_recording_profile_layout() {
         ("gameOffsets.shoulderPercent", 121.0),
         ("gameOffsets.hipPercent", 79.0),
         ("gameOffsets.chestShift", f32::NAN),
-        ("gameOffsets.chestShift", -0.051),
+        ("gameOffsets.chestShift", -0.101),
         ("gameOffsets.elbowShift", f32::NAN),
-        ("gameOffsets.elbowShift", -0.051),
-        ("gameOffsets.kneeShift", 0.051),
+        ("gameOffsets.elbowShift", -0.101),
+        ("gameOffsets.kneeShift", 0.101),
+        ("gameOffsets.HIP.up", -0.151),
+        ("gameOffsets.HIP.forward", 0.151),
         ("gameOffsets.kneeShift", f32::INFINITY),
         ("gameOffsets.proportionsEnabled", 0.5),
         ("gameOffsets.pointsEnabled", 2.0),

@@ -694,12 +694,14 @@ impl DangoFbtEngineSession {
         game_offsets["enabled"] = offsets.enabled.into();
         game_offsets["proportionsEnabled"] = offsets.proportions_enabled.into();
         game_offsets["pointsEnabled"] = offsets.points_enabled.into();
+        let limit = GameOffsets::LIMIT_CM;
+        let point_cm = |m: Metres| (m.0 * 100.0).clamp(-limit, limit);
         game_offsets["points"] = offsets
             .points
             .map(|point| {
                 json!({
-                    "up": point.up.0 * 100.0,
-                    "forward": point.forward.0 * 100.0,
+                    "up": point_cm(point.up),
+                    "forward": point_cm(point.forward),
                 })
             })
             .into();

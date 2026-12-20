@@ -442,7 +442,7 @@ function Editor(props: SettingsFormProps & { saved: GameOffsetEdit; avatarId: st
                     onChange={({ value }) => edit(axis(), value)} />
                   <Text class="text-(length:--type-sm) text-muted-foreground">{t("unit-cm")}</Text>
                 </View>
-                <SettingsError message={error[axis()]() ? t("game-offsets-invalid") : null} />
+                <SettingsError message={error[axis()]() ? t("game-offsets-invalid", { cm: limits.cm }) : null} />
               </View>
             )}
           </Each>

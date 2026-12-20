@@ -65,16 +65,16 @@ test("dragging a linked foot slider previews both feet without changing the save
   await app.press("id:game-offsets-enabled");
   await app.press("id:game-offsets-foot");
   await app.drag(messageLabel("up"), { x: app.layout("id:game-offsets-up-slider")!.width, y: 0 });
-  expect(preview(app.texts()).points.slice(1, 3)).toEqual([{ up: 10, forward: 0 }, { up: 10, forward: 0 }]);
-  expect(app.value(up)).toBe("10");
+  expect(preview(app.texts()).points.slice(1, 3)).toEqual([{ up: 15, forward: 0 }, { up: 15, forward: 0 }]);
+  expect(app.value(up)).toBe("15");
   await app.press("id:game-offsets-side-1");
-  expect(app.value(up)).toBe("10");
+  expect(app.value(up)).toBe("15");
   await app.press("id:game-offsets-link");
   await app.press(reset);
   expect(app.value(up)).toBe("0");
   await app.press("id:game-offsets-side-0");
-  expect(app.value(up)).toBe("10");
-  expect(preview(app.texts()).points.slice(1, 3)).toEqual([{ up: 10, forward: 0 }, { up: 0, forward: 0 }]);
+  expect(app.value(up)).toBe("15");
+  expect(preview(app.texts()).points.slice(1, 3)).toEqual([{ up: 15, forward: 0 }, { up: 0, forward: 0 }]);
   expect(writes(app.texts())).toHaveLength(1);
   await app.press("id:game-offsets-enabled");
   expect(preview(app.texts())).toBeNull();
@@ -118,12 +118,33 @@ test("preview failure removes the previous draft and leaves the new edit availab
   expect(writes(app.texts())).toHaveLength(1);
 });
 
-test("invalid input and rejection preserve edits but switching profiles discards them", async () => {
+test("point limits can be saved and cancelling out-of-range edits restores them", async () => {
   const app = await open(fixture, options);
+  await app.press("id:game-offsets-enabled");
+  await app.clear(up);
+  await app.type(up, "15");
   await app.clear(forward);
-  await app.type(forward, "10.1");
-  expect(app.shows(message("invalid"))).toBe(true);
-  expect(app.enabled(apply)).toBe(false);
+  await app.type(forward, "-15");
+  await app.press(apply);
+  expect(writes(app.texts())[1].points[0]).toEqual({ up: 15, forward: -15 });
+  const invalid = NativeI18n.format("en", "game-offsets-invalid", { cm: "15" });
+  for (const [axis, value] of [[up, "15.1"], [forward, "-15.1"]] as const) {
+    await app.press(reset);
+    expect(preview(app.texts()).points[0]).toEqual({ up: 0, forward: 0 });
+    await app.clear(axis);
+    await app.type(axis, value);
+    expect(app.shows(`text:${invalid}`)).toBe(true);
+    expect(app.enabled(apply)).toBe(false);
+    await app.press("id:game-offsets-cancel");
+    expect(preview(app.texts())).toBeNull();
+    expect(app.value(up)).toBe("15");
+    expect(app.value(forward)).toBe("-15");
+  }
+  expect(writes(app.texts())).toHaveLength(2);
+});
+
+test("rejection preserves edits but switching profiles discards them", async () => {
+  const app = await open(fixture, options);
   await app.clear(forward);
   await app.type(forward, "-2,75");
   await app.host.send("reject", true);
@@ -246,14 +267,19 @@ test("joint sliders stop at the shift limits in a narrow editor", async () => {
   await app.press("id:game-offsets-enabled");
   await app.press("id:game-offsets-arm");
   await app.drag(messageLabel("elbow-shift"), { x: app.layout("id:game-elbow-shift-slider")!.width, y: 0 });
-  expect(preview(app.texts()).elbowShiftCm).toBe(5);
+  expect(preview(app.texts()).elbowShiftCm).toBe(10);
   expect(app.enabled("id:game-elbow-shift-more")).toBe(false);
   await app.press("id:game-offsets-leg");
   await app.drag(messageLabel("knee-shift"), { x: -app.layout("id:game-knee-shift-slider")!.width, y: 0 });
-  expect(preview(app.texts())).toMatchObject({ elbowShiftCm: 5, kneeShiftCm: -5 });
+  expect(preview(app.texts())).toMatchObject({ elbowShiftCm: 10, kneeShiftCm: -10 });
   expect(app.enabled("id:game-knee-shift-less")).toBe(false);
   await app.press("id:game-knee-shift-more");
-  expect(preview(app.texts()).kneeShiftCm).toBe(-4.9);
+  expect(preview(app.texts()).kneeShiftCm).toBe(-9.9);
+  await app.press("id:game-offsets-torso");
+  await app.drag(messageLabel("chest-shift"), { x: app.layout("id:game-chest-shift-slider")!.width, y: 0 });
+  expect(app.enabled("id:game-chest-shift-more")).toBe(false);
+  await app.press(apply);
+  expect(writes(app.texts())[1]).toMatchObject({ chestShiftCm: 10, elbowShiftCm: 10, kneeShiftCm: -9.9 });
 });
 
 test("leg length and torso widths preview together and reset by group", async () => {

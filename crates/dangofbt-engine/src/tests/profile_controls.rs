@@ -830,11 +830,12 @@ fn game_offsets_follow_the_wearer_and_reject_stale_or_invalid_edits() {
     let physical = rig.core.skeleton_proportions();
     offsets.enabled = true;
     offsets.arm_percent = 112;
-    offsets.elbow_shift = Metres(0.05);
-    offsets.knee_shift = Metres(-0.05);
+    offsets.elbow_shift = Metres(0.1);
+    offsets.knee_shift = Metres(-0.1);
+    offsets.chest_shift = Metres(0.1);
     offsets.points_enabled = false;
-    offsets.points[3].up = Metres(0.1);
-    offsets.points[4].forward = Metres(-0.1);
+    offsets.points[3].up = Metres(0.15);
+    offsets.points[4].forward = Metres(-0.15);
     let out = rig.edit(0, Command::SetGameOffsets { offsets, epoch });
     assert_eq!(saved(&out).user().game_offsets, offsets);
     assert_eq!(rig.core.skeleton_proportions(), physical);
@@ -845,10 +846,10 @@ fn game_offsets_follow_the_wearer_and_reject_stale_or_invalid_edits() {
     for (at, value, percent, elbow, knee) in [
         (1, f32::NAN, 112, 0.0, 0.0),
         (2, f32::INFINITY, 112, 0.0, 0.0),
-        (3, -0.101, 112, 0.0, 0.0),
+        (3, -0.151, 112, 0.0, 0.0),
         (4, 0.0, 79, 0.0, 0.0),
         (5, 0.0, 121, 0.0, 0.0),
-        (6, 0.0, 112, -0.051, 0.0),
+        (6, 0.0, 112, -0.101, 0.0),
         (7, 0.0, 112, 0.0, f32::NAN),
     ] {
         let mut invalid = offsets;

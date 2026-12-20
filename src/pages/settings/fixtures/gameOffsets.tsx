@@ -63,7 +63,7 @@ mount(() => {
       trackingDataState: "received", lastTrackingElapsedMs: 0, outputState: "ready", outputAddress: "127.0.0.1",
       outputPort: 9000, targetSource: "manual", lastFrameSentElapsedMs: 0, oscqueryState: "disabled", oscqueryPort: null,
     }),
-    gameOffsetLimits: () => ({ cm: 10, shiftCm: 5, armMin: 80, armMax: 120, legMin: 90, legMax: 110 }),
+    gameOffsetLimits: () => ({ cm: 15, shiftCm: 10, armMin: 80, armMax: 120, legMin: 90, legMax: 110 }),
     gameOffsetsActive: active,
     previewGameOffsets(offsets, epoch) {
       if (epoch !== store.profileEpoch() || (offsets && (reject || offsets.currentAvatarId !== avatar()))) {
