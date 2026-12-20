@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use dangofbt_domain::{
     BindingOffset, Bone, Command, CommandReceipt, DriverSettingsPatch, FallbackChainTier,
-    FallbackHandAvailability, GAME_OFFSET_BONES, GameOffsets, ProfileEpoch, Revision,
+    FallbackHandAvailability, GAME_OFFSET_BONES, GameOffsets, Metres, ProfileEpoch, Revision,
 };
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use dangofbt_host::serial_console::SerialConsoleManager;
@@ -680,6 +680,10 @@ impl DangoFbtEngineSession {
         let game_offsets = json!({
             "enabled": offsets.enabled,
             "armPercent": offsets.arm_percent,
+            "elbowShiftCm": offsets.elbow_shift.0 * 100.0,
+            "kneeShiftCm": offsets.knee_shift.0 * 100.0,
+            "proportionsEnabled": offsets.proportions_enabled,
+            "pointsEnabled": offsets.points_enabled,
             "points": offsets.points.map(|point| json!({
                 "up": point.up.0 * 100.0,
                 "forward": point.forward.0 * 100.0,
@@ -691,6 +695,7 @@ impl DangoFbtEngineSession {
                 "gameOffsetLimits",
                 json!({
                     "cm": GameOffsets::LIMIT_CM,
+                    "shiftCm": GameOffsets::SHIFT_LIMIT_CM,
                     "armMin": GameOffsets::MIN_ARM_PERCENT,
                     "armMax": GameOffsets::MAX_ARM_PERCENT,
                 }),
@@ -769,6 +774,10 @@ impl DangoFbtEngineSession {
         struct Edit {
             enabled: bool,
             arm_percent: u8,
+            elbow_shift_cm: f32,
+            knee_shift_cm: f32,
+            proportions_enabled: bool,
+            points_enabled: bool,
             #[serde(deserialize_with = "super::wire::game_points_cm")]
             points: [BindingOffset; GAME_OFFSET_BONES.len()],
         }
@@ -776,6 +785,10 @@ impl DangoFbtEngineSession {
         Ok(GameOffsets {
             enabled: edit.enabled,
             arm_percent: edit.arm_percent,
+            elbow_shift: Metres(edit.elbow_shift_cm / 100.0),
+            knee_shift: Metres(edit.knee_shift_cm / 100.0),
+            proportions_enabled: edit.proportions_enabled,
+            points_enabled: edit.points_enabled,
             points: edit.points,
         })
     }

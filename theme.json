@@ -41,6 +41,7 @@
       "special": "#BE3159",
       "scrim": "#FFFDF9",
       "viewport": "#3D4550",
+      "game-chain": "#FF70BC",
       "lock": "#9E5B08",
       "assign-left": "#1268AA",
       "assign-right": "#BE3159"
@@ -70,6 +71,7 @@
       "special": "#FFB7C5",
       "scrim": "#0C0E12",
       "viewport": "#181C23",
+      "game-chain": "#FF70BC",
       "lock": "#F5B749",
       "assign-left": "#5AC8FA",
       "assign-right": "#FF6B8B"

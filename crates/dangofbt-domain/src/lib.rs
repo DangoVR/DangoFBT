@@ -13,7 +13,7 @@ mod recording;
 
 pub use bone::{
     ArmReachError, BONE_COUNT, BindingOffset, Bone, BoneRegion, BoneSide, BoneState,
-    GAME_OFFSET_BONES, GameOffsets, SkeletonProportions, game_arm,
+    GAME_OFFSET_BONES, GameOffsets, SkeletonProportions, game_arm, game_leg,
 };
 pub use clock::{CaptureTime, JobId, MonoTime, PoseTime, ProfileEpoch, Revision, Stamp};
 pub use event::{

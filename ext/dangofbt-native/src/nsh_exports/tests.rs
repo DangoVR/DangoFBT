@@ -975,6 +975,9 @@ fn exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
     assert_eq!(edit["armPercent"], 100);
     edit["enabled"] = json!(true);
     edit["armPercent"] = json!(105);
+    edit["elbowShiftCm"] = json!(-2.5);
+    edit["kneeShiftCm"] = json!(3.0);
+    edit["pointsEnabled"] = json!(false);
     edit["points"][3] = json!({"up": 4.0, "forward": -2.5});
     let applied = session.set_game_offsets(edit.clone(), 0).unwrap();
     assert_eq!(applied["gameOffsets"], edit);
@@ -983,6 +986,16 @@ fn exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
     assert_eq!(saved.user().game_offsets.points[3].up.0, 0.04);
     assert_eq!(saved.user().game_offsets.points[3].forward.0, -0.025);
     assert_eq!(saved.user().game_offsets.arm_percent, 105);
+    assert_eq!(saved.user().game_offsets.elbow_shift.0, -0.025);
+    assert_eq!(saved.user().game_offsets.knee_shift.0, 0.03);
+    assert!(!saved.user().game_offsets.points_enabled);
+    assert!(saved.user().game_offsets.proportions_enabled);
+    for (key, value) in [("elbowShiftCm", -5.1), ("kneeShiftCm", 5.1)] {
+        let mut bad = edit.clone();
+        bad[key] = json!(value);
+        assert!(session.preview_game_offsets(bad.clone(), 0).is_err());
+        assert!(session.set_game_offsets(bad, 0).is_err());
+    }
     let mut preview = edit.clone();
     preview["armPercent"] = json!(96);
     session.preview_game_offsets(preview.clone(), 0).unwrap();

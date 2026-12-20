@@ -73,7 +73,10 @@ test("liveSettingsBackend wires keybinds, routing, VMC avatar, VRC warnings, log
   await backend.setShortcut!({ id: "YAW_RESET", label: "Yaw", keys: ["CTRL", "SHIFT", "R"], delayMs: 500 });
   expect(backend.shortcuts?.()[0]?.keys).toEqual(["CTRL", "SHIFT", "R"]);
 
-  const draft = { enabled: true, armPercent: 95, points: Array.from({ length: 8 }, () => ({ up: 0, forward: 0 })) };
+  const draft = {
+    enabled: true, armPercent: 95, elbowShiftCm: 1.5, kneeShiftCm: -2,
+    proportionsEnabled: true, pointsEnabled: false, points: Array.from({ length: 8 }, () => ({ up: 0, forward: 0 })),
+  };
   backend.previewGameOffsets!(draft, 3);
   expect(() => backend.previewGameOffsets!(null, 999)).toThrow("The active profile changed.");
   backend.previewGameOffsets!(null, 3);

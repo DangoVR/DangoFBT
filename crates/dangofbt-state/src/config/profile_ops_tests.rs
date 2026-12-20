@@ -76,6 +76,9 @@ fn duplicate_and_rename_preserve_contents_and_clean_up_old_files() {
     active_user.user_height = 1.77;
     active_user.game_offsets.enabled = true;
     active_user.game_offsets.arm_percent = 93;
+    active_user.game_offsets.elbow_shift.0 = 0.015;
+    active_user.game_offsets.knee_shift.0 = -0.04;
+    active_user.game_offsets.proportions_enabled = false;
     active_user.game_offsets.points[1].forward.0 = -0.025;
     store.duplicate_user_profile("copy", &active_user).unwrap();
     store
@@ -91,6 +94,7 @@ fn duplicate_and_rename_preserve_contents_and_clean_up_old_files() {
     assert_eq!(reloaded.global().selected_user_profile, "main-user");
     assert!((reloaded.user().user_height - 1.77).abs() < 1e-6);
     assert_eq!(reloaded.user().game_offsets, active_user.game_offsets);
+    assert_eq!(reloaded.user().proportions, active_user.proportions);
     assert_eq!(
         store.load_user_profiles().unwrap()["copy"].game_offsets,
         active_user.game_offsets

@@ -151,6 +151,13 @@ pub(crate) const MOUNT_OUTLINE_RADIUS: f32 = 2.15;
 const INK: LineColor = color([12, 24, 40], [0.003_677, 0.009_134, 0.021_219]);
 const CYAN: LineColor = color([74, 231, 255], [0.068_478, 0.799_103, 1.0]);
 const YELLOW: LineColor = color([255, 209, 71], [1.0, 0.637_597, 0.063_01]);
+const GAME_LIMB: LineColor = color([255, 112, 188], [1.0, 0.162_029, 0.502_886]);
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum GameOverlay {
+    Limb([Vec3; 3]),
+    Marker(GameMarker),
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GameMarker {
@@ -161,10 +168,30 @@ pub struct GameMarker {
 
 #[cfg(feature = "gpu")]
 pub(crate) const GAME_STROKES: usize =
-    dangofbt_domain::GAME_OFFSET_BONES.len() * 2 * (RIM_EDGES + 2);
+    dangofbt_domain::GAME_OFFSET_BONES.len() * 2 * (RIM_EDGES + 2) + 4 * 2 * 3;
+
+impl GameOverlay {
+    pub(crate) fn strokes(
+        self,
+        camera: &crate::camera::OrbitCamera,
+        target: crate::frame::ViewportTargetSpec,
+        mut draw: impl FnMut([Vec3; 2], f32, LineColor),
+    ) {
+        match self {
+            Self::Limb([root, joint, end]) => {
+                for (paint, radius) in [(INK, 2.75), (GAME_LIMB, 1.5)] {
+                    draw([root, joint], radius, paint);
+                    draw([joint, end], radius, paint);
+                    draw([joint; 2], radius + 1.5, paint);
+                }
+            }
+            Self::Marker(marker) => marker.strokes(camera, target, draw),
+        }
+    }
+}
 
 impl GameMarker {
-    pub(crate) fn strokes(
+    fn strokes(
         self,
         camera: &crate::camera::OrbitCamera,
         target: crate::frame::ViewportTargetSpec,

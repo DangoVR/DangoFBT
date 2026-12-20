@@ -89,8 +89,25 @@ fn game_offsets_round_trip_disabled_and_reject_invalid_values() {
     .unwrap();
     assert!(!user.game_offsets.enabled);
     assert_eq!(user.game_offsets.arm_percent, 100);
+    assert!(user.game_offsets.proportions_enabled);
+    assert!(user.game_offsets.points_enabled);
+    assert_eq!(user.game_offsets.elbow_shift.0, 0.0);
+    assert_eq!(user.game_offsets.knee_shift.0, 0.0);
+    let json = user.to_json().unwrap();
+    for key in [
+        "elbowShift",
+        "kneeShift",
+        "proportionsEnabled",
+        "pointsEnabled",
+    ] {
+        assert!(!json.contains(key));
+    }
     let point = user.game_offsets.points[7];
     assert_eq!((point.up.0, point.forward.0), (-0.1, 0.1));
+    user.game_offsets.elbow_shift.0 = 0.05;
+    user.game_offsets.knee_shift.0 = -0.05;
+    user.game_offsets.proportions_enabled = false;
+    user.game_offsets.points_enabled = false;
     for percent in [80, 100, 120] {
         user.game_offsets.arm_percent = percent;
         assert_eq!(
@@ -106,6 +123,12 @@ fn game_offsets_round_trip_disabled_and_reject_invalid_values() {
         r#"{"armPercent":121}"#,
         r#"{"armPercent":99.5}"#,
         r#"{"armPercent":356}"#,
+        r#"{"elbowShift":0.051}"#,
+        r#"{"kneeShift":-0.051}"#,
+        r#"{"elbowShift":"0.01"}"#,
+        r#"{"kneeShift":null}"#,
+        r#"{"proportionsEnabled":1}"#,
+        r#"{"pointsEnabled":null}"#,
         r#"{"points":{"HIP":{"up":0.101,"forward":0}}}"#,
         r#"{"points":{"HIP":{"up":0,"forward":-0.11}}}"#,
         r#"{"points":{"HIP":{"up":0}}}"#,
@@ -139,6 +162,10 @@ fn game_offsets_keep_the_v2_recording_profile_layout() {
         bincode::decode_from_slice::<Legacy, _>(&bytes, config).unwrap();
     assert_eq!(used, bytes.len());
     assert!(!measurements.contains_key("gameOffsets.armPercent"));
+    assert!(!measurements.contains_key("gameOffsets.elbowShift"));
+    assert!(!measurements.contains_key("gameOffsets.kneeShift"));
+    assert!(!measurements.contains_key("gameOffsets.proportionsEnabled"));
+    assert!(!measurements.contains_key("gameOffsets.pointsEnabled"));
     for (name, value) in &user.proportions {
         assert_eq!(measurements.get(name), Some(value));
     }
@@ -147,6 +174,10 @@ fn game_offsets_keep_the_v2_recording_profile_layout() {
     assert_eq!(restored.game_offsets.arm_percent, 100);
 
     user.game_offsets.arm_percent = 115;
+    user.game_offsets.elbow_shift.0 = -0.03;
+    user.game_offsets.knee_shift.0 = 0.02;
+    user.game_offsets.proportions_enabled = false;
+    user.game_offsets.points_enabled = false;
     user.mount_positions.insert(Bone::Hip, [0.02, -0.08, 0.11]);
     user.mount_positions
         .insert(Bone::RightFoot, [0.0, -0.12, 0.04]);
@@ -158,16 +189,35 @@ fn game_offsets_keep_the_v2_recording_profile_layout() {
     let (mut legacy, used) = bincode::decode_from_slice::<Legacy, _>(&bytes, config).unwrap();
     assert_eq!(used, bytes.len());
     assert_eq!(legacy.2["gameOffsets.armPercent"], 115.0);
+    assert_eq!(legacy.2["gameOffsets.elbowShift"], -0.03);
+    assert_eq!(legacy.2["gameOffsets.kneeShift"], 0.02);
+    assert_eq!(legacy.2["gameOffsets.proportionsEnabled"], 0.0);
+    assert_eq!(legacy.2["gameOffsets.pointsEnabled"], 0.0);
     assert_eq!(legacy.2["mountPositions.RIGHT_FOOT.y"], -0.12);
     let missing = legacy.2.remove("mountPositions.HIP.x").unwrap();
     let incomplete = bincode::encode_to_vec(&legacy, config).unwrap();
     assert!(bincode::decode_from_slice::<UserProfile, _>(&incomplete, config).is_err());
     legacy.2.insert("mountPositions.HIP.x".into(), missing);
-    for invalid in [79.0, 121.0, 99.5, f32::NAN] {
-        *legacy.2.get_mut("gameOffsets.armPercent").unwrap() = invalid;
+    for (key, invalid) in [
+        ("gameOffsets.armPercent", 79.0),
+        ("gameOffsets.armPercent", 121.0),
+        ("gameOffsets.armPercent", 99.5),
+        ("gameOffsets.armPercent", f32::NAN),
+        ("gameOffsets.elbowShift", f32::NAN),
+        ("gameOffsets.elbowShift", -0.051),
+        ("gameOffsets.kneeShift", 0.051),
+        ("gameOffsets.kneeShift", f32::INFINITY),
+        ("gameOffsets.proportionsEnabled", 0.5),
+        ("gameOffsets.pointsEnabled", 2.0),
+    ] {
+        let original = legacy.2.insert(key.into(), invalid).unwrap();
         let bytes = bincode::encode_to_vec(&legacy, config).unwrap();
         assert!(bincode::decode_from_slice::<UserProfile, _>(&bytes, config).is_err());
+        legacy.2.insert(key.into(), original);
     }
+    legacy.2.remove("gameOffsets.enabled");
+    let bytes = bincode::encode_to_vec(&legacy, config).unwrap();
+    assert!(bincode::decode_from_slice::<UserProfile, _>(&bytes, config).is_err());
 }
 
 #[test]

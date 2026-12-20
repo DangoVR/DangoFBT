@@ -258,8 +258,8 @@ fn draw_skeleton_strokes(
     });
 }
 
-pub fn overlay_game_marker(
-    marker: crate::skeleton_scene::GameMarker,
+pub fn draw_game_overlay(
+    overlay: crate::skeleton_scene::GameOverlay,
     camera: &OrbitCamera,
     target: ViewportTargetSpec,
     frame: &mut RgbaFrame,
@@ -275,7 +275,7 @@ pub fn overlay_game_marker(
         height: frame.height as usize,
         radius: 0.0,
     };
-    marker.strokes(camera, target, |points, radius, color| {
+    overlay.strokes(camera, target, |points, radius, color| {
         raster.radius = radius * target.scale_factor;
         let limits = half.map(|h| 1.0 + (raster.radius + 0.5) / h);
         if let Some(endpoints) = project(points, &matrix, half, limits) {

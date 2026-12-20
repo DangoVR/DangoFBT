@@ -757,7 +757,7 @@ pub(crate) struct DriverPeer {
     session: Option<SessionId>,
     announced_enabled: Option<bool>,
     last_pose: (u64, crate::bridges::GameRouting),
-    arm_history: crate::bridges::ArmHistory,
+    limb_history: crate::bridges::LimbHistory,
     next_tracker_id: u16,
     trackers: HashMap<u16, DriverTrackerState>,
     tracker_by_hw: HashMap<Box<str>, u16>,
@@ -804,7 +804,7 @@ impl DriverPeer {
             session: None,
             announced_enabled: None,
             last_pose: Default::default(),
-            arm_history: Default::default(),
+            limb_history: Default::default(),
             next_tracker_id: 1,
             trackers: HashMap::new(),
             tracker_by_hw: HashMap::new(),
@@ -1614,7 +1614,7 @@ impl DriverPeer {
 
         let game = engine.game_routing();
         if routing_changed {
-            self.arm_history = Default::default();
+            self.limb_history = Default::default();
         }
         // Keep the pose pin short: copy out pose + fallback metadata atomically from the same slot.
         let latest = if tracker_output || ext_fallback {
@@ -1624,7 +1624,7 @@ impl DriverPeer {
                     return None;
                 }
                 if self.last_pose.1 != game {
-                    self.arm_history = Default::default();
+                    self.limb_history = Default::default();
                 }
                 self.last_pose = (pose.sequence, game);
                 let skeleton = if tracker_output { Some(*pose) } else { None };
@@ -1664,7 +1664,7 @@ impl DriverPeer {
                     frame,
                     &routing.route_masks,
                     &fallback,
-                    &mut self.arm_history,
+                    &mut self.limb_history,
                 );
             }
             let mut battery_updates = Vec::new();

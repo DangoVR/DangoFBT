@@ -59,6 +59,7 @@ function palette(colors: Palette, appearance: "light" | "dark" = "dark") {
     special: colors.special,
     scrim: colors.scrim,
     viewport: colors.viewport,
+    "game-chain": defaults["game-chain"],
     lock: colors.lock ?? defaults.lock,
     "assign-left": colors.assignLeft ?? defaults["assign-left"],
     "assign-right": colors.assignRight ?? defaults["assign-right"],

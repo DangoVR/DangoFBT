@@ -741,7 +741,7 @@ impl GpuViewportRenderer {
         pose: &StagedSkeletonPose,
         user_height_m: f32,
         style: SkeletonStyle,
-        markers: impl IntoIterator<Item = crate::skeleton_scene::GameMarker>,
+        overlays: impl IntoIterator<Item = crate::skeleton_scene::GameOverlay>,
         camera: &OrbitCamera,
         target: ViewportTargetSpec,
         output: &wgpu::TextureView,
@@ -757,8 +757,8 @@ impl GpuViewportRenderer {
             style,
             camera.position(),
         );
-        for marker in markers {
-            self.scene.game_marker(marker, camera, target);
+        for overlay in overlays {
+            self.scene.game_overlay(overlay, camera, target);
         }
         let projection = camera.view_projection_matrix(target.width as f32 / target.height as f32);
         let [x, _, z] = camera.follow_center();
@@ -2148,7 +2148,7 @@ mod tests {
 
     #[test]
     fn game_markers_show_zero_offsets_and_selection_through_the_torso() {
-        use crate::skeleton_scene::GameMarker;
+        use crate::skeleton_scene::{GameMarker, GameOverlay};
         let host = headless();
         let format = wgpu::TextureFormat::Rgba8Unorm;
         let mut renderer =
@@ -2181,6 +2181,11 @@ mod tests {
                 selected: false,
             }
         });
+        let limb = GameOverlay::Limb([
+            [x - 0.1, y + 0.1, z + 0.1],
+            [x, y, z + 0.1],
+            [x + 0.1, y + 0.1, z + 0.1],
+        ]);
         let camera = OrbitCamera::focused(selected.original, [0.0, 0.0, -1.0], 0.42);
         let mut encoder = host.device().create_command_encoder(&Default::default());
         renderer
@@ -2188,7 +2193,7 @@ mod tests {
                 &pose,
                 1.7,
                 SkeletonStyle::RigidMesh,
-                others.chain([selected]),
+                std::iter::once(limb).chain(others.chain([selected]).map(GameOverlay::Marker)),
                 &camera,
                 target,
                 &output.create_view(&Default::default()),
@@ -2197,6 +2202,10 @@ mod tests {
             .unwrap();
         let pixels = read_host_pixels(&host, encoder, &output);
         let pixel = |x: usize, y: usize| pixels.as_chunks::<4>().0[y * 168 + x];
+        for x in [64, 104] {
+            let [r, g, b, _] = pixel(x, 64);
+            assert!(r > 230 && g < 150 && b > 165, "missing game limb at {x}");
+        }
         let [r, g, b, _] = pixel(91, 84);
         assert!(r < 110 && g > 190 && b > 220, "missing ring");
         for y in [68, 52] {

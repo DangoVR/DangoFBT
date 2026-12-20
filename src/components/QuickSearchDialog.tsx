@@ -182,6 +182,12 @@ const messages = {
       "game-offsets-foot",
       "game-offsets-elbow",
       "game-offsets-arm",
+      "game-offsets-arm-length",
+      "game-offsets-elbow-shift",
+      "game-offsets-leg",
+      "game-offsets-knee-shift",
+      "game-offsets-proportions-enabled",
+      "game-offsets-points-enabled",
     ],
   ],
   "/settings/driver": [

@@ -36,17 +36,29 @@ bincode::impl_borrow_decode!(SettingsProfile);
 // needs it to distinguish an unchanged edit from one that schedules a save.
 const GAME_ENABLED: &str = "gameOffsets.enabled";
 const GAME_ARM_PERCENT: &str = "gameOffsets.armPercent";
+const GAME_ELBOW_SHIFT: &str = "gameOffsets.elbowShift";
+const GAME_KNEE_SHIFT: &str = "gameOffsets.kneeShift";
+const GAME_PROPORTIONS_ENABLED: &str = "gameOffsets.proportionsEnabled";
+const GAME_POINTS_ENABLED: &str = "gameOffsets.pointsEnabled";
 const MOUNT_PREFIX: &str = "mountPositions.";
 
 impl Encode for UserProfile {
     fn encode<E: Encoder>(&self, encoder: &mut E) -> Result<(), EncodeError> {
         self.version.encode(encoder)?;
         self.user_height.encode(encoder)?;
-        let write_game = self.game_offsets != GameOffsets::default();
-        let arm_percent = self.game_offsets.arm_percent;
-        let write_arm = arm_percent != GameOffsets::default().arm_percent;
+        let game = &self.game_offsets;
+        let defaults = GameOffsets::default();
+        let write_game = *game != defaults;
+        let optional = [
+            (game.arm_percent != defaults.arm_percent)
+                .then_some((GAME_ARM_PERCENT, f32::from(game.arm_percent))),
+            (game.elbow_shift.0 != 0.0).then_some((GAME_ELBOW_SHIFT, game.elbow_shift.0)),
+            (game.knee_shift.0 != 0.0).then_some((GAME_KNEE_SHIFT, game.knee_shift.0)),
+            (!game.proportions_enabled).then_some((GAME_PROPORTIONS_ENABLED, 0.0)),
+            (!game.points_enabled).then_some((GAME_POINTS_ENABLED, 0.0)),
+        ];
         let metadata = usize::from(write_game) * (1 + 2 * GAME_OFFSET_BONES.len())
-            + usize::from(write_arm)
+            + optional.iter().flatten().count()
             + 3 * self.mount_positions.len();
         (self.proportions.len() + metadata).encode(encoder)?;
         for entry in &self.proportions {
@@ -61,19 +73,15 @@ impl Encode for UserProfile {
             }
         }
         if write_game {
-            if !self.game_offsets.is_valid() {
+            if !game.is_valid() {
                 return Err(EncodeError::Other("invalid game offsets"));
             }
-            let enabled = if self.game_offsets.enabled {
-                1.0_f32
-            } else {
-                0.0
-            };
+            let enabled = if game.enabled { 1.0_f32 } else { 0.0 };
             (GAME_ENABLED, enabled).encode(encoder)?;
-            if write_arm {
-                (GAME_ARM_PERCENT, f32::from(arm_percent)).encode(encoder)?;
+            for entry in optional.into_iter().flatten() {
+                entry.encode(encoder)?;
             }
-            for (bone, offset) in GAME_OFFSET_BONES.into_iter().zip(self.game_offsets.points) {
+            for (bone, offset) in GAME_OFFSET_BONES.into_iter().zip(&game.points) {
                 let name = bone_name(bone);
                 (format!("gameOffsets.{name}.up"), offset.up.0).encode(encoder)?;
                 (format!("gameOffsets.{name}.forward"), offset.forward.0).encode(encoder)?;
@@ -116,11 +124,18 @@ impl<Context> Decode<Context> for UserProfile {
             game_offsets.arm_percent = percent as u8;
         }
         if let Some(enabled) = proportions.remove(GAME_ENABLED) {
-            game_offsets.enabled = match enabled {
-                0.0 => false,
-                1.0 => true,
-                _ => return Err(invalid()),
+            let switch = |value| match value {
+                0.0 => Ok(false),
+                1.0 => Ok(true),
+                _ => Err(invalid()),
             };
+            game_offsets.enabled = switch(enabled)?;
+            game_offsets.proportions_enabled =
+                switch(proportions.remove(GAME_PROPORTIONS_ENABLED).unwrap_or(1.0))?;
+            game_offsets.points_enabled =
+                switch(proportions.remove(GAME_POINTS_ENABLED).unwrap_or(1.0))?;
+            game_offsets.elbow_shift.0 = proportions.remove(GAME_ELBOW_SHIFT).unwrap_or_default();
+            game_offsets.knee_shift.0 = proportions.remove(GAME_KNEE_SHIFT).unwrap_or_default();
             for (bone, offset) in GAME_OFFSET_BONES.into_iter().zip(&mut game_offsets.points) {
                 let name = bone_name(bone);
                 offset.up.0 = proportions
@@ -131,7 +146,11 @@ impl<Context> Decode<Context> for UserProfile {
                     .ok_or_else(invalid)?;
             }
         }
-        if !game_offsets.is_valid() {
+        if !game_offsets.is_valid()
+            || proportions
+                .keys()
+                .any(|key| key.starts_with("gameOffsets."))
+        {
             return Err(invalid());
         }
         Ok(Self {

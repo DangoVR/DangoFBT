@@ -21,6 +21,10 @@ interface ViewportProps extends Pick<ViewProps, "class" | "testID" | "style"> {
     view: "live" | "front" | "side" | "lift" | "bend" | "reach";
     detail: boolean;
     armPercent: number;
+    elbowShiftCm: number;
+    kneeShiftCm: number;
+    proportionsEnabled: boolean;
+    pointsEnabled: boolean;
   };
   onGamePick?: (index: number) => void;
   onArmStatus?: (status: readonly ArmStatus[]) => void;

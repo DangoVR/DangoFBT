@@ -14,6 +14,9 @@ fn game_offset_edits_after_checkpoint_replay_the_same_saves_and_receipts() {
             let (epoch, mut offsets) = core.game_offsets();
             offsets.enabled = true;
             offsets.arm_percent = 92;
+            offsets.elbow_shift.0 = -0.02;
+            offsets.knee_shift.0 = 0.05;
+            offsets.points_enabled = false;
             offsets.points[0].up.0 = 0.04;
             let edit = Command::SetGameOffsets { offsets, epoch };
             admit(&mut ring, 0, command(1, edit.clone()));

@@ -178,8 +178,8 @@ impl Presenter {
                 scene.style(),
                 camera.position(),
             );
-            for marker in scene.game_markers() {
-                self.buffers.game_marker(marker, camera, target);
+            for overlay in scene.game_overlay() {
+                self.buffers.game_overlay(overlay, camera, target);
             }
             let [x, _, z] = camera.follow_center();
             (

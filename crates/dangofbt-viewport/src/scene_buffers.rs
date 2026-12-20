@@ -13,7 +13,7 @@ use crate::imu_scene::{
 };
 use crate::math::{self, Mat4, Vec3};
 use crate::skeleton_scene::{
-    GAME_STROKES, GameMarker, LineColor, LineSegmentVertex, MAX_MOUNT_PRIMITIVES, MountPrimitive,
+    GAME_STROKES, GameOverlay, LineColor, LineSegmentVertex, MAX_MOUNT_PRIMITIVES, MountPrimitive,
     RigidPartInstance, build_skeleton_instances_into, build_skeleton_lines_into, draw_mounts,
 };
 use crate::{ImuModelKind, SkeletonStyle, StagedSkeletonPose};
@@ -226,13 +226,13 @@ impl SceneBuffers {
         });
     }
 
-    pub fn game_marker(
+    pub fn game_overlay(
         &mut self,
-        marker: GameMarker,
+        overlay: GameOverlay,
         camera: &OrbitCamera,
         target: ViewportTargetSpec,
     ) {
-        marker.strokes(camera, target, |points, radius, color| {
+        overlay.strokes(camera, target, |points, radius, color| {
             self.stroke(points, radius, color);
         });
     }

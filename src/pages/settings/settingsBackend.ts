@@ -137,10 +137,15 @@ export type RoutingOutput = "driver" | "vrchat" | "vmc";
 export interface GameOffsets {
   enabled: boolean;
   armPercent: number;
+  elbowShiftCm: number;
+  kneeShiftCm: number;
+  proportionsEnabled: boolean;
+  pointsEnabled: boolean;
   points: readonly { up: number; forward: number }[];
 }
 export interface GameOffsetLimits {
   cm: number;
+  shiftCm: number;
   armMin: number;
   armMax: number;
 }

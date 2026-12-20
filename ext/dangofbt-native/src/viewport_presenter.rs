@@ -410,6 +410,7 @@ impl ViewportPresenter {
         now: Instant,
         engine: &EngineHandle,
         wrists: &mut GameWrists,
+        adjust_knees: bool,
     ) -> bool {
         self.refresh(generation, now, |staged| {
             let mounts = tracker_mounts(&engine.overview_snapshot().trackers);
@@ -420,7 +421,7 @@ impl ViewportPresenter {
                         meta.game_wrists.map(|wrist| wrist.map(|w| w.position)),
                     )
                 });
-                stage_game_pose(staged, wrists, frame, mounts)
+                stage_game_pose(staged, wrists, frame, mounts, adjust_knees)
             })
         })
     }
@@ -469,31 +470,37 @@ fn stage_game_pose(
     wrists: &mut GameWrists,
     frame: Option<(&PoseFrame, GameWrists)>,
     mounts: Mounts,
+    adjust_knees: bool,
 ) -> bool {
     let Some((pose, next)) = frame else {
         return stage_pose_if_visually_changed(staged, None, mounts);
     };
     // A subpixel change near full extension can cross the reach limit.
-    let arm_changed = staged.as_ref().is_some_and(|prev| {
+    let limb_changed = staged.as_ref().is_some_and(|prev| {
         prev.sequence != pose.sequence
             && [
-                (Bone::LeftUpperArm, Bone::LeftLowerArm),
-                (Bone::RightUpperArm, Bone::RightLowerArm),
+                (Bone::LeftUpperArm, Bone::LeftLowerArm, next[0].is_some()),
+                (Bone::RightUpperArm, Bone::RightLowerArm, next[1].is_some()),
+                (Bone::LeftUpperLeg, Bone::LeftLowerLeg, adjust_knees),
+                (Bone::RightUpperLeg, Bone::RightLowerLeg, adjust_knees),
             ]
             .into_iter()
-            .zip(next)
-            .any(|((upper, lower), wrist)| {
+            .any(|(upper, lower, active)| {
                 let a = &prev.bones[upper.index()];
                 let b = &pose.bones[upper.index()];
-                wrist.is_some()
+                let prev_lower = &prev.bones[lower.index()];
+                let next_lower = &pose.bones[lower.index()];
+                active
                     && (a.head != b.head
                         || a.tail != b.tail
                         || a.rotation != b.rotation
                         || a.length != b.length
-                        || prev.bones[lower.index()].length != pose.bones[lower.index()].length)
+                        || prev_lower.length != next_lower.length
+                        || (matches!(lower, Bone::LeftLowerLeg | Bone::RightLowerLeg)
+                            && prev_lower.tail != next_lower.tail))
             })
     });
-    if *wrists != next || arm_changed {
+    if *wrists != next || limb_changed {
         *wrists = next;
         *staged = Some(StagedSkeletonPose {
             sequence: pose.sequence,
@@ -712,11 +719,48 @@ mod tests {
                 &mut wrists,
                 Some((&pose(sequence), next)),
                 mounts,
+                false,
             ));
-            assert!(!stage_game_pose(&mut staged, &mut wrists, None, mounts));
+            assert!(!stage_game_pose(
+                &mut staged,
+                &mut wrists,
+                None,
+                mounts,
+                false
+            ));
             assert_eq!(wrists, next);
             assert_eq!(staged.as_ref().unwrap().sequence, sequence);
         }
+    }
+
+    #[test]
+    fn game_knee_redraws_when_a_subpixel_ankle_change_crosses_the_reach_limit() {
+        let mut staged = None;
+        let mut wrists = [None; 2];
+        let mut frame = pose(1);
+        let thigh = Bone::RightUpperLeg.index();
+        let shin = Bone::RightLowerLeg.index();
+        frame.bones[thigh].length = Metres(0.4);
+        frame.bones[thigh].tail = Point::new(0.0, -0.4, 0.0);
+        frame.bones[shin].length = Metres(0.4);
+        frame.bones[shin].head = frame.bones[thigh].tail;
+        frame.bones[shin].tail = Point::new(0.0, -0.80045, 0.0);
+        let mut draw = |frame: &PoseFrame, active| {
+            stage_game_pose(
+                &mut staged,
+                &mut wrists,
+                Some((frame, [None; 2])),
+                [None; BONE_COUNT],
+                active,
+            )
+        };
+        assert!(draw(&frame, true));
+        frame.sequence += 1;
+        frame.bones[shin].tail.0[1] = -0.80055;
+        assert!(draw(&frame, true));
+        frame.sequence += 1;
+        frame.bones[shin].tail.0[1] = -0.80045;
+        assert!(!draw(&frame, false));
     }
 
     #[test]

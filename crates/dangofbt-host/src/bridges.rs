@@ -12,7 +12,7 @@ pub mod vrchat_trial;
 pub use ipc::{desktop_ipc_compat_socket_path, desktop_ipc_socket_path};
 pub use recording::BvhRecordingStatus;
 
-pub(crate) use game::{ArmHistory, GameRouting, GameRoutingState};
+pub(crate) use game::{GameRouting, GameRoutingState, LimbHistory};
 pub(super) use http::{HttpConnection, MAX_HTTP_REQUEST, bind_tcp, serve_tcp};
 #[cfg(any(windows, unix))]
 pub(super) use ipc::DesktopIpc;

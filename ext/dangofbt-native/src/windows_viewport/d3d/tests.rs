@@ -60,7 +60,7 @@ fn warp_draws_mesh_grid_lines_and_tracker_when_reusing_a_view() -> Result<()> {
             height: 320,
             scale_factor: 1.0,
         };
-        if scene.game_markers().next().is_some() {
+        if scene.game_overlay().next().is_some() {
             scene.prepare_draw(std::time::Instant::now(), target);
         }
         let camera = scene.camera();
@@ -77,8 +77,8 @@ fn warp_draws_mesh_grid_lines_and_tracker_when_reusing_a_view() -> Result<()> {
                 scene.style(),
                 camera.position(),
             );
-            for marker in scene.game_markers() {
-                buffers.game_marker(marker, camera, target);
+            for overlay in scene.game_overlay() {
+                buffers.game_overlay(overlay, camera, target);
             }
             (
                 camera.view_projection_matrix(width as f32 / 320.0),
@@ -118,6 +118,16 @@ fn warp_draws_mesh_grid_lines_and_tracker_when_reusing_a_view() -> Result<()> {
     let imu = draw(r#"{"scene":"imu","imuModel":"Hid"}"#, 320)?;
     assert!(imu.iter().filter(|p| p[3] == 255).count() > 100);
     assert_eq!(draw(r#"{"scene":"skeleton"}"#, 240)?, body);
+    let mut config = game_config("RightUpperLeg", "lift", true);
+    config["gamePoint"]["kneeShiftCm"] = 5.into();
+    let lift = draw(&config.to_string(), 320)?;
+    assert!(
+        lift.iter()
+            .filter(|&&[b, g, r, _]| r > 230 && g < 150 && b > 165)
+            .count()
+            > 240,
+        "missing game leg"
+    );
     let mut config = knee_edits();
     config["gamePoint"]["bone"] = "Hip".into();
     let overview = draw(&config.to_string(), 320)?;

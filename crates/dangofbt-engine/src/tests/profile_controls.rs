@@ -830,24 +830,34 @@ fn game_offsets_follow_the_wearer_and_reject_stale_or_invalid_edits() {
     let physical = rig.core.skeleton_proportions();
     offsets.enabled = true;
     offsets.arm_percent = 112;
+    offsets.elbow_shift = Metres(0.05);
+    offsets.knee_shift = Metres(-0.05);
+    offsets.points_enabled = false;
     offsets.points[3].up = Metres(0.1);
     offsets.points[4].forward = Metres(-0.1);
     let out = rig.edit(0, Command::SetGameOffsets { offsets, epoch });
     assert_eq!(saved(&out).user().game_offsets, offsets);
     assert_eq!(rig.core.skeleton_proportions(), physical);
-    assert_eq!(Rig::restart(&out).core.game_offsets(), (epoch, offsets));
+    let restarted = Rig::restart(&out);
+    assert_eq!(restarted.core.game_offsets(), (epoch, offsets));
+    assert_eq!(restarted.core.skeleton_proportions(), physical);
 
-    for (at, value, percent) in [
-        (1, f32::NAN, 112),
-        (2, f32::INFINITY, 112),
-        (3, -0.101, 112),
-        (4, 0.0, 79),
-        (5, 0.0, 121),
+    for (at, value, percent, elbow, knee) in [
+        (1, f32::NAN, 112, 0.0, 0.0),
+        (2, f32::INFINITY, 112, 0.0, 0.0),
+        (3, -0.101, 112, 0.0, 0.0),
+        (4, 0.0, 79, 0.0, 0.0),
+        (5, 0.0, 121, 0.0, 0.0),
+        (6, 0.0, 112, -0.051, 0.0),
+        (7, 0.0, 112, 0.0, f32::NAN),
     ] {
         let mut invalid = offsets;
         invalid.enabled = false;
+        invalid.proportions_enabled = false;
         invalid.arm_percent = percent;
         invalid.points[7].forward = Metres(value);
+        invalid.elbow_shift = Metres(elbow);
+        invalid.knee_shift = Metres(knee);
         let edit = Command::SetGameOffsets {
             offsets: invalid,
             epoch,
@@ -859,13 +869,14 @@ fn game_offsets_follow_the_wearer_and_reject_stale_or_invalid_edits() {
 
     rig.core
         .register_user_profile("other".into(), Default::default());
-    rig.edit(6, Command::SwitchUserProfile("other".into()));
+    rig.edit(8, Command::SwitchUserProfile("other".into()));
     let stale = Command::SetGameOffsets { offsets, epoch };
-    let out = rig.advance(7, [command(1, stale)]);
+    let out = rig.advance(9, [command(1, stale)]);
     assert_eq!(reply(&out, 1), Err(CommandError::StaleEpoch));
     assert_eq!(rig.core.game_offsets().1, Default::default());
-    rig.edit(8, Command::SwitchUserProfile("default".into()));
+    rig.edit(10, Command::SwitchUserProfile("default".into()));
     assert_eq!(rig.core.game_offsets().1, offsets);
+    assert_eq!(rig.core.skeleton_proportions(), physical);
 }
 
 #[test]

@@ -3,7 +3,7 @@ import { Viewport3D, type ArmStatus } from "../../components/Viewport3D";
 import { supportsSteamVrOutputs } from "../../lib/platformCapabilities";
 import type { Bone } from "../../store";
 import { activeSettingHighlight } from "../../store/router";
-import { Button, Card, Input, Slider, Switch } from "../../ui";
+import { Button, Card, IconButton, Input, Slider, Switch } from "../../ui";
 import { createAction, SettingsError, SettingsField, type SettingsFormProps } from "./SettingsControls";
 import type { GameOffsets, RoutingCell } from "./settingsBackend";
 
@@ -15,6 +15,9 @@ const groups = [
   { id: "foot", first: 1, paired: true, hint: "foot" },
   { id: "elbow", first: 6, paired: true, hint: "elbow" },
 ] as const;
+const limbs = ["arm", "leg"] as const;
+type Limb = typeof limbs[number];
+type Draft = Partial<Omit<GameOffsets, "enabled">>;
 const views = ["live", "front", "side", "lift", "bend", "reach"] as const;
 const axes = ["up", "forward"] as const;
 type Axis = typeof axes[number];
@@ -22,6 +25,18 @@ type Points = GameOffsets["points"];
 const equal = (a: Points[number], b: Points[number]) => a.up === b.up && a.forward === b.forward;
 const displaced = (point: Points[number]) => point.up !== 0 || point.forward !== 0;
 const routed = (cell: RoutingCell | undefined) => cell === "on" || cell === "required";
+
+function outputChanged(saved: GameOffsets, next: GameOffsets) {
+  const before = saved.enabled && saved.proportionsEnabled;
+  const after = next.enabled && next.proportionsEnabled;
+  if ((before ? saved.armPercent : 100) !== (after ? next.armPercent : 100)
+    || (before ? saved.elbowShiftCm : 0) !== (after ? next.elbowShiftCm : 0)
+    || (before ? saved.kneeShiftCm : 0) !== (after ? next.kneeShiftCm : 0)) return true;
+  const oldPoints = saved.enabled && saved.pointsEnabled;
+  const newPoints = next.enabled && next.pointsEnabled;
+  if (oldPoints !== newPoints) return (newPoints ? next : saved).points.some(displaced);
+  return newPoints && next.points.some((point, i) => !equal(point, saved.points[i]!));
+}
 
 function destination(props: SettingsFormProps, bone: Bone) {
   const { settings, store: { t } } = props;
@@ -55,32 +70,77 @@ export function GameOffsetsSettings(props: SettingsFormProps) {
   );
 }
 
+function ProportionSlider(props: {
+  id: string;
+  label: string;
+  unit: string;
+  min: number;
+  max: number;
+  step: 1 | 0.1;
+  value: number;
+  disabled: boolean;
+  onChange: (value: number) => void;
+}) {
+  const change = (value: number) => props.onChange(Math.max(props.min, Math.min(props.max, Number(value.toFixed(1)))));
+  return (
+    <View class="min-w-0 gap-1">
+      <View class="flex-row flex-wrap items-center justify-between gap-2">
+        <Text class="text-(length:--type-sm) font-semibold text-foreground">{props.label}</Text>
+        <Text class="text-(length:--type-sm) tabular-nums font-semibold text-foreground">
+          {props.step === 1 ? `${props.value}%` : `${props.value > 0 ? "+" : ""}${props.value.toFixed(1)} ${props.unit}`}
+        </Text>
+      </View>
+      <View class="min-w-0 flex-row items-center gap-2">
+        <IconButton testID={`${props.id}-less`} size="sm" icon="minus" variant="secondary"
+          accessibilityLabel={`${props.label} −${props.step} ${props.unit}`} disabled={props.disabled || props.value <= props.min}
+          onPress={() => change(props.value - props.step)} />
+        <Slider class="min-w-0 flex-1" testID={`${props.id}-slider`} min={props.min} max={props.max} step={props.step}
+          accessibilityLabel={props.label} value={props.value} disabled={props.disabled}
+          onChange={({ value }) => change(Number(value))} />
+        <IconButton testID={`${props.id}-more`} size="sm" icon="plus" variant="secondary"
+          accessibilityLabel={`${props.label} +${props.step} ${props.unit}`} disabled={props.disabled || props.value >= props.max}
+          onPress={() => change(props.value + props.step)} />
+      </View>
+    </View>
+  );
+}
+
 function Editor(props: SettingsFormProps & { saved: GameOffsets }) {
   const t = props.store.t;
   const epoch = props.store.profileEpoch();
   const limits = props.settings!.gameOffsetLimits!()!;
   const action = createAction();
   const notice = signal<"saved" | "recalibrate" | null>(null);
-  const group = signal<typeof groups[number]>(groups[1]);
+  const selection = signal<typeof groups[number] | Limb>(groups[1]);
+  const group = () => {
+    const selected = selection();
+    return selected === "arm" ? groups[4] : selected === "leg" ? groups[2] : selected;
+  };
+  const proportions = () => typeof selection() === "string";
+  const arms = () => selection() === "arm";
   const side = signal<0 | 1>(0);
   const index = () => group().first + (group().paired ? side() : 0);
   const bone = () => bones[index()]!;
   const linkOverrides = signal<Partial<Record<number, boolean>>>({});
   const linked = () => group().paired && (linkOverrides()[group().first]
     ?? equal(props.saved.points[group().first]!, props.saved.points[group().first + 1]!));
-  const draft = signal<Points | null>(null);
-  const points = () => draft() ?? props.saved.points;
-  const editingArms = signal(false);
-  const armDraft = signal<number | null>(null);
-  const armPercent = () => armDraft() ?? props.saved.armPercent;
-  const armStatus = signal<readonly ArmStatus[]>([]);
+  const draft = signal<Draft>({});
+  const offsets = computed(() => ({ ...props.saved, ...draft() }));
+  const points = () => offsets().points;
+  const limbStatus = signal<readonly ArmStatus[]>([]);
+  const limbChanged = () => arms() ? offsets().armPercent !== 100 || offsets().elbowShiftCm !== 0 : offsets().kneeShiftCm !== 0;
   const selected = () => points()[index()]!;
   const text = { up: signal<string | null>(null), forward: signal<string | null>(null) };
   const error = { up: signal(false), forward: signal(false) };
   const blocked = () => error.up() || error.forward();
-  const changed = () => armPercent() !== props.saved.armPercent || points().some((p, i) => !equal(p, props.saved.points[i]!));
+  const changed = computed(() => {
+    const next = offsets();
+    const saved = props.saved;
+    return next.armPercent !== saved.armPercent || next.elbowShiftCm !== saved.elbowShiftCm || next.kneeShiftCm !== saved.kneeShiftCm
+      || next.proportionsEnabled !== saved.proportionsEnabled || next.pointsEnabled !== saved.pointsEnabled
+      || next.points.some((p, i) => !equal(p, saved.points[i]!));
+  });
   const dirty = () => blocked() || changed();
-  const offsets = (): GameOffsets => ({ enabled: props.saved.enabled, armPercent: armPercent(), points: points() });
   const scope = (i: number) => i === index() || (linked() && (i === group().first || i === group().first + 1));
   const canReset = () => blocked() || points().some((p, i) => scope(i) && displaced(p));
   const live = computed(() => !props.store.trackingPaused() && props.store.trackerKeys().some((key) => {
@@ -88,7 +148,8 @@ function Editor(props: SettingsFormProps & { saved: GameOffsets }) {
     return tracker?.assignedBone && tracker.status.kind === "Active" && tracker.status.status === "Ok";
   }));
   const pose = signal<typeof views[number]>("live");
-  const view = () => pose() === "live" && !live() ? (editingArms() ? "bend" : "front") : pose();
+  const example = () => arms() ? "bend" : proportions() ? "lift" : "front";
+  const view = () => pose() === "live" && !live() ? example() : pose();
   const detail = signal(false);
   const wide = signal(false);
   const route = computed(() => destination(props, bone()));
@@ -136,9 +197,8 @@ function Editor(props: SettingsFormProps & { saved: GameOffsets }) {
   function select(next: typeof groups[number], nextSide: 0 | 1) {
     if (blocked()) return;
     clearText();
-    if (editingArms() && pose() === "live" && !live()) pose.set("bend");
-    editingArms.set(false);
-    group.set(next);
+    if (proportions() && pose() === "live" && !live()) pose.set(example());
+    selection.set(next);
     side.set(nextSide);
   }
 
@@ -147,19 +207,18 @@ function Editor(props: SettingsFormProps & { saved: GameOffsets }) {
     if (next) select(next, next.paired ? (i === next.first ? 0 : 1) : side());
   }
 
-  function selectArms() {
+  function selectLimb(limb: Limb) {
     if (blocked()) return;
     clearText();
-    group.set(groups[4]);
+    selection.set(limb);
     detail.set(false);
-    if (pose() !== "live" && pose() !== "reach") pose.set("bend");
-    editingArms.set(true);
+    if (pose() !== "live" && !(limb === "arm" && pose() === "reach")) pose.set(example());
   }
 
-  function editArms(value: number) {
+  function patch(values: Draft) {
     action.clearError();
     notice.set(null);
-    armDraft.set(value);
+    draft.set({ ...draft(), ...values });
     updatePreview();
   }
 
@@ -168,7 +227,11 @@ function Editor(props: SettingsFormProps & { saved: GameOffsets }) {
     if (highlight?.route !== "/settings/game-offsets") return;
     const match = groups.find((item) => t(`game-offsets-${item.id}`) === highlight.label);
     if (match) untracked(() => select(match, 0));
-    else if (highlight.label === t("game-offsets-arm")) untracked(selectArms);
+    else if (["arm", "arm-length", "elbow-shift"].some((key) => highlight.label === t(`game-offsets-${key}`))) {
+      untracked(() => selectLimb("arm"));
+    } else if (highlight.label === t("game-offsets-leg") || highlight.label === t("game-offsets-knee-shift")) {
+      untracked(() => selectLimb("leg"));
+    }
   });
 
   function edit(axis: Axis, raw: string | number) {
@@ -183,14 +246,11 @@ function Editor(props: SettingsFormProps & { saved: GameOffsets }) {
   }
 
   function editPoints(values: Partial<Points[number]>) {
-    draft.set(points().map((p, i) => scope(i) ? { ...p, ...values } : p));
-    updatePreview();
+    patch({ points: points().map((p, i) => scope(i) ? { ...p, ...values } : p) });
   }
 
   function resetPoints() {
     clearText();
-    action.clearError();
-    notice.set(null);
     editPoints({ up: 0, forward: 0 });
   }
 
@@ -198,8 +258,7 @@ function Editor(props: SettingsFormProps & { saved: GameOffsets }) {
     updatePreview(false);
     if (previewing) return;
     clearText();
-    draft.set(null);
-    armDraft.set(null);
+    draft.set({});
     action.clearError();
     notice.set(null);
   }
@@ -210,7 +269,7 @@ function Editor(props: SettingsFormProps & { saved: GameOffsets }) {
 
   async function save(next: GameOffsets, apply: boolean) {
     if (action.pending() || epoch !== props.store.profileEpoch()) return;
-    const recalibrate = next.enabled === props.saved.enabled ? next.enabled && dirty() : next.armPercent !== 100 || next.points.some(displaced);
+    const recalibrate = outputChanged(props.saved, next);
     notice.set(null);
     const ok = await action.run(() => props.settings!.setGameOffsets!(next, epoch));
     if (!ok || epoch !== props.store.profileEpoch()) return;
@@ -231,25 +290,43 @@ function Editor(props: SettingsFormProps & { saved: GameOffsets }) {
             checked={props.saved.enabled} disabled={action.pending()}
             onChange={({ checked }) => void save({ ...props.saved, enabled: checked }, false)} />
         </SettingsField>
+        <View class="min-w-0 flex-row flex-wrap items-center gap-x-3 gap-y-1 px-3 pb-2">
+          <Switch size="sm" testID="game-offsets-proportions-enabled" label={t("game-offsets-proportions-enabled")}
+            class={activeSettingHighlight()?.label === t("game-offsets-proportions-enabled") ? "bg-primary/15 ring-1 ring-primary" : ""}
+            checked={offsets().proportionsEnabled} disabled={blocked() || action.pending()}
+            onChange={({ checked }) => patch({ proportionsEnabled: checked })} />
+          <Switch size="sm" testID="game-offsets-points-enabled" label={t("game-offsets-points-enabled")}
+            class={activeSettingHighlight()?.label === t("game-offsets-points-enabled") ? "bg-primary/15 ring-1 ring-primary" : ""}
+            checked={offsets().pointsEnabled} disabled={blocked() || action.pending()}
+            onChange={({ checked }) => patch({ pointsEnabled: checked })} />
+        </View>
       </Card>
       <View class="flex-row flex-wrap gap-1.5">
         <Each of={groups} key={(item) => item.id}>
           {(item) => (
             <Button testID={`game-offsets-${item().id}`} label={t(`game-offsets-${item().id}`)}
-              selected={!editingArms() && group() === item()} variant={!editingArms() && group() === item() ? "primary" : "secondary"}
+              selected={selection() === item()} variant={selection() === item() ? "primary" : "secondary"}
               disabled={blocked()} onPress={() => select(item(), side())} />
           )}
         </Each>
-        <Button testID="game-offsets-arm" label={t("game-offsets-arm")} selected={editingArms()}
-          variant={editingArms() ? "primary" : "secondary"} disabled={blocked()} onPress={selectArms} />
+        <Each of={limbs} key={(limb) => limb}>
+          {(limb) => (
+            <Button testID={`game-offsets-${limb()}`} label={t(`game-offsets-${limb()}`)} selected={selection() === limb()}
+              variant={selection() === limb() ? "primary" : "secondary"} disabled={blocked()} onPress={() => selectLimb(limb())} />
+          )}
+        </Each>
       </View>
       <View class={wide() ? "min-w-0 flex-row items-start gap-4" : "min-w-0 gap-3"}>
         <View class={wide() ? "min-w-0 flex-1 gap-2" : "min-w-0 gap-2"}>
           <Viewport3D testID="game-offsets-preview" scene="skeleton" t={t}
             class={wide() ? "h-72 rounded-xl" : "h-56 rounded-xl"}
             resetCamera={(detail() ? index() + 1 : 0) * views.length + views.indexOf(view())}
-            gamePoint={{ bone: bone(), points: points(), armPercent: armPercent(), view: view(), detail: detail() }}
-            onGamePick={pick} onArmStatus={armStatus.set} />
+            gamePoint={{
+              bone: bone(), points: points(), view: view(), detail: detail(), armPercent: offsets().armPercent,
+              elbowShiftCm: offsets().elbowShiftCm, kneeShiftCm: offsets().kneeShiftCm,
+              proportionsEnabled: offsets().proportionsEnabled, pointsEnabled: offsets().pointsEnabled,
+            }}
+            onGamePick={pick} onArmStatus={limbStatus.set} />
           <View class="flex-row flex-wrap items-center gap-x-3 gap-y-1">
             <Text class="text-(length:--type-sm) font-semibold text-foreground">{t(view() === "live" ? "game-offsets-live" : "game-offsets-example")}</Text>
             <View class="flex-row items-center gap-1.5">
@@ -259,6 +336,10 @@ function Editor(props: SettingsFormProps & { saved: GameOffsets }) {
             <View class="flex-row items-center gap-1.5">
               <View class="size-2.5 rounded-full bg-foreground" />
               <Text class="text-(length:--type-xs) text-foreground">{t("game-offsets-draft")}</Text>
+            </View>
+            <View class="flex-row items-center gap-1.5">
+              <View class="h-1.5 w-4 rounded-full border border-viewport bg-game-chain" />
+              <Text class="text-(length:--type-xs) text-foreground">{t("game-offsets-chain")}</Text>
             </View>
           </View>
           <View class="flex-row flex-wrap items-center gap-1.5">
@@ -270,7 +351,7 @@ function Editor(props: SettingsFormProps & { saved: GameOffsets }) {
               )}
             </Each>
           </View>
-          <If when={!editingArms()}>
+          <If when={!proportions()}>
             <Switch size="sm" testID="game-offsets-detail" label={t("game-offsets-detail")} checked={detail()}
               onChange={({ checked }) => detail.set(checked)} />
           </If>
@@ -279,7 +360,7 @@ function Editor(props: SettingsFormProps & { saved: GameOffsets }) {
           </If>
         </View>
         <View class={wide() ? "min-w-0 flex-1 gap-3" : "min-w-0 gap-3"}>
-          <If when={editingArms()} else={<>
+          <If when={proportions()} else={<>
           <If when={group().paired}>
             <View class="flex-row flex-wrap items-center gap-2">
               <Each of={[0, 1] as const} key={(i) => i}>
@@ -323,42 +404,41 @@ function Editor(props: SettingsFormProps & { saved: GameOffsets }) {
             label={t(linked() ? "game-offsets-reset-pair" : "game-offsets-reset")}
             disabled={!canReset() || action.pending()} onPress={resetPoints} />
           </>}>
-            <View class="gap-2">
-              <View class="flex-row flex-wrap items-center justify-between gap-2">
-                <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("game-offsets-arm")}</Text>
-                <Text class="text-(length:--type-sm) tabular-nums text-muted-foreground">
+            <View class="min-w-0 gap-2">
+              <If when={arms()}>
+                <ProportionSlider id="game-arm" label={t("game-offsets-arm-length")} unit="%"
+                  min={limits.armMin} max={limits.armMax} step={1} value={offsets().armPercent}
+                  disabled={action.pending()} onChange={(armPercent) => patch({ armPercent })} />
+                <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">
                   {t("game-offsets-arm-saved", { percent: props.saved.armPercent })}
                 </Text>
-              </View>
-              <View class="flex-row items-center gap-2">
-                <Slider class="min-w-0 flex-1" testID="game-arm-slider" min={limits.armMin} max={limits.armMax} step={1}
-                  accessibilityLabel={t("game-offsets-arm")} value={armPercent()} disabled={action.pending()}
-                  onChange={({ value }) => editArms(Number(value))} />
-                <Button testID="game-arm-less" size="sm" icon="minus" variant="secondary"
-                  accessibilityLabel={`${t("game-offsets-arm")} −1%`} disabled={action.pending() || armPercent() <= limits.armMin}
-                  onPress={() => editArms(armPercent() - 1)} />
-                <Text class="w-12 text-center text-(length:--type-sm) tabular-nums font-semibold text-foreground">{`${armPercent()}%`}</Text>
-                <Button testID="game-arm-more" size="sm" icon="plus" variant="secondary"
-                  accessibilityLabel={`${t("game-offsets-arm")} +1%`} disabled={action.pending() || armPercent() >= limits.armMax}
-                  onPress={() => editArms(armPercent() + 1)} />
-              </View>
-              <Text class="text-(length:--type-sm) leading-relaxed text-muted-foreground">{t("game-offsets-arm-hint")}</Text>
-              <Button class="self-start" testID="game-arm-reset" icon="rotate-ccw" variant="ghost"
-                label={t("game-offsets-arm-reset")} disabled={action.pending() || armPercent() === 100} onPress={() => editArms(100)} />
+              </If>
+              <ProportionSlider id={arms() ? "game-elbow-shift" : "game-knee-shift"}
+                label={t(arms() ? "game-offsets-elbow-shift" : "game-offsets-knee-shift")} unit={t("unit-cm")}
+                min={-limits.shiftCm} max={limits.shiftCm} step={0.1} value={arms() ? offsets().elbowShiftCm : offsets().kneeShiftCm}
+                disabled={action.pending()} onChange={(value) => patch(arms() ? { elbowShiftCm: value } : { kneeShiftCm: value })} />
+              <Text class="text-(length:--type-sm) leading-relaxed text-muted-foreground">
+                {t(arms() ? "game-offsets-arm-hint" : "game-offsets-leg-hint")}
+              </Text>
+              <Button class="self-start" testID={arms() ? "game-arm-reset" : "game-leg-reset"} icon="rotate-ccw" variant="ghost"
+                label={t(arms() ? "game-offsets-arm-reset" : "game-offsets-leg-reset")} disabled={action.pending() || !limbChanged()}
+                onPress={() => patch(arms() ? { armPercent: 100, elbowShiftCm: 0 } : { kneeShiftCm: 0 })} />
             </View>
             <Each of={[0, 1] as const} key={(i) => i}>
               {(i) => {
                 const name = () => t(i() ? "onboarding-assign_trackers-side-right" : "onboarding-assign_trackers-side-left");
                 const status = () => {
-                  const state = armStatus()[i()];
-                  if (armPercent() === 100 || !state || state === "neutral") return null;
+                  if (!offsets().proportionsEnabled || !limbChanged()) return null;
+                  const state = limbStatus()[(arms() ? 0 : 2) + i()];
+                  if (!state || state === "neutral") return null;
+                  if (!arms()) return t(state === "adjusted" ? "game-offsets-leg-adjusted" : "game-offsets-leg-fallback", { side: name() });
                   if (typeof state === "object") return t("game-offsets-arm-gap", { side: name(), cm: state.gapCm });
                   return t(`game-offsets-arm-${state}`, { side: name() });
                 };
                 return (
                   <View class="gap-1">
                     <Text class="text-(length:--type-sm) font-semibold text-foreground">
-                      {`${name()} · ${destination(props, i() ? "RightUpperArm" : "LeftUpperArm")}`}
+                      {`${name()} · ${destination(props, bones[group().first + i()]!)}`}
                     </Text>
                     <If when={status()}>
                       {(message) => <Text class="text-(length:--type-sm) text-muted-foreground">{message()}</Text>}

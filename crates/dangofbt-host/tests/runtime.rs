@@ -1217,6 +1217,14 @@ fn game_offsets_follow_driver_and_vrchat_routes() {
     assert_eq!(engine.persistent_snapshot().user().game_offsets, offsets);
     engine.preview_game_offsets(epoch, None).unwrap();
     check(moved, Some(moved));
+    let mut layers = offsets;
+    layers.points_enabled = false;
+    engine.preview_game_offsets(epoch, Some(layers)).unwrap();
+    check(knee, Some(knee));
+    layers.proportions_enabled = false;
+    layers.points_enabled = true;
+    engine.preview_game_offsets(epoch, Some(layers)).unwrap();
+    check(moved, Some(moved));
     engine.preview_game_offsets(epoch, Some(draft)).unwrap();
     for enabled in [false, true] {
         let mut saved = engine.persistent_snapshot().user().game_offsets;
@@ -1248,8 +1256,9 @@ fn game_offsets_follow_driver_and_vrchat_routes() {
     .unwrap();
     draft = offsets;
     draft.arm_percent = 110;
+    draft.elbow_shift = Metres(-0.015);
     engine.preview_game_offsets(epoch, Some(draft)).unwrap();
-    let elbow = eventually("scaled elbow in the driver skeleton", || {
+    let elbow = eventually("scaled and shifted elbow in the driver skeleton", || {
         osc.send_to(&packet, wrist_input).unwrap();
         solarxr::decode_driver_messages(&read_bundle(&mut driver))
             .unwrap()
@@ -1263,10 +1272,11 @@ fn game_offsets_follow_driver_and_vrchat_routes() {
                 let elbow = Point::new(x, y, z);
                 let [x, y, z] = upper.head?;
                 let shoulder = Point::new(x, y, z);
-                ((elbow.distance(shoulder) - 1.1 * arm.length.0).abs() < 1e-5).then_some(elbow)
+                ((elbow.distance(shoulder) - (1.1 * arm.length.0 + 0.015)).abs() < 1e-5)
+                    .then_some(elbow)
             })
     });
-    assert!((elbow.distance(wrist) - 1.1 * forearm.length.0).abs() < 1e-5);
+    assert!((elbow.distance(wrist) - (1.1 * forearm.length.0 - 0.015)).abs() < 1e-5);
     let [x, y, z] = elbow.0;
     eventually("same elbow in VRChat slot 7", || {
         osc.send_to(&packet, wrist_input).unwrap();

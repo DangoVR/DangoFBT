@@ -155,17 +155,27 @@ impl UserProfile {
                     );
                 }
             }
-            fields.insert(
-                "gameOffsets".to_owned(),
-                Value::Object(object([
-                    ("enabled", self.game_offsets.enabled.into()),
-                    (
-                        "armPercent",
-                        i32::from(self.game_offsets.arm_percent).into(),
-                    ),
-                    ("points", Value::Object(points)),
-                ])),
-            );
+            let offsets = &self.game_offsets;
+            let mut game = object([
+                ("enabled", offsets.enabled.into()),
+                ("armPercent", i32::from(offsets.arm_percent).into()),
+                ("points", Value::Object(points)),
+            ]);
+            for (key, shift) in [
+                ("elbowShift", offsets.elbow_shift),
+                ("kneeShift", offsets.knee_shift),
+            ] {
+                if shift.0 != 0.0 {
+                    game.insert(key.to_owned(), float(shift.0)?);
+                }
+            }
+            if !offsets.proportions_enabled {
+                game.insert("proportionsEnabled".to_owned(), false.into());
+            }
+            if !offsets.points_enabled {
+                game.insert("pointsEnabled".to_owned(), false.into());
+            }
+            fields.insert("gameOffsets".to_owned(), Value::Object(game));
         }
         Ok(encode_object(fields))
     }
@@ -196,11 +206,17 @@ impl UserProfile {
 
 fn parse_game_offsets(mut fields: Object) -> Result<GameOffsets, ConfigError> {
     let mut offsets = GameOffsets::default();
-    if let Some(enabled) = fields.remove("enabled") {
-        offsets.enabled = enabled
-            .as_bool()
-            .ok_or_else(|| ConfigError::schema("invalid game offsets switch"))?;
+    for (key, target) in [
+        ("enabled", &mut offsets.enabled),
+        ("proportionsEnabled", &mut offsets.proportions_enabled),
+        ("pointsEnabled", &mut offsets.points_enabled),
+    ] {
+        if let Some(value) = fields.remove(key) {
+            *target = value.as_bool().ok_or_else(|| ConfigError::schema(key))?;
+        }
     }
+    offsets.elbow_shift = Metres(get_float(&fields, "elbowShift", 0.0)?);
+    offsets.knee_shift = Metres(get_float(&fields, "kneeShift", 0.0)?);
     if let Some(percent) = fields.remove("armPercent") {
         offsets.arm_percent = percent
             .as_i32()

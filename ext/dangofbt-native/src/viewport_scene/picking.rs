@@ -13,7 +13,7 @@ pub(super) struct Pick {
 pub(super) struct Interaction {
     last_id: Option<u64>,
     pending: Option<Pick>,
-    status: Option<[ArmStatus; 2]>,
+    status: Option<[ArmStatus; 4]>,
 }
 
 impl Interaction {
@@ -126,7 +126,10 @@ mod tests {
         scene.configure(&config.to_string());
         scene.prepare_draw(Instant::now(), TARGET);
         let feedback = scene.interaction_event(TARGET).unwrap();
-        assert_eq!(feedback["status"], json!(["neutral", "neutral"]));
+        assert_eq!(
+            feedback["status"],
+            json!(["neutral", "neutral", "neutral", "neutral"])
+        );
         assert!(feedback["pick"].is_null());
         for (id, dx) in [12, 18].into_iter().enumerate() {
             config["pick"] = json!({"id":id, "x":(240 + dx) as f32 / 480.0, "y":0.5});
@@ -147,7 +150,7 @@ mod tests {
         scene.prepare_draw(Instant::now(), TARGET);
         assert_eq!(
             scene.interaction_event(TARGET),
-            Some(json!({"pick":null, "status":["adjusted", "adjusted"]}))
+            Some(json!({"pick":null, "status":["adjusted", "adjusted", "neutral", "neutral"]}))
         );
         assert!(scene.interaction_event(TARGET).is_none());
     }

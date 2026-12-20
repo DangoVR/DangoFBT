@@ -17,7 +17,10 @@ mount(() => {
   const initial = Array.from({ length: 8 }, () => ({ up: 0, forward: 0 }));
   initial[3] = { up: 1, forward: 3 };
   initial[4] = { up: 2, forward: -3 };
-  const saved = signal<GameOffsets>({ enabled: false, armPercent: 100, points: initial });
+  const saved = signal<GameOffsets>({
+    enabled: false, armPercent: 100, elbowShiftCm: 0, kneeShiftCm: 0,
+    proportionsEnabled: true, pointsEnabled: true, points: initial,
+  });
   const writes = signal<string[]>([]);
   const preview = signal<GameOffsets | null>(null);
   const active = signal(true);
@@ -30,7 +33,10 @@ mount(() => {
   host.on("profile", () => batch(() => {
     store.applyDelta({ initial: true, profileEpoch: 8, updatedTrackers: [], removedTrackers: [] });
     preview.set(null);
-    saved.set({ enabled: false, armPercent: 97, points: initial.map(() => ({ up: 4, forward: 0 })) });
+    saved.set({
+      enabled: false, armPercent: 97, elbowShiftCm: -1.2, kneeShiftCm: 2.4,
+      proportionsEnabled: false, pointsEnabled: true, points: initial.map(() => ({ up: 4, forward: 0 })),
+    });
   }));
   host.on("tracker", () => store.applyDelta({
     initial: false, removedTrackers: [], updatedTrackers: [{
@@ -41,7 +47,7 @@ mount(() => {
   }));
   const settings: SettingsBackend = {
     gameOffsets: saved,
-    gameOffsetLimits: () => ({ cm: 10, armMin: 80, armMax: 120 }),
+    gameOffsetLimits: () => ({ cm: 10, shiftCm: 5, armMin: 80, armMax: 120 }),
     gameOffsetsActive: active,
     previewGameOffsets(offsets, epoch) {
       if (epoch !== store.profileEpoch() || (reject && offsets)) throw new Error("preview rejected");

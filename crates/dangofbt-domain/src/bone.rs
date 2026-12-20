@@ -625,6 +625,11 @@ pub const GAME_OFFSET_BONES: [Bone; 8] = [
 pub struct GameOffsets {
     pub enabled: bool,
     pub arm_percent: u8,
+    /// Positive shifts transfer length from the upper to the lower segment after scaling.
+    pub elbow_shift: Metres,
+    pub knee_shift: Metres,
+    pub proportions_enabled: bool,
+    pub points_enabled: bool,
     pub points: [BindingOffset; GAME_OFFSET_BONES.len()],
 }
 
@@ -633,6 +638,10 @@ impl Default for GameOffsets {
         Self {
             enabled: false,
             arm_percent: 100,
+            elbow_shift: Metres(0.0),
+            knee_shift: Metres(0.0),
+            proportions_enabled: true,
+            points_enabled: true,
             points: [BindingOffset::default(); GAME_OFFSET_BONES.len()],
         }
     }
@@ -640,6 +649,7 @@ impl Default for GameOffsets {
 
 impl GameOffsets {
     pub const LIMIT_CM: f32 = 10.0;
+    pub const SHIFT_LIMIT_CM: f32 = 5.0;
     pub const MIN_ARM_PERCENT: u8 = 80;
     pub const MAX_ARM_PERCENT: u8 = 120;
 
@@ -647,6 +657,8 @@ impl GameOffsets {
     pub fn is_valid(&self) -> bool {
         let limit = Self::LIMIT_CM / 100.0;
         (Self::MIN_ARM_PERCENT..=Self::MAX_ARM_PERCENT).contains(&self.arm_percent)
+            && self.elbow_shift.0.abs() <= Self::SHIFT_LIMIT_CM / 100.0
+            && self.knee_shift.0.abs() <= Self::SHIFT_LIMIT_CM / 100.0
             && self
                 .points
                 .iter()
@@ -654,14 +666,28 @@ impl GameOffsets {
     }
 }
 
-// V2 SetGameOffsets starts with a bool. Reserve tag 2 for a non-neutral scale
-// so old recordings still read the epoch immediately after the offsets.
+// The epoch follows the points in recordings. Keep the original bool and scale-only tags.
 impl bincode::Encode for GameOffsets {
     fn encode<E: bincode::enc::Encoder>(
         &self,
         encoder: &mut E,
     ) -> Result<(), bincode::error::EncodeError> {
-        if self.arm_percent == 100 {
+        if self.elbow_shift.0 != 0.0
+            || self.knee_shift.0 != 0.0
+            || !self.proportions_enabled
+            || !self.points_enabled
+        {
+            (
+                3_u8,
+                self.enabled,
+                self.arm_percent,
+                self.elbow_shift,
+                self.knee_shift,
+                self.proportions_enabled,
+                self.points_enabled,
+            )
+                .encode(encoder)?;
+        } else if self.arm_percent == 100 {
             self.enabled.encode(encoder)?;
         } else {
             (2_u8, self.enabled, self.arm_percent).encode(encoder)?;
@@ -674,17 +700,24 @@ impl<C> bincode::Decode<C> for GameOffsets {
     fn decode<D: bincode::de::Decoder<Context = C>>(
         decoder: &mut D,
     ) -> Result<Self, bincode::error::DecodeError> {
-        let (enabled, arm_percent) = match u8::decode(decoder)? {
-            0 => (false, 100),
-            1 => (true, 100),
-            2 => bincode::Decode::decode(decoder)?,
+        let mut offsets = Self::default();
+        match u8::decode(decoder)? {
+            tag @ 0..=1 => offsets.enabled = tag == 1,
+            2 => (offsets.enabled, offsets.arm_percent) = bincode::Decode::decode(decoder)?,
+            3 => {
+                (
+                    offsets.enabled,
+                    offsets.arm_percent,
+                    offsets.elbow_shift,
+                    offsets.knee_shift,
+                    offsets.proportions_enabled,
+                    offsets.points_enabled,
+                ) = bincode::Decode::decode(decoder)?;
+            }
             tag => return Err(bincode::error::DecodeError::InvalidBooleanValue(tag)),
-        };
-        Ok(Self {
-            enabled,
-            arm_percent,
-            points: bincode::Decode::decode(decoder)?,
-        })
+        }
+        offsets.points = bincode::Decode::decode(decoder)?;
+        Ok(offsets)
     }
 }
 
@@ -703,17 +736,47 @@ pub fn game_arm(
     lower: &BoneState,
     wrist: Option<Point<WorldSpace>>,
     percent: u8,
+    shift: Metres,
 ) -> Result<BoneState, ArmReachError> {
-    if percent == 100 {
+    if percent == 100 && shift.0 == 0.0 {
         return Ok(*upper);
     }
-    let reach = wrist.ok_or(ArmReachError::MissingWrist)? - upper.head;
+    game_joint(
+        upper,
+        lower,
+        wrist.ok_or(ArmReachError::MissingWrist)?,
+        f32::from(percent) / 100.0,
+        shift,
+    )
+}
+
+/// Places the game knee before binding offsets, keeping the physical hip and ankle fixed.
+pub fn game_leg(
+    upper: &BoneState,
+    lower: &BoneState,
+    shift: Metres,
+) -> Result<BoneState, ArmReachError> {
+    if shift.0 == 0.0 {
+        return Ok(*upper);
+    }
+    game_joint(upper, lower, lower.tail, 1.0, shift)
+}
+
+fn game_joint(
+    upper: &BoneState,
+    lower: &BoneState,
+    target: Point<WorldSpace>,
+    scale: f32,
+    shift: Metres,
+) -> Result<BoneState, ArmReachError> {
+    let reach = target - upper.head;
     let distance = reach.length();
-    let scale = f32::from(percent) / 100.0;
-    let a = upper.length.0 * scale;
-    let b = lower.length.0 * scale;
+    let a = upper.length.0 * scale - shift.0;
+    let b = lower.length.0 * scale + shift.0;
     if !distance.is_finite()
         || distance <= 1e-6
+        || upper.length.0 <= 0.0
+        || lower.length.0 <= 0.0
         || !a.is_finite()
         || !b.is_finite()
         || a <= 0.0
@@ -725,25 +788,34 @@ pub fn game_arm(
     let outer = a + b;
     let inner = (a - b).abs();
     let gap = (distance - outer).max(inner - distance);
-    if gap > 0.0 {
+    if gap > 0.0005 {
         return Err(ArmReachError::Unreachable { gap: Metres(gap) });
     }
 
     let axis = reach.scale(distance.recip());
     let physical = upper.tail - upper.head;
     let bend = axis.cross(physical).cross(axis);
-    // Sub-millimetre deviations on a straight arm cannot establish the bend side.
     let radius = bend.length();
-    if !radius.is_finite() || radius < 0.001 {
+    if !radius.is_finite() || physical.length_sq() <= 1e-12 {
         return Err(ArmReachError::Ambiguous);
     }
 
-    let along = ((a - b) * outer + distance * distance) / (2.0 * distance);
-    // Factored triangle altitude avoids cancellation near full extension.
-    let height =
-        ((outer - distance) * (outer + distance) * (distance - inner) * (distance + inner)).sqrt()
-            / (2.0 * distance);
-    let corrected = axis.scale(along) + bend.scale(height / radius);
+    // At full extension the joint is unique. Don't amplify a noisy bend into a pole.
+    let corrected = if distance >= outer || (radius < 0.001 && outer - distance <= 1e-5) {
+        if radius < 0.001 && physical.dot(axis) < 0.0 {
+            return Err(ArmReachError::Ambiguous);
+        }
+        axis.scale(a)
+    } else {
+        if radius < 0.001 {
+            return Err(ArmReachError::Ambiguous);
+        }
+        let d = distance.max(inner);
+        let along = ((a - b) * outer + d * d) / (2.0 * d);
+        // Factored triangle altitude avoids cancellation near full extension.
+        let height = ((outer - d) * (outer + d) * (d - inner) * (d + inner)).sqrt() / (2.0 * d);
+        axis.scale(along) + bend.scale(height / radius)
+    };
     let swing = Rotation::from_two_vectors(physical, corrected);
     Ok(BoneState {
         tail: upper.head + corrected,

@@ -243,7 +243,7 @@ fn game_arm_uses_physical_split_and_preserves_bend_side() {
         let (upper, lower) = bent_arm(a, b);
         for (percent, distance) in [(80, 0.40), (120, 0.40), (95, 0.53199)] {
             let wrist = upper.head + Vector::new(distance, 0.0, 0.0);
-            let arm = game_arm(&upper, &lower, Some(wrist), percent).unwrap();
+            let arm = game_arm(&upper, &lower, Some(wrist), percent, Metres(0.0)).unwrap();
             let scale = f32::from(percent) / 100.0;
             assert_eq!(arm.head, upper.head);
             assert!(arm.tail.0[1] < arm.head.0[1]);
@@ -264,12 +264,12 @@ fn game_arm_swings_twisted_frames_before_the_unscaled_binding() {
         up: Metres(0.04),
         forward: Metres(0.03),
     };
-    let neutral = game_arm(&upper, &lower, None, 100).unwrap();
+    let neutral = game_arm(&upper, &lower, None, 100, Metres(0.0)).unwrap();
     assert_eq!(neutral, upper);
     assert_eq!(binding.position(&neutral), binding.position(&upper));
 
     let wrist = upper.head + Vector::new(0.4, 0.0, 0.0);
-    let arm = game_arm(&upper, &lower, Some(wrist), 110).unwrap();
+    let arm = game_arm(&upper, &lower, Some(wrist), 110, Metres(0.0)).unwrap();
     let [x, y, _] = (arm.tail - arm.head).0;
     let swing = Rotation::from_axis_angle(Vector::Z, x.atan2(-y));
     near(arm.rotation.angle_between(swing * upper.rotation), 0.0);
@@ -291,7 +291,7 @@ fn game_arm_swings_twisted_frames_before_the_unscaled_binding() {
 #[test]
 fn game_arm_distinguishes_missing_ambiguous_and_out_of_reach() {
     let (upper, lower) = bent_arm(0.30, 0.26);
-    let solve = |wrist| game_arm(&upper, &lower, wrist, 95);
+    let solve = |wrist| game_arm(&upper, &lower, wrist, 95, Metres(0.0));
     assert_eq!(solve(None), Err(ArmReachError::MissingWrist));
     for wrist in [
         upper.head,
@@ -311,7 +311,103 @@ fn game_arm_distinguishes_missing_ambiguous_and_out_of_reach() {
 }
 
 #[test]
-fn game_offsets_recorded_command_keeps_v2_layout_at_neutral() {
+fn game_arm_transfers_length_after_scaling_and_requires_a_wrist() {
+    let (upper, lower) = bent_arm(0.30, 0.26);
+    let wrist = upper.head + Vector::new(0.4, 0.0, 0.0);
+    assert_eq!(
+        game_arm(&upper, &lower, None, 100, Metres(0.03)),
+        Err(ArmReachError::MissingWrist)
+    );
+    for (percent, shift, a, b) in [(120, 0.03, 0.33, 0.342), (100, -0.05, 0.35, 0.21)] {
+        let arm = game_arm(&upper, &lower, Some(wrist), percent, Metres(shift)).unwrap();
+        assert_eq!(arm.head, upper.head);
+        near(arm.length.0, a);
+        near(arm.head.distance(arm.tail), a);
+        near(arm.tail.distance(wrist), b);
+    }
+}
+
+fn leg_segment(head: Point<WorldSpace>, tail: Point<WorldSpace>) -> BoneState {
+    let alignment = Rotation::from_two_vectors(Vector::new(0.0, -1.0, 0.0), tail - head);
+    BoneState::new(head, tail, alignment)
+}
+
+#[test]
+fn game_leg_preserves_bend_side_and_ankle_for_either_split() {
+    let hip = Point::new(0.2, 1.0, -0.3);
+    let ankle = hip + Vector::new(0.0, -0.72, 0.0);
+    for sign in [-1.0, 1.0] {
+        let knee = hip + Vector::new(0.0, -0.32, sign * 0.24);
+        let thigh = leg_segment(hip, knee);
+        let shin = leg_segment(knee, ankle);
+        assert_eq!(game_leg(&thigh, &shin, Metres(0.0)), Ok(thigh));
+        for shift in [-0.05, 0.05] {
+            let leg = game_leg(&thigh, &shin, Metres(shift)).unwrap();
+            assert_eq!(leg.head, hip);
+            assert!((leg.tail - hip).0[2] * sign > 0.0);
+            near(leg.length.0, 0.40 - shift);
+            near(hip.distance(leg.tail), 0.40 - shift);
+            near(leg.tail.distance(ankle), knee.distance(ankle) + shift);
+            near(
+                leg.geometric_orientation
+                    .rotate_vector(Vector::new(0.0, -leg.length.0, 0.0))
+                    .distance(leg.tail - hip),
+                0.0,
+            );
+        }
+    }
+}
+
+#[test]
+fn game_leg_handles_straight_and_inverted_legs_without_a_bend_pole() {
+    for sign in [-1.0, 1.0] {
+        let hip = Point::new(0.1, 1.1, 0.0);
+        let ankle = hip + Vector::new(0.0, sign * 0.87, 0.0);
+        for noise in [-0.0004, 0.0, 0.0004] {
+            let knee = hip + Vector::new(noise, sign * 0.45, 0.0);
+            let thigh = leg_segment(hip, knee);
+            let shin = leg_segment(knee, ankle);
+            let leg = game_leg(&thigh, &shin, Metres(0.04)).unwrap();
+            near(
+                leg.tail.distance(hip + Vector::new(0.0, sign * 0.41, 0.0)),
+                0.0,
+            );
+            near(leg.tail.distance(ankle), 0.46);
+        }
+    }
+}
+
+#[test]
+fn game_leg_rejects_impossible_folds_and_invalid_lengths_but_allows_roundoff() {
+    let (thigh, mut shin) = bent_arm(0.45, 0.40);
+    shin.tail = thigh.head + Vector::new(0.0, -0.8501, 0.0);
+    let leg = game_leg(&thigh, &shin, Metres(0.03)).unwrap();
+    near(leg.head.distance(leg.tail), 0.42);
+    shin.tail = thigh.head + Vector::new(0.0, 0.85, 0.0);
+    assert_eq!(
+        game_leg(&thigh, &shin, Metres(0.03)),
+        Err(ArmReachError::Ambiguous)
+    );
+    shin.tail = thigh.head + Vector::new(0.0, -0.05, 0.0);
+    let Err(ArmReachError::Unreachable { gap }) = game_leg(&thigh, &shin, Metres(-0.03)) else {
+        panic!("expected an unreachable ankle");
+    };
+    near(gap.0, 0.06);
+    assert_eq!(
+        game_leg(&thigh, &shin, Metres(0.03)),
+        Err(ArmReachError::Ambiguous)
+    );
+    for length in [0.0, 0.01, f32::NAN] {
+        shin.length = Metres(length);
+        assert_eq!(
+            game_leg(&thigh, &shin, Metres(-0.03)),
+            Err(ArmReachError::Ambiguous)
+        );
+    }
+}
+
+#[test]
+fn game_offsets_recorded_command_keeps_legacy_layouts() {
     let config = bincode::config::standard();
     let epoch = ProfileEpoch(1234);
     for enabled in [false, true] {
@@ -328,6 +424,9 @@ fn game_offsets_recorded_command_keeps_v2_layout_at_neutral() {
             let bytes = bincode::encode_to_vec(command, config).unwrap();
             if percent == 100 {
                 assert_eq!(bytes, v2);
+            } else {
+                let scaled = (50_u32, 2_u8, enabled, percent, offsets.points, epoch);
+                assert_eq!(bytes, bincode::encode_to_vec(scaled, config).unwrap());
             }
             let (decoded, used) = bincode::decode_from_slice(&bytes, config).unwrap();
             let Command::SetGameOffsets {
@@ -345,6 +444,54 @@ fn game_offsets_recorded_command_keeps_v2_layout_at_neutral() {
             offsets.arm_percent = percent;
             assert!(!offsets.is_valid());
         }
+    }
+}
+
+#[test]
+fn game_offsets_recorded_command_preserves_shifts_and_independent_layer_switches() {
+    let config = bincode::config::standard();
+    let epoch = ProfileEpoch(4567);
+    for (elbow, knee, proportions_enabled, points_enabled) in [
+        (0.05, 0.0, true, true),
+        (0.0, -0.05, true, true),
+        (0.0, 0.0, false, true),
+        (0.0, 0.0, true, false),
+        (-0.02, 0.04, false, false),
+    ] {
+        let mut offsets = GameOffsets {
+            arm_percent: 92,
+            elbow_shift: Metres(elbow),
+            knee_shift: Metres(knee),
+            proportions_enabled,
+            points_enabled,
+            ..GameOffsets::default()
+        };
+        offsets.points[3].forward = Metres(0.06);
+        assert!(offsets.is_valid());
+        let command = Command::SetGameOffsets { offsets, epoch };
+        let bytes = bincode::encode_to_vec(command, config).unwrap();
+        assert_eq!(bytes[1], 3);
+        let (decoded, used) = bincode::decode_from_slice::<Command, _>(&bytes, config).unwrap();
+        let Command::SetGameOffsets {
+            offsets: actual,
+            epoch: actual_epoch,
+        } = decoded
+        else {
+            panic!("recording lost the game offsets command");
+        };
+        assert_eq!(actual, offsets);
+        assert_eq!(actual_epoch, epoch);
+        assert_eq!(used, bytes.len());
+    }
+    for invalid in [0.051, -0.051, f32::NAN, f32::INFINITY] {
+        let mut offsets = GameOffsets {
+            elbow_shift: Metres(invalid),
+            ..GameOffsets::default()
+        };
+        assert!(!offsets.is_valid());
+        offsets.elbow_shift = Metres(0.0);
+        offsets.knee_shift = Metres(invalid);
+        assert!(!offsets.is_valid());
     }
 }
 
