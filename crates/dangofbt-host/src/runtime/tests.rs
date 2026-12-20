@@ -553,12 +553,14 @@ mod osc_status_tests {
             "VRChat-Client-A._osc._udp.local".into(),
             "VRChat-Client-A".into(),
             "127.0.0.1:9011".parse().unwrap(),
+            None,
             100,
         );
         engine.vrc_osc().upsert_discovered_target(
             "VRChat-Client-B._osc._udp.local".into(),
             "VRChat-Client-B".into(),
             "127.0.0.1:9012".parse().unwrap(),
+            None,
             100,
         );
 

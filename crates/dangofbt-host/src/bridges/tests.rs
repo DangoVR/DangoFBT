@@ -461,8 +461,8 @@ fn vrchat_avatar_rejects_malformed_messages_and_separates_sources() {
     );
     send(second, "/avatar/eyeheight", vec![OscArg::Float(1.7)]);
     assert_eq!(state.avatar(1), (None, Some(1.7), None, None));
-    state.upsert_discovered_target("one".into(), "Client A".into(), first, 100);
-    state.upsert_discovered_target("two".into(), "Client B".into(), second, 100);
+    state.upsert_discovered_target("one".into(), "Client A".into(), first, None, 100);
+    state.upsert_discovered_target("two".into(), "Client B".into(), second, None, 100);
     assert_eq!(state.avatar(1), (None, None, None, None));
     send(first, "/avatar/change", id());
     send(second, "/avatar/eyeheight", vec![OscArg::Float(1.8)]);
@@ -477,6 +477,7 @@ fn vrchat_avatar_rejects_malformed_messages_and_separates_sources() {
         "one".into(),
         "Client A".into(),
         "192.168.1.2:9010".parse().unwrap(),
+        None,
         110,
     );
     send(first, "/avatar/change", id());
@@ -485,6 +486,7 @@ fn vrchat_avatar_rejects_malformed_messages_and_separates_sources() {
         "one".into(),
         "Client A".into(),
         "192.168.1.3:9010".parse().unwrap(),
+        None,
         120,
     );
     send(first, "/avatar/change", id());
@@ -614,13 +616,81 @@ fn vrchat_wrist_distance_requires_fresh_synchronized_poses_from_one_avatar() {
     state.reset(true, false);
     send(second, left, pose(), 610);
     assert_eq!(distance(610), None);
-    state.upsert_discovered_target("one".into(), "Client A".into(), first, 611);
-    state.upsert_discovered_target("two".into(), "Client B".into(), second, 611);
+    state.upsert_discovered_target("one".into(), "Client A".into(), first, None, 611);
+    state.upsert_discovered_target("two".into(), "Client B".into(), second, None, 611);
     send(second, left, pose(), 612);
     send(second, right, pose(), 612);
     send(second, "/tracking/vrsystem/head/pose", pose(), 612);
     assert_eq!(distance(612), None);
     assert_eq!(state.avatar(612).3, None);
+}
+
+#[test]
+fn vrchat_avatar_lookup_follows_selection_and_never_overwrites_a_live_event() {
+    let state = VrchatOscSharedState::default();
+    let local = "127.0.0.1:9000".parse().unwrap();
+    let query = "127.0.0.1:64455".parse().unwrap();
+    let other = "192.168.1.10:9000".parse().unwrap();
+    let other_query = "192.168.1.10:8080".parse().unwrap();
+    state.set_started(53742, local, true);
+    let announce = || {
+        state.upsert_discovered_target("a".into(), "A".into(), local, Some(query), 1);
+        state.upsert_discovered_target("b".into(), "B".into(), other, Some(other_query), 1);
+    };
+    announce();
+    state.recover_avatar(|addr| {
+        assert_eq!(addr, query);
+        None
+    });
+    announce();
+    state.recover_avatar(|_| panic!("unsupported endpoint queried again"));
+    state.select_target("b").unwrap();
+    state.recover_avatar(|addr| {
+        assert_eq!(addr, other_query);
+        state.select_target("a").unwrap();
+        Some("avtr_wrong".into())
+    });
+    assert_eq!(state.avatar(1).0, None);
+    state.recover_avatar(|_| Some("avtr_current".into()));
+    let send = |path: &str, arg| {
+        state.ingest_avatar(
+            "127.0.0.1:55000".parse().unwrap(),
+            &OscPacket::Message(OscMessage {
+                address: path.into(),
+                args: vec![arg],
+            }),
+            1,
+        );
+    };
+    send("/avatar/eyeheight", OscArg::Float(1.6));
+    assert_eq!(
+        state.avatar(1),
+        (Some("avtr_current".into()), Some(1.6), None, None)
+    );
+    state.select_target("b").unwrap();
+    state.select_target("a").unwrap();
+    state.recover_avatar(|_| {
+        send("/avatar/change", OscArg::String("avtr_live".into()));
+        Some("avtr_stale".into())
+    });
+    assert_eq!(state.avatar(1).0.as_deref(), Some("avtr_live"));
+}
+
+#[test]
+fn vrchat_restart_on_same_udp_port_replaces_the_previous_avatar() {
+    let state = VrchatOscSharedState::default();
+    let udp = "127.0.0.1:9000".parse().unwrap();
+    state.set_started(9001, udp, true);
+    for (port, id) in [(64455, "avtr_first"), (64456, "avtr_second")] {
+        let query = SocketAddr::from(([127, 0, 0, 1], port));
+        state.upsert_discovered_target("a".into(), "A".into(), udp, Some(query), 1);
+        assert_eq!(state.avatar(1).0, None);
+        state.recover_avatar(|addr| {
+            assert_eq!(addr, query);
+            Some(id.into())
+        });
+        assert_eq!(state.avatar(1).0.as_deref(), Some(id));
+    }
 }
 
 #[test]
@@ -637,6 +707,7 @@ fn vrchat_osc_shared_state_manages_discovered_targets_and_selection() {
         "VRChat-Client-1._osc._udp.local".into(),
         "VRChat-Client-1".into(),
         first,
+        None,
         100,
     );
     // Auto-selects the first discovered target.
@@ -646,6 +717,7 @@ fn vrchat_osc_shared_state_manages_discovered_targets_and_selection() {
         "VRChat-Client-2._osc._udp.local".into(),
         "VRChat-Client-2".into(),
         second,
+        None,
         200,
     );
     // Keeps the current selection when a second target appears.

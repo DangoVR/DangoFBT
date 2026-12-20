@@ -17,6 +17,7 @@ struct DiscoveredTarget {
     id: String,
     name: String,
     addr: SocketAddr,
+    query: Option<SocketAddr>,
     last_seen_ms: u64,
 }
 
@@ -84,15 +85,19 @@ impl PoseSample {
 }
 
 impl DiscoveredTargetsState {
-    fn output(&self) -> Option<SocketAddr> {
-        if !self.auto_mode {
-            return self.configured;
-        }
+    fn selected(&self) -> Option<&DiscoveredTarget> {
         let selected = self.selected_target_id.as_deref()?;
         self.targets
             .iter()
             .find(|target| target.id.eq_ignore_ascii_case(selected))
-            .map(|target| target.addr)
+    }
+
+    fn output(&self) -> Option<SocketAddr> {
+        if self.auto_mode {
+            self.selected().map(|target| target.addr)
+        } else {
+            self.configured
+        }
     }
 
     fn accepts_avatar(&self, source: SocketAddr) -> bool {
@@ -123,6 +128,7 @@ pub(crate) struct VrchatOscSharedState {
     pub(crate) input_error: Mutex<Option<Box<str>>>,
     discovered: Mutex<DiscoveredTargetsState>,
     mdns_available: AtomicBool,
+    avatar_query_pending: AtomicBool,
     pub(crate) last_input_ms: AtomicU64,
     pub(crate) last_tracking_ms: AtomicU64,
     pub(crate) last_frame_sent_ms: AtomicU64,
@@ -136,6 +142,7 @@ impl Default for VrchatOscSharedState {
             input_error: Mutex::new(None),
             discovered: Mutex::new(DiscoveredTargetsState::default()),
             mdns_available: AtomicBool::new(true),
+            avatar_query_pending: AtomicBool::new(false),
             last_input_ms: AtomicU64::new(0),
             last_tracking_ms: AtomicU64::new(0),
             last_frame_sent_ms: AtomicU64::new(0),
@@ -195,6 +202,8 @@ impl VrchatOscSharedState {
         }
         discovered.configured = Some(output);
         discovered.auto_mode = auto_source;
+        self.avatar_query_pending
+            .store(auto_source, Ordering::Relaxed);
         if !auto_source {
             discovered.targets.clear();
             discovered.selected_target_id = None;
@@ -237,6 +246,37 @@ impl VrchatOscSharedState {
         )
     }
 
+    pub(crate) fn recover_avatar(&self, fetch: impl FnOnce(SocketAddr) -> Option<String>) {
+        if !self.avatar_query_pending.load(Ordering::Relaxed) {
+            return;
+        }
+        let query = {
+            let discovered = self
+                .discovered
+                .lock()
+                .expect("vrc osc discovered lock poisoned");
+            self.avatar_query_pending.store(false, Ordering::Relaxed);
+            if discovered.avatar.id.is_some() {
+                return;
+            }
+            discovered.selected().and_then(|target| target.query)
+        };
+        let Some(id) = query.and_then(fetch) else {
+            return;
+        };
+        let mut discovered = self
+            .discovered
+            .lock()
+            .expect("vrc osc discovered lock poisoned");
+        // UDP or a new selection may have arrived while HTTP was in flight.
+        if !self.avatar_query_pending.load(Ordering::Relaxed)
+            && discovered.avatar.id.is_none()
+            && valid_avatar_id(&id)
+        {
+            discovered.avatar.id = Some(id);
+        }
+    }
+
     pub(super) fn ingest_avatar(&self, source: SocketAddr, packet: &OscPacket, at_ms: u64) {
         // A single bundle may put eye height before the corresponding avatar ID.
         let mut change = None;
@@ -245,12 +285,7 @@ impl VrchatOscSharedState {
         let mut poses = [None; 3];
         let _ = walk_messages(packet, &mut |message| {
             match (message.address.as_str(), message.args.as_slice()) {
-                ("/avatar/change", [OscArg::String(id)])
-                    if !id.is_empty()
-                        && id
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')) =>
-                {
+                ("/avatar/change", [OscArg::String(id)]) if valid_avatar_id(id) => {
                     if change.replace(id).is_some_and(|previous| previous != id) {
                         switched_in_bundle = true;
                         height = None;
@@ -285,12 +320,10 @@ impl VrchatOscSharedState {
             return;
         }
         let avatar = &mut discovered.avatar;
-        if avatar.source != Some(source) {
-            *avatar = AvatarInfo {
-                source: Some(source),
-                ..AvatarInfo::default()
-            };
+        if avatar.source.is_some_and(|previous| previous != source) {
+            *avatar = AvatarInfo::default();
         }
+        avatar.source = Some(source);
         if let Some(id) = change
             && (switched_in_bundle || avatar.id.as_ref() != Some(id))
         {
@@ -318,6 +351,7 @@ impl VrchatOscSharedState {
         id: String,
         name: String,
         addr: SocketAddr,
+        query: Option<SocketAddr>,
         now_ms: u64,
     ) -> bool {
         let mut discovered = self
@@ -325,29 +359,49 @@ impl VrchatOscSharedState {
             .lock()
             .expect("vrc osc discovered lock poisoned");
         let previous_output = discovered.output();
-        let is_new = if let Some(existing) = discovered
-            .targets
-            .iter_mut()
-            .find(|target| target.id.eq_ignore_ascii_case(&id))
-        {
-            existing.name = name;
-            existing.addr = addr;
-            existing.last_seen_ms = now_ms;
+        let previous_query = discovered.selected().and_then(|target| target.query);
+        let incoming = DiscoveredTarget {
+            id,
+            name,
+            addr,
+            query,
+            last_seen_ms: now_ms,
+        };
+        let is_new = if let Some(index) = discovered.targets.iter().position(|target| {
+            target.id.eq_ignore_ascii_case(&incoming.id)
+                || target.name.eq_ignore_ascii_case(&incoming.name)
+        }) {
+            // VRChat advertises one client as both _osc._udp and _oscjson._tcp.
+            let existing = &discovered.targets[index];
+            let same_service = existing.id.eq_ignore_ascii_case(&incoming.id);
+            if !same_service
+                && (existing.addr.ip().is_loopback(), existing.query.is_some())
+                    >= (addr.ip().is_loopback(), query.is_some())
+            {
+                return false;
+            }
+            if !same_service
+                && discovered.selected_target_id.as_deref() == Some(existing.id.as_str())
+            {
+                discovered.selected_target_id = Some(incoming.id.as_str().into());
+            }
+            discovered.targets[index] = incoming;
             false
         } else {
-            discovered.targets.push(DiscoveredTarget {
-                id,
-                name,
-                addr,
-                last_seen_ms: now_ms,
-            });
+            discovered.targets.push(incoming);
             discovered
                 .targets
                 .sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
             true
         };
-        Self::ensure_valid_selection(&mut discovered);
-        if previous_output.is_some() && previous_output != discovered.output()
+        self.ensure_valid_selection(&mut discovered);
+        let query_changed = previous_query != discovered.selected().and_then(|target| target.query);
+        let output_changed = previous_output != discovered.output();
+        if query_changed || output_changed {
+            self.avatar_query_pending.store(true, Ordering::Relaxed);
+        }
+        if previous_query.is_some() && query_changed
+            || previous_output.is_some() && output_changed
             || discovered
                 .avatar
                 .source
@@ -368,7 +422,7 @@ impl VrchatOscSharedState {
             .targets
             .retain(|target| !target.id.eq_ignore_ascii_case(id));
         if discovered.targets.len() != before {
-            Self::ensure_valid_selection(&mut discovered);
+            self.ensure_valid_selection(&mut discovered);
         }
     }
 
@@ -382,7 +436,7 @@ impl VrchatOscSharedState {
             .targets
             .retain(|target| now_ms.saturating_sub(target.last_seen_ms) <= ttl_ms);
         if discovered.targets.len() != before {
-            Self::ensure_valid_selection(&mut discovered);
+            self.ensure_valid_selection(&mut discovered);
         }
     }
 
@@ -402,6 +456,7 @@ impl VrchatOscSharedState {
         if discovered.selected_target_id.as_deref() != Some(target.id.as_str()) {
             discovered.selected_target_id = Some(target.id.as_str().into());
             discovered.avatar = AvatarInfo::default();
+            self.avatar_query_pending.store(true, Ordering::Relaxed);
         }
         Ok(addr)
     }
@@ -425,14 +480,9 @@ impl VrchatOscSharedState {
             .collect()
     }
 
-    fn ensure_valid_selection(discovered: &mut DiscoveredTargetsState) {
-        let still_exists = discovered.selected_target_id.as_deref().is_some_and(|sel| {
-            discovered
-                .targets
-                .iter()
-                .any(|target| target.id.eq_ignore_ascii_case(sel))
-        });
-        if !still_exists {
+    fn ensure_valid_selection(&self, discovered: &mut DiscoveredTargetsState) {
+        if discovered.selected().is_none() {
+            self.avatar_query_pending.store(true, Ordering::Relaxed);
             if discovered.selected_target_id.is_some() {
                 discovered.avatar = AvatarInfo::default();
             }
@@ -465,6 +515,13 @@ impl VrchatOscSharedState {
         self.last_frame_sent_ms
             .store(Self::stamp_ms(at), Ordering::Relaxed);
     }
+}
+
+fn valid_avatar_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
 pub(super) fn walk_messages<'a>(

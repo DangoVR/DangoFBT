@@ -7,13 +7,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::{CStr, CString, c_char, c_void};
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::Ipv4Addr;
 use std::ptr::NonNull;
 use std::time::{Duration, Instant};
 
 use super::{
-    DiscoveredService, MDNS_QUERY_INTERVAL, NAME, ServerLogBuffer, VrchatOscSharedState,
-    is_vrchat_client_name, mdns, normalize_dns_name,
+    CachedOscPort, DiscoveredService, MDNS_QUERY_INTERVAL, NAME, ServerLogBuffer,
+    VrchatOscSharedState, is_vrchat_client_name, mdns, normalize_dns_name,
 };
 
 #[repr(C)]
@@ -102,7 +102,7 @@ pub(super) struct Bonjour {
     discover: bool,
     next_poll: Instant,
     targets: HashSet<String>,
-    ports: HashMap<String, (SocketAddr, u16)>,
+    ports: HashMap<String, CachedOscPort>,
 }
 
 impl Bonjour {

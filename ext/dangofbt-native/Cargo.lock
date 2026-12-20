@@ -655,6 +655,7 @@ dependencies = [
  "hidapi",
  "openvr-actions",
  "rustix",
+ "serde_json",
  "serialport",
  "socket2",
  "windows-sys 0.52.0",

@@ -23,7 +23,7 @@ const VRCHAT_CLIENT_PREFIX: &str = "VRChat-Client";
 const MULTICAST: SocketAddrV4 = SocketAddrV4::new(mdns::MULTICAST_ADDRESS, mdns::PORT);
 const MDNS_QUERY_INTERVAL: Duration = Duration::from_secs(5);
 const MDNS_TARGET_TTL_MS: u64 = 30_000;
-const HOST_INFO_TIMEOUT: Duration = Duration::from_secs(2);
+const QUERY_TIMEOUT: Duration = Duration::from_secs(2);
 const NODE_HEAD_POSE: &str =
     r#"{"FULL_PATH":"/tracking/vrsystem/head/pose","ACCESS":2,"TYPE":"ffffff"}"#;
 const NODE_HEAD: &str = r#"{"FULL_PATH":"/tracking/vrsystem/head","ACCESS":0,"CONTENTS":{"pose":{"FULL_PATH":"/tracking/vrsystem/head/pose","ACCESS":2,"TYPE":"ffffff"}}}"#;
@@ -167,11 +167,14 @@ impl OscQuery {
                         vrc_osc.prune_discovered_targets(now_ms, MDNS_TARGET_TTL_MS);
                         next_query = Instant::now() + MDNS_QUERY_INTERVAL;
                     }
+                    if discover && nodes.avatar_info {
+                        vrc_osc.recover_avatar(fetch_avatar_id);
+                    }
                 }
                 !stop.load(Ordering::Relaxed)
             },
             |mut connection| {
-                let _ = serve(&mut connection, osc_port, &nodes);
+                let _ = serve(&mut connection, osc_port, &nodes, discover);
             },
         );
         #[cfg(not(target_os = "ios"))]
@@ -279,6 +282,7 @@ fn serve(
     connection: &mut HttpConnection<'_>,
     osc_port: u16,
     nodes: &AddressSpace,
+    discover: bool,
 ) -> io::Result<()> {
     let mut request = [0; MAX_HTTP_REQUEST];
     let request = connection.read_request(&mut request)?;
@@ -290,7 +294,12 @@ fn serve(
     let info;
     let (status, body) = match (start.next(), start.next(), start.next(), start.next()) {
         (Some("GET"), Some(target), Some("HTTP/1.1"), None) if is_host_info_request(target) => {
-            let ip = connection.local_addr()?.ip().to_string();
+            let local = connection.local_addr()?.ip();
+            let ip = if discover && connection.peer_addr()?.ip() == local {
+                Ipv4Addr::LOCALHOST.to_string()
+            } else {
+                local.to_string()
+            };
             info = oscquery::HostInfo::new(NAME, &ip, osc_port).to_json();
             ("200 OK", info.as_str())
         }
@@ -363,59 +372,54 @@ fn is_vrchat_client_name(name: &str) -> bool {
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case(VRCHAT_CLIENT_PREFIX))
 }
 
-pub(super) fn parse_host_info_osc_port(body: &str) -> Option<u16> {
-    let key = "\"OSC_PORT\"";
-    let key_idx = body.find(key)?;
-    let rest = &body[key_idx + key.len()..];
-    let colon_idx = rest.find(':')?;
-    let value = rest[colon_idx + 1..].trim_start();
-    let digits: String = value.chars().take_while(|ch| ch.is_ascii_digit()).collect();
-    if digits.is_empty() {
-        return None;
+fn fetch_node(addr: SocketAddr, path: &str) -> io::Result<serde_json::Value> {
+    let deadline = Instant::now() + QUERY_TIMEOUT;
+    let mut stream = TcpStream::connect_timeout(&addr, QUERY_TIMEOUT)?;
+    stream.set_write_timeout(Some(QUERY_TIMEOUT))?;
+    let mut response = Vec::with_capacity(512);
+    write!(
+        response,
+        "GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
+    )?;
+    stream.write_all(&response)?;
+    response.clear();
+    let mut chunk = [0u8; 512];
+    while response.len() < 16_384 {
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .ok_or(io::ErrorKind::TimedOut)?;
+        stream.set_read_timeout(Some(remaining))?;
+        let n = stream.read(&mut chunk)?;
+        if n == 0 {
+            break;
+        }
+        response.extend_from_slice(&chunk[..n]);
     }
-    let port: u16 = digits.parse().ok()?;
-    (port != 0).then_some(port)
+    let text = std::str::from_utf8(&response).map_err(io::Error::other)?;
+    let (headers, body) = text
+        .split_once("\r\n\r\n")
+        .ok_or(io::ErrorKind::InvalidData)?;
+    if headers.split_ascii_whitespace().nth(1) != Some("200") {
+        return Err(io::Error::other("OSCQuery request failed"));
+    }
+    serde_json::from_str(body).map_err(io::Error::other)
 }
 
-pub(super) fn fetch_host_info_osc_port(addr: SocketAddr) -> io::Result<u16> {
-    let mut stream = TcpStream::connect_timeout(&addr, HOST_INFO_TIMEOUT)?;
-    stream.set_read_timeout(Some(HOST_INFO_TIMEOUT))?;
-    stream.set_write_timeout(Some(HOST_INFO_TIMEOUT))?;
-    let request = format!(
-        "GET {} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n",
-        oscquery::HOST_INFO_PATH
-    );
-    stream.write_all(request.as_bytes())?;
-    let mut response = Vec::with_capacity(512);
-    let mut chunk = [0u8; 512];
-    loop {
-        match stream.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(n) => {
-                response.extend_from_slice(&chunk[..n]);
-                if response.len() >= 16_384 {
-                    break;
-                }
-            }
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                ) && !response.is_empty() =>
-            {
-                break;
-            }
-            Err(error) => return Err(error),
-        }
-    }
-    let text = std::str::from_utf8(&response)
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "HOST_INFO is not UTF-8"))?;
-    let body = text
-        .split_once("\r\n\r\n")
-        .map(|(_, body)| body)
-        .unwrap_or(text);
-    parse_host_info_osc_port(body)
+fn fetch_host_info_osc_port(addr: SocketAddr) -> io::Result<u16> {
+    fetch_node(addr, oscquery::HOST_INFO_PATH)?["OSC_PORT"]
+        .as_u64()
+        .and_then(|port| u16::try_from(port).ok())
+        .filter(|port| *port != 0)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "HOST_INFO missing OSC_PORT"))
+}
+
+fn fetch_avatar_id(addr: SocketAddr) -> Option<String> {
+    let mut node = fetch_node(addr, "/avatar/change").ok()?;
+    let [serde_json::Value::String(id)] = node.get_mut("VALUE")?.as_array_mut()?.as_mut_slice()
+    else {
+        return None;
+    };
+    Some(std::mem::take(id))
 }
 
 #[cfg(any(not(target_os = "ios"), test))]
@@ -425,7 +429,7 @@ pub(super) struct MdnsDiscoveryCache {
     osc_instances: HashMap<String, String>,
     srv_records: HashMap<String, (String, u16)>,
     a_records: HashMap<String, Ipv4Addr>,
-    resolved_osc_ports: HashMap<String, (SocketAddr, u16)>,
+    resolved_osc_ports: HashMap<String, CachedOscPort>,
 }
 
 #[cfg(any(not(target_os = "ios"), test))]
@@ -464,7 +468,13 @@ impl MdnsDiscoveryCache {
         now_ms: u64,
         logs: Option<&ServerLogBuffer>,
     ) {
-        for record in records {
+        // Resolve fresh addresses before an SRV record can trigger HTTP on an old interface.
+        let is_address = |record: &&mdns::Record| matches!(record.data, mdns::RecordData::A { .. });
+        for record in records
+            .iter()
+            .filter(is_address)
+            .chain(records.iter().filter(|record| !is_address(record)))
+        {
             match &record.data {
                 mdns::RecordData::Ptr { target } => {
                     let service = normalize_dns_name(&record.name);
@@ -520,6 +530,9 @@ impl MdnsDiscoveryCache {
                 mdns::RecordData::A { address } => {
                     let host_key = normalize_dns_name(&record.name);
                     if record.ttl == 0 {
+                        if self.a_records.get(&host_key) != Some(address) {
+                            continue;
+                        }
                         self.a_records.remove(&host_key);
                         let affected: Vec<String> = self
                             .oscjson_instances
@@ -537,6 +550,12 @@ impl MdnsDiscoveryCache {
                             vrc_osc.remove_discovered_target(&id);
                         }
                     } else {
+                        if self.a_records.get(&host_key).is_some_and(|current| {
+                            (current.is_loopback() && !address.is_loopback())
+                                || (!current.is_link_local() && address.is_link_local())
+                        }) {
+                            continue;
+                        }
                         self.a_records.insert(host_key.clone(), *address);
                         let matching: Vec<String> = self
                             .oscjson_instances
@@ -589,6 +608,12 @@ impl MdnsDiscoveryCache {
     }
 }
 
+struct CachedOscPort {
+    http_addr: SocketAddr,
+    port: Option<u16>,
+    checked_ms: u64,
+}
+
 // Both the packet-based responder and Apple Bonjour resolve an instance to
 // an endpoint. Only _oscjson._tcp needs an HTTP query to learn its OSC port.
 struct DiscoveredService {
@@ -601,7 +626,7 @@ struct DiscoveredService {
 impl DiscoveredService {
     fn upsert(
         self,
-        ports: &mut HashMap<String, (SocketAddr, u16)>,
+        ports: &mut HashMap<String, CachedOscPort>,
         vrc_osc: &VrchatOscSharedState,
         now_ms: u64,
         logs: Option<&ServerLogBuffer>,
@@ -609,12 +634,14 @@ impl DiscoveredService {
         let Self { id, ip, port, http } = self;
         let key = normalize_dns_name(&id);
         let name = instance_display_name(&id);
-        let osc_port = if http {
+        let (osc_port, query) = if http {
             let http_addr = SocketAddr::from((ip, port));
-            if let Some(&(cached_http, cached_port)) = ports.get(&key)
-                && cached_http == http_addr
+            let resolved = if let Some(cached) = ports.get(&key)
+                && cached.http_addr == http_addr
+                && (cached.port.is_some()
+                    || now_ms.saturating_sub(cached.checked_ms) < MDNS_TARGET_TTL_MS)
             {
-                cached_port
+                cached.port
             } else {
                 let port = match fetch_host_info_osc_port(http_addr) {
                     Ok(port) => {
@@ -624,7 +651,7 @@ impl DiscoveredService {
                                 format!("HOST_INFO of '{name}' at {http_addr}: OSC port {port}"),
                             );
                         }
-                        port
+                        Some(port)
                     }
                     Err(error) => {
                         if let Some(logs) = logs {
@@ -636,17 +663,28 @@ impl DiscoveredService {
                                 ),
                             );
                         }
-                        vrchat::DEFAULT_OUTPUT_PORT
+                        None
                     }
                 };
-                ports.insert(key, (http_addr, port));
+                ports.insert(
+                    key,
+                    CachedOscPort {
+                        http_addr,
+                        port,
+                        checked_ms: now_ms,
+                    },
+                );
                 port
-            }
+            };
+            (
+                resolved.unwrap_or(vrchat::DEFAULT_OUTPUT_PORT),
+                resolved.map(|_| http_addr),
+            )
         } else {
-            port
+            (port, None)
         };
         let addr = SocketAddr::from((ip, osc_port));
-        let is_new = vrc_osc.upsert_discovered_target(id, name.clone(), addr, now_ms);
+        let is_new = vrc_osc.upsert_discovered_target(id, name.clone(), addr, query, now_ms);
         if is_new && let Some(logs) = logs {
             logs.info(
                 "oscquery",
@@ -985,22 +1023,88 @@ mod tests {
         );
     }
 
-    #[test]
-    fn oscjson_discovery_filters_vrchat_clients_and_reads_host_info_osc_port() {
+    fn query_server(responses: &'static [(&str, &str)]) -> (u16, std::thread::JoinHandle<()>) {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let http_port = listener.local_addr().unwrap().port();
         let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut buf = [0u8; 512];
-            let _ = stream.read(&mut buf);
-            let body = r#"{"NAME":"VRChat-Client-9000","OSC_IP":"127.0.0.1","OSC_PORT":9123,"OSC_TRANSPORT":"UDP"}"#;
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            stream.write_all(resp.as_bytes()).unwrap();
-        });
+            use std::io::{BufRead, BufReader};
 
+            for (path, body) in responses {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = BufReader::new(&stream).lines();
+                assert_eq!(
+                    request.next().unwrap().unwrap(),
+                    format!("GET {path} HTTP/1.1")
+                );
+                while !request.next().unwrap().unwrap().is_empty() {}
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        (http_port, server)
+    }
+
+    fn local_query(port: u16) -> DiscoveredService {
+        DiscoveredService {
+            id: format!("VRChat-Client-local.{}", mdns::OSC_QUERY_SERVICE),
+            ip: Ipv4Addr::LOCALHOST,
+            port,
+            http: true,
+        }
+    }
+
+    #[test]
+    fn failed_host_info_is_retried_after_one_target_ttl() {
+        let (port, server) = query_server(&[
+            ("/?HOST_INFO", "{}"),
+            ("/?HOST_INFO", r#"{"OSC_PORT":9123}"#),
+        ]);
+        let state = VrchatOscSharedState::default();
+        let fallback = "127.0.0.1:9000".parse().unwrap();
+        state.set_started(9001, fallback, true);
+        let mut cache = HashMap::new();
+        for now in [1, MDNS_TARGET_TTL_MS] {
+            local_query(port).upsert(&mut cache, &state, now, None);
+            assert_eq!(state.current_output(), Some(fallback));
+            state.recover_avatar(|_| panic!("HOST_INFO is not ready"));
+        }
+        local_query(port).upsert(&mut cache, &state, MDNS_TARGET_TTL_MS + 1, None);
+        assert_eq!(
+            state.current_output(),
+            Some("127.0.0.1:9123".parse().unwrap())
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires a local VRChat client and DANGOFBT_VRCHAT_QUERY_PORT"]
+    fn live_vrchat_oscquery_recovers_current_avatar() {
+        let port = std::env::var("DANGOFBT_VRCHAT_QUERY_PORT")
+            .expect("set DANGOFBT_VRCHAT_QUERY_PORT to VRChat's OSCQuery port")
+            .parse::<u16>()
+            .unwrap();
+        let state = VrchatOscSharedState::default();
+        state.set_started(9001, "127.0.0.1:9000".parse().unwrap(), true);
+        local_query(port).upsert(&mut HashMap::new(), &state, 1, None);
+        state.recover_avatar(fetch_avatar_id);
+        let output = state.current_output().unwrap();
+        assert!(output.ip().is_loopback() && output.port() != 0);
+        assert!(state.avatar(1).0.is_some_and(|id| id.starts_with("avtr_")));
+    }
+
+    #[test]
+    fn oscjson_prefers_local_client_over_link_local_udp_and_recovers_current_avatar() {
+        let (http_port, server) = query_server(&[
+            ("/?HOST_INFO", r#"{"OSC_IP":"127.0.0.1","OSC_PORT":9123}"#),
+            (
+                "/avatar/change",
+                r#"{"FULL_PATH":"/avatar/change","ACCESS":3,"TYPE":"s","VALUE":["avtr_current"]}"#,
+            ),
+        ]);
         let vrc_osc = VrchatOscSharedState::default();
         vrc_osc.set_started(9001, "127.0.0.1:9000".parse().unwrap(), true);
         let mut cache = MdnsDiscoveryCache::new("DangoFBT-8080");
@@ -1054,8 +1158,20 @@ mod tests {
             },
         ];
 
+        let mut udp = test_service("VRChat-Client-9000", Ipv4Addr::new(169, 254, 6, 215), 9000);
+        udp.host = "other-interface.local".into();
+        let udp_records = mdns::decode_records(&udp.announcement().unwrap()).unwrap();
+        cache.process_records(&udp_records, &vrc_osc, 499);
+        vrc_osc.recover_avatar(|_| panic!("UDP service has no HTTP listener"));
         cache.process_records(&records, &vrc_osc, 500);
+        vrc_osc.recover_avatar(fetch_avatar_id);
+        assert_eq!(vrc_osc.avatar(500).0.as_deref(), Some("avtr_current"));
         server.join().unwrap();
+
+        cache.process_records(&udp_records, &vrc_osc, 501);
+        let goodbye = mdns::decode_records(&udp.goodbye().unwrap()).unwrap();
+        cache.process_records(&goodbye, &vrc_osc, 502);
+        assert_eq!(vrc_osc.avatar(502).0.as_deref(), Some("avtr_current"));
 
         let targets = vrc_osc.snapshot_discovered_targets();
         assert_eq!(targets.len(), 1);
@@ -1066,6 +1182,28 @@ mod tests {
             vrc_osc.current_output(),
             Some("127.0.0.1:9123".parse().unwrap())
         );
+    }
+
+    #[test]
+    fn alternate_interface_announcement_and_goodbye_leave_loopback_selected() {
+        let state = VrchatOscSharedState::default();
+        let local = "127.0.0.1:9000".parse().unwrap();
+        state.set_started(53742, local, true);
+        let mut cache = MdnsDiscoveryCache::new("DangoFBT-8080");
+        let service = test_service("VRChat-Client-9000", Ipv4Addr::LOCALHOST, 9000);
+        let records = mdns::decode_records(&service.announcement().unwrap()).unwrap();
+        cache.process_records(&records, &state, 1);
+        for ttl in [120, 0] {
+            let alternate = mdns::Record {
+                name: service.host.clone(),
+                ttl,
+                data: mdns::RecordData::A {
+                    address: Ipv4Addr::new(169, 254, 6, 215),
+                },
+            };
+            cache.process_records(&[alternate], &state, 2);
+            assert_eq!(state.current_output(), Some(local));
+        }
     }
 
     #[test]
