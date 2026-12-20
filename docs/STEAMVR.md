@@ -78,6 +78,8 @@ Open **Manual Proportions → Check skeleton in VR** in the Windows or Linux pac
 
 To record a strap location, choose **Tracker position** and the segment the tracker is assigned to. Place the dot at the center of the case, squeeze the trigger, then choose **Save tracker position**. The green dot and the desktop preview follow that point as the segment turns. The position belongs to the segment in your user profile. Measure again after moving the strap, or choose **Use estimated position**. This changes the preview, not mounting rotation, joint locations or game output.
 
+If you move or turn the play space with OVR Advanced Settings, the skeleton, controller dot and marks follow SteamVR’s standing origin together. The measurements still use your physical floor and joints.
+
 **Stop VR check** closes the overlay. Changing the target clears the last reading. Switching profiles or leaving the manual page ends the check.
 
 ## Guided calibration in a headset
@@ -186,13 +188,14 @@ If a game binds a tracker to the wrong spot, open **Settings → Bone Routing �
 
 The adjustments leave your body measurements, physical skeleton, VMC output and motion recordings at their original positions.
 
-### Try a different arm length in Height mode
+### Adjust arm and leg proportions
 
-If an avatar's reach differs from yours, select **Height** in VRChat. In DangoFBT, route the upper arms to the game and open **Avatar arm length**. Start at **100%** to keep just the elbow offsets. Try a few percentage points above or below 100%. The setting applies to both arms and stays with your user profile when you change avatars.
+Turn on **Game proportions** and turn off **Binding point offsets** to compare the pink game skeleton with your physical pose. The switches keep your values. With both on, DangoFBT places the elbow or knee first, then moves the tracker along the adjusted segment’s local axes.
 
-Compare **Bent arms** and **Reach**, then switch to **Live**. DangoFBT moves each elbow while keeping the shoulder and tracked wrist fixed. It applies the elbow offset afterward. If the wrist is missing, the bend direction is unclear, or the arm cannot reach, that side uses only the elbow offset. Check the status for each side.
+- **Leg proportions**: Try **Knee raised**. Set **Knee height** to +3 cm to shorten the thigh by 3 cm and lengthen the shin by 3 cm. The hip and ankle stay fixed. This differs from moving just the knee tracker.
+- **Arm proportions**: In VRChat’s **Height** mode, adjust **Total arm length** if the avatar's reach differs from yours. At 100% the total length matches yours. Increase **Elbow position** to transfer length from the upper arm to the forearm after scaling. Compare **Bent arms**, **Reach** and **Live**. The shoulder and tracked wrist stay fixed.
 
-With **Use game offsets** on, both elbows update as you adjust the percentage. Select **Save offsets** and recalibrate in VRChat before you compare hand contact and elbow positions. **Reset to 100%** keeps all eight point offsets.
+Check the status for each side. If the wrist is missing, the bend direction is unclear or the target is out of reach, that joint keeps its physical pose. Any enabled binding offset still applies. Resetting arm or leg proportions leaves your eight binding offsets intact. The settings apply to both sides and stay with your user profile when you change avatars.
 
 ## Using VRChat OSC with SteamVR
 
